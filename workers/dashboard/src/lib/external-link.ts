@@ -7,11 +7,11 @@
 // the request still counts as a user gesture.
 
 /**
- * The URL to open: https, or http on a loopback host. Anything else (javascript:, data:, blob:, file:) is refused, and
+ * The URL to open: https, or http on a loopback host, with no name or password in front of its host. Anything else (javascript:, data:, blob:, file:) is refused, and
  * so is the shell's own origin: an app sending the person to Alto's pages (an install link, say) would be Alto
  * acting on the app's word. In an embed the shell is the host site, and the same holds for its pages.
  */
-function externalUrl(value: unknown): string | undefined {
+export function externalUrl(value: unknown): string | undefined {
   if (typeof value !== "string" || value.length > 8192) return undefined;
   let url: URL;
   try {
@@ -20,6 +20,8 @@ function externalUrl(value: unknown): string | undefined {
     return undefined;
   }
   if (url.origin === globalThis.location?.origin) return undefined;
+  // https://alto-os.com@evil.example reads like Alto's, and goes elsewhere.
+  if (url.username || url.password) return undefined;
   if (url.protocol === "https:") return url.href;
   if (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) return url.href;
   return undefined;

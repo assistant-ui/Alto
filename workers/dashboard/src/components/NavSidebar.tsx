@@ -19,9 +19,9 @@ import { isUnread } from "../lib/cloud";
 import { deleteChat, listChats, type Chat } from "../lib/chats";
 import { listDevApps, onDevAppsChanged, promotedApp, type DevAppSummary } from "../lib/dev-store";
 import { newOf, openHomeFile, type HomeFile } from "../lib/files";
-import { useMacApp } from "../lib/mac-app";
+import { MAC_PAGE, onMac, useMacApp } from "../lib/mac-app";
 import { altoDesktop, windowBar } from "../lib/alto-desktop";
-import { applyUpdate, SHOW_IOS_HINT, useInstall, usePwa } from "../lib/pwa";
+import { applyUpdate, usePwa } from "../lib/pwa";
 import { useGoHome } from "../lib/use-go-home";
 import { useHomeView } from "../lib/home-view";
 import { say } from "../lib/say";
@@ -34,7 +34,6 @@ import { useTabInfo } from "../lib/tabs";
 import { PRODUCT_NAME } from "../name";
 import { activeAppId } from "../pages/AppView";
 import { AgentDots } from "./AgentDots";
-import { AltoFace } from "./AltoFace";
 import { AppIcon } from "./AppIcon";
 import { Avatar } from "./Avatar";
 import { Button, IconButton } from "./Button";
@@ -61,7 +60,7 @@ const RECENTS = 20;
 /**
  * Alto's sidebar, in a left panel along the window's start: whether it is open, kept for this device. On a `phone` it is
  * a sheet instead, over any page, and going anywhere puts it away, as does what acts on the page under it: Tips, a pick
- * in View, the iOS install hint. ⌘B or Ctrl+B opens and closes it. `away`: not there at all, and what is kept stays.
+ * in View. ⌘B or Ctrl+B opens and closes it. `away`: not there at all, and what is kept stays.
  */
 export function useNavSidebar(phone: boolean, away = false) {
   const { key } = useLocation();
@@ -69,11 +68,6 @@ export function useNavSidebar(phone: boolean, away = false) {
   const [up, setUp] = useState(false);
   const view = useHomeView();
   useEffect(() => setUp(false), [key, phone, view]);
-  useEffect(() => {
-    const away = () => setUp(false);
-    window.addEventListener(SHOW_IOS_HINT, away);
-    return () => window.removeEventListener(SHOW_IOS_HINT, away);
-  }, []);
   const toggle = () => (away ? undefined : phone ? setUp((was) => !was) : set((was) => !was));
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -246,11 +240,11 @@ function Places({ onHome, sheet, onPick }: { onHome: boolean; sheet?: boolean; o
       }
       foot={
         <>
-          {/* The person, and beside them Update, while a new version waits, and Install: Alto as an app of its own, and the Mac app, except in it. */}
+          {/* The person, and beside them Update, while a new version waits, and on a Mac Alto for Mac, except in it. */}
           <div className="flex items-center gap-1 [&>.sidebar-account]:flex-1 [&>.sidebar-account]:min-w-0">
             <Person onHome={onHome} />
             <Update />
-            <Install onPick={onPick} />
+            <GetMac />
           </div>
           {/* Signed out, in a phone's sheet: Create and Log in under them, each as wide as the sheet. */}
           {start && (
@@ -301,8 +295,8 @@ function Person({ onHome }: { onHome: boolean }) {
   const unread = isUnread(cloud);
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  // The tips are Home's, and Install is the button beside the person.
-  const help = useHelp({ tips: onHome, install: false });
+  // The tips are Home's.
+  const help = useHelp({ tips: onHome });
   const who = first?.label ?? (unread ? "Account" : "Guest");
   return (
     <>
@@ -333,36 +327,14 @@ function Update() {
   );
 }
 
-/**
- * Install: Alto (Chromium's install dialog, or on an iPhone the hint that says how), where this browser can install it
- * and hasn't; and Alto for Mac, once a build is out (lib/mac-app.ts), by the Agents page's way to get it, but not in Alto Desktop itself. One of the two alone
- * is a plain button that does it; both are a menu over the button; neither, nothing. `onPick`: a pick from the menu puts a phone's sheet away.
- */
-function Install({ onPick }: { onPick?: () => void }) {
+/** Alto for Mac's page (lib/mac-app.ts), on a Mac, once a build is out; not in the app itself. */
+function GetMac() {
   const navigate = useNavigate();
-  const install = useInstall();
   const mac = useMacApp();
-  const button = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
-  const actions = [
-    install && { label: `Install ${PRODUCT_NAME}`, media: <AltoFace size={16} />, run: install },
-    mac && !altoDesktop() && { label: "Get Alto for Mac", media: <Icon name="robot-01" />, run: () => void navigate("/agents", { state: { get: true } }) },
-  ].filter((a) => !!a);
-  if (!actions.length) return null;
-  const only = actions.length === 1 ? actions[0]! : undefined;
-  const label = only?.label ?? "Install";
+  if (!mac || !onMac() || altoDesktop()) return null;
   return (
     <div className={flatBar}>
-      <IconButton ref={button} icon="download-01" label={label} tip={label} {...(only ? { onClick: only.run } : { "aria-haspopup": "menu", "aria-expanded": open, onClick: () => setOpen(!open) })} />
-      {open && !only && (
-        <Menu label={label} anchor={button.current} side="top" align="end" onClose={() => setOpen(false)}>
-          {actions.map((a) => (
-            <MenuItem key={a.label} media={a.media} onClick={() => (a.run(), onPick?.())}>
-              {a.label}
-            </MenuItem>
-          ))}
-        </Menu>
-      )}
+      <IconButton icon="download-01" label="Get Alto for Mac" tip="Get Alto for Mac" onClick={() => void navigate(MAC_PAGE)} />
     </div>
   );
 }

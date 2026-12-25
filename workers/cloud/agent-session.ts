@@ -21,10 +21,10 @@ import { addressPath } from "../dashboard/src/lib/address";
 import { parseLiveWorkerId, purgeAt, trashExpired, type Role } from "../dashboard/src/lib/live-workers/model";
 import { loggedAlarm } from "./alarm-error";
 import { log, type Call, type Env } from "./worker";
-import { errorKind } from "./agentbase";
+import { errorKind, twice } from "./agentbase";
 import { fileToOpen } from "./agent-sessions-routes";
 import { SESSION_APP, sessionIdIn, type EndedWhy } from "./agent-sessions";
-import { SessionCore, UpstreamError, type OpenFile, type SessionCaller, type SessionPlace, type SwitchesInput, type Turn } from "./session-core";
+import { SessionCore, UpstreamError, type OpenFile, type SessionCaller, type SessionPair, type SessionPlace, type SwitchesInput, type Turn } from "./session-core";
 
 export type { CallRow, OpenFile } from "./session-core";
 
@@ -75,7 +75,7 @@ export class AgentSession extends DurableObject<Env> {
   view(user: string) {
     return this.#core.view(user);
   }
-  openFile(user: string, input: { alias: string; suggested?: boolean; app: string; lw: string; name: string; role: Role; viewing?: true; aud: string }, handle?: string) {
+  openFile(user: string, input: { alias: string; suggested?: boolean; app: string; lw: string; name: string; role: Role; viewing?: true; aud: string; with?: string }, handle?: string) {
     return this.#core.openFile(user, input, handle);
   }
   openConnection(user: string, input: { alias?: string; connection: string }) {
@@ -92,6 +92,9 @@ export class AgentSession extends DurableObject<Env> {
   }
   setAgentsOpen(user: string, on: boolean) {
     return this.#core.setAgentsOpen(user, on);
+  }
+  setPair(user: string, pair: SessionPair | null) {
+    return this.#core.setPair(user, pair);
   }
   setPinned(user: string, on: boolean) {
     return this.#core.setPinned(user, on);
@@ -246,20 +249,29 @@ export class AgentSession extends DurableObject<Env> {
 }
 
 /**
+ * Tells `f`'s app runner what happened in a session. A runner that ends just then cuts the call off, so it is made again
+ * at once, on the next one: nobody else comes again before the file's next request (AppRunner #orEnd). The same event
+ * again, while it waits there, is one.
+ */
+async function tellRunner(exports: any, f: OpenFile, tell: (runner: any) => Promise<void>): Promise<void> {
+  const ref = parseLiveWorkerId(f.lw);
+  if (!ref || ref.host !== "cloud") return;
+  await twice(() => tell(appRunner(exports, keptDid(f.app), { className: ref.name, name: ref.key })));
+}
+
+/**
  * Tells a file's app runner that session `id`, which had it open, ended (AppRunner.sessionEnded: the app's
  * onSessionEnded). A runner on the build before it has no such call, and the file isn't told.
  */
 async function ended(exports: any, f: OpenFile, id: string): Promise<void> {
-  const ref = parseLiveWorkerId(f.lw);
-  if (!ref || ref.host !== "cloud") return;
-  await appRunner(exports, keptDid(f.app), { className: ref.name, name: ref.key }).sessionEnded(await idFor(f, id));
+  const session = await idFor(f, id);
+  await tellRunner(exports, f, (runner) => runner.sessionEnded(session));
 }
 
 /** Tells the file that started a session that its agent ended a turn (AppRunner.turnEnded: the app's onTurnEnded), while the session's owner has a role there. */
 async function turnEnded(exports: any, f: OpenFile, session: { id: string; owner: string }, turn: Turn): Promise<void> {
-  const ref = parseLiveWorkerId(f.lw);
-  if (!ref || ref.host !== "cloud") return;
-  await appRunner(exports, keptDid(f.app), { className: ref.name, name: ref.key }).turnEnded(session.owner, { session: await idFor(f, session.id), turn: turn.turn, at: turn.at, status: turn.status });
+  const event = { session: await idFor(f, session.id), turn: turn.turn, at: turn.at, status: turn.status };
+  await tellRunner(exports, f, (runner) => runner.turnEnded(session.owner, event));
 }
 
 /** The id `f`'s app knows session `id` by. */
@@ -277,9 +289,21 @@ async function upstream(exports: any, f: OpenFile, message: unknown, session: { 
     client: {},
     session: { id: await idFor(f, session.id), role: f.role, ...(session.by ?? {}) },
   };
+  return ask(exports, f, target, call, message, signal);
+}
+
+/** One request to the MCP server of a file of `user`'s, for the shell alone, before any session has it open (Call.beside). */
+export async function askBeside(exports: any, f: { app: string; lw: string }, user: string, message: unknown, signal: AbortSignal): Promise<Response> {
+  const ref = parseLiveWorkerId(f.lw)!;
+  const target = { kind: "actor" as const, className: ref.name, name: ref.key, path: "/mcp" };
+  return ask(exports, f, target, { app: f.app, user, target, client: {}, beside: true }, message, signal);
+}
+
+/** `message` posted to a file's /mcp through its app runner. */
+function ask(exports: any, f: { app: string; lw: string }, target: Call["target"], call: Call, message: unknown, signal?: AbortSignal): Promise<Response> {
   const body = JSON.stringify(message);
   return toRunner(
-    // The file's app as fileToOpen mapped it (did-alias.ts) when the session opened it.
+    // The file's app as fileToOpen mapped it (did-alias.ts) when it was opened.
     () => appRunner(exports, keptDid(f.app), target),
     () =>
       new Request(`https://alto-cloud.internal/v1/actor/${f.lw}/mcp`, {
@@ -288,6 +312,7 @@ async function upstream(exports: any, f: OpenFile, message: unknown, session: { 
         body,
         ...(signal ? { signal } : {}),
       }),
+    { whole: true },
   );
 }
 

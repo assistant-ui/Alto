@@ -7,13 +7,14 @@ import { dirname, join } from "node:path";
 
 export const escape = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 
-/** Writes `out`/explore/<name>.html. `article`: an <article> with the page's words. */
-export function writeWords(out: string, name: string, { title, description, article }: { title: string; description?: string; article: string }): void {
+/** Writes `out`/explore/<name>.html. `article`: an <article> with the page's words. `image`: what a site shows for a link to it, 1200 by 630, in place of Alto's. */
+export function writeWords(out: string, name: string, { title, description, article, image }: { title: string; description?: string; article: string; image?: { url: string; alt: string } }): void {
   const page = readFileSync(join(out, "explore/index.html"), "utf8");
   let own = page
     .replaceAll("<title>Alto</title>", () => `<title>${escape(title)} · Alto</title>`)
     .replace('<div id="root"></div>', () => `<div id="root"><main>${article}</main></div>`);
   if (description) own = own.replace(/(<meta (?:name|property)="(?:og:)?description" content=")[^"]*/g, (_, start: string) => start + escape(description)).replace(/(<meta property="og:title" content=")[^"]*/, (_, start: string) => start + escape(title));
+  if (image) own = own.replace(/(<meta property="og:image" content=")[^"]*/, (_, start: string) => start + escape(image.url)).replace(/(<meta property="og:image:alt" content=")[^"]*/, (_, start: string) => start + escape(image.alt));
   if (!own.includes(article) || !own.includes(`${escape(title)} · Alto`)) throw new Error("explore/index.html has no title or root to put a page's words in");
   const file = join(out, `explore/${name}.html`);
   mkdirSync(dirname(file), { recursive: true });

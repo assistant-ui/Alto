@@ -249,9 +249,10 @@ async function promoteAll(uploaded, previous) {
   env.ALTO_VERSION_ID = uploadedVersion(join(versions, "alto.version.json"));
   const v = await parts([["verify", "node", ["scripts/verify-live.mjs"]]]);
   const done = { ...all, ...p.parts, ...v.parts };
-  if (v.ok) finish({ parts: done });
-  const found = v.output.match(/^verify-live\.mjs: (.*)$/m)?.[1];
-  const problems = (found ? JSON.parse(found).problems : undefined) ?? ["no summary"];
+  const found = JSON.parse(v.output.match(/^verify-live\.mjs: (.*)$/m)?.[1] ?? "{}");
+  // Live, but the check couldn't tell of these pages (this machine too slow, no browser): the runner says so in a line of its own.
+  if (v.ok) finish({ parts: done, ...(found.unsure && { unsure: found.unsure }) });
+  const problems = found.problems ?? ["no summary"];
   finish({ parts: done, verified: false, errors: [`alto-os.com failed its check after the promote (${problems.join(", ")}): ${await rollback(previous, w.parts)}`] }, 1);
 }
 

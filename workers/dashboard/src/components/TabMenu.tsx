@@ -2,8 +2,10 @@
 // (Layout.tsx PhoneTabs) has the same agent rows for the tab shown.
 import { Menu, MenuItem, MenuSeparator, MenuSub } from "./Menu";
 import { AgentDots } from "./AgentDots";
+import { appsOn } from "../../../cloud/agent-sessions";
 import { useSetUpWords } from "../lib/mac-app";
 import { addToSession, removeFromSession, startWithFile, type FileAgents, type TabFile } from "../lib/file-agents";
+import { NotConfirmed } from "../lib/device-key";
 import type { AppSummary } from "../lib/apps";
 import { addBrought, broughtFrom } from "../lib/brought";
 import { OPEN_AGENT_SESSION, type AppAgentSession } from "../lib/agent-start";
@@ -17,12 +19,22 @@ export const showAgent = (id: string) => window.dispatchEvent(new CustomEvent(OP
 /** What went wrong adding or removing an agent, said once the menu is gone. */
 const run = (work: Promise<unknown>, what: string) => void work.catch((e: unknown) => window.alert(`${what}: ${e instanceof Error ? e.message : String(e)}`));
 
+/** A new session on `h`. Not confirmed here, that computer can ask in place of this one: never a dead end. */
+const startOn = async (file: TabFile, h: { id: string; name: string }, name: string) => {
+  try {
+    await startWithFile(file, h.id, name);
+  } catch (e) {
+    if (!(e instanceof NotConfirmed)) throw e;
+    if (window.confirm(`${e.message} Ask on ${h.name} instead?`)) await startWithFile(file, h.id, name, true);
+  }
+};
+
 /**
  * A file's agent rows: Add agent (one of the person's other live sessions, or a new one on one of their online
  * computers), then each session that has it open, to show or remove. `name` names the file and a new session.
  */
 export function AgentItems({ file, agents, name }: { file: TabFile; agents: FileAgents; name: string }) {
-  const { attached, others, hosts } = agents;
+  const { attached, others, hosts, offline } = agents;
   const setUp = useSetUpWords(agents.mayAdd);
   return (
     <>
@@ -34,15 +46,21 @@ export function AgentItems({ file, agents, name }: { file: TabFile; agents: File
         ))}
         {others.length > 0 && hosts.length > 0 && <MenuSeparator />}
         {hosts.map((h) => (
-          <MenuItem key={h.id} icon="computer" onClick={() => run(startWithFile(file, h.id, name), `Couldn't start a session on ${h.name}`)}>
+          <MenuItem key={h.id} icon="computer" onClick={() => run(startOn(file, h, name), `Couldn't start a session on ${h.name}`)}>
             New session on {h.name}
           </MenuItem>
         ))}
-        {!others.length && !hosts.length && (
-          <MenuItem disabled description={setUp}>
-            No sessions or computers online
-          </MenuItem>
-        )}
+        {!others.length &&
+          !hosts.length &&
+          (offline.length ? (
+            <MenuItem disabled description={`Turn ${offline.length > 1 ? "one" : "it"} on and open ${appsOn(...offline)} there, and it works again`}>
+              {offline.length > 1 ? "None of your computers is online" : `${offline[0]!.name} is offline`}
+            </MenuItem>
+          ) : (
+            <MenuItem disabled description={setUp}>
+              No sessions or computers online
+            </MenuItem>
+          ))}
       </MenuSub>
       {attached.map((s) => (
         <MenuItem key={s.id} media={<AgentDots />} description={where(s)} onClick={() => showAgent(s.id)}>

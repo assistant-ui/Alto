@@ -48,6 +48,16 @@ export function pressedIn(iframe: HTMLIFrameElement): boolean {
   return (activation?.isActive ?? true) && performance.now() - shellInput > ACTIVATION_MS && (document.activeElement === iframe || (document.activeElement?.tagName !== "IFRAME" && alone(iframe)));
 }
 
+/**
+ * Whether a frame that told of a press at `toldAt` may well have had it: a press counts now, and none was in Alto. For where
+ * pressedIn can't tell: on a touch screen Safari gives a tapped frame no focus, and with another app in sight nothing else
+ * says which it was. The frame's page can make it up, so only a question may follow.
+ */
+export function mayBePressed(toldAt: number): boolean {
+  const now = performance.now();
+  return !!activation?.isActive && now - toldAt <= 1500 && now - shellInput > ACTIVATION_MS;
+}
+
 /** Whether this browser says of a message whether the person just pressed in the frame it is from. */
 export const TELLS_PRESS = typeof MessageEvent !== "undefined" && "userActivation" in MessageEvent.prototype;
 /** Longer than one press keeps a frame active in any browser: active for longer, the person pressed again. */
@@ -81,6 +91,12 @@ export interface FramePresses {
   now(): Press | undefined;
   /** The last one, however long ago. */
   latest(): Press | undefined;
+  /**
+   * Whether one counts at this very moment, as far as that can be told at once, for what can't wait for settled(): a web
+   * link. Never for signing, opening an app or telling one of a press: where the browser doesn't say, a press in Alto's bar
+   * a moment before, which Alto's own listener hasn't heard yet, passes as the app's.
+   */
+  here(): boolean;
   /** The next one. Rejects with `signal`'s reason. */
   next(signal: AbortSignal): Promise<Press>;
   stop(): void;
@@ -92,7 +108,8 @@ export interface FramePresses {
  * the whole page, and a frame can take the focus itself. So a press is known by the browser's own word: Alto's script in
  * the app's page posts alto:pressed with includeUserActivation on each press (workers/sandbox/src/inject.ts), and the
  * browser says of any message sent that way whether the person just pressed in the frame it is from. The page can repeat
- * it, never make it up. Windows of one app count as one, and a press in an app that a page has inside itself
+ * it, never make it up. A message that itself needs a press (alto:save-key) is sent that way too: a check here can only be as
+ * strict as what the page's script tells, and an older script may still run once after a release. Windows of one app count as one, and a press in an app that a page has inside itself
  * (@alto-os/host) counts for that page too; one Alto shows over it (embeds.ts) is a frame beside it, and doesn't.
  *
  * Where the browser says nothing of the kind (Safari, Firefox), what Alto's page knows itself does (Watch below): alto:pressed
@@ -107,6 +124,7 @@ export function framePresses(iframe: HTMLIFrameElement): FramePresses {
     press = new Press(at);
     for (const tell of [...waiting]) tell(press);
   };
+  const now = () => (press && performance.now() - press.last <= ACTIVATION_MS ? press : undefined);
   const stop = TELLS_PRESS ? undefined : watch(iframe, pressed);
   return {
     // The word is from when the message was sent, and a page can hold its own up by flooding the shell: heard after the
@@ -116,8 +134,13 @@ export function framePresses(iframe: HTMLIFrameElement): FramePresses {
       if (activation?.isActive && (event as MessageEvent & { userActivation?: { isActive: boolean } | null }).userActivation?.isActive === true) pressed();
     },
     settled: () => new Promise((resolve) => (TELLS_PRESS ? resolve() : void setTimeout(resolve, SOON_MS + LOOK_MS + 50))),
-    now: () => (press && performance.now() - press.last <= ACTIVATION_MS ? press : undefined),
+    now,
     latest: () => press,
+    here: () => {
+      if (TELLS_PRESS) return now() !== undefined;
+      seeSole();
+      return sole === iframe && !!activation?.isActive && none > shellInput;
+    },
     next: (signal) =>
       new Promise((resolve, reject) => {
         const end = () => (waiting.delete(tell), signal.removeEventListener("abort", gone));

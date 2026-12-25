@@ -175,7 +175,7 @@ function session(store: SessionStore, f: typeof fetch): ProviderSession {
     },
     async end(taken, signal) {
       const k = JSON.parse((await taken) ?? "null") as Kept | null;
-      if (!k) return undefined;
+      if (!k) return "unreadable";
       // revoke() keeps every failure to itself, so a client of its own watches the one POST it makes (sent again when
       // the server wants another DPoP nonce): none is made to a server that names no revocation endpoint.
       let failed: string | undefined = "not asked";

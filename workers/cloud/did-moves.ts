@@ -16,7 +16,7 @@
 //   committed  for good: never checked again, nothing in the documents undoes it
 //
 // A did:key has no document: its move is a MoveOp its own key signed (identity.ts), which anyone may POST here
-// (propose). It is held the same way, with the old side's word fixed in the op: each check reads only the new document,
+// (propose). Since Dec 24, 2026 none begins one (KEY_OPS_BEGIN); the three that did are through. It is held the same way, with the old side's word fixed in the op: each check reads only the new document,
 // which must still name the old DID (AltoMovedFrom or alsoKnownAs). Each op posted must be newer (its `at`) than every
 // op of that DID posted before, or be the same op again: so only the key's latest word can start or redirect a move,
 // and a captured older op can't. Invariant: every check of a did:key's move checks its key's newest op (the newest
@@ -52,6 +52,15 @@ import { MOVE_HOLD_MS } from "./move-times";
 import { countedFrom, firstPartyMove, type KnownHead, type LoggedEntry } from "./recovery-log";
 import { didFetcher, log, type Env } from "./worker";
 
+/**
+ * Whether a did:key's op begins a move here. Off since Dec 24, 2026: whoever has a copy of the key could take the app to an
+ * address of theirs, and its maker would hear of it only once it was through. The three apps that moved this way are
+ * through. On again once an app's maker brings the op, sees it and can stop it (AUI-1139). Off, a cancel still counts, and
+ * a move that is on goes on.
+ */
+const KEY_OPS_BEGIN: boolean = false;
+/** What the host says of such a move meanwhile. */
+const NO_KEY_OPS = "An app doesn't move by its key alone for now.";
 /** How often a pending move's documents are read again. */
 const CHECK_MS = 60 * 60 * 1000;
 /** How long after a move commits devices are told (committed): well past the cloud's own cache of it (did-alias.ts). */
@@ -154,13 +163,15 @@ export class DidMoves extends DurableObject<Env> {
   async watch(from: string): Promise<DidMove | { state: "none"; why: string }> {
     if (!canMoveFrom(from)) return { state: "none", why: "Only a did:web or did:key app can move." };
     const row = this.status(from);
-    if (!row && parseDid(from)?.method === "key") return { state: "none", why: `No move of ${from} was posted here (a did:key moves by an op its key signs).` };
+    if (!row && parseDid(from)?.method === "key") return { state: "none", why: KEY_OPS_BEGIN ? `No move of ${from} was posted here (a did:key moves by an op its key signs).` : NO_KEY_OPS };
     const read = Math.max(row?.checkedAt ?? 0, this.#unread.get(from)?.tried ?? 0);
     if (row?.state === "committed" || (row && Date.now() - read < WATCH_GAP_MS && Date.now() >= read)) return row;
     return (await this.#check(from, row)) ?? { state: "none", why: `${this.#why}.` };
   }
 
   /**
+   * For now an op begins no move (KEY_OPS_BEGIN), and one with `to: null` still ends one. Otherwise:
+   *
    * A did:key's move op, posted (POST /api/cloud/did-moves): verified against the did:key itself, then held like any
    * move from now (the table at the top), or, with `to: null`, the end of its pending move. An op older than one of the
    * same DID posted before isn't taken. Throws a why for an op that isn't one.
@@ -183,6 +194,7 @@ export class DidMoves extends DurableObject<Env> {
       log("did-move-failed", { from, to: row.to, message: `${from}'s move to ${row.to} was cancelled: its key signed a cancel` });
       return this.status(from)!;
     }
+    if (!KEY_OPS_BEGIN && !(row?.state === "pending" && row.op?.sig === op.sig)) return { state: "none", why: NO_KEY_OPS };
     const newest = sql.exec(`SELECT at, sig FROM newest WHERE from_did = ?`, from).toArray()[0];
     if (newest?.sig !== op.sig) {
       if (newest && op.at <= Number(newest.at)) return { state: "none", why: `${from}'s move to ${op.to} wasn't taken: an op of its key as new or newer (${new Date(Number(newest.at)).toISOString()}) was posted here before.` };
@@ -311,6 +323,11 @@ export class DidMoves extends DurableObject<Env> {
     if (result.ok && target) {
       this.#unread.delete(from);
       const fresh = !row || row.state !== "pending" || row.to !== target;
+      // Here a move begins, whether its op just came (propose) or is one kept from before (watch).
+      if (fresh && !KEY_OPS_BEGIN && parseDid(from)?.method === "key") {
+        this.#why = NO_KEY_OPS;
+        return row;
+      }
       // Its own for each time round, so an entry of the log for an earlier one never counts for this one.
       const seen = fresh ? Math.max(Date.now(), this.#seen(from) + 1) : this.#seen(from);
       // It pointed at another DID until now: that move is over.

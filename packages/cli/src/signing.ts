@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/signing.ts at 67a5e37a013e565fe6685d819126d3165e07e692: change it there, then pnpm -C packages/cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/signing.ts at 46e5a595c0d3a053e316c5e72028081c5f8698a0: change it there, then pnpm -C packages/cli sync:board.
 /**
  * Signed owner words (AUI-465, AUI-738): what a device signs and how a signature is read. Pure WebCrypto, no Node: the
  * board's page signs with it (apps/board/src/ui/device-key.ts) and this CLI checks with it (trust.ts), so both read the
@@ -19,7 +19,7 @@
  *   went: `{ board, task }` (a task's
  *   conversation), `{ board, task, step }` (an answer on a step), `{ board: "workspace", session }` (a session's thread),
  *   `{ board, task, forward, agent }` (a message of that task handed to the owner's agent).
- * - `data`: the words as the board keeps them (`text`, signedText), each file on them (`files`: id, size and, when the
+ * - `data`: the words as the agent reads them (`text`, signedText, what was pasted marked: pasted.ts), each file on them (`files`: id, size and, when the
  *   page hashed it, its SHA-256), and what changes what they mean, when they have it: `mode` (listen, suggest, build),
  *   `replyTo` (the message they answer), `quotes` (the step they quote), `asked` (what that step, or the step answered,
  *   asked: askedOf).

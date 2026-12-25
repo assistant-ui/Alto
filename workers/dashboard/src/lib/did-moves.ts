@@ -37,6 +37,8 @@
 import { copyOf } from "../../app-moves";
 import { getApp, listApps, movedFromOf, replaceBundle, updateApp, verifySigned, type AppSummary, type InstalledApp } from "./apps";
 import { pinOf } from "./app-source";
+import { firstToday } from "./daily";
+import { fileShellCount } from "./error-filing";
 import { bootTarget, newPlacement, onLegacyLabel } from "./origins";
 import { hiddenBootFrame } from "./sandbox-frame";
 import { moveDeviceGrants } from "./permissions";
@@ -181,6 +183,8 @@ export async function followMoves(): Promise<boolean> {
   const moves = await committedMoves().catch(() => undefined);
   if (!moves) return false;
   let waits = false;
+  /** Apps here under their old and their new DID: from before a device kept from adding one beside the other (Dec 21, 2026). */
+  let twice = 0;
   const apps = await listApps().catch(() => [] as AppSummary[]);
   const elsewhere = apps.some((a) => a.moving ?? moves.has(a.bundleId)) ? await appsElsewhere() : undefined;
   for (const summary of apps) {
@@ -190,7 +194,10 @@ export async function followMoves(): Promise<boolean> {
     const app = move && (await getApp(summary.id));
     if (!move || !app || holdsBack(app, elsewhere)) continue;
     // The new DID installed here already, as an app of its own: its copy has run, and isn't this one's to overwrite.
-    if (summary.bundleId !== move.to && apps.some((a) => a.bundleId === move.to)) continue;
+    if (summary.bundleId !== move.to && apps.some((a) => a.bundleId === move.to)) {
+      twice++;
+      continue;
+    }
     // In use in some window: later, before anything is fetched, or an open of it waits on the lock.
     if (!(await freeEverywhere(app.id))) {
       waits = true;
@@ -206,6 +213,7 @@ export async function followMoves(): Promise<boolean> {
       })
       .catch(() => {});
   }
+  if (twice && (await firstToday("moved-twice-counted").catch(() => false))) fileShellCount("moved-twice/apps", twice);
   return waits;
 }
 

@@ -15,6 +15,8 @@ export async function dbatVerifyingKey(exports: { KeyStore: { getByName(name: st
   return (verifyingCache = await importVerifyingKey(k.kid, k.publicJwk));
 }
 
+const DBAT_SEEN = `CREATE TABLE IF NOT EXISTS dbat_seen (sid TEXT PRIMARY KEY, at INTEGER NOT NULL)`;
+
 /** One person's DBAT record (dbat-record.ts DbatRecord), as a Durable Object. */
 export class DbatStore extends DurableObject {
   readonly #record: DbatRecord;
@@ -24,9 +26,15 @@ export class DbatStore extends DurableObject {
     for (const t of DBAT_TABLES) ctx.storage.sql.exec(t);
     // When each sign-in was last proved live here (a page load, or a token in this host's own shell): the cloud's own
     // record, since accounts' sessions are tokens it verifies, with no list of them to ask.
-    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS dbat_seen (sid TEXT PRIMARY KEY, at INTEGER NOT NULL)`);
+    ctx.storage.sql.exec(DBAT_SEEN);
     this.#sql = ctx.storage.sql;
     this.#record = new DbatRecord(ctx.storage.sql);
+  }
+  /** Deletes all of it, so no token is made from it: the account is being deleted (operator.ts). */
+  async wipe(): Promise<void> {
+    await this.ctx.storage.deleteAll();
+    for (const t of DBAT_TABLES) this.#sql.exec(t);
+    this.#sql.exec(DBAT_SEEN);
   }
   open(hash: string, sid: string, now = Date.now()): void {
     this.#record.open(hash, sid, now);

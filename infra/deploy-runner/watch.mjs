@@ -3,7 +3,8 @@
 // ~/.alto-deploy-runner). With no workflow behind the runner, a runner that's down posts nothing, so this says so:
 // the runner not answering, or main's head not live 5 minutes after the watchdog first saw it (and nothing deploying),
 // is a "deploy failed" line on its output, logs/watch.log (install.sh), which nomOS's error sources turn into an error
-// case. Each problem is said once.
+// case. So is a runner that hasn't been main's for an hour ("deploy runner outdated"), whose case the same line after
+// "over: " closes, once install.sh has put main's live. Each problem is said once.
 import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +13,7 @@ const dir = join(homedir(), ".alto-deploy-runner");
 const STATE = join(dir, "watch.json");
 const RUNNER = process.env.ALTO_DEPLOY_RUNNER_URL ?? "http://127.0.0.1:47870";
 const LATE_MS = 5 * 60_000;
+const OUTDATED_MS = 60 * 60_000;
 
 let state = {};
 try {
@@ -51,6 +53,21 @@ if (runner) {
   else if (main) {
     if (state.waiting?.sha !== main) state.waiting = { sha: main, since: now };
     if (now - state.waiting.since > LATE_MS) say(`late ${main}`, `main ${main.slice(0, 8)} isn't live ${Math.round((now - state.waiting.since) / 60_000)} minutes after it was pushed (live: ${runner.deployed?.slice(0, 8) ?? "nothing"}; curl -s localhost:47870)`);
+  }
+}
+// Undefined: a runner from before it said so.
+if (runner?.outdated) {
+  const line = "deploy runner outdated: the running one isn't main's: sh infra/deploy-runner/install.sh from main, while nothing deploys";
+  const log = (words) => console.log(`${new Date().toISOString()} ${words}`);
+  if (runner.outdated.length) {
+    state.outdated ??= { since: now };
+    if (!state.outdated.said && now - state.outdated.since > OUTDATED_MS) {
+      log(`${line} (since ${new Date(state.outdated.since).toISOString()}: ${runner.outdated.join(", ")})`);
+      state.outdated.said = true;
+    }
+  } else {
+    if (state.outdated?.said) log(`over: ${line}`);
+    state.outdated = undefined;
   }
 }
 state.said = [...said].slice(-50);

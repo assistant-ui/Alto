@@ -131,7 +131,7 @@ export interface LoadOptions {
   onUnload?: () => void;
   /**
    * Opens a link the app asks for (alto.openExternal): true when it opened. Default: an https page off this page's
-   * origin, as a new top-level page.
+   * origin, with no name or password in front of its host, as a new top-level page.
    */
   openExternal?: (url: unknown) => boolean;
 }

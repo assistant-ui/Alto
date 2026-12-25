@@ -25,7 +25,7 @@ const HAS: Record<SettingsPane, string[]> = {
   connections: ["GitHub", "Atmosphere", "Servers"],
   notifications: ["This device", "Your devices"],
   permissions: [],
-  accounts: ["Manage accounts", "Add account", "Privacy policy", "Terms"],
+  accounts: ["Manage accounts", "Add account", "Storage", "Privacy policy", "Terms"],
 };
 
 /** A pane, or something in one (`within`, the pane's name). */

@@ -4,7 +4,7 @@
   "description": "Keeps the workspace's files in this browser's storage for the Alto app, names Alto's AI as a language model vendor, and gives the terminal a Linux shell.",
   "publisher": "appos",
   "version": "1.0.0",
-  "engines": { "vscode": "^1.148.0" },
+  "engines": { "vscode": "^1.151.0" },
   "extensionKind": ["web"],
   "browser": "./extension.js",
   "enabledApiProposals": ["fileSearchProvider2", "textSearchProvider2", "ipc"],

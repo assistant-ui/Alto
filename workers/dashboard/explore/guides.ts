@@ -133,7 +133,7 @@ function llms(all: Page[]): string {
     `An agent can use a file whose app serves MCP: connect an MCP client to the file's address plus \`/mcp\` and sign in with OAuth ([What is Alto](${SITE}/explore/docs/what-is-alto.md) says more).`,
     "",
     // True before it is out and after: the page offers it from then on by itself (src/lib/mac-app.ts).
-    `Alto for Mac runs coding agents (Claude Code or Codex) on a person's Mac, with the Alto files they add as its tools. Once it is out, Alto's Agents page, ${SITE}/agents, has it and the steps (the download alone: ${SITE}/desktop/Alto-mac.zip, 404 until then).`,
+    `Alto for Mac runs coding agents (Claude Code or Codex) on a person's Mac, with the Alto files they add as its tools. Once it is out, its page, ${SITE}/mac, has it and the steps (the download alone: ${SITE}/desktop/Alto-mac.zip, 404 until then).`,
     "",
     ...section("Docs", "concepts"),
     ...section("Reference", "api"),

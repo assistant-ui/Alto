@@ -16,6 +16,7 @@ import { APPS, LIVE_FILES, META, done, req, transaction } from "./db";
 import { setHomeView, viewNow, onHomeViewPicked, type HomeView } from "./home-view";
 import { appIcon, changes, isHere, iconOf, join, keepHere, project, sameHome, twins, unmarked, type LocalHome, type Records } from "./home-records";
 import { unpressed } from "./first-open";
+import { say } from "./say";
 import { parseLiveWorkerId } from "./live-workers/model";
 import type { LiveFile } from "./live-files";
 
@@ -481,8 +482,10 @@ export function startHomeSync(): void {
     const ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}/api/cloud/home/watch`);
     socket = { user, ws };
     ws.onmessage = (e) => {
-      const said = JSON.parse(String(e.data)) as { t?: unknown; rev?: unknown };
+      const said = JSON.parse(String(e.data)) as { t?: unknown; rev?: unknown; text?: unknown };
       if (said.t === "home") soon(Number(said.rev), 0);
+      // Alto's own word on what someone just did, from the cloud (workers/cloud/worker.ts Drive say).
+      else if (said.t === "say" && typeof said.text === "string") say(said.text, true);
     };
     // What changed before it was open.
     ws.onopen = () => soon(Infinity);

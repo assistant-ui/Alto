@@ -1,4 +1,4 @@
-# code-3.24.4-bca1b433bc51064a: package version origin aports-commit license (image.ts)
+# code-3.24.4-f90abc20e5a38407: package version origin aports-commit license (image.ts)
 ada-libs 4.0.0-r0 ada 693213746d4f0d607bf3ba6ecb0dc0ad57143ad9 ( Apache-2.0 OR MIT ) AND MPL-2.0
 alpine-baselayout 3.7.2-r1 alpine-baselayout 60a7585bbab2fa0f762504eb617dbca90216e31f GPL-2.0-only
 alpine-baselayout-data 3.7.2-r1 alpine-baselayout 60a7585bbab2fa0f762504eb617dbca90216e31f GPL-2.0-only
@@ -36,7 +36,7 @@ pcre2 10.49-r0 pcre2 3d497cbb3217749c4fb85f90f3b6f7908b0c1f95 BSD-3-Clause
 scanelf 1.3.9-r1 pax-utils c61801eeacb3ffcd9c2025b09e402153bb93fb39 GPL-2.0-only
 simdjson 4.2.4-r0 simdjson a7627d81649ac8d3a81982a1998e0ce9a26ae827 Apache-2.0 OR MIT
 simdutf 9.0.0-r0 simdutf 752189178a5d79d5c1593825b389526f1fd684fd Apache-2.0 OR MIT
-sqlite-libs 3.54.1-r0 sqlite ba70cf544af6e6135d2b830c157ac7fabefad956 blessing
+sqlite-libs 3.54.1-r1 sqlite 89bcb58d7a77890bb005e6d62cb20731fa2c0c02 blessing
 ssl_client 1.37.0-r31 busybox c3ef5d10e6ef6528852c51f0564963e2f8c1be19 GPL-2.0-only
 zlib 1.3.2-r1 zlib 0afa2da0e8c8051c6f8f64a7a388e5a259904245 Zlib
 zstd-libs 1.6.0-r1 zstd 8875de0237da8c118a74218f07ab60adf722e419 BSD-3-Clause OR GPL-2.0-or-later

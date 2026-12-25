@@ -28,12 +28,23 @@ const widgetSays = "widget-says place-self-center text-muted-foreground text-[le
 
 const appLabel = "app-label max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-caption leading-caption [&>.skeleton]:my-[3px] [&>.skeleton]:mx-auto [.home-grid_&]:max-w-full [.home-grid_&]:text-[length:13px] [.home-grid_&]:font-normal [.home-grid_&]:leading-[18px] [.home-grid_.app-widget_&]:justify-self-center";
 
-const widgetCard = "widget-card overflow-hidden rounded-[22px] bg-popover grid min-h-0 shadow-menu text-left [&>.skeleton]:block";
+const widgetCard = "widget-card overflow-hidden rounded-widget bg-popover grid min-h-0 outline outline-tile-edge text-left [&>.skeleton]:block";
 
 
 
 /** An app's cell: its icon over its name; picked, it takes the blue of what is selected. */
-const appIcon = "app-icon [.home-grid>li.is-selected_&]:bg-[color-mix(in_srgb,var(--kit-blue)_14%,transparent)] [.home-grid>li.is-selected_&]:[box-shadow:inset_0_0_0_1px_color-mix(in_srgb,var(--kit-blue)_30%,transparent)] [.dock>li.is-selected_&]:relative [.dock>li.is-selected_&::after]:content-[''] [.dock>li.is-selected_&::after]:absolute [.dock>li.is-selected_&::after]:-inset-[1px] [.dock>li.is-selected_&::after]:rounded-[23%] [.dock>li.is-selected_&::after]:bg-[color-mix(in_srgb,var(--kit-blue)_14%,transparent)] [.dock>li.is-selected_&::after]:[box-shadow:inset_0_0_0_2px_var(--kit-blue)] [.dock>li.is-selected_&::after]:pointer-events-none [.dock>li.is-selected_&::after]:[scale:var(--grow)] [.dock>li.is-selected_&::after]:[translate:var(--shift)_0] [.dock>li.is-selected_&::after]:[transform-origin:50%_100%] [.dock>li.is-selected_&::after]:[transition:scale_140ms_cubic-bezier(0.22,1,0.36,1),translate_140ms_cubic-bezier(0.22,1,0.36,1)] [.dock_&]:w-full [.dock_button&]:gap-0 [.dock_button&]:p-0 flex flex-col items-center gap-2 p-1 rounded-md text-foreground no-underline outline-none [-webkit-touch-callout:none] select-none [-webkit-tap-highlight-color:transparent] [&_.icon-tile]:[transition:transform_0.16s_ease,filter_0.16s_ease,box-shadow_0.16s_ease] [&:hover_.icon-tile]:[filter:brightness(1.04)] [&:active_.icon-tile]:[transform:scale(0.96)] [&:focus-visible_.icon-tile]:[box-shadow:0_0_0_2px_var(--bg),0_0_0_4px_var(--muted)] h-auto w-full border-none [background:none] [font-family:inherit] text-[length:inherit] [font-style:inherit] leading-[inherit] font-normal cursor-pointer [.home-grid_&]:relative [.home-grid_&]:grid [.home-grid_&]:justify-items-center [.home-grid_&]:[align-content:start] [.home-grid_&]:gap-2.5 [.home-grid_&]:h-full [.home-grid_&]:pt-4 [.home-grid_&]:px-2 [.home-grid_&]:pb-3 [.home-grid_&]:rounded-[16px] [&&.app-icon]:[.home-grid_&]:[transition:background-color_80ms_ease-out] [.home-grid_&:is(:hover,_:focus-visible)]:bg-kit-hover [&&.app-icon]:[.home-grid_&:active]:bg-kit-press max-sm:[.home-grid_&]:px-0";
+const appIcon = [
+  "app-icon [.home-grid>li.is-selected_&]:bg-[color-mix(in_srgb,var(--kit-blue)_14%,transparent)] [.home-grid>li.is-selected_&]:[box-shadow:inset_0_0_0_1px_color-mix(in_srgb,var(--kit-blue)_30%,transparent)]",
+  "[.dock>li.is-selected_&::after]:content-[''] [.dock>li.is-selected_&::after]:absolute [.dock>li.is-selected_&::after]:-inset-[1px] [.dock>li.is-selected_&::after]:rounded-[23%] [.dock>li.is-selected_&::after]:bg-[color-mix(in_srgb,var(--kit-blue)_14%,transparent)] [.dock>li.is-selected_&::after]:[box-shadow:inset_0_0_0_2px_var(--kit-blue)] [.dock>li.is-selected_&::after]:pointer-events-none",
+  "[.dock_&]:w-full [.dock_button&]:gap-0 [.dock_button&]:p-0 flex flex-col items-center gap-2 p-1 rounded-md text-foreground no-underline outline-none [-webkit-touch-callout:none] select-none [-webkit-tap-highlight-color:transparent]",
+  "motion-safe:[&_.icon-tile]:[transition:transform_160ms_var(--kit-ease),filter_120ms_var(--kit-ease),box-shadow_120ms_var(--kit-ease)] can-hover:[&:hover_.icon-tile]:[filter:brightness(1.04)] motion-safe:[&:active_.icon-tile]:[transform:scale(0.96)] [&:focus-visible_.icon-tile]:[box-shadow:0_0_0_2px_var(--bg),0_0_0_4px_var(--muted)]",
+  "h-auto w-full border-none [background:none] [font-family:inherit] text-[length:inherit] [font-style:inherit] leading-[inherit] font-normal cursor-pointer",
+  "motion-safe:can-hover:[.home-grid:not(.reordering)_&:not(.app-widget):hover:not(:active)>.icon-tile]:[transform:translateY(-2px)_scale(1.045)]",
+  "[.home-grid_&]:relative [.home-grid_&]:grid [.home-grid_&]:justify-items-center [.home-grid_&]:[align-content:start] [.home-grid_&]:gap-2.5 [.home-grid_&]:h-full [.home-grid_&]:pt-4 [.home-grid_&]:px-2 [.home-grid_&]:pb-3 [.home-grid_&]:rounded-[16px]",
+  "motion-safe:[&&.app-icon]:[.home-grid_&]:[transition:background-color_140ms_var(--kit-ease),box-shadow_140ms_var(--kit-ease)] [.home-grid_&:focus-visible]:bg-kit-hover",
+  "can-hover:[.home-grid:not(.reordering)>li:not(.is-selected)>&:hover:not(:active)]:bg-(color:--kit-glass) can-hover:[.home-grid:not(.reordering)>li:not(.is-selected)>&:hover:not(:active)]:[box-shadow:inset_0_1px_light-dark(#fff,#ffffff26),inset_0_0_0_1px_var(--tile-edge)]",
+  "[&&.app-icon]:[.home-grid_&:active]:bg-kit-press max-sm:[.home-grid_&]:px-0",
+].join(" ");
 
 /** One app on Home: its icon and name, opened by a click; its menu by a right-click or a long press. */
 export interface AppsItem {
@@ -96,7 +107,7 @@ function Tile({ a }: { a: Pick<AppsItem, "name" | "icon" | "appKey" | "folder" |
   const icon = <AppIcon name={a.face ? a.name.replace(/^Ask /, "") : a.name} icon={a.icon} appKey={a.appKey} />;
   return a.file ? (
     // A file on Home: its app's icon, small on a sheet, so it isn't taken for the app beside it.
-    <span className={`${iconTile} file-tile [--sheet:var(--icon,72px)] bg-popover [box-shadow:inset_0_0_0_1px_var(--tile-edge)] [&>.icon-tile]:[--icon:calc(var(--sheet)_*_0.56)] [.dock_li_&>.icon-tile]:w-[56%] [.dock_li_&>.icon-tile]:[scale:none] [.dock_li_&>.icon-tile]:[translate:none]`} aria-hidden>
+    <span className={`${iconTile} file-tile [--sheet:var(--icon,72px)] bg-popover [box-shadow:inset_0_0_0_1px_var(--tile-edge)] [&>.icon-tile]:[--icon:calc(var(--sheet)_*_0.56)] [.dock_li_&>.icon-tile]:w-[56%]`} aria-hidden>
       {icon}
     </span>
   ) : (
@@ -143,6 +154,53 @@ export function useLongPress() {
   };
 }
 
+const dockMotion =
+  typeof matchMedia === "function"
+    ? matchMedia("(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)")
+    : undefined;
+
+/**
+ * Measure the resting cells so moving a button cannot change its distance from the pointer. Growth tapers to
+ * zero two cells away. Each icon makes room on both sides, keeping the divider and running dots aligned.
+ */
+function magnifyDock(e: React.PointerEvent<HTMLUListElement>) {
+  if (e.pointerType !== "mouse" || e.buttons || !dockMotion?.matches) return;
+  const dock = e.currentTarget;
+  const area = dock.closest(".dock-area");
+  const { left, width } = dock.getBoundingClientRect();
+  if (!area || !width || dock.classList.contains("reordering")) return;
+
+  const cells = Array.from(dock.querySelectorAll<HTMLLIElement>(":scope > li"), (cell) => {
+    const rect = cell.getBoundingClientRect();
+    const distance = Math.abs(e.clientX - rect.left - rect.width / 2);
+    const gain = 0.3 * (1 + Math.cos(Math.PI * Math.min(1, distance / (2 * rect.width))));
+    // Only the width includes the gap. The height is the side of the square icon.
+    return { cell, gain, extra: gain * rect.height };
+  });
+
+  const total = cells.reduce((sum, cell) => sum + cell.extra, 0);
+  const room = Math.max(0, area.clientWidth - width);
+  const fit = total > room ? room / total : 1;
+  const spread = total * fit;
+  dock.toggleAttribute("data-magnified", true);
+  dock.style.setProperty("--dock-scale", String(1 + spread / width));
+  dock.style.setProperty(
+    "--light-x",
+    `${(100 * (e.clientX - left + spread / 2)) / (width + spread)}%`,
+  );
+  let shift = -spread / 2;
+  for (const { cell, gain, extra } of cells) {
+    if (cell.classList.contains("dock-end")) cell.style.setProperty("--divider", `${shift}px`);
+    cell.style.setProperty("--shift", `${shift + (extra * fit) / 2}px`);
+    cell.style.setProperty("--grow", String(1 + gain * fit));
+    shift += extra * fit;
+  }
+}
+
+function restDock(e: React.PointerEvent<HTMLUListElement>) {
+  e.currentTarget.removeAttribute("data-magnified");
+}
+
 /**
  * Home's apps, and its dock (`label` "Dock"). Opening an app goes into it, or to its start page for a file-based
  * app (src/lib/files.ts, openApp). With `drag` (useHomeDrag), a drag moves an icon, and a touch held still opens
@@ -161,11 +219,16 @@ export function AppGrid({ items, end = [], className = "", label = "Apps", drag:
   skeleton?: boolean;
 }) {
   const longPress = useLongPress();
-  // In the dock, an icon's name is its Tooltip, at once, 32px above the icon: clear of it as it is grown under the
-  // pointer (19px, the dock's own).
   const dock = className.split(/\s+/).includes("dock");
   return (
-    <ul className={`${appGrid} [--icon:72px] grid-cols-[repeat(auto-fill,minmax(96px,1fr))] gap-[28px_8px] max-sm:[--icon:60px] max-sm:grid-cols-[repeat(4,1fr)] ${className}`.trim()} aria-label={skeleton ? undefined : label} ref={skeleton ? undefined : listRef} inert={skeleton || undefined} aria-hidden={skeleton || undefined}>
+    <ul
+      className={`${appGrid} [--icon:72px] grid-cols-[repeat(auto-fill,minmax(96px,1fr))] gap-[28px_8px] max-sm:[--icon:60px] max-sm:grid-cols-[repeat(4,1fr)] ${className}`.trim()}
+      aria-label={skeleton ? undefined : label}
+      ref={skeleton ? undefined : listRef}
+      {...(dock && !skeleton && { onPointerMove: magnifyDock, onPointerLeave: restDock, onPointerCancel: restDock })}
+      inert={skeleton || undefined}
+      aria-hidden={skeleton || undefined}
+    >
       {[...items, ...end].map((a, at) => {
         // One at the end is not the drag's: it has no data-id, which is how useHomeDrag knows its cells.
         const fixed = at >= items.length;
@@ -176,7 +239,7 @@ export function AppGrid({ items, end = [], className = "", label = "Apps", drag:
         const button = (
           <button
             type="button"
-            className={widget ? `${appIcon} app-widget [.home-grid_&.app-icon]:w-full [.home-grid_&.app-icon]:grid-rows-[minmax(0,1fr)_auto] [.home-grid_&.app-icon]:justify-items-stretch [.home-grid_&.app-icon]:items-stretch [.home-grid_&.app-icon]:[align-content:stretch] [.home-grid_&.app-icon]:pt-2 [.home-grid_&.app-icon]:px-2 [.home-grid_&.app-icon]:pb-3 [&&.app-widget]:[&>.icon-tile]:absolute [&>.icon-tile]:inset-0 [&>.icon-tile]:m-auto [&>.icon-tile]:invisible` : appIcon}
+            className={widget ? `${appIcon} app-widget [.home-grid_&.app-icon]:w-full [.home-grid_&.app-icon]:grid-rows-[minmax(0,1fr)_auto] [.home-grid_&.app-icon]:justify-items-stretch [.home-grid_&.app-icon]:items-stretch [.home-grid_&.app-icon]:[align-content:stretch] [.home-grid_&.app-icon]:pt-2 [.home-grid_&.app-icon]:px-2 [.home-grid_&.app-icon]:pb-3 [.home-grid_&.app-icon]:rounded-[calc(var(--radius-widget)_+_--spacing(2))] [&&.app-widget]:[&>.icon-tile]:absolute [&>.icon-tile]:inset-0 [&>.icon-tile]:m-auto [&>.icon-tile]:invisible` : appIcon}
             aria-label={dock ? a.name : undefined}
             aria-description={[note(a), a.running && "Open"].filter(Boolean).join(", ") || undefined}
             aria-pressed={a.selected || undefined}
@@ -251,7 +314,7 @@ export function AppGrid({ items, end = [], className = "", label = "Apps", drag:
         );
         return (
           <li key={a.key} data-id={fixed ? undefined : a.key} data-widget={widget?.size} className={[fixed && "dock-end [.dock_li+&]:ml-2.5 [.dock_li+&::before]:content-[''] [.dock_li+&::before]:absolute [.dock_li+&::before]:-left-1.5 [.dock_li+&::before]:bottom-[5px] [.dock_li+&::before]:w-px [.dock_li+&::before]:h-9 [.dock_li+&::before]:bg-(color:--dock-line) [.dock_li.dock-end+&]:ml-0 [.dock_li.dock-end+&::before]:content-[none]", a.face && "dock-chat [&_.icon-tile.skeleton]:rounded-[50%]", a.face === "app" && "is-app", a.selected && "is-selected [.home-column_.app-list>&.app-row]:bg-[color-mix(in_srgb,var(--kit-blue)_14%,transparent)] [.home-column_.app-list>&.app-row]:[box-shadow:inset_0_0_0_1px_color-mix(in_srgb,var(--kit-blue)_30%,transparent)] [.app-list>&.app-row]:bg-selected", a.running && "is-running [.dock_&::after]:content-[''] [.dock_&::after]:absolute [.dock_&::after]:left-[calc(50%_-_2px)] [.dock_&::after]:bottom-[calc(var(--dock-pad)_/_-2_-_2px)] [.dock_&::after]:w-1 [.dock_&::after]:h-1 [.dock_li&::after]:rounded-[50%] [.dock_&::after]:bg-ink-secondary", widget && "is-widget"].filter(Boolean).join(" ") || undefined}>
-            {dock ? <Tooltip trigger={button} offset={32} delay={0}>{a.name}</Tooltip> : button}
+            {dock ? <Tooltip trigger={button} offset={8} delay={0}>{a.name}</Tooltip> : button}
           </li>
         );
       })}

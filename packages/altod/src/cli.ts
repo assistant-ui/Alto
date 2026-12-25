@@ -122,6 +122,8 @@ async function main(argv: string[]): Promise<number> {
   const passwordCommand = command === "init" || command === "passwd";
   if (!deviceCommand && !passwordCommand && command !== "start")
     throw new Usage(`Unknown command ${JSON.stringify(command)}.\n\n${USAGE}`);
+  if (values.data === "")
+    throw new Usage("Pass a non-empty path to --data or omit it to use the default folder.");
   const port = Number(values.port);
   if (command === "start" && (!/^\d+$/.test(values.port) || port < 1 || port > 65535))
     throw new Usage(PORT_USAGE);
@@ -168,7 +170,7 @@ async function main(argv: string[]): Promise<number> {
     }
   } else if (passwordCommand) {
     // Check for an owner before asking for input. Even an empty new database would hide an older host.
-    let store = hasDatabase ? openStore(db, command === "init" ? undefined : noOwner) : undefined;
+    let store = hasDatabase ? openStore(db, noOwner) : undefined;
     try {
       const existing = store?.owner();
       if (command === "init" && existing) throw alreadyOwned(existing.name, values.data);

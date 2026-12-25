@@ -115,20 +115,25 @@ export class Blobs {
   readonly #most: number;
   readonly #atomic: (fn: () => void) => void;
   readonly #log: BlobLog;
+  readonly #admit?: (bytes: number, admitted: () => void) => Promise<string | undefined>;
 
   /**
    * `most`: the most room, in bytes, this host gives one LiveWorker when its owner allows it (the cloud: 20 GB; a host
    * that keeps files on its own disk: what its disk allows). Absent, the host gives none past the 1 GB every
    * LiveWorker has. `atomic`: runs its statements as one transaction (Durable Objects: transactionSync); without it,
    * they run one by one. `log`: where Blobs reports trash it couldn't delete (the host's own log, once per sweep).
+   * `admit`: asked before a put that adds `bytes` writes them: why they may not be added (the cloud: its owner's storage
+   * is full), which the put fails `full` with; undefined when they may, and then it called `admitted`, from which on
+   * counted() has them.
    */
-  constructor(runtime: { exec: BlobExec; objects: BlobObjects; now?: () => number; most?: number; atomic?: (fn: () => void) => void; log?: BlobLog }) {
+  constructor(runtime: { exec: BlobExec; objects: BlobObjects; now?: () => number; most?: number; atomic?: (fn: () => void) => void; log?: BlobLog; admit?: (bytes: number, admitted: () => void) => Promise<string | undefined> }) {
     this.#exec = runtime.exec;
     this.#objects = runtime.objects;
     this.#now = runtime.now ?? Date.now;
     this.#most = Math.max(BLOB_LIMITS.totalBytes, runtime.most ?? 0);
     this.#atomic = runtime.atomic ?? ((fn) => fn());
     this.#log = runtime.log ?? (() => {});
+    this.#admit = runtime.admit;
     runtime.exec(`CREATE TABLE IF NOT EXISTS blobs (key TEXT PRIMARY KEY, size INTEGER NOT NULL, type TEXT NOT NULL, parts INTEGER NOT NULL, at INTEGER NOT NULL)`);
     runtime.exec(`CREATE TABLE IF NOT EXISTS blob_room (id INTEGER PRIMARY KEY CHECK (id = 1), bytes INTEGER NOT NULL)`);
     // list() pages in this order.
@@ -161,6 +166,12 @@ export class Blobs {
    * each LiveWorker one Blobs, as #serial needs too.
    */
   #held = { bytes: 0, count: 0 };
+  /** The part of #held.bytes that `admit` let in: a put still waiting for its answer isn't among them. */
+  #admitted = 0;
+  /** Every blob's bytes, those of admitted puts still writing too. */
+  counted(): number {
+    return this.#totals().bytes + this.#admitted;
+  }
 
   // One version per opened key, shared by all its readers. Part names are reused and two replacements can have
   // the same millisecond. Forget the version only after a replacement or deletion commits. An append keeps it.
@@ -329,7 +340,10 @@ export class Blobs {
     const hold = { bytes: Math.max(0, size - (existing?.size ?? 0)), count: existing ? 0 : 1 };
     this.#held.bytes += hold.bytes;
     this.#held.count += hold.count;
+    let admitted = 0;
     try {
+      const no = hold.bytes ? await this.#admit?.(hold.bytes, () => (admitted ||= ((this.#admitted += hold.bytes), hold.bytes))) : undefined;
+      if (no) throw new BlobError("full", no);
       const type = typeof options.type === "string" && TYPE.test(options.type) && options.type.length <= 100 ? options.type : (base?.type ?? "application/octet-stream");
       const part = base ? base.parts : 0;
       // A replace's first part goes beside the one in use: never over a part the row names.
@@ -355,6 +369,7 @@ export class Blobs {
       return { key, size, type, parts: part + 1, at };
     } finally {
       this.#held.bytes -= hold.bytes;
+      this.#admitted -= admitted;
       this.#held.count -= hold.count;
     }
   }

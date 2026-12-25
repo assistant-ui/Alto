@@ -179,6 +179,21 @@ export function loadAccount(force = false): Promise<Account> {
 /** Calls `fn` each time the sign-in is read, until the page goes. */
 export const onAccountChanged = (fn: () => void): void => void listeners.add(fn);
 
+/**
+ * Calls `fn` with the id of whoever is signed in, at once and each time it is another: what somebody before them left
+ * here can go. A sign-in that only ended, and comes back as the same person, changes nothing.
+ */
+export const onPerson = (fn: (user: string) => void): void => {
+  let last: string | undefined;
+  const look = () => {
+    if (account.status !== "signed-in" || account.user.id === last) return;
+    last = account.user.id;
+    fn(last);
+  };
+  look();
+  onAccountChanged(look);
+};
+
 /** Calls `fn` as the sign-in state changes, read here or told by another tab; reads it when nothing has yet. */
 export const onAccount = (fn: () => void) => {
   listeners.add(fn);
@@ -230,9 +245,30 @@ export function signOut() {
   const pushEnded = import("./push").then((m) => m.endPushForSignOut()).catch(() => {});
   // What the account alone has on Home goes with it (home-sync.ts).
   const left = import("./home-sync").then((m) => m.leaveHome()).catch(() => {});
-  void Promise.race([Promise.all([pushEnded, left]), new Promise((r) => setTimeout(r, SIGN_OUT_PUSH_MS))]).then(() => form.submit());
+  // And what was written to agents.
+  try {
+    localStorage.setItem(LEFT, "1");
+  } catch {
+    // Storage off: then there are no drafts either.
+  }
+  const words = forgetLeft().catch(() => {});
+  void Promise.race([Promise.all([pushEnded, left, words]), new Promise((r) => setTimeout(r, SIGN_OUT_PUSH_MS))]).then(() => form.submit());
 }
 const SIGN_OUT_PUSH_MS = 1_500;
+/** A sign-out that hasn't forgotten yet what the person left here: it may be cut off, by a request that holds a lock (agent-commands.ts). */
+const LEFT = "alto-signed-out";
+const forgetLeft = async () => {
+  await (await import("./agent-commands")).forgetWords();
+  localStorage.removeItem(LEFT);
+};
+/** As a page starts: does the rest of a sign-out that was cut off. A sign-in that only ended leaves no mark. */
+export const finishSignOut = (): void => {
+  try {
+    if (localStorage.getItem(LEFT)) void forgetLeft().catch(() => {});
+  } catch {
+    // Storage off: nothing is left.
+  }
+};
 
 // --- Bundles
 
@@ -721,13 +757,16 @@ export async function setMyHandle(handle: string): Promise<string> {
   return next;
 }
 
+/** What the person's files take in the Alto cloud, in bytes, and the most they may (null: no limit; workers/cloud/person-storage.ts). */
+export const myStorage = (): Promise<{ used: number; limit: number | null }> => cloudJson("/storage");
+
 /** What the person published on alto.town, and under which name (workers/cloud/mint.ts). */
 export const publishing = (): Promise<Publishing> => cloudJson("/publish");
 
-/** Publishes for `as` (Publishing `user`) `bytes` (a .wbn) as the app on this device `source` (its did:key): a new app, or its next build. `name`: the public name, the first time. */
-export async function publishApp(as: string, bytes: Uint8Array, source: string, name?: string): Promise<Publishing> {
-  const q = new URLSearchParams({ as, source, ...(name !== undefined ? { name } : {}) });
-  const now = await cloudJson<Publishing>(`/publish?${q}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: bytes as BodyInit });
+/** Publishes for `as` (Publishing `user`) `bytes` (a .wbn) as the next build of `app` (the name in its address), or as a new app, `once` a random number that stays the same when it is sent again: `published` is its DID. `name`: the public name, the first time. */
+export async function publishApp(as: string, bytes: Uint8Array, app: { app: string } | { once: string }, name?: string): Promise<Publishing & { published: string }> {
+  const q = new URLSearchParams({ as, ...app, ...(name !== undefined ? { name } : {}) });
+  const now = await cloudJson<Publishing & { published: string }>(`/publish?${q}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: bytes as BodyInit });
   // A new name is a new handle, which files' addresses start with.
   if (name !== undefined) dropCloudTreeCache();
   return now;

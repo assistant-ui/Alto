@@ -8,6 +8,8 @@ import { AppIcon } from "./AppIcon";
 import { Apps } from "./Apps";
 import { demoPath, demos } from "./Demos";
 import { DocPage, Docs, docIcon, docName, docPath, plainPress, toHeading } from "./Docs";
+import { AltoForMac } from "./AltoForMac";
+import { MAC_TITLE } from "./mac-words";
 import { SearchPreview, type Found } from "./SearchPreview";
 import { docAt, isLegal, pageAt, type PAGES } from "./pages";
 import { LANGUAGES, choose, chosen, detected, setTheme, theme } from "./strings";
@@ -133,7 +135,7 @@ export function Explore({ shell }: { shell?: InShell }) {
     if (!shell) document.documentElement.lang = lang;
   }, [lang, shell]);
   useEffect(() => {
-    document.title = isLegal(page) ? `${legal[page].title} · Alto` : page === "docs" ? `${doc?.title ?? t.docs} · Alto` : "Alto";
+    document.title = isLegal(page) ? `${legal[page].title} · Alto` : page === "docs" ? `${doc?.title ?? t.docs} · Alto` : page === "mac" ? `${MAC_TITLE} · Alto` : "Alto";
     // The shell's other pages don't name the tab.
     return () => void (document.title = "Alto");
   }, [page, doc, t]);
@@ -200,6 +202,8 @@ export function Explore({ shell }: { shell?: InShell }) {
         ) : isLegal(page) ? (
           // In English in every language: the one text there is.
           <article data-deploy-check="legal" className="ex-prose ex-legal" lang="en" dangerouslySetInnerHTML={{ __html: legal[page].html }} />
+        ) : page === "mac" ? (
+          <AltoForMac dark={dark} />
         ) : null}
         <AppSheet open={detailed} onClose={closeDetails} t={t}>
           {detail && <AppDetails app={detail} t={t} added={added(detail)} adding={adding(detail)} add={() => open(detail)} tools={shell?.store?.tools} />}

@@ -16,8 +16,11 @@ export const ROLE_WORD = ROLES.assistant.title.toLowerCase();
 
 /** The event that opens the panel, or closes it (components/Sidebar.tsx). */
 export const TOGGLE_CHAT = "alto:toggle-chat";
+const tellChat = (close: boolean) => void window.dispatchEvent(new CustomEvent(TOGGLE_CHAT, { detail: { close } }));
 /** Opens the assistant's panel, or Alto's chat, or closes it, from anywhere in the shell: the dock's end, the top bar, the key. No message from an app does but the key's (sandbox.ts alto:assistant-key). */
-export const toggleChat = () => void window.dispatchEvent(new Event(TOGGLE_CHAT));
+export const toggleChat = () => tellChat(false);
+/** Closes it if it is open. */
+export const closeChat = () => tellChat(true);
 
 /** ⌘. or Ctrl+., the assistant's key. Shift may be down: some keyboards have the period there. */
 export const isAssistantKey = (e: KeyboardEvent) => e.key === "." && (e.metaKey || e.ctrlKey) && !e.altKey;

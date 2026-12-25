@@ -25,9 +25,8 @@ import { TOOL_DEFS } from "../workers/dashboard/src/lib/tool-defs.ts";
 import { bundleCli } from "./cli-bundle.ts";
 
 /**
- * The biggest upload the relay takes. 128 MiB: the Code app's signed bundle is 106 MiB with Code-OSS's workbench
- * (63 MiB), its extension runner's esbuild (4 MiB, gzipped), its terminal's Linux kernel (5 MiB, gzipped) and its
- * distro image (33 MiB).
+ * The biggest upload the relay takes. 128 MiB: the Code app's signed bundle is 111 MiB, most of it Code-OSS's
+ * workbench and its terminal's Linux image.
  */
 const MAX_UPLOAD = 128 * 1024 * 1024;
 const PUSH_TIMEOUT_MS = 20_000;

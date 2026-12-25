@@ -202,19 +202,24 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   // Slow spots (slow-spots.ts), as alto:perf-report for the shell to file (workers/dashboard/src/lib/perf-reports.ts).
   slowSpots((report) => post({ type: "alto:perf-report", report }));
   // Each press of the person's in this page, for the shell (first-open.ts framePresses): sent with includeUserActivation,
-  // so the browser itself says that it was here. A finger's press counts as it lifts. Not of every key while they type.
+  // so the browser itself says that it was here. A finger's press counts as it lifts. Not of every key while they type, nor
+  // of Ctrl, Cmd or Escape going down: no browser counts that alone, and the key after it, which counts, wouldn't be told.
   let keyTold = -Infinity;
-  const pressed = (e: Event) => {
-    if (!e.isTrusted) return;
-    if (e.type === "keydown") {
-      if (e.timeStamp - keyTold < 1000) return;
-      keyTold = e.timeStamp;
-    }
+  const postPressed = (type: string) => {
     try {
-      window.parent.postMessage({ type: "alto:pressed" }, { targetOrigin: target, includeUserActivation: true } as WindowPostMessageOptions);
+      window.parent.postMessage({ type }, { targetOrigin: target, includeUserActivation: true } as WindowPostMessageOptions);
     } catch {
       // Detached; nothing to do.
     }
+  };
+  const pressed = (e: Event) => {
+    if (!e.isTrusted) return;
+    if (e.type === "keydown") {
+      if (/^(Control|Meta|Shift|Alt|AltGraph|Escape)$/.test((e as KeyboardEvent).key)) return;
+      if (e.timeStamp - keyTold < 1000) return;
+      keyTold = e.timeStamp;
+    }
+    postPressed("alto:pressed");
   };
   for (const type of ["pointerdown", "pointerup", "click", "keydown"]) window.addEventListener(type, pressed, { capture: true, passive: true });
   // ⌘S or Ctrl+S that the app does nothing with is the shell's (alto:save-key): it never opens the browser's own "Save
@@ -248,7 +253,7 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     if (saveKey(e)) e.preventDefault();
     if (e.repeat) return;
     if (assistantKey(e)) comeBack();
-    post({ type: saveKey(e) ? "alto:save-key" : "alto:assistant-key" });
+    postPressed(saveKey(e) ? "alto:save-key" : "alto:assistant-key");
   };
   window.addEventListener(
     "keydown",

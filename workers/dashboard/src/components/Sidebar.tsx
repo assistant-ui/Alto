@@ -43,8 +43,9 @@ export function useSidebar(away: boolean) {
     setPopup(true);
   };
   useEffect(() => {
-    window.addEventListener(TOGGLE_CHAT, toggle);
-    return () => window.removeEventListener(TOGGLE_CHAT, toggle);
+    const heard = (e: Event) => (open || !(e as CustomEvent<{ close: boolean }>).detail.close) && toggle();
+    window.addEventListener(TOGGLE_CHAT, heard);
+    return () => window.removeEventListener(TOGGLE_CHAT, heard);
   });
   const dock = () => {
     if (!open) byPress.current = true;

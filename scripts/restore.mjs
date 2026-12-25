@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Takes one file of Alto Cloud back to an earlier moment. workers/cloud/RESTORE.md is the runbook: read it first.
+//   node scripts/restore.mjs find   <address>                    the app DID and file id of the file at /<handle>/<folders>/<name>
 //   node scripts/restore.mjs run    <app DID> <file id> <time>   shows what it would do, asks, then restores
 //   node scripts/restore.mjs undo   <restore id>                 asks, then takes a restore back
 //   node scripts/restore.mjs finish <restore id>                 goes on with one that broke off
@@ -16,8 +17,14 @@ import { getPlatformProxy } from "wrangler";
 
 const local = process.argv.includes("--local");
 const [what, ...args] = process.argv.slice(2).filter((a) => a !== "--local");
-if (args.length !== { run: 3, undo: 1, finish: 1, cancel: 1 }[what]) {
-  console.error("usage: restore.mjs run <app DID> <file id> <time>, or undo|finish|cancel <restore id>");
+if (args.length !== { find: 1, run: 3, undo: 1, finish: 1, cancel: 1 }[what]) {
+  console.error("usage: restore.mjs find <address>, run <app DID> <file id> <time>, or undo|finish|cancel <restore id>");
+  process.exit(2);
+}
+// As a link from Share has it: did%3Aweb%3A….
+if (what === "run" && /^did%3A/i.test(args[0])) args[0] = decodeURIComponent(args[0]);
+if (what === "run" && !args[0].startsWith("did:")) {
+  console.error("Give the app's DID, such as did:web:alto-os.com:apps:stickies.");
   process.exit(2);
 }
 const at = what === "run" ? Date.parse(args[2]) : undefined;
@@ -50,7 +57,8 @@ try {
     print(done);
     if (done.failed) throw new Error(`Nothing was changed: ${done.failed}`);
   };
-  if (what === "run") {
+  if (what === "find") print(await RESTORE.find(args[0]));
+  else if (what === "run") {
     print(await RESTORE.look(args[0], args[1], at));
     console.log("\nEverything written to this file since then goes.");
     await confirm(`${args[1]} ${new Date(at).toISOString()}`);

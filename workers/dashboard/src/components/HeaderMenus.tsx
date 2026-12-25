@@ -10,7 +10,7 @@ import { grantsOf, requestPermission } from "../lib/permissions";
 import { shownName } from "../lib/shown-name";
 import { earlierHome, restoreEarlier } from "../lib/home-sync";
 import { setHomeView, useHomeView } from "../lib/home-view";
-import { applyUpdate, useInstall, usePwa } from "../lib/pwa";
+import { applyUpdate, usePwa } from "../lib/pwa";
 import { openSettings } from "../lib/sandbox";
 import { Button } from "./Button";
 import { NewAppMenu, useAddMenu } from "./NewApp";
@@ -134,18 +134,15 @@ export function HeaderMenus({ onHome, nav, phone }: { onHome: boolean; nav?: boo
 /**
  * Alto's menu, laid out after aiellie.apps' (apps/apps/src/me.tsx): in one section the accounts the shell is signed in
  * to, the default one checked, Manage accounts (in Settings) and Sign in or Sign out of the Alto Cloud (where it has a
- * sign-in); then Reload to update (while a new version waits), Settings, Agents (signed in), on Home Help, and
- * Install Alto (Chromium's install dialog, or the iOS hint); the
+ * sign-in); then Reload to update (while a new version waits), Settings, Agents (signed in), and on Home Help; the
  * notifications apps sent; and, beside the version, the theme. Help is `onHelp`, the header's, which lets its actions out
- * from under the account's bar. Without it this is the sidebar's (NavSidebar.tsx), which has Agents as a row and Install
- * beside the person: neither is here, and Help, on every page, is a menu beside this one with `help`'s rows and then the
+ * from under the account's bar. Without it this is the sidebar's (NavSidebar.tsx), which has Agents as a row: it isn't here, and Help, on every page, is a menu beside this one with `help`'s rows and then the
  * privacy policy and the terms, which are not at the menu's foot.
  */
 export function AltoMenu({ anchor, side, sideOffset, align = "end", onHome, onClose, onHelp, help = [] }: Pick<ComponentProps<typeof Menu>, "anchor" | "side" | "sideOffset" | "align"> & { onHome: boolean; onClose: () => void; onHelp?: () => void; help?: GooeyAction[] }) {
   const { accounts, cloud, saved } = useAccounts();
   const navigate = useNavigate();
   const { updateReady } = usePwa();
-  const install = useInstall();
   const shown = useSyncExternalStore(onThemeChanged, theme);
   return (
     <Menu label={PRODUCT_NAME} anchor={anchor} side={side} sideOffset={sideOffset} align={align} className="min-w-[min(max(220px,var(--radix-dropdown-menu-trigger-width)),100vw_-_16px)]" onClose={onClose}>
@@ -208,11 +205,6 @@ export function AltoMenu({ anchor, side, sideOffset, align = "end", onHome, onCl
             Terms
           </MenuItem>
         </MenuSub>
-      )}
-      {install && onHelp && (
-        <MenuItem icon="download-01" onClick={install}>
-          Install {PRODUCT_NAME}
-        </MenuItem>
       )}
       <MenuSeparator />
       {cloud.status === "signed-in" && <Notifications open={navigate} />}

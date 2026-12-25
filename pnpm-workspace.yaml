@@ -23,10 +23,14 @@ minimumReleaseAge: 4320
 minimumReleaseAgeExclude:
   # tw-shimmer 0.4.16 (Dec 25 UTC), assistant-ui's own: ShimmerText's band shows whole on a word narrower than it. Can go after Dec 28.
   - "tw-shimmer@0.4.16"
-  # @assistant-ui/pinboard 0.21.7 (Dec 24 UTC), assistant-ui's own: closeIdleAtCapacity, which altod's box slots use. Can go after Dec 27.
-  - "@assistant-ui/pinboard@0.21.7"
+  # @assistant-ui/pinboard 0.21.8 (Dec 25 UTC), assistant-ui's own: a Linux box can't make altod wait or leave it a link. Can go after Dec 28.
+  - "@assistant-ui/pinboard@0.21.8"
   # @assistant-ui/trajectory 0.1.4 and the cmdfold 0.2.3 and unist-util-statepatch 0.1.1 it needs (Dec 24 UTC),
   # assistant-ui's own: /react/tree draws a tree with no converter in its build. Can go after Dec 27.
   - "@assistant-ui/trajectory@0.1.4"
   - "cmdfold@0.2.3"
   - "unist-util-statepatch@0.1.1"
+# unkernel: its 9p server drops O_APPEND when an open creates the file; Code's terminal-fs.ts needs it to append at a
+# file's real end. Its JavaScript only, not the kernel, whose source is kept as it's published (apps/code/linux/source.ts).
+patchedDependencies:
+  unkernel: patches/unkernel.patch

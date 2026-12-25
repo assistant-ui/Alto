@@ -13,7 +13,8 @@
 //           only through Alto's picker (AgentAttachDialog), which lists all the person's live sessions to the person
 //           alone: the app learns only the one they pick (with an id, that one is picked first). Cancel answers null.
 //   list    the person's live sessions with the file open, each with its agent's state on its host.
-//   detach  the file closed in that session, nothing else (a session without it open: nothing to do).
+//   detach  the file closed in that session, and the files opened with it, on either of the person's servers (a session
+//           without it open: nothing to do).
 //   end     only a session started from this file (startedBy), which goes to Trash: "no-session" for one that
 //           isn't among list's (it ended, or isn't the person's), "forbidden" for one of list's it didn't start.
 //   watch   list's sessions as they change: the frame hears `alto:agents` with them all each time they differ, while it
@@ -29,7 +30,9 @@
 import { movedFromOf, type InstalledApp } from "./apps";
 import { authorLine } from "./publisher";
 import { CloudError } from "./cloud";
-import { attachInSession, closeInSession, endSession, listHosts, listSessions, onSessionsChanged, SessionError, startOnHost, type AgentbaseHostView, type SessionBrief, type HostSessionView } from "./agent-sessions";
+import { attachInSession, attachPicked, endSession, listHosts, listSessions, onSessionsChanged, SessionError, startOnHost, type AgentbaseHostView, type SessionBrief, type HostSessionView } from "./agent-sessions";
+import { findLiveWorkerLiveFile, liveFileTitle } from "./live-files";
+import { closeFile, tellLeft } from "./session-pair";
 import { promptQueue } from "./prompt-queue";
 import { firstPartyDids } from "../../app-moves";
 import { shownName } from "./shown-name";
@@ -66,7 +69,7 @@ export interface AgentStartPrompt extends Asker {
   model?: string;
   effort?: string;
   /** Starts the session with what was picked; throws what went wrong, which the sheet shows. */
-  start: (pick: { host: string; provider: string; folder?: string; model?: string; effort?: string }) => Promise<AppAgentSession>;
+  start: (pick: { host: AgentbaseHostView; provider: string; folder?: string; model?: string; effort?: string; asksThere?: boolean }) => Promise<AppAgentSession>;
   /** The sheet's answer: the session it started, or null when the person cancelled. */
   answer: (session: AppAgentSession | null) => void;
 }
@@ -150,6 +153,12 @@ export function appDids(app: Pick<InstalledApp, "bundleId" | "movedFrom" | "form
   return [...new Set([app.bundleId, ...movedFromOf(app), ...firstPartyDids(app.bundleId)])];
 }
 
+/** `file` as a session opens it: by the name the person sees on its tab, when it has one here. */
+async function asOpened(app: InstalledApp, file: AgentsFile) {
+  const tab = await findLiveWorkerLiveFile(app.id, file.lw);
+  return { app: app.bundleId, lw: file.lw, ...(tab ? { name: liveFileTitle(tab, app) } : {}), role: "editor" as const };
+}
+
 /** Whether a session's file is `file`. */
 export const isFile = (f: SessionBrief["files"][number], file: AgentsFile) => !f.kind && f.lw === file.lw && (!file.app || file.app.includes(f.app));
 
@@ -189,8 +198,9 @@ async function sessionCalled(app: InstalledApp, file: AgentsFile, id: string) {
  * session in Alto's picker (`id` picked first). The session joined, or null when they cancel.
  */
 async function attach(app: InstalledApp, file: AgentsFile, id: string | undefined): Promise<AppAgentSession | null> {
-  const join = async (sid: string) => {
-    const view = await attachInSession(sid, { app: app.bundleId, lw: file.lw, role: "editor" });
+  /** `picked`: the person chose it just now. A session Alto says has the file open is joined, and nothing is signed for it. */
+  const join = async (sid: string, picked = false) => {
+    const view = await (picked ? attachPicked : attachInSession)(sid, await asOpened(app, file));
     return asApp(view, seen(view, await listHosts().catch(() => []), file), file);
   };
   const open = id !== undefined && (await sessionCalled(app, file, id));
@@ -202,14 +212,15 @@ async function attach(app: InstalledApp, file: AgentsFile, id: string | undefine
   const picked = known.find((s) => s !== undefined);
   // An id that isn't one of theirs answers as one they ended: the app learns nothing of other people's sessions.
   if (id !== undefined && !picked) throw new CloudError("no-session", "No such session, or it ended.");
-  const [session] = await attachPrompts.ask({ appName: shownName(app.name, app.bundleId), icon: app.icon, appKey: app.key, publisher: authorLine(app), sessions: all, ...(picked ? { picked } : {}), attach: join });
+  const [session] = await attachPrompts.ask({ appName: shownName(app.name, app.bundleId), icon: app.icon, appKey: app.key, publisher: authorLine(app), sessions: all, ...(picked ? { picked } : {}), attach: (sid) => join(sid, true) });
   return session;
 }
 
 /** Alto's sheet for a new session from `file`: the session the person started there, or null. */
 async function askToStart(app: InstalledApp, file: AgentsFile, name: string, brief: string | undefined, wants: Pick<AgentStartPrompt, "provider" | "model" | "effort">): Promise<AppAgentSession | null> {
-  const start: AgentStartPrompt["start"] = async ({ host, folder, ...agent }) => {
-    const made = await startOnHost({ host, ...agent, prompt: brief ?? "", name, ...(folder ? { folder } : {}), open: { app: app.bundleId, lw: file.lw, role: "editor" } });
+  const start: AgentStartPrompt["start"] = async ({ host: known, folder, ...agent }) => {
+    const host = known.id;
+    const made = await startOnHost({ host, known, ...agent, prompt: brief ?? "", name, ...(folder ? { folder } : {}), open: await asOpened(app, file) });
     keepPick({ host, ...(folder ? { folder } : {}) });
     // Its host and state as the person's hosts say them now: just asked to start, it is starting.
     return asApp(made, seen(made, await listHosts().catch(() => []), file), file);
@@ -304,7 +315,11 @@ export async function agentsCall(app: InstalledApp, file: AgentsFile, msg: Recor
       const id = typeof msg.session === "string" ? msg.session : "";
       const view = (await sessionCalled(app, file, id))?.view;
       const open = view?.files.find((f) => isFile(f, file));
-      if (view && open) await closeInSession(undefined, view.id, open.alias);
+      // What stays open on the person's other server they are told, and the app isn't. Its answer doesn't wait for them.
+      if (view && open) {
+        const { left } = await closeFile(undefined, view.id, open);
+        setTimeout(() => tellLeft(left));
+      }
       return {};
     }
     const name = typeof msg.name === "string" && msg.name.trim() ? msg.name.trim().slice(0, NAME_MAX) : shownName(app.name, app.bundleId);

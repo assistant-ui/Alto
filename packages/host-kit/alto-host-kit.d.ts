@@ -235,7 +235,7 @@ type BoxAnswers = {
 /**
  * The binding a host gives a box as BOX_PLATFORM: it answers the box's env.alto calls with `platform`'s. The box is
  * the app's code, so every call is taken as untrusted: only env.alto's calls that `platform` has, with arguments
- * that are JSON, bytes or dates, at most 4 MiB of them. Kit NN: a call and its answer carry bytes as they are. A host
+ * that are JSON, bytes or dates, at most 4 MiB of them. Kit 59: a call and its answer carry bytes as they are. A host
  * whose box runs a main module of its own makes these calls with `ask` from boxModules' box-wire.ts, never by hand.
  */
 export declare function boxPlatform(platform: BoxPlatform): (request: Request) => Promise<Response>;
@@ -296,7 +296,7 @@ export interface LiveWorkerRef {
 export declare const CLOUD: "cloud";
 /** "<host>-<Class>-<key>", as apps see it. */
 export declare function liveWorkerId(ref: LiveWorkerRef): string;
-/** What a host answers (401) to a shell's sign-in it no longer takes. */
+/** Kit 53: What a host answers (401) to a shell's sign-in it no longer takes. */
 export declare const SIGN_IN_ENDED = "invalid_token";
 export declare function parseLiveWorkerId(id: unknown): LiveWorkerRef | undefined;
 /** "<Class>-<key>": an id on a host's own wire, without the host. */
@@ -765,6 +765,8 @@ export type DbatSessionStore = DbatStoreLike & {
 export declare function checkingSessions(store: DbatSessionStore, live: (sid: string) => Promise<boolean>): DbatStoreLike;
 export declare function openBroker(store: (sub: string) => DbatStoreLike, sub: string, sid: string, now?: number): Promise<string>;
 export declare function closeBroker(store: (sub: string) => DbatStoreLike, value: string): Promise<void>;
+/** Kit 54: a refresh cookie's value (`refresh` in a MintResult), read, or undefined for anything else. */
+export declare function parseRefreshCookie(v: string | undefined): { sub: string; family: string; secret: string } | undefined;
 export declare function mintFor(
   store: (sub: string) => DbatStoreLike,
   key: SigningKey,
@@ -892,6 +894,15 @@ export declare const SESSION_APP: "agent-session";
 export declare const SESSION_ID: RegExp;
 /** Kit 52: the alias a session gives a file or connection by its name when none is asked for. */
 export declare function aliasFrom(name: string): string;
+/** Kit 57: what a page sent as setPair's pair; undefined when it is none. */
+export declare function pairOf(v: unknown): { host: string; id: string; as?: string } | null | undefined;
+/** Kit 53: a file another one lists as belonging with it: its id, on whichever host, and the name it goes by there. */
+export interface BesideFile {
+  id: string;
+  name: string;
+}
+/** Kit 53: the files the one behind `post` (its MCP server, as an agent's call that names no session) lists beside itself. Only a proposal. Throws when it doesn't answer. */
+export declare function filesBeside(lw: string, post: (message: unknown, signal: AbortSignal) => Promise<Response>): Promise<BesideFile[]>;
 /** The session's MCP server for clients that read the tool list only once: its URL + this. Same grants and tokens. */
 export declare const SESSION_STATIC_SUFFIX: "/static";
 
@@ -973,10 +984,11 @@ export interface OpenFile {
   own?: true;
   by?: string;
   unasked?: true;
+  with?: string;
   touched?: true;
   aud: string;
   at: number;
-  tools: { name: string; title?: string; description?: string; inputSchema?: unknown; outputSchema?: unknown; annotations?: Record<string, unknown> }[];
+  tools: { name: string; title?: string; description?: string; inputSchema?: unknown; outputSchema?: unknown; annotations?: Record<string, unknown>; _meta?: Record<string, unknown> }[];
   events: { name: string; description?: string; payloadSchema?: unknown }[];
 }
 export interface FileToOpen {
@@ -1059,6 +1071,8 @@ export declare class SessionCore {
       url?: string;
       by?: string;
       own?: true;
+      with?: string;
+      lists?: true;
       readOnly: boolean;
       viewing?: true;
       off: string[];
@@ -1068,10 +1082,12 @@ export declare class SessionCore {
     }[];
     agents: { id: string; name: string; kind: "cimd" | "dcr" | "appos"; device?: string; at: number; used: number | undefined; connected: boolean }[];
   } | null;
-  /** handle: the person's, whom session.file.opened names as who opened it. Kit 52: `suggested`: nobody asked for this alias (aliasFrom made it), so the first free one of it opens: <alias>, <alias>-2, … */
-  openFile(user: string, input: FileToOpen & { suggested?: boolean }, handle?: string): Promise<{ file: OpenFile } | SessionRefusal>;
+  /** handle: the person's, whom session.file.opened names as who opened it. Kit 53: `with`: a file of its app open here, by its id, which lists it: it closes with that one. Kit 52: `suggested`: nobody asked for this alias (aliasFrom made it), so the first free one of it opens: <alias>, <alias>-2, … */
+  openFile(user: string, input: FileToOpen & { suggested?: boolean; with?: string }, handle?: string): Promise<{ file: OpenFile } | SessionRefusal>;
   openConnection(user: string, input: { alias?: string; connection: string }): Promise<{ file: OpenFile } | SessionRefusal>;
+  /** With it go the files opened with it. Kit 55: `unlessLimited`: "limited", and nothing closed, when any of them has switches set. */
   closeFile(user: string, alias: string): boolean;
+  closeFile(user: string, alias: string, unlessLimited: boolean): boolean | "limited";
   /**
    * refresh: its tools are read again first; a refusal when they can't be (it keeps the ones it had). off comes with
    * was, off as the page had it: only the tools that differ change. off without was is refused (409 "old-page"), and
@@ -1080,6 +1096,8 @@ export declare class SessionCore {
   setSwitches(user: string, alias: string, input: SwitchesInput): Promise<boolean | SessionRefusal>;
   rename(user: string, name: string): boolean;
   setAgentsOpen(user: string, on: boolean): boolean;
+  /** Kit 57: the session on another of the person's servers that goes with this one ("cloud" or a host's name), or none. Only for their own Alto, never a CLI. */
+  setPair(user: string, pair: { host: string; id: string; as?: string } | null): boolean;
   /** Pinned to Alto's top bar, or not. */
   setPinned(user: string, on: boolean): boolean;
   log(user: string, before?: number, after?: number): CallRow[] | null;

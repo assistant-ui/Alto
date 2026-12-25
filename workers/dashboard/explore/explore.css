@@ -957,3 +957,111 @@ body {
     padding: var(--space-24) var(--space-20, 20px) var(--space-32);
   }
 }
+/* Alto for Mac (AltoForMac.tsx): its icon, name and words, the download, and its window under them. */
+.mac {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: var(--space-48) var(--space-32);
+  text-align: center;
+  font-size: 15px;
+  line-height: 24px;
+}
+.mac p {
+  margin: 0;
+}
+.mac-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 480px;
+}
+.mac-icon {
+  width: 88px;
+  height: 88px;
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px #0000000f, 0 2px 4px #0000000a, 0 8px 24px #00000014;
+}
+.mac-head h1 {
+  margin: var(--space-24) 0 var(--space-8);
+  font-size: 32px;
+  line-height: 40px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+.mac-head p {
+  color: var(--ink-muted);
+  text-wrap: balance;
+}
+.mac-get {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-12);
+  min-height: 84px;
+  margin: var(--space-32) 0 !important;
+}
+.mac-download {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  height: 48px;
+  padding: 0 28px 0 24px;
+  border-radius: 24px;
+  background: var(--solid);
+  color: var(--on-solid);
+  font-size: 16px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: background-color 150ms ease-in-out;
+}
+.mac-download:hover {
+  background: var(--ink);
+}
+.mac-download:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.mac-needs,
+.mac-note {
+  color: var(--ink-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+.mac-steps {
+  margin: var(--space-12) 0 0;
+  padding-inline-start: var(--space-24);
+  text-align: start;
+}
+.mac-steps li + li {
+  margin-top: var(--space-4);
+}
+.mac-window {
+  display: block;
+  width: 100%;
+  height: auto;
+  filter: drop-shadow(0 0 1px #00000059) drop-shadow(0 16px 32px #00000029);
+}
+[data-theme="dark"] .mac-window {
+  filter: drop-shadow(0 0 1px #ffffff73) drop-shadow(0 16px 32px #00000080);
+}
+.mac-note {
+  max-width: 480px;
+  margin-top: var(--space-32) !important;
+  text-wrap: balance;
+}
+@media (max-width: 760px) {
+  .mac {
+    padding: var(--space-32) var(--space-16);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mac-download {
+    transition: none;
+  }
+}

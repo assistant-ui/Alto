@@ -200,14 +200,36 @@ function makeOAuth(state, later) {
     if (error) drop("error:" + keyOf(def));
     return { status: "signed-out", own: client.own, ...(typeof error === "string" ? { error } : {}) };
   };
+  const revoke = async (url, t) => {
+    try {
+      const res = await fetch(url, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: t.refresh ?? t.access }) });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  };
   const signOut = async (def) => {
     const t = await get("tokens:" + keyOf(def));
     drop("tokens:" + keyOf(def));
     drop("error:" + keyOf(def));
-    if (t && def.revoke) {
-      try {
-        await fetch(def.revoke, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: t.refresh ?? t.access }) });
-      } catch {}
+    if (t && def.revoke) await revoke(def.revoke, t);
+  };
+  // Every sign-in of the file, which is being deleted: no app names them, so each is ended where its row says. A row from
+  // before it did (Dec 22, 2026), and not refreshed since, is Google's: no other app signed in then. A row goes only once
+  // its provider said it ended the sign-in: when the deletion stops and is tried again, the rest is tried again too, and
+  // counted. One that can't be read, or says nowhere to end it, counts as not ended.
+  const signOutAll = async () => {
+    let ended = 0, failed = 0, name = "";
+    for (;;) {
+      // Always one row, null after the last: a read that fails throws, so nobody takes it for no more rows.
+      name = own(call("one", exec("SELECT (SELECT name FROM _alto_oauth WHERE name LIKE 'tokens:%' AND name > ? ORDER BY name LIMIT 1) AS name", name), "one", []), "name");
+      if (name === null) return { ended, failed };
+      const t = await get(name);
+      const url = t && (t.revoke ?? (t.token === "https://oauth2.googleapis.com/token" ? "https://oauth2.googleapis.com/revoke" : undefined));
+      if (url && (await revoke(url, t))) {
+        drop(name);
+        ended++;
+      } else failed++;
     }
   };
   const ops = {
@@ -254,6 +276,7 @@ function makeOAuth(state, later) {
         ...(typeof answer.expires_in === "number" ? { expires: Date.now() + answer.expires_in * 1000 } : {}),
         client: client.id,
         token: def.token,
+        ...(def.revoke ? { revoke: def.revoke } : {}),
         scopes: def.scopes,
       });
       drop("error:" + keyOf(def));
@@ -286,7 +309,7 @@ function makeOAuth(state, later) {
           throw new ERROR("oauth: the provider's token endpoint refused a refresh (" + (typeof answer.error === "string" ? answer.error.slice(0, 64) : "error") + ").");
         }
         if (typeof answer.access_token !== "string") throw new ERROR("oauth: the provider's token endpoint gave no access token.");
-        await put("tokens:" + k, { ...t, access: answer.access_token, ...(typeof answer.refresh_token === "string" ? { refresh: answer.refresh_token } : {}), ...(typeof answer.expires_in === "number" ? { expires: Date.now() + answer.expires_in * 1000 } : {}) });
+        await put("tokens:" + k, { ...t, ...(def.revoke ? { revoke: def.revoke } : {}), access: answer.access_token, ...(typeof answer.refresh_token === "string" ? { refresh: answer.refresh_token } : {}), ...(typeof answer.expires_in === "number" ? { expires: Date.now() + answer.expires_in * 1000 } : {}) });
         return answer.access_token;
       })();
       refreshing.set(k, p);
@@ -296,7 +319,7 @@ function makeOAuth(state, later) {
   };
   return {
     // A finish carries no definition: the flow kept the one it started with.
-    op: (op, def, input) => (ops[op] ? ops[op](op === "finish" ? undefined : checked(def), input) : { error: "bad-op" }),
+    op: (op, def, input) => (op === "sign-out-all" ? signOutAll() : ops[op] ? ops[op](op === "finish" ? undefined : checked(def), input) : { error: "bad-op" }),
     client: (def) => {
       checked(def);
       return freeze({ token: () => token(def) });
@@ -311,6 +334,8 @@ function makeOAuth(state, later) {
 // SELECT), or a whole storage.transaction(), checked as it ends.
 const STORAGE_BYTES = __STORAGE_BYTES__;
 const STORAGE_FULL = "storage-full: This live file is over its " + ((STORAGE_BYTES / 1048576) | 0) + " MB storage quota. Remove something from it first.";
+// How big the file may grow while its owner's storage is full (person-storage.ts): small ones still can.
+const SMALL_BYTES = 1048576;
 
 /**
  * A stand-in for one of the runtime's objects (ctx, storage, sql, kv, a transaction): each of its methods and accessors,
@@ -414,16 +439,37 @@ function readCursor(cursor) {
 }
 
 /**
+ * Has Alto say it to the person whose call it is, in its own words (AppRunner platformRefused): the app may have none
+ * for it. A call of nobody Alto knows (a visitor of a file open to the web, a webhook) says nothing: a stranger must not
+ * reach its owner so. A schedule runs as the owner, who gets one notice until a write like it is saved again: nobody else would know.
+ */
+function sayFull(state, what, attachment = false) {
+  const p = state.platform;
+  const store = current();
+  const user = store ? own(store, "user") : undefined;
+  if (user && p && typeof p.refused === "function") p.refused(what, user, own(store, "scheduled") !== undefined, attachment).catch(() => {});
+}
+/**
  * The ctx the app's class gets: ctx with storage as a sealed, capped stand-in (seal), so the app never holds the real
- * storage, and so can't write around the quota (quota(): its bytes now). ctx.facets is left out: a facet's own facets
+ * storage, and so can't write around the quota (quota(): its bytes now; full(): why it may not grow at all past SMALL_BYTES, if so;
+ * refused(what): hears each write that was, the file's or its owner's storage being full). ctx.facets is left out: a facet's own facets
  * would be storage of their own, outside it.
  */
-function sealCtx(ctx, acceptWebSocket, quota) {
+function sealCtx(ctx, acceptWebSocket, quota, full, refused) {
   const storage = ctx.storage;
   const sql = storage.sql;
   const size = sizeReader(sql);
   const check = (before) => {
-    if (size() > quota() && size() > before) throw new ERROR(STORAGE_FULL);
+    if (size() <= before) return;
+    if (size() > quota()) {
+      refused("file");
+      throw new ERROR(STORAGE_FULL);
+    }
+    const why = full();
+    if (why && size() > SMALL_BYTES) {
+      refused("owner");
+      throw new ERROR("storage-full: " + why);
+    }
   };
   const transactionSync = storage.transactionSync;
   const transaction = storage.transaction;
@@ -701,6 +747,7 @@ function makeFiles(platform) {
 
 // Every platform call RUNTIME makes, p.<name>, is in packages/host-kit/box-wire.ts PLATFORM_CALLS, or a boxed LiveWorker
 // never gets it. fileFetch isn't: its answer is a Response, which a box's JSON can't carry, so env.alto.files is the cloud's alone.
+// Nor are changed (#wrote) and refused (sayFull), what the cloud's supervisor alone hears.
 function makeAlto(state) {
   const platform = () => {
     if (!state.platform) throw new Error("env.alto is ready once the first request arrives, not in the constructor.");
@@ -873,7 +920,12 @@ function makeAlto(state) {
           }
           const buf = bytesOf(bytes);
           if (!buf) throw new Error("blobs.put(key, bytes): bytes is an ArrayBuffer or a Uint8Array.");
-          return p.blobPut(key, buf, options ?? {});
+          try {
+            return await p.blobPut(key, buf, options ?? {});
+          } catch (e) {
+            if (e instanceof Error && e.message.startsWith("full: ")) sayFull(state, e.message.startsWith("full: The Alto storage") ? "owner" : "file", true);
+            throw e;
+          }
         },
         head: async (key) => (typeof key === "string" ? p.blobHead(key) : null),
         async get(key) {
@@ -1174,7 +1226,7 @@ function wrap(Base, name) {
         const room = own(ctx.props, "room");
         state.room = typeof room === "number" && DATE_NOW() - own(ctx.props, "at") < ROOM_MS ? room : 0;
         state.upgrades = 0;
-        sealed = sealCtx(ctx, accept, () => state.room || STORAGE_BYTES);
+        sealed = sealCtx(ctx, accept, () => state.room || STORAGE_BYTES, () => (state.room ? undefined : state.full), (what) => sayFull(state, what));
       } else {
         // A host without a quota (app-stub, a host-kit host that sets none) still seals storage, for its rewind alone.
         const storage = seal(read(REAL.storage, ctx, "storage"), { ...NO_REWIND, ...NO_ALARM }, forward);
@@ -1368,9 +1420,14 @@ function wrap(Base, name) {
       if (!this.#state.upgrades) this.#state.room = 0;
       this.#state.platform = platform;
       this.#state.info = info;
+      this.#state.full = own(info, "full");
       this.#state.asked = DATE_NOW();
       this.#state.attached?.();
       return true;
+    }
+    // Why the file may not grow past SMALL_BYTES now (its owner's storage is full), or undefined once it may again.
+    __altoFull(why) {
+      this.#state.full = why;
     }
     async fetch(request) {
       if (this.#unattached()) return new Response(UNATTACHED, { status: 503, headers: { [UNATTACHED_HEADER]: "1" } });

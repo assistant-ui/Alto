@@ -1,4 +1,6 @@
 import { randomId } from "./b64";
+import { typedSegments } from "../dashboard/src/lib/address";
+import { cleanHandle } from "../dashboard/src/lib/handles";
 import { fileName } from "../dashboard/src/lib/shown-name";
 import { parseLiveWorkerId, type LiveWorkerRef } from "../dashboard/src/lib/live-workers/model";
 // A person's file tree on this host: their folders, and the name and
@@ -365,15 +367,6 @@ export class Tree {
   }
 
   /**
-   * The file a path names, with nothing under it: locate's answer when no segment is left over, so a page's path and
-   * an agent's address name the same file.
-   */
-  resolve(segments: string[]): { app: string; id: string } | undefined {
-    const hit = this.locate(segments);
-    return hit && hit.rest.length === 0 ? { app: hit.app, id: hit.id } : undefined;
-  }
-
-  /**
    * The file a URL path reaches, and what is under it: folders' names lead to the first segment that names a file
    * (as it is, or without its extension), and the segments after it are a path inside that file ("…/plan/mcp",
    * "…/plan.git/info/refs"). Files and folders share a folder's names, so there is one answer. Undefined when the
@@ -415,4 +408,22 @@ export async function fileAt(exports: any, handle: string, segments: string[]): 
   const hit: FileAt["hit"] | null = owner ? await exports.Drive.getByName(owner).locate(segments) : null;
   const ref = hit ? parseLiveWorkerId(hit.id) : undefined;
   return owner && hit && ref ? { owner, hit, ref } : undefined;
+}
+
+/**
+ * The file an address names, with nothing under it: its URL, its path or its names as somebody typed them
+ * (typedSegments). Undefined when it names none. Whoever asks must still be allowed to open it, and to hear its name: the
+ * caller checks.
+ */
+export async function fileAtAddress(exports: any, address: string): Promise<FileAt | undefined> {
+  const segments = typedSegments(address);
+  if (!segments || segments.length < 2 || segments.length > 66) return undefined;
+  let handle: string;
+  try {
+    handle = cleanHandle(segments[0]);
+  } catch {
+    return undefined;
+  }
+  const at = await fileAt(exports, handle, segments.slice(1));
+  return at?.hit.rest.length ? undefined : at;
 }

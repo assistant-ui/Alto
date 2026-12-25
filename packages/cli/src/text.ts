@@ -1,10 +1,11 @@
-// A copy of assistant-ui/board packages/cli/src/text.ts at 67a5e37a013e565fe6685d819126d3165e07e692: change it there, then pnpm -C packages/cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/text.ts at 46e5a595c0d3a053e316c5e72028081c5f8698a0: change it there, then pnpm -C packages/cli sync:board.
 /** How the CLI prints a board: one line per task, a task with its steps, an event as one short sentence. */
 // ".ts", as in every file here but the tests (node-loads.test.ts): the board app loads this file as it is under Node
 // too (apps/board/src/actor/cli.ts, `board dev-server`); tsc writes ".js" (tsconfig rewriteRelativeImportExtensions).
 import { cmd } from "./edition.ts";
 import { Usage } from "./args.ts";
 import { when } from "./when.ts";
+import { clipPasted, mended } from "./pasted.ts";
 import { DANGLING_MS, isOffline, type Agent, type BosunCondition, type BosunState, type DocumentResponse, type BoardEvent, type By, type LogEntry, type Message, type MessageMode, type Run, type Step, type Task, type TaskRow } from "./protocol.ts";
 
 /** The mark after a recommended option where options are listed, and a text without it (the board's own: board-engine's board.ts). */
@@ -17,9 +18,10 @@ export const unmarked = (text: string): string => {
 /** The board's Inbox: the conversation that is no task's. */
 export const INBOX = "INBOX";
 
+/** A text on one line, cut to `max` characters and "…" (what was pasted in it stays marked whole: pasted.ts). */
 export const clip = (text: string, max: number) => {
   const line = text.replace(/\s+/g, " ").trim();
-  return line.length <= max ? line : `${line.slice(0, Math.max(0, max - 1))}…`;
+  return clipPasted(line, Math.max(1, max));
 };
 
 export const stepText = (step: Pick<Step, "data" | "type">): string => {
@@ -296,7 +298,7 @@ export function taskDetail(task: Task, log: LogEntry[], doc: DocumentResponse, n
     if (typeof data.link === "string" && data.link) lines.push(`       link: ${data.link}`);
     if (step.after?.length) lines.push(`       after: ${step.after.map((ref) => { const i = task.steps.findIndex((s) => s.id === ref); return i >= 0 ? `step ${i + 1}` : ref; }).join(", ")}`);
     // A person's answer keeps its words on the step (`data.answer`), not in the outcome's note (#135).
-    if (step.state === "outcome" && step.outcome) lines.push(`       outcome (${endingName(step.outcome.kind)}) from ${byText(doc, step.outcome.by)}: ${step.outcome.note ?? (step.data as { answer?: { text?: string } }).answer?.text ?? ""}`, `       handle it, then: ${cmd("step")} done ${task.key} ${index + 1} --result '<what you did with it>'`);
+    if (step.state === "outcome" && step.outcome) lines.push(`       outcome (${endingName(step.outcome.kind)}) from ${byText(doc, step.outcome.by)}: ${mended(step.outcome.note ?? (step.data as { answer?: { text?: string } }).answer?.text ?? "")}`, `       handle it, then: ${cmd("step")} done ${task.key} ${index + 1} --result '<what you did with it>'`);
     // The message that carried a person's answer (theirs in the conversation, AUI-83): where to read it in context.
     const answered = (step.data as { answer?: { message?: string; messageId?: string } }).answer;
     const carried = answered?.message ?? answered?.messageId;
@@ -480,7 +482,7 @@ function messageBrief(base: Omit<Brief, "text">, data: Record<string, any>, name
   const by = m.by ?? "board";
   const author = names.by(by);
   const full = typeof m.text === "string" ? m.text : "";
-  const clipped = full.length > MESSAGE_TEXT ? `${full.slice(0, MESSAGE_TEXT - 1)}…` : full;
+  const clipped = clipPasted(full, MESSAGE_TEXT);
   // Speech, transcribed: the agent reads it as such (a word that makes no sense was likely misheard).
   const spoken = m.dictated ? `${DICTATED} ${clipped}` : clipped;
   // What it answers, quoted (the agent's own messages aren't on its lane), and its files: read before answering.
@@ -643,7 +645,7 @@ function briefOf(event: BoardEvent, board: string, names: Names, context?: Messa
         // Checked (AUI-465): the outcome as the step the CLI verified has it, and the owner's words as their device signed
         // them (`answer`), never the event's own copy.
         const outcome = (context?.outcome ?? data.outcome) as { kind?: string; note?: string; by?: By } | undefined;
-        const said = context?.answer?.said ?? outcome?.note ?? step?.answer ?? outcome?.kind ?? "";
+        const said = mended(context?.answer?.said ?? outcome?.note ?? step?.answer ?? outcome?.kind ?? "");
         const on = step ? `${key} step ${step.n} “${clip(step.title, 140)}”` : key;
         const n = step?.n ?? "N";
         if (typeof data.handled === "string") return { ...base, ...(step && { step: step.n, asked: clip(step.title, 200) }), text: clip(`An outcome came in on ${on} and closed its step: ${data.handled}. Nothing to handle; carry on with the task.`, 400), next: `${cmd("show")} ${key}` };

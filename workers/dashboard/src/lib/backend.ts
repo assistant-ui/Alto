@@ -816,7 +816,7 @@ async function accessOf(res: Response, path: string): Promise<Access | undefined
  * (an update can replace the bundle while it runs). `onAccess` hears what
  * each call found about the person's access. `cap`: the frame of a file another
  * app shows (alto.embedFile), whose every call runs as a viewer at most
- * (ROLE_CAP_HEADER). `pressed` settles at the person's first press in an app a link brought (first-open.ts): a new file,
+ * (ROLE_CAP_HEADER). `started` waits for the person's first press in an app a link brought (sandbox.ts): a new file,
  * and a call to its server when its build lists hosts, wait for it. Returns a cleanup.
  */
 export function serveBackend(
@@ -826,7 +826,7 @@ export function serveBackend(
   onAccess?: (access: Access) => void,
   onShareCall?: (liveWorker: string) => void,
   cap?: "viewer",
-  pressed: Promise<void> = Promise.resolve(),
+  started: () => Promise<void> = () => Promise.resolve(),
 ): () => void {
   const aborts = new Map<number, AbortController>();
   const sockets = new Map<number, WebSocket>();
@@ -856,7 +856,7 @@ export function serveBackend(
         res = jsonError(413, "too-big", "Request bodies are capped at 1 MB.");
       } else {
         const making = method === "POST" && /^\/actors\//.test(path);
-        if (making || (path.startsWith("/server/") && (await current()).network)) await pressed;
+        if (making || (path.startsWith("/server/") && (await current()).network)) await started();
         abort.signal.throwIfAborted();
         const app = await current();
         const headers = new Headers();

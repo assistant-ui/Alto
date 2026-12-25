@@ -212,6 +212,15 @@ function namedAs(unsigned: Uint8Array, primaryPath: string, did: string): Uint8A
   return rewritten(unsigned, (p, b) => (pages.has(p) ? linked : b), [manifest]);
 }
 
+/** `bytes` as an unsigned Alto bundle with its manifest's Alto fields as `edit` makes them; one with no manifest as it is. */
+export function withFields(bytes: Uint8Array, edit: (fields: Record<string, unknown>) => Record<string, unknown>): Uint8Array {
+  const unsigned = toAppBundle(bytes);
+  const found = findManifestAt(wbnText(readWbn(unsigned)), parseAppHead(unsigned).primaryPath);
+  if (!found) return unsigned;
+  const json = new TextEncoder().encode(`${JSON.stringify(withPlatformFields(found.manifest, edit({ ...platformFields(found.manifest) })), null, 2)}\n`);
+  return rewritten(unsigned, (path, b) => (path === found.path ? json : b));
+}
+
 /** `bytes` as an unsigned Alto bundle whose manifest names `did` (alto.did), whatever it named before. */
 export function namedBundle(bytes: Uint8Array, did: string): Uint8Array {
   const unsigned = toAppBundle(bytes);

@@ -67,7 +67,7 @@ export function page(status: number, body: string, title = "Alto"): Response {
   p { margin: 0; text-wrap: balance; }
   .small { font-size: 12px; line-height: 16px; }
   nav { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 4px; }
-  form { display: contents; }
+  form:not([hidden]) { display: contents; }
   a, button { display: inline-flex; align-items: center; height: 36px; padding: 0 14px; border: 0; border-radius: 999px; background: none; box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); font: inherit; text-decoration: none; cursor: pointer; }
   a:hover, a:focus-visible, button:hover, button:focus-visible { background: var(--hover); outline: 0; }
   a.primary { background: var(--ink); box-shadow: none; color: var(--ground); }

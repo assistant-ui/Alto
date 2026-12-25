@@ -54,13 +54,16 @@
 // browser, whichever that is, so its page says "your browser", and has no Sign in here: Google refuses inside an app.
 //
 // Its /open carries `back` too: a port of this computer's own and a path nobody can guess, where the app listens for as
-// long as the hand-off lives (its src/comes-back.ts). The browser keeps it beside its secret, and its last page posts it to
-// http://127.0.0.1:<port>/<path> by itself, as a form: an address would show it to anything that reads addresses. The
-// app takes it from this origin only. The page shows the code to copy after a few seconds, in case nothing took
-// it. The rule for `back` is the server's (BACK): only ever this computer, never an address someone names. A program on
-// the person's own computer could send them an /open link of its own with a `back` it listens at, and would be signed in
-// after their Continue, as a program that owns an alto:// scheme would: that is why /open says to continue only after
-// a tap in the app. A link from another computer gains nothing: the code goes to the computer of whoever continues.
+// long as the hand-off lives (its src/comes-back.ts). The browser keeps it beside its secret, and its last page goes to
+// http://127.0.0.1:<port>/<path>?code=… by itself when the app's link says go=link. (The code is worth nothing without
+// the app's secret and flow cookies, and is taken once.) Without go=link, from the first app, it posts the code there
+// as a form, which Safari warns about before sending, so there it doesn't. The app takes it from this origin only. The
+// page shows the code to copy after a few seconds, or when the person comes back to it, in case nothing took it; where
+// it sends nothing, at once. The rule for `back` is the server's (BACK): only ever this computer, never an address
+// someone names. A program on the person's own computer could send them an /open link of its own with a `back` it
+// listens at, and would be signed in after their Continue, as a program that owns an alto:// scheme would: that is why
+// /open says to continue only after a tap in the app. A link from another computer gains nothing: the code goes to the
+// computer of whoever continues.
 //
 // Each step is logged ({src: "alto", event: "handoff", step, h}, h a hash of the hand-off's name, never the name), so
 // a hand-off that stops shows where.
@@ -117,8 +120,13 @@ function backOf(value: string | null | undefined): string | undefined {
   const port = Number(BACK.exec(value ?? "")?.[1]);
   return port >= 1024 && port <= 65535 ? value! : undefined;
 }
+/** The hand-off's `back` from Safari's `ok` cookie, and whether the app takes the code as a link. */
+function backIn(value: string | null | undefined): { back?: string; link: boolean } {
+  const [, , port, path, go] = (value ?? "").split(".");
+  return { back: backOf(`${port}.${path}`), link: go === "link" };
+}
 const backUrl = (back: string) => `http://127.0.0.1:${back.replace(".", "/")}`;
-/** On the page whose form goes to the app: where, for the policy worker.ts gives the page. It leaves with the answer nowhere. */
+/** On the page that goes to the app: where, for the policy worker.ts gives the page. It leaves with the answer nowhere. */
 export const FORM_TO = "x-alto-form-to";
 
 /** What a hand-off was started with: accounts' page for the flow, its state, where the app goes after, whether the app is a native one, and whether it is Alto Desktop, whose browser may be any. */
@@ -126,7 +134,7 @@ type Started = { authorize: string; state: string; back: string; native?: true; 
 
 /**
  * The app's cookies (`wait`: its hand-off's name and secret; `pending`: one waits, for the pages' scripts, naming
- * none) and Safari's (`ok`: the name of the hand-off its person continued, its secret and, for Alto Desktop, its `back`).
+ * none) and Safari's (`ok`: the name of the hand-off its person continued, its secret and, for Alto Desktop, its `back` and `go`).
  */
 type Kind = "wait" | "pending" | "ok";
 function cookieName(request: Request, kind: Kind): string {
@@ -182,25 +190,30 @@ async function started(store: HandoffStore, id: string | null | undefined): Prom
 }
 
 /** Safari's first page: only for someone who just tapped Sign in in the app. */
-function askContinue(id: string, takes?: string, back?: string): Response {
+function askContinue(id: string, takes?: string, back?: string, link = false): Response {
   return noStore(
     page(
       200,
       `<p>${back ? "A program on this computer wants to sign in as you." : "Sign in to the Alto app on this device."}${takes ? ` ${escape(takes)}` : ""}</p>
 <p>Only continue if you just ${back ? "pressed Log in in the Alto app" : "tapped Sign in in the Alto app"}. If you didn't, close this page.</p>
-<form method="post" action="${HANDOFF}/open?h=${id}${back ? `&amp;back=${back}` : ""}"><nav><button>Continue</button></nav></form>`,
+<form method="post" action="${HANDOFF}/open?h=${id}${back ? `&amp;back=${back}${link ? "&amp;go=link" : ""}` : ""}"><nav><button>Continue</button></nav></form>`,
     ),
   );
 }
 
-/** Safari's last page: the code to paste in the app. With `back` it goes there first (explore/handoff.ts), and shows the code when nothing took it. */
-function showCode(code: string, back?: string): Response {
+/** Safari's last page: the code to paste in the app. With `back` it goes there first, except in Safari for an app that takes only the form (explore/handoff.ts), and shows the code when nothing took it. */
+function showCode(code: string, back?: string, link = false): Response {
+  const going = !back
+    ? ""
+    : link
+      ? `<p id="back" data-to="${backUrl(back)}?code=${code}" hidden>Going back to Alto… If it doesn't open, come back to this page and copy the code.</p>\n`
+      : `<form id="back" method="post" action="${backUrl(back)}" hidden><input type="hidden" name="code" value="${code}">Going back to Alto…</form>\n`;
   const res = noStore(
     page(
       200,
-      `${back ? `<form id="back" method="post" action="${backUrl(back)}" hidden><input type="hidden" name="code" value="${code}">Going back to Alto…</form>\n` : ""}<div id="show">
+      `${going}<div id="show">
 <p>Copy this code, go back to the Alto app and paste it there.</p>
-<p id="code" style="${CODE_STYLE}">${grouped(code)}</p>
+<p id="code" style="${CODE_STYLE}${back ? "; font-size: 22px; line-height: 30px; margin: 8px 0" : ""}">${grouped(code)}</p>
 <nav><button type="button" id="copy">Copy</button></nav>
 <p>Never share this code with anyone: it signs the Alto app in as you.</p>
 </div>
@@ -220,7 +233,7 @@ function askCode(request: Request, id: string, h: Started, status = 200, left?: 
   return noStore(
     page(
       status,
-      `<p>Sign in with ${browser}, where you're already signed in. ${h.desktop ? "You then come back here signed in. If not, copy the code it shows and paste it here." : "Then copy the code it shows and paste it here."}</p>
+      `<p>Sign in with ${browser}, where you're already signed in. ${h.desktop ? "You come back here signed in, or your browser shows a code to paste here." : "Then copy the code it shows and paste it here."}</p>
 ${wrong}<form method="post" action="${HANDOFF}" style="display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%">
 <input id="code" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Paste the code" aria-label="Code from ${browser}" style="box-sizing: border-box; width: 100%; height: 44px; padding: 0 12px; border: 0; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line); background: none; text-align: center; ${CODE_STYLE}">
 <nav><button type="button" id="paste" hidden>Paste</button><button>Sign in</button></nav>
@@ -317,10 +330,11 @@ export async function handoffRoute(request: Request, deps: HandoffDeps): Promise
     const id = url.searchParams.get("h");
     if (!id || !NAME.test(id)) return ended(false);
     const back = backOf(url.searchParams.get("back"));
+    const link = url.searchParams.get("go") === "link";
     // The warning reads no record: it needs only the name, and Safari may load it before the app's /start lands.
     if (method === "GET") {
       await log("open", id);
-      return askContinue(id, deps.takes, back);
+      return askContinue(id, deps.takes, back, link);
     }
     if (method !== "POST") return Response.json({ error: "method_not_allowed" }, { status: 405 });
     // Only this page's own form continues: another site can't post it for the person.
@@ -346,7 +360,7 @@ export async function handoffRoute(request: Request, deps: HandoffDeps): Promise
     const to = new Response(null, { status: 303, headers: { Location: h.authorize } });
     // The same Safari again (back from accounts, a second tap): on to accounts with the secret it has, and where the app listens now.
     const kept = bound === "again" ? cookie(request, "ok")!.split(".")[1]! : secret;
-    return noStore(to, setCookie(request, "ok", `${id}.${kept}${h.desktop && back ? `.${back}` : ""}`, COOKIE_SECONDS));
+    return noStore(to, setCookie(request, "ok", `${id}.${kept}${h.desktop && back ? `.${back}${link ? ".link" : ""}` : ""}`, COOKIE_SECONDS));
   }
 
   // Loaded only where iOS didn't hand it to the app: the code leaves the address, and nothing shows it.
@@ -368,7 +382,8 @@ export async function handoffRoute(request: Request, deps: HandoffDeps): Promise
     await log(code ? "callback-kept" : "callback-not-kept", ok.id, { error: url.searchParams.get("error") ?? "" });
     if (!code) return ended(false, setCookie(request, "ok", "", 0));
     if (h.native && deps.native) return noStore(new Response(null, { status: 302, headers: { Location: `${deps.native}${NATIVE_END}?code=${code}` } }));
-    return showCode(code, h.desktop && backOf(cookie(request, "ok")!.split(".").slice(2).join(".")));
+    const { back, link } = backIn(h.desktop && cookie(request, "ok"));
+    return showCode(code, back, link);
   }
   return null;
 }

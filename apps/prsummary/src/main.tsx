@@ -35,11 +35,12 @@ function githubProblem(e: unknown, ref: PrRef, viaAlto: boolean): string {
 routeGithubThroughAlto();
 
 // Links leave the app as new pages: a sandboxed frame's popups can't open sites that send COOP (alto.openExternal).
+// One Alto refuses stays closed: the person may just have said no to it.
 document.addEventListener("click", (e) => {
   const a = (e.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
   if (!a || !/^https:\/\//.test(a.href)) return;
   e.preventDefault();
-  void alto.openExternal(a.href).catch(() => window.open(a.href, "_blank", "noopener,noreferrer"));
+  void alto.openExternal(a.href).catch(() => {});
 });
 
 const BUTTON = "h-9 shrink-0 rounded-md bg-foreground px-4 text-[13.5px] font-medium text-background hover:opacity-90 disabled:opacity-40";

@@ -91,6 +91,12 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
     return this.ctx.storage.kv;
   }
 
+  /** Deletes all of it: the account is being deleted (operator.ts). */
+  async wipe(): Promise<void> {
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+  }
+
   #bind(user: string) {
     const had = this.#kv.get<string>("user");
     if (had && had !== user) throw new Error("ConnectionsAccount user mismatch");
@@ -156,6 +162,11 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
 
   #policies(p: Provider) {
     return this.#kv.get<Record<string, ConnectionPolicy>>(this.#key(p.id, "policies")) ?? {};
+  }
+
+  /** The providers a sign-in is kept for, whatever else is: what an account's deletion has to end (operator.ts). */
+  signedIn(): string[] {
+    return Object.values(PROVIDERS).filter((p) => this.#store(p).row("token") !== undefined).map((p) => p.id);
   }
 
   #providerSummary(p: Provider): ProviderSummary {
@@ -235,11 +246,14 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
     const signal = AbortSignal.timeout(END_MS);
     const late = new Promise<string>((ok) => signal.addEventListener("abort", () => ok(`no answer in ${END_MS / 1000} s`)));
     const session = this.#session(p);
+    const had = this.#store(p).row("token") !== undefined;
     // Taken and forgotten before the provider is asked, so no call goes out with it and a new sign-in stays.
     const kept = session && this.#store(p).get("token");
     this.#forget(p);
+    if (!had) return undefined;
+    if (!session) return "Alto can't sign in there now";
     // The error's name only: its message may quote the token.
-    return Promise.race([session?.end(kept!, signal).catch((e) => (e instanceof Error ? e.name : "unknown")), late]);
+    return Promise.race([session.end(kept!, signal).catch((e) => (e instanceof Error ? e.name : "unknown")), late]);
   }
 
   /**
@@ -356,7 +370,7 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
   }
 
   /** Removes a custom connection, its credential with it (a sign-in's tokens are ended where they were issued). */
-  removeCustom(id: string, app?: string, liveWorker?: string): Promise<{ removed: boolean; app?: string; liveWorker?: string }> {
+  removeCustom(id: string, app?: string, liveWorker?: string): Promise<{ removed: boolean; app?: string; liveWorker?: string; ended?: boolean }> {
     return this.#customs.remove(id, app, liveWorker);
   }
 

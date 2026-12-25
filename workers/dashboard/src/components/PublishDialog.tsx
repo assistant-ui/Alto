@@ -4,11 +4,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Publishing } from "../../../cloud/mint";
 import { TOWN } from "../../../cloud/town-did.ts";
-import { getApp, type AppSummary } from "../lib/apps";
+import { getApp, updateApp, type AppSummary } from "../lib/apps";
 import { publishApp, publishing, unpublishApp, useAccount } from "../lib/cloud";
 import { appBytes } from "../lib/hosted";
 import { signIn } from "../lib/sign-in";
-import { innerBundle } from "../lib/swbn/integrity";
+import { publicHeritage } from "../lib/heritage";
+import { withFields } from "../lib/swbn/integrity";
 import { ghostButton } from "./Button";
 import { Dialog, dialogActions } from "./Dialog";
 import { Skeleton } from "./SkeletonReveal";
@@ -22,10 +23,11 @@ const hint = "mt-1.5 mx-3.5 mb-0 text-ui leading-ui text-muted-foreground";
 
 type Doing = "publish" | "unpublish";
 
-export default function PublishDialog({ app, onClose }: { app: Pick<AppSummary, "id" | "name" | "bundleId">; onClose: () => void }) {
+export default function PublishDialog({ app, onClose }: { app: Pick<AppSummary, "id" | "name" | "publishedAs">; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const signedOut = useAccount().status === "signed-out";
   const [state, setState] = useState<Publishing>();
+  const [as, setAs] = useState(() => [app.publishedAs ?? []].flat());
   const [name, setName] = useState("");
   const [doing, setDoing] = useState<Doing>();
   const [done, setDone] = useState<string>();
@@ -43,7 +45,7 @@ export default function PublishDialog({ app, onClose }: { app: Pick<AppSummary, 
     return () => void (gone = true);
   }, [signedOut]);
 
-  const mine = state?.apps.find((a) => a.source === app.bundleId);
+  const mine = state?.apps.find((a) => as.includes(a.did));
   // Their name is asked for once: not when it is on alto.town already.
   const asksName = !!state && (!state.confirmed || state.keptBack);
   const wanted = name.trim().toLowerCase().replace(/^@/, "");
@@ -68,8 +70,21 @@ export default function PublishDialog({ app, onClose }: { app: Pick<AppSummary, 
       async () => {
         const full = await getApp(app.id);
         if (!full) throw new Error("This app is no longer installed.");
-        const bytes = innerBundle(new Uint8Array(await appBytes(full)));
-        return publishApp(state!.user, bytes, app.bundleId, asksName ? wanted : undefined);
+        // Which app here it is, and which ones only here it was made from, the cloud isn't told.
+        const bytes = withFields(new Uint8Array(await appBytes(full)), ({ did: _did, heritage, ...fields }) => {
+          const told = publicHeritage(heritage);
+          return { ...fields, ...(told ? { heritage: told } : {}) };
+        });
+        if (mine) return publishApp(state!.user, bytes, { app: mine.slug }, asksName ? wanted : undefined);
+        // Kept before it is sent: tried again, with its answer lost, it is the same app and never a second one.
+        const once = full.publishing ?? crypto.randomUUID();
+        await updateApp(app.id, { publishing: once });
+        const now = await publishApp(state!.user, bytes, { once }, asksName ? wanted : undefined);
+        // Beside what another tab's dialog noted since this one opened.
+        const all = [...new Set([(await getApp(app.id))?.publishedAs ?? [], now.published].flat())];
+        await updateApp(app.id, { publishedAs: all }, { notify: true });
+        setAs(all);
+        return now;
       },
       mine?.page ? "The update is out. People who have the app get it when their Alto next checks." : "Anyone can open it from its page now.",
     );

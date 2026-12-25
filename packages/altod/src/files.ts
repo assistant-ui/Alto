@@ -6,10 +6,10 @@
 // schedule due (wakes.ts), starts it again on the same folder. A deleted file's row is gone before its instance is
 // evicted and its folders removed (server.ts finishDeletion), so an instance started for it after that creates nothing.
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pinned, type Pinboard } from "@assistant-ui/pinboard";
 import { SandboxError, createSandbox, type Sandbox } from "@assistant-ui/pinboard/sandbox";
@@ -18,7 +18,18 @@ import { codePath, keptBuild } from "./bundles.ts";
 import { altodCommand } from "./commands.ts";
 import { boxOutbound, type Lookup } from "./egress.ts";
 import { BOX_PLATFORM, Blobs, FILE_STORAGE_BYTES, NoMethodError, Schedules, boxModules, boxPlatform, boxedLiveWorker, fileBlobObjects, releaseLess, releaseOf, type BoxedLiveWorker, type Deployed, type ScheduleRuntime } from "./kit.ts";
-import { noRoomToOpen, transaction, type FileRow, type Store } from "./store.ts";
+import {
+  MIN_PAGE_BYTES,
+  WalTooBig,
+  boxEndsShort,
+  checkPages,
+  headerOf,
+  noRoomToOpen,
+  rollsBack,
+  transaction,
+  type FileRow,
+  type Store,
+} from "./store.ts";
 import { isPlatformHeader, roleCapOf } from "../../../workers/dashboard/src/lib/cloud-headers.ts";
 
 /** On an agent's call to a file, from server.ts alone (it drops a caller's own): the agent's name. */
@@ -87,21 +98,30 @@ const BOX_DATABASE = "liveworker.sqlite";
 export const DEFAULT_STORAGE_MB = FILE_STORAGE_BYTES / 1024 / 1024;
 
 /**
+ * Only the box opens the app's database with SQLite. The host reads its bytes, and of what the app may have put beside
+ * it no more than one commit that rewrites the whole database needs: its pages, and a few bytes for each. How much that
+ * is comes from the owner's limit alone, never from the file, whose length the app sets. An update may write twice the
+ * file and the limit (updateRoom), and a file within its limit makes that three times the limit.
+ */
+async function checkBoxPages(path: string, storageBytes: number, updating: boolean) {
+  const refused = (why: string) => new FileError("box-start-failed", `${BOX_DATABASE} ends partway through a page${why}`, 503);
+  const short = await boxEndsShort(path, storageBytes * (updating ? 3 : 1) * 1.1).catch((e: unknown) => {
+    if (!(e instanceof WalTooBig)) throw e;
+    throw refused(`, and its -wal is too big to check for the rest. Start altod with a higher --storage-mb, or stop it and restore the file's folders from a backup.`);
+  });
+  if (short) throw refused(". Stop altod and restore the file's folders from a backup.");
+}
+
+/**
  * Where a box's SQLite is in its commits: its header's change counter, which SQLite bumps on each commit and never on a
  * read or a rollback, and its -wal's size and time, should the app have turned WAL on. Read without a lock, so the box's
  * writes never wait on it.
  */
 function commitsOf(path: string): string {
   // None yet counts as the first commit: the table the box makes for its kv when it first starts isn't a change.
-  let counter = "1";
+  let counter = 1;
   try {
-    const fd = openSync(path, "r");
-    try {
-      const b = Buffer.alloc(4);
-      if (readSync(fd, b, 0, 4, 24) === 4) counter = String(b.readUInt32BE(0));
-    } finally {
-      closeSync(fd);
-    }
+    counter = headerOf(path)?.readUInt32BE(24) ?? 1;
   } catch {
     // None yet: the box hasn't started.
   }
@@ -109,31 +129,109 @@ function commitsOf(path: string): string {
   return `${counter} ${wal ? `${wal.size} ${wal.mtimeMs}` : ""}`;
 }
 
-/** Identifies the nonempty regular file at `path`, if any, so we can tell when it's been replaced. */
+/** Identifies a file's database or sealing key so we can tell when it's been replaced. */
 function dataAt(path: string): string | undefined {
   const s = statSync(path, { throwIfNoEntry: false });
-  return s?.isFile() && s.size > 0 ? `${s.dev}:${s.ino}` : undefined;
+  if (!s?.isFile()) return;
+  // The 32-byte key is 43 bytes in base64url. Each database must hold at least one page.
+  if (basename(path) === SEAL_KEY ? s.size !== 43 : s.size < MIN_PAGE_BYTES) return;
+  return `${s.dev}:${s.ino}`;
 }
 
 /** A file's schedules, by the shared rules, in its host SQLite. */
 const schedulesIn = (db: DatabaseSync, id: string, o: Pick<FilesOptions, "now" | "setWake">, log?: ScheduleRuntime["log"]) =>
   new Schedules({ exec: (q, ...a) => db.prepare(q).all(...a), setAlarm: (at) => o.setWake(id, at), now: o.now, ...(log ? { log } : {}) });
 
-/** Sets the wake for the next schedule a file has kept, before anything runs it: the host's start. Throws why it can't. */
-export async function armSchedules(o: Pick<FilesOptions, "dataDir" | "now" | "setWake" | "unarmed">, { id, ran }: FileRow): Promise<void> {
+/** A file's host SQLite. In its journal mode a commit can be undone by a power cut unless the folder is synced too (EXTRA). */
+function openHostDb(path: string): DatabaseSync {
+  if (existsSync(path) && !rollsBack(path)) checkPages(path);
+  const db = new DatabaseSync(path, { timeout: LOCK_MS });
+  try {
+    db.exec("PRAGMA synchronous = EXTRA");
+    checkPages(path, db);
+    return db;
+  } catch (e) {
+    db.close();
+    throw e;
+  }
+}
+
+/** Which build a file's data is from: the one whose onUpgrade ran on it last, or the first that ran. */
+interface DataNote {
+  build: string;
+  /** Its release, as another altod may not have that build. "" and 0 for one this altod knew nothing of. */
+  version: string;
+  number: number;
+  /** A new one each time the note is written; the file's row has it too (FileRow.ranMark). */
+  mark: string;
+}
+const NOTE_TABLES = `
+  CREATE TABLE IF NOT EXISTS data_note (id INTEGER PRIMARY KEY CHECK (id = 1), build TEXT NOT NULL, version TEXT NOT NULL, number INTEGER NOT NULL, mark TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS pending_upgrade (id INTEGER PRIMARY KEY CHECK (id = 1), previous TEXT NOT NULL, build TEXT NOT NULL);
+`;
+
+/** Notes in a file's host SQLite that its data is from `build` now: with the data, so that a restore of the file's folders brings it back too. */
+function noteData(db: DatabaseSync, store: Store, build: string): DataNote {
+  const { version = "", build: number = 0 } = store.build(build)?.record ?? {};
+  const note: DataNote = { build, version, number, mark: randomBytes(12).toString("base64url") };
+  transaction(db, () => {
+    db.prepare("INSERT OR REPLACE INTO data_note (id, build, version, number, mark) VALUES (1, ?, ?, ?, ?)").run(build, version, number, note.mark);
+    db.exec("DELETE FROM pending_upgrade");
+  });
+  return note;
+}
+
+/**
+ * Settles which build a file's data is from, in both databases, before anything runs on it. The note is written first and
+ * then the file's row, with the note's mark. So when the marks differ, the row's write failed or the file's folders are
+ * from another time or host, and the note is right. When they are the same but the builds aren't, the row was changed by
+ * what knows no note (an older altod's update), and the row is right. Undefined: the file never ran.
+ */
+function settleBuild(db: DatabaseSync, store: Store, row: FileRow): DataNote | undefined {
+  db.exec(NOTE_TABLES);
+  let note = db.prepare("SELECT build, version, number, mark FROM data_note").get() as DataNote | undefined;
+  // An altod from before the note left this when it was cut off after an update: it is as sure as one.
+  const left = db.prepare("SELECT build FROM pending_upgrade").get() as { build: string } | undefined;
+  // The folders are from before the note, and the row is about the data they replaced. A file that never had one takes the row's word.
+  if (!note && !left && row.ranMark)
+    throw new FileError("data-unknown", 'This file\'s data was put back from a copy that doesn\'t say which build of the app it is from, so it can\'t open. altod\'s README says how to restore such a copy ("Attachment storage and backups").', 409);
+  const ran = left?.build ?? (note && note.mark !== row.ranMark ? note.build : row.ran);
+  if (!ran) return undefined;
+  if (left || note?.build !== ran) note = noteData(db, store, ran);
+  if (row.ran !== ran || row.ranMark !== note.mark) {
+    store.setRan(row.id, ran, note.mark);
+    row.ran = ran;
+    row.ranMark = note.mark;
+  }
+  return note;
+}
+
+/**
+ * The host's start, for each file: sets the wake for the next schedule it has kept, before anything runs it, and throws why
+ * it can't. Then settles which build its data is from, so that a file nobody opens has its note too.
+ */
+export async function armSchedules(o: Pick<FilesOptions, "store" | "dataDir" | "now" | "setWake" | "unarmed" | "onLog">, file: FileRow): Promise<void> {
+  const { id, ran } = file;
   const path = join(hostDir(o.dataDir, id), HOST_DATABASE);
   // Until its wake is set, however that fails.
   o.unarmed.add(id);
-  // As in checkData, require a nonempty regular file so SQLite can't create a new database here.
+  // As in checkData, don't let SQLite create a new database here.
   if (!dataAt(path)) {
     // One that never ran has none yet.
     if (!ran) return;
-    throw new Error(`expected a nonempty regular file at ${path}. They don't run until the file's data is restored.`);
+    throw new Error(
+      `expected a regular database file of at least ${MIN_PAGE_BYTES} bytes at ${path}. Schedules wait until the file's data is restored.`,
+    );
   }
-  const db = new DatabaseSync(path, { timeout: LOCK_MS });
+  const db = openHostDb(path);
   try {
     await schedulesIn(db, id, o).arm();
     o.unarmed.delete(id);
+    try {
+      settleBuild(db, o.store, file);
+    } catch (e) {
+      o.onLog?.(id, `Could not note which build its data is from; its next call tries again: ${messageOf(e)}`);
+    }
   } finally {
     db.close();
   }
@@ -207,10 +305,9 @@ interface DatabaseIdentities {
 
 /**
  * Refuses a file that has run and has lost a piece of its data (a backup without one of its folders, a disk that isn't
- * mounted): opened, it would get a new, empty one in its place, as if nothing were wrong. SQLite also takes an empty
- * file, as a cut-off copy can leave, for a new database. Every altod has made all three before it recorded `ran`, so
- * neither a crash nor a file from an older one brings this. Refuses one whose databases aren't the ones in `open` (by
- * dataAt) as well: what it has open is no longer the file's.
+ * mounted): opened, it would get a new, empty one in its place, as if nothing were wrong. Every altod has made all
+ * three before it recorded `ran`, so neither a crash nor a file from an older one brings this. Refuses one whose
+ * databases aren't the ones in `open` (by dataAt) as well: what it has open is no longer the file's.
  */
 function checkData(o: FilesOptions, { id, ran }: FileRow, open?: DatabaseIdentities) {
   if (!ran) return;
@@ -223,8 +320,15 @@ function checkData(o: FilesOptions, { id, ran }: FileRow, open?: DatabaseIdentit
   // Once it opens again its schedules may be others.
   o.unarmed.add(id);
   if (!missing.length) throw new FileError("box-stopped", "This file's data was replaced on this host. Call it again to open what is there now.", 503);
-  o.onLog?.(id, `Did not open this file because its data is missing. Expected a nonempty regular file at ${missing.join(", ")}. Stop altod first, then replace the file's whole boxes/${id} and host/${id} folders from a backup (README, "Attachment storage and backups").`);
-  throw new FileError("data-missing", "This file's data is missing on this host, so it can't open. Stop altod first, then replace the file's boxes/<id> and host/<id> folders from a backup; altod's log says what is missing.", 409);
+  o.onLog?.(
+    id,
+    `Did not open this file because its data is missing or incomplete at ${missing.join(", ")}. Stop altod first, then replace the file's whole boxes/${id} and host/${id} folders from a backup (README, "Attachment storage and backups").`,
+  );
+  throw new FileError(
+    "data-missing",
+    "This file's data is missing or incomplete on this host, so it can't open. Stop altod first, then replace the file's boxes/<id> and host/<id> folders from a backup. altod's log names the affected paths.",
+    409,
+  );
 }
 
 interface Live {
@@ -292,7 +396,7 @@ function openFile(o: FilesOptions) {
       mkdirSync(own, { recursive: true, mode: 0o700 });
       if (!existsSync(sealPath)) writeFileSync(sealPath, randomBytes(32).toString("base64url"), { mode: 0o600, flag: "wx", flush: true });
     }
-    const db = new DatabaseSync(join(own, HOST_DATABASE), { timeout: LOCK_MS });
+    const db = openHostDb(join(own, HOST_DATABASE));
     const closeDb = () => {
       if (db.isOpen) db.close();
     };
@@ -306,10 +410,7 @@ function openFile(o: FilesOptions) {
       // Something else has an old one open: it leaves WAL when it is next opened.
       if ((e as { errcode?: number }).errcode !== SQLITE_BUSY) throw e;
     }
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS pending_upgrade (id INTEGER PRIMARY KEY CHECK (id = 1), previous TEXT NOT NULL, build TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS update_room (id INTEGER PRIMARY KEY CHECK (id = 1), build TEXT NOT NULL, bytes INTEGER NOT NULL);
-    `);
+    db.exec("CREATE TABLE IF NOT EXISTS update_room (id INTEGER PRIMARY KEY CHECK (id = 1), build TEXT NOT NULL, bytes INTEGER NOT NULL)");
     /** The databases open here, by dataAt: the box's once it has started one. */
     const inUse: DatabaseIdentities = { host: dataAt(join(own, HOST_DATABASE)) };
     let pendingAt: number | undefined;
@@ -389,18 +490,7 @@ function openFile(o: FilesOptions) {
       return run;
     };
 
-    // A completed hook outlives its box, even when altod.sqlite won't take the write. Finish it before
-    // deciding which hook to run next. A crash after setRan can leave just the delete to do.
-    let pending = db.prepare("SELECT previous, build FROM pending_upgrade").get() as { previous: string; build: string } | undefined;
-    const finishUpgrade = (row: FileRow) => {
-      if (!pending) return;
-      if (row.ran === pending.previous) {
-        o.store.setRan(id, pending.build);
-        row.ran = pending.build;
-      }
-      db.exec("DELETE FROM pending_upgrade");
-      pending = undefined;
-    };
+    const finishUpgrade = (row: FileRow) => settleBuild(db, o.store, row);
 
     /**
      * How big an update to `build` may make the file: the limit and twice the file's size at the first try, so one that
@@ -413,18 +503,24 @@ function openFile(o: FilesOptions) {
     };
 
     const start = async (row: FileRow): Promise<Live> => {
+      const from = finishUpgrade(row);
       const build = await keptBuild(o, row.build);
       if (!build) throw new FileError("bundle-unknown", "This file's build isn't on this host any more.", 409);
       const { record } = build;
       const previous = row.ran && row.ran !== row.build ? o.store.build(row.ran) : undefined;
-      // A missing bundle can make gate choose an older build before it knows that a newer one ran.
-      if (previous && releaseLess(releaseOf(record), releaseOf(previous.record))) {
-        o.store.setBuild(id, previous.hash);
-        throw new FileError("build-gone", "This file ran a newer build. Open it from an Alto that runs that build to send it again.", 409);
+      // An older build never runs on a newer one's data: gate chose it while that one's bundle was missing, or the data
+      // was put back from a later copy.
+      if (from && from.build !== row.build && releaseLess(releaseOf(record), { version: from.version, build: from.number })) {
+        if (previous) o.store.setBuild(id, previous.hash);
+        if (await keptBuild(o, from.build)) return start(file());
+        throw new FileError("build-gone", "This file's data is from a newer build of the app than this host has. Open it from an Alto that runs that build; it sends the build.", 409);
       }
       const code = await readFile(codePath(o.dataDir, row.build), "utf8");
+      // A rollback journal can repair a short last page. The box opens SQLite before it accepts its first call.
+      const recovering = row.ran && rollsBack(boxDb);
       // An update may copy the whole file and more: refused, it would end half done and keep every call out, deletes included.
       const updating = !!row.ran && row.ran !== row.build;
+      if (row.ran && !recovering) await checkBoxPages(boxDb, o.storageBytes, updating);
       const box = await createSandbox({
         ...boxModules(code, row.className, { dropsKeys: true, storageBytes: updating ? updateRoom(row.build) : o.storageBytes }),
         files: boxDir(o.dataDir, id),
@@ -434,6 +530,7 @@ function openFile(o: FilesOptions) {
         onLog: (line) => o.onAppLog?.(id, line),
       });
       try {
+        if (recovering) await checkBoxPages(boxDb, o.storageBytes, updating);
         const origins = [...originsOf(row.did)];
         // A box that ended on its own (a crash, a limit) says so with a SandboxError other than its handler's.
         const send = (r: Request) =>
@@ -456,19 +553,19 @@ function openFile(o: FilesOptions) {
         const live: Live = { box, build: row.build, origins, attach, dead: false, updating, worker };
         void box.stopped.then(() => (live.dead = true));
         if (!row.ran) {
-          o.store.setRan(id, row.build);
+          noteData(db, o.store, row.build);
+          finishUpgrade(row);
         } else if (row.ran !== row.build) {
-          const from = previous?.record.version ?? "";
+          const version = from?.version ?? "";
           try {
-            await worker.upgrade(from, record.version);
+            await worker.upgrade(version, record.version);
           } catch (e) {
             // Every call runs the update first, so there's no removing something, as the box says to. Nor is the box's
             // limit (updateRoom) the one the owner set.
             const why = STORAGE_FULL.test(messageOf(e)) ? `the update needs more room than this host gives it. Start altod with a higher --storage-mb (it's ${o.storageBytes / 1024 / 1024} now).` : messageOf(e);
-            throw new FileError("upgrade-failed", `This file's onUpgrade(${from}, ${record.version}) failed: ${why}`, 503);
+            throw new FileError("upgrade-failed", `This file's onUpgrade(${version}, ${record.version}) failed: ${why}`, 503);
           }
-          pending = { previous: row.ran, build: row.build };
-          db.prepare("INSERT INTO pending_upgrade (id, previous, build) VALUES (1, ?, ?)").run(row.ran, row.build);
+          noteData(db, o.store, row.build);
           db.exec("DELETE FROM update_room");
         }
         return live;
@@ -492,7 +589,6 @@ function openFile(o: FilesOptions) {
       wake?.();
       const worker = await inTurn(async () => {
         let row = file();
-        finishUpgrade(row);
         while (current) {
           const origins = originsOf(row.did);
           const canKeep = !current.dead && !current.updating && current.origins.every((origin) => origins.has(origin));

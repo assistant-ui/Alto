@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/cli.ts at 67a5e37a013e565fe6685d819126d3165e07e692: change it there, then pnpm -C packages/cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/cli.ts at 46e5a595c0d3a053e316c5e72028081c5f8698a0: change it there, then pnpm -C packages/cli sync:board.
 import { spawn } from "node:child_process";
 import { readFileSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -10,6 +10,7 @@ import { BoardClient, Refused, agentAt, agentSays, refusedByCaller } from "./cli
 import { boards, configDir, dropSessionState, forgetPositions, position, readJson, saveBoards, sessionState, updateSessionState, type BoardEntry } from "./config.ts";
 import { register, registerWith, runHook } from "./hooks.ts";
 import { stepForRun } from "./runs.ts";
+import { shellWord } from "./shell.ts";
 import { envHarness, envSession, identityOf } from "./identity.ts";
 import { movedEndingRefusal } from "./moved-ending.ts";
 import { serveMcp } from "./mcp.ts";
@@ -46,6 +47,7 @@ import { CLI_VERSION, forgetHeard, isUpdateRequired, movedLine, nudgeLine, updat
 import { autoUpdate, cliName, newsLine, selfUpdate } from "./self-update.ts";
 import { INBOX, NEXT, UNVERIFIED_ASK, clip, inInbox, inboxText, isGone, memberName, projectPath, resolveProject, stepText, taskLine, threadText, type Check } from "./text.ts";
 import { clock } from "./when.ts";
+import { plainPasted } from "./pasted.ts";
 import { CODE_USAGE, commandText, devicesText, findDevice, pairCommand, pairText, tellPaired, unpairCommand } from "./pairing.ts";
 import { answerOf, byAgent, checkAgentMessage, checkEcho, checkMessage, checkOf, checkSessionMessage, checking, inPerson, pairedKeys, notePosted, signedFileHash, unverified } from "./trust.ts";
 import { normalCode, sha256 } from "./signing.ts";
@@ -1034,7 +1036,7 @@ async function datesCommand(io: Out, args: Args): Promise<number> {
       ...(moved.length
         ? [sub === "remove" ? "These keep their time as a plain date:" : "Moved with it:", ...moved.map((m) => `  ${m.key}  ${m.until ? `to ${m.day ?? date?.date ?? m.until}${m.was ? ` (was ${m.was})` : ""}` : `stays ${m.was ?? m.from}`}`), "Each task's agent is asked to check it still holds."]
         : sub === "set" && r.changed && !r.was
-          ? [`Nothing follows it yet: ${cmd("snooze")} <KEY> --until '${dateName}'`]
+          ? [`Nothing follows it yet: ${cmd("snooze")} <KEY> --until ${shellWord(dateName)}`]
           : []),
       ...failed.map((f) => `${f.board}: not told (${f.error}). Run this again to ${sub === "remove" ? "free" : "move"} what follows it there.`),
       ...pending.map((p) => `${p.board}: not told yet (${p.why}); your workspace tells it on your next request.`),
@@ -1416,7 +1418,7 @@ async function sessionDoc(io: Out, args: Args, client: WorkspaceClient): Promise
     session = (await sessionView(client, id)).session ?? notOpen();
   } else {
     const body = fileOf("text-file");
-    if (body === undefined) throw new Usage(`Give the section's lines on stdin or in a file: ${cmd("session")} doc --edit-section '${section}' --text-file -   (an empty file: the section goes). Nothing was written.`);
+    if (body === undefined) throw new Usage(`Give the section's lines on stdin or in a file: ${cmd("session")} doc --edit-section ${shellWord(section!)} --text-file -   (an empty file: the section goes). Nothing was written.`);
     const words = read(body);
     const view = await sessionView(client, id);
     session = view.session ?? notOpen();
@@ -1475,7 +1477,7 @@ async function placeEntry(io: Out, args: Args, inbox: InboxClient, entry: InboxE
   const board = boardFor({ ...(target && { key: target }), board: flag(args, "board") });
   let key = target && fullKey(target, board);
   const placed = entry.placement;
-  const title = key ? undefined : need(flag(args, "new") ?? (entry.text.split("\n").find((l) => l.trim()) ?? "").trim().slice(0, 120), "a title");
+  const title = key ? undefined : need(flag(args, "new") ?? (plainPasted(entry.text).split("\n").find((l) => l.trim()) ?? "").trim().slice(0, 120), "a title");
   // A task made for it (--new), here or by the workspace's inbox.place: taken back off if the copy is elsewhere.
   let made: string | undefined;
   // Where the workspace reaches the board itself (its inbox.place, AUI-1140), it copies and posts; a board it can't

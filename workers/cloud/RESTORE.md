@@ -1,67 +1,66 @@
 # Taking a file back to an earlier moment
 
-For whoever runs Alto Cloud, by hand, for the worst case: a bug, a deploy or a mistake lost or broke a file's data. One file at a time, up to 30 days back. Nothing in Alto shows it, and no app, owner or agent on a file can do it: `restore.ts` says why. Anybody with our Cloudflare login can, an agent on a computer that has it too.
+For the worst case: a bug, a deploy or a mistake lost or broke a file's data in Alto's cloud. By hand, one file at a time, up to 30 days back: that is how long Cloudflare keeps a Durable Object's history. Nothing in Alto shows it, and no app, owner or agent on a file can do it (`restore.ts` says why). Anybody with our Cloudflare login can, an agent on a computer that has it too.
 
-**Rehearsed on Dec 24, 2026** on Cloudflare, in a Worker of its own with made-up data (below). Not yet used on a file in production.
+## What to do
 
-## 1. Find the file and the moment
+In an up-to-date Alto checkout with packages installed, signed in to Cloudflare (`npx wrangler login`).
 
-You need the app's DID, the file's id (`cloud-<Class>-<key>`) and a time just before the damage, with its zone. The `files` table in an export of its owner's `Drive` object (named by their user id) has each file's `app`, `id` and name. Worker logs go back 7 days: search `appos-cloud` for the app's DID and `actor-trashed`, `upgraded` or `runner-error`. If a deploy did it, take the moment before that deploy.
+1. **Find the file:** `run` needs its app's DID and its id (`cloud-<Class>-<key>`). Its address in Alto, or its URL, gives both:
 
-Often a few lost rows are all that is missing. Look first (`cf` 1.2.0 or later): this touches nothing and doesn't wake the file.
+   ```sh
+   node scripts/restore.mjs find "/<handle>/<folders>/<name>"
+   ```
 
-```sh
-umask 077; mkdir look && cd look
-NAME=$(printf 'room\n%s\n%s\n%s' "<app DID>" "<Class>" "<key>")
-cf durable-objects export --worker appos-cloud --class AppRunner --name "$NAME" --timestamp 2026-12-20T17:30:00Z -o then.sqlite
-```
+   **Check that it's the right one:** `name`, and `made`, when it was made. If the lost file is gone, a newer one of the same name may be there, or `plan` for `plan.pdf`. Then look in Trash.
 
-The app's own tables are in a second database inside the object. If the export has only Alto's tables, it can't show the app's data; that says nothing about a restore. It is someone's private file: ask its owner first when you can, and delete the folder when you are done.
+   A file in Trash or an unsaved draft has no address. `find` then says its owner's user id, and their file tree has the file:
 
-## 2. Restore
+   ```sh
+   umask 077; export CLOUDFLARE_ACCOUNT_ID=5c52327048f352f85fb041947c406ab4
+   cf durable-objects export --worker appos-cloud --class Drive --name <owner's user id> -o drive.sqlite
+   sqlite3 -readonly drive.sqlite "select app, id, name from files where (trashed is not null or draft is not null) and name like '%<part of its name>%'"
+   rm drive.sqlite
+   ```
+2. **Find the moment,** just before the damage. Worker logs go back 7 days: search `appos-cloud` for the app's DID and `upgraded`, `actor-trashed` or `runner-error`. If a deploy did it, take the minute before.
+3. **Ask the owner,** and have everyone close the file, or their page may send its newer changes again. **Everything written since that moment goes.**
+4. **Restore,** the same way:
 
-Not in the 10 minutes after a deploy of the cloud: a file may still start on the version before it.
+   ```sh
+   node scripts/restore.mjs run "<app DID>" cloud-<Class>-<key> 2026-12-20T17:30:00Z
+   ```
 
-Tell the owner: **everything written to the file since then goes.** Ask everyone to close it, or their page may send its newer changes again.
+   It shows the file and asks you to type its id and the time. It takes about 8 seconds, and for 2 to 3 of them the file answers nobody. Keep the id it prints.
+5. **Look at the file.** If it isn't right, `undo` and take another time.
 
-```sh
-node scripts/restore.mjs run "<app DID>" cloud-<Class>-<key> 2026-12-20T17:30:00Z
-```
+- **The way back,** for 30 days: `node scripts/restore.mjs undo <id>` makes the file what it was just before. What was written after the restore goes.
+- **Only a few rows are lost, and the newer ones matter?** Restore, copy the lost ones out of the app, `undo`, and put them back by hand. There is no way to look without restoring: Cloudflare's export of the file (`cf durable-objects export`) has Alto's own rows and none of the app's.
+- **It breaks off:** the file is shut, or will be the next time it starts. `node scripts/restore.mjs finish <id>` goes on; `cancel <id>` gives up one that hasn't rewound the file yet, and says so when it is too late. Only one restore runs at a time.
+- **It says nothing was changed:** the file is open again as it was.
+- **The last deploy changed the restore itself:** wait 10 minutes, since a file may still start on the version before.
 
-It shows the file and asks you to type its id and the time. Keep the id it prints. The file must have been made at least a minute before that time, and a copy finished.
-
-For a few seconds the file is shut: everyone gets "Alto is restoring this file", its schedules wait, and what was connected is cut off. Only one restore runs at a time.
-
-- **The way back,** for 30 days: `node scripts/restore.mjs undo <id>` makes the file what it was just before the restore. What was written after the restore goes.
-- **If it breaks off,** the file is shut, or will be the next time it starts. `node scripts/restore.mjs finish <id>` goes on from there. If the file isn't rewound yet, `node scripts/restore.mjs cancel <id>` gives it up instead, and says so when it is too late. No other restore begins before one of the two.
-- **If it says nothing was changed,** the file is open again as it was. Try again, or another time.
-
-The logs have `restore-started`, `restore-rewound`, `restore-access-back` and `restore-done`. Between the second and the third the file has the old list of who may open it, and answers nobody. If the bucket takes over a second to answer the file as it starts then, or fails (`restore-shut-unread`), the file opens with the old list until the bucket answers, or the restore is done. Both cut off whoever got in, but what they wrote stays: look for it. The restore needs the same bucket, so wait until it answers, and run `finish`. The record, `restores/<id>.json` in `appos-blobs`, stays: `undo` needs it.
-
-## What it does and doesn't bring back
+## What comes back
 
 | | after a restore |
 | --- | --- |
-| **The app's data, its schedules, sign-ins the app keeps in the file** | As they were then. Schedules due since run at once, so a reminder or an email can go out twice. A sign-in ended since may need doing again. |
-| **Who may open the file:** people, links, invites, agents, open to the web, webhook URL, connections | As now. Someone removed since stays out. The app's `onAccess` hears what its data doesn't know. |
-| **Rights the app keeps in its own data** | As they were then, too: Alto can't tell them from other data. Example: a name an agent session had on the Board and its owner took back returns. Take it away again. |
+| **The app's data and its schedules** | As they were then. Schedules due since run at once, so a reminder or an email can go out twice. |
+| **Sign-ins the app keeps in the file** | As they were then. One ended since may need doing again; one made since is gone from the file, and still valid at its provider. |
+| **Who may open the file:** people, links, invites, agents, open to the web, webhook URL, connections | **As now.** Someone removed since stays out. |
+| **Rights the app keeps in its own data** | As they were then: Alto can't tell them from other data. Example: a name an agent session had on the Board and its owner took back returns. Take it away again. |
 | **Name, folder, Trash** | As now. |
 | **The app's build** | The one of that moment, or the last one if that was pruned. It then updates as any file does, and `onUpgrade` runs again. |
-| **Attachments** | Not brought back. One deleted since is still gone: the app lists it, and reading it fails ("An attachment part is missing"). One replaced since may show its newer content. One added since stays in `appos-blobs` until the file is deleted for good, where the file doesn't name it, under the prefix `run` prints as `attachments`: `undo` needs it. |
-| **A file deleted for good** | Can't be brought back with this. |
-| **Other files, other services** | An app that wrote to another file, GitHub or a mailbox doesn't take that back. |
+| **Attachments** | **Not brought back.** One deleted since is listed, and reading it fails. One replaced since may show its newer content. One added since isn't listed, and stays in `appos-blobs` until the file is deleted for good: `undo` needs it. |
+| **A file deleted for good** | Can't be brought back. |
+| **Other files, other services** | What the app wrote elsewhere stays. |
 
-## The rehearsal
+## In the logs
 
-On Dec 24, 2026, as `alto-restore-rehearsal`: this Worker's code with its own Durable Objects and bucket, no address and no secret, deleted afterwards. A small app with text, attachments, a schedule and a WebSocket; an owner and a second person, removed after the moment restored to. Both kept asking for the file, and dialing its WebSocket, several times a second. What was seen:
+`restore-started`, `restore-rewound`, `restore-access-back`, `restore-done`. Between the second and the third the file has the old list of who may open it, and answers nobody. If the bucket takes over a second to answer the file as it starts then, or fails (`restore-shut-unread`), the file opens with the old list until the bucket answers or the restore is done. Both cut off whoever got in, but what they wrote stays: look for it. The record, `restores/<id>.json` in `appos-blobs`, stays: `undo` needs it.
 
-- **The app's own data goes back with the rest**, and `undo` brings the later state back. Three runs, one through `scripts/restore.mjs`.
-- **The gap**, from `restore-rewound` to `restore-access-back`: 50, 71 and 67 ms. The file was shut for about 2 seconds in all.
-- **The second person never got in**, by request or WebSocket, also with the restore broken off for 20 seconds with the old list in the file.
-- **The owner's WebSocket** was cut, and opened again as the restore was done.
-- **At the moment of the rewind**, requests already waiting at the file failed once with Cloudflare's "A critical section within this Durable Object awaited a Promise that apparently will never complete". That is the object ending itself on purpose, and nothing hangs: it answered again 0.8 seconds later. None of such a call ran, so it can be made again.
-- **A CLI's device sign-in**, approved before, heard `authorization_pending` and got its tokens right after.
-- A second restore was refused, naming the first. So were a time before the file was made, and a file deleted for good.
-- **R2's conditional writes**: of 20 at once, one was stored, 10 times out of 10, with `If-None-Match: *` and with `If-Match`; one with an old etag never.
+**Expect error lines while a restore or undo runs,** for a few seconds, from that file and from the entry in front of it (AppEntry, which names no file): "A critical section within this Durable Object awaited a Promise that apparently will never complete", "The LiveWorker restarted; try again.", and answers with 503. They are the file ending itself on purpose, and none of the calls cut off by the first one ran. At any other time the first one is a real error, of ours or of an app whose own code hangs. The other two also come from ordinary restarts and deploys (`runner-cut`, `facet-restarted`; `runner-reset.ts` says when): look into them only if they go on.
 
-Not seen: a file in production, opened in Alto's own page by people who signed in. To do it again after a change here, use a Worker and bucket of its own the same way, never `appos-cloud`.
+## Rehearsed, Dec 24, 2026
+
+- **In production,** on a made-up Stickies file: three notes, then one overwritten, two removed and one added. `run` to 21 seconds before the damage gave back exactly what was there, and `undo` exactly the damaged state. 8 and 7 seconds each; the file failed or was shut for 2.5 and 2 seconds; the old list was in it for 122 and 99 ms.
+- **In a Worker of its own,** deleted since, with a second person, attachments, a schedule, WebSockets and a CLI's sign-in under way: the person removed since never got in, also with a restore held half done for 20 seconds, and the rest was as in the table.
+- **Not tried:** a moment more than a few minutes back, a large file, a file with an app's sign-in in it, and people at it in Alto's page.

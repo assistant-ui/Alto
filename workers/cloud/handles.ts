@@ -14,6 +14,7 @@ import type { Sql } from "./drive";
 import { HANDLE_RE, HandleError, RESERVED, cleanHandle } from "../dashboard/src/lib/handles";
 import { isKeptBack, namesOf, plainName } from "./public-names";
 import { isConfirmed, isMember } from "../dashboard/store";
+import { sha256Sync } from "../dashboard/src/lib/swbn/sha256";
 import type { Membership } from "./auth";
 
 /** One account changes its handle at most once in this long. */
@@ -30,18 +31,37 @@ export interface Holder {
 
 export type Standing = "member" | "not-member" | "closed" | "unconfirmed";
 
+/** What an operator sees of a person (operator.ts). `email`: from their latest sign-in, or accounts' answer, at `at`. */
+export interface About {
+  email: string | null;
+  verified: boolean;
+  at: number | null;
+  /** When they took the handle they have now. */
+  since: number | null;
+  /** Every handle they have or gave up, and what becomes of it when the account is deleted (forget). */
+  handles: { handle: string; now: boolean; becomes: "the app's" | "nobody's" }[];
+}
+
 export class Directory {
   readonly #team: Set<string>;
 
-  /** `team`: names only Alto's team may take (worker.ts Env ALTO_TEAM_NAMES). */
-  constructor(private readonly sql: Sql, team = "") {
+  /** `team`: names only Alto's team may take (worker.ts Env ALTO_TEAM_NAMES). `secret`: the cloud's own, so nobody finds a deleted account's handle by hashing names (#hashOf). */
+  constructor(private readonly sql: Sql, team = "", private readonly secret?: string) {
     this.#team = namesOf(team);
     sql.exec(`CREATE TABLE IF NOT EXISTS handles (handle TEXT PRIMARY KEY, user TEXT NOT NULL UNIQUE, created INTEGER NOT NULL)`);
-    // `until`: RENAME_MS after it was given up; past that it is its person's too.
-    sql.exec(`CREATE TABLE IF NOT EXISTS released (handle TEXT PRIMARY KEY, user TEXT NOT NULL, until INTEGER NOT NULL)`);
-    // `confirmed`: when its person made the handle public (confirm), null until then. `app`: when an app was first made
-    // under it, whose DID has it for good (nameApp), null when none was.
-    sql.exec(`CREATE TABLE IF NOT EXISTS names (handle TEXT PRIMARY KEY, user TEXT NOT NULL, confirmed INTEGER, app INTEGER)`);
+    // Handles someone changed away from: theirs for good.
+    sql.exec(`CREATE TABLE IF NOT EXISTS released (handle TEXT PRIMARY KEY, user TEXT NOT NULL)`);
+    // Handles their person made public (confirm), and when. Which ones apps are under, the apps say (mint.ts AppRow town).
+    sql.exec(`CREATE TABLE IF NOT EXISTS names (handle TEXT PRIMARY KEY, user TEXT NOT NULL, confirmed INTEGER)`);
+    // Tables from before Dec 25, 2026 have a column each that nothing reads, and handles that were never public in `names`.
+    const has = (table: string, column: string) => sql.exec(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = '${column}'`).toArray().length > 0;
+    if (has("released", "until")) sql.exec(`ALTER TABLE released DROP COLUMN until`);
+    if (has("names", "app")) {
+      sql.exec(`DELETE FROM names WHERE confirmed IS NULL`);
+      sql.exec(`ALTER TABLE names DROP COLUMN app`);
+    }
+    // Handles of deleted accounts, hashed (#hashOf): nobody else ever gets one.
+    sql.exec(`CREATE TABLE IF NOT EXISTS gone (hash TEXT PRIMARY KEY)`);
     sql.exec(`CREATE TABLE IF NOT EXISTS renames (user TEXT NOT NULL, at INTEGER NOT NULL)`);
     sql.exec(`CREATE TABLE IF NOT EXISTS membership (user TEXT PRIMARY KEY, staff INTEGER NOT NULL, email TEXT, verified INTEGER NOT NULL, at INTEGER NOT NULL)`);
     // Added after the table (a JSON list of org ids, null before a sign-in kept it).
@@ -110,6 +130,53 @@ export class Directory {
     return this.sql.exec(`SELECT user FROM handles WHERE user > ? ORDER BY user LIMIT ?`, after, limit).toArray().map((r) => r.user as string);
   }
 
+  /** Whose latest sign-in named this email (any case), confirmed; null for none, or for more than one. */
+  userByEmail(email: string): string | null {
+    const r = this.sql.exec(`SELECT user FROM membership WHERE lower(email) = lower(?) AND verified = 1 LIMIT 2`, email.trim()).toArray();
+    return r.length === 1 ? (r[0]!.user as string) : null;
+  }
+
+  /** `apps`: the handles an app of theirs is under (mint.ts namesWithApps). */
+  #handlesOf(user: string, apps: readonly string[]): About["handles"] {
+    return this.sql
+      .exec(`SELECT handle, 1 AS now FROM handles WHERE user = ?1 UNION SELECT handle, 0 FROM released WHERE user = ?1 ORDER BY now DESC, handle`, user)
+      .toArray()
+      .map((r) => ({ handle: r.handle as string, now: r.now === 1, becomes: apps.includes(r.handle as string) ? "the app's" : "nobody's" }));
+  }
+
+  about(user: string, apps: readonly string[]): About {
+    const r = this.sql.exec(`SELECT email, verified, at FROM membership WHERE user = ?`, user).toArray()[0];
+    const h = this.sql.exec(`SELECT created FROM handles WHERE user = ?`, user).toArray()[0];
+    return { email: (r?.email as string | null) ?? null, verified: r?.verified === 1, at: (r?.at as number) ?? null, since: (h?.created as number) ?? null, handles: this.#handlesOf(user, apps) };
+  }
+
+  /**
+   * Forgets a person whose account is deleted. A handle an app was made under goes on leading to that app, whose DID has
+   * it: other people's copies read its document and feed there, in the store that is under the account's id (town.ts
+   * personStore). Of any other only a hash stays, so nobody else ever gets it: addresses in other people's mails and git
+   * remotes still name it, and would open the new person's files.
+   */
+  forget(user: string, apps: readonly string[]): void {
+    for (const { handle, becomes } of this.#handlesOf(user, apps)) {
+      if (becomes === "the app's") {
+        this.sql.exec(`INSERT OR IGNORE INTO released (handle, user) VALUES (?, ?)`, handle, user);
+        continue;
+      }
+      this.sql.exec(`INSERT OR IGNORE INTO gone (hash) VALUES (?)`, this.#hashOf(handle));
+      for (const t of ["released", "names"]) this.sql.exec(`DELETE FROM ${t} WHERE handle = ?`, handle);
+    }
+    for (const t of ["handles", "renames", "membership"]) this.sql.exec(`DELETE FROM ${t} WHERE user = ?`, user);
+  }
+
+  #hashOf(handle: string): string {
+    if (!this.secret) throw new Error("The cloud's secret isn't set.");
+    return Array.from(sha256Sync(new TextEncoder().encode(`handle\n${this.secret}\n${handle}`)), (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  /** Whether a deleted account's handle was this one. */
+  #isGone(handle: string): boolean {
+    return this.sql.exec(`SELECT 1 FROM gone LIMIT 1`).toArray().length > 0 && this.sql.exec(`SELECT 1 FROM gone WHERE hash = ?`, this.#hashOf(handle)).toArray().length > 0;
+  }
+
   /** Who changed away from a handle: it stays theirs. */
   #retiredBy(handle: string): string | null {
     return (this.sql.exec(`SELECT user FROM released WHERE handle = ?`, handle).toArray()[0]?.user as string | undefined) ?? null;
@@ -126,20 +193,15 @@ export class Directory {
   /** Whose handle `handle` is or was; null for one nobody ever had. */
   holder(handle: string): Holder | null {
     const user = this.userOf(handle) ?? this.#retiredBy(handle);
-    const current = user && this.handleOf(user);
-    return current ? { user, current, confirmed: this.sql.exec(`SELECT 1 FROM names WHERE handle = ? AND confirmed IS NOT NULL`, handle).toArray().length > 0 } : null;
+    // A deleted account has none: its app's name stands for itself.
+    const current = user && (this.handleOf(user) ?? handle);
+    return current ? { user, current, confirmed: this.sql.exec(`SELECT 1 FROM names WHERE handle = ?`, handle).toArray().length > 0 } : null;
   }
 
   /** Makes `handle`, the person's, public from now on. */
   confirm(user: string, handle: string, now: number): void {
     if (this.holder(handle)?.user !== user) return;
-    this.sql.exec(`INSERT INTO names (handle, user, confirmed) VALUES (?, ?, ?) ON CONFLICT (handle) DO UPDATE SET confirmed = COALESCE(names.confirmed, excluded.confirmed)`, handle, user, now);
-  }
-
-  /** An app is made under `handle`, the person's: before it is, so no app's DID ever has a handle this doesn't know of. */
-  nameApp(user: string, handle: string, now: number): void {
-    if (this.holder(handle)?.user !== user) return;
-    this.sql.exec(`INSERT INTO names (handle, user, app) VALUES (?, ?, ?) ON CONFLICT (handle) DO UPDATE SET app = COALESCE(names.app, excluded.app)`, handle, user, now);
+    this.sql.exec(`INSERT INTO names (handle, user, confirmed) VALUES (?, ?, ?) ON CONFLICT (handle) DO NOTHING`, handle, user, now);
   }
 
   /** Whether `handle` is kept back (public-names.ts) or a name of someone on Alto's team, and `user` isn't on it. */
@@ -162,7 +224,7 @@ export class Directory {
     const base = suggested && HANDLE_RE.test(suggested) && !RESERVED.has(suggested) && !(isKeptBack(suggested) && this.#notTheirs(suggested, user)) ? suggested : "user";
     for (let n = 1; ; n++) {
       const h = n === 1 ? base : `${base.slice(0, 32 - String(n).length - 1).replace(/-$/, "")}-${n}`;
-      if (this.userOf(h) || this.#notTheirs(h, user) || (this.#retiredBy(h) ?? user) !== user) continue;
+      if (this.userOf(h) || this.#isGone(h) || this.#notTheirs(h, user) || (this.#retiredBy(h) ?? user) !== user) continue;
       this.sql.exec(`DELETE FROM released WHERE handle = ?`, h);
       this.sql.exec(`INSERT INTO handles (handle, user, created) VALUES (?, ?, ?)`, h, user, now);
       return h;
@@ -179,7 +241,7 @@ export class Directory {
     const holder = this.userOf(h);
     if (holder === user) return h;
     if (this.#notTheirs(h, user)) throw new HandleError(`@${h} is kept back, as it could be taken for a company, for Alto or for its team. Pick another.`, "reserved", 409);
-    if (holder || (this.#retiredBy(h) ?? user) !== user) throw new HandleError(`@${h} is taken.`, "handle-taken", 409);
+    if (holder || this.#isGone(h) || (this.#retiredBy(h) ?? user) !== user) throw new HandleError(`@${h} is taken.`, "handle-taken", 409);
     const old = this.handleOf(user);
     if (old) {
       this.sql.exec(`DELETE FROM renames WHERE at <= ?`, now - RENAME_MS);
@@ -189,7 +251,7 @@ export class Directory {
         throw new HandleError(`A handle changes at most once in 30 days: yours can change again from ${next} UTC.`, "handle-renames", 409);
       }
       this.sql.exec(`INSERT INTO renames (user, at) VALUES (?, ?)`, user, now);
-      this.sql.exec(`INSERT OR REPLACE INTO released (handle, user, until) VALUES (?, ?, ?)`, old, user, now + RENAME_MS);
+      this.sql.exec(`INSERT OR REPLACE INTO released (handle, user) VALUES (?, ?)`, old, user);
     }
     this.sql.exec(`DELETE FROM released WHERE handle = ?`, h);
     this.sql.exec(`DELETE FROM handles WHERE user = ?`, user);

@@ -84,7 +84,8 @@ on a page drawn with the kit. Read the four files below before you change them, 
   The file hears every end itself first: its LiveWorker's `onSessionEnded({ session, at })` runs as a session that had it
   open ends, however it ends (Inbox's backend unbinds that session's threads there); the page's checks are the fallback.
   The file that started a session also hears each turn its agent ends, `onTurnEnded({ session, turn, at, status })`:
-  how it ended ("completed", "failed", "interrupted"), never what was said, and the same `turn` maybe twice.
+  how it ended ("completed", "failed", "interrupted"), never what was said. Both events may come
+  twice, for the same session or `turn` (an end with a later `at`): make their handlers safe to run again.
   `end` answers "no-session" for a session not among the viewer's (ended, or someone else's): take that as ended.
   "forbidden" is one of theirs the app didn't start, still live: never take it as ended.
 - To get an answer from an agent the app started, give the file an MCP tool whose input schema is the answer's format, and
@@ -117,7 +118,8 @@ freezes the page around it. Run it only after a press, never in a list or a prev
 **Where an app runs.** It is a sandboxed frame: no full screen, print, `alert`, `confirm`, `prompt` or reading the
 clipboard, and a request is at most 1 MB. `env.alto.blobs` takes that much in one `put`, so an app whose files are at
 most 1 MB sends each in one request, with no parts. A model call is `alto.LanguageModel`, on the person's own key
-(`apps/code/src/language-model.ts`). `alto.openExternal` opens `https` links only. The SDK is `packages/sdk/README.md`.
+(`apps/code/src/language-model.ts`). `alto.openExternal` opens `https` links only; when it
+refuses, never open the page another way: the person may just have said no. The SDK is `packages/sdk/README.md`.
 
 **Code.** Less is more correct: no option nobody asked for, no dependency the repo doesn't have. Match the comments in
 `apps/baseline`. No tests in the repo: write checks in a temporary folder. A helper a second app needs goes in

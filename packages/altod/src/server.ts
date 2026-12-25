@@ -67,7 +67,7 @@ export interface AltodOptions {
 }
 
 /** callMs: over the 25 seconds an agent's wait_for_events may take, as a call past it stops the file's box for everyone on it. */
-export const DEFAULT_LIMITS: BoxLimits = { callMs: 30_000, memoryMb: 256 };
+export const DEFAULT_LIMITS: BoxLimits = { callMs: 30_000, memoryMb: 384 };
 /** The cloud's cap on an RPC's body. */
 const RPC_BYTES = 1024 * 1024;
 /** The most of a request the host reads for a file's own fetch(). */
@@ -245,9 +245,10 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
   });
   startup.defer(() => worker.close());
   worker.start();
+  const onLog = options.onLog ?? ((file: string, line: string) => log(`${file}: ${line}`));
   for (const file of store.files()) {
     try {
-      await armSchedules({ dataDir, now, setWake: wakes.set, unarmed }, file);
+      await armSchedules({ store, dataDir, now, setWake: wakes.set, unarmed, onLog }, file);
     } catch (e) {
       log(`${file.id}: could not read its schedules: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -598,6 +599,7 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
         className,
         build: hash,
         ran: null,
+        ranMark: null,
         home: url.searchParams.has("home"),
         created: at,
         updated: at,
@@ -711,20 +713,19 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
       },
     },
     async close() {
+      const remaining = [appLog, store, hold];
       try {
         // Its boxes stop under the handlers that run now; those schedules are tried again at the next start.
         const woken = wakes.stop();
-        await worker.close();
-        await woken;
+        const stopped = await Promise.allSettled([worker.close(), woken]);
+        for (const result of stopped) {
+          if (result.status === "rejected") throw result.reason;
+        }
+        while (remaining.length) remaining.shift()!.close();
       } catch (e) {
-        await closeAfterFailure(() => store.close());
-        await closeAfterFailure(() => hold.close());
+        for (const resource of remaining) await closeAfterFailure(() => resource.close());
         throw e;
-      } finally {
-        appLog.close();
       }
-      store.close();
-      hold.close();
     },
   };
 }

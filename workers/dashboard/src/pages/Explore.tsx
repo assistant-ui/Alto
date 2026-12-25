@@ -108,10 +108,14 @@ export function Explore() {
   // Each of them starts at its top, but at a heading its link names: the shell's page is what scrolls.
   useEffect(() => void (location.hash || document.querySelector(".main")?.scrollTo(0, 0)), [path]);
   return (
-    // The landing page says of its document that it scrolls and is as tall as the window: here the shell's page scrolls, and this fills it.
-    // Its ground runs up under the shell's bars, which float over the page. Each with !, as the page's own styles are outside a layer and would win.
+    // The shell's .main scrolls. self-start lets the page grow past the viewport so its background reaches the footer.
+    // Mirror the shell's top and bottom padding so the background also covers the header and the phone's safe area.
     <>
-      <div className="explore-page flex-1 min-w-0 box-border! min-h-[calc(100%_+_var(--header-h))]! overflow-visible! -mt-[var(--header-h)]! pt-[var(--header-h)]!" data-ds-root data-theme={dark ? "dark" : "light"}>
+      <div
+        className="explore-page flex-1 self-start min-w-0 box-content! min-h-full! overflow-visible! -mt-[var(--header-h)]! pt-[var(--header-h)]! -mb-[var(--safe-bottom)]! pb-[var(--safe-bottom)]!"
+        data-ds-root
+        data-theme={dark ? "dark" : "light"}
+      >
         <LandingPage shell={{ path, member, dark, setDark: (on) => setTheme(on ? "dark" : "light"), go: (to, replace) => void navigate(to, { replace }), toHome, needsAccount: setWanted, store }} />
       </div>
       {wanted && (

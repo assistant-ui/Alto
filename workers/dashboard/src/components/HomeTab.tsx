@@ -2,6 +2,7 @@ import { NavLink } from "react-router";
 import { useGoHome } from "../lib/use-go-home";
 import { PRODUCT_NAME } from "../name";
 import { AltoFace } from "./AltoFace";
+import { lightTab } from "./Tabs";
 import { Tooltip } from "./Tooltip";
 import { barWords, homeTab } from "./looks";
 
@@ -17,7 +18,7 @@ export function HomeTab() {
     <Tooltip
       side="bottom"
       trigger={
-        <NavLink to="/" end onClick={goHome} className={`${homeTab} text-ui font-book max-desk:w-7 max-desk:p-0`} draggable={false} aria-label={`${PRODUCT_NAME} Home`}>
+        <NavLink to="/" end onClick={goHome} onPointerMove={lightTab} className={`${homeTab} text-ui font-book max-desk:w-7 max-desk:p-0`} draggable={false} aria-label={`${PRODUCT_NAME} Home`}>
           <AltoFace size={20} />
           <span className={barWords}>{PRODUCT_NAME}</span>
         </NavLink>

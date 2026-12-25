@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
+import { TabSelection, lightTab, useTabSlide } from "./components/Tabs";
 import { useReorder } from "./components/useReorder";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { AppIcon } from "./components/AppIcon";
@@ -7,7 +8,7 @@ import { Icon } from "./components/Icon";
 import { ErrorBoundary, LazyPart, errorText } from "./components/ErrorBoundary";
 import { DropToInstall } from "./components/DropToInstall";
 import { InstallLink } from "./components/InstallLink";
-import { PwaPrompts, UpdateBar } from "./components/PwaPrompts";
+import { UpdateBar } from "./components/UpdateBar";
 import { AllowSheet, DbatBroker, useAllowWanted } from "./lib/dbat";
 import { useAccount } from "./lib/cloud";
 import { closeTab, getTabInfo, getTabs, lastUsedTab, openTab, reorderTabs, useIsAwake, useTabBadge, useTabInfo, useTabs } from "./lib/tabs";
@@ -46,7 +47,7 @@ import { useBrought } from "./lib/brought";
 import { AppHost, activeAppId, markOpened } from "./pages/AppView";
 import { withParam } from "./lib/app-url";
 import { abandon, abandonOpenings, cancelPreload, hover, openAt, preload, unhover } from "./lib/opening";
-import { floatBar, headerBar, homeTab, appMessage, pageWait } from "./components/looks";
+import { floatBar, headerBar, homeTab, tabGlass, appMessage, pageWait } from "./components/looks";
 
 const appTabName = "app-tab-name overflow-hidden text-ellipsis whitespace-nowrap [.app-tab.has-error_&]:text-danger";
 
@@ -388,7 +389,6 @@ export function Layout() {
       <DropToInstall />
       <Said />
       <InstallLink />
-      <PwaPrompts />
       <DbatBroker />
       <AllowSheet />
       {prompting && (
@@ -485,7 +485,7 @@ function PhoneTabs() {
     <div className={`${floatBar} tabs-bar`}>
       {/* A phone's Home and tabs under one button: Home's mark, or the open app's icon and name, then a chevron for the
          menu of them. A button, where the Home tab is a link. */}
-      <button type="button" className={`${homeTab} tabs-button max-w-[44vw] border-none bg-transparent [font-family:inherit] [font-style:inherit] leading-[inherit] text-ui font-book [&>svg]:flex-none [&>svg]:text-(color:--bar-icon) max-desk:w-auto max-desk:py-0 max-desk:pr-1.5 max-desk:pl-1`} aria-haspopup="menu" aria-expanded={!!anchor} aria-label={`${name}: open apps${count ? `, ${badgeWords(count)}` : ""}`} onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}>
+      <button type="button" onPointerMove={lightTab} className={`${homeTab} tabs-button max-w-[44vw] border-none bg-transparent [font-family:inherit] [font-style:inherit] leading-[inherit] text-ui font-book [&>svg]:flex-none [&>svg]:text-(color:--bar-icon) max-desk:w-auto max-desk:py-0 max-desk:pr-1.5 max-desk:pl-1`} aria-haspopup="menu" aria-expanded={!!anchor} aria-label={`${name}: open apps${count ? `, ${badgeWords(count)}` : ""}`} onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}>
         {active ? <TabIcon info={info} name={name} appKey={active} size={20} /> : <AltoFace size={20} />}
         {active && <span className={appTabName}>{name}</span>}
         <Icon name="arrow-down-01" size={14} />
@@ -559,6 +559,7 @@ function AppTabs() {
     },
     onReorder: reorderTabs,
   });
+  useTabSlide(reorder.gridRef, active);
   return (
     <>
     {/* Open apps: the strip after Home's, as wide as its tabs up to the room there is. Its tabs get narrower as there
@@ -639,11 +640,12 @@ function AppTab({ id, active, reorder, onMenu }: { id: string; active: boolean; 
     // is on it, and its name fades out under them; a touch screen has no hover, so there the shown tab has them.
     <li
       ref={ref}
-      className={`app-tab bg-(color:--tab-ground) [box-shadow:var(--tab-shade),inset_0_0_0_100vmax_transparent] [.app-tabs.reordering>&.is-dragging]:z-2 [.app-tabs.reordering>&.is-dragging]:bg-background [.app-tabs.reordering>&.is-dragging]:[box-shadow:0_0_0_1px_var(--border),var(--tab-shade)] [.app-tabs.reordering>&.is-dragging]:[transition:none] [&.is-settling]:z-2 [&.is-settling]:bg-background [&.is-settling]:[box-shadow:0_0_0_1px_var(--border),var(--tab-shade)] [&.is-lifted]:bg-selected h-8 rounded-[12px] [transition:background-color_150ms_cubic-bezier(0.215,0.61,0.355,1),box-shadow_150ms_cubic-bezier(0.215,0.61,0.355,1)] relative [-webkit-touch-callout:none] select-none [&:has(.app-tab-agent)]:[--agent-w:22px] [&:has(.save-draft)]:[--save-w:48px] [&:has(.save-draft)]:[--agent-w:48px] [&:has(.save-draft):has(.app-tab-agent)]:[--agent-w:70px] [&:has(.save-draft)_.app-tab-link]:pr-14.5! no-hover:[&.active:has(.save-draft)_.app-tab-link]:pr-20.5! [.app-tabs.reordering>&]:[transition:transform_0.2s_cubic-bezier(0.2,0.8,0.2,1)] motion-reduce:[.app-tabs.reordering>&]:[transition:none]! [--icon:16px] w-[238px] min-w-22 shrink grow-0 inline-flex items-center text-ink-subtle [&_.icon-tile]:rounded-xs [&:has(.dev-tag)]:min-w-31 [&&.app-tab]:[&:has(.app-tab-tools)]:min-w-30 [&&&.app-tab]:[&:has(.save-draft)]:min-w-34 [&&&.app-tab]:[&:has(.save-draft):has(.app-tab-agent)]:min-w-40 can-hover:[&:hover_:is(.app-tab-close,_.app-tab-tools)]:opacity-100 can-hover:[&:hover_:is(.app-tab-close,_.app-tab-tools)]:pointer-events-auto ${active ? " active [&:is(.home-tab,_.app-tab)]:bg-selected [&.app-tab]:text-ink no-hover:[&_:is(.app-tab-close,_.app-tab-tools)]:opacity-100 no-hover:[&_:is(.app-tab-close,_.app-tab-tools)]:pointer-events-auto no-hover:[&_.app-tab-link]:pr-7 no-hover:[&:has(.app-tab-tools)_.app-tab-link]:pr-12.5" : " hover:[box-shadow:var(--tab-shade),inset_0_0_0_100vmax_var(--bar-hover)]"}${info?.error ? " has-error" : ""}`}
+      className={`app-tab ${tabGlass} bg-(color:--tab-ground) [box-shadow:var(--tab-shade)] [.shell:not(.in-app)_&]:isolate [.shell:not(.in-app)_&]:hover:bg-(color:--kit-glass) [.shell:not(.in-app)_&]:[backdrop-filter:var(--kit-menu-blur)] hover:text-ink [.app-tabs.reordering>&.is-dragging]:z-2 [.app-tabs.reordering>&.is-dragging]:bg-background [.app-tabs.reordering>&.is-dragging]:[box-shadow:0_0_0_1px_var(--border),var(--tab-shade)] [.app-tabs.reordering>&.is-dragging]:[transition:none] [&.is-settling]:z-2 [&.is-settling]:bg-background [&.is-settling]:[box-shadow:0_0_0_1px_var(--border),var(--tab-shade)] [&.is-lifted]:bg-selected h-8 rounded-[12px] motion-safe:[transition:color_120ms_var(--kit-ease),background-color_150ms_var(--kit-ease),box-shadow_150ms_var(--kit-ease)] [-webkit-touch-callout:none] select-none [&:has(.app-tab-agent)]:[--agent-w:22px] [&:has(.save-draft)]:[--save-w:48px] [&:has(.save-draft)]:[--agent-w:48px] [&:has(.save-draft):has(.app-tab-agent)]:[--agent-w:70px] [&:has(.save-draft)_.app-tab-link]:pr-14.5! no-hover:[&.active:has(.save-draft)_.app-tab-link]:pr-20.5! [.app-tabs.reordering>&]:[transition:transform_0.2s_cubic-bezier(0.2,0.8,0.2,1)] motion-reduce:[.app-tabs.reordering>&]:[transition:none]! [--icon:16px] w-[238px] min-w-22 shrink grow-0 inline-flex items-center text-ink-subtle [&_.icon-tile]:rounded-xs [&:has(.dev-tag)]:min-w-31 [&&.app-tab]:[&:has(.app-tab-tools)]:min-w-30 [&&&.app-tab]:[&:has(.save-draft)]:min-w-34 [&&&.app-tab]:[&:has(.save-draft):has(.app-tab-agent)]:min-w-40 can-hover:[&:hover_:is(.app-tab-close,_.app-tab-tools)]:opacity-100 can-hover:[&:hover_:is(.app-tab-close,_.app-tab-tools)]:pointer-events-auto ${active ? " active [&.app-tab]:text-ink no-hover:[&_:is(.app-tab-close,_.app-tab-tools)]:opacity-100 no-hover:[&_:is(.app-tab-close,_.app-tab-tools)]:pointer-events-auto no-hover:[&_.app-tab-link]:pr-7 no-hover:[&:has(.app-tab-tools)_.app-tab-link]:pr-12.5" : ""}${info?.error ? " has-error" : ""}`}
       role="tab"
       aria-selected={active}
       data-id={id}
       onPointerMove={(e) => {
+        lightTab(e);
         if (e.pointerType === "mouse" && e.buttons === 0 && !active) hover(id, () => id);
       }}
       onPointerLeave={(e) => {
@@ -667,6 +669,7 @@ function AppTab({ id, active, reorder, onMenu }: { id: string; active: boolean; 
       }}
       title={info?.title}
     >
+      <TabSelection />
       <NavLink
         to={`/apps/${id}`}
         className="app-tab-link [transition:padding-right_200ms_cubic-bezier(0.215,0.61,0.355,1)] motion-reduce:[transition:none] [.app-tab:has(.app-tab-tools:is(:focus-visible,_[aria-describedby]))_&]:[mask-image:linear-gradient(to_left,transparent_calc(46px+var(--save-w,0px)),#000_calc(62px+var(--save-w,0px)))] flex-1 min-w-0 h-full flex items-center gap-1.5 py-0 px-2.5 text-inherit text-ui leading-ui no-underline rounded-[12px] outline-none focus-visible:[box-shadow:inset_0_0_0_2px_var(--muted)] can-hover:[.app-tab:hover_&]:[mask-image:linear-gradient(to_left,transparent_calc(24px+var(--save-w,0px)),#000_calc(40px+var(--save-w,0px)))] can-hover:[.app-tab:has(.app-tab-tools):hover_&]:[mask-image:linear-gradient(to_left,transparent_calc(46px+var(--save-w,0px)),#000_calc(62px+var(--save-w,0px)))] [&&.app-tab-link]:[.app-tab:has(.app-tab-close:focus-visible)_&]:[mask-image:linear-gradient(to_left,transparent_calc(24px+var(--save-w,0px)),#000_calc(40px+var(--save-w,0px)))]"

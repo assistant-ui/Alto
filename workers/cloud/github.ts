@@ -355,7 +355,7 @@ function githubSession(store: SessionStore, env: ProviderEnv): ProviderSession |
     },
     async end(kept, signal) {
       const t = JSON.parse((await kept) ?? "null") as Tokens | null;
-      if (!t) return undefined;
+      if (!t) return "unreadable";
       let token = t.access;
       try {
         // No row to keep it in: "" is none's mark.

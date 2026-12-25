@@ -304,11 +304,8 @@ async function authRoute(request: Request, env: Env, ctx: Ctx): Promise<Response
 
 // --- The App Store: assistant-ui accounts and a short list of others.
 //
-// The catalog (/apps/catalog.json) and the apps listed only in the store
-// (/apps/<dir>/ for STORE_ONLY_DIRS) answer 401 signed out and 403 to anyone
-// whose account email isn't a verified one, at @assistant-ui.com or listed in
-// STORE_EXTRA_MEMBERS (accounts' staff flag also lets in;
-// workers/dashboard/store.ts). Draw stays public: its install links and
+// Who may read the catalog (/apps/catalog.json) and the apps listed only in the store
+// (/apps/<dir>/ for STORE_ONLY_DIRS): store.ts says. Draw stays public: its install links and
 // update feed predate the store, and anyone's installed copy updates from
 // it. Install links (/?install=<url>) don't go through the store.
 
@@ -642,7 +639,7 @@ async function shellFile(request: Request, env: Env, ctx: Ctx): Promise<Response
   const read = request.method === "GET" || request.method === "HEAD";
   // / is Home, the shell: for someone signed out too, as a guest.
   const atHome = pathname === "/" && read && isPageLoad(request);
-  // /explore, the docs, the privacy policy and the terms are for everyone. They are pages of the shell (src/pages/Explore.tsx) for
+  // /explore, the docs, Alto for Mac, the privacy policy and the terms are for everyone. They are pages of the shell (src/pages/Explore.tsx) for
   // whoever has it, a member or a guest; anyone else gets the landing page's own, which draws the same (explore/), and
   // /explore/ is where its files are. The texts are for whatever asks: a program that reads them says nothing of itself.
   const landing = pageAt(pathname);
@@ -692,7 +689,9 @@ const notFound = (res: Response, nowhere: boolean): Response =>
  * provider's review of a sign-in may, still reads all of it. The shell draws over nothing: the words are in a <noscript>.
  * `at`: the text's own page in that build. One the docs don't have is a 404, on which the shell shows their list.
  */
-const DESCRIPTION = /<meta name="description"[^>]*>/;
+/** What a page says of itself in its head, for a search engine and for the preview of a link: its own in place of the shell's. */
+const SAYS = /<meta (?:name="description"|property="og:(?:title|description|image|image:alt)")[^>]*>/g;
+const saysWhat = (tag: string) => /(?:name|property)="[^"]*"/.exec(tag)![0];
 async function withWords(shell: Response, request: Request, env: Env, at: string): Promise<Response> {
   if (shell.status !== 200 || request.method !== "GET") return shell;
   const own = await env.ASSETS.fetch(new Request(new URL(`${EXPLORE}${at}`, request.url)));
@@ -700,7 +699,8 @@ async function withWords(shell: Response, request: Request, env: Env, at: string
   const words = /<article[\s\S]*<\/article>/.exec(theirs)?.[0];
   const title = /<title>[^<]*<\/title>/.exec(theirs)?.[0];
   if (!words) return notFound(shell, true);
-  const html = (await shell.text()).replace('<div id="root"></div>', () => `<div id="root"></div><noscript>${words}</noscript>`).replace("<title>Alto</title>", () => title ?? "<title>Alto</title>").replace(DESCRIPTION, () => DESCRIPTION.exec(theirs)?.[0] ?? "");
+  const says = new Map((theirs.match(SAYS) ?? []).map((tag) => [saysWhat(tag), tag]));
+  const html = (await shell.text()).replace('<div id="root"></div>', () => `<div id="root"></div><noscript>${words}</noscript>`).replace("<title>Alto</title>", () => title ?? "<title>Alto</title>").replace(SAYS, (tag) => says.get(saysWhat(tag)) ?? tag);
   const headers = new Headers(shell.headers);
   // Not the shell's own page any more: no cache takes one for the other.
   headers.delete("ETag");
@@ -1202,23 +1202,28 @@ function dbatDeps(request: Request, env: Env, ctx: Ctx, cloud: DbatCloud): DbatD
 
 /** The Mac apps people download, by their folder in the site and in the bucket: Alto, and Agentbase, whose place it takes. */
 const MAC_APPS: Record<string, string> = { desktop: "Alto", agentbase: "Agentbase" };
-/** /<folder>/<name>-mac.zip, a build's own zip, or the manifest that names the newest (each app's src/release.ts). */
-const MAC_FILE = /^\/(desktop|agentbase)\/((Alto|Agentbase)-mac(-[0-9a-f]{16})?\.(?:zip|json))$/;
+/** /<folder>/<name>-mac.zip or .dmg, a build's own of either, or the manifest that names the newest (each app's src/release.ts). */
+const MAC_FILE = /^\/(desktop|agentbase)\/((Alto|Agentbase)-mac(-[0-9a-f]{16})?\.(zip|dmg|json))$/;
 
 /**
- * GET or HEAD of those, for anyone: the Agents page's download, and installed apps' updates. <name>-mac.zip is the newest
- * build's zip, the one <name>-mac.json names; each build's own zip keeps.
+ * GET or HEAD of those, for anyone: the download people get, and installed apps' updates. <name>-mac.zip is the newest
+ * build's zip, the one <name>-mac.json names as `file`, and <name>-mac.dmg its disk image, `dmg.file` there, or that
+ * zip while it has none; each build's own keep.
  */
 async function macDownload(request: Request, env: Env, pathname: string): Promise<Response> {
   const notFound = () => Response.json({ error: "not-found" }, { status: 404 });
-  const [, folder, name, app, build] = MAC_FILE.exec(pathname) ?? [];
-  if (!folder || !name || MAC_APPS[folder] !== app || (build && name.endsWith(".json")) || !env.DOWNLOADS) return notFound();
+  const [, folder, name, app, build, kind] = MAC_FILE.exec(pathname) ?? [];
+  if (!folder || !name || MAC_APPS[folder] !== app || (build && kind === "json") || !env.DOWNLOADS) return notFound();
   if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
   let file = name;
-  if (name === `${app}-mac.zip`) {
+  if (!build && kind !== "json") {
     const manifest = await env.DOWNLOADS.get(`${folder}/${app}-mac.json`);
-    const named = manifest && (await manifest.json<{ file?: unknown }>()).file;
-    if (typeof named !== "string" || !named.endsWith(".zip") || MAC_FILE.exec(`/${folder}/${named}`)?.[3] !== app) return notFound();
+    const newest = manifest && (await manifest.json<{ file?: unknown; dmg?: { file?: unknown } }>());
+    // A new build is out as a zip some minutes before its disk image is: the image's address leads to that meanwhile.
+    if (kind === "dmg" && newest?.file && !newest.dmg) return new Response(null, { status: 302, headers: { Location: `/${folder}/${app}-mac.zip`, "Cache-Control": "no-store" } });
+    const named = kind === "zip" ? newest?.file : newest?.dmg?.file;
+    const [, , , of, , as] = (typeof named === "string" && MAC_FILE.exec(`/${folder}/${named}`)) || [];
+    if (typeof named !== "string" || of !== app || as !== kind) return notFound();
     file = named;
   }
   const key = `${folder}/${file}`;
@@ -1226,14 +1231,14 @@ async function macDownload(request: Request, env: Env, pathname: string): Promis
   const object = request.method === "HEAD" ? await env.DOWNLOADS.head(key) : download;
   if (!object) return notFound();
   const headers = new Headers({
-    "Content-Type": object.httpMetadata?.contentType ?? (file.endsWith(".json") ? "application/json" : "application/zip"),
+    "Content-Type": object.httpMetadata?.contentType ?? { json: "application/json", zip: "application/zip", dmg: "application/x-apple-diskimage" }[kind!]!,
     "Content-Length": String(object.size),
     ETag: object.httpEtag,
-    // A build's own zip never changes; the newest one and the manifest do.
-    "Cache-Control": file === name && file.endsWith(".zip") ? "public, max-age=31536000, immutable" : "no-cache",
+    // A build's own never change; the newest ones and the manifest do.
+    "Cache-Control": build ? "public, max-age=31536000, immutable" : "no-cache",
     "X-Content-Type-Options": "nosniff",
   });
-  if (file.endsWith(".zip")) headers.set("Content-Disposition", `attachment; filename="${app}.zip"`);
+  if (kind !== "json") headers.set("Content-Disposition", `attachment; filename="${app}.${kind}"`);
   return new Response(download?.body ?? null, { headers });
 }
 
@@ -1424,7 +1429,7 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
     res.headers.set("Access-Control-Allow-Origin", "*");
   } else if (pathname === "/robots.txt") {
     // Home itself and the icons, for the preview a site makes of a link to Alto (index.html og:image).
-    res = new Response("User-agent: *\nAllow: /$\nAllow: /icons/\nAllow: /explore\nAllow: /docs\nAllow: /llms.txt\nAllow: /privacy\nAllow: /terms\nDisallow: /\n", { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+    res = new Response("User-agent: *\nAllow: /$\nAllow: /icons/\nAllow: /explore\nAllow: /docs\nAllow: /mac\nAllow: /llms.txt\nAllow: /privacy\nAllow: /terms\nDisallow: /\n", { headers: { "Content-Type": "text/plain; charset=utf-8" } });
   } else {
     res = await shellFile(request, env, ctx);
     // A top-level file this deploy doesn't have (/sitemap.xml, /AGENTS.md, /favicon.ico) is a 404, never the shell's page.
@@ -1445,7 +1450,7 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
   h.set("X-Content-Type-Options", "nosniff");
   h.set("X-Frame-Options", "DENY");
   if (signInPage) return out;
-  // The sign-in's last page posts the code to Alto Desktop on this computer (handoff.ts showCode), which takes it from
+  // The sign-in's last page goes to Alto Desktop on this computer with the code (handoff.ts showCode), which takes it from
   // this origin alone: "origin" has the browser name it there, http as that is.
   const formTo = requestUrl.pathname === "/api/auth/callback" ? h.get(FORM_TO) : null;
   h.delete(FORM_TO);

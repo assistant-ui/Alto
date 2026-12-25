@@ -83,7 +83,7 @@ export class DiscordLinks {
 
   /** Links `discord` to `user`, `member`: in the server as of now; it leaves whichever account had it. Answers whether it moved, or "used", and nothing is linked, when it let in ACCOUNTS others already. */
   link(user: string, discord: string, member: boolean, now: number): boolean | "used" {
-    this.sql.exec(`DELETE FROM discord_accounts WHERE at <= ?`, now - ACCOUNTS_MS);
+    this.sweep(now);
     const others = this.sql.exec(`SELECT COUNT(*) AS n FROM discord_accounts WHERE discord = ? AND user != ?`, discord, user).toArray()[0]!.n as number;
     if (others >= ACCOUNTS) return "used";
     this.sql.exec(`INSERT INTO discord_accounts (discord, user, at) VALUES (?, ?, ?) ON CONFLICT (discord, user) DO UPDATE SET at = excluded.at`, discord, user, now);
@@ -102,12 +102,26 @@ export class DiscordLinks {
 
   /** A new flow for `user`, coming back to `back`: its state and PKCE verifier. A person has at most a few under way. */
   begin(user: string, back: string, now: number): { state: string; verifier: string } {
-    this.sql.exec(`DELETE FROM discord_flows WHERE until <= ?`, now);
+    this.sweep(now);
     this.sql.exec(`DELETE FROM discord_flows WHERE user = ? AND state NOT IN (SELECT state FROM discord_flows WHERE user = ? ORDER BY until DESC LIMIT 4)`, user, user);
     const state = randomB64(32);
     const verifier = randomB64(32);
     this.sql.exec(`INSERT INTO discord_flows (state, user, verifier, back, until) VALUES (?, ?, ?, ?, ?)`, state, user, verifier, back, now + FLOW_MS);
     return { state, verifier };
+  }
+
+  /**
+   * Forgets what ran out: flows, and which accounts a Discord account let in, ACCOUNTS_MS after it last did. Sooner, and
+   * it could let in more than ACCOUNTS; so that stays as long for an account that is deleted, too, and no longer.
+   */
+  sweep(now: number): void {
+    this.sql.exec(`DELETE FROM discord_flows WHERE until <= ?`, now);
+    this.sql.exec(`DELETE FROM discord_accounts WHERE at <= ?`, now - ACCOUNTS_MS);
+  }
+
+  /** Forgets an account that is deleted, all but what sweep takes. */
+  forget(user: string): void {
+    for (const t of ["discord_links", "discord_flows"]) this.sql.exec(`DELETE FROM ${t} WHERE user = ?`, user);
   }
 
   /** Takes a flow, once: its account, verifier and way back; null when there is none, or it's over. */

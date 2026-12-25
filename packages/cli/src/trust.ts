@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/trust.ts at 67a5e37a013e565fe6685d819126d3165e07e692: change it there, then pnpm -C packages/cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/trust.ts at 46e5a595c0d3a053e316c5e72028081c5f8698a0: change it there, then pnpm -C packages/cli sync:board.
 /**
  * The keys of the owner's devices this machine trusts, and the check of their signatures (AUI-465; the owner: "even if
  * the backend gets hacked, I don't want someone to be able to send messages as me"). The list is harness-launcher's
@@ -32,6 +32,7 @@ import { personalInbox } from "./inbox.ts";
 import type { By, Message, Step } from "./protocol.ts";
 import { printable } from "./remote.ts";
 import type { SessionMessage } from "./session.ts";
+import { clipPasted, plainPasted } from "./pasted.ts";
 import { WORDS_EVENT, askedOf, isLegacy, placeOf, samePlace, signedText, signedWordsOf, wordsAudience, type Signature } from "./signing.ts";
 import { QUESTION_CHANGED, unmarked, type Check } from "./text.ts";
 
@@ -420,7 +421,7 @@ export function checkAnswer(step: AnswerStep, key: string, board: string, conver
       const m = (await conversation())?.find((x) => x.id === id);
       if (!m || m.sig === undefined || m.step?.id !== step.id) return undefined;
       const verdict = await checkMessage({ ...m, task: key }, board, { quoted: step });
-      if (verdict.ok && typeof carried?.text === "string" && signedText(carried.text) !== signedText(m.text)) return { verdict: no("changed") };
+      if (verdict.ok && typeof carried?.text === "string" && signedText(plainPasted(carried.text)) !== signedText(plainPasted(m.text))) return { verdict: no("changed") };
       return { verdict, words: signedText(m.text) };
     },
   });
@@ -449,7 +450,7 @@ export async function checkEcho(m: Pick<Message, "text">, step: AnswerStep, key:
   const pieces = entries.length ? entries.map((e) => signedText(e.text)) : words !== undefined ? [words] : [];
   const said = signedText(m.text);
   const echoes =
-    step.type === "user.approve" ? pieces.some((p) => said === (isYes(p) ? "Approved" : approvalNote(p)) || said === approvalNote(p)) : step.type === "user.choose" ? pieces.some((p) => chosen(p, step.data.options).includes(said)) : pieces.includes(said);
+    step.type === "user.approve" ? pieces.some((p) => (isYes(p) && said === "Approved") || approvalNotes(p).includes(said)) : step.type === "user.choose" ? pieces.some((p) => chosen(p, step.data.options).includes(said)) : pieces.includes(said);
   return echoes ? verdict : no("unsigned");
 }
 
@@ -499,7 +500,7 @@ export async function verifyAnswer(step: { id: string; type: string; state: stri
   if (step.type === "user.approve") {
     const said = step.state === "doing" || step.outcome?.kind === "done";
     if (isYes(words) !== said) return { verdict: no("changed") };
-    if (note !== undefined && note !== approvalNote(words)) return { verdict: no("changed") };
+    if (note !== undefined && !approvalNotes(words).includes(note)) return { verdict: no("changed") };
   }
   if (step.type === "user.choose" && note !== undefined && !chosen(words, step.data.options).includes(note)) return { verdict: no("changed") };
   return { verdict: first!, words };
@@ -511,16 +512,25 @@ const SIGNED_KEPT = 20;
 /** Whether an approval's words say yes (the board's task-ops.ts decided). */
 export const isYes = (text: string) => /^(approve|approved|yes|ok|send)\b/i.test(text.trim());
 /** The words after an approval's yes or no ("approve: after 5pm" → "after 5pm"). */
-export const approvalReason = (text: string) => text.trim().replace(/^[a-z]+[\s:,.-]*/i, "").slice(0, 4000);
+export const approvalReason = (text: string) => text.trim().replace(/^[a-z]+[\s:,.-]*/i, "");
 /** An approval's outcome note as the board writes it from the words (the board's task-ops.ts decided): Approved or Rejected, and the rest. */
-const approvalNote = (text: string) => {
+const approvalNotes = (text: string) => {
   const reason = approvalReason(text);
-  return `${isYes(text) ? "Approved" : "Rejected"}${reason ? `: ${reason}` : ""}`.slice(0, 4000);
+  return noted(`${isYes(text) ? "Approved" : "Rejected"}${reason ? `: ${reason}` : ""}`);
+};
+/**
+ * A person's words as the board's note has them: whole, or cut at 4,000 characters as it cuts them now, or with their
+ * pasted marks closed. A cut after a space loses the space where the note, or the message it is posted as, is stored.
+ */
+const noted = (words: string) => {
+  const cut = words.slice(0, 4000);
+  return [cut, cut.trimEnd(), clipPasted(words, 4000)];
 };
 /**
  * A choice's words as the board writes its outcome note (the board's task-ops.ts decided): each option by its label, any
- * other words as they are. An option said as a list prints it, "Tuesday (recommended)", is that option; a board from
- * before that kept those words as they were, so that note says them just as well: both, and nothing else.
+ * other words as they are. An option said as a list prints it, "Tuesday (recommended)", is that option, and the board
+ * keeps those words as the note; the Board's builds 708 and 709 wrote the option's label there, and their answers stay:
+ * both, and nothing else.
  */
 function chosen(text: string, raw: unknown): string[] {
   const options = (Array.isArray(raw) ? raw : []) as { id?: unknown; label?: unknown }[];
@@ -535,7 +545,7 @@ function chosen(text: string, raw: unknown): string[] {
   };
   const asIs = picked(exact);
   if (asIs !== undefined) return [asIs];
-  const words = t.slice(0, 4000);
+  const words = noted(t);
   const pick = picked(printed);
-  return pick === undefined ? [words] : [pick, words];
+  return pick === undefined ? words : [pick, ...words];
 }

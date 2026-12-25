@@ -27,6 +27,8 @@ RUN git config --system --add safe.directory /data/mirror.git \
   && git config --system --add safe.directory /host/alto.git
 COPY known_hosts /app/known_hosts
 COPY runner.mjs checks.mjs mirror-logs.mjs /app/
+# What this runner was installed from: it says when main's differ (runner.mjs OWN).
+COPY . /app/installed/
 
 # The runner runs as root only to read /run/secrets (root's alone) and copy the build's output across; install and build
 # run as uid 1001, sign and deploy as node (runner.mjs).

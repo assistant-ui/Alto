@@ -187,10 +187,10 @@ agents use such a tool.
 
 ### Recovering an upgrade
 
-An app can finish `onUpgrade` before altod can record the build in `altod.sqlite`. To keep a retry from repeating
-the app's writes, altod saves the completed build in the file's own host-side `host.sqlite` first. If recording
+The build a file's data is from is noted in the file's own host-side `host.sqlite`, and `altod.sqlite` has it too. An app
+can finish `onUpgrade` before altod can record the build in `altod.sqlite`, so the note is written first. If recording
 it in `altod.sqlite` fails, the call fails. Fix the storage error and retry. Even after a restart, the next call
-finishes recording that build before it reaches the app or upgrades to a newer build.
+finishes recording that build before it reaches the app or upgrades to a newer build, and doesn't repeat the app's writes.
 
 If the hook throws, the call fails with `upgrade-failed` and the next attempt runs the hook again. For an update that
 ran out of room, start altod with a higher `--storage-mb` first. The app's writes
@@ -219,23 +219,50 @@ the folder's place.** Each part holds what no other does:
 
 - `altod.sqlite` (`apposd.sqlite` in an older folder): the owner, the sign-ins, the list of files and the builds' records.
 - `boxes/<id>/`: what the app saved in the file, in `liveworker.sqlite`.
-- `host/<id>/`: `host.sqlite` (the file's schedules and its attachments' index), `blobs/` (the attachments' bytes) and
-  `seal-key`, without which the app can't read what it sealed. Restore `host.sqlite` and `blobs/` together, from the same
-  copy. A schedule that was pending in the backup is pending again, and runs at the next start if it is past due.
+- `host/<id>/`: `host.sqlite` (the file's schedules, its attachments' index and which build its data is from),
+  `blobs/` (the attachments' bytes) and `seal-key`, without which the app can't read what it sealed. Restore
+  `host.sqlite` and `blobs/` together, from the same copy. A schedule that was pending in the backup is pending again,
+  and runs at the next start if it is past due.
 - `builds/`: the apps' code. Without it, a file opens again once a shell sends its build, or a newer one.
 
-If a file has run and its `liveworker.sqlite`, `host.sqlite` or `seal-key` is gone, empty or not a regular file, altod doesn't
-open it, and makes nothing in its place: its calls get `data-missing` (409), its schedules wait, and the log names what
-is missing.
+If the host's database (`altod.sqlite` or, on older hosts, `apposd.sqlite`) is shorter than one SQLite page or
+ends partway through a page that neither its `-journal` nor its `-wal` holds, altod stops before setting up tables and
+leaves the files as they are. Restore the whole data folder.
+For a new host, use `init` with an empty folder.
+
+If a file has run, altod refuses to open it when `liveworker.sqlite`, `host.sqlite` or `seal-key` is missing or isn't a
+regular file. The same goes for a database shorter than SQLite's smallest page (512 bytes) or a `seal-key` that
+isn't exactly 43 bytes long. Calls get `data-missing` (409), schedules wait, and the log names the affected path.
+altod leaves the files in place.
+
+When opening either database, altod lets SQLite roll an interrupted write back first. It accepts a short last page only
+if the `-wal` beside the database holds what is missing. Otherwise the file stays closed, its schedules wait, and beyond
+that rollback nothing is changed on disk. A short page in `liveworker.sqlite` gives `box-start-failed` (503), and one in
+`host.sqlite` gives `host-error` (500) with the path in the log. These length checks can't detect damage that leaves a
+file the same size or bring back data a previous restore lost.
+
+The app itself writes the `-wal` of `liveworker.sqlite`, so altod reads at most a tenth more of it than `--storage-mb`,
+or than three times that during an update. If that doesn't settle it, the file stays closed and the error says so.
 
 **Stop altod before you restore any of this**, also for a file it doesn't open. Then replace the file's whole folders,
 `boxes/<id>/` and `host/<id>/`, not single files in them: SQLite keeps an unfinished write beside a database, in
 `-journal`, or recent writes in `-wal` and `-shm`, and an old one left there is written into the restored database and can
 damage it.
 
-Restore a file's folders alone only from a copy made after its app's last update. Which build the file's data was last
-updated by is in `altod.sqlite`, so with older folders the app's newer code would run on data it never updated. From an
-older copy, restore the whole data folder.
+A file's two folders say which build of the app its data is from. With folders from before an update, the next call runs
+that update's `onUpgrade` on them again. With folders from a newer build than the file is on, altod moves the file to that
+build, or, where it doesn't have it, answers `build-gone` (409) until an Alto that runs that build sends it: an older build
+never runs on them. Folders copied from another altod work the same way. Take both folders from the same copy. After
+running an older altod on this data folder, start the new one once before you copy a file's folders: the older one doesn't
+note its updates in them.
+
+A copy made by an altod from before December 25, 2026 doesn't say which build it is from. After you update such an
+altod, start the new one once, with the files' data in place, before you put folders from an older copy back. Until
+then, and for a file that never ran, altod can't tell that they are older, and the app's newer code runs on data it
+never updated. After it, a file with such folders doesn't open (`data-unknown`, 409): restore the whole data folder of
+that copy instead. To bring back only the one file, start altod on that whole folder once, stop it, and take the file's
+folders from there. Either way, that start runs every schedule in the copy that is past due, for all its files, so what
+those do outside altod, such as sending a message, can happen a second time.
 
 When restoring an older backup, a complete attachment can be read even if another attachment is missing parts.
 Restore the missing parts to their original folder and restart altod. The next attachment read migrates the recovered bytes.
@@ -382,7 +409,7 @@ out and after a reboot. `journalctl --user -u altod` shows its log.
 
 ### Size it to the machine
 
-Each running file is a Node process of its own, held under `--box-memory-mb` (256), and at most `--max-boxes` (32)
+Each running file is a Node process of its own, held under `--box-memory-mb` (384), and at most `--max-boxes` (32)
 run at once. On a small VM, pick `--max-boxes` so the two multiplied fit in its memory beside altod itself: on a
 2 GB VM, `--max-boxes 4`. When every slot is taken and another file is called, the file that has been idle longest,
 with no call and no open stream, gives up its slot. The call waits for that box to be gone, then starts its own. The
@@ -443,7 +470,7 @@ Run `node packages/altod/src/cli.ts help` (or `--help`, `-h`) to list the comman
   reach it from the browser. Leave it off for a public address.
 - `--listen` (127.0.0.1) and `--port` (8787): where it listens. For `--port`, enter a number from 1 to 65535 using
   only decimal digits. Keep it on 127.0.0.1 behind a proxy on the same machine.
-- `--box-memory-mb` (256) limits each box's resident memory, and `--call-ms` (30000) how long a box can take to load
+- `--box-memory-mb` (384) limits each box's resident memory, and `--call-ms` (30000) how long a box can take to load
   the app or answer a call. Pinboard's sandbox sets what they may be. `start` runs an empty box with them first, and
   won't serve if the sandbox refuses them or the box can't load and answer within them, saying why.
 - `--max-boxes` (32): how many files run at once.

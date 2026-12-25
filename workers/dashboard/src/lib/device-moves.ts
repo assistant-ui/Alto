@@ -19,9 +19,9 @@
 // person's account keeps something for under its DID. That takes the host's word for the move and its 72 hours
 // (workers/cloud/did-moves.ts), and the people its files are shared with would have to be told too; not built.
 import { getApp, listApps, movedFromOf, replaceBundle, updateApp, verifySigned, type AppSummary, type InstalledApp } from "./apps";
-import { utcDay } from "./ai-spend";
 import { loadAccount } from "./cloud";
-import { APPS, KEYS, META, done, req, transaction } from "./db";
+import { firstToday } from "./daily";
+import { APPS, KEYS, done, req, transaction } from "./db";
 import { listDevApps, moveReleaseKey } from "./dev-store";
 import { appsElsewhere, carryOver, finish, moveLock } from "./did-moves";
 import { fileShellCount, fileShellError } from "./error-filing";
@@ -253,12 +253,7 @@ async function countDaily(): Promise<void> {
   const old = apps.filter((a) => onOldKey(a.bundleId));
   const moved = apps.filter((a) => !onOldKey(a.bundleId) && parseDid(a.bundleId)?.method === "key" && movedFromOf(a).some(onOldKey));
   if (!old.length && !moved.length) return;
-  const tx = await transaction(META, "readwrite");
-  const meta = tx.objectStore(META);
-  const last = await req(meta.get(COUNTED_KEY));
-  if (last !== utcDay()) meta.put(utcDay(), COUNTED_KEY);
-  await done(tx);
-  if (last === utcDay()) return;
+  if (!(await firstToday(COUNTED_KEY))) return;
   const held = (why: Hold) => old.filter((a) => holds.get(a.id) === why).length;
   fileShellCount("old-key-apps/installed", old.length);
   fileShellCount("old-key-apps/moved", moved.length);

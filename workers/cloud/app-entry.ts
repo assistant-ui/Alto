@@ -348,6 +348,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       res = await toRunner(
         () => appRunner(this.ctx.exports, app, instance),
         () => new Request(url, { method: request.method, headers, body: request.body, redirect: "manual" }),
+        { whole: request.body === null },
       );
     } catch (e) {
       await unmake();
@@ -421,6 +422,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     const res: Response = await toRunner(
       () => appRunner(this.ctx.exports, keptDid(hit.app), target),
       () => new Request(url, { method: request.method, headers, body: write ? request.body : null, redirect: "manual" }),
+      { whole: !write || request.body === null },
     );
     // Not open, the rate limit, the body limit, no token, a wrong one, someone without a role: one answer.
     if (res.status >= 400 && res.status < 500) {
@@ -519,6 +521,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     const res: Response = await toRunner(
       () => appRunner(this.ctx.exports, keptDid(hit.app), target),
       () => new Request(url, { method: request.method, headers, redirect: "manual" }),
+      { whole: true },
     );
     // A LiveWorker gone or not running the app any more: the same answer as for nothing.
     if (res.status === 401 || res.status === 404) {
@@ -593,6 +596,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     const res: Response = await toRunner(
       () => appRunner(this.ctx.exports, keptDid(hit.app), target),
       () => new Request(url, { method: request.method, headers, body, redirect: "manual" }),
+      { whole: !(write && gitPush) },
     );
     if (res.headers.get(AGENT_REFUSED) !== null) {
       await res.body?.cancel().catch(() => {});

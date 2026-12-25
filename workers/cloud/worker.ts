@@ -54,7 +54,8 @@ import { readJson } from "./bodies";
 import { gatewayResponse, isAltoGatewayCall, refusalResponse, type CallBudget, type Refusal } from "./ai";
 import { declares, notDeclared, type Api } from "../dashboard/src/lib/swbn/manifest";
 import { AiAccount } from "./ai-account";
-import { storageDid } from "./did-alias";
+import { appRunner, appStore, storageDid, type StorageDid } from "./did-alias";
+import type { StoreAbout } from "./app-store";
 import { aiByRole } from "./roles";
 import { listedHolders, type RoleName, type RolesState } from "../dashboard/src/lib/roles";
 import { MintStore, mintOrigin, mintPublic } from "./mint";
@@ -64,17 +65,19 @@ import { ConnectionsAccount } from "./connections-account";
 import { NO_KEY_MESSAGE, overLimitMessage } from "../dashboard/src/lib/ai-spend";
 import { DriveError, ROOT, Tree, type DriveFile, type Folder } from "./drive";
 import { HomeRecords, type HomeAnswer, type HomeWrite } from "./home-layout";
-import { Directory as HandleDirectory, type Holder, type Standing } from "./handles";
+import { Directory as HandleDirectory, type About, type Holder, type Standing } from "./handles";
 import { DiscordLinks } from "./discord";
+import { Closings, type Closing } from "./closing";
 import { HandleError } from "../dashboard/src/lib/handles";
 import { importUrlKey } from "./signed-url";
 import { cleanImage, generatePlatformKey, importSigningKey, importVerifyingKey, type SigningKey, type VerifyingKey } from "./token";
 import { fail } from "./answers";
 import { FILE_STORAGE_BYTES } from "./runtime";
+import { aiKeysSecret } from "./ai-keys";
 import { loggedAlarm } from "./alarm-error";
+import { allStorageKey, allStorageNotice, storageWarning } from "./storage-warning";
+import { AllStorage, PersonStorage, RECOUNT_MS, STORAGE, BUILDS_FULL, YOURS_FULL, amount, fileKey, type StorageKind, type StorageUse } from "./person-storage";
 import { forget, wakeBy, type By } from "./decided";
-import { appRunner, keptDid } from "./did-alias";
-import { parseLiveWorkerId } from "../dashboard/src/lib/live-workers/model";
 import { MAX_DEVICES, decidePush, pushGone, pushPayload, sendPush, vapidErrorCode, vapidKey, type PushDevice, type PushPolicy } from "./push";
 
 export interface Env {
@@ -239,13 +242,20 @@ const spendToday = (exports: any, user: string, what: "newFilesPerDay" | "buildB
 
 /** The refusal when `user` sent more bytes of builds today than LIMITS.buildBytesPerDay with these `bytes`; undefined when they fit, and then they are counted. */
 export async function overBuilds(exports: any, user: string, bytes: number): Promise<Response | undefined> {
+  const use: StorageUse | undefined = await exports.Workspace.getByName(user).storage(user, "builds").catch(() => undefined);
+  if (use?.limit != null && use.used + bytes > use.limit) return fail("quota", BUILDS_FULL, 507);
   if (await spendToday(exports, user, "buildBytesPerDay", bytes)) return undefined;
   log("over-day-limit", { what: "buildBytesPerDay" });
   return fail("quota", `At most ${LIMITS.buildBytesPerDay / 1024 ** 3} GB of builds a day. Try again tomorrow.`, 507);
 }
 
-/** The refusal when `user` made LIMITS.newFilesPerDay files today; undefined while they may make one more, and then it is counted. */
+/**
+ * The refusal when `user`'s storage is full, or they made LIMITS.newFilesPerDay files today; undefined while they may
+ * make one more, and then it is counted.
+ */
 export async function overFiles(exports: any, user: string): Promise<Response | undefined> {
+  const use: StorageUse | undefined = await exports.Workspace.getByName(user).storage(user, "files").catch(() => undefined);
+  if (use?.limit != null && use.used >= use.limit) return fail("quota", YOURS_FULL, 507);
   if (await spendToday(exports, user, "newFilesPerDay", 1)) return undefined;
   log("over-day-limit", { what: "newFilesPerDay" });
   return fail("quota", `At most ${LIMITS.newFilesPerDay} new files a day. Try again tomorrow.`, 507);
@@ -478,6 +488,11 @@ export interface Invite {
 }
 
 export class Inbox extends DurableObject<Env> {
+  /** Deletes all of it: the account is being deleted (operator.ts). */
+  async wipe(): Promise<void> {
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+  }
   /**
    * Puts an invite in, in place of one for the same file: false, and nothing put, when its sender already has
    * LIMITS.invitesPendingFromOne others waiting here.
@@ -485,12 +500,27 @@ export class Inbox extends DurableObject<Env> {
   addInvite(i: Invite): boolean {
     const rest = this.invites().filter((x) => !(x.app === i.app && x.id === i.id));
     if (rest.filter((x) => x.by === i.by).length >= LIMITS.invitesPendingFromOne) return false;
+    // One that ran out leaves the list here: what said so, with its sender's name, goes with it.
+    this.#dropOldInvites();
     this.ctx.storage.kv.put("invites", [i, ...rest].slice(0, 200));
     return true;
   }
   /** The open invites `by` sent here. */
   invitesFrom(by: string): Invite[] {
     return this.invites().filter((x) => x.by === by);
+  }
+  #dropOldInvites() {
+    const open = new Set(this.invites().map((i) => inviteNoticeKey(i.app, i.id)));
+    const all = this.ctx.storage.kv.get<Notice[]>("list") ?? [];
+    const rest = all.filter((n) => !(ownNotice(n) && n.key!.startsWith("invite ") && !open.has(n.key!)));
+    if (rest.length !== all.length) this.ctx.storage.kv.put("list", rest);
+  }
+  /** Someone's account is deleted: the invites they sent here go, open or run out, and what said so with their name. */
+  forgetSender(user: string): boolean {
+    this.#dropOldInvites();
+    const theirs = (this.ctx.storage.kv.get<Invite[]>("invites") ?? []).filter((x) => x.by === user);
+    for (const i of theirs) this.removeInvite(i.app, i.id);
+    return theirs.length > 0;
   }
   removeInvite(app: string, id: string) {
     const all = this.ctx.storage.kv.get<Invite[]>("invites") ?? [];
@@ -663,19 +693,32 @@ const HOME = "home";
 export class Drive extends DurableObject<Env> {
   #tree = new Tree(this.ctx.storage.sql);
   #home = new HomeRecords(this.ctx.storage.sql);
+  /** Deletes all of it: the account is being deleted (operator.ts). */
+  async wipe(): Promise<void> {
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+    this.#tree = new Tree(this.ctx.storage.sql);
+    this.#home = new HomeRecords(this.ctx.storage.sql);
+    for (const ws of this.ctx.getWebSockets(HOME)) ws.close(1000, "deleted");
+  }
   home(device: string, since: number, writes: HomeWrite[], expect: number | undefined, marks: boolean): HomeAnswer {
     const was = this.#home.rev();
     const answer = this.#home.sync(device, since, writes, expect, marks);
-    if (answer.rev !== was) {
-      for (const ws of this.ctx.getWebSockets(HOME)) {
-        try {
-          ws.send(JSON.stringify({ t: "home", rev: answer.rev }));
-        } catch {
-          // Closing: it reads when it is back.
-        }
+    if (answer.rev !== was) this.#send({ t: "home", rev: answer.rev });
+    return answer;
+  }
+  /** Shows `text`, Alto's own words, in each page of Alto they have open. */
+  say(text: string): void {
+    this.#send({ t: "say", text });
+  }
+  #send(what: object) {
+    for (const ws of this.ctx.getWebSockets(HOME)) {
+      try {
+        ws.send(JSON.stringify(what));
+      } catch {
+        // Closing: it reads when it is back.
       }
     }
-    return answer;
   }
   /** GET /home/watch (shell-entry.ts, for the person alone): the socket only listens; a ping is answered without waking this. */
   async fetch(request: Request): Promise<Response> {
@@ -691,10 +734,6 @@ export class Drive extends DurableObject<Env> {
   list() {
     return this.#tree.list();
   }
-  /** Their files here made since `at`. */
-  madeSince(at: number): { app: string; id: string }[] {
-    return this.ctx.storage.sql.exec(`SELECT app, id FROM files WHERE created >= ?`, at).toArray() as { app: string; id: string }[];
-  }
   /** A file they just made: named after its app (or what its maker asked for), the first free name at the top, or an unsaved draft. */
   add(app: string, id: string, base: string, folder: string = ROOT, opts?: { draft?: boolean }): DriveFile {
     return this.#tree.add(app, id, base, Date.now(), folder, opts);
@@ -706,9 +745,6 @@ export class Drive extends DurableObject<Env> {
       const path = this.#tree.pathOf(f.app, f.id);
       return d ? { ...d, ...(path ? { path } : {}) } : null;
     });
-  }
-  resolve(segments: string[]) {
-    return this.#tree.resolve(segments) ?? null;
   }
   /** The file a URL path reaches and the path inside it (drive.ts locate): a resource an agent names (workers/cloud/oauth.ts). */
   locate(segments: string[]) {
@@ -764,8 +800,67 @@ export type DriveOp =
 // --- Directory: handles (handles.ts). One for the host ("all").
 
 export class Directory extends DurableObject<Env> {
-  #dir = new HandleDirectory(this.ctx.storage.sql, this.env.ALTO_TEAM_NAMES);
+  #dir = new HandleDirectory(this.ctx.storage.sql, this.env.ALTO_TEAM_NAMES, aiKeysSecret(this.env));
   #discord = new DiscordLinks(this.ctx.storage.sql);
+  #stored = new AllStorage(this.ctx.storage.sql, this.ctx.storage.kv);
+  // Accounts being deleted (closing.ts), for the operator (operator.ts) and ShellEntry's check.
+  #closings = new Closings(this.ctx.storage.sql);
+  closings(): Closing[] {
+    return this.#closings.all();
+  }
+  closingOf(user: string): Closing | null {
+    return this.#closings.of(user);
+  }
+  closingAsk(user: string, by: string, pass: Record<string, string>): Closing {
+    return this.#closings.ask(user, by, pass, Date.now());
+  }
+  closingCancel(user: string): boolean {
+    return this.#closings.cancel(user, Date.now());
+  }
+  closingLock(user: string, by: string): Closing | null {
+    return this.#closings.lock(user, by, Date.now());
+  }
+  closingEnding(user: string, place: string, why?: string): void {
+    this.#closings.ending(user, place, why);
+  }
+  closingEndingOf(user: string, place: string): string | null | undefined {
+    return this.#closings.endingOf(user, place);
+  }
+  closingTold(user: string): boolean {
+    return this.#closings.told(user);
+  }
+  closingFinish(user: string, by: string, skipped: string[]): void {
+    this.#closings.finish(user, by, skipped, Date.now());
+  }
+  closingReopen(user: string, by: string): boolean {
+    return this.#closings.reopen(user, by);
+  }
+  lockedOut(): string[] {
+    return this.#closings.locked();
+  }
+  /** What is kept of who someone is, for an operator to tell them from another (operator.ts). */
+  about(user: string, apps: string[]): About {
+    return this.#dir.about(user, apps);
+  }
+  /** Forgets an account being deleted: its handles (handles.ts forget), email, orgs and Discord link. */
+  forgetPerson(user: string, apps: string[]): void {
+    this.#dir.forget(user, apps);
+    this.#discord.forget(user);
+    this.#stored.forget(user);
+  }
+  // How much each person keeps here (person-storage.ts), as their Workspace last told it.
+  storageNote(user: string, files: number, builds: number): void {
+    if (!this.#closings.shut(user)) this.#stored.note(user, files, builds, this.memberNow(user, "") === true);
+  }
+  storageUncounted(limit: number): string[] {
+    return this.#stored.uncounted(limit);
+  }
+  storageHour() {
+    return this.#stored.hour(Date.now());
+  }
+  userByEmail(email: string): string | null {
+    return this.#dir.userByEmail(email);
+  }
   // The Discord gate's links and flows (discord.ts).
   discordLinkOf(user: string) {
     return this.#discord.linkOf(user);
@@ -778,6 +873,10 @@ export class Directory extends DurableObject<Env> {
   }
   discordBegin(user: string, back: string) {
     return this.#discord.begin(user, back, Date.now());
+  }
+  /** The hourly cleanup's: forgets what ran out (discord.ts). */
+  discordSweep(): void {
+    this.#discord.sweep(Date.now());
   }
   discordTake(state: string) {
     return this.#discord.take(state, Date.now());
@@ -801,14 +900,14 @@ export class Directory extends DurableObject<Env> {
   confirm(user: string, handle: string): void {
     this.#dir.confirm(user, handle, Date.now());
   }
-  nameApp(user: string, handle: string): void {
-    this.#dir.nameApp(user, handle, Date.now());
-  }
   noteMembership(user: string, m: Membership): void {
+    // Being deleted, or deleted: a device or an agent of theirs that asks brings nothing back.
+    if (this.#closings.shut(user)) return;
     this.#dir.noteMembership(user, m, Date.now());
   }
   standing(user: string, extraMembers: string | null): Standing | undefined {
-    return this.#dir.standing(user, extraMembers);
+    // Being deleted, or deleted (closing.ts): what they let in ends as for an account that accounts closed.
+    return this.#closings.shut(user) ? "closed" : this.#dir.standing(user, extraMembers);
   }
 
   memberNow(user: string, extraMembers: string): boolean | undefined {
@@ -821,18 +920,13 @@ export class Directory extends DurableObject<Env> {
     return this.#dir.sameOrg(a, b);
   }
   /** The next people for the cleanup of ended sessions (sweepSessions), by id; none once it went over everyone. */
-  sweep(limit: number, of = "sessions-swept"): string[] | null {
-    const at = this.ctx.storage.kv.get<string | null>(of);
+  sweep(limit: number): string[] | null {
+    const at = this.ctx.storage.kv.get<string | null>("sessions-swept");
     return at === null ? null : this.#dir.people(at ?? "", limit);
   }
   /** It is done up to this person, or, with null, over everyone. */
-  swept(last: string | null, of = "sessions-swept"): void {
-    this.ctx.storage.kv.put(of, last);
-  }
-  /** Whom tidyAll is to try again, each with how often it did; with `next`, who that is from now on. */
-  tidyAgain(next?: Record<string, number>): Record<string, number> {
-    if (next) this.ctx.storage.kv.put("tidy-again", next);
-    return this.ctx.storage.kv.get<Record<string, number>>("tidy-again") ?? {};
+  swept(last: string | null): void {
+    this.ctx.storage.kv.put("sessions-swept", last);
   }
   /** The handles of those of `users` who have one: the Share sheet shows each person's. */
   handlesOf(users: string[]): Record<string, string> {
@@ -862,8 +956,28 @@ const AGENT_SESSIONS = 100;
 /** The Agentbase hosts a person's Workspace lists. */
 const AGENTBASE_HOSTS = 50;
 
-/** One person's own bookkeeping: their webhook relays' count, and pointers to the files they let an agent into. */
+/** A count of everything a person keeps, under way: the apps left, and how many of the first one's files are done. */
+interface StorageCount {
+  user: string;
+  started: number;
+  apps?: string[];
+  from?: number;
+  missed?: number;
+}
+/** The files one round of it asks. */
+const COUNTED_AT_ONCE = 200;
+
+/** One person's own bookkeeping: how much they keep, their webhook relays' count, and pointers to the files they let an agent into. */
 export class Workspace extends DurableObject<Env> {
+  /** Deletes all of it: the account is being deleted (operator.ts). */
+  async wipe(): Promise<void> {
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+  }
+  /** The webhook relays this person made, by id. */
+  relays(): string[] {
+    return [...this.ctx.storage.kv.list<number>({ prefix: "relay:" })].map(([k]) => k.slice("relay:".length));
+  }
   /**
    * The webhook relays this person made (relay.ts), by id: false, and none noted, when they have RELAY_LIMITS.perAccount
    * already. A relay that expires or is removed drops itself (relayGone).
@@ -896,6 +1010,121 @@ export class Workspace extends DurableObject<Env> {
 
   relayGone(id: string): void {
     this.ctx.storage.kv.delete(`relay:${id}`);
+  }
+
+  // --- How much they keep here (person-storage.ts). `user`: whose Workspace this is.
+
+  #stored = new PersonStorage(this.ctx.storage.kv);
+  /** Whether they are on the team, which has no limit: asked again after a minute. */
+  #team?: { is: boolean; at: number };
+  async #limit(user: string): Promise<number | null> {
+    if (!this.#team || Date.now() - this.#team.at > 60_000) this.#team = { is: (await this.ctx.exports.Directory.getByName("all").memberNow(user, "")) === true, at: Date.now() };
+    return this.#team.is ? null : STORAGE.bytes;
+  }
+  async storage(user: string, kind: StorageKind): Promise<StorageUse> {
+    const limit = await this.#limit(user);
+    return { used: this.#stored.total(kind), limit };
+  }
+  /**
+   * `key` (a file, or a store's builds of theirs) holds `bytes` now. With `ask` it would once they are added: `ok` false,
+   * and nothing noted, when they don't fit. Either way what they use, for the file to know whether more fits.
+   */
+  async storageSet(user: string, kind: StorageKind, key: string, bytes: number, ask = false): Promise<StorageUse & { ok: boolean }> {
+    const limit = await this.#limit(user);
+    // Nothing awaits from here to the write: another file's ask sees this one's.
+    const now = Date.now();
+    const s = this.#stored;
+    const had = s.has(kind, key);
+    if (ask && limit !== null && bytes > had && s.total(kind) - had + bytes > limit) {
+      log("storage-full", { kind });
+      if (kind === "files") this.#storageNotice(user, key, s.total(kind), limit, true);
+      // Before anyone is told that twice: rows of files that are gone, if there are any.
+      void this.countStorage(user, 86_400_000);
+      return { ok: false, used: s.total(kind), limit };
+    }
+    // Until everything they had is counted, a file that tells its size for the first time may be an old one.
+    s.set(kind, key, bytes, now, this.ctx.storage.kv.get("storage-counted") === undefined && !had && !ask);
+    const grew = s.grewPast(limit === null ? STORAGE.teamDayBytes : STORAGE.dayBytes, now);
+    if (grew !== undefined) console.error(JSON.stringify({ src: "alto-cloud", event: "storage-person-error", message: `${limit === null ? "Someone on the team" : "One person"} added unusually much to their storage today (${user}: ${amount(grew)} today, ${amount(s.total("files"))} of files and ${amount(s.total("builds"))} of builds now)` }));
+    if (kind === "files") this.#storageNotice(user, key, s.total(kind), limit);
+    this.#tellAll(user);
+    void this.countStorage(user, RECOUNT_MS);
+    return { ok: true, used: s.total(kind), limit };
+  }
+  /** Their notice that it fills up (storage-warning.ts): one when it does, one when it is full or something was `refused`, none once there is room again. */
+  #storageNotice(user: string, key: string, used: number, limit: number | null, refused = false) {
+    const kv = this.ctx.storage.kv;
+    const said = kv.get<"filling" | "full">("storage-said");
+    const next = limit === null ? "clear" : storageWarning(used, limit, said !== undefined);
+    const inbox = this.ctx.exports.Inbox.getByName(user);
+    if (next === "clear") {
+      if (!said) return;
+      kv.delete("storage-said");
+      this.ctx.waitUntil(inbox.remove(allStorageKey).catch(() => {}));
+      return;
+    }
+    // A single thing too big for what is left says so where it was refused: this is for a storage that is filling.
+    const say = limit !== null && used / limit >= 0.8 && (refused || used >= limit) ? "full" : next === "warn" ? "filling" : undefined;
+    if (!say || said === "full" || say === said) return;
+    kv.put("storage-said", say);
+    this.ctx.waitUntil(inbox.add(allStorageNotice(key.split("\n")[0]!, used, limit!, say === "full", Date.now())).catch(() => {}));
+  }
+  #toldAll?: { all: number; at: number };
+  /** The Directory's row of it: at once for a change of 10 MB, else with the first change after 10 minutes. */
+  #tellAll(user: string, now = false) {
+    const [files, builds] = [this.#stored.total("files"), this.#stored.total("builds")];
+    const was = this.#toldAll;
+    if (!now && was && Math.abs(files + builds - was.all) < 10 * 1024 ** 2 && Date.now() - was.at < 600_000) return;
+    this.#toldAll = { all: files + builds, at: Date.now() };
+    this.ctx.waitUntil(this.ctx.exports.Directory.getByName("all").storageNote(user, files, builds).catch(() => (this.#toldAll = was)));
+  }
+  /** Counts everything they have (alarm), unless that was done within `every`, or is under way. */
+  async countStorage(user: string, every = 0): Promise<void> {
+    const kv = this.ctx.storage.kv;
+    if (kv.get("storage-count") || Date.now() - (kv.get<number>("storage-counted") ?? 0) < every) return;
+    kv.put("storage-count", { user, started: Date.now() } satisfies StorageCount);
+    await this.ctx.storage.setAlarm(Date.now() + 1000);
+  }
+  alarm(): Promise<void> {
+    return loggedAlarm("Workspace", () => this.#count());
+  }
+  /** One round: COUNTED_AT_ONCE files of one app, each asked what it holds. An app or a file that doesn't answer keeps the rows it has. */
+  async #count(): Promise<void> {
+    const kv = this.ctx.storage.kv;
+    const c = kv.get<StorageCount>("storage-count");
+    if (!c) return;
+    const x = this.ctx.exports;
+    if (!c.apps) {
+      const [noted, drive]: [string[], { files: { app: string }[] }] = await Promise.all([x.Inbox.getByName(c.user).apps(), x.Drive.getByName(c.user).list()]);
+      c.apps = [...new Set(await Promise.all([...noted, ...drive.files.map((f) => f.app), ...this.#stored.apps()].filter((app) => app.startsWith("did:")).map((app) => storageDid(x, app))))];
+    }
+    const app = c.apps[0] as StorageDid | undefined;
+    if (app) {
+      const about: StoreAbout | undefined = await appStore(x, app).about(c.user).catch(() => undefined);
+      const from = c.from ?? 0;
+      const owned = about?.owned ?? [];
+      for (let i = from; i < Math.min(owned.length, from + COUNTED_AT_ONCE); i += 20) {
+        await Promise.all(owned.slice(i, i + 20).map((f) => appRunner(x, app, f).platformStored(c.user).catch(() => void (c.missed = (c.missed ?? 0) + 1))));
+      }
+      if (from + COUNTED_AT_ONCE < owned.length) c.from = from + COUNTED_AT_ONCE;
+      else {
+        if (about) this.#stored.keepOnly(app, new Set(owned.map((f) => fileKey({ app, ...f }))), c.started, Date.now());
+        c.apps.shift();
+        delete c.from;
+      }
+    }
+    // Wiped meanwhile: the account is being deleted (operator.ts).
+    if (!kv.get("storage-count")) return;
+    if (c.apps.length) {
+      kv.put("storage-count", c);
+      await this.ctx.storage.setAlarm(Date.now());
+      return;
+    }
+    this.#stored.sum();
+    kv.put("storage-counted", Date.now());
+    kv.delete("storage-count");
+    if (c.missed) log("storage-count-missed", { files: c.missed });
+    this.#tellAll(c.user, true);
   }
 
   /**
@@ -1144,6 +1373,9 @@ export class InstanceApi extends WorkerEntrypoint<Env> {
   changed(writes: number) {
     return this.#runner().platformChanged(writes);
   }
+  refused(what: unknown, caller: unknown, scheduled?: unknown, attachment?: unknown) {
+    return this.#runner().platformRefused(what, caller, scheduled === true, attachment === true);
+  }
   members() {
     return this.#runner().platformMembers();
   }
@@ -1257,6 +1489,12 @@ export interface Call {
    */
   session?: { id: string; role: Role; grant?: string; client?: string; name?: string };
   /**
+   * The shell's reading of the files this one lists as belonging with it (agent-sessions.ts filesBeside), before its
+   * person opens it in an agent session: to /mcp alone, as an agent's call is, so the app's code reaches no other file,
+   * connection or service through it. The file isn't told of any session. Never from a client.
+   */
+  beside?: true;
+  /**
    * Another file of the same app calling this one's fetch() as the person whose request it serves (app-runner.ts
    * fromRefused): `file`, the calling file's LiveWorker id; `chain`, the files the request passed through before it,
    * first first; `depth`, how many such calls deep this one is (1 for a call made while serving the person's own
@@ -1269,8 +1507,8 @@ export interface Call {
  * Whether `call` is an agent's: its grant on the file (agent), or an agent session's relay (session), whether one of
  * the session's agents made it or the session itself did, listing what the file offers for them.
  */
-export function isAgentCall(call: Pick<Call, "agent" | "session">): boolean {
-  return !!call.agent || !!call.session;
+export function isAgentCall(call: Pick<Call, "agent" | "session" | "beside">): boolean {
+  return !!call.agent || !!call.session || !!call.beside;
 }
 
 // --- AppEntry: requests an app made through its backend handle (through the dashboard worker)
@@ -1366,46 +1604,13 @@ async function sweepSessions(exports: any): Promise<void> {
   log(failed ? "session-sweep-failed" : "retention", { what: "agent-sessions", people: people.length, ...(failed ? { failed } : {}) });
 }
 
-/** What was kept before Dec 25, 2026 with no end gets one: everyone's decisions, and the browser noted in each of their new files. TIDY_PEOPLE an hour, each once. */
-const TIDY_PEOPLE = 10;
-const OLD_COUNTS = [
-  "71151568e550247c4d89c6070fb28b5ad9301c7d82c2ebcddac559ffd19f1d88",
-  "7e7ce1e97f71a11394c9b6f4d300505db6d2bfefecc0548af82583993d829e8b",
-  "938b6ef236cf4fca4d18534bb85b14719c6446d4459a2544215f0bbe34550e65",
-];
-/** Whoever a call failed for is tried again on the next runs, this many in all. */
-const TIDY_TRIES = 5;
-/** Not a person: OLD_COUNTS, after everyone. */
-const COUNTS = "counts";
-async function tidyAll(exports: any): Promise<void> {
+/** Everyone's storage once an hour (person-storage.ts): a line, an error line when it grew fast, and a first count of whoever has none. */
+async function storageHour(exports: any): Promise<void> {
   const dir = exports.Directory.getByName("all");
-  const people: string[] | null = await dir.sweep(TIDY_PEOPLE, "tidied");
-  const again: Record<string, number> = await dir.tidyAgain();
-  const now = [...Object.keys(again), ...(people ?? []), ...(people?.length === 0 ? [COUNTS] : [])];
-  let files = 0;
-  const failed: Record<string, number> = {};
-  const errors: string[] = [];
-  for (const who of now) {
-    const before = errors.length;
-    const each = <T>(run: () => Promise<T>) => (async () => run())().catch((e: unknown) => void errors.push((e instanceof Error ? `${e.name}: ${e.message}` : String(e)).slice(0, 200)));
-    if (who === COUNTS) for (const id of OLD_COUNTS) await each(() => exports.FileQuota.get(exports.FileQuota.idFromString(id)).tidy());
-    else {
-      await Promise.all(["AiAccount", "GithubAccount", "Inbox"].map((of) => each(() => exports[of].getByName(who).tidy())));
-      // The browser is noted since Dec 21, 2026.
-      const made = (await each(() => exports.Drive.getByName(who).madeSince(Date.UTC(2026, 11, 21)) as Promise<{ app: string; id: string }[]>)) ?? [];
-      for (let i = 0; i < made.length; i += 20) {
-        await Promise.all(made.slice(i, i + 20).map((f) => {
-          const ref = parseLiveWorkerId(f.id);
-          return ref && each(() => appRunner(exports, keptDid(f.app), { className: ref.name, name: ref.key }).wakeForMaker());
-        }));
-      }
-      files += made.length;
-    }
-    if (errors.length > before) failed[who] = (again[who] ?? 0) + 1;
-  }
-  await dir.tidyAgain(Object.fromEntries(Object.entries(failed).filter(([, tries]) => tries < TIDY_TRIES)));
-  if (people) await dir.swept(people.at(-1) ?? null, "tidied");
-  if (now.length) log("tidied", { people: now.length, files, failed: Object.keys(failed).length, ...(errors.length ? { errors: [...new Set(errors)].slice(0, 5) } : {}) });
+  const { fast, ...now }: ReturnType<AllStorage["hour"]> = await dir.storageHour();
+  log("storage-total", now);
+  if (fast) console.error(JSON.stringify({ src: "alto-cloud", event: "storage-all-error", message: `Everyone's storage together grew unusually fast in 24 hours (${amount(now.grew)} more: ${amount(now.files)} of files and ${amount(now.builds)} of builds of ${now.people} people now)` }));
+  for (const user of (await dir.storageUncounted(200)) as string[]) await exports.Workspace.getByName(user).countStorage(user).catch(() => {});
 }
 
 export { AppStore } from "./app-store";
@@ -1416,6 +1621,8 @@ export { ShellEntry } from "./shell-entry";
 
 export { TownEntry } from "./town";
 
+export { Operator } from "./operator";
+
 export default {
   fetch(): Response {
     // No public route: the cloud is reached only through service bindings.
@@ -1423,12 +1630,13 @@ export default {
   },
   /**
    * The cloud's cleanup (wrangler.jsonc triggers): OAuth client registrations no consent page has used for 90 days
-   * go.
+   * go, and what the Discord gate no longer needs.
    */
   async scheduled(_event: unknown, _env: Env, ctx: { exports: any }): Promise<void> {
     const r = await ctx.exports.OAuthClients.getByName("dcr").sweep();
     log("retention", { what: "oauth-registrations", ...r });
+    await ctx.exports.Directory.getByName("all").discordSweep();
     await sweepSessions(ctx.exports);
-    await tidyAll(ctx.exports);
+    await storageHour(ctx.exports);
   },
 };

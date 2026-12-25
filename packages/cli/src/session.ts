@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/session.ts at 67a5e37a013e565fe6685d819126d3165e07e692: change it there, then pnpm -C packages/cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/session.ts at 46e5a595c0d3a053e316c5e72028081c5f8698a0: change it there, then pnpm -C packages/cli sync:board.
 /**
  * A person's sessions, in their workspace (apps/board/src/actor/sessions.ts; AUI-142): a stretch of focused thinking
  * with one thread, and the tasks it holds from any board. Each open, then wrapping up, then ended. Several can be open
@@ -28,6 +28,7 @@
 import { cmd } from "./edition.ts";
 import type { MessageMode } from "./protocol.ts";
 import { when } from "./when.ts";
+import { clipPasted } from "./pasted.ts";
 import { DICTATED, UNVERIFIED_ASK, UNVERIFIED_LINE, fileLine, modeAsk, word, type Check } from "./text.ts";
 
 export type SessionState = "open" | "wrapping" | "ended";
@@ -111,7 +112,8 @@ const CITE_MAX = 4000;
  * no page).
  */
 export function citeQuote(m: Pick<SessionMessage, "id" | "text" | "at">, s: Pick<Session, "id" | "title">): string {
-  const words = m.text.length > CITE_MAX ? `${m.text.slice(0, CITE_MAX).trimEnd()}…` : m.text;
+  // An agent works from the description too: what he pasted stays marked (the page takes the marks out).
+  const words = clipPasted(m.text, CITE_MAX);
   const quoted = words.replace(/\r\n?/g, "\n").split("\n").map((l) => `> ${l}`.trimEnd()).join("\n");
   const at = `/board?thread=SESSION&session=${encodeURIComponent(s.id)}&message=${encodeURIComponent(m.id)}`;
   return `${quoted}\n\nFrom [your message](${at}) in the session ${sessionName(s)}, ${when(m.at)}.`;

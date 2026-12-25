@@ -60,6 +60,7 @@ import { didFetcher, type R2BucketLike } from "./worker";
 import { verifyBundle } from "../dashboard/src/lib/swbn/verify";
 import { readManifest } from "../dashboard/src/lib/swbn/manifest";
 import { findWbnManifest } from "../dashboard/src/lib/swbn/boot-manifest";
+import { platformFields } from "../dashboard/src/lib/swbn/platform-key";
 import { bundleMcpListingError } from "../dashboard/src/lib/swbn/mcp-listing";
 import { partsProof } from "../dashboard/src/lib/swbn/parts";
 import { compressP384, formatKey, fromBase64, parseJwk, toBase64Url, toMultikey, type PublicKey } from "../dashboard/src/lib/swbn/keys";
@@ -81,7 +82,7 @@ interface MintEnv {
 
 /** The AppStore's side, as Mint uses it (workers/cloud/worker.ts). */
 interface AppStoreStub {
-  put(bytes: Uint8Array, did: string, options?: { frontendOnly?: boolean }): Promise<{ bundleHash: string; version: string; build?: number }>;
+  put(bytes: Uint8Array, did: string, options?: { frontendOnly?: boolean; by?: string }): Promise<{ bundleHash: string; version: string; build?: number }>;
 }
 
 /** An app as Mint lists it. */
@@ -126,8 +127,6 @@ interface AppRow {
   unlisted: number | null;
   /** When Alto took it down; null while it is up. */
   down: number | null;
-  /** The did:key of the app on its person's device that is published as it (publish), if it was. */
-  source: string | null;
   /** The name it was first published under on alto.town, in its DID for good; null for an app of a store from before. */
   town: string | null;
 }
@@ -276,7 +275,6 @@ export async function mintDeploy(exports: any, user: string, input: { app: strin
   // Refused before a new name is taken: a handle changes only once in 30 days.
   await unwrap(mine.mayDeploy(input.app));
   const name = await publicName(exports, user, first ? input.store : undefined);
-  await exports.Directory.getByName("all").nameApp(user, name);
   await mine.init(user);
   return unwrap(mine.deploy(user, input.app, input.bytes, input.note, name));
 }
@@ -295,8 +293,7 @@ export interface Publishing {
 }
 export interface PublishedApp {
   slug: string;
-  /** The app on their device it is published from. */
-  source: string | null;
+  did: string;
   /** Its page while it is offered; none once it was taken off. */
   page?: string;
   /** Alto took it down. */
@@ -312,29 +309,34 @@ export async function publishing(exports: any, user: string): Promise<Publishing
 
 /**
  * Publishes an app from its person's device: signs `bytes` as the published app's next build and puts it in
- * production at once. `source`, the did:key of theirs, says which app: the one published from it before, else a new
- * one. `name`: the name they picked, the first time.
+ * production at once. `app`: the published app it is the next build of, else it is a new one, which the answer names
+ * (`published`, its DID). Which app on the device is which published one only the device keeps (PublishDialog.tsx).
+ * `once`: a random number of the device's for this first publish, the same each time it is sent again. `name`: the name
+ * they picked, the first time.
  */
-export async function publishApp(exports: any, user: string, input: { bytes: Uint8Array; source: string; name?: string }): Promise<Publishing> {
-  if (parseDid(input.source)?.method !== "key") throw new MintError("bad-source", "Name the app on your device by its did:key.");
-  let title: string | undefined;
+export async function publishApp(exports: any, user: string, input: { bytes: Uint8Array; app?: string; once?: string; name?: string }): Promise<Publishing & { published: string }> {
+  if (!input.app && !/^[\w-]{16,64}$/.test(input.once ?? "")) throw new MintError("no-app", "Say which published app this is: reload Alto and try again.");
+  let manifest: { name?: unknown } | undefined;
   try {
-    title = str((findWbnManifest(innerBundle(input.bytes)) as { name?: unknown } | undefined)?.name)?.trim();
+    manifest = findWbnManifest(innerBundle(input.bytes)) as typeof manifest;
   } catch {
     throw new MintError("not-a-bundle", "That isn't a Web Bundle (.wbn).");
   }
+  const title = str(manifest?.name)?.trim();
   if (!title) throw new MintError("no-name", "The app's manifest needs a name.");
+  // The shell takes it out first (PublishDialog.tsx): which app on the device it is, the cloud isn't told.
+  if (platformFields(manifest)?.did !== undefined) throw new MintError("names-itself", "Reload Alto, then publish again.");
   const mine = personStore(exports, user);
   // Refused before a new name is taken: a handle changes only once in 30 days.
-  await unwrap(mine.mayDeploy(undefined, input.source));
+  await unwrap(mine.mayDeploy(input.app, true));
   const name = await publicName(exports, user, input.name);
-  await exports.Directory.getByName("all").nameApp(user, name);
   await mine.init(user);
   // One name means one app to its person, in the store they have from before too (mintCall).
   const old = await oldStore(exports, user);
-  const slug: string = await unwrap(mine.publish(user, name, title, input.source, input.bytes, old ? await old.store.slugs() : []));
+  const slug: string = await unwrap(mine.publish(user, name, title, input.app ?? { once: input.once! }, input.bytes, old ? await old.store.slugs() : []));
   await makePublic(exports, user, name, slug);
-  return publishing(exports, user);
+  const now = await publishing(exports, user);
+  return { ...now, published: now.apps.find((a) => a.slug === slug)!.did };
 }
 
 /** Takes the published app `slug` off alto.town (unlist): installed copies keep running. */
@@ -373,6 +375,7 @@ interface HeldKey {
 /** An app's keys here. Which of them is the app's now is for its DID document to say: read them with keysOf and #current alone. */
 interface Held extends HeldKey {
   did: string;
+  /** Empty once its owner's account was deleted and they passed it to nobody (heldLeave). */
   owner: string;
   /** Accounts the owner shared it with: they sign, they don't manage. */
   members: string[];
@@ -575,7 +578,13 @@ export class MintStore extends DurableObject<MintEnv> {
     if (!sql.exec(`SELECT 1 FROM pragma_table_info('apps') WHERE name = 'unlisted'`).toArray().length) sql.exec(`ALTER TABLE apps ADD COLUMN unlisted INTEGER`);
     if (!sql.exec(`SELECT 1 FROM pragma_table_info('apps') WHERE name = 'town'`).toArray().length) sql.exec(`ALTER TABLE apps ADD COLUMN town TEXT`);
     if (!sql.exec(`SELECT 1 FROM pragma_table_info('apps') WHERE name = 'down'`).toArray().length) sql.exec(`ALTER TABLE apps ADD COLUMN down INTEGER`);
-    if (!sql.exec(`SELECT 1 FROM pragma_table_info('apps') WHERE name = 'source'`).toArray().length) sql.exec(`ALTER TABLE apps ADD COLUMN source TEXT`);
+    if (!sql.exec(`SELECT 1 FROM pragma_table_info('apps') WHERE name = 'once'`).toArray().length) {
+      sql.exec(`ALTER TABLE apps ADD COLUMN once TEXT`);
+      // It was kept here for some hours of Dec 24, 2026.
+      ctx.storage.kv.delete("firsts");
+    }
+    // Until Dec 25, 2026: the did:key of the app on its person's device.
+    if (sql.exec(`SELECT 1 FROM pragma_table_info('apps') WHERE name = 'source'`).toArray().length) sql.exec(`ALTER TABLE apps DROP COLUMN source`);
     sql.exec(`CREATE TABLE IF NOT EXISTS keys (app TEXT PRIMARY KEY, private_pkcs8 BLOB NOT NULL, public_raw BLOB NOT NULL, created INTEGER NOT NULL)`);
     // P-384 rotation columns for apps originally created with an Ed25519 key (dual-listed in did.json so older builds keep verifying).
     const keyCols = new Set(sql.exec(`SELECT name FROM pragma_table_info('keys')`).toArray().map((r) => r.name));
@@ -608,6 +617,11 @@ export class MintStore extends DurableObject<MintEnv> {
     if (!kv.get("store")) kv.put("store", { slug: "", owner, created: Date.now() });
   }
 
+  /** The names on alto.town that its apps have in their DIDs, offered or not. */
+  namesWithApps(): string[] {
+    return [...new Set(this.#appRows().flatMap((r) => (r.town ? [r.town] : [])))];
+  }
+
   /** When the store was made; null when it wasn't. */
   madeAt(): number | null {
     return this.ctx.storage.kv.get<{ created: number }>("store")?.created ?? null;
@@ -637,9 +651,9 @@ export class MintStore extends DurableObject<MintEnv> {
     if (this.#isDown(row)) throw new MintError("taken-down", `Alto took down ${row?.down ? row.name : "what you publish"}, so nothing new is published there. Write to contact@assistant-ui.com if that is a mistake.`, 403);
   }
 
-  /** Refuses a deploy a person can't make now, whatever its build: of the app `slug`, or the one published from `source`. */
-  mayDeploy(slug?: string, source?: string): Promise<Answer<void>> {
-    return answer(() => void this.#mayDeploy(slug === undefined ? this.#publishedFrom(source!) : this.#appRow(checkSlug("app", slug))));
+  /** Refuses a deploy a person can't make now, whatever its build: of the app `slug`, which with `there` must be one already, or of a new one. */
+  mayDeploy(slug?: string, there = false): Promise<Answer<void>> {
+    return answer(() => void this.#mayDeploy(slug === undefined ? undefined : there ? this.#app(slug) : this.#appRow(checkSlug("app", slug))));
   }
 
   /** The times of the last day's deploys, for the next to add its own. */
@@ -651,16 +665,19 @@ export class MintStore extends DurableObject<MintEnv> {
     return day;
   }
 
-  #publishedFrom(source: string): AppRow | undefined {
-    return this.#appRows().find((r) => r.source === source);
-  }
-
-  /** Signs `bytes` as the next build of the app published from `source` (a new one, named after `title` but none of `taken`, else) and offers it. */
-  publish(user: string, town: string, title: string, source: string, bytes: Uint8Array, taken: string[]): Promise<Answer<string>> {
+  /**
+   * Signs `bytes` as the next build of `app` (or of a new one, named after `title` but none of `taken`) and offers it. A
+   * first publish may come twice, its answer lost (a browser sends it again by itself): `once` says it is the same. It is
+   * on the app's own row for as long as that is there: a dialog opened before the app was published sends it however much
+   * later. Where the row goes (a first build refused), nothing is left that could name another app.
+   */
+  publish(user: string, town: string, title: string, app: string | { once: string }, bytes: Uint8Array, taken: string[]): Promise<Answer<string>> {
     return answer(async () => {
-      // The app's row is there before anything awaits, so two calls at once never make two apps of one.
-      const slug = this.#publishedFrom(source)?.slug ?? appSlug(title, (s) => taken.includes(s) || !!this.#appRow(s));
-      const { deployment } = await this.#deploy(user, slug, bytes, undefined, town, source);
+      const once = typeof app === "string" ? null : app.once;
+      const before = once === null ? app : this.ctx.storage.sql.exec(`SELECT slug FROM apps WHERE once = ?`, once).toArray()[0]?.slug;
+      const slug = (before as string | undefined) ?? appSlug(title, (s) => taken.includes(s) || !!this.#appRow(s));
+      // Its row is there, with `once`, before anything awaits (#deploy): two calls at once never make two apps of one.
+      const { deployment } = await this.#deploy(user, slug, bytes, undefined, town, once);
       await this.#promote(user, slug, deployment.id);
       this.#list(slug, true);
       return slug;
@@ -676,7 +693,7 @@ export class MintStore extends DurableObject<MintEnv> {
   published(name: string): PublishedApp[] {
     return this.#appRows().map((row) => ({
       slug: row.slug,
-      source: row.source,
+      did: this.#urls(row).did,
       ...(this.#isDown(row) ? { down: true as const } : this.#promotions(row.slug).length && !row.unlisted ? { page: townPage(name, row.slug) } : {}),
     }));
   }
@@ -730,8 +747,8 @@ export class MintStore extends DurableObject<MintEnv> {
     return answer(() => this.#deploy(user, app, bytes, note, town));
   }
 
-  /** `town`: the person's name, which a new app of theirs is under for good; `source`: the app on their device it is made from. */
-  async #deploy(user: string, app: unknown, bytes: Uint8Array, note?: unknown, town: string | null = null, source: string | null = null) {
+  /** `town`: the person's name, which a new app of theirs is under for good. `once`: a new app's first publish (publish). */
+  async #deploy(user: string, app: unknown, bytes: Uint8Array, note?: unknown, town: string | null = null, once: string | null = null) {
     this.#store(user);
     const slug = checkSlug("app", app);
     const text = typeof note === "string" ? note.replace(/\s+/g, " ").trim().slice(0, MAX_NOTE) : "";
@@ -745,11 +762,11 @@ export class MintStore extends DurableObject<MintEnv> {
     const build = known ? known.next_build : 1;
     const stamped = restamp(innerBundle(bytes), { did: urls.did, build, feed: urls.feed });
     if (known) sql.exec(`UPDATE apps SET next_build = ? WHERE slug = ?`, build + 1, slug);
-    else sql.exec(`INSERT INTO apps (slug, name, description, created, next_build, town, source) VALUES (?, ?, ?, ?, ?, ?, ?)`, slug, stamped.name, stamped.description ?? null, now, build + 1, town, source);
+    else sql.exec(`INSERT INTO apps (slug, name, description, created, next_build, town, once) VALUES (?, ?, ?, ?, ?, ?, ?)`, slug, stamped.name, stamped.description ?? null, now, build + 1, town, once);
     let hash: string;
     try {
       const signed = await signBundle(stamped.wbn, urls.did, [await this.#signer(slug)]);
-      hash = (await this.#keep(urls.did, signed)).bundleHash;
+      hash = (await this.#keep(urls.did, signed, user)).bundleHash;
     } catch (e) {
       // A refused first deploy leaves no app behind, unless another deploy took a build number since.
       if (!known) sql.exec(`DELETE FROM apps WHERE slug = ? AND next_build = ?`, slug, build + 1);
@@ -942,7 +959,7 @@ export class MintStore extends DurableObject<MintEnv> {
    */
   async #current(h: Held, listed = false): Promise<HeldKey> {
     const keys = keysOf(h);
-    if (keys.length === 1) return keys[0]!;
+    if (keys.length === 1 && !listed) return keys[0]!;
     const { keys: now, reached } = await allowedKeys(parseDid(h.did)!, this.#didFetcher());
     if (!reached) throw new MintError("unread", `Mint couldn't read ${h.did}'s DID document, so it can't tell which of the app's keys is in use. Try again.`, 503);
     const current = keys.find((k) => now.includes(formOf(k)));
@@ -1019,7 +1036,7 @@ export class MintStore extends DurableObject<MintEnv> {
   heldCarry(user: string, did: string, to: string): Promise<Answer<{ key: string }>> {
     return answer(async () => {
       const h = await this.#movingTo(user, did, to);
-      const pkcs8 = await openKey(await keysKey(aiKeysSecret(this.env)), heldSeal(did), (await this.#current(h, true)).sealed);
+      const pkcs8 = await openKey(await keysKey(aiKeysSecret(this.env)), heldSeal(did), (await this.#current(h)).sealed);
       console.log(JSON.stringify({ src: "alto-cloud", event: "mint-key-carried", did, to }));
       return { key: pkcs8 };
     });
@@ -1057,6 +1074,34 @@ export class MintStore extends DurableObject<MintEnv> {
       console.log(JSON.stringify({ src: "alto-cloud", event: "mint-key-removed", did }));
       return { did, removed: true };
     });
+  }
+
+  /** The key held here, if `user` owns it or signs with it, and who else signs with it. */
+  heldOf(user: string): { did: string; owner: boolean; members: string[] } | null {
+    const h = this.ctx.storage.kv.get<Held>("held");
+    if (!h || (h.owner !== user && !h.members.includes(user))) return null;
+    const members = h.members.filter((m) => m !== user);
+    // The last one on a key without an owner has it like one: it goes with them (heldLeave).
+    return { did: h.did, owner: h.owner === user || (!h.owner && !members.length), members };
+  }
+
+  /**
+   * `user`'s account is deleted (operator.ts). A key they own passes to `to`, one of those they shared it with, whom they
+   * named. Without a name it has no owner from then on: those people go on signing the app's builds, and nobody shares,
+   * moves or removes the key, which was the owner's alone to do. One nobody else signs with is deleted: nobody can publish
+   * as them, and copies people have keep running.
+   */
+  heldLeave(user: string, to?: string): "passed" | "kept" | "deleted" | "left" | null {
+    const kv = this.ctx.storage.kv;
+    kv.delete(`challenges:${user}`);
+    const h = kv.get<Held>("held");
+    if (!h || (h.owner !== user && !h.members.includes(user))) return null;
+    const members = h.members.filter((m) => m !== user);
+    const did = !members.length && (h.owner === user || !h.owner) ? "deleted" : h.owner !== user ? "left" : to && members.includes(to) ? "passed" : "kept";
+    if (did === "deleted") kv.delete("held");
+    else kv.put("held", { ...h, owner: did === "left" ? h.owner : did === "passed" ? to! : "", members: did === "passed" ? members.filter((m) => m !== to) : members } satisfies Held);
+    console.log(JSON.stringify({ src: "alto-cloud", event: "mint-key-owner-left", did: h.did, key: did }));
+    return did;
   }
 
   heldShare(user: string, did: string, member: string, add: boolean): Promise<Answer<unknown>> {
@@ -1295,7 +1340,7 @@ export class MintStore extends DurableObject<MintEnv> {
     const old = innerBundle(new Uint8Array(await kept.arrayBuffer()));
     const stamped = restamp(old, { did: urls.did, build, feed: urls.feed });
     const signed = await signBundle(stamped.wbn, urls.did, [await this.#signer(target.app)]);
-    const record = await this.#keep(urls.did, signed);
+    const record = await this.#keep(urls.did, signed, user);
     const d: Deployment = { id: newDeploymentId(), app: target.app, build, version: target.version, hash: record.bundleHash, created: Date.now(), by: user, rollbackOf: target.rollbackOf ?? target.id };
     if (target.note) d.note = target.note;
     this.#insert(d, stamped);
@@ -1303,13 +1348,13 @@ export class MintStore extends DurableObject<MintEnv> {
   }
 
   /** Has the cloud's AppStore verify the signed build (the sandbox's own checks, against our DID document) and keep it. */
-  async #keep(did: string, signed: Uint8Array) {
+  async #keep(did: string, signed: Uint8Array, by: string) {
     try {
       // Kept whether or not it has a backend: Mint's builds are served by hash from here.
       // An app that moved to another DID builds there now; one that moved here keeps its store under the old DID.
       const to = await movedTo((this.ctx as unknown as { exports: any }).exports, did);
       if (to) throw new Error(`This app moved to ${to}.`);
-      return await (await this.#appStore(did)).put(signed, did, { frontendOnly: true });
+      return await (await this.#appStore(did)).put(signed, did, { frontendOnly: true, by });
     } catch (e) {
       throw new MintError("refused", `The cloud refused the build: ${e instanceof Error ? e.message : String(e)}`, 400);
     }
@@ -1381,7 +1426,7 @@ export class MintStore extends DurableObject<MintEnv> {
   }
 
   #appRow(slug: string): AppRow | undefined {
-    return this.ctx.storage.sql.exec(`SELECT slug, name, description, created, next_build, unlisted, town, down, source FROM apps WHERE slug = ?`, slug).toArray()[0] as never;
+    return this.ctx.storage.sql.exec(`SELECT slug, name, description, created, next_build, unlisted, town, down FROM apps WHERE slug = ?`, slug).toArray()[0] as never;
   }
 
   #app(slug: string) {
@@ -1409,7 +1454,7 @@ export class MintStore extends DurableObject<MintEnv> {
   }
 
   #appRows(): AppRow[] {
-    return this.ctx.storage.sql.exec(`SELECT slug, name, description, created, next_build, unlisted, town, down, source FROM apps ORDER BY slug`).toArray() as never;
+    return this.ctx.storage.sql.exec(`SELECT slug, name, description, created, next_build, unlisted, town, down FROM apps ORDER BY slug`).toArray() as never;
   }
 
   #apps(): MintApp[] {

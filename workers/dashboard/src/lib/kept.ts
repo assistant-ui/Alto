@@ -218,6 +218,24 @@ export async function shellKey(user: string): Promise<CryptoKeyPair> {
   );
 }
 
+/** The passkey `user` confirms the starts of agents with in this browser (device-key.ts): its id, and its public key. */
+export interface ShellPasskey {
+  id: string;
+  key: string;
+}
+const passkeyAt = (user: string) => `${SHELL}${SEP}${user}${SEP}passkey`;
+export function shellPasskey(user: string): Promise<ShellPasskey | undefined> {
+  return run(
+    "readonly",
+    (s) => {
+      const r = s.get(passkeyAt(user));
+      return () => r.result as ShellPasskey | undefined;
+    },
+    KEYS,
+  );
+}
+export const keepShellPasskey = (user: string, passkey: ShellPasskey): Promise<void> => run("readwrite", (s) => (s.put(passkey, passkeyAt(user)), () => {}), KEYS);
+
 /** Forgets every app's device key and the shell's own, for everyone (signing out). */
 export function forgetKeys(): Promise<void> {
   return run("readwrite", (s) => (s.clear(), () => {}), KEYS).catch(() => {});

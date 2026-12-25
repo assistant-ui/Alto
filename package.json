@@ -64,7 +64,7 @@
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@types/shell-quote": "1.7.5",
-    "@types/vscode": "1.146.0",
+    "@types/vscode": "1.150.0",
     "@vitejs/plugin-react": "6.3.1",
     "ai": "7.1.16",
     "buffer": "6.0.3",
@@ -80,7 +80,7 @@
     "shell-quote": "1.12.0",
     "tailwindcss": "4.3.5",
     "typescript": "7.1.2",
-    "unkernel": "0.3.0-261130-3ef745b",
+    "unkernel": "0.3.0-261211-8c60aa6",
     "vite": "8.4.5",
     "wrangler": "4.176.1"
   }

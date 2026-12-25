@@ -20,7 +20,7 @@ import { keepDecisions } from "./lib/decisions";
 import { tellUnsaved } from "./lib/unsaved";
 import { listLiveFiles } from "./lib/live-files";
 import { startHomeSync } from "./lib/home-sync";
-import { loadAccount } from "./lib/cloud";
+import { finishSignOut, loadAccount, onPerson } from "./lib/cloud";
 import { restoreReturnHash, resumeHandoff } from "./lib/sign-in";
 import { syncAi } from "./lib/ai-account";
 import { fileShellError, watchShellErrors } from "./lib/error-filing";
@@ -135,8 +135,9 @@ function start() {
                 <Route path="library/:tab?" element={<Library />} />
                 {/* The files the person deleted (src/pages/Trash.tsx). Reserved too. */}
                 <Route path="trash" element={<Trash />} />
-                {/* What there is for Alto, for everyone, the docs, and the privacy policy and the terms (src/pages/Explore.tsx). Reserved handles, as "agents" is. */}
+                {/* What there is for Alto, for everyone, the docs, Alto for Mac, and the privacy policy and the terms (src/pages/Explore.tsx). Reserved handles, as "agents" is. */}
                 <Route path="explore" element={<StoreOpen />} />
+                <Route path="mac" element={<Explore />} />
                 <Route path="privacy" element={<Explore />} />
                 <Route path="terms" element={<Explore />} />
                 <Route path="docs/:slug?" element={<Explore />} />
@@ -175,6 +176,9 @@ function start() {
     startUpdateChecks();
     void startHosts();
     startHomeSync();
+    finishSignOut();
+    // What somebody before them wrote to agents here goes, however their sign-in ended.
+    onPerson((user) => void import("./lib/agent-commands").then((m) => m.forgetWords(user)).catch(() => {}));
     // Signed in: this device's AI key and each app's AI grant and limit reach the account.
     void loadAccount().then((a) => {
       if (a.status === "signed-in") void syncAi();

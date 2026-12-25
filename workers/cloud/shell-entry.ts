@@ -33,7 +33,7 @@ import { parseConnections } from "../dashboard/src/lib/swbn/manifest";
 import { type AiDecision, type AiSummary, type SpendLimit } from "../dashboard/src/lib/ai-spend";
 import { MAX_UPLOAD_BYTES, SECRETS_TOO_BIG } from "./secrets";
 import { fromBase64 } from "../dashboard/src/lib/swbn/keys";
-import { ROOT } from "./drive";
+import { ROOT, fileAtAddress } from "./drive";
 import { filePeople } from "./file-people";
 import { filesAsTheyCome, listFiles } from "./file-list";
 import { homeWrites } from "./home-layout";
@@ -41,7 +41,7 @@ import { cleanHandle } from "../dashboard/src/lib/handles";
 import { MAX_REPORTS_BYTES, SHELL_APP, errorReportLines, isReportApp, reportEvent, urlAppReportId } from "../dashboard/src/lib/error-reports";
 import { MAX_PERF, MAX_PERF_BYTES, readPerfReports, reportVersion } from "../dashboard/src/lib/perf-reports";
 import { TOKEN_LIFETIME_S, importSigningKey, isJkt, mintAppToken, type SigningKey } from "./token";
-import { closeBroker, cloudDbatStore, mintFor, openBroker, type MintResult, type Requester } from "./dbat";
+import { closeBroker, cloudDbatStore, mintFor, openBroker, parseBrokerCookie, parseRefreshCookie, type MintResult, type Requester } from "./dbat";
 import { DECIDED_AGE_MAX_MS, type By } from "./decided";
 import type { AppPerson } from "./people";
 import { NO_STORE, fail, json } from "./answers";
@@ -111,6 +111,13 @@ const membershipSeen = new Map<string, string>();
 /** Who this isolate found in Alto's Discord lately (discord.ts), until when: a CLI's every call needn't ask the Directory. */
 const discordSeen = new Map<string, number>();
 const DISCORD_SEEN_MS = 60_000;
+
+/** The accounts shut out while they are deleted (closing.ts), as this isolate last read them, at most a minute ago. */
+let lockedOut: { at: number; users: ReadonlySet<string> } | undefined;
+const LOCKED_SEEN_MS = 60_000;
+
+/** This account is being deleted, or was (closing.ts): a 403. */
+class AccountClosing extends Error {}
 
 /** The Discord gate is on and this person isn't in Alto's Discord (discord.ts): a 403. */
 class NotInDiscord extends Error {}
@@ -599,6 +606,8 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
         }
       }
     };
+    const sub = (input.via === "refresh" ? parseRefreshCookie(input.cookie) : parseBrokerCookie(input.cookie))?.sub;
+    if (sub && (await this.#closing(sub))) return { ok: false, error: "login_required" };
     let r: MintResult;
     try {
       r = await mintFor((sub) => cloudDbatStore(this.#dbatStore(sub), current), (await this.#dbatKey()).signing, mint, undefined, idIn);
@@ -697,14 +706,23 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     );
   }
 
-  /** A refusal for a DID that moved to another (did-alias.ts movedTo): its app takes builds and secrets there now. */
+  /** A refusal for a DID that moved to another (did-alias.ts movedTo): its app takes builds and secrets, and its removal, there now. Before every publisher's write. */
   async #movedOut(did: string): Promise<Response | undefined> {
     const to = await movedTo(this.ctx.exports, did);
-    return to ? fail("moved", `This app moved to ${to}: publish, deploy and set secrets as ${to}.`, 409, { to }) : undefined;
+    return to ? fail("moved", `This app moved to ${to}: publish, deploy, set secrets and remove it as ${to}.`, 409, { to }) : undefined;
   }
 
   storeHeads(dids: string[]): Promise<Record<string, Upload>> {
     return this.ctx.exports.AppStore.getByName(STORE_CATALOG).catalogHeads(dids);
+  }
+
+  /** Whether the account is shut out, being deleted. The Directory not answering keeps what was read, else lets them in: deleting waits (LOCK_MS) and looks again at its end. */
+  async #closing(user: string): Promise<boolean> {
+    if (!lockedOut || Date.now() - lockedOut.at > LOCKED_SEEN_MS) {
+      const users: string[] | undefined = await this.ctx.exports.Directory.getByName("all").lockedOut().catch(() => undefined);
+      if (users) lockedOut = { at: Date.now(), users: new Set(users) };
+    }
+    return lockedOut?.users.has(user) ?? false;
   }
 
   /** The person a verified accounts token names, with the name and avatar it carries. */
@@ -715,6 +733,8 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     // Shared between requests, safely (workers/cloud/auth.ts, sharedVerify): this request is kept alive until its verify is done.
     verifyShared ??= sharedVerify(() => accountsAuth({ issuer: this.env.AUI_ISSUER, audience: this.env.AUI_AUDIENCE.split(/\s+/).filter(Boolean) }), (error) => log("verify-retry", { error }));
     const p = await verifyShared(request, (promise) => this.ctx.waitUntil(promise));
+    // Before anything of theirs is written.
+    if (p && (await this.#closing(p.id))) throw new AccountClosing();
     // Kept for agents' refreshes (oauth-routes.ts memberNow), from every verified sign-in, a refused one too (first, so
     // a sign-in that no longer passes replaces a record that did); written when it changed, once per person per isolate.
     const membership = p && membershipOf(p);
@@ -793,7 +813,8 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
 
   /**
    * The shell's Publish (mint.ts, alto.town). GET /publish: the person's public name and what they published. POST
-   * /publish?source=&name= with the app's .wbn: publishes it, or its next build. DELETE /publish?app=: takes it off. Both
+   * /publish?app= with the app's .wbn: publishes its next build, or with ?once=&name= a new app (mint.ts publishApp). DELETE
+   * /publish?app=: takes it off. Both
    * name whom the page asked for, ?as=: another tab may have signed someone else in since, and a publish can't be undone.
    */
   async #publish(request: Request, user: string): Promise<Response> {
@@ -807,7 +828,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       if (!bytes) return fail("too-big", `An app of over ${MAX_DEPLOY_BYTES >> 20} MB can't be published yet.`, 413);
       const over = await overBuilds(this.ctx.exports, user, bytes.length);
       if (over) return over;
-      return json(await publishApp(this.ctx.exports, user, { bytes, source: q.get("source") ?? "", name: q.get("name") ?? undefined }));
+      return json(await publishApp(this.ctx.exports, user, { bytes, app: q.get("app") ?? undefined, once: q.get("once") ?? undefined, name: q.get("name") ?? undefined }));
     } catch (e) {
       if (e instanceof MintError) return fail(e.code, e.message, e.status);
       throw e;
@@ -897,24 +918,9 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
    */
   async #resolvePath(p: string, user: string): Promise<Response> {
     const none = () => fail("not-found", "Nothing at that address, or it isn't shared with you.", 404);
-    let segments: string[];
-    try {
-      segments = p.split("/").filter(Boolean).map((s) => decodeURIComponent(s));
-    } catch {
-      return none();
-    }
-    if (segments.length < 2 || segments.length > 66) return none();
-    let handle: string;
-    try {
-      handle = cleanHandle(segments[0]);
-    } catch {
-      return none();
-    }
-    const owner: string | null = await this.ctx.exports.Directory.getByName("all").userOf(handle, true);
-    if (!owner) return none();
-    const hit: { app: string; id: string } | null = await this.ctx.exports.Drive.getByName(owner).resolve(segments.slice(1));
-    const ref = hit && parseLiveWorkerId(hit.id);
-    if (!hit || !ref) return none();
+    const at = await fileAtAddress(this.ctx.exports, p);
+    if (!at) return none();
+    const { hit, ref } = at;
     const store = appStore(this.ctx.exports, keptDid(hit.app));
     const [role, latest]: [Role | null, Deployed | null] = await Promise.all([store.roleOf(ref.name, ref.key, user), store.latest()]);
     if (!role) return none();
@@ -955,6 +961,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       // Never a bare 500 to the shell: JSON it can read, and retry.
       if (e instanceof NotAMember) return fail("not-a-member", "Alto is private for now, and this account has no access.", 403);
       if (e instanceof Unconfirmed) return fail("unconfirmed", UNCONFIRMED, 403);
+      if (e instanceof AccountClosing) return fail("account-closing", "This account is being deleted, or was. Write to privacy@assistant-ui.com if you didn't ask for that.", 403);
       if (e instanceof NotInDiscord) return fail("discord-required", DISCORD_REQUIRED, 403);
       if (e instanceof SignInUnavailable) {
         log("sign-in-unavailable", { error: e.message.slice(0, 200) });
@@ -1099,7 +1106,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
         const over = await overBuilds(this.ctx.exports, by, Math.min(Number(request.headers.get("content-length")) || BUNDLE_MAX_BYTES, BUNDLE_MAX_BYTES));
         if (over) return over;
         return store.fetch(
-          new Request(`https://store/put?did=${encodeURIComponent(did)}`, {
+          new Request(`https://store/put?did=${encodeURIComponent(did)}&by=${encodeURIComponent(by)}`, {
             method: "POST",
             body: request.body,
             headers: { "content-length": request.headers.get("content-length") ?? "" },
@@ -1130,6 +1137,8 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     if (upload && request.method === "DELETE") {
       const did = didIn(upload[1]);
       if (!did) return fail("bad-did", "Not a supported DID.", 400);
+      const moved = await this.#movedOut(did);
+      if (moved) return moved;
       const q = url.searchParams;
       let signature: Uint8Array;
       try {
@@ -1195,6 +1204,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       return toRunner(
         () => appRunner(this.ctx.exports, kept, target),
         () => new Request("https://runner.invalid/_hook", { method: "POST", headers, body: request.body }),
+        { whole: false },
       );
     }
     // Alto as the OAuth server for agents (workers/cloud/oauth-routes.ts): the public endpoints need no
@@ -1260,6 +1270,8 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       if (!parseDid(app)) return fail("bad-did", "Name the app by its DID.", 400);
       return (await isOffered(this.ctx.exports, user, app)) ? json({ offered: true }) : fail("not-offered", NOT_OFFERED, 403);
     }
+    // What they keep here, and the most they may (person-storage.ts).
+    if (path === "/storage" && request.method === "GET") return json(await this.ctx.exports.Workspace.getByName(user).storage(user, "files"));
     if (path === "/me/handle" && request.method === "PUT") {
       const body = (await jsonBody(request)) as { handle?: unknown } | null;
       const r: { handle?: string; error?: { code: string; message: string; status: number } } = await this.ctx.exports.Directory.getByName("all").set(user, body?.handle);
@@ -1290,7 +1302,8 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     const drive = path === "/drive" || path.startsWith("/drive/") ? path : path === "/cli/drive" || path.startsWith("/cli/drive/") ? path.slice(4) : undefined;
     if (drive) return this.#drive(request, drive, user);
     // Their Home, the same on all their devices (workers/cloud/home-layout.ts), for the shell alone: POST /home sends a
-    // device's changes and answers what changed since it read last; GET /home/watch hears {"t":"home"} as it changes.
+    // device's changes and answers what changed since it read last; GET /home/watch hears {"t":"home"} as it changes, and
+    // {"t":"say","text"}, Alto's own word on something they did (Drive say).
     if (path === "/home" && request.method === "POST") {
       const sent = homeWrites(await jsonBody(request), Date.now());
       if (!sent) return fail("bad-request", "Send { device, since, now, writes: [{ k, v, at }] }.", 400);

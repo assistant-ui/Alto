@@ -15,7 +15,7 @@ const PLATFORM =
   "accounts login signin signup sign-in sign-up auth oauth sso password verify verification billing pay payment payments invoice " +
   "refund wallet legal privacy terms tos contact info sales press news blog jobs careers about status api docs developer developers " +
   "dev staging prod production beta test demo example examples dashboard console internal publisher publishers everyone anonymous " +
-  "unknown null undefined files home new explore desktop agents agentbase well-known";
+  "unknown null undefined files home new explore desktop mac agents agentbase well-known";
 
 /** Well-known names someone would be taken for: nobody has one, alone or with a number, another of them or a word of these lists beside it. */
 const KNOWN =

@@ -3,6 +3,8 @@
 // resource), and open their files in it: each open file's own MCP server (alto.mcp, its /mcp) is relayed, its tools as
 // <alias>.<tool> and its events into the session's one lane, so one cursor orders them all.
 
+import { parseLiveWorkerId } from "../dashboard/src/lib/live-workers/model";
+import { cleanText } from "../dashboard/src/lib/shown-name";
 import { toBase64Url } from "../dashboard/src/lib/swbn/keys";
 
 /** The `app` an OAuth code, refresh token or access token names for a session (oauth.ts formatSecret, the token's `app`): never a DID. */
@@ -37,13 +39,13 @@ export const PROVIDER_NAMES: Readonly<Record<string, string>> = { claude: "Claud
 export const isProvider = (name: unknown): name is string => typeof name === "string" && Object.hasOwn(PROVIDER_NAMES, name);
 
 /** What a host said of itself in its last hello, as far as it decides what it starts (agentbase.ts Hello). */
-type HostSays = { providers?: { kind: string; installed: boolean }[]; confirms?: true; asks?: "terminal" | "agentbase"; choices?: true; runs?: string[] };
-/** The program on a host that runs its agents, by the name its person knows. */
-export const appOn = (hello: HostSays | undefined) => (hello?.confirms && !hello.asks ? "Alto" : "Agentbase");
-/** The one to open on these computers, by their last hellos: both by name for some of each, and for one never heard from. */
+type HostSays = { platform?: string; providers?: { kind: string; installed: boolean }[]; confirms?: true; asksNew?: true; asks?: "terminal" | "agentbase"; choices?: true; runs?: string[] };
+/** The program on a host that runs its agents, by the name its person knows. alto-launcher: a server's, or a Mac's without Alto's window. */
+export const appOn = (hello: HostSays | undefined) => (hello?.asks === "terminal" && hello.asksNew ? "alto-launcher" : hello?.confirms && !hello.asks ? "Alto" : "Agentbase");
+/** The one to open on these computers, by their last hellos: each by name for some of each, and Alto and Agentbase for one never heard from. */
 export const appsOn = (...hosts: readonly { hello?: HostSays }[]) => {
   const apps = new Set(hosts.flatMap((h) => (h.hello ? [appOn(h.hello)] : ["Alto", "Agentbase"])));
-  return apps.size === 1 ? [...apps][0]! : "Alto or Agentbase";
+  return [...apps].join(" or ");
 };
 /**
  * Why a host wouldn't start this agent, or not as asked; undefined: it does. An older one would start another agent, or
@@ -53,7 +55,12 @@ export const cantStart = (host: { name: string; hello?: HostSays }, { provider, 
   const { name, hello } = host;
   const agent = isProvider(provider) ? PROVIDER_NAMES[provider] : provider;
   const app = appOn(hello);
-  if (provider !== "claude" && !hello?.runs?.includes(provider)) return `${name} can’t run ${agent} yet. Update ${app} on it.`;
+  // it names only what is installed there, so what is missing isn't too old for it. Without `providers` nothing is known of that
+  if (app === "alto-launcher") {
+    // setup is for Linux alone; its two steps work anywhere, also where a host doesn't say what it is
+    const steps = hello?.platform === "linux" ? `alto-launcher setup ${provider}` : `alto-launcher install ${provider}, then alto-launcher login ${provider}`;
+    if (hello?.providers && !hello.runs?.includes(provider)) return `${agent} isn’t installed on ${name}. Run ${steps} there.`;
+  } else if (provider !== "claude" && !hello?.runs?.includes(provider)) return `${name} can’t run ${agent} yet. Update ${app} on it.`;
   if (hello?.providers?.some((p) => p.kind === provider && !p.installed)) return `${agent} isn’t installed on ${name}. Install it in ${app} there.`;
   if ((model || effort) && !hello?.choices) return `${name} can’t start an agent on a model or effort you pick yet. Update ${app} on it, or leave both empty.`;
   return undefined;
@@ -231,6 +238,84 @@ export function occurrenceFor(name: string, row: LaneRow, epoch: string, channel
   return undefined;
 }
 
+/** Files and connections open in one session at once. */
+export const MAX_FILES = 30;
+/** How long a message to an agent may be, which harness-launcher takes no more of either. */
+export const MESSAGE_MAX = 32_000;
+
+// --- The files a file lists beside itself (a workspace, its boards)
+
+/** The tool that lists them: read-only, with `_meta["alto/files"]`, as Alto's CLI reads it too (packages/cli/src/mcp-app.ts). */
+export const listerOf = <T extends { name: string; annotations?: Record<string, unknown>; _meta?: Record<string, unknown> }>(tools: readonly T[]): T | undefined =>
+  tools.find((t) => typeof t._meta?.["alto/files"] === "string" && t.annotations?.readOnlyHint === true);
+
+/** A file another one lists: its id, on whichever host, and the name it goes by there (a board's prefix). Only a proposal: anyone who may write to the listing file may have put it there. */
+export interface BesideFile {
+  id: string;
+  name: string;
+}
+/** More than a session has places for. */
+const MAX_BESIDE = 100;
+const BESIDE_MS = 10_000;
+const BESIDE_BYTES = 1024 * 1024;
+
+/**
+ * The files the one behind `post` (its MCP server) lists beside itself, each once and never itself (`lw`); none when it lists none. What it says is
+ * checked by whoever shows it: each file's own host says whose it is, what it is called and what the person may do there.
+ * Throws when it doesn't answer.
+ */
+export async function filesBeside(lw: string, post: (message: unknown, signal: AbortSignal) => Promise<Response>): Promise<BesideFile[]> {
+  const signal = AbortSignal.timeout(BESIDE_MS);
+  // An answer that never begins: not every place ends the call by the signal.
+  const late = new Promise<never>((_, no) => signal.addEventListener("abort", () => no(signal.reason), { once: true }));
+  late.catch(() => {});
+  const ask = async (method: string, params: unknown): Promise<unknown> => {
+    const res = await Promise.race([post({ jsonrpc: "2.0", id: 1, method, params }, signal), late]);
+    const text = await textUpTo(res, BESIDE_BYTES, signal);
+    const answer = text === undefined ? undefined : rpcAnswerOf(text, res.headers.get("content-type"), 1);
+    if (!answer || answer.error) throw new Error(answer?.error?.message ?? `The file answered ${res.status}.`);
+    return answer.result;
+  };
+  const { tools = [] } = ((await ask("tools/list", {})) ?? {}) as { tools?: { name: string; annotations?: Record<string, unknown>; _meta?: Record<string, unknown> }[] };
+  const lister = listerOf(Array.isArray(tools) ? tools : []);
+  if (!lister) return [];
+  const { structuredContent } = ((await ask("tools/call", { name: lister.name, arguments: {} })) ?? {}) as { structuredContent?: { files?: unknown } };
+  const listed = Array.isArray(structuredContent?.files) ? (structuredContent.files as { name?: unknown; url?: unknown }[]) : [];
+  const files = new Map<string, BesideFile>();
+  for (const f of listed) {
+    // Its CLI URL, as the CLI takes it from here: only the id in it is read, the address itself is never called.
+    const id = typeof f?.url === "string" ? /\/actor\/([^/?#]+)\/?$/.exec(f.url)?.[1] : undefined;
+    if (!id || id === lw || files.has(id) || !parseLiveWorkerId(id)) continue;
+    files.set(id, { id, name: cleanText(f.name, 60) ?? "" });
+  }
+  return [...files.values()].slice(0, MAX_BESIDE);
+}
+
+/** An answer's text, at most `max` bytes of it as they arrive (its length may not be declared); undefined past that. `signal`: stops an answer that never ends, which throws. */
+export async function textUpTo(res: Response, max: number, signal?: AbortSignal): Promise<string | undefined> {
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let text = "";
+  // Cancelled, a read that waits says it is done: the signal tells that from an end.
+  const stop = () => void reader.cancel().catch(() => {});
+  signal?.addEventListener("abort", stop, { once: true });
+  for (let n = 0; ; ) {
+    signal?.throwIfAborted();
+    const { value, done } = await reader.read();
+    signal?.throwIfAborted();
+    if (done) {
+      signal?.removeEventListener("abort", stop);
+      return text + dec.decode();
+    }
+    if ((n += value.length) > max) {
+      await reader.cancel().catch(() => {});
+      return undefined;
+    }
+    text += dec.decode(value, { stream: true });
+  }
+}
+
 /** A cursor's seq in this session's lane (`<epoch>.<seq>`), or null when it isn't one of its cursors. */
 export function seqOf(cursor: unknown, epoch: string): number | null {
   if (typeof cursor !== "string") return null;
@@ -269,3 +354,27 @@ export function rpcAnswerOf(text: string, contentType: string | null, id: number
 
 /** The MCP protocol versions the session speaks, newest first. */
 export const MCP_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+/** What a page sends as the session that goes with this one: `null` for none any more; undefined when it is neither. */
+export function pairOf(v: unknown): { host: string; id: string; as?: string } | null | undefined {
+  if (v === null) return null;
+  const { host, id, as } = (v ?? {}) as { host?: unknown; id?: unknown; as?: unknown };
+  if (as !== undefined && (typeof as !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(as))) return undefined;
+  return typeof host === "string" && /^[a-z0-9.:[\]-]{1,253}$/.test(host) && typeof id === "string" && SESSION_ID.test(id) ? { host, id, ...(as !== undefined && { as }) } : undefined;
+}
+
+/**
+ * What a file open here was opened with, when that is open in the session this one is paired with: a mark only the person's
+ * Alto can match (session-pair.ts markOf), so this server isn't told which file of theirs it is.
+ */
+export const PAIR_MARK = /^pair:[A-Za-z0-9_-]{43}$/;
+
+/**
+ * What closing `f` closes, of the open `files`: it, the files opened with it, and those opened with them (`with` names the
+ * file; never a connection's). One rule for a session's own files and for the page's list of two that go together.
+ */
+export function closesWith<F extends { lw: string; with?: string; kind?: string }>(f: F, files: readonly F[]): F[] {
+  const takes = [f];
+  for (const t of takes) if (!t.kind) takes.push(...files.filter((o) => o.with === t.lw && !takes.includes(o)));
+  return takes;
+}

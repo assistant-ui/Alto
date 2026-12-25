@@ -128,10 +128,12 @@ function FirstRow() {
   return <span ref={here} hidden />;
 }
 
-const Words = ({ children, description }: { children: ReactNode; description?: ReactNode }) => (
-  <span className="flex flex-col flex-1 min-w-0">
-    <span className="overflow-hidden text-ellipsis whitespace-nowrap">{children}</span>
-    {description != null && <span className="menu-description overflow-hidden text-ellipsis whitespace-nowrap text-muted-foreground text-caption leading-caption">{description}</span>}
+const oneLine = "overflow-hidden text-ellipsis whitespace-nowrap";
+/** `whole`: on as many lines as it takes. */
+const Words = ({ children, description, whole }: { children: ReactNode; description?: ReactNode; whole?: boolean }) => (
+  <span className={cn("flex flex-col flex-1 min-w-0", whole && "py-1.5 wrap-anywhere")}>
+    <span className={whole ? undefined : oneLine}>{children}</span>
+    {description != null && <span className={cn("menu-description text-muted-foreground text-caption leading-caption", !whole && oneLine)}>{description}</span>}
   </span>
 );
 
@@ -142,6 +144,7 @@ interface RowProps {
 }
 const Mark = ({ icon, media: picture }: RowProps) => (picture != null ? <span className={media}>{picture}</span> : icon && <Icon name={icon} />);
 
+/** One disabled with nothing to do is a notice, there to be read: it shows whole. */
 export function MenuItem({ children, icon, media, description, disabled, danger, checked, keepOpen, onClick }: RowProps & {
   children: ReactNode;
   disabled?: boolean;
@@ -163,7 +166,7 @@ export function MenuItem({ children, icon, media, description, disabled, danger,
   const inside = (
     <>
       <Mark icon={icon} media={media} />
-      <Words description={description}>{children}</Words>
+      <Words description={description} whole={disabled && !onClick}>{children}</Words>
     </>
   );
   if (checked === undefined)

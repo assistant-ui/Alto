@@ -33,7 +33,7 @@ import { sha256B64, newSecret, type ClientKind, type Via } from "./oauth";
 import type { Role } from "../dashboard/src/lib/live-workers/model";
 import type { ConnectionAnswer } from "./connections";
 import { AGENT_REFUSED } from "./names";
-import { MCP_VERSIONS, SESSION_EVENTS, STATIC_SUFFIX, aliasFrom, aliasRefusal, fileId, logDetail, occurrenceFor, passedOn, rpcAnswerOf, seqOf, splitTool, type EndedWhy, type LaneRow } from "./agent-sessions";
+import { MCP_VERSIONS, SESSION_EVENTS, STATIC_SUFFIX, aliasFrom, aliasRefusal, fileId, MAX_FILES, PAIR_MARK, closesWith, listerOf, logDetail, occurrenceFor, passedOn, rpcAnswerOf, seqOf, splitTool, textUpTo, type EndedWhy, type LaneRow } from "./agent-sessions";
 
 /** A Durable Object's SQLite as the session uses it (ctx.storage.sql; on Node, the host kit's durable-sql.ts). */
 export interface SessionSql {
@@ -151,8 +151,6 @@ const KEEP_MS = 30_000;
 const GRACE_MS = 2 * 60_000;
 /** The person's files files.list names as available, at most. */
 const MAX_AVAILABLE = 500;
-/** Files one session may have open. */
-const MAX_FILES = 30;
 /** Answers above this from a file's MCP server are refused. */
 const MAX_ANSWER = 4 * 1024 * 1024;
 /** Call log rows a session keeps (the newest), and for how long after it ends. */
@@ -191,6 +189,13 @@ const STATIC_TOOLS = [
 const SUBSCRIPTION_ID = "io.modelcontextprotocol/subscriptionId";
 const EVENTS_EXTENSION = "io.modelcontextprotocol/events";
 
+/** A session on another server: "cloud" or a host's name, and its id there. `as`: the Alto account it is of, when that is the cloud. */
+export interface SessionPair {
+  host: string;
+  id: string;
+  as?: string;
+}
+
 interface Meta {
   id: string;
   owner: string;
@@ -222,6 +227,12 @@ interface Meta {
    * opened it, and LiveWorker. Only that app's page, on that file, may end it (alto.agents.end).
    */
   startedBy?: { app: string; lw: string };
+  /**
+   * The session on another of the person's servers that goes with this one. Neither server does anything with it: the
+   * person's Alto alone sets it, shows both as one list, and closes and ends on both. It counts there only while both
+   * sessions name each other.
+   */
+  pair?: SessionPair;
   /** When the person pinned it to Alto's top bar (the shell's pinned agents, in this order); absent: not pinned. */
   pinned?: number;
 }
@@ -238,6 +249,7 @@ interface UpTool {
   inputSchema?: unknown;
   outputSchema?: unknown;
   annotations?: Record<string, unknown>;
+  _meta?: Record<string, unknown>;
 }
 interface UpEvent {
   name: string;
@@ -274,6 +286,8 @@ export interface OpenFile {
   by?: string;
   /** Back from Trash with its session (restore), and not asked its events since: nothing else reaches it before that (#askEvents). */
   unasked?: true;
+  /** The file it was opened with (its `lw`), which lists it: closing that one closes it too. */
+  with?: string;
   /** The person set its switches (setSwitches), whatever they are now: it is theirs to close from then on. */
   touched?: true;
   /** The file's stable MCP URL (its CLI URL + /mcp): what its signed events name as aud. */
@@ -316,13 +330,16 @@ function sseStream(onGone: () => void) {
   const writer = ts.writable.getWriter();
   const enc = new TextEncoder();
   let open = true;
+  const gone = () => {
+    if (!open) return;
+    open = false;
+    onGone();
+  };
+  // The reader can cancel between writes.
+  writer.closed.catch(gone);
   const write = (chunk: string) => {
     if (!open) return;
-    writer.write(enc.encode(chunk)).catch(() => {
-      if (!open) return;
-      open = false;
-      onGone();
-    });
+    writer.write(enc.encode(chunk)).catch(gone);
   };
   return {
     response: new Response(ts.readable, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } }),
@@ -426,6 +443,7 @@ export class SessionCore {
       ...(m.channel !== undefined ? { channel: channelOf(m) } : {}),
       ...(m.startedBy ? { startedBy: m.startedBy } : {}),
       ...(m.pinned !== undefined ? { pinned: m.pinned } : {}),
+      ...(m.pair ? { pair: m.pair } : {}),
       // The call log's rows (log() reads them): the page shows the count on its closed Log row.
       logCount: (this.#sql.exec(`SELECT COUNT(*) AS n FROM calls`).one() as { n: number }).n,
       files: (m.ended === undefined ? this.#files() : this.#keptFiles()).map((f) => ({
@@ -439,6 +457,8 @@ export class SessionCore {
         ...(f.kind ? { kind: f.kind, connection: f.connection, url: f.url } : {}),
         ...(f.by ? { by: f.by } : {}),
         ...(f.own ? { own: f.own } : {}),
+        ...(f.with ? { with: f.with } : {}),
+        ...(!f.kind && listerOf(f.tools) ? { lists: true as const } : {}),
         readOnly: f.readOnly === true,
         ...(f.viewing ? { viewing: true as const } : {}),
         off: f.off ?? [],
@@ -465,12 +485,16 @@ export class SessionCore {
    * agents (tools/list_changed, session.file.opened) and starts its events. The caller (ShellEntry) checked the person's
    * role on the file; `role` is at most that. The alias is the session's to pick: `alias` as asked, or with `suggested`
    * (made from the file's name, nobody asked for it), the first of it, <alias>-2, … that is free here. `handle`: the
-   * person's, whom session.file.opened names as who opened it.
+   * person's, whom session.file.opened names as who opened it. `with`: a file of its app open here, which lists it: it
+   * closes with that one.
    */
-  async openFile(user: string, input: { alias: string; suggested?: boolean; app: string; lw: string; name: string; role: Role; viewing?: true; aud: string }, handle?: string): Promise<{ file: OpenFile } | { error: string; message: string; status: number }> {
+  async openFile(user: string, input: { alias: string; suggested?: boolean; app: string; lw: string; name: string; role: Role; viewing?: true; aud: string; with?: string }, handle?: string): Promise<{ file: OpenFile } | { error: string; message: string; status: number }> {
     if (this.#files().some((f) => !f.kind && f.app === input.app && f.lw === input.lw)) return { error: "open-already", message: "This file is open in this session already.", status: 409 };
     const { suggested, ...file } = input;
-    return this.#open(user, { ...file, at: Date.now(), tools: [], events: [] }, handle, undefined, suggested);
+    // Or a mark for one open in the session this one is paired with, on its own server.
+    const beside = () => file.with === undefined || this.#files().some((f) => !f.kind && f.app === file.app && f.lw === file.with) || (PAIR_MARK.test(file.with) && !!this.#meta()?.pair);
+    if (!beside()) return { error: "not-open", message: "The file that lists this one isn't open in this session.", status: 409 };
+    return this.#open(user, { ...file, at: Date.now(), tools: [], events: [] }, handle, () => (beside() ? "" : "The file that lists this one was closed meanwhile."), suggested);
   }
 
   /** `alias`, or <alias>-2, -3, … : the first no open file or connection here has. */
@@ -541,6 +565,8 @@ export class SessionCore {
     }
     const file: OpenFile = { ...draft, tools, events: events.map((e) => ({ name: e.name, ...(e.description ? { description: e.description } : {}), ...(e.payloadSchema ? { payloadSchema: e.payloadSchema } : {}) })) };
     this.#kv.put(`file:${file.alias}`, file);
+    // The person ticks which files come with one that lists them, whoever opened it: from here on agents open none by themselves.
+    if (file.with !== undefined || (!file.kind && listerOf(tools))) this.setAgentsOpen(user, false);
     // Who opened it: an agent by its name, or the person (by their handle, when the caller knows it).
     const by = file.by !== undefined ? { kind: "agent", name: file.by } : { kind: "person", ...(handle ? { name: handle } : {}) };
     this.#publish("session.file.opened", { file: file.alias, id: fileId(file), name: file.name, app: file.app, role: file.role, aud: file.aud, by });
@@ -569,12 +595,20 @@ export class SessionCore {
     return (answer?.events ?? []).filter((e) => typeof e?.name === "string" && /^[A-Za-z0-9_.-]{1,95}$/.test(e.name)).slice(0, MAX_EVENTS);
   }
 
-  /** Closes a file: its streams end, its tools go, and no call or event of it follows. */
-  closeFile(user: string, alias: string): boolean {
+  /**
+   * Closes a file, and those opened with it: its streams end, its tools go, and no call or event of it follows.
+   * `unlessLimited`: "limited", and nothing closed, when any of them is a file with switches set, which it would lose
+   * opened again.
+   */
+  closeFile(user: string, alias: string): boolean;
+  closeFile(user: string, alias: string, unlessLimited: boolean): boolean | "limited";
+  closeFile(user: string, alias: string, unlessLimited = false): boolean | "limited" {
     const m = this.#meta();
     if (!m || m.owner !== user) return false;
     const f = this.#file(alias);
     if (!f) return false;
+    const takes = closesWith(f, this.#files().filter((x) => x.alias !== f.alias));
+    if (unlessLimited && takes.some((x) => !x.kind && limited(x))) return "limited";
     this.#kv.delete(`file:${alias}`);
     this.#dropSession(f);
     // Its channel carried this file: not any more, and once it carries none, the session's own and every file's again.
@@ -590,6 +624,7 @@ export class SessionCore {
     this.#sql.exec(`DELETE FROM places WHERE alias = ?`, alias);
     this.#publish("session.file.closed", { file: alias });
     this.#listChanged();
+    for (const other of takes) if (other.alias !== alias) this.closeFile(user, other.alias);
     return true;
   }
 
@@ -638,6 +673,8 @@ export class SessionCore {
       next.off = [...new Set([...off.filter((t): t is string => typeof t === "string" && said(t)), ...(f.off ?? []).filter((t) => !said(t))])];
     }
     this.#kv.put(`file:${alias}`, next);
+    // Its app lists files only now: as if it had when it was opened (#open).
+    if (!next.kind && listerOf(tools) && !listerOf(opened.tools)) this.setAgentsOpen(user, false);
     this.#listChanged();
     return true;
   }
@@ -656,6 +693,15 @@ export class SessionCore {
     if (!m || m.owner !== user) return false;
     const { pinned: was, ...rest } = m;
     this.#kv.put("meta", (on ? { ...rest, pinned: was ?? Date.now() } : rest) satisfies Meta);
+    return true;
+  }
+
+  /** The session on another server that goes with this one (Meta.pair), or none any more. */
+  setPair(user: string, pair: SessionPair | null): boolean {
+    const m = this.#live();
+    if (!m || m.owner !== user) return false;
+    const { pair: _, ...rest } = m;
+    this.#kv.put("meta", (pair ? { ...rest, pair: { host: pair.host, id: pair.id, ...(pair.as !== undefined && { as: pair.as }) } } : rest) satisfies Meta);
     return true;
   }
 
@@ -1244,6 +1290,7 @@ export class SessionCore {
     const ac = new AbortController();
     this.#readers.set(key, ac);
     const stillOpen = () => this.#file(f.alias)?.at === f.at && !ac.signal.aborted;
+    let reader: ReadableStreamDefaultReader<string> | undefined;
     try {
       const cursor = this.#kv.get<string>(`cursor:${key}`);
       const res = await this.#upstream(f, { jsonrpc: "2.0", id: 1, method: "events/stream", params: { name: event, ...(cursor ? { cursor } : {}) } }, ac.signal);
@@ -1251,7 +1298,7 @@ export class SessionCore {
         await res.body?.cancel().catch(() => {});
         return;
       }
-      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
       let buf = "";
       for (;;) {
         const { value, done } = await reader.read();
@@ -1282,10 +1329,10 @@ export class SessionCore {
           }
         }
       }
-      await reader.cancel().catch(() => {});
     } catch (e) {
       if (!ac.signal.aborted) this.#place.log("session-upstream-ended", { code: e instanceof UpstreamError ? "refused" : "dropped" });
     } finally {
+      if (reader) await reader.cancel().catch(() => {});
       if (this.#readers.get(key) === ac) this.#readers.delete(key);
     }
   }
@@ -1491,8 +1538,9 @@ export class SessionCore {
       const f = typeof args.alias === "string" ? this.#file(args.alias) : undefined;
       if (!f) return textResult("Nothing is open under that alias.", true);
       if (f.kind) return textResult("A connection is the person's to close, in Alto.", true);
-      // Closed and opened again, a file would come back without the role and the switches the person gave it.
-      if (f.by === undefined || f.touched || f.readOnly || f.off?.length) return textResult(`${f.alias} is the person's to close, in Alto: they opened it, or set limits on it.`, true);
+      const theirs = closesWith(f, this.#files().filter((x) => x.alias !== f.alias)).find(personsToClose);
+      if (theirs === f) return textResult(`${f.alias} is the person's to close, in Alto: they opened it, or set limits on it.`, true);
+      if (theirs) return textResult(`Closing ${f.alias} would close ${theirs.alias} too, which is the person's to close, in Alto: they opened it, or set limits on it.`, true);
       this.closeFile(this.#meta()!.owner, f.alias);
       return textResult(`Closed ${f.alias}.`);
     }
@@ -1536,7 +1584,7 @@ export class SessionCore {
     const batch = recent.slice(0, WAIT_MAX_EVENTS);
     const hasMore = recent.length > batch.length;
     const truncated = start.truncated || recent.length < rows.length;
-    if (batch.length || truncated || ms === 0)
+    if (batch.length || truncated || ms === 0 || signal.aborted)
       return {
         events: batch.flatMap((r) => occurrenceFor("file.event", r, epoch) ?? []),
         cursor: this.#cursor(hasMore ? batch.at(-1)!.seq : this.#head()),
@@ -1547,10 +1595,13 @@ export class SessionCore {
       const found: unknown[] = [];
       let last = 0;
       let done = false;
+      let batchTimer: ReturnType<typeof setTimeout> | undefined;
       const finish = () => {
         if (done) return;
         done = true;
         clearTimeout(timer);
+        clearTimeout(batchTimer);
+        signal.removeEventListener("abort", finish);
         this.#listeners.delete(listener);
         const full = found.length >= WAIT_MAX_EVENTS;
         resolve({ events: found, cursor: this.#cursor(full ? last : this.#head()), ...(full ? { hasMore: true as const } : {}) });
@@ -1565,7 +1616,7 @@ export class SessionCore {
           last = r.seq;
           // Answers early, with whatever else the same moment brings.
           if (found.length >= WAIT_MAX_EVENTS) finish();
-          else if (found.length === 1) setTimeout(finish, 0);
+          else if (found.length === 1) batchTimer = setTimeout(finish, 0);
         },
         close: finish,
       };
@@ -1597,22 +1648,27 @@ export class SessionCore {
     const heartbeatMs = Math.min(HEARTBEAT_MS.max, Math.max(HEARTBEAT_MS.min, Number(p.heartbeatMs) || HEARTBEAT_MS.default));
     let timer: ReturnType<typeof setTimeout> | undefined;
     let ended = false;
-    const end = () => {
-      if (ended) return;
+    const cleanup = () => {
+      if (ended) return false;
       ended = true;
       clearTimeout(timer);
       clearTimeout(until);
       this.#listeners.delete(listener);
+      signal.removeEventListener("abort", end);
+      return true;
+    };
+    const end = () => {
+      if (!cleanup()) return;
       out.send(rpcResult(msg.id, { _meta: subMeta }));
       out.close();
     };
-    const out = sseStream(() => {
-      ended = true;
-      clearTimeout(timer);
-      clearTimeout(until);
-      this.#listeners.delete(listener);
-    });
+    const out = sseStream(cleanup);
+    if (signal.aborted) {
+      out.close();
+      return out.response;
+    }
     const send = (method: string, params: Record<string, unknown>) => {
+      if (ended) return;
       clearTimeout(timer);
       const own = params._meta && typeof params._meta === "object" ? (params._meta as Record<string, unknown>) : {};
       out.send({ jsonrpc: "2.0", method, params: { ...params, _meta: { ...own, ...subMeta } } });
@@ -1658,6 +1714,13 @@ export class SessionCore {
   }
 }
 
+/**
+ * Whether only the person closes it: they opened it, or set its switches. Closed and opened again by an agent, it would
+ * come back without the role and the switches they gave it.
+ */
+const personsToClose = (f: OpenFile) => f.by === undefined || !!f.touched || limited(f);
+const limited = (f: OpenFile) => !!(f.readOnly || f.off?.length);
+
 /** One relayed call, as the log keeps it and session.called carries it. */
 export interface CallRow {
   id: number;
@@ -1679,23 +1742,6 @@ const rowOf = (r: Record<string, unknown>): CallRow => ({
   ms: r.ms as number,
   detail: r.detail as string,
 });
-
-/** An answer's text, at most `max` bytes of it as they arrive (its length may not be declared); undefined past that. */
-async function textUpTo(res: Response, max: number): Promise<string | undefined> {
-  if (!res.body) return "";
-  const reader = res.body.getReader();
-  const dec = new TextDecoder();
-  let text = "";
-  for (let n = 0; ; ) {
-    const { value, done } = await reader.read();
-    if (done) return text + dec.decode();
-    if ((n += value.length) > max) {
-      await reader.cancel().catch(() => {});
-      return undefined;
-    }
-    text += dec.decode(value, { stream: true });
-  }
-}
 
 /** Why a file's or connection's tools couldn't be listed. */
 function noTools(f: OpenFile, e: unknown): string {

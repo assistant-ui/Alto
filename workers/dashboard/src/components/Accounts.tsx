@@ -2,9 +2,10 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { Avatar } from "./Avatar";
 import { CLOUD_NAME, useAccounts, type ShellAccount } from "../lib/accounts";
-import { allowedShells, endFileAgent, fileAgents, isUnread, myHandle, removeShell, setMyHandle, signOut, type AllowedShell, type FileAgent } from "../lib/cloud";
+import { allowedShells, endFileAgent, fileAgents, isUnread, myHandle, myStorage, removeShell, setMyHandle, signOut, type AllowedShell, type FileAgent } from "../lib/cloud";
 import { signIn } from "../lib/sign-in";
 import { CLOUD } from "../lib/live-workers/model";
+import { amount } from "../../../cloud/person-storage";
 import { addHost, endHostLogin, finishAddHost, hostLogins, removeHost, setDefaultHost, signInAgain } from "../lib/live-workers/saved-hosts";
 import { refusedSignIn, type HostLogin } from "../lib/live-workers/host-client";
 import { AGENT_SCOPES, AGENT_VIA } from "../lib/agent-scopes";
@@ -139,6 +140,7 @@ function AccountRow({ account: a, isDefault }: { account: ShellAccount; isDefaul
         // right.
         <dl className="account-details mt-3.5 mx-0 mb-0">
           {a.host === CLOUD && <HandleRow />}
+          {a.host === CLOUD && <StorageRow />}
           <div className={accountDetail}>
             <dt>Alto ID</dt>
             <dd>
@@ -279,6 +281,27 @@ function AllowedShells() {
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+/** How much of their storage in the Alto cloud the person's files take, and what counts. */
+function StorageRow() {
+  const [use, setUse] = useState<{ used: number; limit: number | null }>();
+  useEffect(() => {
+    myStorage().then(setUse, () => {});
+  }, []);
+  if (!use) return null;
+  return (
+    <div className={accountDetail}>
+      <dt>Storage</dt>
+      <dd className="flex-wrap text-right">
+        <span className={use.limit !== null && use.used >= use.limit ? "text-danger" : undefined}>
+          {amount(use.used)}
+          {use.limit !== null && ` of ${amount(use.limit)}`} used
+        </span>
+        <span className={`${settingsHint} basis-full`}>Your files with their attachments, those in Trash too. Files others share with you don't count.</span>
+      </dd>
     </div>
   );
 }

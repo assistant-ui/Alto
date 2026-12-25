@@ -2,10 +2,14 @@
 // (host-client.ts, alto_agent_sessions): the person's agent sessions, the files open in each, and the agents connected
 // to each. And their Agentbase hosts (workers/cloud/agentbase.ts): machines that run an agent for a session, whose
 // log comes back here (readTrace).
+import type { BesideFile } from "../../../cloud/agent-sessions";
+import type { SessionPair } from "../../../cloud/session-core";
 import { readRefusal } from "./cloud-refusal";
-import { SIGN_IN_ENDED } from "./live-workers/model";
+import { CLOUD, SIGN_IN_ENDED, parseLiveWorkerId } from "./live-workers/model";
 import { hostSessionCall } from "./live-workers/saved-hosts";
-import { deviceCode, signStart } from "./device-key";
+import { noteStart, sendCommand, shownNameOf, nameRefused, outcomeOf, refusedOpens, type Sent } from "./agent-commands";
+import { signStart, thisDevice, type ThisDevice } from "./device-key";
+import type { AddedDevice } from "../../../cloud/agentbase";
 import { appOn, startAsSent, type EndedWhy, type HostStart } from "../../../cloud/agent-sessions";
 
 export interface SessionFile {
@@ -24,6 +28,10 @@ export interface SessionFile {
   app: string;
   /** The agent that opened it; none: the person did. */
   by?: string;
+  /** The file it was opened with, by its id: it closes with that one. */
+  with?: string;
+  /** It lists files of its app that belong with it (filesBeside). */
+  lists?: true;
   /** Its app knows the session by an id of its own (workers/cloud/agent-sessions.ts sessionIdIn). */
   own?: true;
   lw: string;
@@ -77,6 +85,8 @@ export interface AgentSessionView {
   channel?: string[] | string;
   /** The file an app started it from (alto.agents.start, src/lib/agent-start.ts): its app and LiveWorker. */
   startedBy?: { app: string; lw: string };
+  /** The session on another server that goes with this one, as this one says: it counts when that one says the same (session-pair.ts). */
+  pair?: SessionPair;
   /** When the person pinned it to the top bar (components/PinnedAgents.tsx, in this order); absent: not pinned. */
   pinned?: number;
   files: SessionFile[];
@@ -114,16 +124,18 @@ export class SessionError extends Error {
   }
 }
 
+/** A session in an answer. A server lists only files of its own: one by another's id could have that file closed (session-pair.ts closeFile), so it is left out wherever a session is read. */
+type Listing = { files?: { lw: string; kind?: string }[] };
 /**
  * Where a session runs: undefined for Alto Cloud, else a saved host's id (its name, home.example.com) whose metadata says
  * it runs agent sessions (saved-hosts.ts sessionHosts). A host's are the same calls, the shell's own, with its token.
  */
 export type Where = string | undefined;
 
-async function call<T>(where: Where, path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+async function call<T>(where: Where, path: string, init: { method?: string; body?: unknown; as?: string } = {}): Promise<T> {
   const res = where
     ? await hostSessionCall(where, init.method ?? "GET", `/agents${path}`, init.body)
-    : await fetch(`/api/cloud/agents${path}`, {
+    : await fetch(`/api/cloud/agents${path}${init.as === undefined ? "" : `?as=${encodeURIComponent(init.as)}`}`, {
         credentials: "same-origin",
         cache: "no-store",
         method: init.method ?? "GET",
@@ -136,6 +148,8 @@ async function call<T>(where: Where, path: string, init: { method?: string; body
     const { code, message } = readRefusal(res.status, body ?? { message: `${where ?? "The Alto cloud"} answered ${res.status}.` }, "try-again");
     throw new SessionError(code, message);
   }
+  const { session, sessions } = body as { session?: Listing; sessions?: Listing[] };
+  for (const l of [...(session ? [session] : []), ...(sessions ?? [])]) if (l.files) l.files = l.files.filter((f) => f.kind || parseLiveWorkerId(f.lw)?.host === (where ?? CLOUD));
   return body;
 }
 
@@ -159,26 +173,37 @@ export async function listSessions(): Promise<LiveSessions> {
   const { sessions, unread = [] } = await call<{ sessions: Omit<PlacedSession, "where">[]; unread?: string[] }>(undefined, "");
   return { sessions: sessions.map((s) => ({ ...s, where: undefined }) as PlacedSession), unread };
 }
-export const getSession = async (where: Where, id: string) => (await call<{ session: AgentSessionView }>(where, `/${id}`)).session;
-export const startSession = async (where: Where, name: string) => (await call<{ session: AgentSessionView }>(where, "", { method: "POST", body: name.trim() ? { name: name.trim() } : {} })).session;
-export const endSession = async (where: Where, id: string) => void (await call(where, `/${id}/end`, { method: "POST", body: {} }));
+/** `as`, here and below: the Alto account it is meant for, which the cloud refuses for any other (session-pair.ts); a call without a query of its own. */
+export const getSession = async (where: Where, id: string, as?: string) => (await call<{ session: AgentSessionView }>(where, `/${id}`, { as })).session;
+export const startSession = async (where: Where, name: string, as?: string) => (await call<{ session: AgentSessionView }>(where, "", { as, method: "POST", body: name.trim() ? { name: name.trim() } : {} })).session;
+export const endSession = async (where: Where, id: string, as?: string) => void (await call(where, `/${id}/end`, { as, method: "POST", body: {} }));
 /** An ended session out of Trash: it goes on, with what was open in it. Its agents connect again. */
 export const restoreSession = async (id: string) => (await call<{ session: AgentSessionView }>(undefined, `/${id}/restore`, { method: "POST", body: {} })).session;
 /** Deletes a session in Trash for good. `trashed`: since when it was there as the person was asked; refused if it was put back since. */
 export const purgeSession = async (id: string, trashed?: number) => void (await call(undefined, `/${id}${trashed === undefined ? "" : `?deleted=${trashed}`}`, { method: "DELETE" }));
+/** The files one of the person's lists beside itself, as it says; none on a host from before it could be asked (it takes the path for a session's). Throws when it can't be read. */
+export const filesBeside = async (where: Where, f: { app: string; lw: string }): Promise<BesideFile[]> => {
+  try {
+    return (await call<{ files: BesideFile[] }>(where, `/beside?${new URLSearchParams({ app: f.app, lw: f.lw })}`)).files ?? [];
+  } catch (e) {
+    if ((e as { code?: string }).code === "no-session") return [];
+    throw e;
+  }
+};
 /** Opens a file in the session: under `alias` when the person gave one, else the session picks one free from its name. */
-export const openInSession = async (where: Where, id: string, file: { app: string; lw: string; name: string; alias?: string; role?: string }) =>
-  (await call<{ session: AgentSessionView }>(where, `/${id}/files`, { method: "POST", body: file })).session;
+export const openInSession = async (where: Where, id: string, file: { app: string; lw: string; name: string; alias?: string; role?: string; with?: string }, as?: string) =>
+  (await call<{ session: AgentSessionView }>(where, `/${id}/files`, { as, method: "POST", body: file })).session;
 /** alto.agents.attach (agent-start.ts): the file open in the session, as it is when it is already, and its agent hearing it. */
-export const attachInSession = async (id: string, file: { app: string; lw: string; role: "editor" }) =>
+export const attachInSession = async (id: string, file: { app: string; lw: string; name?: string; role: "editor" }) =>
   (await call<{ session: AgentSessionView }>(undefined, `/${id}/files`, { method: "POST", body: { ...file, hear: true } })).session;
-export const closeInSession = async (where: Where, id: string, alias: string) => (await call<{ session: AgentSessionView }>(where, `/${id}/files/${encodeURIComponent(alias)}`, { method: "DELETE" })).session;
+/** Closes a file on its own server alone: session-pair.ts's closeFile is the whole close, and the only caller. */
+export const closeInSession = async (where: Where, id: string, alias: string, as?: string) => (await call<{ session: AgentSessionView }>(where, `/${id}/files/${encodeURIComponent(alias)}`, { as, method: "DELETE" })).session;
 export const openConnection = async (where: Where, id: string, connection: string, alias?: string) =>
   (await call<{ session: AgentSessionView }>(where, `/${id}/connections`, { method: "POST", body: { connection, ...(alias ? { alias } : {}) } })).session;
 /** What a page changes of an open file's switches: `off` with `was`, `off` as the page had it, so two pages don't undo each other. */
 export type Switches = { readOnly?: boolean; refresh?: true } & ({ off: string[]; was: string[] } | { off?: undefined; was?: undefined });
-export const setSwitches = async (where: Where, id: string, alias: string, switches: Switches) =>
-  (await call<{ session: AgentSessionView }>(where, `/${id}/files/${encodeURIComponent(alias)}`, { method: "PATCH", body: switches })).session;
+export const setSwitches = async (where: Where, id: string, alias: string, switches: Switches, as?: string) =>
+  (await call<{ session: AgentSessionView }>(where, `/${id}/files/${encodeURIComponent(alias)}`, { as, method: "PATCH", body: switches })).session;
 /**
  * The call log, newest first, 200 at a time: `before`, the oldest id shown, for the page before it; `after`, the newest
  * id shown, for the calls since (the oldest 200 of them, when more came).
@@ -195,6 +220,8 @@ export function mergeCalls(a: SessionCall[], b: SessionCall[]): SessionCall[] {
 /** The log's page size (agent-session.ts log()). */
 export const LOG_PAGE = 200;
 export const renameSession = async (where: Where, id: string, name: string) => (await call<{ session: AgentSessionView }>(where, `/${id}`, { method: "PATCH", body: { name } })).session;
+/** The session on another server that goes with this one, or none any more (session-pair.ts). */
+export const setPair = async (where: Where, id: string, pair: SessionPair | null, as?: string) => (await call<{ session: AgentSessionView }>(where, `/${id}`, { as, method: "PATCH", body: { pair } })).session;
 /** Pins the session to the top bar (components/PinnedAgents.tsx), or unpins it: a session in Alto's cloud only. */
 export const setPinned = async (id: string, pinned: boolean) => (await call<{ session: AgentSessionView }>(undefined, `/${id}`, { method: "PATCH", body: { pinned } })).session;
 export const setAgentsOpen = async (where: Where, id: string, agentsOpen: boolean) => (await call<{ session: AgentSessionView }>(where, `/${id}`, { method: "PATCH", body: { agentsOpen } })).session;
@@ -215,6 +242,8 @@ export interface HostSessionView {
   error?: string;
   /** Its agent's usage limit stopped it: until when its messages wait there (ms). */
   waitsUntil?: number;
+  /** The key of the browser that a yes on a server lets write to it, beside those on the server's list. */
+  writer?: string;
   at: number;
   /** Its start waits for the person's yes on that computer. */
   waits?: true;
@@ -227,7 +256,7 @@ export interface AgentbaseHostView {
   platform: string;
   online: boolean;
   lastSeen?: number;
-  hello?: { version?: string; providers?: { kind: string; installed: boolean; version?: string }[]; folders?: string[]; confirms?: true; asks?: "terminal" | "agentbase"; devices?: string[]; choices?: true; runs?: string[] };
+  hello?: { version?: string; platform?: string; providers?: { kind: string; installed: boolean; version?: string }[]; folders?: string[]; confirms?: true; asks?: "terminal" | "agentbase"; devices?: string[]; added?: AddedDevice[]; approvers?: string[]; asksNew?: true; signs?: true; choices?: true; runs?: string[] };
   sessions: HostSessionView[];
   at: number;
 }
@@ -252,32 +281,120 @@ export const newFolderIn = (host: AgentbaseHostView | undefined): string => {
   return `A new folder in ${dir.length <= 32 ? dir : `…/${dir.split("/").at(-1)!.slice(-30)}`}`;
 };
 
+/** By a file's or connection's id, the name the person saw. */
+export type Picked = Readonly<Record<string, string>>;
+/**
+ * Tells the agent's computer, signed, of the files and connections the person just opened (`picked`: each one's id and the
+ * name they saw as they picked it; never what Alto lists as open, nor what it calls them). `on`: the session and its computer, when that takes signed commands alone.
+ */
+export async function signOpened(on: { id: string; host: string }, v: AgentSessionView, picked: Picked): Promise<Sent[]> {
+  const sent: Sent[] = [];
+  for (const f of v.files) {
+    const id = f.connection ?? f.lw;
+    if (Object.hasOwn(picked, id)) sent.push(await sendCommand(on.id, on.host, { event: "open", file: { id, alias: f.alias, name: shownNameOf(picked[id]!), role: f.role } }));
+  }
+  return sent;
+}
+/** signOpened away from the session's page, which shows what became of it: here the person is told when the computer refuses. */
+const signOpenedAway = async (on: { id: string; host: string }, v: AgentSessionView, picked: Picked): Promise<void> => {
+  const sent = await signOpened(on, v, picked);
+  void outcomeOf(on.id, on.host, sent).then((now) => {
+    for (const s of refusedOpens(now ?? []))
+      window.alert(`${s.own.file.name} is open for the agent. ${nameRefused(s, "its computer")} The session's page in Agents shows how to send it again.`);
+  }, () => {});
+};
+/** The computer a session's agent runs on, when what the person sends there has to be signed. */
+export const signsOn = async (id: string): Promise<{ id: string; host: string } | undefined> => {
+  const h = (await listHosts()).find((x) => x.sessions.some((s) => s.id === id));
+  return h?.hello?.signs ? { id, host: h.id } : undefined;
+};
+/** attachInSession after the person picked the session for this file (a sheet of Alto's), and its computer told so. */
+export async function attachPicked(id: string, file: { app: string; lw: string; name?: string; role: "editor" }): Promise<AgentSessionView> {
+  const v = await attachInSession(id, file);
+  const on = await signsOn(id);
+  if (on) await signOpenedAway(on, v, { [file.lw]: file.name ?? "" });
+  return v;
+}
+
+/**
+ * What this browser's starts do on a computer that knows confirmations: "ready" when they run once confirmed here, or with
+ * none by the person's choice there. Each asks there while it is "listed", by the code this browser has now (typing that
+ * again only makes the choice anew), or "new", when that code isn't on the list. undefined for an older computer.
+ */
+export const startsOf = (hello: AgentbaseHostView["hello"], own: ThisDevice): "ready" | "listed" | "new" | undefined => {
+  if (!hello?.added) return undefined;
+  const entry = hello.added.find(({ kid }) => kid === own.kid);
+  if (entry?.starts === "alone" || confirmsOn(hello, own)) return "ready";
+  return entry && entry.code === own.code ? "listed" : "new";
+};
+/** Whether that computer takes a confirmation by the passkey this browser has now. One made anew counts only once its code is typed there. */
+const confirmsOn = (hello: AgentbaseHostView["hello"], { kid, code }: ThisDevice): boolean =>
+  code !== undefined && !!hello?.added?.some((one) => one.kid === kid && one.starts === "confirmed" && one.code === code);
+
+/** The whole line that puts a browser on the list of a computer without a window, or makes its choice anew: `shown` is that browser's code, as its own page has it. */
+export const addLine = (hello: AgentbaseHostView["hello"], shown: string): string | undefined => (hello?.asks === "terminal" ? `alto-launcher devices add ${shown}` : undefined);
+
+/** Where on a computer with a window the person types a browser's code, as the start of a sentence. */
+export const whereToAdd = (hello: AgentbaseHostView["hello"]): string =>
+  appOn(hello) === "Alto" ? "In Alto's app on that computer, open Agents and find Devices" : "In Agentbase on that computer, open Settings, Devices";
+
 /**
  * A new session whose agent (`provider`, Claude Code when none) the host starts, with `prompt` as its first message, on `model` and `effort`.
  * `open`: an app's start (src/lib/agent-start.ts): that file opens in it first, and its agent hears that file.
  *
  * A host that starts agents only for devices trusted there (its hello's `devices`) gets the start signed by this
- * browser's key, under a session id made here; a browser it doesn't trust is refused before anything is made, with the
- * code to type there (on the Agents page alone). Any other host gets it as before.
+ * browser's key, under a session id made here. One that asks the person about a browser it doesn't know (`asksNew`) gets
+ * that one's start too, from the Agents page: the session's page shows the code to compare with the one it asks with. At
+ * any other, and from an app, such a browser is refused before anything is made, with the code to type there (on the
+ * Agents page alone). A host without `devices` gets the start unsigned.
+ *
+ * One whose list says that this browser's starts are `confirmed` has the person confirm it here, unless it is to ask
+ * there (`asksThere`). `known`: the host as the page has it, since Safari asks for Face ID only right after the press.
  */
-export async function startOnHost({ host, name, open, provider = "claude", ...asked }: { host: string; name?: string; open?: { app: string; lw: string; role: "editor" } } & Partial<HostStart>): Promise<AgentSessionView> {
+export async function startOnHost({ host, name, open, known, asksThere, provider = "claude", ...asked }: { host: string; name?: string; open?: { app: string; lw: string; name?: string; role: "editor" }; known?: AgentbaseHostView; asksThere?: boolean } & Partial<HostStart>): Promise<AgentSessionView> {
   const start = startAsSent({ provider, ...asked });
-  const h = (await listHosts()).find((x) => x.id === host);
+  const h = known ?? (await listHosts()).find((x) => x.id === host);
   let signed = {};
   if (h?.hello?.devices) {
-    const { kid, shown } = await deviceCode();
-    if (!h.hello.devices.includes(kid)) {
+    const own = await thisDevice();
+    const { kid, shown } = own;
+    if (!h.hello.devices.includes(kid) && (open || !h.hello.asksNew)) {
       // The computer's name is anyone's words: in quotes, and never next to the code. An app's sheet shows no code, so that this page is the one place that does.
       const where = `“${h.name.replace(/[“”"]/g, "")}”`;
-      if (open) throw new SessionError("device-not-trusted", `This browser can't start agents on ${where} yet. Start one there from Alto's Agents page first: it shows how to allow this browser.`);
-      const at =
-        h.hello.asks === "terminal" ? "In a terminal on that computer, run agentbase devices add" : appOn(h.hello) === "Alto" ? "In Alto's app on that computer, open Agents and find Devices" : "In Agentbase on that computer, open Settings, Devices";
-      throw new SessionError("device-not-trusted", `This browser can't start agents on ${where} yet. ${at}, and type this browser's code:\n\n${shown}\n\nOnly Alto's Agents page ever shows such a code. Never type one that an app, a message or somebody else gives you: it would let them start agents on your computer. Then start it again here.`);
+      if (open) throw new SessionError("device-not-trusted", `This browser can't start agents on ${where} yet. Start one there from Alto's Agents page first: ${h.hello.asksNew ? "while it waits, that page" : "it"} shows how to add this browser.`);
+      throw new SessionError("device-not-trusted", `This browser can't start agents on ${where} yet. ${whereToAdd(h.hello)}, and type this browser's code:\n\n${shown}\n\nOnly Alto's Agents page ever shows such a code. Never type one that an app, a message or somebody else gives you: it would let them start agents on your computer. Then start it again here.`);
     }
-    signed = await signStart(host, start);
+    signed = await signStart(host, start, !asksThere && confirmsOn(h.hello, own));
   }
-  return (await call<{ session: AgentSessionView }>(undefined, "", { method: "POST", body: { host, ...start, ...(name ? { name } : {}), ...(open ? { open } : {}), ...signed } })).session;
+  const { id, signature } = signed as { id?: string; signature?: unknown };
+  // The start is number 0 of what this browser signs for its agent: kept first, as every command is.
+  if (h?.hello?.signs && id && signature) await noteStart(id, signature);
+  const made = (await call<{ session: AgentSessionView }>(undefined, "", { method: "POST", body: { host, ...start, ...(name ? { name } : {}), ...(open ? { open } : {}), ...signed } })).session;
+  startedHere.add(made.id);
+  // The file the person started it from is opened next.
+  if (h?.hello?.signs && signature && open) await signOpenedAway({ id: made.id, host }, made, { [open.lw]: open.name ?? "" });
+  try {
+    localStorage.setItem(STARTED_KEY, JSON.stringify([...startedBefore(), made.id].slice(-STARTED_KEPT)));
+  } catch {
+    // Storage off: until the page is loaded again.
+  }
+  return made;
 }
+/** The last sessions this browser started, so that a start's page can say whose code its computer asks with. */
+const STARTED_KEY = "alto-agent-started";
+const STARTED_KEPT = 50;
+const startedHere = new Set<string>();
+const startedBefore = (): unknown[] => {
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(STARTED_KEY) ?? "[]");
+    return Array.isArray(kept) ? kept : [];
+  } catch {
+    return [];
+  }
+};
+export const isStartedHere = (id: string): boolean => startedHere.has(id) || startedBefore().includes(id);
+/** Whether a yes to this session's start lets this browser write to its agent: on a server, the one that asked for it, and no other. */
+export const yesLetsWrite = (hello: AgentbaseHostView["hello"], id: string): boolean => hello?.approvers !== undefined && isStartedHere(id);
 /** The person's words to the session's agent: session.message, which its channel carries. */
 export const sendMessage = async (id: string, text: string) => void (await call(undefined, `/${id}/messages`, { method: "POST", body: { text } }));
 /** What the session's agent's channel carries: open files' events (their aliases), or null for the session's own and every file's. */
@@ -374,3 +491,5 @@ function watchHosts(changed: () => void): () => void {
     for (const ws of sockets.values()) ws.close();
   };
 }
+
+export type { BesideFile };

@@ -91,7 +91,7 @@ function Frame({ widget, paused, onState }: { widget: FileWidget; paused: boolea
     return () => sizes.disconnect();
   });
 
-  return /* The card: a file's is the file itself, whose frame is laid over it (.widget-frame); a folder's lists what it holds. */ <div ref={box} className="widget-frame overflow-hidden rounded-[22px] bg-popover [--k:0.34] absolute opacity-0 [transition:opacity_400ms_ease] data-[size=medium]:[--k:0.42] [&.widget-frame]:data-[size=large]:[--k:0.5] data-shown:opacity-100 [&_iframe]:block [&_iframe]:w-[calc(100%_/_var(--k))] [&_iframe]:h-[calc(100%_/_var(--k))] [&_iframe]:border-0 [&_iframe]:[transform:scale(var(--k))] [&_iframe]:[transform-origin:0_0] [&_iframe]:pointer-events-none" data-size={widget.size} data-shown={shown || undefined} />;
+  return /* The card: a file's is the file itself, whose frame is laid over it (.widget-frame); a folder's lists what it holds. */ <div ref={box} className="widget-frame overflow-hidden rounded-widget bg-popover [--k:0.34] absolute opacity-0 [transition:opacity_400ms_ease] data-[size=medium]:[--k:0.42] [&.widget-frame]:data-[size=large]:[--k:0.5] data-shown:opacity-100 [&_iframe]:block [&_iframe]:w-[calc(100%_/_var(--k))] [&_iframe]:h-[calc(100%_/_var(--k))] [&_iframe]:border-0 [&_iframe]:[transform:scale(var(--k))] [&_iframe]:[transform-origin:0_0] [&_iframe]:pointer-events-none" data-size={widget.size} data-shown={shown || undefined} />;
 }
 
 /** `paused`: icons are in hand, so no frame shows till they settle. `onState`: what each widget's card should say under its frame. */

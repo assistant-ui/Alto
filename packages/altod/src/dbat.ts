@@ -15,6 +15,7 @@ import {
   importVerifyingKey,
   mintFor,
   openBroker,
+  parseRefreshCookie,
   syncBrokerCookie,
   verifyDbatToken,
   type DbatCloud,
@@ -92,8 +93,9 @@ export async function createAppTokens(o: { store: Store; origin: string; session
     dbatApproved: async (_token, origin) => record.approved(origin),
     dbatMint: async (input) => {
       const minted = await mintFor(storeOf, signing, input, o.now());
-      // An app that got its token is a use of the sign-in behind it: r1.<sub>.<family>.<secret>.
-      const sid = minted.ok ? await record.sidOf("family", minted.refresh.split(".").at(-2)!) : null;
+      // An app that got its token is a use of the sign-in behind it.
+      const cookie = minted.ok ? parseRefreshCookie(minted.refresh) : undefined;
+      const sid = cookie ? record.sidOf("family", cookie.family) : null;
       if (sid) o.sessions.used(sid);
       return minted;
     },

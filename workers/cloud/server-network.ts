@@ -10,6 +10,7 @@ type Network = "public" | string[];
 export interface NetworkKv {
   get<T>(key: string): T | undefined;
   put(key: string, value: unknown): void;
+  delete(key: string): boolean;
 }
 
 const key = (user: string) => `server-allowed:${user}`;
@@ -22,6 +23,9 @@ export function allowNetwork(kv: NetworkKv, user: string, network: Network): voi
   const added = addedHosts(kept ?? [], network);
   if (added.length || !kept) kv.put(key(user), [...(kept ?? []), ...added]);
 }
+
+/** What they allowed goes: their account is deleted. */
+export const forgetNetwork = (kv: NetworkKv, user: string): boolean => kv.delete(key(user));
 
 /** Whether the person's shell ever ran a build here (people.ts). */
 export const knowsNetwork = (kv: NetworkKv, user: string): boolean => kv.get(key(user)) !== undefined;

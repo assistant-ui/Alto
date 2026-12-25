@@ -3,6 +3,8 @@
 // (AppStore.secrets), at rest. AES-GCM with a key from the ALTO_AI_KEYS_SECRET cloud secret (named for its first
 // use; aiKeysSecret), bound by associated data to its owner (the user's id, or a string such as "custom:<id>:<user>" or
 // "app-secrets:<store>"), so a ciphertext opens only where it was sealed.
+// It is also in the hashes that keep deleted accounts' handles from anyone else (handles.ts #hashOf): under another secret
+// those names are free again.
 
 import { b64 } from "./b64";
 

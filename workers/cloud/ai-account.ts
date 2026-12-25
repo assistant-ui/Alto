@@ -35,6 +35,12 @@ interface StoredKey {
 
 
 export class AiAccount extends DurableObject<AiKeyEnv> {
+  /** Deletes all of it: the account is being deleted (operator.ts). */
+  async wipe(): Promise<void> {
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+  }
+
   #user(): string {
     const u = this.ctx.storage.kv.get<string>("user");
     if (!u) throw new Error("AiAccount has no user yet");

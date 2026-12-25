@@ -355,33 +355,39 @@ export class CustomConnections {
   /**
    * Removes a custom connection: its key or tokens are gone from here, so its next call fails "not-found", and a
    * sign-in's tokens are ended at the server that issued them (#revoke). From an app's page (`app` given) only one
-   * added for that app goes; from a file (`liveWorker` given too) only one added for that file.
+   * added for that app goes; from a file (`liveWorker` given too) only one added for that file. `ended`, for a sign-in:
+   * whether the server said it ended it.
    */
-  async remove(id: string, app?: string, liveWorker?: string): Promise<{ removed: boolean; app?: string; liveWorker?: string }> {
+  async remove(id: string, app?: string, liveWorker?: string): Promise<{ removed: boolean; app?: string; liveWorker?: string; ended?: boolean }> {
     const row = this.#customRow(id);
     if (!row || (app !== undefined && row.app !== app) || (liveWorker !== undefined && row.liveWorker !== liveWorker)) return { removed: false };
     this.#putCustom(id, undefined);
     this.#kv.delete(`uses:${id}`);
     this.#kv.delete(`former:${id}`);
+    let ended: boolean | undefined;
     if (row.auth === "oauth" && row.secret) {
       // A refresh under way finishes first: it finds the row gone and ends the tokens it got (#customAccess).
-      await this.#refreshing.get(refreshKey(row))?.catch(() => undefined);
+      const refreshing = this.#refreshing.get(refreshKey(row));
+      await refreshing?.catch(() => undefined);
       const secret = await this.#place.open(`${CUSTOM}:${id}`, row.secret).then((plain) => JSON.parse(plain) as OAuthSecret, () => undefined);
-      if (secret) await this.#revoke(secret, secret.tokens);
+      const took = secret !== undefined && (await this.#revoke(secret, secret.tokens));
+      // How the refresh's own tokens ended, nobody hears.
+      ended = took && !refreshing;
     }
-    return { removed: true, app: row.app, ...(row.liveWorker ? { liveWorker: row.liveWorker } : {}) };
+    return { removed: true, app: row.app, ...(row.liveWorker ? { liveWorker: row.liveWorker } : {}), ...(ended === undefined ? {} : { ended }) };
   }
 
   /**
    * Ends a sign-in's tokens where they were issued (RFC 7009): the refresh token, then the access token, posted to the
    * authorization server's revocation_endpoint as the public client that got them. Best effort: a server that names
    * no such endpoint, doesn't answer in 10 seconds or refuses keeps its tokens until they run out by themselves;
-   * Alto has deleted its copies either way.
+   * Alto has deleted its copies either way. Answers whether the server took every one.
    */
-  async #revoke(secret: OAuthSecret, tokens: Tokens): Promise<void> {
+  async #revoke(secret: OAuthSecret, tokens: Tokens): Promise<boolean> {
     const endpoint = secret.metadata?.revocation_endpoint;
     const client = secret.client.client_id;
-    if (typeof endpoint !== "string" || !URL.canParse(endpoint) || typeof client !== "string") return;
+    if (typeof endpoint !== "string" || !URL.canParse(endpoint) || typeof client !== "string") return false;
+    let ended = true;
     const hints: [string, string | undefined][] = [
       ["refresh_token", tokens.refresh],
       ["access_token", tokens.access],
@@ -395,11 +401,14 @@ export class CustomConnections {
           body: new URLSearchParams({ token, token_type_hint: hint, client_id: client }).toString(),
           signal: AbortSignal.timeout(REVOKE_MS),
         });
+        if (!res.ok) ended = false;
         await res.body?.cancel().catch(() => {});
       } catch {
         // Best effort: the next token still gets its try.
+        ended = false;
       }
     }
+    return ended;
   }
 
   /** A custom connection's access token, refreshed first when it is near its end (or when the server said 401: `force`). */

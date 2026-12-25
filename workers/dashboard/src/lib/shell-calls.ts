@@ -7,7 +7,8 @@ export const shellOnlyCall = (path: string, method: string) =>
   /^\/network(?:[/?]|$)/.test(path) ||
   // The person's yes to the app knowing who they are (workers/cloud/people.ts).
   /^\/agree(?:[/?]|$)/.test(path) ||
-  /^\/trash(?:[/?]|$)|^\/actor\/[^/?]+\/_(?:delete|restore|purge|openweb|agents|storage|links|invite|join|fork|export|blank)(?:[/?]|$)/.test(path) ||
+  // _people names people by their account's id and handle, which no app hears (workers/cloud/people.ts): it has _profiles.
+  /^\/trash(?:[/?]|$)|^\/actor\/[^/?]+\/_(?:delete|restore|purge|openweb|agents|people|storage|links|invite|join|fork|export|blank)(?:[/?]|$)/.test(path) ||
   // Who is on a file the app may read, and the owner's app may take someone off it (liveWorkers.revoke): only adding
   // someone or changing a role is the Share sheet's.
   (/^\/actor\/[^/?]+\/_members(?:[/?]|$)/.test(path) && method !== "GET" && method !== "DELETE");

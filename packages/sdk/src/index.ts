@@ -2040,7 +2040,10 @@ const agents = {
   async list(): Promise<AgentSession[]> {
     return (await ask<{ sessions: AgentSession[] }>("alto:agents-list", pageFile(), PERSON_MS)).sessions;
   },
-  /** Closes this file in that session, nothing else: its agent no longer reads or hears it. One without it: nothing. */
+  /**
+   * Closes this file in that session, and the files the person opened there with it: its agent no longer reads or hears
+   * them. One without it: nothing.
+   */
   async detach(id: string): Promise<void> {
     await ask("alto:agents-detach", { ...pageFile(), session: id }, PERSON_MS);
   },
@@ -2474,6 +2477,9 @@ export const alto = {
    * Opens a web page (https) as a new top-level page with no opener: sign-in pages, docs, anything outside the
    * app. Only from the person's tap, click or key press in the app (CloudError "needs-user-gesture"). A popup the app's sandboxed frame opens inherits the sandbox,
    * and browsers won't show pages that send Cross-Origin-Opener-Policy there; the shell opens it instead.
+   * In Safari and Firefox, which don't say where a press was, Alto may ask the person first; this resolves then too, whatever they say.
+   * While it asks, and for a minute after they said no twice in a row, another link it would have to ask about is refused
+   * ("rate-limited"). Don't open a refused page yourself: that goes around their no.
    * Outside Alto it opens the page itself.
    */
   async openExternal(url: string): Promise<void> {
