@@ -52,6 +52,15 @@ export function writeEmbedRecord(key: string, entry: EmbedCacheEntry) {
   if (key.startsWith(EMBED_CACHE_PREFIX)) localStorage.removeItem(OLD_PREFIX + key.slice(EMBED_CACHE_PREFIX.length));
 }
 
+export function dropEmbedRecord(key: string) {
+  try {
+    localStorage.removeItem(key);
+    if (key.startsWith(EMBED_CACHE_PREFIX)) localStorage.removeItem(OLD_PREFIX + key.slice(EMBED_CACHE_PREFIX.length));
+  } catch {
+    // Storage blocked: there is no record.
+  }
+}
+
 /** The keys of this page's records, each under the new prefix (a record kept only under the old one included). */
 export function embedRecordKeys(): string[] {
   const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i));

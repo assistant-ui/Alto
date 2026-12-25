@@ -8,11 +8,6 @@
   max-width: 100%;
   font-weight: 500;
 }
-.community-name > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 /* The main header holds the bar: the channel and its topic, and Members and Share across from them. */
 .community-bar {
@@ -23,27 +18,13 @@
   gap: 6px;
   min-width: 0;
 }
-.community-bar > .bar-side:first-child {
-  flex: 0 1 auto;
-  min-width: 0;
-}
-.community-bar > .bar-side:last-child {
-  flex: none;
-}
-.community-bar .pill.is-words {
-  min-width: 0;
-}
-.community-bar .pill.is-words > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .channel-pill {
-  flex: none;
   max-width: 220px;
   font-weight: 500;
 }
-.topic {
+/* It gives way before the channel's name does. */
+.bar-side > .pill.topic {
+  flex-shrink: 9999;
   color: var(--ink-2);
 }
 .hash {

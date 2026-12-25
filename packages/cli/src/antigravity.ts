@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/antigravity.ts at 97f774fcbfadc363c1ca5bfca78eac7608db4103: change it there, then pnpm -C packages/cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/antigravity.ts at 67a5e37a013e565fe6685d819126d3165e07e692: change it there, then pnpm -C packages/cli sync:board.
 /**
  * Antigravity (Google's agent IDE and its CLI, `agy`) on the board (AUI-668). Checked against Antigravity CLI 1.5.24
  * with a stand-in model (docs/antigravity-integration.md). Three pieces, as for Codex:
@@ -23,13 +23,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { executable, onPath, run } from "./proc.ts";
-import { fileURLToPath } from "node:url";
+import { CLI_DIR } from "./update.ts";
 import type { HookInput, HookResult } from "./hooks.ts";
 
 export class AntigravityError extends Error {}
 
 /** The plugin's folder in this CLI's package (beside `plugin/`, Claude Code's and Codex's). */
-export const ANTIGRAVITY_PLUGIN_DIR = fileURLToPath(new URL("../antigravity-plugin", import.meta.url));
+export const ANTIGRAVITY_PLUGIN_DIR = join(CLI_DIR, "antigravity-plugin");
 const ANTIGRAVITY_PLUGIN = "board";
 /** Antigravity's own installer: a script piped to a shell, which `board agent` never runs for the person. */
 export const AGY_INSTALL = "curl -fsSL https://antigravity.google/cli/install.sh | bash";

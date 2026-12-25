@@ -110,6 +110,9 @@ const SEED = {
   general: { id: "general", name: "general", topic: "Talk about anything.", adminsOnly: false, forum: false, tags: [] as string[] },
   help: { id: "help", name: "help", topic: "Make a post to ask, and answer someone else's.", adminsOnly: false, forum: true, tags: ["question", "bug", "idea"] },
 };
+/** The same as they are kept, in their order. */
+const FIRST = Object.values(SEED).map((c, pos) => ({ ...c, category: null, pos, slow: 0 }));
+const NEW_NAME = "New community";
 /** What a community from before 0.0.7 says of #help: a channel of messages there, and it stays one. */
 const HELP_WAS = { topic: "Ask a question, and answer one.", welcome: "- **#help** is for questions: ask, and reply to answer one." };
 const HELP_IS = "- **#help** is for questions: make a post to ask, and answer someone else's.";
@@ -204,13 +207,33 @@ export class Store {
     return this.#sql(`SELECT 1 FROM community`).length > 0;
   }
 
-  /** A new community: its first channels, and the owner's welcome pinned in #welcome, which they have read. */
+  /**
+   * Whether the file was left half made: a seed used to write its first rows on their own, and one that broke off left the
+   * channels without the welcome. No message was ever written in such a file, which SQLite's count of the table's keys
+   * tells apart from one whose welcome was deleted; and nobody has changed its name or its channels since. Its members say
+   * nothing: opening it makes its owner one.
+   */
+  halfSeeded(): boolean {
+    if (!this.isNew() || this.#sql(`SELECT 1 FROM sqlite_sequence WHERE name = 'messages'`).length) return false;
+    if (!this.seeded()) return false;
+    const { community, channels } = this.state();
+    const asMade = (c: (typeof FIRST)[number]) => {
+      const now: Record<string, unknown> | undefined = channels.find((x) => x.id === c.id);
+      return !!now && Object.entries(c).every(([key, value]) => JSON.stringify(now[key]) === JSON.stringify(value));
+    };
+    return community.name === NEW_NAME && !community.about && FIRST.every(asMade);
+  }
+
+  /** A new community: its first channels, and the owner's welcome pinned in #welcome, which they have read. All of it, or nothing: call it in a transaction. One left half made (halfSeeded) gets the rest. */
   seed(owner: string, now: number): void {
+    if (this.halfSeeded()) return this.#welcome(owner, now);
     if (this.seeded()) return;
-    this.#sql(`INSERT INTO community (one, name, about, welcome_channel, created_at) VALUES (1, ?, '', ?, ?)`, "New community", SEED.welcome.id, now);
-    this.addChannel({ ...SEED.welcome, category: null, pos: 0, slow: 0, at: now });
-    this.addChannel({ ...SEED.general, category: null, pos: 1, slow: 0, at: now });
-    this.addChannel({ ...SEED.help, category: null, pos: 2, slow: 0, at: now });
+    this.#sql(`INSERT INTO community (one, name, about, welcome_channel, created_at) VALUES (1, ?, '', ?, ?)`, NEW_NAME, SEED.welcome.id, now);
+    for (const c of FIRST) this.addChannel({ ...c, at: now });
+    this.#welcome(owner, now);
+  }
+
+  #welcome(owner: string, now: number): void {
     const n = this.addMessage({ id: "welcome", channel: SEED.welcome.id, authorKind: "person", author: owner, text: WELCOME, at: now });
     this.#sql(`INSERT INTO pins (channel, message, by_, at) VALUES (?, ?, ?, ?)`, SEED.welcome.id, "welcome", owner, now);
     this.setRead(owner, SEED.welcome.id, "welcome", n);

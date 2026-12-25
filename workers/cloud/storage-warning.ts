@@ -1,6 +1,6 @@
 // A live file filling up is told before it refuses writes (app-runner.ts #storageWarning). The team board reached its
 // quota on Nov 24 2026 with nothing said until every write failed.
-import { noticeText } from "./push";
+import { fileName } from "../dashboard/src/lib/shown-name";
 import type { Notice } from "./worker";
 
 /** The share of the quota at which a file's owner hears it is filling. */
@@ -23,11 +23,12 @@ export const storageNoticeKey = (app: string, id: string) => `storage ${app} ${i
  * it when tapped. A file with no name or address yet is "A live file", and the notice opens nothing.
  */
 export function storageNotice(file: { app: string; id: string; name?: string; path?: string }, size: number, limit: number, at: number): Notice {
+  const name = fileName(file.name);
   const mb = (n: number) => Math.round(n / (1 << 20));
   return {
     app: file.app,
     key: storageNoticeKey(file.app, file.id),
-    title: `${file.name ? `“${noticeText(file.name)}”` : "A live file"} is ${Math.round((size / limit) * 100)}% full`,
+    title: `${name ? `“${name}”` : "A live file"} is ${Math.round((size / limit) * 100)}% full`,
     body: `${mb(size)} of ${mb(limit)} MB. Once full, it takes nothing new until something in it is removed.`,
     ...(file.path ? { path: file.path } : {}),
     at,

@@ -25,6 +25,7 @@
 // rejects with code "refused"; one whose stream ended before the model finished (a dropped connection) with code
 // "interrupted", its partial answer and tool calls dropped, so the same prompt can be sent again. This never sets the page's global LanguageModel.
 
+import type { LanguageModelV4FilePart, LanguageModelV4Message, LanguageModelV4TextPart } from "@ai-sdk/provider";
 // index.ts and this file import each other: each uses the other's exports only when called, never as it loads.
 import { aiCall, alto, CloudError, type StreamPart } from "./index.ts";
 import { runToolLoop } from "./tool-loop.ts";
@@ -201,13 +202,11 @@ function base64(bytes: Uint8Array): string {
   return btoa(s);
 }
 
-type WireMessage = { role: string; content: unknown };
-
 /** The input as the call's messages (the AI SDK's LanguageModelV4 prompt). */
-async function toWire(input: Input, images: boolean, first: boolean): Promise<WireMessage[]> {
+async function toWire(input: Input, images: boolean, first: boolean): Promise<LanguageModelV4Message[]> {
   if (typeof input === "string") return [{ role: "user", content: [{ type: "text", text: input }] }];
   if (!Array.isArray(input)) throw new TypeError("A prompt is a string or an array of messages.");
-  const out: WireMessage[] = [];
+  const out: LanguageModelV4Message[] = [];
   for (const [i, m] of input.entries()) {
     if (!m || !["system", "user", "assistant"].includes(m.role)) throw new TypeError(`Unknown role ${String(m?.role)}.`);
     if (m.prefix && (m.role !== "assistant" || i !== input.length - 1)) throw new DOMException("Only the last message, an assistant one, can be a prefix.", "SyntaxError");
@@ -218,14 +217,15 @@ async function toWire(input: Input, images: boolean, first: boolean): Promise<Wi
       continue;
     }
     const parts = typeof m.content === "string" ? [{ type: "text" as const, value: m.content }] : m.content;
-    const content: unknown[] = [];
+    const content: (LanguageModelV4TextPart | LanguageModelV4FilePart)[] = [];
+    const picture = (bytes: Uint8Array, mediaType: string) => content.push({ type: "file", mediaType, data: { type: "data", data: base64(bytes) } });
     for (const c of parts) {
       if (c.type === "text") content.push({ type: "text", text: String(c.value) });
       else if (c.type === "image") {
         if (m.role === "assistant") throw notSupported("An assistant message is text only.");
         if (!images) throw notSupported('Images need expectedInputs: [{ type: "image" }].');
-        if (c.value instanceof Blob) content.push({ type: "file", mediaType: c.value.type || "image/png", data: base64(new Uint8Array(await c.value.arrayBuffer())) });
-        else if (c.value instanceof ArrayBuffer || ArrayBuffer.isView(c.value)) content.push({ type: "file", mediaType: "image/png", data: base64(bytesOf(c.value)) });
+        if (c.value instanceof Blob) picture(new Uint8Array(await c.value.arrayBuffer()), c.value.type || "image/png");
+        else if (c.value instanceof ArrayBuffer || ArrayBuffer.isView(c.value)) picture(bytesOf(c.value), "image/png");
         else throw notSupported("An image is a Blob, an ArrayBuffer or a typed array here.");
       } else throw notSupported(`alto.LanguageModel doesn't take ${c.type} input.`);
     }
@@ -255,7 +255,7 @@ function usageOf(finish: StreamPart | undefined, model: string | undefined): Cal
 }
 
 interface SessionState {
-  history: WireMessage[];
+  history: LanguageModelV4Message[];
   tools: Tool[];
   images: boolean;
   temperature?: number;
@@ -465,7 +465,7 @@ export class LanguageModel extends EventTarget {
    * Model calls until one answers without calling a tool; `messages` gets each step. The last step's count of the
    * conversation's tokens, when the model gave one.
    */
-  async #run(messages: WireMessage[], prefixed: boolean, options: PromptOptions, signal: AbortSignal, onText: (t: string) => void): Promise<number | undefined> {
+  async #run(messages: LanguageModelV4Message[], prefixed: boolean, options: PromptOptions, signal: AbortSignal, onText: (t: string) => void): Promise<number | undefined> {
     const s = this.#s;
     const effort = options.thinkingEffort ?? s.thinkingEffort;
     let model: string | undefined;

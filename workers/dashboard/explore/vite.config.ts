@@ -16,7 +16,7 @@ export default defineConfig({
   root,
   publicDir: false,
   define: { "import.meta.env.ALTO_ENTRY_RETRY": JSON.stringify(ENTRY_RETRY) },
-  plugins: [react(), storeApps(), docs(), legal()],
+  plugins: [react(), storeApps(true), docs(), legal()],
   build: {
     outDir: "dist",
     emptyOutDir: false,

@@ -8,6 +8,8 @@
 @import "./shared.css";
 @import "./toasts.css";
 @import "./motion.css";
+@import "./shimmer-text.css";
+@import "./like-button.css";
 @import "./chart.css";
 @import "./panels.css";
 @import "./pieces.css";
@@ -741,6 +743,9 @@ button.field:is(:hover, :focus-visible, [data-open]) {
   padding: 0 14px 0 12px;
   white-space: nowrap;
 }
+.bar-side > .pill.is-words {
+  flex: 0 1 auto;
+}
 .bar-side:first-child:has(> .is-words) {
   flex: 0 1 auto;
   min-width: 0;
@@ -749,6 +754,9 @@ button.field:is(:hover, :focus-visible, [data-open]) {
 .is-words > span {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.pill.is-words > svg {
+  flex: none;
 }
 
 /* Things in a list, on the page: 6px in, so a row's corner is its own less that. */

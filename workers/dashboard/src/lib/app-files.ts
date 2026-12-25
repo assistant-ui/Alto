@@ -10,7 +10,7 @@ import type { AppSummary, InstalledApp } from "./apps";
 import { backendApp, liveWorkersByHost } from "./backend";
 import { filesOfApp, filesUnread, FOLDERS, ownCloudTree } from "./cloud";
 import type { AppFile } from "../../../../packages/sdk/src/index.ts";
-import { fileUrl, folderNames, homeFiles, hostLabel, type HomeFile, type HostFolder, type HostName } from "./files";
+import { fileUrl, folderNames, homeFiles, hostLabel, isShared, type HomeFile, type HostFolder, type HostName } from "./files";
 import { hiddenLiveWorkers, liveFilesOf, type LiveFile } from "./live-files";
 import type { LiveWorkerEntry } from "./live-workers/hosts";
 import { CLOUD } from "./live-workers/model";
@@ -54,7 +54,7 @@ async function ownFiles(did: string, known: boolean, files: readonly HomeFile[],
         host: hostLabel(f.host),
         ...(f.updated !== undefined ? { updatedAt: f.updated } : {}),
         ...(f.liveFile && f.at !== undefined ? { openedAt: f.at } : {}),
-        shared: !!(f.liveFile?.live || f.shared || (f.role && f.role !== "owner")),
+        shared: isShared(f),
         address: (known || f.role !== "owner" ? fileUrl(f, origin) : undefined) ?? (await standIn(did, f.key)),
         // On a host: the LiveWorker the app reads it through, for its own start page.
         ...(f.liveWorker ? { actor: f.liveWorker } : {}),

@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
 import { useNavigate } from "react-router";
-import { notifications, signOut, type CloudNotice } from "../lib/cloud";
+import { isUnread, notifications, signOut, type CloudNotice } from "../lib/cloud";
 import { signIn } from "../lib/sign-in";
 import { useAccounts } from "../lib/accounts";
 import { appWithBundleId, type InstalledApp } from "../lib/apps";
@@ -8,36 +8,37 @@ import { setDefaultHost } from "../lib/live-workers/saved-hosts";
 import { CLOUD } from "../lib/live-workers/model";
 import { grantsOf, requestPermission } from "../lib/permissions";
 import { shownName } from "../lib/shown-name";
-import { useStoreAccess } from "../lib/catalog";
+import { earlierHome, restoreEarlier } from "../lib/home-sync";
 import { setHomeView, useHomeView } from "../lib/home-view";
 import { applyUpdate, useInstall, usePwa } from "../lib/pwa";
-import { openQuickOpen, openSettings } from "../lib/sandbox";
-import { Button, IconButton } from "./Button";
+import { openSettings } from "../lib/sandbox";
+import { Button } from "./Button";
 import { NewAppMenu, useAddMenu } from "./NewApp";
+import { SearchButton } from "./SearchButton";
 import { Tooltip } from "./Tooltip";
 import { THEMES, onThemeChanged, setTheme, theme } from "../lib/theme";
 import { PRODUCT_NAME, PRODUCT_VERSION } from "../name";
 import { Avatar } from "./Avatar";
-import { Menu, MenuItem, MenuLabel, MenuSeparator, MenuSub } from "./Menu";
+import { Menu, MenuChoices, MenuItem, MenuLabel, MenuSeparator, MenuSub, MenuWords } from "./Menu";
 import type { GooeyAction } from "./GooeyPlus";
 import { HelpGoo, TipsBar } from "./Help";
-import { LegalLinks } from "./LegalLinks";
+import { LEGAL } from "./LegalLinks";
 import { Icon } from "./Icon";
 import { waited } from "../lib/stale-chunks";
-import { barButton, floatBar, headerMenu } from "./looks";
+import { barButton, headerBar } from "./looks";
 
 
 
-/** One of the header's pair while signed out (Log in, Create), on a wide screen: Button, a bar's 32px high. */
+/** Create beside Log in in the header while signed out, on a wide screen: as wide and as light as the outlined one. */
 const pairButton = "py-0! px-3.5! font-normal!";
 
 /**
- * Signed out, first Log in and Create (the New app dialog). Then Search, while Home's tips are on their
+ * Signed out, first Log in and Create (the New app dialog). Then, while Home's tips are on, their
  * lit bulb (components/Help.tsx TipsBar), and the person: the first signed-in account's face or letters, or a guest's.
  * Under it is Alto's menu (AltoMenu), whose Help lets its
  * actions out from under the account's bar (components/Help.tsx HelpGoo). With `nav`, the sidebar is open and has
- * Search and the person (NavSidebar.tsx): neither is here. On a `phone` the person is in the sidebar's sheet, and the
- * header's buttons are flat, a row of icons as Agentbase's phone has.
+ * the person (NavSidebar.tsx). Search is beside the sidebar's toggle; on a `phone` it is here, the person is in the
+ * sidebar's sheet, and the header's buttons are flat, a row of icons as Agentbase's phone has.
  */
 export function HeaderMenus({ onHome, nav, phone }: { onHome: boolean; nav?: boolean; phone?: boolean }) {
   // On a phone the person is in the sidebar's sheet, with Alto's menu: the header keeps Search.
@@ -53,8 +54,8 @@ export function HeaderMenus({ onHome, nav, phone }: { onHome: boolean; nav?: boo
     if (!onHome) setHelp(false);
   }, [onHome]);
   const first = accounts[0];
-  // Signed in nowhere, the person is a guest.
-  const who = first?.label ?? "Guest";
+  // Signed in nowhere, the person is a guest, unless that couldn't be read just now.
+  const who = first?.label ?? (isUnread(cloud) ? "Account" : "Guest");
   return (
     <>
       {cloud.status === "signed-out" && (
@@ -64,7 +65,7 @@ export function HeaderMenus({ onHome, nav, phone }: { onHome: boolean; nav?: boo
         <>
           {phone ? (
             <>
-              <div className={floatBar}>
+              <div className={headerBar}>
                 <button type="button" className={barButton} aria-label="Log in" onClick={() => void signIn()}>
                   <Icon name="login-01" size={16} />
                 </button>
@@ -73,7 +74,7 @@ export function HeaderMenus({ onHome, nav, phone }: { onHome: boolean; nav?: boo
             </>
           ) : (
             <>
-              <Button outlined className={`${pairButton} [--button-ground:var(--bar-surface)]`} onClick={() => void signIn()}>
+              <Button outlined className="[--button-ground:var(--bar-surface)]" onClick={() => void signIn()}>
                 Log in
               </Button>
               <Button className={pairButton} aria-haspopup="dialog" onClick={add.start}>
@@ -83,11 +84,9 @@ export function HeaderMenus({ onHome, nav, phone }: { onHome: boolean; nav?: boo
           )}
         </>
       )}
-      {!nav && (
-        <div className={floatBar}>
-          <Tooltip side="bottom" shortcut="mod+k" trigger={<IconButton label="Search" icon="search-01" onClick={openQuickOpen} />}>
-            Search
-          </Tooltip>
+      {phone && (
+        <div className={headerBar}>
+          <SearchButton />
         </div>
       )}
       {onHome && <TipsBar />}
@@ -96,7 +95,7 @@ export function HeaderMenus({ onHome, nav, phone }: { onHome: boolean; nav?: boo
          after the goo runs them together. It has no plus: it lies under the account's bar, at the end its face is at,
          until the menu's Help lets the actions out from under it. */}
       {person && (
-        <div className={`${floatBar} account-bar relative`}>
+        <div className={`${headerBar} account-bar relative`}>
           {onHome && (
             <HelpGoo
               open={help}
@@ -114,7 +113,7 @@ export function HeaderMenus({ onHome, nav, phone }: { onHome: boolean; nav?: boo
               <button
                 ref={button}
                 className="header-avatar flex items-center justify-center w-7 h-7 p-0 border-none rounded-full bg-transparent [transition:background-color_80ms_ease-out] [&_.avatar]:w-6 [&_.avatar]:h-6 [&_.avatar]:border-none [&_.avatar]:bg-foreground [&_.avatar]:text-background [&_.avatar]:text-[length:10px] [&&.header-avatar]:[&:is(:hover,_[aria-expanded='true'])]:bg-(color:--bar-hover) focus-visible:outline-none focus-visible:[box-shadow:0_0_0_2px_var(--muted)]"
-                aria-label={first ? `${PRODUCT_NAME} menu: ${first.label}` : `${PRODUCT_NAME} menu: not signed in`}
+                aria-label={first ? `${PRODUCT_NAME} menu: ${first.label}` : `${PRODUCT_NAME} menu: ${isUnread(cloud) ? "can't check your sign-in" : "not signed in"}`}
                 aria-haspopup="menu"
                 aria-expanded={open}
                 onClick={() => setOpen((o) => !o)}
@@ -127,7 +126,7 @@ export function HeaderMenus({ onHome, nav, phone }: { onHome: boolean; nav?: boo
           </Tooltip>
         </div>
       )}
-      {person && open && <AltoMenu anchor={button.current} onHome={onHome} onClose={() => setOpen(false)} onHelp={() => setHelp(true)} />}
+      {person && open && <AltoMenu anchor={button.current} sideOffset={10} onHome={onHome} onClose={() => setOpen(false)} onHelp={() => setHelp(true)} />}
     </>
   );
 }
@@ -142,14 +141,14 @@ export function HeaderMenus({ onHome, nav, phone }: { onHome: boolean; nav?: boo
  * beside the person: neither is here, and Help, on every page, is a menu beside this one with `help`'s rows and then the
  * privacy policy and the terms, which are not at the menu's foot.
  */
-export function AltoMenu({ anchor, align = "end", onHome, onClose, onHelp, help = [] }: { anchor: HTMLElement | null; align?: "start" | "end"; onHome: boolean; onClose: () => void; onHelp?: () => void; help?: GooeyAction[] }) {
+export function AltoMenu({ anchor, side, sideOffset, align = "end", onHome, onClose, onHelp, help = [] }: Pick<ComponentProps<typeof Menu>, "anchor" | "side" | "sideOffset" | "align"> & { onHome: boolean; onClose: () => void; onHelp?: () => void; help?: GooeyAction[] }) {
   const { accounts, cloud, saved } = useAccounts();
   const navigate = useNavigate();
   const { updateReady } = usePwa();
   const install = useInstall();
   const shown = useSyncExternalStore(onThemeChanged, theme);
   return (
-    <Menu label={PRODUCT_NAME} anchor={anchor} align={align} width={220} className={headerMenu} onClose={onClose}>
+    <Menu label={PRODUCT_NAME} anchor={anchor} side={side} sideOffset={sideOffset} align={align} className="min-w-[min(max(220px,var(--radix-dropdown-menu-trigger-width)),100vw_-_16px)]" onClose={onClose}>
       {accounts.length > 0 && (
         <>
           <MenuLabel>Accounts</MenuLabel>
@@ -216,46 +215,34 @@ export function AltoMenu({ anchor, align = "end", onHome, onClose, onHelp, help 
         </MenuItem>
       )}
       <MenuSeparator />
-      {cloud.status === "signed-in" && (
-        <Notifications
-          open={(path) => {
-            onClose();
-            navigate(path);
-          }}
-          close={onClose}
-        />
-      )}
+      {cloud.status === "signed-in" && <Notifications open={navigate} />}
       {/* The version, and the theme beside it. */}
       <div className="menu-foot flex items-center justify-between gap-2 pr-1">
         <MenuLabel>{PRODUCT_NAME} {PRODUCT_VERSION}</MenuLabel>
         {/* Menu items to the arrow keys, but a choice here keeps the menu open, so the change shows under it. */}
-        <div className="theme-toggle flex gap-0.5 p-0.5 rounded-full bg-muted [&>button]:grid [&>button]:place-items-center [&>button]:w-7 [&>button]:h-6 [&>button]:p-0 [&>button]:border-none [&>button]:rounded-full [&>button]:bg-transparent [&>button]:text-ink-subtle [&>button:hover]:text-ink [&>button[aria-checked='true']]:bg-popover [&&.theme-toggle]:[&>button[aria-checked='true']]:text-ink [&>button[aria-checked='true']]:[box-shadow:0_0_0_1px_var(--line),0_1px_2px_rgb(0_0_0_/_0.06)] [&>button:focus-visible]:[outline:2px_solid_var(--ring)] [&>button:focus-visible]:outline-offset-1" role="group" aria-label="Theme">
-          {THEMES.map((t) => (
-            <button
-              key={t.value}
-              type="button"
-              role="menuitemradio"
-              aria-checked={shown === t.value}
-              aria-label={t.label}
-              title={t.label}
-              tabIndex={-1}
-              onClick={() => setTheme(t.value)}
-            >
-              <Icon name={t.icon} size={14} />
-            </button>
-          ))}
-        </div>
+        <MenuChoices
+          keepOpen
+          label="Theme"
+          value={shown}
+          options={THEMES}
+          size={14}
+          className="theme-toggle flex gap-0.5 p-0.5 rounded-full bg-muted"
+          choice="w-7 h-6 rounded-full text-ink-subtle focus:bg-transparent focus:text-ink focus-visible:[outline:2px_solid_var(--ring)] focus-visible:outline-offset-1 aria-checked:bg-popover aria-checked:text-ink aria-checked:[box-shadow:0_0_0_1px_var(--line),0_1px_2px_rgb(0_0_0_/_0.06)]"
+          onChange={setTheme}
+        />
       </div>
       {onHelp && (
-        <div className="menu-legal flex gap-3 px-2 pb-1.5 text-caption leading-caption text-(color:--menu-subtle) [&_a]:text-inherit [&_a]:no-underline [&_a:is(:hover,_:focus-visible)]:underline [&_a]:outline-none">
-          <LegalLinks menu />
+        <div className="menu-legal flex gap-3 px-2 pb-1.5 text-caption leading-caption text-ink-subtle">
+          {LEGAL.map((l) => (
+            <MenuWords key={l.href} href={l.href}>
+              {l.label}
+            </MenuWords>
+          ))}
         </div>
       )}
     </Menu>
   );
 }
-
-const SETS = [{ value: "store", label: "Store", icon: "store-01" }] as const;
 
 const SHOWS = [
   { value: "grid", label: "Icons", icon: "grid-view" },
@@ -263,29 +250,20 @@ const SHOWS = [
 ] as const;
 /**
  * What Home shows and how (lib/home-view.ts), as a menu's rows, after aiellie.apps' Apps (apps/apps/src/apps.tsx View).
- * First, for the App Store's members, its apps as a set: a row, checked while it is on: a press shows the set in Home's
- * place, and another puts Home back. (The library was one too: it is a page now, pages/Library.tsx.) Then a row a
- * setting, each with its choices in a menu beside it: as icons or a list; their order; and their icons' size. For the
- * View menu, and Home's own on its ground (pages/Dashboard.tsx), which opens the App Store itself, so it has no Store
- * row (`noStore`).
+ * A row a setting, each with its choices in a menu beside it: as icons or a list; their order; and their icons' size. For
+ * the View menu, and Home's own on its ground (pages/Dashboard.tsx).
  */
-export function ViewRows({ noStore }: { noStore?: boolean }) {
+export function ViewRows() {
   const view = useHomeView();
-  const { sets, sort, size } = view;
-  // The store is for its members: for anyone else it isn't offered, nor shown (pages/Dashboard.tsx).
-  const store = useStoreAccess();
+  const { sort, size } = view;
+  // This device's Home from before it was joined with the person's others, for a while (lib/home-sync.ts).
+  const [earlier, setEarlier] = useState(false);
+  useEffect(() => void earlierHome().then((e) => setEarlier(!!e), () => {}), []);
   return (
     <>
-      {SETS.filter((s) => (store && !noStore) || s.value !== "store").map((s) => (
-        <MenuItem key={s.value} icon={s.icon} checked={sets[0] === s.value} onClick={() => setHomeView({ sets: sets[0] === s.value ? [] : [s.value] })}>
-          {s.label}
-        </MenuItem>
-      ))}
-      <MenuSeparator />
       <MenuSub label="Show as" icon="grid-view">
         {SHOWS.map((s) => (
-          // Home's own: the other views are icons always.
-          <MenuItem key={s.value} icon={s.icon} checked={view.show === s.value} onClick={() => setHomeView({ show: s.value, sets: [] })}>
+          <MenuItem key={s.value} icon={s.icon} checked={view.show === s.value} onClick={() => setHomeView({ show: s.value })}>
             {s.label}
           </MenuItem>
         ))}
@@ -305,18 +283,23 @@ export function ViewRows({ noStore }: { noStore?: boolean }) {
           </MenuItem>
         ))}
       </MenuSub>
+      {earlier && (
+        <MenuItem icon="history" onClick={() => void restoreEarlier()}>
+          Use this device&apos;s earlier Home
+        </MenuItem>
+      )}
     </>
   );
 }
 /** The View menu, under View in the picked apps' bar on Home (pages/Dashboard.tsx): Clear filters at its end puts Home back to how it starts. */
 export function ViewMenu({ anchor, align = "end", onClose }: { anchor: HTMLElement | null; align?: "start" | "end"; onClose: () => void }) {
   const view = useHomeView();
-  const changed = view.sets.length > 0 || view.show !== "grid" || view.sort !== "manual" || view.size !== "medium";
+  const changed = view.show !== "grid" || view.sort !== "manual" || view.size !== "medium";
   return (
-    <Menu label="View" anchor={anchor} align={align} width={200} className={headerMenu} onClose={onClose}>
+    <Menu label="View" anchor={anchor} align={align} width={200} onClose={onClose}>
       <ViewRows />
       <MenuSeparator />
-      <MenuItem icon="cancel-01" disabled={!changed} onClick={() => setHomeView({ sets: [], show: "grid", sort: "manual", size: "medium" })}>
+      <MenuItem icon="cancel-01" disabled={!changed} onClick={() => setHomeView({ show: "grid", sort: "manual", size: "medium" })}>
         Clear filters
       </MenuItem>
     </Menu>
@@ -330,7 +313,7 @@ export function ViewMenu({ anchor, align = "end", onClose }: { anchor: HTMLEleme
  * "notifications" in alto.apis and was never asked is asked from its newest notice here (src/lib/push.ts). None (or
  * still loading): no section at all.
  */
-function Notifications({ open, close }: { open: (path: string) => void; close: () => void }) {
+function Notifications({ open }: { open: (path: string) => void }) {
   const [notes, setNotes] = useState<(CloudNotice & { appName?: string; ask?: InstalledApp })[] | null>(null);
   useEffect(() => {
     void notifications()
@@ -371,24 +354,17 @@ function Notifications({ open, close }: { open: (path: string) => void; close: (
               <li key={`${n.at}-${n.title}`}>
                 {n.path ? (
                   // A notice that opens its file: the whole notice is the button.
-                  <button type="button" className="account-note-open grid h-auto p-0 border-0 [background:none] text-inherit [font-family:inherit] text-[length:inherit] [font-weight:inherit] [font-style:inherit] leading-[inherit] text-start whitespace-normal cursor-pointer" onClick={() => open(n.path!)}>
+                  <MenuWords className="account-note-open grid gap-0 focus:no-underline focus:[&_strong]:underline" onClick={() => open(n.path!)}>
                     {text}
-                  </button>
+                  </MenuWords>
                 ) : (
                   text
                 )}
                 {n.ask && (
                   // An app's ask to push its notices, under its newest notice.
-                  <button
-                    type="button"
-                    className="account-note-allow justify-self-start h-auto mt-0.5 p-0 border-0 [background:none] text-[var(--accent,inherit)] text-caption underline cursor-pointer"
-                    onClick={() => {
-                      close();
-                      void waited(requestPermission(n.ask!, "notifications"));
-                    }}
-                  >
+                  <MenuWords className="account-note-allow block justify-self-start mt-0.5 text-[color:var(--accent,inherit)] text-[length:var(--text-caption)] underline" onClick={() => void waited(requestPermission(n.ask!, "notifications"))}>
                     Allow notifications from {shownName(n.ask.name, n.ask.bundleId)}…
-                  </button>
+                  </MenuWords>
                 )}
               </li>
             );

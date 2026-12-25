@@ -7,6 +7,7 @@ import { labelForId } from "./swbn/identity";
 import { innerBundle } from "./swbn/integrity";
 import { readWbn } from "./swbn/wbn";
 import { codeKey, DEV_ICON, newDevAppId, notify, store, type DevApp } from "./dev-store";
+import { endGrants } from "./permissions";
 import { forgetKept } from "./use-kept";
 import { platformFields } from "./swbn/platform-key.ts";
 
@@ -17,7 +18,7 @@ import { STARTER_TOKENS, starterFiles } from "./starter";
 export type Template = "html" | "react" | "empty";
 
 /** Generous, but keeps one runaway write from filling the quota. */
-const MAX_FILE_CHARS = 5 * 1024 * 1024;
+export const MAX_FILE_CHARS = 5 * 1024 * 1024;
 
 async function templateFiles(name: string, template: Template): Promise<Record<string, string>> {
   const title = name.replace(/[<>&"]/g, "");
@@ -88,7 +89,7 @@ body {
 export async function createDevApp(
   name: string,
   template: Template = "html",
-  { id = newDevAppId(), icon, files, assets }: { id?: string; icon?: string; files?: Record<string, string>; assets?: Record<string, Uint8Array> } = {},
+  { id = newDevAppId(), icon, files, assets, madeBy }: { id?: string; icon?: string; files?: Record<string, string>; assets?: Record<string, Uint8Array>; madeBy?: string } = {},
 ): Promise<DevApp> {
   const clean = name.trim();
   if (!clean) throw new Error("A dev app needs a name");
@@ -102,6 +103,7 @@ export async function createDevApp(
     updatedAt: now,
     files: { ...(await templateFiles(clean, template)), ...(icon && { [DEV_ICON]: icon }), ...files },
     ...(assets && Object.keys(assets).length ? { assets } : {}),
+    ...(madeBy && { madeBy }),
   };
   await committed((await store("readwrite")).put(app));
   notify({ id: app.id, kind: "created" });
@@ -271,6 +273,36 @@ export async function writeFile(id: string, path: string, content: string) {
   });
   notify({ id, path: p, kind: "file" });
   return { path: p, size: content.length, created };
+}
+
+/** Writes `files` in one go, by their normalized paths, null deleting one; `check` throws to keep them all as they were. */
+export async function writeFiles(id: string, files: Record<string, string | null>, check: (after: Record<string, string>) => void): Promise<void> {
+  await change(id, (app) => {
+    const after = { ...app.files };
+    for (const [path, text] of Object.entries(files)) {
+      if (text === null) delete after[path];
+      else after[path] = text;
+    }
+    check(after);
+    app.files = after;
+    app.updatedAt = Date.now();
+  });
+  notify({ id, kind: "file" });
+}
+
+/**
+ * Lets the app `did` read and change the dev app's files (alto.drafts). What the person allowed the draft was for the code
+ * it had, not for this app's: it ends first, and the draft, which starts again, asks for each with this app's name.
+ */
+export async function letIntoDraft(id: string, did: string): Promise<void> {
+  const draft = await getDevApp(id);
+  if (!draft || draft.madeBy === did || draft.letIn?.includes(did)) return;
+  await endGrants(draft.signingKey);
+  await change(id, (app) => {
+    app.letIn = [...new Set([...(app.letIn ?? []), did])];
+    app.updatedAt = Date.now();
+  });
+  notify({ id, kind: "file" });
 }
 
 /** Makes an empty file, leaving one already at that path as it is. The dev app as it is now, to show. */

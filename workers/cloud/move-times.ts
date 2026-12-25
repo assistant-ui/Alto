@@ -2,7 +2,8 @@
 // their own here, so scripts/app-moves.mjs reads them too: its dry-run says which apps' moves commit at once.
 
 /** How long both documents must keep pointing at each other before the move commits. */
-export const MOVE_HOLD_MS = 72 * 60 * 60 * 1000;
+export const MOVE_HOLD_HOURS = 72;
+export const MOVE_HOLD_MS = MOVE_HOLD_HOURS * 60 * 60 * 1000;
 
 /**
  * Times the log sets on an app's first entry instead of the moment it writes it, by app folder. Each is a decision to

@@ -5,6 +5,14 @@ time: `<AppOSApp>`, `appos:` messages, `x-appos-*` headers and `/__appos/` paths
 for the same things. 0.0.1 still had `<AppOSApp>` (`AppOSAppProps`) and the `appos:` messages, `x-appos-*` headers and
 `/__appos/` paths; 0.0.2 renamed them.
 
+## 0.0.7
+
+- An app whose download fails while the sandbox no longer holds its copy is read from its URL once more, and runs when
+  that works. It failed with "This is not an app bundle.", because the page sent the sandbox an empty one.
+- A bundle that can't be read fails as `fetch-failed` and says why: no network, no answer, a download that broke off, or
+  an empty answer. Without an answer the code was `error`, with the browser's own words.
+- An app's name no longer hides characters that draw nothing, and more letters that look like Alto's are known.
+
 ## 0.0.6
 
 - The permission question names the app with its DID in mind: a name that reads as Alto's own ("Alto Security", "AIto")

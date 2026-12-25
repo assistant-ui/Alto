@@ -1,11 +1,11 @@
-// The Docs tab of the explore page (Apps.tsx names it): a carousel a category, as the apps have shelves, a card a page
-// (its title, what it covers, where it belongs and how long it takes), and a dialog that shows the page in full.
-import { useEffect, useRef } from "react";
+// The docs, at /docs (pages.ts): a carousel a category, a card a page (its title, what it covers, where it belongs and how
+// long it takes), then the demos; and each page in full at /docs/<slug>.
+import { useEffect, type MouseEvent } from "react";
 import docs from "virtual:docs";
 import { Carousel } from "./Carousel";
+import { Demos } from "./Demos";
 import { Icon } from "./ds";
 import type { Strings } from "./strings";
-import { besideDialog } from "../src/lib/beside-dialog";
 
 export type Doc = (typeof docs)[number];
 
@@ -15,24 +15,46 @@ const CATEGORIES = [
   { key: "api", icon: "computer-terminal-01" },
   { key: "examples", icon: "browser" },
 ] as const;
-/** How many pages the Docs tab shows, for the number on its tab (Apps.tsx). */
-export const docCount = docs.filter((doc) => CATEGORIES.some((c) => c.key === doc.category)).length;
 export const docIcon = (doc: Doc) => CATEGORIES.find((c) => c.key === doc.category)!.icon;
 
 /** A page's name where its section isn't said: an api page's folder or an example's area, then its title. */
 export const docName = (doc: Doc) => (doc.group ? `${doc.group}: ${doc.title}` : doc.title);
 
-export function Docs({ t, onOpen }: { t: Strings; onOpen: (doc: Doc) => void }) {
+/** Whether a press on a link is the page's to take: one that asks for a new tab is the browser's. */
+export const plainPress = (e: MouseEvent) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+
+/** To what an address's #part names, where the page has it drawn: a heading, or a demo's card in its carousel. One that isn't well formed ("#%") names nothing. */
+export function toHeading(hash: string) {
+  let id: string;
+  try {
+    id = decodeURIComponent(hash.slice(1));
+  } catch {
+    return;
+  }
+  document.getElementById(id)?.scrollIntoView({ inline: "start" });
+}
+
+/** Where a page of the docs is. */
+export const docPath = (doc: Doc) => `/docs/${doc.slug}`;
+
+/** The docs' list. `go`: to another of the page's paths, without a page load. */
+export function Docs({ t, go }: { t: Strings; go: (path: string) => void }) {
+  useEffect(() => toHeading(location.hash), []);
   const labels = { concepts: t.docConcepts, api: t.docApi, examples: t.docExamples };
   return (
-    <div className="ex-explore-shelves">
+    <div className="ex-explore" data-deploy-check="docs">
+      <header className="ex-explore-intro">
+        <h1>{t.docs}</h1>
+        <p>{t.docsText}</p>
+      </header>
+      <div className="ex-explore-shelves">
       {CATEGORIES.map(({ key, icon }) => {
         const pages = docs.filter((doc) => doc.category === key);
         return pages.length ? (
           <Carousel key={key} id={`ex-docs-${key}`} label={labels[key]} t={t} className="ex-doc-cards">
             {pages.map((doc) => (
               <li key={doc.slug}>
-                <button type="button" className="ex-doc-card" aria-haspopup="dialog" onClick={() => onOpen(doc)}>
+                <a className="ex-doc-card" href={docPath(doc)} onClick={(e) => plainPress(e) && (e.preventDefault(), go(docPath(doc)))}>
                   <span className="ex-doc-icon">
                     <Icon name={icon} size={20} />
                   </span>
@@ -44,53 +66,39 @@ export function Docs({ t, onOpen }: { t: Strings; onOpen: (doc: Doc) => void }) 
                       {doc.minutes} {t.min}
                     </span>
                   </span>
-                </button>
+                </a>
               </li>
             ))}
           </Carousel>
         ) : null;
       })}
+        <Demos t={t} />
+      </div>
     </div>
   );
 }
 
-/** The guide, in a dialog. A link in it to another guide (data-doc) shows that one instead. */
-export function DocReader({ doc, onOpen, onClose }: { doc: Doc | undefined; onOpen: (doc: Doc) => void; onClose: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  // The last guide stays drawn while the dialog closes.
-  const last = useRef(doc);
-  if (doc) last.current = doc;
-  const shown = last.current;
-  useEffect(() => {
-    const el = dialog.current;
-    if (doc) {
-      if (!el?.open) el?.showModal();
-      el?.focus();
-      el?.scrollTo(0, 0);
-    } else if (el?.open) el.close();
-  }, [doc]);
+/** One page of the docs, in full, under the way back to the list. A link in it to another page (guides.ts data-doc) goes there without a page load. */
+export function DocPage({ doc, t, go }: { doc: Doc; t: Strings; go: (path: string) => void }) {
+  // At the heading its link named, once it is drawn.
+  useEffect(() => toHeading(location.hash), [doc]);
   return (
-    <dialog
-      ref={dialog}
-      className="ex-details ex-reader"
-      tabIndex={-1}
-      aria-labelledby="ex-reader-title"
-      onClose={onClose}
+    <article
+      className="ex-prose ex-doc"
+      data-deploy-check="docs"
+      lang="en"
       onClick={(e) => {
-        if (besideDialog(e)) return onClose();
-        const slug = (e.target as Element).closest("a[data-doc]")?.getAttribute("data-doc");
-        const next = docs.find((d) => d.slug === slug);
-        if (!next) return;
+        const href = plainPress(e) && (e.target as Element).closest("a[data-doc]")?.getAttribute("href");
+        if (!href) return;
         e.preventDefault();
-        onOpen(next);
+        go(href);
       }}
     >
-      {shown ? (
-        <article className="ex-prose">
-          <h1 id="ex-reader-title">{shown.title}</h1>
-          <div dangerouslySetInnerHTML={{ __html: shown.html }} />
-        </article>
-      ) : null}
-    </dialog>
+      <a className="ex-doc-back" href="/docs" data-doc>
+        {t.docs}
+      </a>
+      <h1>{doc.title}</h1>
+      <div dangerouslySetInnerHTML={{ __html: doc.html }} />
+    </article>
   );
 }

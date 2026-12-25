@@ -33,3 +33,18 @@ export const roleCapOf = (request: Request): "viewer" | undefined =>
  * their caller from. Every host and the cloud drop any a client or an app sent; this is the one rule they share.
  */
 export const isPlatformHeader = (name: string): boolean => /^x-(?:alto|appos)-/i.test(name);
+
+const FROM_PROXY = /^(?:forwarded|x-(?:original-)?forwarded-.*|x-real-ip|(?:true|x|x-cluster|fastly|fly)-client-ip|tailscale-(?!webhook-signature$).*|cf-(?!webhook-auth$).*|(?:x-)?remote-(?:user|name|email|groups)|x-(?:auth-request|authentik)-.*)$/i;
+/**
+ * A header in which what is in front of a host (Cloudflare, `tailscale serve`, a reverse proxy) says who is calling:
+ * their address, place, login, name or photo. No app gets one, in the cloud or on altod. A list to drop, as a page, an
+ * agent or a webhook's sender may send any header of its own: cf-webhook-auth and tailscale-webhook-signature are two,
+ * by which an app knows a webhook is Cloudflare's or Tailscale's own.
+ */
+export const isProxyHeader = (name: string): boolean => FROM_PROXY.test(name);
+
+/**
+ * Alto's app on a Mac (harness-sdk's apps/alto-desktop), from its main process. Browsers let no script set a header that
+ * starts with "Sec-", a page's or a service worker's, so a request with it isn't a page's.
+ */
+export const DESKTOP_APP = "sec-alto-app";

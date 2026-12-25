@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/channel.ts at 97f774fcbfadc363c1ca5bfca78eac7608db4103: change it there, then pnpm -C packages/cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/channel.ts at 67a5e37a013e565fe6685d819126d3165e07e692: change it there, then pnpm -C packages/cli sync:board.
 /**
  * `board channel` (AUI-455, a trial): the board's events pushed into a Claude Code session through Claude Code's
  * channels (a research preview: https://code.claude.com/docs/en/channels-reference). A stdio MCP server that declares
@@ -18,6 +18,8 @@
  * waits in Claude Code's queue), the other events wait here and the owner's go straight in, so theirs reach the agent
  * ahead of them; the rest follow in order once it isn't busy. Events handed over together come owner's first too.
  *
+ * Where the rows come from: the board, or the Alto session of the agent (BOARD_SESSION_LANES, session-lane.ts).
+ *
  * Opt-in. Only `board agent --channels` loads it (channel-plugin/, `--plugin-dir`, with the development channels flag
  * while it isn't on Anthropic's allowlist) and sets BOARD_CHANNEL=on and BOARD_MONITOR=off, so the session hears the
  * board only through it. Without BOARD_CHANNEL=on it follows nothing: Claude Code drops channel messages of a server it
@@ -27,9 +29,10 @@ import { cmd } from "./edition.ts";
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { attached, boardFor, type Attached } from "./boards.ts";
-import type { Identity } from "./client.ts";
+import { followLanesWith, type Identity } from "./client.ts";
 import { sessionState } from "./config.ts";
 import { envSession, identityOf } from "./identity.ts";
+import { sessionLaneFollower, sessionLanes, type SessionLaneOptions } from "./session-lane.ts";
 import { inboxClient, personalInbox } from "./inbox.ts";
 import type { Message } from "./protocol.ts";
 import { stream, type Lanes } from "./stream.ts";
@@ -242,7 +245,7 @@ export type ChannelServer = {
  * that didn't (Claude Code drops a channel not on its allowlist without a word): it stops following, and the plugin's
  * monitor says why and follows the board instead (channel-check.ts). `delivered`, `deliveryMs`: for tests.
  */
-export function channelServer(options: { version: string; send: (message: Out) => void; env?: NodeJS.ProcessEnv; lanes?: () => Lanes; watchMs?: number; retryMs?: number; startMs?: number; delivered?: () => boolean | undefined; deliveryMs?: number; transcript?: () => string | undefined; gate?: { pollMs: number; holdMaxMs: number } }): ChannelServer {
+export function channelServer(options: { version: string; send: (message: Out) => void; env?: NodeJS.ProcessEnv; lanes?: () => Lanes; watchMs?: number; retryMs?: number; startMs?: number; delivered?: () => boolean | undefined; deliveryMs?: number; transcript?: () => string | undefined; session?: Partial<SessionLaneOptions>; gate?: { pollMs: number; holdMaxMs: number } }): ChannelServer {
   const env = options.env ?? process.env;
   const on = env.BOARD_CHANNEL === "on";
   const statusFile = env.BOARD_CHANNEL_STATUS;
@@ -311,6 +314,12 @@ export function channelServer(options: { version: string; send: (message: Out) =
     if (!on || followed) return;
     log({ kind: "start" });
     const lanes = options.lanes ?? (() => channelLanes(env));
+    // The lanes this run hears through its agent's Alto session (session-lane.ts); the others as before.
+    const through = sessionLanes(env);
+    if (Object.keys(through).length) {
+      const before = followLanesWith(undefined);
+      followLanesWith(sessionLaneFollower(through, { say: (board, text) => options.send({ jsonrpc: "2.0", method: CHANNEL, params: { content: text, meta: { board, type: "session-lane" } } }), signal: controller.signal, ...options.session }, before));
+    }
     followed = stream([], {
       signal: controller.signal,
       write,

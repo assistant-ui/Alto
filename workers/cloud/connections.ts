@@ -32,8 +32,9 @@ export class Refusal extends Error {
   constructor(
     readonly code: RefusalCode,
     message: string,
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
   }
 }
 
@@ -142,6 +143,14 @@ export const PROVIDER_REFUSALS: Record<"github" | "atproto", Record<RefusalCode,
 
 export const customRefusal = (code: RefusalCode, message = CUSTOM_REFUSALS[code]) => new Refusal(code, message);
 
+/**
+ * A `method` call that was sent, and whose answer never came, or came only in part: the time limit, a lost connection, a
+ * deploy. Nobody here knows how far it got, so only a read says to try again. Every kind of connection says it this way;
+ * the tables' own "unavailable" is for a sign-in, and for a call that was never sent.
+ */
+export const noAnswer = (method: string | undefined): Refusal =>
+  new Refusal("unavailable", method === "GET" || method === "HEAD" ? "The full answer never arrived. Try again." : "The full answer never arrived. The call may have gone through: check before you try again.");
+
 /** A refusal as a result; anything else is rethrown. */
 export const asRefused = (e: unknown): { refused: RefusalCode; message: string } => {
   if (e instanceof Refusal) return { refused: e.code, message: e.message };
@@ -224,10 +233,24 @@ export function checkCustomRequest(req: unknown, address: string): { method: str
 }
 
 /**
- * A service's answer for the app: its status, the headers `keep` lets through (never Set-Cookie), and the body as
- * text, refused past MAX_ANSWER ("too-large").
+ * A service's answer on its way from the person's account to whoever asked it: its body still arriving. The account
+ * serves all of the person's apps from one memory, so it passes bodies on and collects none; textAnswer reads one.
  */
-export async function answerOf(res: Response, keep: (name: string) => boolean, tooLarge: () => Refusal = () => customRefusal("too-large")): Promise<ConnectionAnswer> {
+export interface StreamedAnswer {
+  /** The call's method, for noAnswer when the body is cut off. */
+  method: string;
+  status: number;
+  headers: Record<string, string>;
+  body: ReadableStream<Uint8Array> | null;
+}
+
+export type StreamedResult = { ok: StreamedAnswer } | { refused: RefusalCode; message: string };
+
+/**
+ * A service's answer to a `method` call, to pass on: its status, the headers `keep` lets through (never Set-Cookie), and its body as it
+ * arrives. One that says it is over MAX_ANSWER is refused here ("too-large"); textAnswer counts the rest.
+ */
+export async function answerOf(method: string, res: Response, keep: (name: string) => boolean, tooLarge: () => Refusal = () => customRefusal("too-large")): Promise<StreamedAnswer> {
   const headers: Record<string, string> = {};
   for (const [name, v] of res.headers) {
     if (name !== "set-cookie" && name !== "set-cookie2" && !HOP_HEADERS.has(name) && keep(name)) headers[name] = v;
@@ -236,28 +259,97 @@ export async function answerOf(res: Response, keep: (name: string) => boolean, t
     await res.body?.cancel().catch(() => {});
     throw tooLarge();
   }
-  const reader = res.body?.getReader();
-  const parts: Uint8Array[] = [];
+  return { method, status: res.status, headers, body: res.body };
+}
+
+/**
+ * An answer's body as text, a piece at a time: next() is undefined at its end, and throws a Refusal past MAX_ANSWER
+ * ("too-large", in a provider's words or a custom connection's) and when the body is cut off (noAnswer).
+ */
+function textOf(answer: StreamedAnswer | ConnectionAnswer, refusals: Record<RefusalCode, string>) {
+  // A string: an account still on the version before bodies were passed on, for the minutes after a deploy.
+  let whole = typeof answer.body === "string" ? answer.body : "";
+  const reader = typeof answer.body === "string" ? undefined : answer.body?.getReader();
+  const decoder = new TextDecoder();
   let size = 0;
-  if (reader) {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > MAX_ANSWER) {
-        await reader.cancel().catch(() => {});
-        throw tooLarge();
+  let ended = !reader;
+  const cancel = async () => void (await reader?.cancel().catch(() => {}));
+  return {
+    cancel,
+    async next(): Promise<string | undefined> {
+      while (!ended) {
+        const { done, value } = await reader!.read().catch(() => {
+          throw noAnswer("method" in answer ? answer.method : undefined);
+        });
+        ended = done;
+        size += value?.byteLength ?? 0;
+        if (size > MAX_ANSWER) {
+          await cancel();
+          throw new Refusal("too-large", refusals["too-large"]);
+        }
+        const piece = decoder.decode(value, { stream: !done });
+        if (piece) return piece;
       }
-      parts.push(value);
-    }
+      const rest = whole;
+      whole = "";
+      return rest || undefined;
+    },
+  };
+}
+
+/** The answer as the app gets it, its body read whole (textOf). */
+export async function textAnswer(r: StreamedResult | ConnectionResult, refusals: Record<RefusalCode, string> = CUSTOM_REFUSALS): Promise<ConnectionResult> {
+  if ("refused" in r) return r;
+  const pieces = textOf(r.ok, refusals);
+  let body = "";
+  try {
+    for (let piece; (piece = await pieces.next()) !== undefined; ) body += piece;
+  } catch (e) {
+    return asRefused(e);
   }
-  const all = new Uint8Array(size);
-  let at = 0;
-  for (const p of parts) {
-    all.set(p, at);
-    at += p.byteLength;
+  return { ok: { status: r.ok.status, headers: r.ok.headers, body } };
+}
+
+/**
+ * A ConnectionAnswer as JSON, written as its body arrives, for a page: the entry it goes through serves many people from
+ * one memory, so it collects none. A refusal that comes once the JSON has begun (too large, cut off) ends it there,
+ * unfinished, and follows on a line of its own ({ refused, message }): no line end occurs inside JSON.stringify's
+ * strings, and a page that doesn't look for it fails to parse, so half an answer never passes for a whole one.
+ * readAnswer reads it. `late` hears of such a refusal.
+ */
+export function jsonAnswer(answer: StreamedAnswer | ConnectionAnswer, refusals: Record<RefusalCode, string> = CUSTOM_REFUSALS, late?: (code: RefusalCode) => void): ReadableStream<Uint8Array> {
+  const pieces = textOf(answer, refusals);
+  const utf8 = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    start: (c) => c.enqueue(utf8.encode(`${JSON.stringify({ status: answer.status, headers: answer.headers }).slice(0, -1)},"body":"`)),
+    async pull(c) {
+      try {
+        const piece = await pieces.next();
+        c.enqueue(utf8.encode(piece === undefined ? '"}' : JSON.stringify(piece).slice(1, -1)));
+        if (piece === undefined) c.close();
+      } catch (e) {
+        const r = asRefused(e);
+        late?.(r.refused);
+        c.enqueue(utf8.encode(`\n${JSON.stringify(r)}`));
+        c.close();
+      }
+    },
+    cancel: pieces.cancel,
+  });
+}
+
+/**
+ * What came back for a `method` call (as the app wrote it) that jsonAnswer answers: the answer, or the refusal it ended
+ * in. It reads the response itself, which can break off after its 200: noAnswer.
+ */
+export async function readAnswer(res: Response, method: unknown): Promise<ConnectionResult> {
+  try {
+    const text = await res.text();
+    const end = text.indexOf("\n");
+    return end < 0 ? { ok: JSON.parse(text) as ConnectionAnswer } : (JSON.parse(text.slice(end)) as { refused: RefusalCode; message: string });
+  } catch {
+    return asRefused(noAnswer(typeof method === "string" ? method.toUpperCase() : undefined));
   }
-  return { status: res.status, headers, body: new TextDecoder().decode(all) };
 }
 
 /** OAuth tokens as Alto keeps them (sealed in the person's account). */
@@ -301,7 +393,10 @@ export interface CheckedRequest {
 /** The two sealed rows the account keeps for a provider: the sign-in, and the sign-ins under way. */
 export interface SessionStore {
   get(name: "token" | "states"): Promise<string | undefined>;
-  put(name: "token" | "states", plain: string): Promise<void>;
+  /** What is kept now, by a mark of its own that each put() changes; undefined when nothing is. */
+  row(name: "token" | "states"): string | undefined;
+  /** Keeps it; with `over`, only in that row's place (row()). */
+  put(name: "token" | "states", plain: string, over?: string): Promise<void>;
   delete(name: "token" | "states"): void;
 }
 
@@ -316,8 +411,12 @@ export interface ProviderSession {
   finish(query: URLSearchParams): Promise<Who>;
   /** One checked request, sent as the person. Throws "reconnect" when the provider no longer takes the sign-in. */
   send(request: CheckedRequest): Promise<Response>;
-  /** Ends the sign-in at the provider. Best effort. */
-  end(): Promise<boolean>;
+  /**
+   * Asks the provider to end the sign-in `kept` was (the "token" row, already forgotten), until `signal` ends the wait.
+   * Best effort: answers why the provider didn't confirm it, for the log and never with a token, or undefined when it
+   * did (or nothing was kept).
+   */
+  end(kept: Promise<string | undefined>, signal: AbortSignal): Promise<string | undefined>;
 }
 
 /**
@@ -390,6 +489,8 @@ export interface CustomSummary {
   uses?: Record<string, ConnectionUse>;
   /** The calls through it from people who have since left its file, all together. */
   former?: number;
+  /** Its server no longer took its sign-in at the last call: only its person signing in again mends that. */
+  signedOut?: true;
 }
 
 /** One person's calls through a connection someone added for a file they write to. */

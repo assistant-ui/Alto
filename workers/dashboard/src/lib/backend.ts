@@ -14,7 +14,8 @@
 //
 // The direct calls get only the build they name from the shell (uploadedBuild, sandbox.ts's alto:dbat-build).
 import type { InstalledApp } from "./apps";
-import { CloudError, dropCloudTreeCache, liveWorkerLink, appProof, appToken, ensureUploaded, forgetUploaded, loadAccount, noAnswer, type LazyBundle } from "./cloud";
+import { CloudError, dropCloudTreeCache, liveWorkerLink, appProof, appToken, ensureUploaded, forgetUploaded, loadAccount, type LazyBundle } from "./cloud";
+import { noAnswer, readRefusal } from "./cloud-refusal";
 import { unpressed } from "./first-open";
 import { bundleHash } from "./swbn/verify";
 import { appBytes, isHosted } from "./hosted";
@@ -632,33 +633,42 @@ export async function liveWorkerCall(app: BackendApp, id: string, call: ShellCal
 
 /**
  * The shell's call to a cloud file by its app's DID alone: Delete now on a file in Trash (_purge), closing a file to
- * the web (_openweb { open: false }), leaving someone else's (DELETE _members { user: the person }), or joining one by a
- * link's key before its app is here (_join { key }, pages/ShareOpen.tsx). None runs app
+ * the web (_openweb { open: false }), leaving someone else's (DELETE _members { user: the person }), joining one by a
+ * link's key before its app is here (_join { key }, pages/ShareOpen.tsx), or a copy to download (fileCopy). None runs app
  * code (the cloud's runner answers them before it picks a build, workers/cloud/app-runner.ts), so they need no build, no
- * bundle and no app on this device: a file whose app isn't here can still be deleted, closed or left. Throws the
- * cloud's refusal, as a CloudError.
+ * bundle and no app on this device: a file whose app isn't here can still be deleted, closed, left or downloaded. Throws
+ * the cloud's refusal, as a CloudError.
  */
 export async function callByDid(did: string, id: string, call: "_purge" | "_openweb" | "_members" | "_join", body: unknown = {}, method: "POST" | "DELETE" = "POST"): Promise<void> {
   dropWarmedInfo(id);
+  await askByDid(did, id, call, method, body);
+  dropLiveWorkersCache(did);
+}
+/** That call itself: the cloud's answer, once it isn't a refusal. */
+async function askByDid(did: string, id: string, call: string, method: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
   const url = backendUrl(`/actor/${id}/${call}`);
   if (!url) throw new CloudError("bad-path", "Not a file in the cloud.");
   const go = async (fresh = false) => {
     const { bearer, proof } = await signed(did, method, url, fresh);
     return fetch(url, {
       method,
-      headers: { authorization: `Bearer ${bearer}`, dpop: proof, [SHELL_CALL_HEADER]: "1", "content-type": "application/json" },
-      body: JSON.stringify(body),
+      headers: { authorization: `Bearer ${bearer}`, dpop: proof, [SHELL_CALL_HEADER]: "1", ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       credentials: "omit",
       cache: "no-store",
       redirect: "manual",
+      signal,
     });
   };
   let res = await go();
   // An expired or rotated token: once more with a new one.
   if (res.status === 401) res = await go(true);
   if (!res.ok) throw refusal(res, await res.json().catch(() => null));
-  dropLiveWorkersCache(did);
+  return res;
 }
+
+/** A copy of a file as a .zip, for its owner (GET /actor/<id>/_export, workers/cloud/export.ts), as it starts to come. */
+export const fileCopy = (did: string, id: string, signal?: AbortSignal): Promise<Response> => askByDid(did, id, "_export", "GET", undefined, signal);
 
 /** The shell's Share and History sheets: a file's people, links, info and copies, as its host answers them. Throws the host's refusal. */
 export async function shareCall<T>(app: BackendApp, id: string, call: "_info" | "_members" | "_links" | "_people" | "_openweb" | "_agents" | "_storage" | "_join" | "_history", method = "GET", body?: unknown): Promise<T> {
@@ -725,13 +735,13 @@ export interface TrashEntry {
   deleted: number;
 }
 
-/** A new LiveWorker of this app on the default host, made by the shell (`home`: its home file there; `draft`: unsaved draft). Throws the host's refusal. */
+/** A new LiveWorker of this app on the default host, made by the shell (`home`: its home file there; `draft`: unsaved draft; `once`: hosts.ts createLiveWorker). Throws the host's refusal. */
 export async function newLiveWorker(
   app: BackendApp,
   name: string,
-  { home = false, host, title, folder, draft = false }: { home?: boolean | "if-free"; host?: string; title?: string; folder?: string; draft?: boolean } = {},
+  { home = false, host, title, folder, draft = false, once }: { home?: boolean | "if-free"; host?: string; title?: string; folder?: string; draft?: boolean; once?: string } = {},
 ): Promise<LiveWorkerEntry & { host: string }> {
-  const res = await createLiveWorker(app, name, cloudSide(app), { home, host, title, folder, draft });
+  const res = await createLiveWorker(app, name, cloudSide(app), { home, host, title, folder, draft, once });
   const body = (await res.json().catch(() => null)) as (LiveWorkerEntry & { host: string; error?: string; message?: string }) | null;
   if (!res.ok || !body) throw refusal(res, body);
   dropLiveWorkersCache(app.did);
@@ -793,8 +803,9 @@ async function accessOf(res: Response, path: string): Promise<Access | undefined
   const err = (await res.clone().json().catch(() => null)) as { error?: string } | null;
   if (res.status === 401 && err?.error === "signed-out") return at("signed-out");
   if (res.status === 503 && err?.error === "unreachable") return at("unreachable");
-  // Any other failure of the host's: but for one not added here, which trying again doesn't change.
-  if (res.status >= 500 && err?.error !== "no-host" && liveWorker) return at("no-answer");
+  // Any other failure of the host's, or no answer from it ("no-answer"): but for one not added here ("no-host"), which
+  // trying again doesn't change.
+  if (res.status >= 500 && !readRefusal(res.status, err).answered && err?.error !== "no-host" && liveWorker) return at("no-answer");
   if (res.status === 403 && err?.error === "not-member" && liveWorker) return at("not-member");
   if (res.status === 404 && err?.error === "no-actor" && liveWorker) return at("missing");
   return undefined;
@@ -805,7 +816,7 @@ async function accessOf(res: Response, path: string): Promise<Access | undefined
  * (an update can replace the bundle while it runs). `onAccess` hears what
  * each call found about the person's access. `cap`: the frame of a file another
  * app shows (alto.embedFile), whose every call runs as a viewer at most
- * (ROLE_CAP_HEADER). `pressed` settles at the person's first press in an app a link brought (first-open.ts): a new file,
+ * (ROLE_CAP_HEADER). `started` waits for the person's first press in an app a link brought (sandbox.ts): a new file,
  * and a call to its server when its build lists hosts, wait for it. Returns a cleanup.
  */
 export function serveBackend(
@@ -815,7 +826,7 @@ export function serveBackend(
   onAccess?: (access: Access) => void,
   onShareCall?: (liveWorker: string) => void,
   cap?: "viewer",
-  pressed: Promise<void> = Promise.resolve(),
+  started: () => Promise<void> = () => Promise.resolve(),
 ): () => void {
   const aborts = new Map<number, AbortController>();
   const sockets = new Map<number, WebSocket>();
@@ -845,7 +856,7 @@ export function serveBackend(
         res = jsonError(413, "too-big", "Request bodies are capped at 1 MB.");
       } else {
         const making = method === "POST" && /^\/actors\//.test(path);
-        if (making || (path.startsWith("/server/") && (await current()).network)) await pressed;
+        if (making || (path.startsWith("/server/") && (await current()).network)) await started();
         abort.signal.throwIfAborted();
         const app = await current();
         const headers = new Headers();

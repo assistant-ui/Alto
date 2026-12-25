@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/update.ts at 97f774fcbfadc363c1ca5bfca78eac7608db4103: change it there, then pnpm -C packages/cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/update.ts at 67a5e37a013e565fe6685d819126d3165e07e692: change it there, then pnpm -C packages/cli sync:board.
 /**
  * Whether this CLI is current enough for a board. It says the CLI contract it speaks on every request
  * (x-board-cli-contract, protocol.ts CLI_CONTRACT); a board refuses one below its own with 426 update-required, which
@@ -16,19 +16,26 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configDir, readJson, writeJson } from "./config.ts";
 import { ALTO_INSTALL } from "./connect.ts";
-import { alto, edition } from "./edition.ts";
+import { alto, edition, installedDir } from "./edition.ts";
 import { namedFor } from "./join.ts";
 import { CLI_CONTRACT } from "./protocol.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
-/** packages/cli of the checkout this CLI was built in, or the installed package's folder. */
-export const CLI_DIR = resolve(here, "..");
+/** The folder this process's own code is in. */
+export const RUNNING_DIR = resolve(here, "..");
+/**
+ * packages/cli of the checkout this CLI was built in, or the installed package's folder, which a release may
+ * be linked at (edition.ts). What another program keeps a path to (a plugin's folder) goes by this one: a release's own goes away.
+ */
+export const CLI_DIR = installedDir(RUNNING_DIR);
 const STAMP_FILE = join(here, "stamp.json");
 /** The CLI on disk: the dist beside bin/board.js, which a checkout's install switches to each new build (scripts/install.sh). */
 const PROTOCOL_FILE = join(CLI_DIR, "dist/protocol.js");
 
+/** The version, as a build of this CLI into one file, which has no package.json beside it, defines it (the Alto CLI's scripts/cli-bundle.ts). */
+declare const __CLI_VERSION__: string | undefined;
 /** This CLI's version (package.json). */
-export const CLI_VERSION: string = (JSON.parse(readFileSync(join(CLI_DIR, "package.json"), "utf8")) as { version: string }).version;
+export const CLI_VERSION: string = typeof __CLI_VERSION__ === "string" ? __CLI_VERSION__ : (JSON.parse(readFileSync(join(RUNNING_DIR, "package.json"), "utf8")) as { version: string }).version;
 
 /** The build stamp in dist/stamp.json (scripts/stamp.mjs: when the CLI's code last changed); undefined when there's none. */
 export function stampOnDisk(file = STAMP_FILE): number | undefined {

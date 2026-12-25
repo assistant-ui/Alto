@@ -23,8 +23,12 @@ import { communityHost, Heard, Store, type AccessEvent, type Person } from "./ho
 /** How long what Alto tells the file waits for the host to act on it before the platform is told to try again. */
 const HEARD_WAIT_MS = 10_000;
 
+/** Who is on the file. An altod from before Dec 24, 2026 answers a list instead, and is updated only when its person does. */
+type Members = { owner: string } | { id: string; role: string }[];
+const ownerOf = (m: Members): string => (Array.isArray(m) ? m.find((p) => p.role === "owner")!.id : m.owner);
+
 /** The part of env.alto this file calls. */
-type Platform = { members(): Promise<{ owner: string }>; people(): Promise<Person[]>; blobs?: Blobs; caller(): { user?: string; roles: string[]; via?: string } | undefined };
+type Platform = { members(): Promise<Members>; people(): Promise<Person[]>; blobs?: Blobs; caller(): { user?: string; roles: string[]; via?: string } | undefined };
 
 export class Community extends DurableObject {
   #store = new Store((query, ...bindings) => this.ctx.storage.sql.exec(query, ...bindings).toArray());
@@ -41,16 +45,16 @@ export class Community extends DurableObject {
     return (this.env as { alto: Platform }).alto;
   }
 
-  /** The file, seeded once (its owner wrote the welcome), and its Statewire host, built on the first call (env.alto is ready then). */
+  /** The file, seeded once (its owner wrote the welcome), and its Statewire host, built on the first call (env.alto is ready then). A seed that fails leaves nothing behind, and the next call tries again; a file that lacks only its welcome opens without it meanwhile. */
   async #built(): Promise<(request: Request) => Promise<Response>> {
-    if (!this.#store.seeded()) {
-      this.#seeding ??= this.#alto.members().then(
-        ({ owner }) => this.#store.seed(owner, Date.now()),
-        (e: unknown) => {
-          this.#seeding = undefined;
-          throw e;
-        },
-      );
+    if (!this.#host && (!this.#store.seeded() || this.#store.halfSeeded())) {
+      this.#seeding ??= this.#alto
+        .members()
+        .then((members) => this.ctx.storage.transactionSync(() => this.#store.seed(ownerOf(members), Date.now())))
+        .catch((e: unknown) => {
+          if (!this.#store.seeded()) throw e;
+        })
+        .finally(() => (this.#seeding = undefined));
       await this.#seeding;
     }
     if (!this.#host) {

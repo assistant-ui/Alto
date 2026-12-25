@@ -9,12 +9,7 @@ export const loadRoles = roles.load;
 export const onRolesChanged = roles.onChanged;
 
 async function put(path: string, body: unknown): Promise<void> {
-  const res = await roles.call(path, { method: "PUT", body: JSON.stringify(body) });
-  if (!res.ok) {
-    const b = (await res.json().catch(() => null)) as { message?: string } | null;
-    throw new Error(b?.message ?? `Something went wrong (${res.status}). Try again.`);
-  }
-  await roles.load(true);
+  await roles.call("repeatable", path, { method: "PUT", body: JSON.stringify(body) }).finally(() => roles.load(true));
 }
 
 /** Gives `role` to the app `did`, or with null back to Alto's own. Throws the cloud's refusal. */

@@ -115,7 +115,7 @@ if (navigator.serviceWorker?.controller) addEventListener("load", async () => {
   const repaired = await repair().catch(() => false);
   if (window.altoStarted || window.altoRetrying) return;
   if (repaired) location.reload();
-  else document.getElementById("root").textContent = "Couldn't start Alto. Reconnect and reload.";
+  else window.altoSay("Couldn't start Alto. Reconnect and reload.");
 }, { once: true });
 if (!window.__REACT_DEVTOOLS_GLOBAL_HOOK__) {
   const renderers = new Map();

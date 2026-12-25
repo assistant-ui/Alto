@@ -12,10 +12,10 @@ token only in memory. What older builds kept in the browser moves into the
 file the first time it opens signed in. just-bash holds the PR's files in
 memory. Claude runs through Alto's AI capability, on the person's own
 Anthropic key and within the app's spend limit. `vendor/` is pr-summary's core and review block
-views: copied at c9f59e2, with its sanitizer from 6972a26 (pr-summary #6), and changed here since pr-summary was archived. Store-only, so its DID is a did:key and its feed is
-on Alto (`https://appos.assistant-ui.workers.dev/apps/prsummary/updates.json`),
-which members fetch signed in. Release: `pnpm app publish prsummary` has Mint sign it with the did:key
-it holds for the app and uploads it to the App Store.
+views: copied at c9f59e2, with its sanitizer from 6972a26 (pr-summary #6), and changed here since pr-summary was archived. Its DID is
+did:web:alto-os.com:apps:prsummary (a did:key until Dec 24, 2026), and only members see it and its feed
+(`https://alto-os.com/apps/prsummary/feed.json`), signed in. Release: `pnpm app publish prsummary` has Mint sign it
+with the key it holds for the app and uploads it to the App Store.
 
 Each summary is kept as a `Saved` (`src/saved.ts`):
 

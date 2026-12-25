@@ -108,20 +108,32 @@ export async function movedApp(did: string, moves?: ReadonlyMap<string, DidMove>
 
 async function lookFor(did: string, listed?: ReadonlyMap<string, DidMove>): Promise<{ did: string; app?: AppSummary }> {
   const apps = await listApps().catch(() => [] as AppSummary[]);
-  // One of Alto's own apps on its other DID is that copy at once: the list has a move only minutes after it commits, or
-  // can't be read, and a second copy added meanwhile would stay, beside one that never moves (followMoves). Both DIDs are
-  // Alto's own hosts' (app-moves.ts firstPartyDids), whatever a link, a file or an app says.
-  const here = copyOf(apps, did) ?? apps.find((a) => movedFromOf(a).includes(did));
+  const here = appNamed(apps, did);
   if (here) return { did: here.bundleId, app: here };
   const moves = listed ?? (await committedMoves().catch(() => undefined));
-  const newest = (of: string) => {
-    let at = of;
-    for (let i = 0; i < 16 && moves?.has(at); i++) at = moves.get(at)!.to;
-    return at;
-  };
-  const at = newest(did);
-  const app = apps.find((a) => a.bundleId === at) ?? apps.find((a) => newest(a.bundleId) === at);
-  return app ? { did: app.bundleId, app } : { did: at };
+  const app = moves && appNamed(apps, did, moves);
+  return app ? { did: app.bundleId, app } : { did: newestDid(did, moves) };
+}
+
+/** The DID `did` moved to, over all its committed moves; itself when it didn't. */
+function newestDid(did: string, moves: ReadonlyMap<string, DidMove> | undefined): string {
+  let at = did;
+  for (let i = 0; i < 16 && moves?.has(at); i++) at = moves.get(at)!.to;
+  return at;
+}
+
+/**
+ * The one lookup of an app by a DID it has, had or gets: the one among `apps` that runs as `did`; one of Alto's own on
+ * its other DID (copyOf), before any list says so, as that has a move only minutes after it commits, or can't be read;
+ * one that ran as it before it followed a move (movedFrom); and with the committed `moves`, one that hasn't followed
+ * yet. Whoever keeps a DID somewhere (the account's roles, a draft, a link) finds its app with this, since every device
+ * follows a move in its own time.
+ */
+export function appNamed<T extends Pick<InstalledApp, "bundleId" | "movedFrom" | "formerOrigins">>(apps: readonly T[], did: string, moves?: ReadonlyMap<string, DidMove>): T | undefined {
+  const here = copyOf(apps, did) ?? apps.find((a) => movedFromOf(a).includes(did));
+  if (here || !moves) return here;
+  const at = newestDid(did, moves);
+  return apps.find((a) => a.bundleId === at) ?? apps.find((a) => newestDid(a.bundleId, moves) === at);
 }
 
 /**

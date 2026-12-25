@@ -5,6 +5,7 @@ import { useId, useState, type ReactNode } from "react";
 import { cx } from "./index";
 import { Icon, type AnyIcon } from "./icons";
 import { Fold } from "./fold";
+import { ShimmerText } from "./shimmer-text";
 
 export const Trace = ({ className, children }: { className?: string; children: ReactNode }) => <div className={cx("trace", className)}>{children}</div>;
 
@@ -32,7 +33,7 @@ export function TraceStep({ icon, title, note, status, href, onClick, open, defa
   const line = (
     <>
       {icon && <Icon name={icon} />}
-      <span className={cx("trace-title", status === "running" && "shimmer")}>{title}</span>
+      {status === "running" ? <ShimmerText className="trace-title">{title}</ShimmerText> : <span className="trace-title">{title}</span>}
       {note != null && <small>{note}</small>}
     </>
   );

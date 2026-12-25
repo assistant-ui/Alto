@@ -29,7 +29,7 @@ class BundledData {
 type Shown = { viewer: PDFViewer; bus: EventBus; links: PDFLinkService };
 type Found = { current: number; total: number };
 
-export default function Pdf({ reader, onReady, onFail }: ViewerProps) {
+export default function Pdf({ reader, name, onReady, onFail }: ViewerProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const shown = useRef<Shown>(undefined);
   const [page, setPage] = useState(1);
@@ -130,7 +130,7 @@ export default function Pdf({ reader, onReady, onFail }: ViewerProps) {
         ref={scroller}
         className="pdf-scroll"
         tabIndex={0}
-        aria-label={reader.original.name}
+        aria-label={name}
         onClickCapture={(e) => {
           // A link out of the PDF opens as Alto opens links; one inside it is PDF.js's.
           const link = (e.target as Element).closest<HTMLAnchorElement>("a[href]");

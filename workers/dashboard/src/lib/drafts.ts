@@ -6,9 +6,11 @@ import { getApp, type InstalledApp } from "./apps";
 import { backendApp, isBlank } from "./backend";
 import { dropCloudTreeCache, loadAccount } from "./cloud";
 import type { TabFile } from "./file-agents";
+import { followEntry } from "./drive-entry";
 import { classMovedTo } from "./files";
 import { getLiveFile, liveFilesOf, onLiveFilesChanged, takeSpare, updateLiveFile } from "./live-files";
-import { classesOf, currentPick, isCloudDraft, saveFile } from "./picker";
+import { CLOUD, parseLiveWorkerId } from "./live-workers/model";
+import { classesOf, currentPick, saveFile } from "./picker";
 import { say } from "./say";
 import { onTabsClosed, openAnywhere } from "./tabs";
 
@@ -18,9 +20,6 @@ import { onTabsClosed, openAnywhere } from "./tabs";
  * are servers (alto.placement "server": a repository others reach by its address): those ask for a name and a place.
  */
 export const startsAsDraft = (app: InstalledApp): boolean => !!app.extension && !app.home && app.placement !== "server" && !app.remote && classesOf(app).length > 0;
-
-/** How soon a draft is asked about again while the cloud can't be read. */
-const AGAIN_MS = 5_000;
 
 /**
  * The tabs whose files were drafts when last read, or were just made as one (files.ts newOf), kept on this device: such
@@ -91,39 +90,27 @@ export function useIsDraft(id: string, file: TabFile | null): boolean {
     let last = keptDrafts().includes(id);
     setDraft(last);
     if (!lw) return;
-    let gone = false;
-    let again: ReturnType<typeof setTimeout> | undefined;
-    let turn = 0;
-    const read = () => {
-      clearTimeout(again);
-      const mine = ++turn;
-      isCloudDraft(lw).then(
-        (is) => {
-          if (gone || mine !== turn) return;
-          noteDraft(id, is);
-          setDraft((last = is));
-        },
-        // Not known: what was known stands, until it is.
-        () => !gone && mine === turn && (again = setTimeout(read, AGAIN_MS)),
-      );
+    const known = (is: boolean) => {
+      noteDraft(id, is);
+      setDraft((last = is));
     };
-    read();
+    // Only the cloud has drafts.
+    if (parseLiveWorkerId(lw)?.host !== CLOUD) return known(false);
+    // Until it is read, what was known stands.
+    const entry = followEntry(lw, () => (file) => known(file?.draft === true));
     // Another window saved it, or made it: shown at once, and the cloud is asked afresh, as what this page read is older.
     const heard = (e: StorageEvent) => {
       const is = keptDrafts().includes(id);
       if (e.key !== KEPT || is === last) return;
       setDraft((last = is));
       dropCloudTreeCache();
-      read();
+      entry.read();
     };
     window.addEventListener("storage", heard);
-    const offFiles = onLiveFilesChanged(read);
-    window.addEventListener("focus", read);
+    const offFiles = onLiveFilesChanged(entry.read);
     return () => {
-      gone = true;
-      clearTimeout(again);
+      entry.stop();
       offFiles();
-      window.removeEventListener("focus", read);
       window.removeEventListener("storage", heard);
     };
   }, [id, lw]);

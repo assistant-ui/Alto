@@ -57,7 +57,7 @@ on a page drawn with the kit. Read the four files below before you change them, 
   whole-number stamps up to 1e15). Bound a merged stamp by a constant, never by this page's clock, which may be far
   behind the others'.
 - A page or a tool that saves a whole text also says which version of it it changed, and the host refuses a stale one or
-  merges it (`alto-ui/merge-lines`, as IDE does): else typing erases what an agent wrote in the same moment. Try that in
+  merges it (`alto-ui/merge-lines`; for what agents write, `alto-ui/given-texts`, as IDE does): else typing erases what an agent wrote in the same moment. Try that in
   the stub, an agent's write between the last key and the save.
 - A command names things by id, changes as little as it can, and gives the same result when it is sent twice: the page makes a new thing's id, so adding
   it again adds nothing (baseline's `add` is simpler than that).
@@ -75,15 +75,20 @@ on a page drawn with the kit. Read the four files below before you change them, 
   what they say about it.
 - `alto.agents.start({ provider })` names the agent ("claude", "codex", "antigravity"): Alto's sheet offers it first and
   the person may pick another, so read the session's `provider` rather than assume yours. One no host runs yet rejects
-  with "unsupported": have a way to do without it.
+  with "unsupported": have a way to do without it. `model` and `effort` are only a suggestion: the person may change or
+  clear them, and the app isn't told.
 - `alto.agents` (list, watch, end, show) answers with the viewer's own sessions that have the file open, not the
   file's: a page another editor opens sees none of the owner's. Never take a session missing from it as ended; act on
   an end the page heard (watch's `"ended"`). For one that ended while no page looked, keep who bound it (the command's
   `this.caller.auth`) and let the file drop only the caller's own that their `list()` no longer has (Inbox's `settle`).
   The file hears every end itself first: its LiveWorker's `onSessionEnded({ session, at })` runs as a session that had it
   open ends, however it ends (Inbox's backend unbinds that session's threads there); the page's checks are the fallback.
+  The file that started a session also hears each turn its agent ends, `onTurnEnded({ session, turn, at, status })`:
+  how it ended ("completed", "failed", "interrupted"), never what was said, and the same `turn` maybe twice.
   `end` answers "no-session" for a session not among the viewer's (ended, or someone else's): take that as ended.
   "forbidden" is one of theirs the app didn't start, still live: never take it as ended.
+- To get an answer from an agent the app started, give the file an MCP tool whose input schema is the answer's format, and
+  name it in `brief`; take it only from a session the file asked (`@alto-os/sdk`'s README, Getting an answer from an agent).
 - A new file's first contents (seeded channels, a welcome) and its tables hold only what the shipped commands can use:
   no table, column or kind of thing for a part not built yet, and no seeded text that points to one. The part adds them.
 - A change that removes a field's last reader removes the field and every writer of it too (old stored data may keep

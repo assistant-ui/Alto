@@ -12,8 +12,6 @@ import { TOOL_DEFS } from "./tool-defs";
 import { createTools } from "./tools";
 import { runToolLoop, type LoopMessage, type LoopTool } from "../../../../packages/sdk/src/tool-loop.ts";
 
-export type { LoopMessage as WireMessage };
-
 /** What the page hears as it answers. */
 export interface AssistantEvents {
   /** A piece of the answer's text. */

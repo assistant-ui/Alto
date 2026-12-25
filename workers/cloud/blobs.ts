@@ -185,17 +185,10 @@ export class Blobs {
     return this.room();
   }
 
-  /**
-   * Writes to the same key wait for each other, including trash cleanup. A clear (no key) waits for every queue
-   * and replaces them all, so later writes can't reuse a part name while the clear is deleting it.
-   */
-  #queues = new Map<string | undefined, Promise<unknown>>();
-  #serial<T>(key: string | undefined, fn: () => Promise<T>): Promise<T> {
-    const before =
-      key === undefined
-        ? Promise.all(this.#queues.values())
-        : (this.#queues.get(key) ?? this.#queues.get(undefined) ?? Promise.resolve());
-    const run = before.then(async () => {
+  /** Writes to the same key wait for each other, including trash cleanup. */
+  #queues = new Map<string, Promise<unknown>>();
+  #serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const run = (this.#queues.get(key) ?? Promise.resolve()).then(async () => {
       // Even the per-key sweep must wait for a successful migration.
       await this.#ready();
       try {
@@ -205,7 +198,6 @@ export class Blobs {
       }
     });
     const tail = run.catch(() => {});
-    if (key === undefined) this.#queues.clear();
     this.#queues.set(key, tail);
     void tail.then(() => {
       if (this.#queues.get(key) === tail) this.#queues.delete(key);
@@ -276,7 +268,7 @@ export class Blobs {
   #trash(key: string, names: string[]) {
     for (const name of names) this.#exec(`INSERT OR IGNORE INTO blob_trash (name, key) VALUES (?, ?)`, name, key);
   }
-  /** Deletes the trash (one key's, or all). What fails stays for the next write to that key, clear, or start. */
+  /** Deletes the trash (one key's, or all). What fails stays for the next write to that key, or start. */
   async #sweep(key?: string): Promise<void> {
     let rows: { name: string; key: string }[] = [];
     try {
@@ -459,25 +451,6 @@ export class Blobs {
   /** Drops parts written for a blob that never got its row (its original went while it was copied). */
   async dropParts(key: string, parts: number): Promise<void> {
     if (!this.#row(key) && parts > 0) await this.#objects.delete(Array.from({ length: parts }, (_, i) => `${key}/${i}`));
-  }
-
-  /** Deletes every blob and its room (the LiveWorker was deleted for good). */
-  clear(): Promise<void> {
-    return this.#serial(undefined, () => this.#clear());
-  }
-
-  async #clear(): Promise<void> {
-    this.#atomic(() => {
-      for (const r of this.#exec(`SELECT key, size, type, parts, at FROM blobs`)) {
-        const info = r as unknown as BlobInfo;
-        this.#trash(info.key, this.#names(info));
-      }
-      this.#exec(`DELETE FROM blob_first`);
-      this.#exec(`DELETE FROM blobs`);
-      this.#exec(`UPDATE blob_totals SET bytes = 0, count = 0`);
-      this.#exec(`DELETE FROM blob_room`);
-    });
-    this.#versions.clear();
   }
 }
 

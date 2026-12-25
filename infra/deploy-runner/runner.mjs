@@ -32,14 +32,15 @@
 //
 // Each run is a line of logs/runs.jsonl (its phases' times) and a line of logs/runner.log; its whole output is
 // logs/runs/<sha>.log, and a commit's later runs <sha>-2.log and on, so a failed run's stays. A failed
-// deploy's line says "deploy failed", which nomOS's error sources read from the Mac.
+// deploy's line says "deploy failed", and one that is live unchecked "deploy unchecked": nomOS's error sources read both from the Mac.
 // GET / is the runner's state and last runs; POST /kick deploys main now (even when deployed already, with the pre-push hook's header); GET /main is
 // main's head on GitHub (scripts/deploy.mjs asks it); POST /prepush with a sha is the pre-push hook's.
 import { spawn } from "node:child_process";
 import { createHash, createHmac, createSign, timingSafeEqual } from "node:crypto";
-import { chmodSync, chownSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { chmodSync, chownSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
+import { checksOf } from "./checks.mjs";
 
 const DATA = process.env.DATA_DIR ?? "/data";
 const LOGS = process.env.LOG_DIR ?? "/logs";
@@ -104,25 +105,32 @@ let state = readState();
 // it. Still, as when it was a bind mount, which OrbStack lets every user in the container write: a symlink the build planted at a log's path would have root's appends land in any file it names (this
 // script, deployer's tree). So the folder is held open, and each log is opened by name inside it, as openat would
 // (/proc/self/fd/<fd>/<name>), with O_NOFOLLOW: a symlink, at the file or at runs/, is refused, never followed. And
-// O_NONBLOCK, then only a regular file is written: a FIFO or a device planted there would hold root's open or write.
+// O_NONBLOCK, then only a regular file is read or written: a FIFO or a device planted there could hold root's open.
 const { O_APPEND, O_CREAT, O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK, O_RDONLY, O_WRONLY } = constants;
 let logsFd;
-/** Appends `text` to the log at `rel` under LOGS ("runner.log", "runs/<sha>.log"). */
-function writeLog(rel, text) {
+function withLog(rel, flags, use) {
   logsFd ??= openSync(LOGS, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
   const at = rel.lastIndexOf("/");
   const folder = at < 0 ? undefined : openSync(`/proc/self/fd/${logsFd}/${rel.slice(0, at)}`, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
   try {
-    const fd = openSync(`/proc/self/fd/${folder ?? logsFd}/${rel.slice(at + 1)}`, O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_APPEND, 0o644);
+    const path = `/proc/self/fd/${folder ?? logsFd}/${rel.slice(at + 1)}`;
+    const fd = openSync(path, flags | O_NOFOLLOW | O_NONBLOCK, 0o644);
     try {
-      if (!fstatSync(fd).isFile()) throw Object.assign(new Error(`logs/${rel} isn't a file`), { code: "ENOTFILE" });
-      writeSync(fd, text);
+      const stat = fstatSync(fd);
+      if (!stat.isFile())
+        throw Object.assign(new Error(`logs/${rel} isn't a file`), { code: "ENOTFILE" });
+      return use(fd, stat.size);
     } finally {
       closeSync(fd);
     }
   } finally {
     if (folder !== undefined) closeSync(folder);
   }
+}
+
+/** Appends `text` to the log at `rel` under LOGS ("runner.log", "runs/<sha>.log"). */
+function writeLog(rel, text) {
+  withLog(rel, O_WRONLY | O_CREAT | O_APPEND, (fd) => writeSync(fd, text));
 }
 // logs-end
 
@@ -254,12 +262,51 @@ async function remoteHead() {
   return sha;
 }
 
+const RECENT_LIMIT = 20;
+
+/** A deploy can change the check of a run before a restart. Keep the same runs as deploy does, newest first. */
+function readRecent() {
+  let lines;
+  try {
+    lines = withLog("runs.jsonl", O_RDONLY, (fd, size) => {
+      // Read at most the last MiB. The first line may start before it and the last append may lack its newline.
+      const tail = Buffer.alloc(Math.min(size, 1 << 20));
+      const start = size - tail.length;
+      let n = 0;
+      while (n < tail.length) {
+        const got = readSync(fd, tail, n, tail.length - n, start + n);
+        if (!got) break;
+        n += got;
+      }
+      const rows = tail.toString("utf8", 0, n).split("\n");
+      return rows.slice(start ? 1 : 0, -1);
+    });
+  } catch (e) {
+    if (e.code !== "ENOENT") log(`logs/runs.jsonl not read: ${e.code ?? e.message}`);
+    return [];
+  }
+  const runs = [];
+  while (lines.length && runs.length < RECENT_LIMIT) {
+    const line = lines.pop();
+    if (!line) continue;
+    try {
+      const run = JSON.parse(line);
+      if (typeof run?.sha !== "string") continue;
+      const reasons = run.reasons ?? [];
+      if (Array.isArray(reasons) && reasons.every(Boolean)) runs.push(run);
+    } catch {
+      // An append after an interrupted write can leave a broken line further back, too.
+    }
+  }
+  return runs;
+}
+
 // ---- Coalescing: one deploy at a time, at most one more queued, always of the newest main.
 let running = false;
 let dirty = false;
 let pending = []; // what asked since the deploy that's running started
 let current;
-const recent = [];
+const recent = readRecent();
 
 function kick(reason) {
   pending.push({ ...reason, at: Date.now() });
@@ -426,6 +473,44 @@ async function checkRelease({ checkout, step, out }) {
   return names.length;
 }
 
+/**
+ * The live CLI releases, as JSON for site.mjs's ALTO_CLI_LIVE, the same for the build's pack and the checker's: what the
+ * site answers, or what this runner last put live (state.cli) when that is newer. Just after a deploy the site still
+ * answers with the release before for some seconds, and an unchanged CLI would be signed as a new release. The site's is
+ * the newer one when somebody deployed from elsewhere since. One that is in neither is left out.
+ */
+async function liveCli() {
+  const read = async (path) => {
+    try {
+      const res = await fetch(`${LIVE_URL}/${path}`, { cache: "no-store", signal: AbortSignal.timeout(5000) });
+      return res.ok ? await res.json() : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const newest = (name, site) => {
+    const kept = state.cli?.[name];
+    if (!kept || site?.build >= kept.build) return site;
+    log(`the site answers with ${name}'s release ${site?.build ?? "(none)"}, older than ${kept.build}, which this runner put live: compared with that one`);
+    return kept;
+  };
+  const [alto, appos] = await Promise.all([read("alto-cli.json?names=alto-cli"), read("appos-cli.json")]);
+  return JSON.stringify({ "alto-cli": newest("alto-cli", alto), "appos-cli": newest("appos-cli", appos) });
+}
+
+/** The CLI releases a deploy just put live, from what it deployed: the signed ones. */
+function deployedCli() {
+  const read = (name) => {
+    try {
+      const release = JSON.parse(plainFile(join(TREES.deployer.work, "run", "cli", `${name}.json`)).toString());
+      return release.signature && Number.isInteger(release.build) ? release : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  return { "alto-cli": read("alto-cli"), "appos-cli": read("appos-cli") };
+}
+
 async function deploy(reasons) {
   const t0 = Date.now();
   const times = {};
@@ -518,7 +603,7 @@ async function deploy(reasons) {
     // key alone) and deploy (the two Cloudflare tokens alone) as deployer, from deployer's checkout, with the build's output
     // (ARTIFACTS and the CLI's release) copied in by root. The build's code can change its own tree, node_modules and
     // pnpm store, never deployer's: what runs with a secret is the commit's files and the lockfile's packages.
-    const base = { ALTO_DEPLOY_SHA: sha, CLOUDFLARE_ACCOUNT_ID: ACCOUNT };
+    const base = { ALTO_DEPLOY_SHA: sha, CLOUDFLARE_ACCOUNT_ID: ACCOUNT, ALTO_CLI_LIVE: await liveCli() };
     const step = async (name, as, env) => {
       current.phase = name;
       // Longer than deploy.mjs's own deadline (4 min), which kills its parts first.
@@ -590,7 +675,7 @@ async function deploy(reasons) {
       return;
     }
 
-    state = { ...state, deployed: sha, failed: undefined };
+    state = { ...state, deployed: sha, failed: undefined, cli: deployedCli() };
     saveState(state);
     const liveAt = Date.now();
     // The push of this sha, when its event came: GitHub's pushed_at is whole seconds, so push to live is ±1 s.
@@ -600,6 +685,7 @@ async function deploy(reasons) {
     if (record.confirmedAt) record.confirmedToLive = liveAt - Date.parse(record.confirmedAt);
     const since = push ? ` (push to live ${secs(record.pushToLive)})` : record.confirmedAt ? ` (pre-push; on GitHub to live ${secs(record.confirmedToLive)}, seen by ${record.confirmedBy})` : "";
     log(`deployed ${sha.slice(0, 8)} in ${secs(record.total)}${since}: ${Object.entries(times).map(([k, v]) => `${k} ${secs(v)}`).join(", ")}; ${summarize(record.parts)}`);
+    if (deployed.unsure) log(`deploy unchecked: ${sha.slice(0, 8)} is live, but its check couldn't tell whether alto-os.com works: look at it yourself (${deployed.unsure.join("; ")}) (logs/${out})`);
   } catch (e) {
     if (current && e?.phase) current.phase = e.phase;
     lap(current?.phase ?? "fail");
@@ -619,7 +705,7 @@ async function deploy(reasons) {
       log(`logs/runs.jsonl not written: ${e.code ?? e.message}`);
     }
     recent.unshift(record);
-    recent.length = Math.min(recent.length, 20);
+    recent.length = Math.min(recent.length, RECENT_LIMIT);
   }
 }
 
@@ -660,7 +746,7 @@ async function checksToken() {
   return appToken.token;
 }
 
-/** The run's check, and one for each push it took the place of: a skip, which passes. */
+/** The run's check, and one for each push it took the place of (checks.mjs). */
 async function report(record, reasons) {
   if (!appId || !appKey) return;
   const token = await checksToken();
@@ -681,16 +767,9 @@ async function report(record, reasons) {
     ...Object.entries(record.times).map(([k, v]) => `| ${k} | ${secs(v)} |`),
     ...Object.entries(record.parts).map(([k, v]) => `| ${k} | ${v.skipped ? "unchanged, " : ""}${secs(v.ms)} |`),
   ].join("\n");
-  const short = record.sha.slice(0, 8);
-  if (record.ok) {
-    const end = Date.parse(record.liveAt);
-    await post(record.sha, "success", `Live in ${secs(end - at(record.sha))}`, `${short} is live on ${LIVE_URL}.\n\n${phases}`, end);
-  } else if (record.superseded) await post(record.sha, "success", "Skipped: nothing to deploy", `A newer commit (${String(record.superseded).slice(0, 8)}) deploys in its place.`);
-  else if (record.error) await post(record.sha, "failure", `Failed at ${Object.keys(record.times).at(-1) ?? "start"}`, `${record.error}\n\nThe runner's log: ~/.alto-deploy-runner/logs/runner/${record.log} on the Mac mini.\n\n${phases}`);
-  // A push deployed already (its pre-push did, say) has its check.
-  const others = new Set(reasons.map((r) => r.after).filter((x) => x && x !== record.sha && x !== state.deployed && !recent.some((r) => r.sha === x && r.ok)));
-  const instead = record.ok ? `${short}, newer, deployed in its place.` : `${short}, newer, took its place: its Deploy check has the result.`;
-  for (const sha of others) await post(sha, "success", "Skipped: nothing to deploy", instead);
+  const liveAt = record.ok ? Date.parse(record.liveAt) : undefined;
+  const checks = checksOf(record, reasons, { recent, state, times: { live: record.ok && secs(liveAt - at(record.sha)), phases } });
+  for (const { sha, conclusion, title, summary } of checks) await post(sha, conclusion, title, summary, sha === record.sha ? liveAt : undefined);
 }
 /** Each part's time, and whether it was unchanged and skipped (deploy-worker.mjs's own line). */
 const summarize = (parts) => Object.entries(parts).map(([k, v]) => `${k} ${v.skipped ? "unchanged " : ""}${secs(v.ms)}`).join(", ");

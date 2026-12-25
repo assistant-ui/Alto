@@ -11,18 +11,18 @@
     "viewer:build": "vite build -c viewer/vite.config.ts"
   },
   "dependencies": {
-    "@assistant-ui/tap": "0.9.28",
-    "@assistant-ui/trajectory": "0.1.2",
+    "@assistant-ui/tap": "0.9.29",
+    "@assistant-ui/trajectory": "0.1.4",
     "alto-ui": "workspace:*",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "statewire": "0.38.1",
-    "unist-util-statepatch": "0.1.0"
+    "unist-util-statepatch": "0.1.1"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.5",
     "@vitejs/plugin-react": "6.3.1",
     "tailwindcss": "4.3.5",
-    "vite": "8.4.3"
+    "vite": "8.4.5"
   }
 }

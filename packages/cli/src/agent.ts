@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/agent.ts at 97f774fcbfadc363c1ca5bfca78eac7608db4103: change it there, then pnpm -C packages/cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/agent.ts at 67a5e37a013e565fe6685d819126d3165e07e692: change it there, then pnpm -C packages/cli sync:board.
 /**
  * `board agent [--claude | --codex | --antigravity] [--channels] [<agent arguments>]`: a coding agent on the board. In a
  * terminal with no flag it asks which (AUI-488, @clack/prompts): Claude Code, Codex or Antigravity, each marked installed or not, the last one
@@ -33,7 +33,6 @@ import { existsSync, rmSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
-import { fileURLToPath } from "node:url";
 import { Usage } from "./args.ts";
 import { SignedOut, auth, isLoopback, signInAt } from "./auth.ts";
 import { NONE } from "./boards.ts";
@@ -42,7 +41,7 @@ import { CodexError } from "./codex.ts";
 import { AGENT_NAME, CODING_AGENTS, INSTALL, detect, lastPicked, locate, notInstalled, pickLabel, runInstall, savePicked, versionOf, type CodingAgent, type Installer } from "./coding-agents.ts";
 import { boards } from "./config.ts";
 import { goodbyeLaunch } from "./presence.ts";
-import { reinstallCommand } from "./update.ts";
+import { CLI_DIR, reinstallCommand } from "./update.ts";
 import { shellLine } from "./shell.ts";
 import { stoppedBy } from "./wake.ts";
 import { alto, cmd } from "./edition.ts";
@@ -50,8 +49,8 @@ import { alto, cmd } from "./edition.ts";
 /** The `board agent` subcommands that are the CLI's own; any other first argument launches a coding agent. */
 export const AGENT_SUBCOMMANDS = ["register", "list", "beat", "idle", "gone", "adopt", "assign", "name"];
 
-/** The Claude Code plugin beside this file's folder: packages/cli/plugin in a checkout, the package's plugin/ once installed. */
-export const PLUGIN_DIR = fileURLToPath(new URL("../plugin", import.meta.url));
+/** The Claude Code plugin where this CLI is installed (update.ts CLI_DIR): packages/cli/plugin in a checkout, the package's plugin/ once installed. */
+export const PLUGIN_DIR = join(CLI_DIR, "plugin");
 
 /**
  * `board agent --channels` (AUI-455, a trial): the board's events through a Claude Code channel (channel.ts) instead of
@@ -72,7 +71,7 @@ export const PLUGIN_DIR = fileURLToPath(new URL("../plugin", import.meta.url));
  * BOARD_MONITOR=off as well. Each list flag (`--channels`, the development flag) takes every value up to the next
  * option, so an option follows it: a prompt after it stays a prompt.
  */
-export const CHANNEL_PLUGIN_DIR = fileURLToPath(new URL("../channel-plugin", import.meta.url));
+export const CHANNEL_PLUGIN_DIR = join(CLI_DIR, "channel-plugin");
 export const CHANNEL_ENTRY = "plugin:board-channel@inline";
 export const ALLOWED_CHANNEL_ENTRY = `plugin:${CHANNEL_PLUGIN_ID}`;
 const CHANNEL_ENV = { BOARD_CHANNEL: "on", BOARD_MONITOR: "off" } as const;
@@ -93,7 +92,7 @@ export function channelRoute(env: NodeJS.ProcessEnv = process.env, managedDir?: 
  * `board connect` that this one runs, so nobody is told to start that one too. The Alto CLI has none: its plugin is
  * never dormant, and its own monitor follows the boards from the session's start.
  */
-export const MONITOR_PLUGIN_DIR = fileURLToPath(new URL("../monitor-plugin", import.meta.url));
+export const MONITOR_PLUGIN_DIR = join(CLI_DIR, "monitor-plugin");
 const MONITOR_ENV = { BOARD_MONITOR: "on" } as const;
 
 /** Whether `board agent <rest>` launches a coding agent: anything but one of the CLI's own subcommands. */

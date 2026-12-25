@@ -1,0 +1,41 @@
+/*
+ * What the components on Radix need of Tailwind beside the tokens: how they come and go (animate-in, animate-out), and
+ * Radix's states as variants. Part of styles.css; Alto's shell, which has tokens of its own, imports it alone.
+ */
+@import "tw-animate-css";
+
+/* Radix's states as variants (shadcn's): data-open:, data-closed:, data-disabled: and the rest. */
+@custom-variant data-open {
+  &:where([data-state="open"]),
+  &:where([data-open]:not([data-open="false"])) {
+    @slot;
+  }
+}
+@custom-variant data-closed {
+  &:where([data-state="closed"]),
+  &:where([data-closed]:not([data-closed="false"])) {
+    @slot;
+  }
+}
+@custom-variant data-disabled {
+  &:where([data-disabled="true"]),
+  &:where([data-disabled]:not([data-disabled="false"])) {
+    @slot;
+  }
+}
+@custom-variant data-active {
+  &:where([data-state="active"]),
+  &:where([data-active]:not([data-active="false"])) {
+    @slot;
+  }
+}
+@custom-variant data-horizontal {
+  &:where([data-orientation="horizontal"]) {
+    @slot;
+  }
+}
+@custom-variant data-vertical {
+  &:where([data-orientation="vertical"]) {
+    @slot;
+  }
+}

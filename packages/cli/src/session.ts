@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/session.ts at 97f774fcbfadc363c1ca5bfca78eac7608db4103: change it there, then pnpm -C packages/cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/session.ts at 67a5e37a013e565fe6685d819126d3165e07e692: change it there, then pnpm -C packages/cli sync:board.
 /**
  * A person's sessions, in their workspace (apps/board/src/actor/sessions.ts; AUI-142): a stretch of focused thinking
  * with one thread, and the tasks it holds from any board. Each open, then wrapping up, then ended. Several can be open
@@ -60,6 +60,7 @@ export type SessionCommandResult = { session: Session | null; changed: boolean; 
  * What the workspace's lane says about a session. `to`: the one agent of the owner's it is for (AUI-439: the session's
  * agent); the workspace gives another agent only the row's place (`routed`), and a reader here leaves it out too.
  * `session.agent`: the owner picked which agent answers in it (`from`: the one it had); every agent hears that one.
+ * `session.unheard`: his words there wait and its agent can't hear them, told to another of his that is there.
  */
 export type SessionLaneEvent = (
   | { seq: number; at: number; type: "session.started" | "session.wrapping" | "session.reopened" | "session.ended" | "session.renamed"; session: Session }
@@ -68,6 +69,7 @@ export type SessionLaneEvent = (
   | { seq: number; at: number; type: "session.doc"; session: string; doc: { rev: number; at: number; by?: string; sections?: string[]; cleared?: true } }
   | { seq: number; at: number; type: "session.doc.asked"; session: string; rev: number }
   | { seq: number; at: number; type: "session.agent"; session: string; agent: string; from?: string }
+  | { seq: number; at: number; type: "session.unheard"; session: string; waiting: string; since: number; agent: string; why: "away" | "signed-out" | "stuck" }
 ) & { to?: string };
 
 /** Whether a lane row is for another agent than `me` (its `to`): never one to answer. Read as no agent: none is. */
@@ -246,6 +248,17 @@ export function sessionBrief(event: SessionLaneEvent, me?: string, check?: Check
     }
     return undefined;
   }
+  if (event.type === "session.unheard") {
+    const why = { away: "isn't connected", "signed-out": "is signed out", stuck: "is stuck and can't answer" }[event.why] ?? "can't answer";
+    return {
+      ...base,
+      type: "session.unheard",
+      session: event.session,
+      message: event.waiting,
+      text: `Nobody has answered your owner in their session ${event.session} since ${when(event.since)}: its agent, ${event.agent}, ${why}. The Board page says so to them and offers another agent. Bring ${event.agent} back if you run it, or tell your owner where they read you; the session is ${event.agent}'s until your owner picks another agent, so don't answer its work there.`,
+      next: `${cmd("session")} show --session ${sid}`,
+    };
+  }
   // The owner's answer to a start (session.decided) is news already: the task's board sends its ack, move or drop.
   if (event.type === "session.moved" || event.type === "session.decided") return undefined;
   // One of his messages on a task, moved into the session (board place --session): by his agent, its own doing; by him
@@ -285,7 +298,7 @@ export function sessionBrief(event: SessionLaneEvent, me?: string, check?: Check
       ...base,
       type: "session.started",
       session: event.session.id,
-      text: `Your owner opened a session for a session agent, ${SESSION_AGENT_KINDS[kind]} named ${name}: launch it with the command below. It answers in that session under its own name, and its messages go only to it, so leave the session to it. It ends when the session ends; never launch it again after a restart.`,
+      text: `Your owner opened a session for a session agent, ${SESSION_AGENT_KINDS[kind]} named ${name}: launch it with the command below. It answers in that session under its own name, and its messages go only to it, so leave the session to it. It ends when the session ends. After its machine restarts, harness-launcher restart ${name} brings it back in the same conversation; never start another agent for the session.`,
       next: LAUNCH_SESSION_AGENT(kind, sid, name),
     };
   }

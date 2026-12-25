@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/workspace.ts at 97f774fcbfadc363c1ca5bfca78eac7608db4103: change it there, then pnpm -C packages/cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/workspace.ts at 67a5e37a013e565fe6685d819126d3165e07e692: change it there, then pnpm -C packages/cli sync:board.
 /**
  * A person's board workspace (apps/board/src/actor/workspace.ts): one actor that links the boards they work across and
  * holds their Inbox. Attaching it here attaches its Inbox (inbox.json, as `board inbox attach` does) and every board it
@@ -13,7 +13,7 @@
 import { cmd } from "./edition.ts";
 import { bearer } from "./auth.ts";
 import { sameBoardUrl } from "./boards.ts";
-import { BoardClient } from "./client.ts";
+import { BoardClient, agentSays } from "./client.ts";
 import type { BoardEntry } from "./config.ts";
 import type { Moved, NamedDate } from "./dates.ts";
 import type { Session, SessionCommandResult, SessionView } from "./session.ts";
@@ -35,6 +35,9 @@ export type WorkspaceMe = { github?: string | null; agentName?: string };
 export class WorkspaceClient extends BoardClient {
   protected override readonly area: string = "workspace";
   protected override readonly mcpArea: string = "workspace";
+  protected override says() {
+    return agentSays(this.identity.agent);
+  }
   protected override followMove(to: { url?: string }) {
     return followPersonal(this.entry, to);
   }

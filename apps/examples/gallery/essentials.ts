@@ -37,6 +37,11 @@ export const ESSENTIALS: Record<string, Record<string, readonly Essential[]>> = 
   "05-permissions-and-spend/02-permission-dialog": {
     "host/src/host.tsx": ['permissions={{ ai: "prompt" }}'],
   },
+  "06-assistant/01-assistant": {
+    "app/public/manifest.webmanifest": ['"roles": ["assistant"]', '"home": true', '"actors"'],
+    "app/backend/index.ts": ["export class Home {}"],
+    "app/main.tsx": ["alto.onAssistantContext(setFront)", "alto.onSelection(setSelection)", "session.promptStreaming("],
+  },
   "05-permissions-and-spend/03-spend-limit": {
     "host/src/host.tsx": [["const tabStore: SpendStore = {", "};"], "spendLimit={limit}", "spendStore={tabStore}"],
   },

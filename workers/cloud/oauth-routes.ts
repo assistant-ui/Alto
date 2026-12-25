@@ -18,6 +18,7 @@
 //
 // A resource is a file's address, or a URL under it: its grants live on the file's runner. Or an agent session's MCP
 // server (/agents/<id>/mcp, agent-sessions.ts): its grants live on the session (AgentSession), which answers the same calls.
+import { ipKey } from "./ip-key";
 import { appRunner, appStore, keptDid, storageDid } from "./did-alias";
 import { parseLiveWorkerId, type Role } from "../dashboard/src/lib/live-workers/model";
 import {
@@ -63,7 +64,8 @@ import {
   type VerifyingKey,
 } from "./token";
 import { json } from "./answers";
-import { MEMBERS_ONLY } from "./auth";
+import { MEMBERS_ONLY, UNCONFIRMED_OWNER } from "./auth";
+import type { Standing } from "./handles";
 import { DISCORD_GATE, DISCORD_REQUIRED, type DiscordAccess } from "./discord";
 import { SESSION_APP, SESSION_ID, sessionOfPath, sessionOfResource, sessionPath } from "./agent-sessions";
 import { membershipFrom, type AccountsAnswer } from "./accounts-membership";
@@ -82,7 +84,7 @@ interface OAuthDeps {
   log(event: string, fields: Record<string, unknown>): void;
   /** Asks accounts about a person (accounts-membership.ts); unset without the cloud's OIDC binding (wrangler dev). */
   accounts?: (user: string) => Promise<AccountsAnswer | undefined>;
-  /** Whether a person is in Alto's Discord, for the beta gate (discord.ts). */
+  /** Whether a person is in Alto's Discord, for the Discord gate (discord.ts). */
   discord?: (user: string) => Promise<DiscordAccess>;
 }
 
@@ -210,16 +212,6 @@ export async function oauthRoute(request: Request, path: string, deps: OAuthDeps
     return pageError("method", "GET or DELETE.", 405);
   }
   return null;
-}
-
-/** Whom a rate limit counts: an IPv4 address, or an IPv6 address's /64 (one host's whole range). */
-export function ipKey(ip: string): string {
-  if (!ip.includes(":")) return ip;
-  const [head, tail = ""] = ip.split("::");
-  const left = head ? head.split(":") : [];
-  const right = tail ? tail.split(":") : [];
-  const full = ip.includes("::") ? [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right] : left;
-  return `${full.slice(0, 4).map((g) => (g || "0").toLowerCase().replace(/^0+(?=.)/, "")).join(":")}::/64`;
 }
 
 /**
@@ -578,29 +570,35 @@ async function decideDevice(r: Record<string, unknown>, runner: { stub: any; cla
 }
 
 const NOT_A_MEMBER = "You are no longer an Alto member, so this agent's access ended.";
+const CLOSED = "This person's Alto account is closed, so this agent's access ended.";
 
 /** A kept membership older than this is asked about again at accounts, when the cloud can ask. */
 const MEMBERSHIP_FRESH_MS = 60 * 60 * 1000;
 
 /**
- * While Alto is for members only (the dashboard names the extra members, auth.ts MEMBERS_ONLY): whether `user` is
- * no longer one, by their latest sign-in (handles.ts memberNow) and today's list. A refresh has no sign-in of its own,
- * so this is what stops an ex-member's agent. When what's kept is over an hour old (or nothing is), accounts is asked
- * again and its answer kept: a disabled or deleted account is no member. Accounts out of reach (no key yet, a failed
- * call, an answer of the wrong shape): what's kept decides, and with nothing kept it is "unknown", which refuses this
- * refresh and keeps the grant (an outage at accounts never ends anyone's agents). While the beta gate is on (DISCORD_GATE),
- * a member who isn't in Alto's Discord now is "not-in-discord": refused, the grant kept.
+ * What membershipNow answers. "closed": accounts says the account is deleted or disabled, which ends the grant, as
+ * "not-member" does (no longer a member while Alto is for members only). The others refuse for now and keep it.
  */
-export async function membershipNow(request: Request, user: string, deps: Pick<OAuthDeps, "exports" | "accounts" | "discord" | "log">): Promise<"member" | "not-member" | "unknown" | "not-in-discord"> {
-  const members = request.headers.get(MEMBERS_ONLY);
-  const now = members === null ? "member" : await keptMembership(user, members, deps);
-  // The beta gate (discord.ts), for whoever passes members-only: by their link, never "unknown" (a Discord outage keeps
+export type MembershipNow = Standing | "unknown" | "not-in-discord";
+
+/**
+ * Whether `user` may still use Alto. A refresh has no sign-in of its own, so this is what stops the agent of someone who
+ * left. By their latest sign-in, kept in the Directory: accounts is asked again, and its answer kept, when that is over an
+ * hour old (or nothing is). An account that is gone is "closed"; one whose address isn't confirmed now (it may have just
+ * been changed) "unconfirmed"; and while Alto is for members only (the dashboard names the extra members, auth.ts
+ * MEMBERS_ONLY), one that isn't a member by today's list "not-member". Accounts out of reach (no key yet, a failed call, an
+ * answer of the wrong shape): what's kept decides, and with nothing kept it is "unknown" (an outage at accounts never ends
+ * anyone's agents). While the Discord gate is on (DISCORD_GATE), someone who isn't in Alto's Discord now is "not-in-discord".
+ */
+export async function membershipNow(request: Request, user: string, deps: Pick<OAuthDeps, "exports" | "accounts" | "discord" | "log">): Promise<MembershipNow> {
+  const now = await keptMembership(user, request.headers.get(MEMBERS_ONLY), deps);
+  // The Discord gate (discord.ts), for whoever passes that: by their link, never "unknown" (a Discord outage keeps
   // what was kept).
   if (now !== "member" || request.headers.get(DISCORD_GATE) !== "1" || !deps.discord) return now;
   return (await deps.discord(user)) === "member" ? "member" : "not-in-discord";
 }
 
-async function keptMembership(user: string, members: string, deps: Pick<OAuthDeps, "exports" | "accounts" | "log">): Promise<"member" | "not-member" | "unknown"> {
+async function keptMembership(user: string, members: string | null, deps: Pick<OAuthDeps, "exports" | "accounts" | "log">): Promise<Exclude<MembershipNow, "not-in-discord">> {
   const dir = deps.exports.Directory.getByName("all");
   if (deps.accounts) {
     const at: number | null = await dir.membershipAt(user);
@@ -612,8 +610,12 @@ async function keptMembership(user: string, members: string, deps: Pick<OAuthDep
       }
     }
   }
-  const now: boolean | undefined = await dir.memberNow(user, members);
-  return now === undefined ? "unknown" : now ? "member" : "not-member";
+  // A Directory a deploy behind has no standing() for some minutes: the members' rule as it was, else unknown.
+  const standing: Standing | undefined = await dir.standing(user, members).catch(async () => {
+    const now: boolean | undefined = members === null ? undefined : await dir.memberNow(user, members);
+    return now === undefined ? undefined : now ? "member" : "not-member";
+  });
+  return standing ?? "unknown";
 }
 
 const MEMBERSHIP_UNKNOWN = "Alto couldn't check your membership just now: try again in a minute.";
@@ -640,7 +642,9 @@ async function token(request: Request, deps: OAuthDeps): Promise<Response> {
     // RFC 8628 §3.4-3.5: the device code is the proof, and it waits for the person until they decide.
     const deviceCode = f.get("device_code") ?? "";
     if (!DEVICE_CODE.test(deviceCode)) return oauthError("invalid_grant", "This device code is not valid.");
-    const polled: import("./oauth-clients").DevicePoll = await exports.OAuthClients.getByName("device").pollDevice(await sha256B64(deviceCode), client);
+    const devices = exports.OAuthClients.getByName("device");
+    const deviceId = await sha256B64(deviceCode);
+    const polled: import("./oauth-clients").DevicePoll = await devices.pollDevice(deviceId, client);
     if (polled.state !== "approved") {
       if (polled.state === "pending") return oauthError("authorization_pending", "Waiting for the person to approve.");
       if (polled.state === "slow_down") return oauthError("slow_down", `Ask at most every ${OAUTH.deviceIntervalS} seconds.`);
@@ -652,6 +656,11 @@ async function token(request: Request, deps: OAuthDeps): Promise<Response> {
     if (!runner) return oauthError("invalid_grant", "This device code is not valid.");
     secret = { app: made.app, id: made.lw, grant: made.grant };
     answer = await runner.stub.platformAgentRedeem({ app: made.app, className: runner.className, grant: made.grant, secret: deviceCode, client, device: true, ...(resource ? { resource } : {}) });
+    // Its file is being restored: the client polls on, as while it waits for the person, and any other answer would end it.
+    if ("error" in answer && answer.error === "temporarily_unavailable") {
+      await devices.againDevice(deviceId);
+      return oauthError("authorization_pending", answer.description);
+    }
   } else if (grantType === "authorization_code") {
     const code = named;
     const runner = code && await runnerOf(exports, code.app, code.id);
@@ -675,15 +684,21 @@ async function token(request: Request, deps: OAuthDeps): Promise<Response> {
     // Membership first, before the refresh token rotates: a refusal for not knowing leaves the client's token good.
     const user: string | undefined = await runner.stub.platformAgentUser({ app: rt.app, className: runner.className, grant: rt.grant, secret: rt.secret, client });
     const membership = user === undefined ? "member" : await membershipNow(request, user, deps);
-    if (membership === "not-member") {
+    if (membership === "not-member" || membership === "closed") {
       await runner.stub.platformAgentRevoke(rt.grant, client, { verified: true });
-      deps.log("oauth-refresh-not-member", {});
-      return oauthError("invalid_grant", NOT_A_MEMBER);
+      deps.log("oauth-refresh-not-member", { closed: membership === "closed" });
+      return oauthError("invalid_grant", membership === "closed" ? CLOSED : NOT_A_MEMBER);
     }
-    // The beta gate: refused while they aren't in Alto's Discord, and the grant kept, so it works again once they are.
+    // The Discord gate: refused while they aren't in Alto's Discord, and the grant kept, so it works again once they
+    // are. As "try later": on invalid_grant a client drops its refresh token.
     if (membership === "not-in-discord") {
       deps.log("oauth-refresh-not-in-discord", {});
-      return oauthError("invalid_grant", DISCORD_REQUIRED);
+      return oauthError("temporarily_unavailable", DISCORD_REQUIRED, 503);
+    }
+    // The same for an address not confirmed now: they may have just changed it.
+    if (membership === "unconfirmed") {
+      deps.log("oauth-refresh-unconfirmed", {});
+      return oauthError("temporarily_unavailable", UNCONFIRMED_OWNER, 503);
     }
     if (membership === "unknown") {
       deps.log("oauth-refresh-membership-unknown", {});
@@ -693,7 +708,7 @@ async function token(request: Request, deps: OAuthDeps): Promise<Response> {
   } else {
     return oauthError("unsupported_grant_type", "Alto takes authorization_code, refresh_token and the device grant.");
   }
-  if ("error" in answer) return oauthError(answer.error, answer.description);
+  if ("error" in answer) return oauthError(answer.error, answer.description, answer.error === "temporarily_unavailable" ? 503 : 400);
   const { signing } = await deps.keys();
   const { token: access } = await signPlatformJwt(
     signing,

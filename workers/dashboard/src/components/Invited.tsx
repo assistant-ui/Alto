@@ -5,7 +5,7 @@ import { answerInvite, invites, type Invite } from "../lib/cloud";
 import { dropLiveWorkersCache } from "../lib/backend";
 import { ghostButton } from "./Button";
 
-const invitedError = "error [.popover.tab-tools_p&]:m-1 [.popover.tab-tools_&]:rounded-sm [.popover.tab-tools_p&]:text-danger [.popover.tab-tools_&]:bg-danger-soft text-danger mt-3 mx-0 mb-0 basis-full [.home-invited_&]:mt-0 [.home-invited_&]:mx-3 [.home-invited_&]:mb-2 [.home-invited_&]:text-ui";
+const invitedError = "error text-danger mt-3 mx-0 mb-0 basis-full [.home-invited_&]:mt-0 [.home-invited_&]:mx-3 [.home-invited_&]:mb-2 [.home-invited_&]:text-ui";
 
 const AS = { editor: "an editor", viewer: "a viewer" } as const;
 

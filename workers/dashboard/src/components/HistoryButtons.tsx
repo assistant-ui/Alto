@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useLocation, useNavigationType } from "react-router";
 import { IconButton } from "./Button";
-import { flatBar, floatBar } from "./looks";
+import { flatBar, headerBar } from "./looks";
 
 /** The Navigation API (Chromium, Safari 26.2, Firefox 147): what this page's history can do, from the browser itself. */
 type Nav = EventTarget & { canGoBack: boolean; canGoForward: boolean };
@@ -14,7 +14,7 @@ const nav = (window as Window & { navigation?: Nav }).navigation;
 export function HistoryButtons({ flat }: { flat?: boolean }) {
   const can = useCan();
   return (
-    <div className={`${flat ? flatBar : floatBar} history-bar`}>
+    <div className={`${flat ? flatBar : headerBar} history-bar`}>
       <IconButton label="Back" tip="Back" icon={flat ? "arrow-left-02" : "arrow-left-01"} disabled={!can.back} onClick={() => window.history.back()} />
       <IconButton label="Forward" tip="Forward" icon={flat ? "arrow-right-02" : "arrow-right-01"} disabled={!can.forward} onClick={() => window.history.forward()} />
     </div>

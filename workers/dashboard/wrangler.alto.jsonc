@@ -29,9 +29,10 @@
   // STORE_EXTRA_MEMBERS secret lists, set on both Workers (`wrangler secret put STORE_EXTRA_MEMBERS -c <each config> --env=""`).
   // ALTO_MOVED_TO: the shell lives at alto-os.com; this origin's page loads go there (worker.ts movedTo), and it keeps
   // serving what programs reach by its address (APIs, sign-in callbacks, DID documents, feeds, bundles, the CLI).
-  // ALTO_DISCORD_GATE: "1" is Alto's beta gate, using Alto takes being in Alto's Discord (discord-gate.ts,
-  // workers/cloud/discord.ts, which needs the cloud's DISCORD_CLIENT_SECRET and DISCORD_BOT_TOKEN). It locks out everyone
-  // signed in who isn't in the server: Simon's to turn on, and off after the beta.
+  // ALTO_DISCORD_GATE: "1" has everyone who signs in join Alto's Discord, once (discord-gate.ts, workers/cloud/discord.ts,
+  // which needs the cloud's ALTO_DISCORD_CLIENT_ID and its two secrets).
+  // Open sign-up is ALTO_MEMBERS_ONLY "0" with ALTO_DISCORD_GATE "1": anyone may sign up, joining the Discord is the way
+  // in, and signed out Alto works on the device. "1" and "0" is members only again. "0" is off for both.
   "vars": { "AUI_ENV": "production", "ALTO_MEMBERS_ONLY": "1", "ALTO_DISCORD_GATE": "0", "ALTO_MOVED_TO": "https://alto-os.com", "ALTO_APPS_MOVED": "1" },
   // Which version answers: a 404 for a built file says so (worker.ts).
   "version_metadata": { "binding": "VERSION" },
@@ -42,8 +43,7 @@
   ],
   // OAuth dynamic client registration and device authorization (POST /oauth/register, /oauth/device_authorization), one
   // count per client IP: before the cloud's own per-hour count.
-  // DOWNLOADS: what the site hands out under /agentbase/ (worker.ts agentbaseDownload): Agentbase.app's zips and manifest,
-  // which harness-sdk's apps/agentbase-desktop/scripts/publish.mjs uploads.
+  // DOWNLOADS: the Mac apps' downloads (worker.ts DOWNLOADS).
   // BUILT_FILES: every deploy's hashed files, which a version serves when it lacks one (worker.ts keptFile). The deploy
   // puts them there (scripts/built-files.mjs), and stops without its token.
   "r2_buckets": [

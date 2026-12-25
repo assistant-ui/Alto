@@ -60,10 +60,10 @@ export interface Deployed {
    * the service ignores it.
    */
   connections?: { github?: { scopes: ("read" | "write")[] }; atproto?: { scopes: string[] }; custom?: true };
-  /** If alto.apis is absent, the build may use every API except "notifications" and "agents". */
-  apis?: ("ai" | "microphone" | "notifications" | "agents" | "files" | "install" | "sign-in" | "file-fetch")[];
+  /** If alto.apis is absent, the build may use every API except "notifications", "agents" and "drafts". */
+  apis?: ("ai" | "microphone" | "notifications" | "agents" | "drafts" | "files" | "install" | "sign-in" | "file-fetch")[];
   /** alto.roles: the OS roles the build can fill. */
-  roles?: "ai-gateway"[];
+  roles?: ("ai-gateway" | "assistant" | "store")[];
   /** SHA-256 of the actor module, hex ("" without LiveWorkers). */
   codeHash: string;
   deployedAt: number;
@@ -76,6 +76,8 @@ export declare function verifyStoredBundle(
 ): Promise<string>;
 /** Kit 41: the file at `path` in a bundle verifyStoredBundle checked (its LiveWorker module, say), or undefined. */
 export declare function bundleFile(bytes: Uint8Array, path: string): Uint8Array | undefined;
+/** Kit 47: the manifest of a bundle verifyStoredBundle checked, found as that check finds it, or undefined. */
+export declare function bundleManifest(bytes: Uint8Array): Record<string, unknown> | undefined;
 /** Sets the response's range headers. A selected range ends at the first byte to exclude. */
 export declare function rangeAnswer(
   rangeHeader: string | null,
@@ -113,6 +115,8 @@ export declare function releaseLess(a: Release | undefined, b: Release | undefin
 
 // --- The actor wrapper (workers/cloud/runtime.ts)
 export declare const RESERVED_METHODS: string[];
+/** What a file's own SQLite may hold in Alto's cloud, in bytes: a `storageBytes` to take. */
+export declare const FILE_STORAGE_BYTES: number;
 /**
  * "alto.js" (the wrapper, exporting each class, and the main module), "alto-prims.js" (the built-ins it imports) and
  * "app.js" (the app's module): load every module it returns. `storageBytes`: the storage limit, past which a write
@@ -125,6 +129,8 @@ export declare function backendModules(
   options?: {
     /** The host attaches the facet (__altoAttach) before every call; one that reaches it unattached is refused (the cloud's). */
     attachFirst?: boolean;
+    /** Kit 48: the host passes each of the app's requests through withoutKeys, so its fetch() may be marked for it. */
+    dropsKeys?: boolean;
     storageBytes?: number;
   },
 ): Record<string, { js: string }>;
@@ -184,9 +190,9 @@ export interface BoxedLiveWorker {
  * The modules, for a box, that run `className` out of `code` (a verified bundle's backend module), with `mainModule`
  * the one to start. The box runs Node 22.18 or later, which loads TypeScript, and starts in its own folder, where the
  * LiveWorker's storage is kept (liveworker.sqlite). Kit 45: `storageBytes`, its storage quota, as backendModules takes
- * it; none without it. It is checked in the box, beside the app's code, which can write its folder's files past it.
+ * it; none without it. Kit 48: `dropsKeys`, as backendModules takes it. The quota is checked in the box, beside the app's code, which can write its folder's files past it.
  */
-export declare function boxModules(code: string, className: string, options?: { storageBytes?: number }): { modules: Record<string, string>; mainModule: string };
+export declare function boxModules(code: string, className: string, options?: { dropsKeys?: boolean; storageBytes?: number }): { modules: Record<string, string>; mainModule: string };
 /**
  * The host's calls into a box that runs boxModules, through `fetch`, the box's own (a sandbox's box.fetch). The box is
  * attached with `attach` before the first call, and again after an attach that failed.
@@ -204,7 +210,28 @@ export declare const BOX_PLATFORM: "ALTO_PLATFORM";
  * The box makes these calls itself. env.alto's own checks run in the box beside the app's code, which can skip them,
  * so check every argument as the cloud's InstanceApi does: a blob's key and size, a schedule's time, a notification.
  */
-export type BoxPlatform = { [call: string]: ((...args: never[]) => unknown) | undefined };
+export type BoxPlatform = { [Call in keyof BoxAnswers]?: (...args: never[]) => BoxAnswers[Call] | Promise<BoxAnswers[Call]> };
+/** What each call answers, as the cloud's does: `members` and `roles` leave the owner out. */
+type BoxAnswers = {
+  profiles: { id: string; role: Role; name?: string; image?: string }[];
+  people: { id: string; role: Role | null; name?: string; image?: string }[];
+  members: { owner: string; members: string[]; roles: Record<string, Exclude<Role, "owner">> };
+  webhookUrl: string;
+  signUrl: string | undefined;
+  sealKey: string | undefined;
+  oauthClient: unknown;
+  schedule: string;
+  cancelSchedule: boolean;
+  notify: boolean;
+  removeNotification: boolean;
+  connections: unknown;
+  hostCall: unknown;
+  blobPut: BlobInfo;
+  blobHead: BlobInfo | null;
+  blobPart: ArrayBuffer | Uint8Array | null;
+  blobDelete: boolean;
+  blobList: BlobInfo[];
+};
 /**
  * The binding a host gives a box as BOX_PLATFORM: it answers the box's env.alto calls with `platform`'s. The box is
  * the app's code, so every call is taken as untrusted: only env.alto's calls that `platform` has, with arguments
@@ -227,6 +254,21 @@ export type EgressVerdict =
  * another address.
  */
 export declare function checkEgress(url: URL, network: Network, lookup?: (host: string) => Promise<string[]>): Promise<EgressVerdict>;
+/**
+ * Kit 48: the headers of a request from an app run with `dropsKeys`, as they go out to `url`: without the platform's mark
+ * and, once a redirect has left the origin the app called, with only what can't carry a key (accept, content-type, range
+ * and the like; before kit 49, without a fixed list of six key headers).
+ */
+export declare function withoutKeys(headers: Headers, url: URL): Headers;
+/** Kit 50: the largest upload verifySecrets takes, in bytes as sent. */
+export declare const MAX_UPLOAD_BYTES: number;
+/** Kit 50: why an upload was refused, with the status to answer. */
+export declare class SecretsError extends Error {
+  readonly status: number;
+  constructor(message: string, status?: number);
+}
+/** Kit 50: an app's server secrets as its publisher sent them for `did` (a Cloud upload's body), checked against a key its DID document lists now. */
+export declare function verifySecrets(body: unknown, did: string, options?: { fetcher?: (url: string) => Promise<Response> }): Promise<{ secrets: Record<string, string>; iat: number }>;
 /**
  * True for an address that isn't on the public internet (or isn't an address at all): loopback, private, link-local,
  * CGNAT and Tailscale, multicast, reserved, and IPv6 forms of them. checkEgress's address rule, for a host's own
@@ -253,6 +295,8 @@ export interface LiveWorkerRef {
 export declare const CLOUD: "cloud";
 /** "<host>-<Class>-<key>", as apps see it. */
 export declare function liveWorkerId(ref: LiveWorkerRef): string;
+/** Kit 53: What a host answers (401) to a shell's sign-in it no longer takes. */
+export declare const SIGN_IN_ENDED = "invalid_token";
 export declare function parseLiveWorkerId(id: unknown): LiveWorkerRef | undefined;
 /** "<Class>-<key>": an id on a host's own wire, without the host. */
 export declare function hostLiveWorkerId(ref: Omit<LiveWorkerRef, "host">): string;
@@ -468,6 +512,8 @@ export interface Person {
   handle?: string;
   /** Whether they are an App Store member, given the extra members' emails. Only accounts' sign-ins say. */
   member?(extraMembers: string): boolean;
+  /** Whether accounts vouches for who they are: a confirmed email address. Only accounts' sign-ins say. */
+  confirmed?: boolean;
   /** A browser's sign-in (accounts' token names its web session); a device login's (a CLI's) isn't. Only accounts' sign-ins say. */
   web?: boolean;
 }
@@ -660,7 +706,6 @@ export declare class Blobs {
   delete(key: unknown): Promise<boolean>;
   /** A page of at most `limit` (1,000), oldest first; `after` is the last blob of the page before. */
   list(options?: { after?: unknown; limit?: unknown }): BlobInfo[];
-  clear(): Promise<void>;
   /** Retry pending deletes when opening a file, even if the app only lists attachments. */
   retryTrashOnOpen(): Promise<void>;
   /** Wait for startup and writes before closing the index. */
@@ -672,7 +717,7 @@ export declare function memoryBlobObjects(): BlobObjects & { names(): string[] }
 /** Blob objects as plain files under `dir` (one folder per actor). Node only. */
 export declare function fileBlobObjects(dir: string): BlobObjects;
 
-// --- A file's history (workers/cloud/history.ts), for a host that says alto_history. Kit 48.
+// --- A file's history (workers/cloud/history.ts), for a host that says alto_history. Kit 56.
 /** Whether a file is copied before `build` first runs on it and before a restore. Excludes Forge and apps that use outside services. */
 export declare function keepsCopies(build: Pick<Deployed, "did" | "network" | "connections">): boolean;
 /** Why a call to GET or POST _history is refused, or undefined: only the file's owner, from Alto's own page (shellOnlyCall), while the build it runs is one keepsCopies says yes to. */
@@ -734,6 +779,8 @@ export type DbatSessionStore = DbatStoreLike & {
 export declare function checkingSessions(store: DbatSessionStore, live: (sid: string) => Promise<boolean>): DbatStoreLike;
 export declare function openBroker(store: (sub: string) => DbatStoreLike, sub: string, sid: string, now?: number): Promise<string>;
 export declare function closeBroker(store: (sub: string) => DbatStoreLike, value: string): Promise<void>;
+/** Kit 54: a refresh cookie's value (`refresh` in a MintResult), read, or undefined for anything else. */
+export declare function parseRefreshCookie(v: string | undefined): { sub: string; family: string; secret: string } | undefined;
 export declare function mintFor(
   store: (sub: string) => DbatStoreLike,
   key: SigningKey,
@@ -859,6 +906,15 @@ export declare function callbackPage(outcome: string): Response;
 export declare const SESSION_APP: "agent-session";
 /** A session's id: "as_" and 16 random bytes. */
 export declare const SESSION_ID: RegExp;
+/** Kit 52: the alias a session gives a file or connection by its name when none is asked for. */
+export declare function aliasFrom(name: string): string;
+/** Kit 53: a file another one lists as belonging with it: its id, on whichever host, and the name it goes by there. */
+export interface BesideFile {
+  id: string;
+  name: string;
+}
+/** Kit 53: the files the one behind `post` (its MCP server, as an agent's call that names no session) lists beside itself. Only a proposal. Throws when it doesn't answer. */
+export declare function filesBeside(lw: string, post: (message: unknown, signal: AbortSignal) => Promise<Response>): Promise<BesideFile[]>;
 /** The session's MCP server for clients that read the tool list only once: its URL + this. Same grants and tokens. */
 export declare const SESSION_STATIC_SUFFIX: "/static";
 
@@ -939,10 +995,12 @@ export interface OpenFile {
   viewing?: true;
   own?: true;
   by?: string;
+  unasked?: true;
+  with?: string;
   touched?: true;
   aud: string;
   at: number;
-  tools: { name: string; title?: string; description?: string; inputSchema?: unknown; outputSchema?: unknown; annotations?: Record<string, unknown> }[];
+  tools: { name: string; title?: string; description?: string; inputSchema?: unknown; outputSchema?: unknown; annotations?: Record<string, unknown>; _meta?: Record<string, unknown> }[];
   events: { name: string; description?: string; payloadSchema?: unknown }[];
 }
 export interface FileToOpen {
@@ -954,7 +1012,7 @@ export interface FileToOpen {
   viewing?: true;
   aud: string;
 }
-/** Where a session runs: its storage, alarm, log, its owner's connections and (Cloud only so far) Alto files. */
+/** Where a session runs: its storage, alarm, log, its owner's connections and, where it has them, Alto files. */
 export interface SessionPlace {
   kv: Kv;
   sql: SessionSql;
@@ -969,6 +1027,12 @@ export interface SessionPlace {
     upstream(f: OpenFile, message: unknown, session: { id: string; owner: string; by?: { grant: string; client: string; name: string } }, signal?: AbortSignal): Promise<Response>;
     available(owner: string, max: number): Promise<{ file: string; name: string }[]>;
     toOpen(path: string, role: Role, owner: string, origin: string): Promise<FileToOpen | undefined>;
+    /**
+     * Tells a file the session had open that it ended (its app's onSessionEnded). Asked once: the session keeps no file
+     * from then on, so keep the event with the file before trying, and deliver it, also after a restart, until the app
+     * took it. Absent: nothing is told.
+     */
+    ended?(f: OpenFile, session: { id: string; owner: string }): Promise<void>;
   };
 }
 /** Who calls the session's MCP server: the token's person, grant, client and expiry (s), as the host checked it. */
@@ -991,10 +1055,13 @@ export interface CallRow {
 }
 type SessionRefusal = { error: string; message: string; status: number };
 type TokenAnswer = { user: string; role: Role; via: "mcp" | "cli" | "git"; resource: string; refresh: string } | { error: string; description: string };
+/** What SessionCore.setSwitches takes, unchecked: off never without was. */
+export type SwitchesInput = { readOnly?: unknown; refresh?: unknown } & ({ off: unknown; was: unknown } | { off?: undefined; was?: undefined });
 /** One agent session, as Alto Cloud runs it: its methods are the Durable Object's, its MCP server is serve(). */
 export declare class SessionCore {
   constructor(place: SessionPlace);
-  create(input: { id: string; owner: string; name: string; origin: string; url: string }): boolean;
+  /** agentsOpen false: agents open no files until the person turns it on. Absent, a place with files lets them. */
+  create(input: { id: string; owner: string; name: string; origin: string; url: string; agentsOpen?: boolean }): boolean;
   view(user: string): {
     id: string;
     name: string;
@@ -1016,6 +1083,8 @@ export declare class SessionCore {
       url?: string;
       by?: string;
       own?: true;
+      with?: string;
+      lists?: true;
       readOnly: boolean;
       viewing?: true;
       off: string[];
@@ -1025,12 +1094,18 @@ export declare class SessionCore {
     }[];
     agents: { id: string; name: string; kind: "cimd" | "dcr" | "appos"; device?: string; at: number; used: number | undefined; connected: boolean }[];
   } | null;
-  /** handle: the person's, whom session.file.opened names as who opened it. */
-  openFile(user: string, input: FileToOpen, handle?: string): Promise<{ file: OpenFile } | SessionRefusal>;
+  /** handle: the person's, whom session.file.opened names as who opened it. Kit 53: `with`: a file of its app open here, by its id, which lists it: it closes with that one. Kit 52: `suggested`: nobody asked for this alias (aliasFrom made it), so the first free one of it opens: <alias>, <alias>-2, … */
+  openFile(user: string, input: FileToOpen & { suggested?: boolean; with?: string }, handle?: string): Promise<{ file: OpenFile } | SessionRefusal>;
   openConnection(user: string, input: { alias?: string; connection: string }): Promise<{ file: OpenFile } | SessionRefusal>;
+  /** With it go the files opened with it. Kit 55: `unlessLimited`: "limited", and nothing closed, when any of them has switches set. */
   closeFile(user: string, alias: string): boolean;
-  /** refresh: its tools are read again first; a refusal when they can't be (it keeps the ones it had). */
-  setSwitches(user: string, alias: string, input: { readOnly?: unknown; off?: unknown; refresh?: unknown }): Promise<boolean | SessionRefusal>;
+  closeFile(user: string, alias: string, unlessLimited: boolean): boolean | "limited";
+  /**
+   * refresh: its tools are read again first; a refusal when they can't be (it keeps the ones it had). off comes with
+   * was, off as the page had it: only the tools that differ change. off without was is refused (409 "old-page"), and
+   * nothing changes.
+   */
+  setSwitches(user: string, alias: string, input: SwitchesInput): Promise<boolean | SessionRefusal>;
   rename(user: string, name: string): boolean;
   setAgentsOpen(user: string, on: boolean): boolean;
   /** Pinned to Alto's top bar, or not. */
@@ -1054,7 +1129,8 @@ export declare class SessionCore {
 /** What a place's files.upstream throws when a file can't be reached: its message goes to the agent or the person. */
 export declare class SessionUpstreamError extends Error {
   readonly code?: number;
-  constructor(message: string, code?: number);
+  readonly refused?: true;
+  constructor(message: string, code?: number, refused?: true);
 }
 
 // Custom connections
@@ -1082,6 +1158,7 @@ export interface CustomSummary {
   at: number;
   uses?: Record<string, { name?: string; calls: number; last: number }>;
   former?: number;
+  signedOut?: true;
 }
 export interface Sealed {
   iv: string;
@@ -1116,6 +1193,8 @@ export declare class CustomConnections {
   probe(url: string): Promise<{ oauth: boolean; signIn?: string } | CustomRefused>;
   add(input: CustomInput, key?: string): Promise<CustomSummary | CustomRefused>;
   start(input: CustomInput, redirectUri: string, signIn?: string): Promise<{ url: string } | CustomRefused>;
+  /** Kit 50: a new sign-in for connection `id` of `app`, where it was signed in before; finish puts it in the old one's place, and the connection keeps its id. */
+  renew(id: string, app: string, redirectUri: string): Promise<{ url: string } | CustomRefused>;
   finish(code: string, state: string, iss?: string): Promise<CustomSummary | CustomRefused>;
   remove(id: string, app?: string, liveWorker?: string): Promise<{ removed: boolean; app?: string; liveWorker?: string }>;
   memberLeft(id: string, user: string): void;

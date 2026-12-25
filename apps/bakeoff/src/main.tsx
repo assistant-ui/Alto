@@ -480,8 +480,8 @@ function useDetail(client: Client, id: number | undefined): Detail | undefined {
 }
 
 // --- Play: a finished run's output as an Alto app. A convert run (from: the run) has an agent make it one, and the
-// runner packs and signs it with a key made for that run alone; Play hands its bundle to Alto, which asks, installs
-// and opens it (alto.install).
+// runner packs and signs it with a key made for that run alone; Play hands its bundle to Alto, which opens it in
+// a tab, to add or not (alto.install).
 
 /** The convert run that makes `run` playable: the newest that hasn't failed. */
 const conversionOf = (run: Run, runs: Run[]) => runs.find((r) => r.from === run.id && r.status !== "failed");

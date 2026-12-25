@@ -69,6 +69,10 @@
 //   x-alto-app: <app DID>               the app the shell is running (it
 //                                        verified the bundle's signature)
 //
+// A token the host no longer takes (revoked there, its password changed), or none, is 401 { error: "invalid_token" }
+// (model.ts SIGN_IN_ENDED): the shell says "You're signed out of <host>", with the way back in. Any other 401 has another
+// code.
+//
 // and, on what the shell carries for a file shown inside another app (alto.embedFile, a widget on Home):
 //   x-alto-role-cap: viewer             the call runs as a viewer at most. The host takes it from any caller, since it
 //                                        only lowers; the app's own calls (/api/cloud/app/v1) carry it too. A host from
@@ -111,7 +115,7 @@
 // The host token stays in the shell. App frames never see it.
 //
 // Pure: no DOM, no IndexedDB. The shell's wiring is saved-hosts.ts.
-import { CLOUD, HOST_RE, liveWorkerId, hostLiveWorkerId, parseHostLiveWorkerId, type LiveWorkerRef } from "./model";
+import { CLOUD, HOST_RE, SIGN_IN_ENDED, liveWorkerId, hostLiveWorkerId, parseHostLiveWorkerId, type LiveWorkerRef } from "./model";
 import type { LiveWorkerEntry, LiveWorkerHost, LiveWorkerHostRequest, HostFile, HostedApp } from "./hosts";
 import { bundleHash } from "../swbn/verify";
 import type { ErrorReport } from "../error-reports";
@@ -139,13 +143,20 @@ const LIST_REST_MS = 30_000;
 export const DISCOVERY_PATH = "/.well-known/oauth-authorization-server";
 export const APP_HEADER = "x-alto-app";
 
+/**
+ * What a host token is bound to: a DPoP key of this browser's (ES256), or one kept outside the page, which only proves
+ * a request (Alto Desktop's: saved-hosts.ts).
+ */
+export type HostKey = CryptoKeyPair | { prove(method: string, url: string, token?: string): Promise<string> };
+const proofBy = (key: HostKey, method: string, url: string, token?: string) => ("prove" in key ? key.prove(method, url, token) : dpopProof(key, method, url, token));
+
 interface HostConfig {
   /** The host's origin, https (http only for localhost or 127.0.0.1). */
   url: string;
   /** This shell's host token. */
   token: string;
-  /** The DPoP key the token is bound to (ES256). */
-  key: CryptoKeyPair;
+  /** The key the token is bound to. */
+  key: HostKey;
 }
 
 interface HostDeps {
@@ -161,6 +172,9 @@ export class HostError extends Error {
     super(message);
   }
 }
+
+/** Whether a host's refusal is of the sign-in itself (revoked there, or its password changed), not of one request: a clock that is off is a 401 too. */
+export const refusedSignIn = (e: unknown): boolean => e instanceof HostError && e.code === SIGN_IN_ENDED;
 
 /** A host URL the shell may add: https, or http on localhost or 127.0.0.1. Its origin, or undefined. */
 export function hostOrigin(raw: unknown): string | undefined {
@@ -197,6 +211,9 @@ export async function dpopThumbprint(key: CryptoKeyPair): Promise<string> {
   return b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(JSON.stringify({ crv: "P-256", kty: "EC", x, y })))));
 }
 
+/** An access token as its proofs name it (`ath`). */
+export const tokenHash = async (token: string) => b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(token))));
+
 /**
  * A DPoP proof (RFC 9449) for one request: its method and URL (no query), and `ath` with an access token. `now`: the
  * time it is dated, for a caller that knows the server's clock better than this device's.
@@ -210,7 +227,7 @@ export async function dpopProof(key: CryptoKeyPair, method: string, url: string,
     htu: u.origin + u.pathname,
     iat: Math.floor(now / 1000),
   };
-  if (accessToken) payload.ath = b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(accessToken))));
+  if (accessToken) payload.ath = await tokenHash(accessToken);
   const input = `${b64json({ typ: "dpop+jwt", alg: "ES256", jwk: { kty, crv, x, y } })}.${b64json(payload)}`;
   const sig = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key.privateKey, enc.encode(input)));
   return `${input}.${b64url(sig)}`;
@@ -372,7 +389,7 @@ export function hostAccount(raw: unknown): HostAccount | undefined {
 /** Trades the code the host redirected back with for this shell's host token, bound to `key`, and who signed in. */
 export async function redeemCode(
   host: string,
-  p: { code: string; verifier: string; clientId: string; redirectUri: string; key: CryptoKeyPair },
+  p: { code: string; verifier: string; clientId: string; redirectUri: string; key: HostKey },
   doFetch: typeof fetch = fetch,
 ): Promise<{ token: string; account?: HostAccount }> {
   const origin = hostOrigin(host);
@@ -388,7 +405,7 @@ export async function redeemCode(
   const res = await doFetch(url, {
     method: "POST",
     body,
-    headers: { dpop: await dpopProof(p.key, "POST", url) },
+    headers: { dpop: await proofBy(p.key, "POST", url) },
     credentials: "omit",
     cache: "no-store",
     redirect: "error",
@@ -401,13 +418,13 @@ export async function redeemCode(
 }
 
 /** Revokes a host token (removing the host). */
-export async function revokeHostToken(host: string, token: string, key: CryptoKeyPair, doFetch: typeof fetch = fetch): Promise<void> {
+export async function revokeHostToken(host: string, token: string, key: HostKey, doFetch: typeof fetch = fetch): Promise<void> {
   const origin = hostOrigin(host);
   if (!origin) return;
   const url = `${origin}${HOST_API}/token`;
   const res = await doFetch(url, {
     method: "DELETE",
-    headers: { authorization: `DPoP ${token}`, dpop: await dpopProof(key, "DELETE", url, token) },
+    headers: { authorization: `DPoP ${token}`, dpop: await proofBy(key, "DELETE", url, token) },
     credentials: "omit",
     cache: "no-store",
     redirect: "error",
@@ -474,9 +491,11 @@ export class LiveWorkerHostClient implements LiveWorkerHost {
   agentSessions = false;
   /** Whether it keeps its files' history, once its sign-in metadata was read (saved-hosts.ts). */
   history = false;
+  /** Whether it refused this sign-in when last asked for its files: signing in to it again mends that, asking again doesn't. */
+  signedOut = false;
   readonly #origin: string;
   readonly #token: string;
-  readonly #key: CryptoKeyPair;
+  readonly #key: HostKey;
   readonly #deps: HostDeps;
   /** A redial while the bundle is still going up waits on that upload instead of sending it again. */
   readonly #uploading = new Map<string, Promise<void>>();
@@ -542,6 +561,10 @@ export class LiveWorkerHostClient implements LiveWorkerHost {
       const res = await this.#send(app, "GET", path, { signal: stop.signal });
       if (!res.ok) throw await errorOf(res);
       return (await res.json()) as T;
+    } catch (e) {
+      // A list its caller gave up on says nothing of the sign-in.
+      if (!signal?.aborted) this.signedOut = refusedSignIn(e);
+      throw e;
     } finally {
       clearTimeout(timer!);
       signal?.removeEventListener("abort", end);
@@ -626,7 +649,7 @@ export class LiveWorkerHostClient implements LiveWorkerHost {
     const url = `${this.#origin}${HOST_API}/error-reports`;
     for (let n = fresh + this.#reportSigning; n < batches; n++) {
       this.#reportSigning++;
-      dpopProof(this.#key, "POST", url, this.#token)
+      proofBy(this.#key, "POST", url, this.#token)
         .then((proof) => void this.#reportProofs.push({ proof, at: Date.now() }))
         .catch(() => {})
         .finally(() => this.#reportSigning--);
@@ -654,7 +677,7 @@ export class LiveWorkerHostClient implements LiveWorkerHost {
           keepalive,
         }),
       );
-    const sent = ready && Date.now() - ready.at < REPORT_PROOF_USE_MS ? post(ready.proof) : dpopProof(this.#key, "POST", url, this.#token).then(post);
+    const sent = ready && Date.now() - ready.at < REPORT_PROOF_USE_MS ? post(ready.proof) : proofBy(this.#key, "POST", url, this.#token).then(post);
     this.prepareErrorReports();
     const res = await sent;
     if (!res.ok) throw await errorOf(res);
@@ -673,7 +696,7 @@ export class LiveWorkerHostClient implements LiveWorkerHost {
       return new Response(JSON.stringify({ ...info, id: liveWorkerId(ref), host: this.id }), { status: res.status, headers: { "content-type": "application/json" } });
     } catch (e) {
       if (req.signal?.aborted) throw e;
-      return e instanceof HostError ? jsonError(e.status, e.code, e.message) : jsonError(503, "no-host", `${this.id} didn't answer: ${String(e)}`, { "retry-after": "1" });
+      return e instanceof HostError ? jsonError(e.status, e.code, e.message) : jsonError(503, "no-answer", `${this.id} didn't answer: ${String(e)}`, { "retry-after": "1" });
     }
   }
 
@@ -731,7 +754,7 @@ export class LiveWorkerHostClient implements LiveWorkerHost {
   async #send(app: HostedApp | undefined, method: string, path: string, req?: Partial<LiveWorkerHostRequest>, hash?: string): Promise<Response> {
     const doFetch = this.#deps.fetch ?? fetch;
     const url = `${this.#origin}${HOST_API}${path}`;
-    const headers = this.#headers(app, await dpopProof(this.#key, method, url, this.#token), req?.headers);
+    const headers = this.#headers(app, await proofBy(this.#key, method, url, this.#token), req?.headers);
     if (hash) headers.set("x-alto-client-hash", hash);
     const body = method === "GET" || method === "HEAD" ? undefined : req?.body;
     const res = await doFetch(url, { method, headers, body, credentials: "omit", cache: "no-store", redirect: "error", signal: req?.signal });

@@ -30,7 +30,7 @@ You set up your provider once in Alto, approve each app once, and set a daily sp
 
 ## Built for people and their agents
 
-A file in Alto Cloud has an address, like `https://<host>/<you>/notes/plan`. Agents reach the file there, not by scraping a page or pasting a token. A file can serve an **MCP server** from its LiveWorker at its address plus `/mcp`, which any MCP client signs in to with OAuth. To run a coding agent on your Mac, get Agentbase from Alto's [Agents page](https://alto-os.com/agents), then choose Add agent in the file's tab menu.
+A file in Alto Cloud has an address, like `https://<host>/<you>/notes/plan`. Agents reach the file there, not by scraping a page or pasting a token. A file can serve an **MCP server** from its LiveWorker at its address plus `/mcp`, which any MCP client signs in to with OAuth. Alto for Mac runs coding agents on your Mac; once it is out, the [Agents page](https://alto-os.com/agents) has it. To give an agent a file, choose Add agent in the file's tab menu.
 
 ---
 

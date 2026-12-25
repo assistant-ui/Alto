@@ -19,15 +19,17 @@ const PUBLIC_LISTED = new Set(["draw"]);
 /**
  * Throws when public/apps/catalog.json disagrees with what it lists: an app in apps/ under another DID or feed than its
  * manifest's, an app this dashboard is the DID host of (on either host) without its DID document beside the catalog or at another feed,
- * or a store-only folder (workers/dashboard/store.ts STORE_ONLY_DIRS) other than the listed apps hosted elsewhere.
+ * a listed app hosted elsewhere that isn't store-only (workers/dashboard/store.ts STORE_ONLY_DIRS), or a store-only folder the catalog doesn't list.
  */
 export function checkCatalog(publicDir: string) {
   const catalog = JSON.parse(readFileSync(join(publicDir, "apps/catalog.json"), "utf8")) as { apps: { id: string; name: string; feed: string; bundle: string }[] };
   const wrong: string[] = [];
   const elsewhere = new Set<string>();
+  const dirs = new Set<string>();
   for (const app of catalog.apps) {
     if (/^[a-z]+:/i.test(app.feed)) continue;
     const dir = app.feed.split("/")[0]!;
+    dirs.add(dir);
     const manifest = join(APPS, dir, "manifest.json");
     if (existsSync(manifest)) {
       const { alto: fields } = JSON.parse(readFileSync(manifest, "utf8")) as { alto?: { did?: string; update?: string } };
@@ -53,7 +55,7 @@ export function checkCatalog(publicDir: string) {
   }
   const storeOnly = [...elsewhere].filter((dir) => !PUBLIC_LISTED.has(dir));
   for (const dir of storeOnly) if (!STORE_ONLY_DIRS.has(dir)) wrong.push(`/apps/${dir}/ is listed only in the store: add it to STORE_ONLY_DIRS (workers/dashboard/store.ts).`);
-  for (const dir of STORE_ONLY_DIRS) if (!storeOnly.includes(dir)) wrong.push(`STORE_ONLY_DIRS (workers/dashboard/store.ts) names ${dir}, which the catalog doesn't list.`);
+  for (const dir of STORE_ONLY_DIRS) if (!dirs.has(dir)) wrong.push(`STORE_ONLY_DIRS (workers/dashboard/store.ts) names ${dir}, which the catalog doesn't list.`);
   // The entries everyone gets are the catalog's own, word for word (workers/dashboard/src/lib/public-apps.ts).
   for (const own of FOR_EVERYONE) {
     const listed = (catalog.apps as unknown as Record<string, unknown>[]).find((a) => a.id === own.id);
@@ -66,7 +68,7 @@ export function checkCatalog(publicDir: string) {
 /**
  * The apps in apps/ that the catalog doesn't list yet, as catalog entries: each one this dashboard is the DID host of,
  * from its manifest, at the feed and bundle it has once a build is uploaded (workers/dashboard/store-uploads.ts OWN_APP).
- * Developer lists them for members (/apps/unpublished.json, a store path: workers/dashboard/store.ts). An app leaves
+ * Explore lists them for members (/apps/unpublished.json, a store path: workers/dashboard/store.ts). An app leaves
  * when the catalog lists it.
  */
 function unpublished(publicDir: string) {

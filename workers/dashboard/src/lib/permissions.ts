@@ -274,6 +274,11 @@ export function setGrant(did: string, cap: Capability, grant: Grant | undefined,
   return decide(grant === "granted" ? { did, cap, kind: "yes", scopes, limit } : { did, cap, kind: grant ? "no" : "ask-again" });
 }
 
+/** Ends every answer the app `did` was given, here and in the account: it asks again for each. They hold no more from this call on. */
+export async function endGrants(did: string): Promise<void> {
+  await Promise.all((Object.keys(await grantsOf(did)) as Capability[]).map((cap) => setGrant(did, cap, undefined)));
+}
+
 /** How long a yes or a limit clicked before the sign-in was read may wait for it: after that, whose it was isn't known. */
 const UNSIGNED_MS = 60_000;
 

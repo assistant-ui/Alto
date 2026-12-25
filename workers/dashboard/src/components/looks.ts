@@ -23,25 +23,33 @@ export const noticeLine = "notice mt-4 mx-0 mb-0 text-muted-foreground [.connect
 /** A button of words in a header bar (Create, a guest's Sign in): an icon and its words; a phone's has the icon alone. A link drawn so has no underline. */
 export const barButton = "bar-button flex items-center gap-1.5 h-7 py-0 pr-3 pl-2 border-none rounded-full bg-transparent text-foreground no-underline [font-family:inherit] [font-weight:inherit] [font-style:inherit] leading-[inherit] text-ui [transition:background-color_80ms_ease-out] [&_svg]:flex-none [&_svg]:text-(color:--bar-icon) [&:is(:hover,_[aria-expanded='true'])]:bg-(color:--bar-hover) [&&.bar-button]:active:bg-(color:--bar-press) focus-visible:outline-none focus-visible:[box-shadow:0_0_0_2px_var(--muted)] max-desk:justify-center max-desk:w-7 max-desk:p-0";
 
+/** The kit's hover preview (alto-ui/hover-preview) as the shell's small panels are. */
+export const previewPanel = "w-max max-w-[min(300px,calc(100vw_-_32px))] max-h-[40dvh] wrap-anywhere rounded-lg bg-popover shadow-menu ring-0 text-foreground text-[length:var(--text-ui)] leading-(--leading-ui) motion-reduce:[--tw-animation-duration:0s] [&_strong]:font-book";
+
 export const barWords = "bar-words overflow-hidden text-ellipsis whitespace-nowrap max-desk:hidden";
 
-export const headerMenu = "header-menu mt-1.5 [&.menu]:z-30 [&.menu]:max-w-[calc(100vw_-_24px)] [&.menu]:max-h-[calc(100dvh_-_72px_-_var(--safe-top))] [&.menu]:p-1.5 [&.menu]:rounded-[var(--kit-menu-radius)] [&.menu]:bg-(color:--kit-glass) [&.menu]:shadow-kit-menu [-webkit-backdrop-filter:var(--kit-menu-blur)] [backdrop-filter:var(--kit-menu-blur)] [scrollbar-width:none] dark:[&.menu]:shadow-kit-menu [&_.menu-item]:gap-1.5 [&_.menu-item]:min-h-[28.57px] [&.header-menu]:[&_.menu-item]:rounded-[12px] [&_.menu-item>svg:first-child]:text-inherit [&_.menu-separator]:my-1 [&_.menu-separator]:mx-2 [&_.menu-label]:text-caption [&_.menu-label]:leading-caption [&_.avatar]:w-5 [&_.avatar]:h-5 [&_.avatar]:border-none [&&.header-menu]:[&_.avatar]:text-[length:10px]";
+/**
+ * A bar's surface: the app kit's pill (packages/ui/src/kit/kit.css .pill, as Decks' bar has them), drawn with the kit's
+ * own tokens (--kit-*, packages/ui/src/kit/shared.css). Solid, under one soft shadow whose first ring is its edge: no
+ * border, no glass. Its icons are 16px in the kit's icon ink.
+ */
+const bar = "float-bar flex-none h-8 flex items-center rounded-full bg-(color:--bar-surface) [box-shadow:var(--bar-shadow)]";
 
 /**
- * One of the header's bars: the app kit's pill (packages/ui/src/kit/kit.css .pill, as Decks' bar has them), drawn
- * with the kit's own tokens (--kit-*, packages/ui/src/kit/shared.css). A solid surface under one soft shadow whose
- * first ring is its edge: no border, no glass. What's in it is 28px, 2px in, 2px apart, its icons 16px in the kit's
- * icon ink; under the pointer a control takes the kit's hover ground, and its press ground when pressed. The bars
- * are 6px apart (.header).
+ * A bar whose controls stand in it (a phone's Home and tabs, the video's): 28px, 2px in, 2px apart. Under the pointer a
+ * control takes the kit's hover ground, and its press ground when pressed.
  */
-export const floatBar = "float-bar flex-none h-8 flex items-center gap-0.5 py-0 px-0.5 rounded-full bg-(color:--bar-surface) [box-shadow:var(--bar-shadow)]";
+export const floatBar = `${bar} gap-0.5 py-0 px-0.5`;
+
+/** One of the header's, 6px apart (.header): what it holds fills it, so under the pointer the bar itself lights up, and never a pill in it. */
+export const headerBar = `${bar} [&&>:is(button,a)]:h-8 [&&>:is(button,a):first-of-type]:rounded-l-full [&&>:is(button,a):not(:first-of-type)]:rounded-l-none [&&>:is(button,a):last-of-type]:rounded-r-full [&&>:is(button,a):not(:last-of-type)]:rounded-r-none [&&>:is(.icon-button,.header-avatar)]:w-8 max-desk:[&&>.bar-button]:w-8 desk:[&&>.bar-button]:pl-2.5 desk:[&&>.bar-button]:pr-3.5 desk:[&&>.home-tab]:pl-1.5 desk:[&&>.home-tab]:pr-3`;
 
 /** What one of those bars holds, flat in a panel (the sidebar's top): no surface or edge, its icons as quiet as the panel's rows until the pointer is on one. */
 export const flatBar = "float-bar flex-none flex items-center gap-0.5 [--bar-icon:var(--kit-ink-2)] [&_button:hover]:[--bar-icon:var(--kit-ink)]";
 
-/** A gooey plus drawn as a bar's button is (GooeyPlus.tsx): 32px, the bar's surface with its edge and shade, the bar's ink for the glyphs. The header's Help and the sidebar's Install. */
+/** A gooey plus drawn as a bar's button is (GooeyPlus.tsx): 32px, the bar's surface with its edge and shade, the bar's ink for the glyphs. The header's Help. */
 export const barGoo =
-  "header-goo [&.header-goo]:[--size:32px] [--goo-ink:var(--bar-surface)] [--goo-glyph:var(--bar-icon)] [--goo-edge:#0000000d] [--goo-shade:#0000000d] [&.header-goo]:dark:[--goo-edge:#ffffff12] [&.header-goo]:dark:[--goo-shade:#00000047] [&.header-goo]:data-[toward=down]:[--step:38px] [&.header-goo]:data-[toward=up]:[--step:-38px] [&_.goo-blobs]:[filter:url(#goo-filter)_drop-shadow(0_0_1px_var(--goo-edge))_drop-shadow(0_4px_8px_var(--goo-shade))] [&_button_svg]:w-4 [&_button_svg]:h-4 [&_button:is(:hover,_:focus-visible)]:bg-(color:--bar-hover) [&&.header-goo]:[&_button:active]:bg-(color:--bar-press)";
+  "header-goo [&.header-goo]:[--size:32px] [--goo-ink:var(--bar-surface)] [--goo-glyph:var(--bar-icon)] [--goo-edge:#0000000d] [--goo-shade:#0000000d] [&.header-goo]:dark:[--goo-edge:#ffffff12] [&.header-goo]:dark:[--goo-shade:#00000047] [&.header-goo]:data-[toward=down]:[--step:38px] [&_.goo-blobs]:[filter:url(#goo-filter)_drop-shadow(0_0_1px_var(--goo-edge))_drop-shadow(0_4px_8px_var(--goo-shade))] [&_button_svg]:w-4 [&_button_svg]:h-4 [&_button:is(:hover,_:focus-visible)]:bg-(color:--bar-hover) [&&.header-goo]:[&_button:active]:bg-(color:--bar-press)";
 
 /** Alone on the page, where there is nothing to list yet, as the kit has it (packages/ui/src/kit/kit.css .alone): a quiet line in the middle, and under it the one button that makes the first. */
 export const alone = "alone grid place-content-center justify-items-center gap-3 min-h-60 p-6 text-kit-ink-2 text-center [&>p]:m-0";
@@ -52,7 +60,7 @@ export const newAppHead = "new-app-head flex items-center gap-2 m-0 text-[length
 
 export const homeGridCells = "home-grid [--icon:64px] grid-cols-[repeat(auto-fill,minmax(calc(var(--icon)_+_40px),1fr))] [grid-auto-rows:calc(var(--icon)_+_62px)] gap-1 w-full max-w-180 mx-auto [.home-grid>&]:contents [&&.home-grid]:empty:hidden [&>li[data-widget]]:col-[span_2] [&>li[data-widget]]:row-[span_2] [&&.home-grid]:[&>li[data-widget='medium']]:col-[span_4] [&&.home-grid.home-grid]:[&>li[data-widget='large']]:col-[span_4] [&&.home-grid]:[&>li[data-widget='large']]:row-[span_4] max-sm:[--icon:60px] max-sm:grid-cols-4";
 
-export const appGrid = "app-grid [&>li:is([data-id='files'],_[data-id='store'],_[data-id='developer'],_[data-id='settings'],_.dock-end)_.icon-tile:not(.monogram)]:rounded-none [&>li:is([data-id='files'],_[data-id='store'],_[data-id='developer'],_[data-id='settings'],_.dock-end)_.icon-tile_img]:object-contain list-none m-0 p-0 grid [&>li.is-dragging]:opacity-35 [&>li.is-lifted_.icon-tile]:[transform:scale(1.08)] max-sm:gap-[24px_4px]";
+export const appGrid = "app-grid [&>li:is([data-id='files'],_[data-id='store'],_[data-id='developer'],_[data-id='settings'],_.dock-end:not(.is-app))_.icon-tile:not(.monogram)]:rounded-none [&>li:is([data-id='files'],_[data-id='store'],_[data-id='developer'],_[data-id='settings'],_.dock-end:not(.is-app))_.icon-tile_img]:object-contain list-none m-0 p-0 grid [&>li.is-dragging]:opacity-35 [&>li.is-lifted_.icon-tile]:[transform:scale(1.08)] max-sm:gap-[24px_4px]";
 
 export const iconTile = "icon-tile w-[var(--icon,72px)] h-[var(--icon,72px)] shrink-0 grid place-items-center overflow-hidden rounded-[22%] relative [&_img]:w-full [&_img]:h-full [&_img]:object-cover";
 
@@ -86,8 +94,6 @@ export const newApp = "new-app [--start-ground:#e9e7e8] [--start-edge:#ebebeb] [
 
 export const monogramTile = "monogram bg-[oklch(0.62_0.11_var(--hue))] text-white text-[length:calc(var(--icon,72px)_*_0.42)] font-book tracking-[-0.02em]";
 
-export const chatShimmer = "chat-shimmer inline-block text-ink-subtle [background:linear-gradient(90deg,var(--ink-subtle)_42%,var(--ink)_50%,var(--ink-subtle)_58%)_100%_0_/_300%_100%_no-repeat] [-webkit-background-clip:text] [background-clip:text] [-webkit-text-fill-color:transparent] [animation:chat-shimmer_2s_linear_infinite] [.chat-thinking_&]:[animation:chat-shimmer_2s_linear_infinite,chat-thinking-in_350ms_cubic-bezier(0.22,1,0.36,1)_both] motion-reduce:[animation:none]! [&.chat-shimmer]:motion-reduce:[.chat-thinking_&]:[animation:none]!";
-
 export const appFieldError = "app-field-error [.create-app-name+&]:ml-15 mt-1.5 mx-3.5 mb-0 text-ui leading-ui text-danger [animation:field-error-in_150ms_ease-out] motion-reduce:[animation:none]!";
 
 export const panelTitle = "panel-title min-w-0 py-0 px-1 font-book overflow-hidden text-ellipsis whitespace-nowrap";
@@ -104,6 +110,7 @@ export const pageWait = "page-wait flex-1 min-w-0";
 
 export const activeLook = "active [&:is(.home-tab,_.app-tab)]:bg-selected [.app-host.active_&]:visible";
 
+export const agentsHint = "agents-hint mt-1 mx-0 mb-2 text-muted-foreground text-ui";
 export const agentsError = "agents-error text-danger text-ui";
 
 export const agentsEmpty = "agents-empty mt-1 mx-0 mb-2 text-muted-foreground text-ui [.agents-tools_&]:mt-0 [.agents-tools_&]:mx-0 [.agents-tools_&]:mb-1";

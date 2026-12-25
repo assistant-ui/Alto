@@ -77,6 +77,8 @@ Anything else is refused at `start`, before altod serves.
   (`@assistant-ui/pinboard/sandbox`) is a Node process the kernel walls in:
   - Its own folder holds its SQLite and is the only one it can touch.
   - `ctx.storage.sql.exec(query, ...values)` takes one value per SQLite parameter slot. Pass `null` for SQL `NULL`.
+    `undefined` is `NULL` too. Strings, numbers and bytes keep their type. As in workerd, any other value is stored
+    as its text (`true` as `'true'`), and a BigInt or a Symbol fails. For a flag, pass 1 or 0.
     Repeated names share a slot, and `?3` uses the third value. Only the last statement can take parameters.
     Missing or extra values stop that statement before it runs. Earlier statements may already have run.
   - SQL cursors return integers as JavaScript numbers, as in workerd. Values outside the safe range
@@ -93,9 +95,16 @@ Anything else is refused at `start`, before altod serves.
     order. Use `start` (inclusive) or `startAfter` (exclusive) for the lower bound and `end` (exclusive) for the
     upper bound. `reverse: true` visits the highest keys first, and `limit` caps the number of pairs returned.
     Finish consuming the iterator before starting another scan.
+  - `ctx.storage.kv` keys are text, as in the cloud: `kv.put(7, value)` saves under `"7"`. altod used to save
+    a whole number under `"7.0"`, `true` under `"1"` and `false` under `"0"`. A file that has such keys keeps them, and
+    `kv.get("7.0")` reads one.
+  - An app must not drop or change the `_cf_KV` table, where `ctx.storage.kv` lives. The cloud refuses such SQL, but
+    altod runs it. After a drop, the kv data is gone and each kv call fails until the file's box starts again. An app
+    that resets itself by dropping every table in `sqlite_master` must skip names that start with `_cf_`.
   - It has no sockets, and its `fetch()` goes through altod, which sends only https to hosts the app's
     `alto.network` lists. Every address must be public, and altod connects only to
-    addresses it checked. It asks the machine's DNS servers for them and doesn't read `/etc/hosts`.
+    addresses it checked. It asks the machine's DNS servers for them and doesn't read `/etc/hosts`. A redirect to
+    another origin keeps only harmless headers, no cookies or keys, as in the cloud (`packages/sdk/README.md` lists them).
     For `Content-Encoding: gzip` or `Content-Encoding: br`, the box reads the decoded body and sees the original
     headers. The box's response limit applies to the decoded bytes.
   - It has memory and time limits. A box that crashes or passes a limit is started again on the next call.
@@ -181,12 +190,13 @@ agents use such a tool.
 
 ### Recovering an upgrade
 
-An app can finish `onUpgrade` before altod can record the build in `altod.sqlite`. To keep a retry from repeating
-the app's writes, altod saves the completed build in the file's own host-side `host.sqlite` first. If recording
+The build a file's data is from is noted in the file's own host-side `host.sqlite`, and `altod.sqlite` has it too. An app
+can finish `onUpgrade` before altod can record the build in `altod.sqlite`, so the note is written first. If recording
 it in `altod.sqlite` fails, the call fails. Fix the storage error and retry. Even after a restart, the next call
-finishes recording that build before it reaches the app or upgrades to a newer build.
+finishes recording that build before it reaches the app or upgrades to a newer build, and doesn't repeat the app's writes.
 
-If the hook throws, the call fails with `upgrade-failed` and the next attempt runs the hook again. The app's writes
+If the hook throws, the call fails with `upgrade-failed` and the next attempt runs the hook again. For an update that
+ran out of room, start altod with a higher `--storage-mb` first. The app's writes
 and the host's record are separate commits. If the host stops after an app write but before saving completion in
 `host.sqlite`, or that save itself fails, the hook can run again. Write hooks so repeating a step is safe.
 
@@ -230,8 +240,40 @@ next read. If you replace or delete the attachment while the stream still needs 
 If a part is missing or the byte count differs from `size`, the stream fails even if it has already returned
 some bytes. The remaining parts stay on disk. Restore the missing or damaged parts and call `blobs.get(key)` again.
 
-**Back up and restore each file's `host.sqlite` and `blobs/` together with altod stopped.** `host.sqlite` also holds
-the file's schedules: one that was pending in the backup is pending again, and runs at the next start if it is past due.
+**To back up a host, stop altod and copy its whole data folder (`--data`). To restore it, stop altod and put the copy in
+the folder's place.** Each part holds what no other does:
+
+- `altod.sqlite` (`apposd.sqlite` in an older folder): the owner, the sign-ins, the list of files and the builds' records.
+- `boxes/<id>/`: what the app saved in the file, in `liveworker.sqlite`.
+- `host/<id>/`: `host.sqlite` (the file's schedules, its attachments' index and which build its data is from),
+  `blobs/` (the attachments' bytes) and `seal-key`, without which the app can't read what it sealed. Restore
+  `host.sqlite` and `blobs/` together, from the same copy. A schedule that was pending in the backup is pending again,
+  and runs at the next start if it is past due.
+- `builds/`: the apps' code. Without it, a file opens again once a shell sends its build, or a newer one.
+
+If a file has run and its `liveworker.sqlite`, `host.sqlite` or `seal-key` is gone, empty or not a regular file, altod doesn't
+open it, and makes nothing in its place: its calls get `data-missing` (409), its schedules wait, and the log names what
+is missing.
+
+**Stop altod before you restore any of this**, also for a file it doesn't open. Then replace the file's whole folders,
+`boxes/<id>/` and `host/<id>/`, not single files in them: SQLite keeps an unfinished write beside a database, in
+`-journal`, or recent writes in `-wal` and `-shm`, and an old one left there is written into the restored database and can
+damage it.
+
+A file's two folders say which build of the app its data is from. With folders from before an update, the next call runs
+that update's `onUpgrade` on them again. With folders from a newer build than the file is on, altod moves the file to that
+build, or, where it doesn't have it, answers `build-gone` (409) until an Alto that runs that build sends it: an older build
+never runs on them. Folders copied from another altod work the same way. Take both folders from the same copy. After
+running an older altod on this data folder, start the new one once before you copy a file's folders: the older one doesn't
+note its updates in them.
+
+A copy made by an altod from before December 25, 2026 doesn't say which build it is from. After you update such an
+altod, start the new one once, with the files' data in place, before you put folders from an older copy back. Until
+then, and for a file that never ran, altod can't tell that they are older, and the app's newer code runs on data it
+never updated. After it, a file with such folders doesn't open (`data-unknown`, 409): restore the whole data folder of
+that copy instead. To bring back only the one file, start altod on that whole folder once, stop it, and take the file's
+folders from there. Either way, that start runs every schedule in the copy that is past due, for all its files, so what
+those do outside altod, such as sending a message, can happen a second time.
 
 When restoring an older backup, a complete attachment can be read even if another attachment is missing parts.
 Restore the missing parts to their original folder and restart altod. The next attachment read migrates the recovered bytes.
@@ -326,6 +368,26 @@ port an app's page can't get its token and says the host can't be reached.
   }
   ```
 
+  nginx needs a certificate from elsewhere, such as certbot, whose paths these are. `/etc/nginx/conf.d/altod.conf`:
+
+  ```nginx
+  server {
+    listen 443 ssl http2;      # without http2, a browser's seventh live page waits for another to close
+    server_name altod.example.com;
+    ssl_certificate /etc/letsencrypt/live/altod.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/altod.example.com/privkey.pem;
+    client_max_body_size 32m;  # the largest app build; nginx's own limit is 1 MB
+    location / {
+      proxy_pass http://127.0.0.1:8787;
+      proxy_http_version 1.1;  # or an answer cut short looks whole
+      proxy_read_timeout 1h;   # or a stream quiet for 60 seconds is cut
+    }
+  }
+  ```
+
+  Live updates need no setting: altod's answers from a file tell nginx not to hold them back (`X-Accel-Buffering: no`).
+  With either proxy, start altod with the name:
+
   ```sh
   node packages/altod/src/cli.ts start --origin https://altod.example.com --always-on
   ```
@@ -334,7 +396,8 @@ port an app's page can't get its token and says the host can't be reached.
   [Security model](#security-model)).
 
 altod answers as `--origin`, whatever address the proxy reached it at, so the proxy needs no extra headers. That's
-been run behind `tailscale serve`; Caddy hasn't been tried.
+been run behind `tailscale serve`, and behind Caddy 2.6.2 and nginx 1.24.0 with a self-signed certificate, not yet one
+from Let's Encrypt.
 
 ### 5. Keep it running
 
@@ -357,7 +420,7 @@ out and after a reboot. `journalctl --user -u altod` shows its log.
 
 ### Size it to the machine
 
-Each running file is a Node process of its own, held under `--box-memory-mb` (256), and at most `--max-boxes` (32)
+Each running file is a Node process of its own, held under `--box-memory-mb` (384), and at most `--max-boxes` (32)
 run at once. On a small VM, pick `--max-boxes` so the two multiplied fit in its memory beside altod itself: on a
 2 GB VM, `--max-boxes 4`. When every slot is taken and another file is called, the file that has been idle longest,
 with no call and no open stream, gives up its slot. The call waits for that box to be gone, then starts its own. The
@@ -418,7 +481,7 @@ Run `node packages/altod/src/cli.ts help` (or `--help`, `-h`) to list the comman
   reach it from the browser. Leave it off for a public address.
 - `--listen` (127.0.0.1) and `--port` (8787): where it listens. For `--port`, enter a number from 1 to 65535 using
   only decimal digits. Keep it on 127.0.0.1 behind a proxy on the same machine.
-- `--box-memory-mb` (256) limits each box's resident memory, and `--call-ms` (30000) how long a box can take to load
+- `--box-memory-mb` (384) limits each box's resident memory, and `--call-ms` (30000) how long a box can take to load
   the app or answer a call. Pinboard's sandbox sets what they may be. `start` runs an empty box with them first, and
   won't serve if the sandbox refuses them or the box can't load and answer within them, saying why.
 - `--max-boxes` (32): how many files run at once.
@@ -458,12 +521,15 @@ address: Alto refuses a host whose sign-in names another one, so `127.0.0.1:8787
 Signing an agent out ends nothing else. A sign-in on altod's own pages isn't tied to a device, so signing any shell out
 (here, or by removing the account in Alto) also ends every one of those and every app token cookie made from them: a
 lost laptop's apps get no new token. Your other devices stay signed in; their apps ask for the password once more.
+A sign-in on altod's own pages, and the app tokens it gives, also ends after 14 days without use, and 90 days after it
+began in any case.
 `altod passwd` changes the password and signs every shell and every agent out as well. altod's status page (`/`) signs
 you out of its pages.
 
 `SIGTERM` (what `systemctl --user stop` and `launchctl bootout` send) stops accepting connections and gives active
-responses up to `--call-ms`, at most 10 seconds, to finish. It then disconnects any streams still open, stops every box
-and keeps every file.
+responses up to `--call-ms`, at most 5 seconds, to finish. It then disconnects any streams and uploads still open, stops
+every box and keeps every file. A stop takes at most 8 seconds: what still runs then, such as a long `onUpgrade`, is cut
+off as in a crash.
 
 The shell lists file changes to the minute. The host owns each box's folder and may read it: when a box call ends,
 altod reads the change counter in the header of the box's SQLite (`boxes/<id>/liveworker.sqlite`), which SQLite
@@ -495,11 +561,14 @@ A file shown inside another app (a widget on Alto's Home, `alto.embedFile`) is r
 role. On the page's own calls it is `@alto-os/sdk` in that page that sends it, as with Alto's cloud, so it keeps the app
 around the file from changing it, not the file's own app.
 
-The token stays with the host: a file's `fetch()` and `onMcp()` never see `authorization` or `dpop`, and an app's answer
-can't set `x-alto-*` headers. What an app writes (its log, its errors, its pages' error reports), a shell's address and
-what a device calls itself reach your terminal with control characters shown as escapes, so they can't write your
-clipboard or forge a log line. altod logs at most 256 KB in 5 minutes (76 MB a day) of what each file's app prints, and
-as much of each app's page errors, then says how many more lines it left out.
+The token stays with the host: a file's `fetch()` and `onMcp()` never see `authorization` or `dpop`. Nor do they see the
+headers common proxies add about who is calling, such as your IP address (`X-Forwarded-For`) or the login, name and
+photo `tailscale serve` sends. An app's answer can't set `x-alto-*` headers. What an app writes (its log, its errors, its
+pages' error reports), a shell's address and what a device calls itself reach your terminal with control characters
+shown as escapes, so they can't write your clipboard or forge a log line. altod logs at most 256 KB in 5 minutes (76 MB
+a day) of what each file's app prints and its failed streams' errors, as much of why each file's schedules failed, and
+as much of each app's page errors, then says how many more lines it left out. A line of any of these is cut at 16384
+characters.
 
 Known limits:
 

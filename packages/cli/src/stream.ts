@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/stream.ts at 97f774fcbfadc363c1ca5bfca78eac7608db4103: change it there, then pnpm -C packages/cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/stream.ts at 67a5e37a013e565fe6685d819126d3165e07e692: change it there, then pnpm -C packages/cli sync:board.
 /**
  * `board stream`: the events lane of every attached board as lines an agent follows. The board plugin's monitor runs it
  * for the whole of a Claude Code session (`board codex` for a Codex one); an agent starts one itself only as `board connect` says (its Monitor on `board stream --for 29m`, connect.ts).
@@ -277,7 +277,7 @@ export async function stream(
     copy?: boolean;
     /**
      * The session whose own stream this is, for its restarts (the Alto CLI's, replay.ts, assistant-ui/alto packages/cli
-     * section 7): it keeps the lines it prints; one that starts again after another ran in the session prints the old
+     * README, "Restarts"): it keeps the lines it prints; one that starts again after another ran in the session prints the old
      * one's last lines first ([replay]), then what came while it was down (missed, or a recap past MISSED_MAX), then
      * what waits, every start.
      */
@@ -443,12 +443,13 @@ export async function stream(
                   // Each as the lane's row would be briefed, ahead of what this read replays; the rest counted in one line.
                   // Checked as an event heard now (AUI-465): its signature within a day by this machine's clock, and the
                   // same words handed over before (an earlier session's) said to be a repeat.
-                  const waiting = (start.open ?? []).filter((row) => !saidMissed.has(rowId(row) ?? ""));
+                  const waiting = (start.open ?? []).filter((row) => inbox || !saidMissed.has(rowId(row as BoardEvent) ?? ""));
                   const rows = waiting.slice(0, budget);
                   budget -= rows.length;
-                  for (const row of rows) {
-                    if (inbox) pending.push(placements.briefOf(row as unknown as InboxLaneEvent, board.client as InboxClient) as Promise<Brief | undefined>);
+                  for (const given of rows) {
+                    if (inbox) pending.push(placements.briefOf(given as InboxLaneEvent, board.client as InboxClient) as Promise<Brief | undefined>);
                     else {
+                      const row = given as BoardEvent;
                       replies.seen(row);
                       pending.push(Promise.all([namesFor(row, attempt.signal), replies.context(row)]).then(([names, context]) => brief(row, board.prefix, names, context)));
                     }
@@ -459,25 +460,31 @@ export async function stream(
                   timer ??= setTimeout(flush, DEBOUNCE_MS);
                 }
               },
-              onEvent: (event) => {
+              onPlace: (place) => {
+                from = typeof from === "number" ? Math.max(from, place) : place;
+                if (options.json) return;
+                reached.set(board.prefix, { seq: from, key });
+                timer ??= setTimeout(flush, DEBOUNCE_MS);
+              },
+              onEvent: (row, place = row.seq) => {
                 // The highest seq heard: a row that came late (below one heard already) never moves the position back.
-                const seq = typeof from === "number" ? Math.max(from, event.seq) : event.seq;
+                const seq = typeof from === "number" ? Math.max(from, place) : place;
                 from = seq;
                 // A ping (board ping) is for the reader that keeps its own position (--json): an agent's lines leave it out.
-                if (!options.json && event.type === PING) {
+                if (!options.json && row.type === PING) {
                   reached.set(board.prefix, { seq, key });
                   timer ??= setTimeout(flush, DEBOUNCE_MS);
                   return;
                 }
                 if (inbox) {
-                  const lane = event as unknown as InboxLaneEvent;
+                  const lane = row as InboxLaneEvent;
                   placements.saw(lane);
                   // A follow-up of an entry placed before this stream started: where that one went is read once.
                   const said = placements.briefOf(lane, board.client as InboxClient);
                   if (options.json) {
                     queue(async () => {
                       const brief = await said;
-                      if (brief) write(JSON.stringify({ kind: "event", board: board.prefix, seq: event.seq, event, brief }));
+                      if (brief) write(JSON.stringify({ kind: "event", board: board.prefix, seq: lane.seq, event: lane, brief }));
                     });
                     return;
                   }
@@ -486,6 +493,7 @@ export async function stream(
                   timer ??= setTimeout(flush, DEBOUNCE_MS);
                   return;
                 }
+                const event = row as BoardEvent;
                 replies.seen(event);
                 const made = Promise.all([namesFor(event, attempt.signal), replies.context(event)]).then(([names, context]) => brief(event, board.prefix, names, context));
                 if (options.json) {

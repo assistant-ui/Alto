@@ -19,9 +19,10 @@ import {
 } from "../lib/apps";
 import { FILE_RESTORED, launch, launchLinks, openSettings, sandboxOrigin, type AccessProblem, type OpenTiming } from "../lib/sandbox";
 import { primeSalt, runsOn } from "../lib/origins";
-import { focusFrame } from "../lib/frame-focus";
+import { focusFrame, opening } from "../lib/frame-focus";
 import { APPS, LIVE_FILES, META, transaction } from "../lib/db";
-import { hasFile, loadAccount, ownCloudTree, useAccount, type Account } from "../lib/cloud";
+import { loadAccount, useAccount, type Account } from "../lib/cloud";
+import { followEntry } from "../lib/drive-entry";
 import { signIn } from "../lib/sign-in";
 import { CLOUD, parseLiveWorkerId } from "../lib/live-workers/model";
 import {
@@ -40,6 +41,7 @@ import {
   setTabBadge,
   setTabInfo,
   setTabPath,
+  setTabSelection,
   syncVisibleTabs,
   takeStartPath,
   useAwakeTabs,
@@ -57,19 +59,20 @@ import { takeStoreBoot } from "../lib/store-boot";
 import { opened, openingPath, ready, useOpenings } from "../lib/opening";
 import { PageSkeleton } from "../components/SkeletonReveal";
 import { getLiveFile, isAppItself, liveFileTitle, listLiveFiles, onLiveFilesChanged, removeAppConfirm, updateLiveFile, type LiveFile } from "../lib/live-files";
-import { isBuiltinId, isStartId, isStoreId, startId } from "../lib/tab-ids";
+import { isBuiltinId, isStartId, startId } from "../lib/tab-ids";
 import { forgetAiNotNow, frameAllowFor, grantsOf, onPermissionsChanged, requestPermission, withFileNetwork, type Grants } from "../lib/permissions";
 import { fileOnLocalNetwork } from "../lib/live-workers/saved-hosts";
 import { appUrl, cleanAppPath, moveFor, pageAt, pageStep } from "../lib/app-url";
 import { ErrorBoundary, errorText } from "../components/ErrorBoundary";
 import { StartPane } from "../start/StartPane";
-import { StorePane } from "../store/StorePane";
 import { ConfirmDialog } from "../components/HomeSheets";
 import { ForkButton } from "../components/ForkButton";
 import { Button, ghostButton } from "../components/Button";
 import { accountNeeded } from "../lib/picker";
 import { Icon } from "../components/Icon";
 import { background } from "../lib/stale-chunks";
+import { OpenedBar } from "../components/OpenedBar";
+import { useBrought } from "../lib/brought";
 import { appLoading, appMessage, activeLook, appFrame, appPane } from "../components/looks";
 
 /** Reads a live file, its installed app, permissions and salt in one readonly IndexedDB transaction. */
@@ -148,7 +151,7 @@ function TabRoute({ id }: { id?: string }) {
 
 /** File `id` showed (its tab selected, or beside in the side window): Home's recent files and opening its app come back to it. */
 export function markOpened(id: string) {
-  // Built-in tabs (the App Store, start pages) are not live files.
+  // Built-in tabs (start pages) are not live files.
   if (isBuiltinId(id)) return;
   void getLiveFile(id).then((g) => {
     if (g) void updateLiveFile(g.id, { openedAt: Date.now() });
@@ -179,6 +182,8 @@ function tabInfoOf(
     ...(liveFile && !isAppItself(shown, liveFile, all) && { file: { bundleId: shown.bundleId, name: shown.name, extension: shown.extension } }),
     error: extra?.error ?? undefined,
     dev: isDevBuild(shown),
+    app: { did: shown.bundleId, name: shown.name },
+    fileTitle: liveFile?.title,
     title: [
       name,
       publisher,
@@ -304,9 +309,11 @@ export function AppHost({ side }: { side?: string }) {
 
   return (
     // Open apps. Always mounted, so app frames survive navigation; hidden unless the route is an app tab. Inactive
-    // frames keep their size, so their scroll positions survive too.
-    <div className={`app-host absolute top-[calc(var(--header-h)_-_1px)] right-[max(8px,var(--safe-right))] bottom-[max(8px,var(--safe-bottom))] left-[max(8px,var(--safe-left))] border border-(color:--chrome-border) rounded-lg bg-background [box-shadow:var(--chrome-shadow)] invisible pointer-events-none max-desk:top-[var(--header-h)] max-desk:right-0 max-desk:bottom-0 max-desk:left-0 [&.app-host]:max-desk:border-0 max-desk:rounded-none max-desk:shadow-none ${active ? " active [&:is(.home-tab,_.app-tab)]:bg-selected [&.active]:visible [&.active]:pointer-events-auto" : ""}`} aria-hidden={active ? undefined : true}>
-      <div className="app-host-inner absolute inset-px border border-(color:--chrome-inner-border) rounded-[calc(var(--radius-lg)_-_2px)] overflow-hidden bg-background max-desk:inset-0 [&.app-host-inner]:max-desk:border-0 max-desk:rounded-none">
+    // frames keep their size, so their scroll positions survive too. They fill what is under the header, edge to edge:
+    // the header's line is all there is between (Layout.tsx).
+    <div className={`app-host absolute top-[var(--header-h)] right-[var(--safe-right)] bottom-0 left-[var(--safe-left)] bg-background invisible pointer-events-none ${active ? " active [&:is(.home-tab,_.app-tab)]:bg-selected [&.active]:visible [&.active]:pointer-events-auto" : ""}`} aria-hidden={active ? undefined : true}>
+      {/* Clear of the sides already, so what is in it counts them as nothing. */}
+      <div className="app-host-inner [--safe-left:0px] [--safe-right:0px] absolute inset-0 overflow-hidden bg-background">
         {mounted.map((id) => (
           <TabPane key={id} id={id} active={id === active || id === side} side={id === side} behind={openingSet.has(id)} />
         ))}
@@ -380,9 +387,7 @@ export function TabPane(props: PaneProps) {
 }
 
 function Pane({ id, active, side, behind }: PaneProps) {
-  return isStoreId(id) ? (
-    <StorePane id={id} active={active} side={side} />
-  ) : isStartId(id) ? (
+  return isStartId(id) ? (
     <StartPane id={id} active={active} side={side} />
   ) : (
     <AppPane id={id} active={active} side={side} behind={behind} />
@@ -470,7 +475,9 @@ function AppPane({ id, active, side, behind }: PaneProps) {
   // An app that lists "notifications" in alto.apis is asked, as it comes into view, whether its notices may reach the
   // person's devices (src/lib/push.ts): signed in only, and only while there's no answer (requestPermission). It runs
   // meanwhile.
-  const notifies = !!app?.apis?.includes("notifications");
+  // One only opened, not added, sends none, so it isn't asked about.
+  const brought = useBrought(id);
+  const notifies = !!app && !app.brought && !!app.apis?.includes("notifications");
   useEffect(() => {
     if (inSight && notifies && app) void background(requestPermission(app, "notifications"));
     // Per signer and each time it comes into view.
@@ -756,6 +763,7 @@ function AppPane({ id, active, side, behind }: PaneProps) {
           } else showInUrl(id, at.current, navigateNow.current, step);
         },
         onBadge: (count) => setTabBadge(id, count),
+        onSelection: (selection) => setTabSelection(id, selection),
         // The new frame's allow is read as it loads: the grants first, as they are now.
         // The build too, as it is now: its origin no longer opens the one before.
         onRestart: () =>
@@ -823,7 +831,10 @@ function AppPane({ id, active, side, behind }: PaneProps) {
     if (settled) return ready(id);
   }, [id, settled, behind]);
 
-  // The app the route shows takes the keyboard once it's there.
+  // The app the route shows takes the keyboard once it's there (frame-focus.ts).
+  useEffect(() => {
+    if (routed) opening();
+  }, [routed]);
   useEffect(() => {
     if (routed && loaded && !error && !covered && frame.current) focusFrame(frame.current);
   }, [routed, loaded, error, covered]);
@@ -854,28 +865,36 @@ function AppPane({ id, active, side, behind }: PaneProps) {
   // app's, by that update's name and icon.
   const shown = app ?? installed;
   const verified = identity ?? shown?.sandbox?.identity;
-  // A cloud file's tab shows its own address (src/lib/file-addresses.ts), once the cloud names it.
+  // A cloud file's tab shows its own name and address (src/lib/file-addresses.ts), once the cloud says them.
   const actor = liveFile?.actor;
   const extension = shown?.extension;
   useEffect(() => {
     if (!actor || parseLiveWorkerId(actor)?.host !== CLOUD) return;
-    let dead = false;
-    void ownCloudTree(hasFile(actor)).then(({ files }) => {
-      const file = files.find((f) => f.id === actor);
-      // Someone else's file goes by its owner's name for it, now and after they rename it, in its tab and wherever else it shows.
-      if (file?.title)
-        void getLiveFile(id).then((g) => {
-          if (g && (file.role === "owner" ? !g.title : g.title !== file.title)) void updateLiveFile(id, { title: file.title });
-        });
-      const path = file?.path;
-      if (dead || !path) return;
-      const shownPath = extension && !path.toLowerCase().endsWith(`.${extension.toLowerCase()}`) ? `${path}.${extension}` : path;
-      setFileAddress(id, { path, shown: shownPath });
-      showInUrl(id, at.current, navigateNow.current, { push: false, state: atState.current });
+    /** Its name when last read: only another one than that is news. */
+    let last: string | undefined;
+    const entry = followEntry(actor, () => {
+      const before = getLiveFile(id);
+      return (file) => {
+        if (!file) return;
+        const { title: name, path } = file;
+        // A file goes by its owner's name for it, now and after they rename it anywhere, in its tab and wherever else it shows.
+        // One of the person's own that was named here since the listing was asked for keeps that newer name.
+        if (name) {
+          const news = name !== last;
+          last = name;
+          void Promise.all([getLiveFile(id), before]).then(([g, was]) => {
+            const theirs = file.role !== "owner";
+            const title = theirs || !g?.title || (news && g.title === was?.title) ? name : g.title;
+            if (g && (g.title !== title || !!g.theirs !== theirs)) void updateLiveFile(id, { title, theirs });
+          });
+        }
+        if (!path) return;
+        const shownPath = extension && !path.toLowerCase().endsWith(`.${extension.toLowerCase()}`) ? `${path}.${extension}` : path;
+        setFileAddress(id, { path, shown: shownPath });
+        showInUrl(id, at.current, navigateNow.current, { push: false, state: atState.current });
+      };
     });
-    return () => {
-      dead = true;
-    };
+    return entry.stop;
   }, [id, actor, extension]);
   useEffect(() => {
     if (!shown) return;
@@ -896,6 +915,7 @@ function AppPane({ id, active, side, behind }: PaneProps) {
       data-app-id={id}
       inert={!active}
     >
+      {brought && !brought.brought!.quiet && <OpenedBar app={brought} verifiedId={identity?.id} />}
       {app === null ? (
         <div className={appMessage}>
           <p>This file is no longer here.</p>

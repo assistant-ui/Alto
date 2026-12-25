@@ -7,7 +7,7 @@ import { Popover, PopoverContent } from "./popover"
  * A chip's hover preview (a pull request, an issue, a board item, a wiki page): the chip is the child, and `content` is
  * what it previews. It opens on hover with a mouse and on keyboard focus, after a short wait, and closes a little after
  * the pointer or focus leaves (the pointer can cross into the preview). On a touch screen the first tap previews and a
- * second follows the chip; with `tapOpens` (a task's pill: Simon, Nov 25, a tap opens its thread at once) a tap follows
+ * second follows the chip; with `pressShows` (a button whose preview says how its press went) any press does both; with `tapOpens` (a task's pill: Simon, Nov 25, a tap opens its thread at once) a tap follows
  * it and a long press previews. Escape or a click elsewhere closes it. Focus stays on the chip, which names the preview
  * as its description while it's open. `content` is drawn only while it's open, so whatever it fetches is asked on the
  * first hover. It moves as the popover does, and not at all for reduced motion. The popover itself mounts the first
@@ -24,6 +24,8 @@ function HoverPreview({
   label,
   content,
   tapOpens = false,
+  pressShows = false,
+  className,
   children,
 }: {
   /** The preview's name, for screen readers ("Pull request owner/repo#1"). */
@@ -31,6 +33,10 @@ function HoverPreview({
   content: React.ReactNode
   /** A tap follows the chip; a long press previews. */
   tapOpens?: boolean
+  /** A press does what the chip does, and previews too. */
+  pressShows?: boolean
+  /** The preview's own. */
+  className?: string
   /** The chip: one element that takes a ref (a link or a button), with its own onClick. */
   children: React.ReactElement
 }) {
@@ -84,6 +90,7 @@ function HoverPreview({
         onClickCapture={(e) => {
           const { touch, wasOpen, held } = pointer.current
           pointer.current = { touch: false, wasOpen: false, held: false }
+          if (pressShows) return show()
           const previews = touch && (tapOpens ? held : !wasOpen)
           if (!previews) return
           e.preventDefault()
@@ -106,14 +113,17 @@ function HoverPreview({
             id={id}
             role="tooltip"
             aria-label={label}
+            container={chip.current?.closest("dialog")}
             side="bottom"
             onOpenAutoFocus={(e) => e.preventDefault()}
             onCloseAutoFocus={(e) => e.preventDefault()}
+            // A press that shows it doesn't put it away as one elsewhere does.
+            onInteractOutside={(e) => pressShows && chip.current?.contains(e.target as Node) && e.preventDefault()}
             onPointerEnter={(e) => mouse(e) && clearTimeout(timer.current)}
             onPointerLeave={(e) => mouse(e) && later(false, CLOSE_MS)}
             // React carries a click through the portal to the chip's parents; it stays in the preview.
             onClick={(e) => e.stopPropagation()}
-            className="w-80 p-3 text-13/5"
+            className={cn("w-80 p-3 text-13/5", className)}
           >
             {content}
           </PopoverContent>

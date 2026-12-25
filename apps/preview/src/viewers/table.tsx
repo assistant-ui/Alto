@@ -51,8 +51,7 @@ export function parse(text: string, by: string): string[][] {
 }
 
 /** Which mark parts the cells: the one the first line has most of. */
-function separatorOf(name: string, text: string): string {
-  if (extensionOf(name) === "tsv") return "\t";
+function separatorOf(text: string): string {
   const line = text.slice(0, text.search(/[\r\n]|$/));
   return [",", ";", "\t", "|"].map((by) => ({ by, n: line.split(by).length })).sort((a, b) => b.n - a.n)[0]!.by;
 }
@@ -69,8 +68,9 @@ function order(a: string, b: string, down: boolean): number {
 }
 
 export default function Table(props: ViewerProps) {
-  const { reader, onReady, onFail } = props;
-  const blob = useWhole(props);
+  const { name, onReady, onFail } = props;
+  const blob = useWhole(props, { bytes: MOST, why: "This table is too long to show here." });
+  const tsv = extensionOf(name) === "tsv";
   const [rows, setRows] = useState<string[][]>();
   const [sort, setSort] = useState<{ column: number; down: boolean }>();
   const [picked, setPicked] = useState<{ row: string[]; column: number }>();
@@ -81,17 +81,16 @@ export default function Table(props: ViewerProps) {
 
   useEffect(() => {
     if (!blob) return;
-    if (blob.size > MOST) return tell.current.onFail("This table is too long to show here.");
     let here = true;
     void blob.text().then((text) => {
       if (!here) return;
-      const all = parse(text, separatorOf(reader.original.name, text));
+      const all = parse(text, tsv ? "\t" : separatorOf(text));
       if (!all.length) return tell.current.onFail("This table is empty.");
       setRows(all);
       tell.current.onReady();
     });
     return () => void (here = false);
-  }, [blob, reader]);
+  }, [blob, tsv]);
 
   useLayoutEffect(() => {
     const self = scroller.current!;
@@ -126,7 +125,7 @@ export default function Table(props: ViewerProps) {
   const value = picked && (picked.row[picked.column] ?? "");
   return (
     <div className="table">
-      <div ref={scroller} className="table-scroll" tabIndex={0} role="table" aria-label={reader.original.name} aria-rowcount={body.length + 1} aria-colcount={columns.length}>
+      <div ref={scroller} className="table-scroll" tabIndex={0} role="table" aria-label={name} aria-rowcount={body.length + 1} aria-colcount={columns.length}>
         <div className="table-head" role="row" style={grid}>
           {columns.map((c, i) => {
             const on = sort?.column === i ? sort : undefined;

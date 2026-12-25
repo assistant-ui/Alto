@@ -44,7 +44,8 @@
 // GOOGLE_* for a fake Google, say. A check script can import startStub(app, { env }) instead, which
 // answers { url, close }, and `storage`, the LiveWorker's ctx.storage, for an app that has one (`kept()`: the second one's),
 // `access(event)`, which tells the LiveWorker someone's access changed as the platform does (its onAccess), and
-// `sessionEnded(event)`, that an agent session that had the file open ended (its onSessionEnded).
+// `sessionEnded(event)`, that an agent session that had the file open ended (its onSessionEnded), and `turnEnded(event)`,
+// that the agent of one it started ended a turn (its onTurnEnded).
 // Its `platform` adds to or replaces what the stub's platform gives the LiveWorker: `connections(ticket, op, input)`, say,
 // for a GitHub that answers as the request's x-alto-ticket names its caller (the page's come with none).
 import { existsSync, readFileSync } from "node:fs";
@@ -389,6 +390,7 @@ function ask<T>(type: string, data: Record<string, unknown> = {}, timeoutMs?: nu
     kept: () => kept().storage,
     access: (event) => worker.__altoAccess(event),
     sessionEnded: (event) => worker.__altoSessionEnded(event),
+    turnEnded: (event) => worker.__altoTurnEnded(event),
     close: async () => {
       detachWs();
       await server.close();
@@ -414,6 +416,7 @@ function stubShell(src, by, files) {
 <iframe class="app" src="${src.replace(/"/g, "&quot;")}"></iframe>
 <script type="module">
 import { serveEmbeds } from "/@fs${join(repo, "workers/dashboard/src/lib/embeds.ts")}";
+import { cleanText } from "/@fs${join(repo, "workers/dashboard/src/lib/shown-name.ts")}";
 import { fileToEmbed } from "/@fs${join(repo, "workers/dashboard/src/lib/embed-file.ts")}";
 const by = ${json(by)};
 const files = ${json(files)};
@@ -426,6 +429,7 @@ const shown = new Set();
 const embeds = serveEmbeds(frame, by, post, {
   find: async () => null,
   mount: () => () => {},
+  cleanText,
   report: (text) => console.warn("[stub shell]", text),
   async openFile(box, address, embed, { loaded, refuse }) {
     const url = files[address];

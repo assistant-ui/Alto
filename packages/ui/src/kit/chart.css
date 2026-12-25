@@ -115,6 +115,9 @@
 .activity-months > span {
   white-space: nowrap;
 }
+.activity-months > span:last-child:not(:first-child) {
+  justify-self: end;
+}
 .activity-grid {
   display: grid;
   grid-auto-columns: var(--activity-cell);

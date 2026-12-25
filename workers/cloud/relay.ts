@@ -22,13 +22,13 @@ import { RELAY_LIMITS } from "./relay-client";
 import { loggedAlarm } from "./alarm-error";
 import { randomId, timingSafeEqual } from "./b64";
 import { RelayQueue } from "./relay-queue.ts";
-import { isPlatformHeader } from "../dashboard/src/lib/cloud-headers";
+import { isPlatformHeader, isProxyHeader } from "../dashboard/src/lib/cloud-headers";
 import { readJson, readRequestCapped } from "./bodies";
 import { fail, json } from "./answers";
 
 
-/** Headers of the sender that reach the LiveWorker: its own, never credentials or anything the platform sets. */
-const DROPPED = /^(authorization|cookie|host|content-length|connection|cf-.*|x-forwarded-.*|x-real-ip)$/i;
+/** What of a sender's headers never reaches the LiveWorker, beside the platform's and a proxy's: credentials for this cloud, and what is about this connection. */
+const DROPPED = /^(authorization|cookie|host|content-length|connection)$/i;
 
 
 
@@ -121,7 +121,7 @@ export class HookRelay extends DurableObject {
     const n = rate?.minute === minute ? rate.n + 1 : 1;
     this.ctx.storage.kv.put("rate", { minute, n });
     if (n > RELAY_LIMITS.perMinute) return { status: 429, error: "rate-limited" };
-    if (!this.#queue.add(headers.filter(([k]) => !DROPPED.test(k) && !isPlatformHeader(k)), body)) return { status: 429, error: "backlog" };
+    if (!this.#queue.add(headers.filter(([k]) => !DROPPED.test(k) && !isPlatformHeader(k) && !isProxyHeader(k)), body)) return { status: 429, error: "backlog" };
     // Unpulled deliveries go after keepMs even if no sender comes again (alarm).
     await this.#arm();
     for (const wake of this.#waiters) wake();
@@ -216,7 +216,7 @@ export async function relayRoute(request: Request, path: string, user: string | 
   if (path === "/cli/relay") {
     if (request.method !== "POST") return fail("method", "POST.", 405);
     const id = randomId(16);
-    if (!(await exports.Workspace.getByName(user).relayMade(id))) return fail("quota", `An account has at most ${RELAY_LIMITS.perAccount} webhook relays; remove one first.`, 429);
+    if (!(await exports.Workspace.getByName(user).relayMade(id))) return fail("quota", `An account has at most ${RELAY_LIMITS.perAccount} webhook relays; remove one first.`, 507);
     const { key }: { key: string } = await stub(id).create(user, id);
     return json({ id, url: `${origin}/api/cloud/hook/relay/${id}/${key}`, pull: `${origin}/api/cloud/cli/relay/${id}/pull` }, 201);
   }

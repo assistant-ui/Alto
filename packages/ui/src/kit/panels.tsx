@@ -107,7 +107,7 @@ function useSnap(skip: RefObject<boolean>) {
       const panel = elementRef.current.querySelector(`:scope > [id="${id}"]`);
       if (!panel || was[id] === undefined) continue;
       panel.getAnimations().forEach((animation) => animation.cancel());
-      panel.animate([{ flexGrow: was[id] }, { flexGrow: layout[id]! }], { duration: DURATION, easing: EASE });
+      panel.animate([{ flexGrow: was[id] / 100 }, { flexGrow: layout[id]! / 100 }], { duration: DURATION, easing: EASE });
     }
   }
   return { elementRef, onLayoutChange };
@@ -135,6 +135,8 @@ export function Panels({ left, right, bottom, headers = {}, headerBorder = {}, g
   children: ReactNode;
 }) {
   const narrow = useNarrow();
+  /** Inside another Panels, whose keys are the same: they are for the one the focus is in, else the outer one. */
+  const inner = useContext(Control) !== null;
   const [open, setOpen] = useState({ left: true, right: false, bottom: false, ...defaultOpen });
   // Apart from `open`, so a sheet never comes up by itself as the window gets narrow.
   const [sheet, setSheet] = useState<"left" | "right">();
@@ -166,6 +168,9 @@ export function Panels({ left, right, bottom, headers = {}, headerBorder = {}, g
   const onKey = useRef<(e: KeyboardEvent) => void>(undefined);
   useEffect(() => {
     onKey.current = (e) => {
+      const mine = row.elementRef.current;
+      const focused = document.activeElement?.closest("[data-panels]");
+      if (e.defaultPrevented || (focused !== mine && (inner || (focused && mine?.contains(focused))))) return;
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
       // Some carry no key, such as the ones a browser sends as it fills in a form.
       const side = (Object.keys(SIDES) as Side[]).find((one) => has(one) && SIDES[one].key === e.key?.toLowerCase());
@@ -198,7 +203,7 @@ export function Panels({ left, right, bottom, headers = {}, headerBorder = {}, g
     );
   return (
     <Control value={control}>
-      <Group className={cx("panels", className)} data-animating={animating || undefined} {...row} onLayoutChanged={follow(narrow ? [] : ["left", "right"])}>
+      <Group className={cx("panels", className)} data-panels data-animating={animating || undefined} {...row} onLayoutChanged={follow(narrow ? [] : ["left", "right"])}>
         {has("left") && (
           <Collapsible side="left" size={size("left")} open={leftOpen}>
             <Header title={headers.left} border={headerBorder.left} {...{ [toggleAt.left ?? "end"]: <PanelToggle side="left" /> }} />

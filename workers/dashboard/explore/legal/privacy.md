@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated December 22, 2026
+Last updated December 24, 2026
 
 Alto is made by AgentbaseAI Inc., a Delaware company in San Francisco. This page says what Alto keeps about you, who else gets it, and what you can do about it. It covers alto-os.com, the Alto cloud and Alto's command line tools. Questions: [privacy@assistant-ui.com](mailto:privacy@assistant-ui.com).
 
@@ -14,23 +14,29 @@ Alto is made by AgentbaseAI Inc., a Delaware company in San Francisco. This page
 
 ## What we keep
 
-**Your account.** You sign in with an assistant-ui account. It holds your name, email address, picture, and how you sign in (password as a hash, passkey, Google or Apple). It also records each sign-in: time, IP address, browser, city and country. Alto keeps your email, name, picture and handle. Your handle starts as the part of your email before the @, and you can change it.
+**Your account.** You sign in with an assistant-ui account. It holds your name, email address, picture, and how you sign in (password as a hash, passkey, Google or Apple). It also records each sign-in: time, IP address, browser, city and country. Alto keeps your email, name, picture, handle and the organizations you belong to. Your handle starts as the part of your email before the @, and you can change it.
 
-**Your files.** What you and your apps put in files, their names and folders, attachments, and who you share them with.
+**Your files.** What you and your apps put in files, their names and folders, attachments, and who you share them with. Also who was on a file before, when it was made and last changed, and who last had it open and when.
 
-**Connections and keys.** The credentials for what you connect: GitHub, an Atmosphere account, other servers, AI keys.
+**Your conversations with Chat.** Chat is Alto's assistant. In your account we keep what you write to it and what it answers, the pictures and text files you attach, and the steps it took to make an app, with parts of that app's code. You can delete a conversation in Chat.
 
-**Agents.** Which files your agents may open, a log of what they do there and of what happens in those files, and your messages to them. If you run agents on your own computer through Alto, also that computer's name and folders, and the agent's full log, with your prompts and what its tools printed.
+**Your Home.** Which apps, and which files and folders in Alto's cloud, are on it, with their names and where they stand, and how Home is shown, and when and in which of your browsers each was last changed. Files and folders on a host you run yourself are left out. When you remove something, we keep only a code that tells your other devices it is gone.
 
-**Settings and notices.** What you allowed each app, other sites you let open your apps, your invites, recent notices from apps, and the devices you turned notifications on for.
+**Connections and keys.** The credentials for what you connect: GitHub, an Atmosphere account, other servers, AI keys. For a server you add to a shared file, also how often each person on it used it, and when last.
 
-**Logs and error reports.** Our servers log requests, with your IP address, browser, and the page asked for. We also count some requests by IP address to stop abuse. When something breaks or is slow, Alto sends us the error message, the app, and the page's path. We don't add your name, but these can contain a handle, a file name, or words an app put there.
+**Apps you publish.** Their name, description and builds, your notes on them, and when each was published and by whom. Published apps are public.
+
+**Agents.** Which files your agents may open, when you let each in and when it was last active, a log of what they do there and of what happens in those files, and your messages to them. If you run agents on your own computer through Alto, also that computer's name and folders, which agents are on it, when it was last online, and the agent's full log, with your prompts and what its tools printed.
+
+**Settings and notices.** What you allowed each app, and when and in which of your browsers you last decided it, what each app spent of your AI key today, other sites you let open your apps, your invites, recent notices from apps, and the devices you turned notifications on for.
+
+**Logs and error reports.** Our servers log requests, with your IP address, browser, and the page asked for. We also count some requests by IP address to stop abuse. When something breaks or is slow, Alto sends us the error message, the app, the page's path and what kind of device it is. We don't add your name, but these can contain a handle, a file name, or words an app put there.
 
 **Discord.** During the beta we may ask you to connect Discord. If you do, we keep your Discord ID and whether you are in our server.
 
 ## What stays with you
 
-- Your chats with Alto's assistant, drafts of apps you build, some settings, and an ElevenLabs key are stored in your browser.
+- Drafts of apps you build, some settings, and an ElevenLabs key are stored in your browser. So are your conversations in Alto's earlier chat: they go to your account only if you say yes to moving them.
 - Files on a host you run yourself are stored there, not with us. Only webhooks sent through our relay wait on our servers, for up to three days.
 
 ## Why we use it
@@ -98,7 +104,11 @@ We are in the United States, and so is our sign-in database. Files in Alto's clo
 - **Files, connections and settings:** until you delete them or your account.
 - **Files in Trash:** 30 days, then they are deleted. You can also delete them at once.
 - **Files without an owner:** deleted after 90 days without anyone opening them.
-- **Agent sessions:** until you end them.
+- **The code for something you removed from Home:** as long as your account, with the time you removed it.
+- **Apps you publish:** for good, also after you delete your account, since other people's files run on them. You can take them out of the store.
+- **Short notes:** which browser you decided a permission in, about an hour, and when, 30 days; which browser made a new file, about a week.
+- **A handle you gave up:** for good, so that nobody else can take it.
+- **Agent sessions:** until 30 days after they end, in Trash. You can also delete them at once.
 - **Server logs:** up to 7 days.
 - **Error reports:** as long as they help us fix or recognize a problem. There is no fixed date.
 - **Your account and sign-in records:** as long as you have the account.

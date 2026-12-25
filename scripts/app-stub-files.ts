@@ -31,7 +31,7 @@ const remove = { drop: "remove" };
 /** The apps here, all but Slides on Home (in no SDK type yet). */
 const listed = (name: string, description: string, days: number, version: string) => ({ key: `app:${name.toLowerCase()}`, ...app(name), by: name === "Board" ? "by example.com" : name === "Notes" ? "Made on this device" : "by alto-os.com ✓", description, version, added: now - days * DAY, ...remove, forkable: true as const, ...(name === "Slides" ? {} : onHome) });
 
-const index: FileIndex & { apps: ReturnType<typeof listed>[]; store: true; newApp: true; newLocation: true; offHome: true; tools: true; opensHere: true; several: true; favorites: string[]; you?: { name: string }; account: { name: string } | null } = {
+const index: FileIndex & { apps: ReturnType<typeof listed>[]; store: true; newApp: true; newLocation: true; offHome: true; tools: true; opensHere: true; several: true; favorites: string[]; account: { name: string; host: string } | null } = {
   store: true,
   newApp: true,
   newLocation: true,
@@ -41,7 +41,7 @@ const index: FileIndex & { apps: ReturnType<typeof listed>[]; store: true; newAp
   several: true,
   favorites: ["folder:cloud:work", "file:cloud-roadmap"],
   // With ?guest in the address, nobody is signed in.
-  ...(new URLSearchParams(location.search).has("guest") ? { account: null } : { you: { name: "Simon Reed" }, account: { name: "Simon Reed" } }),
+  ...(new URLSearchParams(location.search).has("guest") ? { account: null } : { account: { name: "Simon Reed", host: "cloud" } }),
   apps: [
     listed("Board", "A board of cards in columns, live for everyone on it.", 40, "0.0.31"),
     listed("Docs", "Documents people and their agents write together.", 12, "0.0.18"),
@@ -188,10 +188,6 @@ alto.files.restore = async (key) => {
   const t = trashed(key);
   trash = trash.filter((x) => x !== t);
   index.files.push({ key, title: t.title, app: t.app, ...cloud, role: "owner", at: Date.now() });
-};
-alto.files.purge = async (key) => {
-  const t = trashed(key);
-  trash = trash.filter((x) => x !== t);
 };
 alto.files.emptyTrash = async (shown) => {
   if (shown?.some((s) => !trash.some((t) => t.key === s.key && t.deleted === s.deleted))) throw new CloudError("changed", "Trash changed since it was listed. Nothing was deleted.");

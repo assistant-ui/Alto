@@ -88,13 +88,13 @@ export function App() {
   const lastFile = useRef(new Map<string, SourceFile>());
   if (tab === "code") lastFile.current.set(`${example.slug}:${open.dir}`, current);
   useEffect(() => {
-    document.title = `${doc ? doc.title : example.title} · Alto Documentation`;
+    document.title = `${doc ? doc.title : example.title} · Alto examples`;
   }, [doc, example]);
   return (
     <div className="layout">
       <header className="top">
         <a className="brand" href="#/">
-          Alto Documentation
+          Alto examples
         </a>
         <div className="top-pickers">
           <select
@@ -154,7 +154,7 @@ export function App() {
         <div className="side-inner">
           <div className="side-head">
             <a className="brand" href="#/">
-              Alto Documentation
+              Alto examples
             </a>
             <select
               className="section-picker"

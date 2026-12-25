@@ -8,11 +8,17 @@
 // access away beats giving it, and of two limits the lower wins. A device never makes a decision newer than its click. A page from before devices were
 // named (Dec 22, 2026) sends the time alone: against those, the later one stands, as it always did.
 
-/** The device a decision was made on and the click's time on its clock; none from an older page. */
+/** The device a decision was made on and the click's time on its clock; none from an older page. Whatever keeps it is named in the privacy policy (workers/dashboard/explore/legal/privacy.md), with how long. */
 export interface By {
   device: string;
   clock: number;
+  /** When the cloud heard of it. */
+  got?: number;
 }
+/** The oldest a decision may say it is (shell-entry.ts decidedAt): one older counts as this old. So a time held longer than this decides nothing, and goes. */
+export const DECIDED_AGE_MAX_MS = 30 * 24 * 3600_000;
+/** How long the device is kept from when the decision came: it tells apart clicks one device sends one after another, which come within seconds, however long ago it made them. */
+const BY_KEPT_MS = 3600_000;
 /** Also the longest the shell waits for a decision's request (src/lib/account-resource.ts): the two are one rule. */
 export const DOUBT_MS = 10_000;
 
@@ -42,9 +48,37 @@ export interface Ledger {
 export function decide(ledger: Ledger, did: string, next: Decision, stricter: number): boolean {
   if (!stands(next, { at: ledger.at[did] ?? 0, by: ledger.by[did] }, stricter)) return false;
   ledger.at[did] = next.at;
-  if (next.by) ledger.by[did] = next.by;
+  if (next.by) ledger.by[did] = { ...next.by, got: Date.now() };
   else delete ledger.by[did];
   return true;
+}
+
+/** Which device it was isn't kept any more, only that one was named: a no close to a yes still wins (stands). */
+const FORGOTTEN: By = { device: "", clock: 0 };
+
+/** Drops what is held for nothing now, also of an app that was reset: which device, after BY_KEPT_MS, and all of it after DECIDED_AGE_MAX_MS. Answers when there is more to drop. */
+export function forget(ledger: Ledger, now: number): number | undefined {
+  let next = Infinity;
+  for (const did of new Set([...Object.keys(ledger.at), ...Object.keys(ledger.by)])) {
+    const by = ledger.by[did]?.device ? (ledger.by[did]!.got ?? 0) + BY_KEPT_MS : Infinity;
+    const at = (ledger.at[did] ?? 0) + DECIDED_AGE_MAX_MS;
+    if (now >= by) ledger.by[did] = FORGOTTEN;
+    else next = Math.min(next, by);
+    if (now < at) next = Math.min(next, at);
+    else {
+      delete ledger.at[did];
+      // Its device may have come a moment ago, and more of its clicks behind it.
+      if (!ledger.by[did]?.device) delete ledger.by[did];
+    }
+  }
+  return next === Infinity ? undefined : next;
+}
+
+/** Wakes a Durable Object at `at` at the latest: undefined for no need to. */
+export async function wakeBy(storage: { getAlarm(): Promise<number | null>; setAlarm(at: number): Promise<void> }, at: number | undefined): Promise<void> {
+  if (at === undefined) return;
+  const set = await storage.getAlarm();
+  if (set === null || set > at) await storage.setAlarm(at);
 }
 
 /** How much stricter a grant is than the one held (none and a no allow the same: nothing). */

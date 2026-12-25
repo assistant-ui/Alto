@@ -20,7 +20,7 @@
 // `token` (TRAJECTORY_TAIL_TOKEN), every request must carry it as `Authorization: Bearer <token>`: then only the server that
 // holds it reads (nomOS Server makes one per run), not every process or page on the machine.
 import { timingSafeEqual } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync, type Stats } from "node:fs";
 import { basename, join } from "node:path";
 import { findSession, kinds, sessionLog, sessionOfLog, type Found, type Stores } from "./agents.ts";
 import { listenLocal, staticFile, traceHandler, type TraceHandler } from "./host.ts";
@@ -58,9 +58,18 @@ interface Running {
   usedAt: number;
 }
 
+/** Claude Code's folder for the project at `cwd`: its path with a dash for each other character, a long one cut and told apart by a hash. */
+function projectName(cwd: string): string {
+  const name = cwd.replace(/[^A-Za-z0-9]/g, "-");
+  if (name.length <= 200) return name;
+  let hash = 0;
+  for (let i = 0; i < cwd.length; i++) hash = ((hash << 5) - hash + cwd.charCodeAt(i)) | 0;
+  return `${name.slice(0, 200)}-${Math.abs(hash).toString(36)}`;
+}
+
 /** The newest session log of the project for `cwd`. */
 export function newestLog(projects: string, cwd: string): string | undefined {
-  const project = cwd.replace(/[^A-Za-z0-9]/g, "-");
+  const project = projectName(cwd);
   const dir = join(projects, project);
   const ifPresent = <T>(read: () => T) => {
     try {
@@ -84,9 +93,18 @@ export function newestLog(projects: string, cwd: string): string | undefined {
 
 /** The Claude Code log a warm source names now. */
 function sourceLog(projects: string, source: string): Found | undefined {
+  let entry: Stats | undefined;
+  try {
+    entry = statSync(source, { throwIfNoEntry: false });
+  } catch {
+    return undefined;
+  }
+
   let log: string | undefined;
-  if (!source.endsWith(".json")) log = newestLog(projects, source);
-  else {
+  // Project logs can outlive their folder. Only a missing source needs the suffix rule.
+  if (entry?.isDirectory() || (!entry && !source.endsWith(".json"))) {
+    log = newestLog(projects, source);
+  } else if (entry?.isFile()) {
     try {
       const id = (JSON.parse(readFileSync(source, "utf8")) as { sessionId?: unknown }).sessionId;
       log = typeof id === "string" ? sessionLog(projects, id) : undefined;

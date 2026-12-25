@@ -43,7 +43,13 @@ Run it as: ${ALTOD} <command>
   in altod takes precedence. If only apposd has one, altod uses it in place.
   Use a private folder you own (mode 0700).`;
 
+/** How long a stop gives running answers to finish, and the most it takes in all (launchd kills a stopping agent after 20 s). */
+const STOP_GRACE_MS = 5_000;
+const STOP_MS = 8_000;
+
 class Usage extends Error {}
+/** Ctrl-C or Ctrl-D at a question: every question comes before anything is changed. */
+class Stopped extends Error {}
 
 function alreadyOwned(name: string, data: string | undefined) {
   return new Usage(
@@ -83,8 +89,12 @@ const OLD_DATA_NAME = "apposd";
 
 async function main(argv: string[]): Promise<number> {
   const command = argv[0];
+  const args = argv.slice(1);
+  // Ids are base64url, so one can start with "-". revoke's goes after a "--", where parseArgs doesn't read it as options.
+  const isId = (arg: string, i: number) => arg.length >= DEVICE_ID && /^-[\w-]+$/.test(arg) && args[i - 1] !== "--data";
+  const ids = command === "revoke" && !args.includes("--") ? args.filter(isId) : [];
   const { values, positionals } = parseArgs({
-    args: argv.slice(1),
+    args: ids.length ? [...args.filter((arg) => !ids.includes(arg)), "--", ...ids] : args,
     options: {
       data: { type: "string" },
       name: { type: "string" },
@@ -240,9 +250,14 @@ async function main(argv: string[]): Promise<number> {
       if (closing) return;
       closing = true;
       console.error("[altod] stopping: every box ends, every file stays.");
-      // Responses get up to 10 seconds to finish (launchd kills a stopping agent after 20), then open streams are cut; it
-      // resolves once every handler settled.
-      await server.close(Math.min(callMs, 10_000));
+      // Past this, altod ends as in a crash, which every file survives; a box ends with it.
+      setTimeout(() => {
+        console.error("[altod] stopped before everything had ended; what was cut off is as after a crash.");
+        process.exit(0);
+      }, STOP_MS);
+      // A call still in its box after its grace ends when host.close() stops the box, so don't wait for its handler.
+      const grace = Math.min(callMs, STOP_GRACE_MS);
+      await Promise.race([server.close(grace), new Promise((r) => setTimeout(r, grace + 500))]);
       await host.close();
       process.exit(0);
     };
@@ -278,7 +293,7 @@ async function readPassword(fromStdin: boolean): Promise<string> {
 }
 
 function ask(question: string, hidden = false): Promise<string> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const rl = createInterface({ input: process.stdin, output: process.stderr, terminal: true });
     if (hidden) {
       // Echo nothing of what's typed after the question.
@@ -287,8 +302,8 @@ function ask(question: string, hidden = false): Promise<string> {
         if (s.includes(question)) process.stderr.write(question);
       };
     }
-    // Ctrl-D closes the prompt without calling its answer callback.
-    rl.once("close", () => resolve(""));
+    // Ctrl-C and Ctrl-D close the prompt without calling its answer callback.
+    rl.once("close", () => reject(new Stopped()));
     rl.question(question, (answer) => {
       resolve(answer);
       rl.close();
@@ -300,6 +315,10 @@ function ask(question: string, hidden = false): Promise<string> {
 main(process.argv.slice(2)).then(
   (code) => process.exit(code),
   (e: unknown) => {
+    if (e instanceof Stopped) {
+      console.error("\naltod: stopped, nothing changed.");
+      process.exit(130);
+    }
     if (
       e instanceof Usage ||
       (e instanceof TypeError && "code" in e && String(e.code).startsWith("ERR_PARSE_ARGS"))

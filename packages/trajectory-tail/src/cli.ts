@@ -6,7 +6,8 @@
 //       Serves the session at http://127.0.0.1:<port>: a trace host (host.ts) and a tailer (tailer.ts) sending it the
 //       session's files as they grow. With no session, it follows the current folder's newest Claude Code log in
 //       ~/.claude/projects/<project>, switching when a newer log appears. The project name is the absolute path
-//       with each character outside [A-Za-z0-9] replaced by a dash. For example, running `watch`
+//       with each character outside [A-Za-z0-9] replaced by a dash (over 200 characters: the first 200, a dash and a
+//       hash of the path). For example, running `watch`
 //       from ~/.nomos/coordinator shows nom's live session. Read-only: the logs are opened for reading, never
 //       locked or written; nothing of them leaves this machine or is kept on disk.
 //       With --port 0, the OS picks a port once and the viewer keeps that URL across sessions.
@@ -65,14 +66,19 @@ function buildViewer() {
 
 async function serveCommand(args: string[]) {
   const { values } = parseArgs({ args, options: { port: { type: "string", default: "4417" }, warm: { type: "string", multiple: true, default: [] }, subagents: { type: "boolean", default: false } } });
-  const warm = Object.fromEntries(
-    values.warm.map((w) => {
-      const at = w.indexOf("=");
-      if (at < 1) throw new Error(`--warm ${w}: <name>=<project folder | session JSON>`);
-      const source = w.slice(at + 1).replace(/^~(?=\/|$)/, homedir);
-      return [w.slice(0, at), resolve(source)];
-    }),
-  );
+  const warm: Record<string, string> = Object.create(null);
+  for (const w of values.warm) {
+    const at = w.indexOf("=");
+    if (at < 1) throw new Error(`--warm ${w}: <name>=<project folder | session JSON>`);
+    const name = w.slice(0, at);
+    const source = w.slice(at + 1);
+    if (!source)
+      throw new Error(
+        `--warm ${name}= requires a project folder or session JSON file. Use "." for the current folder.`,
+      );
+    if (name in warm) throw new Error(`Duplicate --warm name "${name}". Use each name only once.`);
+    warm[name] = resolve(source.replace(/^~(?=\/|$)/, homedir));
+  }
   buildViewer();
   const served = await serveTraces({ port: Number(values.port), stores, viewer, fonts, warm, subagents: values.subagents, token: process.env.TRAJECTORY_TAIL_TOKEN || undefined, log: (line) => process.stdout.write(`${line}\n`) });
   process.stdout.write(`trajectory-tail: serving at ${served.url}${Object.keys(warm).length ? ` (${Object.keys(warm).map((n) => `/${n}/`).join(", ")}, /<session id>/)` : " (/<session id>/)"}\n`);
@@ -81,6 +87,8 @@ async function serveCommand(args: string[]) {
 
 async function watch(args: string[]) {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { port: { type: "string", default: "4417" }, subagents: { type: "boolean", default: false } } });
+  if (positionals.length > 1 || positionals[0]?.trim() === "")
+    throw new Error("watch accepts at most one nonempty session ID or log path.");
   let port = Number(values.port);
   buildViewer();
   const follow = positionals[0] === undefined;
@@ -131,8 +139,10 @@ async function main() {
       throw new Error("--slice must be a positive, finite number of MB.");
     if (rewind !== undefined && (!Number.isFinite(rewind) || rewind < 0 || rewind > 1))
       throw new Error("--rewind must be a number between 0 and 1 inclusive.");
+    if (values.revive && rewind === undefined) throw new Error("--revive requires --rewind.");
     if (!Number.isInteger(seed)) throw new Error("--seed must be a finite integer.");
-    if (!positionals[0]) throw new Error("trajectory-tail verify <log path>");
+    if (positionals.length !== 1 || !positionals[0])
+      throw new Error("verify requires exactly one log path.");
     const log = resolve(positionals[0]);
     const ok = await verify({ log, runs, slice, rewind, seed, revive: values.revive });
     process.exit(ok ? 0 : 1);

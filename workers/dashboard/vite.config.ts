@@ -18,19 +18,6 @@ import { docs } from "./explore/guides.ts";
 import { legal } from "./explore/legal.ts";
 import { scopedCss } from "./explore/scoped-css.ts";
 
-/**
- * The Agents page draws a host session's transcript from a tree it makes itself (components/AgentTranscript.tsx), so
- * what @assistant-ui/trajectory's TrajectoryTranscript loads to convert and color a whole document (its
- * `import("../tree.js")`, with Shiki and every grammar) is left out of the build.
- */
-const NO_CONVERTER = "\0alto:trajectory-no-converter";
-const noTrajectoryConverter: Plugin = {
-  name: "alto:trajectory-no-converter",
-  enforce: "pre",
-  resolveId: (id, importer) => (id === "../tree.js" && importer?.includes("@assistant-ui/trajectory") && importer.includes("/react/") ? NO_CONVERTER : null),
-  load: (id) => (id === NO_CONVERTER ? `export const toTree = () => { throw new Error("The shell draws trees it made (AgentTranscript)"); };\nexport const highlight = toTree;\n` : null),
-};
-
 /** A component's declaration in a .tsx file: `function Name(`, `const Name =`, exported or not. */
 const COMPONENT_DECLARATION = /^(?:export\s+)?(?:default\s+)?(?:function\s+|const\s+)([A-Z]\w*[a-z]\w*)\s*[(=]/gm;
 
@@ -60,7 +47,6 @@ export default defineConfig({
     "import.meta.env.ALTO_ENTRY_RETRY": JSON.stringify(ENTRY_RETRY),
   },
   plugins: [
-    noTrajectoryConverter,
     chunkRetry(),
     keepComponentNames,
     react(),

@@ -27,6 +27,9 @@
 //
 // Kept this way, a shell that later signs for every app with a device key of its own can take
 // this one as it: the same key, so the device needs no new pairing.
+//
+// The shell's own device key (`shellKey`), kept beside them under a name no app has: made here, on first use, for the
+// starts of agents the person signs (device-key.ts). It goes at sign-out with the others.
 
 import { connection } from "./db.ts";
 import { nameFor } from "./storage-move";
@@ -190,7 +193,32 @@ export function askKey(appId: string, user: string): Promise<CryptoKeyPair | nul
   });
 }
 
-/** Forgets every app's device key, for everyone (signing out). */
+/** The shell's own name among the apps' ids (an app's is a UUID). */
+const SHELL = "alto-shell";
+
+/** The shell's own device key for `user`, made the first time. Rejects when the storage can't be reached. */
+export async function shellKey(user: string): Promise<CryptoKeyPair> {
+  const had = await askKey(SHELL, user);
+  if (had) return had;
+  const made = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-384" }, false, ["sign", "verify"]);
+  // Another tab may have made one since: the first kept is the device's.
+  return run(
+    "readwrite",
+    (s) => {
+      let pair: CryptoKeyPair = made;
+      const r = s.get(SHELL + SEP + user);
+      r.onsuccess = () => {
+        const kept = r.result as KeptKey | undefined;
+        if (kept) pair = { privateKey: kept.privateKey, publicKey: kept.publicKey };
+        else s.put({ privateKey: made.privateKey, publicKey: made.publicKey, at: Date.now() } satisfies KeptKey, SHELL + SEP + user);
+      };
+      return () => pair;
+    },
+    KEYS,
+  );
+}
+
+/** Forgets every app's device key and the shell's own, for everyone (signing out). */
 export function forgetKeys(): Promise<void> {
   return run("readwrite", (s) => (s.clear(), () => {}), KEYS).catch(() => {});
 }

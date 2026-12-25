@@ -9,7 +9,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { isIP } from "node:net";
 import { createBrotliDecompress, createGunzip } from "node:zlib";
-import { checkEgress, isPrivateAddress, type Network } from "./kit.ts";
+import { checkEgress, isPrivateAddress, withoutKeys, type Network } from "./kit.ts";
 
 export type Lookup = (host: string) => Promise<string[]>;
 
@@ -55,14 +55,15 @@ const HOP = new Set([
 
 /**
  * A box's `outbound`: the request, if `network` allows it, sent to a checked address; else the refusal the cloud
- * gives (403 or 502, with its message). Redirects come back to the box as they are, so each hop is checked again.
+ * gives (403 or 502, with its message). Redirects come back to the box as they are, so each hop is checked again, and one
+ * that left the origin the app called keeps only harmless headers (the kit's withoutKeys), as in the cloud.
  */
 export function boxOutbound(network: Network, lookup: Lookup = systemLookup) {
   return async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
     const verdict = await checkEgress(url, network, lookup);
     if (!verdict.ok) return new Response(verdict.message, { status: verdict.status, headers: { "content-type": "text/plain; charset=utf-8" } });
-    return send(request, url, verdict.addresses);
+    return send(request, url, verdict.addresses, withoutKeys(request.headers, url));
   };
 }
 
@@ -87,14 +88,14 @@ export async function checkedGet(
 }
 
 /** `addresses`: the checked ones. Node connects to the first that answers, as this machine may have no IPv4 or no IPv6. */
-async function send(request: Request, url: URL, addresses: string[]): Promise<Response> {
+async function send(request: Request, url: URL, addresses: string[], sent = request.headers): Promise<Response> {
   const checked = addresses.map((address) => ({ address, family: address.includes(":") ? 6 : 4 }));
   const pinned: LookupFunction = (_host, options, cb) => {
     if (options.all) (cb as (e: null, a: { address: string; family: number }[]) => void)(null, checked);
     else (cb as (e: null, a: string, f: number) => void)(null, checked[0]!.address, checked[0]!.family);
   };
   const headers: Record<string, string> = {};
-  for (const [k, v] of request.headers) if (!HOP.has(k)) headers[k] = v;
+  for (const [k, v] of sent) if (!HOP.has(k)) headers[k] = v;
   const body = request.body === null ? undefined : Buffer.from(await request.arrayBuffer());
   // The wait for headers ends at ANSWER_MS; the body then streams for as long as the caller keeps reading it.
   const waiting = new AbortController();

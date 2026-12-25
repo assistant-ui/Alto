@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/text.ts at 97f774fcbfadc363c1ca5bfca78eac7608db4103: change it there, then pnpm -C packages/cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/text.ts at 67a5e37a013e565fe6685d819126d3165e07e692: change it there, then pnpm -C packages/cli sync:board.
 /** How the CLI prints a board: one line per task, a task with its steps, an event as one short sentence. */
 // ".ts", as in every file here but the tests (node-loads.test.ts): the board app loads this file as it is under Node
 // too (apps/board/src/actor/cli.ts, `board dev-server`); tsc writes ".js" (tsconfig rewriteRelativeImportExtensions).
@@ -6,6 +6,13 @@ import { cmd } from "./edition.ts";
 import { Usage } from "./args.ts";
 import { when } from "./when.ts";
 import { DANGLING_MS, isOffline, type Agent, type BosunCondition, type BosunState, type DocumentResponse, type BoardEvent, type By, type LogEntry, type Message, type MessageMode, type Run, type Step, type Task, type TaskRow } from "./protocol.ts";
+
+/** The mark after a recommended option where options are listed, and a text without it (the board's own: board-engine's board.ts). */
+export const recommendedMark = (o: { recommended?: unknown }): string => (o.recommended === true ? " (recommended)" : "");
+export const unmarked = (text: string): string => {
+  const bare = text.replace(/[([]\s*recommended\s*[)\]]\s*$/i, "");
+  return bare === text ? text : bare.trimEnd();
+};
 
 /** The board's Inbox: the conversation that is no task's. */
 export const INBOX = "INBOX";
@@ -24,7 +31,7 @@ export const stepText = (step: Pick<Step, "data" | "type">): string => {
   if (step.type === "pr" && typeof data.ref === "string") return `${data.ref}${typeof data.title === "string" && data.title !== data.ref ? ` ${data.title}` : ""}${data.state ? ` (${String(data.state)})` : ""}`;
   if (step.type === "meeting" && typeof data.event === "string") return `${data.event} at ${String(data.at ?? "?")}`;
   if (step.type === "verify" && typeof data.what === "string") return `${data.what} (not before ${String(data.at ?? "?")})`;
-  if (step.type === "user.choose" && typeof data.prompt === "string") return `${data.prompt} [${((data.options as { label: string }[] | undefined) ?? []).map((o) => o.label).join(" | ")}]`;
+  if (step.type === "user.choose" && typeof data.prompt === "string") return `${data.prompt} [${((data.options as { label: string; recommended?: true }[] | undefined) ?? []).map((o) => `${o.label}${recommendedMark(o)}`).join(" | ")}]`;
   // An approval: what happens on Approve.
   if (step.type === "user.approve" && typeof data.summary === "string") return data.summary;
   // A person's step reads as what an answer on it is signed for (signing.ts askedOf, AUI-465), never another field.

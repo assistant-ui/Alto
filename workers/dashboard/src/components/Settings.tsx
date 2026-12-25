@@ -10,7 +10,7 @@ import { useIsMobile } from "./Panels";
 import { AiSpendRow } from "./SpendLimit";
 import { useArmed } from "./useArmed";
 import { loadCloudAi, onCloudAiChanged, removeCloudKey, saveCloudKey, type CloudAi } from "../lib/ai-account";
-import { useAccount } from "../lib/cloud";
+import { isUnread, UNREAD_WORDS, useAccount } from "../lib/cloud";
 import { signIn } from "../lib/sign-in";
 import { listApps, movedFromOf, onAppsChanged, type AppSummary } from "../lib/apps";
 import {
@@ -38,8 +38,11 @@ import {
   type SharedConnection,
 } from "../lib/connections-account";
 import { stopVoice } from "../lib/capabilities/voice";
-import { ROLES, mayHoldRole, type RoleName, type RolesState } from "../lib/roles";
+import { appNamed, committedMoves } from "../lib/did-moves";
+import { CHAT_ENTRY, EXPLORE_ENTRY } from "../lib/public-apps";
+import { ROLES, canHoldRole, type RoleName, type RolesState } from "../lib/roles";
 import { loadRoles, onRolesChanged, setRoleHolder } from "../lib/roles-account";
+import { shownName } from "../lib/shown-name";
 import type { SettingsPane } from "../lib/sandbox";
 import { SETTINGS_FINDS, type SettingsFind } from "../lib/settings-panes";
 import { bgColors, bgGradient } from "alto-ui/kit/bg-colors";
@@ -48,6 +51,9 @@ import { Icon } from "./Icon";
 import { DEVICE_PUSH_TEXT, PUSH_READY, loadCloudPush, loadPushDevices, removePushDevice, thisPushDeviceId, turnOffPush, turnOnPush, useDevicePush } from "../lib/push";
 import type { PushDeviceSummary } from "../../../cloud/push";
 import { ghostButton } from "./Button";
+import { SignInAgain } from "./SignInAgain";
+import { SESSION_APP } from "../lib/agent-sessions";
+import { ConfirmDialog } from "./HomeSheets";
 import { panelHandle, settingsAside, settingsDialog, settingsHead, settingsHint, settingsLead, settingsSaved, switchToggle } from "./looks";
 
 
@@ -207,11 +213,12 @@ export function SettingsDialog({ pane, setting, onPane, onClose }: { pane: Setti
  * where there is one. Nothing until the account is read, so it never shows to someone signed in.
  */
 function SignedOut({ children }: { children: ReactNode }) {
-  const { status } = useAccount();
+  const account = useAccount();
+  const { status } = account;
   if (status === "loading" || status === "signed-in") return null;
   return (
     <div className="settings-empty grid flex-1 place-content-center justify-items-center gap-3 p-6 text-muted-foreground text-center text-balance [&>p]:max-w-[44ch] [&>p]:m-0">
-      <p>{children}</p>
+      <p>{isUnread(account) ? UNREAD_WORDS : children}</p>
       {status === "signed-out" && (
         <button type="button" onClick={() => void signIn()}>
           Sign in
@@ -463,7 +470,9 @@ const AI_GATEWAY_INSTALL = "/?install=/apps/aigateway/aigateway.wbn";
 
 /**
  * Roles (src/lib/roles.ts): for each OS role, the app that holds it for this person, changed here and nowhere else.
- * The list offers installed apps that declare the role, and of those only the ones Alto lists for it. Signed in only: the account keeps the choice, and the cloud sends each call to the holder.
+ * The list offers installed apps that declare the role and may hold it (canHoldRole). Signed in only: the account keeps
+ * the choice, and the cloud sends each AI call to the gateway's holder. An assistant and a store are asked about once more,
+ * with what each will see.
  */
 function RolesSection() {
   const account = useAccount();
@@ -471,6 +480,8 @@ function RolesSection() {
   const [state, setState] = useState<RolesState | null>(null);
   const [apps, setApps] = useState<AppSummary[]>([]);
   const [error, setError] = useState<string>();
+  /** The app picked to be the assistant or the store, until the person says yes. */
+  const [asking, setAsking] = useState<{ role: Asked; app: AppSummary }>();
   // A change waits as a prompt's yes does: an app can open Settings, and a click meant for the app must not land here.
   const armed = useArmed();
   useEffect(() => {
@@ -484,6 +495,12 @@ function RolesSection() {
     load();
     return onAppsChanged(load);
   }, []);
+  // An app here that hasn't followed its move yet is found by the committed moves alone.
+  const [moves, setMoves] = useState<Awaited<ReturnType<typeof committedMoves>>>();
+  const unknown = !moves && apps.length > 0 && Object.values(state?.holders ?? {}).some((did) => !appNamed(apps, did));
+  useEffect(() => {
+    if (unknown) void committedMoves().then(setMoves, () => {});
+  }, [unknown]);
   const done = (p: Promise<void>) => void p.then(() => setError(undefined), (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   return (
     <section aria-labelledby="roles">
@@ -497,19 +514,27 @@ function RolesSection() {
         state &&
         (Object.keys(ROLES) as RoleName[]).map((role) => {
           const holder = state.holders[role];
-          const declaring = apps.filter((a) => a.roles?.includes(role) && a.bundleId.startsWith("did:"));
-          const offered = declaring.filter((a) => mayHoldRole(role, a.bundleId));
-          const shown = holder && !offered.some((a) => a.bundleId === holder) ? (apps.find((a) => a.bundleId === holder)?.name ?? "An app not installed here") : undefined;
+          // The one that comes with Alto, Chat or Explore: not twice.
+          const own = role === "assistant" ? CHAT_ENTRY : role === "store" ? EXPLORE_ENTRY : undefined;
+          const offered = apps.filter((a) => canHoldRole(role, a) && a.bundleId !== own?.id);
+          // The account has the DID it was picked under, here or on another device.
+          const held = holder && appNamed(apps, holder, moves);
+          const value = held ? held.bundleId : (holder ?? "");
+          const shown = value && !offered.some((a) => a.bundleId === value) ? (held ? held.name : "An app not installed here") : undefined;
           return (
             <Fragment key={role}>
               <div className={settingsRow}>
                 <span>{ROLES[role].title}</span>
                 <Choice
                   label={ROLES[role].title}
-                  value={holder ?? ""}
+                  value={value}
                   disabled={!armed}
-                  choices={[{ value: "", label: `${ROLES[role].builtIn} (built in)` }, ...offered.map((a) => ({ value: a.bundleId, label: a.name })), ...(shown ? [{ value: holder!, label: shown }] : [])]}
-                  onPick={(to) => done(setRoleHolder(role, to || null))}
+                  choices={[{ value: "", label: own ? `${own.name} (comes with Alto)` : `${ROLES[role].builtIn} (built in)` }, ...offered.map((a) => ({ value: a.bundleId, label: a.name })), ...(shown ? [{ value, label: shown }] : [])]}
+                  onPick={(to) => {
+                    const app = offered.find((a) => a.bundleId === to);
+                    if (app && role in QUESTIONS) setAsking({ role: role as Asked, app });
+                    else done(setRoleHolder(role, to || null));
+                  }}
                 />
               </div>
               <p className={settingsHint}>
@@ -531,8 +556,30 @@ function RolesSection() {
           {error}
         </p>
       )}
+      {asking && (
+        <ConfirmDialog
+          {...roleQuestion(asking)}
+          harmless
+          onClose={() => setAsking(undefined)}
+          onConfirm={() => {
+            done(setRoleHolder(asking.role, asking.app.bundleId));
+            setAsking(undefined);
+          }}
+        />
+      )}
     </section>
   );
+}
+
+/** What picking an app for each of these roles asks: what it gets by it, and what it doesn't. */
+const QUESTIONS = {
+  assistant: ["While open, it sees which app and file you are in and what you select. It can send that to its servers.", "It can make apps for you, as drafts.", "It can't open your files until you let it in."],
+  store: ["It sees which of the apps it lists you have here. It can send that to its servers.", "It can ask you to add apps. Alto asks you each time."],
+};
+type Asked = keyof typeof QUESTIONS;
+function roleQuestion({ role, app }: { role: Asked; app: AppSummary }): { title: string; text: string[]; action: string } {
+  const word = ROLES[role].title.toLowerCase();
+  return { title: `Make ${shownName(app.name, app.bundleId)} your ${word}?`, text: QUESTIONS[role], action: `Make ${word}` };
 }
 
 /**
@@ -548,6 +595,8 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [as, setAs] = useState("");
+  /** Disconnected here, and the provider didn't confirm that it ended Alto's authorization. */
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
   const finishing = useRef(false);
@@ -572,6 +621,7 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
   }, [location.pathname, location.search, signedIn, navigate, id, name]);
   const act = (fn: () => Promise<void>) => {
     setBusy(true);
+    setUnconfirmed(false);
     fn().then(
       () => setError(undefined),
       (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
@@ -589,7 +639,7 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
             {p.connected.avatar && <img src={p.connected.avatar} alt="" draggable={false} width={20} height={20} style={{ borderRadius: "50%" }} />}
             <span>@{p.connected.login}</span>
           </span>
-          <button type="button" className={ghostButton} disabled={busy} onClick={() => act(() => disconnect(id))}>
+          <button type="button" className={ghostButton} disabled={busy} onClick={() => act(async () => setUnconfirmed(!(await disconnect(id))))}>
             Disconnect
           </button>
         </div>
@@ -617,6 +667,17 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
       {p?.connected && p.install && (
         <p className={settingsHint}>
           For private repos, <a href={p.install} target="_blank" rel="noreferrer">install Alto's GitHub App</a> on their owner.
+        </p>
+      )}
+      {unconfirmed && p && !p.connected && (
+        <p className={settingsHint} role="status">
+          Disconnected. Alto may still be authorized at {name}.
+          {id === "github" && (
+            <>
+              {" "}
+              You can revoke it there under <a href="https://github.com/settings/apps/authorizations" target="_blank" rel="noreferrer">Authorized GitHub Apps</a>.
+            </>
+          )}
         </p>
       )}
       {error && (
@@ -659,7 +720,7 @@ function ConnectionsSection() {
   }, []);
   if (!signedIn || custom.length + shared.length === 0) return null;
   const me = account.user.id;
-  const appName = (did: string) => (did === "agent-session" ? "your agent sessions" : (apps.find((a) => a.bundleId === did)?.name ?? "an app no longer installed"));
+  const appName = (did: string) => (did === SESSION_APP ? "your agent sessions" : (apps.find((a) => a.bundleId === did)?.name ?? "an app no longer installed"));
   const remove = (id: string) => void removeConnection(id).then(() => setError(undefined), (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   const how = { key: "a key", oauth: "a sign-in", none: "no key" } as const;
   return (
@@ -670,6 +731,11 @@ function ConnectionsSection() {
         <div key={c.id} className={settingsRow}>
           <span>
             {c.label} <span className={settingsRowHint}>{new URL(c.url).hostname}, {how[c.auth]}, for {appName(c.app)}</span>
+            {c.signedOut && (
+              <span className={`${settingsRowHint} block`}>
+                {c.app === SESSION_APP ? <SignInAgain over connection={c.id} before={`You're signed out of ${c.label}.`} after="Signed in again." onDone={() => void loadCloudConnections(true)} /> : `You're signed out of ${c.label}. Add it again in ${appName(c.app)}.`}
+              </span>
+            )}
             {(c.uses || c.former) && <span className="settings-hint [.settings-head>&]:col-span-full [.settings_.settings-head_&]:max-w-[64ch] [.settings_.settings-head_&]:mt-0.5 [.settings_.settings-head_&]:mx-0 [.settings_.settings-head_&]:mb-0 [.settings_.settings-head_&]:text-pretty [.settings-pane_.settings-row+&]:-mt-2 [.settings-pane_.settings-row+&]:mx-0 [.settings-pane_.settings-row+&]:mb-3 [.settings-pane_.settings-key_&]:-mt-2 [.settings-pane_.settings-key_&]:mx-0 [.settings-pane_.settings-key_&]:mb-3 [.settings-pane_&]:block [.settings-pane_.settings-row>span>&]:mt-0.5 [.settings-pane_.settings-row>span>&]:mx-0 [.settings-pane_.settings-row>span>&]:mb-0 [.settings-pane_section_section>h3+&]:mt-0.5 [.settings-pane_section_section>h3+&]:mx-0 [.settings-pane_section_section>h3+&]:mb-3 text-muted-foreground text-body leading-body [.settings-key_&]:mt-0.5 [.grant-list_&]:m-0 [.accounts-empty_&]:mt-1 [.accounts-empty_&]:mx-0 [.accounts-empty_&]:mb-0 [.about_&]:text-muted-foreground [.about_&]:text-[length:inherit] [.about_&]:leading-[inherit] connection-uses block [&.connection-uses.connection-uses]:mt-0.5 [&.connection-uses.connection-uses]:mx-0 [&.connection-uses.connection-uses]:mb-0">Used through its file by {usesLine(c, me)}</span>}
           </span>
           <button type="button" className={ghostButton} onClick={() => remove(c.id)}>

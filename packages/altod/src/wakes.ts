@@ -22,10 +22,18 @@ export function createWakes(o: {
   /** Runs a file's due schedules. */
   wake: (id: string) => Promise<NotWoken | undefined>;
   log: (line: string) => void;
+  /** Logs a reason an app may have written: its onUpgrade's error, or its box's last lines. */
+  scheduleError: (id: string, line: string) => void;
 }) {
+  // A file is due (in `next`), being woken (in `waking`, never in `next`) or neither, when nothing of it is due. Beside
+  // that its last wake failed or it didn't (`failing`), and what is due says nothing of that: a failure ends only when a
+  // wake succeeds, the box starts (started) or the file is deleted (gone). What is asked for during a wake waits in
+  // `asked` for its end (after), so a file is never woken twice at once.
   const next = new Map<string, number>();
-  const waking = new Map<string, Promise<void>>();
-  const waiting = new Map<string, { why: string; tries: number }>();
+  /** `asked`: what was asked for since that wake began: a new time, "none" when nothing is due any more, or "gone". */
+  const waking = new Map<string, { asked?: number | "none" | "gone"; ended: Promise<void> }>();
+  /** Why, how many tries in a row failed, and when the next may come. */
+  const failing = new Map<string, { why: string; tries: number; until: number }>();
   let timer: NodeJS.Timeout | undefined;
   let on = false;
 
@@ -33,39 +41,87 @@ export function createWakes(o: {
   function tick() {
     clearTimeout(timer);
     if (!on) return;
-    for (const [id, at] of [...next].sort((a, b) => a[1] - b[1])) {
+    // Keep the requested time in `next` so starting the box can lift just the retry delay.
+    const queue = Array.from(next, ([id, at]) => ({
+      id,
+      at,
+      due: Math.max(at, failing.get(id)?.until ?? 0),
+    }));
+    for (const { id, at, due } of queue.sort((a, b) => a.due - b.due)) {
       // The wake that ends next looks again.
       if (waking.size >= o.atOnce) return;
       if (waking.has(id)) continue;
-      const wait = at - o.now();
+      const wait = due - o.now();
       if (wait > 0) return void (timer = setTimeout(tick, Math.min(wait, CHECK_MS)).unref());
       next.delete(id);
-      waking.set(
-        id,
-        Promise.resolve(id).then(wake).finally(() => {
+      const ended = Promise.resolve(id)
+        .then(o.wake)
+        .catch((e: unknown): NotWoken => ({ why: String(e), busy: false }))
+        .then((failed) => {
+          const { asked } = waking.get(id)!;
           waking.delete(id);
+          if (on) after(id, at, failed, asked);
           tick();
-        }),
-      );
+        });
+      waking.set(id, { ended });
     }
   }
 
-  async function wake(id: string) {
-    const failed = await o.wake(id).catch((e: unknown): NotWoken => ({ why: String(e), busy: false }));
-    if (!failed || !on) return void waiting.delete(id);
-    const before = waiting.get(id);
-    const tries = (before?.tries ?? 0) + (failed.busy ? 0 : 1);
-    waiting.set(id, { why: failed.why, tries });
-    next.set(id, o.now() + (failed.busy ? BUSY_MS : Math.min(SCHEDULE_LIMITS.retryMs * 2 ** (tries - 1), SCHEDULE_LIMITS.retryMaxMs)));
+  /** When a file wakes next, now that its wake ended: a failed one is tried again later each time, never before the time asked for since. */
+  function after(
+    id: string,
+    at: number,
+    failed: NotWoken | undefined,
+    asked: number | "none" | "gone" | undefined,
+  ) {
+    if (!failed || asked === "gone") {
+      failing.delete(id);
+      if (typeof asked === "number") next.set(id, asked);
+      return;
+    }
+    const before = failing.get(id);
+    const tries = before?.tries ?? 0;
     // Once for each reason, however often it is tried again.
-    if (failed.why !== before?.why) o.log(`${id}: its due schedules wait: ${failed.why}`);
+    if (failed.why !== before?.why) {
+      const line = `its due schedules wait: ${failed.why}`;
+      if (failed.busy) o.log(`${id}: ${line}`);
+      else o.scheduleError(id, line);
+    }
+    const until =
+      o.now() +
+      (failed.busy
+        ? BUSY_MS
+        : Math.min(SCHEDULE_LIMITS.retryMs * 2 ** tries, SCHEDULE_LIMITS.retryMaxMs));
+    failing.set(id, { why: failed.why, tries: failed.busy ? tries : tries + 1, until });
+    if (asked !== "none") next.set(id, asked ?? at);
   }
 
   return {
-    /** Wakes `id` at `at`, in place of any earlier time; null: not at all. */
+    /**
+     * Wakes `id` at `at`, in place of any earlier time, but one whose wakes fail no sooner than its next try; null:
+     * nothing of it is due.
+     */
     set(id: string, at: number | null) {
+      const running = waking.get(id);
+      if (running) {
+        if (running.asked !== "gone") running.asked = at ?? "none";
+        return;
+      }
       if (at === null) next.delete(id);
       else next.set(id, at);
+      tick();
+    },
+    /** `id`'s box started, for a call say: if its wakes failed, what kept it from starting is over, and what is due wakes it now. */
+    started(id: string) {
+      if (waking.has(id) || !failing.delete(id) || !next.has(id)) return;
+      tick();
+    },
+    /** `id` was deleted: nothing of it is kept, and it isn't woken again. */
+    gone(id: string) {
+      const running = waking.get(id);
+      if (running) running.asked = "gone";
+      failing.delete(id);
+      next.delete(id);
       tick();
     },
     start() {
@@ -76,7 +132,7 @@ export function createWakes(o: {
     async stop() {
       on = false;
       clearTimeout(timer);
-      await Promise.all(waking.values());
+      await Promise.all([...waking.values()].map((w) => w.ended));
     },
   };
 }

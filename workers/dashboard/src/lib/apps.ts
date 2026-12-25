@@ -1,3 +1,4 @@
+import { copyOf } from "../../app-moves";
 import { equal, sha256Hex } from "./swbn/digest";
 import { readBundleMeta } from "./bundle-meta";
 import { APPS, committed, done, KEYS, LIVE_FILES, META, REMOVED_PREFIX, req, store, transaction } from "./db";
@@ -17,6 +18,7 @@ import type { RoleName } from "./roles";
 import type { FolderLook } from "alto-ui/folder";
 import { offered } from "./offered";
 import { DRAW_ENTRY, STARTER, standInKeys } from "./public-apps";
+import { appIcon, type HomeApp } from "./home-records";
 import { removalLock, removalOf } from "./remove-app";
 
 /** An installed app, kept in the dashboard's IndexedDB. */
@@ -37,6 +39,13 @@ export interface InstalledApp {
    * unsigned .wbn that this device signed. Missing on older installs.
    */
   provenance?: Provenance;
+  /**
+   * The DIDs of the apps on alto.town it is published as (components/PublishDialog.tsx), one for each account that published
+   * it from here: a DID is one person's. Only this device knows. One DID alone from before Dec 25, 2026.
+   */
+  publishedAs?: string[] | string;
+  /** The random number of its first publish, the same whenever it is sent again and in every account's store. */
+  publishing?: string;
   name: string;
   /** Icon as a data: URL, from the bundle. Missing means use a monogram. */
   icon?: string;
@@ -55,6 +64,12 @@ export interface InstalledApp {
    * "pressed". Missing on an app they added themselves, and on every app from before Dec 23, 2026.
    */
   fromLink?: "new" | "pressed";
+  /**
+   * It is only opened, not added: a link or another app brought it, and the person hasn't pressed Add (brought.ts). It has
+   * its tab and is in Recents, but isn't on Home or among their apps. Missing once they add it, and on one a link
+   * brought before Dec 24, 2026, which is on Home.
+   */
+  brought?: Brought;
   /** The signed bundle (.wbn). */
   bundle: ArrayBuffer;
   /** SHA-256 of the bundle, hex. */
@@ -73,7 +88,7 @@ export interface InstalledApp {
   home?: true;
   /** The signed manifest's alto.permissions: what its frame is delegated (swbn/manifest.ts). */
   permissions?: FramePermission[];
-  /** The signed manifest's alto.apis: the Alto APIs it may use. Undefined for a manifest from before it: all of them. */
+  /** The signed manifest's alto.apis: the Alto APIs it may use. Undefined for a manifest from before it (swbn/manifest.ts declares). */
   apis?: Api[];
   /** The signed manifest's alto.network: what its backend may fetch, shown in App info (workers/cloud/egress.ts). */
   network?: "public" | string[];
@@ -137,6 +152,8 @@ export interface InstalledApp {
    * answers with the next. It outlives the origin's data. (Which builds may run there, the origin keeps itself.)
    */
   trust?: Trust;
+  /** A draft apps may change (alto.drafts), as it runs in Developer: what Alto calls them. Never on an app kept here. */
+  changedBy?: string;
   /**
    * A move of the app to another DID this device is carrying out: one the host committed (src/lib/did-moves.ts), or, to
    * a did:key, an app made here moving to its new key (src/lib/device-moves.ts). `error`: why its last try failed; and
@@ -243,6 +260,16 @@ export interface AppSource {
    * (src/lib/fork.ts). This record, never the bundle's own alto.heritage, says whose fork an app is (file-fork.ts).
    */
   of?: string;
+}
+
+/** How an app that is only opened came here (InstalledApp.brought). `by`: the app that handed it over (app-install.ts); none for a link. */
+export interface Brought {
+  at: number;
+  by?: { name: string; did: string };
+  /** The person closed its bar. */
+  quiet?: true;
+  /** They were told, as its tab closed, how long it stays. */
+  told?: true;
 }
 
 export type AppSummary = Omit<InstalledApp, "bundle" | "pendingBundle"> & {
@@ -391,12 +418,18 @@ function summarize(app: InstalledApp): AppSummary {
   return description ? { ...summary, description } : summary;
 }
 
+/** The marks of an app that something else than the person brings (first-open.ts, brought.ts). One that is on their Home already, from another device, is theirs. */
+export async function broughtMarks(did: string, by?: Brought["by"]): Promise<Pick<InstalledApp, "fromLink" | "brought">> {
+  const theirs = ((await getHomeLayout()).away ?? []).some(({ app }) => copyOf([{ bundleId: app.did }], did));
+  return { fromLink: "new", ...(theirs ? {} : { brought: { at: Date.now(), ...(by && { by }) } }) };
+}
+
 /**
  * Brings an app's code in. A signed bundle whose id is already here updates
  * that app instead, so its origin and data stay.
  * It makes no file: opening the app does (src/lib/files.ts).
  */
-export async function installBundle(bytes: ArrayBuffer, source: AppSource, { fromLink = false }: { fromLink?: boolean } = {}): Promise<AppSummary> {
+export async function installBundle(bytes: ArrayBuffer, source: AppSource, { fromLink = false, by }: { fromLink?: boolean; by?: Brought["by"] } = {}): Promise<AppSummary> {
   const input = new Uint8Array(bytes);
   if (isSigned(input)) {
     const id = parseSignedBundle(input).did;
@@ -425,7 +458,7 @@ export async function installBundle(bytes: ArrayBuffer, source: AppSource, { fro
     size: ready.bundle.byteLength,
     addedAt: Date.now(),
     install: crypto.randomUUID(),
-    ...(fromLink ? { fromLink: "new" as const } : {}),
+    ...(fromLink ? await broughtMarks(ready.bundleId, by) : {}),
     bundle: ready.bundle,
     hash: await sha256Hex(ready.bundle),
     ...manifestFields(ready.manifest),
@@ -455,7 +488,7 @@ export async function addApp(app: InstalledApp): Promise<InstalledApp | undefine
   const same = (await readApps(tx.objectStore(APPS))).find((a) => a.bundleId === app.bundleId);
   if (!same) {
     tx.objectStore(APPS).put(app);
-    await putHidden(tx.objectStore(META), standInKeys(app.bundleId), false);
+    await putHidden(tx.objectStore(META), standInsOf(app), false);
   }
   await written;
   if (same) return same;
@@ -543,7 +576,7 @@ export async function replaceBundle(
     icon: ready.meta.icon,
     source: source ? (ready.signedHere ? source : keepPin(base.source, didSource(source, ready.bundleId, ready.manifest.update))) : base.source,
     size: ready.bundle.byteLength,
-    ...(installing ? { install: crypto.randomUUID(), ...(fromLink ? {} : { fromLink: undefined }) } : {}),
+    ...(installing ? { install: crypto.randomUUID(), ...(fromLink ? {} : { fromLink: undefined, brought: undefined }) } : {}),
     bundle: ready.bundle,
     hash,
     sandbox: undefined,
@@ -629,6 +662,8 @@ export async function installFromFile(file: File): Promise<{ app: AppSummary; ad
     await (await import("./first-open")).addedByPerson(here.id);
     return { app: summarize(here), added: false };
   }
+  // A file is as good as a link to it: one of an app offered to the team alone is refused the same.
+  if (!here && isSigned(input)) await offered(parseSignedBundle(input).did);
   return { app: here ? await replaceBundle(here.id, bytes, source, { installing: true }) : await installBundle(bytes, source), added: true };
 }
 
@@ -719,6 +754,8 @@ const appsMemo = tabMemo("apps", async (): Promise<AppSummary[]> => {
 });
 
 const invalidateAppsCache = appsMemo.invalidate;
+/** A list read before an app came or went is read again (home-sync.ts). */
+export const invalidateApps = appsMemo.invalidate;
 
 /** After an app is installed or removed: every shell tab's list reads afresh and onAppsChanged runs. */
 export const notifyAppsChanged = appsMemo.notify;
@@ -751,6 +788,7 @@ const DOCK_KEY = "home-dock";
 /** Named for Draw, the one app a Home started with at first: `true` there, from then, is Draw removed. */
 const NO_STARTER_KEY = "home-no-draw";
 const HIDDEN_KEY = "home-hidden";
+const AWAY_KEY = "home-away";
 const removedStarters = (kept: unknown): string[] => (kept === true ? [DRAW_ENTRY.id] : Array.isArray(kept) ? (kept as string[]) : []);
 /**
  * The icons off Home, by their keys. Until Dec 19, 2026 a starter that was removed was kept apart (NO_STARTER_KEY), and
@@ -771,18 +809,49 @@ export interface SavedHome {
   dock?: string[];
   /**
    * The icons the person took off Home, by their keys: hidden (Hide from Home, which the library undoes), or removed:
-   * an app Home has an icon for by itself (lib/public-apps.ts standInKeys), or the App Store, which the App Store
-   * undoes. Ask Alto's is "chat". No update, catalog or sign-in takes one out again: only the person does.
+   * an app Home has an icon for by itself (lib/public-apps.ts standInKeys), or the store's own, which Home's
+   * menu puts back. Ask Alto's is "chat". No update, catalog or sign-in takes one out again: only the person does.
    */
   hidden?: string[];
+  /** The apps on the person's Home that aren't here, by their icons' keys (home-sync.ts): the first open adds each. `off`: hidden, so only the library (pages/Library.tsx) has it. */
+  away?: { key: string; off: boolean; app: HomeApp }[];
 }
 
 export async function getHomeLayout(): Promise<SavedHome> {
   const meta = (await transaction(META, "readonly")).objectStore(META);
-  const [order, dock, noStarter, hidden] = await Promise.all([req(meta.get(ORDER_KEY)), req(meta.get(DOCK_KEY)), req(meta.get(NO_STARTER_KEY)), req(meta.get(HIDDEN_KEY))]);
-  const off = hiddenKeys(hidden, noStarter);
-  return { order: Array.isArray(order) ? (order as string[]) : [], ...(Array.isArray(dock) ? { dock: dock as string[] } : {}), ...(off.length ? { hidden: off } : {}) };
+  return homeIn(meta);
 }
+async function homeIn(meta: IDBObjectStore): Promise<SavedHome> {
+  const [order, dock, noStarter, hidden, away] = await Promise.all([ORDER_KEY, DOCK_KEY, NO_STARTER_KEY, HIDDEN_KEY, AWAY_KEY].map((key) => req(meta.get(key))));
+  const off = hiddenKeys(hidden, noStarter);
+  return {
+    order: Array.isArray(order) ? (order as string[]) : [],
+    ...(Array.isArray(dock) ? { dock: dock as string[] } : {}),
+    ...(off.length ? { hidden: off } : {}),
+    ...(Array.isArray(away) && away.length ? { away: away as SavedHome["away"] } : {}),
+  };
+}
+
+/** This browser's Home, for home-sync.ts to read and write in one transaction, so no change made meanwhile is lost. */
+export async function readHome(tx: IDBTransaction): Promise<SavedHome & { pins: HomePin[] }> {
+  const meta = tx.objectStore(META);
+  const [home, pins] = await Promise.all([homeIn(meta), req(meta.get(PINS_KEY))]);
+  return { ...home, pins: pinsOf(pins) };
+}
+export function writeHome(tx: IDBTransaction, home: SavedHome & { pins: HomePin[] }): void {
+  const meta = tx.objectStore(META);
+  meta.put(home.order, ORDER_KEY);
+  if (home.dock) meta.put(home.dock, DOCK_KEY);
+  else meta.delete(DOCK_KEY);
+  meta.put(home.hidden ?? [], HIDDEN_KEY);
+  meta.delete(NO_STARTER_KEY);
+  meta.put(home.pins, PINS_KEY);
+  if (home.away?.length) meta.put(home.away, AWAY_KEY);
+  else meta.delete(AWAY_KEY);
+}
+
+/** The keys of the icons Home would have for an app that isn't here: its own (public-apps.ts), and the one the person's other devices put there (home-sync.ts). */
+const standInsOf = (app: Parameters<typeof movedFromOf>[0]): string[] => [...standInKeys(app.bundleId), appIcon(app.bundleId, movedFromOf(app))];
 
 async function putHidden(meta: IDBObjectStore, keys: string[], hidden: boolean): Promise<void> {
   if (!keys.length) return;
@@ -791,8 +860,12 @@ async function putHidden(meta: IDBObjectStore, keys: string[], hidden: boolean):
   meta.delete(NO_STARTER_KEY);
 }
 
-/** Takes icons off Home, by their keys, or puts them back on it. */
+/** Takes icons off Home, by their keys, or puts them back on it: an app here then under every key that stands for it. */
 export async function setHomeHidden(keys: string[], hidden: boolean): Promise<void> {
+  if (!hidden) {
+    const names = (await listApps()).map((a) => [a.id, ...standInsOf(a)]);
+    keys = [...new Set([...keys, ...names.filter((of) => of.some((key) => keys.includes(key))).flat()])];
+  }
   const tx = await transaction(META, "readwrite");
   await putHidden(tx.objectStore(META), keys, hidden);
   await done(tx);
@@ -879,7 +952,7 @@ export const removeHomePins = (keys: string[]) => changePins((pins) => pins.filt
 const FAVORITES_KEY = "browse-favorites";
 const favoritesOf = (kept: unknown): string[] => (Array.isArray(kept) ? (kept as string[]) : []);
 
-/** Browse's Favorites, in the order they were added, each by the id Browse gives it: "file:" and a file's key, "folder:", its host and its id, or an app's. Kept here, on this device, as Home is. */
+/** Browse's Favorites, in the order they were added, each by the id Browse gives it: "file:" and a file's key, "folder:", its host and its id, or an app's. Kept on this device alone. */
 export async function getFavorites(): Promise<string[]> {
   return favoritesOf(await req((await transaction(META, "readonly")).objectStore(META).get(FAVORITES_KEY)));
 }
@@ -1001,6 +1074,9 @@ export async function updateApp(
       | "moving"
       | "movedFrom"
       | "fromLink"
+      | "brought"
+      | "publishedAs"
+      | "publishing"
     >
   > & { updates?: Partial<UpdateState> },
   { notify = false, when }: { notify?: boolean; when?: (app: InstalledApp) => boolean } = {},
@@ -1044,7 +1120,9 @@ export async function removeApp(id: string, asked: Pick<InstalledApp, "install">
   if (!other) {
     for (const f of files) if (f.app === id) tx.objectStore(LIVE_FILES).delete(f.id);
     tx.objectStore(META).delete(REMOVED_PREFIX + id);
-    if (app) await putHidden(tx.objectStore(META), standInKeys(app.bundleId), true);
+    // Another copy of it here, under its other DID, goes on being it.
+    const twin = app && (await readApps(tx.objectStore(APPS))).some((a) => a.id !== id && standInsOf(a).at(-1) === standInsOf(app).at(-1));
+    if (app && !twin) await putHidden(tx.objectStore(META), standInsOf(app), true);
     tx.objectStore(APPS).delete(id);
     for (const key of keys) tx.objectStore(KEYS).delete(key);
   }

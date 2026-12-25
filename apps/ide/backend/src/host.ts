@@ -13,7 +13,7 @@
 //   Events  changed   a file written, renamed or removed, from the page or an agent
 //
 // A write says which version of the text it changed. When that isn't the file's any more, nothing is replaced unseen: an
-// agent's is merged with what changed since, line by line (alto-ui/merge-lines), or refused with the text there is now
+// agent's is merged with what changed since, line by line (alto-ui/given-texts), or refused with the text there is now
 // when both changed the same lines. The page's is refused as `stale` with that text, and the page merges: it has the text
 // it began from, which would double what it sends.
 //
@@ -25,7 +25,7 @@
 import { resource } from "@assistant-ui/tap";
 import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "@alto-os/sdk/statewire";
 import { StatewireReject, useStatewireCommands, useStatewireState } from "statewire/host";
-import { mergeLines } from "alto-ui/merge-lines";
+import { GivenTexts } from "alto-ui/given-texts";
 import { useEffect } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 
@@ -47,8 +47,6 @@ const MAX_FILES = 500;
 const MAX_CHARS = 200_000;
 const MAX_PATH = 200;
 const MAX_TOTAL = 2_000_000;
-/** How many of the texts agents were given last are kept, to merge what they write from one. */
-const MAX_GIVEN = 20;
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -57,11 +55,13 @@ type Sql = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
 /** The project's files, in its SQLite. */
 export class Store {
   readonly #sql: Sql;
+  /** The texts agents were given last. */
+  readonly given: GivenTexts;
 
   constructor(sql: Sql) {
     this.#sql = sql;
     sql(`CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE, text TEXT NOT NULL, version TEXT NOT NULL)`);
-    sql(`CREATE TABLE IF NOT EXISTS given (n INTEGER PRIMARY KEY AUTOINCREMENT, version TEXT NOT NULL UNIQUE, text TEXT NOT NULL)`);
+    this.given = new GivenTexts(sql);
   }
 
   all(): File[] {
@@ -74,18 +74,6 @@ export class Store {
 
   write(id: string, text: string, version: string) {
     this.#sql(`UPDATE files SET text = ?, version = ? WHERE id = ?`, text, version, id);
-  }
-
-  /** Keeps a text an agent has now, by its version. */
-  give({ version, text }: Stale) {
-    this.#sql(`INSERT OR REPLACE INTO given (version, text) VALUES (?, ?)`, version, text);
-    this.#sql(`DELETE FROM given WHERE n <= (SELECT MAX(n) FROM given) - ?`, MAX_GIVEN);
-  }
-
-  /** The text an agent was given as `version`; undefined once it is too long ago. */
-  given(version: string): string | undefined {
-    const [row] = this.#sql(`SELECT text FROM given WHERE version = ?`, version);
-    return row && String(row.text);
   }
 
   rename(id: string, path: string) {
@@ -221,7 +209,7 @@ const IdeHost = resource((project: Project) => {
         execute: ({ path }) => {
           const file = at(path);
           if (!file) throw none(path);
-          project.files.give(file);
+          project.files.given.give(file);
           return { path: file.path, text: file.text, version: file.version };
         },
       }),
@@ -235,25 +223,23 @@ const IdeHost = resource((project: Project) => {
             // The file it changed was renamed or removed: made here, it would be a second one, or one somebody removed.
             if (version !== undefined) throw new StatewireReject(`No file at ${pathOf(path)} any more: it was renamed or removed. list answers the paths there are. To make it again, write without a version.`, { code: "not-found" });
             const made = await commands.as(caller).create(crypto.randomUUID(), path, text);
-            project.files.give({ version: made.version, text });
+            project.files.given.give({ version: made.version, text });
             return { path: made.path, version: made.version };
           }
-          /** Refuses the write, with the text to make it in: in the words, as not every agent sees more of an error. */
-          const refuse = (why: string) => {
-            project.files.give(file);
-            return new StatewireReject(`${why} Nothing was written. Make your change in the text below and write it with version ${file.version}.\n\n${file.text}`, { code: "stale", payload: { version: file.version } });
-          };
-          let next = text;
-          if (typeof text === "string" && text !== file.text && version !== file.version) {
-            if (version === undefined) throw refuse(`${file.path} is here already, and this write doesn't say which version of it was changed.`);
-            const base = project.files.given(version);
-            if (base === undefined) throw refuse(`${file.path} has changed, and version ${version} isn't one kept here.`);
-            const both = mergeLines(base, text, file.text);
-            if (both.clash) throw refuse(`Someone else changed the same lines of ${file.path} since version ${version}.`);
-            next = both.text;
+          // What isn't text is the command's to refuse.
+          const made = typeof text === "string" ? project.files.given.merge(text, version, file) : { text };
+          if ("refused" in made) {
+            const why = {
+              "no-version": `${file.path} is here already, and this write doesn't say which version of it was changed.`,
+              unknown: `${file.path} has changed, and version ${version} isn't one kept here.`,
+              "same-lines": `Someone else changed the same lines of ${file.path} since version ${version}.`,
+            }[made.refused];
+            // With the text to make it in: in the words, as not every agent sees more of an error.
+            throw new StatewireReject(`${why} Nothing was written. Make your change in the text below and write it with version ${file.version}.\n\n${file.text}`, { code: "stale", payload: { version: file.version } });
           }
+          const next = made.text;
           const written = await commands.as(caller).write(file.id, next, file.version);
-          project.files.give({ version: written.version, text: next });
+          project.files.given.give({ version: written.version, text: next });
           return { path: written.path, version: written.version, ...(next !== text && { merged: true, text: next }) };
         },
       }),

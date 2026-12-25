@@ -1,13 +1,15 @@
 // Every file a person can reach, of every app (ShellEntry GET /actors): each app's store (AppStore) says which there are,
 // and the Drives name and place them. A store nobody asked for hours can take seconds to its first answer, so the listing
-// comes in parts (?parts): a line for the person's folders and the apps to wait for, then one for each app, as it is in.
+// comes in parts (?parts): a line for the person's folders, their agent sessions in Trash (which are no app's) and the
+// apps to wait for, then one for each app, as it is in.
+import { errorKind, twice } from "./agentbase";
 import { allDids, appStore, keptDid } from "./did-alias";
 import type { AppStore } from "./app-store";
 import type { Deployed } from "./deploy";
 import { ROOT, type DriveFile } from "./drive";
 import { addressPath } from "../dashboard/src/lib/address";
 import { bundleUrl } from "../dashboard/src/lib/bundle-url";
-import { type Drive, log } from "./worker";
+import { type Drive, log, type Workspace } from "./worker";
 
 /** How long an app's store may take before the listing goes without its files. */
 const STORE_MS = 15_000;
@@ -17,15 +19,17 @@ const LATE_MS = 1_000;
 /** One app's part. `silent`: its store didn't answer, so what is there isn't known. */
 type AppFiles = { app: string; files: object[]; trash: object[] } | { app: string; silent: true };
 
-/** The person's folders and the apps they have files of, at once, and each app's files as its store answers. No part rejects. */
+/** The person's folders, trashed agent sessions and the apps they have files of, at once, and each app's files as its store answers. No part rejects. */
 export async function listFiles(exports: any, user: string, accountHandle: string | undefined) {
   const began = Date.now();
   const directory = exports.Directory.getByName("all");
   // Their handle starts their files' paths (claimed here the first time, as on /me).
-  const [noted, mine, handle]: [string[], ReturnType<Drive["list"]>, string] = await Promise.all([
+  const [noted, mine, handle, trashedSessions]: [string[], ReturnType<Drive["list"]>, string, ReturnType<Workspace["trashedSessions"]> | null] = await Promise.all([
     exports.Inbox.getByName(user).apps(),
     exports.Drive.getByName(user).list(),
     directory.claim(user, accountHandle),
+    // Null: they couldn't be read, which Trash says (loadTrash). The files don't wait or fail for it.
+    twice(() => exports.Workspace.getByName(user).trashedSessions() as Promise<ReturnType<Workspace["trashedSessions"]>>).catch((e: unknown) => (log("sessions-trash-unread", { error: errorKind(e) }), null)),
   ]);
   // Noted under the DID the app's data is kept by; listed under its newest (did-alias.ts), which two may share.
   const apps = new Map<string, string[]>();
@@ -114,7 +118,7 @@ export async function listFiles(exports: any, user: string, accountHandle: strin
     const files = all.reduce((n, p) => n + ("files" in p ? p.files.length : 0), 0);
     log("files-listed", { ms: Date.now() - began, most: took.at(-2) ?? 0, late: took.filter((ms) => ms > LATE_MS).length, apps: all.length, files, owners: others.size });
   });
-  return { head: { handle, folders: mine.folders, apps: [...apps.keys()], dids }, parts, logged };
+  return { head: { handle, folders: mine.folders, trashedSessions, apps: [...apps.keys()], dids }, parts, logged };
 }
 
 /** The listing as it comes, a JSON line for each part. */

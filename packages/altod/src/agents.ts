@@ -4,7 +4,7 @@
 // The sign-in itself is the kit's singleUserAuth over altod.sqlite; this is what altod puts around it. A login names one
 // app, and is good for its files' /agent and /mcp alone (server.ts agentCall).
 import { randomBytes, randomInt } from "node:crypto";
-import { bundleForDownload } from "./bundles.ts";
+import { buildName } from "./bundles.ts";
 import { hostKey } from "./dbat.ts";
 import { b64url, sha256 } from "./dpop.ts";
 import {
@@ -13,7 +13,6 @@ import {
   TOKEN_LIFETIME_S,
   TokenError,
   agentScopes,
-  bundleFile,
   checkShell,
   cliUrlApp,
   importSigningKey,
@@ -212,19 +211,8 @@ export async function createAgents(o: { store: Store; dataDir: string; origin: s
   /** The app's name as Alto shows it, from the signed manifest of the build of it kept last. Undefined when this host keeps none. */
   async function nameOf(did: string): Promise<string | undefined> {
     const build = store.newestBuild(did);
-    if (!build) return undefined;
-    const bundle = await bundleForDownload(o, build.hash);
-    const bytes = bundle && new Uint8Array(await bundle.arrayBuffer());
-    const text = (path: string) => new TextDecoder().decode(bytes && bundleFile(bytes, path.replace(/^\/+/, "")));
-    // The manifest its page links, or where one is by default. A tag at a time: the page is the app's, and may be made to be slow to search.
-    const link = text("index.html").match(/<link\b[^<>]*>/gi)?.find((tag) => /\srel\s*=\s*["']?manifest\b/i.test(tag)) ?? "";
-    let manifest: { name?: unknown; short_name?: unknown } | undefined;
-    try {
-      manifest = JSON.parse(text(/\shref\s*=\s*["']?([^"'\s>]+)/i.exec(link)?.[1] ?? "manifest.webmanifest")) ?? undefined;
-    } catch {
-      // None that reads: "This app", beside its DID.
-    }
-    return shownName(cleanText(manifest?.short_name, 80) ?? cleanText(manifest?.name, 80) ?? "", did);
+    // None that reads: "This app", beside its DID.
+    return build && shownName((await buildName(o, build.hash)) ?? "", did);
   }
 
   /** The request in a link, with its app's name, or the page that says why it can't be approved. */

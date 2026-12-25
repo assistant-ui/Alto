@@ -6,6 +6,7 @@
 // handed to anyone else).
 import { AGENT_NAME } from "./auth";
 import { BLOB_LIMITS } from "./blobs";
+import { FIRST_ORIGIN, KEPT_HEADERS } from "./egress";
 import { CLIENT_ID_NAME, CLIENT_SECRET_NAME } from "./oauth-signin";
 
 export const COMPATIBILITY_DATE = "2026-12-01";
@@ -25,6 +26,7 @@ export const RESERVED_METHODS = [
   "onWebhook",
   "onAccess",
   "onSessionEnded",
+  "onTurnEnded",
   "onMcp",
 ];
 
@@ -36,7 +38,7 @@ export const RESERVED_METHODS = [
  * attaches this one and makes the call once more (app-runner.ts #withFacet). A WebSocket event reaches the facet
  * without its supervisor, so the facet asks it itself before the app's handler runs (FACET_ATTACHER). It is an answer, not a throw: a throw is
  * the app's exception in its Tail, and nothing of the app's ran. A fetch() answers 503 with FACET_UNATTACHED_HEADER;
- * every other call answers { [FACET_UNATTACHED]: true }. An app that answers the same itself is only called again once.
+ * every other call answers { [FACET_UNATTACHED]: true }. An app that answers the same itself doesn't get through with it (ran).
  */
 const FACET_UNATTACHED = "alto: this LiveWorker's facet started again with nothing attached yet.";
 const FACET_UNATTACHED_HEADER = "x-alto-unattached";
@@ -413,15 +415,15 @@ function readCursor(cursor) {
 
 /**
  * The ctx the app's class gets: ctx with storage as a sealed, capped stand-in (seal), so the app never holds the real
- * storage, and so can't write around the quota. ctx.facets is left out: a facet's own facets would be storage of their
- * own, outside it.
+ * storage, and so can't write around the quota (quota(): its bytes now). ctx.facets is left out: a facet's own facets
+ * would be storage of their own, outside it.
  */
-function sealCtx(ctx, acceptWebSocket) {
+function sealCtx(ctx, acceptWebSocket, quota) {
   const storage = ctx.storage;
   const sql = storage.sql;
   const size = sizeReader(sql);
   const check = (before) => {
-    if (size() > STORAGE_BYTES && size() > before) throw new ERROR(STORAGE_FULL);
+    if (size() > quota() && size() > before) throw new ERROR(STORAGE_FULL);
   };
   const transactionSync = storage.transactionSync;
   const transaction = storage.transaction;
@@ -1046,6 +1048,20 @@ const own = (o, k) => {
   const d = getOwnPropertyDescriptor(o, k);
   return hasOwn(d, "value") ? d.value : undefined;
 };
+/** What an app answered, without the mark that says none of its code ran (UNATTACHED): that is the platform's alone to say, never another server's whose answer the app passes on. */
+const ran = (answer) => {
+  if (!ATTACH_FIRST) return answer;
+  if (answer instanceof Response) {
+    if (!answer.headers.has(UNATTACHED_HEADER)) return answer;
+    const headers = new Headers(answer.headers);
+    headers.delete(UNATTACHED_HEADER);
+    if (answer.status === 101) return new Response(null, { status: 101, headers, webSocket: answer.webSocket });
+    return new Response(answer.body, { status: answer.status, statusText: answer.statusText, headers });
+  }
+  if (own(answer, UNATTACHED) !== true) return answer;
+  const { [UNATTACHED]: _, ...rest } = answer;
+  return rest;
+};
 /** A copy of array a's strings with no prototype: JSON_STRINGIFY finds no toJSON on it. */
 const copy = (a) => {
   const out = [];
@@ -1086,6 +1102,8 @@ const CALLER_TAG = "appos.caller:";
 const TELL_CHANGED_MS = 30_000;
 /** How long an attached facet runs its WebSockets' events before it asks its supervisor again whether it may (#whenAttached). */
 const ASK_MS = 60_000;
+/** How long a facet's prop room is good for once its host gave it: less than the 10 s a facet is idle before it hibernates. */
+const ROOM_MS = 8_000;
 
 /**
  * The class the runtime makes a backend's object of. That object is the platform's: app code never holds it, so the
@@ -1148,8 +1166,16 @@ function wrap(Base, name) {
         return r;
       };
       let sealed;
-      if (STORAGE_BYTES !== null) sealed = sealCtx(ctx, accept);
-      else {
+      if (STORAGE_BYTES !== null) {
+        // An update has room of its own, its host's to say: for the new build's constructor (the prop room) and for
+        // onUpgrade (__altoUpgrade). It may copy a large table: cut off half way, it would fail at every try, and no
+        // call gets in before it is done, a delete that makes room included. The prop is for the start it was given for:
+        // a facet that hibernated and that the runtime starts again on its own, for a WebSocket's message, still has it.
+        const room = own(ctx.props, "room");
+        state.room = typeof room === "number" && DATE_NOW() - own(ctx.props, "at") < ROOM_MS ? room : 0;
+        state.upgrades = 0;
+        sealed = sealCtx(ctx, accept, () => state.room || STORAGE_BYTES);
+      } else {
         // A host without a quota (app-stub, a host-kit host that sets none) still seals storage, for its rewind alone.
         const storage = seal(read(REAL.storage, ctx, "storage"), { ...NO_REWIND, ...NO_ALARM }, forward);
         sealed = seal(ctx, { __proto__: null, storage: { get: () => storage }, acceptWebSocket: accept }, forward);
@@ -1213,12 +1239,19 @@ function wrap(Base, name) {
     }
     /**
      * An agent session that had this file open ended ({ session, at }: its id, as alto.agents names it): the app's
-     * onSessionEnded(event) runs, with no caller. Throwing keeps the event queued, as onAccess's.
+     * onSessionEnded(event) runs, with no caller. Throwing, or not done in 10 s, keeps the event queued, for 5 tries in all.
      */
     async __altoSessionEnded(event) {
       if (this.#unattached()) return UNATTACHED_ANSWER;
       const app = this.#app;
       if (typeof app.onSessionEnded === "function") await run({ user: undefined, roles: [], sessionEnded: true }, () => app.onSessionEnded(event));
+      return true;
+    }
+    /** An agent of a session this file started ended a turn ({ session, turn, at, status }): the app's onTurnEnded(event) runs, as onSessionEnded does, and before that session's end. */
+    async __altoTurnEnded(event) {
+      if (this.#unattached()) return UNATTACHED_ANSWER;
+      const app = this.#app;
+      if (typeof app.onTurnEnded === "function") await run({ user: undefined, roles: [], sessionEnded: true }, () => app.onTurnEnded(event));
       return true;
     }
     /**
@@ -1331,14 +1364,19 @@ function wrap(Base, name) {
       return this.#whenAttached(() => run(store, () => apply(fn, app, args)));
     }
     __altoAttach(platform, info) {
+      // The first call here, so the constructor and what it blocked on are done, and its room with them.
+      if (!this.#state.upgrades) this.#state.room = 0;
       this.#state.platform = platform;
       this.#state.info = info;
       this.#state.asked = DATE_NOW();
       this.#state.attached?.();
       return true;
     }
-    fetch(request) {
+    async fetch(request) {
       if (this.#unattached()) return new Response(UNATTACHED, { status: 503, headers: { [UNATTACHED_HEADER]: "1" } });
+      return ran(await this.#fetch(request));
+    }
+    #fetch(request) {
       const app = this.#app;
       // A webhook delivery (the supervisor's own header; it strips x-alto-* from everything else): no user
       // stands behind it, so onWebhook runs with no caller and no roles, and checks the sender itself.
@@ -1398,9 +1436,11 @@ function wrap(Base, name) {
         proto = getPrototypeOf(proto);
       }
       if (!fn) return freeze({ [NO_METHOD]: "No method " + method + "." });
-      return run(
-        { user, roles: Array.isArray(roles) ? roles : [], ...(VIAS.has(via) ? { via } : {}), ...agentOf(agent), ...(typeof ticket === "string" && matches(TICKET_RE, ticket) ? { ticket } : {}) },
-        () => apply(fn, app, Array.isArray(args) ? args : []),
+      return ran(
+        await run(
+          { user, roles: Array.isArray(roles) ? roles : [], ...(VIAS.has(via) ? { via } : {}), ...agentOf(agent), ...(typeof ticket === "string" && matches(TICKET_RE, ticket) ? { ticket } : {}) },
+          () => apply(fn, app, Array.isArray(args) ? args : []),
+        ),
       );
     }
     async __altoScheduled(id, data, info) {
@@ -1411,10 +1451,17 @@ function wrap(Base, name) {
       await run({ user: this.#state.info?.owner, roles: ["owner"], scheduled: id }, () => app.onSchedule(data, { id, attempt }));
       return true;
     }
-    async __altoUpgrade(from, to) {
+    async __altoUpgrade(from, to, room) {
       if (this.#unattached()) return UNATTACHED_ANSWER;
       const app = this.#app;
-      if (typeof app.onUpgrade === "function") await app.onUpgrade(from, to);
+      const state = this.#state;
+      state.upgrades++;
+      state.room = typeof room === "number" ? room : 0;
+      try {
+        if (typeof app.onUpgrade === "function") await app.onUpgrade(from, to);
+      } finally {
+        if (!--state.upgrades) state.room = 0;
+      }
       return true;
     }
     /**
@@ -1624,6 +1671,41 @@ for (let i = 0; i < ON.length; i++) {
 }
 `;
 
+/** A file's own SQLite: past it, writes that grow it are refused (sealCtx). One number for the cloud and altod's default. */
+export const FILE_STORAGE_BYTES = 256 * 1024 * 1024;
+
+/**
+ * Source of alto-fetch.js, which runs before the app's code: its fetch() names the origin it was called for on a request
+ * with a header that may carry a key, so the host can take it off once a redirect leaves that origin (egress.ts withoutKeys).
+ * The runtime still follows the redirects. It drops authorization there itself, so that alone needs no mark.
+ */
+const FETCH = String.raw`
+const { apply } = Reflect;
+const FETCH = globalThis.fetch;
+const REQUEST = Request;
+const LOCATION = URL;
+const KEPT = __KEPT__;
+globalThis.fetch = function fetch(input, init) {
+  let request;
+  try {
+    // What fetch() itself does first. Its arguments are read here once and never again: a body or headers may be an
+    // iterator or a stream, which only the first reader gets.
+    request = new REQUEST(input, init);
+    if ([...request.headers.keys()].some((name) => !KEPT.includes(name))) request.headers.set("__FIRST_ORIGIN__", new LOCATION(request.url).origin);
+  } catch (e) {
+    return Promise.reject(e);
+  }
+  return apply(FETCH, globalThis, [request]);
+};
+`.replace("__FIRST_ORIGIN__", FIRST_ORIGIN).replace("__KEPT__", JSON.stringify([...KEPT_HEADERS, "authorization"]));
+
+/** An app server's modules: alto-server.js, the main one, answers as the app's own (server.js) once alto-fetch.js ran. */
+export const serverModules = (code: string): Record<string, { js: string }> => ({
+  "alto-server.js": { js: `import "./alto-fetch.js";\nexport * from "./server.js";\nexport { default } from "./server.js";\n` },
+  "alto-fetch.js": { js: FETCH },
+  "server.js": { js: code },
+});
+
 /**
  * A Worker Loader config as a version, for its loader id: the config as given, which callers pass without its bindings,
  * so any change to the modules, the generated exports, the quota, the compatibility date or flags or the limits starts
@@ -1642,13 +1724,19 @@ export function configVersion(config: Record<string, unknown>): string {
   return a.toString(16).padStart(8, "0") + b.toString(16).padStart(8, "0");
 }
 
+/** How the cloud runs every backend, its storage quota aside (AppRunner; scripts/check-runtime.mjs loads the same modules before a deploy). */
+export const CLOUD_BACKEND = { attachFirst: true, dropsKeys: true } as const;
+
 /**
  * The modules for one verified backend. `attachFirst`: the host attaches the facet (__altoAttach) before every call
  * into it, so a call that finds nothing attached is refused with FACET_UNATTACHED before the app's code runs, for the
  * host to attach it and call again; without it (a host that may call before attaching), such a call runs as it is.
+ * `dropsKeys`: the host passes each of the app's requests through egress.ts withoutKeys, so its fetch() may be marked for it.
  * `storageBytes`: the facet's storage quota, past which writes that grow it throw storage-full; none without it.
+ * An update may have more: the bytes a host gives a facet it starts for one as the prop `room` (with `at`, the time it
+ * did), and __altoUpgrade.
  */
-export function backendModules(code: string, classes: string[], options: { attachFirst?: boolean; storageBytes?: number } = {}): Record<string, { js: string }> {
+export function backendModules(code: string, classes: string[], options: { attachFirst?: boolean; dropsKeys?: boolean; storageBytes?: number } = {}): Record<string, { js: string }> {
   const exports = classes
     .map((c) => `export const ${c} = wrap(app[${JSON.stringify(c)}], ${JSON.stringify(c)});`)
     .join("\n");
@@ -1668,7 +1756,9 @@ export function backendModules(code: string, classes: string[], options: { attac
         // A function, so a `$` in a class name is the name's own, not a replacement pattern.
         .replace("__EXPORTS__", () => exports),
     },
-    "alto-prims.js": { js: PRIMS },
+    // Before anything else of the platform's, and so of the app's, runs.
+    "alto-prims.js": { js: options.dropsKeys ? `import "./alto-fetch.js";${PRIMS}` : PRIMS },
+    ...(options.dropsKeys ? { "alto-fetch.js": { js: FETCH } } : {}),
     "app.js": { js: code },
   };
 }

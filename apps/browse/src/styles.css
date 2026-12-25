@@ -154,6 +154,15 @@
 .columns {
   flex: 1;
 }
+/* What the pane says above its things: Trash without the agent sessions that couldn't be read. */
+.pane-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 8px 16px;
+  color: var(--ink-2);
+}
 
 /* One thing: gray under the pointer and the keyboard, the selected one on the pick ground. */
 .tile,
@@ -197,7 +206,7 @@
   padding-top: 18px;
 }
 
-/* A file is its app's icon, or the app's first letter on a plate like one. A folder is a picture of its own (alto-ui/folder.svg). */
+/* An app is its icon, or its first letter on a plate like one; a file is a page with that on its corner. A folder is a picture of its own (alto-ui/folder). */
 .glyph {
   display: grid;
   place-items: center;

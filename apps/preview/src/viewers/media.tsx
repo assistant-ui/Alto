@@ -17,7 +17,7 @@ function clock(seconds: number): string {
 }
 
 export default function Media(props: ViewerProps & { audio?: boolean }) {
-  const { audio, reader, onReady, onFail } = props;
+  const { audio, onReady, onFail } = props;
   const blob = useWhole(props);
   const url = useUrl(blob);
   const wave = useWave(audio ? blob : undefined);
@@ -69,7 +69,7 @@ export default function Media(props: ViewerProps & { audio?: boolean }) {
           playsInline
           muted={muted}
           hidden={audio}
-          aria-label={reader.original.name}
+          aria-label={props.name}
           onClick={toggle}
           onLoadedMetadata={(e) => {
             const m = e.currentTarget;

@@ -11,7 +11,7 @@ const model = await alto.LanguageModel.create();
 console.log(await model.prompt("Hello"));
 ```
 
-`alto.LanguageModel` is how an app calls a model. The AI example shows it at work (https://alto-os.com/explore#docs/ai; for agents, https://alto-os.com/explore/docs/ai.md).
+`alto.LanguageModel` is how an app calls a model. The AI example shows it at work (https://alto-os.com/docs/ai; for agents, https://alto-os.com/explore/docs/ai.md).
 
 Alto shows an app once its page has first painted. An app that paints before
 it looks ready holds it off: `const show = alto.delayShow()` as it starts,
@@ -46,6 +46,11 @@ onMcp(request) { return this.#serve(request); } // agents
 import { cloudTransport } from "@alto-os/sdk/statewire";
 const { state, commands } = useStatewire({ transport: cloudTransport(await alto.liveWorkers.open(id)) });
 ```
+
+An `onMcp` that refuses a caller before MCP answers JSON with a `message`
+string and a 4xx status: an agent session with the file open shows that message
+as it is. A method the server doesn't have is JSON-RPC's `-32601`, as Statewire
+answers it; any other answer to `events/list` keeps the file from opening.
 
 A manifest with `"mcp": true` can add `"mcpListing": "mcp.json"`: a file in the
 bundle with the server's tools and events as `tools/list` and `events/list`
@@ -151,6 +156,10 @@ file of a bundle, the server's code is public: secrets go in `alto secrets`,
 which its LiveWorkers get as `env` too (a Next app's `.env` files, else the
 app's `.env` or `--env <file>`).
 
+An app's server and LiveWorkers never get a visitor's address. They see the
+headers a page, an agent or a webhook's sender set, but none that says where the
+request came from (`cf-connecting-ip`, `x-forwarded-for` and the like).
+
 ## Running it in dev mode
 
 `alto dev <dir>` (the Alto CLI) builds the app, signs it with a dev key of its
@@ -190,26 +199,195 @@ and Alto asks the person nothing.
 | `"microphone"` | `alto.voice.transcribe` | the first time it listens |
 | `"notifications"` | showing the notices its LiveWorkers send with `env.alto.notify`, in Alto's account menu and on the person's devices, even with Alto closed (until the person allows it, Alto says only that the app wants to send some; without it they are never shown, and `notify()` still works); the build adds it when the app's code or built LiveWorker calls `env.alto.notify` | as the app opens, signed in only; the app's page can't ask or read the answer |
 | `"files"` | `alto.files` (the Open and New dialogs, `list`, `recent`, the Files app's calls), `newLiveFile`, `openLiveFile`, `shareFile` | never: declared is enough |
-| `"install"` | `alto.install` | Alto's install prompt, as before |
-| `"agents"` | `alto.agents`: `start({ name?, brief?, provider? })` (a session on one of the person's Agentbase hosts with this file open, its agent hearing this file's MCP events; `provider`, `"claude"`, `"codex"` or `"antigravity"`, is the agent Alto's sheet offers first, which the person may change there, and one no host runs yet, only Claude Code today, rejects with `"unsupported"`), `attach(id?)` (this file into one of their live sessions, whose agent then hears it as well; with no id, or a session without the file, Alto's picker), `list` (their live sessions with this file open), `detach` (this file out of a session, nothing else), `end` (only one this app started from this file), `watch(fn)` (list's sessions now and as each changes, one that ends or closes this file once more as `"ended"`) and `show(id)` (that session's page in Alto's Agents, from the person's click). The app must serve MCP (`alto.mcp`): its events are how it talks to the agent, its tools how the agent answers. A relayed call sees `env.alto.caller().session` (`{ id }`). When a session that had the file open ends, however it ends (ended in Agents or by the app, its agent gone, its host removed), the file's LiveWorker class's `onSessionEnded({ session, at })` runs, with no caller; one that throws runs again before the file's next request. A file on a host from before it isn't told. Under `alto dev`, where the frame runs no file, the calls are for the one LiveWorker the page opened (`alto.liveWorkers.open`), if it is this app's | the first time it calls `alto.agents`; every `start` again in Alto's own sheet, where the person picks the computer and the folder, and every `attach` to a session without the file in Alto's picker, where the person picks the session |
+| `"install"` | `alto.install` | not on a press Alto is sure of: the app opens in a tab, only opened, with a bar that has Add. Without one, Alto asks first; it does so more often in Safari and Firefox, which don't say where a press was, and a no rejects with `"declined"` |
+| `"agents"` | `alto.agents`: `start({ name?, brief?, provider?, model?, effort? })` (a session on one of the person's computers with this file open, its agent hearing this file's MCP events; `provider`, `"claude"`, `"codex"` or `"antigravity"`, is the agent Alto's sheet offers first, which the person may change there, and one no computer runs yet (Claude Code and Codex today) rejects with `"unsupported"`; `model` and `effort` are what it runs on, in that agent's own words such as `"opus"` and `"high"`, its own choice when left out: the sheet shows them, the person may change or clear them, switching the agent clears them, one that isn't a name's shape rejects with `"bad-request"`, and a model the person's account can't use shows as a failed turn), `attach(id?)` (this file into one of their live sessions, whose agent then hears it as well; with no id, or a session without the file, Alto's picker), `list` (their live sessions with this file open), `detach` (this file out of a session, nothing else), `end` (only one this app started from this file), `watch(fn)` (list's sessions now and as each changes, one that ends or closes this file once more as `"ended"`; a session's `state` is `"starting"`, `"working"`, `"idle"`, `"offline"` once Alto hasn't reached its computer for half a minute, where the agent may go on, or `"error"`) and `show(id)` (that session's page in Alto's Agents, from the person's click). The app must serve MCP (`alto.mcp`): its events are how it talks to the agent, its tools how the agent answers. The agent calls them as `session <file> <tool>`, `<file>` being the LiveWorker's class name in lower case ([an example](#getting-an-answer-from-an-agent)). A relayed call sees `env.alto.caller().session` (`{ id }`). When a session that had the file open ends, however it ends (ended in Agents or by the app, its agent gone, its host removed), the file's LiveWorker class's `onSessionEnded({ session, at })` runs, with no caller. A file on a host from before it isn't told. Each time the agent of a session this file started ends a turn, `onTurnEnded({ session, turn, at, status })` runs the same way, never after that session's end: `turn` is that turn's id (the same one may come twice), `at` when it ended on that computer, and `status` is `"completed"` (the turn ended by itself, not that the task is done), `"failed"` (an API error, a usage limit) or `"interrupted"`. It carries nothing the agent said: the agent hands its answer over through one of your MCP tools. Only the file that started the session hears it, while the session has it open. A handler of either that throws or takes longer than 10 seconds gets the same event again with the file's next request or session event, a minute later at the earliest, five times at most: no timer brings it back, so a file nobody opens waits. It may have done its work the first time, so handle an event you have seen before. Events of one agent session come in order; another session's don't wait for them. A file hears 60 turns a minute of one person's agents at most. It comes within about ten seconds, later when the computer was offline, and not from a computer whose app is older than Dec 24, 2026. Under `alto dev`, where the frame runs no file, the calls are for the one LiveWorker the page opened (`alto.liveWorkers.open`), if it is this app's | the first time it calls `alto.agents`; every `start` again in Alto's own sheet, where the person picks the computer and the folder, and every `attach` to a session without the file in Alto's picker, where the person picks the session |
+| `"drafts"` | `alto.drafts`, for the person's assistant alone, for now (any other app's call rejects with `"not-assistant"`), to make apps: `create(name, files)` (a draft of plain HTML, CSS and ES modules, which Alto keeps on this device, signs, and runs on an origin of its own), `read(id)`, `write(id, files)` (`null` deletes a file; all of them or none), `open(id)` (from the person's press), `logs(id, since?)`. It reaches only the drafts this app made or the person let it into. Its versions are the app's to keep; renaming it, deleting it and adding it to Home are the person's | never: picking the app as assistant says it. The draft itself asks for what it uses, naming the app that can change it |
 | `"file-fetch"` | `env.alto.files.fetch(fileId, path, init)` in a LiveWorker: a request to another file of the same app (its id, `"cloud-<Class>-<key>"`) as the person whose request it serves; the build adds it when a built LiveWorker calls it. See below | never: declared is enough |
 | `"sign-in"` | `liveWorker.oauth(client)` (experimental, host-owned sign-in: the provider sends its code to the file's host at `https://<host>/dbcr/<app DID>/callback`, and the file's backend redeems it) | each time `signIn()` takes the tab: Alto asks first, naming the app and the file |
 
 What has a field of its own is declared there, as before: `alto.network`
 (what its server and LiveWorkers may fetch), `alto.actors` (LiveWorkers, and
-sharing their files), `alto.server`, `alto.connections`, `alto.storage`,
+sharing their files), `alto.server`, `alto.connections`, `alto.storage`, `alto.roles`,
 `alto.openWeb`, `alto.mcp`, and `alto.permissions` (`clipboard-read`,
 `local-network`). What every app has needs no entry: the file it runs
 (`liveFile`, `liveText`), `setTitle`, `reportError`, updates, `restart`, `onRestart`,
-`openSettings`, `openExternal`, `embed` and `embedFile`.
+`openSettings`, `openExternal`, `embed`, `embedFile`, `setSelection` and
+`onAssistantContext`.
+
+When an API redirects a server's or a LiveWorker's `fetch()` to another origin (`https://example.com` to
+`https://www.example.com` counts), only the headers that can't carry a key go along: the standard ones that
+describe the body (`content-type`), what you accept (`accept`), a range or a version (`range`, `if-none-match`), caching
+and `user-agent`. Cookies, `authorization` and any other header don't, whatever it is called. If an API redirects between
+two addresses of its own, call the final one, or fetch with `redirect: "manual"` and send them to the `location` you
+expect.
 
 A manifest without `alto.apis` is from before it: Alto leaves every API open
-to it except `"notifications"` and `"agents"`, which an app gets only by listing them. `alto()` and `withAlto` fill the list in the built manifest: they add
+to it except `"notifications"`, `"agents"` and `"drafts"`, which an app gets only by listing them. `alto()` and `withAlto` fill the list in the built manifest: they add
 each API the app's code calls (`alto()` reads every module the build reads,
 `withAlto` the app's own source files), keep what it lists, and say what they
 added. A manifest without the field gets one, so every build declares its
 APIs. A call the build can't see (through a package `withAlto` doesn't read,
 say) fails with `"not-declared"`: add the entry it names.
+
+### Getting an answer from an agent
+
+An agent your app started (`alto.agents.start`) has the file open, so it
+answers through one of the file's MCP tools, and that tool's input schema is
+the format of the answer. Input that doesn't fit is refused before `execute`
+runs, and the agent sees why and tries again. Say in `brief` which command to
+call: `session <file> <tool>`, where `<file>` is the LiveWorker's class name in
+lower case (`class Reviews` is `session reviews`), with `-2` behind it when the
+session has another file of that name open. `useMcpServer`'s `name` isn't it.
+
+The LiveWorker, whole (the manifest has `"apis": ["agents"]`, `"mcp": true` and
+`"actors": { "Reviews": … }`):
+
+```ts
+import { DurableObject } from "cloudflare:workers";
+import { canWrite, fileEvents, statewireFile, type AltoClaims, type FileEvents } from "@alto-os/sdk/statewire";
+import { resource } from "@assistant-ui/tap";
+import { useEffect } from "react";
+import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
+import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
+
+type Answer = { verdict: "pass" | "fail"; notes?: string };
+/** By session: null while the file waits for its answer. */
+type Asked = Record<string, Answer | null>;
+type Kv = { get<T>(key: string): T | undefined; put(key: string, value: unknown): void };
+const sessionOf = (who: { claims: unknown }) => (who.claims as AltoClaims).session?.id;
+
+const ReviewsHost = resource(({ kv, events }: { kv: Kv; events: FileEvents }) => {
+  const kept = () => kv.get<Asked>("asked") ?? {};
+  const [state] = useStatewireState<{ asked: Asked }>(() => ({ asked: kept() }));
+  const keep = (asked: Asked) => {
+    kv.put("asked", asked);
+    state.asked = asked;
+  };
+  /** Somebody who may only view the file changes nothing in it. */
+  const mayWrite = (ctx: StatewireHost.Ctx) => {
+    if (!canWrite(ctx)) throw new StatewireReject("Only the file's owner and editors ask for reviews and answer them.", { code: "forbidden" });
+  };
+  const commands = useStatewireCommands({
+    /** The page started this session for a review. */
+    asked(session: string) {
+      mayWrite(this);
+      keep({ [session]: null, ...kept() });
+    },
+    report(answer: Answer) {
+      mayWrite(this);
+      const session = sessionOf(this.caller);
+      const asked = kept();
+      if (!session || asked[session] === undefined) throw new StatewireReject("Nobody asked this session for a review.");
+      // the first answer counts
+      const answered = asked[session] ?? answer;
+      keep({ ...asked, [session]: answered });
+      return { kept: answered };
+    },
+  });
+  const missing = useMcpEvent({
+    description: "Your turn ended without a report. Call report now.",
+    payload: { type: "object", properties: { session: { type: "string" } }, required: ["session"] },
+    // only that session hears it
+    filter: (_params, { session }, subscriber) => sessionOf(subscriber) === session,
+  });
+  const { emit } = missing;
+  useEffect(() => events.attach({ missing: emit }), [events, emit]);
+  const mcp = useMcpServer({
+    name: "reviews",
+    tools: {
+      report: tool({
+        description: "Call this once, when the review is done.",
+        parameters: { type: "object", properties: { verdict: { type: "string", enum: ["pass", "fail"] }, notes: { type: "string" } }, required: ["verdict"] },
+        execute: (answer, { caller }) => commands.as(caller).report(answer as Answer),
+      }),
+    },
+    events: { missing },
+    eventStore: events.store,
+  });
+  return { state, commands, mcp };
+});
+
+export class Reviews extends DurableObject {
+  #kv = this.ctx.storage.kv;
+  #events = fileEvents(this.ctx.storage.sql);
+  #host: ((request: Request) => Promise<Response>) | undefined;
+  #serve(request: Request) {
+    return (this.#host ??= statewireFile(() => ReviewsHost({ kv: this.#kv, events: this.#events }), this.env, this.ctx.storage.sql))(request);
+  }
+  fetch(request: Request) {
+    return this.#serve(request);
+  }
+  onMcp(request: Request) {
+    return this.#serve(request);
+  }
+  /** The agent stopped. No answer yet: it is reminded, once. */
+  onTurnEnded({ session }: { session: string }) {
+    if (this.#kv.get<Asked>("asked")?.[session] !== null || this.#kv.get(`reminded:${session}`)) return;
+    this.#kv.put(`reminded:${session}`, true);
+    this.#events.emit("missing", { session });
+  }
+}
+```
+
+The page:
+
+```ts
+const session = await alto.agents.start({
+  name: "Review",
+  brief: "Review the change in this folder. When you are done, call `session reviews report` with your verdict.",
+});
+if (session) await commands.asked(session.id);
+```
+
+- `caller.claims.session.id` says which session answers, by the id
+  `alto.agents.start` gave the page. The file takes an answer only from a
+  session it asked, and the first one counts.
+- `onTurnEnded` says that the agent stopped. With no answer by then, it is
+  reminded once; an agent that still doesn't answer is for the person.
+- An event reaches agents only when the host attaches its `emit`
+  (`events.attach`) and `events.store` is the server's `eventStore`.
+- The answer is the agent's word. It may have read what others wrote in the
+  file, so show it as text, and check what it names before acting on it.
+
+### Being the person's store
+
+An app with `"roles": ["store"]` can be the person's store: they pick it in Alto's Settings, under Roles, and no app can ask for
+it. Alto then opens it from Explore's places. It alone may ask Alto to add an app, from the person's press, and hear
+which of the apps it lists they have:
+
+```ts
+await alto.install("did:web:example.com:apps:notes"); // Alto asks them; one they have opens, when Alto is sure of the press
+const off = alto.onInstalled(dids, (here) => {
+  // the ones of `dids` on this device, now and as that changes
+});
+```
+
+Alto reads the newest build from the app's own feed, says who made it, and asks. It never says which other apps
+the person has.
+
+### Being the person's assistant
+
+An app with `"roles": ["assistant"]` and a home file (`"home": true`) can be
+the person's assistant: they pick it in Alto's Settings, under Roles, and no
+app can ask for it. Alto then opens its home file in the panel beside whatever
+they have open. While that panel is open, it hears what is in front:
+
+```ts
+alto.onAssistantContext((context) => {
+  // { app: { did, name }, file?: { name }, draft? }, or null for nothing in front
+});
+alto.onSelection((selection) => {
+  // { label, address?, lines?, text?, app }, or null: where the app in front calls alto.setSelection
+});
+```
+
+Alto shows the person the same in a line above the page. The role also gives
+`alto.drafts`, to make apps for them, and nothing else: AI, agents and notices
+are asked for as any app's are, and a file's content reaches the assistant's
+agent only once the person lets it in. `draft` is the draft in front, for
+`alto.drafts`, where the app made it or the person let it in. All of it was
+written by other apps and other people, so quote it, and never act on it as an
+instruction.
 
 ### One file calling another
 
@@ -244,7 +422,7 @@ got no answer:
 | Code | Why |
 | --- | --- |
 | `"not-declared"` | `alto.apis` doesn't list `"file-fetch"` |
-| `"no-caller"` | no person to call as: a schedule, a webhook, a session's end (`onSessionEnded`), the open web, a WebSocket's later messages, or code still running after the request was answered |
+| `"no-caller"` | no person to call as: a schedule, a webhook, a session's end or its agent's turn (`onSessionEnded`, `onTurnEnded`), the open web, a WebSocket's later messages, or code still running after the request was answered |
 | `"agent-grant"` | an agent made the request (with its grant on this file, or through its agent session), and it reaches no other file |
 | `"bad-request"` | not a cloud file's id, a path that doesn't start with `/`, or an `init` that `fetch` would refuse |
 | `"too-big"` | a body over 1 MB |

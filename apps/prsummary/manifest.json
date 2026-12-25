@@ -7,9 +7,9 @@
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
   "alto": {
     "apis": ["ai"],
-    "did": "did:key:z6MkphCSiNbuFPvgykkCGAQa2tnw7MqWx3P9y7Y2h7dWER6E",
+    "did": "did:web:alto-os.com:apps:prsummary",
     "movesIn": true,
-    "update": "https://appos.assistant-ui.workers.dev/apps/prsummary/updates.json",
+    "update": "https://alto-os.com/apps/prsummary/feed.json",
     "connections": { "github": { "scopes": ["read"] } },
     "actors": { "Summaries": { "main": "backend.js" } },
     "mcp": true,

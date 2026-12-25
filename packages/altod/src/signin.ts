@@ -5,7 +5,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { validateHeaderValue } from "node:http";
 import { checkedGet, systemLookup, type Lookup } from "./egress.ts";
 import { b64url, clocksDiffer, dpopKey, sha256, type ReplayStore } from "./dpop.ts";
-import { HOST_API, cookieOf } from "./kit.ts";
+import { HOST_API, SIGN_IN_ENDED, cookieOf } from "./kit.ts";
 import { checkPassword, lockout } from "./password.ts";
 import type { Sessions } from "./session.ts";
 import type { Store, TokenRow } from "./store.ts";
@@ -262,7 +262,7 @@ export function createSignIn(options: SignInOptions) {
   /** The cookies of a sign-in on this host's own pages, or undefined once `password`, the hash the typed one matched, has changed. */
   async function signInHere(request: Request, password: string): Promise<string[] | undefined> {
     // A browser holds one sign-in here: the one it had ends, so signing out ends everything it can do.
-    const had = await options.sessions.current(request);
+    const had = await options.sessions.signedIn(request);
     if (had) options.sessions.end(had.sid);
     const opened = await options.sessions.open(password);
     if (!opened) return undefined;
@@ -301,7 +301,7 @@ export function createSignIn(options: SignInOptions) {
   /** POST /logout: the owner's sign-in here ends, and every app token's cookie made from it. */
   async function logout(request: Request): Promise<Response> {
     if (request.headers.get("origin") !== origin) return page(403, errorPage("Sign out from this host's own page."));
-    const s = await options.sessions.current(request);
+    const s = await options.sessions.signedIn(request);
     const cookies = s ? [options.sessions.end(s.sid)] : [];
     cookies.push(...((await options.signedOut?.(request)) ?? []));
     return seeOther(`${origin}/`, cookies);
@@ -344,11 +344,11 @@ export function createSignIn(options: SignInOptions) {
     const refuse = (status: number, error: string, message: string) =>
       Response.json({ error, message }, { status, headers: { ...cors(), ...(status === 401 ? { "www-authenticate": `DPoP error="${error}"` } : {}) } });
     const m = /^DPoP ([A-Za-z0-9_-]{32,256})$/.exec(request.headers.get("authorization") ?? "");
-    if (!m) return refuse(401, "invalid_token", "Sign in to this host from Alto (Manage accounts).");
+    if (!m) return refuse(401, SIGN_IN_ENDED, "Sign in to this host from Alto (Manage accounts).");
     const accessToken = m[1]!;
     const hash = await sha256(accessToken);
     const row = store.token(hash);
-    if (!row) return refuse(401, "invalid_token", "This host no longer takes this sign-in. Sign in to it again from Alto.");
+    if (!row) return refuse(401, SIGN_IN_ENDED, "This host no longer takes this sign-in. Sign in to it again from Alto.");
     const path = new URL(request.url).pathname;
     const proof = await dpopKey(
       { proof: request.headers.get("dpop"), method: request.method, url: `${origin}${path}`, accessToken, jkt: row.jkt, now: now() },

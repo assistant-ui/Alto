@@ -21,7 +21,6 @@ export const FILES_CALLS = [
   "fork",
   "trash",
   "restore",
-  "purge",
   "newFile",
   "emptyTrash",
   "addToHome",

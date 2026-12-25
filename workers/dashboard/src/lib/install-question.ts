@@ -1,8 +1,11 @@
-// What Alto asks before it installs from a URL someone else named (an install link, an agent's tool call). The
+// What Alto asks before it reads anything at a URL someone else named: an agent's tool call (what tricked it could send
+// data out in an address), or a link to this computer or a private network. A signed app there is then asked about by its name too, as any
+// other link's is, which is read first (add-question.ts). An unsigned bundle Alto had to download is asked about by its address alone. The
 // question is Alto's own dialog (PermissionPrompts' UrlInstallDialog), and the address shows whole, as text in a box
 // of its own, so the URL can't write the question's words or hide its query.
 
 import { promptQueue } from "./prompt-queue";
+import { isPublicHost } from "./swbn/identity";
 
 /** Where an install from a URL may come from: https, or http on this machine. Anything else (data:, blob:, javascript:) isn't asked about. */
 export function installSource(url: string): URL | undefined {
@@ -49,3 +52,6 @@ export async function askToInstallFrom(url: string, asker: UrlInstallPrompt["ask
   const [install] = await prompts.ask({ asker, href: checked.href, url: checked });
   return install ? "yes" : "no";
 }
+
+/** Whether an address is on this computer or a private network, by its host, whatever its scheme: a link to one is asked about before anything is read there. */
+export const isPrivateAddress = (url: URL): boolean => !isPublicHost(url.hostname);

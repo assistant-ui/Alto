@@ -739,7 +739,7 @@ function Host({ v, view }: { v: typeof shown; view: Extract<View, { level: "host
 }
 
 function Trash({ v }: { v: typeof shown }) {
-  if (!v.trash.length) return <Empty>Trash is empty.</Empty>;
+  if (!v.trash.length) return trashStatus ? null : <Empty>Trash is empty.</Empty>;
   return v.trash.map((t) => {
     const left = daysLeft(t.purgeAt);
     return (
@@ -970,12 +970,19 @@ async function load() {
 
 /** Trash reads started: only the newest one's answer shows (an older one may answer after a restore). */
 let trashReads = 0;
+/** What the last read said it couldn't read. */
+let trashStatus: string | undefined;
 async function loadTrash() {
   const n = ++trashReads;
   try {
     const listed = await alto.files.trash();
     if (n !== trashReads) return;
     trash = listed;
+    // What the shell couldn't read of it (on the array itself, in no SDK type yet): the files show all the same.
+    const unread = (listed as { sessionsUnread?: string }).sessionsUnread;
+    if (unread) status = unread;
+    else if (status === trashStatus) status = "";
+    trashStatus = unread;
     // What is in Trash isn't in its folder any more, though the list was read before.
     const gone = new Set(trash.map((t) => t.key));
     if (index) index = { ...index, files: index.files.filter((f) => !gone.has(f.key)) };

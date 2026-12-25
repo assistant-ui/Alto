@@ -142,13 +142,8 @@
 }
 .sidebar-text[data-slides] > span {
   display: inline-block;
-  background: linear-gradient(90deg, var(--kit-ink) 42%, var(--kit-ink-3) 50%, var(--kit-ink) 58%) 100% 0 / 300% 100% no-repeat;
-  background-clip: text;
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
   translate: calc(var(--slide) * -1) 0;
   transition: translate var(--slide-time) linear 250ms;
-  animation: shimmer 2s linear infinite;
 }
 @starting-style {
   .sidebar-text[data-slides] > span {
@@ -218,9 +213,7 @@ button.sidebar-account:is(:hover, :focus-visible, [aria-expanded="true"]) {
 }
 @media (prefers-reduced-motion: reduce) {
   .sidebar-text[data-slides] > span {
-    animation: none !important;
     transition: none !important;
-    -webkit-text-fill-color: currentColor;
   }
 }
 

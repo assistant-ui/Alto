@@ -250,7 +250,7 @@ export async function routeLiveWorker(app: HostedApp, req: LiveWorkerHostRequest
     const res = await createLiveWorker(app, create[1], cloud, { headers: req.headers, signal: req.signal });
     // Nor which host it is that didn't answer.
     const { error } = res.ok ? {} : ((await res.clone().json().catch(() => null)) as { error?: unknown } | null) ?? {};
-    return error === "no-host" ? json({ error, message: NO_ANSWER }, res.status) : res;
+    return error === "no-host" || error === "no-answer" ? json({ error, message: NO_ANSWER }, res.status) : res;
   }
 
   const one = /^\/actor\/([^/?]+)(\/.*)?$/.exec(pathname);
@@ -277,7 +277,9 @@ export async function routeLiveWorker(app: HostedApp, req: LiveWorkerHostRequest
  * picked in the shell's New); the app has no say.
  * `home` (the shell only, never an app's own create): the user's home file of
  * this app there, the one that exists or a new one. "if-free" (New): a new file
- * always, the home file only while there is none.
+ * always, the home file only while there is none. `once`: an id the caller made up for this file, the same each time it
+ * asks again, so a create cut off after it was done makes no second file. The cloud alone knows it; another host makes a
+ * new one.
  */
 export async function createLiveWorker(
   app: HostedApp,
@@ -291,7 +293,8 @@ export async function createLiveWorker(
     title,
     folder,
     draft = false,
-  }: { home?: boolean | "if-free"; host?: string; headers?: Headers; signal?: AbortSignal; title?: string; folder?: string; draft?: boolean } = {},
+    once,
+  }: { home?: boolean | "if-free"; host?: string; headers?: Headers; signal?: AbortSignal; title?: string; folder?: string; draft?: boolean; once?: string } = {},
 ): Promise<Response> {
   // `host`: one the user picked (the shell's New); else the default.
   const host = hosts.get(on ?? defaultHost);
@@ -306,14 +309,14 @@ export async function createLiveWorker(
       const message = e instanceof Error ? e.message : String(e);
       return typeof code === "string" && typeof status === "number" && status >= 400 && status < 600
         ? json({ error: code, message }, status)
-        : json({ error: "no-host", message: `${host.id} didn't answer: ${message}` }, 503);
+        : json({ error: "no-answer", message: `${host.id} didn't answer: ${message}` }, 503);
     }
     return json({ id, name, role: "owner", host: host.id, ...(home === true && { home: true }), url: await cloud.link(id) }, 201);
   }
   // ?name=: what the new file is called (the name the user gave in New, else the app's; then " (2)", …),
   // ?folder=: where in their files (the cloud's Drive; the top when absent), and ?draft=1 for an unsaved draft.
   const label = title ?? app.name;
-  const q = [home === "if-free" ? "home=if-free" : home ? "home" : "", draft && !home ? "draft=1" : "", label ? `name=${encodeURIComponent(label)}` : "", folder ? `folder=${encodeURIComponent(folder)}` : ""].filter(Boolean).join("&");
+  const q = [home === "if-free" ? "home=if-free" : home ? "home" : "", draft && !home ? "draft=1" : "", label ? `name=${encodeURIComponent(label)}` : "", folder ? `folder=${encodeURIComponent(folder)}` : "", once ? `once=${once}` : ""].filter(Boolean).join("&");
   const res = await cloud.fetch(`/actors/${name}${q ? `?${q}` : ""}`, { method: "POST", headers, signal });
   if (!res.ok) return res;
   const made = (await res.json()) as { id: string; name: string; role: Role; home?: true };

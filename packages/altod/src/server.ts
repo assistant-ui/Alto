@@ -8,7 +8,7 @@ import { createWorker } from "@assistant-ui/pinboard";
 import { SandboxError } from "@assistant-ui/pinboard/sandbox";
 import { Hono } from "hono";
 import { createAgents, signInEnded, type AgentCaller } from "./agents.ts";
-import { bundleForDownload, keepBundle, keptBuild } from "./bundles.ts";
+import { buildName, bundleForDownload, keepBundle, keptBuild } from "./bundles.ts";
 import { altodCommand } from "./commands.ts";
 import { createAppTokens } from "./dbat.ts";
 import { b64url, replayStore } from "./dpop.ts";
@@ -42,7 +42,7 @@ import {
 } from "./kit.ts";
 import { createSessions } from "./session.ts";
 import { cors, createSignIn, readBytes, type Authorized } from "./signin.ts";
-import { ROLE_CAP_HEADER, roleCapOf } from "../../../workers/dashboard/src/lib/cloud-headers.ts";
+import { ROLE_CAP_HEADER, isProxyHeader, roleCapOf } from "../../../workers/dashboard/src/lib/cloud-headers.ts";
 import { releaseLabel } from "../../../workers/dashboard/src/lib/swbn/release.ts";
 import { checkPlace, fileMinute, holdFolder, openStore, storePath, type FileRow, type Store } from "./store.ts";
 import { createWakes, type NotWoken } from "./wakes.ts";
@@ -71,14 +71,16 @@ export interface AltodOptions {
 }
 
 /** callMs: over the 25 seconds an agent's wait_for_events may take, as a call past it stops the file's box for everyone on it. */
-export const DEFAULT_LIMITS: BoxLimits = { callMs: 30_000, memoryMb: 256 };
+export const DEFAULT_LIMITS: BoxLimits = { callMs: 30_000, memoryMb: 384 };
 /** The cloud's cap on an RPC's body. */
 const RPC_BYTES = 1024 * 1024;
 /** The most of a request the host reads for a file's own fetch(). */
 const FETCH_BYTES = 16 * 1024 * 1024;
 const REPORTS_BYTES = 256 * 1024;
-/** What this log takes of the lines each file's app prints, and of each app's page errors, in LOG_MS from the first. */
+/** What this log takes of the lines each file's app prints and its streams' errors, of each file's schedule errors, and of each app's page errors, in LOG_MS from the first. */
 const LOG_BYTES = 256 * 1024;
+/** The most of one such line, in characters: what Pinboard's sandbox cuts a printed line to. */
+const LOG_LINE = 16_384;
 const LOG_MS = 5 * 60_000;
 /** The most files woken at once for their schedules. One box slot is left to people's calls. */
 const WAKES_AT_ONCE = 4;
@@ -150,6 +152,8 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
   // All of altod's and Pinboard's log lines go through here, as any of them may quote an app, a page or a site.
   const log = (line: string, error?: unknown) => print(printable(line) + (error === undefined ? "" : `: ${printableError(error)}`));
   const appLog = createAppLog(log);
+  // Apart from what the app prints, which would hide why its schedules failed.
+  const scheduleError = (id: string, line: string) => appLog.line(`schedule error in ${id}`, line);
   const maxBoxes = options.maxBoxes ?? 32;
   const { dataDir } = options;
   const noOwner = new Error(
@@ -164,15 +168,17 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
   startup.defer(() => store.close());
   if (!store.owner()) throw noOwner;
   const activeFiles = new Map<string, ActiveFile>();
+  const unarmed = new Set<string>();
   const wakes = createWakes({
     now,
     atOnce: Math.max(1, Math.min(WAKES_AT_ONCE, maxBoxes - 1)),
     wake: wakeFile,
     log,
+    scheduleError,
   });
   async function finishDeletion(id: string) {
     if (!parseHostLiveWorkerId(id)) throw new Error("Invalid file id in the deletion queue.");
-    wakes.set(id, null);
+    wakes.gone(id);
     await activeFiles.get(id)?.close();
     await rm(boxDir(dataDir, id), { recursive: true, force: true });
     await rm(hostDir(dataDir, id), { recursive: true, force: true });
@@ -241,11 +247,16 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
           ...(options.lookup ? { lookup: options.lookup } : {}),
           onLog: options.onLog ?? ((file, line) => log(`${file}: ${line}`)),
           onAppLog: options.onLog ?? appLog.line,
+          onScheduleError: options.onLog ?? scheduleError,
           setWake: wakes.set,
+          unarmed,
+          onStarted: wakes.started,
           appOrigins: (did) => [...(appOrigins.get(did) ?? [])].sort(),
         }),
         idleTimeoutMs: options.idleTimeoutMs ?? 5 * 60_000,
         maxInstances: maxBoxes,
+        // The file idle longest gives up its slot, and its box is gone before the next file's starts.
+        closeIdleAtCapacity: true,
         sweepIntervalMs: options.sweepIntervalMs ?? 5_000,
       },
     },
@@ -259,55 +270,23 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
   });
   startup.defer(() => worker.close());
   worker.start();
-  for (const { id } of store.files()) {
+  const onLog = options.onLog ?? ((file: string, line: string) => log(`${file}: ${line}`));
+  for (const file of store.files()) {
     try {
-      await armSchedules({ dataDir, now, setWake: wakes.set }, id);
+      await armSchedules({ store, dataDir, now, setWake: wakes.set, unarmed, onLog }, file);
     } catch (e) {
-      log(`${id}: could not read its schedules: ${String(e)}`);
+      log(`${file.id}: could not read its schedules: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
 
-  /** How many calls and open streams each file has now; one with none isn't in it. */
-  const inUse = new Map<string, number>();
-
-  /**
-   * Every call to a file. When all box slots are taken, the file idle longest gives up its slot, and its box is gone
-   * before this file's starts. With none idle, Pinboard's refusal is the answer. Pinboard refuses before it reads the
-   * request, so the same one can go again.
-   */
+  /** Every call to a file. One whose answer breaks off midway says so in the file's log. */
   async function callFile(id: string, request: Request): Promise<Response> {
-    inUse.set(id, (inUse.get(id) ?? 0) + 1);
-    const ended = () => {
-      const left = inUse.get(id)! - 1;
-      if (left > 0) return void inUse.set(id, left);
-      inUse.delete(id);
-      // To the end of activeFiles: its first file not in use is then the one idle longest.
-      const file = activeFiles.get(id);
-      if (!file) return;
-      activeFiles.delete(id);
-      activeFiles.set(id, file);
-    };
-    let res: Response;
-    try {
-      while ((res = await worker.fetch(request)).headers.get(REFUSAL_HEADER) === CAPACITY_REFUSAL) {
-        const idle = [...activeFiles].find(([other]) => !inUse.has(other));
-        if (!idle) break;
-        await idle[1].evict();
-      }
-    } catch (e) {
-      ended();
-      throw e;
-    }
-    if (!res.body) {
-      ended();
-      return res;
-    }
-    // Settles once the body has ended, failed or been cancelled, and Pinboard counts it as over too.
+    const res = await worker.fetch(request);
+    if (!res.body) return res;
     const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
-    void res.body.pipeTo(writable).then(ended, (e: unknown) => {
-      ended();
+    void res.body.pipeTo(writable).catch((e: unknown) => {
       // A box altod stopped (its file deleted or moved to a new build) is no fault.
-      if (e instanceof SandboxError && e.code !== "stopped") log(`${id}: an answer was cut short: ${e.message}`);
+      if (e instanceof SandboxError && e.code !== "stopped") appLog.line(id, `an answer was cut short: ${e.message}`);
     });
     return new Response(readable, res);
   }
@@ -489,11 +468,12 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
       return fail(413, "too-big", `Request bodies to a live file here are capped at ${max / 1024 / 1024} MB.`);
     // A body can take minutes to arrive, and its agent's sign-in may have ended meanwhile.
     if (agent && !agent.live()) return signInEnded();
-    // What the caller sent for the host stays with the host: the app never sees its token or proof. Pinboard's own
-    // headers (pinboard-epoch tears an instance down) are for this process to set, never a caller, and so is the agent.
+    // What the caller sent for the host stays with the host: the app never sees its token or proof, nor what a proxy
+    // added about them. Pinboard's own headers (pinboard-epoch tears an instance down) are for this process to set, never
+    // a caller, and so is the agent.
     const headers = new Headers(request.headers);
     for (const k of ["authorization", "dpop", "cookie", "host", AGENT_HEADER]) headers.delete(k);
-    for (const k of Array.from(headers.keys())) if (k.startsWith("pinboard-") || k.startsWith("pinned-")) headers.delete(k);
+    for (const k of Array.from(headers.keys())) if (k.startsWith("pinboard-") || k.startsWith("pinned-") || isProxyHeader(k)) headers.delete(k);
     if (agent) headers.set(AGENT_HEADER, agent.agent);
     // The file's own path, as the shell sent it (already free of dot segments): never decoded and encoded again, which
     // would turn %252e%252e into a ".." the internal URL resolves. The URL it makes must stay inside this file.
@@ -513,7 +493,11 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
       return json({ error: "host-busy", message: `This host runs at most ${maxBoxes} files at once, and all of them are in use. Try again once one is idle.` }, 503, { "retry-after": "1" });
     }
     if (res.headers.has(REFUSAL_HEADER)) res.headers.delete(REFUSAL_HEADER);
-    return withCors(res);
+    const answer = withCors(res);
+    // nginx holds an answer back until it has all of it or a buffer full, unless the answer says not to. On every one:
+    // only the app knows which are streams.
+    answer.headers.set("x-accel-buffering", "no");
+    return answer;
   }
 
   /**
@@ -623,10 +607,13 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
     const head = segments[0];
     if (head === "token" && segments.length === 1 && method === "DELETE") return signIn.revoke(auth);
     if (head === "files" && segments.length === 1 && method === "GET") {
+      // Once per build and one at a time, as a name's first read takes its whole bundle.
+      const names = new Map<string, string | undefined>();
+      for (const hash of new Set(store.files().map((f) => f.build))) names.set(hash, await buildName({ store, dataDir }, hash));
       return json({
         files: store.files().map((f) => {
           const build = store.build(f.build);
-          return { ...entry(f), app: { did: f.did, src: build?.record.update ?? bundleUrl(f.build), bundle: bundleUrl(f.build) } };
+          return { ...entry(f), app: { did: f.did, name: names.get(f.build), src: build?.record.update ?? bundleUrl(f.build), bundle: bundleUrl(f.build) } };
         }),
       });
     }
@@ -658,6 +645,7 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
         className,
         build: hash,
         ran: null,
+        ranMark: null,
         home: url.searchParams.has("home"),
         created: at,
         updated: at,
@@ -817,7 +805,7 @@ function createAppLog(log: (line: string) => void) {
     line(from: string, line: string) {
       let r = recent.get(from);
       if (!r) recent.set(from, (r = { left: LOG_BYTES, dropped: 0, timer: setTimeout(end, LOG_MS, from).unref() }));
-      const text = `${from}: ${line}`;
+      const text = `${from}: ${line.length > LOG_LINE ? `${line.slice(0, LOG_LINE)} [cut at ${LOG_LINE} characters]` : line}`;
       if (r.dropped === 0) r.left -= Buffer.byteLength(`[altod] ${printable(text)}\n`);
       if (r.left < 0) r.dropped++;
       else log(text);

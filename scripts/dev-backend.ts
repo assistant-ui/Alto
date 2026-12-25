@@ -38,8 +38,8 @@ export const devBackendProxy: Record<string, ProxyOptions> = Object.fromEntries(
 
 const WRANGLER = join(dirname(createRequire(import.meta.url).resolve("wrangler/package.json")), "bin/wrangler.js");
 
-/** A line of the table wrangler prints as it starts and each time a Worker it is bound to connects. */
-const BINDINGS = /^(Your Worker has access to the following bindings:|Binding\s+Resource\s+Mode|env\.\w+ .*)\s*$/;
+/** A line of the table wrangler prints as it starts and each time a Worker it is bound to connects, or of what it says under it. */
+const BINDINGS = /^(Your Worker has access to the following bindings:|Binding\s+Resource\s+Mode|env\.\w+ .*|Service bindings, Durable Object bindings, and Tail consumers connect to .*)\s*$/;
 
 function wrangler(config: string, port: number, vars: Record<string, string>, more: string[] = []): ChildProcess {
   const args = [WRANGLER, "dev", "-c", config, "--port", String(port), "--inspector-port", "0", "--show-interactive-dev-session=false", ...more];
@@ -63,7 +63,7 @@ export function devBackend(): Plugin {
           AUI_ISSUER: issuer,
           AUI_AUDIENCE: ORIGIN,
           ALTO_SHELL_ORIGINS: ORIGIN,
-          ALTO_STORE_ORIGIN: ORIGIN,
+          ALTO_HOST_OWNERS: "*",
         }),
         wrangler("workers/dashboard/wrangler.jsonc", DASHBOARD_PORT, {
           AUI_ENV: "dev",

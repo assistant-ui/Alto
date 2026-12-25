@@ -11,11 +11,13 @@ import {
   DeployError,
   MAX_BUNDLE_BYTES,
   bundleFile,
+  bundleManifest,
   fetchDidDocument,
   verifyDeploy,
   verifyStoredBundle,
 } from "./kit.ts";
 import type { BuildRow, Store } from "./store.ts";
+import { cleanText } from "../../../workers/dashboard/src/lib/shown-name.ts";
 
 export const bundlePath = (dataDir: string, hash: string) => join(dataDir, "builds", `${hash}.wbn`);
 export const codePath = (dataDir: string, hash: string) => join(dataDir, "builds", `${hash}.js`);
@@ -42,6 +44,27 @@ export async function bundleForDownload(o: BundleStore, hash: string): Promise<B
   const build = storedBuild(o.store, hash);
   if (!build) return;
   if (await recoverBundle(o.dataDir, build)) return openAsBlob(bundlePath(o.dataDir, hash));
+}
+
+// What each build calls its app, by hash, once read: a hash's bytes never change, and a bundle can be 32 MB.
+const names = new Map<string, string | undefined>();
+
+/**
+ * The name in a kept build's signed manifest, cleaned and cut as the shell does for an app it has (bundle-meta.ts).
+ * Undefined when it has none, or when its bundle can't be read: that one is asked again, as the shell may resend it.
+ */
+export async function buildName(o: BundleStore, hash: string): Promise<string | undefined> {
+  if (names.has(hash)) return names.get(hash);
+  try {
+    const bundle = await bundleForDownload(o, hash);
+    if (!bundle) return;
+    const manifest = bundleManifest(new Uint8Array(await bundle.arrayBuffer()));
+    const name = cleanText(manifest?.short_name, 80) ?? cleanText(manifest?.name, 80);
+    names.set(hash, name);
+    return name;
+  } catch {
+    return;
+  }
 }
 
 // Recovery checks and restores a build's files once, never per request: callers at once share one, keyed by the

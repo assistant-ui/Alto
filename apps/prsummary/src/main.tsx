@@ -1,7 +1,7 @@
 // PR Summaries' page: a PR link in, pr-summary's one-page summary out, drawn with its review blocks. GitHub comes
 // through Alto's GitHub service (src/github.ts), or a pasted token while Alto has none connected; summaries and the
 // token are kept in the person's file on their host (src/store.ts); Claude runs through Alto (src/agent.ts).
-import { AppName } from "alto-ui/app-name";
+import { AppName, useAppName } from "alto-ui/app-name";
 import "./styles.css";
 import { alto } from "@alto-os/sdk";
 import { isRetryable } from "alto-ui/retry";
@@ -79,7 +79,7 @@ function TokenForm({ store, onSaved, onCancel, why }: { store: Store; onSaved: (
           fine-grained token
         </a>{" "}
         with read access to Contents and Pull requests on your repos, or the output of <code className="font-mono">gh auth token</code>. It's kept encrypted in
-        your PR Summaries file. Signed out, it's kept only until you close the app.
+        this app's file. Signed out, it's kept only until you close the app.
       </p>
       <div className="mt-4 flex gap-2">
         <input type="password" autoComplete="off" aria-label="Token" placeholder="github_pat_…" value={value} onChange={(e) => setValue(e.target.value)} className={INPUT} />
@@ -164,9 +164,11 @@ function App({ store }: { store: Store }) {
     void store.token().then(setToken, () => {});
     return store.watch(setSaved);
   }, [store]);
+  const name = useAppName();
   useEffect(() => {
-    void alto.setTitle(saved.find((s) => s.key === shown)?.ref ?? "PR Summaries").catch(() => {});
-  }, [shown, saved]);
+    const title = saved.find((s) => s.key === shown)?.ref ?? name;
+    if (title) void alto.setTitle(title).catch(() => {});
+  }, [shown, saved, name]);
 
   // A summary the file refused or never got is still shown, so the run isn't lost; one that may save later can be sent again.
   async function save(entry: Saved, replacing?: Saved) {
@@ -207,10 +209,10 @@ function App({ store }: { store: Store }) {
         if (!viaAlto || !isUnavailable(e)) throw e;
         viaAlto = false;
         if (!token) {
-          setNeedToken("Alto has no GitHub connected for PR Summaries. Connect it in Alto Settings → Connections, then summarize again.");
+          setNeedToken("Alto has no GitHub connected for this app. Connect it in Alto Settings → Connections, then summarize again.");
           return;
         }
-        setNeedToken("Alto has no GitHub connected for PR Summaries, so it uses your pasted token.");
+        setNeedToken("Alto has no GitHub connected for this app, so it uses your pasted token.");
         return fetchPr(ref, token, signal);
       }
     };

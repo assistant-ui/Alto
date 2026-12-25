@@ -40,13 +40,14 @@ async function each(count: number, work: (n: number) => Promise<void>): Promise<
 
 /** Reads one original. Its bytes never change under its id, so what is read is kept. */
 export class Reader {
-  readonly original: Original;
+  /** Without its name, which a rename changes. */
+  readonly original: Omit<Original, "name">;
   readonly #worker: Worker;
   readonly #kept = new Map<number, Promise<Uint8Array>>();
   #whole: Promise<Blob> | undefined;
   #progress = new Set<(share: number) => void>();
 
-  constructor(worker: Worker, original: Original) {
+  constructor(worker: Worker, original: Omit<Original, "name">) {
     this.#worker = worker;
     this.original = original;
   }

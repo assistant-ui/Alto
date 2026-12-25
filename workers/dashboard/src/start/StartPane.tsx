@@ -2,6 +2,7 @@ import { lazy, useCallback, useEffect, useMemo, useRef, useState, type KeyboardE
 import { Link, useNavigate } from "react-router";
 import { AppIcon } from "../components/AppIcon";
 import { Button, IconButton, ghostButton } from "../components/Button";
+import { AppFileItems } from "../components/AppFileItems";
 import { Menu, MenuItem, MenuSeparator, MenuSub } from "../components/Menu";
 import { HostIcon } from "../components/Glyph";
 import { Icon } from "../components/Icon";
@@ -12,7 +13,7 @@ import { asQueued, downloadApp, getApp, isDevBuild, onAppsChanged, type Installe
 import { loadOwnFiles, ownFolders, startLists, type Own, type OwnFiles } from "../lib/app-files";
 import { canRename, changeFile } from "../lib/change-file";
 import { filesUnread, useAccount } from "../lib/cloud";
-import { DEVICE, hostInSentence, keepsFilesOnHosts, liveFileForLiveWorker, newOf, newPlace, openApp, openHomeFile, openMakesFile } from "../lib/files";
+import { DEVICE, hostInSentence, keepsFilesOnHosts, liveFileForLiveWorker, newOf, newPlace, openApp, openHomeFile, openMakesFile, savedName } from "../lib/files";
 import { deleteAsk, deleteGuards } from "../lib/delete-question";
 import { ConfirmDialog } from "../components/HomeSheets";
 import { RenameDialog } from "../components/RenameDialog";
@@ -393,8 +394,8 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
           onClick={(e) => setMenu(menu?.file === o ? null : { anchor: e.currentTarget, file: o })}
         />
         <span className="start-card-name block py-0 px-1 overflow-hidden text-ellipsis whitespace-nowrap text-ui leading-[20px]">{o.entry.name}</span>
-        {/* Where it is, as a small picture (the cloud, this device, another host: its name is the picture's label),
-           then its folder and when it was opened here. */}
+        {/* Where it is, as a small picture (the cloud, this device, another host: its name is the picture's label, and in
+           words too for another host, as all of those have one picture), then its folder and when it was opened here. */}
         <span className="start-card-meta flex items-center justify-center gap-1 min-w-0 py-0 px-1 text-caption text-muted-foreground [&_svg]:flex-none">
           {!o.file.draft && (
             <span className="flex-none grid" role="img" aria-label={o.entry.host} title={o.entry.host}>
@@ -402,7 +403,7 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
             </span>
           )}
           <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">
-            {[o.file.draft && "Draft", !o.file.draft && o.entry.folder, o.entry.shared && "Shared", o.entry.openedAt !== undefined && ago(o.entry.openedAt)].filter(Boolean).join(" · ")}
+            {[o.file.draft && "Draft", !o.file.draft && o.file.host !== CLOUD && o.file.host !== DEVICE && o.entry.host, !o.file.draft && o.entry.folder, o.entry.shared && "Shared", o.entry.openedAt !== undefined && ago(o.entry.openedAt)].filter(Boolean).join(" · ")}
           </span>
         </span>
       </li>
@@ -465,20 +466,7 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
                 <MenuItem icon="information-circle" onClick={() => setInfo(true)}>
                   App info
                 </MenuItem>
-                {/* An app from a website has no file to save or fork. */}
-                {!app.remote && (
-                  <>
-                    <MenuSeparator />
-                    <MenuItem icon="download-01" onClick={() => void downloadApp(app.id).catch((e: unknown) => setFailed(why(e)))}>
-                      Download
-                    </MenuItem>
-                    {!forkRefusal(app) && (
-                      <MenuItem icon="git-fork" onClick={() => void add.fork(app).catch((e: unknown) => setFailed(why(e)))}>
-                        Fork…
-                      </MenuItem>
-                    )}
-                  </>
-                )}
+                <AppFileItems app={app} onDownload={() => void downloadApp(app.id).catch((e: unknown) => setFailed(why(e)))} onFork={() => void add.fork(app).catch((e: unknown) => setFailed(why(e)))} />
               </Menu>
             )}
             {info && (
@@ -493,13 +481,13 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
               </LazyPart>
             )}
             {failed && (
-              <p className={`${errorLine} [.popover.tab-tools_&]:m-1 [.popover.tab-tools_&]:rounded-sm [.popover.tab-tools_&]:text-danger [.popover.tab-tools_&]:bg-danger-soft start-error text-ui [&_p]:my-2 [&_p]:mx-0`} role="alert">
+              <p className={`${errorLine} start-error text-ui [&_p]:my-2 [&_p]:mx-0`} role="alert">
                 {failed}
               </p>
             )}
             {listError && (
               <div className="start-error text-ui [&_p]:my-2 [&_p]:mx-0" role="alert">
-                <p className={`${errorLine} [.popover.tab-tools_&]:m-1 [.popover.tab-tools_&]:rounded-sm [.popover.tab-tools_&]:text-danger [.popover.tab-tools_&]:bg-danger-soft`}>{own?.length ? "Some files aren't here: " : "Couldn't list the files: "}
+                <p className={errorLine}>{own?.length ? "Some files aren't here: " : "Couldn't list the files: "}
                   {listError}</p>
                 <button type="button" className={ghostButton} onClick={() => (askHostsAgain(), setRelist((n) => n + 1))}>
                   Try again
@@ -563,7 +551,7 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
                         icon="folder-01"
                         onClick={() => {
                           const target = menu.file!;
-                          act(saveFile(app, target.file.liveWorker!, { name: target.entry.name !== "Untitled" ? target.entry.name : app.name }));
+                          act(saveFile(app, target.file.liveWorker!, { name: target.entry.name !== "Untitled" ? savedName(target.file) : app.name }));
                         }}
                       >
                         Save to Drive…

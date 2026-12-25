@@ -15,6 +15,10 @@ execFileSync(process.execPath, [join(root, "node_modules/vite/bin/vite.js"), "bu
   cwd: root,
   stdio: "inherit",
 });
+// A doc comment right before another has lost what it describes: something was put in between.
+const types = readFileSync(join(import.meta.dirname, "alto-host-kit.d.ts"), "utf8");
+const lost = /\*\/[ \t]*\n[ \t]*\/\*\*/.exec(types);
+if (lost) throw new Error(`packages/host-kit/alto-host-kit.d.ts:${types.slice(0, lost.index).split("\n").length}: a doc comment stands right before another, apart from what it describes.`);
 const js = join(root, "dist-host", "alto-host-kit.js");
 const dts = join(root, "dist-host", "alto-host-kit.d.ts");
 copyFileSync(join(import.meta.dirname, "alto-host-kit.d.ts"), dts);

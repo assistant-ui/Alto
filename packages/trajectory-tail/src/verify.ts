@@ -37,10 +37,15 @@ const random = (seed: number) => () => {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 };
 
+function checkSize(size: number) {
+  if (size > 400e6) throw new Error("verify reads at most 400 MB whole: give --slice");
+}
+
 function readLog(path: string, slice: number | undefined): Buffer {
   const fd = openSync(path, "r");
   try {
     const size = Math.min(fstatSync(fd).size, slice ?? Infinity);
+    checkSize(size);
     const buf = Buffer.allocUnsafe(size);
     let at = 0;
     while (at < size) {
@@ -95,10 +100,6 @@ function rewindTargets(lines: string[], at: number) {
 
 /** A sibling can keep every step (parallel tool results, for example). Let the fold decide which branch rewinds. */
 function foldLog(bytes: Buffer, config: ClaudeCodeFoldOptions, { rewind, revive }: VerifyOptions) {
-  const checkSize = (size: number) => {
-    if (size >= 400e6) throw new Error("verify reads at most 400 MB whole: give --slice");
-  };
-  checkSize(bytes.length);
   const text = bytes.toString("utf8");
   const fold = () => foldText(claudeCodeFold(config), text);
   let whole = fold();
@@ -151,7 +152,9 @@ function foldLog(bytes: Buffer, config: ClaudeCodeFoldOptions, { rewind, revive 
     }
     if (revive && tip) {
       append(prompt(tip, "(trajectory-tail verify: back)"));
-      if (!keepsPrefix() || whole.steps.length !== before.length + 1)
+      // Their number alone: the fold keeps the board owner's name over a replay, so a message from before it was known
+      // has it now. What is in them, the chunked runs compare.
+      if (whole.steps.length !== before.length + 1)
         throw new Error("--revive could not restore the original steps after the rewind.");
     }
     const added = Buffer.from(`${lines.slice(originalLines).join("\n")}\n`);

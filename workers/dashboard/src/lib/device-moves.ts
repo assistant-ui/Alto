@@ -71,12 +71,12 @@ export async function holdsBack(app: InstalledApp): Promise<Hold | undefined> {
 type Elsewhere = Extract<Hold, "cloud" | "unknown">;
 
 /**
- * What stops a move at its last check, just before the switch. `soon`: the next scan tries again, which first asks
- * outside this device without the lock, so nothing is copied again while nobody answers.
+ * What stops a move at its last check, just before the switch. The next scan looks again, which first asks outside this
+ * device without the lock: it holds the app back while that stays so, and copies nothing again.
  */
-const LATE: Record<Elsewhere, { why: string; soon: boolean }> = {
-  cloud: { why: "Something of it went to the cloud meanwhile.", soon: false },
-  unknown: { why: "Alto couldn't check whether it has anything in the cloud.", soon: true },
+const LATE: Record<Elsewhere, string> = {
+  cloud: "Something of it went to the cloud meanwhile.",
+  unknown: "Alto couldn't check whether it has anything in the cloud.",
 };
 
 /** Whether anything outside this device is kept under the app's DID: "unknown" when anyone who'd know didn't answer. */
@@ -202,8 +202,8 @@ async function move(stored: InstalledApp): Promise<void> {
     // Asked again: a file of it may have gone to a host meanwhile.
     const late = await keptElsewhere(app);
     if (late) {
-      soon = LATE[late].soon;
-      throw new Error(LATE[late].why);
+      soon = true;
+      throw new Error(LATE[late]);
     }
     await replaceBundle(id, bundle, undefined, { staged: verified, over });
     await settle(id, from, to);

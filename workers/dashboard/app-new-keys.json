@@ -1,6 +1,25 @@
 {
+  "aigateway": "z82LkyqreaiQzLqcr2NsUQMpDZnt3XQDeHgcnBYyB5sjwr3t6XacV7Zh9skFzyUJYu74aSc",
+  "bakeoff": "z82Lm1sQKjtAQVdoiW4mkG8wsZKatAsoJgCD8buC5rvDUWwLMfaysLCdxyU7JptXve3C9Qd",
   "baseline": "z82Lktj48K8URPdqDvA4G97pkSkowYTdAgQtwUhML1qXX951uCs92HCEuUmi4UYPm5YpCx6",
+  "blueprints": "z82LkwUE1wkEYDVcckdmEJG4KtseckDHgDLoweG6XCbAE3vW4K3mfd95XnuvePdQPE7du2N",
+  "braindump": "z82LkyXkucwG3aAmb41gJpKg223UM2ntZAX3d9mLaAmDWgEKi95QZx5hETuN1LhEEC4rpNR",
   "browse": "z82Lm3NjuSVRjyKZ12qxBY1VdciZvEyJp6G9TRj8VcDqBGfFaFVZqCytNXELj9N4gwHpngJ",
+  "calendar": "z82Lm59cfVZLiBBPJJNhFps1JRG7o8mkKAcyoGjwUFRMtRpcwiNwuy1z5MPCpUVHHsrP4qV",
   "canvas": "z82LkrRMVfRmtUX92Hvp1PEvUYk8hYdZhZX2MwMotvJLscRBRDyKEjBZa25oxt552kMvmzx",
-  "stickies": "z82LkncP8x9WwVdwZiWC3r7JCHNaxvMmAmyRMHiotB5TRmQrHmopBQApi98UkgNGfc8oa9S"
+  "code": "z82LkopAjfRs8HS7rEvcyMQPCEW9GDtNNsupjDRPjNQtVwRyNgvNwsyQohTAiBoGF2cVhQy",
+  "codestorage": "z82Lm2jwK3vsaTZVSprhdvSJvNV21Jup9BrySMrCW11G13XravMXTCKWc1Um8jn5TWzFeqY",
+  "docs": "z82LkzkuL4JcqSzHRSidqxLZhf7vUxStEKMMojEsAAVKQxtgSkYptiTe5aj4Ru4nwocQxG5",
+  "files": "z82LkmCj1S9DdqZ4sMdgo88BKS6BXJd9wWx9LSphDN93e4DxjrjYx9uxuJPwKbUEmuYMEwF",
+  "frame": "z82LkvNKmrZE5awHQ8j54ywa7Cyp9MajTDWnnzghHTmKAFquMmJXQpo6gUtpqnpN6Fc2161",
+  "harvest": "z82LkyzPw7kxmiRVKz46hVB1BELLKccaRsM3YC8xUNVEajcrVqpEGPQznpqBqks53XVe8gE",
+  "lightbox": "z82Lm4DyrYYeHMUUGKZR5QZYv2cnRe6TA2J1VxgpDVbam1U2FdcFQE63vR4niWfKZFmfYd6",
+  "mail": "z82LkwFFqC1Qu7c2zHGvWvCHt9KAHKpmw37SwM8LYpVp57kKnCtgSamcrdYPdDEqsqsuChh",
+  "markdown": "z82Lm2ZCFe7XX45DqtgkkHebpLoEHESD28KNcibxzjWEsZ55no1ih6Jia7dKsE9EnLXsYyA",
+  "mint": "z82LkpUhwQwZVAu1SHxKjuy9n9m2jWM1Mmh2TUjctP2TuYhBduoAHePfaxhprrA5FwNywhw",
+  "shiplog": "z82Lkty7Dtj2urvsXTQbLfoQAjN82T8eYpp5scWTK7pikT7VPdfVzgxrqVxw5o8dztHtKkz",
+  "slides": "z82LkoL3qNcGHrEnUSiuVu3ZAZu5MeYrN6TKahWtgxjAb8TAp3MWMogKsNqdk5uoBGvpUoP",
+  "stickies": "z82LkncP8x9WwVdwZiWC3r7JCHNaxvMmAmyRMHiotB5TRmQrHmopBQApi98UkgNGfc8oa9S",
+  "tracehub": "z82LkkqEKyvwkai32nDJJNdh8TmLVYVF9bFdjKPZ76kWNH2tL17vYkfjuhjrzq9a4AwjY4Y",
+  "tracelake": "z82Lkmn415poWvB7eQvUSocniYSCRTmeG842P5xzLUdSQym13GWJQvExSN4qMbVRqsgPgHf"
 }

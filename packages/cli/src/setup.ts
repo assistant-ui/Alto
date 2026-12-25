@@ -206,7 +206,7 @@ const REFRESH_EVERY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Claude Code runs the plugin from a cached copy of the version it installed, which a package update doesn't change.
- * When this package ships another version, the next command (a hook's included) has Claude Code read the marketplace
+ * When this package ships another version, the next command (alto.ts besideCommand) has Claude Code read the marketplace
  * again and update the plugin, in the background, at most once a day for that version. So a CLI that renames a command
  * (appos to alto, AUI-1052) updates the hooks that call it; sessions pick the new copy up when they start.
  * The same for an install under the plugin's ids before the Alto rename (appos@appos), or of a marketplace in another

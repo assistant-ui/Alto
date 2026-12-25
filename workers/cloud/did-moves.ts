@@ -52,6 +52,13 @@ import { MOVE_HOLD_MS } from "./move-times";
 import { countedFrom, firstPartyMove, type KnownHead, type LoggedEntry } from "./recovery-log";
 import { didFetcher, log, type Env } from "./worker";
 
+/**
+ * Whether a did:key's op begins a move here. Off since Dec 24, 2026: whoever has a copy of the key could take the app to an
+ * address of theirs, and its maker would hear of it only once it was through. The three apps that moved this way are
+ * through. On again once an app's maker brings the op, sees it and can stop it (AUI-1139). Off, a cancel still counts, and
+ * a move that is on goes on.
+ */
+const KEY_OPS_BEGIN = false;
 /** How often a pending move's documents are read again. */
 const CHECK_MS = 60 * 60 * 1000;
 /** How long after a move commits devices are told (committed): well past the cloud's own cache of it (did-alias.ts). */
@@ -183,6 +190,7 @@ export class DidMoves extends DurableObject<Env> {
       log("did-move-failed", { from, to: row.to, message: `${from}'s move to ${row.to} was cancelled: its key signed a cancel` });
       return this.status(from)!;
     }
+    if (!KEY_OPS_BEGIN && !(row?.state === "pending" && row.op?.sig === op.sig)) return { state: "none", why: "An app doesn't move by its key alone for now." };
     const newest = sql.exec(`SELECT at, sig FROM newest WHERE from_did = ?`, from).toArray()[0];
     if (newest?.sig !== op.sig) {
       if (newest && op.at <= Number(newest.at)) return { state: "none", why: `${from}'s move to ${op.to} wasn't taken: an op of its key as new or newer (${new Date(Number(newest.at)).toISOString()}) was posted here before.` };

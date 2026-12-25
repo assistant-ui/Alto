@@ -27,7 +27,9 @@ type Caller = { user?: string; roles: string[] } | undefined;
 
 /** How long an uploaded file waits for its message, and how many one person has waiting: past that their oldest go. */
 const UNSENT_MS = 3 * 24 * 60 * 60_000;
-const UNSENT_BYTES = LIMITS.files * LIMITS.fileBytes;
+// One person's, across every channel and thread: five full messages at today's LIMITS, and 2% of the 1 GB a community
+// starts with.
+const UNSENT_BYTES = 20 * 1024 * 1024;
 const UNSENT_COUNT = 100;
 
 /** The picture these first bytes are, of the kinds every browser shows and none runs anything in (so not SVG). */

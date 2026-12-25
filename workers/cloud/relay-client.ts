@@ -19,7 +19,7 @@ export const RELAY_LIMITS = {
   waitS: 25,
   /** A relay nobody pulled for this long is gone: its URL answers 404. */
   idleMs: 30 * 86400_000,
-  /** The relays one account has at once; past it POST /cli/relay answers 429. */
+  /** The relays one account has at once; past it POST /cli/relay answers 507. */
   perAccount: 100,
 } as const;
 

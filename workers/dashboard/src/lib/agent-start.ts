@@ -3,8 +3,8 @@
 // host's id, a folder, a token or what the agent did: only each session's id, name, where it runs and how it is doing.
 //
 //   start   Alto's own sheet (PermissionPrompts' AgentStartDialog): the person picks the agent (the app's `provider`
-//           first, Claude Code when none), one of their online hosts and a folder there, and sees the session's name and
-//           its brief, the agent's first words. A provider no host runs yet (not in PROVIDER_NAMES) is refused before the
+//           first, Claude Code when none), one of their online hosts, a folder there, and the model and effort (the app's
+//           first), and sees the session's name and its brief, the agent's first words. A provider no host runs yet (not in PROVIDER_NAMES) is refused before the
 //           sheet ("unsupported"), so the app can do without. Start is POST /agents
 //           with the file to open (workers/cloud/agent-sessions-routes.ts): it opens as editor at most, the agent hears
 //           that file (its channel), and the session is the file's (startedBy). Cancel answers null.
@@ -14,7 +14,7 @@
 //           alone: the app learns only the one they pick (with an id, that one is picked first). Cancel answers null.
 //   list    the person's live sessions with the file open, each with its agent's state on its host.
 //   detach  the file closed in that session, nothing else (a session without it open: nothing to do).
-//   end     only a session started from this file (startedBy), which Alto then deletes: "no-session" for one that
+//   end     only a session started from this file (startedBy), which goes to Trash: "no-session" for one that
 //           isn't among list's (it ended, or isn't the person's), "forbidden" for one of list's it didn't start.
 //   watch   list's sessions as they change: the frame hears `alto:agents` with them all each time they differ, while it
 //           watches (watchAgents): as a host says a session's state changed (agent-sessions.ts onSessionsChanged).
@@ -29,12 +29,12 @@
 import { movedFromOf, type InstalledApp } from "./apps";
 import { authorLine } from "./publisher";
 import { CloudError } from "./cloud";
-import { attachInSession, closeInSession, endSession, listHosts, listSessions, onSessionsChanged, PROVIDER_NAMES, SessionError, startOnHost, type AgentbaseHostView, type AgentSessionView, type HostSessionView } from "./agent-sessions";
+import { attachInSession, closeInSession, endSession, listHosts, listSessions, onSessionsChanged, SessionError, startOnHost, type AgentbaseHostView, type SessionBrief, type HostSessionView } from "./agent-sessions";
 import { promptQueue } from "./prompt-queue";
-import { newApp, oldDid } from "../../app-moves";
+import { firstPartyDids } from "../../app-moves";
 import { shownName } from "./shown-name";
 import type { Asker } from "./delete-question";
-import { sessionIdIn } from "../../../cloud/agent-sessions";
+import { isChoice, PROVIDER_NAMES, sessionIdIn } from "../../../cloud/agent-sessions";
 
 /** A session as an app sees it (@alto-os/sdk's AgentSession). */
 export interface AppAgentSession {
@@ -42,7 +42,7 @@ export interface AppAgentSession {
   name: string;
   host: string;
   provider: string;
-  state: "starting" | "working" | "idle" | "ended" | "error";
+  state: "starting" | "working" | "idle" | "offline" | "ended" | "error";
   startedHere: boolean;
 }
 
@@ -62,8 +62,11 @@ export interface AgentStartPrompt extends Asker {
   brief?: string;
   /** The agent the app asked for (a key of PROVIDER_NAMES), offered first. */
   provider: string;
-  /** Starts the session with the agent, host and folder picked; throws what went wrong, which the sheet shows. */
-  start: (pick: { host: string; provider: string; folder?: string }) => Promise<AppAgentSession>;
+  /** The model and effort the app asked for, for its agent: the person may change or clear them. */
+  model?: string;
+  effort?: string;
+  /** Starts the session with what was picked; throws what went wrong, which the sheet shows. */
+  start: (pick: { host: string; provider: string; folder?: string; model?: string; effort?: string }) => Promise<AppAgentSession>;
   /** The sheet's answer: the session it started, or null when the person cancelled. */
   answer: (session: AppAgentSession | null) => void;
 }
@@ -109,15 +112,21 @@ const keepPick = (pick: { host: string; folder?: string }) => {
   }
 };
 
+/** A host session's state as the app hears it. While its computer is away, what it said last is only a guess: offline. A start that failed there stays so. */
+const stateOf = (h: AgentbaseHostView, hs: HostSessionView): AppAgentSession["state"] => {
+  const state = STATE[hs.state];
+  return h.online || state === "ended" || state === "error" ? state : "offline";
+};
+
 /** A session as the app sees it: where it runs and its agent's state from the person's hosts. */
-export function seen(s: AgentSessionView, hosts: AgentbaseHostView[], file: AgentsFile): AppAgentSession {
+export function seen(s: SessionBrief, hosts: AgentbaseHostView[], file: AgentsFile): AppAgentSession {
   const on = hosts.flatMap((h) => h.sessions.map((hs) => ({ h, hs }))).find((p) => p.hs.id === s.id);
   return {
     id: s.id,
     name: s.name,
     host: on?.h.name ?? "",
     provider: on ? (PROVIDER_NAMES[on.hs.provider] ?? on.hs.provider) : "",
-    state: on ? STATE[on.hs.state] : "idle",
+    state: on ? stateOf(on.h, on.hs) : "idle",
     startedHere: s.startedBy?.lw === file.lw && (!file.app || file.app.includes(s.startedBy.app)),
   };
 }
@@ -134,29 +143,46 @@ export interface AgentsFile {
 /**
  * Every DID a session may keep `app`'s files under: a session names a file's app by the DID its data is kept under
  * (workers/cloud/did-alias.ts storageDid), which for an app that moved is the one it moved from first. So its own, each
- * it ran as before (a committed move it followed: movedFrom), and for a first-party app on alto-os.com its old one
- * (app-moves.ts).
+ * it ran as before (a committed move it followed: movedFrom), and for a first-party app all it has had
+ * (app-moves.ts firstPartyDids).
  */
 export function appDids(app: Pick<InstalledApp, "bundleId" | "movedFrom" | "formerOrigins">): string[] {
-  const moved = newApp(app.bundleId);
-  return [...new Set([app.bundleId, ...movedFromOf(app), ...(moved !== undefined ? [oldDid(moved)] : [])])];
+  return [...new Set([app.bundleId, ...movedFromOf(app), ...firstPartyDids(app.bundleId)])];
 }
 
 /** Whether a session's file is `file`. */
-export const isFile = (f: AgentSessionView["files"][number], file: AgentsFile) => !f.kind && f.lw === file.lw && (!file.app || file.app.includes(f.app));
+export const isFile = (f: SessionBrief["files"][number], file: AgentsFile) => !f.kind && f.lw === file.lw && (!file.app || file.app.includes(f.app));
 
 /** `s`, session `view` as the app of `file` sees it: by the id that app knows it by. */
-async function asApp(view: AgentSessionView, s: AppAgentSession, file: AgentsFile): Promise<AppAgentSession> {
+async function asApp(view: SessionBrief, s: AppAgentSession, file: AgentsFile): Promise<AppAgentSession> {
   const f = view.files.find((x) => isFile(x, file));
   return f?.own ? { ...s, id: await sessionIdIn(f.app, view.id) } : s;
 }
 
-/** The person's live sessions with `file` open, newest first, and each one's view. */
-async function sessionsWith(file: AgentsFile): Promise<{ view: AgentSessionView; seen: AppAgentSession }[]> {
-  const [sessions, hosts] = await Promise.all([listSessions(undefined), listHosts()]);
-  return Promise.all(sessions.filter((s) => s.files.some((f) => isFile(f, file))).map(async (s) => ({ view: s, seen: await asApp(s, seen(s, hosts, file), file) })));
+/**
+ * The person's live sessions with `file` open, newest first, and each one's view. One the cloud can't read now is as it
+ * was last read. `unknown`: the ids of those nothing is known of, which may have the file open too.
+ */
+async function sessionsWith(file: AgentsFile): Promise<{ sessions: { view: SessionBrief; seen: AppAgentSession }[]; unknown: string[] }> {
+  const [live, hosts] = await Promise.all([listSessions(), listHosts()]);
+  const sessions = await Promise.all(live.sessions.filter((s) => s.files.some((f) => isFile(f, file))).map(async (s) => ({ view: s, seen: await asApp(s, seen(s, hosts, file), file) })));
+  return { sessions, unknown: live.unread };
 }
-const sessionsOf = async (file: AgentsFile) => (await sessionsWith(file)).map((s) => s.seen);
+/** What a watch tells. One nothing is known of isn't in it: it was never told, so the app takes it for no end. */
+const sessionsOf = async (file: AgentsFile) => (await sessionsWith(file)).sessions.map((s) => s.seen);
+
+const unreadNow = () => new CloudError("try-again", "Alto can't read this agent session right now. Try again in a moment.");
+
+/** The ids an app may know session `sid` by: its own under any of its DIDs, or the session's. */
+const idsOf = async (app: InstalledApp, sid: string) => [sid, ...(await Promise.all(appDids(app).map((did) => sessionIdIn(did, sid))))];
+
+/** The one of the person's sessions with `file` that the app calls `id`. Undefined: none, and none of the unread ones either; one of those throws "try-again". */
+async function sessionCalled(app: InstalledApp, file: AgentsFile, id: string) {
+  const { sessions, unknown } = await sessionsWith(file);
+  const found = sessions.find((s) => s.seen.id === id);
+  if (!found) for (const u of unknown) if ((await idsOf(app, u)).includes(id)) throw unreadNow();
+  return found;
+}
 
 /**
  * The file in session `id`, its agent hearing it: at once where it is open already, else only once the person picks a
@@ -167,12 +193,12 @@ async function attach(app: InstalledApp, file: AgentsFile, id: string | undefine
     const view = await attachInSession(sid, { app: app.bundleId, lw: file.lw, role: "editor" });
     return asApp(view, seen(view, await listHosts().catch(() => []), file), file);
   };
-  const open = id !== undefined && (await sessionsWith(file)).find((s) => s.seen.id === id);
+  const open = id !== undefined && (await sessionCalled(app, file, id));
   if (open) return join(open.view.id);
-  const [sessions, hosts] = await Promise.all([listSessions(undefined), listHosts()]);
+  const [{ sessions }, hosts] = await Promise.all([listSessions(), listHosts()]);
   const all = sessions.map((s) => seen(s, hosts, file));
   // The session the app names may have closed the file since: by the id any of its DIDs knew it by.
-  const known = id === undefined ? [] : await Promise.all(sessions.map(async (s) => (s.id === id || (await Promise.all(appDids(app).map((did) => sessionIdIn(did, s.id)))).includes(id) ? s.id : undefined)));
+  const known = id === undefined ? [] : await Promise.all(sessions.map(async (s) => ((await idsOf(app, s.id)).includes(id) ? s.id : undefined)));
   const picked = known.find((s) => s !== undefined);
   // An id that isn't one of theirs answers as one they ended: the app learns nothing of other people's sessions.
   if (id !== undefined && !picked) throw new CloudError("no-session", "No such session, or it ended.");
@@ -181,14 +207,14 @@ async function attach(app: InstalledApp, file: AgentsFile, id: string | undefine
 }
 
 /** Alto's sheet for a new session from `file`: the session the person started there, or null. */
-async function askToStart(app: InstalledApp, file: AgentsFile, name: string, brief: string | undefined, provider: string): Promise<AppAgentSession | null> {
-  const start = async ({ provider, ...pick }: { host: string; provider: string; folder?: string }) => {
-    const made = await startOnHost({ host: pick.host, provider, prompt: brief ?? "", name, ...(pick.folder ? { folder: pick.folder } : {}), open: { app: app.bundleId, lw: file.lw, role: "editor" } });
-    keepPick(pick);
+async function askToStart(app: InstalledApp, file: AgentsFile, name: string, brief: string | undefined, wants: Pick<AgentStartPrompt, "provider" | "model" | "effort">): Promise<AppAgentSession | null> {
+  const start: AgentStartPrompt["start"] = async ({ host, folder, ...agent }) => {
+    const made = await startOnHost({ host, ...agent, prompt: brief ?? "", name, ...(folder ? { folder } : {}), open: { app: app.bundleId, lw: file.lw, role: "editor" } });
+    keepPick({ host, ...(folder ? { folder } : {}) });
     // Its host and state as the person's hosts say them now: just asked to start, it is starting.
     return asApp(made, seen(made, await listHosts().catch(() => []), file), file);
   };
-  const [session] = await prompts.ask({ appName: shownName(app.name, app.bundleId), icon: app.icon, appKey: app.key, publisher: authorLine(app), name, ...(brief ? { brief } : {}), provider, start });
+  const [session] = await prompts.ask({ appName: shownName(app.name, app.bundleId), icon: app.icon, appKey: app.key, publisher: authorLine(app), name, ...(brief ? { brief } : {}), ...wants, start });
   return session;
 }
 
@@ -238,7 +264,12 @@ const asCloudError = (e: unknown) => (e instanceof SessionError ? new CloudError
 /** One alto.agents call from the frame of `app` on `file` (a LiveWorker in the Alto cloud), granted "agents". */
 export async function agentsCall(app: InstalledApp, file: AgentsFile, msg: Record<string, unknown>, frame?: AgentsWatch): Promise<Record<string, unknown>> {
   try {
-    if (msg.type === "alto:agents-list") return { sessions: await sessionsOf(file) };
+    if (msg.type === "alto:agents-list") {
+      // Apps take one that isn't in it for ended, and let go of it: never said while one that may be the file's is unknown.
+      const { sessions, unknown } = await sessionsWith(file);
+      if (unknown.length) throw new CloudError("try-again", "Alto can't read all your agent sessions right now. Try again in a moment.");
+      return { sessions: sessions.map((s) => s.seen) };
+    }
     if (msg.type === "alto:agents-watch") {
       const sessions = await sessionsOf(file);
       frame?.watch(file, sessions);
@@ -250,7 +281,7 @@ export async function agentsCall(app: InstalledApp, file: AgentsFile, msg: Recor
     }
     if (msg.type === "alto:agents-show") {
       const id = typeof msg.session === "string" ? msg.session : "";
-      const session = (await sessionsWith(file)).find((s) => s.seen.id === id);
+      const session = await sessionCalled(app, file, id);
       if (!session) throw new CloudError("no-session", "No such session with this file open, or it ended.");
       window.dispatchEvent(new CustomEvent(OPEN_AGENT_SESSION, { detail: session.view.id }));
       return {};
@@ -259,7 +290,7 @@ export async function agentsCall(app: InstalledApp, file: AgentsFile, msg: Recor
     if (msg.type === "alto:agents-end") {
       const id = typeof msg.session === "string" ? msg.session : "";
       // Not one of the person's sessions with this file (ended, or never theirs): no-session; theirs, not started here: forbidden.
-      const session = (await sessionsWith(file)).find((s) => s.seen.id === id);
+      const session = await sessionCalled(app, file, id);
       if (!session) throw new CloudError("no-session", "No such session with this file open, or it ended.");
       if (!session.seen.startedHere) throw new CloudError("forbidden", `${shownName(app.name, app.bundleId)} can end only the sessions it started from this file.`);
       await endSession(undefined, session.view.id);
@@ -271,7 +302,7 @@ export async function agentsCall(app: InstalledApp, file: AgentsFile, msg: Recor
     }
     if (msg.type === "alto:agents-detach") {
       const id = typeof msg.session === "string" ? msg.session : "";
-      const view = (await sessionsWith(file)).find((s) => s.seen.id === id)?.view;
+      const view = (await sessionCalled(app, file, id))?.view;
       const open = view?.files.find((f) => isFile(f, file));
       if (view && open) await closeInSession(undefined, view.id, open.alias);
       return {};
@@ -281,8 +312,14 @@ export async function agentsCall(app: InstalledApp, file: AgentsFile, msg: Recor
     const brief = typeof msg.brief === "string" && msg.brief.trim() ? msg.brief : undefined;
     const provider = msg.provider ?? "claude";
     if (typeof provider !== "string" || !(AGENT_PROVIDERS as readonly string[]).includes(provider)) throw new CloudError("bad-request", `alto.agents.start: provider is one of ${AGENT_PROVIDERS.join(", ")}.`);
-    if (!(provider in PROVIDER_NAMES)) throw new CloudError("unsupported", `Agentbase hosts don't run ${provider} yet, only ${Object.values(PROVIDER_NAMES).join(", ")}.`);
-    return { session: await askToStart(app, file, name, brief, provider) };
+    if (!(provider in PROVIDER_NAMES)) throw new CloudError("unsupported", `People's computers don't run ${provider} yet, only ${Object.values(PROVIDER_NAMES).join(", ")}.`);
+    const choice = (what: "model" | "effort") => {
+      const word = msg[what];
+      if (word === undefined) return {};
+      if (typeof word !== "string" || !isChoice(word)) throw new CloudError("bad-request", `alto.agents.start: ${what} is its name as the agent knows it, such as "${what === "model" ? "opus" : "high"}".`);
+      return { [what]: word };
+    };
+    return { session: await askToStart(app, file, name, brief, { provider, ...choice("model"), ...choice("effort") }) };
   } catch (e) {
     throw asCloudError(e);
   }

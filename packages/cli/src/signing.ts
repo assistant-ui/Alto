@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/signing.ts at 97f774fcbfadc363c1ca5bfca78eac7608db4103: change it there, then pnpm -C packages/cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/signing.ts at 67a5e37a013e565fe6685d819126d3165e07e692: change it there, then pnpm -C packages/cli sync:board.
 /**
  * Signed owner words (AUI-465, AUI-738): what a device signs and how a signature is read. Pure WebCrypto, no Node: the
  * board's page signs with it (apps/board/src/ui/device-key.ts) and this CLI checks with it (trust.ts), so both read the
@@ -27,7 +27,7 @@
  * Everything an agent reads as the owner's is inside those bytes. A signature of the first format (`{ p, s }`, P-256,
  * before AUI-738) is no longer checked: its words reach the agent marked unverified.
  */
-import { audienceOf, formatCode, isSignature, normalizeCode, pairingCode as codeOfKey, sign as signEvent, type StatewireSignature } from "@statewire/signature";
+import { formatCode, isSignature, normalizeCode, pairingCode as codeOfKey, sign as signEvent, type StatewireSignature } from "@statewire/signature";
 
 /** The MCP event, and the signed `event`, the owner's words go as. */
 export const WORDS_EVENT = "owner.words";
@@ -114,9 +114,9 @@ export function samePlace(to: Readonly<Record<string, string>>, place: Place): b
 
 /**
  * What `board`'s words are signed for: the MCP server of its file at `file` (its CLI URL, what `board attach` keeps), the
- * board's or, for a session's (`workspace`), the workspace's. Throws unless `file` is an http(s) URL.
+ * board's or, for a session's (`workspace`), the workspace's.
  */
-export const wordsAudience = (file: string, board: string): string => audienceOf(`${file.replace(/\/$/, "")}/api/${board === "workspace" ? "workspace" : "board"}/mcp`);
+export const wordsAudience = (file: string, board: string): string => `${file.replace(/\/$/, "")}/api/${board === "workspace" ? "workspace" : "board"}/mcp`;
 
 /** Signs `words` for `target` on `board`, the file at `file` (its CLI URL), with a device's key pair. */
 export async function signWords(pair: CryptoKeyPair, o: { file: string; board: string; target: string; words: Words }): Promise<SignedWords> {

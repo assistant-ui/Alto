@@ -15,9 +15,12 @@
 export const RUNNER_RESET = "x-alto-runner-reset";
 
 /** Cloudflare's reset of a Durable Object whose code was updated while it ran. An overloaded object's errors never count. */
-export function isCodeReset(e: unknown): boolean {
+function isCodeReset(e: unknown): boolean {
   return e instanceof Error && (e as { overloaded?: unknown }).overloaded !== true && e.message.includes("reset because its code was updated");
 }
+
+/** An error's message. One that came from another Worker may have its name in front (seen between two in wrangler dev). */
+const messageOf = (e: Error): string => e.message.replace(/^(Error: )+/, "");
 
 /** What Workers throws when the connection under a call (to a Durable Object, a facet, a service) dropped mid-call. */
 export const CONNECTION_LOST = "Network connection lost.";
@@ -34,10 +37,10 @@ export const OBJECT_GONE = "this Durable Object instance is no longer active";
  * it, or the error is one it marks `retryable` (Cloudflare: durable-objects/best-practices/error-handling). An
  * overloaded object's errors never count: trying again makes that worse.
  */
-export function isDropped(e: unknown): boolean {
+function isDropped(e: unknown): boolean {
   if (!(e instanceof Error)) return false;
   const flags = e as { retryable?: unknown; overloaded?: unknown };
-  return flags.overloaded !== true && (flags.retryable === true || e.message === CONNECTION_LOST || e.message.includes(OBJECT_GONE));
+  return flags.overloaded !== true && (flags.retryable === true || messageOf(e) === CONNECTION_LOST || e.message.includes(OBJECT_GONE));
 }
 
 /**
@@ -47,23 +50,41 @@ export function isDropped(e: unknown): boolean {
 export const FACET_UPGRADED = "upgraded";
 export const FACET_RESTARTED = "The LiveWorker restarted; try again.";
 
-/** A reset, a dropped connection, or the runner's own replacement of its facet, cut this request off. */
-export const isRestart = (e: unknown): boolean =>
-  isCodeReset(e) || isDropped(e) || (e instanceof Error && (e.message === FACET_UPGRADED || e.message === FACET_RESTARTED));
+/** The runner's own ends of a facet. */
+const OWN_ENDS = new Set([FACET_UPGRADED, FACET_RESTARTED]);
 
-/** The answer to a request a reset or a dropped connection cut off: try again in a second. */
-export function cutAnswer(): Response {
-  return Response.json({ error: "restarting", message: "Alto was interrupted. Try again." }, { status: 503, headers: { "Retry-After": "1", "Cache-Control": "no-store" } });
+/**
+ * A reset, a dropped connection, or the runner's own replacement of its facet, cut this request off. The one question
+ * callers ask: which of them it was changes nothing. An app's own fetch that lost its connection matches too, so whoever
+ * tries again on it needs a bound of its own.
+ */
+export const isRestart = (e: unknown): boolean =>
+  isCodeReset(e) || isDropped(e) || (e instanceof Error && OWN_ENDS.has(messageOf(e)));
+
+/**
+ * One of our Durable Objects still runs the version before the caller's, for the minutes a deploy takes: it lacks a
+ * method the caller has. Workers' own words for that, whole: an app's "… is not a function" is the app's error.
+ */
+export const isOldObject = (e: unknown): boolean => e instanceof Error && /^(?:TypeError: )?The RPC receiver does not implement the method "\w+"\.$/.test(messageOf(e));
+
+const READS = new Set(["GET", "HEAD"]);
+
+/**
+ * The answer to a `method` request a reset or a dropped connection cut off: a read goes again in a second. Nothing here
+ * knows how far any other got, so it may have been done, and doing it again may do it twice. A call relayed in a POST
+ * (a connection's) has its own method in the body: whoever relays it says the words (connections-account.ts).
+ */
+export function cutAnswer(method: string): Response {
+  const message = READS.has(method) ? "Alto was interrupted. Try again." : "Alto was interrupted. This may have gone through: check before you try again.";
+  return Response.json({ error: "restarting", message }, { status: 503, headers: { "Retry-After": "1", "Cache-Control": "no-store" } });
 }
 
 /** A runner's cutAnswer, marked for the edge (toRunner). */
-export function resetAnswer(): Response {
-  const res = cutAnswer();
+export function resetAnswer(method: string): Response {
+  const res = cutAnswer(method);
   res.headers.set(RUNNER_RESET, "1");
   return res;
 }
-
-const READS = new Set(["GET", "HEAD"]);
 
 /**
  * A request to an AppRunner: `stub` gives a new stub each time, `make` the request. A read that a reset or a dropped
@@ -76,8 +97,8 @@ export async function toRunner(stub: () => { fetch(request: Request): Promise<Re
     try {
       res = await stub().fetch(request);
     } catch (e) {
-      if (!isCodeReset(e) && !isDropped(e)) throw e;
-      res = resetAnswer();
+      if (!isRestart(e)) throw e;
+      res = resetAnswer(request.method);
     }
     if (res.headers.get(RUNNER_RESET) === null) return res;
     console.log(JSON.stringify({ src: "alto-cloud", event: "runner-reset", method: request.method, attempt }));

@@ -34,7 +34,7 @@
 //   app  -> host  anything else: onMessage
 import { asTrust, canOpenCached, PUBLISHER_REQUIRED, parseDid, type Trust } from "../../../workers/dashboard/src/lib/swbn/identity.ts";
 import { browserTrustStore, checkSalt, copyId, copyOf, eraseCopy, keepTrust, preconnectSandbox, readTrust, EmbedError, type TrustStore } from "./copies.ts";
-import { EMBED_CACHE_PREFIX, manifestKept, readEmbedCache, readEmbedKey, writeEmbedRecord, type EmbedCacheEntry } from "./embed-cache.ts";
+import { dropEmbedRecord, EMBED_CACHE_PREFIX, manifestKept, readEmbedCache, readEmbedKey, writeEmbedRecord, type EmbedCacheEntry } from "./embed-cache.ts";
 import { bytesHash, isSigned, isWebBundle, parseSignedBundle, verifySignatures } from "../../../workers/dashboard/src/lib/swbn/integrity.ts";
 import { verifyHead } from "../../../workers/dashboard/src/lib/swbn/range.ts";
 import { sha256Hex, sha512Hex } from "../../../workers/dashboard/src/lib/swbn/digest.ts";
@@ -188,9 +188,20 @@ export async function loadBundle(src: string | URL | ArrayBuffer | Uint8Array, s
   let url: string | undefined;
   if (typeof src === "string" || src instanceof URL) {
     url = new URL(src, location.href).href;
-    const res = await fetcher(url, { signal, credentials: "omit" });
-    if (!res.ok) throw new EmbedError("fetch-failed", `Could not load ${url}: ${res.status} ${res.statusText}`);
-    bytes = await res.arrayBuffer();
+    const failed = (why: string) => new EmbedError("fetch-failed", `Could not load ${url}: ${why}`);
+    const offline = () => (navigator.onLine === false ? "this device has no network" : undefined);
+    const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
+    const res = await fetcher(url, { signal, credentials: "omit" }).catch((e: unknown) => {
+      if (signal?.aborted) throw e;
+      // A fetch that got no answer is a TypeError in every browser; a fetcher of the page's own may say more itself.
+      throw failed(e instanceof TypeError ? `${offline() ?? "no answer came that this page may read (the network, its host, or its CORS headers)"} (${e.message}).` : messageOf(e));
+    });
+    if (!res.ok) throw failed(`${res.status} ${res.statusText}`);
+    bytes = await res.arrayBuffer().catch((e: unknown) => {
+      if (signal?.aborted) throw e;
+      throw failed(`the download broke off${offline() ? `, and ${offline()}` : ""} (${messageOf(e)}).`);
+    });
+    if (!bytes.byteLength) throw failed("the answer was empty.");
   } else {
     bytes = src instanceof Uint8Array ? (new Uint8Array(src).buffer as ArrayBuffer) : src.slice(0);
   }
@@ -352,8 +363,8 @@ async function openBundle(
       permissions: cached.manifest.permissions,
       release: releaseOf(cached.manifest),
     };
-    // Sent whole: opened by the hash the sandbox stored it under (alto:open), pinned to its build. No bytes to send if
-    // it no longer holds it.
+    // Sent whole: opened by the hash the sandbox stored it under (alto:open), pinned to its build. No bytes to send: if
+    // it no longer holds it, the app is read from its source again (onNeedBundle).
     return cached.stored ? { ...app, bytes: new ArrayBuffer(0), hash: cached.stored } : { ...app, url: url.href };
   };
   if (sandboxCantRead(url.origin)) {
@@ -588,7 +599,19 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
   };
   /** Waits for the record of the copy the frame talks to, for a signed app. */
   const trustReady = () => (bundle?.signed && frame.origin ? trustFor(frame.origin) : Promise.resolve());
-  const sendBundle = () => void trustReady().then(sendBundleNow);
+  const sendBundle = () => {
+    // A copy opened without the network (openBundle's offline) that the sandbox no longer holds: there is nothing to
+    // send. This page's record of it goes, and the app is read from its source, which works by now or says why not.
+    if (bundle && "bytes" in bundle && !bundle.bytes.byteLength && cacheKey) {
+      dropEmbedRecord(cacheKey);
+      bundle = undefined;
+      void bootFromSource().catch((e) => {
+        if (!abort.signal.aborted) fail(e);
+      });
+      return;
+    }
+    void trustReady().then(sendBundleNow);
+  };
   const sendBundleNow = () => {
     if (!bundle || !("bytes" in bundle)) return;
     const bytes = bundle.bytes.slice(0);

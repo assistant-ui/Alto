@@ -11,6 +11,7 @@ import { buildFiles, bundleDevApp, createFile, deleteFile, getDevApp, renameFile
 import { codeKey, devIcon, onDevAppsChanged, type DevApp } from "../lib/dev-store";
 import { appBytes } from "../lib/hosted";
 import { clearLogs, getLogs, onLogs, pushLog, type LogEntry } from "../lib/logs";
+import { changerNames, makerName } from "../lib/draft-changers";
 import { newPlacement } from "../lib/origins";
 import { frameAllowFor, grantsOf } from "../lib/permissions";
 import { launch } from "../lib/sandbox";
@@ -87,6 +88,14 @@ export function DevBar({ app, promoted, status, onReload, onMenu, menuOpen }: {
   onMenu: (anchor: HTMLElement) => void;
   menuOpen: boolean;
 }) {
+  // Who made it, when an app did (alto.drafts).
+  const [maker, setMaker] = useState<string>();
+  useEffect(() => {
+    let gone = false;
+    setMaker(undefined);
+    void makerName(app).then((name) => !gone && setMaker(name), () => {});
+    return () => void (gone = true);
+  }, [app.madeBy]);
   return (
     <>
       <AppIcon name={app.name} icon={devIcon(app.files)} appKey={app.id} />
@@ -94,9 +103,9 @@ export function DevBar({ app, promoted, status, onReload, onMenu, menuOpen }: {
       {/* Where the app stands, as the design system's Badge: a draft in its accent, as work under way; on the home
          screen neutral. It has no amber or green. */}
       <span className={devBadge} data-promoted={promoted ? "" : undefined}>{promoted ? "On home screen" : "Draft"}</span>
-      {/* What the page last did (added to the home screen), in the room left between the name and the tools. */}
+      {/* What the page last did (added to the home screen), else the app that made it, in the room left between the name and the tools. */}
       <span className={devStatus} role="status">
-        {status}
+        {status ?? (maker && `Made by ${maker}`)}
       </span>
       <Tool icon="refresh" label="Reload" onClick={onReload} />
       <Tool icon="more-horizontal" label="More" aria-haspopup="menu" aria-expanded={menuOpen} onClick={(e) => onMenu(e.currentTarget)} />
@@ -893,6 +902,7 @@ export function DevPreview({ app, restart }: { app: DevApp; restart: number }) {
         addedAt: app.createdAt,
         bundle,
         hash,
+        changedBy: await changerNames(app),
       };
       // Placed up front: a preview isn't stored, so bootTarget couldn't keep a placement it made.
       Object.assign(run, await newPlacement(run));

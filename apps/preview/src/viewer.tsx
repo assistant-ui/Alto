@@ -6,6 +6,8 @@ import type { Reader } from "./parts";
 
 export type ViewerProps = {
   reader: Reader;
+  /** What it is called now: a rename changes it under the same reader. */
+  name: string;
   /** It shows: its skeleton goes. */
   onReady: () => void;
   /** It can't be shown here, and why, as a sentence. */
@@ -14,14 +16,15 @@ export type ViewerProps = {
   onProgress: (share: number) => void;
 };
 
-/** All of the original, for a viewer that can't start before that. */
-export function useWhole({ reader, onFail, onProgress }: ViewerProps): Blob | undefined {
+/** All of the original, for a viewer that can't start before that. `most`: the bytes it can show, and what to say of more, which isn't fetched. */
+export function useWhole({ reader, onFail, onProgress }: ViewerProps, most?: { bytes: number; why: string }): Blob | undefined {
   const [blob, setBlob] = useState<Blob>();
   const tell = useRef({ onFail, onProgress });
   tell.current = { onFail, onProgress };
   useEffect(() => {
     let here = true;
-    reader.whole((share) => here && tell.current.onProgress(share)).then(
+    const whole = most && reader.original.size > most.bytes ? Promise.reject(new Error(most.why)) : reader.whole((share) => here && tell.current.onProgress(share));
+    whole.then(
       (b) => here && setBlob(b),
       (e: unknown) => here && tell.current.onFail(e instanceof Error ? e.message : String(e)),
     );

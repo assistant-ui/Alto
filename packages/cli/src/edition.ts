@@ -18,3 +18,16 @@ export const OWN = new Set(["login", "logout", "whoami", "attach", "detach", "st
 
 /** The line that runs the Board command `line` ("attach <url>") in this CLI: every hint names a command through it. */
 export const cmd = (line: string) => `alto ${OWN.has(line.split(" ")[0]!) || line === "help" ? "" : "board "}${line}`;
+
+/** The folder, in an install's lib, that keeps each release this CLI updated itself to in a folder of its own (self-update.ts). */
+export const RELEASES = "alto-cli-releases";
+
+/**
+ * Where this CLI is installed, when its code runs from `running`: the package's folder in npm's global one. A release it
+ * updated itself to runs from `<prefix>/lib/alto-cli-releases/<release>/lib/node_modules/alto-cli`, which
+ * `<prefix>/lib/node_modules/alto-cli` links to: that link, the same for every release.
+ */
+export const installedDir = (running: string): string => {
+  const [lib, inRelease] = running.split(`/${RELEASES}/`);
+  return inRelease === undefined ? running : `${lib}/${inRelease.split("/").slice(2).join("/")}`;
+};

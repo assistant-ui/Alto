@@ -201,21 +201,61 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
 
   // Slow spots (slow-spots.ts), as alto:perf-report for the shell to file (workers/dashboard/src/lib/perf-reports.ts).
   slowSpots((report) => post({ type: "alto:perf-report", report }));
+  // Each press of the person's in this page, for the shell (first-open.ts framePresses): sent with includeUserActivation,
+  // so the browser itself says that it was here. A finger's press counts as it lifts. Not of every key while they type.
+  let keyTold = -Infinity;
+  const pressed = (e: Event) => {
+    if (!e.isTrusted) return;
+    if (e.type === "keydown") {
+      if (e.timeStamp - keyTold < 1000) return;
+      keyTold = e.timeStamp;
+    }
+    try {
+      window.parent.postMessage({ type: "alto:pressed" }, { targetOrigin: target, includeUserActivation: true } as WindowPostMessageOptions);
+    } catch {
+      // Detached; nothing to do.
+    }
+  };
+  for (const type of ["pointerdown", "pointerup", "click", "keydown"]) window.addEventListener(type, pressed, { capture: true, passive: true });
   // ⌘S or Ctrl+S that the app does nothing with is the shell's (alto:save-key): it never opens the browser's own "Save
-  // page", which would save the shell's page. The last word goes to a listener added while the key is on its way, after every one of the app's own: they see
+  // page", which would save the shell's page. So is ⌘. or Ctrl+. (alto:assistant-key), which opens the person's assistant,
+  // and does what the browser does with it where the shell has none. The last word goes to a listener added while the key is on its way, after every one of the app's own: they see
   // the key as it came.
   const saveKey = (e: KeyboardEvent) => (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key?.toLowerCase() === "s";
-  const noSavePage = (e: KeyboardEvent) => {
-    if (!saveKey(e) || e.defaultPrevented) return;
-    e.preventDefault();
-    if (!e.repeat) post({ type: "alto:save-key" });
+  // Shift may be down: some keyboards have the period there.
+  const assistantKey = (e: KeyboardEvent) => (e.metaKey || e.ctrlKey) && !e.altKey && e.key === ".";
+  const shellKey = (e: KeyboardEvent) => saveKey(e) || assistantKey(e);
+  // The assistant's panel takes the focus, and the browser forgets the field that had it here. As the focus comes back to
+  // this page, so does the field's, unless the person pressed somewhere themselves. The panel may load first, so it is
+  // given a few seconds to take it.
+  const comeBack = () => {
+    const field = document.activeElement;
+    if (!(field instanceof HTMLElement) || field === document.body) return;
+    const left = () => {
+      let pressed = false;
+      const press = () => (pressed = true);
+      window.addEventListener("pointerdown", press, true);
+      window.addEventListener("focus", () => setTimeout(() => {
+        window.removeEventListener("pointerdown", press, true);
+        if (!pressed && field.isConnected && document.activeElement === document.body) field.focus({ preventScroll: true });
+      }), { once: true });
+    };
+    window.addEventListener("blur", left, { once: true });
+    setTimeout(() => window.removeEventListener("blur", left), 5000);
+  };
+  const toShell = (e: KeyboardEvent) => {
+    if (!shellKey(e) || e.defaultPrevented) return;
+    if (saveKey(e)) e.preventDefault();
+    if (e.repeat) return;
+    if (assistantKey(e)) comeBack();
+    post({ type: saveKey(e) ? "alto:save-key" : "alto:assistant-key" });
   };
   window.addEventListener(
     "keydown",
     (e) => {
-      if (!saveKey(e)) return;
-      window.removeEventListener("keydown", noSavePage);
-      window.addEventListener("keydown", noSavePage, { once: true });
+      if (!shellKey(e)) return;
+      window.removeEventListener("keydown", toShell);
+      window.addEventListener("keydown", toShell, { once: true });
     },
     true,
   );

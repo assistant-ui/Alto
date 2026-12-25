@@ -2,7 +2,7 @@
 # Refuses a push to main whose published exports differ from public-exports.json (scripts/check-exports.mjs), whose
 # examples stop using an export they used or leave apps/examples/coverage.json stale (apps/examples/scripts/coverage.ts),
 # whose links into the examples app name no page or file it has (apps/examples/scripts/api-coverage.ts --links-only),
-# whose Alto CLI has an edited copy of the Board CLI (packages/cli/scripts/sync-board.mjs --verify), or where two
+# whose Alto CLI has an edited copy of the Board CLI (packages/cli/scripts/sync-board.mjs --verify) or no longer packs, or where two
 # apps/*/vite.config.ts name the same dev port (staticApp's is strict, so the second app's dev server won't start), or
 # where the cloud names an app's AppStore or AppRunner other than through workers/cloud/did-alias.ts, or casts a DID from
 # a build, record or request to a storage DID (keptDid), or awaits a dashboard IndexedDB write with req() (committed()) or a transaction's oncomplete with no abort (done()), or forks an app outside ForkFlow.tsx, or changes @alto-os/host's boot messages without a new version, or pastes a kit token's value into the shell's
@@ -50,6 +50,17 @@ while read -r _ local_sha remote_ref remote_sha; do
   exports=$!
   node packages/cli/scripts/sync-board.mjs --verify "$local_sha" &
   board=$!
+  # The working tree's too: the Alto CLI packs as the deploy packs it (packages/cli/scripts/site.mjs), in a second or
+  # two, since a pack that fails stops every deploy. On every push: it bundles the dashboard's, the SDK's and Mint's code.
+  (
+    out=$(mktemp -d) || exit 1
+    node packages/cli/scripts/site.mjs "$out" >/dev/null
+    packed=$?
+    rm -rf "$out"
+    [ "$packed" = 0 ] || echo "pre-push: the Alto CLI doesn't pack (above), which would stop every deploy." >&2
+    exit "$packed"
+  ) &
+  pack=$!
   # The working tree's (land pushes what it checked out): the examples against the packages' public-exports.json.
   node apps/examples/scripts/coverage.ts >/dev/null &
   coverage=$!
@@ -153,6 +164,7 @@ while read -r _ local_sha remote_ref remote_sha; do
   fi
   wait "$exports" || status=1
   wait "$board" || status=1
+  wait "$pack" || status=1
   wait "$coverage" || status=1
   wait "$links" || status=1
   main_sha=$local_sha

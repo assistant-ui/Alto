@@ -3,6 +3,8 @@
 // resource), and open their files in it: each open file's own MCP server (alto.mcp, its /mcp) is relayed, its tools as
 // <alias>.<tool> and its events into the session's one lane, so one cursor orders them all.
 
+import { parseLiveWorkerId } from "../dashboard/src/lib/live-workers/model";
+import { cleanText } from "../dashboard/src/lib/shown-name";
 import { toBase64Url } from "../dashboard/src/lib/swbn/keys";
 
 /** The `app` an OAuth code, refresh token or access token names for a session (oauth.ts formatSecret, the token's `app`): never a DID. */
@@ -10,6 +12,63 @@ export const SESSION_APP = "agent-session";
 
 /** A session's id: "as_" and 16 random bytes. */
 export const SESSION_ID = /^as_[A-Za-z0-9_-]{22}$/;
+
+/**
+ * What a host gets of a start: the folder without blanks around it, and neither it nor the first message when blank. The
+ * page signs this (dashboard lib/agent-sessions.ts) and the cloud passes on this (agentbase.ts hostStartOf): a host
+ * refuses a start that isn't what was signed.
+ */
+export const startAsSent = ({ provider, folder, prompt, model, effort }: HostStart): HostStart => ({
+  provider,
+  ...(folder?.trim() ? { folder: folder.trim() } : {}),
+  ...(prompt?.trim() ? { prompt } : {}),
+  ...(model?.trim() ? { model: model.trim() } : {}),
+  ...(effort?.trim() ? { effort: effort.trim() } : {}),
+});
+/** What a host is asked to start: `model` and `effort` in the agent's own words for them, none for its own choice. */
+export interface HostStart {
+  provider: string;
+  folder?: string;
+  prompt?: string;
+  model?: string;
+  effort?: string;
+}
+
+/** The agents a host runs, by the names people call them. */
+export const PROVIDER_NAMES: Readonly<Record<string, string>> = { claude: "Claude Code", codex: "Codex" };
+export const isProvider = (name: unknown): name is string => typeof name === "string" && Object.hasOwn(PROVIDER_NAMES, name);
+
+/** What a host said of itself in its last hello, as far as it decides what it starts (agentbase.ts Hello). */
+type HostSays = { providers?: { kind: string; installed: boolean }[]; confirms?: true; asks?: "terminal" | "agentbase"; choices?: true; runs?: string[] };
+/** The program on a host that runs its agents, by the name its person knows. */
+export const appOn = (hello: HostSays | undefined) => (hello?.confirms && !hello.asks ? "Alto" : "Agentbase");
+/** The one to open on these computers, by their last hellos: both by name for some of each, and for one never heard from. */
+export const appsOn = (...hosts: readonly { hello?: HostSays }[]) => {
+  const apps = new Set(hosts.flatMap((h) => (h.hello ? [appOn(h.hello)] : ["Alto", "Agentbase"])));
+  return apps.size === 1 ? [...apps][0]! : "Alto or Agentbase";
+};
+/**
+ * Why a host wouldn't start this agent, or not as asked; undefined: it does. An older one would start another agent, or
+ * on another model, and say nothing.
+ */
+export const cantStart = (host: { name: string; hello?: HostSays }, { provider, model, effort }: Pick<HostStart, "provider" | "model" | "effort">): string | undefined => {
+  const { name, hello } = host;
+  const agent = isProvider(provider) ? PROVIDER_NAMES[provider] : provider;
+  const app = appOn(hello);
+  if (provider !== "claude" && !hello?.runs?.includes(provider)) return `${name} can’t run ${agent} yet. Update ${app} on it.`;
+  if (hello?.providers?.some((p) => p.kind === provider && !p.installed)) return `${agent} isn’t installed on ${name}. Install it in ${app} there.`;
+  if ((model || effort) && !hello?.choices) return `${name} can’t start an agent on a model or effort you pick yet. Update ${app} on it, or leave both empty.`;
+  return undefined;
+};
+
+/** To someone who may not connect a computer yet (agentbase.ts mayAddHost): the cloud's refusal and the pages say the same. */
+export const HOSTS_CLOSED = "Connecting a computer isn't open yet. Everything else in Alto works.";
+
+/** Why a session ended, when nobody ended it: its computer restarted, and its agent with it. */
+export type EndedWhy = "restarted";
+
+/** Whether `word` can name a model or an effort, as hosts check it (harness-launcher's isChoice): the agent knows which there are. */
+export const isChoice = (word: string) => word.length <= 64 && /^[\w.:/[\]][\w.:/[\]-]*$/.test(word);
 
 /**
  * The id an app knows session `id` by: the same for that app and session, another in every other app, so two apps in one
@@ -92,10 +151,28 @@ export function splitTool(name: string): { alias: string; tool: string } | undef
   return { alias: name.slice(0, dot), tool: name.slice(dot + 1) };
 }
 
+/** The largest event of a file that is relayed whole: a bigger one comes without what it says (an event says what changed, a tool gives it). */
+const MAX_EVENT = 256 * 1024;
+
+/** A file or connection by the name it keeps: its address may change (its app's DID, the host's domain), this doesn't. */
+export const fileId = (f: { lw: string; connection?: string }): string => f.connection ?? f.lw;
+
+/** An open file's event as the session passes it on: what it says, and where it is from (`alto/source`). */
+export function passedOn(f: { lw: string; connection?: string; alias: string; aud: string }, event: string, data: unknown, meta: Record<string, unknown>, place: { cursor?: string; after?: string }) {
+  const source = { file: f.alias, event, id: fileId(f), aud: f.aud, ...place };
+  const whole = { data: { file: f.alias, event, data: data ?? {} }, _meta: { ...meta, "alto/source": source } };
+  if (JSON.stringify(whole).length <= MAX_EVENT) return { ...whole, tooLarge: false };
+  return { data: { file: f.alias, event, data: { tooLarge: true } }, _meta: { "alto/source": { ...source, tooLarge: true } }, tooLarge: true };
+}
+
+/** What an agent is told of passedOn's fields, and of reading again (session-core.ts #readAgain). */
+const FILE_EVENT =
+  "Every open file's events, now and opened later: { file: <alias>, event, data }. _meta is the file event's own (a signature stays as signed) plus _meta[\"alto/source\"] = { file, event, id, aud, cursor?, after?, tooLarge? }. id names the file, whatever its address. cursor is the event's place in the file's own events, and after the cursor of the one before it (none on the first since the file was opened). An after that isn't the last cursor you got means you missed some: call events/poll with name \"file.event\", arguments { id, event } and cursor: the last one you got; truncated: true says some are gone. tooLarge: true (also data's only field) means the event was over 256 KB and came without its data: read what changed with the file's tools.";
+
 /** The session's own events (events/list), beside one <alias>.<event> per open file's event. */
 export const SESSION_EVENTS: Record<string, string> = {
-  "file.event": "Every open file's events, now and opened later: { file: <alias>, event, data }. _meta is the file event's own (a signature stays as signed) plus _meta[\"alto/source\"] = { file, event, aud }.",
-  "session.file.opened": "A file was opened in the session: { file: <alias>, name, app, role, aud, by }. aud is the file's stable MCP URL, which its signed events name. by is who opened it: { kind: \"person\", name?: <their handle> } or { kind: \"agent\", name }. Its tools are <alias>.<tool>.",
+  "file.event": FILE_EVENT,
+  "session.file.opened": "A file was opened in the session: { file: <alias>, id, name, app, role, aud, by }. id names the file, whatever its address (alto/source's id); aud is the file's stable MCP URL, which its signed events name. by is who opened it: { kind: \"person\", name?: <their handle> } or { kind: \"agent\", name }. Its tools are <alias>.<tool>.",
   "session.file.closed": "A file was closed: { file: <alias> }. Its tools are gone and none of its events follow.",
   "session.ended": "The session ended: every grant on it is revoked and every file closed.",
   "session.message": "The person wrote to the session's agent from its page: { text }.",
@@ -154,6 +231,82 @@ export function occurrenceFor(name: string, row: LaneRow, epoch: string, channel
   }
   if (row.name === "file.event" && row.alias !== null && name === `${row.alias}.${row.event}`) return { ...base, data: (JSON.parse(row.data) as { data: unknown }).data };
   return undefined;
+}
+
+/** Files and connections open in one session at once. */
+export const MAX_FILES = 30;
+
+// --- The files a file lists beside itself (a workspace, its boards)
+
+/** The tool that lists them: read-only, with `_meta["alto/files"]`, as Alto's CLI reads it too (packages/cli/src/mcp-app.ts). */
+export const listerOf = <T extends { name: string; annotations?: Record<string, unknown>; _meta?: Record<string, unknown> }>(tools: readonly T[]): T | undefined =>
+  tools.find((t) => typeof t._meta?.["alto/files"] === "string" && t.annotations?.readOnlyHint === true);
+
+/** A file another one lists: its id, on whichever host, and the name it goes by there (a board's prefix). Only a proposal: anyone who may write to the listing file may have put it there. */
+export interface BesideFile {
+  id: string;
+  name: string;
+}
+/** More than a session has places for. */
+const MAX_BESIDE = 100;
+const BESIDE_MS = 10_000;
+const BESIDE_BYTES = 1024 * 1024;
+
+/**
+ * The files the one behind `post` (its MCP server) lists beside itself, each once and never itself (`lw`); none when it lists none. What it says is
+ * checked by whoever shows it: each file's own host says whose it is, what it is called and what the person may do there.
+ * Throws when it doesn't answer.
+ */
+export async function filesBeside(lw: string, post: (message: unknown, signal: AbortSignal) => Promise<Response>): Promise<BesideFile[]> {
+  const signal = AbortSignal.timeout(BESIDE_MS);
+  // An answer that never begins: not every place ends the call by the signal.
+  const late = new Promise<never>((_, no) => signal.addEventListener("abort", () => no(signal.reason), { once: true }));
+  late.catch(() => {});
+  const ask = async (method: string, params: unknown): Promise<unknown> => {
+    const res = await Promise.race([post({ jsonrpc: "2.0", id: 1, method, params }, signal), late]);
+    const text = await textUpTo(res, BESIDE_BYTES, signal);
+    const answer = text === undefined ? undefined : rpcAnswerOf(text, res.headers.get("content-type"), 1);
+    if (!answer || answer.error) throw new Error(answer?.error?.message ?? `The file answered ${res.status}.`);
+    return answer.result;
+  };
+  const { tools = [] } = ((await ask("tools/list", {})) ?? {}) as { tools?: { name: string; annotations?: Record<string, unknown>; _meta?: Record<string, unknown> }[] };
+  const lister = listerOf(Array.isArray(tools) ? tools : []);
+  if (!lister) return [];
+  const { structuredContent } = ((await ask("tools/call", { name: lister.name, arguments: {} })) ?? {}) as { structuredContent?: { files?: unknown } };
+  const listed = Array.isArray(structuredContent?.files) ? (structuredContent.files as { name?: unknown; url?: unknown }[]) : [];
+  const files = new Map<string, BesideFile>();
+  for (const f of listed) {
+    // Its CLI URL, as the CLI takes it from here: only the id in it is read, the address itself is never called.
+    const id = typeof f?.url === "string" ? /\/actor\/([^/?#]+)\/?$/.exec(f.url)?.[1] : undefined;
+    if (!id || id === lw || files.has(id) || !parseLiveWorkerId(id)) continue;
+    files.set(id, { id, name: cleanText(f.name, 60) ?? "" });
+  }
+  return [...files.values()].slice(0, MAX_BESIDE);
+}
+
+/** An answer's text, at most `max` bytes of it as they arrive (its length may not be declared); undefined past that. `signal`: stops an answer that never ends, which throws. */
+export async function textUpTo(res: Response, max: number, signal?: AbortSignal): Promise<string | undefined> {
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let text = "";
+  // Cancelled, a read that waits says it is done: the signal tells that from an end.
+  const stop = () => void reader.cancel().catch(() => {});
+  signal?.addEventListener("abort", stop, { once: true });
+  for (let n = 0; ; ) {
+    signal?.throwIfAborted();
+    const { value, done } = await reader.read();
+    signal?.throwIfAborted();
+    if (done) {
+      signal?.removeEventListener("abort", stop);
+      return text + dec.decode();
+    }
+    if ((n += value.length) > max) {
+      await reader.cancel().catch(() => {});
+      return undefined;
+    }
+    text += dec.decode(value, { stream: true });
+  }
 }
 
 /** A cursor's seq in this session's lane (`<epoch>.<seq>`), or null when it isn't one of its cursors. */

@@ -1,9 +1,10 @@
 // The App Store, as `pnpm app publish` uses it (scripts/app-publish.mjs): the
-// newest build the cloud holds of an app, which the next build goes above, and the upload that puts a signed build
-// live. The publisher's signature over the upload (partsProof) is its only credential (workers/dashboard/worker.ts storeUpload); the dashboard then
+// newest build the cloud holds of an app, which the next build goes above, and the release of a built one: packed, signed
+// by Mint and uploaded, live once that answers. The Board's release (assistant-ui/board apps/board/scripts/publish.mjs)
+// calls these too, from a checkout of this repository at main. The publisher's signature over the upload (partsProof) is its only credential (workers/dashboard/worker.ts storeUpload); the dashboard then
 // serves it at the app's feed and file paths (workers/dashboard/store-uploads.ts), so installed copies update.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -85,22 +86,51 @@ export async function changedSinceNewest(did, app, title, buildAs) {
   return changed;
 }
 
+/** Packs the app's dist/ as it is (`alto pack --no-build`): the .wbn's bytes. */
+function pack(app, stdout) {
+  const dir = mkdtempSync(join(tmpdir(), "app-pack-"));
+  try {
+    const out = join(dir, "app.wbn");
+    execFileSync(process.execPath, [join(import.meta.dirname, "alto.mjs"), "pack", app, "--no-build", "--out", out], { stdio: ["ignore", stdout, "inherit"] });
+    return readFileSync(out);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Releases the build in `app`'s dist/ as `did`: packs it (the same .wbn changedSinceNewest compares), has Mint sign it,
+ * writes the signed bundle to `file` and uploads it with Mint's proof. Live once this returns { file, hash }. `who`
+ * begins an error's line; `automatic`: a release nobody asked for by hand, whose missing key is "skipped:" in the
+ * release job's summary.
+ */
+export async function release(did, app, file, { who, automatic = false }) {
+  // Only here: a deploy and the pre-push hook read builds' numbers from this file, and need none of Mint.
+  const { MintRefused, signWithMint } = await import("../apps/mint/cli/sign-client.ts");
+  const { SignedOut } = await import("../packages/cli/src/auth.ts");
+  const bytes = pack(app, "inherit");
+  let signed;
+  try {
+    signed = await signWithMint(bytes);
+  } catch (e) {
+    if (e instanceof SignedOut) throw new Error(`${who}: not signed in to Alto for Mint. Run: node ${join(import.meta.dirname, "../apps/mint/cli/mint.ts")} login`);
+    if (e instanceof MintRefused && e.code === "not-held") {
+      throw new Error(`${who}: ${automatic ? "skipped: " : ""}${e.message} Give Mint its key (node apps/mint/cli/mint.ts key add ${did} --key <file.pem>), or list a key Mint makes in its DID document.`);
+    }
+    throw new Error(`${who}: Mint didn't sign it: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (signed.did !== did) throw new Error(`${who}: Mint signed it as ${signed.did}, not ${did}.`);
+  writeFileSync(file, signed.bundle);
+  await upload(did, file, { proof: signed.proof });
+  return { file, hash: signed.hash };
+}
+
 /**
  * The hash of the build `alto publish <app> --no-build` would sign from the app's dist/ (`alto pack` packs it the same
  * way): what the cloud knows a build by, so an app built as its newest build is found there by it: its build hash,
  * which signing doesn't change.
  */
-function packedHash(app) {
-  const dir = mkdtempSync(join(tmpdir(), "app-pack-"));
-  try {
-    const out = join(dir, "app.wbn");
-    execFileSync(process.execPath, [join(import.meta.dirname, "alto.mjs"), "pack", app, "--no-build", "--out", out], { stdio: ["ignore", "ignore", "inherit"] });
-    const bytes = readFileSync(out);
-    return hex(parseAppBundle(bytes).buildHash);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
+const packedHash = (app) => hex(parseAppBundle(pack(app, "ignore")).buildHash);
 
 /**
  * Uploads a signed build (.wbn): live once it answers. Uploading the same file again answers the same. One over
@@ -108,7 +138,7 @@ function packedHash(app) {
  * proof Mint made with the key it holds when it signed the build (apps/mint/cli/sign-client.ts), good for 5 minutes:
  * the store takes an upload only from a holder of the app's key.
  */
-export async function upload(did, file, { proof }) {
+async function upload(did, file, { proof }) {
   const url = `${CLOUD}/store/${encodeURIComponent(did)}`;
   const answer = async (res) => {
     const body = await res.json().catch(() => ({}));
@@ -122,7 +152,7 @@ export async function upload(did, file, { proof }) {
       const { bytesRead, buffer } = await fd.read(Buffer.alloc(end - start), 0, end - start, start);
       return buffer.subarray(0, bytesRead);
     };
-    if (size <= BUNDLE_MAX_BYTES) return answer(await fetch(`${url}?${proof}`, { method: "POST", body: readFileSync(file) }));
+    if (size <= BUNDLE_MAX_BYTES) return await answer(await fetch(`${url}?${proof}`, { method: "POST", body: readFileSync(file) }));
     return await uploadParts(async (method, query, body) => answer(await fetch(`${url}/parts?${query}`, { method, body })), read, size, proof);
   } finally {
     await fd.close();

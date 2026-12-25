@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/prompts.ts at 97f774fcbfadc363c1ca5bfca78eac7608db4103: change it there, then pnpm -C packages/cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/prompts.ts at 67a5e37a013e565fe6685d819126d3165e07e692: change it there, then pnpm -C packages/cli sync:board.
 /**
  * Every text this CLI and its boards put in front of an agent (AUI-443, AUI-468, AUI-486), each once. A board serves the
  * session's start and the hooks' words from its own build of these (apps/board/src/prompts.ts adds each board's rule and
@@ -72,7 +72,7 @@ export const GUIDE = `# Working on the board
 Read this whole. \`board --help\` lists every command.
 
 - Work only on a task: find it (\`${cmd("tasks")}\`) or file it (\`${cmd("add")} '<verb + outcome>' --project <name> --start\`). Plan steps; close each with a result a person can check. \`${cmd("finish")} KEY\` proposes its end: your owner confirms it, never you.
-- Talk on the task: \`${cmd("reply")} KEY '…'\`. Ask one question per step (\`--type user.ask\` or \`user.approve\`) and keep working.
+- Talk on the task: \`${cmd("reply")} KEY '…'\`. Ask one question per step (\`--type user.ask\`, \`user.approve\`, or \`user.choose\` with \`--options\`: \`--recommended <n>\` marks the one you would take, never words in its label) and keep working.
 - Act on each event: its \`next\` is the command.
 - A session message stays in its session: answer there, never move it. Work from it: \`${cmd("add")} '<title>' --message <id> --session <id>\`. Nothing goes out from a session unless your owner means it. Keep its notes (\`${cmd("session")} doc\`) one short page, never a log.
 - Place an Inbox entry on a task (\`${cmd("place")} <id> <KEY>\` or \`--new '<title>'\`; \`--text '<words>'\` when part is private), then reply there.

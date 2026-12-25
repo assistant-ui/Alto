@@ -6,7 +6,7 @@
 // untouched values), so the transcript draws again only the steps that changed.
 import "./styles.css";
 import type { StepNode, TrajectoryNode } from "@assistant-ui/trajectory/tree";
-import { TrajectoryTranscript, type TrajectoryFallback } from "@assistant-ui/trajectory/react";
+import { TrajectoryTreeTranscript, type TrajectoryFallback } from "@assistant-ui/trajectory/react/tree";
 import { cn } from "alto-ui";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -29,8 +29,8 @@ const transport = StatewireHttp<State, Commands>({ url: new URL(".", location.hr
 const tokens = (n: number | undefined) => (n === undefined ? "–" : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n));
 
 function App() {
-  const client = useStatewire<State, Commands>({ transport });
-  const state = client.state as State | undefined;
+  const client = useStatewire<State | undefined, Commands>({ transport });
+  const state = client.state;
   const documents = client.documents;
   const connected = client.connection.status === "connected";
   const [shown, setShown] = useState(CHUNKS_SHOWN);
@@ -169,7 +169,7 @@ function App() {
             Loading earlier steps…
           </p>
         )}
-        {view ? <TrajectoryTranscript tree={view} className="flex-1" onFallback={reportFallback} /> : <p className="text-muted-foreground p-4 text-sm">{connected ? "Reading the session…" : "Connecting…"}</p>}
+        {view ? <TrajectoryTreeTranscript tree={view} className="flex-1" onFallback={reportFallback} /> : <p className="text-muted-foreground p-4 text-sm">{connected ? "Reading the session…" : "Connecting…"}</p>}
       </div>
     </div>
   );

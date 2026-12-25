@@ -2,11 +2,11 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { Avatar } from "./Avatar";
 import { CLOUD_NAME, useAccounts, type ShellAccount } from "../lib/accounts";
-import { allowedShells, endFileAgent, fileAgents, myHandle, removeShell, setMyHandle, signOut, type AllowedShell, type FileAgent } from "../lib/cloud";
+import { allowedShells, endFileAgent, fileAgents, isUnread, myHandle, removeShell, setMyHandle, signOut, type AllowedShell, type FileAgent } from "../lib/cloud";
 import { signIn } from "../lib/sign-in";
 import { CLOUD } from "../lib/live-workers/model";
-import { addHost, endHostLogin, finishAddHost, hostLogins, removeHost, setDefaultHost } from "../lib/live-workers/saved-hosts";
-import type { HostLogin } from "../lib/live-workers/host-client";
+import { addHost, endHostLogin, finishAddHost, hostLogins, removeHost, setDefaultHost, signInAgain } from "../lib/live-workers/saved-hosts";
+import { refusedSignIn, type HostLogin } from "../lib/live-workers/host-client";
 import { AGENT_SCOPES, AGENT_VIA } from "../lib/agent-scopes";
 import { connectAddedHost, takeConnectReturn } from "../lib/dbat";
 import { ghostButton } from "./Button";
@@ -95,7 +95,7 @@ export function Accounts({ onClose }: { /** Closes Settings. */ onClose: () => v
             ))}
           </ul>
         ))}
-      {ready && adding && <AddAccount cloudState={cloud.status} onCancel={() => setAdding(false)} onError={setError} />}
+      {ready && adding && <AddAccount cloudState={isUnread(cloud) ? "unread" : cloud.status} onCancel={() => setAdding(false)} onError={setError} />}
       <p className={`${settingsHint} accounts-legal flex gap-3 [&_a]:text-inherit`}>
         <LegalLinks />
       </p>
@@ -163,12 +163,26 @@ function loginReach(l: Pick<HostLogin, "app" | "scopes">): string {
   return l.app ? `Can use: ${l.app.split(":").pop()} only` : "Can use: nothing on this host";
 }
 
-/** A host's agent sign-ins (device logins): who, what each may do, what it did last, and Revoke. */
+/** A host's agent sign-ins (device logins): who, what each may do, what it did last, and Revoke. One that signed this Alto out says so instead, with the way back in. */
 function AgentSignIns({ host }: { host: string }) {
   const [logins, setLogins] = useState<HostLogin[]>([]);
+  const [signedOut, setSignedOut] = useState(false);
   const [error, setError] = useState<string>();
-  const load = () => hostLogins(host).then(setLogins, (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+  const failed = (e: unknown) => (refusedSignIn(e) ? setSignedOut(true) : setError(e instanceof Error ? e.message : String(e)));
+  const load = () => hostLogins(host).then(setLogins, failed);
   useEffect(() => void load(), [host]);
+  if (signedOut)
+    return (
+      <>
+        <div className={`${accountDetail} mt-3.5`}>
+          <span className="min-w-0 wrap-anywhere">You're signed out of {host}.</span>
+          <button type="button" className={`${ghostButton} flex-none`} onClick={() => void signInAgain(host).catch(failed)}>
+            Sign in again
+          </button>
+        </div>
+        {error && <p className={accountsError}>{error}</p>}
+      </>
+    );
   if (!logins.length && !error) return null;
   return (
     <div className={accountAgents}>
@@ -192,7 +206,7 @@ function AgentSignIns({ host }: { host: string }) {
                   </p>
                 )}
               </div>
-              <button type="button" className={ghostButton} aria-label={`Revoke ${l.agent}`} onClick={() => void endHostLogin(host, l.id).then(load, (e: unknown) => setError(e instanceof Error ? e.message : String(e)))}>
+              <button type="button" className={ghostButton} aria-label={`Revoke ${l.agent}`} onClick={() => void endHostLogin(host, l.id).then(load, failed)}>
                 Revoke
               </button>
             </li>
@@ -302,6 +316,7 @@ function HandleRow() {
             <button type="button" className={ghostButton} onClick={() => (setEditing(false), setError(""))}>
               Cancel
             </button>
+            <p className={settingsHint}>You can change it once every 30 days. @{handle} stays yours, and nobody else can take it: old addresses go on leading to your files. If it is public on alto.town, anyone who opens it there is led to your new one.</p>
           </form>
         ) : (
           <>
@@ -327,7 +342,7 @@ function AddAccount({
   onCancel,
   onError,
 }: {
-  cloudState: "signed-in" | "signed-out" | "unavailable" | "loading";
+  cloudState: "signed-in" | "signed-out" | "unavailable" | "unread" | "loading";
   onCancel: () => void;
   onError: (message: string | undefined) => void;
 }) {
@@ -347,7 +362,7 @@ function AddAccount({
       setBusy(false);
     });
   };
-  const cloudNote = cloudState === "signed-in" ? "Signed in" : cloudState === "unavailable" ? "Not available here" : location.host;
+  const cloudNote = cloudState === "signed-in" ? "Signed in" : cloudState === "unread" ? "Can't check your sign-in right now" : cloudState === "unavailable" ? "Not available here" : location.host;
   return (
     <section className="add-account mt-0 mx-0 mb-8 p-4 border border-border rounded-md [.settings_&]:border-t [.settings_&]:border-t-border [&_h2]:mt-0 [&_h2]:mx-0 [&_h2]:mb-1" aria-labelledby="add-account">
       <h2 id="add-account">Add account</h2>

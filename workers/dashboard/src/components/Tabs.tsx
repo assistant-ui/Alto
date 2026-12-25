@@ -6,12 +6,14 @@ type TabsProps<T extends string> = {
   value: T;
   onChange: (value: T) => void;
   className?: string;
+  /** The panel's own classes. */
+  panelClass?: string;
   actions?: ReactNode;
   children: ReactNode;
 };
 
 /** Pill tabs above a list or grid. Moving focus with the arrow keys selects the tab. */
-export function Tabs<T extends string>({ label, items, value, onChange, className = "", actions, children }: TabsProps<T>) {
+export function Tabs<T extends string>({ label, items, value, onChange, className = "", panelClass, actions, children }: TabsProps<T>) {
   const id = useId();
   return (
     <>
@@ -54,7 +56,7 @@ export function Tabs<T extends string>({ label, items, value, onChange, classNam
         </div>
         {actions}
       </div>
-      <div id={id} role="tabpanel" aria-labelledby={`${id}-${value}`}>
+      <div id={id} className={panelClass} role="tabpanel" aria-labelledby={`${id}-${value}`}>
         {children}
       </div>
     </>

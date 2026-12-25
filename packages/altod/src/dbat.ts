@@ -15,6 +15,7 @@ import {
   importVerifyingKey,
   mintFor,
   openBroker,
+  parseRefreshCookie,
   syncBrokerCookie,
   verifyDbatToken,
   type DbatCloud,
@@ -90,7 +91,14 @@ export async function createAppTokens(o: { store: Store; origin: string; session
       return true;
     },
     dbatApproved: async (_token, origin) => record.approved(origin),
-    dbatMint: (input) => mintFor(storeOf, signing, input, o.now()),
+    dbatMint: async (input) => {
+      const minted = await mintFor(storeOf, signing, input, o.now());
+      // An app that got its token is a use of the sign-in behind it.
+      const cookie = minted.ok ? parseRefreshCookie(minted.refresh) : undefined;
+      const sid = cookie ? record.sidOf("family", cookie.family) : null;
+      if (sid) o.sessions.used(sid);
+      return minted;
+    },
   };
 
   // A shell's client document: from this machine only while the host is on it too, else a public address checked. A
@@ -128,7 +136,7 @@ export async function createAppTokens(o: { store: Store; origin: string; session
         fetch: cimdFetch,
         loginUrl: (back) => `/login?${new URLSearchParams({ return: back })}`,
         session: async () => {
-          const s = await o.sessions.current(request);
+          const s = await o.sessions.signedIn(request);
           return { session: s ? { accessToken: s.sid, sid: s.sid } : null, setCookies: [] };
         },
       });

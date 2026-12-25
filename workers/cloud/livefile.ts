@@ -239,14 +239,26 @@ export class LiveFile extends DurableObject {
   }
 }
 
-/** One per client IP bucket: when it made files, for the creation limits. */
+/** One per client IP bucket: when it made files in the last day, for the creation limits. One more counts its uploads of apps' secrets (shell-entry.ts). */
 export class FileQuota extends DurableObject {
   async take(): Promise<{ ok: boolean; retryAfter?: number }> {
     const r = allowCreate(this.ctx.storage.kv.get<number[]>("times") ?? [], Date.now());
     this.ctx.storage.kv.put("times", r.times);
+    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + QUOTA_MS);
     return { ok: r.ok, ...(r.retryAfter !== undefined ? { retryAfter: r.retryAfter } : {}) };
   }
+  alarm(): Promise<void> {
+    return loggedAlarm("FileQuota", () => this.tidy());
+  }
+  /** A day after the last one, nothing of it is left. */
+  async tidy(): Promise<void> {
+    const last = Math.max(0, ...(this.ctx.storage.kv.get<number[]>("times") ?? []));
+    if (Date.now() < last + QUOTA_MS) await this.ctx.storage.setAlarm(last + QUOTA_MS);
+    else await this.ctx.storage.deleteAll();
+  }
 }
+/** How far back allowCreate counts. */
+const QUOTA_MS = 24 * 3600_000;
 
 /** ShellEntry's live file routes. */
 export async function liveFileRoute(request: Request, path: string, exports: any): Promise<Response | undefined> {

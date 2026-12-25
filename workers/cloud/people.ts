@@ -82,6 +82,3 @@ export class People {
 
 /** Letters and digits only: apps put a person's id in their own keys, paths and mentions. */
 const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
-
-/** A store from before this file, for the minutes a deploy takes: it has none of these methods. */
-export const isOldStore = (e: unknown): boolean => /does not implement|is not a function/i.test(e instanceof Error ? e.message : String(e));

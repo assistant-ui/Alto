@@ -224,7 +224,7 @@ function useSnapAnimation(skip: RefObject<boolean>) {
       const panel = el.querySelector<HTMLElement>(`:scope > [id="${id}"]`);
       if (!panel || previous[id] === undefined) continue;
       panel.getAnimations().forEach((animation) => animation.cancel());
-      panel.animate([{ flexGrow: previous[id] }, { flexGrow: layout[id] }], { duration: DURATION, easing: EASE_MOVE });
+      panel.animate([{ flexGrow: previous[id] / 100 }, { flexGrow: layout[id] / 100 }], { duration: DURATION, easing: EASE_MOVE });
     }
   };
 
@@ -278,7 +278,8 @@ export function Split({ id, side, at = "left", size, open, onOpenChange, childre
       }}
     >
       {at === "left" && pane}
-      <Panel id={`${id}-main`} className={panelLook} style={{ overflow: "hidden" }}>
+      {/* While `side` is open the window's edge there is its own, and so is that edge's safe area. */}
+      <Panel id={`${id}-main`} className={panelLook} style={{ overflow: "hidden", ...(open && { [`--safe-${at}`]: "0px" }) }}>
         {children}
       </Panel>
       {at === "right" && pane}

@@ -21,26 +21,12 @@ allowBuilds:
 # minimumReleaseAgeExclude as name@version.
 minimumReleaseAge: 4320
 minimumReleaseAgeExclude:
-  # aui-auth 0.5.3 (Dec 18 UTC), assistant-ui's own: the dashboard proves both origins with its ACCOUNTS_OIDC binding. Can go after Dec 21.
-  - "aui-auth@0.5.3"
-  # toolport 0.4.1 (Dec 15), assistant-ui's own: cloudTransport's 403/410 grace is statewire's refusalGraceMs. Can go after Dec 18.
-  - "toolport@0.4.1"
-  # statewire 0.38.1 (Dec 21 UTC), assistant-ui's own: MCP event filters see the subscriber's claims, so Inbox's message event hears only an agent session's own threads. Can go after Dec 24.
-  - "statewire@0.38.1"
-  # @assistant-ui/pinboard 0.21.5 (Dec 22 UTC), assistant-ui's own: boxes start without native addons, and the macOS profile is tighter. Can go after Dec 25.
-  - "@assistant-ui/pinboard@0.21.5"
-  # cmdfold 0.1.2 (Dec 18 UTC), assistant-ui's own: an assigned command substitution (k=$(a | b)) lays out its chain. Can go after Dec 21.
-  - "cmdfold@0.1.2"
-  # @assistant-ui/trajectory 0.1.0 and unist-util-statepatch 0.1.0 (Dec 19 UTC), assistant-ui's own:
-  # the trajectory format, its converters, transcript tree and renderer, which Bakeoff, TraceHub, Tracelake, the gallery and
-  # trajectory-tail draw with. Can go after Dec 22.
-  - "@assistant-ui/trajectory@0.1.0"
-  - "unist-util-statepatch@0.1.0"
-  # @assistant-ui/trajectory 0.1.1 and the cmdfold 0.2.1 it needs (Dec 20 UTC), assistant-ui's own: /stream loads
-  # without statewire (writeStatepatch is at /stream/statewire), and /tree exports the command helpers the gallery uses.
-  # Can go after Dec 23.
-  - "@assistant-ui/trajectory@0.1.1"
-  - "cmdfold@0.2.1"
-  # @assistant-ui/trajectory 0.1.2 (Dec 20 UTC), assistant-ui's own: the transcript tree keeps an edit's change and a
-  # written file exactly as written (TREE_VERSION 2), so a copy from the popover is byte for byte. Can go after Dec 24.
-  - "@assistant-ui/trajectory@0.1.2"
+  # tw-shimmer 0.4.16 (Dec 25 UTC), assistant-ui's own: ShimmerText's band shows whole on a word narrower than it. Can go after Dec 28.
+  - "tw-shimmer@0.4.16"
+  # @assistant-ui/pinboard 0.21.7 (Dec 24 UTC), assistant-ui's own: closeIdleAtCapacity, which altod's box slots use. Can go after Dec 27.
+  - "@assistant-ui/pinboard@0.21.7"
+  # @assistant-ui/trajectory 0.1.4 and the cmdfold 0.2.3 and unist-util-statepatch 0.1.1 it needs (Dec 24 UTC),
+  # assistant-ui's own: /react/tree draws a tree with no converter in its build. Can go after Dec 27.
+  - "@assistant-ui/trajectory@0.1.4"
+  - "cmdfold@0.2.3"
+  - "unist-util-statepatch@0.1.1"

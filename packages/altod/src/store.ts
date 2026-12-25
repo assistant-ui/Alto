@@ -1,6 +1,8 @@
 // altod's own records, in one SQLite file beside (never inside) the boxes' folders: who owns this host, the shells
 // signed in to it, the builds it keeps, and each LiveWorker file.
-import { existsSync, lstatSync, statSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, lstatSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { constants } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
@@ -32,6 +34,8 @@ export interface FileRow {
   build: string;
   /** The build whose onUpgrade last ran, or the first build that ran: null until a box started. */
   ran: string | null;
+  /** Names the note in the file's own host.sqlite that says the same (files.ts finishUpgrade): null until there is one. */
+  ranMark: string | null;
   home: boolean;
   created: number;
   updated: number;
@@ -69,14 +73,39 @@ export interface ReportRow {
 const REPORTS_PER_APP = 200;
 const SQLITE_BUSY = 5;
 const SQLITE_FULL = 13;
+const SQLITE_CANTOPEN = 14;
 /** What opening a database again gives on a full disk: no room for its -shm. SQLite's own words are "disk I/O error". */
 const SQLITE_IOERR_SHMSIZE = 4874;
 
-/** Whether a write failed for want of room on the disk. */
+/** Whether a write failed for want of room on the disk, or in the user's quota there (Node has no code for that one). */
 export function diskFull(e: unknown): boolean {
-  const { code, errcode } = e as { code?: string; errcode?: number };
-  return code === "ENOSPC" || errcode === SQLITE_FULL || errcode === SQLITE_IOERR_SHMSIZE;
+  const { code, errno, errcode } = e as { code?: string; errno?: number; errcode?: number };
+  return code === "ENOSPC" || errno === -constants.errno.EDQUOT || errcode === SQLITE_FULL || errcode === SQLITE_IOERR_SHMSIZE;
 }
+
+/**
+ * Whether opening a database in `dataDir` failed for want of room. When the disk can't take one more file, SQLite can't
+ * make the -wal or -shm and says only "unable to open database file", as it does for a folder it may not use: writing a
+ * small file here tells them apart. Ask before closing the database, which may free the room it lacked.
+ */
+export function noRoomToOpen(e: unknown, dataDir: string): boolean {
+  if ((e as { errcode?: number }).errcode !== SQLITE_CANTOPEN) return diskFull(e);
+  const probe = join(dataDir, `probe-${randomUUID()}`);
+  try {
+    try {
+      writeFileSync(probe, "altod", { flag: "wx", mode: 0o600 });
+    } finally {
+      rmSync(probe, { force: true });
+    }
+    return false;
+  } catch (refused) {
+    return diskFull(refused);
+  }
+}
+
+/** Why a database in `dir` didn't open: the disk is full, in words of altod's, or the error as it is. */
+const openingFailed = (e: unknown, dir: string) =>
+  noRoomToOpen(e, dir) ? new Error(`${(e as Error).message}: the disk with ${JSON.stringify(dir)} is full. Free some space there, then try again.`, { cause: e }) : e;
 
 export type Store = ReturnType<typeof openStore>;
 
@@ -114,19 +143,40 @@ export function checkPlace(path: string, ifMissing?: Error): void {
 }
 
 /**
+ * Runs `fn` in a transaction: all of what it writes, or nothing. SQLite may have rolled it back itself (a full disk): the
+ * error is then that one, not a second rollback's.
+ */
+export function transaction(db: DatabaseSync, fn: () => void, begin: "BEGIN" | "BEGIN IMMEDIATE" = "BEGIN"): void {
+  db.exec(begin);
+  try {
+    fn();
+    db.exec("COMMIT");
+  } catch (e) {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    throw e;
+  }
+}
+
+/**
  * Holds the data folder for one running host until closed: two would each run a box on the same file. The hold is an
  * open transaction on a database of its own, so the system drops it with the process, however that ends, and a file
  * left behind holds nothing. A start waits up to a second, so that one of several at once gets it.
  */
 export function holdFolder(dataDir: string): DatabaseSync {
-  const hold = new DatabaseSync(pathToFileURL(join(dataDir, "lock.sqlite")), { timeout: 1_000 });
+  let hold: DatabaseSync;
+  try {
+    hold = new DatabaseSync(pathToFileURL(join(dataDir, "lock.sqlite")), { timeout: 1_000 });
+  } catch (e) {
+    throw openingFailed(e, dataDir);
+  }
   try {
     // The transaction never writes, so its journal needn't be a file beside it.
     hold.exec("PRAGMA journal_mode = MEMORY; BEGIN EXCLUSIVE");
     return hold;
   } catch (e) {
+    const why = (e as { errcode?: number }).errcode === SQLITE_BUSY ? undefined : openingFailed(e, dataDir);
     hold.close();
-    if ((e as { errcode?: number }).errcode !== SQLITE_BUSY) throw e;
+    if (why) throw why;
     throw new Error(
       `Another altod is running on ${JSON.stringify(dataDir)}, or still stopping. Stop it before you start this one, or give this one a --data folder of its own.`,
     );
@@ -156,19 +206,20 @@ export function openStore(path: string, ifMissing?: Error, serving = false) {
     db = new DatabaseSync(at, { timeout: 1_000 });
   } catch (e) {
     if (ifMissing && !existsSync(path)) throw ifMissing;
-    throw e;
+    throw openingFailed(e, dir);
   }
   try {
     const store = initializeStore(db);
     if (serving) db.exec("PRAGMA busy_timeout = 0");
     return store;
   } catch (e) {
+    const why = openingFailed(e, dir);
     try {
       db.close();
     } catch {
       // Keep the original setup error if closing also fails.
     }
-    throw e;
+    throw why;
   }
 }
 
@@ -177,25 +228,18 @@ export function openStore(path: string, ifMissing?: Error, serving = false) {
  * table a host made before must get goes here (an ALTER), never into a CREATE above, which a host that has the table
  * skips. Each runs once, in a transaction with its new user_version.
  */
-const MIGRATIONS: string[] = [];
+const MIGRATIONS: string[] = ["ALTER TABLE files ADD COLUMN ran_mark TEXT"];
 
 function migrate(db: DatabaseSync) {
   const version = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
   for (let n = version; n < MIGRATIONS.length; n++) {
-    db.exec("BEGIN IMMEDIATE");
-    try {
+    const run = () => {
       // Another host's process may have run it meanwhile.
-      if ((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version > n) {
-        db.exec("COMMIT");
-        continue;
-      }
+      if ((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version > n) return;
       db.exec(MIGRATIONS[n]!);
       db.exec(`PRAGMA user_version = ${n + 1}`);
-      db.exec("COMMIT");
-    } catch (e) {
-      db.exec("ROLLBACK");
-      throw e;
-    }
+    };
+    transaction(db, run, "BEGIN IMMEDIATE");
   }
 }
 
@@ -248,6 +292,7 @@ function initializeStore(db: DatabaseSync) {
     className: r.class as string,
     build: r.build as string,
     ran: (r.ran as string | null) ?? null,
+    ranMark: (r.ran_mark as string | null) ?? null,
     home: r.home === 1,
     created: r.created as number,
     updated: r.updated as number,
@@ -307,10 +352,10 @@ function initializeStore(db: DatabaseSync) {
       db.prepare("INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v").run(k, JSON.stringify(v));
     },
 
-    /** The owner's sign-ins on the host's own pages: a session's secret's hash, and when it ends. */
-    session(id: string): { secret: string; expires: number } | undefined {
-      const r = db.prepare("SELECT secret, expires FROM sessions WHERE id = ?").get(id);
-      return r ? { secret: r.secret as string, expires: r.expires as number } : undefined;
+    /** The owner's sign-ins on the host's own pages: a session's secret's hash, and when it began and ends. */
+    session(id: string): { secret: string; created: number; expires: number } | undefined {
+      const r = db.prepare("SELECT secret, created, expires FROM sessions WHERE id = ?").get(id);
+      return r ? { secret: r.secret as string, created: r.created as number, expires: r.expires as number } : undefined;
     },
     /**
      * A sign-in made with the password whose hash is `password`; false, and none made, once that isn't the owner's: `altod
@@ -319,6 +364,9 @@ function initializeStore(db: DatabaseSync) {
     addSession(password: string, id: string, secret: string, created: number, expires: number): boolean {
       db.prepare("DELETE FROM sessions WHERE expires <= ?").run(created);
       return db.prepare(`INSERT INTO sessions (id, secret, created, expires) SELECT ?, ?, ?, ? WHERE ${OWNER_PASSWORD} = ?`).run(id, secret, created, expires, password).changes === 1;
+    },
+    renewSession(id: string, expires: number) {
+      db.prepare("UPDATE sessions SET expires = ? WHERE id = ?").run(expires, id);
     },
     endSession(id: string) {
       db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
@@ -350,16 +398,12 @@ function initializeStore(db: DatabaseSync) {
      * pages and every app token's cookie ends: all of it, or nothing changes.
      */
     changePassword(owner: Owner) {
-      db.exec("BEGIN IMMEDIATE");
-      try {
+      const write = () => {
         db.prepare("UPDATE meta SET v = ? WHERE k = 'owner'").run(JSON.stringify(owner));
         db.exec("DELETE FROM tokens; DELETE FROM sessions; DELETE FROM brokers; DELETE FROM families; DELETE FROM spent; DELETE FROM shells");
         db.exec("DELETE FROM meta WHERE k IN ('auth:logins', 'auth:devices')");
-        db.exec("COMMIT");
-      } catch (e) {
-        if (db.isTransaction) db.exec("ROLLBACK");
-        throw e;
-      }
+      };
+      transaction(db, write, "BEGIN IMMEDIATE");
     },
 
     token(hash: string): TokenRow | undefined {
@@ -387,18 +431,13 @@ function initializeStore(db: DatabaseSync) {
       const row = db.prepare("SELECT client_origin FROM tokens WHERE hash = ?").get(hash);
       if (!row) return false;
       const origin = row.client_origin as string;
-      db.exec("BEGIN");
-      try {
+      transaction(db, () => {
         db.prepare("DELETE FROM tokens WHERE hash = ?").run(hash);
         db.exec("DELETE FROM sessions; DELETE FROM brokers; DELETE FROM families; DELETE FROM spent");
         if (!db.prepare("SELECT 1 FROM tokens WHERE client_origin = ? LIMIT 1").get(origin)) {
           db.prepare("DELETE FROM shells WHERE origin = ?").run(origin);
         }
-        db.exec("COMMIT");
-      } catch (e) {
-        db.exec("ROLLBACK");
-        throw e;
-      }
+      });
       return true;
     },
     /** Every sign-in: its hash (whose start names it to the owner), whom it's for, and when it was made and last used. */
@@ -422,16 +461,12 @@ function initializeStore(db: DatabaseSync) {
      * runs in another process, and may end a login between the sign-in's read and this write.
      */
     keepAgentRecord(password: string, k: string, v: Record<string, unknown>, known: ReadonlySet<string>) {
-      db.exec("BEGIN IMMEDIATE");
-      try {
+      const write = () => {
         const now = agentRecord<Record<string, unknown>>(password, k) ?? {};
         const kept = Object.fromEntries(Object.entries(v).filter(([id]) => id in now || !known.has(id)));
         db.prepare(`INSERT INTO meta (k, v) SELECT ?, ? WHERE ${OWNER_PASSWORD} = ? ON CONFLICT (k) DO UPDATE SET v = excluded.v`).run(k, JSON.stringify(kept), password);
-        db.exec("COMMIT");
-      } catch (e) {
-        if (db.isTransaction) db.exec("ROLLBACK");
-        throw e;
-      }
+      };
+      transaction(db, write, "BEGIN IMMEDIATE");
     },
     /** The agents signed in at `now`, oldest first, each with its refresh token's hash. */
     logins(now: number): (Login & { refresh: string })[] {
@@ -493,8 +528,8 @@ function initializeStore(db: DatabaseSync) {
     setBuild(id: string, build: string) {
       db.prepare("UPDATE files SET build = ? WHERE id = ?").run(build, id);
     },
-    setRan(id: string, ran: string) {
-      db.prepare("UPDATE files SET ran = ? WHERE id = ?").run(ran, id);
+    setRan(id: string, ran: string, mark: string) {
+      db.prepare("UPDATE files SET ran = ?, ran_mark = ? WHERE id = ?").run(ran, mark, id);
     },
     touch(id: string, at: number) {
       // The shell lists whole minutes. The first commit in a newer minute must survive a restart.
@@ -579,16 +614,11 @@ function initializeStore(db: DatabaseSync) {
     },
 
     addReports(did: string, at: number, reports: ReportRow[]) {
-      db.exec("BEGIN");
-      try {
+      transaction(db, () => {
         const insert = db.prepare("INSERT INTO reports (did, at, code, message, route, count) VALUES (?, ?, ?, ?, ?, ?)");
         for (const r of reports) insert.run(did, at, r.code, r.message, r.route ?? null, r.count);
         db.prepare("DELETE FROM reports WHERE did = ? AND n NOT IN (SELECT n FROM reports WHERE did = ? ORDER BY n DESC LIMIT ?)").run(did, did, REPORTS_PER_APP);
-        db.exec("COMMIT");
-      } catch (e) {
-        if (db.isTransaction) db.exec("ROLLBACK");
-        throw e;
-      }
+      });
     },
     reports(did: string): (ReportRow & { at: number })[] {
       return db

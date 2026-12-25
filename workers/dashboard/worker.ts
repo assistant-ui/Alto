@@ -1,5 +1,6 @@
-// Cloudflare Worker for Alto, for members only (ALTO_MEMBERS_ONLY; workers/dashboard/wrangler.jsonc), and a guest at Home.
-// During the beta, with ALTO_DISCORD_GATE, also only for people in Alto's Discord (discord-gate.ts).
+// Cloudflare Worker for Alto. Signed out, it is a guest's, on the device. With ALTO_DISCORD_GATE, signing in is for people
+// in Alto's Discord, which anyone may join (discord-gate.ts); with ALTO_MEMBERS_ONLY, for members, and a guest gets Home
+// alone (members-only.ts). Both are in workers/dashboard/wrangler.jsonc.
 // Serves the built dashboard (dist/) from Workers static assets, with SPA
 // fallback, and adds security headers. The dev-only endpoints under
 // /__alto/ (relay, MCP, push, token) don't exist here: they answer 404
@@ -24,35 +25,36 @@ import aui from "./aui.json";
 import { csp } from "./csp";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { isStoreMember, isStorePath, isTeam, normalize, STORE_PAGE } from "./store";
-import { EXPLORE, isLandingFile, isLandingPage, isProgramFile, refusal } from "./members-only";
-import { isLegal, pageAt } from "./explore/pages";
-import { SHELL_PAGES, isNowhere } from "./src/lib/shell-paths";
+import { EXPLORE, isLandingFile, isLandingPage, isProgramFile, membersOnly, refusal } from "./members-only";
+import { pageAt, wordsAt } from "./explore/pages";
+import { SHELL_PAGES, isGuestPage, isNowhere } from "./src/lib/shell-paths";
 import { parseMintPath } from "../cloud/mint-core";
 import { NEW_HOST, newDid, oldDocument, servedOnNew } from "./app-moves";
 import { appFileAt, catalogFor, feedPath, mayListNone, storeCatalog, uploadsFeed, type Upload } from "./store-uploads";
 import { BUNDLE_BY_HASH, BUNDLE_FILES, bundleUrl } from "./src/lib/bundle-url";
-import { CLIENT_IP_HEADER, isPlatformHeader } from "./src/lib/cloud-headers";
+import { DESKTOP_APP, CLIENT_IP_HEADER, isPlatformHeader, isProxyHeader } from "./src/lib/cloud-headers";
 import { FILE_KEY_HEADER } from "./src/livefile/protocol";
 import { cachedResponse, type CachedAsset } from "./src/lib/cached-asset";
 import { leaving, readRequestCapped } from "../cloud/bodies";
 import { withoutCookies } from "../cloud/cookies";
-import { cutAnswer, isDropped } from "../cloud/runner-reset";
+import { cutAnswer, isRestart } from "../cloud/runner-reset";
 import { batchFiles, HttpRangeSource, RangeBundle, readHead } from "./src/lib/swbn/range";
 import { hex } from "./src/lib/swbn/digest";
-import { renewOnce, withoutBody, type RenewalStore, type TokenNames } from "./renewal";
-import { signInUnsure } from "./sign-in-state";
+import { emailVerifiedIn, dropsToken, renewOnce, withoutBody, type RenewalStore, type TokenNames } from "./renewal";
+import { signInUnread, signInUnsure } from "./sign-in-state";
 import { parseGitAddress } from "./src/lib/address";
 import { parseResourcePath } from "../cloud/oauth";
 import { sessionOfPath } from "../cloud/agent-sessions";
-import { OAUTH_FRONT, ipKey } from "../cloud/oauth-routes";
+import { OAUTH_FRONT } from "../cloud/oauth-routes";
+import { ipKey } from "../cloud/ip-key";
 import { GUEST_REPORTS, MAX_REPORTS_BYTES, errorReportLines, reportEvent } from "./src/lib/error-reports";
 import { MEMBERS_ONLY } from "../cloud/auth";
 import { atprotoClientMetadata } from "../cloud/atproto-client";
 import { clientMetadata } from "./client-metadata";
 import { dbatRoute, endBrokerCookie, isDbatPath, syncBrokerCookie, type DbatCloud, type DbatDeps } from "./dbat";
 import { appPreflight, directAppOrigin, withAppCors } from "./app-direct";
-import { handoffRoute } from "./handoff";
-import { discordAuthRoute, discordGateOn, discordRefusal, type DiscordCloud } from "./discord-gate";
+import { FORM_TO, APP_SITE_ASSOCIATION, handoffRoute } from "./handoff";
+import { beforeSignIn, discordAuthRoute, discordGateOn, discordRefusal, sharedFilePage, SIGN_IN_TAKES, type DiscordCloud } from "./discord-gate";
 import { DISCORD_GATE } from "../cloud/discord";
 import { HASHED_FILE } from "./built-files";
 
@@ -88,9 +90,9 @@ interface Env {
   ALTO_APPS_MOVED?: string;
   /** More emails that see the App Store once verified, comma separated (a secret; workers/dashboard/store.ts). */
   STORE_EXTRA_MEMBERS?: string;
-  /** Set: only App Store members load the shell or use the signed-in cloud routes (workers/dashboard/members-only.ts). */
+  /** "1": only App Store members load the shell or use the signed-in cloud routes (workers/dashboard/members-only.ts). */
   ALTO_MEMBERS_ONLY?: string;
-  /** "1": Alto's beta gate, using Alto takes being in Alto's Discord (discord-gate.ts, workers/cloud/discord.ts). */
+  /** "1": Alto's Discord gate, using Alto signed in takes being in Alto's Discord (discord-gate.ts, workers/cloud/discord.ts). */
   ALTO_DISCORD_GATE?: string;
   /** Dynamic client registrations and device authorizations (POST /oauth/register, /oauth/device_authorization), one count per client IP (an IPv6 /64) per minute, before the cloud. */
   /** The token and revocation endpoints, per address: far above what the agents behind one address ask. */
@@ -101,7 +103,10 @@ interface Env {
   ALTO_SANDBOXES?: string;
   /** The bucket alto-built-files: every deploy's hashed files (keptFile). */
   BUILT_FILES?: Pick<NonNullable<Env["DOWNLOADS"]>, "get">;
-  /** The bucket alto-downloads: Agentbase.app's download under agentbase/ (agentbaseDownload). */
+  /**
+   * The bucket alto-downloads, which macDownload hands out: desktop/ holds Alto for Mac's builds and the manifest that
+   * names the newest, once it is released; agentbase/ keeps Agentbase's last build, which nothing updates any more.
+   */
   DOWNLOADS?: {
     get(key: string): Promise<{ body: ReadableStream; size: number; httpEtag: string; httpMetadata?: { contentType?: string }; json<T>(): Promise<T> } | null>;
     head(key: string): Promise<{ size: number; httpEtag: string; httpMetadata?: { contentType?: string } } | null>;
@@ -219,12 +224,14 @@ type Ctx = { waitUntil(promise: Promise<unknown>): void };
  * settles. waitUntil keeps this request alive until its part is done, so a load it started always finishes.
  */
 function sessionOf(request: Request, env: Env, ctx: Ctx) {
-  const resolving = renewOnce(withoutBody(request), renewals(env), names(request, env), verifyFor(env, request), (r) => authFor(env, request).resolve(r), (r) => r.setCookies).then(({ result, setCookies }) => ({
+  const resolving = renewOnce(withoutBody(request), renewals(env), names(request, env), verifyFor(env, request), (r) => authFor(env, request).resolve(r), (r) => r.setCookies).then(({ result, setCookies, stale }) => ({
     ...result,
     // Only a browser's sign-in names a web session: a CLI's device login token, put in the cookie, signs nobody in.
     session: result.session?.principal.sessionId ? result.session : null,
     /** Resolved to someone with no web session: definitely no sign-in here, not one that couldn't be renewed. */
     resolvedWithoutWebSession: !!result.session && !result.session.principal.sessionId,
+    /** Who is signed in couldn't be read just now: answered with unread(), never as signed out. */
+    unread: signInUnread({ signedIn: !!result.session, stale, dropped: result.refused || dropsToken(setCookies, names(request, env)), hasTokenCookie: hasTokenCookie(request, names(request, env)) }),
     setCookies,
   }));
   ctx.waitUntil(resolving.catch(() => {}));
@@ -247,12 +254,42 @@ function renewals(env: Env): RenewalStore {
   };
 }
 
+/** The answer while who is signed in can't be read: ask again soon. */
+const unread = () =>
+  Response.json({ error: "temporarily_unavailable", message: "Alto can't check your sign-in right now. Try again in a moment." }, { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "5" } });
+
+/** Whether aui-auth's answer to /api/auth/session says nobody is signed in only because it couldn't be read. */
+async function sessionUnread(request: Request, env: Env, res: Response, setCookies: string[], stale: boolean): Promise<boolean> {
+  if (new URL(request.url).pathname !== "/api/auth/session" || !res.ok) return false;
+  const { user } = (await res.clone().json()) as { user: unknown };
+  const n = names(request, env);
+  return signInUnread({ signedIn: !!user, stale, dropped: dropsToken(setCookies, n), hasTokenCookie: hasTokenCookie(request, n) });
+}
+
+/**
+ * aui-auth's answer to /api/auth/session, with whether accounts has confirmed the person's address (`user.emailConfirmed`):
+ * for Alto Desktop, whose dialog before a Mac is added names an address only when it is (harness-sdk; nothing here reads it).
+ * The address alone counts, not that accounts vouches for its staff. From the access token the answer was made of, the renewed one if there is one.
+ */
+async function withConfirmed(request: Request, env: Env, res: Response, setCookies: string[]): Promise<Response> {
+  if (new URL(request.url).pathname !== "/api/auth/session" || !res.ok) return res;
+  const said = (await res.clone().json()) as { user?: object | null };
+  if (!said.user) return res;
+  const name = names(request, env).accessToken;
+  const token = setCookies.find((c) => c.startsWith(`${name}=`))?.slice(name.length + 1).split(";")[0] ?? cookieOf(request.headers.get("cookie"), name);
+  const emailConfirmed = !!token && emailVerifiedIn(token);
+  const headers = new Headers(res.headers);
+  headers.delete("Content-Length");
+  return Response.json({ ...said, user: { ...said.user, emailConfirmed } }, { status: res.status, headers });
+}
+
 /** aui-auth's own routes (/api/auth/*), with renewals handled as for every other request. */
 async function authRoute(request: Request, env: Env, ctx: Ctx): Promise<Response | null> {
   const handling = renewOnce(request, renewals(env), names(request, env), verifyFor(env, request), (r) => authFor(env, request).handle(r), (res) => res?.headers.getSetCookie() ?? []);
   ctx.waitUntil(handling.catch(() => {}));
-  const { result: res, setCookies } = await handling;
-  if (!res) return null;
+  const { result, setCookies, stale } = await handling;
+  if (!result) return null;
+  const res = (await sessionUnread(request, env, result, setCookies, stale)) ? unread() : await withConfirmed(request, env, result, setCookies);
   // Signed out (aui-auth answered its redirect): the broker cookie's sign-in ends too, its refresh cookies with it.
   if (env.CLOUD && request.method === "POST" && new URL(request.url).pathname === "/api/auth/logout" && res.status === 303) {
     setCookies.push(...(await endBrokerCookie(request, env.CLOUD)));
@@ -342,16 +379,27 @@ async function buildFiles(request: Request, did: string, hash: string, ctx: Ctx)
 
 /** A store path's answer: the file for a member, else 401 or 403. */
 async function storeFile(request: Request, env: Env, ctx: Ctx): Promise<Response> {
-  const { session, setCookies } = await sessionOf(request, env, ctx);
+  const { session, setCookies, unread: unknown } = await sessionOf(request, env, ctx);
   let res: Response;
-  if (!session) {
+  // Open sign-up: the store's apps are for anyone, as links open them signed out; the catalog for anyone signed in and
+  // through the Discord gate; the apps it doesn't list yet for members alone.
+  const path = normalize(new URL(request.url).pathname);
+  const everyone = !membersOnly(env) && path !== "/apps/unpublished.json";
+  const gate = everyone && path === "/apps/catalog.json" ? await discordRefusal(request, session, env, env.CLOUD, false) : null;
+  if (everyone && path !== "/apps/catalog.json") {
+    res = await appFile(request, env);
+  } else if (unknown) {
+    res = unread();
+  } else if (!session) {
     res = Response.json({ error: "sign-in-required", message: "Sign in to see the App Store." }, { status: 401 });
-  } else if (!isStoreMember(session, env.STORE_EXTRA_MEMBERS)) {
+  } else if (gate) {
+    res = gate;
+  } else if (!everyone && !isStoreMember(session, env.STORE_EXTRA_MEMBERS)) {
     res = Response.json(
       { error: "not-a-member", message: "The App Store is for verified @assistant-ui.com emails and a few listed others." },
       { status: 403 },
     );
-  } else if (request.method === "GET" && normalize(new URL(request.url).pathname) === "/apps/catalog.json") {
+  } else if (path === "/apps/catalog.json") {
     // The index is an optimization. An unavailable or slow cloud still leaves the ordinary catalog and feeds. Never the
     // file itself, which lists the team's apps too (catalogFor).
     const cloud = env.CLOUD;
@@ -584,7 +632,8 @@ function slice(body: ReadableStream<Uint8Array>, start: number, end: number): Re
 
 /**
  * The shell's page and files. With ALTO_MEMBERS_ONLY they are for members (workers/dashboard/members-only.ts), and for
- * a guest, someone signed out, at Home, Explore, the privacy policy and the terms: the shell as it is with no account,
+ * a guest, someone signed out, at Home, Explore, the privacy policy, the terms and the pages of what is on the device
+ * (src/lib/shell-paths.ts GUEST_PAGES): the shell as it is with no account,
  * and its code is served to run it. Signing in is still a member's, and so are the cloud's routes (cloudRoute). A file
  * programs fetch is served to anyone.
  */
@@ -593,38 +642,44 @@ async function shellFile(request: Request, env: Env, ctx: Ctx): Promise<Response
   const read = request.method === "GET" || request.method === "HEAD";
   // / is Home, the shell: for someone signed out too, as a guest.
   const atHome = pathname === "/" && read && isPageLoad(request);
-  // /explore, the privacy policy and the terms are for everyone. They are pages of the shell (src/pages/Explore.tsx) for
+  // /explore, the docs, the privacy policy and the terms are for everyone. They are pages of the shell (src/pages/Explore.tsx) for
   // whoever has it, a member or a guest; anyone else gets the landing page's own, which draws the same (explore/), and
-  // /explore/ is where its files are. The two texts are for whatever asks: a program that reads them says nothing of itself.
+  // /explore/ is where its files are. The texts are for whatever asks: a program that reads them says nothing of itself.
   const landing = pageAt(pathname);
-  const atLanding = landing !== undefined && read && (isPageLoad(request) || isLegal(landing));
+  const words = wordsAt(pathname);
+  const atLanding = landing !== undefined && read && (isPageLoad(request) || words !== undefined);
   // An address nothing can be at: the shell says so (src/pages/PathOpen.tsx), to a guest too.
   const nowhere = read && isPageLoad(request) && isNowhere(pathname);
-  if (!env.ALTO_MEMBERS_ONLY && !discordGateOn(env) && !atLanding) return notFound(await appFile(request, env), nowhere);
+  // With both gates off anyone may have the shell, but a page load still says so to whoever signed in under an address that
+  // isn't confirmed (discordRefusal).
+  if (!membersOnly(env) && !discordGateOn(env) && !atLanding && !isPageLoad(request)) return notFound(await appFile(request, env), nowhere);
   if (isProgramFile(pathname) || isLandingFile(pathname)) {
     const res = await appFile(request, env);
     if (!(res.headers.get("Content-Type") ?? "").startsWith("text/html")) return res;
   }
   // Before the Worker has its key (a new Worker's first deploy), nobody is signed in.
-  const { session, setCookies, refused = false, resolvedWithoutWebSession = false } = signInReady(env) ? await sessionOf(request, env, ctx) : { session: null, setCookies: [] };
-  const members = env.ALTO_MEMBERS_ONLY ? refusal(request, session, env.STORE_EXTRA_MEMBERS, isPageLoad(request)) : null;
-  // The beta gate (discord-gate.ts), for a signed-in member.
-  const gate = members ? null : await discordRefusal(request, session, env, env.CLOUD, isPageLoad(request));
+  const { session, setCookies, refused = false, resolvedWithoutWebSession = false, unread: unknown = false } = signInReady(env) ? await sessionOf(request, env, ctx) : { session: null, setCookies: [] };
+  // A sign-in that couldn't be renewed now (accounts unreachable) isn't a sign-out.
+  const unsureSession = unknown || (signInReady(env) && signInUnsure({ session, refused, resolvedWithoutWebSession, hasTokenCookie: hasTokenCookie(request, names(request, env)) }));
+  const members = membersOnly(env) ? refusal(request, session, env.STORE_EXTRA_MEMBERS, isPageLoad(request)) : null;
+  // The Discord gate (discord-gate.ts): for someone signed in, and at a link to a cloud file, for someone signed out too.
+  const gate = members ? null : session ? await discordRefusal(request, session, env, env.CLOUD, isPageLoad(request)) : read && isPageLoad(request) && !unsureSession ? sharedFilePage(request, env) : null;
   const no = members ?? gate;
   // The landing page's own: for someone signed in who may not have the shell, and for what reads a text without loading a page.
-  if (atLanding && (!isPageLoad(request) || (session && no))) return withCookies(await landingPage(request, env), setCookies);
-  // A guest: signed out at Home or one of those pages, or fetching what they run on (scripts, styles and fonts). Any
-  // other page of the shell asks a guest to sign in first, and comes back to it.
-  const guest = !session && (atHome || atLanding || nowhere || !isPageLoad(request));
+  // Not Explore for someone yet to join the Discord: its + sends people to sign in and back to it, so the gate asks them there.
+  if (atLanding && (!isPageLoad(request) || (session && no && !(gate && landing === "explore")))) return withCookies(await landingPage(request, env), setCookies);
+  // A guest: signed out at Home, one of those pages or one that shows what is on the device (shell-paths.ts
+  // GUEST_PAGES: a board of theirs opens again on a reload), or fetching what they run on (scripts, styles and fonts).
+  // Any other page of the shell asks a guest to sign in first, and comes back to it. Someone whose sign-in couldn't be read
+  // just now gets the shell too, which says so and reads it again.
+  const guest = !session && (atHome || atLanding || (read && isGuestPage(pathname)) || nowhere || unknown || !isPageLoad(request));
   if (members && session) noteRefusedSignIn(request, session, env, ctx);
-  // DBAT's broker cookie (dbat.ts), next to the sign-in on this host's own pages.
-  // A sign-in that couldn't be renewed now (accounts unreachable) isn't a sign-out: its broker is left as it is.
-  const unsure = signInUnsure({ session, refused, resolvedWithoutWebSession, hasTokenCookie: hasTokenCookie(request, names(request, env)) });
-  const broker = env.CLOUD && isPageLoad(request) && signInReady(env) && !unsure ? await syncBrokerCookie(request, no ? null : dbatSession(session), env.CLOUD, extraMembers(env)) : [];
+  // DBAT's broker cookie (dbat.ts), next to the sign-in on this host's own pages; left as it is when the sign-in is unsure.
+  const broker = env.CLOUD && isPageLoad(request) && signInReady(env) && !unsureSession ? await syncBrokerCookie(request, no ? null : dbatSession(session), env.CLOUD, extraMembers(env)) : [];
   // A page that is refused is the refusal's own plain page (members-only.ts page), as a file's is the refusal itself: not the landing page, which nobody signed out is shown in the shell's place.
   const answer = guest ? null : no;
   const shell = answer ?? notFound(await appFile(request, env), nowhere);
-  return withCookies(atLanding && isLegal(landing) && !answer ? await withWords(shell, request, env, landing) : shell, [...setCookies, ...broker]);
+  return withCookies(atLanding && words && !answer ? await withWords(shell, request, env, words) : shell, [...setCookies, ...broker]);
 }
 
 /** The shell's page as a 404, where nothing can be at the address (`nowhere`). A file that is there (/static/alto.mp4) is itself. */
@@ -632,18 +687,20 @@ const notFound = (res: Response, nowhere: boolean): Response =>
   nowhere && res.status === 200 && (res.headers.get("Content-Type") ?? "").startsWith("text/html") ? new Response(res.body, { status: 404, headers: res.headers }) : res;
 
 /**
- * The shell's page at the privacy policy or the terms, with the text in it too, as the landing page's own has it
- * (explore/legal.ts): whoever reads the page without running its scripts, as a provider's review of a sign-in may,
- * still reads all of it. The shell draws over nothing: the words are in a <noscript>.
+ * The shell's page at a text of ours (the docs, the privacy policy, the terms), with the text in it too, as the landing
+ * page's own has it (explore/words.ts): whoever reads the page without running its scripts, as a search engine or a
+ * provider's review of a sign-in may, still reads all of it. The shell draws over nothing: the words are in a <noscript>.
+ * `at`: the text's own page in that build. One the docs don't have is a 404, on which the shell shows their list.
  */
-async function withWords(shell: Response, request: Request, env: Env, page: "privacy" | "terms"): Promise<Response> {
+const DESCRIPTION = /<meta name="description"[^>]*>/;
+async function withWords(shell: Response, request: Request, env: Env, at: string): Promise<Response> {
   if (shell.status !== 200 || request.method !== "GET") return shell;
-  const own = await env.ASSETS.fetch(new Request(new URL(`${EXPLORE}${page}`, request.url)));
+  const own = await env.ASSETS.fetch(new Request(new URL(`${EXPLORE}${at}`, request.url)));
   const theirs = own.ok ? await own.text() : "";
   const words = /<article[\s\S]*<\/article>/.exec(theirs)?.[0];
   const title = /<title>[^<]*<\/title>/.exec(theirs)?.[0];
-  if (!words) return shell;
-  const html = (await shell.text()).replace('<div id="root"></div>', () => `<div id="root"></div><noscript>${words}</noscript>`).replace("<title>Alto</title>", () => title ?? "<title>Alto</title>");
+  if (!words) return notFound(shell, true);
+  const html = (await shell.text()).replace('<div id="root"></div>', () => `<div id="root"></div><noscript>${words}</noscript>`).replace("<title>Alto</title>", () => title ?? "<title>Alto</title>").replace(DESCRIPTION, () => DESCRIPTION.exec(theirs)?.[0] ?? "");
   const headers = new Headers(shell.headers);
   // Not the shell's own page any more: no cache takes one for the other.
   headers.delete("ETag");
@@ -656,9 +713,12 @@ async function withWords(shell: Response, request: Request, env: Env, page: "pri
  * someone signed in who may not have the shell, and for what reads a text without loading a page (shellFile).
  */
 async function landingPage(request: Request, env: Env): Promise<Response> {
-  // The privacy policy and the terms have pages of their own beside it, with their words in (explore/legal.ts).
-  const page = pageAt(new URL(request.url).pathname);
-  const res = await env.ASSETS.fetch(new Request(new URL(isLegal(page) ? `${EXPLORE}${page}` : EXPLORE, request.url)));
+  // A text has a page of its own beside it, with its words in (explore/words.ts).
+  const at = wordsAt(new URL(request.url).pathname);
+  let res = await env.ASSETS.fetch(new Request(new URL(`${EXPLORE}${at ?? ""}`, request.url)));
+  // The assets answer a file they don't have with the shell's page: a page the docs don't have is their list, as a 404.
+  const missing = at !== undefined && res.ok && !(await res.clone().text()).includes(`src="${EXPLORE}`);
+  if (missing) res = await env.ASSETS.fetch(new Request(new URL(`${EXPLORE}docs`, request.url)));
   if (!res.ok) return res;
   const headers = new Headers(res.headers);
   const link = extractShellLinks(await res.clone().text(), EXPLORE);
@@ -666,7 +726,7 @@ async function landingPage(request: Request, env: Env): Promise<Response> {
   // One page signed in, another signed out: no cache keeps either for the other.
   headers.delete("ETag");
   headers.set("Cache-Control", "private, no-cache");
-  return new Response(res.body, { status: 200, headers });
+  return new Response(res.body, { status: missing ? 404 : 200, headers });
 }
 
 /**
@@ -733,16 +793,16 @@ function appAnswer(answer: Response): Response {
 }
 
 /**
- * A request to the cloud's AppEntry. A call Cloudflare dropped on the way (workers/cloud/runner-reset.ts isDropped)
- * answers the retryable 503 the cloud answers for one; anything else throws as it came.
+ * A request to the cloud's AppEntry. A call a deploy or Cloudflare cut off (workers/cloud/runner-reset.ts
+ * isRestart) gets the 503 the cloud answers for one; anything else throws as it came.
  */
 async function toCloudApp(app: NonNullable<Env["CLOUD_APP"]>, request: Request): Promise<Response> {
   try {
     return await app.fetch(request);
   } catch (e) {
-    if (!isDropped(e)) throw e;
+    if (!isRestart(e)) throw e;
     console.log(JSON.stringify({ src: "alto", event: "cloud-app-cut", method: request.method }));
-    return cutAnswer();
+    return cutAnswer(request.method);
   }
 }
 
@@ -805,20 +865,22 @@ async function cloud(request: Request, env: Env, ctx: Ctx, extra: Record<string,
   if ((write || upgrade) && request.headers.get("origin") !== url.origin) {
     return Response.json({ error: "cross-origin" }, { status: 403 });
   }
-  const { session, setCookies } = await sessionOf(request, env, ctx);
+  const { session, setCookies, unread: unknown } = await sessionOf(request, env, ctx);
   // Bundles stay public (share links, hosts and publish scripts read them), but for the hash of a store-only app's newest build.
   // So do apps' DID moves (workers/cloud/did-moves.ts): every device follows them, signed in or not;
   // and the Alto Recovery Log (workers/cloud/recovery-log.ts), which anyone may read and check.
-  const open = url.pathname.startsWith("/api/cloud/bundles/") || url.pathname === "/api/cloud/did-moves" || /^\/api\/cloud\/recovery-log(\/|$)/.test(url.pathname);
-  const no = env.ALTO_MEMBERS_ONLY && !open ? refusal(request, session, env.STORE_EXTRA_MEMBERS, false) : null;
+  // Reading them, that is: a person's upload of one takes their sign-in, and so the gates.
+  const open = (url.pathname.startsWith("/api/cloud/bundles/") && !write) || url.pathname === "/api/cloud/did-moves" || /^\/api\/cloud\/recovery-log(\/|$)/.test(url.pathname);
+  if (unknown && !open) return withCookies(unread(), setCookies);
+  const no = membersOnly(env) && !open ? refusal(request, session, env.STORE_EXTRA_MEMBERS, false) : null;
   if (no) {
     if (session) noteRefusedSignIn(request, session, env, ctx);
     return withCookies(no, setCookies);
   }
-  // The beta gate (discord-gate.ts): a dbcr page load gets its page, any other call its 403.
+  // The Discord gate (discord-gate.ts): a dbcr page load gets its page, any other call its 403.
   const gate = open ? null : await discordRefusal(request, session, env, env.CLOUD, isPageLoad(request));
   if (gate) return withCookies(gate, setCookies);
-  const headers = pickHeaders(request, ["content-type", "content-length", ...(upgrade ? SOCKET_HEADERS : [])]);
+  const headers = pickHeaders(request, ["content-type", "content-length", DESKTOP_APP, ...(upgrade ? SOCKET_HEADERS : [])]);
   for (const [k, v] of Object.entries(extra)) headers.set(k, v);
   if (session) headers.set("Authorization", `Bearer ${session.accessToken}`);
   // Built before the call: a request this Worker can't make is its own fault, not a cloud that didn't answer.
@@ -827,11 +889,11 @@ async function cloud(request: Request, env: Env, ctx: Ctx, extra: Record<string,
   try {
     res = await env.CLOUD.fetch(forward);
   } catch (e) {
-    // The cloud worker threw: say so as JSON the shell can read and retry, never a bare 500.
+    // The cloud worker threw: say so as JSON the shell can read, never a bare 500, and to a write that it may be done.
     console.error("cloud", url.pathname, e instanceof Error ? e.message : String(e));
-    res = Response.json({ error: "cloud-error", message: "The Alto cloud didn't answer. Try again." }, { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "2" } });
+    res = cutAnswer(request.method);
   }
-  if (res.ok && storeOnlyLatest(url.pathname) && !(session && isStoreMember(session, env.STORE_EXTRA_MEMBERS))) {
+  if (res.ok && membersOnly(env) && storeOnlyLatest(url.pathname) && !(session && isStoreMember(session, env.STORE_EXTRA_MEMBERS))) {
     const { version, build, did } = (await res.json()) as { version: string; build?: number; did: string };
     res = Response.json({ version, build, did }, { headers: { "Cache-Control": "no-store" } });
   }
@@ -851,7 +913,7 @@ async function hook(request: Request, env: Env): Promise<Response> {
   const headers = new Headers();
   for (const [k, v] of request.headers) {
     const name = k.toLowerCase();
-    if (name === "cookie" || name === "authorization" || isPlatformHeader(name) || name.startsWith("cf-") || name === "host") continue;
+    if (name === "cookie" || name === "authorization" || isPlatformHeader(name) || isProxyHeader(name) || name === "host") continue;
     headers.set(k, v);
   }
   return env.CLOUD.fetch(new Request(request.url, { method: "POST", headers, body: request.body }));
@@ -863,7 +925,7 @@ async function hook(request: Request, env: Env): Promise<Response> {
  * Discord (workers/cloud/discord.ts DISCORD_GATE).
  */
 const gateHeaders = (env: Env): Record<string, string> => ({
-  ...(env.ALTO_MEMBERS_ONLY ? { [MEMBERS_ONLY]: env.STORE_EXTRA_MEMBERS ?? "" } : {}),
+  ...(membersOnly(env) ? { [MEMBERS_ONLY]: env.STORE_EXTRA_MEMBERS ?? "" } : {}),
   ...(discordGateOn(env) ? { [DISCORD_GATE]: "1" } : {}),
 });
 
@@ -886,7 +948,7 @@ async function mintFile(request: Request, env: Env): Promise<Response> {
 async function agentbase(request: Request, env: Env): Promise<Response> {
   if (!env.CLOUD) return Response.json({ error: "no-cloud" }, { status: 404 });
   if (fromBrowser(request)) {
-    return Response.json({ error: "browser", message: "This route is for Agentbase hosts." }, { status: 403, headers: { "Cache-Control": "no-store" } });
+    return Response.json({ error: "browser", message: "This route is for the computers that run agents." }, { status: 403, headers: { "Cache-Control": "no-store" } });
   }
   const headers = pickHeaders(request, ["authorization", "content-type", "content-length", "offset", "prefix-digest", "complete", "restart", ...SOCKET_HEADERS]);
   // The cloud checks the host's owner is still a member where its token reaches past the host's own routes.
@@ -1039,6 +1101,8 @@ async function secrets(request: Request, env: Env): Promise<Response> {
   if (!env.CLOUD) return Response.json({ error: "no-cloud" }, { status: 404 });
   if (request.method !== "POST") return Response.json({ error: "method" }, { status: 405 });
   const headers = pickHeaders(request, ["content-type", "content-length"]);
+  // The cloud counts uploads per network: they come with no sign-in.
+  headers.set(CLIENT_IP_HEADER, request.headers.get("cf-connecting-ip") ?? "unknown");
   return env.CLOUD.fetch(new Request(request.url, { method: "POST", headers, body: request.body }));
 }
 
@@ -1116,7 +1180,7 @@ const dbatSession = (s: { accessToken: string; principal: { sessionId?: string |
   s?.principal.sessionId ? { accessToken: s.accessToken, sid: s.principal.sessionId } : null;
 
 /** Members-only's extra members, for the cloud's own check of a sign-in; undefined when anyone may sign in. */
-const extraMembers = (env: Env) => (env.ALTO_MEMBERS_ONLY ? (env.STORE_EXTRA_MEMBERS ?? "") : undefined);
+const extraMembers = (env: Env) => (membersOnly(env) ? (env.STORE_EXTRA_MEMBERS ?? "") : undefined);
 
 /** DBAT's routes (dbat.ts), with this request's sign-in and the cloud's record. */
 function dbatDeps(request: Request, env: Env, ctx: Ctx, cloud: DbatCloud): DbatDeps {
@@ -1128,7 +1192,7 @@ function dbatDeps(request: Request, env: Env, ctx: Ctx, cloud: DbatCloud): DbatD
       if (!signInReady(env)) return { session: null, setCookies: [] };
       const { session, setCookies, refused, resolvedWithoutWebSession } = await sessionOf(request, env, ctx);
       // Signed out is no refusal here: the sign-in page sends them to sign in.
-      const no = (env.ALTO_MEMBERS_ONLY && session ? refusal(request, session, env.STORE_EXTRA_MEMBERS, isPageLoad(request)) : null) ?? (await discordRefusal(request, session, env, env.CLOUD, isPageLoad(request)));
+      const no = (membersOnly(env) && session ? refusal(request, session, env.STORE_EXTRA_MEMBERS, isPageLoad(request)) : null) ?? (await discordRefusal(request, session, env, env.CLOUD, isPageLoad(request)));
       // No session, yet sign-in cookies that accounts didn't refuse: it couldn't be renewed now, not signed out.
       const unsure = signInUnsure({ session, refused, resolvedWithoutWebSession, hasTokenCookie: hasTokenCookie(request, names(request, env)) });
       return { session: no ? null : dbatSession(session), setCookies, refusal: no, ...(unsure ? { unsure: true } : {}) };
@@ -1136,26 +1200,28 @@ function dbatDeps(request: Request, env: Env, ctx: Ctx, cloud: DbatCloud): DbatD
   };
 }
 
-/** A published Agentbase.app zip (its build's), or the manifest that names the newest (harness-sdk's apps/agentbase-desktop/src/release.ts). */
-const AGENTBASE_FILE = /^\/agentbase\/(Agentbase-mac(?:-[0-9a-f]{16})?\.zip|Agentbase-mac\.json)$/;
+/** The Mac apps people download, by their folder in the site and in the bucket: Alto, and Agentbase, whose place it takes. */
+const MAC_APPS: Record<string, string> = { desktop: "Alto", agentbase: "Agentbase" };
+/** /<folder>/<name>-mac.zip, a build's own zip, or the manifest that names the newest (each app's src/release.ts). */
+const MAC_FILE = /^\/(desktop|agentbase)\/((Alto|Agentbase)-mac(-[0-9a-f]{16})?\.(?:zip|json))$/;
 
 /**
- * GET or HEAD /agentbase/<file>, for anyone: Agentbase.app for Mac (the Agents page's download, and installed apps'
- * updates). Agentbase-mac.zip is the newest build's zip, the one Agentbase-mac.json names; each build's own zip keeps.
+ * GET or HEAD of those, for anyone: the Agents page's download, and installed apps' updates. <name>-mac.zip is the newest
+ * build's zip, the one <name>-mac.json names; each build's own zip keeps.
  */
-async function agentbaseDownload(request: Request, env: Env, pathname: string): Promise<Response> {
+async function macDownload(request: Request, env: Env, pathname: string): Promise<Response> {
   const notFound = () => Response.json({ error: "not-found" }, { status: 404 });
-  const name = AGENTBASE_FILE.exec(pathname)?.[1];
-  if (!name || !env.DOWNLOADS) return notFound();
+  const [, folder, name, app, build] = MAC_FILE.exec(pathname) ?? [];
+  if (!folder || !name || MAC_APPS[folder] !== app || (build && name.endsWith(".json")) || !env.DOWNLOADS) return notFound();
   if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
   let file = name;
-  if (name === "Agentbase-mac.zip") {
-    const manifest = await env.DOWNLOADS.get("agentbase/Agentbase-mac.json");
+  if (name === `${app}-mac.zip`) {
+    const manifest = await env.DOWNLOADS.get(`${folder}/${app}-mac.json`);
     const named = manifest && (await manifest.json<{ file?: unknown }>()).file;
-    if (typeof named !== "string" || !AGENTBASE_FILE.test(`/agentbase/${named}`) || !named.endsWith(".zip")) return notFound();
+    if (typeof named !== "string" || !named.endsWith(".zip") || MAC_FILE.exec(`/${folder}/${named}`)?.[3] !== app) return notFound();
     file = named;
   }
-  const key = `agentbase/${file}`;
+  const key = `${folder}/${file}`;
   const download = request.method === "GET" ? await env.DOWNLOADS.get(key) : null;
   const object = request.method === "HEAD" ? await env.DOWNLOADS.head(key) : download;
   if (!object) return notFound();
@@ -1167,7 +1233,7 @@ async function agentbaseDownload(request: Request, env: Env, pathname: string): 
     "Cache-Control": file === name && file.endsWith(".zip") ? "public, max-age=31536000, immutable" : "no-cache",
     "X-Content-Type-Options": "nosniff",
   });
-  if (file.endsWith(".zip")) headers.set("Content-Disposition", 'attachment; filename="Agentbase.zip"');
+  if (file.endsWith(".zip")) headers.set("Content-Disposition", `attachment; filename="${app}.zip"`);
   return new Response(download?.body ?? null, { headers });
 }
 
@@ -1218,7 +1284,7 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
     return new Response(null, { status: read ? 301 : 308, headers: { Location: `${ALTO_ORIGIN}${requestUrl.pathname}${requestUrl.search}` } });
   }
   const { pathname } = requestUrl;
-  if (pathname.startsWith("/agentbase/")) return agentbaseDownload(request, env, pathname);
+  if (pathname.startsWith("/desktop/") || pathname.startsWith("/agentbase/")) return macDownload(request, env, pathname);
   // A CLI before 0.1.5 asks /alto-cli.json first but takes only a package named appos-cli: 404 sends it on to
   // /appos-cli.json, the same CLI under that name (packages/cli/scripts/site.mjs). Newer ones ask with ?names=alto-cli.
   if (pathname === "/alto-cli.json" && !requestUrl.searchParams.has("names")) return Response.json({ error: "not-found" }, { status: 404 });
@@ -1244,7 +1310,7 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
     (pathname.startsWith("/api/cloud/") && !pathname.startsWith("/api/cloud/bundles/") && !isFilesPath(pathname) && !isSecretsPath(pathname) && !isStoreUploadPath(pathname));
   if (needsSignIn && !signInReady(env)) {
     // The dashboard shows no sign-in (and apps no cloud) until then.
-    res = Response.json({ error: "sign-in-not-configured" }, { status: 503 });
+    res = Response.json({ error: "sign-in-not-configured" }, { status: 501 });
   } else if (pathname.startsWith("/api/cloud/app/")) {
     // App code's answer: never a cookie at this origin (the cloud drops them too), a WebSocket's 101 included. An app's
     // own call with its DBAT token (app-direct.ts): CORS for its origin, after the app's own headers were sorted.
@@ -1269,11 +1335,13 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
             redeem: (id, key, code) => cloud.handoffRedeem(id, key, code),
           },
           auth: (r) => authRoute(r, env, ctx),
+          native: requestUrl.origin === ALTO_ORIGIN ? ALTO_ORIGIN : undefined,
+          ...(discordGateOn(env) ? { takes: SIGN_IN_TAKES } : {}),
         })
       : null;
-    // Connect Discord and its callback (discord-gate.ts), for the beta gate.
-    const discord = handoff ? null : await discordAuthRoute(request, { cloud: env.CLOUD, on: discordGateOn(env), session: () => sessionOf(request, env, ctx) });
-    res = handoff ?? discord ?? (await authRoute(request, env, ctx)) ?? new Response("Not found\n", { status: 404 });
+    // Joining Alto's Discord (discord-gate.ts), for its gate.
+    const discord = handoff ? null : await discordAuthRoute(request, { cloud: env.CLOUD, session: () => sessionOf(request, env, ctx) });
+    res = handoff ?? discord ?? beforeSignIn(request, env, hasTokenCookie(request, names(request, env))) ?? (await authRoute(request, env, ctx)) ?? new Response("Not found\n", { status: 404 });
   } else if (pathname === "/api/cloud/cli" || pathname.startsWith("/api/cloud/cli/")) {
     res = appAnswer(await cli(request, env));
     if (res.status === 101) return res;
@@ -1298,14 +1366,14 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
   } else if (pathname.startsWith("/api/")) {
     res = new Response("Not found\n", { status: 404 });
   } else if (Object.hasOwn(OAUTH_PUBLIC, pathname) || (pathname.startsWith(RESOURCE_METADATA) && pathname.length > RESOURCE_METADATA.length)) {
-    res = signInReady(env) ? await oauth(request, env) : Response.json({ error: "sign-in-not-configured" }, { status: 503 });
+    res = signInReady(env) ? await oauth(request, env) : Response.json({ error: "sign-in-not-configured" }, { status: 501 });
   } else if (pathname === "/.well-known/oauth-protected-resource") {
     // Protected resource metadata (RFC 9728): who signs people in for this origin's APIs. A CLI given a URL here
     // (a LiveWorker's CLI URL) reads the issuer from it, as it takes a personal host, which names none, for its own.
     const iss = issuerOf(env, request);
     res = iss
       ? Response.json({ resource: new URL(request.url).origin, authorization_servers: [new URL(iss).origin] }, { headers: { "Cache-Control": "public, max-age=300" } })
-      : Response.json({ error: "sign-in-not-configured" }, { status: 503 });
+      : Response.json({ error: "sign-in-not-configured" }, { status: 501 });
   } else if (request.method === "GET" && /^\/dbcr\/[^/]+\/(start|callback)$/.test(pathname)) {
     // Host-owned sign-in (workers/cloud/oauth-signin.ts): the way to a provider's page for an app's file, and the way
     // back with its code, which the cloud routes to the file's backend. With the session, as /api/cloud, and the flow
@@ -1318,6 +1386,9 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
     const flow = cookieOf(request.headers.get("cookie"), FLOW_COOKIE);
     res = await cloud(new Request(new URL(`/api/cloud${pathname}${requestUrl.search}`, requestUrl), request), env, ctx, flow ? { [DBCR_FLOW_HEADER]: flow } : {});
     signInPage = true;
+  } else if (pathname === "/.well-known/apple-app-site-association") {
+    // Which iPhone apps are ours: iOS gives a sign-in's last address to no other (handoff.ts NATIVE_APPS).
+    res = Response.json(APP_SITE_ASSOCIATION, { headers: { "Cache-Control": "public, max-age=300" } });
   } else if (pathname === "/atproto-client.json") {
     // This shell as an atproto OAuth client: a person's server reads it when they connect their Atmosphere account.
     res = Response.json(atprotoClientMetadata(new URL(request.url).origin), { headers: { "Cache-Control": "public, max-age=300" } });
@@ -1326,7 +1397,7 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
   } else if (isStorePath(pathname)) {
     res = signInReady(env)
       ? await storeFile(request, env, ctx)
-      : Response.json({ error: "sign-in-not-configured" }, { status: 503 });
+      : Response.json({ error: "sign-in-not-configured" }, { status: 501 });
   } else if (parseMintPath(pathname)) {
     // Before files' addresses: "mint" is a reserved handle (src/lib/handles.ts), so no file is at these paths.
     res = await mintFile(request, env);
@@ -1346,13 +1417,14 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
   } else if (pathname === "/llms.txt") {
     // For agents: what Alto is, how to start, and the docs as Markdown (explore/guides.ts makes it with the docs).
     res = await env.ASSETS.fetch(new Request(new URL(`${EXPLORE}llms.txt`, request.url)));
-  } else if (/^\/docs(?:\/[\w-]*)?\/?$/i.test(pathname)) {
-    // The docs as someone types them: Explore's Docs, on that page of them (src/name.ts DOCS).
-    const slug = pathname.split("/")[2];
-    res = new Response(null, { status: 302, headers: { Location: `/explore#docs${slug ? `/${slug}` : ""}` } });
+  } else if (pathname === `${EXPLORE}list.json`) {
+    // The store's list for everyone (explore/store-apps.ts), which the Explore app reads from its own origin.
+    res = await env.ASSETS.fetch(request);
+    res = new Response(res.body, res);
+    res.headers.set("Access-Control-Allow-Origin", "*");
   } else if (pathname === "/robots.txt") {
     // Home itself and the icons, for the preview a site makes of a link to Alto (index.html og:image).
-    res = new Response("User-agent: *\nAllow: /$\nAllow: /icons/\nAllow: /explore\nAllow: /llms.txt\nAllow: /privacy\nAllow: /terms\nDisallow: /\n", { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+    res = new Response("User-agent: *\nAllow: /$\nAllow: /icons/\nAllow: /explore\nAllow: /docs\nAllow: /llms.txt\nAllow: /privacy\nAllow: /terms\nDisallow: /\n", { headers: { "Content-Type": "text/plain; charset=utf-8" } });
   } else {
     res = await shellFile(request, env, ctx);
     // A top-level file this deploy doesn't have (/sitemap.xml, /AGENTS.md, /favicon.ico) is a 404, never the shell's page.
@@ -1373,13 +1445,17 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
   h.set("X-Content-Type-Options", "nosniff");
   h.set("X-Frame-Options", "DENY");
   if (signInPage) return out;
-  h.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  // The sign-in's last page posts the code to Alto Desktop on this computer (handoff.ts showCode), which takes it from
+  // this origin alone: "origin" has the browser name it there, http as that is.
+  const formTo = requestUrl.pathname === "/api/auth/callback" ? h.get(FORM_TO) : null;
+  h.delete(FORM_TO);
+  h.set("Referrer-Policy", formTo ? "origin" : "strict-origin-when-cross-origin");
   if (addressed) {
     // Served at Alto's own origin but written by an app: nothing in it runs, whatever its type says (the cloud sets
     // the same on an agent's answers; the shell's page CSP would let scripts from 'self' run).
     h.set("Content-Security-Policy", "sandbox; default-src 'none'");
   } else if ((h.get("Content-Type") ?? "").startsWith("text/html")) {
-    h.set("Content-Security-Policy", csp(APPS_SRC, issuerOf(env, request), `${requestUrl.origin}/dbat/frame`));
+    h.set("Content-Security-Policy", csp(APPS_SRC, issuerOf(env, request), `${requestUrl.origin}/dbat/frame`, formTo ?? undefined));
     // No other site's window keeps a handle on the shell's; the popups it opens itself (a connection's sign-in) keep theirs.
     h.set("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
     // no-transform: no proxy rewrites the page, Cloudflare's own included (it put its analytics beacon into alto-os.com's

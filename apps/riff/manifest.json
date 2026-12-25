@@ -7,9 +7,9 @@
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
   "alto": {
     "apis": ["ai", "microphone", "files"],
-    "did": "did:key:z6MkvtRyWNF8kyho8pikh4n4vaAnPxyFMHjymGKNYgdYjXFx",
+    "did": "did:web:alto-os.com:apps:riff",
     "movesIn": true,
-    "update": "https://appos.assistant-ui.workers.dev/apps/riff/updates.json",
+    "update": "https://alto-os.com/apps/riff/feed.json",
     "actors": { "Recording": { "main": "backend.js" } },
     "mcp": true,
     "mcpListing": "mcp.json"

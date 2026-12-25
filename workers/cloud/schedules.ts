@@ -98,7 +98,11 @@ export class Schedules {
     const when = Math.max(at, now);
     if (when > now + SCHEDULE_LIMITS.aheadMs) throw new Error("schedule(): at most a year ahead.");
     const text = JSON.stringify(data ?? null);
-    if (text.length > SCHEDULE_LIMITS.dataBytes) throw new Error("schedule(): data is over 16 KB.");
+    const maxBytes = SCHEDULE_LIMITS.dataBytes;
+    // UTF-8 takes at least one byte per UTF-16 code unit, so skip encoding obvious oversize inputs.
+    if (text.length > maxBytes || new TextEncoder().encode(text).byteLength > maxBytes) {
+      throw new Error("schedule(): data is over 16 KB.");
+    }
     const key = scheduleKey(options);
     const exec = this.#rt.exec;
     const [pending, params] = this.#pending();

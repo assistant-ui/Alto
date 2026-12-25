@@ -12,6 +12,7 @@ import { committed, store } from "./db";
 import { removalLock } from "./remove-app";
 import { createLiveFile, liveFilesOf, type LiveFile } from "./live-files";
 import { fetchOnAppServer, normalizeAppUrl, onAppServer } from "./remote";
+import { openingTags } from "./swbn/boot-manifest";
 import { checkUpdateUrl, devUpdateOrigins } from "./swbn/updates";
 import { labelForUrl, labelIn } from "./swbn/identity";
 import { readHosted, saveHosted } from "./hosted";
@@ -92,7 +93,7 @@ export async function openRemoteApp(raw: string): Promise<LiveFile> {
 
 /** The first `<link rel="manifest" href>` of an HTML page. */
 function manifestHref(html: string): string | undefined {
-  for (const tag of html.match(/<link\b[^>]*>/gi) ?? []) {
+  for (const { text: tag } of openingTags(html, "link")) {
     const rel = /\brel\s*=\s*["']?([^"'>]+)/i.exec(tag)?.[1] ?? "";
     const href = /\bhref\s*=\s*["']?([^"'\s>]+)/i.exec(tag)?.[1];
     if (href && rel.toLowerCase().split(/\s+/).includes("manifest")) return href.replace(/&amp;/g, "&");
