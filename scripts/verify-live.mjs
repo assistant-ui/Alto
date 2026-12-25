@@ -68,7 +68,7 @@ const OWN_MS = 15_000;
 const VERSION = process.env.ALTO_VERSION_ID;
 const started = Date.now();
 const problems = [];
-/** Pages nothing could be said of, because this machine or its network was too slow. */
+/** Pages nothing could be said of: this machine or its network was too slow, or the browser didn't start or broke. */
 const unsure = [];
 const DEADLINE = Number(process.env.ALTO_VERIFY_DEADLINE) || started + 200_000;
 /** The page being checked, for a problem found at the deadline. */

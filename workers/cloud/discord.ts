@@ -110,6 +110,11 @@ export class DiscordLinks {
     return { state, verifier };
   }
 
+  /** Forgets an account that is deleted. */
+  forget(user: string): void {
+    for (const t of ["discord_links", "discord_flows"]) this.sql.exec(`DELETE FROM ${t} WHERE user = ?`, user);
+  }
+
   /** Takes a flow, once: its account, verifier and way back; null when there is none, or it's over. */
   take(state: string, now: number): { user: string; verifier: string; back: string } | null {
     const r = this.sql.exec(`DELETE FROM discord_flows WHERE state = ? RETURNING user, verifier, back, until`, state).toArray()[0];

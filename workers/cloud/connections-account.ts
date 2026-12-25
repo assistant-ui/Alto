@@ -91,6 +91,12 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
     return this.ctx.storage.kv;
   }
 
+  /** Deletes all of it: the account is being deleted (operator.ts). */
+  async wipe(): Promise<void> {
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+  }
+
   #bind(user: string) {
     const had = this.#kv.get<string>("user");
     if (had && had !== user) throw new Error("ConnectionsAccount user mismatch");

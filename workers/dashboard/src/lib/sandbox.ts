@@ -43,9 +43,10 @@ import { serveLiveFile } from "../livefile/serve";
 import { logFromMessage, markRunning, pushLog } from "./logs";
 import { appForLaunch, noteOpen, updateNow } from "./updates";
 import { whenQuiet } from "./build-moves";
-import { firstPress, framePresses, type Press, pressedIn, pressedInAlto, TELLS_PRESS, unpressed, waitsForPress } from "./first-open";
+import { firstPress, framePresses, mayBePressed, type Press, pressedIn, pressedInAlto, TELLS_PRESS, unpressed, waitsForPress } from "./first-open";
 import { holds } from "./let-go";
-import { askStart } from "./press-question";
+import { askDropChats, askReadChats, askStart } from "./press-question";
+import { say } from "./say";
 import { alreadyOffered } from "./offered";
 import { PRODUCT_NAME } from "../name";
 import { appVisible } from "./pwa";
@@ -1110,31 +1111,36 @@ export function launch(
   const waiting = unpressed(app);
   /** The person's presses in this app. */
   const presses = framePresses(iframe);
-  const pressed = waiting ? firstPress(presses, app, abort.signal) : Promise.resolve();
+  /** Ends the wait on the person's yes to Alto, also where it can't be kept. */
+  let saidYes = () => {};
+  const pressed = waiting ? Promise.race([firstPress(presses, app, abort.signal), new Promise<void>((done) => (saidYes = done))]) : Promise.resolve();
   pressed.catch(() => {});
   /**
    * The one way to wait for that press. In a browser that doesn't say where a press was, one here may not be sure (another
    * app is in sight too): then Alto asks, so that no wait is without an end the person can see. After a no, a press asks
-   * again once something else waits, or after a minute.
+   * again a minute later at the earliest.
    */
   const started = (): Promise<void> => {
-    if (waiting && !TELLS_PRESS && !settled) {
-      // Not while the question is up.
-      if (quietUntil !== Infinity) quietUntil = 0;
-      unsure ??= setInterval(askStarted, 500);
-    }
+    if (waiting && !TELLS_PRESS && !settled && !disposed) unsure ??= setInterval(askStarted, 500);
     return pressed;
   };
   let unsure: ReturnType<typeof setInterval> | undefined;
   let quietUntil = 0;
   let settled = false;
+  /** When the frame's page last told of a press (alto:pressed). It may make that up, so it leads to a question at most. */
+  let toldAt = -Infinity;
   void pressed.then(() => ((settled = true), clearInterval(unsure)), () => {});
   const askStarted = () => {
-    if (performance.now() < quietUntil || !pressedIn(iframe)) return;
+    if (performance.now() < quietUntil || !(pressedIn(iframe) || mayBePressed(toldAt))) return;
     quietUntil = Infinity;
     void presses.settled()
-      // Pressed here for sure, or started elsewhere, meanwhile.
-      .then(() => showing(async () => !settled && !presses.latest() && unpressed(await getApp(app.id)) && (await askStart(app)) && pressedInAlto(app.id, true)))
+      .then(() => showing(async () => {
+        // Pressed here for sure, started elsewhere or closed meanwhile.
+        const now = await getApp(app.id);
+        if (disposed || settled || presses.latest() || !unpressed(now) || !(await askStart(app))) return;
+        await pressedInAlto(app.id, true).catch(() => say(`${app.name} started, but Alto couldn't keep that on this device. It asks again the next time you open it.`, true));
+        saidYes();
+      }))
       .catch(() => {})
       .finally(() => (quietUntil = performance.now() + 60_000));
   };
@@ -1574,13 +1580,14 @@ export function launch(
    * token may wait for the Allow sheet, whose tap moves the focus away. It counts within TAP_MS, once.
    */
   let tappedAt = 0;
-  /** The person pressed what Chat offers for their old conversations (old-chats.ts), in this launch. */
-  let takesChats = false;
+  /** Chat's calls about the person's old conversations (old-chats.ts), in this launch. */
+  let chatsCall: ReturnType<typeof import("./old-chats").oldChats> | undefined;
   const tapWatch = declares(app.apis, "sign-in") ? setInterval(() => clickedIn(iframe) && (tappedAt = Date.now()), 250) : undefined;
   /** What may be signed of their words in it (sign-words.ts). */
   const signs = declares(app.apis, "agents") && !embed ? new Signs() : undefined;
   const onMessage = async (type: string, data: Record<string, unknown>, event: MessageEvent, post: (msg: unknown, transfer?: Transferable[]) => void): Promise<void> => {
     presses.hear(event);
+    if (type === "alto:pressed") toldAt = performance.now();
     if (SDK_REQUESTS.has(type)) {
       // The @alto-os/sdk SDK in the frame (packages/sdk). Answers go
       // to this app's own origin only.
@@ -1614,10 +1621,11 @@ export function launch(
       }
       // Chat's alone, on the person's own home file: in one shared with them it would be giving their conversations away.
       if (msg.type === "alto:old-chats") {
-        const { mayTakeChats, oldChatsCall } = await import("./old-chats");
+        const { mayTakeChats, oldChats } = await import("./old-chats");
         if (embed || !mayTakeChats(app.bundleId) || !liveFile || !(await getLiveFile(liveFile.id))?.home) return reply({ error: "forbidden", message: "Only Chat takes Alto's conversations along." });
-        takesChats ||= (msg.take !== undefined || msg.drop !== undefined) && clickedIn(iframe);
-        return oldChatsCall(app.bundleId, msg, takesChats).then(reply, (e: unknown) => reply(told(e)));
+        const asked = (question: () => Promise<boolean>) => showing(question).catch(() => false);
+        chatsCall ??= oldChats(app.bundleId, presses, { read: () => asked(() => askReadChats(app)), drop: (titles) => asked(() => askDropChats(app, titles)) });
+        return chatsCall(msg).then(reply, (e: unknown) => reply(told(e)));
       }
       // And a draft's page. A new one shows by itself as it is made (app-drafts.ts).
       if (msg.type === "alto:drafts-open" && !clickedIn(iframe)) {

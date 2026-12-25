@@ -26,7 +26,7 @@ import { hex } from "../dashboard/src/lib/swbn/digest";
 import { compareReleases, releaseLabel } from "../dashboard/src/lib/swbn/release";
 import { canOpenCached, checkIdentity, IdentityError, KEYS_RECHECK_MS, PublisherUnavailableError, type VerifiedIdentity } from "../dashboard/src/lib/swbn/identity";
 import { People, type AppPerson } from "./people";
-import { allowNetwork, knowsNetwork, unallowedHosts } from "./server-network";
+import { allowNetwork, forgetNetwork, knowsNetwork, unallowedHosts } from "./server-network";
 import { type InstanceTarget } from "./routing";
 import { liveWorkerId, purgeAt, trashExpired, type GrantRole, type Role } from "../dashboard/src/lib/live-workers/model";
 import { loggedAlarm } from "./alarm-error";
@@ -99,6 +99,15 @@ interface StoredSecrets {
   rev: number;
   iat: number;
   sealed: { iv: string; ct: string };
+}
+
+/** What an app's store has of one person (AppStore.about). */
+export interface StoreAbout {
+  dids: string[];
+  files: number;
+  owned: { className: string; name: string; people: number; openWeb?: true; size?: number; deleted?: number }[];
+  shared: { className: string; name: string }[];
+  known: boolean;
 }
 
 export class AppStore extends DurableObject<Env> {
@@ -187,6 +196,53 @@ export class AppStore extends DurableObject<Env> {
   forget(className: string, name: string) {
     const sql = this.ctx.storage.sql;
     for (const t of ["rooms", "grants", "homes"]) sql.exec(`DELETE FROM ${t} WHERE class = ? AND name = ?`, className, name);
+  }
+
+  /**
+   * What a person has here, in Trash too (operator.ts): the files they own, each with how many others are on it, the
+   * ones they are on, and whether anything else names them. `dids`: what the app may be called, as this store is known
+   * by an id alone there; `files`: how many there are.
+   */
+  about(user: string): StoreAbout {
+    const sql = this.ctx.storage.sql;
+    const kv = this.ctx.storage.kv;
+    const shared = sql.exec(`SELECT class, name FROM grants WHERE user = ?`, user).toArray().map((r) => ({ className: r.class as string, name: r.name as string }));
+    const dids = [kv.get<string>("did"), ...sql.exec(`SELECT DISTINCT json_extract(record, '$.did') AS did FROM bundles`).toArray().map((r) => r.did as string | null)];
+    return {
+      dids: [...new Set(dids)].filter((d): d is string => !!d),
+      files: sql.exec(`SELECT count(*) AS n FROM rooms`).toArray()[0]!.n as number,
+      owned: sql.exec(`SELECT class, name, size, deleted, open_web, (SELECT count(*) FROM grants g WHERE g.class = rooms.class AND g.name = rooms.name) AS people FROM rooms WHERE owner = ? ORDER BY rowid`, user).toArray().map((r) => ({
+        className: r.class as string,
+        name: r.name as string,
+        people: r.people as number,
+        ...(r.open_web ? { openWeb: true as const } : {}),
+        ...(typeof r.size === "number" ? { size: r.size } : {}),
+        ...(typeof r.deleted === "number" ? { deleted: r.deleted } : {}),
+      })),
+      shared,
+      known: this.#people.has(user) || this.#knew(user),
+    };
+  }
+
+  /** Every file here past row `after`, at most `limit`, with its row (operator.ts pages through them). */
+  filesAfter(after: number, limit: number): { row: number; className: string; name: string }[] {
+    return this.ctx.storage.sql
+      .exec(`SELECT rowid AS n, class, name FROM rooms WHERE rowid > ? ORDER BY rowid LIMIT ?`, after, limit)
+      .toArray()
+      .map((r) => ({ row: r.n as number, className: r.class as string, name: r.name as string }));
+  }
+
+  /**
+   * Forgets a person whose account is deleted: which id the app knows them by, their yes to it, and the hosts they
+   * allowed. Once their files are gone (forget) and every other file here forgot them: one asks for that id, which
+   * would write it down again.
+   */
+  forgetPerson(user: string) {
+    const sql = this.ctx.storage.sql;
+    sql.exec(`DELETE FROM homes WHERE owner = ?`, user);
+    sql.exec(`DELETE FROM accepted WHERE owner = ? OR user = ?`, user, user);
+    this.#people.forget(user);
+    forgetNetwork(this.ctx.storage.kv, user);
   }
 
   /** An owner's Trash, newest first. */

@@ -200,14 +200,37 @@ function makeOAuth(state, later) {
     if (error) drop("error:" + keyOf(def));
     return { status: "signed-out", own: client.own, ...(typeof error === "string" ? { error } : {}) };
   };
+  const revoke = async (url, t) => {
+    try {
+      const res = await fetch(url, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: t.refresh ?? t.access }) });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  };
   const signOut = async (def) => {
     const t = await get("tokens:" + keyOf(def));
     drop("tokens:" + keyOf(def));
     drop("error:" + keyOf(def));
-    if (t && def.revoke) {
+    if (t && def.revoke) await revoke(def.revoke, t);
+  };
+  // Every sign-in of the file, which is being deleted: no app names them, so each is ended where its row says. A row from
+  // before it did (Dec 22, 2026), and not refreshed since, is Google's: no other app signed in then.
+  const signOutAll = async () => {
+    let ended = 0, failed = 0;
+    for (;;) {
+      let row;
       try {
-        await fetch(def.revoke, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: t.refresh ?? t.access }) });
-      } catch {}
+        row = call("one", exec("SELECT name FROM _alto_oauth WHERE name LIKE 'tokens:%' LIMIT 1"), "one", []);
+      } catch {
+        return { ended, failed };
+      }
+      const name = own(row, "name");
+      const t = await get(name);
+      drop(name);
+      const url = t && (t.revoke ?? (t.token === "https://oauth2.googleapis.com/token" ? "https://oauth2.googleapis.com/revoke" : undefined));
+      if (url && !(await revoke(url, t))) failed++;
+      else ended++;
     }
   };
   const ops = {
@@ -254,6 +277,7 @@ function makeOAuth(state, later) {
         ...(typeof answer.expires_in === "number" ? { expires: Date.now() + answer.expires_in * 1000 } : {}),
         client: client.id,
         token: def.token,
+        ...(def.revoke ? { revoke: def.revoke } : {}),
         scopes: def.scopes,
       });
       drop("error:" + keyOf(def));
@@ -286,7 +310,7 @@ function makeOAuth(state, later) {
           throw new ERROR("oauth: the provider's token endpoint refused a refresh (" + (typeof answer.error === "string" ? answer.error.slice(0, 64) : "error") + ").");
         }
         if (typeof answer.access_token !== "string") throw new ERROR("oauth: the provider's token endpoint gave no access token.");
-        await put("tokens:" + k, { ...t, access: answer.access_token, ...(typeof answer.refresh_token === "string" ? { refresh: answer.refresh_token } : {}), ...(typeof answer.expires_in === "number" ? { expires: Date.now() + answer.expires_in * 1000 } : {}) });
+        await put("tokens:" + k, { ...t, ...(def.revoke ? { revoke: def.revoke } : {}), access: answer.access_token, ...(typeof answer.refresh_token === "string" ? { refresh: answer.refresh_token } : {}), ...(typeof answer.expires_in === "number" ? { expires: Date.now() + answer.expires_in * 1000 } : {}) });
         return answer.access_token;
       })();
       refreshing.set(k, p);
@@ -296,7 +320,7 @@ function makeOAuth(state, later) {
   };
   return {
     // A finish carries no definition: the flow kept the one it started with.
-    op: (op, def, input) => (ops[op] ? ops[op](op === "finish" ? undefined : checked(def), input) : { error: "bad-op" }),
+    op: (op, def, input) => (op === "sign-out-all" ? signOutAll() : ops[op] ? ops[op](op === "finish" ? undefined : checked(def), input) : { error: "bad-op" }),
     client: (def) => {
       checked(def);
       return freeze({ token: () => token(def) });

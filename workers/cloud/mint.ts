@@ -375,6 +375,7 @@ interface HeldKey {
 /** An app's keys here. Which of them is the app's now is for its DID document to say: read them with keysOf and #current alone. */
 interface Held extends HeldKey {
   did: string;
+  /** Empty once its owner's account was deleted and they passed it to nobody (heldLeave). */
   owner: string;
   /** Accounts the owner shared it with: they sign, they don't manage. */
   members: string[];
@@ -614,6 +615,11 @@ export class MintStore extends DurableObject<MintEnv> {
   init(owner: string): void {
     const kv = this.ctx.storage.kv;
     if (!kv.get("store")) kv.put("store", { slug: "", owner, created: Date.now() });
+  }
+
+  /** The names on alto.town that its apps have in their DIDs, offered or not. */
+  namesWithApps(): string[] {
+    return [...new Set(this.#appRows().flatMap((r) => (r.town ? [r.town] : [])))];
   }
 
   /** When the store was made; null when it wasn't. */
@@ -1070,6 +1076,34 @@ export class MintStore extends DurableObject<MintEnv> {
       console.log(JSON.stringify({ src: "alto-cloud", event: "mint-key-removed", did }));
       return { did, removed: true };
     });
+  }
+
+  /** The key held here, if `user` owns it or signs with it, and who else signs with it. */
+  heldOf(user: string): { did: string; owner: boolean; members: string[] } | null {
+    const h = this.ctx.storage.kv.get<Held>("held");
+    if (!h || (h.owner !== user && !h.members.includes(user))) return null;
+    const members = h.members.filter((m) => m !== user);
+    // The last one on a key without an owner has it like one: it goes with them (heldLeave).
+    return { did: h.did, owner: h.owner === user || (!h.owner && !members.length), members };
+  }
+
+  /**
+   * `user`'s account is deleted (operator.ts). A key they own passes to `to`, one of those they shared it with, whom they
+   * named. Without a name it has no owner from then on: those people go on signing the app's builds, and nobody shares,
+   * moves or removes the key, which was the owner's alone to do. One nobody else signs with is deleted: nobody can publish
+   * as them, and copies people have keep running.
+   */
+  heldLeave(user: string, to?: string): "passed" | "kept" | "deleted" | "left" | null {
+    const kv = this.ctx.storage.kv;
+    kv.delete(`challenges:${user}`);
+    const h = kv.get<Held>("held");
+    if (!h || (h.owner !== user && !h.members.includes(user))) return null;
+    const members = h.members.filter((m) => m !== user);
+    const did = !members.length && (h.owner === user || !h.owner) ? "deleted" : h.owner !== user ? "left" : to && members.includes(to) ? "passed" : "kept";
+    if (did === "deleted") kv.delete("held");
+    else kv.put("held", { ...h, owner: did === "left" ? h.owner : did === "passed" ? to! : "", members: did === "passed" ? members.filter((m) => m !== to) : members } satisfies Held);
+    console.log(JSON.stringify({ src: "alto-cloud", event: "mint-key-owner-left", did: h.did, key: did }));
+    return did;
   }
 
   heldShare(user: string, did: string, member: string, add: boolean): Promise<Answer<unknown>> {

@@ -1271,6 +1271,7 @@ export class SessionCore {
     const ac = new AbortController();
     this.#readers.set(key, ac);
     const stillOpen = () => this.#file(f.alias)?.at === f.at && !ac.signal.aborted;
+    let reader: ReadableStreamDefaultReader<string> | undefined;
     try {
       const cursor = this.#kv.get<string>(`cursor:${key}`);
       const res = await this.#upstream(f, { jsonrpc: "2.0", id: 1, method: "events/stream", params: { name: event, ...(cursor ? { cursor } : {}) } }, ac.signal);
@@ -1278,7 +1279,7 @@ export class SessionCore {
         await res.body?.cancel().catch(() => {});
         return;
       }
-      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
       let buf = "";
       for (;;) {
         const { value, done } = await reader.read();
@@ -1309,10 +1310,10 @@ export class SessionCore {
           }
         }
       }
-      await reader.cancel().catch(() => {});
     } catch (e) {
       if (!ac.signal.aborted) this.#place.log("session-upstream-ended", { code: e instanceof UpstreamError ? "refused" : "dropped" });
     } finally {
+      if (reader) await reader.cancel().catch(() => {});
       if (this.#readers.get(key) === ac) this.#readers.delete(key);
     }
   }
@@ -1564,7 +1565,7 @@ export class SessionCore {
     const batch = recent.slice(0, WAIT_MAX_EVENTS);
     const hasMore = recent.length > batch.length;
     const truncated = start.truncated || recent.length < rows.length;
-    if (batch.length || truncated || ms === 0)
+    if (batch.length || truncated || ms === 0 || signal.aborted)
       return {
         events: batch.flatMap((r) => occurrenceFor("file.event", r, epoch) ?? []),
         cursor: this.#cursor(hasMore ? batch.at(-1)!.seq : this.#head()),
@@ -1575,10 +1576,13 @@ export class SessionCore {
       const found: unknown[] = [];
       let last = 0;
       let done = false;
+      let batchTimer: ReturnType<typeof setTimeout> | undefined;
       const finish = () => {
         if (done) return;
         done = true;
         clearTimeout(timer);
+        clearTimeout(batchTimer);
+        signal.removeEventListener("abort", finish);
         this.#listeners.delete(listener);
         const full = found.length >= WAIT_MAX_EVENTS;
         resolve({ events: found, cursor: this.#cursor(full ? last : this.#head()), ...(full ? { hasMore: true as const } : {}) });
@@ -1593,7 +1597,7 @@ export class SessionCore {
           last = r.seq;
           // Answers early, with whatever else the same moment brings.
           if (found.length >= WAIT_MAX_EVENTS) finish();
-          else if (found.length === 1) setTimeout(finish, 0);
+          else if (found.length === 1) batchTimer = setTimeout(finish, 0);
         },
         close: finish,
       };

@@ -81,7 +81,10 @@ export class HookRelay extends DurableObject {
   async #drop(meta: Meta, expired = false) {
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
-    if (expired) this.ctx.storage.kv.put("expired", { owner: meta.owner, at: Date.now() });
+    if (expired) {
+      this.ctx.storage.kv.put("expired", { owner: meta.owner, at: Date.now() });
+      await this.ctx.storage.setAlarm(Date.now() + RELAY_LIMITS.idleMs);
+    }
     if (meta.id) await (this.ctx as unknown as { exports: Exports }).exports.Workspace.getByName(meta.owner).relayGone(meta.id).catch(() => {});
     // A pull waiting here answers now, not later on a table that is gone.
     for (const wake of this.#waiters) wake();
@@ -99,6 +102,11 @@ export class HookRelay extends DurableObject {
     const next = oldest === null ? idle : Math.min(idle, oldest + RELAY_LIMITS.keepMs);
     const set = again ? null : await this.ctx.storage.getAlarm();
     if (set === null || set > next) await this.ctx.storage.setAlarm(next);
+  }
+
+  /** Its owner's account is deleted (operator.ts): one that expired forgets whose it was. */
+  forgetOwner(user: string): boolean {
+    return this.ctx.storage.kv.get<{ owner: string }>("expired")?.owner === user && this.ctx.storage.kv.delete("expired");
   }
 
   /** Whether the relay is there and not expired: its owner's Workspace asks, to count only live relays. */
@@ -179,7 +187,11 @@ export class HookRelay extends DurableObject {
   async alarm(): Promise<void> {
     await loggedAlarm("HookRelay", async () => {
       // #meta drops an expired relay.
-      if (!(await this.#meta())) return;
+      if (!(await this.#meta())) {
+        const at = this.ctx.storage.kv.get<{ at: number }>("expired")?.at;
+        if (at !== undefined && Date.now() >= at + RELAY_LIMITS.idleMs) this.ctx.storage.kv.delete("expired");
+        return;
+      }
       this.#queue.expire();
       await this.#arm(true);
     });

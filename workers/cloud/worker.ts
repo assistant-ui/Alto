@@ -64,17 +64,17 @@ import { ConnectionsAccount } from "./connections-account";
 import { NO_KEY_MESSAGE, overLimitMessage } from "../dashboard/src/lib/ai-spend";
 import { DriveError, ROOT, Tree, type DriveFile, type Folder } from "./drive";
 import { HomeRecords, type HomeAnswer, type HomeWrite } from "./home-layout";
-import { Directory as HandleDirectory, type Holder, type Standing } from "./handles";
+import { Directory as HandleDirectory, type About, type Holder, type Standing } from "./handles";
 import { DiscordLinks } from "./discord";
+import { Closings, type Closing } from "./closing";
 import { HandleError } from "../dashboard/src/lib/handles";
 import { importUrlKey } from "./signed-url";
 import { cleanImage, generatePlatformKey, importSigningKey, importVerifyingKey, type SigningKey, type VerifyingKey } from "./token";
 import { fail } from "./answers";
 import { FILE_STORAGE_BYTES } from "./runtime";
+import { aiKeysSecret } from "./ai-keys";
 import { loggedAlarm } from "./alarm-error";
 import { forget, wakeBy, type By } from "./decided";
-import { appRunner, keptDid } from "./did-alias";
-import { parseLiveWorkerId } from "../dashboard/src/lib/live-workers/model";
 import { MAX_DEVICES, decidePush, pushGone, pushPayload, sendPush, vapidErrorCode, vapidKey, type PushDevice, type PushPolicy } from "./push";
 
 export interface Env {
@@ -478,6 +478,11 @@ export interface Invite {
 }
 
 export class Inbox extends DurableObject<Env> {
+  /** Deletes all of it: the account is being deleted (operator.ts). */
+  async wipe(): Promise<void> {
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+  }
   /**
    * Puts an invite in, in place of one for the same file: false, and nothing put, when its sender already has
    * LIMITS.invitesPendingFromOne others waiting here.
@@ -485,12 +490,27 @@ export class Inbox extends DurableObject<Env> {
   addInvite(i: Invite): boolean {
     const rest = this.invites().filter((x) => !(x.app === i.app && x.id === i.id));
     if (rest.filter((x) => x.by === i.by).length >= LIMITS.invitesPendingFromOne) return false;
+    // One that ran out leaves the list here: what said so, with its sender's name, goes with it.
+    this.#dropOldInvites();
     this.ctx.storage.kv.put("invites", [i, ...rest].slice(0, 200));
     return true;
   }
   /** The open invites `by` sent here. */
   invitesFrom(by: string): Invite[] {
     return this.invites().filter((x) => x.by === by);
+  }
+  #dropOldInvites() {
+    const open = new Set(this.invites().map((i) => inviteNoticeKey(i.app, i.id)));
+    const all = this.ctx.storage.kv.get<Notice[]>("list") ?? [];
+    const rest = all.filter((n) => !(ownNotice(n) && n.key!.startsWith("invite ") && !open.has(n.key!)));
+    if (rest.length !== all.length) this.ctx.storage.kv.put("list", rest);
+  }
+  /** Someone's account is deleted: the invites they sent here go, open or run out, and what said so with their name. */
+  forgetSender(user: string): boolean {
+    this.#dropOldInvites();
+    const theirs = (this.ctx.storage.kv.get<Invite[]>("invites") ?? []).filter((x) => x.by === user);
+    for (const i of theirs) this.removeInvite(i.app, i.id);
+    return theirs.length > 0;
   }
   removeInvite(app: string, id: string) {
     const all = this.ctx.storage.kv.get<Invite[]>("invites") ?? [];
@@ -663,6 +683,14 @@ const HOME = "home";
 export class Drive extends DurableObject<Env> {
   #tree = new Tree(this.ctx.storage.sql);
   #home = new HomeRecords(this.ctx.storage.sql);
+  /** Deletes all of it: the account is being deleted (operator.ts). */
+  async wipe(): Promise<void> {
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+    this.#tree = new Tree(this.ctx.storage.sql);
+    this.#home = new HomeRecords(this.ctx.storage.sql);
+    for (const ws of this.ctx.getWebSockets(HOME)) ws.close(1000, "deleted");
+  }
   home(device: string, since: number, writes: HomeWrite[], expect: number | undefined, marks: boolean): HomeAnswer {
     const was = this.#home.rev();
     const answer = this.#home.sync(device, since, writes, expect, marks);
@@ -690,10 +718,6 @@ export class Drive extends DurableObject<Env> {
   webSocketError() {}
   list() {
     return this.#tree.list();
-  }
-  /** Their files here made since `at`. */
-  madeSince(at: number): { app: string; id: string }[] {
-    return this.ctx.storage.sql.exec(`SELECT app, id FROM files WHERE created >= ?`, at).toArray() as { app: string; id: string }[];
   }
   /** A file they just made: named after its app (or what its maker asked for), the first free name at the top, or an unsaved draft. */
   add(app: string, id: string, base: string, folder: string = ROOT, opts?: { draft?: boolean }): DriveFile {
@@ -764,8 +788,46 @@ export type DriveOp =
 // --- Directory: handles (handles.ts). One for the host ("all").
 
 export class Directory extends DurableObject<Env> {
-  #dir = new HandleDirectory(this.ctx.storage.sql, this.env.ALTO_TEAM_NAMES);
+  #dir = new HandleDirectory(this.ctx.storage.sql, this.env.ALTO_TEAM_NAMES, aiKeysSecret(this.env));
   #discord = new DiscordLinks(this.ctx.storage.sql);
+  // Accounts being deleted (closing.ts), for the operator (operator.ts) and ShellEntry's check.
+  #closings = new Closings(this.ctx.storage.sql);
+  closings(): Closing[] {
+    return this.#closings.all();
+  }
+  closingOf(user: string): Closing | null {
+    return this.#closings.of(user);
+  }
+  closingAsk(user: string, by: string, pass: Record<string, string>): Closing {
+    return this.#closings.ask(user, by, pass, Date.now());
+  }
+  closingCancel(user: string): boolean {
+    return this.#closings.cancel(user, Date.now());
+  }
+  closingLock(user: string, by: string): Closing | null {
+    return this.#closings.lock(user, by, Date.now());
+  }
+  closingFinish(user: string, by: string, skipped: string[]): void {
+    this.#closings.finish(user, by, skipped, Date.now());
+  }
+  closingReopen(user: string, by: string): boolean {
+    return this.#closings.reopen(user, by);
+  }
+  lockedOut(): string[] {
+    return this.#closings.locked();
+  }
+  /** What is kept of who someone is, for an operator to tell them from another (operator.ts). */
+  about(user: string, apps: string[]): About {
+    return this.#dir.about(user, apps);
+  }
+  /** Forgets an account being deleted: its handles (handles.ts forget), email, orgs and Discord link. */
+  forgetPerson(user: string, apps: string[]): void {
+    this.#dir.forget(user, apps);
+    this.#discord.forget(user);
+  }
+  userByEmail(email: string): string | null {
+    return this.#dir.userByEmail(email);
+  }
   // The Discord gate's links and flows (discord.ts).
   discordLinkOf(user: string) {
     return this.#discord.linkOf(user);
@@ -802,10 +864,13 @@ export class Directory extends DurableObject<Env> {
     this.#dir.confirm(user, handle, Date.now());
   }
   noteMembership(user: string, m: Membership): void {
+    // Being deleted, or deleted: a device or an agent of theirs that asks brings nothing back.
+    if (this.#closings.shut(user)) return;
     this.#dir.noteMembership(user, m, Date.now());
   }
   standing(user: string, extraMembers: string | null): Standing | undefined {
-    return this.#dir.standing(user, extraMembers);
+    // Being deleted, or deleted (closing.ts): what they let in ends as for an account that accounts closed.
+    return this.#closings.shut(user) ? "closed" : this.#dir.standing(user, extraMembers);
   }
 
   memberNow(user: string, extraMembers: string): boolean | undefined {
@@ -818,18 +883,13 @@ export class Directory extends DurableObject<Env> {
     return this.#dir.sameOrg(a, b);
   }
   /** The next people for the cleanup of ended sessions (sweepSessions), by id; none once it went over everyone. */
-  sweep(limit: number, of = "sessions-swept"): string[] | null {
-    const at = this.ctx.storage.kv.get<string | null>(of);
+  sweep(limit: number): string[] | null {
+    const at = this.ctx.storage.kv.get<string | null>("sessions-swept");
     return at === null ? null : this.#dir.people(at ?? "", limit);
   }
   /** It is done up to this person, or, with null, over everyone. */
-  swept(last: string | null, of = "sessions-swept"): void {
-    this.ctx.storage.kv.put(of, last);
-  }
-  /** Whom tidyAll is to try again, each with how often it did; with `next`, who that is from now on. */
-  tidyAgain(next?: Record<string, number>): Record<string, number> {
-    if (next) this.ctx.storage.kv.put("tidy-again", next);
-    return this.ctx.storage.kv.get<Record<string, number>>("tidy-again") ?? {};
+  swept(last: string | null): void {
+    this.ctx.storage.kv.put("sessions-swept", last);
   }
   /** The handles of those of `users` who have one: the Share sheet shows each person's. */
   handlesOf(users: string[]): Record<string, string> {
@@ -861,6 +921,15 @@ const AGENTBASE_HOSTS = 50;
 
 /** One person's own bookkeeping: their webhook relays' count, and pointers to the files they let an agent into. */
 export class Workspace extends DurableObject<Env> {
+  /** Deletes all of it: the account is being deleted (operator.ts). */
+  async wipe(): Promise<void> {
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+  }
+  /** The webhook relays this person made, by id. */
+  relays(): string[] {
+    return [...this.ctx.storage.kv.list<number>({ prefix: "relay:" })].map(([k]) => k.slice("relay:".length));
+  }
   /**
    * The webhook relays this person made (relay.ts), by id: false, and none noted, when they have RELAY_LIMITS.perAccount
    * already. A relay that expires or is removed drops itself (relayGone).
@@ -1369,48 +1438,6 @@ async function sweepSessions(exports: any): Promise<void> {
   log(failed ? "session-sweep-failed" : "retention", { what: "agent-sessions", people: people.length, ...(failed ? { failed } : {}) });
 }
 
-/** What was kept before Dec 25, 2026 with no end gets one: everyone's decisions, and the browser noted in each of their new files. TIDY_PEOPLE an hour, each once. */
-const TIDY_PEOPLE = 10;
-const OLD_COUNTS = [
-  "71151568e550247c4d89c6070fb28b5ad9301c7d82c2ebcddac559ffd19f1d88",
-  "7e7ce1e97f71a11394c9b6f4d300505db6d2bfefecc0548af82583993d829e8b",
-  "938b6ef236cf4fca4d18534bb85b14719c6446d4459a2544215f0bbe34550e65",
-];
-/** Whoever a call failed for is tried again on the next runs, this many in all. */
-const TIDY_TRIES = 5;
-/** Not a person: OLD_COUNTS, after everyone. */
-const COUNTS = "counts";
-async function tidyAll(exports: any): Promise<void> {
-  const dir = exports.Directory.getByName("all");
-  const people: string[] | null = await dir.sweep(TIDY_PEOPLE, "tidied");
-  const again: Record<string, number> = await dir.tidyAgain();
-  const now = [...Object.keys(again), ...(people ?? []), ...(people?.length === 0 ? [COUNTS] : [])];
-  let files = 0;
-  const failed: Record<string, number> = {};
-  const errors: string[] = [];
-  for (const who of now) {
-    const before = errors.length;
-    const each = <T>(run: () => Promise<T>) => (async () => run())().catch((e: unknown) => void errors.push((e instanceof Error ? `${e.name}: ${e.message}` : String(e)).slice(0, 200)));
-    if (who === COUNTS) for (const id of OLD_COUNTS) await each(() => exports.FileQuota.get(exports.FileQuota.idFromString(id)).tidy());
-    else {
-      await Promise.all(["AiAccount", "GithubAccount", "Inbox"].map((of) => each(() => exports[of].getByName(who).tidy())));
-      // The browser is noted since Dec 21, 2026.
-      const made = (await each(() => exports.Drive.getByName(who).madeSince(Date.UTC(2026, 11, 21)) as Promise<{ app: string; id: string }[]>)) ?? [];
-      for (let i = 0; i < made.length; i += 20) {
-        await Promise.all(made.slice(i, i + 20).map((f) => {
-          const ref = parseLiveWorkerId(f.id);
-          return ref && each(() => appRunner(exports, keptDid(f.app), { className: ref.name, name: ref.key }).wakeForMaker());
-        }));
-      }
-      files += made.length;
-    }
-    if (errors.length > before) failed[who] = (again[who] ?? 0) + 1;
-  }
-  await dir.tidyAgain(Object.fromEntries(Object.entries(failed).filter(([, tries]) => tries < TIDY_TRIES)));
-  if (people) await dir.swept(people.at(-1) ?? null, "tidied");
-  if (now.length) log("tidied", { people: now.length, files, failed: Object.keys(failed).length, ...(errors.length ? { errors: [...new Set(errors)].slice(0, 5) } : {}) });
-}
-
 export { AppStore } from "./app-store";
 
 export { AppEntry } from "./app-entry";
@@ -1418,6 +1445,8 @@ export { AppEntry } from "./app-entry";
 export { ShellEntry } from "./shell-entry";
 
 export { TownEntry } from "./town";
+
+export { Operator } from "./operator";
 
 export default {
   fetch(): Response {
@@ -1432,6 +1461,5 @@ export default {
     const r = await ctx.exports.OAuthClients.getByName("dcr").sweep();
     log("retention", { what: "oauth-registrations", ...r });
     await sweepSessions(ctx.exports);
-    await tidyAll(ctx.exports);
   },
 };

@@ -250,7 +250,7 @@ async function promoteAll(uploaded, previous) {
   const v = await parts([["verify", "node", ["scripts/verify-live.mjs"]]]);
   const done = { ...all, ...p.parts, ...v.parts };
   const found = JSON.parse(v.output.match(/^verify-live\.mjs: (.*)$/m)?.[1] ?? "{}");
-  // Live, but what the check couldn't tell (this machine too slow): the runner says so in a line of its own.
+  // Live, but the check couldn't tell of these pages (this machine too slow, no browser): the runner says so in a line of its own.
   if (v.ok) finish({ parts: done, ...(found.unsure && { unsure: found.unsure }) });
   const problems = found.problems ?? ["no summary"];
   finish({ parts: done, verified: false, errors: [`alto-os.com failed its check after the promote (${problems.join(", ")}): ${await rollback(previous, w.parts)}`] }, 1);

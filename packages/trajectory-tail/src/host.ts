@@ -35,6 +35,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { resource } from "@assistant-ui/tap";
 import type { Action, Step, TrajectoryWithSteps } from "@assistant-ui/trajectory";
+import type { LogFold } from "@assistant-ui/trajectory/convert";
 import { writeStatepatch } from "@assistant-ui/trajectory/stream/statewire";
 import { foldKeyOf, headerOf, highlight, stepToTree, totalsOf, treeContext, type StepNode, type TrajectoryNode, type TreeContext } from "@assistant-ui/trajectory/tree";
 import { useEffect } from "react";
@@ -129,6 +130,7 @@ const idKey = (node: { id?: unknown }) => node.id;
 /** Keeps `state` (and the chunk documents) in step with the session's own trajectory: its steps as tree nodes. */
 function publisher(trace: Trace, state: State, host: StatewireHost.StateHost, blobs: Map<string, string>, mounted: Set<string>) {
   const nodes = new Map<Step, Converted>();
+  let cachedFold: LogFold | undefined;
   let chunks: StepNode[][] = [];
   /** The tail's tree as last written to `state.tree`, which the next one is diffed against. */
   let sent: TrajectoryNode | undefined;
@@ -148,8 +150,10 @@ function publisher(trace: Trace, state: State, host: StatewireHost.StateHost, bl
     const tid = log.trajectoryId;
     const fold = log.ingest.fold;
     const { changed, removed } = fold.takeChanges();
-    if (removed) nodes.clear();
+    // After a restart, takeChanges() can't report the previous fold's steps.
+    if (fold !== cachedFold || removed) nodes.clear();
     else for (const s of changed) nodes.delete(s);
+    cachedFold = fold;
 
     const doc = trace.document();
     const entry = doc.trajectories.find((t) => t.trajectory_id === tid);

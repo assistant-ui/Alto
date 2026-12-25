@@ -41,7 +41,7 @@ import { cleanHandle } from "../dashboard/src/lib/handles";
 import { MAX_REPORTS_BYTES, SHELL_APP, errorReportLines, isReportApp, reportEvent, urlAppReportId } from "../dashboard/src/lib/error-reports";
 import { MAX_PERF, MAX_PERF_BYTES, readPerfReports, reportVersion } from "../dashboard/src/lib/perf-reports";
 import { TOKEN_LIFETIME_S, importSigningKey, isJkt, mintAppToken, type SigningKey } from "./token";
-import { closeBroker, cloudDbatStore, mintFor, openBroker, type MintResult, type Requester } from "./dbat";
+import { closeBroker, cloudDbatStore, mintFor, openBroker, parseBrokerCookie, parseRefreshCookie, type MintResult, type Requester } from "./dbat";
 import { DECIDED_AGE_MAX_MS, type By } from "./decided";
 import type { AppPerson } from "./people";
 import { NO_STORE, fail, json } from "./answers";
@@ -111,6 +111,13 @@ const membershipSeen = new Map<string, string>();
 /** Who this isolate found in Alto's Discord lately (discord.ts), until when: a CLI's every call needn't ask the Directory. */
 const discordSeen = new Map<string, number>();
 const DISCORD_SEEN_MS = 60_000;
+
+/** The accounts shut out while they are deleted (closing.ts), as this isolate last read them, at most a minute ago. */
+let lockedOut: { at: number; users: ReadonlySet<string> } | undefined;
+const LOCKED_SEEN_MS = 60_000;
+
+/** This account is being deleted, or was (closing.ts): a 403. */
+class AccountClosing extends Error {}
 
 /** The Discord gate is on and this person isn't in Alto's Discord (discord.ts): a 403. */
 class NotInDiscord extends Error {}
@@ -599,6 +606,8 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
         }
       }
     };
+    const sub = (input.via === "refresh" ? parseRefreshCookie(input.cookie) : parseBrokerCookie(input.cookie))?.sub;
+    if (sub && (await this.#closing(sub))) return { ok: false, error: "login_required" };
     let r: MintResult;
     try {
       r = await mintFor((sub) => cloudDbatStore(this.#dbatStore(sub), current), (await this.#dbatKey()).signing, mint, undefined, idIn);
@@ -707,6 +716,15 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     return this.ctx.exports.AppStore.getByName(STORE_CATALOG).catalogHeads(dids);
   }
 
+  /** Whether the account is shut out, being deleted. The Directory not answering keeps what was read, else lets them in: deleting waits (LOCK_MS) and looks again at its end. */
+  async #closing(user: string): Promise<boolean> {
+    if (!lockedOut || Date.now() - lockedOut.at > LOCKED_SEEN_MS) {
+      const users: string[] | undefined = await this.ctx.exports.Directory.getByName("all").lockedOut().catch(() => undefined);
+      if (users) lockedOut = { at: Date.now(), users: new Set(users) };
+    }
+    return lockedOut?.users.has(user) ?? false;
+  }
+
   /** The person a verified accounts token names, with the name and avatar it carries. */
   async #person(request: Request): Promise<({ sub: string; handle?: string } & Profile) | undefined> {
     // `Bearer`, or `DPoP` with its proof: a CLI's login bound to a key (workers/cloud/auth.ts, verifyRequest).
@@ -715,6 +733,8 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     // Shared between requests, safely (workers/cloud/auth.ts, sharedVerify): this request is kept alive until its verify is done.
     verifyShared ??= sharedVerify(() => accountsAuth({ issuer: this.env.AUI_ISSUER, audience: this.env.AUI_AUDIENCE.split(/\s+/).filter(Boolean) }), (error) => log("verify-retry", { error }));
     const p = await verifyShared(request, (promise) => this.ctx.waitUntil(promise));
+    // Before anything of theirs is written.
+    if (p && (await this.#closing(p.id))) throw new AccountClosing();
     // Kept for agents' refreshes (oauth-routes.ts memberNow), from every verified sign-in, a refused one too (first, so
     // a sign-in that no longer passes replaces a record that did); written when it changed, once per person per isolate.
     const membership = p && membershipOf(p);
@@ -956,6 +976,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       // Never a bare 500 to the shell: JSON it can read, and retry.
       if (e instanceof NotAMember) return fail("not-a-member", "Alto is private for now, and this account has no access.", 403);
       if (e instanceof Unconfirmed) return fail("unconfirmed", UNCONFIRMED, 403);
+      if (e instanceof AccountClosing) return fail("account-closing", "This account is being deleted, or was. Write to privacy@assistant-ui.com if you didn't ask for that.", 403);
       if (e instanceof NotInDiscord) return fail("discord-required", DISCORD_REQUIRED, 403);
       if (e instanceof SignInUnavailable) {
         log("sign-in-unavailable", { error: e.message.slice(0, 200) });

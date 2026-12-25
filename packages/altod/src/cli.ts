@@ -122,6 +122,8 @@ async function main(argv: string[]): Promise<number> {
   const passwordCommand = command === "init" || command === "passwd";
   if (!deviceCommand && !passwordCommand && command !== "start")
     throw new Usage(`Unknown command ${JSON.stringify(command)}.\n\n${USAGE}`);
+  if (values.data === "")
+    throw new Usage("Pass a non-empty path to --data or omit it to use the default folder.");
   const port = Number(values.port);
   if (command === "start" && (!/^\d+$/.test(values.port) || port < 1 || port > 65535))
     throw new Usage(PORT_USAGE);

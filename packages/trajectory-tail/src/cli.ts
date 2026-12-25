@@ -21,7 +21,7 @@
 //
 // Runs from source on Node 24+ (type stripping): `node packages/trajectory-tail/src/cli.ts watch`.
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -43,7 +43,19 @@ function sessionOf(arg: string): Found {
   if (isAbsolute(arg) || arg.endsWith(".jsonl")) {
     const log = resolve(arg);
     const roots: [string, Found["kind"]][] = [[projects, kinds["claude-code"]], [stores.antigravity, kinds["antigravity-cli"]], ...stores.codexHomes().map((h): [string, Found["kind"]] => [h, kinds.codex])];
-    for (const [root, kind] of roots) if (log.startsWith(`${root}/`) && kind.roleOf(log.slice(root.length + 1))?.log) return { kind, root, log };
+    for (const [root, kind] of roots) {
+      if (!log.startsWith(`${root}/`)) continue;
+      const role = kind.roleOf(log.slice(root.length + 1));
+      if (!role?.log) continue;
+      if (role.role !== "main")
+        throw new Error(
+          `${log} is a subagent log. Watch the parent session with \`trajectory-tail watch ${role.session} --subagents\`.`,
+        );
+      const file = statSync(log, { throwIfNoEntry: false });
+      if (file && !file.isFile())
+        throw new Error(`${log} isn't a regular file. Pass a session ID or log file.`);
+      return { kind, root, log };
+    }
     throw new Error(`${log} isn't a session log in Claude Code's, Antigravity's or Codex's folders`);
   }
   const found = findSession(stores, arg);
@@ -64,6 +76,13 @@ function buildViewer() {
   if (commit) writeFileSync(stamp, commit);
 }
 
+function parsePort(value: string): number {
+  const port = Number(value);
+  if (!/^\d+$/.test(value) || port > 65535)
+    throw new Error("--port must be an integer from 0 to 65535. Use decimal digits only.");
+  return port;
+}
+
 async function serveCommand(args: string[]) {
   const { values } = parseArgs({ args, options: { port: { type: "string", default: "4417" }, warm: { type: "string", multiple: true, default: [] }, subagents: { type: "boolean", default: false } } });
   const warm: Record<string, string> = Object.create(null);
@@ -79,8 +98,9 @@ async function serveCommand(args: string[]) {
     if (name in warm) throw new Error(`Duplicate --warm name "${name}". Use each name only once.`);
     warm[name] = resolve(source.replace(/^~(?=\/|$)/, homedir));
   }
+  const port = parsePort(values.port);
   buildViewer();
-  const served = await serveTraces({ port: Number(values.port), stores, viewer, fonts, warm, subagents: values.subagents, token: process.env.TRAJECTORY_TAIL_TOKEN || undefined, log: (line) => process.stdout.write(`${line}\n`) });
+  const served = await serveTraces({ port, stores, viewer, fonts, warm, subagents: values.subagents, token: process.env.TRAJECTORY_TAIL_TOKEN || undefined, log: (line) => process.stdout.write(`${line}\n`) });
   process.stdout.write(`trajectory-tail: serving at ${served.url}${Object.keys(warm).length ? ` (${Object.keys(warm).map((n) => `/${n}/`).join(", ")}, /<session id>/)` : " (/<session id>/)"}\n`);
   for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => void served.close().finally(() => process.exit(0)));
 }
@@ -89,7 +109,7 @@ async function watch(args: string[]) {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { port: { type: "string", default: "4417" }, subagents: { type: "boolean", default: false } } });
   if (positionals.length > 1 || positionals[0]?.trim() === "")
     throw new Error("watch accepts at most one nonempty session ID or log path.");
-  let port = Number(values.port);
+  let port = parsePort(values.port);
   buildViewer();
   const follow = positionals[0] === undefined;
   const find = (): Found | undefined => {

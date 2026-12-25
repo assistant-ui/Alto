@@ -100,6 +100,9 @@ const FILE_CALLS = 64;
 const FILE_CALLS_AT_ONCE = 6;
 const FILE_CALL_MS = 30_000;
 
+/** How long a file being deleted waits for its sign-ins to end at their providers. */
+const SIGN_OUT_MS = 15_000;
+
 /** What env.alto.webhookUrl() and signUrl() throw for a file its owner hasn't opened to the web (AppRunner #openWebGrant). */
 const NOT_OPEN =
   "not-allowed: the file's owner hasn't allowed connections from the open web to it. The app asks with alto.requestOpenWeb() on its page.";
@@ -1063,6 +1066,83 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /**
+   * `user`'s account is deleted (operator.ts), and this file isn't theirs: they leave it as if they had left it
+   * themselves, and it forgets their name, picture and that they were ever on it. What they wrote in it stays: it is the
+   * file's. Answers whether it knew them.
+   */
+  async platformForgetPerson(user: string): Promise<boolean> {
+    // Its rows from before would come back with the restore, this person among them.
+    await this.#notRestoring();
+    const meta = this.#meta();
+    if (!meta || meta.forking || meta.owner === user) return false;
+    let knew = false;
+    if (user in (this.#kv.get<InviteRecords>("invites") ?? {})) {
+      await this.#endInvite(meta, user);
+      knew = true;
+    }
+    if (this.#grants().grants[user]) {
+      await this.#setRole(meta, user, null, { type: "left" });
+      knew = true;
+    }
+    for (const g of this.#agents().revokeUser(user)) await this.#agentGone(g);
+    for (const key of ["profiles", "profile-lookups", "ever", "grant-via", "join-cap", "ids"]) {
+      const { [user]: was, ...rest } = this.#kv.get<Record<string, unknown>>(key) ?? {};
+      if (was === undefined) continue;
+      this.#kv.put(key, rest);
+      knew = true;
+    }
+    // What the app wasn't told of them yet stays untold: it would name them by their account.
+    const drop = <T>(key: string, theirs: (v: T) => boolean) => {
+      const all = this.#kv.get<T[]>(key) ?? [];
+      if (!all.some(theirs)) return;
+      this.#kv.put(key, all.filter((v) => !theirs(v)));
+      knew = true;
+    };
+    drop<string>("agreed", (u) => u === user);
+    drop<string>("old-people", (u) => u === user);
+    drop<AccessEvent>("access-queue", (e) => e.user === user);
+    drop<SessionEvent>("session-events", (e) => e.user === user);
+    // A restore must not put this person's events back in the queue.
+    for (const [key, told] of this.#kv.list<Told>({ prefix: TOLD })) {
+      if ("access" in told && told.access.user === user) {
+        this.#kv.delete(key);
+        knew = true;
+      }
+    }
+    return knew;
+  }
+
+  /** One call into the facet that does nothing but start it, so a new build's onUpgrade runs (#upgraded): false in Trash. */
+  async platformWake(): Promise<boolean> {
+    const meta = this.#meta();
+    if (!meta || meta.forking || meta.deleted !== undefined || !this.#running()) return false;
+    await this.#withFacet((facet) => facet.__altoSize());
+    return true;
+  }
+
+  /** Ends the sign-ins the file holds (env.alto.oauth) at their providers, as it is deleted: best effort, for SIGN_OUT_MS. Answers how many weren't ended there, 1 when it can't say. */
+  async #signOutAll(): Promise<number> {
+    const running = this.#running();
+    if (!running || !declares(running.apis, "sign-in")) return 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, no) => (timer = setTimeout(() => no(new Error("The provider took too long.")), SIGN_OUT_MS)));
+    this.#signingOut = true;
+    try {
+      // Not #withFacet: a newer build's onUpgrade has nothing to do in a file about to go.
+      const ending = this.#facet().then((facet) => facet.__altoOAuth("sign-out-all", null, {})) as Promise<{ ended?: number; failed?: number }>;
+      const { ended, failed = 0 } = await Promise.race([ending, late]);
+      if (ended || failed) log("signed-out-all", { app: running.did, ended, ...(failed ? { failed } : {}) });
+      return failed;
+    } catch (e) {
+      log("sign-out-error", { app: running.did, message: e instanceof Error ? e.message : String(e) });
+      return 1;
+    } finally {
+      clearTimeout(timer);
+      this.#signingOut = false;
+    }
+  }
+
+  /**
    * Trash's 30 days are over, as AppStore's index has it: deletes this LiveWorker for good if they are here too, at
    * `now`. Otherwise it stays, and the answer is since when it is in Trash (null: it isn't, and a restore that stopped
    * halfway is finished), for the index to put right.
@@ -1081,14 +1161,27 @@ export class AppRunner extends DurableObject<Env> {
     return undefined;
   }
 
+  /** Its owner's account is deleted (operator.ts): it goes for good now, in Trash or not. Answers how many of its sign-ins (env.alto.oauth) their provider didn't end. */
+  async platformPurgeOf(owner: string): Promise<number> {
+    await this.#notRestoring();
+    const meta = this.#meta();
+    if (!meta) return 0;
+    if (meta.owner !== owner) throw new Error("This file is someone else's: it wasn't deleted.");
+    // As if in Trash from here on: nobody on it writes while the rest goes.
+    return this.#purge({ ...meta, deleted: meta.deleted ?? Date.now() }, true);
+  }
+
   /**
    * Deletes this LiveWorker and its data for good. Its caller checked that it may, with nothing awaited since: the mark
-   * is written before anything else, so no restore gets in while the rest goes.
+   * is written before anything else, so no restore gets in while the rest goes. `whole`: it throws, and the file is still there,
+   * when its attachments can't go.
    */
-  async #purge(meta: Meta) {
+  async #purge(meta: Meta, whole = false): Promise<number> {
     this.#kv.put("meta", { ...meta, purging: true } satisfies Meta);
     // A copy being made ends first, so none is left behind.
     while (this.#copying) await this.#copyingNow();
+    // Its sign-ins end at their providers, while its app can still say which they are.
+    const notEnded = meta.forking ? 0 : await this.#signOutAll();
     // Invites of a file trashed before Trash ended them.
     await this.#endAllInvites(meta);
     // The connections added for it go with it: each adder's account forgets its key or ends its sign-in.
@@ -1101,7 +1194,11 @@ export class AppRunner extends DurableObject<Env> {
       await this.#blobs()
         .then((b) => b.idle())
         .then(async () => deleteAllUnder(this.env.BLOBS, await this.#blobPrefix()))
-        .catch((e) => log("blobs-clear-error", { message: e instanceof Error ? e.message : String(e) }));
+        .catch((e) => {
+          log("blobs-clear-error", { message: e instanceof Error ? e.message : String(e) });
+          // Nothing else would find them again: the file stays, to be deleted again.
+          if (whole) throw new Error("Its attachments couldn't be deleted.");
+        });
     this.#blobStore = undefined;
     this.#deleteFacet("app");
     for (const c of this.#copies()) this.#deleteFacet(copyFacet(c.id));
@@ -1109,6 +1206,7 @@ export class AppRunner extends DurableObject<Env> {
     this.#dropSpool(this.#kv.get<string>("exporting"));
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
+    return notEnded;
   }
 
   // --- Taking the file back to an earlier moment, by whoever runs the cloud: restore.ts's RestoreEntry alone calls these
@@ -2060,6 +2158,7 @@ export class AppRunner extends DurableObject<Env> {
    * that can't be made, or is cut off COPY_TRIES times ("copy-tries"), doesn't hold the update back.
    */
   #dataFirst(running: Deployed): Promise<void> | undefined {
+    if (this.#signingOut) return undefined;
     // Nothing is being copied now (#facet): what one that was cut off left goes.
     this.#deleteGoneCopies();
     const ran = this.#kv.get<Ran>("ran");
@@ -2219,11 +2318,14 @@ export class AppRunner extends DurableObject<Env> {
     throw new BuildRefused(held);
   }
 
+  /** The file is being deleted for good, and its sign-ins are ending (#signOutAll): the one time its facet starts from Trash. */
+  #signingOut = false;
+
   /** The file and its build when app code may run for it: it is here, not in Trash, and not a fork still being copied. */
   #mayRun(): { meta: Meta; running: Deployed } {
     const meta = this.#meta();
     const running = this.#running();
-    if (!meta || meta.deleted !== undefined || meta.forking || !running) throw new FileGone();
+    if (!meta || (meta.deleted !== undefined && !this.#signingOut) || meta.forking || !running) throw new FileGone();
     return { meta, running };
   }
 

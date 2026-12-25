@@ -33,7 +33,7 @@
 // Each run is a line of logs/runs.jsonl (its phases' times) and a line of logs/runner.log; its whole output is
 // logs/runs/<sha>.log, and a commit's later runs <sha>-2.log and on, so a failed run's stays. A failed
 // deploy's line says "deploy failed", and one that is live unchecked "deploy unchecked": nomOS's error sources read both from the Mac.
-// GET / is the runner's state and last runs; POST /kick deploys main now (even when deployed already, with the pre-push hook's header); GET /main is
+// GET / is the runner's state and last runs, and which of its own files aren't main's (`outdated`); POST /kick deploys main now (even when deployed already, with the pre-push hook's header); GET /main is
 // main's head on GitHub (scripts/deploy.mjs asks it); POST /prepush with a sha is the pre-push hook's.
 import { spawn } from "node:child_process";
 import { createHash, createHmac, createSign, timingSafeEqual } from "node:crypto";
@@ -99,6 +99,24 @@ const saveState = (s) => {
   renameSync(`${STATE_FILE}.tmp`, STATE_FILE);
 };
 let state = readState();
+
+/**
+ * This folder as this runner was installed from it (install.sh, the Dockerfile's /app/installed): each file's git blob
+ * id. A file main has otherwise is one install.sh hasn't put live: GET / names it, and watch.mjs says so after an hour.
+ */
+const OWN = Object.fromEntries(
+  readdirSync("/app/installed", { withFileTypes: true })
+    .filter((f) => f.isFile() && f.name !== "README.md")
+    .map(({ name }) => {
+      const bytes = readFileSync(join("/app/installed", name));
+      return [name, createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex")];
+    }),
+);
+/** The files of this folder that differ from the last deployed main's, by name; none before a deploy has read main's. */
+const outdated = () => {
+  const main = state.runnerFiles;
+  return main ? [...new Set([...Object.keys(main), ...Object.keys(OWN)])].filter((name) => main[name] !== OWN[name]).sort() : [];
+};
 
 // logs-begin
 // The logs folder is a volume now, root's (compose.yaml; the logs service mirrors it to the Mac), so builder can't write
@@ -675,7 +693,9 @@ async function deploy(reasons) {
       return;
     }
 
-    state = { ...state, deployed: sha, failed: undefined, cli: deployedCli() };
+    const tree = await run("git", ["ls-tree", "HEAD", "infra/deploy-runner/"], { as: "deployer", cwd: TREES.deployer.tree, quiet: true });
+    const files = [...tree.text.matchAll(/^\d+ blob ([0-9a-f]{40})\tinfra\/deploy-runner\/(.+)$/gm)].filter(([, , name]) => name !== "README.md").map(([, id, name]) => [name, id]);
+    state = { ...state, deployed: sha, failed: undefined, cli: deployedCli(), ...(files.length && { runnerFiles: Object.fromEntries(files) }) };
     saveState(state);
     const liveAt = Date.now();
     // The push of this sha, when its event came: GitHub's pushed_at is whole seconds, so push to live is ±1 s.
@@ -850,7 +870,7 @@ const server = createServer((req, res) => {
     res.writeHead(code, { "content-type": "application/json" });
     res.end(body === undefined ? "" : JSON.stringify(body, null, 2));
   };
-  if (req.method === "GET" && req.url === "/") return reply(200, { deployed: state.deployed, running: current ?? false, queued: dirty, relay: RELAY ?? null, recent });
+  if (req.method === "GET" && req.url === "/") return reply(200, { deployed: state.deployed, running: current ?? false, queued: dirty, relay: RELAY ?? null, outdated: outdated(), recent });
   if (req.method === "GET" && req.url === "/main") {
     remoteHead().then(
       (sha) => (res.writeHead(200, { "content-type": "text/plain" }), res.end(sha)),
