@@ -2,7 +2,8 @@
 // shell's alto-host/v1 wire: its own sign-in (signin.ts), the builds it keeps (bundles.ts), and each LiveWorker file,
 // which runs in a Pinboard instance with a walled box of its own (files.ts).
 import { randomBytes } from "node:crypto";
-import { rm } from "node:fs/promises";
+import { readdir, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { createWorker } from "@assistant-ui/pinboard";
 import { SandboxError } from "@assistant-ui/pinboard/sandbox";
 import { Hono } from "hono";
@@ -13,6 +14,7 @@ import { createAppTokens } from "./dbat.ts";
 import { b64url, replayStore } from "./dpop.ts";
 import { systemLookup, type Lookup } from "./egress.ts";
 import { AGENT_HEADER, CAPACITY_REFUSAL, DEFAULT_STORAGE_MB, REFUSAL_HEADER, armSchedules, boxDir, fileObject, hostDir, type ActiveFile, type BoxLimits } from "./files.ts";
+import { copyDir, dropCopy } from "./history.ts";
 import {
   APP_HEADER,
   BLOB_LIMITS,
@@ -25,6 +27,7 @@ import {
   appPreflight,
   cliUrlApp,
   directAppOrigin,
+  historyCaller,
   hostOrigin,
   parseDid,
   parseHostLiveWorkerId,
@@ -33,6 +36,7 @@ import {
   releaseLess,
   releaseOf,
   shellOnlyCall,
+  shownCopy,
   withAppCors,
   type DbatClaims,
 } from "./kit.ts";
@@ -80,6 +84,8 @@ const LOG_MS = 5 * 60_000;
 const WAKES_AT_ONCE = 4;
 const CLASS_RE = /^[A-Z][A-Za-z0-9_]{0,63}$/;
 const INTERNAL = "http://altod.internal/file";
+/** How often copies whose days are over are looked for (history.ts), in files nobody opens too. */
+const DROP_COPIES_MS = 24 * 3600_000;
 /** The door for an app's own calls, with its app token (the spec: `/api/cloud/app/v1/…` on every host). */
 const APP_API = "/api/cloud/app/v1";
 /** The door for an agent's calls to a file, with its login's app token: the address Alto's CLI gives a file on any host. */
@@ -179,6 +185,25 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
       log(`could not finish deleting ${id}: ${String(e)}`);
     }
   }
+  // Copies of files past their days, and at the start, before any file is open, folders no list names (a copy cut off).
+  // One that can't be deleted keeps none of the others: the next start tries it again.
+  const deleteCopy = (file: string, copy: string) =>
+    dropCopy(copyDir(hostDir(dataDir, file), copy)).catch((e: unknown) => log(`could not delete an old copy of ${file}: ${String(e)}`));
+  async function dropCopies() {
+    for (const c of store.dropCopies(now())) await deleteCopy(c.file, c.id);
+  }
+  try {
+    await dropCopies();
+    for (const { id } of store.files()) {
+      const kept = new Set(store.copies(id).map((c) => c.id));
+      for (const name of await readdir(join(hostDir(dataDir, id), "copies")).catch(() => [])) if (!kept.has(name)) await deleteCopy(id, name);
+    }
+  } catch (e) {
+    log(`could not delete old copies: ${String(e)}`);
+  }
+  const dropping = setInterval(() => void dropCopies().catch((e: unknown) => log(`could not delete old copies: ${String(e)}`)), DROP_COPIES_MS);
+  dropping.unref();
+  startup.defer(() => clearInterval(dropping));
   const sessions = createSessions({ store, now });
   const appTokens = await createAppTokens({ store, origin, sessions, lookup: options.lookup ?? systemLookup, now });
   // Each app's page origins, as its tokens named them at the door: kept while this process runs, and learned again
@@ -418,6 +443,27 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
             body: JSON.stringify({ method: body.method, args: Array.isArray(body.args) ? body.args : [] }),
           });
           return fromBoxes(await callFile(id, call));
+        }
+        case "_history": {
+          const refused = historyCaller(method, !cap, store.build(file.build)?.record);
+          if (refused) return fail(refused.status, refused.code, refused.message);
+          if (method === "GET") return json({ copies: store.copies(id).map(shownCopy) });
+          const bytes = await readBytes(request, RPC_BYTES);
+          let restore: unknown;
+          try {
+            restore = bytes && (JSON.parse(new TextDecoder().decode(bytes)) as { restore?: unknown } | null)?.restore;
+          } catch {
+            restore = undefined;
+          }
+          if (typeof restore !== "string") return fail(400, "bad-request", "Send { restore: <a copy's id> }.");
+          const call = new Request(`${INTERNAL}/${id}/control/restore`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ restore }),
+          });
+          const res = await callFile(id, call);
+          if (res.ok) log(`restored ${id} to a copy`);
+          return fromBoxes(res);
         }
         case "_delete":
           return fail(405, "method", "POST.");
@@ -725,6 +771,7 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
       },
     },
     async close() {
+      clearInterval(dropping);
       try {
         // Its boxes stop under the handlers that run now; those schedules are tried again at the next start.
         const woken = wakes.stop();

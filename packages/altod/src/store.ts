@@ -5,7 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { altodCommand } from "./commands.ts";
-import { DBAT_TABLES, type DbatSql, type Deployed, type Login } from "./kit.ts";
+import { DBAT_TABLES, keptCopies, type DbatSql, type Deployed, type Login, type Release } from "./kit.ts";
 
 export interface Owner {
   /** The user id LiveWorkers see as `user`: made once, never shown as a name. */
@@ -42,6 +42,20 @@ export interface BuildRow {
   did: string;
   record: Deployed;
   kept: number;
+}
+
+/** A copy of a file's database (history.ts). */
+export interface CopyRow {
+  id: string;
+  file: string;
+  at: number;
+  /** What it was made before. */
+  why: "update" | "restore";
+  /** For an update: the build that was about to run. */
+  to?: Release;
+  /** The build its data last ran on (FileRow.ran). */
+  ran: string;
+  bytes: number;
 }
 
 export interface ReportRow {
@@ -209,6 +223,17 @@ function initializeStore(db: DatabaseSync) {
     CREATE TRIGGER IF NOT EXISTS queue_file_deletion AFTER DELETE ON files BEGIN
       INSERT INTO file_deletions (id, did) VALUES (OLD.id, OLD.did);
     END;
+    CREATE TABLE IF NOT EXISTS copies (id TEXT PRIMARY KEY, file TEXT NOT NULL, at INTEGER NOT NULL, why TEXT NOT NULL, to_release TEXT, ran TEXT NOT NULL, bytes INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS copies_file ON copies (file, at);
+    CREATE TABLE IF NOT EXISTS file_history (file TEXT PRIMARY KEY, kept_ran TEXT);
+    CREATE TABLE IF NOT EXISTS restores (file TEXT PRIMARY KEY, copy TEXT NOT NULL, undo TEXT NOT NULL, marks TEXT NOT NULL);
+    CREATE TRIGGER IF NOT EXISTS forget_restore AFTER DELETE ON files BEGIN
+      DELETE FROM restores WHERE file = OLD.id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS forget_file_history AFTER DELETE ON files BEGIN
+      DELETE FROM copies WHERE file = OLD.id;
+      DELETE FROM file_history WHERE file = OLD.id;
+    END;
     CREATE TABLE IF NOT EXISTS reports (n INTEGER PRIMARY KEY, did TEXT NOT NULL, at INTEGER NOT NULL, code TEXT NOT NULL, message TEXT NOT NULL, route TEXT, count INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, secret TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL);
   `);
@@ -233,6 +258,28 @@ function initializeStore(db: DatabaseSync) {
     record: JSON.parse(r.record as string) as Deployed,
     kept: r.kept as number,
   });
+
+  const copyOf = (r: Row): CopyRow => ({
+    id: r.id as string,
+    file: r.file as string,
+    at: r.at as number,
+    why: r.why as CopyRow["why"],
+    ...(r.to_release ? { to: JSON.parse(r.to_release as string) as Release } : {}),
+    ran: r.ran as string,
+    bytes: r.bytes as number,
+  });
+  const copies = (file: string) => db.prepare("SELECT * FROM copies WHERE file = ? ORDER BY at DESC, rowid DESC").all(file).map(copyOf);
+  const addCopy = (c: CopyRow) => {
+    db.prepare("INSERT INTO copies (id, file, at, why, to_release, ran, bytes) VALUES (?, ?, ?, ?, ?, ?, ?)").run(c.id, c.file, c.at, c.why, c.to ? JSON.stringify(c.to) : null, c.ran, c.bytes);
+  };
+  const history = (file: string) => {
+    const kept = db.prepare("SELECT kept_ran FROM file_history WHERE file = ?").get(file);
+    const r = db.prepare("SELECT copy, undo, marks FROM restores WHERE file = ?").get(file);
+    return {
+      restoring: r && { copy: r.copy as string, undo: r.undo as string, marks: JSON.parse(r.marks as string) as string[] },
+      keptRan: (kept?.kept_ran as string | null | undefined) ?? null,
+    };
+  };
 
   /** What an agent's sign-in keeps under `k`, or undefined once `password` isn't the owner's hash. */
   const agentRecord = <T>(password: string, k: string): T | undefined => {
@@ -473,6 +520,62 @@ function initializeStore(db: DatabaseSync) {
     },
     finishFileDeletion(id: string) {
       db.prepare("DELETE FROM file_deletions WHERE id = ?").run(id);
+    },
+
+    /** A file's copies, newest first (history.ts). */
+    copies,
+    addCopy,
+    /** Takes the copies past what a file keeps off its list (`file`, or every one's), and answers them: their folders go next. */
+    dropCopies(now: number, file?: string): CopyRow[] {
+      const files = file !== undefined ? [file] : db.prepare("SELECT DISTINCT file FROM copies").all().map((r) => r.file as string);
+      const gone = files.flatMap((f) => {
+        const all = copies(f);
+        const { restoring } = history(f);
+        const kept = new Set(keptCopies(all, now, restoring ? [restoring.copy, restoring.undo] : []));
+        return all.filter((c) => !kept.has(c));
+      });
+      for (const c of gone) db.prepare("DELETE FROM copies WHERE id = ?").run(c.id);
+      return gone;
+    },
+    /** `restoring`: the copy a restore under way is putting back, the one of the file as it was before, and the marks of the files either leaves in the box's folder (history.ts marksOf). `keptRan`: the build that ran on the data, once that data is kept in a copy. */
+    history,
+    setKeptRan(file: string, ran: string) {
+      db.prepare("INSERT INTO file_history (file, kept_ran) VALUES (?, ?) ON CONFLICT (file) DO UPDATE SET kept_ran = excluded.kept_ran").run(file, ran);
+    },
+    /**
+     * A new Undo copy goes on the list with the restore, so an interruption can't leave one copy per retry.
+     * A restore already on record names its Undo copy by id.
+     * The file's `ran` is the copy's from here too: should an altod that knows no restores open it half way, older data
+     * has its onUpgrade run, and newer data at worst once more.
+     */
+    beginRestore(file: string, copy: string, undo: string | CopyRow, marks: string[]) {
+      db.exec("BEGIN");
+      try {
+        const known = db
+          .prepare("INSERT INTO restores (file, copy, undo, marks) SELECT file, id, ?, ? FROM copies WHERE file = ? AND id = ? ON CONFLICT (file) DO UPDATE SET copy = excluded.copy, undo = excluded.undo, marks = excluded.marks")
+          .run(typeof undo === "string" ? undo : undo.id, JSON.stringify(marks), file, copy).changes === 1;
+        if (!known) throw new Error("That copy isn't kept any more.");
+        if (typeof undo !== "string") addCopy(undo);
+        db.prepare("UPDATE files SET ran = (SELECT ran FROM copies WHERE id = ?) WHERE id = ?").run(copy, file);
+        db.exec("COMMIT");
+      } catch (e) {
+        if (db.isTransaction) db.exec("ROLLBACK");
+        throw e;
+      }
+    },
+    /** The file's data is the copy's: the next box runs onUpgrade from the build that data last ran on, if that isn't the file's. */
+    finishRestore(c: CopyRow, at: number) {
+      db.exec("BEGIN");
+      try {
+        db.prepare("UPDATE files SET ran = ?, updated = ? WHERE id = ?").run(c.ran, at, c.file);
+        // Data on its way to a newer build is kept as it is already, in the copy it came from.
+        db.prepare("INSERT INTO file_history (file, kept_ran) VALUES (?1, (SELECT ran FROM files WHERE id = ?1 AND ran <> build)) ON CONFLICT (file) DO UPDATE SET kept_ran = excluded.kept_ran").run(c.file);
+        db.prepare("DELETE FROM restores WHERE file = ?").run(c.file);
+        db.exec("COMMIT");
+      } catch (e) {
+        if (db.isTransaction) db.exec("ROLLBACK");
+        throw e;
+      }
     },
 
     addReports(did: string, at: number, reports: ReportRow[]) {

@@ -17,8 +17,9 @@ import { Hono } from "hono";
 import { codePath, keptBuild } from "./bundles.ts";
 import { altodCommand } from "./commands.ts";
 import { boxOutbound, type Lookup } from "./egress.ts";
-import { BOX_PLATFORM, Blobs, NoMethodError, Schedules, boxModules, boxPlatform, boxedLiveWorker, fileBlobObjects, releaseLess, releaseOf, type BoxedLiveWorker, type Deployed, type ScheduleRuntime } from "./kit.ts";
-import { diskFull, type FileRow, type Store } from "./store.ts";
+import { BOX_DATABASE, NoRoom, checkRoom, clearStaged, copyDir, dropCopy, marksOf, stageCopy, swapStaged, takeCopy } from "./history.ts";
+import { BOX_PLATFORM, Blobs, NoMethodError, Schedules, boxModules, boxPlatform, boxedLiveWorker, fileBlobObjects, keepsCopies, releaseLess, releaseOf, shownCopy, type BoxedLiveWorker, type Deployed, type Release, type ScheduleRuntime } from "./kit.ts";
+import { diskFull, type CopyRow, type FileRow, type Store } from "./store.ts";
 import { isPlatformHeader, roleCapOf } from "../../../workers/dashboard/src/lib/cloud-headers.ts";
 
 /** On an agent's call to a file, from server.ts alone (it drops a caller's own): the agent's name. */
@@ -72,8 +73,6 @@ const HOST_DATABASE = "host.sqlite";
 export const REFUSAL_HEADER = "pinned-refusal";
 /** Pinboard's reason when every box slot is taken. */
 export const CAPACITY_REFUSAL = "instance-capacity";
-/** The LiveWorker's storage in its box's folder (box-entry.ts DATABASE). */
-const BOX_DATABASE = "liveworker.sqlite";
 /** The most a file's own SQLite may hold, in MB, unless the owner says otherwise (--storage-mb): the cloud's (workers/cloud/worker.ts LIMITS.storageBytes). */
 export const DEFAULT_STORAGE_MB = 256;
 
@@ -335,9 +334,91 @@ function openFile(o: FilesOptions) {
       pending = undefined;
     };
 
+    // --- History (history.ts). All of it in a turn, with no box running.
+
+    const keepCopy = async (ran: string, before: { update: Release } | { restore: string; marks: string[] }, lastRoom = false): Promise<CopyRow> => {
+      const copy: CopyRow = {
+        id: randomBytes(12).toString("base64url"), file: id, at: o.now(), ran, bytes: 0,
+        ...("update" in before ? { why: "update" as const, to: before.update } : { why: "restore" as const }),
+      };
+      const dir = copyDir(own, copy.id);
+      copy.bytes = await takeCopy(boxDir(o.dataDir, id), dir, lastRoom);
+      try {
+        if ("restore" in before) o.store.beginRestore(id, before.restore, copy, before.marks);
+        else o.store.addCopy(copy);
+      } catch (e) {
+        await dropCopy(dir).catch(() => {});
+        throw e;
+      }
+      return copy;
+    };
+    const dropOldCopies = async () => {
+      try {
+        for (const c of o.store.dropCopies(o.now(), id)) await dropCopy(copyDir(own, c.id));
+      } catch (e) {
+        o.onLog?.(id, `Could not delete old copies (${messageOf(e)}). The next start of altod does.`);
+      }
+    };
+    /** Puts a copy in place of the file's data, and the restore is over. `staged`: it is beside the database already, and on record. */
+    const putBack = async (copyId: string, undo: string, staged: boolean) => {
+      const box = boxDir(o.dataDir, id);
+      const copy = o.store.copies(id).find((c) => c.id === copyId);
+      if (!copy) throw new Error("That copy isn't kept any more.");
+      if (!staged) {
+        await stageCopy(copyDir(own, copy.id), copy.bytes, box);
+        o.store.beginRestore(id, copy.id, undo, await marksOf(box, true));
+      }
+      await swapStaged(box);
+      // An update that failed before was given its room by the size of the data that is gone (updateRoom).
+      db.exec("DELETE FROM update_room");
+      o.store.finishRestore(copy, o.now());
+      seenCommits = commitsOf(boxDb);
+    };
+    /**
+     * Finishes the restore on record, however far it got before. A copy that can't go in leaves the file as it was, from
+     * the copy made of that; false then. Until one of the two is in, the restore stays on record and no box starts.
+     */
+    const goOnRestoring = async (staged = false): Promise<boolean> => {
+      try {
+        if (!staged) await keepWritten();
+        const { copy, undo } = o.store.history(id).restoring!;
+        try {
+          await putBack(copy, undo, staged);
+          return copy !== undo;
+        } catch (e) {
+          if (copy === undo) throw e;
+          o.onLog?.(id, `Could not put a copy back, so the file goes back to how it was before that restore: ${messageOf(e)}`);
+        }
+        await putBack(undo, undo, false);
+        return false;
+      } catch (e) {
+        // Its words may name this machine's folders, and an app's own call can be the one that hears.
+        o.onLog?.(id, `Could not finish a restore: ${messageOf(e)}`);
+        throw new FileError("restore-failed", "A restore of this file couldn't be finished yet; altod's log says why. The next call tries again.", 503);
+      }
+    };
+    /**
+     * An altod from before there were restores may have run between one that was cut off and now, and the file been written
+     * to in it. It is copied then, once, before the restore goes over it: that copy is the file as it was from here on. The
+     * file doesn't open without it, so it may take the last of the disk's room.
+     */
+    const keepWritten = async () => {
+      const { copy, marks } = o.store.history(id).restoring!;
+      const now = await marksOf(boxDir(o.dataDir, id), false);
+      if (now.every((m) => marks.includes(m))) return;
+      const row = file();
+      await keepCopy(row.ran ?? row.build, { restore: copy, marks: now }, true);
+    };
+    /** A restore cut off half way (altod stopped, a disk error) is finished before a box starts on the file. */
+    const finishRestore = async () => {
+      if (o.store.history(id).restoring) await goOnRestoring();
+      // One cut off before it was on record changed nothing, but the copy it brought in still takes disk space.
+      else await clearStaged(boxDir(o.dataDir, id)).catch(() => {});
+    };
+
     /**
      * How big an update to `build` may make the file: the limit and twice the file's size at the first try, so one that
-     * fails and is tried again gets no more, unless the owner raised the limit.
+     * fails and is tried again gets no more, unless the owner raised the limit or restored a copy.
      */
     const updateRoom = (build: string) => {
       const size = statSync(boxDb, { throwIfNoEntry: false })?.size ?? 0;
@@ -356,6 +437,22 @@ function openFile(o: FilesOptions) {
         throw new FileError("build-gone", "This file ran a newer build. Open it from an Alto that runs that build to send it again.", 409);
       }
       const code = await readFile(codePath(o.dataDir, row.build), "utf8");
+      // The file as the build before left it, before this one's constructor and onUpgrade. Once per build that ran: a hook
+      // that throws has written some of its changes when it runs again. A copy that can't be made doesn't hold the update back.
+      // The build before must be one whose files are copied too: what a service gave it is in the file still.
+      if (row.ran && previous && keepsCopies(record) && keepsCopies(previous.record) && o.store.history(id).keptRan !== row.ran) {
+        try {
+          try {
+            await keepCopy(row.ran, { update: releaseOf(record) });
+            await dropOldCopies();
+          } finally {
+            // Made or not: once the hook has run, the file is no longer as the build before left it.
+            o.store.setKeptRan(id, row.ran);
+          }
+        } catch (e) {
+          o.onLog?.(id, `Could not copy this file before its update to ${record.version}: ${messageOf(e)}`);
+        }
+      }
       // An update may copy the whole file and more: refused, it would end half done and keep every call out, deletes included.
       const updating = !!row.ran && row.ran !== row.build;
       const box = await createSandbox({
@@ -444,6 +541,8 @@ function openFile(o: FilesOptions) {
           row = file();
         }
         if (!current) {
+          await finishRestore();
+          row = file();
           // Own the box before recording the upgrade so a failed write leaves it available for retry and shutdown.
           current = await start(row);
           finishUpgrade(row);
@@ -462,6 +561,40 @@ function openFile(o: FilesOptions) {
         if (--calls === 0) wake?.();
       }
     };
+
+    /** Puts a copy in place of the file's data, once the calls in its box have answered; `undo`: the copy of what it was. */
+    const restore = (copyId: string) =>
+      inTurn(async () => {
+        finishUpgrade(file());
+        while (current && !current.dead && calls > 0) {
+          await new Promise<void>((resolve) => (wake = resolve));
+          wake = undefined;
+          file();
+        }
+        await current?.box.stop();
+        current = undefined;
+        await finishRestore();
+        const { ran } = file();
+        const copy = o.store.copies(id).find((c) => c.id === copyId);
+        if (!copy || !ran) throw new FileError("no-copy", "That copy isn't kept any more.", 404);
+        const box = boxDir(o.dataDir, id);
+        let undo: CopyRow;
+        try {
+          // Nothing of the file's goes before the copy is whole beside it, and one of what it is now is made.
+          await checkRoom(box, copy.bytes);
+          await stageCopy(copyDir(own, copy.id), copy.bytes, box);
+          undo = await keepCopy(ran, { restore: copy.id, marks: await marksOf(box, true) });
+        } catch (e) {
+          await clearStaged(box).catch(() => {});
+          o.onLog?.(id, `Could not restore a copy: ${messageOf(e)}`);
+          const why = e instanceof NoRoom ? "This host has too little free disk space to restore that copy." : "Couldn't restore that copy.";
+          throw new FileError("restore-failed", `${why} Nothing was changed.`, 500);
+        }
+        const restored = await goOnRestoring(true);
+        await dropOldCopies();
+        if (!restored) throw new FileError("restore-failed", "Couldn't restore that copy. The file is as it was.", 500);
+        return { restored: shownCopy(copy), undo: shownCopy(undo) };
+      });
 
     const stop = () => {
       // Deletion and shutdown interrupt a drain.
@@ -500,6 +633,14 @@ function openFile(o: FilesOptions) {
         return answer(e, "rpc-error", 400);
       } finally {
         sawCommits();
+      }
+    });
+    app.post("/control/restore", async (c) => {
+      const { restore: copy } = (await c.req.json()) as { restore: string };
+      try {
+        return c.json(await restore(copy));
+      } catch (e) {
+        return answer(e, "restore-failed", 500);
       }
     });
     app.all("/app/*", async (c) => {

@@ -132,6 +132,9 @@ Anything else is refused at `start`, before altod serves.
   New calls wait for the switch and the class's `onUpgrade(from, to)`. Even an older shell then gets the newer
   build. See [Recovering an upgrade](#recovering-an-upgrade) if the switch fails. A file shown inside another app
   is never moved from there: its calls get `409 upgrade-pending` until you open the file itself.
+- **Keeps each file's history.** Before a newer build of an app first runs on a file, and before each restore, altod
+  copies the file's database. In Alto, open Files or Browse and choose Version history… on the file to put a copy back or undo
+  that. See [File history](#file-history).
 - **Hands each app a token of its own** (the spec's "App tokens", with the kit's broker and record). An app's frame
   asks altod's broker page, framed by the shell, for a 10-minute token. It then calls its file at
   `/api/cloud/app/v1/actor/…` itself, so its data never passes through the shell. A token names one app and the origin
@@ -150,7 +153,7 @@ an agent ──/api/cloud/cli/app (its login's token)─▶ ┘
                                          │                                       └─ boxes/Doc-…/  (its SQLite)
                                          ├─ altod.sqlite  (owner, sign-ins, app token record and key, builds, files)
                                          ├─ builds/        (kept signed bundles, their LiveWorker modules)
-                                         └─ host/Doc-…/    (its blobs, sealing key and schedules: never the box's)
+                                         └─ host/Doc-…/    (its blobs, sealing key, schedules and copies: never the box's)
 ```
 
 ### Connect an agent
@@ -186,6 +189,29 @@ finishes recording that build before it reaches the app or upgrades to a newer b
 If the hook throws, the call fails with `upgrade-failed` and the next attempt runs the hook again. The app's writes
 and the host's record are separate commits. If the host stops after an app write but before saving completion in
 `host.sqlite`, or that save itself fails, the hook can run again. Write hooks so repeating a step is safe.
+
+### File history
+
+A copy is the file's `liveworker.sqlite`, with the `-wal` or `-journal` SQLite left beside it, taken while the box is
+stopped and kept in `host/<id>/copies/`. A file keeps all copies of the last 24 hours, then the newest of each day
+for 30 days, at most 1 GB together. The very newest stays whatever its size. altod deletes the rest when it makes a copy,
+when it starts and once a day. Deleting a file deletes its copies.
+
+A restore waits for the calls in the box to answer, stops the box, copies the file as it is now (which is what Undo puts
+back) and then puts the chosen copy in its place. Attachments, the sealing key and schedules stay as they are. The app keeps its
+current build, so data from before an update has `onUpgrade` run on it again. If altod stops halfway, the file's next
+call finishes the restore before the app runs. If the chosen copy can't be read by then, the file goes back to how it was
+before the restore. Should an altod from before file history have run in between, and the file been written to, altod keeps
+a copy of that first. The host records that copy and the restore together, so a retry keeps only one copy of those edits.
+
+An app that works with an outside service has no history here, as in the cloud: one whose manifest lists a host in
+`alto.network` or has `alto.connections`. Its files can hold that service's data or the keys to it, which signing out or
+removing a key must leave nowhere. Forge is also excluded because restoring its database could undo a Git token revocation.
+If the previous build's record is missing, altod skips that copy and opens the file.
+
+A copy is only made if it leaves 1 GB of the disk free (a tenth of a disk under 10 GB), so that copies never take the room
+the apps' own saves need. If one can't be made, an update goes on without it and the log says so, and a restore doesn't start.
+Copies are on the same disk as the file, so they don't replace a backup.
 
 ### Attachment storage and backups
 

@@ -672,6 +672,16 @@ export declare function memoryBlobObjects(): BlobObjects & { names(): string[] }
 /** Blob objects as plain files under `dir` (one folder per actor). Node only. */
 export declare function fileBlobObjects(dir: string): BlobObjects;
 
+// --- A file's history (workers/cloud/history.ts), for a host that says alto_history. Kit 48.
+/** Whether a file is copied before `build` first runs on it and before a restore. Excludes Forge and apps that use outside services. */
+export declare function keepsCopies(build: Pick<Deployed, "did" | "network" | "connections">): boolean;
+/** Why a call to GET or POST _history is refused, or undefined: only the file's owner, from Alto's own page (shellOnlyCall), while the build it runs is one keepsCopies says yes to. */
+export declare function historyCaller(method: string, isOwner: boolean, running?: Pick<Deployed, "did" | "network" | "connections">): { code: string; message: string; status: number } | undefined;
+/** Which of `copies` (newest first) stay at `now`: all of the last 24 hours, then the newest of each day for 30 days, at most 1 GB together (the newest whatever its size). Those in `held` stay whatever the limits say. */
+export declare function keptCopies<T extends { id: string; at: number; bytes: number }>(copies: readonly T[], now: number, held?: readonly string[]): T[];
+/** A copy as the shell reads it. `to`: for an update, the build that was about to run. */
+export declare function shownCopy(copy: { id: string; at: number; why: "update" | "restore"; to?: Release }): { id: string; at: number; why: "update" | "restore"; to?: Release };
+
 /** The DID a signed bundle says it is, not yet verified: what a host finds the app's newest kept build by before verifyDeploy. Kit 17. */
 export declare function signedBundleId(bytes: Uint8Array): string;
 /** Kit 42: the DID the app `from` moved to for good (Alto's committed list, its proof checked against `keys`: the old DID's keys last verified; kit 43: or a did:key's op, signed by that did:key; kit 44: an op names when it was signed, `at`), or undefined. */

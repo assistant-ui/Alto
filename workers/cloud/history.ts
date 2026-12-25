@@ -10,6 +10,9 @@
 // transaction of the file's facet: cut off anywhere, by a deploy or a revert of one, the file is as it was. One may stay
 // open for 30 seconds, which is time for some 10 million rows; a file of more, the most small rows 256 MB hold, can't go back.
 //
+// Another host makes its copies its own way and keeps these rules and calls (the host kit carries them): altod copies the
+// box's SQLite file (packages/altod/src/history.ts).
+//
 // Not for an app that works with an outside service (usesServices: Mail, Calendar, AI Gateway, what reads GitHub). What its
 // files hold is mostly that service's, which has a trash of its own, or the keys to it, and signing out or removing a key
 // must leave none of it here. Forge keeps its own Git tokens in the file, so it is left out too.
@@ -64,14 +67,14 @@ export interface FileCopy {
 }
 
 /** A copy as the owner's page sees it. */
-export const shownCopy = ({ id, at, why, to }: FileCopy) => ({ id, at, why, ...(to ? { to } : {}) });
+export const shownCopy = ({ id, at, why, to }: Pick<FileCopy, "id" | "at" | "why" | "to">) => ({ id, at, why, ...(to ? { to } : {}) });
 
 /**
  * Which of `copies` (newest first) stay at `now`: all of the last 24 hours, then the newest of each day (UTC) for as long as
  * one is kept at all. An app may ship many builds a day, and the newest few of those would be all there is. The very newest
  * stays whatever its size, for Undo to put back. Those in `held` do whatever the limits say: a restore is reading them.
  */
-export function keptCopies(copies: FileCopy[], now: number, held: readonly string[] = []): FileCopy[] {
+export function keptCopies<T extends Pick<FileCopy, "id" | "at" | "bytes">>(copies: readonly T[], now: number, held: readonly string[] = []): T[] {
   const due = copies.filter((c, i) => expiresAt(c.at, copies[i - 1]?.at) > now);
   let bytes = 0;
   const past = due.findIndex((c, i) => (bytes += c.bytes) > COPIES_BYTES && i > 0);
