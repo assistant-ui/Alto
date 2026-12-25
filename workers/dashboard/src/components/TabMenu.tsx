@@ -23,7 +23,7 @@ const run = (work: Promise<unknown>, what: string) => void work.catch((e: unknow
  */
 export function AgentItems({ file, agents, name }: { file: TabFile; agents: FileAgents; name: string }) {
   const { attached, others, hosts } = agents;
-  const setUp = useSetUpWords();
+  const setUp = useSetUpWords(agents.mayAdd);
   return (
     <>
       <MenuSub label="Add agent" icon="robot-01">

@@ -1,7 +1,8 @@
 // Mint's rules (AUI-844): your own app store, a deployments cloud for Alto apps. No Workers imports;
 // workers/cloud/mint.ts is the Durable Object that keeps a store.
 //
-// One app is one identity from its first deploy to production: did:web:<Mint's host>:mint:<store>:<app>. Mint holds
+// One app is one identity from its first deploy to production: did:web:<name>.alto.town:apps:<app>, under its person's
+// public name (town-did.ts), or, in a store from before Dec 22, 2026, did:web:<Mint's host>:mint:<store>:<app>. Mint holds
 // the app's P-384 signing key (made inside its Durable Object, never sent anywhere) and serves its DID document, so
 // the author never handles a key. Every deploy is the same app at another build:
 //
@@ -18,7 +19,6 @@
 import { BundleBuilder, Bundle } from "wbn";
 import { mintDid, SLUG } from "./mint-did";
 import { toMultikey, type PublicKey } from "../dashboard/src/lib/swbn/keys";
-import { readsAsOurs } from "../dashboard/src/lib/our-names";
 import { manifestPath } from "../dashboard/src/lib/swbn/manifest";
 import { pathOfUrl } from "../dashboard/src/lib/swbn/wbn";
 import { platformFields, UPDATES_TYPE, withPlatformFields } from "../dashboard/src/lib/swbn/platform-key.ts";
@@ -30,47 +30,19 @@ export const MAX_DEPLOY_BYTES = 30 * 1024 * 1024;
 /** The note on a deployment (a commit message, "first try"). */
 export const MAX_NOTE = 200;
 
-/** Store names nobody claims, as they are: words that read as the platform's own. A store that has one keeps it. */
-const RESERVED_STORES = new Set([
-  "mint", "store", "apps", "app", "system", "admin", "root", "staff", "team", "support", "help", "security", "settings",
-  "api", "www",
-]);
+/** Builds one person may have Mint sign in a day, and the apps they may have, taken off ones too: a script's flood stops here. */
+export const MAX_DEPLOYS_A_DAY = 50;
+export const MAX_APPS = 100;
 
-/** Well-known names a store under would be taken for: nobody claims one, alone or with a word of GENERIC beside it. */
-const KNOWN = new Set(
-  (
-    "adobe airbnb airtable alibaba amazon amex android anthropic apple asana atlassian aws azure binance bitbucket chase chatgpt chrome " +
-    "claude cloudflare codex coinbase cursor databricks datadog deepmind discord disney docusign dropbox ebay facebook fedex figma firefox " +
-    "gemini github gitlab gmail google hubspot ibm icloud instagram intercom intuit jira kraken linear linkedin mastercard meta metamask " +
-    "microsoft mozilla netflix netlify nike notion nvidia openai oracle outlook paypal perplexity pinterest reddit revolut robinhood " +
-    "salesforce samsung shopify signal slack snapchat sony spotify square stripe supabase telegram tesla tiktok trello twilio twitch " +
-    "twitter uber venmo vercel visa whatsapp wise wordpress yahoo youtube zoom"
-  )
-    .split(" ")
-    .map(fold),
-);
-const GENERIC = new Set(["app", "apps", "account", "accounts", "admin", "billing", "dev", "help", "hq", "inc", "io", "labs", "login", "mint", "pay", "payments", "store", "studio", "support", "team", "the"].map(fold));
-
-/** A name as an eye may take it: 0 for o, and 1, i and l alike. */
-function fold(name: string): string {
-  return name.replaceAll("0", "o").replace(/[1i]/g, "l");
-}
-
-/** Whether `slug` is a well-known name, or one with only generic words around it (stripe, str1pe, s-t-r-i-p-e, stripe-support). */
-function knownIn(slug: string): boolean {
-  const parts = fold(slug).split("-");
-  if (KNOWN.has(parts.join(""))) return true;
-  while (parts.length > 1 && GENERIC.has(parts.at(-1)!)) parts.pop();
-  while (parts.length > 1 && GENERIC.has(parts[0]!)) parts.shift();
-  return KNOWN.has(parts.join(""));
-}
-
-/** Refuses a store name kept back (RESERVED_STORES), one that reads as Alto's (readsAsOurs), or a well-known one (KNOWN). A store that has one keeps it. */
-export function checkClaimable(slug: string): void {
-  if (RESERVED_STORES.has(slug) || readsAsOurs(slug.toLowerCase())) {
-    throw new MintError("reserved", `The store name ${slug} is kept for Alto.`, 409);
+/** A Mint name for an app from its own, "my-canvas" for "My Canvas", that `taken` doesn't have: "my-canvas-2" then. */
+export function appSlug(name: string, taken: (slug: string) => boolean): string {
+  const plain = name.normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  // No Latin letter or digit in it: "app". One that starts with a digit: "app-2048".
+  const base = (/^[a-z]/.test(plain) ? plain : `app-${plain}`).slice(0, 28).replace(/-+$/, "");
+  for (let n = 1; ; n++) {
+    const slug = n === 1 ? base : `${base}-${n}`;
+    if (!taken(slug)) return slug;
   }
-  if (knownIn(slug.toLowerCase())) throw new MintError("reserved", `The store name ${slug} is a well-known name. Pick one of your own.`, 409);
 }
 
 export function checkSlug(kind: "store" | "app", v: unknown): string {
@@ -90,7 +62,7 @@ export class MintError extends Error {
   }
 }
 
-/** Where a store's things live, from Mint's origin (https://appos.assistant-ui.workers.dev). */
+/** Where the things of a store from before alto.town live, from Mint's origin (https://appos.assistant-ui.workers.dev). */
 export function mintUrls(origin: string, store: string, app: string) {
   const host = new URL(origin).host;
   const base = `${origin}/mint/${store}/${app}`;

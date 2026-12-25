@@ -36,7 +36,7 @@ import {
   type HostKey,
   type HostLogin,
 } from "./host-client";
-import { CLOUD, parseLiveWorkerId } from "./model";
+import { CLOUD, SIGN_IN_ENDED, parseLiveWorkerId } from "./model";
 import { altoDesktop } from "../alto-desktop";
 import { ownJar } from "../sign-in";
 
@@ -69,7 +69,7 @@ function keyOf({ url: host, key }: Pick<SavedHost, "url" | "key">): HostKey {
     async prove(method, url, token) {
       const proof = await altoDesktop()?.hostProof?.({ host, method, url, ...(token && { tokenHash: await tokenHash(token) }) });
       // As the host itself refuses a sign-in it no longer takes: "signed-out" is the Alto cloud's word, with its own way back.
-      if (!proof) throw new HostError("invalid_token", `Alto on this computer has no key for ${new URL(host).host} any more. Sign in to it again.`, 401);
+      if (!proof) throw new HostError(SIGN_IN_ENDED, `Alto on this computer has no key for ${new URL(host).host} any more. Sign in to it again.`, 401);
       return proof;
     },
   };
@@ -215,8 +215,8 @@ export async function finishAddHost(search: string): Promise<{ host: SavedHost; 
   const old = saved.hosts.find((h) => h.id === host.id);
   await save({ ...saved, hosts: [...saved.hosts.filter((h) => h.id !== host.id), host] });
   if (old) await revokeHostToken(old.url, old.token, keyOf(old)).catch(() => {});
-  // Only a page of this shell's own: a file's link, or the Library.
-  return { host, ...(typeof pending.then === "string" && /^\/(apps\/|library)/.test(pending.then) && { then: pending.then }) };
+  // Only a page of this shell's own: a file's or an app's link, the Library, an agent session.
+  return { host, ...(typeof pending.then === "string" && /^\/(apps\/|a\/|library|agents)/.test(pending.then) && { then: pending.then }) };
 }
 
 /** Whether a saved host refused this shell's sign-in when last asked for its files. */

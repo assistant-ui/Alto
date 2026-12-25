@@ -20,21 +20,23 @@ export const unpressed = (app: Pick<InstalledApp, "fromLink"> | undefined): bool
 export const addedByPerson = (appId: string): Promise<void> => updateApp(appId, { fromLink: undefined, brought: undefined }, { notify: true, when: (app) => !!(app.fromLink || app.brought) });
 
 /** The person pressed in Alto for the app: opened it from Alto's own pages, joined one of its files or accepted an invite to one. As good as a press in it. */
-export const pressedInAlto = (appId: string): Promise<void> => updateApp(appId, { fromLink: "pressed" }, { when: unpressed });
+export const pressedInAlto = (appId: string, notify = false): Promise<void> => updateApp(appId, { fromLink: "pressed" }, { when: unpressed, notify });
 
 /** When the person last clicked or typed in the shell's own page: that press is the shell's, though the browser counts it for every frame. */
 let shellInput = -Infinity;
 if (typeof window !== "undefined") {
   const heard = () => (shellInput = performance.now());
-  for (const type of ["pointerdown", "pointerup", "touchend", "keydown"]) window.addEventListener(type, heard, { capture: true, passive: true });
+  for (const type of ["pointerdown", "pointerup", "touchend", "click", "keydown"]) window.addEventListener(type, heard, { capture: true, passive: true });
 }
 /** How long a browser counts a press at most (transient activation), and a little more. */
 const ACTIVATION_MS = 5_500;
 const LOOK_MS = 150;
 
-/** Whether `iframe` is the one frame of the page the person can see, so a press in a frame was in it. */
-const alone = (iframe: HTMLIFrameElement) =>
-  [...document.querySelectorAll("iframe")].filter((f) => f.offsetWidth > 0 && f.offsetHeight > 0 && !f.closest("[inert]") && f.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) !== false).every((f) => f === iframe);
+/** The frames of the page the person can see. */
+const shown = () =>
+  [...document.querySelectorAll("iframe")].filter((f) => f.offsetWidth > 0 && f.offsetHeight > 0 && !f.closest("[inert]") && f.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) !== false);
+/** Whether `iframe` is the one of them, so a press in a frame was in it. */
+const alone = (iframe: HTMLIFrameElement) => shown().every((f) => f === iframe);
 
 /**
  * Whether the person's last press was in `iframe`: the page has transient activation, no press of the shell's own can
@@ -73,12 +75,14 @@ export class Press {
 export interface FramePresses {
   /** Told of each message from the frame. */
   hear(event: MessageEvent): void;
-  /** Once a press made just now would be known: at once where the browser says so itself, else after two looks. */
+  /** Once a press made just now would be known: at once where the browser says so itself. */
   settled(): Promise<void>;
   /** The press that still counts, to keep while what it asked for is made ready: none, there was none. */
   now(): Press | undefined;
   /** The last one, however long ago. */
   latest(): Press | undefined;
+  /** The next one. Rejects with `signal`'s reason. */
+  next(signal: AbortSignal): Promise<Press>;
   stop(): void;
 }
 
@@ -91,62 +95,127 @@ export interface FramePresses {
  * it, never make it up. Windows of one app count as one, and a press in an app that a page has inside itself
  * (@alto-os/host) counts for that page too; one Alto shows over it (embeds.ts) is a frame beside it, and doesn't.
  *
- * Where the browser says nothing of the kind (Safari, Firefox): the frame is the only one to be seen, and no press was
- * counting at least once since it was, and since the last one in Alto. In doubt there was none.
+ * Where the browser says nothing of the kind (Safari, Firefox), what Alto's page knows itself does (Watch below): alto:pressed
+ * then only says when to look.
  */
 export function framePresses(iframe: HTMLIFrameElement): FramePresses {
-  const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
   let press: Press | undefined;
-  const pressed = () => {
-    const now = performance.now();
-    if (!press || now - press.began > ONE_PRESS_MS) press = new Press(now);
-    else press.last = now;
+  const waiting = new Set<(press: Press) => void>();
+  /** `at`: when it was seen to count. */
+  const pressed = (at = performance.now()) => {
+    if (press && at - press.began <= ONE_PRESS_MS) return void (press.last = Math.max(press.last, at));
+    press = new Press(at);
+    for (const tell of [...waiting]) tell(press);
   };
-  /** When no press was counting, last; none since the frame is the only one. */
-  let none = -Infinity;
-  let seen = false;
-  const timer = !TELLS_PRESS && activation && setInterval(() => {
-    if (!alone(iframe)) none = -Infinity;
-    // To be safe, not in the first seconds of Alto's page: it never heard a press from before it loaded.
-    else if (!activation.isActive && performance.now() > ACTIVATION_MS) none = performance.now();
-    // Seen twice, to be safe: by then Alto's own listener has heard a press that was in Alto.
-    const maybe = activation.isActive && none > shellInput;
-    if (maybe && seen) pressed();
-    seen = maybe;
-  }, LOOK_MS);
+  const stop = TELLS_PRESS ? undefined : watch(iframe, pressed);
   return {
     // The word is from when the message was sent, and a page can hold its own up by flooding the shell: heard after the
     // press ran out, it would count as another. A press in the frame counts for this page too, and as long.
-    hear: (event) => void (activation?.isActive && (event as MessageEvent & { userActivation?: { isActive: boolean } | null }).userActivation?.isActive === true && pressed()),
-    settled: () => new Promise((resolve) => (timer ? void setTimeout(resolve, 2 * LOOK_MS + 50) : resolve())),
+    hear: (event) => {
+      if (!TELLS_PRESS) return void ((event.data as { type?: unknown } | null)?.type === "alto:pressed" && pressTold());
+      if (activation?.isActive && (event as MessageEvent & { userActivation?: { isActive: boolean } | null }).userActivation?.isActive === true) pressed();
+    },
+    settled: () => new Promise((resolve) => (TELLS_PRESS ? resolve() : void setTimeout(resolve, SOON_MS + LOOK_MS + 50))),
     now: () => (press && performance.now() - press.last <= ACTIVATION_MS ? press : undefined),
     latest: () => press,
-    stop: () => clearInterval(timer || undefined),
+    next: (signal) =>
+      new Promise((resolve, reject) => {
+        const end = () => (waiting.delete(tell), signal.removeEventListener("abort", gone));
+        const tell = (made: Press) => (end(), resolve(made));
+        const gone = () => (end(), reject(signal.reason));
+        if (signal.aborted) return reject(signal.reason);
+        waiting.add(tell);
+        signal.addEventListener("abort", gone);
+      }),
+    stop: () => stop?.(),
   };
 }
 
-/** Settles at the person's next press in `iframe`: one from before this was asked doesn't count. Rejects with `signal`'s reason. */
-export function nextPress(iframe: HTMLIFrameElement, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    let fresh = false;
-    const end = () => (clearInterval(timer), signal.removeEventListener("abort", gone));
-    const gone = () => (end(), reject(signal.reason));
-    const timer = setInterval(() => {
-      if (!pressedIn(iframe)) fresh = true;
-      else if (fresh) (end(), resolve());
-    }, LOOK_MS);
-    if (signal.aborted) gone();
-    else signal.addEventListener("abort", gone);
-  });
+// Watch: where the browser doesn't say which frame was pressed, one look for all apps' frames, not one each. A press
+// counts for a frame only while it is the one to be seen (`sole`), and only if none was counting at least once since it
+// is, and since the last one in Alto (`none`): one made before, in Alto or in a frame gone since, is never its own. In
+// doubt there was none. It looks once a second, faster only until that is known again, and not at all while nobody sees
+// the page.
+const activation = typeof navigator === "undefined" ? undefined : (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
+const SLOW_LOOK_MS = 1000;
+/** A press in a frame may count for this page a moment after the frame told of it. */
+const SOON_MS = 100;
+const watched = new Map<HTMLIFrameElement, (at: number) => void>();
+let sole: HTMLIFrameElement | undefined;
+/** When no press was counting, last. */
+let none = -Infinity;
+let nextLook: ReturnType<typeof setTimeout> | undefined;
+let checking = false;
+let soon: ReturnType<typeof setTimeout> | undefined;
+let toldSince = false;
+
+function watch(iframe: HTMLIFrameElement, pressed: (at: number) => void): () => void {
+  if (!activation) return () => {};
+  if (!watched.size) document.addEventListener("visibilitychange", look);
+  watched.set(iframe, pressed);
+  look();
+  return () => {
+    watched.delete(iframe);
+    // A frame that went may have been in front of another, which its press isn't of.
+    if (watched.size) return look();
+    document.removeEventListener("visibilitychange", look);
+    clearTimeout(nextLook);
+  };
+}
+
+function look(): void {
+  clearTimeout(nextLook);
+  if (!activation || document.visibilityState !== "visible") return;
+  seeSole();
+  if (!activation.isActive) none = performance.now();
+  if (sole) maybePressed(sole);
+  nextLook = setTimeout(look, sole && none <= shellInput ? LOOK_MS : SLOW_LOOK_MS);
+}
+
+function seeSole(): void {
+  const seen = shown();
+  const only = seen.length === 1 ? seen[0] : undefined;
+  if (only === sole) return;
+  sole = only;
+  none = -Infinity;
+}
+
+/** A frame's page told of a press. Which frame doesn't matter: whose it is, only `sole` says. */
+function pressTold(): void {
+  // One that came in front, was pressed and went before the next look isn't the press of the one behind it.
+  seeSole();
+  if (sole && activation?.isActive) return maybePressed(sole);
+  // Not pushed back by the next one, which another app may send all the time: looked again after it.
+  if (soon) return void (toldSince = true);
+  toldSince = false;
+  soon = setTimeout(() => {
+    soon = undefined;
+    if (sole) maybePressed(sole);
+    if (toldSince) pressTold();
+  }, SOON_MS);
+}
+
+/** A press counts now: `iframe`'s, unless it turns out to be Alto's, whose own listener may hear it a moment after it counts. */
+function maybePressed(iframe: HTMLIFrameElement): void {
+  if (checking || sole !== iframe || !activation?.isActive || none <= shellInput) return;
+  checking = true;
+  const heard = shellInput;
+  // The press is of now: a page that floods Alto holds the timer up, and one it had used would come back as another.
+  const at = performance.now();
+  setTimeout(() => {
+    checking = false;
+    seeSole();
+    if (sole === iframe && shellInput === heard) watched.get(iframe)?.(at);
+  }, LOOK_MS);
 }
 
 /**
- * Settles at the person's first press in `iframe`, which runs `app`, or in the app anywhere else (another tab, another
- * window), and keeps it. Rejects with `signal`'s reason.
+ * Settles at the person's first press in the frame of `presses`, which runs `app`, or in the app anywhere else (another
+ * tab, another window; or their yes to Alto's question, sandbox.ts), and keeps it. Rejects with `signal`'s reason.
  */
-export function firstPress(iframe: HTMLIFrameElement, app: Pick<InstalledApp, "id">, signal: AbortSignal): Promise<void> {
+export function firstPress(presses: FramePresses, app: Pick<InstalledApp, "id">, signal: AbortSignal): Promise<void> {
   // Kept first: what waited reads the record.
-  const here = nextPress(iframe, signal).then(() => updateApp(app.id, { fromLink: "pressed" }, { when: unpressed, notify: true }).catch(() => {}));
+  const here = presses.next(signal).then(() => pressedInAlto(app.id, true).catch(() => {}));
   const elsewhere = new Promise<void>((resolve) => {
     const look = () =>
       void getApp(app.id).then((now) => {

@@ -23,6 +23,7 @@
     "client:build": "vite build -c packages/sdk/vite.config.ts && tsc -p packages/sdk/tsconfig.build.json && node scripts/prune-types.mjs packages/sdk",
     "typecheck": "tsc --noEmit && tsc -p packages/cli --noEmit && tsc -p apps/riff && tsc -p apps/harvest/cli && tsc -p apps/bakeoff/runner && tsc -p apps/tracelake/cli && tsc -p apps/mint/cli && pnpm -C packages/altod typecheck",
     "cloud:deploy": "node scripts/deploy-worker.mjs workers/cloud/wrangler.jsonc",
+    "town:deploy": "node scripts/deploy-worker.mjs workers/town/wrangler.jsonc",
     "tracehub:sync": "node apps/tracehub/sync.mjs",
     "app": "node scripts/app.mjs",
     "app:new": "node scripts/app-new.mjs",

@@ -1,6 +1,7 @@
 // Alto for Mac, which runs a person's agents on it, as worker.ts macDownload hands it out: there once a build of it is
 // that Apple has notarized. Until then it is coming soon, and nothing else is offered in its place.
 import { useEffect, useSyncExternalStore } from "react";
+import { HOSTS_CLOSED } from "../../../cloud/agent-sessions";
 import { altoDesktop } from "./alto-desktop";
 
 export interface MacApp {
@@ -45,17 +46,21 @@ const subscribe = (fn: () => void) => {
  */
 export function useMacApp(): MacApp | null | undefined {
   useEffect(() => {
-    ask();
-    document.addEventListener("visibilitychange", ask);
-    return () => document.removeEventListener("visibilitychange", ask);
+    // A listener of this place's own: the page keeps one per function, so a shared one would go with the first place that closes.
+    const again = () => ask();
+    again();
+    document.addEventListener("visibilitychange", again);
+    return () => document.removeEventListener("visibilitychange", again);
   }, []);
   return useSyncExternalStore(subscribe, () => known);
 }
 
 export const COMING_SOON = "Alto for Mac is coming soon";
-/** What someone with no computer to run agents on can do about it; undefined while it's read. */
-export function useSetUpWords(): string | undefined {
+/** What someone with no computer to run agents on can do about it; undefined while it's read. `mayAdd`: they may connect one (agent-sessions.ts readHosts). */
+export function useSetUpWords(mayAdd: boolean | undefined): string | undefined {
   const app = useMacApp();
+  if (mayAdd === undefined) return undefined;
+  if (!mayAdd) return HOSTS_CLOSED;
   if (altoDesktop()) return "Set up this Mac on the Agents page";
   return app === undefined ? undefined : app ? "Set up a Mac on the Agents page" : COMING_SOON;
 }

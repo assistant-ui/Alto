@@ -45,7 +45,8 @@ import { signInUnread, signInUnsure } from "./sign-in-state";
 import { parseGitAddress } from "./src/lib/address";
 import { parseResourcePath } from "../cloud/oauth";
 import { sessionOfPath } from "../cloud/agent-sessions";
-import { OAUTH_FRONT, ipKey } from "../cloud/oauth-routes";
+import { OAUTH_FRONT } from "../cloud/oauth-routes";
+import { ipKey } from "../cloud/ip-key";
 import { GUEST_REPORTS, MAX_REPORTS_BYTES, errorReportLines, reportEvent } from "./src/lib/error-reports";
 import { MEMBERS_ONLY } from "../cloud/auth";
 import { atprotoClientMetadata } from "../cloud/atproto-client";
@@ -89,6 +90,11 @@ interface Env {
   ALTO_APPS_MOVED?: string;
   /** More emails that see the App Store once verified, comma separated (a secret; workers/dashboard/store.ts). */
   STORE_EXTRA_MEMBERS?: string;
+  /**
+   * One more email that uses Alto while it is for members only, and no more than that: not the App Store, never the team's
+   * rights (a secret, set for a check of what a new person sees and removed after it). Anything but one address is nobody.
+   */
+  ALTO_TEST_MEMBERS?: string;
   /** "1": only App Store members load the shell or use the signed-in cloud routes (workers/dashboard/members-only.ts). */
   ALTO_MEMBERS_ONLY?: string;
   /** "1": Alto's Discord gate, using Alto signed in takes being in Alto's Discord (discord-gate.ts, workers/cloud/discord.ts). */
@@ -660,7 +666,7 @@ async function shellFile(request: Request, env: Env, ctx: Ctx): Promise<Response
   const { session, setCookies, refused = false, resolvedWithoutWebSession = false, unread: unknown = false } = signInReady(env) ? await sessionOf(request, env, ctx) : { session: null, setCookies: [] };
   // A sign-in that couldn't be renewed now (accounts unreachable) isn't a sign-out.
   const unsureSession = unknown || (signInReady(env) && signInUnsure({ session, refused, resolvedWithoutWebSession, hasTokenCookie: hasTokenCookie(request, names(request, env)) }));
-  const members = membersOnly(env) ? refusal(request, session, env.STORE_EXTRA_MEMBERS, isPageLoad(request)) : null;
+  const members = membersOnly(env) ? refusal(request, session, extraMembers(env), isPageLoad(request)) : null;
   // The Discord gate (discord-gate.ts): for someone signed in, and at a link to a cloud file, for someone signed out too.
   const gate = members ? null : session ? await discordRefusal(request, session, env, env.CLOUD, isPageLoad(request)) : read && isPageLoad(request) && !unsureSession ? sharedFilePage(request, env) : null;
   const no = members ?? gate;
@@ -871,7 +877,7 @@ async function cloud(request: Request, env: Env, ctx: Ctx, extra: Record<string,
   // Reading them, that is: a person's upload of one takes their sign-in, and so the gates.
   const open = (url.pathname.startsWith("/api/cloud/bundles/") && !write) || url.pathname === "/api/cloud/did-moves" || /^\/api\/cloud\/recovery-log(\/|$)/.test(url.pathname);
   if (unknown && !open) return withCookies(unread(), setCookies);
-  const no = membersOnly(env) && !open ? refusal(request, session, env.STORE_EXTRA_MEMBERS, false) : null;
+  const no = membersOnly(env) && !open ? refusal(request, session, extraMembers(env), false) : null;
   if (no) {
     if (session) noteRefusedSignIn(request, session, env, ctx);
     return withCookies(no, setCookies);
@@ -924,7 +930,7 @@ async function hook(request: Request, env: Env): Promise<Response> {
  * Discord (workers/cloud/discord.ts DISCORD_GATE).
  */
 const gateHeaders = (env: Env): Record<string, string> => ({
-  ...(membersOnly(env) ? { [MEMBERS_ONLY]: env.STORE_EXTRA_MEMBERS ?? "" } : {}),
+  ...(membersOnly(env) ? { [MEMBERS_ONLY]: extraMembers(env) ?? "" } : {}),
   ...(discordGateOn(env) ? { [DISCORD_GATE]: "1" } : {}),
 });
 
@@ -1178,8 +1184,8 @@ function hasTokenCookie(request: Request, n: TokenNames): boolean {
 const dbatSession = (s: { accessToken: string; principal: { sessionId?: string | null } } | null) =>
   s?.principal.sessionId ? { accessToken: s.accessToken, sid: s.principal.sessionId } : null;
 
-/** Members-only's extra members, for the cloud's own check of a sign-in; undefined when anyone may sign in. */
-const extraMembers = (env: Env) => (membersOnly(env) ? (env.STORE_EXTRA_MEMBERS ?? "") : undefined);
+/** Members-only's extra members, the test one too, for the cloud's own check of a sign-in as well; undefined when anyone may sign in. */
+const extraMembers = (env: Env) => (membersOnly(env) ? [env.STORE_EXTRA_MEMBERS, /^[^\s,]+@[^\s,]+$/.exec(env.ALTO_TEST_MEMBERS?.trim() ?? "")?.[0]].filter(Boolean).join(",") : undefined);
 
 /** DBAT's routes (dbat.ts), with this request's sign-in and the cloud's record. */
 function dbatDeps(request: Request, env: Env, ctx: Ctx, cloud: DbatCloud): DbatDeps {
@@ -1191,7 +1197,7 @@ function dbatDeps(request: Request, env: Env, ctx: Ctx, cloud: DbatCloud): DbatD
       if (!signInReady(env)) return { session: null, setCookies: [] };
       const { session, setCookies, refused, resolvedWithoutWebSession } = await sessionOf(request, env, ctx);
       // Signed out is no refusal here: the sign-in page sends them to sign in.
-      const no = (membersOnly(env) && session ? refusal(request, session, env.STORE_EXTRA_MEMBERS, isPageLoad(request)) : null) ?? (await discordRefusal(request, session, env, env.CLOUD, isPageLoad(request)));
+      const no = (membersOnly(env) && session ? refusal(request, session, extraMembers(env), isPageLoad(request)) : null) ?? (await discordRefusal(request, session, env, env.CLOUD, isPageLoad(request)));
       // No session, yet sign-in cookies that accounts didn't refuse: it couldn't be renewed now, not signed out.
       const unsure = signInUnsure({ session, refused, resolvedWithoutWebSession, hasTokenCookie: hasTokenCookie(request, names(request, env)) });
       return { session: no ? null : dbatSession(session), setCookies, refusal: no, ...(unsure ? { unsure: true } : {}) };

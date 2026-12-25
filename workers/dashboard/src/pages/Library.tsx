@@ -24,7 +24,7 @@ import { listDevApps, onDevAppsChanged, promotedApp, type DevAppSummary } from "
 import { SKILLS, type Skill } from "../lib/dev-skills";
 import { DEVICE, fileLocation, hostLabel, openHomeFile, unlisted, type FileTree, type HomeFile, type HostFolder } from "../lib/files";
 import { CLOUD } from "../lib/live-workers/model";
-import { signedOutOf, signInAgain } from "../lib/live-workers/saved-hosts";
+import { signInAgain } from "../lib/live-workers/saved-hosts";
 import { useRemovals } from "../lib/remove-app";
 import { CHAT_ENTRY, slotKeys, standInKeys } from "../lib/public-apps";
 import { listRepoApps, runRepoApp, type RepoApp } from "../lib/repo-apps";
@@ -481,7 +481,7 @@ const Problem = ({ text }: { text: string }) => (
 /** What isn't listed and why, with the way back in to a host that signed this Alto out: one at a time, as each is a trip to its page. */
 function Unlisted({ tree }: { tree: FileTree | undefined }) {
   const missing = unlisted(tree);
-  const signedOut = hostsThat(tree, "unreachable").find(signedOutOf);
+  const [signedOut] = hostsThat(tree, "signed-out");
   return (
     <>
       {missing && <Problem text={`Some files aren't shown: ${missing}`} />}

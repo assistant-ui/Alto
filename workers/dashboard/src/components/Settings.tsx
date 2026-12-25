@@ -51,6 +51,8 @@ import { Icon } from "./Icon";
 import { DEVICE_PUSH_TEXT, PUSH_READY, loadCloudPush, loadPushDevices, removePushDevice, thisPushDeviceId, turnOffPush, turnOnPush, useDevicePush } from "../lib/push";
 import type { PushDeviceSummary } from "../../../cloud/push";
 import { ghostButton } from "./Button";
+import { SignInAgain } from "./SignInAgain";
+import { SESSION_APP } from "../lib/agent-sessions";
 import { ConfirmDialog } from "./HomeSheets";
 import { panelHandle, settingsAside, settingsDialog, settingsHead, settingsHint, settingsLead, settingsSaved, switchToggle } from "./looks";
 
@@ -718,7 +720,7 @@ function ConnectionsSection() {
   }, []);
   if (!signedIn || custom.length + shared.length === 0) return null;
   const me = account.user.id;
-  const appName = (did: string) => (did === "agent-session" ? "your agent sessions" : (apps.find((a) => a.bundleId === did)?.name ?? "an app no longer installed"));
+  const appName = (did: string) => (did === SESSION_APP ? "your agent sessions" : (apps.find((a) => a.bundleId === did)?.name ?? "an app no longer installed"));
   const remove = (id: string) => void removeConnection(id).then(() => setError(undefined), (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   const how = { key: "a key", oauth: "a sign-in", none: "no key" } as const;
   return (
@@ -729,6 +731,11 @@ function ConnectionsSection() {
         <div key={c.id} className={settingsRow}>
           <span>
             {c.label} <span className={settingsRowHint}>{new URL(c.url).hostname}, {how[c.auth]}, for {appName(c.app)}</span>
+            {c.signedOut && (
+              <span className={`${settingsRowHint} block`}>
+                {c.app === SESSION_APP ? <SignInAgain over connection={c.id} before={`You're signed out of ${c.label}.`} after="Signed in again." onDone={() => void loadCloudConnections(true)} /> : `You're signed out of ${c.label}. Add it again in ${appName(c.app)}.`}
+              </span>
+            )}
             {(c.uses || c.former) && <span className="settings-hint [.settings-head>&]:col-span-full [.settings_.settings-head_&]:max-w-[64ch] [.settings_.settings-head_&]:mt-0.5 [.settings_.settings-head_&]:mx-0 [.settings_.settings-head_&]:mb-0 [.settings_.settings-head_&]:text-pretty [.settings-pane_.settings-row+&]:-mt-2 [.settings-pane_.settings-row+&]:mx-0 [.settings-pane_.settings-row+&]:mb-3 [.settings-pane_.settings-key_&]:-mt-2 [.settings-pane_.settings-key_&]:mx-0 [.settings-pane_.settings-key_&]:mb-3 [.settings-pane_&]:block [.settings-pane_.settings-row>span>&]:mt-0.5 [.settings-pane_.settings-row>span>&]:mx-0 [.settings-pane_.settings-row>span>&]:mb-0 [.settings-pane_section_section>h3+&]:mt-0.5 [.settings-pane_section_section>h3+&]:mx-0 [.settings-pane_section_section>h3+&]:mb-3 text-muted-foreground text-body leading-body [.settings-key_&]:mt-0.5 [.grant-list_&]:m-0 [.accounts-empty_&]:mt-1 [.accounts-empty_&]:mx-0 [.accounts-empty_&]:mb-0 [.about_&]:text-muted-foreground [.about_&]:text-[length:inherit] [.about_&]:leading-[inherit] connection-uses block [&.connection-uses.connection-uses]:mt-0.5 [&.connection-uses.connection-uses]:mx-0 [&.connection-uses.connection-uses]:mb-0">Used through its file by {usesLine(c, me)}</span>}
           </span>
           <button type="button" className={ghostButton} onClick={() => remove(c.id)}>

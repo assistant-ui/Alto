@@ -17,9 +17,11 @@ import { answerOwnerPrompt, type OwnerPrompt } from "../lib/owner-prompts";
 import { answerDeletePrompt, type DeletePrompt } from "../lib/delete-question";
 import { hostInSentence } from "../lib/files";
 import { answerHomePrompt, type HomePrompt, type WithoutQuestion } from "../lib/home-question";
+import { signInAgain } from "../lib/live-workers/saved-hosts";
 import { answerAddPrompt, type AddPrompt } from "../lib/add-question";
 import { answerUrlInstallPrompt, type UrlInstallPrompt } from "../lib/install-question";
 import { answerNetworkPrompt, promptLayerMounted, type NetworkUpdatePrompt } from "../lib/network-question";
+import { answerPressPrompt, type PressPrompt } from "../lib/press-question";
 import { onAnyPrompt, shownPrompt, shownValue, type PromptKind } from "../lib/prompt-kinds";
 import { addWithKey, addWithSignIn, answerConnectionPrompt, type ConnectionPrompt } from "../lib/connections-account";
 import { gb } from "../../../cloud/blobs";
@@ -34,7 +36,7 @@ import { errorLine, noticeLine } from "./looks";
 import { answerAgentAttachPrompt, answerAgentStartPrompt, lastPick, type AgentAttachPrompt, type AgentStartPrompt } from "../lib/agent-start";
 import { useSetUpWords } from "../lib/mac-app";
 import { appOn, appsOn, cantStart, PROVIDER_NAMES } from "../../../cloud/agent-sessions";
-import { listHosts, newFolderIn, type AgentbaseHostView } from "../lib/agent-sessions";
+import { newFolderIn, readHosts, type AgentbaseHostView } from "../lib/agent-sessions";
 
 const installAddress = "install-address block my-2 mx-0 py-2 px-2.5 border border-border rounded-sm not-italic font-normal text-caption leading-[1.5] font-mono wrap-anywhere whitespace-pre-wrap max-h-[8em] overflow-y-auto";
 
@@ -80,6 +82,10 @@ function ShownDialog({ kind, value }: { kind: PromptKind; value: object }) {
     case "home": {
       const p = value as HomePrompt;
       return p.other === undefined ? <WithoutHostDialog key={p.id} prompt={p} /> : <OtherFileDialog key={p.id} prompt={p} />;
+    }
+    case "press": {
+      const p = value as PressPrompt;
+      return <PressDialog key={p.id} prompt={p} />;
     }
     case "add": {
       const p = value as AddPrompt;
@@ -363,11 +369,14 @@ const hostList = (hosts: string[], type: "conjunction" | "disjunction") => new I
  * goes by itself once the file is found. Escape or Not now: the app isn't opened.
  */
 function WithoutHostDialog({ prompt }: { prompt: Extract<HomePrompt, { question: WithoutQuestion }> }) {
-  const [{ missing, without, there }, setQuestion] = useState(prompt.question);
+  const [{ missing, signedOut, without, there }, setQuestion] = useState(prompt.question);
   const [looking, setLooking] = useState(true);
   const shown = useRef(true);
+  const [error, setError] = useState<string>();
   const one = missing.length === 1;
   const names = missing.map(hostInSentence);
+  /** The host to sign in to again, once no other is being asked. */
+  const out = looking ? undefined : signedOut[0];
   /** Follows the hosts being asked: the question changes as they answer, and goes when there is nothing to ask. */
   const look = async (again: boolean) => {
     setLooking(true);
@@ -385,21 +394,46 @@ function WithoutHostDialog({ prompt }: { prompt: Extract<HomePrompt, { question:
     return () => void (shown.current = false);
   }, []);
   return (
-    <Dialog onClose={() => answerHomePrompt(prompt.id, undefined)} heading={looking ? `Looking for your ${prompt.app.name} file` : `${hostList(names, "conjunction").replace(/^the /, "The ")} ${one ? "is" : "are"} out of reach`} icon={<AppIcon name={prompt.app.name} icon={prompt.app.icon} appKey={prompt.app.key} />}>
+    <Dialog
+      onClose={() => answerHomePrompt(prompt.id, undefined)}
+      heading={
+        looking
+          ? `Looking for your ${prompt.app.name} file`
+          : // One question at a time: once signed in again, the app asks about the others.
+            out
+            ? `You're signed out of ${hostList(signedOut.map(hostInSentence), "conjunction")}`
+            : `${hostList(names, "conjunction").replace(/^the /, "The ")} ${one ? "is" : "are"} out of reach`
+      }
+      icon={<AppIcon name={prompt.app.name} icon={prompt.app.icon} appKey={prompt.app.key} />}
+    >
       <p className={noticeLine}>
-        {looking ? `It may be on ${hostList(names, "disjunction")}. No answer yet.` : `Your ${prompt.app.name} file may be on ${one ? "it" : "one of them"}.`} {there ? `There is also one on ${there}. ` : ""}Go on without {one ? names[0] : "them"}, and Alto tells you if {one ? "it has" : "they have"} one when {one ? "it's" : "they're"} back. You keep both.
+        {out ? (
+          `Your ${prompt.app.name} file may be ${one ? "there" : "on one of them"}. ${there ? `There is also one on ${there}, and you keep both.` : "If you start a new one now, you keep both."}`
+        ) : (
+          <>
+            {looking ? `It may be on ${hostList(names, "disjunction")}. No answer yet.` : `Your ${prompt.app.name} file may be on ${one ? "it" : "one of them"}.`} {there ? `There is also one on ${there}. ` : ""}Go on without {one ? names[0] : "them"}, and Alto tells you if {one ? "it has" : "they have"} one when {one ? "it's" : "they're"} back. You keep both.
+          </>
+        )}
       </p>
       <div className={dialogActions}>
         <button type="button" className="ghost" onClick={() => answerHomePrompt(prompt.id, undefined)}>
           Not now
         </button>
-        <button type="button" className="ghost" autoFocus disabled={looking} onClick={() => void look(true)}>
-          {looking ? "Looking…" : "Try again"}
-        </button>
-        <button type="button" onClick={() => answerHomePrompt(prompt.id, "without")}>
+        {!out && (
+          <button type="button" className="ghost" autoFocus disabled={looking} onClick={() => void look(true)}>
+            {looking ? "Looking…" : "Try again"}
+          </button>
+        )}
+        <button type="button" className={out && "ghost"} onClick={() => answerHomePrompt(prompt.id, "without")}>
           {without}
         </button>
+        {out && (
+          <button type="button" autoFocus onClick={() => void signInAgain(out, `/a/${prompt.app.bundleId}`).catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))}>
+            Sign in again
+          </button>
+        )}
       </div>
+      {error && <p className={noticeLine} role="alert">{error}</p>}
     </Dialog>
   );
 }
@@ -577,6 +611,30 @@ function AddDialog({ prompt }: { prompt: AddPrompt }) {
   );
 }
 
+/** "Start Snake?": Alto couldn't tell that the person pressed in the app (press-question.ts). Escape or Not now: nothing happens. */
+function PressDialog({ prompt }: { prompt: PressPrompt }) {
+  const answered = useRef(false);
+  const armed = useArmed();
+  const answer = (yes: boolean) => {
+    if (answered.current) return;
+    answered.current = true;
+    answerPressPrompt(prompt.id, yes);
+  };
+  return (
+    <Dialog onClose={() => answer(false)} heading={prompt.ask.heading} icon={<AppIcon name={prompt.name} icon={prompt.icon} appKey={prompt.appKey} />} description={<p>{prompt.by}</p>}>
+      <p className={noticeLine}>{prompt.ask.text}</p>
+      <div className={dialogActions}>
+        <button type="button" className="ghost" autoFocus onClick={() => answer(false)}>
+          Not now
+        </button>
+        <button type="button" disabled={!armed} onClick={() => answer(true)}>
+          {prompt.ask.yes}
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
 /**
  * "Mail wants to sign you in": an app sends the tab to its file's host's sign-in start (liveWorker.oauth), with the file
  * the sign-in is for, on its host. Continue's click takes the tab there; Escape or Cancel: it stays.
@@ -716,6 +774,7 @@ function AgentStartDialog({ prompt }: { prompt: AgentStartPrompt }) {
   const answered = useRef(false);
   const armed = useArmed();
   const [hosts, setHosts] = useState<AgentbaseHostView[]>();
+  const [mayAdd, setMayAdd] = useState<boolean>();
   const [host, setHost] = useState<string>();
   const [folder, setFolder] = useState(() => lastPick().folder ?? "");
   const [provider, setProvider] = useState(prompt.provider);
@@ -724,9 +783,10 @@ function AgentStartDialog({ prompt }: { prompt: AgentStartPrompt }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   useEffect(() => {
-    listHosts().then(
-      (all) => {
+    readHosts().then(
+      ({ hosts: all, mayAdd }) => {
         setHosts(all);
+        setMayAdd(mayAdd);
         const online = all.filter((h) => h.online);
         const last = lastPick().host;
         setHost(online.find((h) => h.id === last)?.id ?? online[0]?.id);
@@ -741,7 +801,7 @@ function AgentStartDialog({ prompt }: { prompt: AgentStartPrompt }) {
     answered.current = true;
     answerAgentStartPrompt(id, session);
   };
-  const setUp = useSetUpWords();
+  const setUp = useSetUpWords(mayAdd);
   const online = hosts?.filter((h) => h.online) ?? [];
   const picked = online.find((h) => h.id === host);
   /** An older one would start the agent on another model than this sheet says: it gets none, and the sheet says so. */
@@ -775,7 +835,7 @@ function AgentStartDialog({ prompt }: { prompt: AgentStartPrompt }) {
           <blockquote className={installAddress}>{prompt.brief}</blockquote>
         </>
       )}
-      {hosts && !hosts.length && <p className={noticeLine}>No computers yet. {setUp && `${setUp}.`}</p>}
+      {hosts && !hosts.length && <p className={noticeLine}>No computers yet. {setUp && setUp.replace(/\.?$/, ".")}</p>}
       {hosts && hosts.length > 0 && !online.length && <p className={noticeLine}>None of your computers is online. Open {appsOn(...hosts)} on one, then try again.</p>}
       {online.length > 0 && (
         <form

@@ -22,7 +22,7 @@
 //   DELETE /agents/<id>/agents/<grant>      Disconnect: revokes one agent's grant
 //   POST   /cli/agents/<id>/grant { device? }  the CLI only: a grant for appos-cli and its refresh token
 // and for sessions on the person's Agentbase hosts (agentbase.ts):
-//   GET    /agents/hosts                    { hosts: [view] }  their hosts, each online or not, with its sessions
+//   GET    /agents/hosts                    { hosts: [view], mayAdd }  their hosts, each online or not, with its sessions
 //   POST   /agents/hosts { name, platform, account } { id, token, name }  this Mac as a host of `account`, for Alto's app on it: its main process
 //                                           asks, on the sign-in in its window, and keeps the token. Never a page: the
 //                                           call carries DESKTOP_APP, a header no script in a browser can set
@@ -52,7 +52,7 @@ import { cleanHandle } from "../dashboard/src/lib/handles";
 import { DESKTOP_APP } from "../dashboard/src/lib/cloud-headers";
 import { cleanText } from "../dashboard/src/lib/shown-name";
 import { SESSION_APP, SESSION_ID, aliasFrom, sessionPath, startAsSent, appsOn } from "./agent-sessions";
-import { HOST_ID, WATCH_OWNER, WATCH_URL, deleteSession, errorKind, hostStartOf, hostViews, keepSession, liveSessions, registerHost, removeHost, trashSession } from "./agentbase";
+import { HOST_ID, WATCH_OWNER, WATCH_URL, deleteSession, errorKind, hostStartOf, hostViews, keepSession, liveSessions, mayAddHost, registerHost, removeHost, trashSession } from "./agentbase";
 
 /** What a file's or connection's PATCH may carry. */
 const SWITCHES = new Set(["readOnly", "off", "was", "refresh"]);
@@ -64,13 +64,13 @@ const MESSAGE_MAX = 32_000;
 /** The default name of a session: "Session, Dec 15". */
 const defaultName = () => `Session, ${new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Los_Angeles" })}`;
 
-export async function agentsRoute(request: Request, path: string, user: string, cli: boolean, deps: { origin: string; exports: any }): Promise<Response> {
+export async function agentsRoute(request: Request, path: string, user: string, cli: boolean, deps: { origin: string; exports: any; env: { ALTO_HOST_OWNERS?: string } }): Promise<Response> {
   const { exports, origin } = deps;
   const ws = exports.Workspace.getByName(user);
   const session = (id: string) => exports.AgentSession.getByName(id);
   /** The person's handle, which a file they open names as who opened it (session.file.opened); none when they have none. */
   const handle = async (): Promise<string | undefined> => ((await exports.Directory.getByName("all").handleOf(user)) as string | null) ?? undefined;
-  if (path === "/agents/hosts" && request.method === "GET") return json({ hosts: await hostViews(exports, user) });
+  if (path === "/agents/hosts" && request.method === "GET") return json({ hosts: await hostViews(exports, user), mayAdd: mayAddHost(deps.env, user) });
   if (path === "/agents/hosts" && request.method === "POST") {
     if (cli) return browserOnly();
     // What comes back is the host's token, which outlives the person's sign-in: a page, even Alto's own, never gets one.
@@ -78,7 +78,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     const body = (await jsonBody(request)) as { name?: unknown; platform?: unknown; account?: unknown } | null;
     // The person said yes to an account by its email, in the app's own dialog; the window may be signed in to another by now.
     if (body?.account !== user) return fail("other-account", "Another account is signed in to Alto now. Try again.", 409);
-    return registerHost(user, exports, body);
+    return registerHost(deps.env, user, exports, body);
   }
   const watch = /^\/agents\/hosts\/([^/]+)\/watch$/.exec(path);
   if (watch && request.method === "GET") {
@@ -359,7 +359,7 @@ async function fileAtPath(raw: string, exports: any): Promise<{ app: string; lw:
   } catch {
     return undefined;
   }
-  const owner: string | null = await exports.Directory.getByName("all").userOf(handle);
+  const owner: string | null = await exports.Directory.getByName("all").userOf(handle, true);
   if (!owner) return undefined;
   const hit: { app: string; id: string } | null = await exports.Drive.getByName(owner).resolve(segments.slice(1));
   return hit ? { app: hit.app, lw: hit.id, name: segments.at(-1)! } : undefined;

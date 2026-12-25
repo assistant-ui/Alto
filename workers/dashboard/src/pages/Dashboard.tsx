@@ -27,6 +27,7 @@ import { StorageBlocked } from "../lib/db";
 import { getTabInfo, openTab, relaunchTab, useTabInfoVersion, useTabs } from "../lib/tabs";
 import { PIN, WELCOME_FILE, addHomePin, downloadApp, getApp, getHomeLayout, getHomePins, listApps, movedFromOf, onAppsChanged, removeHomePins, setHomeHidden, setHomeLayout, setHomePinView, welcomeHome, type AppSummary, type HomePin, type SavedHome } from "../lib/apps";
 import { forkRefusal } from "../lib/fork";
+import { canPublish } from "../lib/publisher";
 import { awayEntry, catalogEntry, loadCatalog, openStoreApp, storeApp, useStoreAccess, type CatalogApp } from "../lib/catalog";
 import { BROWSE_ENTRY, CANVAS_ENTRY, CHAT_ENTRY, EXPLORE_ENTRY, SLOTS, STARTERS, mayListFiles, slotKeys, standInKeys, starterKey } from "../lib/public-apps";
 import { appIcon } from "../lib/home-records";
@@ -85,12 +86,14 @@ type HomeMenu = { kind: "add"; x: number; y: number } | { kind: "icon"; key: str
 
 type Sheet =
   | { kind: "info"; appId: string }
+  | { kind: "publish"; app: AppSummary }
   | { kind: "confirm"; title: string; text: string; action: string; run: () => Promise<void> };
 
 const sheetKeys = new WeakMap<object, number>();
 let sheetCount = 0;
 const sheetKey = (s: object) => sheetKeys.get(s) ?? (sheetKeys.set(s, ++sheetCount), sheetCount);
 
+const PublishDialog = lazy(() => import("../components/PublishDialog"));
 const AppInfo = lazy(() => import("../components/AppInfo").then((m) => ({ default: m.AppInfo })));
 
 /** The most the dock holds before Ask Alto: its own icons and four more. On a phone its icons shrink to fit. */
@@ -632,7 +635,7 @@ export function Dashboard() {
             size: pin.view,
             ...(inside.length || (unlistedHosts && !unlistedHosts.has(pin.host ?? CLOUD))
               ? { rows: inside.slice(0, pin.view === "small" ? 5 : pin.view === "medium" ? 10 : 24) }
-              : { state: unlistedHosts?.get(pin.host ?? CLOUD) === "unreachable" ? ("failed" as const) : undefined }),
+              : { state: (unlistedHosts?.get(pin.host ?? CLOUD) ?? "loading") !== "loading" ? ("failed" as const) : undefined }),
           },
         }),
       });
@@ -1048,6 +1051,11 @@ export function Dashboard() {
                   onFork={() => void appHere(menuKey).then((a) => add.fork(a)).catch(fail)}
                 />
               )}
+              {menuIsApp && menuApp && canPublish(menuApp) && (
+                <MenuItem icon="globe-02" onClick={() => setSheet({ kind: "publish", app: menuApp })}>
+                  Publish…
+                </MenuItem>
+              )}
               {/* A file or a folder keeps nothing here: off Home it is where it was, and Browse puts it back. */}
               {menuPin && (
                 <>
@@ -1087,6 +1095,7 @@ export function Dashboard() {
                     void add.fork(infoApp).catch(fail);
                   }
             }
+            onPublish={canPublish(infoApp) ? () => setSheet({ kind: "publish", app: infoApp }) : undefined}
             files={{
               tree: infoFiles,
               onOpen: (f) => {
@@ -1099,6 +1108,11 @@ export function Dashboard() {
               },
             }}
           />
+        </LazyPart>
+      )}
+      {sheet?.kind === "publish" && (
+        <LazyPart>
+          <PublishDialog key={sheet.app.id} app={sheet.app} onClose={() => setSheet((s) => (s === sheet ? null : s))} />
         </LazyPart>
       )}
       {sheet?.kind === "confirm" && (

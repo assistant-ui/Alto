@@ -67,6 +67,10 @@
 //   x-alto-app: <app DID>               the app the shell is running (it
 //                                        verified the bundle's signature)
 //
+// A token the host no longer takes (revoked there, its password changed), or none, is 401 { error: "invalid_token" }
+// (model.ts SIGN_IN_ENDED): the shell says "You're signed out of <host>", with the way back in. Any other 401 has another
+// code.
+//
 // and, on what the shell carries for a file shown inside another app (alto.embedFile, a widget on Home):
 //   x-alto-role-cap: viewer             the call runs as a viewer at most. The host takes it from any caller, since it
 //                                        only lowers; the app's own calls (/api/cloud/app/v1) carry it too. A host from
@@ -109,7 +113,7 @@
 // The host token stays in the shell. App frames never see it.
 //
 // Pure: no DOM, no IndexedDB. The shell's wiring is saved-hosts.ts.
-import { CLOUD, HOST_RE, liveWorkerId, hostLiveWorkerId, parseHostLiveWorkerId, type LiveWorkerRef } from "./model";
+import { CLOUD, HOST_RE, SIGN_IN_ENDED, liveWorkerId, hostLiveWorkerId, parseHostLiveWorkerId, type LiveWorkerRef } from "./model";
 import type { LiveWorkerEntry, LiveWorkerHost, LiveWorkerHostRequest, HostFile, HostedApp } from "./hosts";
 import { bundleHash } from "../swbn/verify";
 import type { ErrorReport } from "../error-reports";
@@ -168,7 +172,7 @@ export class HostError extends Error {
 }
 
 /** Whether a host's refusal is of the sign-in itself (revoked there, or its password changed), not of one request: a clock that is off is a 401 too. */
-export const refusedSignIn = (e: unknown): boolean => e instanceof HostError && e.code === "invalid_token";
+export const refusedSignIn = (e: unknown): boolean => e instanceof HostError && e.code === SIGN_IN_ENDED;
 
 /** A host URL the shell may add: https, or http on localhost or 127.0.0.1. Its origin, or undefined. */
 export function hostOrigin(raw: unknown): string | undefined {

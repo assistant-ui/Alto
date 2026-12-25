@@ -1391,7 +1391,7 @@ export class AppRunner extends DurableObject<Env> {
     const key = `${running.bundleHash}:${client.build ?? ""}:${client.version}`;
     if ((this.#feedChecked.get(key) ?? 0) > Date.now() - 60_000) return false;
     this.#feedChecked.set(key, Date.now());
-    const said = await readFeeds(this.env, await trustedFeeds(this.env, this.ctx.exports, running));
+    const said = await readFeeds(this.env, this.ctx.exports, await trustedFeeds(this.env, this.ctx.exports, running));
     for (const { feed, entries } of said) {
       const entry = entries?.find((e) => sameRelease(e, client));
       if (!entry) continue;
@@ -1447,7 +1447,7 @@ export class AppRunner extends DurableObject<Env> {
    * newer one. Nothing changed, and the caller tries again later.
    */
   async #upgradeToNewest(running: Deployed, feeds: string[]): Promise<boolean> {
-    const said = await readFeeds(this.env, feeds);
+    const said = await readFeeds(this.env, this.ctx.exports, feeds);
     const failed = feedFailure(said);
     if (failed) throw failed;
     const listed = said.flatMap((s) => s.entries ?? []).filter((e) => releaseLess(running.highest, e));

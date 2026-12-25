@@ -8,7 +8,7 @@ import { getApp, onAppsChanged, type InstalledApp } from "./apps";
 import { getLiveFile, onLiveFilesChanged } from "./live-files";
 import { parseLiveWorkerId } from "./live-workers/model";
 import { isBuiltinId } from "./tab-ids";
-import { attachInSession, closeInSession, listHosts, listSessions, onSessionsChanged, setPinned, startOnHost, type AgentbaseHostView, type PlacedSession } from "./agent-sessions";
+import { attachInSession, closeInSession, listSessions, onSessionsChanged, readHosts, setPinned, startOnHost, type AgentbaseHostView, type PlacedSession } from "./agent-sessions";
 import { isFile, lastPick, seen, type AgentsFile, type AppAgentSession } from "./agent-start";
 
 /** A tab's file that runs as a LiveWorker (on any host): its app and its LiveWorker. Sessions open only the cloud's (inCloud). */
@@ -82,6 +82,7 @@ export const inCloud = (file: TabFile | null): file is TabFile => !!file && pars
 interface Known {
   sessions: PlacedSession[];
   hosts: AgentbaseHostView[];
+  mayAdd?: boolean;
 }
 let known: Known = { sessions: [], hosts: [] };
 /** Whether they were read since the page loaded: the pinned agents read them once at the start. */
@@ -101,8 +102,8 @@ export function refresh(): Promise<void> {
   }
   reading = (async () => {
     try {
-      const [{ sessions }, hosts] = await Promise.all([listSessions(), listHosts()]);
-      known = { sessions, hosts };
+      const [{ sessions }, { hosts, mayAdd }] = await Promise.all([listSessions(), readHosts()]);
+      known = { sessions, hosts, mayAdd };
       read = true;
       for (const l of listeners) l();
     } catch {
@@ -158,10 +159,12 @@ export interface FileAgents {
   attached: AppAgentSession[];
   others: AppAgentSession[];
   hosts: AgentbaseHostView[];
+  /** The person may connect a computer; undefined while unread. */
+  mayAdd: boolean | undefined;
 }
 
 export function useFileAgents(file: TabFile | null): FileAgents | null {
-  const { sessions, hosts } = useKnown(file);
+  const { sessions, hosts, mayAdd } = useKnown(file);
   if (!inCloud(file)) return null;
   const f = asFile(file);
   const has = (s: PlacedSession) => s.files.some((x) => isFile(x, f));
@@ -169,6 +172,7 @@ export function useFileAgents(file: TabFile | null): FileAgents | null {
     attached: sessions.filter(has).map((s) => seen(s, hosts, f)),
     others: sessions.filter((s) => !has(s)).map((s) => seen(s, hosts, f)),
     hosts: hosts.filter((h) => h.online),
+    mayAdd,
   };
 }
 

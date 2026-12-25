@@ -50,6 +50,9 @@ export function parseLiveWorkerId(id: unknown): LiveWorkerRef | undefined {
   return HOST_RE.test(ref.host) && CLASS_RE.test(ref.name) && KEY_RE.test(ref.key) ? ref : undefined;
 }
 
+/** What a host answers (401) to a sign-in of this shell's that it no longer takes, or that isn't there: signing in to it again mends that. Any other 401 is of the one request (a proof whose clock is off). */
+export const SIGN_IN_ENDED = "invalid_token";
+
 /** An id on a host's own wire, without the host: "Board-<key>". */
 export function hostLiveWorkerId({ name, key }: Omit<LiveWorkerRef, "host">): string {
   if (!CLASS_RE.test(name) || !KEY_RE.test(key)) throw new Error("Not a valid LiveWorker id.");

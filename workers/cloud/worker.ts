@@ -7,6 +7,7 @@
 //               origin has a path to it.
 //   ShellEntry  the dashboard worker, for the rest of /api/cloud/* (token minting, bundle upload, notifications,
 //               the drive, relays, Mint), with the person's assistant-ui access token when signed in.
+//   TownEntry   alto.town's Worker (workers/town), for what people published there: public, and it only reads (town.ts).
 //
 // Durable Objects (wrangler.jsonc's migrations):
 //   AppRunner       the supervisor of one instance; the app's class runs inside it as a facet (Worker Loader +
@@ -58,11 +59,12 @@ import { aiByRole } from "./roles";
 import { listedHolders, type RoleName, type RolesState } from "../dashboard/src/lib/roles";
 import { MintStore, mintOrigin, mintPublic } from "./mint";
 import { parseMintPath } from "./mint-core";
+import { ownTownFile } from "./town";
 import { ConnectionsAccount } from "./connections-account";
 import { NO_KEY_MESSAGE, overLimitMessage } from "../dashboard/src/lib/ai-spend";
 import { DriveError, ROOT, Tree, type DriveFile, type Folder } from "./drive";
 import { HomeRecords, type HomeAnswer, type HomeWrite } from "./home-layout";
-import { Directory as HandleDirectory, type Standing } from "./handles";
+import { Directory as HandleDirectory, type Holder, type Standing } from "./handles";
 import { DiscordLinks } from "./discord";
 import { HandleError } from "../dashboard/src/lib/handles";
 import { importUrlKey } from "./signed-url";
@@ -103,6 +105,11 @@ export interface Env {
    */
   ALTO_AI_KEYS_SECRET?: string;
   APPOS_AI_KEYS_SECRET?: string;
+  /**
+   * Secret, as it lists people: names Alto's team would be known by, space separated. Only the team takes one as its
+   * handle (handles.ts). Unset: none is kept back.
+   */
+  ALTO_TEAM_NAMES?: string;
   /** Alto's GitHub App (workers/cloud/github.ts): client id and secret, Worker secrets. Without them GitHub is off. */
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
@@ -122,6 +129,8 @@ export interface Env {
    */
   ALTO_VAPID_KEY?: string;
   APPOS_VAPID_KEY?: string;
+  /** Who may connect a computer (agentbase.ts mayAddHost). */
+  ALTO_HOST_OWNERS?: string;
   /**
    * Alto's own Discord application, for the Discord gate (discord.ts DiscordEnv): its id, its OAuth client secret, and its bot's token,
    * which checks who is in Alto's server and adds people to it. Unset: nobody can connect, and checks keep what's kept.
@@ -251,12 +260,14 @@ export function log(event: string, fields: Record<string, unknown>) {
 }
 
 /**
- * The DID resolver the shared verification code uses (/__alto/did?id=…). Mint's own DID documents (workers/cloud/mint.ts)
- * are read from its store here, not over the internet: the same document the public route serves.
+ * The DID resolver the shared verification code uses (/__alto/did?id=…). Mint's own DID documents (workers/cloud/mint.ts,
+ * and alto.town's, town.ts) are read from their store here, not over the internet: the same document the public route serves.
  */
 export function didFetcher(env: Env, exports: any) {
   const origin = mintOrigin(env);
   const fetcher = async (url: string, init?: RequestInit) => {
+    const town = await ownTownFile(exports, url);
+    if (town) return town;
     const u = new URL(url);
     const m = u.origin === origin ? parseMintPath(u.pathname) : undefined;
     if (!m || m.file !== "did.json") return fetch(url, init);
@@ -347,8 +358,11 @@ async function readKept(env: Env, key: string, url: URL, max: number): Promise<{
 
 // --- Following the feeds
 
-async function readFeed(env: Env, feed: string): Promise<UpdateEntry[]> {
-  return parseUpdateManifest(JSON.parse(new TextDecoder().decode(await getPublic(env, feed, MANIFEST_MAX_BYTES, 10_000))), feed);
+async function readFeed(env: Env, exports: any, feed: string): Promise<UpdateEntry[]> {
+  // One on alto.town is the cloud's own (town.ts), read here like its DID document.
+  const town = await ownTownFile(exports, feed);
+  if (town && !town.ok) throw new Refused(new URL(feed).host, town.status);
+  return parseUpdateManifest(town ? await town.json() : JSON.parse(new TextDecoder().decode(await getPublic(env, feed, MANIFEST_MAX_BYTES, 10_000))), feed);
 }
 
 /** What one feed said: its entries, or why it couldn't be read. */
@@ -359,8 +373,8 @@ export interface FeedRead {
 }
 
 /** What each of `feeds` says, failed ones too. It decides nothing: whether a failure matters depends on what the caller asks. */
-export const readFeeds = (env: Env, feeds: string[]): Promise<FeedRead[]> =>
-  Promise.all(feeds.map((feed) => readFeed(env, feed).then((entries) => ({ feed, entries }), (failed: unknown) => ({ feed, failed }))));
+export const readFeeds = (env: Env, exports: any, feeds: string[]): Promise<FeedRead[]> =>
+  Promise.all(feeds.map((feed) => readFeed(env, exports, feed).then((entries) => ({ feed, entries }), (failed: unknown) => ({ feed, failed }))));
 
 /**
  * Why what `said` lists together isn't all there is, or undefined. A feed that isn't there (404, 410) lists nothing while
@@ -750,7 +764,7 @@ export type DriveOp =
 // --- Directory: handles (handles.ts). One for the host ("all").
 
 export class Directory extends DurableObject<Env> {
-  #dir = new HandleDirectory(this.ctx.storage.sql);
+  #dir = new HandleDirectory(this.ctx.storage.sql, this.env.ALTO_TEAM_NAMES);
   #discord = new DiscordLinks(this.ctx.storage.sql);
   // The Discord gate's links and flows (discord.ts).
   discordLinkOf(user: string) {
@@ -774,8 +788,21 @@ export class Directory extends DurableObject<Env> {
   handleOf(user: string): string | null {
     return this.#dir.handleOf(user);
   }
-  userOf(handle: string): string | null {
-    return this.#dir.userOf(handle);
+  /** Who has `handle`; with `past`, who had it last too: its files' addresses go on until someone else takes it. */
+  userOf(handle: string, past = false): string | null {
+    return past ? (this.#dir.holder(handle)?.user ?? null) : this.#dir.userOf(handle);
+  }
+  holder(handle: string): Holder | null {
+    return this.#dir.holder(handle);
+  }
+  mayPublish(user: string, handle: string): boolean {
+    return this.#dir.mayPublish(user, handle);
+  }
+  confirm(user: string, handle: string): void {
+    this.#dir.confirm(user, handle, Date.now());
+  }
+  nameApp(user: string, handle: string): void {
+    this.#dir.nameApp(user, handle, Date.now());
   }
   noteMembership(user: string, m: Membership): void {
     this.#dir.noteMembership(user, m, Date.now());
@@ -1386,6 +1413,8 @@ export { AppStore } from "./app-store";
 export { AppEntry } from "./app-entry";
 
 export { ShellEntry } from "./shell-entry";
+
+export { TownEntry } from "./town";
 
 export default {
   fetch(): Response {

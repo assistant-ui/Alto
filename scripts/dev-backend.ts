@@ -63,6 +63,7 @@ export function devBackend(): Plugin {
           AUI_ISSUER: issuer,
           AUI_AUDIENCE: ORIGIN,
           ALTO_SHELL_ORIGINS: ORIGIN,
+          ALTO_HOST_OWNERS: "*",
         }),
         wrangler("workers/dashboard/wrangler.jsonc", DASHBOARD_PORT, {
           AUI_ENV: "dev",

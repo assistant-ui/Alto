@@ -216,7 +216,7 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
       // Detached; nothing to do.
     }
   };
-  for (const type of ["pointerdown", "pointerup", "keydown"]) window.addEventListener(type, pressed, { capture: true, passive: true });
+  for (const type of ["pointerdown", "pointerup", "click", "keydown"]) window.addEventListener(type, pressed, { capture: true, passive: true });
   // ⌘S or Ctrl+S that the app does nothing with is the shell's (alto:save-key): it never opens the browser's own "Save
   // page", which would save the shell's page. So is ⌘. or Ctrl+. (alto:assistant-key), which opens the person's assistant,
   // and does what the browser does with it where the shell has none. The last word goes to a listener added while the key is on its way, after every one of the app's own: they see

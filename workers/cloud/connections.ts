@@ -489,6 +489,8 @@ export interface CustomSummary {
   uses?: Record<string, ConnectionUse>;
   /** The calls through it from people who have since left its file, all together. */
   former?: number;
+  /** Its server no longer took its sign-in at the last call: only its person signing in again mends that. */
+  signedOut?: true;
 }
 
 /** One person's calls through a connection someone added for a file they write to. */

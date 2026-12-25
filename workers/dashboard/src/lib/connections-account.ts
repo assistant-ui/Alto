@@ -29,6 +29,7 @@ import type { ConnectionPolicy, CustomSummary as CustomConnection, ProviderSumma
 import { promptQueue } from "./prompt-queue";
 import { answerAddPrompt } from "./shell-actions";
 import { standing } from "./ai-account";
+import { SIGN_IN_ENDED } from "./live-workers/model";
 import { hostSessionCall } from "./live-workers/saved-hosts";
 
 /** What every call here throws: the account's refusal or no answer (cloud-refusal.ts), or the shell's own no. */
@@ -46,16 +47,19 @@ const post = <T>(path: string, again: Again, body: unknown, host?: string): Prom
 const askHost = <T>(host: string, again: Again, method: string, path: string, body?: unknown): Promise<T> =>
   answeredJson<T>(
     again,
-    hostSessionCall(host, method, `/connections${path}`, body).then((res) => {
-      if (res.status === 401) throw new ConnectionError("not-connected", `${host} no longer takes Alto's sign-in. Sign in to it again in Accounts.`);
+    hostSessionCall(host, method, `/connections${path}`, body).then(async (res) => {
+      if (res.status === 401 && ((await res.clone().json().catch(() => null)) as { error?: unknown } | null)?.error === SIGN_IN_ENDED) throw new ConnectionError("not-connected", `You're signed out of ${host}.`);
       return res;
     }),
     host,
   );
 
+/** A connection of the person's agent sessions, as the Agents page shows it. */
+export type SessionConnection = Pick<CustomConnection, "id" | "label" | "url" | "auth" | "signedOut">;
+
 /** A host's custom connections for its agent sessions (`host`: as post's). */
-export async function hostConnections(host: string): Promise<Pick<CustomConnection, "id" | "label" | "url" | "auth">[]> {
-  return (await askHost<{ custom: Pick<CustomConnection, "id" | "label" | "url" | "auth">[] }>(host, "repeatable", "GET", "/custom")).custom;
+export async function hostConnections(host: string): Promise<SessionConnection[]> {
+  return (await askHost<{ custom: SessionConnection[] }>(host, "repeatable", "GET", "/custom")).custom;
 }
 
 export const onCloudConnectionsChanged = connections.onChanged;

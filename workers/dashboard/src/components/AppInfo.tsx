@@ -92,8 +92,8 @@ interface AppFilesProps {
   onNew: () => void;
 }
 
-/** `onOpen`: opens the app, as a press on its icon does. `onFork`: starts a fork of it, where it can be forked from here. */
-export function AppInfo({ app, onClose, onOpen, onFork, files }: { app: AppSummary; onClose: () => void; onOpen: () => void; onFork?: () => void; files: AppFilesProps }) {
+/** `onOpen`: opens the app, as a press on its icon does. `onFork`: starts a fork of it, where it can be forked from here. `onPublish`: the same for publishing it. */
+export function AppInfo({ app, onClose, onOpen, onFork, onPublish, files }: { app: AppSummary; onClose: () => void; onOpen: () => void; onFork?: () => void; onPublish?: () => void; files: AppFilesProps }) {
   const title = useId();
   const publisher = publisherLabel(app);
   const heritage = heritageLine(app.heritage ?? app.manifest?.heritage);
@@ -107,14 +107,15 @@ export function AppInfo({ app, onClose, onOpen, onFork, files }: { app: AppSumma
   const keeps = !!app.extension;
   /**
    * Everything that can be done with this app, the likeliest first, each in the app's own terms: what starts it (a new
-   * file, or the app itself when it keeps none), the file to go on with, the update that waits, its app file, and a
-   * fork of it. Only what this app can do is there.
+   * file, or the app itself when it keeps none), the file to go on with, the update that waits, its app file, publishing
+   * it, and a fork of it. Only what this app can do is there.
    */
   const does: [text: string, run: () => void][] = [
     keeps ? [`Start a new file in ${app.name}`, files.onNew] : [`Open ${app.name}`, onOpen],
     ...(keeps && latest ? [[`Go on with ${latest.title}`, () => files.onOpen(latest)] as [string, () => void]] : []),
     ...(update ? [[`Update ${app.name} to ${releaseLabel(update)}`, () => void installUpdate(app.id)] as [string, () => void]] : []),
     ...(app.remote ? [] : [[`Download ${app.name} as an app file`, () => void downloadApp(app.id)] as [string, () => void]]),
+    ...(onPublish ? [[`Publish ${app.name} for anyone to get`, onPublish] as [string, () => void]] : []),
     ...(onFork ? [[`Fork ${app.name} into an app of your own`, onFork] as [string, () => void]] : []),
   ];
   return (

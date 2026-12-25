@@ -411,7 +411,7 @@ export interface FileAt {
  * has the handle, no file is there, or it names no LiveWorker. `exports`: the Worker's ctx.exports.
  */
 export async function fileAt(exports: any, handle: string, segments: string[]): Promise<FileAt | undefined> {
-  const owner: string | null = await exports.Directory.getByName("all").userOf(handle);
+  const owner: string | null = await exports.Directory.getByName("all").userOf(handle, true);
   const hit: FileAt["hit"] | null = owner ? await exports.Drive.getByName(owner).locate(segments) : null;
   const ref = hit ? parseLiveWorkerId(hit.id) : undefined;
   return owner && hit && ref ? { owner, hit, ref } : undefined;

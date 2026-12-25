@@ -61,7 +61,10 @@
     // first shell origin.
     "MINT_APP": "did:web:appos.assistant-ui.workers.dev:apps:mint",
     // Alto's Discord application (discord.ts), which nothing else uses.
-    "ALTO_DISCORD_CLIENT_ID": "1585694217852952608"
+    "ALTO_DISCORD_CLIENT_ID": "1585694217852952608",
+    // Who may connect a computer (agentbase.ts mayAddHost): accounts' ids with spaces between, "*" for everyone. Simon alone
+    // until messages to running agents are signed (AUI-1156).
+    "ALTO_HOST_OWNERS": "user_31w07xSNqIuxsgMVHRXsWLrb87m"
   },
   // Web push (push.ts) signs with ALTO_VAPID_KEY (APPOS_VAPID_KEY until that is set), a secret: node scripts/vapid-key.mjs makes one and says how to set it.
   // Without it, notices stay in the Inbox and nothing is pushed.

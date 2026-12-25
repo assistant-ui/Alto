@@ -86,10 +86,16 @@ export async function changedSinceNewest(did, app, title, buildAs) {
   return changed;
 }
 
-/** Packs the app's dist/ into `out`, as it is (`alto pack --no-build`); returns its bytes. */
-function pack(app, out, stdout) {
-  execFileSync(process.execPath, [join(import.meta.dirname, "alto.mjs"), "pack", app, "--no-build", "--out", out], { stdio: ["ignore", stdout, "inherit"] });
-  return readFileSync(out);
+/** Packs the app's dist/ as it is (`alto pack --no-build`): the .wbn's bytes. */
+function pack(app, stdout) {
+  const dir = mkdtempSync(join(tmpdir(), "app-pack-"));
+  try {
+    const out = join(dir, "app.wbn");
+    execFileSync(process.execPath, [join(import.meta.dirname, "alto.mjs"), "pack", app, "--no-build", "--out", out], { stdio: ["ignore", stdout, "inherit"] });
+    return readFileSync(out);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /**
@@ -102,18 +108,16 @@ export async function release(did, app, file, { who, automatic = false }) {
   // Only here: a deploy and the pre-push hook read builds' numbers from this file, and need none of Mint.
   const { MintRefused, signWithMint } = await import("../apps/mint/cli/sign-client.ts");
   const { SignedOut } = await import("../packages/cli/src/auth.ts");
-  const dir = mkdtempSync(join(tmpdir(), "app-release-"));
+  const bytes = pack(app, "inherit");
   let signed;
   try {
-    signed = await signWithMint(pack(app, join(dir, "app.wbn"), "inherit"));
+    signed = await signWithMint(bytes);
   } catch (e) {
     if (e instanceof SignedOut) throw new Error(`${who}: not signed in to Alto for Mint. Run: node ${join(import.meta.dirname, "../apps/mint/cli/mint.ts")} login`);
     if (e instanceof MintRefused && e.code === "not-held") {
       throw new Error(`${who}: ${automatic ? "skipped: " : ""}${e.message} Give Mint its key (node apps/mint/cli/mint.ts key add ${did} --key <file.pem>), or list a key Mint makes in its DID document.`);
     }
     throw new Error(`${who}: Mint didn't sign it: ${e instanceof Error ? e.message : String(e)}`);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
   }
   if (signed.did !== did) throw new Error(`${who}: Mint signed it as ${signed.did}, not ${did}.`);
   writeFileSync(file, signed.bundle);
@@ -126,14 +130,7 @@ export async function release(did, app, file, { who, automatic = false }) {
  * way): what the cloud knows a build by, so an app built as its newest build is found there by it: its build hash,
  * which signing doesn't change.
  */
-function packedHash(app) {
-  const dir = mkdtempSync(join(tmpdir(), "app-pack-"));
-  try {
-    return hex(parseAppBundle(pack(app, join(dir, "app.wbn"), "ignore")).buildHash);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
+const packedHash = (app) => hex(parseAppBundle(pack(app, "ignore")).buildHash);
 
 /**
  * Uploads a signed build (.wbn): live once it answers. Uploading the same file again answers the same. One over

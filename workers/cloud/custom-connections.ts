@@ -344,8 +344,8 @@ export class CustomConnections {
       await this.#revoke(secret, secret.tokens);
       throw customRefusal("not-found");
     }
-    const { secret: old, ...shown } = row;
-    this.#putCustom(id, { ...row, secret: sealed, renewed: Date.now() });
+    const { secret: old, signedOut: _, ...shown } = row;
+    this.#putCustom(id, { ...shown, secret: sealed, renewed: Date.now() });
     // The new one is in place: a refresh of the old one under way ends its own tokens (#customAccess).
     const was = old && (await this.#place.open(`${CUSTOM}:${id}`, old).then((plain) => JSON.parse(plain) as OAuthSecret, () => undefined));
     if (was) await this.#revoke(was, was.tokens);
@@ -410,7 +410,7 @@ export class CustomConnections {
     const secret = JSON.parse(plain) as OAuthSecret;
     if (!force && !needsRefresh(secret.tokens)) return secret.tokens.access;
     if (!secret.tokens.refresh) {
-      if (force) throw signInAgain(row);
+      if (force) throw this.#signInOver(row);
       return secret.tokens.access;
     }
     // One sign-in's: a call with the new one never gets what a refresh of the old one brings.
@@ -431,7 +431,7 @@ export class CustomConnections {
         } catch (e) {
           if (e instanceof Refusal) throw e;
           // Only the server's own word ends a sign-in: one it couldn't answer about is asked again at the next call.
-          if (sdk.OAuthError.isInstance(e) && SIGN_IN_OVER.has(e.code)) throw signInAgain(row);
+          if (sdk.OAuthError.isInstance(e) && SIGN_IN_OVER.has(e.code)) throw this.#signInOver(row);
           throw customRefusal("unavailable", `${row.label}'s sign-in couldn't be refreshed just now. Try again.`);
         }
         const tokens = tokensOf(got);
@@ -533,13 +533,27 @@ export class CustomConnections {
       res = await send(by, await this.#customAccess(by, same));
       if (res.status === 401) {
         await res.body?.cancel().catch(() => {});
-        throw signInAgain(row);
+        throw this.#signInOver(by);
       }
     }
+    if (by.signedOut) this.#noteSignedOut(by, undefined);
     const answer = await answerOf(req.method, res, () => true);
     const began = answer.headers[MCP_SESSION];
     if (began) answer.headers[MCP_SESSION] = sessionMark(by) + began;
     return { ok: answer };
+  }
+
+  /** The server no longer takes this sign-in: kept, so that its person sees it before they look for why nothing works. */
+  #signInOver(row: CustomRow): Refusal {
+    this.#noteSignedOut(row, true);
+    return signInAgain(row);
+  }
+  #noteSignedOut(row: CustomRow, over: true | undefined) {
+    const now = this.#customRow(row.id);
+    // Signed in again meanwhile, or removed: what this call found is of the sign-in before.
+    if (!now || now.renewed !== row.renewed || now.signedOut === over) return;
+    const { signedOut: _, ...rest } = now;
+    this.#putCustom(row.id, over ? { ...rest, signedOut: over } : rest);
   }
 
   /** The custom connections `caller` may use: those added for its app (for a LiveWorker, for its file), when it declares them. */

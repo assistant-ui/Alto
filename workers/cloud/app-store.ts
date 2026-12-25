@@ -299,7 +299,7 @@ export class AppStore extends DurableObject<Env> {
       return;
     }
     kv.put("feed-next", now + FEED_POLL_MS);
-    const said = await readFeeds(this.env, feeds);
+    const said = await readFeeds(this.env, this.ctx.exports, feeds);
     const failed = feedFailure(said);
     if (failed) log("feed-error", { app: did, message: failed instanceof Error ? failed.message : String(failed) });
     // Each feed's newest entry (listedKey). Before Dec 23, 2026: one for all of them, "feed-seen".

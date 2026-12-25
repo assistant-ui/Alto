@@ -3,6 +3,7 @@
 // to each. And their Agentbase hosts (workers/cloud/agentbase.ts): machines that run an agent for a session, whose
 // log comes back here (readTrace).
 import { readRefusal } from "./cloud-refusal";
+import { SIGN_IN_ENDED } from "./live-workers/model";
 import { hostSessionCall } from "./live-workers/saved-hosts";
 import { deviceCode, signStart } from "./device-key";
 import { appOn, startAsSent, type EndedWhy, type HostStart } from "../../../cloud/agent-sessions";
@@ -130,7 +131,7 @@ async function call<T>(where: Where, path: string, init: { method?: string; body
       });
   const body = (await res.json().catch(() => null)) as T | null;
   if (!res.ok || !body) {
-    if (where && res.status === 401) throw new SessionError("not-connected", `${where} no longer takes Alto's sign-in. Sign in to it again in Accounts.`);
+    if (where && (body as { error?: unknown } | null)?.error === SIGN_IN_ENDED) throw new SessionError(SIGN_IN_ENDED, `You're signed out of ${where}.`);
     // "try-again" is what apps are told an agent call that got no answer says (the SDK's alto.agents).
     const { code, message } = readRefusal(res.status, body ?? { message: `${where ?? "The Alto cloud"} answered ${res.status}.` }, "try-again");
     throw new SessionError(code, message);
@@ -240,7 +241,9 @@ export interface TraceRow {
   text: string;
 }
 
-export const listHosts = async () => (await call<{ hosts: AgentbaseHostView[] }>(undefined, "/hosts")).hosts;
+/** `mayAdd`: whether the person may connect another (workers/cloud/agentbase.ts mayAddHost). */
+export const readHosts = () => call<{ hosts: AgentbaseHostView[]; mayAdd?: boolean }>(undefined, "/hosts");
+export const listHosts = async () => (await readHosts()).hosts;
 export const removeHost = async (id: string) => void (await call(undefined, `/hosts/${encodeURIComponent(id)}`, { method: "DELETE" }));
 /** Where an agent works when no folder is picked, for an empty folder field: a new folder in the host's first, by its end when it is long. */
 export const newFolderIn = (host: AgentbaseHostView | undefined): string => {

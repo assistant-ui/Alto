@@ -59,6 +59,9 @@ export const cantStart = (host: { name: string; hello?: HostSays }, { provider, 
   return undefined;
 };
 
+/** To someone who may not connect a computer yet (agentbase.ts mayAddHost): the cloud's refusal and the pages say the same. */
+export const HOSTS_CLOSED = "Connecting a computer isn't open yet. Everything else in Alto works.";
+
 /** Why a session ended, when nobody ended it: its computer restarted, and its agent with it. */
 export type EndedWhy = "restarted";
 

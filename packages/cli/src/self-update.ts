@@ -16,6 +16,8 @@
  *     own (`<prefix>/lib/alto-cli-releases/<build>-…`), it is run once to check it, and only then does
  *     `<prefix>/lib/node_modules/alto-cli` become a link to it, by a rename. A release's folder never changes, so a
  *     command keeps the code it started with. An update that fails or is killed before the rename leaves the CLI there was.
+ *   - A release that doesn't start all the same (damaged since, or a Node it can't run on) leaves its commands to the
+ *     newest one before it that does (bin/alto.js); that one, updating, takes its place until a release that starts is in.
  *   - Quiet: the next command says it in one line on stderr, "alto updated to 0.1.1 (built Nov 27, 2:05 PM)", and nothing
  *     is said otherwise. An install that fails is said once for that CLI, and tried again a day later.
  *   - `alto update` does it now and says what it did. ALTO_AUTO_UPDATE=0 turns the background one off.
@@ -35,7 +37,7 @@
  *     operating system's, so it ends with the process that holds it (takeLock).
  */
 import { execFile, spawn } from "node:child_process";
-import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { DatabaseSync } from "node:sqlite";
@@ -72,6 +74,8 @@ const RETRY_FAILED_MS = 24 * 3600_000;
 const KEPT_RELEASES = 3;
 /** And each for this long after it was replaced: another account's command can't mark the one it runs from (markInUse). */
 const KEPT_MS = 2 * 24 * 3600_000;
+/** But no more than this many (24 MB each), however many came in that time. */
+const MOST_RELEASES = 10;
 /** By when a command that has started has loaded its code. */
 const LOADED_MS = 5_000;
 const MAX_PACKAGE_BYTES = 50 * 1024 * 1024;
@@ -80,6 +84,8 @@ const checkFile = () => join(configDir(), "update-check.json");
 const newsFile = () => join(configDir(), "update-news.json");
 /** Where an install under `prefix` keeps its releases, a folder each, and its update lock. */
 const releasesDir = (prefix: string) => join(prefix, "lib", RELEASES);
+/** The CLI's folder in a release's: where npm puts it, bin/alto.js looks for it and installedDir (edition.ts) reads it from. */
+const cliIn = (release: string, name: string) => join(release, "lib/node_modules", name);
 
 /** a is newer than b: by version, then by stamp (an unstamped b is older than a stamped a); never of an older contract. */
 export function newer(a: Cli, b: Cli): boolean {
@@ -188,7 +194,8 @@ async function offerOf(site: string, fetcher: typeof fetch, own: string): Promis
 /**
  * Takes the update lock of the install under `prefix`: its release, or undefined while another process holds it. It is
  * a SQLite transaction left open, so the operating system's lock on a file: a process that dies, however it does, holds
- * it no longer. A file SQLite can't lock (damaged, or a folder) is replaced. Throws when this account can't write there.
+ * it no longer. A file SQLite can't lock is made one: a damaged one emptied in place, so whoever holds it by then still
+ * does, a folder or a link removed. Throws when this account can't write there.
  */
 async function takeLock(prefix: string): Promise<(() => void) | undefined> {
   const sqlite = await import("node:sqlite");
@@ -200,7 +207,7 @@ async function takeLock(prefix: string): Promise<(() => void) | undefined> {
   accessSync(all, constants.W_OK);
   const file = join(all, "update.lock");
   for (let tries = 0; ; tries++) {
-    const was = statSync(file, { throwIfNoEntry: false });
+    const was = lstatSync(file, { throwIfNoEntry: false });
     // One it can only read, SQLite opens without a word, and then no lock on it keeps anyone out.
     if (was) accessSync(file, constants.W_OK);
     let db: DatabaseSync | undefined;
@@ -212,9 +219,10 @@ async function takeLock(prefix: string): Promise<(() => void) | undefined> {
     } catch (error) {
       db?.close();
       if (/locked/.test(String(error))) return undefined;
-      // Only the one that failed: another command may have replaced it, and hold the new one.
-      if (tries || !was || statSync(file, { throwIfNoEntry: false })?.ino !== was.ino) throw error;
-      rmSync(file, { recursive: true, force: true });
+      if (tries || !was) throw error;
+      // Never through a link: it may lead to another file altogether.
+      if (was.isFile()) truncateSync(file);
+      else rmSync(file, { recursive: true, force: true });
     }
   }
 }
@@ -225,10 +233,10 @@ async function takeLock(prefix: string): Promise<(() => void) | undefined> {
 type Failed = Cli & { build?: number; at: number };
 /**
  * update-check.json: when the last check started; the CLIs that failed or were refused lately (`failed`); and, by CLI
- * folder, the release this machine last updated it to (`releases`: its build, the high-water mark below which no
+ * folder (`readOnly`: the install this account was told it can't update), the release this machine last updated it to (`releases`: its build, the high-water mark below which no
  * release is taken again, and the SHA-256 of its package).
  */
-type CheckState = { at?: number; failed?: Failed[]; releases?: Record<string, { build: number; sha256: string; at: number }> };
+type CheckState = { at?: number; readOnly?: string; failed?: Failed[]; releases?: Record<string, { build: number; sha256: string; at: number }> };
 
 const failedIn = (state: CheckState): Failed[] => (Array.isArray(state.failed) ? state.failed.filter((f) => typeof f?.version === "string" && typeof f.at === "number") : []);
 const sameRelease = (a: Cli & { build?: number }, b: Offer) => a.version === b.cli.version && a.stamp === b.cli.stamp && a.build === b.build;
@@ -288,8 +296,9 @@ export function updateNews(): string | undefined {
   } catch {
     return undefined;
   }
-  const news = readJson<{ updated?: Cli; failed?: Cli & { why?: string }; refused?: Cli & { why?: string } }>(mine, {});
+  const news = readJson<{ updated?: Cli; failed?: Cli & { why?: string }; refused?: Cli & { why?: string }; readOnly?: string }>(mine, {});
   rmSync(mine, { force: true });
+  if (news.readOnly) return `alto: this account can't write ${news.readOnly}, so it doesn't update the Alto CLI there. The account that installed it does: alto update`;
   if (news.updated?.version) return `alto updated to ${cliName(news.updated)}`;
   if (news.refused?.version) return `alto: the newer Alto CLI ${cliName(news.refused)} isn't installed${news.refused.why ? `: ${news.refused.why}` : ""}. This CLI stays as it is.`;
   if (news.failed?.version) return `alto: installing the newer Alto CLI ${cliName(news.failed)} failed${news.failed.why ? `: ${news.failed.why}` : ""}. Try it again: alto update`;
@@ -349,15 +358,31 @@ export async function selfUpdate(options: { background?: boolean } = {}): Promis
   try {
     release = await takeLock(install.prefix);
   } catch (error) {
+    // Said once for the install: every later command of this account fails the same way.
+    const state = readJson<CheckState>(checkFile(), {});
+    if (options.background && /^(EACCES|EPERM|EROFS)$/.test((error as NodeJS.ErrnoException).code ?? "") && state.readOnly !== install.prefix) {
+      writeJson(checkFile(), { ...state, readOnly: install.prefix });
+      writeJson(newsFile(), { readOnly: install.prefix });
+    }
     return { done: "failed", why: `${releasesDir(install.prefix)} can't be written: ${error instanceof Error ? error.message : String(error)}`, notes };
   }
   if (!release) return { done: "skipped", why: "Another alto command is updating this CLI now. Try again in a minute.", notes };
   try {
-    // Nothing there, or not a whole CLI (an update killed as it made its link, or an npm install that was): this
-    // release is put there, unless npm is just writing one.
-    if (RUNNING_DIR !== CLI_DIR && !onDisk(CLI_DIR)) {
+    // Nothing there, not a whole CLI (an update killed as it made its link, or an npm install that was), or one that
+    // doesn't start, which left this command to an older release (bin/alto.js): one that runs is put there, unless npm is
+    // just writing one. This release first; npm, run by hand, may have emptied it through the link.
+    if (RUNNING_DIR !== CLI_DIR && !(await starts(CLI_DIR))) {
+      // Whole, but for a newer Node than this command's: the install is every account's, so its link stays.
+      const wants = nodeWanted(CLI_DIR);
+      if (wants) return { done: "skipped", why: `The Alto CLI in ${CLI_DIR} needs Node ${wants}, and this is ${process.versions.node}. Run it with that one.`, notes };
       await sleep(LOADED_MS);
-      if (!onDisk(CLI_DIR)) await pointAt(install.prefix, CLI_DIR, RUNNING_DIR);
+      if (!(await starts(CLI_DIR))) {
+        for (const dir of [RUNNING_DIR, ...releasesOf(install.prefix).map((r) => cliIn(r.dir, basename(CLI_DIR)))]) {
+          if (!(await starts(dir))) continue;
+          await forEveryone(() => pointAt(install.prefix, CLI_DIR, dir));
+          break;
+        }
+      }
     }
     const mine = onDisk(cliDir);
     if (!mine) return { done: "failed", why: `The CLI in ${cliDir} can't be read now (being installed?).`, notes };
@@ -387,7 +412,7 @@ export async function selfUpdate(options: { background?: boolean } = {}): Promis
     }
     if (verified) {
       try {
-        await install_(verified, install.prefix, target);
+        await forEveryone(() => install_(verified, install.prefix, target));
       } catch (error) {
         miss = { why: error instanceof Error ? error.message : String(error), refused: false };
       }
@@ -442,6 +467,16 @@ async function download(offer: Offer, mine: Cli, mark: number, fetcher: typeof f
   return { bytes, to, build: offer.build, sha256: sha256Of(bytes) };
 }
 
+/** Does `work` on the install so that every account can read what it makes, whatever this one's umask. */
+async function forEveryone(work: () => Promise<void>): Promise<void> {
+  const was = process.umask(0o022);
+  try {
+    await work();
+  } finally {
+    process.umask(was);
+  }
+}
+
 /** Puts a link at `path` by a rename: whoever opens the path finds the old one or the new one, never nothing. */
 function relink(path: string, target: string): void {
   const next = `${path}.${process.pid}`;
@@ -479,7 +514,8 @@ async function pointAt(prefix: string, cliDir: string, dir: string): Promise<voi
     try {
       if (existsSync(cliDir)) {
         await sleep(LOADED_MS);
-        const to = join(newFolder(prefix, "npm"), basename(cliDir));
+        const to = cliIn(newFolder(prefix, "npm"), basename(cliDir));
+        mkdirSync(dirname(to), { recursive: true });
         renameSync(cliDir, to);
         aside = to;
       }
@@ -519,20 +555,42 @@ function inUse(release: string): boolean {
   return existsSync(marks) && readdirSync(marks).some((pid) => isAlive(Number(pid)));
 }
 
-/** Removes the releases but `current`, the KEPT_RELEASES others in use last, any replaced within KEPT_MS, and any a command still runs from. */
-function sweep(prefix: string, current: string): void {
+/** The releases kept under `prefix`, the one in use last first. */
+const releasesOf = (prefix: string): { name: string; dir: string; at: number }[] => {
   const all = releasesDir(prefix);
-  const others = readdirSync(all, { withFileTypes: true })
-    .filter((e) => e.isDirectory() && e.name !== current)
-    .map((e) => ({ dir: join(all, e.name), at: statSync(join(all, e.name)).mtimeMs }))
+  return readdirSync(all, { withFileTypes: true })
+    .filter((e) => e.isDirectory())
+    .map((e) => ({ name: e.name, dir: join(all, e.name), at: statSync(join(all, e.name)).mtimeMs }))
     .sort((a, b) => b.at - a.at);
-  for (const { dir, at } of others.slice(KEPT_RELEASES)) if (Date.now() - at > KEPT_MS && !inUse(dir)) rmSync(dir, { recursive: true, force: true });
+};
+
+/** Removes the releases but `current`, the KEPT_RELEASES others in use last, any replaced within KEPT_MS (MOST_RELEASES at most), and any a command still runs from. */
+function sweep(prefix: string, current: string): void {
+  const others = releasesOf(prefix).filter((r) => r.name !== current);
+  for (const [i, { dir, at }] of others.entries()) if (i >= KEPT_RELEASES && (i >= MOST_RELEASES || Date.now() - at > KEPT_MS) && !inUse(dir)) rmSync(dir, { recursive: true, force: true });
 }
 
-/** Runs the `alto` command of the CLI in `dir` as it would be run, for its version; throws when it doesn't say it. */
+/** The Node the CLI in `dir` needs (its package.json's `engines.node`, ">=22.18"), when the one running this is older. */
+function nodeWanted(dir: string): string | undefined {
+  try {
+    const range = (JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { engines?: { node?: unknown } }).engines?.node;
+    const least = typeof range === "string" ? /^>=\s*(\d+(?:\.\d+){0,2})$/.exec(range.trim())?.[1] : undefined;
+    return least && newerVersion(least, process.versions.node) ? least : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether the CLI in `dir` is whole and starts. */
+const starts = async (dir: string): Promise<boolean> => {
+  const cli = onDisk(dir);
+  return !!cli && runs(dir, cli.version).then(() => true, () => false);
+};
+
+/** Runs the `alto` command of the CLI in `dir` itself (ALTO_FALLBACK: no older one in its place), for its version; throws when it doesn't say it. */
 const runs = (dir: string, version: string): Promise<void> =>
   new Promise((resolve, reject) => {
-    execFile(process.execPath, [join(dir, "bin/alto.js"), "--version"], { timeout: 60_000, env: { ...process.env, ALTO_AUTO_UPDATE: "0" } }, (error, stdout, stderr) => {
+    execFile(process.execPath, [join(dir, "bin/alto.js"), "--version"], { timeout: 60_000, env: { ...process.env, ALTO_AUTO_UPDATE: "0", ALTO_FALLBACK: "0" } }, (error, stdout, stderr) => {
       if (!error && stdout.trim() === version) return resolve();
       const said = String(stderr).split("\n").find((l) => /Error/.test(l)) ?? (error ? error.message : `it says it is ${JSON.stringify(stdout.trim().slice(0, 40))}`);
       reject(new Error(`the new CLI doesn't run: ${said.slice(0, 200)}`));
@@ -548,7 +606,7 @@ async function install_({ bytes, to, build }: Verified, prefix: string, cliDir: 
     // A local file, never the URL (npm 11 refuses a URL unless --allow-remote): --allow-file in case its default goes the same way.
     await runNpm(["install", "--global", "--prefix", release, "--allow-file=all", "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error", file]);
     rmSync(file);
-    const dir = join(release, "lib/node_modules", basename(cliDir));
+    const dir = cliIn(release, basename(cliDir));
     const got = onDisk(dir);
     if (!got || got.version !== to.version || got.stamp !== to.stamp) throw new Error(`npm finished, but the CLI it installed is ${got ? cliName(got) : "unreadable"}`);
     await runs(dir, to.version);

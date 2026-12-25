@@ -316,6 +316,7 @@ function HandleRow() {
             <button type="button" className={ghostButton} onClick={() => (setEditing(false), setError(""))}>
               Cancel
             </button>
+            <p className={settingsHint}>You can change it once every 30 days. Addresses that start with @{handle} keep working. After 30 days someone else can take it, unless it was public on alto.town or you made an app under it. If it is public, anyone who opens it there is led to your new one.</p>
           </form>
         ) : (
           <>

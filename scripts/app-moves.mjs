@@ -195,14 +195,14 @@ async function readiness({ app, doc }) {
   const after = old && entry ? oldDocument(old, true) : undefined;
   const proofOk = !!after && (await verifyMoveProof(from, to, entry.proof, keysFromDidDocument(old, from)));
   if (entry) lines.push(`proof: ${proofOk ? "verifies against the old document's keys" : "DOESN'T verify"}`);
-  // The new document lists the key Mint made for it alone, or, for the apps that moved first, the old one's keys less
-  // those kept as files (newDocument).
+  // The new document lists the key Mint made for it (for the apps that moved first, before the old one's of Mint), or
+  // the old one's keys less those kept as files (newDocument).
   const listed = next ? keysFromDidDocument(next, to) : [];
   const made = NEW_KEYS[app] && keysFromDidDocument(newDocument(doc), to);
-  const keysOk = made ? listed.length === 1 && listed[0] === made[0] && listed[0].startsWith("p384:") : !!old && listed.length > 0 && listed.every((k) => keysFromDidDocument(old, from).includes(k));
+  const keysOk = made ? listed.join() === made.join() && listed[0].startsWith("p384:") : !!old && listed.length > 0 && listed.every((k) => keysFromDidDocument(old, from).includes(k));
   const backed = !!next && movedFromDidDocument(next, to).includes(from);
   const expected = JSON.stringify(newDocument(doc)) === JSON.stringify(next);
-  lines.push(`new document (https://${NEW_HOST}/apps/${app}/did.json): ${next ? `${!keysOk ? "OTHER KEYS" : made ? "the P-384 key Mint made, alone" : "the old document's keys"}, ${backed ? "names the old DID" : "DOESN'T NAME the old DID"}${expected ? "" : ", not what this checkout makes"}` : "couldn't read it"}`);
+  lines.push(`new document (https://${NEW_HOST}/apps/${app}/did.json): ${next ? `${!keysOk ? "OTHER KEYS" : made ? `the P-384 key Mint made, ${made.length > 1 ? "and the one before it" : "alone"}` : "the old document's keys"}, ${backed ? "names the old DID" : "DOESN'T NAME the old DID"}${expected ? "" : ", not what this checkout makes"}` : "couldn't read it"}`);
   const build = await newestOnFeed(app, to);
   lines.push(`new feed (https://${NEW_HOST}${newFeedPath(app)}): ${build}`);
   // A copy held on the old DID refuses the new one's builds, so its feed never lists one.

@@ -136,7 +136,7 @@ export function takeRe(argv: string[]): { argv: string[]; re?: string } {
   return { argv: [...argv.slice(0, at), ...argv.slice(at + (argv[at]!.startsWith("--re=") ? 1 : 2))], re };
 }
 
-/** Run by a harness, or for as long as a session: no update starts beside them, and nothing is said. */
+/** Run by a harness, or for as long as a session: no update starts beside them, and nothing is said (bin/alto.js QUIET has these and READ's too: it can import nothing). */
 const UNATTENDED = new Set(["hook", "stream", "monitor", "events", "mcp", "channel"]);
 /** A program reads what they print, stderr too for some: the news waits for another command. */
 const READ = new Set(["headers", "git-credential"]);

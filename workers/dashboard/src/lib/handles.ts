@@ -12,9 +12,6 @@ export const RESERVED = new Set(
   ).split(" "),
 );
 
-/** The names of Alto's makers. These, and what reads as Alto's (our-names.ts), go to them alone (workers/cloud/handles.ts), so an invite to @simon goes to no stranger. */
-export const OURS = new Set("agentbase team nom simon simon-farshid simonfarshid farshid harry ellie aiellie kinfe kinfe123 tierney sam okisdev yonom".split(" "));
-
 export class HandleError extends Error {
   readonly code: string;
   readonly status: number;

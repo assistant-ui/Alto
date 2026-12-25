@@ -55,7 +55,7 @@ import { cleanText } from "../dashboard/src/lib/shown-name";
 import { log, platformKeys, type Env } from "./worker";
 import { FILE_TOKEN_TYPE, signPlatformJwt } from "./token";
 import { OAUTH } from "./oauth";
-import { PROVIDER_NAMES, SESSION_APP, appsOn, cantStart, isChoice, isProvider, startAsSent, type EndedWhy, type HostStart } from "./agent-sessions";
+import { HOSTS_CLOSED, PROVIDER_NAMES, SESSION_APP, appsOn, cantStart, isChoice, isProvider, startAsSent, type EndedWhy, type HostStart } from "./agent-sessions";
 import { DISCORD_REQUIRED } from "./discord";
 import { AGENTBASE_CLIENT, type SessionCore, type Turn } from "./session-core";
 import type { Role } from "../dashboard/src/lib/live-workers/model";
@@ -720,8 +720,19 @@ async function sessionToken(exports: any, owner: string, host: string, id: strin
   return json({ access_token: access, token_type: "Bearer", expires_in: OAUTH.accessS });
 }
 
-/** POST /cli/agentbase/hosts { name, platform }: agentbase login adds the machine, on the person's device login. */
-export async function registerHost(user: string, exports: any, body: { name?: unknown; platform?: unknown } | null): Promise<Response> {
+/**
+ * Whether `user` may connect a computer: ALTO_HOST_OWNERS (wrangler.jsonc), accounts' ids with spaces between, or "*" for
+ * everyone; nobody without it. What a person writes to an agent that runs reaches its computer unsigned (harness-sdk's
+ * agentbase devices.ts), so until it is signed only these connect one (Simon, AUI-1156). One connected before stays.
+ */
+export const mayAddHost = (env: { ALTO_HOST_OWNERS?: string }, user: string): boolean => {
+  const owners = (env.ALTO_HOST_OWNERS ?? "").split(/\s+/);
+  return owners.includes("*") || owners.includes(user);
+};
+
+/** A new computer of `user`'s, from either way there is to add one: agentbase login, and Alto's app on it. A removed one that comes back is a new one. */
+export async function registerHost(env: { ALTO_HOST_OWNERS?: string }, user: string, exports: any, body: { name?: unknown; platform?: unknown } | null): Promise<Response> {
+  if (!mayAddHost(env, user)) return fail("hosts-closed", HOSTS_CLOSED, 403);
   const name = cleanText(body?.name, 64) ?? "Host";
   const platform = typeof body?.platform === "string" && ["darwin", "linux", "win32"].includes(body.platform) ? body.platform : "other";
   const id = `ah_${randomId(16)}`;

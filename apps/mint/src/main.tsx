@@ -14,6 +14,7 @@ import type { Deployment as Deployed, Promotion } from "../../../workers/cloud/m
 
 // The cloud's answers (workers/cloud/mint.ts).
 type Deployment = Deployed & { links: Links };
+/** `catalog`: its page on alto.town, or the catalog of a store from before. */
 type Store = { slug: string; created: number; catalog: string };
 
 const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
@@ -69,7 +70,7 @@ function CreateStore({ worker, onMade }: { worker: LiveWorker; onMade: () => voi
     <section className="py-6">
       <h2 className="text-title">Make your store</h2>
       <p className="pt-1 text-muted-foreground">
-        Your store holds your apps. Its name is part of each app's identity, so it can't change later. Up to 32 lowercase letters, digits and hyphens, starting with a letter and not ending with a hyphen.
+        Your store holds your apps. Its name is your Alto handle, and the apps you put in production are at that name on alto.town, for anyone to see. A name other than your handle changes your handle, at most once in 30 days.
       </p>
       <form aria-label="Make your store" className="flex items-center gap-1 pt-3" onSubmit={make}>
         <Input aria-label="Store name" placeholder="acme" value={name} className="h-control flex-1" onChange={(e) => setName(e.target.value)} />
@@ -267,7 +268,7 @@ function Home({ worker }: { worker: LiveWorker }) {
     <>
       <section className="py-3">
         <p className="text-muted-foreground">
-          Store <span className="font-medium text-foreground">{store.slug}</span> · <OpenLink href={store.catalog}>catalog</OpenLink>
+          Store <span className="font-medium text-foreground">{store.slug}</span> · <OpenLink href={store.catalog}>what it offers</OpenLink>
         </p>
       </section>
       {apps?.map((a) => <AppRow key={a.slug} app={a} onOpen={() => setOpen(a.slug)} />)}

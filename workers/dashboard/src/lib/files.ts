@@ -12,6 +12,7 @@ import { deviceId } from "./account-resource";
 import { bytesHash } from "./swbn/integrity";
 import { forksOf, mayFork } from "./file-fork";
 import { CLOUD, parseLiveWorkerId, type Role } from "./live-workers/model";
+import { signedOutOf } from "./live-workers/saved-hosts";
 import { askHostsAgain, liveWorkerHosts, defaultLiveWorkerHost, type LiveWorkerEntry, type LiveWorkerHost, type AppRef, type HostFile } from "./live-workers/hosts";
 import { getApp, listApps, type AppSummary, type InstalledApp } from "./apps";
 import { pressedInAlto } from "./first-open";
@@ -376,7 +377,7 @@ function together(apps: AppSummary[], cloud: CloudListed | undefined, hosts: Lis
 }
 
 /** A host whose files aren't all in a listing: still being asked, or it couldn't be. */
-export type ListingState = "loading" | "unreachable";
+export type ListingState = "loading" | "unreachable" | "signed-out";
 
 /** How long a round's answers are kept once all are in. */
 const KEPT_MS = 2_000;
@@ -803,7 +804,7 @@ async function planFor(app: InstalledApp, { missing, other }: NotFound): Promise
   if (!asked.length) return { host };
   const here = !other && host === CLOUD && (await loadAccount()).status !== "signed-in";
   const place = hostInSentence(here ? DEVICE : host);
-  return { host, question: { missing: asked, without: other ? `Open the one on ${place}` : `New file on ${place}`, ...(other && { there: place }) } };
+  return { host, question: { missing: asked, signedOut: asked.filter(signedOutOf), without: other ? `Open the one on ${place}` : `New file on ${place}`, ...(other && { there: place }) } };
 }
 
 /**
@@ -1080,7 +1081,7 @@ export function fileIndex(
   const ids = [DEVICE, CLOUD, ...savedHosts];
   for (const f of files) if (!ids.includes(f.host)) ids.push(f.host);
   return {
-    hosts: ids.map((id) => ({ id, label: hostLabel(id), ...(id === CLOUD ? { folders: true as const, trash: true as const, looks: true } : {}), ...(states.has(id) ? { state: states.get(id) } : {}) })),
+    hosts: ids.map((id) => ({ id, label: hostLabel(id), ...(id === CLOUD ? { folders: true as const, trash: true as const, looks: true } : {}), ...(states.has(id) ? { state: states.get(id) === "loading" ? "loading" : "unreachable" } : {}) })),
     folders: folders.map(({ id, host, name, parent, color, icon }) => ({ id, host, name, parent, ...(color ? { color } : {}), ...(icon ? { icon } : {}) })),
     files: files.map((f) => ({
       key: f.key,
@@ -1134,7 +1135,7 @@ export interface FileTree extends Missing {
 /** What isn't in a listing: `cloud` and `hosts` as they have answered, each `over` once it has or was given up on. */
 function missingOf(apps: AppSummary[], parts: { host: FileHost; value?: Listed; over?: boolean }[], cloud: CloudListed | undefined): Missing {
   const states = new Map<FileHost, ListingState>();
-  for (const { host, value, over } of parts) if (!over || !value || value.unread) states.set(host, over ? "unreachable" : "loading");
+  for (const { host, value, over } of parts) if (!over || !value || value.unread) states.set(host, !over ? "loading" : signedOutOf(host) ? "signed-out" : "unreachable");
   if (!cloud || !states.has(CLOUD) || (states.get(CLOUD) === "unreachable" && !cloud.silent.size)) return { states };
   const names = apps.filter((a) => cloud.silent.has(a.bundleId)).map((a) => a.name);
   // The cloud keeps no names of apps that aren't here.
@@ -1212,7 +1213,7 @@ export function keepingFiles(next: FileTree, was: FileTree | undefined): FileTre
 
 /** What to say of the files a tree couldn't be given: the hosts out of reach, and the cloud's apps that didn't answer. Undefined when none. `did`: of this app's alone. */
 export function unlisted(tree: Missing | undefined, did?: string): string | undefined {
-  const hosts = [...(tree?.states ?? [])].flatMap(([host, state]) => (state === "unreachable" && !(host === CLOUD && tree!.silent?.size) ? [host] : []));
+  const hosts = [...(tree?.states ?? [])].flatMap(([host, state]) => (state !== "loading" && !(host === CLOUD && tree!.silent?.size) ? [host] : []));
   const apps = did === undefined ? tree?.silentApps : tree?.silent?.has(did) && "this app";
   return [hosts.length && filesUnread(hosts).message, apps && `Alto couldn't list the files of ${apps}.`].filter(Boolean).join(" ") || undefined;
 }
