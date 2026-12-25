@@ -30,6 +30,27 @@ export const PLATFORM_CALLS: readonly string[] = [
   "blobList",
 ];
 
+/** A box's way to its host's platform (box.ts BOX_PLATFORM). */
+export type Binding = { fetch(input: string, init?: RequestInit): Promise<Response> };
+
+/**
+ * The last change to an attachment sent. They go one at a time: fetch copies a part a few times more, and eight at once took
+ * a box past its memory limit. A delete waits its turn too, or it would overtake the save before it.
+ */
+let changing: Promise<unknown> = Promise.resolve();
+
+/** Makes the platform call `name` from a box, and answers what the host did. Throws the host's error. A box's main module, any host's, calls this. */
+export async function ask(binding: Binding, name: string, args: unknown[]): Promise<unknown> {
+  // Made now, whenever it goes: the app may write over its bytes once the call returns.
+  const body = toBody(args);
+  const send = () => binding.fetch(`http://alto.invalid/${name}`, { method: "POST", body });
+  const response = await (name === "blobPut" || name === "blobDelete" ? (changing = changing.then(send, send)) : send());
+  if (response.ok) return fromBody(await response.bytes());
+  const answer: unknown = await response.json();
+  if (typeof answer === "object" && answer !== null && "error" in answer && typeof answer.error === "string") throw new Error(answer.error);
+  throw new Error(`The host answered the platform's ${name} with ${response.status} and no result.`);
+}
+
 const TAG = "$alto";
 const MAX_DEPTH = 64;
 
