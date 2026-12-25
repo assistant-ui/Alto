@@ -302,10 +302,10 @@ function initializeStore(db: DatabaseSync) {
       db.prepare("INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v").run(k, JSON.stringify(v));
     },
 
-    /** The owner's sign-ins on the host's own pages: a session's secret's hash, and when it ends. */
-    session(id: string): { secret: string; expires: number } | undefined {
-      const r = db.prepare("SELECT secret, expires FROM sessions WHERE id = ?").get(id);
-      return r ? { secret: r.secret as string, expires: r.expires as number } : undefined;
+    /** The owner's sign-ins on the host's own pages: a session's secret's hash, and when it began and ends. */
+    session(id: string): { secret: string; created: number; expires: number } | undefined {
+      const r = db.prepare("SELECT secret, created, expires FROM sessions WHERE id = ?").get(id);
+      return r ? { secret: r.secret as string, created: r.created as number, expires: r.expires as number } : undefined;
     },
     /**
      * A sign-in made with the password whose hash is `password`; false, and none made, once that isn't the owner's: `altod
@@ -314,6 +314,9 @@ function initializeStore(db: DatabaseSync) {
     addSession(password: string, id: string, secret: string, created: number, expires: number): boolean {
       db.prepare("DELETE FROM sessions WHERE expires <= ?").run(created);
       return db.prepare(`INSERT INTO sessions (id, secret, created, expires) SELECT ?, ?, ?, ? WHERE ${OWNER_PASSWORD} = ?`).run(id, secret, created, expires, password).changes === 1;
+    },
+    renewSession(id: string, expires: number) {
+      db.prepare("UPDATE sessions SET expires = ? WHERE id = ?").run(expires, id);
     },
     endSession(id: string) {
       db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
