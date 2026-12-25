@@ -5,8 +5,8 @@ import { CLOUD_NAME, useAccounts, type ShellAccount } from "../lib/accounts";
 import { allowedShells, endFileAgent, fileAgents, isUnread, myHandle, removeShell, setMyHandle, signOut, type AllowedShell, type FileAgent } from "../lib/cloud";
 import { signIn } from "../lib/sign-in";
 import { CLOUD } from "../lib/live-workers/model";
-import { addHost, endHostLogin, finishAddHost, hostLogins, removeHost, setDefaultHost } from "../lib/live-workers/saved-hosts";
-import type { HostLogin } from "../lib/live-workers/host-client";
+import { addHost, endHostLogin, finishAddHost, hostLogins, removeHost, setDefaultHost, signInAgain } from "../lib/live-workers/saved-hosts";
+import { refusedSignIn, type HostLogin } from "../lib/live-workers/host-client";
 import { AGENT_SCOPES, AGENT_VIA } from "../lib/agent-scopes";
 import { connectAddedHost, takeConnectReturn } from "../lib/dbat";
 import { ghostButton } from "./Button";
@@ -163,12 +163,26 @@ function loginReach(l: Pick<HostLogin, "app" | "scopes">): string {
   return l.app ? `Can use: ${l.app.split(":").pop()} only` : "Can use: nothing on this host";
 }
 
-/** A host's agent sign-ins (device logins): who, what each may do, what it did last, and Revoke. */
+/** A host's agent sign-ins (device logins): who, what each may do, what it did last, and Revoke. One that signed this Alto out says so instead, with the way back in. */
 function AgentSignIns({ host }: { host: string }) {
   const [logins, setLogins] = useState<HostLogin[]>([]);
+  const [signedOut, setSignedOut] = useState(false);
   const [error, setError] = useState<string>();
-  const load = () => hostLogins(host).then(setLogins, (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+  const failed = (e: unknown) => (refusedSignIn(e) ? setSignedOut(true) : setError(e instanceof Error ? e.message : String(e)));
+  const load = () => hostLogins(host).then(setLogins, failed);
   useEffect(() => void load(), [host]);
+  if (signedOut)
+    return (
+      <>
+        <div className={`${accountDetail} mt-3.5`}>
+          <span className="min-w-0 wrap-anywhere">You're signed out of {host}.</span>
+          <button type="button" className={`${ghostButton} flex-none`} onClick={() => void signInAgain(host).catch(failed)}>
+            Sign in again
+          </button>
+        </div>
+        {error && <p className={accountsError}>{error}</p>}
+      </>
+    );
   if (!logins.length && !error) return null;
   return (
     <div className={accountAgents}>
@@ -192,7 +206,7 @@ function AgentSignIns({ host }: { host: string }) {
                   </p>
                 )}
               </div>
-              <button type="button" className={ghostButton} aria-label={`Revoke ${l.agent}`} onClick={() => void endHostLogin(host, l.id).then(load, (e: unknown) => setError(e instanceof Error ? e.message : String(e)))}>
+              <button type="button" className={ghostButton} aria-label={`Revoke ${l.agent}`} onClick={() => void endHostLogin(host, l.id).then(load, failed)}>
                 Revoke
               </button>
             </li>

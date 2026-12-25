@@ -167,6 +167,9 @@ export class HostError extends Error {
   }
 }
 
+/** Whether a host's refusal is of the sign-in itself (revoked there, or its password changed), not of one request: a clock that is off is a 401 too. */
+export const refusedSignIn = (e: unknown): boolean => e instanceof HostError && e.code === "invalid_token";
+
 /** A host URL the shell may add: https, or http on localhost or 127.0.0.1. Its origin, or undefined. */
 export function hostOrigin(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
@@ -478,6 +481,8 @@ export class LiveWorkerHostClient implements LiveWorkerHost {
   localNetwork = false;
   /** Whether it runs agent sessions, once its sign-in metadata was read (saved-hosts.ts). */
   agentSessions = false;
+  /** Whether it refused this sign-in when last asked for its files: signing in to it again mends that, asking again doesn't. */
+  signedOut = false;
   readonly #origin: string;
   readonly #token: string;
   readonly #key: HostKey;
@@ -546,6 +551,10 @@ export class LiveWorkerHostClient implements LiveWorkerHost {
       const res = await this.#send(app, "GET", path, { signal: stop.signal });
       if (!res.ok) throw await errorOf(res);
       return (await res.json()) as T;
+    } catch (e) {
+      // A list its caller gave up on says nothing of the sign-in.
+      if (!signal?.aborted) this.signedOut = refusedSignIn(e);
+      throw e;
     } finally {
       clearTimeout(timer!);
       signal?.removeEventListener("abort", end);

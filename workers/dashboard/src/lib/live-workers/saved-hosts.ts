@@ -215,8 +215,17 @@ export async function finishAddHost(search: string): Promise<{ host: SavedHost; 
   const old = saved.hosts.find((h) => h.id === host.id);
   await save({ ...saved, hosts: [...saved.hosts.filter((h) => h.id !== host.id), host] });
   if (old) await revokeHostToken(old.url, old.token, keyOf(old)).catch(() => {});
-  // Only a page of this shell's own: a file's link.
-  return { host, ...(typeof pending.then === "string" && pending.then.startsWith("/apps/") && { then: pending.then }) };
+  // Only a page of this shell's own: a file's link, or the Library.
+  return { host, ...(typeof pending.then === "string" && /^\/(apps\/|library)/.test(pending.then) && { then: pending.then }) };
+}
+
+/** Whether a saved host refused this shell's sign-in when last asked for its files. */
+export const signedOutOf = (id: string): boolean => clients.get(id)?.signedOut === true;
+
+/** Signs in again to a saved host that no longer takes its sign-in: addHost at its address, so it stays the default if it was. `then`: as addHost has it. */
+export async function signInAgain(id: string, then?: string): Promise<void> {
+  const host = (await loadHosts()).hosts.find((h) => h.id === id);
+  if (host) await addHost(host.url, then);
 }
 
 /** How long appsOnSavedHosts waits for each host. */

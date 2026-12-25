@@ -24,6 +24,7 @@ import { listDevApps, onDevAppsChanged, promotedApp, type DevAppSummary } from "
 import { SKILLS, type Skill } from "../lib/dev-skills";
 import { DEVICE, fileLocation, hostLabel, openHomeFile, unlisted, type FileTree, type HomeFile, type HostFolder } from "../lib/files";
 import { CLOUD } from "../lib/live-workers/model";
+import { signedOutOf, signInAgain } from "../lib/live-workers/saved-hosts";
 import { useRemovals } from "../lib/remove-app";
 import { CHAT_ENTRY, slotKeys, standInKeys } from "../lib/public-apps";
 import { listRepoApps, runRepoApp, type RepoApp } from "../lib/repo-apps";
@@ -206,10 +207,9 @@ function Everything() {
   if (tree instanceof Error) return <Problem text={tree.message} />;
   const open = (file: HomeFile) => void openHomeFile(file).then(goFromHere(), failed);
   const files = tree ? tree.files.filter(listed).sort(byOpened) : [];
-  const missing = unlisted(tree);
   return (
     <>
-      {missing && <Problem text={`Some files aren't shown: ${missing}`} />}
+      <Unlisted tree={tree} />
       {apps instanceof Error && <Problem text={apps.message} />}
       <SkeletonReveal loading={!tree} skeleton={<RowsSkeleton />}>
         {tree && (
@@ -293,10 +293,9 @@ function Files({ top, host, folder = "" }: { top?: boolean; host?: string; folde
   if (tree instanceof Error) return <Problem text={tree.message} />;
   // Not empty until every host has answered.
   const loading = !tree || (!shown.files.length && !shown.folders.length && hostsThat(tree, "loading").length > 0);
-  const missing = unlisted(tree);
   return (
     <>
-      {missing && <Problem text={`Some files aren't shown: ${missing}`} />}
+      <Unlisted tree={tree} />
       <SkeletonReveal loading={loading} skeleton={<RowsSkeleton />}>
         {loading || !tree ? null : shown.folders.length + shown.files.length ? (
           <ul className={rowGrid} aria-label="Files">
@@ -312,7 +311,7 @@ function Files({ top, host, folder = "" }: { top?: boolean; host?: string; folde
             ))}
           </ul>
         ) : (
-          !missing && <Empty line={top ? "No files yet." : "Nothing here yet."} create={top} />
+          !unlisted(tree) && <Empty line={top ? "No files yet." : "Nothing here yet."} create={top} />
         )}
       </SkeletonReveal>
     </>
@@ -478,6 +477,22 @@ const Problem = ({ text }: { text: string }) => (
     {text}
   </p>
 );
+
+/** What isn't listed and why, with the way back in to a host that signed this Alto out: one at a time, as each is a trip to its page. */
+function Unlisted({ tree }: { tree: FileTree | undefined }) {
+  const missing = unlisted(tree);
+  const signedOut = hostsThat(tree, "unreachable").find(signedOutOf);
+  return (
+    <>
+      {missing && <Problem text={`Some files aren't shown: ${missing}`} />}
+      {signedOut && (
+        <Button className="secondary mt-3 mb-8" onClick={() => void signInAgain(signedOut, location.pathname).catch(failed)}>
+          Sign in again
+        </Button>
+      )}
+    </>
+  );
+}
 
 /** The rows while they are read, in their own shape. */
 const RowsSkeleton = () => (

@@ -17,6 +17,7 @@ import { noAnswer, readRefusal } from "./cloud-refusal";
 import type { AppRef, HostFile } from "./live-workers/hosts";
 import { CLOUD, type Role } from "./live-workers/model";
 import { dpopProof, dpopThumbprint, newDpopKey } from "./live-workers/host-client";
+import { signedOutOf } from "./live-workers/saved-hosts";
 import { FILE_KEY_HEADER } from "../livefile/protocol";
 import { forgetKeys } from "./kept";
 import { useSyncExternalStore } from "react";
@@ -679,12 +680,18 @@ export async function ownCloudTree(enough: Enough): Promise<{
 }
 
 /**
- * What to say when an answer needs what is on the hosts that didn't answer (`missing`, LiveWorkerList): it names them, for
- * Alto's own pages only. An app gets other words (sandbox.ts told).
+ * What to say when an answer needs what is on the hosts that didn't answer (`missing`, LiveWorkerList), or that refused this
+ * shell's sign-in: it names them, for Alto's own pages only. An app gets other words (sandbox.ts told).
  */
 export const filesUnread = (missing: readonly string[] = [CLOUD]) => {
-  const names = missing.map((h) => (h === CLOUD ? "the Alto cloud" : h));
-  return new CloudError("unreachable", `Alto can't reach ${names.join(" or ")} right now. Try again ${missing.includes(CLOUD) ? "in a moment" : `when ${names.length > 1 ? "they're" : "it's"} on`}.`);
+  const signedOut = missing.filter(signedOutOf);
+  const off = missing.filter((h) => !signedOut.includes(h));
+  const names = off.map((h) => (h === CLOUD ? "the Alto cloud" : h));
+  const said = [
+    signedOut.length && `You're signed out of ${new Intl.ListFormat("en").format(signedOut)}.`,
+    off.length && `Alto can't reach ${names.join(" or ")} right now. Try again ${off.includes(CLOUD) ? "in a moment" : `when ${names.length > 1 ? "they're" : "it's"} on`}.`,
+  ];
+  return new CloudError("unreachable", said.filter(Boolean).join(" "));
 };
 
 /** The file a path names (/<handle>/<folders>/<name>), for someone who may open it. Throws CloudError "not-found". */
