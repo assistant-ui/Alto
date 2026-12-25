@@ -574,7 +574,7 @@ function openFile(o: FilesOptions) {
           } catch (e) {
             // Every call runs the update first, so there's no removing something, as the box says to. Nor is the box's
             // limit (updateRoom) the one the owner set.
-            const why = STORAGE_FULL.test(messageOf(e)) ? `the update needs more room than this host gives it. Start altod with a higher --storage-mb (it's ${o.storageBytes / 1024 / 1024} now).` : messageOf(e);
+            const why = STORAGE_FULL.test(messageOf(e)) ? `the update needs more room than this host gives it. Start altod with a higher --storage-mb (it's ${o.storageBytes / 1024 / 1024} now).` : messageOf(forCaller(e));
             throw new FileError("upgrade-failed", `This file's onUpgrade(${version}, ${record.version}) failed: ${why}`, 503);
           }
           noteData(db, o.store, row.build);
@@ -646,6 +646,9 @@ function openFile(o: FilesOptions) {
       });
       try {
         return await run(worker);
+      } catch (e) {
+        // The box can end within an answer too, past what send hears.
+        throw forCaller(e);
       } finally {
         if (--calls === 0) wake?.();
       }
@@ -760,7 +763,8 @@ const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
  * fetch() threw, as the cloud gives them. Pinboard's message goes on with the last lines the box printed, about other
  * calls too, or with the app's error as its stack, which has this computer's paths: those are for altod's log (boxLog).
  */
-function forCaller(e: SandboxError): SandboxError {
+function forCaller(e: unknown): unknown {
+  if (!(e instanceof SandboxError)) return e;
   // Not the app's doing but this computer's (a folder, Node's own files), told with its paths.
   if (e.code === "invalid-options" || (e.code === "start-failed" && e.cause)) return new SandboxError(e.code, "altod couldn't start it, and altod's log says why.");
   const said = e.message

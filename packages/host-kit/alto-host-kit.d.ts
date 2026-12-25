@@ -169,7 +169,10 @@ export interface BoxCaller {
 }
 /** boxedLiveWorker's rpc for a method the class doesn't have or that can't be called: answer it 404 `no-method`. */
 export declare class NoMethodError extends Error {}
-/** A boxed LiveWorker as its host calls it. Every answer comes from the box, so it's the app's word. */
+/**
+ * A boxed LiveWorker as its host calls it. Every answer comes from the box, so it's the app's word. Every call but
+ * fetch takes at most 32 MiB of JSON for an answer, and throws the box's own error if the box ends while it answers.
+ */
 export interface BoxedLiveWorker {
   /** A request for the LiveWorker's fetch(), with the host's x-alto-* headers on it. An x-alto-call on it is dropped. */
   fetch(request: Request): Promise<Response>;
