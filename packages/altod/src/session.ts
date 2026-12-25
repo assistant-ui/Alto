@@ -16,30 +16,46 @@ const IDLE_MS = 14 * DAY_MS;
 /** And this long after it began, however much it's used. Its cookie lasts as long: the stored end decides. */
 const MAX_MS = 90 * DAY_MS;
 
+const SQLITE_BUSY = 5;
+
 export type Sessions = ReturnType<typeof createSessions>;
 
 export function createSessions(o: { store: Store; now: () => number }) {
+  /** The sign-in `sid`, unless it has ended. One that began more than a day from now was made on a wrong clock: its 90 days would last longer. */
+  const lasting = (sid: string) => {
+    const row = o.store.session(sid);
+    return row && row.expires > o.now() && row.created <= o.now() + DAY_MS ? row : undefined;
+  };
   /** Its use moves the end, at most once a day; one that has ended meanwhile stays ended. */
-  const used = (sid: string, row: { created: number; expires: number }) => {
+  const used = (sid: string) => {
+    const row = lasting(sid);
+    if (!row) return;
     const end = Math.min(o.now() + IDLE_MS, row.created + MAX_MS);
-    if (end - row.expires >= DAY_MS) o.store.renewSession(sid, end);
+    if (end - row.expires < DAY_MS) return;
+    try {
+      o.store.renewSession(sid, end);
+    } catch (e) {
+      // Another altod command is writing: the request goes on, and the next one renews.
+      if ((e as { errcode?: number }).errcode !== SQLITE_BUSY) throw e;
+    }
+  };
+  /** The sign-in the request's cookie names, while it lasts. */
+  const signedIn = async (request: Request): Promise<{ sid: string } | undefined> => {
+    const cookies = request.headers.get("cookie");
+    const [id, secret, extra] = (cookieOf(cookies, SESSION_COOKIE) ?? cookieOf(cookies, OLD_SESSION_COOKIE) ?? "").split(".");
+    if (!id || !secret || extra !== undefined || id.length > 64 || secret.length > 64) return undefined;
+    return lasting(id)?.secret === (await sha256(secret)) ? { sid: id } : undefined;
   };
   return {
-    /** The sign-in the request's cookie names, while it lasts. */
+    signedIn,
+    /** The same, for a page the owner opens: that is a use. */
     async current(request: Request): Promise<{ sid: string } | undefined> {
-      const [id, secret, extra] = (cookieOf(request.headers.get("cookie"), SESSION_COOKIE) ?? cookieOf(request.headers.get("cookie"), OLD_SESSION_COOKIE) ?? "").split(".");
-      if (!id || !secret || extra !== undefined || id.length > 64 || secret.length > 64) return undefined;
-      const row = o.store.session(id);
-      if (!row || row.expires <= o.now() || row.secret !== (await sha256(secret))) return undefined;
-      used(id, row);
-      return { sid: id };
+      const s = await signedIn(request);
+      if (s) used(s.sid);
+      return s;
     },
-    live(sid: string): boolean {
-      const row = o.store.session(sid);
-      if (!row || row.expires <= o.now()) return false;
-      used(sid, row);
-      return true;
-    },
+    live: (sid: string): boolean => lasting(sid) !== undefined,
+    used,
     /** A new sign-in and the cookie that carries it, or undefined once `password`, the hash the owner's was checked against, has changed. */
     async open(password: string): Promise<{ sid: string; cookie: string } | undefined> {
       const sid = b64url(randomBytes(16));

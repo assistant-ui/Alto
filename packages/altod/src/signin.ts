@@ -261,7 +261,7 @@ export function createSignIn(options: SignInOptions) {
   /** The cookies of a sign-in on this host's own pages, or undefined once `password`, the hash the typed one matched, has changed. */
   async function signInHere(request: Request, password: string): Promise<string[] | undefined> {
     // A browser holds one sign-in here: the one it had ends, so signing out ends everything it can do.
-    const had = await options.sessions.current(request);
+    const had = await options.sessions.signedIn(request);
     if (had) options.sessions.end(had.sid);
     const opened = await options.sessions.open(password);
     if (!opened) return undefined;
@@ -300,7 +300,7 @@ export function createSignIn(options: SignInOptions) {
   /** POST /logout: the owner's sign-in here ends, and every app token's cookie made from it. */
   async function logout(request: Request): Promise<Response> {
     if (request.headers.get("origin") !== origin) return page(403, errorPage("Sign out from this host's own page."));
-    const s = await options.sessions.current(request);
+    const s = await options.sessions.signedIn(request);
     const cookies = s ? [options.sessions.end(s.sid)] : [];
     cookies.push(...((await options.signedOut?.(request)) ?? []));
     return seeOther(`${origin}/`, cookies);

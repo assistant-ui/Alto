@@ -483,6 +483,8 @@ address: Alto refuses a host whose sign-in names another one, so `127.0.0.1:8787
 Signing an agent out ends nothing else. A sign-in on altod's own pages isn't tied to a device, so signing any shell out
 (here, or by removing the account in Alto) also ends every one of those and every app token cookie made from them: a
 lost laptop's apps get no new token. Your other devices stay signed in; their apps ask for the password once more.
+A sign-in on altod's own pages, and the app tokens it gives, also ends after 14 days without use, and 90 days after it
+began in any case.
 `altod passwd` changes the password and signs every shell and every agent out as well. altod's status page (`/`) signs
 you out of its pages.
 
