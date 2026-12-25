@@ -33,6 +33,11 @@ registerHooks({
   resolve: (specifier, context, next) =>
     specifier === "cloudflare:workers" ? { url: new URL("./cloudflare-workers.ts", import.meta.url).href, shortCircuit: true } : next(specifier, context),
 });
+// What the app lets fail with nobody waiting for it, a promise or a timer, goes to its log and the box goes on, as in the
+// cloud: Node would end the box, and with it the file's memory and every open page. Node brings failed promises here too,
+// unless the app listens for those itself. Set before the app's code loads. The box still ends with its channel to the
+// host: Pinboard's runner sees to that.
+process.on("uncaughtException", (e) => console.error("Uncaught", e));
 // A path in a variable, so TypeScript leaves the import of a module it can't see alone.
 const ALTO_MODULE = "./alto.js";
 const classes = Object.values((await import(ALTO_MODULE)) as Record<string, unknown>);
