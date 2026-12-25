@@ -556,7 +556,7 @@ function openFile(o: FilesOptions) {
           return response;
         };
         const attach = (origins: string[]) =>
-          boxedLiveWorker(fetch, attachOf(record, row, owner.id, origins));
+          boxedLiveWorker(fetch, attachOf(record, row, owner.id, origins), { pieceMs: o.limits.callMs });
         const worker = attach(origins);
         const live: Live = { box, build: row.build, origins, attach, dead: false, updating, worker };
         // Once, however many calls it ended.

@@ -198,9 +198,10 @@ export interface BoxedLiveWorker {
 export declare function boxModules(code: string, className: string, options?: { dropsKeys?: boolean; storageBytes?: number }): { modules: Record<string, string>; mainModule: string };
 /**
  * The host's calls into a box that runs boxModules, through `fetch`, the box's own (a sandbox's box.fetch). The box is
- * attached with `attach` before the first call, and again after an attach that failed.
+ * attached with `attach` before the first call, and again after an attach that failed. `pieceMs` (30 s): how long the
+ * box may take for the next piece of an answer it began, before that call fails; no less than a call into it may run.
  */
-export declare function boxedLiveWorker(fetch: (request: Request) => Promise<Response>, attach: BoxAttach): BoxedLiveWorker;
+export declare function boxedLiveWorker(fetch: (request: Request) => Promise<Response>, attach: BoxAttach, options?: { pieceMs?: number }): BoxedLiveWorker;
 /** The name of the binding (a box's `env.<name>.fetch`, answered by the host) that boxPlatform answers. */
 export declare const BOX_PLATFORM: "ALTO_PLATFORM";
 /**

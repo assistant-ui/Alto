@@ -112,9 +112,11 @@ export function boxModules(code: string, className: string, options: { dropsKeys
 
 /**
  * The host's calls into a box that runs boxModules, through `fetch`, the box's own (a sandbox's box.fetch). The box is
- * attached with `attach` before the first call, and again after an attach that failed.
+ * attached with `attach` before the first call, and again after an attach that failed. `pieceMs`: how long the box may
+ * take for the next piece of an answer it began, before that call fails; no less than a call into the box may run, which
+ * can keep it from sending.
  */
-export function boxedLiveWorker(fetch: (request: Request) => Promise<Response>, attach: BoxAttach): BoxedLiveWorker {
+export function boxedLiveWorker(fetch: (request: Request) => Promise<Response>, attach: BoxAttach, { pieceMs = 30_000 }: { pieceMs?: number } = {}): BoxedLiveWorker {
   /** Settles once no long answer is being read. */
   let reading: Promise<void> = Promise.resolve();
   /**
@@ -127,8 +129,21 @@ export function boxedLiveWorker(fetch: (request: Request) => Promise<Response>, 
     let text = "";
     let size = 0;
     let done: (() => void) | undefined;
+    const reader = response.body?.getReader();
+    /** The next piece; undefined at the answer's end. One that never comes would keep the turn, and its caller, for good. */
+    const next = async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`The box stopped partway through its answer to the host's ${op} call.`)), pieceMs);
+      });
+      try {
+        return (await Promise.race([reader!.read(), late])).value;
+      } finally {
+        clearTimeout(timer);
+      }
+    };
     try {
-      for await (const piece of (response.body ?? []) as unknown as AsyncIterable<Uint8Array>) {
+      for (let piece = reader && (await next()); piece; piece = await next()) {
         if (size > 0 && !done) {
           const before = reading;
           reading = new Promise((resolve) => (done = resolve));
@@ -139,6 +154,10 @@ export function boxedLiveWorker(fetch: (request: Request) => Promise<Response>, 
         text += decoder.decode(piece, { stream: true });
       }
       return text + decoder.decode();
+    } catch (e) {
+      // The rest is dropped in the box.
+      void reader?.cancel().catch(() => {});
+      throw e;
     } finally {
       done?.();
     }
