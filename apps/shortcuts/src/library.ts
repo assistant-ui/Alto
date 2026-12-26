@@ -1,19 +1,24 @@
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
+import { cloudTransport } from "@alto-os/sdk/statewire";
 import { useEffect, useRef, useState } from "react";
-import { examples, readShortcuts, type Library, type Shortcut } from "./model";
+import { useStatewire, type Statewire } from "statewire";
+import { applyEdit, edited, same, type Commands, type Edit } from "./edit";
+import { examples, readShortcuts, type Library } from "./model";
 
 export const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
-type Store = {
-  initial: Library;
-  worker?: LiveWorker;
-  save: (shortcuts: Shortcut[], rev: number) => Promise<number>;
-};
-
 const key = (id: string) => "shortcuts:" + id;
-alto.onLiveFileRemoved(async (ids) => {
-  for (const id of ids) localStorage.removeItem(key(id));
-});
+const initial = { shortcuts: examples, rev: 0 };
+
+export async function openLibrary() {
+  const file = await alto.liveFile().catch((e: unknown) => {
+    if (e instanceof CloudError && e.code === "no-shell" && window.parent === window) return { id: "standalone", actor: undefined };
+    throw e;
+  });
+  if (!file) throw new Error("Open Shortcuts from Home to choose a file.");
+  if (!file.actor) return { id: file.id, local: cached(file.id) ?? initial };
+  const worker = await alto.liveWorkers.open(file.actor);
+  return { id: file.id, worker, moveIn: file.kind === "cloud" && worker.roles.includes("owner") };
+}
 
 function cached(id: string): Library | undefined {
   const text = localStorage.getItem(key(id));
@@ -23,77 +28,72 @@ function cached(id: string): Library | undefined {
   return { shortcuts: readShortcuts(shortcuts), rev };
 }
 
-export async function openLibrary(): Promise<Store> {
-  const file = await alto.liveFile().catch((e: unknown) => {
-    if (e instanceof CloudError && e.code === "no-shell" && window.parent === window) return { id: "standalone", actor: undefined };
-    throw e;
-  });
-  if (!file) throw new Error("Open Shortcuts from Home to choose a file.");
-  const { id, actor } = file;
-  if (!actor) {
-    return {
-      initial: cached(id) ?? { shortcuts: examples, rev: 0 },
-      async save(shortcuts, rev) {
-        if ((cached(id)?.rev ?? 0) !== rev) throw new Error("Another tab changed these shortcuts. Export your edits before reloading.");
-        localStorage.setItem(key(id), JSON.stringify({ shortcuts, rev: rev + 1 }));
-        return rev + 1;
-      },
-    };
-  }
-  const worker = await alto.liveWorkers.open(actor);
-  const save = (shortcuts: Shortcut[], rev: number) => worker.call<number>("save", shortcuts, rev);
-  let initial = await worker.call<Library>("read");
-  // A device file moving to its host keeps its id. Never move a cache over an edited file.
-  if (file.kind === "cloud" && worker.roles.includes("owner")) {
-    const local = cached(id);
-    if (local && initial.rev === 0) initial = { shortcuts: local.shortcuts, rev: await save(local.shortcuts, 0) };
-    if (local && JSON.stringify(local.shortcuts) === JSON.stringify(initial.shortcuts)) localStorage.removeItem(key(id));
-  }
-  return { initial, worker, save };
+/** Pending changes are drawn over the newest file until the host accepts or refuses them. */
+function optimistic(draft: Library, command: Statewire.Command<Commands>) {
+  const [edit] = command.params;
+  applyEdit(draft, edit);
 }
 
-/** Only one save in flight. Typing meanwhile replaces the pending snapshot, never the acknowledged revision. */
-export function useLibrary(store: Store) {
-  const [shortcuts, setShortcuts] = useState(store.initial.shortcuts);
+export function useHosted(id: string, worker: LiveWorker, moveIn: boolean) {
+  const [transport] = useState(() => cloudTransport<Library, Commands>(worker));
+  const { state, commands, connection } = useStatewire<Library | undefined, Commands>({ transport, optimistic });
+  const [moving, setMoving] = useState(moveIn);
   const [problem, setProblem] = useState("");
-  const [saving, setSaving] = useState(false);
-  const current = useRef({ rev: store.initial.rev, saved: store.initial.shortcuts, latest: store.initial.shortcuts, busy: false });
+  useEffect(() => {
+    if (!moving || !state) return;
+    async function move(library: Library) {
+      const local = cached(id);
+      if (!local) return;
+      if (!library.rev) await commands.edit({ kind: "moveIn", shortcuts: local.shortcuts });
+      else if (!same(library.shortcuts, local.shortcuts)) throw new Error("This file already has edits. Its separate device copy is still on this device.");
+      if (cached(id)?.rev === local.rev) localStorage.removeItem(key(id));
+    }
+    void move(state)
+      .catch((e) => setProblem(message(e)))
+      .finally(() => setMoving(false));
+  }, [!!state, moving]);
+  return { state: moving ? undefined : state, connection, edit: commands.edit, problem };
+}
 
-  async function flush() {
-    const state = current.current;
-    if (state.busy) return;
-    state.busy = true;
-    setSaving(true);
-    setProblem("");
+/** A file with no host yet. Serialize edits across tabs and always read the latest copy inside the lock. */
+export function useDevice(id: string, local: Library) {
+  const [state, setState] = useState(local);
+  const [problem, setProblem] = useState("");
+  const pending = useRef(0);
+  function refresh() {
+    if (pending.current) return;
     try {
-      while (state.latest !== state.saved) {
-        const sent = state.latest;
-        state.rev = await store.save(readShortcuts(sent), state.rev);
-        state.saved = sent;
-      }
+      setState(cached(id) ?? initial);
+      setProblem("");
     } catch (e) {
       setProblem(message(e));
-    } finally {
-      state.busy = false;
-      setSaving(false);
     }
   }
-
-  function change(update: Shortcut[] | ((previous: Shortcut[]) => Shortcut[])) {
-    const next = typeof update === "function" ? update(current.current.latest) : update;
-    setShortcuts(next);
-    current.current.latest = next;
-    void flush();
-  }
-
   useEffect(() => {
-    const warn = (e: BeforeUnloadEvent) => {
-      if (current.current.latest !== current.current.saved) e.preventDefault();
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === key(id) || e.key === null) refresh();
     };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, []);
-  return { shortcuts, change, saving, problem, retry: flush };
+    window.addEventListener("storage", onStorage);
+    refresh();
+    return () => window.removeEventListener("storage", onStorage);
+  }, [id]);
+
+  async function edit(input: Edit) {
+    // Show each keystroke before the lock is granted. The last writer picks up other tabs' edits too.
+    setState(edited(state, input));
+    pending.current++;
+    try {
+      return await navigator.locks.request(key(id), () => {
+        const next = edited(cached(id) ?? initial, input);
+        localStorage.setItem(key(id), JSON.stringify(next));
+        return { rev: next.rev };
+      });
+    } finally {
+      pending.current--;
+      refresh();
+    }
+  }
+  return { state, edit, problem };
 }
 
 export function download(name: string, contents: string, type: string) {
@@ -102,4 +102,10 @@ export function download(name: string, contents: string, type: string) {
   link.download = name.replace(/[\\/:*?"<>|]/g, "-");
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+export function watchRemoved() {
+  return alto.onLiveFileRemoved(async (ids) => {
+    for (const id of ids) localStorage.removeItem(key(id));
+  });
 }

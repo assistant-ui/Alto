@@ -8,21 +8,22 @@ giving the app access to unrelated files or letting a saved action write into a 
 ## Decisions
 
 - Run a bounded list of built-in text operations on the page. A person types, pastes or imports one text file.
-  Show the result before it leaves the page. No scripts, background triggers or network actions.
-- One action may leave the page: **Ask AI**, which a person adds to a shortcut themselves. When it runs it sends
-  the items at its step and the person's instruction to the shell's model through `alto.LanguageModel` (the
-  existing "ai" capability in the manifest, which Alto approves per app, under the app's spend limit). The
-  answer must be a JSON list of text items and goes through the same review before it leaves the page. No tools
-  are given to the model, so it can't read or change anything else.
-- Save the definitions and their editable input together in the current Shortcuts file. Use the LiveWorker's
-  storage and roles, with a revision to reject stale writes. As in Markdown, a device file has a temporary cache
-  until it moves to a host. Let people take a shortcut with them as a file.
-- Use Markdown as the handoff. Copy or download is a separate gesture. In Docs, pasting a headed list into an
-  empty paragraph inserts native blocks through the normal editor command. Only the person chooses the document
-  and paste location. Existing text and checked items stay intact.
-- Add the app to this repository with no DID, publisher key or update feed, so no release goes out with it.
-  It reaches Home through the App Store once a person makes its first release, which Mint signs
-  (`pnpm app publish shortcuts --first`). Home and the dashboard don't change.
+  Review the result before copying or downloading it. No scripts, live file reads or background triggers.
+- **Ask AI** sends the items at that step and the instruction to the shell's model through `alto.LanguageModel`.
+  Alto controls the app's existing `ai` capability and spend limit. Give the model no tools and require a
+  JSON response containing a list of text items.
+- Bound the combined text after each step to 100,000 characters. Stop an expanding replacement or template
+  while building it. Counting items alone leaves a single string free to grow at every step.
+- Keep saved definitions and notes in the file's LiveWorker. As in Baseline, pages subscribe through Statewire
+  and agents use the same validated edits through MCP. Owners and editors change the file. Other readers can
+  inspect it. Reject conflicting edits and preserve changes to other fields. A device copy can initialize an
+  untouched host once. Keep the previous library format so existing files and exports still open.
+- Agents can edit a definition but cannot run it. A run uses a snapshot. Show the instruction and ask before
+  sending text to AI, even when another editor or an imported shortcut supplied the step. A note requested at
+  run time stays in that tab, outside the library, agent tools and exports.
+- Copy or download the result in a separate gesture. The destination app decides how to handle pasted text.
+- People will add Shortcuts from Explore. The maintainers handle the signing key and first release.
+  Leave the DID, publisher key and update feed out of this change.
 
 ## Alternatives
 
@@ -46,6 +47,6 @@ published identity or release.
 
 Exercise all starters, every action, order and parameter changes, empty and malformed inputs, reruns and
 deletion. Run Ask AI against a shell's answer, a stop and each refusal (not set up, denied, over limit, refused,
-interrupted, malformed answer). Reload
-after edits, try concurrent and denied saves, then paste the actual output in Docs and reopen it. Check the
-production bundle, light and dark layouts, phone sizes, keyboard use and clipboard refusal.
+interrupted, malformed answer). Reload after edits. Try concurrent and denied changes from tabs and
+agents, and check oversized notes and outputs. Check the production bundle, light and dark layouts, phone sizes,
+keyboard use and clipboard refusal.

@@ -24,10 +24,10 @@ const step = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("limit"), from: z.enum(["first", "last"]), count: z.number().int().min(1).max(1000) }),
   z.strictObject({ kind: z.literal("template"), text: line(200) }),
   z.strictObject({ kind: z.literal("count") }),
-  /** Sends the items at this step, and the instruction, to Alto's AI model. Only when the person adds it. */
+  /** Send the items and instruction to Alto’s AI model only after confirmation. */
   z.strictObject({ kind: z.literal("ai"), prompt: line(500) }),
 ]);
-const shortcut = z.strictObject({
+export const shortcut = z.strictObject({
   id: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),
   name: line(80).refine((name) => !!name.trim()),
   icon: z.enum(["basket", "tasks", "links", "bolt"]),
@@ -50,6 +50,7 @@ export function readShortcuts(value: unknown): Shortcut[] {
     if (parsed.error.issues.some((issue) => issue.path[1] === "input" && issue.code === "too_big")) throw new Error("Shorten the note to 20,000 characters.");
     throw new Error("Invalid shortcuts. Choose a file exported by Shortcuts.");
   }
+  if (parsed.data.some((s) => s.ask && s.input)) throw new Error("Clear the saved note before turning on Ask each run.");
   if (new Set(parsed.data.map((s) => s.id)).size !== parsed.data.length) throw new Error("Invalid shortcuts. Each shortcut needs a different ID.");
   if (new TextEncoder().encode(JSON.stringify(parsed.data)).length > MAX_BYTES)
     throw new Error("This library is over 100 KB. Shorten a note or export and remove a shortcut.");

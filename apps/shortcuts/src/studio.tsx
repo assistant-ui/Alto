@@ -1,37 +1,196 @@
-import { Button, cn, SEGMENT, SEGMENT_ON, SEGMENTS } from "alto-ui";
-import { Play, Sparkles, Square } from "lucide-react";
-import { useRef, useState, useSyncExternalStore, type DragEvent } from "react";
-import { Actions, Flow, type DragAction } from "./flow";
-import { MAX_STEPS, type Shortcut, type Step } from "./model";
+import { PlayIcon, StopIcon } from "@hugeicons/core-free-icons";
+import { Dialog, Icon, IconButton, ShimmerText, TabStrip, Tip, useNarrow, type Toast } from "alto-ui/kit";
+import { Panels, usePanels } from "alto-ui/kit/panels";
+import { alto } from "@alto-os/sdk";
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { same } from "./edit";
+import { Actions, Flow, tooLong, type DragAction } from "./flow";
+import { message } from "./library";
+import { MAX_INPUT, MAX_STEPS, type Shortcut, type Step } from "./model";
 import { Result, type Snapshot } from "./result";
+import { run, RunError } from "./run";
 
-/** Under a desk's width the flow, the actions and the result take turns in one pane. */
-const compact = matchMedia("(width < 64rem)");
-function watch(changed: () => void) {
-  compact.addEventListener("change", changed);
-  return () => compact.removeEventListener("change", changed);
+type Report = (toast?: Toast) => void;
+
+function Runner({
+  shortcut,
+  report,
+  running,
+  start,
+  finish,
+}: {
+  shortcut: Shortcut;
+  report: Report;
+  running?: AbortController;
+  start: (controller: AbortController) => void;
+  finish: (snapshot?: Snapshot) => void;
+}) {
+  const panels = usePanels();
+  const [pending, setPending] = useState<Shortcut>();
+  const [note, setNote] = useState("");
+  const execute = useRef<HTMLButtonElement>(null);
+  const instructions = pending?.steps.filter((step) => step.kind === "ai") ?? [];
+  const input = pending?.ask ? note : (pending?.input ?? "");
+  const valid = !!input.trim() && input.length <= MAX_INPUT && instructions.every((s) => s.prompt.trim());
+  useEffect(() => alto.onRestart(() => (pending || note || running ? false : undefined)), [pending, note, running]);
+  useEffect(() => {
+    const keyDown = (e: KeyboardEvent) => {
+      if (
+        !e.defaultPrevented &&
+        !e.isComposing &&
+        !e.repeat &&
+        e.key === "Enter" &&
+        (e.metaKey || e.ctrlKey) &&
+        !document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')
+      ) {
+        e.preventDefault();
+        execute.current?.click();
+      }
+    };
+    document.addEventListener("keydown", keyDown);
+    return () => document.removeEventListener("keydown", keyDown);
+  }, []);
+
+  async function runOn(saved: Shortcut, text: string) {
+    setPending(undefined);
+    report();
+    const controller = new AbortController();
+    start(controller);
+    try {
+      const output = await run(saved, text, controller.signal);
+      if (controller.signal.aborted) return;
+      finish({ shortcut: saved, output, id: Date.now(), checked: [] });
+      if (!panels.isOpen("right")) panels.toggle("right");
+    } catch (e) {
+      if (controller.signal.aborted) return;
+      finish();
+      report({
+        id: Date.now(),
+        text: message(e),
+        problem: true,
+        action:
+          e instanceof RunError && e.settings
+            ? {
+                label: "Open Settings",
+                run: () => void alto.openSettings().catch((error: unknown) => report({ id: Date.now(), text: message(error), problem: true })),
+              }
+            : undefined,
+      });
+    }
+  }
+
+  return (
+    <>
+      {running ? (
+        <IconButton
+          label="Stop"
+          className="send is-stop"
+          icon={StopIcon}
+          onClick={() => {
+            running.abort();
+            finish();
+          }}
+        />
+      ) : (
+        <Tip label="Run" shortcut="mod+enter">
+          <button
+            type="button"
+            className="tb"
+            ref={execute}
+            aria-keyshortcuts="Control+Enter Meta+Enter"
+            aria-label="Run"
+            onClick={() => {
+              if (shortcut.ask || shortcut.steps.some((s) => s.kind === "ai")) setPending(shortcut);
+              else void runOn(shortcut, shortcut.input);
+            }}
+          >
+            <Icon name={PlayIcon} />
+            Run
+          </button>
+        </Tip>
+      )}
+      <Dialog
+        open={!!pending}
+        onOpenChange={(open) => !open && setPending(undefined)}
+        title={"Run “" + pending?.name + "”"}
+        about={pending?.ask ? "Type or paste a note. It stays out of the file and exports." : undefined}
+        foot={
+          <>
+            <button type="button" className="muted-btn" onClick={() => setPending(undefined)}>
+              Cancel
+            </button>
+            <button type="submit" className="solid-btn" form="run" disabled={!valid}>
+              {instructions.length ? "Run with AI" : "Run"}
+            </button>
+          </>
+        }
+      >
+        <form
+          id="run"
+          className="run-input"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (pending && valid) void runOn(pending, input);
+          }}
+        >
+          {pending?.ask && (
+            <>
+              <div className="field">
+                <textarea
+                  aria-label="Note"
+                  aria-invalid={note.length > MAX_INPUT || undefined}
+                  value={note}
+                  placeholder="Type or paste a note…"
+                  onChange={(e) => setNote(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      if (!e.repeat) e.currentTarget.form?.requestSubmit();
+                    }
+                  }}
+                />
+              </div>
+              {tooLong(note)}
+            </>
+          )}
+          {instructions.length > 0 && (
+            <>
+              <p>Each Ask AI step sends its items and the instruction below to Alto’s AI model.</p>
+              {instructions.map((step, i) => (
+                <p className="hint" key={i}>
+                  {step.prompt || "Add an instruction to this step."}
+                </p>
+              ))}
+              {!pending?.ask && !input.trim() && <p role="alert">Add a note before running.</p>}
+            </>
+          )}
+        </form>
+      </Dialog>
+    </>
+  );
 }
 
-export type Pane = "workflow" | "actions" | "result";
 type StudioProps = {
   shortcut: Shortcut;
   editable: boolean;
   change: (values: Partial<Shortcut>) => void;
-  snapshot?: Snapshot;
-  run: () => void;
-  /** Ask AI is answering; stop() ends the run. */
-  running: boolean;
-  stop: () => void;
-  pane: Pane;
-  show: (pane: Pane) => void;
+  report: Report;
+  sidebar: ReactNode;
+  addShortcut: ReactNode;
+  header: ReactNode;
+  notice: ReactNode;
 };
 
-export function Studio({ shortcut, editable, change, snapshot, run, running, stop, pane, show }: StudioProps) {
-  const narrow = useSyncExternalStore(watch, () => compact.matches);
-  const active = !narrow && pane === "workflow" ? "actions" : pane;
-  const workspace = useRef<HTMLDivElement>(null);
-  const tabs = useRef<HTMLDivElement>(null);
-  const dragged = useRef<Step | number>(undefined);
+export function Studio({ shortcut, editable, change, report, sidebar, addShortcut, header, notice }: StudioProps) {
+  const narrow = useNarrow();
+  const [tab, setTab] = useState("actions");
+  const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [running, setRunning] = useState<AbortController>();
+  useEffect(() => () => running?.abort(), [running]);
+  useEffect(() => alto.onRestart(() => (snapshot ? false : undefined)), [snapshot]);
+
+  const workspace = useRef<HTMLElement>(null);
+  const dragged = useRef<{ action: Step | number; steps: Step[] }>(undefined);
   const [drop, setDrop] = useState<number>();
   const { steps } = shortcut;
   const canAdd = editable && steps.length < MAX_STEPS;
@@ -40,23 +199,21 @@ export function Studio({ shortcut, editable, change, snapshot, run, running, sto
     const next = [...steps];
     if (typeof action === "number") {
       const [step] = next.splice(action, 1);
-      if (!step) return;
-      if (index === action) return;
+      if (!step || index === action) return;
       next.splice(index, 0, step);
     } else {
       if (!canAdd) return;
       next.splice(index, 0, action);
     }
     change({ steps: next });
-    if (narrow) show("workflow");
     requestAnimationFrame(() => {
-      const row = workspace.current?.querySelectorAll<HTMLElement>(".action")[index];
+      const row = workspace.current?.querySelectorAll<HTMLElement>(".step")[index];
       row?.scrollIntoView({ block: "nearest" });
       if (narrow) row?.focus({ preventScroll: true });
     });
   }
   const drag: DragAction = (event, action) => {
-    dragged.current = action;
+    dragged.current = { action, steps };
     event.dataTransfer.effectAllowed = typeof action === "number" ? "move" : "copy";
     event.dataTransfer.setData("application/x-shortcut-action", "action");
   };
@@ -64,113 +221,124 @@ export function Studio({ shortcut, editable, change, snapshot, run, running, sto
     dragged.current = undefined;
     setDrop(undefined);
   }
-  function position(event: DragEvent<HTMLDivElement>) {
-    const rows = event.currentTarget.querySelectorAll(".action");
-    for (const [i, row] of rows.entries()) {
+  function position(event: DragEvent<HTMLElement>) {
+    for (const [i, row] of event.currentTarget.querySelectorAll(".step").entries()) {
       const rect = row.getBoundingClientRect();
       if (event.clientY < rect.top + rect.height / 2) return i;
     }
     return steps.length;
   }
-  const stale = !!snapshot && snapshot.shortcut !== shortcut;
-  const panes: [Pane, string][] = narrow
-    ? [
-        ["workflow", "Workflow"],
-        ["actions", "Actions"],
-        ["result", "Result"],
-      ]
-    : [
-        ["actions", "Actions"],
-        ["result", "Result"],
-      ];
-  const switcher = (
-    <div ref={tabs} role="group" aria-label="Shortcut views" className={cn(SEGMENTS, "w-full")}>
-      {panes.map(([value, label]) => (
-        <button
-          key={value}
-          type="button"
-          aria-pressed={active === value}
-          className={cn(SEGMENT, "flex flex-1 items-center justify-center gap-1.5", active === value && SEGMENT_ON)}
-          onClick={() => show(value)}
-        >
-          {label}
-          {value === "result" && snapshot && active !== "result" && (
-            <span
-              className={cn("size-1.5 rounded-full", stale ? "bg-muted-foreground" : "bg-emerald-500")}
-              aria-label={stale ? "Previous run" : "Run complete"}
-            />
-          )}
-        </button>
-      ))}
+
+  const result = running ? (
+    <div className="row running" role="status">
+      <ShimmerText>Asking AI…</ShimmerText>
+      <IconButton
+        label="Stop"
+        className="send is-stop"
+        icon={StopIcon}
+        onClick={() => {
+          running.abort();
+          setRunning(undefined);
+        }}
+      />
     </div>
+  ) : snapshot ? (
+    <Result key={snapshot.id} snapshot={snapshot} stale={!same(snapshot.shortcut, shortcut)} check={(checked) => setSnapshot({ ...snapshot, checked })} />
+  ) : (
+    <p className="hint empty">Run the shortcut to see its list here.</p>
   );
+
   return (
-    <div
-      className="flex min-h-0 flex-1 flex-col lg:flex-row"
-      onDragEnd={endDrag}
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && (narrow ? pane !== "workflow" : pane === "result") && !event.defaultPrevented) {
-          show("workflow");
-          tabs.current?.querySelector("button")?.focus();
+    <div className="studio" onDragEnd={endDrag}>
+      <Panels
+        left={sidebar}
+        right={
+          <div role="tabpanel" aria-label={tab === "actions" && editable ? "Actions" : "Result"}>
+            {editable && (
+              <div hidden={tab !== "actions"}>
+                <Actions drag={drag} add={canAdd ? (step) => place(step, steps.length) : undefined} />
+              </div>
+            )}
+            <div hidden={editable && tab !== "result"}>{result}</div>
+          </div>
         }
-      }}
-    >
-      {narrow && <div className="shrink-0 border-b px-gutter py-1.5">{switcher}</div>}
-      <div
-        ref={workspace}
-        className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-sidebar"
-        hidden={narrow && pane !== "workflow"}
-        onDragOver={(event) => {
-          if (dragged.current === undefined || !editable) return;
-          event.preventDefault();
-          event.dataTransfer.dropEffect = typeof dragged.current === "number" ? "move" : "copy";
-          setDrop(position(event));
-        }}
-        onDragLeave={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDrop(undefined);
-        }}
-        onDrop={(event) => {
-          if (dragged.current === undefined || !editable) return;
-          event.preventDefault();
-          const from = dragged.current;
-          const before = position(event);
-          place(from, typeof from === "number" && before > from ? before - 1 : before);
-          endDrag();
-        }}
-      >
-        <Flow shortcut={shortcut} editable={editable} change={change} add={canAdd ? place : undefined} move={place} drag={drag} drop={drop} />
-      </div>
-      <aside
-        className={cn("flex min-h-0 flex-col lg:w-80 lg:shrink-0 lg:border-l xl:w-96", narrow && pane === "workflow" && "hidden")}
-        aria-label={active === "result" ? "Result" : "Actions"}
-      >
-        {!narrow && <div className="flex h-subbar shrink-0 items-center border-b px-3">{switcher}</div>}
-        <div className="min-h-0 flex-1 overflow-y-auto" hidden={active !== "actions"}>
-          <Actions editable={editable} drag={drag} add={canAdd ? (step) => place(step, steps.length) : undefined} />
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto" key={snapshot?.id} hidden={active !== "result"}>
-          {running ? (
-            <div role="status" className="flex flex-col items-center gap-3 px-4 py-12 text-center">
-              <Sparkles aria-hidden className="size-5 text-muted-foreground motion-safe:animate-pulse" />
-              <p className="text-muted-foreground">Asking AI…</p>
-              <Button variant="outline" size="sm" onClick={stop}>
-                <Square className="fill-current" />
-                Stop
-              </Button>
-            </div>
-          ) : snapshot ? (
-            <Result snapshot={snapshot} stale={stale} />
+        sizes={{ left: ["208px", "160px", "280px"], right: ["320px", "248px", "420px"] }}
+        defaultOpen={{ left: window.innerWidth >= 980, right: true }}
+        headers={{
+          left: (
+            <>
+              <span className="library-title">Shortcuts</span>
+              {addShortcut}
+            </>
+          ),
+          main: (
+            <>
+              {header}
+              <Runner
+                shortcut={shortcut}
+                report={report}
+                running={running}
+                start={(controller) => {
+                  if (shortcut.steps.some((step) => step.kind === "ai")) {
+                    setRunning(controller);
+                    setTab("result");
+                  }
+                }}
+                finish={(next) => {
+                  setRunning(undefined);
+                  if (next) {
+                    setSnapshot(next);
+                    setTab("result");
+                  }
+                }}
+              />
+            </>
+          ),
+          right: editable ? (
+            <TabStrip
+              label="Shortcut views"
+              value={tab}
+              onChange={setTab}
+              tabs={[
+                { id: "actions", label: "Actions", fixed: true },
+                { id: "result", label: "Result", fixed: true },
+              ]}
+            />
           ) : (
-            <div className="flex flex-col items-center gap-3 px-4 py-12 text-center">
-              <p className="text-muted-foreground">Run the shortcut to see its list here.</p>
-              <Button variant="outline" size="sm" onClick={run}>
-                <Play />
-                Run
-              </Button>
-            </div>
-          )}
-        </div>
-      </aside>
+            "Result"
+          ),
+        }}
+      >
+        <main
+          id="content"
+          tabIndex={-1}
+          ref={workspace}
+          className="workflow"
+          onDragOver={(e) => {
+            if (!dragged.current || !editable) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = typeof dragged.current.action === "number" ? "move" : "copy";
+            setDrop(position(e));
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDrop(undefined);
+          }}
+          onDrop={(e) => {
+            if (!dragged.current || !editable) return;
+            e.preventDefault();
+            const { action, steps: original } = dragged.current;
+            endDrag();
+            if (!same(original, steps)) return report({ id: Date.now(), text: "The steps changed. Drag again.", problem: true });
+            const before = position(e);
+            place(action, typeof action === "number" && before > action ? before - 1 : before);
+          }}
+        >
+          <div className="column">
+            {notice}
+            <Flow {...{ shortcut, editable, change, report, drag, drop }} add={canAdd ? place : undefined} move={place} />
+          </div>
+        </main>
+      </Panels>
     </div>
   );
 }
