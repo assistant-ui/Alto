@@ -155,7 +155,7 @@ function Runner({
           )}
           {instructions.length > 0 && (
             <>
-              <p>Each Ask AI step sends its items and the instruction below to Alto’s AI model.</p>
+              <p>Each Ask AI step sends its items and the instruction below to the AI model set up in Alto Settings, at your cost.</p>
               {instructions.map((step, i) => (
                 <p className="hint" key={i}>
                   {step.prompt || "Add an instruction to this step."}

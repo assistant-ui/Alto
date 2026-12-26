@@ -24,7 +24,7 @@ const step = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("limit"), from: z.enum(["first", "last"]), count: z.number().int().min(1).max(1000) }),
   z.strictObject({ kind: z.literal("template"), text: line(200) }),
   z.strictObject({ kind: z.literal("count") }),
-  /** Send the items and instruction to Alto’s AI model only after confirmation. */
+  /** Sends the items and instruction to the AI model set up in Alto Settings, only after confirmation. */
   z.strictObject({ kind: z.literal("ai"), prompt: line(500) }),
 ]);
 export const shortcut = z.strictObject({

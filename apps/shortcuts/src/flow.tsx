@@ -313,7 +313,7 @@ function Parameter({ step, change, editable }: { step: Step; change: (step: Step
             value={step.prompt}
             change={(prompt) => change({ ...step, prompt })}
           />
-          <p className="hint">Sends the items at this step and your instruction to Alto’s AI model when you run it.</p>
+          <p className="hint">Sends the items at this step and your instruction to the AI model set up in Alto Settings when you run it.</p>
         </>
       );
     default:

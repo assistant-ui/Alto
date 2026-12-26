@@ -97,14 +97,14 @@ const answer = z.strictObject({ items: z.array(z.string()).max(1000) });
 
 const problems: Record<string, [string, boolean?]> = {
   "no-shell": ["Ask AI runs inside Alto. Open Shortcuts from Home to use it."],
-  "not-configured": ["AI isn’t set up yet. Choose a model in Alto Settings, then run again.", true],
+  "not-configured": ["AI isn’t set up yet. Set it up in Alto Settings, then run again.", true],
   denied: ["Shortcuts isn’t allowed to use AI. Allow it in Alto Settings, then run again.", true],
   "over-limit": ["Shortcuts reached its AI spend limit. Raise the limit in Alto Settings, or try again later.", true],
   refused: ["The AI declined this instruction. Change it, then run again."],
   interrupted: ["The connection dropped before the AI finished. Run again."],
 };
 
-/** The items after the person's instruction, from Alto's AI model. Rejects with an AbortError when stopped. */
+/** The items after the person's instruction, from the AI set up in Alto Settings. Rejects with an AbortError when stopped. */
 async function ask(items: string[], instruction: string, signal: AbortSignal): Promise<string[]> {
   if (!instruction.trim()) throw new RunError("Ask AI needs an instruction, like “Group by aisle”.");
   let text: string;

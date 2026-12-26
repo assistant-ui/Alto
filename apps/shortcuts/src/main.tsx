@@ -363,7 +363,7 @@ function App({ state, worker, connection, edit, problem }: FileProps) {
       <Dialog open={dialog === "help"} onOpenChange={(open) => !open && setDialog(undefined)} title="How Shortcuts works">
         <ol className="instructions">
           <li>Type, paste or import a note. Anyone on this file can read it. Turn on Ask each run to use a note without saving it.</li>
-          <li>Add actions in order. Each one uses the previous result. Only Ask AI sends items to Alto’s AI model.</li>
+          <li>Add actions in order. Each one uses the previous result. Only Ask AI sends items to an AI model: the one set up in Alto Settings, at your cost.</li>
           <li>Press Run or {keys("mod+enter")}, review the list, then copy or download it. Running never changes another file.</li>
         </ol>
       </Dialog>

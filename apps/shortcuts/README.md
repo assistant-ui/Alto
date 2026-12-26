@@ -56,7 +56,8 @@ stays in that tab, out of the file, agent tools and shortcut exports. You can st
 the result.
 
 **Ask AI** is optional. Before a run that uses AI, review the instructions and choose **Run with AI**.
-Each AI step sends its current items and instruction to the model in Alto Settings, including items
+Each AI step sends its current items and instruction to the AI model set up in Alto Settings, at your
+cost, up to the daily limit you gave Shortcuts there. That includes items
 derived from a note you supplied for that run. The examples use no AI.
 
 - Shortcuts uses `alto.LanguageModel` with a JSON response schema and no tools. An invalid answer
