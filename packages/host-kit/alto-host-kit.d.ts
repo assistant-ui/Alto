@@ -235,7 +235,8 @@ type BoxAnswers = {
 /**
  * The binding a host gives a box as BOX_PLATFORM: it answers the box's env.alto calls with `platform`'s. The box is
  * the app's code, so every call is taken as untrusted: only env.alto's calls that `platform` has, with arguments
- * that are JSON, bytes or dates, at most 4 MiB of them.
+ * that are JSON, bytes or dates, at most 4 MiB of them. Kit 59: a call and its answer carry bytes as they are. A host
+ * whose box runs a main module of its own makes these calls with `ask` from boxModules' box-wire.ts, never by hand.
  */
 export declare function boxPlatform(platform: BoxPlatform): (request: Request) => Promise<Response>;
 

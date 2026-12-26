@@ -94,6 +94,12 @@ export type Page = {
   order: string[];
 };
 
+/** The assistant's page header and both read tools share these fields. The live state also carries comments and peers. */
+export function metadataOf(page: Page): Omit<Page, "blocks" | "order"> {
+  const { title, icon, cover, coverMotion, pinned, parent, details, tags, created, author } = page;
+  return { title, icon, cover, coverMotion, pinned, parent, details, tags, created, author };
+}
+
 export type Edit = {
   title?: string;
   /** "" takes it away. */

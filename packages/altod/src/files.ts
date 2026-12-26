@@ -531,9 +531,13 @@ function openFile(o: FilesOptions) {
         limits: o.limits,
         onLog: (line) => o.onAppLog?.(id, line),
       }).catch((e: unknown) => {
-        if (!(e instanceof SandboxError)) throw e;
-        logEnd(e);
-        throw forCaller(e);
+        // Pinboard can throw a filesystem error directly while preparing the box.
+        const error =
+          e instanceof SandboxError
+            ? e
+            : new SandboxError("start-failed", messageOf(e), { cause: e });
+        logEnd(error);
+        throw forCaller(error);
       });
       try {
         if (recovering) await checkBoxPages(boxDb, o.storageBytes, updating);

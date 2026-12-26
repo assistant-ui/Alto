@@ -15,6 +15,8 @@ import { closeAfterFailure, createAltod, DEFAULT_LIMITS, printable } from "./ser
 import { checkPlace, openStore, storePath } from "./store.ts";
 
 const PORT_USAGE = "--port must be an integer from 1 to 65535. Use decimal digits only.";
+const BYTES_PER_MB = 1024 * 1024;
+const MAX_STORAGE_MB = Math.floor(Number.MAX_SAFE_INTEGER / BYTES_PER_MB);
 
 const USAGE = `altod: an Alto host on this machine; each live file runs walled off in a box of its own.
 Run it as: ${ALTOD} <command>
@@ -27,7 +29,8 @@ Run it as: ${ALTOD} <command>
         [--storage-mb ${DEFAULT_STORAGE_MB}]
       Serves the host. ${PORT_USAGE}
       --box-memory-mb and --call-ms are each box's limits; start refuses ones Pinboard's sandbox can't use.
-      --storage-mb is the most each file's own database may hold on this machine's disk.
+      --max-boxes limits how many files run at once. Use a whole number from 1 to ${Number.MAX_SAFE_INTEGER}.
+      --storage-mb limits each file's database on disk. Use a whole number from 1 to ${MAX_STORAGE_MB}.
       --origin is the address Alto reaches it at, https on port 443 with no port in it
       (https://home-server.example.ts.net). The default is http://localhost:<port>, or http://localhost
       on port 80, which Alto on this machine can use.
@@ -211,6 +214,8 @@ async function main(argv: string[]): Promise<number> {
     const origin = values.origin ?? (port === 80 ? "http://localhost" : `http://localhost:${port}`);
     const callMs = Number(values["call-ms"] ?? DEFAULT_LIMITS.callMs);
     const memoryMb = Number(values["box-memory-mb"] ?? DEFAULT_LIMITS.memoryMb);
+    const maxBoxes = int(values["max-boxes"], "--max-boxes", 32, Number.MAX_SAFE_INTEGER);
+    const storageMb = int(values["storage-mb"], "--storage-mb", DEFAULT_STORAGE_MB, MAX_STORAGE_MB);
     const limits = { memoryMb, callMs };
     const host = await createAltod({
       dataDir,
@@ -218,8 +223,8 @@ async function main(argv: string[]): Promise<number> {
       alwaysOn: values["always-on"] === true,
       localNetwork: values["local-network"] === true,
       limits,
-      maxBoxes: int(values["max-boxes"], "--max-boxes", 32),
-      storageBytes: int(values["storage-mb"], "--storage-mb", DEFAULT_STORAGE_MB) * 1024 * 1024,
+      maxBoxes,
+      storageBytes: storageMb * BYTES_PER_MB,
     });
     try {
       await checkBoxes(limits);
@@ -269,10 +274,11 @@ async function main(argv: string[]): Promise<number> {
   }
 }
 
-function int(raw: string | undefined, flag: string, fallback: number): number {
+function int(raw: string | undefined, flag: string, fallback: number, max: number): number {
   if (raw === undefined) return fallback;
   const n = Number(raw);
-  if (!Number.isInteger(n) || n <= 0) throw new Usage(`${flag} takes a positive whole number, not ${raw}.`);
+  if (!Number.isInteger(n) || n <= 0 || n > max)
+    throw new Usage(`${flag} takes a whole number from 1 to ${max}.`);
   return n;
 }
 

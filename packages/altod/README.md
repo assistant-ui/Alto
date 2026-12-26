@@ -477,9 +477,10 @@ Run `node packages/altod/src/cli.ts help` (or `--help`, `-h`) to list the comman
 - `--box-memory-mb` (384) limits each box's resident memory, and `--call-ms` (30000) how long a box can take to load
   the app or answer a call. Pinboard's sandbox sets what they may be. `start` runs an empty box with them first, and
   won't serve if the sandbox refuses them or the box can't load and answer within them, saying why.
-- `--max-boxes` (32): how many files run at once.
-- `--storage-mb` (256): how much each file's own SQLite may hold. It's your disk, so raise it as you like. A file over
-  a limit you lowered still opens, reads and deletes. The cloud's limit stays 256 MB.
+- `--max-boxes` (32) limits how many files run at once. Use a whole number from 1 to `9007199254740991`.
+- `--storage-mb` (256) limits each file's SQLite database in MB (1,048,576 bytes each). Use a whole number from
+  1 to `8589934591` so the byte count stays within JavaScript's safe integer range. A file over a limit you
+  lowered still opens, reads and deletes. The cloud's limit stays 256 MB.
 - `--data` is where altod keeps everything. The default is `~/Library/Application Support/altod` on macOS, and
   `$XDG_DATA_HOME/altod` (`~/.local/share/altod`) on Linux. One data folder per host, used in place and never
   renamed: a host made before the rename keeps its `apposd` folder. A database in `altod` takes precedence; if only

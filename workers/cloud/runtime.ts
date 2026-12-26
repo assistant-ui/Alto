@@ -443,16 +443,16 @@ function readCursor(cursor) {
  * for it. A call of nobody Alto knows (a visitor of a file open to the web, a webhook) says nothing: a stranger must not
  * reach its owner so. A schedule runs as the owner, who gets one notice until a write like it is saved again: nobody else would know.
  */
-function sayFull(state, what, attachment = false) {
+function sayFull(state, what, attachment = false, before) {
   const p = state.platform;
   const store = current();
   const user = store ? own(store, "user") : undefined;
-  if (user && p && typeof p.refused === "function") p.refused(what, user, own(store, "scheduled") !== undefined, attachment).catch(() => {});
+  if (user && p && typeof p.refused === "function") p.refused(what, user, own(store, "scheduled") !== undefined, attachment, before).catch(() => {});
 }
 /**
  * The ctx the app's class gets: ctx with storage as a sealed, capped stand-in (seal), so the app never holds the real
  * storage, and so can't write around the quota (quota(): its bytes now; full(): why it may not grow at all past SMALL_BYTES, if so;
- * refused(what): hears each write that was, the file's or its owner's storage being full). ctx.facets is left out: a facet's own facets
+ * refused(what, before) reports which limit the write hit and the size before it). ctx.facets is left out: a facet's own facets
  * would be storage of their own, outside it.
  */
 function sealCtx(ctx, acceptWebSocket, quota, full, refused) {
@@ -462,12 +462,12 @@ function sealCtx(ctx, acceptWebSocket, quota, full, refused) {
   const check = (before) => {
     if (size() <= before) return;
     if (size() > quota()) {
-      refused("file");
+      refused("file", before);
       throw new ERROR(STORAGE_FULL);
     }
     const why = full();
     if (why && size() > SMALL_BYTES) {
-      refused("owner");
+      refused("owner", before);
       throw new ERROR("storage-full: " + why);
     }
   };
@@ -1226,7 +1226,7 @@ function wrap(Base, name) {
         const room = own(ctx.props, "room");
         state.room = typeof room === "number" && DATE_NOW() - own(ctx.props, "at") < ROOM_MS ? room : 0;
         state.upgrades = 0;
-        sealed = sealCtx(ctx, accept, () => state.room || STORAGE_BYTES, () => (state.room ? undefined : state.full), (what) => sayFull(state, what));
+        sealed = sealCtx(ctx, accept, () => state.room || STORAGE_BYTES, () => (state.room ? undefined : state.full), (what, before) => sayFull(state, what, false, before));
       } else {
         // A host without a quota (app-stub, a host-kit host that sets none) still seals storage, for its rewind alone.
         const storage = seal(read(REAL.storage, ctx, "storage"), { ...NO_REWIND, ...NO_ALARM }, forward);

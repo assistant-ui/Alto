@@ -7,7 +7,7 @@
 import { registerHooks } from "node:module";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { PLATFORM_CALLS, fromWire, toWire } from "./box-wire.ts";
+import { PLATFORM_CALLS, ask, type Binding } from "./box-wire.ts";
 import { durableStorage } from "./durable-sql.ts";
 
 /** The header on the host's own calls (box.ts's CALL_HEADER), which a client's request never keeps. */
@@ -18,8 +18,6 @@ const PLATFORM_BINDING = "ALTO_PLATFORM";
 const DATABASE = "liveworker.sqlite";
 /** The calls env.alto looks for before making them: one the host doesn't offer is left out, and the app sees the feature absent. */
 const OPTIONAL = new Set(["people", "signUrl", "sealKey", "oauthClient", "removeNotification", "connections", "hostCall", "blobPut"]);
-
-type Binding = { fetch(input: string, init?: RequestInit): Promise<Response> };
 
 type Facet = {
   fetch(request: Request): Response | Promise<Response>;
@@ -62,16 +60,6 @@ async function platformOf(binding: Binding | undefined): Promise<object> {
       platform[name] = () => Promise.reject(new Error(`unsupported: this host doesn't give a LiveWorker the platform's ${name} yet.`));
   }
   return Object.freeze(platform);
-}
-
-async function ask(binding: Binding, name: string, args: unknown[]): Promise<unknown> {
-  const response = await binding.fetch(`http://alto.invalid/${name}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(toWire(args)) });
-  const answer: unknown = await response.json();
-  if (typeof answer === "object" && answer !== null) {
-    if ("error" in answer && typeof answer.error === "string") throw new Error(answer.error);
-    if ("result" in answer) return fromWire(answer.result);
-  }
-  throw new Error(`The host answered the platform's ${name} with ${response.status} and no result.`);
 }
 
 const CALLS: Record<string, (worker: Facet, args: unknown[]) => unknown> = {

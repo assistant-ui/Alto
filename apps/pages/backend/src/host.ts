@@ -24,7 +24,7 @@ import { canWrite, statewireFile, type AltoClaims, type FileEvents, type Sql as 
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useEffect, useState } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
-import { addComment, apply, editComment, PEER_COLORS, readWhere, reactComment, readComment, readEdit, removeComment, resolveComment, type Block, type Comment, type CommentInput, type Edit, type Page, type Where } from "./doc";
+import { addComment, apply, editComment, metadataOf, PEER_COLORS, readWhere, reactComment, readComment, readEdit, removeComment, resolveComment, type Block, type Comment, type CommentInput, type Edit, type Page, type Where } from "./doc";
 import { COMMENT, EDIT, GUIDE, READ, RESOLVE } from "./tools";
 
 /**
@@ -249,7 +249,7 @@ const PagesHost = resource((file: PagesFile) => {
       read: tool({
         ...READ,
         annotations: { readOnlyHint: true },
-        execute: () => ({ title: state.title, icon: state.icon, cover: state.cover, coverMotion: state.coverMotion, pinned: state.pinned, parent: state.parent, details: state.details, tags: state.tags, created: state.created, author: state.author, blocks: state.order.map((id) => state.blocks[id]), comments: state.comments }),
+        execute: () => ({ ...metadataOf(state), blocks: state.order.map((id) => state.blocks[id]), comments: state.comments }),
       }),
       edit: tool({
         ...EDIT,

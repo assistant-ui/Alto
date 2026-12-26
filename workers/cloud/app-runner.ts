@@ -317,6 +317,8 @@ export interface Purged {
 
 /** How long until Alto tells someone again that a write in this file was refused (platformRefused). */
 const REFUSED_AGAIN_MS = 20_000;
+/** The database size before a scheduled write was refused. Attachments and older runtimes leave only `true`. */
+type RefusalMarker = true | { before: number };
 
 /** The most blob parts one _fork call copies (each a read and a write of up to 1 MB): the call after goes on. */
 const FORK_PARTS = 100;
@@ -2591,8 +2593,12 @@ export class AppRunner extends DurableObject<Env> {
   async #sized(size: number) {
     const meta = this.#meta();
     if (!meta) return;
-    // It grew: writes are saved.
-    if (size > (this.#kv.get<number>("size") ?? size)) this.#saved("database");
+    // Growth since the last measurement may have happened before the refused write.
+    const refused = this.#kv.get<RefusalMarker>("refused:database");
+    if (refused) {
+      const changed = refused === true ? size > (this.#kv.get<number>("size") ?? size) : size !== refused.before;
+      if (changed) this.#saved("database");
+    }
     this.#kv.put("size", size);
     await this.#store(meta.app).setSize(meta.className, meta.name, size).catch(() => {});
     await this.#storageWarning(meta, size).catch(() => {});
@@ -2664,21 +2670,28 @@ export class AppRunner extends DurableObject<Env> {
   /** Whom Alto told last that a write was refused, and when: each once in REFUSED_AGAIN_MS. */
   #refusedTold = new Map<string, number>();
   /** The runtime's word (runtime.ts sayFull) that a write of `caller`'s was refused: Alto says why in their open pages. */
-  async platformRefused(what: unknown, caller: unknown, scheduled = false, attachment = false): Promise<void> {
+  async platformRefused(what: unknown, caller: unknown, scheduled = false, attachment = false, before?: unknown): Promise<void> {
     const meta = this.#meta();
     if (!meta || (what !== "owner" && what !== "file")) return;
     const user = await this.#userOf(caller);
     const now = Date.now();
-    if (!user || now - (this.#refusedTold.get(user) ?? 0) < REFUSED_AGAIN_MS) return;
+    if (!user) return;
     // A schedule's, with nobody there to see it, and perhaps again every minute: one notice, kept until #saved.
     if (scheduled) {
       const kind: RefusedKind = attachment ? "attachment" : "database";
-      if (this.#kv.get(`refused:${kind}`)) return;
+      const key = `refused:${kind}`;
+      const pending = this.#kv.get<RefusalMarker>(key);
+      const baseline = !attachment && typeof before === "number" && Number.isSafeInteger(before) && before >= 0 ? { before } : undefined;
+      if (pending) {
+        if (baseline && (pending === true || pending.before !== baseline.before)) this.#kv.put(key, baseline);
+        return;
+      }
       const [named, path] = await Promise.all([this.#named(meta), this.#addressPath(meta)]);
       await this.ctx.exports.Inbox.getByName(meta.owner).add(refusedNotice({ app: meta.app, id: this.#id(meta), name: named?.name, path }, kind, refusedText(what, true), now));
-      this.#kv.put(`refused:${kind}`, true);
+      this.#kv.put(key, baseline ?? true);
       return;
     }
+    if (now - (this.#refusedTold.get(user) ?? 0) < REFUSED_AGAIN_MS) return;
     if (this.#refusedTold.size > 1000) this.#refusedTold.clear();
     this.#refusedTold.set(user, now);
     await this.ctx.exports.Drive.getByName(user).say(refusedText(what, user === meta.owner));
@@ -3367,7 +3380,8 @@ export class AppRunner extends DurableObject<Env> {
     const bytes = body?.bytes;
     if (typeof bytes !== "number" || !Number.isSafeInteger(bytes) || bytes < 0) return fail("bad-request", "Send { bytes: <a whole number> }.", 400);
     const blobs = await this.#blobs();
-    if (bytes > blobs.room().bytes && !this.#running()?.storage) return fail("not-declared", "This app's build doesn't declare alto.storage.", 409);
+    const previousBytes = blobs.room().bytes;
+    if (bytes > previousBytes && !this.#running()?.storage) return fail("not-declared", "This app's build doesn't declare alto.storage.", 409);
     let room: BlobRoom;
     try {
       room = blobs.setRoom(bytes);
@@ -3375,6 +3389,7 @@ export class AppRunner extends DurableObject<Env> {
       if (e instanceof BlobError) return json({ error: e.code, message: e.message, most: blobs.room().most }, 409);
       throw e;
     }
+    if (room.bytes > previousBytes) this.#saved("attachment");
     await this.#store(meta.app).setStorage(meta.className, meta.name, room.bytes > BLOB_LIMITS.totalBytes ? room.bytes : null).catch(() => {});
     log("storage", { app: meta.app, class: meta.className, bytes: room.bytes });
     return json({ storage: room });
@@ -3410,6 +3425,7 @@ export class AppRunner extends DurableObject<Env> {
   }
   async platformBlobDelete(key: unknown) {
     const deleted = await this.#blobCall((b) => b.delete(key));
+    if (deleted) this.#saved("attachment");
     void this.#tellStored();
     return deleted;
   }

@@ -13,6 +13,7 @@ const loose = (kind: Kind, runs: Run[], more: { checked?: boolean; indent?: numb
   ...(LISTS.includes(kind) && more.indent && { indent: Math.min(more.indent, MAX.indent) }),
 });
 
+const FENCE = /^\s*(`{3,})/;
 /** A fence's first line that says what it holds is a sandbox's: the word after its ticks, alone or after a language, and after it the file's path where the sandbox has several. */
 const SANDBOX = /^\s*```.*\bsandbox(?:\s+(\S+))?\s*$/;
 /** Whether a fence is a sandbox's or plain code. */
@@ -35,7 +36,15 @@ export function filesOf(text: string): SandboxFile[] {
  * with no path is a sandbox of one page. Undefined where the fence never closes.
  */
 export function fenceAt(lines: string[], i: number): { block: Loose; end: number } | undefined {
-  const shut = (from: number) => lines.findIndex((l, j) => j > from && /^\s*```\s*$/.test(l));
+  const shut = (from: number) => {
+    const open = FENCE.exec(lines[from]!)?.[1];
+    if (!open) return -1;
+    for (let j = from + 1; j < lines.length; j++) {
+      const close = /^\s*(`+)\s*$/.exec(lines[j]!)?.[1];
+      if (close && close.length >= open.length) return j;
+    }
+    return -1;
+  };
   let close = shut(i);
   if (close < 0) return undefined;
   const held = (from: number, to: number) => lines.slice(from + 1, to).join("\n");
@@ -57,9 +66,23 @@ export function fenceAt(lines: string[], i: number): { block: Loose; end: number
     return { block: { kind: "sandbox", text: sandboxText([{ path: "index.html", text: files[0]!.text }]) }, end: close };
   }
 }
+
+/** A fence longer than any run of backticks in the text, so the text can't close it. */
+function fenced(text: string, info = ""): string {
+  let width = 3;
+  for (const run of text.matchAll(/`+/g)) width = Math.max(width, run[0].length + 1);
+  const ticks = "`".repeat(width);
+  return `${ticks}${info}\n${text}\n${ticks}`;
+}
+
 /** A sandbox as fences: one that only says sandbox for a single page, as other apps read as HTML, or one a file with its path. */
 const sandboxFences = (files: SandboxFile[]) =>
-  files.length === 1 && files[0]!.path === "index.html" ? `\`\`\`html sandbox\n${files[0]!.text}\n\`\`\`` : files.map((f) => `\`\`\`${[fenceWord(f.path), "sandbox", f.path].filter(Boolean).join(" ")}\n${f.text}\n\`\`\``).join("\n");
+  files
+    .map(({ path, text }) => {
+      const name = files.length === 1 && path === "index.html" ? "" : path;
+      return fenced(text, [fenceWord(path), "sandbox", name].filter(Boolean).join(" "));
+    })
+    .join("\n");
 
 /** GitHub's kinds of note that are a callout of a color: a callout of another color, or of none, is a plain NOTE there. */
 const NOTES: [string, Color][] = [["TIP", "green"], ["IMPORTANT", "purple"], ["WARNING", "yellow"], ["CAUTION", "red"]];
@@ -72,21 +95,38 @@ export function rowsOf(text: string): string[][] {
     return [[""]];
   }
 }
-/** A cell in a line of a Markdown table: its line breaks as <br>, its bars escaped. And back. */
-const toCell = (words: string) => words.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\n/g, "<br>");
-const fromCell = (cell: string) => cell.trim().replace(/<br\s*\/?>/gi, "\n").replace(/\\([\\|])/g, "$1");
+/** Escape literal break tags before writing newlines as <br>. Read escapes and breaks in one pass so escaped tags stay text. */
+const toCell = (words: string) =>
+  words.replace(/[\\|]|<br[^\S\n]*\/?>/gi, "\\$&").replace(/\n/g, "<br>");
+const fromCell = (cell: string) =>
+  cell
+    .trim()
+    .replace(/\\[\\|]|\\?<br\s*\/?>/gi, (part) => (part.startsWith("\\") ? part.slice(1) : "\n"));
 /** A line of a Markdown table as its cells: split at the bars that aren't escaped, without the bars at its ends. */
-const cellsOf = (line: string) => (line.trim().replace(/^\|/, "").replace(/\|$/, "").match(/(?:\\.|[^|\\])*(?:\||$)/g) ?? []).slice(0, -1).map((cell) => fromCell(cell.replace(/\|$/, "")));
+function cellsOf(line: string): string[] {
+  const row = line.trim();
+  const cells: string[] = [];
+  let start = row.startsWith("|") ? 1 : 0;
+  for (let i = start; i < row.length; i++) {
+    if (row[i] === "\\") i++;
+    else if (row[i] === "|") {
+      cells.push(fromCell(row.slice(start, i)));
+      start = i + 1;
+    }
+  }
+  if (start < row.length) cells.push(fromCell(row.slice(start)));
+  return cells;
+}
 /** Whether a line is the one under a Markdown table's headings: |---|:--:|. */
 const ruled = (line: string) => /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$/.test(line) && line.includes("-") && line.includes("|");
 
-/** Copied text as blocks, a line each, read as Markdown: "# ", "- ", "1. ", "- [ ] ", "> ", a fence of ```, "---", and a table's lines of cells between bars. */
+/** Copied text as blocks, a line each, read as Markdown: "# ", "- ", "1. ", "- [ ] ", "> ", a fence of at least three backticks, "---", and a table's lines of cells between bars. */
 export function fromText(text: string): Loose[] {
   const out: Loose[] = [];
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
-    if (/^\s*```/.test(line)) {
+    if (FENCE.test(line)) {
       const fence = fenceAt(lines, i);
       if (fence) {
         out.push(fence.block);
@@ -152,7 +192,7 @@ export function toText(blocks: Loose[]): string {
     .map((b, i) => {
       // A sandbox is fences that say so (sandboxFences), which this app reads back as one and any other reads as code.
       // A callout is GitHub's note: a quote whose first line says so. Math is its LaTeX between lines of two dollar signs.
-      const line = b.kind === "callout" ? [`[!${NOTES.find(([, color]) => color === b.color)?.[0] ?? "NOTE"}]`, ...b.text.split("\n")].map((l) => `> ${l}`).join("\n") : b.kind === "math" ? `$$\n${b.text}\n$$` : b.kind === "table" ? tableMarkdown(rowsOf(b.text)) : b.kind === "sandbox" ? sandboxFences(filesOf(b.text)) : CODES.includes(b.kind) ? `\`\`\`\n${b.text}\n\`\`\`` : "  ".repeat(b.indent ?? 0) + (b.checked ? "- [x] " : PREFIX[b.kind]) + b.text;
+      const line = b.kind === "callout" ? [`[!${NOTES.find(([, color]) => color === b.color)?.[0] ?? "NOTE"}]`, ...b.text.split("\n")].map((l) => `> ${l}`).join("\n") : b.kind === "math" ? `$$\n${b.text}\n$$` : b.kind === "table" ? tableMarkdown(rowsOf(b.text)) : b.kind === "sandbox" ? sandboxFences(filesOf(b.text)) : CODES.includes(b.kind) ? fenced(b.text) : "  ".repeat(b.indent ?? 0) + (b.checked ? "- [x] " : PREFIX[b.kind]) + b.text;
       const next = blocks[i + 1];
       return line + (!next ? "" : LISTS.includes(b.kind) && LISTS.includes(next.kind) ? "\n" : "\n\n");
     })

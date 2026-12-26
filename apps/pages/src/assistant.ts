@@ -7,7 +7,7 @@
 import { alto, CloudError, type LanguageModelCallUsage, type LanguageModelMessage, type LanguageModelTool } from "@alto-os/sdk";
 import { keep, kept } from "alto-ui/kept";
 import { useRef, useSyncExternalStore } from "react";
-import { readEdit, type Block, type Comment, type Edit, type Page } from "../backend/src/doc";
+import { metadataOf, readEdit, type Block, type Comment, type Edit, type Page } from "../backend/src/doc";
 import { EDIT, GUIDE, READ } from "../backend/src/tools";
 import type { Editor } from "./editor";
 
@@ -270,7 +270,7 @@ function inputOf(desk: Desk, words: string): string {
   const lines = blocks.map((b) => JSON.stringify(b));
   const long = lines.reduce((n, l) => n + l.length, 0) > WHOLE;
   const shown = long ? blocks.map((b) => JSON.stringify(b.text.length > SHORT ? { ...b, text: `${b.text.slice(0, SHORT)}…` } : b)) : lines;
-  const head = JSON.stringify({ title: page.title, icon: page.icon, cover: page.cover });
+  const head = JSON.stringify(metadataOf(page));
   const here = desk.at.filter((id) => page.blocks[id]);
   return [
     tagged("page", [head, ...shown].join("\n")),
@@ -298,6 +298,8 @@ function didOf(edit: Edit, before: Page): string {
     edit.title !== undefined && "renamed the page",
     edit.icon !== undefined && (edit.icon ? "set its icon" : "took its icon away"),
     edit.cover !== undefined && (edit.cover ? "set its cover" : "took its cover away"),
+    edit.tags !== undefined && (edit.tags.length ? "changed the page's tags" : "removed all tags"),
+    edit.details !== undefined && (edit.details ? "showed the page's details" : "hid the page's details"),
     (edit.pinned !== undefined || edit.parent !== undefined || edit.coverMotion !== undefined) && "changed how the page is kept",
   ].filter((said): said is string => !!said);
   const line = did.length > 1 ? `${did.slice(0, -1).join(", ")} and ${did.at(-1)}` : (did[0] ?? "changed nothing");
@@ -314,7 +316,7 @@ function toolsOf(desk: () => Desk, did: (part: Part) => void): LanguageModelTool
       const page = pageOf(desk());
       const only = Array.isArray(ids) ? new Set(ids) : undefined;
       did({ did: "Read the page" });
-      return { title: page.title, icon: page.icon, cover: page.cover, blocks: blocksOf(page).filter((b) => !only || only.has(b.id)), comments: desk().page.comments };
+      return { ...metadataOf(page), blocks: blocksOf(page).filter((b) => !only || only.has(b.id)), comments: desk().page.comments };
     },
   };
   const edit: LanguageModelTool = {

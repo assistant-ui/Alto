@@ -8,7 +8,7 @@ import type { BlobInfo } from "../../workers/cloud/blobs";
 import { backendModules, isUnattached, noMethod } from "../../workers/cloud/runtime";
 import type { GrantRole, Role } from "../../workers/dashboard/src/lib/live-workers/model";
 import entry from "./box-entry.ts?raw";
-import { PLATFORM_CALLS, fromWire, toWire } from "./box-wire";
+import { PLATFORM_CALLS, fromBody, toBody } from "./box-wire";
 import boxWire from "./box-wire.ts?raw";
 import cloudflareWorkers from "./cloudflare-workers.ts?raw";
 import durableSql from "./durable-sql.ts?raw";
@@ -16,7 +16,7 @@ import durableSql from "./durable-sql.ts?raw";
 /** The header on the host's own calls into the box (box-entry.ts's CALL_HEADER). */
 const CALL_HEADER = "x-alto-call";
 const CLASS_NAME = /^[A-Za-z_$][\w$]*$/;
-/** The most a platform call's arguments take, as JSON: a blob's part (1 MB) and then some. */
+/** The most a platform call's arguments take: a blob's part (1 MB) and then some. */
 const MAX_CALL_BYTES = 4 * 1024 * 1024;
 
 /** The name of the binding (a box's `env.<name>.fetch`, answered by the host) that boxPlatform answers. */
@@ -169,20 +169,20 @@ export function boxPlatform(platform: BoxPlatform): (request: Request) => Promis
     if (request.method === "GET" && name === "") return Response.json({ methods: offered });
     if (request.method !== "POST" || !offered.includes(name)) return Response.json({ error: `unsupported: this host doesn't give a LiveWorker the platform's ${name} yet.` }, { status: 404 });
     try {
-      const text = await textOf(request, MAX_CALL_BYTES);
-      if (text === undefined) return Response.json({ error: `A platform call's arguments are at most ${MAX_CALL_BYTES / 1024 / 1024} MiB; put a blob in parts.` }, { status: 413 });
-      const args = fromWire(JSON.parse(text));
+      const body = await bytesOf(request, MAX_CALL_BYTES);
+      if (body === undefined) return Response.json({ error: `A platform call's arguments are at most ${MAX_CALL_BYTES / 1024 / 1024} MiB; put a blob in parts.` }, { status: 413 });
+      const args = fromBody(body);
       if (!Array.isArray(args)) throw new TypeError("A platform call's arguments are a list.");
-      return Response.json({ result: toWire(await calls[name]!(...args)) });
+      return new Response(toBody(await calls[name]!(...args)));
     } catch (e) {
       return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });
     }
   };
 }
 
-/** The body's text, or undefined once it's past maxBytes, read no further. */
-async function textOf(request: Request, maxBytes: number): Promise<string | undefined> {
-  if (request.body === null) return "";
+/** The body, or undefined once it's past maxBytes, read no further. */
+async function bytesOf(request: Request, maxBytes: number): Promise<Uint8Array | undefined> {
+  if (request.body === null) return new Uint8Array();
   const parts: Uint8Array[] = [];
   let size = 0;
   for await (const part of request.body as unknown as AsyncIterable<Uint8Array>) {
@@ -190,5 +190,5 @@ async function textOf(request: Request, maxBytes: number): Promise<string | unde
     if (size > maxBytes) return undefined;
     parts.push(part);
   }
-  return new Blob(parts as BlobPart[]).text();
+  return Buffer.concat(parts);
 }
