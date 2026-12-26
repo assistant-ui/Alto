@@ -25,6 +25,8 @@ export const DIFFERS = "Your account has a different version of this conversatio
 export const MAX_CHATS = 1000;
 /** The longest message, as JSON: a request to a file takes 1 MB. */
 export const MAX_MESSAGE = 900_000;
+/** The bytes of one part of an original (originals.ts): a request to a file takes 1 MB. */
+export const PART = 1_000_000;
 /** The most of one piece of a step's input or output that is kept. */
 export const MAX_KEPT = 4000;
 export const MAX_TITLE = 80;

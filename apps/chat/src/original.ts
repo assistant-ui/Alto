@@ -2,8 +2,7 @@
 // how a message is written down so that nothing of it is lost, sent, and read again.
 import { CloudError, type LiveWorker } from "@alto-os/sdk";
 import type { ThreadMessage } from "@assistant-ui/react";
-import { DIFFERS } from "../backend/src/chat";
-import { PART } from "../backend/src/originals";
+import { DIFFERS, PART } from "../backend/src/chat";
 
 /** One line: the conversation itself (its message is ""), or one of its messages. */
 export interface Line {
