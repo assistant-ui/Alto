@@ -17,7 +17,7 @@ giving the app access to unrelated files or letting a saved action write into a 
 - Keep saved definitions and notes in the file's LiveWorker. As in Baseline, pages subscribe through Statewire
   and agents use the same validated edits through MCP. Owners and editors change the file. Other readers can
   inspect it. Reject conflicting edits and preserve changes to other fields. A device copy can initialize an
-  untouched host once. Keep the previous library format so existing files and exports still open.
+  untouched host once.
 - Agents can edit a definition but cannot run it. A run uses a snapshot. Show the instruction and ask before
   sending text to AI, even when another editor or an imported shortcut supplied the step. A note requested at
   run time stays in that tab, outside the library, agent tools and exports.

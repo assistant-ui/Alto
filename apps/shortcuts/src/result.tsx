@@ -23,7 +23,7 @@ export function Result({ snapshot, stale, check }: { snapshot: Snapshot; stale: 
   const { format } = shortcut;
   const plain = format === "plain";
   const text = render(format, title, items, checked);
-  const first = shortcut.destination === "docs";
+  const first = shortcut.first === "copy";
   const detail = count(items.length) + (duplicates ? " · " + duplicates + (duplicates === 1 ? " duplicate removed" : " duplicates removed") : "");
 
   useEffect(() => {

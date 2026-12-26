@@ -438,7 +438,7 @@ export function Flow({
   add?: (step: Step, index: number) => void;
   move: (from: number, to: number) => void;
 }) {
-  const { steps, format, destination } = shortcut;
+  const { steps, format, first } = shortcut;
   const [removing, setRemoving] = useState<{ title: string; remove: () => void }>();
   function splice(index: number, ...next: Step[]) {
     const copy = [...steps];
@@ -509,9 +509,9 @@ export function Flow({
             <Choice
               label="First action"
               editable={editable}
-              options={{ docs: "Copy", markdown: "Download" }}
-              value={destination}
-              change={(destination) => change({ destination })}
+              options={{ copy: "Copy", download: "Download" }}
+              value={first}
+              change={(first) => change({ first })}
             />
           </div>
         </div>

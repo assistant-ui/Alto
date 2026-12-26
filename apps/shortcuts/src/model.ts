@@ -22,7 +22,7 @@ const step = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("replace"), find: line(200), with: line(200) }),
   z.strictObject({ kind: z.literal("extract"), what: z.enum(["emails", "tags", "mentions", "numbers"]) }),
   z.strictObject({ kind: z.literal("limit"), from: z.enum(["first", "last"]), count: z.number().int().min(1).max(1000) }),
-  z.strictObject({ kind: z.literal("template"), text: line(200) }),
+  z.strictObject({ kind: z.literal("template"), text: line(200).describe("Each item’s new text: {item} is the item (required), {n} its number, {date} the day.") }),
   z.strictObject({ kind: z.literal("count") }),
   /** Sends the items and instruction to the AI model set up in Alto Settings, only after confirmation. */
   z.strictObject({ kind: z.literal("ai"), prompt: line(500) }),
@@ -32,13 +32,11 @@ export const shortcut = z.strictObject({
   name: line(80).refine((name) => !!name.trim()),
   icon: z.enum(["basket", "tasks", "links", "bolt"]),
   input: z.string().max(MAX_INPUT),
-  /** Ask for the note at each run instead of saving one. */
-  ask: z.boolean().optional(),
+  ask: z.boolean().optional().describe("Ask the person for the note at each run instead of saving one. input is then empty."),
   steps: z.array(step).max(MAX_STEPS),
-  /** "{date}" in it becomes the day of the run. */
-  title: line(80),
+  title: line(80).describe("The list’s title. {date} in it becomes the day of the run."),
   format: z.enum(["checklist", "bullets", "numbered", "plain"]),
-  destination: z.enum(["docs", "markdown"]),
+  first: z.enum(["copy", "download"]).describe("The result’s main button. The other one stays beside it."),
 });
 export type Shortcut = z.infer<typeof shortcut>;
 export type Step = z.infer<typeof step>;
@@ -69,7 +67,7 @@ export const examples: Shortcut[] = [
     ],
     title: "Groceries",
     format: "checklist",
-    destination: "docs",
+    first: "copy",
   },
   {
     id: "meeting",
@@ -79,7 +77,7 @@ export const examples: Shortcut[] = [
     steps: [{ kind: "tasks" }, { kind: "unique", matchCase: false }],
     title: "Follow-up",
     format: "checklist",
-    destination: "docs",
+    first: "copy",
   },
   {
     id: "reading",
@@ -89,10 +87,10 @@ export const examples: Shortcut[] = [
     steps: [{ kind: "links" }, { kind: "unique", matchCase: true }],
     title: "Reading list",
     format: "bullets",
-    destination: "markdown",
+    first: "download",
   },
 ];
 
 export function newShortcut(name: string): Shortcut {
-  return { id: crypto.randomUUID(), name, icon: "bolt", input: "", steps: [], format: "checklist", title: name, destination: "docs" };
+  return { id: crypto.randomUUID(), name, icon: "bolt", input: "", steps: [], format: "checklist", title: name, first: "copy" };
 }
