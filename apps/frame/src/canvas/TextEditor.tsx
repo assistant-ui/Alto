@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { commitFirst, escapes } from "alto-ui/keys";
 import { FONT_STACKS, LINE_HEIGHT, multiply, worldMatrix } from "../model";
 import { useEditor, useEditorState } from "../state/editor";
 import { measureText } from "./measure";
@@ -35,7 +36,7 @@ function TextArea() {
       onFocus={(e) => e.currentTarget.select()}
       onBlur={() => commitTextEdit(editor, value)}
       onKeyDown={(e) => {
-        if (e.key === "Escape" || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) e.currentTarget.blur();
+        if (escapes(e) || (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !commitFirst(e))) e.currentTarget.blur();
       }}
       className="absolute top-0 left-0 m-0 resize-none overflow-hidden border-0 bg-transparent p-0 whitespace-pre outline-1 outline-mark"
       style={{

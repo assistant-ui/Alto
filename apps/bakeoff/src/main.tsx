@@ -13,6 +13,7 @@ import "./styles.css";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { Button, confirm, ConfirmButton, DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, PANEL, SEGMENT, SEGMENT_ON, SEGMENTS, cn } from "alto-ui";
+import { commitFirst } from "alto-ui/keys";
 import { AppWindow, ArrowUp, Bot, ChevronDown, ChevronLeft, CircleStop, Clock, Cloud, Cpu, FileCode, FlaskConical, FolderGit2, Gamepad2, Gauge, Globe, Hammer, Laptop, LoaderCircle, MessageSquare, Play as PlayIcon, RotateCcw, ScanSearch, Server, ShieldCheck, SquareTerminal, Trash2, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -325,7 +326,7 @@ function NewRun({ client, from }: { client: Client; from?: Run }) {
           className="max-h-[40vh] min-h-16 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-message outline-none placeholder:text-muted-foreground"
           onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) start(e);
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !commitFirst(e)) start(e);
           }}
         />
         {job === "build" && (

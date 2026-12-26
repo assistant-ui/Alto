@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { commitFirst, composing, escapes } from 'alto-ui/keys';
 import { Button } from './Button';
 import { DropdownCheckItem, DropdownItem, DropdownMenu, DropdownSub } from './DropdownMenu';
 import { Icon, type IconName } from './Icon';
@@ -116,11 +117,12 @@ function RenameField({ title, icon, onDone }: { title: string; icon?: DocPageIco
         onChange={(event) => setDraft(event.target.value)}
         onBlur={() => finish(true)}
         onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return;
+          if (composing(event)) return;
           if (event.key === 'Enter') {
+            if (commitFirst(event)) return;
             event.preventDefault();
             finish(true);
-          } else if (event.key === 'Escape') {
+          } else if (escapes(event)) {
             event.preventDefault();
             event.stopPropagation();
             finish(false);

@@ -4,6 +4,7 @@
 // as a reconnect (history.ts). What the person sends shows at once and is marked "Not sent. Retry" if it fails; its words are never lost.
 import { ArrowTurnBackwardIcon, ArrowUp02Icon, Attachment01Icon, BubbleChatIcon, Cancel01Icon, Copy01Icon, Delete02Icon, MoreHorizontalIcon, PencilEdit02Icon, PinIcon, PinOffIcon } from "@hugeicons/core-free-icons";
 import { alto, type LiveWorker } from "@alto-os/sdk";
+import { commitFirst, composing, escapes } from "alto-ui/keys";
 import { Avatar, Fold, IconButton, Item, LearnMore, Menu, ShimmerText, TextReveal } from "alto-ui/kit";
 import { ago } from "alto-ui/ago";
 import { copyText } from "alto-ui/clipboard";
@@ -41,13 +42,21 @@ export function when(at: number): string {
   return `${new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${time}`;
 }
 
-/** A link in a message opens outside the app, through Alto (a frame can't open one itself). */
-function openLinks(e: MouseEvent) {
-  const a = (e.target as Element).closest("a[href]");
-  if (!a) return;
+/**
+ * A link in a message opens in a new tab by itself, but for three. One with no whole address leads nowhere: the tab would
+ * be this app's page, outside Alto. One to Alto itself, and one with a name or password in it
+ * (https://alto-os.com@evil.example), which reads like another site's: anyone may write here, so both go through Alto,
+ * which refuses them and says so.
+ */
+function stopBadLinks(e: MouseEvent) {
+  const href = (e.target as Element).closest("a")?.getAttribute("href");
+  if (href == null || e.button === 2) return;
+  const url = URL.parse(href);
+  // Alto's origin, as its script in the page checked it (workers/sandbox/src/inject.ts).
+  const own = (window as { "alto:parent"?: string })["alto:parent"];
+  if (url && !url.username && !url.password && url.origin !== own) return;
   e.preventDefault();
-  const href = a.getAttribute("href")!;
-  if (/^https:\/\//i.test(href)) void alto.openExternal(href).catch(() => {});
+  if (url) void alto.openExternal(url.href).catch(() => {});
 }
 
 /** What a system line says happened. */
@@ -233,7 +242,8 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
           const at = document.elementFromPoint(left + width / 2, top + height / 2)?.closest<HTMLElement>("[data-id]");
           if (at) spot.current = { n: Number(at.dataset.n), top: at.getBoundingClientRect().top };
         }}
-        onClick={openLinks}
+        onClick={stopBadLinks}
+        onAuxClick={stopBadLinks}
       >
         <div className="stream-column">
           {more && <div ref={top} className="stream-more" aria-hidden />}
@@ -461,8 +471,8 @@ function EditField({ text, blank, onSave, onCancel }: { text: string; blank: boo
     el.setSelectionRange(el.value.length, el.value.length);
   }, []);
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Escape") (e.preventDefault(), onCancel());
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) (e.preventDefault(), ready && void onSave(draft));
+    if (escapes(e)) (e.preventDefault(), onCancel());
+    if (e.key === "Enter" && !e.shiftKey && !composing(e) && !commitFirst(e)) (e.preventDefault(), ready && void onSave(draft));
   };
   return (
     <div className="edit">
@@ -614,8 +624,8 @@ function Composer({ place, returned, mentionable, replying, replyName, replyAgen
   }
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (mention.onKey(e)) return;
-    if (e.key === "Escape" && replying) (e.preventDefault(), onCancelReply());
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) (e.preventDefault(), send());
+    if (escapes(e) && replying) (e.preventDefault(), onCancelReply());
+    if (e.key === "Enter" && !e.shiftKey && !composing(e) && !commitFirst(e)) (e.preventDefault(), send());
   };
   /** A pasted screenshot or file. A copy from a document or a sheet brings its words and a picture of them: the words go in. */
   const onPaste = (e: ClipboardEvent) => {

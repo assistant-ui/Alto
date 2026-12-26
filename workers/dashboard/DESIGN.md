@@ -1,7 +1,7 @@
 # The shell's design
 
 The Alto shell (this dashboard) is drawn in the Base design system: https://base-omega-six.vercel.app/. Base's rules are
-written out in `src/lib/skills/design.md`, the same page Developer's assistant reads to style the apps it makes. This
+written out in `src/lib/skills/design.md`, the same page Chat reads to style the apps it makes. This
 page says how the shell applies them: which token holds which Base value, and where the shell keeps its own.
 
 The feel: a white ground, black ink, pill controls, soft panel corners, almost no

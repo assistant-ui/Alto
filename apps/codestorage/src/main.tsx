@@ -1608,7 +1608,7 @@ function NewFile({ dir }: { dir: string }) {
               spellCheck={false}
               className="h-control w-64 font-mono text-meta"
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !composing(e)) {
+                if (e.key === "Enter" && !composing(e) && !commitFirst(e)) {
                   e.preventDefault();
                   area.current?.focus();
                 }
@@ -2617,8 +2617,8 @@ function Header({ v }: { v: typeof shown }) {
                 className="h-control w-64 text-title"
                 onFocus={(e) => e.target.select()}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && !composing(e)) e.currentTarget.blur();
-                  else if (e.key === "Escape") setNaming(false);
+                  if (e.key === "Enter" && !composing(e) && !commitFirst(e)) e.currentTarget.blur();
+                  else if (escapes(e)) setNaming(false);
                 }}
                 onBlur={(e) => {
                   if (!naming) return;

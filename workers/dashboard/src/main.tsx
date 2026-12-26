@@ -15,7 +15,6 @@ import { db, storageBlocked } from "./lib/db";
 import { notice } from "./lib/stale-chunks";
 import { listApps } from "./lib/apps";
 import { watchBrought } from "./lib/brought";
-import { CHAT_ENTRY } from "./lib/public-apps";
 import { keepDecisions } from "./lib/decisions";
 import { tellUnsaved } from "./lib/unsaved";
 import { listLiveFiles } from "./lib/live-files";
@@ -141,13 +140,13 @@ function start() {
                 <Route path="privacy" element={<Explore />} />
                 <Route path="terms" element={<Explore />} />
                 <Route path="docs/:slug?" element={<Explore />} />
-                {/* Chat: the person's assistant in a tab (src/pages/ChatOpen.tsx), or while that app is switched off, Alto's own chat, and /chat/<thread> one already begun (src/pages/Dev.tsx). The same page as a draft's, so the assistant stays as it is across them. Reserved, as "agents" is. */}
-                <Route path="chat/:thread?" element={CHAT_ENTRY ? <ChatOpen /> : <Dev />} />
+                {/* Chat: the person's assistant in a tab, and /chat/<thread> one conversation of it (src/pages/ChatOpen.tsx). Reserved, as "agents" is. */}
+                <Route path="chat/:thread?" element={<ChatOpen />} />
                 {/* Where Chat was: Developer's home, and /dev/chat. The drafts Developer listed are in Library, the unpublished apps in Explore. */}
                 <Route path="dev" element={<Navigate to="/chat" replace />} />
                 <Route path="dev/chat/:thread?" element={<ChatMoved />} />
-                {/* The assistant's skills were a page of Developer: they are in Library. */}
-                <Route path="dev/connectors" element={<Navigate to="/library/skills" replace />} />
+                {/* The assistant's skills were a page of Developer. */}
+                <Route path="dev/connectors" element={<Navigate to="/library" replace />} />
                 {/* An app alto dev serves on this computer, from the link it prints (src/pages/DevRun.tsx). */}
                 <Route path="dev/run" element={<DevRun />} />
                 {/* An app open to work on: a draft, or an installed app to look at. */}

@@ -1,5 +1,6 @@
 // Mentions on the page: the list that comes up as a person types "@" (useMentionPicker), and the names a message
 // mentions, marked in its words (markMentions). Which names those are, the host reads (backend/src/mentions.ts).
+import { commitFirst, composing, escapes } from "alto-ui/keys";
 import { Avatar, Icon } from "alto-ui/kit";
 import { UserGroupIcon } from "@hugeicons/core-free-icons";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
@@ -57,11 +58,13 @@ export function useMentionPicker(box: RefObject<HTMLTextAreaElement | null>, tex
     moved.current = before.length;
   }
   function onKey(e: KeyboardEvent): boolean {
-    if (!list.length || e.nativeEvent.isComposing) return false;
+    if (!list.length || composing(e)) return false;
+    const picks = (e.key === "Enter" || e.key === "Tab") && !e.shiftKey;
+    if (picks && commitFirst(e)) return true;
     if (e.key === "ArrowDown") setAt((on + 1) % list.length);
     else if (e.key === "ArrowUp") setAt((on - 1 + list.length) % list.length);
-    else if (e.key === "Escape") setClosed(from);
-    else if ((e.key === "Enter" && !e.shiftKey) || (e.key === "Tab" && !e.shiftKey)) pick(list[on]!);
+    else if (escapes(e)) setClosed(from);
+    else if (picks) pick(list[on]!);
     else return false;
     e.preventDefault();
     e.stopPropagation();

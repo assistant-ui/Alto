@@ -15,6 +15,7 @@ import { Add01Icon, Archive01Icon, ArchiveArrowUpIcon, ArrowUp02Icon, ComputerIc
 import { alto, CloudError, type AgentSession, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { AppName } from "alto-ui/app-name";
+import { commitFirst, composing } from "alto-ui/keys";
 import { Confirm, Icon, IconButton, Item, Line, Menu, Notice, ShimmerText, Sidebar, SidebarGroup, SidebarItem, SidebarSection, Toasts, useNarrow, Waiting, type Toast } from "alto-ui/kit";
 import { Orb } from "alto-ui/kit/orb";
 import { Panels, usePanels } from "alto-ui/kit/panels";
@@ -567,7 +568,7 @@ function ThreadView({ thread, messages, canEdit, focus, pick, state, ended, onSa
       .finally(() => setSending(false));
   }
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) submit(e);
+    if (e.key === "Enter" && !e.shiftKey && !composing(e) && !commitFirst(e)) submit(e);
   };
 
   return (

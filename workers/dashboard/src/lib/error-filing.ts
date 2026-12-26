@@ -4,7 +4,7 @@
 // go to this site's guest path (GUEST_REPORTS). Nothing goes to a host the shell isn't signed in to; a host without
 // the path (404) or no connection drops the batch.
 import { accountNow, loadAccount, signedInFetch } from "./cloud";
-import type { InstalledApp } from "./apps";
+import { isDevRun, type InstalledApp } from "./apps";
 import { CLOUD, parseLiveWorkerId } from "./live-workers/model";
 import { liveWorkerHosts } from "./live-workers/hosts";
 import { GUEST_REPORTS, SHELL_APP, errorFiler, guestReport, urlAppReportId, type ErrorDest, type CountCode, type ErrorReport, type ShellCode } from "./error-reports";
@@ -69,7 +69,8 @@ const reportApp = (app: Pick<InstalledApp, "bundleId" | "key" | "remote" | "vers
 });
 
 /** An app page's alto:perf-report, filed under the app this shell ran in that frame, never what the page says it is. */
-export function fileAppPerfReport(app: Pick<InstalledApp, "bundleId" | "key" | "remote" | "version">, report: unknown): void {
+export function fileAppPerfReport(app: Pick<InstalledApp, "id" | "bundleId" | "key" | "remote" | "version">, report: unknown): void {
+  if (isDevRun(app)) return;
   perf.file(reportApp(app), report);
 }
 
@@ -83,8 +84,11 @@ function fileErrorReport(dest: ErrorDest, raw: unknown): void {
  * An app page's alto:error-report, filed with the host of `actor`, the file it has open (the cloud with none), under
  * the app's DID: the one that signed it, also for an app its host serves (read by range). An app from a URL has none:
  * its reports go under its urlAppReportId. Not logged here: the page's own alto:log has the error in the app's log.
+ * Nothing is filed of an app alto dev serves, its slow spots and refusals included: its developer has the page and its
+ * console, and a half-written app's errors are nobody else's.
  */
-export function fileAppErrorReport(app: Pick<InstalledApp, "bundleId" | "key" | "remote" | "version">, actor: string | undefined, report: unknown): void {
+export function fileAppErrorReport(app: Pick<InstalledApp, "id" | "bundleId" | "key" | "remote" | "version">, actor: string | undefined, report: unknown): void {
+  if (isDevRun(app)) return;
   fileErrorReport({ host: parseLiveWorkerId(actor)?.host ?? CLOUD, ...reportApp(app) }, report);
 }
 
@@ -109,7 +113,7 @@ const ownWords = (code: unknown): boolean => noLongerOpens(code) || code === "be
  * build and what the person saw, in parentheses, which error grouping leaves out; nothing from the bundle's files.
  * Only refusals: a prompt the person declined never gets here. Offline, nothing is filed (the network, not the app).
  */
-export function reportOpenRefusal(app: Pick<InstalledApp, "bundleId" | "key" | "remote" | "name" | "version">, code: unknown, shown: string, actor?: string): void {
+export function reportOpenRefusal(app: Pick<InstalledApp, "id" | "bundleId" | "key" | "remote" | "name" | "version">, code: unknown, shown: string, actor?: string): void {
   if (!navigator.onLine) return;
   // A string code only: a DOMException's is a number.
   const reason = (typeof code === "string" && code ? code : "unknown").toLowerCase().replace(/[^a-z0-9_-]/g, "-").slice(0, 40);

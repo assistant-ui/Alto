@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router";
 import { findByName } from "alto-ui/find";
+import { commitFirst, composing, escapes } from "alto-ui/keys";
 import { AppIcon } from "./AppIcon";
 import { Dialog } from "./Dialog";
 import { FileGlyph } from "./Glyph";
@@ -183,8 +184,9 @@ export function useSearch(query: string, done: (to: Where) => void) {
 
   const onKeyDown = (e: KeyboardEvent) => {
     // While an input method (Japanese, Chinese…) is choosing a word, its keys are its own: Enter takes the word.
-    // Safari sends that Enter after the word is in, as key code 229.
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    // An Esc that ends what is being composed must not close the dialog the field is in, either.
+    if (e.key === "Escape" && !escapes(e)) e.preventDefault();
+    if (composing(e) || (e.key === "Enter" && commitFirst(e))) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       if (shown.length) move((pick + (e.key === "ArrowDown" ? 1 : -1) + shown.length) % shown.length);

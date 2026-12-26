@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
-import { composing, radioKeys } from "alto-ui/keys";
+import { commitFirst, composing, escapes, radioKeys } from "alto-ui/keys";
 import { Select } from "alto-ui";
 
 export function IconButton({
@@ -140,8 +140,8 @@ export function NumberField({
         }}
         onBlur={commitDraft}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !composing(e)) e.currentTarget.blur();
-          if (e.key === "Escape") {
+          if (e.key === "Enter" && !composing(e) && !commitFirst(e)) e.currentTarget.blur();
+          if (escapes(e)) {
             cancelled.current = true;
             e.currentTarget.blur();
           }
@@ -215,7 +215,7 @@ export function HexField({ label, color, onCommit }: { label: string; color: str
       }}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
-      onKeyDown={(e) => e.key === "Enter" && !composing(e) && e.currentTarget.blur()}
+      onKeyDown={(e) => e.key === "Enter" && !composing(e) && !commitFirst(e) && e.currentTarget.blur()}
       className="h-7 w-full min-w-0 rounded-md bg-transparent px-1.5 font-mono text-[11px] uppercase outline-none hover:outline hover:outline-line focus-visible:outline-2 focus-visible:outline-mark"
     />
   );

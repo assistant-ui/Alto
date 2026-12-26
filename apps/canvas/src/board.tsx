@@ -4,6 +4,7 @@
 // selection and the settings are their own files, and get what they need from here.
 import { Add01Icon, AiSparklesIcon, CanvasIcon, MinusSignIcon, Redo02Icon, Settings01Icon, Share08Icon, Undo02Icon } from "@hugeicons/core-free-icons";
 import { useAppName } from "alto-ui/app-name";
+import { commitFirst, composing } from "alto-ui/keys";
 import { Confirm, Dialog, Icon, IconButton, Item as Row, Line, Menu, Notice, NumberPop, Tip, Toasts, useNarrow, type Connection, type Toast } from "alto-ui/kit";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { flushSync } from "react-dom";
@@ -956,7 +957,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
       e.preventDefault();
       return setSpace(true);
     }
-    if (elsewhere(e.target) || e.isComposing) return;
+    if (elsewhere(e.target) || composing(e)) return;
     const mod = e.metaKey || e.ctrlKey;
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     const done = () => e.preventDefault();
@@ -1210,7 +1211,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
               autoFocus
               onChange={(e) => (setGenPrompt(e.target.value), genError && setGenError(undefined))}
               onKeyDown={(e) => {
-                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !commitFirst(e)) {
                   e.preventDefault();
                   void runGenerate();
                 }

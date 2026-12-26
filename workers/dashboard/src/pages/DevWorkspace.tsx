@@ -1,5 +1,6 @@
 import { waited } from "../lib/stale-chunks";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { commitFirst, composing, escapes } from "alto-ui/keys";
 import { AppIcon } from "../components/AppIcon";
 import { Button, IconButton } from "../components/Button";
 import { ConfirmDialog } from "../components/HomeSheets";
@@ -169,7 +170,7 @@ function Name({ app }: { app: DevApp }) {
         onFocus={(e) => e.currentTarget.select()}
         onBlur={(e) => e.currentTarget.form?.requestSubmit()}
         onKeyDown={(e) => {
-          if (e.key === "Escape" && !e.nativeEvent.isComposing) setEditing(false);
+          if (escapes(e)) setEditing(false);
         }}
       />
     </form>
@@ -286,9 +287,9 @@ function PathInput({ initial, depth, onCommit, onCancel }: {
         }}
         onBlur={() => commit(true)}
         onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing) return;
+          if (composing(e) || (e.key === "Enter" && commitFirst(e))) return;
           if (e.key === "Enter") commit(false);
-          else if (e.key === "Escape") cancel();
+          else if (escapes(e)) cancel();
         }}
       />
     </li>
@@ -471,7 +472,9 @@ export function DevCode({ app, flush, onApp, readOnly = false }: {
             onChange={(e) => setQuery(e.target.value)}
             onBlur={() => !query && setSearching(false)}
             onKeyDown={(e) => {
-              if (e.key !== "Escape") return;
+              // A search field empties itself at Esc, which may only end what is being composed.
+              if (e.key === "Escape" && !escapes(e)) e.preventDefault();
+              if (!escapes(e)) return;
               setQuery("");
               setSearching(false);
             }}

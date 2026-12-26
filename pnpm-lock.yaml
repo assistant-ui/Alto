@@ -44,9 +44,6 @@ importers:
       '@lexical/extension':
         specifier: 0.54.0
         version: 0.54.0(typescript@7.1.2)
-      '@lexical/history':
-        specifier: 0.54.0
-        version: 0.54.0(typescript@7.1.2)
       '@lexical/link':
         specifier: 0.54.0
         version: 0.54.0(typescript@7.1.2)
@@ -60,9 +57,6 @@ importers:
         specifier: 0.54.0
         version: 0.54.0(typescript@7.1.2)
       '@lexical/selection':
-        specifier: 0.54.0
-        version: 0.54.0(typescript@7.1.2)
-      '@lexical/utils':
         specifier: 0.54.0
         version: 0.54.0(typescript@7.1.2)
       '@statewire/signature':
@@ -2693,14 +2687,6 @@ packages:
 
   '@lexical/extension@0.54.0':
     resolution: {integrity: sha512-nlRfsVIHPPrabriuXB+mTE873UezYYc8ApPgXna4PKXh5KfB3VpAv5C/7CeCVdWGs6Cz+Xw7LaBCXeF8TLC9RA==}
-    peerDependencies:
-      typescript: '>=5.2'
-    peerDependenciesMeta:
-      typescript:
-        optional: true
-
-  '@lexical/history@0.54.0':
-    resolution: {integrity: sha512-g8s8bL/5UOP9icrfzGkHJy3Dqwg4Nr8LS2mGAog1He1rkY0XOztv9YCkigky0bEl9YJ2rHocn+JPeRBem6rtiw==}
     peerDependencies:
       typescript: '>=5.2'
     peerDependenciesMeta:
@@ -6622,14 +6608,6 @@ snapshots:
       '@lexical/internal': 0.54.0(typescript@7.1.2)
       '@lexical/utils': 0.54.0(typescript@7.1.2)
       '@preact/signals-core': 1.15.0
-      lexical: 0.54.0(typescript@7.1.2)
-    optionalDependencies:
-      typescript: 7.1.2
-
-  '@lexical/history@0.54.0(typescript@7.1.2)':
-    dependencies:
-      '@lexical/extension': 0.54.0(typescript@7.1.2)
-      '@lexical/utils': 0.54.0(typescript@7.1.2)
       lexical: 0.54.0(typescript@7.1.2)
     optionalDependencies:
       typescript: 7.1.2

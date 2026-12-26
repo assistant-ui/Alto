@@ -1,5 +1,5 @@
 // The person's store: the app that holds the "store" role (roles.ts), picked in Settings under Roles. It opens from
-// Explore's places: the sidebar, the dock, Home's menu, Search and /explore (pages/StoreOpen.tsx). It alone may ask Alto to
+// Explore's places: a new tab, Home's menu, Search and /explore (pages/StoreOpen.tsx). It alone may ask Alto to
 // add an app by its address, and hear which of the apps it names are here (app-install.ts). With none picked it is Explore,
 // which comes with Alto (public-apps.ts EXPLORE_ENTRY); while that is switched off, and for someone signed out, it is the
 // shell's own page (pages/Explore.tsx), which is there at once and which a search engine can read.

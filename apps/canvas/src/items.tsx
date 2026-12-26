@@ -2,6 +2,7 @@
 // a picture. Each is one element on the board's world (board.tsx), placed and turned by its own box; the world's
 // transform pans and zooms them all. Colors are the board's inks (styles.css), so each has its dark sheet.
 import { Skeleton, SkeletonReveal } from "alto-ui/kit";
+import { escapes } from "alto-ui/keys";
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import type { Color, Dash, Fill, Font, Item, LineItem, NoteItem, PenItem, ShapeItem, TextItem } from "../backend/src/board";
 import { arrowPath, linePath, shapePath, strokePath, type Pt } from "./geometry";
@@ -56,7 +57,7 @@ function Words({ item, editing, ready, onText, onFit }: { item: Wordy; editing: 
           ? (e) => {
               e.stopPropagation();
               // Escape leaves the words as typed; the board has the next one.
-              if (e.key === "Escape") e.currentTarget.blur();
+              if (escapes(e)) e.currentTarget.blur();
             }
           : undefined
       }

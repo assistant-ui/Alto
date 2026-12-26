@@ -189,7 +189,6 @@ function tips(touch: boolean): Tip[] {
     {
       title: "Ask Alto",
       text: "Alto's face, in the corner, opens a chat with the assistant.",
-      // Alto asks what the Chat page asks (pages/DevChat.tsx).
       art: (
         // Ask Alto: its face, and what it asks.
         <span className={`${tipArt} tip-alto gap-2`}>
@@ -219,7 +218,7 @@ function tips(touch: boolean): Tip[] {
           </span>
         </span>
       ),
-      at: () => all(".header .account-bar, .nav-sidebar .sidebar-account"),
+      at: () => all(".header .account-bar"),
       round: true,
     },
   ];

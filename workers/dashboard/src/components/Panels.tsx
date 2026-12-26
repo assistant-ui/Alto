@@ -340,7 +340,7 @@ export function UnderPanel({ at = "left", sheet, label, width, limits: [min, max
   );
 }
 
-export function Panels({ right, bottom, headers = {}, names, sizes, defaultOpen, keep, children }: {
+export function Panels({ right, bottom, headers = {}, names, sizes, keep, children }: {
   right?: ReactNode;
   bottom?: ReactNode;
   /** What each header shows. */
@@ -348,8 +348,6 @@ export function Panels({ right, bottom, headers = {}, names, sizes, defaultOpen,
   /** What each panel is called in its toggle: "Hide preview". */
   names?: Partial<Record<Side, string>>;
   sizes?: Partial<Record<Side, Size>>;
-  /** None, by default. */
-  defaultOpen?: Partial<Record<Side, boolean>>;
   /** Where the panels that are open are kept on this device (useKept's key), so a reload finds them as they were left. */
   keep?: string;
   children: ReactNode;
@@ -358,7 +356,7 @@ export function Panels({ right, bottom, headers = {}, names, sizes, defaultOpen,
   const hasRight = right != null;
   const hasBottom = bottom != null;
   const has = useMemo(() => ({ right: hasRight, bottom: hasBottom }), [hasRight, hasBottom]);
-  const [open, setOpen] = useKept(keep, { right: false, bottom: false, ...defaultOpen });
+  const [open, setOpen] = useKept(keep, { right: false, bottom: false });
   // Whether the right panel's sheet is up, on a phone. It is separate from the panel so the sheet never pops open by
   // itself on the way down from a wide screen.
   const [sheet, setSheet] = useState(false);

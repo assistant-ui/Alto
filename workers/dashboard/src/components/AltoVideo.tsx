@@ -109,14 +109,14 @@ export function VideoDialog({ onClose }: { onClose: () => void }) {
             onTimeUpdate={(e) => setAt(e.currentTarget.currentTime)}
             onVolumeChange={(e) => setMuted(e.currentTarget.muted)}
           />
-          {/* Its controls are glass, as Alto's chat is (.chat-float) and clearer: the picture shows through the bar's
+          {/* Its controls are glass, as the assistant's panel is (.chat-float) and clearer: the picture shows through the bar's
              surface, blurred. Of the two only one is there, and each comes in 150ms and leaves in 80. Paused: the bar
              is gone and Play is in the middle, round, the bar's glass and shadow, its ground the bar's under the
              pointer or the keyboard. */}
           <button ref={play} type="button" className="video-play absolute [-webkit-backdrop-filter:blur(28px)_saturate(1.8)] [backdrop-filter:blur(28px)_saturate(1.8)] [transition:opacity_150ms_ease-out,scale_150ms_ease-out] inset-0 w-16 h-16 m-auto p-0 grid place-items-center border-0 rounded-[50%] outline-none bg-(color:--video-glass) [box-shadow:var(--bar-shadow)] text-foreground cursor-pointer [&:is(:hover,_:focus-visible)]:[background:linear-gradient(var(--bar-hover),var(--bar-hover)),var(--video-glass)] [&&.video-play]:active:[background:linear-gradient(var(--bar-press),var(--bar-press)),var(--video-glass)] [&[inert]]:[scale:0.9] [&[inert]]:opacity-0 [&[inert]]:pointer-events-none [&[inert]]:[transition-duration:80ms] motion-reduce:[transition:none]!" aria-label="Play" inert={playing} onClick={toggle}>
             <Icon name="play" size={24} />
           </button>
-          {/* Its controls are glass, as Alto's chat is (.chat-float) and clearer: the picture shows through the bar's
+          {/* Its controls are glass, as the assistant's panel is (.chat-float) and clearer: the picture shows through the bar's
              surface, blurred. Of the two only one is there, and each comes in 150ms and leaves in 80. Playing: one bar
              floating over the picture's foot as the header's bars float over Home, 8px from its edges. It leaves once
              the pointer has rested or gone off the video (data-resting), with the pointer, unless the pointer is on

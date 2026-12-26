@@ -4,6 +4,7 @@
 import "pdfjs-dist/web/pdf_viewer.css";
 import { ArrowDown01Icon, ArrowUp01Icon, FitToScreenIcon, Search01Icon } from "@hugeicons/core-free-icons";
 import { alto } from "@alto-os/sdk";
+import { commitFirst, composing, escapes } from "alto-ui/keys";
 import { Icon, IconButton, Pop } from "alto-ui/kit";
 import * as pdfjs from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
@@ -200,8 +201,8 @@ function PageField({ page, pages, onGo }: { page: number; pages: number; onGo: (
         onFocus={(e) => e.target.select()}
         onBlur={take}
         onKeyDown={(e) => {
-          if (e.key === "Enter") e.currentTarget.blur();
-          else if (e.key === "Escape") setDraft(undefined);
+          if (e.key === "Enter" && !composing(e) && !commitFirst(e)) e.currentTarget.blur();
+          else if (escapes(e)) setDraft(undefined);
         }}
       />
       <span>of {pages}</span>

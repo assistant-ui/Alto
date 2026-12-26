@@ -11,12 +11,10 @@ import { downloadApp, getApp, listApps, onAppsChanged, type AppSummary } from ".
 import { forkRefusal } from "../lib/fork";
 import { LazyPart } from "./ErrorBoundary";
 import { useOpenedApps } from "../lib/opened-apps";
-import { CHAT_ENTRY } from "../lib/public-apps";
 import { useRemovals } from "../lib/remove-app";
 import { isAppItself } from "../lib/live-files";
 import { startId } from "../lib/tab-ids";
 import { isUnread } from "../lib/cloud";
-import { deleteChat, listChats, type Chat } from "../lib/chats";
 import { listDevApps, onDevAppsChanged, promotedApp, type DevAppSummary } from "../lib/dev-store";
 import { newOf, openHomeFile, type HomeFile } from "../lib/files";
 import { MAC_PAGE, onMac, useMacApp } from "../lib/mac-app";
@@ -341,14 +339,14 @@ const appPin = (id: string) => `app:${id}`;
  */
 const changed = (f: HomeFile) => Math.max(f.updated ?? 0, f.liveFile?.createdAt ?? f.at ?? 0);
 
-/** One of Recents: a file opened here, an app opened here, a draft, or a conversation with the assistant that has a name. */
+/** One of Recents: a file opened here, an app opened here, or a draft. */
 type Recent = {
   /** Its place: when it last changed. */
   at: number;
   /** When it was last used (opened, or changed), which is whether it is in Recents at all. */
   used: number;
   name: string;
-} & ({ kind: "file"; file: HomeFile } | { kind: "app"; app: AppSummary } | { kind: "draft"; draft: DevAppSummary } | { kind: "chat"; chat: Chat });
+} & ({ kind: "file"; file: HomeFile } | { kind: "app"; app: AppSummary } | { kind: "draft"; draft: DevAppSummary });
 
 /** How Recents shows, kept on this device, after Agentbase's Filter and sort: which kinds (any number of them; none is every kind), how far back, its groups and its order. */
 type RecentsView = { kinds: Recent["kind"][]; since: "any" | "day" | "week" | "month"; group: "none" | "date" | "kind"; sort: "recent" | "name" };
@@ -356,7 +354,6 @@ const KINDS: { value: Recent["kind"]; label: string }[] = [
   { value: "file", label: "Files" },
   { value: "app", label: "Apps" },
   { value: "draft", label: "Drafts" },
-  ...(CHAT_ENTRY ? [] : [{ value: "chat" as const, label: "Chats" }]),
 ];
 const DAY = 24 * 60 * 60 * 1000;
 const SINCE: { value: RecentsView["since"]; label: string; days: number }[] = [
@@ -384,9 +381,9 @@ const dayOf = (at: number, now: number) => {
 };
 
 /**
- * Recents: what the person had open or worked on last, whatever it is: files, apps, the apps being made (drafts) and
- * the conversations with the assistant, the last changed first. Opening one doesn't move it: only a change to it does. Each by its picture, as Browse draws them (Glyph.tsx): a file is
- * the icon of its kind, a draft its app's icon; a chat has none. Under the pointer the section has Filter
+ * Recents: what the person had open or worked on last, whatever it is: files, apps and the apps being made
+ * (drafts), the last changed first. The assistant keeps its conversations itself. Opening one doesn't move it: only a change to it does. Each by its picture, as Browse draws them (Glyph.tsx): a file is
+ * the icon of its kind, a draft its app's icon. Under the pointer the section has Filter
  * and sort, and each row More. `Section`: what its two sections are drawn as, the sidebar's or a fold of the phone's menu.
  */
 function Recents({ Section = SidebarSection }: { Section?: (props: { label: string; end?: ReactNode; children: ReactNode }) => ReactNode }) {
@@ -394,7 +391,7 @@ function Recents({ Section = SidebarSection }: { Section?: (props: { label: stri
   const { pathname } = useLocation();
   const { goFromHere, launch } = useOpenApp(failed);
   const tree = useFiles();
-  // The apps being made, and the conversations with the assistant that have a name: read again as the person moves about.
+  // The apps being made.
   const [drafts, setDrafts] = useState<DevAppSummary[]>([]);
   useEffect(() => {
     const read = () => void listDevApps().then(setDrafts, () => {});
@@ -421,11 +418,9 @@ function Recents({ Section = SidebarSection }: { Section?: (props: { label: stri
     read();
     return onAppsChanged(read);
   }, []);
-  const [chats, setChats] = useState<Chat[]>([]);
-  // Chat keeps its conversations itself.
-  const readChats = () => void (CHAT_ENTRY ? undefined : listChats().then(setChats, () => {}));
-  useEffect(readChats, [pathname]);
-  const [view, setView] = useKept<RecentsView>("alto:recents", { kinds: [], since: "any", group: "none", sort: "recent" });
+  const [keptView, setView] = useKept<RecentsView>("alto:recents", { kinds: [], since: "any", group: "none", sort: "recent" });
+  // Conversations were a kind here once: a filter kept from then has the others.
+  const view = useMemo(() => ({ ...keptView, kinds: keptView.kinds.filter((kind) => KINDS.some((k) => k.value === kind)) }), [keptView]);
   const filtered = view.kinds.length > 0 || view.since !== "any";
   const [filter, setFilter] = useState<HTMLElement | null>(null);
   const [deleting, setDeleting] = useState<DevAppSummary>();
@@ -463,7 +458,6 @@ function Recents({ Section = SidebarSection }: { Section?: (props: { label: stri
         return at < Infinity && !opensFile && !pins.includes(appPin(app.id)) ? [{ kind: "app", at, used: Math.max(opened[app.id]?.last ?? 0, ran.get(app.id)?.last ?? 0), name: app.name, app }] : [];
       }),
       ...drafts.flatMap((draft): Recent[] => (installed && !promotedApp(draft, installed) ? [{ kind: "draft", at: draft.updatedAt, used: draft.updatedAt, name: draft.name, draft }] : [])),
-      ...chats.flatMap((chat): Recent[] => (chat.title ? [{ kind: "chat", at: chat.at, used: chat.at, name: chat.title, chat }] : [])),
     ];
     const since = SINCE.find((s) => s.value === view.since)!.days;
     // Which are in it: the ones used last, so one opened today is here whenever it last changed. Then their order,
@@ -473,7 +467,7 @@ function Recents({ Section = SidebarSection }: { Section?: (props: { label: stri
       .sort((a, b) => b.used - a.used)
       .slice(0, RECENTS)
       .sort((a, b) => (view.sort === "name" ? a.name.localeCompare(b.name) : b.at - a.at));
-  }, [files, isApp, drafts, installed, chats, view, pins, apps, opened, store, assistant]);
+  }, [files, isApp, drafts, installed, view, pins, apps, opened, store, assistant]);
   const groups = useMemo(() => {
     if (view.group === "none") return undefined;
     const now = Date.now();
@@ -587,7 +581,7 @@ function Recents({ Section = SidebarSection }: { Section?: (props: { label: stri
       </SidebarItem>
     ) : r.kind === "app" ? (
       appRow(r.app)
-    ) : r.kind === "draft" ? (
+    ) : (
       <SidebarItem
         key={r.draft.id}
         media={<AppIcon name={r.draft.name} icon={r.draft.icon} appKey={r.draft.id} />}
@@ -600,35 +594,6 @@ function Recents({ Section = SidebarSection }: { Section?: (props: { label: stri
             </MenuItem>
             <MenuSeparator />
             <MenuItem icon="delete-02" danger onClick={() => setDeleting(r.draft)}>
-              Delete
-            </MenuItem>
-          </More>
-        }
-      >
-        {r.name}
-      </SidebarItem>
-    ) : (
-      <SidebarItem
-        key={r.chat.id}
-        selected={pathname === `/chat/${r.chat.id}`}
-        {...to(`/chat/${r.chat.id}`)}
-        end={
-          <More name={r.name}>
-            <MenuItem icon="arrow-up-right-01" onClick={() => navigate(`/chat/${r.chat.id}`)}>
-              Open
-            </MenuItem>
-            <MenuSeparator />
-            <MenuItem
-              icon="delete-02"
-              danger
-              onClick={() =>
-                void deleteChat(r.chat.id).then(() => {
-                  readChats();
-                  // The one on screen is gone: a new one in its place.
-                  if (window.location.pathname === `/chat/${r.chat.id}`) navigate("/chat");
-                }, failed)
-              }
-            >
               Delete
             </MenuItem>
           </More>

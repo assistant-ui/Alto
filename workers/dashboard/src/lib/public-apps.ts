@@ -40,7 +40,7 @@ export const CANVAS_ENTRY = {
   bundle: "canvas/canvas.wbn",
 };
 
-/** Browse: its folder is public, as Stickies' is. Home's dock starts with it, for everyone (SLOTS). */
+/** Browse: its folder is public, as Stickies' is. Home has it, for everyone (SLOTS). */
 export const BROWSE_ENTRY = {
   id: "did:web:alto-os.com:apps:browse",
   name: "Browse",
@@ -59,11 +59,8 @@ export const BROWSE_ENTRY = {
 export const STARTERS = [STICKIES_ENTRY, CANVAS_ENTRY];
 /**
  * Chat, the app that is everyone's assistant until they pick another (assistant.ts): added by its first open, as Browse is.
- * The one switch between it and Alto's own chat in the shell (components/AltoChat.tsx, pages/DevChat.tsx): with undefined
- * here, that chat is there as it was. The privacy policy says where each of the two keeps conversations
- * (explore/legal/privacy.md), so it stays true either way. Unlisted, Chat is still offered to the App Store's members.
  */
-export const CHAT_ENTRY: (typeof BROWSE_ENTRY & { needs: string }) | undefined = {
+export const CHAT_ENTRY = {
   id: "did:web:alto-os.com:apps:chat",
   name: "Chat",
   category: "create",
@@ -78,12 +75,12 @@ export const CHAT_ENTRY: (typeof BROWSE_ENTRY & { needs: string }) | undefined =
 /** The apps that work with nobody signed in, on Home as a guest's (explore/Explore.tsx). Chat needs an account. */
 export const FOR_GUESTS = [...STARTERS, BROWSE_ENTRY];
 /** Every entry here that Home shows, or Alto opens, whoever is signed in: each is held to the catalog's at build (scripts/app-icons.ts checkCatalog). */
-export const FOR_EVERYONE = [...FOR_GUESTS, ...(CHAT_ENTRY ? [CHAT_ENTRY] : [])];
+export const FOR_EVERYONE = [...FOR_GUESTS, CHAT_ENTRY];
 
 /**
  * The store's apps Home has an icon for before they are here, by that icon's key, which stays the app's once it is here:
  * so its place, and its removal, are kept whether it is installed, updated or moved to another DID. Browse and Alto
- * examples start in the dock, Files in the library alone (pages/Dashboard.tsx DOCKED, TUCKED).
+ * examples start at Home's end, Files in the library alone (pages/Dashboard.tsx LAST, TUCKED).
  */
 export const SLOTS: Record<string, string> = {
   browse: BROWSE_ENTRY.id,

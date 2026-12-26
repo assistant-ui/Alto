@@ -119,9 +119,9 @@ freezes the page around it. Run it only after a press, never in a list or a prev
 clipboard, and a request is at most 1 MB. `env.alto.blobs` takes that much in one `put`, so an app whose files are at
 most 1 MB sends each in one request, with no parts. A model call is `alto.LanguageModel`, on the person's own key
 (`apps/code/src/language-model.ts`). A plain link to another site opens in a new tab by itself, as
-`alto.openExternal` does, so an app needs no link handler of its own. That opens `https` links
-only; when it refuses, never open the page another way: the person may just have said no. The SDK is
-`packages/sdk/README.md`.
+`alto.openExternal` does, and a mail or phone link in the person's own program, so an app
+needs no link handler of its own; one it does need leaves those alone. `alto.openExternal` opens `https` links only; when
+it refuses, never open the page another way: the person may just have said no. The SDK is `packages/sdk/README.md`.
 
 **Code.** Less is more correct: no option nobody asked for, no dependency the repo doesn't have. Match the comments in
 `apps/baseline`. No tests in the repo: write checks in a temporary folder. A helper a second app needs goes in

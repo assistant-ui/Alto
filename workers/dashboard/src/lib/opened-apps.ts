@@ -1,4 +1,4 @@
-// When each app was opened as an app (lib/files.ts openApp: from Home, the dock, Search, the App Store; its start
+// When each app was opened as an app (lib/files.ts openApp: from Home, Search, the App Store; its start
 // page shown), the first time and the last, so the sidebar's Recents has it (components/NavSidebar.tsx): the last says
 // that it was used lately, the first is its place there, which opening it again doesn't move. A file's own opening is
 // its live file's (openedAt). Kept on this device, by the app's id here.

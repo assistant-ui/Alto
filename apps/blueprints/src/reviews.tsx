@@ -6,6 +6,7 @@
 // He still reviews the change himself; this page is where his hunches meet the agent's. Quiet like the rest: one tap
 // records an answer, nothing moves on its own.
 import { Button, cn, ConfirmButton, Input, Select } from "alto-ui";
+import { escapes } from "alto-ui/keys";
 import { LineCounts } from "alto-ui/diff";
 import { useEffect, useRef, useState } from "react";
 import type { Answer, Evidence, Hunch, Miss, PrincipleTrust, Review, ReviewSummary, Trust } from "../backend/src/reviews";
@@ -288,7 +289,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
           value={field.text}
           className="h-control-lg"
           onChange={(e) => setNoting({ ...field, text: e.target.value })}
-          onKeyDown={(e) => e.key === "Escape" && setNoting(undefined)}
+          onKeyDown={(e) => escapes(e) && setNoting(undefined)}
         />
         <div className={ACTIONS}>
           <Button type="submit" disabled={!!sending}>

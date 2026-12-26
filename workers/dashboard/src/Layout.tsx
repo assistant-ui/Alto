@@ -34,7 +34,6 @@ import { AddMenu, useNewApp } from "./components/NewApp";
 import { OPEN_FORK, OPEN_LIVE_FILE, OPEN_NEW_APP, OPEN_QUICK, OPEN_SETTINGS, OPEN_SHARE, type ForkAsk, type SettingsPane } from "./lib/sandbox";
 import { OPEN_AGENT_SESSION } from "./lib/agent-start";
 import { OPEN_DRAFT, type DraftShown } from "./lib/shell-actions";
-import { CHAT_ENTRY } from "./lib/public-apps";
 import { anyPrompt, onAnyPrompt } from "./lib/prompt-kinds";
 import { toggleTheme } from "./lib/theme";
 import { onThisMac, useTitleBar, windowBar } from "./lib/alto-desktop";
@@ -95,16 +94,14 @@ export function Layout() {
   const windows = useWindows();
   const tabs = useTabs();
   const active = activeAppId(location.pathname);
-  // The sidebar is the person's assistant, or the chat with Alto, which its face opens, in the corner of the shell's pages. Where Alto's own chat is the page it is away, and with no app picked on a draft's too, whose corner has that chat.
+  // The sidebar is the person's assistant, which its face opens, in the corner of the shell's pages.
   const assistant = useAssistant();
-  const chat = !!CHAT_ENTRY || !(assistant ? /^\/chat(\/|$)/ : /^\/(chat|dev)(\/|$)/).test(location.pathname);
-  const chatBar = useSidebar(!chat);
+  const sidebar = useSidebar();
   const picked = pickedApp(assistant);
-  const phoneNow = useRef(chatBar.phone);
-  phoneNow.current = chatBar.phone;
-  const dockNow = useRef(chatBar.dock);
-  dockNow.current = chatBar.dock;
-  const sidebar = chat ? chatBar : { ...chatBar, open: false, panel: false, popup: false };
+  const phoneNow = useRef(sidebar.phone);
+  phoneNow.current = sidebar.phone;
+  const dockNow = useRef(sidebar.dock);
+  dockNow.current = sidebar.dock;
   // Alto's own sidebar, in a panel under the header at the window's start: where to go (NavSidebar.tsx).
   const nav = useNavSidebar(sidebar.phone, NATIVE_BAR);
   const [wide, setWide] = useState(isWide);
@@ -251,7 +248,7 @@ export function Layout() {
     };
   }, []);
   // ⌘. or Ctrl+.: the assistant's panel, and again to close it. One pressed in an app that does nothing with it comes from
-  // its frame (sandbox.ts alto:assistant-key). With no assistant picked, the key is the browser's.
+  // its frame (sandbox.ts alto:assistant-key). Until it is known who the assistant is, the key is the browser's.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!isAssistantKey(e) || e.defaultPrevented || !assistantNow() || document.querySelector("dialog:modal")) return;
@@ -347,7 +344,7 @@ export function Layout() {
   return (
     <AddMenu value={add}>
     <div data-deploy-check="shell" style={{ "--header-h": headerH } as CSSProperties} className={`shell fixed top-[var(--vv-top,0px)] left-0 right-0 h-[var(--vv-height,100dvh)] flex flex-col overflow-hidden bg-background [--bar-surface:var(--kit-surface)] [--bar-shadow:var(--kit-shadow-pill)] [--bar-icon:var(--kit-icon)] [--bar-hover:var(--kit-hover)] [--bar-press:var(--kit-press)] [&:has(.panel-edge[data-sizing])_iframe]:pointer-events-none ${inApp ? " in-app" : ""}`}>
-        {/* The header is the window's top, from edge to edge, and under it are the page and the panels that open beside it, as an app's are under its bar (apps/pages): at the start the sidebar that goes places (NavSidebar.tsx), at the end the one that is the assistant or the chat (Sidebar.tsx). */}
+        {/* The header is the window's top, from edge to edge, and under it are the page and the panels that open beside it, as an app's are under its bar (apps/pages): at the start the sidebar that goes places (NavSidebar.tsx), at the end the assistant (Sidebar.tsx). */}
         {onHome && <Wallpaper />}
         {allTabs && <AllTabs ref={zoom} tabs={allOpen} front={active ?? pageTab ?? (onHome ? HOME_TAB_ID : undefined)} beside={beside} onStay={() => (staying.current = true)} onClose={() => setAllTabs(false)} />}
         {/* The header, as a site's: a pane of glass over a line, as the floating chat is one, so the page that scrolls
@@ -378,8 +375,8 @@ export function Layout() {
                   <UpdateBar />
                   <PinnedAgents />
                   {/* Alto Desktop's own page has the corner taken: there the assistant's button is in the row. So it is over an open app where the person may have no keys for it: on a phone, and on a touch screen. */}
-                  {chat && thisMac && <AssistantButton open={sidebar.open} always />}
-                  {chat && inApp && (
+                  {thisMac && <AssistantButton open={sidebar.open} always />}
+                  {inApp && (
                     <div className={sidebar.phone ? "contents" : "hidden no-hover:contents"}>
                       <AssistantButton open={sidebar.open} />
                     </div>
@@ -438,8 +435,8 @@ export function Layout() {
         </main>
         <NavPanel nav={nav} onHome={onHome} />
         <ChatPanel sidebar={sidebar} tab={active ?? draftAt(location.pathname)} />
-      {/* The assistant in the bottom right corner of the shell's own pages, Alto's face or the app's icon, which opens the chat, or the app, in its small panel over it (Sidebar.tsx). Not over an open app, nor while the chat is docked. */}
-      {chat && !inApp && !thisMac && !sidebar.panel && !allTabs && (
+      {/* The assistant in the bottom right corner of the shell's own pages, Alto's face or the app's icon, which opens the app in its small panel over it (Sidebar.tsx). Not over an open app, nor while the panel is docked. */}
+      {!inApp && !thisMac && !sidebar.panel && !allTabs && (
         <button
           type="button"
           className="chat-face fixed right-4 bottom-[calc(14px_+_var(--safe-bottom))] z-30 size-10 [--icon:40px] [&_.icon-tile]:rounded-full p-0 border-0 rounded-full bg-transparent [box-shadow:var(--kit-shadow-pill)] outline-none"

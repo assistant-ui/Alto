@@ -12,6 +12,7 @@
 import "./styles.css";
 import { alto } from "@alto-os/sdk";
 import { Button, cn, Input, SEGMENT, SEGMENT_ON, SEGMENTS, Textarea } from "alto-ui";
+import { commitFirst, escapes } from "alto-ui/keys";
 import { useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -628,6 +629,7 @@ const ZOOM_KEYS: Record<string, number> = { "+": 1.25, "=": 1.25, "-": 0.8 };
 addEventListener("keydown", (e: KeyboardEvent) => {
   const target = e.target as HTMLElement;
   if (e.key === "Escape") {
+    if (!escapes(e)) return;
     if (draft) {
       if (!keepDraft()) closeDraft();
     } else if (using) leaveUsing();
@@ -754,7 +756,7 @@ function Draft({ d, sending }: { d: NonNullable<typeof shown.draft>; sending: bo
         aria-label="Comment"
         className="field-sizing-fixed resize-y"
         onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !commitFirst(e)) {
             e.preventDefault();
             void send(e.currentTarget.value);
           }

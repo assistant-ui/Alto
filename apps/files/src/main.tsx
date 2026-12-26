@@ -28,6 +28,7 @@ import {
   SEGMENTS,
   Select,
 } from "alto-ui";
+import { commitFirst, composing, escapes } from "alto-ui/keys";
 import { ArrowUpDown, Cloud, Ellipsis, FilePlus, Folder, FolderPlus, LayoutGrid, List, Monitor, Search as SearchIcon, Server, Trash2, Users } from "lucide-react";
 import { useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -617,16 +618,18 @@ function Search({ v, found }: { v: typeof shown; found?: Found }) {
           onChange={(e) => find(e.currentTarget.value)}
           onKeyDown={(e) => {
             // While an input method (Japanese, Chinese…) is choosing a word, its keys are its own: Enter takes the word.
-            // Safari sends that Enter after the word is in, as key code 229.
-            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+            if (composing(e)) return;
+            // A search field empties itself at Esc, which here only ends what is being composed.
+            if (e.key === "Escape" && !escapes(e)) return e.preventDefault();
             if (e.key === "ArrowDown" || e.key === "ArrowUp") {
               e.preventDefault();
               if (found) pick(Math.min(found.length - 1, Math.max(0, at + (e.key === "ArrowDown" ? 1 : -1))));
             } else if (e.key === "Enter") {
+              if (commitFirst(e)) return;
               e.preventDefault();
               const r = found?.[at];
               if (r) openFile(r.file);
-            } else if (e.key === "Escape") {
+            } else if (escapes(e)) {
               e.preventDefault();
               if (v.query) find("");
               else e.currentTarget.blur();

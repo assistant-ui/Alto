@@ -808,9 +808,9 @@ const hiddenKeys = (hidden: unknown, noStarter: unknown): string[] => [
 
 /**
  * Home's saved layout: the ids of its icons (an app's id, or one of the shell's own: pages/Dashboard.tsx SHELL_KEYS,
- * such as "store" or "browse") in the grid's order, and the ones in the dock in its order. Ask Alto is never in it: it is
- * the dock's end, always. `dock` is missing until the person has moved
- * an icon: Home then puts its own there.
+ * such as "store" or "browse") in the grid's order, and the ones in the dock in its order. Home had
+ * the dock until Dec 25, 2026: one saved there stands after the grid's (pages/Dashboard.tsx placed), until the person
+ * moves an icon.
  */
 export interface SavedHome {
   order: string[];

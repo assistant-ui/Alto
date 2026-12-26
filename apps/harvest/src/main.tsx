@@ -13,6 +13,7 @@ import "./styles.css";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { AppName } from "alto-ui/app-name";
+import { escapes } from "alto-ui/keys";
 import { Button, cn, CommandLine, Input, SEGMENT, SEGMENT_ON, SEGMENTS } from "alto-ui";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -178,7 +179,7 @@ function ReasonForm({ to, note, sending, onNote, onSend, onCancel }: { to: State
         if (note.trim() && !sending) onSend();
       }}
     >
-      <Input autoFocus aria-label={question} placeholder={question} maxLength={to === "fixed" ? 200 : 500} value={note} className="h-control flex-1" onChange={(e) => onNote(e.target.value)} onKeyDown={(e) => e.key === "Escape" && onCancel()} />
+      <Input autoFocus aria-label={question} placeholder={question} maxLength={to === "fixed" ? 200 : 500} value={note} className="h-control flex-1" onChange={(e) => onNote(e.target.value)} onKeyDown={(e) => escapes(e) && onCancel()} />
       <Button type="submit" variant="secondary" disabled={!note.trim() || sending}>
         {button}
       </Button>

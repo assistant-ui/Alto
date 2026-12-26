@@ -438,7 +438,7 @@ export interface Prompt {
 }
 
 const prompts = promptQueue<Prompt>();
-const pending = new Map<string, Promise<{ allowed: boolean; why?: NoReason }>>();
+const pending = new Map<string, Promise<boolean>>();
 
 export const currentPrompt = prompts.current;
 export const onPrompts = prompts.on;
@@ -450,61 +450,39 @@ const dismissed = new Set<string>();
 type Asker = PublisherOf & { name: string; icon?: string; key: string; connections?: ConnectionsInfo; apis?: Api[] };
 
 /**
- * Why a permission is a no (askPermission): not in the manifest's alto.apis ("not-declared"), notifications with no
- * account pushes to send them ("no-push"), the account or the sign-in out of reach, so its answer can't be read
- * ("account-unreadable"), a Don't allow kept ("denied"), a question closed earlier in this page ("dismissed"), or the
- * question asked now and closed ("closed") or its yes not kept ("not-saved"). All but the last two return without asking.
- */
-export type NoReason = "not-declared" | "no-push" | "account-unreadable" | "denied" | "dismissed" | "closed" | "not-saved";
-
-/**
- * The person pressed something of the shell's own to be asked again (the chat's Allow AI): a question they closed no
- * longer holds it back, as an app's own retries never bring it back. A stored no still stands (Settings changes it).
- */
-export function askAgain(app: Asker, cap: Capability): Promise<{ allowed: boolean; why?: NoReason }> {
-  dismissed.delete(`${app.bundleId} ${cap}`);
-  return askPermission(app, cap);
-}
-
-/**
- * Whether the app may use `cap`, asking the user if it never has (askPermission says why not). One question per app
+ * Whether the app may use `cap`, asking the user if it never has. One question per app
  * and capability at a time; a dismissed prompt is a no, and isn't asked again in this page until the user decides
  * (setGrant: Settings, App info), so an app can't ask over and over. `again` asks even after a yes (the app now
  * declares more than the person saw). It answers no without asking when the manifest doesn't declare `cap`, for
  * notifications without account pushes, signed in with the account unreadable, after a kept Don't allow, and after a
- * question closed in this page (NoReason). Signed in, a yes the account keeps resolves once the account has it
+ * question closed in this page. Signed in, a yes the account keeps resolves once the account has it
  * (grant-outbox.ts settled), so a call made on it isn't refused for arriving first.
  */
 export function requestPermission(app: Asker, cap: Capability, again = false): Promise<boolean> {
-  return askPermission(app, cap, again).then((r) => r.allowed);
-}
-
-/** requestPermission, with why it is a no. */
-export function askPermission(app: Asker, cap: Capability, again = false): Promise<{ allowed: boolean; why?: NoReason }> {
   // An API the app's manifest doesn't list (alto.apis) is never asked about: the manifest is the ceiling.
-  if (!mayAsk(app.apis, cap)) return Promise.resolve({ allowed: false, why: "not-declared" });
+  if (!mayAsk(app.apis, cap)) return Promise.resolve(false);
   const did = app.bundleId;
   const k = `${did} ${cap}`;
   const inflight = pending.get(k);
   if (inflight) return inflight;
-  const p = (async (): Promise<{ allowed: boolean; why?: NoReason }> => {
+  const p = (async (): Promise<boolean> => {
     // Notifications go through the account (src/lib/push.ts): signed out, or with its pushes unreadable, nothing is asked.
-    if (cap === "notifications" && !(await (await import("./push")).loadCloudPush())) return { allowed: false, why: "no-push" };
+    if (cap === "notifications" && !(await (await import("./push")).loadCloudPush())) return false;
     const all = await readAll();
     const grant = all.of(did)[cap];
     // The account is out of reach: its answer can't be read, so no yes, and no question that would replace it.
-    if (grant === "unread") return { allowed: false, why: "account-unreadable" };
+    if (grant === "unread") return false;
     // A provider's yes covers the scopes its prompt named: one the app declares now beyond them is asked about.
     const scopes = isProvider(cap) ? app.connections?.[cap]?.scopes ?? [] : undefined;
     const covered = !scopes || !isProvider(cap) || coversScopes(all.scopes[did]?.[cap] ?? [], scopes);
-    if (grant === "denied") return { allowed: false, why: "denied" };
+    if (grant === "denied") return false;
     // A yes is answered once the account has it: the account checks the call that comes next.
     const allowed = async () => {
       if (inAccount(cap)) await settled(did, cap as AccountCap);
-      return { allowed: true };
+      return true;
     };
     if (grant === "granted" && !again && covered) return allowed();
-    if (dismissed.has(k)) return { allowed: false, why: "dismissed" };
+    if (dismissed.has(k)) return false;
     const [answer, limit] = await prompts.ask({ appName: shownName(app.name, app.bundleId), icon: app.icon, appKey: app.key, publisher: authorLine(app), cap, ...(scopes ? { scopes } : {}) });
     // AI's prompt also sets the app's daily spend limit (src/lib/ai-budget.ts), with the grant.
     if (answer) {
@@ -513,10 +491,10 @@ export function askPermission(app: Asker, cap: Capability, again = false): Promi
       } catch (e) {
         reportError(e);
         notice("Alto couldn't save your answer. Reload and try again.");
-        return { allowed: false, why: answer === "denied" ? "denied" : "not-saved" };
+        return false;
       }
     } else dismissed.add(k);
-    return answer === "granted" ? allowed() : { allowed: false, why: answer === "denied" ? "denied" : "closed" };
+    return answer === "granted" && allowed();
   })().finally(() => pending.delete(k));
   pending.set(k, p);
   return p;

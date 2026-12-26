@@ -1,4 +1,4 @@
-// Apps worth asking Developer's assistant for (pages/DevChat.tsx and DevAsk.tsx offer a few on a new thread): each
+// Apps worth asking Chat for, of which a new conversation offers a few: each
 // small enough to write in one answer, with no server, and useful once it runs. `label` is the pill; `ask` is what is
 // sent, with enough said that the first version is the app and not a sketch of it.
 

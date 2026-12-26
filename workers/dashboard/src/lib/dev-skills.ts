@@ -1,14 +1,12 @@
 import design from "./skills/design.md?raw";
 
-// The Developer assistant's skills (dev-assistant.ts): how to do one kind of work well, written down once. The
+// The assistant's skills (Chat's, apps/chat/src/assistant.ts): how to do one kind of work well, written down once. The
 // assistant is told each skill's name and when it applies, and reads the rest with its `skill` tool when that work
 // comes up, so what it isn't using stays out of the conversation. A new skill is a new entry here.
 
 export interface Skill {
   /** What the assistant calls it. */
   name: string;
-  /** What a person reads it as (Developer's Connectors page). */
-  title: string;
   /** When it applies, in a line: the assistant always has this. */
   description: string;
   /** How to do the work: read on demand. */
@@ -18,7 +16,6 @@ export interface Skill {
 // The two examples are published apps' own icons (apps/slides and apps/calendar, public/icon.svg).
 const APP_ICON: Skill = {
   name: "app-icon",
-  title: "App icon",
   description: "Draw a dev app's icon, /favicon.svg, in the style of Alto's published apps. Use it for every app you create, unless the person gave an icon or asked for none, and whenever they ask for a new icon.",
   body: `An app's icon is the SVG file /favicon.svg at its root. Write it with write_file right after create_dev_app, before the app's other files, so the app has its icon while the rest is written.
 
@@ -48,14 +45,14 @@ Don't copy these: draw the app's own subject, in its own colours. Don't describe
 };
 
 /**
- * A skill kept as a page (skills/*.md): its name and description from the page's front matter, its title from the
- * page's heading, the rest its body.
+ * A skill kept as a page (skills/*.md): its name and description from the page's front matter, the rest, under the page's
+ * heading, its body.
  */
 function page(source: string): Skill {
   const [, front = "", rest = source] = /^---\n([\s\S]*?)\n---\n+([\s\S]*)$/.exec(source) ?? [];
   const field = (key: string) => new RegExp(`^${key}:\\s*"?(.*?)"?\\s*$`, "m").exec(front)?.[1] ?? "";
-  const [, title = field("name"), body = rest] = /^# (.*)\n+([\s\S]*)$/.exec(rest) ?? [];
-  return { name: field("name"), title, description: field("description"), body };
+  const body = /^# .*\n+([\s\S]*)$/.exec(rest)?.[1] ?? rest;
+  return { name: field("name"), description: field("description"), body };
 }
 
 /** How an app looks: the Base design system. */

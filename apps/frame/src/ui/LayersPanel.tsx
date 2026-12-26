@@ -3,7 +3,7 @@ import { ancestorsOf, childrenOf, isAncestor, isContainer, reparentOps, type Doc
 import { deleteSelection } from "../state/actions";
 import { useEditor, useEditorState } from "../state/editor";
 import { Icon, type IconName } from "./icons";
-import { composing } from "alto-ui/keys";
+import { commitFirst, composing, escapes } from "alto-ui/keys";
 
 const TYPE_ICONS: Record<SceneNode["type"], IconName> = { frame: "frame", rect: "rect", ellipse: "ellipse", line: "line", path: "path", text: "text", group: "group" };
 
@@ -180,8 +180,8 @@ export function LayersPanel() {
                     }}
                     onKeyDown={(e) => {
                       e.stopPropagation();
-                      if (e.key === "Enter" && !composing(e)) e.currentTarget.blur();
-                      if (e.key === "Escape") {
+                      if (e.key === "Enter" && !composing(e) && !commitFirst(e)) e.currentTarget.blur();
+                      if (escapes(e)) {
                         e.currentTarget.value = node.name;
                         e.currentTarget.blur();
                       }

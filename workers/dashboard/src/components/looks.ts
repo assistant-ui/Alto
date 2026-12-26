@@ -63,7 +63,7 @@ export const homeGridCells = "home-grid [--icon:64px] grid-cols-[repeat(auto-fil
 /** A widget's card, on Home (HomeSheets.tsx) and on a new tab (CreateWidget.tsx). */
 export const widgetCard = "widget-card overflow-hidden rounded-widget bg-popover grid min-h-0 outline outline-tile-edge text-left [&>.skeleton]:block";
 
-export const appGrid = "app-grid [&>li:is([data-id='files'],_[data-id='store'],_[data-id='developer'],_[data-id='settings'],_.dock-end:not(.is-app))_.icon-tile:not(.monogram)]:rounded-none [&>li:is([data-id='files'],_[data-id='store'],_[data-id='developer'],_[data-id='settings'],_.dock-end:not(.is-app))_.icon-tile_img]:object-contain list-none m-0 p-0 grid [&>li.is-dragging]:opacity-35 [&>li.is-lifted_.icon-tile]:[transform:scale(1.08)] max-sm:gap-[24px_4px]";
+export const appGrid = "app-grid [&>li:is([data-id='files'],_[data-id='store'],_[data-id='developer'],_[data-id='settings'])_.icon-tile:not(.monogram)]:rounded-none [&>li:is([data-id='files'],_[data-id='store'],_[data-id='developer'],_[data-id='settings'])_.icon-tile_img]:object-contain list-none m-0 p-0 grid [&>li.is-dragging]:opacity-35 [&>li.is-lifted_.icon-tile]:[transform:scale(1.08)] max-sm:gap-[24px_4px]";
 
 export const iconTile = "icon-tile w-[var(--icon,72px)] h-[var(--icon,72px)] shrink-0 grid place-items-center overflow-hidden rounded-[22%] relative [&_img]:w-full [&_img]:h-full [&_img]:object-cover";
 
@@ -71,19 +71,6 @@ export const sheetLook = "sheet [--dialog-width:420px] [&>form:not(.dialog-actio
 
 /** Home's grid of apps: as many cells across as fit, an icon over its name in each; a widget spans more. */
 export const homeGrid = "home-grid [&.home-grid]:[--icon:64px] [&.home-grid]:grid-cols-[repeat(auto-fill,minmax(calc(var(--icon)_+_40px),1fr))] [grid-auto-rows:calc(var(--icon)_+_62px)] [&.home-grid]:gap-1 w-full max-w-180 [&.home-grid]:mx-auto [.home-grid>&]:contents [&&.home-grid]:empty:hidden [&>li[data-widget]]:col-[span_2] [&>li[data-widget]]:row-[span_2] [&&.home-grid]:[&>li[data-widget='medium']]:col-[span_4] [&&.home-grid.home-grid]:[&>li[data-widget='large']]:col-[span_4] [&&.home-grid]:[&>li[data-widget='large']]:row-[span_4] [&.home-grid.home-grid]:max-sm:[--icon:60px] [&.home-grid.home-grid]:max-sm:grid-cols-4";
-
-/** The dock's glass stretches behind the icons. The list itself stays still for pointer distances and drag targets. */
-export const dockGrid = [
-  "dock relative isolate pointer-events-auto [&.app-grid]:flex items-end [&.app-grid]:gap-0 max-w-full [&.app-grid]:[--icon:46px] [--dock-pad:7px] [--dock-gap:4px] h-[calc(var(--icon)_+_2_*_var(--dock-pad))] [&.app-grid]:py-[var(--dock-pad)] [&.app-grid]:px-[calc(var(--dock-pad)_-_var(--dock-gap)_/_2)] rounded-[21px] empty:min-w-[calc(var(--icon)_+_2_*_var(--dock-pad))]",
-  "[--glass:#7878801a] [--glass-low:#78788033] [--glass-light:#fffffff2] [--glass-rim:#ffffff8c] [--glass-shade:#00000024] [--dock-line:#00000012]",
-  "dark:[&.app-grid]:[--glass:#ffffff29] dark:[&.app-grid]:[--glass-low:#ffffff0f] dark:[&.app-grid]:[--glass-light:#ffffff59] dark:[&.app-grid]:[--glass-rim:#ffffff24] dark:[&.app-grid]:[--glass-shade:#00000073] dark:[&.app-grid]:[--dock-line:#ffffff21] data-over:[--glass:#78788033] data-over:[--glass-low:#7878804d] dark:[&.app-grid[data-over]]:[--glass:#ffffff3d] dark:[&.app-grid[data-over]]:[--glass-low:#ffffff1f]",
-  "before:absolute before:inset-0 before:-z-1 before:rounded-[inherit] before:[background:linear-gradient(var(--glass),var(--glass-low))] before:[box-shadow:inset_0_1.5px_0.5px_var(--glass-light),inset_0_0_0_1px_var(--glass-rim),inset_0_-14px_16px_-12px_var(--glass-light),inset_0_14px_20px_-16px_var(--glass-light),inset_0_0_22px_#ffffff40,0_0_0_0.5px_var(--glass-shade),0_2px_5px_#0000000f,0_16px_40px_var(--glass-shade)] before:[-webkit-backdrop-filter:blur(22px)_saturate(2.4)_brightness(1.06)] before:[backdrop-filter:blur(22px)_saturate(2.4)_brightness(1.06)]",
-  "after:absolute after:inset-0 after:-z-1 after:rounded-[inherit] after:opacity-0 after:[background:radial-gradient(ellipse_68px_42px_at_var(--light-x,50%)_0%,var(--glass-light),transparent),radial-gradient(ellipse_50px_16px_at_var(--light-x,50%)_100%,var(--glass-light),transparent)]",
-  "[&>li]:relative [&>li]:pointer-events-none [&_button]:pointer-events-auto [&>li]:[flex:0_1_calc(var(--icon)_+_var(--dock-gap))] [&>li]:w-[calc(var(--icon)_+_var(--dock-gap))] [&>li]:min-w-0 [&>li]:py-0 [&>li]:px-[calc(var(--dock-gap)_/_2)] [&_button]:relative [&_button]:origin-bottom [&_li_.icon-tile]:w-full [&_li_.icon-tile]:h-auto [&_li_.icon-tile]:aspect-square",
-  "motion-safe:[--glide:transform_160ms_var(--kit-ease)] before:[transition:var(--glide)] after:[transition:var(--glide),opacity_140ms_var(--kit-ease)] [&_button]:[transition:var(--glide)] [&>li::before]:[transition:var(--glide)] [&>li::after]:[transition:var(--glide)]",
-  "motion-safe:data-magnified:[--stretch:var(--dock-scale)] before:[transform:scaleX(var(--stretch,1))] after:[transform:scaleX(var(--stretch,1))] motion-safe:data-magnified:after:opacity-100",
-  "motion-safe:data-magnified:[&_button]:[transform:translateX(var(--shift,0px))_scale(var(--grow,1))] motion-safe:data-magnified:[&>li::before]:[transform:translateX(var(--divider,0px))] motion-safe:data-magnified:[&>li::after]:[transform:translateX(var(--shift,0px))]",
-].join(" ");
 
 export const pageSkeletonLines = "page-skeleton-lines flex-1 min-w-0 flex flex-col gap-2";
 
@@ -117,8 +104,6 @@ export const tabGlass = [
   "before:[background-image:radial-gradient(ellipse_68px_26px_at_var(--light-x,50%)_0%,light-dark(#ffffffed,#ffffff24),transparent)] before:[box-shadow:inset_0_1px_light-dark(#ffffffad,#ffffff21),inset_0_0_0_1px_var(--tile-edge)]",
   "motion-safe:before:[transition:transform_140ms_var(--kit-ease),opacity_100ms_var(--kit-ease)] motion-safe:before:[transform:scale(0.94,0.86)] motion-safe:hover:before:transform-none motion-safe:active:before:[transform:scale(0.97,0.94)]",
 ].join(" ");
-
-export const chatError = "chat-error [.ask-ai-reply_*+&]:mt-0 text-danger [*+&]:mt-2.5";
 
 export const devCount = "dev-count [:is(.dev-head_h2,_.dev-group_h3)>&]:ml-1.5 [:is(.dev-head_h2,_.dev-group_h3)>&]:font-normal [:is(.dev-head_h2,_.dev-group_h3)>&]:tracking-[0] text-muted-foreground text-ui tabular-nums";
 

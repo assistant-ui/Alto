@@ -3,8 +3,9 @@
 // (host.ts's Peer.where), which every open page keeps saying of its own person (whereNow, below).
 import { UserIcon } from "@hugeicons/core-free-icons";
 import { Avatar } from "alto-ui/kit";
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { PEER_COLORS, type Where } from "../backend/src/doc";
+import { usePlaced } from "./placed";
 import "./peers.css";
 
 /** Someone else on the page: the page they have it open in, their name and picture as far as Alto has said them, their color, and where they are. */
@@ -110,15 +111,7 @@ export function Peers({ root, el, cursors }: { root: { current: HTMLElement | nu
     if (typeof Highlight !== "undefined" && CSS.highlights) MARKS.forEach((name, i) => CSS.highlights.set(name, new Highlight(...marks[i]!)));
     setSpots((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
   };
-  useLayoutEffect(place);
-  useEffect(() => {
-    if (!root.current) return;
-    const rows = new MutationObserver(place);
-    rows.observe(root.current, { childList: true, subtree: true, characterData: true });
-    const size = new ResizeObserver(place);
-    size.observe(root.current);
-    return () => (rows.disconnect(), size.disconnect());
-  }, [root.current]);
+  usePlaced(root, place);
   useEffect(() => () => MARKS.forEach((name) => CSS.highlights?.delete(name)), []);
   return (
     <div ref={layer} className="peers" aria-hidden>

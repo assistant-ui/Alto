@@ -2,18 +2,16 @@
 // (components/Glyph.tsx): every location (this device, the Alto cloud, a computer of someone's), every folder, every app
 // and every file, each told from the others by its picture. A location or a folder opens here, on what it holds
 // (/library/at/<host>/<folder>). Under tabs with addresses of their own (/library/files): the apps by name; the folders and
-// files at the top; the apps being made, the last edited first, each a draft until it is on Home; the assistant's skills; and for the App
+// files at the top; the apps being made, the last edited first, each a draft until it is on Home; and for the App
 // Store's members the repository's apps the store doesn't list yet. "library" is a reserved handle.
 import { ago } from "alto-ui/ago";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { AppIcon } from "../components/AppIcon";
-import { Button, ghostButton } from "../components/Button";
-import { Dialog } from "../components/Dialog";
+import { Button } from "../components/Button";
 import { FileGlyph, FolderGlyph, HostGlyph } from "../components/Glyph";
 import { Icon } from "../components/Icon";
 import { useAddMenu } from "../components/NewApp";
-import { SkillBody } from "../components/SkillBody";
 import { Skeleton, SkeletonReveal } from "../components/SkeletonReveal";
 import { Tabs } from "../components/Tabs";
 import { alone, errorLine } from "../components/looks";
@@ -21,24 +19,22 @@ import { getHomeLayout, listApps, onAppsChanged, setHomeHidden, type AppSummary,
 import { mine } from "../lib/brought";
 import { awayEntry } from "../lib/catalog";
 import { listDevApps, onDevAppsChanged, promotedApp, type DevAppSummary } from "../lib/dev-store";
-import { SKILLS, type Skill } from "../lib/dev-skills";
 import { DEVICE, fileLocation, hostLabel, openHomeFile, unlisted, type FileTree, type HomeFile, type HostFolder } from "../lib/files";
 import { CLOUD } from "../lib/live-workers/model";
 import { signInAgain } from "../lib/live-workers/saved-hosts";
 import { useRemovals } from "../lib/remove-app";
-import { CHAT_ENTRY, slotKeys, standInKeys } from "../lib/public-apps";
+import { slotKeys, standInKeys } from "../lib/public-apps";
 import { listRepoApps, runRepoApp, type RepoApp } from "../lib/repo-apps";
 import { say } from "../lib/say";
 import { hostsThat, useFiles } from "../lib/use-files";
 import { snippet, useOpenApp } from "../lib/use-open-app";
 
-type Tab = "all" | "apps" | "files" | "drafts" | "skills" | "repository";
+type Tab = "all" | "apps" | "files" | "drafts" | "repository";
 const TABS: { value: Tab; label: string }[] = [
   { value: "all", label: "All" },
   { value: "apps", label: "Apps" },
   { value: "files", label: "Files" },
   { value: "drafts", label: "Drafts" },
-  { value: "skills", label: "Skills" },
   { value: "repository", label: "Repository" },
 ];
 
@@ -49,7 +45,7 @@ export function Library() {
   const navigate = useNavigate();
   const { tab: named, host, folder } = useParams();
   // The repository's own apps are for the dev server.
-  const tabs = TABS.filter((t) => (!CHAT_ENTRY || t.value !== "skills") && (import.meta.env.DEV || t.value !== "repository"));
+  const tabs = TABS.filter((t) => import.meta.env.DEV || t.value !== "repository");
   const tab = tabs.find((t) => t.value === named)?.value ?? "all";
   return (
     // A column down the middle, as Explore's is: the title, a line about it, the tabs, and rows in two columns.
@@ -61,7 +57,7 @@ export function Library() {
       ) : (
         <Tabs label="Library" className="mt-4 overflow-x-auto [scrollbar-width:none]" items={tabs} value={tab} onChange={(to) => navigate(to === "all" ? "/library" : `/library/${to}`, { replace: true })}>
           <div className="mt-8">
-            {tab === "apps" ? <Apps /> : tab === "files" ? <Files top /> : tab === "drafts" ? <Drafts /> : tab === "skills" ? <Skills /> : tab === "repository" ? <Repository /> : <Everything />}
+            {tab === "apps" ? <Apps /> : tab === "files" ? <Files top /> : tab === "drafts" ? <Drafts /> : tab === "repository" ? <Repository /> : <Everything />}
           </div>
         </Tabs>
       )}
@@ -400,38 +396,6 @@ function Drafts() {
         <Empty line="No drafts yet." create />
       )}
     </SkeletonReveal>
-  );
-}
-
-/** The assistant's skills (lib/dev-skills.ts): how it does one kind of work, which it reads when that work comes up. A row opens one to read. */
-function Skills() {
-  const [open, setOpen] = useState<Skill>();
-  return (
-    <>
-      <ul className={rowGrid} aria-label="Skills">
-        {SKILLS.map((s) => (
-          <li key={s.name}>
-            <Row
-              media={
-                <span className="flex-none grid place-items-center size-10 rounded-md bg-muted text-ink-secondary">
-                  <Icon name="sparkles" size={20} />
-                </span>
-              }
-              name={s.title}
-              line={s.description}
-              onClick={() => setOpen(s)}
-            />
-          </li>
-        ))}
-      </ul>
-      {open && (
-        <Dialog className="[--dialog-width:720px]" dismissOnBackdrop heading={open.title} onClose={() => setOpen(undefined)} actions={<button className={ghostButton}>Close</button>}>
-          <div className="-mx-4 max-h-[60vh] flex flex-col">
-            <SkillBody skill={open} />
-          </div>
-        </Dialog>
-      )}
-    </>
   );
 }
 

@@ -10,9 +10,6 @@ import design from "./skills/design.md?raw";
  */
 export const STARTER_TOKENS = /```css\n([\s\S]*?)```/.exec(design)![1]!;
 
-/** Whether an app's page is still the welcome page, or not written yet: nothing of the app's own to show. */
-export const isStarter = (index: string | undefined) => !index || index.includes("This page is a starting point.");
-
 /** The welcome page's files. `title` is the app's name, already safe to put in HTML. */
 export function starterFiles(title: string): Record<string, string> {
   return {

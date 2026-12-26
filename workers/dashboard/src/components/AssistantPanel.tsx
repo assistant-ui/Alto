@@ -1,5 +1,5 @@
 // The person's assistant (lib/assistant.ts) in the shell: Alto's head, which names the app, and under it the app's home
-// file, run as its tab runs it. It stands where Alto's own chat does, over the pane `slot` (a floating panel or the
+// file, run as its tab runs it. It stands over the pane `slot` (a floating panel or the
 // sidebar, Sidebar.tsx), but isn't in it: a frame that moves in the page loads again, so this layer stays put, follows
 // the slot as it moves and sizes, and is hidden with its frame running while there is none.
 // The head is the shell's, above the frame and never under it: the app can't draw there or cover it. Its second line says

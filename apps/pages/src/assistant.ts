@@ -36,7 +36,7 @@ type State = {
  * What the assistant works on, as the page has it now: main.tsx's Sheet says, each time it draws. `at`: the blocks the
  * person has selected, or the one their caret is in (`caret`).
  */
-export type Desk = { page: Page & { comments: Comment[] }; editor: Editor | undefined; canEdit: boolean; send: (edit: Edit) => void; at: string[]; caret: boolean };
+export type Desk = { page: Page & { comments: Comment[] }; editor: Editor | undefined; canEdit: boolean; at: string[]; caret: boolean };
 
 /** The model that answers: Alto's provider maps the name, or picks its own. */
 const MODEL = "claude-sonnet-5-6";
@@ -324,14 +324,13 @@ function toolsOf(desk: () => Desk, did: (part: Part) => void): LanguageModelTool
     description: EDIT.description,
     inputSchema: EDIT.parameters,
     execute: (input: unknown) => {
-      const { editor, canEdit, send } = desk();
+      const { editor, canEdit } = desk();
       const before = pageOf(desk());
       try {
         if (!canEdit || !editor) throw new Error("Only the page's owner and its editors change it.");
-        const { put, place, remove, ...rest } = readEdit(input, before);
-        if (put || place || remove) editor.edit({ ...(put && { put }), ...(place && { place }), ...(remove && { remove }) });
-        if (Object.keys(rest).length) send(rest);
-        did({ did: didOf({ put, place, remove, ...rest }, before) });
+        const edit = readEdit(input, before);
+        editor.edit(edit, before);
+        did({ did: didOf(edit, before) });
         return { blocks: editor.held.length };
       } catch (e) {
         did({ did: "Couldn't change the page", failed: true });

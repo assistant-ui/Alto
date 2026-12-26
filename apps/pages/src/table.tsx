@@ -3,6 +3,7 @@
 // adds a column, and one under it a row. What it holds is the block's text (doc.ts's tableText), which main.tsx hands
 // it and takes back whole at every change.
 import { Add01Icon, ArrowDown02Icon, ArrowLeft02Icon, ArrowRight02Icon, ArrowUp02Icon, Delete02Icon, InsertColumnLeftIcon, InsertColumnRightIcon, InsertRowDownIcon, InsertRowUpIcon, MoreHorizontalIcon, MoreVerticalIcon } from "@hugeicons/core-free-icons";
+import { commitFirst, composing } from "alto-ui/keys";
 import { cx, Icon, Item, Line, Menu, Tip } from "alto-ui/kit";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { MAX, TABLE, tableText } from "../backend/src/doc";
@@ -65,7 +66,7 @@ export function DocTable({ text, canEdit, focus, onWrite, onProblem }: { text: s
   const deleteColumn = (c: number) => change(rows.map((row) => row.filter((_, j) => j !== c)), { r: at?.r ?? 0, c: Math.min(c, wide - 2) });
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>, r: number, c: number) {
-    if (e.nativeEvent.isComposing) return;
+    if (composing(e) || (e.key === "Tab" && commitFirst(e))) return;
     const field = e.currentTarget;
     const go = (to: At) => {
       e.preventDefault();

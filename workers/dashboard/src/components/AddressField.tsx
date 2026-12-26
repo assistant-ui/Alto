@@ -3,6 +3,7 @@
 // there is; what is typed takes the name's place. Escape, a press elsewhere, and a pick put it away.
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
+import { commitFirst, composing, escapes } from "alto-ui/keys";
 import { Icon } from "./Icon";
 import { FoundRow, NothingFound, goTo, useSearch } from "./QuickOpen";
 
@@ -54,8 +55,8 @@ export function AddressField({ className, name, icon, onClose }: { className: st
           // The window losing its focus isn't the field losing it: it is still there on coming back.
           onBlur={(e) => document.activeElement !== e.currentTarget && onClose()}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-            if (e.key === "Escape") {
+            if (composing(e) || (e.key === "Enter" && commitFirst(e))) return;
+            if (escapes(e)) {
               e.preventDefault();
               onClose(true);
             } else if (e.key === "Enter" && !typed && !lit) {

@@ -11,8 +11,8 @@ export const selectCount = "select-count flex-none py-0 pr-1.5 pl-2 text-kit-ink
 
 /**
  * The toolbar of what is picked on Home or a start page, as aiellie.apps' Apps floats its own (apps/apps/src/chosen.tsx):
- * over its middle, or under it where there is no room over it, and never off the page, under the header or over the
- * dock. It scrolls with it. `find`: the picked thing with an id, on a page that isn't Home (a start page's files).
+ * over its middle, or under it where there is no room over it, and never off the page, under the header or past the
+ * window's foot. It scrolls with it. `find`: the picked thing with an id, on a page that isn't Home (a start page's files).
  */
 export function SelectBar({ ids, children, find = (id) => document.querySelector(`.app-grid > li[data-id="${CSS.escape(id)}"]`) }: { ids: string[]; children: ReactNode; find?: (id: string) => Element | null }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -35,7 +35,7 @@ export function SelectBar({ ids, children, find = (id) => document.querySelector
   useLayoutEffect(place);
   const placed = useRef(place);
   placed.current = place;
-  // And on a resize, or a scroll of Home (its scroller, in capture): the icons move under the sticky dock, so where it
+  // And on a resize, or a scroll of Home (its scroller, in capture): the icons move under the header, so where it
   // fits changes.
   useEffect(() => {
     const onMove = () => placed.current();

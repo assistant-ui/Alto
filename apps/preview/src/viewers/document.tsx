@@ -19,7 +19,8 @@ const slug = (text: string) => text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s
 
 function follow(e: MouseEvent<HTMLElement>) {
   const href = (e.target as Element).closest("a")?.getAttribute("href");
-  if (href == null) return;
+  // A mail link is the browser's.
+  if (href == null || /^mailto:/i.test(href)) return;
   // Only this one file is here, so a link to a file beside it leads nowhere.
   e.preventDefault();
   if (/^https?:/i.test(href)) return void alto.openExternal(href).catch(() => {});

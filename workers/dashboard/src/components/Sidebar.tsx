@@ -8,7 +8,6 @@ import { floatBar } from "./looks";
 import { useKept } from "../lib/use-kept";
 import { TOGGLE_CHAT, askName, pickedApp, recheckAssistant, toggleChat, useAssistant } from "../lib/assistant";
 
-const AltoChat = lazy(() => import("./AltoChat"));
 const AssistantPanel = lazy(() => import("./AssistantPanel"));
 
 const KEY = "alto:sidebar";
@@ -19,9 +18,9 @@ const LIMITS = [224, 588] as const;
 /**
  * Where the chat is. It opens over the page (`popup`: a floating glass panel over Alto's face, at any width), and from
  * there a wide screen can put it in the sidebar instead (`dock`), where it stays, kept for this device as its width is, until it is
- * closed. `away`: where the page has the assistant in itself (Developer), nothing opens it.
+ * closed.
  */
-export function useSidebar(away: boolean) {
+export function useSidebar() {
   const phone = useIsMobile();
   const [kept, setKept] = useState(() => localStorage.getItem(KEY) === "open");
   const [width, setWidth] = useKept("alto:sidebar-width", WIDTH);
@@ -40,7 +39,6 @@ export function useSidebar(away: boolean) {
   /** Whether the person opened it now, not that it was open from the start or came back with the page. */
   const byPress = useRef(false);
   const toggle = () => {
-    if (away) return;
     if (open) return close();
     byPress.current = true;
     setPopup(true);
@@ -60,7 +58,8 @@ export function useSidebar(away: boolean) {
 
 /**
  * The top bar's button for the assistant, where Alto Desktop's own page has the corner taken, and over an open app on a
- * phone or a touch screen (Layout.tsx): the shell's other pages have it in their corner. None for Alto's own chat in the shell, which has no button there but `always`.
+ * phone or a touch screen (Layout.tsx): the shell's other pages have it in their corner. None until it is known
+ * who the assistant is, but `always`.
  */
 export function AssistantButton({ open, always }: { open: boolean; always?: boolean }) {
   const assistant = useAssistant();
@@ -78,7 +77,7 @@ export function AssistantButton({ open, always }: { open: boolean; always?: bool
 
 /**
  * The sidebar, in a panel under the header at the window's end (Panels.tsx UnderPanel): the person's assistant
- * (AssistantPanel.tsx), or with none picked the chat with Alto (AltoChat.tsx), once it is docked there. A drag of its
+ * (AssistantPanel.tsx), once it is docked there. A drag of its
  * edge sizes it. Until then the chat floats over Alto's face on Home, in a panel whose header has the button
  * that docks it (not on a phone, which has no sidebar); Escape closes that. The chat is loaded when it first opens, and stays from then on.
  */
@@ -116,14 +115,9 @@ export function ChatPanel({ sidebar, tab }: { sidebar: ReturnType<typeof useSide
           }}
         />
       )}
-      {ever && (
+      {ever && assistant && (
         <LazyPart>
-          {assistant ? (
-            <AssistantPanel key={assistant.did} assistant={assistant} tab={tab} slot={slot} open={open} byPress={byPress} docked={panel} onClose={close} onDock={popup && !phone ? dock : undefined} />
-          ) : (
-            // Not before it is known that there is no assistant.
-            assistant === null && <AltoChat slot={slot} open={open} onClose={close} closeIcon={panel ? "sidebar-right" : "cancel-01"} onDock={popup && !phone ? dock : undefined} />
-          )}
+          <AssistantPanel key={assistant.did} assistant={assistant} tab={tab} slot={slot} open={open} byPress={byPress} docked={panel} onClose={close} onDock={popup && !phone ? dock : undefined} />
         </LazyPart>
       )}
     </>

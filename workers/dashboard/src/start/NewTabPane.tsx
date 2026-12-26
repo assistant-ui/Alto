@@ -8,6 +8,7 @@
 // a widget (components/CreateWidget.tsx).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { useNavigate } from "react-router";
+import { commitFirst, composing, escapes } from "alto-ui/keys";
 import { AltoFace } from "../components/AltoFace";
 import { AppIcon } from "../components/AppIcon";
 import { IconButton } from "../components/Button";
@@ -293,14 +294,14 @@ export function NewTabPane({ active, side }: { active: boolean; side?: boolean }
               }}
               onKeyDown={(e) => {
                 // While an input method is choosing a word, its keys are its own (QuickOpen.tsx).
-                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                if (composing(e) || (e.key === "Enter" && commitFirst(e))) return;
                 if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                   e.preventDefault();
                   if (hits.length) setOn((on + (e.key === "ArrowDown" ? 1 : -1) + hits.length) % hits.length);
                 } else if (e.key === "Enter") {
                   e.preventDefault();
                   if (hits[on]) pick(hits[on].open);
-                } else if (e.key === "Escape" && query) {
+                } else if (escapes(e) && query) {
                   e.preventDefault();
                   setQuery("");
                 }

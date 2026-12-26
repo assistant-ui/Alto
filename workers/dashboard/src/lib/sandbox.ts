@@ -1,4 +1,4 @@
-import { getApp, isDevRun, onAppsChanged, replaced, sameInstall, sandboxTrust, updateApp, type AppSummary, type InstalledApp, type VerifiedSummary } from "./apps";
+import { getApp, onAppsChanged, replaced, sameInstall, sandboxTrust, updateApp, type AppSummary, type InstalledApp, type VerifiedSummary } from "./apps";
 import { authorLine } from "./publisher";
 import { asTrust, canOpenCached, PUBLISHER_REQUIRED, type Trust } from "./swbn/identity";
 import { backendApp, serveBackend, tellAgreed, uploadedBuild, warmBackend } from "./backend";
@@ -2034,7 +2034,7 @@ export function launch(
               ? (await ask(a, msg.cap)) ? "granted" : "denied"
               : (await grantsOf(a.bundleId))[msg.cap];
           // An app hears one of three states (alto.permissions.query): an answer that couldn't be read is "prompt" to it,
-          // and its request then answers without a question (askPermission).
+          // and its request then answers without a question (requestPermission).
           reply({ state: state === undefined || state === "unread" ? "prompt" : state });
         } finally {
           releaseHold?.();
@@ -2051,13 +2051,12 @@ export function launch(
         break;
       case "alto:error-report":
         // An error the app's page reports, filed with the host
-        // of the file it has open, or the cloud's log (src/lib/error-filing.ts). Not one alto dev serves: its developer
-        // has the page's console, and a half-written app's errors are nobody else's.
-        if (!isDevRun(app)) fileAppErrorReport(app, liveFile?.actor, (data as { report?: unknown }).report);
+        // of the file it has open, or the cloud's log (src/lib/error-filing.ts).
+        fileAppErrorReport(app, liveFile?.actor, (data as { report?: unknown }).report);
         break;
       case "alto:perf-report":
         // The page's slow frames and web vitals (sandbox/src/slow-spots.ts), filed under this frame's app, as its errors.
-        if (!isDevRun(app)) fileAppPerfReport(app, (data as { report?: unknown }).report);
+        fileAppPerfReport(app, (data as { report?: unknown }).report);
         break;
       case "alto:embed":
       case "alto:embed-end":

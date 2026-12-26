@@ -12,7 +12,7 @@
 // in the AI SDK gateway's wire protocol (workers/cloud/ai.ts), with the calling app's identity, which the host proves
 // and the shell never sets (workers/cloud/roles.ts).
 //
-// "assistant": the app Alto opens where it opens its own chat, in the panel beside what is open (assistant.ts). The role
+// "assistant": the app Alto opens from its face, in the panel beside what is open (assistant.ts). The role
 // gives it that place, while the panel is open a glance at what is in front, and alto.drafts (app-drafts.ts), which makes
 // apps for the person. The cloud never calls it.
 //

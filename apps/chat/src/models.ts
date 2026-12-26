@@ -1,8 +1,8 @@
-// The models Developer's Chat can ask (pages/DevChat.tsx picks one, lib/dev-assistant.ts asks it). A Claude model is
+// The models Chat can ask. A Claude model is
 // Alto's own to call. A GPT one is the AI Gateway app's (apps/aigateway), with the person's OpenAI key: without that
 // app holding the AI gateway role, Alto would answer with its default Claude model, so the picker doesn't offer it.
 
-export interface ChatModel {
+interface ChatModel {
   /** The model as a call names it: a Claude id, or "openai/…" for the gateway. */
   id: string;
   name: string;

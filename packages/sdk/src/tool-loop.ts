@@ -1,6 +1,6 @@
 // A model's tool loop: model calls until one answers without calling a tool, running the tools it calls in between.
-// alto.LanguageModel runs an app's prompts on it (language-model.ts), and the shell its own assistants
-// (workers/dashboard/src/lib/dev-assistant.ts). The messages and stream parts are the AI SDK's (LanguageModelV4). No
+// alto.LanguageModel runs an app's prompts on it (language-model.ts), and Chat its assistant
+// (apps/chat/src/assistant.ts). The messages and stream parts are the AI SDK's (LanguageModelV4). No
 // imports: the caller brings the model call, the tools, and its own errors.
 
 export type LoopPart = Record<string, unknown>;

@@ -69,6 +69,7 @@ import {
 import { alto, CloudError, type AppFile, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { useAppName } from "alto-ui/app-name";
+import { commitFirst, composing, escapes } from "alto-ui/keys";
 import { copyText } from "alto-ui/clipboard";
 import { Avatar, ChoiceField, Confirm, Dialog, Fold, Icon, IconButton, Item, keep, keys, LikeButton, Line, Menu, Panel, Pop, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Sub, Switch, Tip, Toasts, useBack, useNarrow, Waiting, type AnyIcon, type Toast } from "alto-ui/kit";
 import { BACKGROUNDS, Bg } from "alto-ui/kit/bg";
@@ -606,7 +607,7 @@ function Tags({ tags, canEdit, onChange }: { tags: string[]; canEdit: boolean; o
             }}
             onBlur={() => add()}
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return;
+              if (composing(e) || (e.key === "Enter" && commitFirst(e))) return;
               if (e.key === "Enter") (e.preventDefault(), add());
               else if (e.key === "Backspace" && !text && tags.length) onChange(tags.slice(0, -1));
             }}
@@ -797,8 +798,8 @@ type AppInfo = {
   /** This copy is a development build (`alto dev`): signed with a key on this device, under a DID of its own (`devDid`), not a release. */
   dev: boolean;
   devDid?: string;
-  /** The newest release the app's feed lists, as "0.0.1 (1)"; undefined where the feed has none or couldn't be read. */
-  released?: string;
+  /** The newest release the app's feed lists, as "0.0.1 (1)"; null when it lists none; undefined when it couldn't be read. */
+  released?: string | null;
 };
 /**
  * Who Pages is, as it is published: its DID and its feed. A development build's manifest has a key's DID in their
@@ -822,7 +823,9 @@ const readAppInfo = () =>
       document ? fetch(document).then((r) => (r.ok ? (r.json() as Promise<unknown>) : null), () => undefined) : undefined,
       alto.ready().then(() => true, () => false),
       // The releases its feed lists: the newest is the one a new copy gets.
-      fetch(update).then((r) => (r.ok ? (r.json() as Promise<{ versions?: { version?: string; build?: number }[] }>) : undefined), () => undefined),
+      fetch(update)
+        .then((r) => (r.ok ? (r.json() as Promise<{ versions?: { version?: string; build?: number }[] }>) : undefined))
+        .catch(() => undefined),
     ]);
     const newest = [...(feed?.versions ?? [])].sort((a, b) => (b.build ?? 0) - (a.build ?? 0))[0];
     return {
@@ -847,7 +850,7 @@ const readAppInfo = () =>
       inAlto,
       dev,
       devDid: dev ? m.alto?.did : undefined,
-      released: newest?.version ? `${newest.version}${newest.build !== undefined ? ` (${newest.build})` : ""}` : undefined,
+      released: newest?.version ? `${newest.version}${newest.build !== undefined ? ` (${newest.build})` : ""}` : feed && null,
     };
   })());
 /** The first sentence of what a tool or an event says of itself: the rest is for the agent that calls it. */
@@ -1004,8 +1007,9 @@ function About({ onCommands, say }: { onCommands: () => void; say: (text: string
                 </li>
               )}
               <li>
-                <span>{info.network === "public" ? "The whole web" : info.network?.length ? `The web, at ${info.network.join(", ")}` : "No network"}</span>
-                <small>{info.network === "public" || info.network?.length ? "Its page may reach there." : "Its page reaches nothing outside Alto."}</small>
+                {/* The manifest's network is what the backend may reach. Nothing holds the page, or a sandbox on it, to that. */}
+                <span>{info.network === "public" ? "Any public website" : info.network?.length ? "Websites" : "No websites for its backend"}</span>
+                <small>{info.network === "public" ? "Its backend can reach any public website over https." : info.network?.length ? `Its backend can reach ${info.network.join(", ")} over https.` : "The page itself is not held to that: a sandbox on it can load from the web, in your browser."}</small>
               </li>
             </ul>
           </Part>
@@ -1016,7 +1020,7 @@ function About({ onCommands, say }: { onCommands: () => void; say: (text: string
                 <dt>This build</dt>
                 <dd>{build}</dd>
                 <dt>Newest release</dt>
-                <dd>{info.released ?? "None yet"}</dd>
+                <dd>{info.released ?? (info.released === null ? "None yet" : "Couldn't be read")}</dd>
                 <dt>Feed</dt>
                 <dd>
                   <button type="button" className="about-link" onClick={() => open(info.update!)}>
@@ -1357,14 +1361,22 @@ function Sheet({ file, state, canEdit, people, cursors, onWhere, author, who, se
   /** The person's pages are shown to link to one, where the caret is. */
   const [linking, setLinking] = useState(false);
   /** Opens what a link goes to: another page in Alto, by its file, or an address in a new tab. */
-  const openLink = (href: string) => {
+  const openLink = async (href: string) => {
     const to = pageOf(href);
-    // Alto opens https pages alone. Another address (http, mailto) is said instead, for the person to copy.
-    if (!to && !/^https:/i.test(href)) return say(`Alto opens only https links. This one is ${href.slice(0, 200)}`);
+    // A mail link is the browser's to hand to the person's mail program.
+    if (/^mailto:/i.test(href)) return void window.open(href, "_blank", "noopener,noreferrer");
+    // Of web pages Alto opens only https ones. An http address is said instead, for the person to copy.
+    if (!to && !/^https:/i.test(href)) return say(`Alto opens only https pages. This one is ${href.slice(0, 200)}`);
     if (!to) return void alto.openExternal(href).catch(() => {});
-    const there = listed.pages?.find((p) => p.file.actor === to);
-    if (!there) return say("That page isn't among your pages: it was deleted, or it is someone else's.", true);
-    if (to !== file) void alto.files.open(there.file.address).catch((e: unknown) => say(errorText(e), true));
+    if (to === file) return;
+    try {
+      // The list may not be read yet, or be older than the page: only the files as they are now say that it is gone.
+      const there = listed.pages?.find((p) => p.file.actor === to)?.file ?? (await alto.files.list()).find((f) => f.actor === to);
+      if (!there) return say("That page isn't among your pages: it was deleted, or it is someone else's.", true);
+      await alto.files.open(there.address);
+    } catch (e) {
+      say(errorText(e), true);
+    }
   };
   /** The table this person just made from the "/" menu: the keyboard starts in it. */
   const [madeTable, setMadeTable] = useState<string>();
@@ -1424,8 +1436,8 @@ function Sheet({ file, state, canEdit, people, cursors, onWhere, author, who, se
         if (!slash || !found.length || e.metaKey || e.ctrlKey || e.altKey) return false;
         if (e.key === "ArrowDown") setRow((at + 1) % found.length);
         else if (e.key === "ArrowUp") setRow((at + found.length - 1) % found.length);
-        else if (e.key === "Enter" || e.key === "Tab") choose(found[at]!);
-        else if (e.key === "Escape") made.dismiss();
+        else if (e.key === "Enter" || e.key === "Tab") commitFirst(e) || choose(found[at]!);
+        else if (escapes(e)) made.dismiss();
         else return false;
         return true;
       },
@@ -1595,7 +1607,7 @@ function Sheet({ file, state, canEdit, people, cursors, onWhere, author, who, se
   const blank = blocks.every((b) => b.kind === "text" && !b.text);
   // The page's assistant works on the page as it is now, with what this person has selected in it.
   const assistant = assistantOf(file);
-  assistant.desk = { page: state, editor, canEdit, send, at: chosen?.ids ?? [], caret: !!chosen?.collapsed && !chosen.whole };
+  assistant.desk = { page: state, editor, canEdit, at: chosen?.ids ?? [], caret: !!chosen?.collapsed && !chosen.whole };
   /**
    * A file of Markdown or plain text from the person's computer, as a page's writing: this page's while it is empty, or
    * a new page's (`fresh`, as the menu's New page asks). Its first heading, or its name, is the title of a page with none.
@@ -1813,7 +1825,7 @@ function Sheet({ file, state, canEdit, people, cursors, onWhere, author, who, se
             }}
             onBlur={() => setDraft(undefined)}
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return;
+              if (composing(e) || (e.key === "Enter" && commitFirst(e))) return;
               const end = e.currentTarget.selectionStart === shown.length && e.currentTarget.selectionEnd === shown.length;
               if (e.key === "Enter" || (e.key === "ArrowDown" && end)) e.preventDefault();
               if (e.key === "Enter" && canEdit) editor?.open();

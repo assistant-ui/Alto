@@ -2,6 +2,7 @@
 // one scroller. The textarea does the typing, the selection and Undo; what shows is the colored copy under it. The two
 // share every measure (styles.css), or the caret drifts from the text.
 import { highlighterFor } from "alto-ui/highlight";
+import { commitFirst, composing } from "alto-ui/keys";
 import { lineHunks } from "alto-ui/line-hunks";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
@@ -78,7 +79,8 @@ export function Editor({ path, text, readOnly, onType }: { path: string; text: s
               e.currentTarget.scrollLeft = 0;
             }}
             onKeyDown={(e) => {
-              if (readOnly || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || e.nativeEvent.isComposing) return;
+              if (readOnly || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || composing(e)) return;
+              if ((e.key === "Tab" || e.key === "Enter") && commitFirst(e)) return;
               const el = e.currentTarget;
               if (e.key === "Tab") {
                 e.preventDefault();

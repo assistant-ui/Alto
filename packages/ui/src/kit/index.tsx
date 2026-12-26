@@ -10,7 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@ui-sdk/react/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactElement, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { escapes, radioKeys } from "../keys";
+import { commitFirst, composing, escapes, radioKeys } from "../keys";
 import { Icon, type AnyIcon, type IconName } from "./icons";
 import { IconSwap } from "./motion";
 import { ScrollFade } from "./scroll-fade";
@@ -283,10 +283,11 @@ export function NumberField({ label, value, unit, min = 0, max = 10_000, options
     if (Number.isFinite(n) && text !== shown) onChange(Math.min(max, Math.max(min, n)));
   };
   const onKeyDown = (e: KeyboardEvent) => {
+    if (composing(e) || (e.key === "Enter" && commitFirst(e))) return;
     if (e.key === "Enter") {
       take(draft ?? shown);
       input.current?.select();
-    } else if (e.key === "Escape") {
+    } else if (escapes(e)) {
       // Gone before the field is left, which takes what is typed.
       flushSync(() => setDraft(undefined));
       // In a popup the key goes on, and closes that.

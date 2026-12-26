@@ -97,6 +97,9 @@ async function send(request: Request, url: URL, addresses: string[], sent = requ
   const headers: Record<string, string> = {};
   for (const [k, v] of sent) if (!HOP.has(k)) headers[k] = v;
   const body = request.body === null ? undefined : Buffer.from(await request.arrayBuffer());
+  // Node adds none to a DELETE or OPTIONS, and the server would take the body for its next request. Never the app's own word.
+  delete headers["content-length"];
+  if (body) headers["content-length"] = String(body.length);
   // The wait for headers ends at ANSWER_MS; the body then streams for as long as the caller keeps reading it.
   const waiting = new AbortController();
   const timer = setTimeout(() => waiting.abort(new Error(`no answer from ${url.host} in ${ANSWER_MS / 1000} s.`)), ANSWER_MS);

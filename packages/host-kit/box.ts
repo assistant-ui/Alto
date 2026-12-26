@@ -17,6 +17,8 @@ import durableSql from "./durable-sql.ts?raw";
 const CALL_HEADER = "x-alto-call";
 /** The most a box's answer to one of the host's calls takes, as JSON: what a Workers RPC, the cloud's same call, may return. */
 const MAX_ANSWER_BYTES = 32 * 1024 * 1024;
+/** How many times `pieceMs` a whole answer may take to read: one sent a byte at a time would never be late with a piece. */
+const ANSWER_PIECES = 4;
 const CLASS_NAME = /^[A-Za-z_$][\w$]*$/;
 /** The most a platform call's arguments take: a blob's part (1 MB) and then some. */
 const MAX_CALL_BYTES = 4 * 1024 * 1024;
@@ -114,7 +116,7 @@ export function boxModules(code: string, className: string, options: { dropsKeys
  * The host's calls into a box that runs boxModules, through `fetch`, the box's own (a sandbox's box.fetch). The box is
  * attached with `attach` before the first call, and again after an attach that failed. `pieceMs`: how long the box may
  * take for the next piece of an answer it began, before that call fails; no less than a call into the box may run, which
- * can keep it from sending.
+ * can keep it from sending. The whole answer gets four times that, without its wait for its turn.
  */
 export function boxedLiveWorker(fetch: (request: Request) => Promise<Response>, attach: BoxAttach, { pieceMs = 30_000 }: { pieceMs?: number } = {}): BoxedLiveWorker {
   /** Settles once no long answer is being read. */
@@ -129,17 +131,20 @@ export function boxedLiveWorker(fetch: (request: Request) => Promise<Response>, 
     let text = "";
     let size = 0;
     let done: (() => void) | undefined;
+    let left = ANSWER_PIECES * pieceMs;
     const reader = response.body?.getReader();
     /** The next piece; undefined at the answer's end. One that never comes would keep the turn, and its caller, for good. */
     const next = async () => {
       let timer: ReturnType<typeof setTimeout> | undefined;
+      const from = performance.now();
       const late = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`The box stopped partway through its answer to the host's ${op} call.`)), pieceMs);
+        timer = setTimeout(() => reject(new Error(`The box didn't finish its answer to the host's ${op} call in time.`)), Math.min(pieceMs, left));
       });
       try {
         return (await Promise.race([reader!.read(), late])).value;
       } finally {
         clearTimeout(timer);
+        left -= performance.now() - from;
       }
     };
     try {

@@ -303,15 +303,18 @@ export const signOpenedAway = async (on: { id: string; host: string }, v: AgentS
       window.alert(`${s.own.file.name} is open for the agent. ${nameRefused(s, "its computer")} The session's page in Agents shows how to send it again.`);
   }, () => {});
 };
-/** The computer a session's agent runs on, when what the person sends there has to be signed. */
+/** listHosts for what follows a change already made: given up after 10 seconds, so a list that never comes holds nothing up. */
+export const hostsSoon = (): Promise<AgentbaseHostView[]> => Promise.race([listHosts(), new Promise<never>((_, late) => setTimeout(() => late(new Error("No answer.")), 10_000))]);
+/** The computer a session's agent runs on, when what the person sends there has to be signed. Throws when the list of computers can't be read, or not soon. */
 export const signsOn = async (id: string): Promise<{ id: string; host: string } | undefined> => {
-  const h = (await listHosts()).find((x) => x.sessions.some((s) => s.id === id));
+  const h = (await hostsSoon()).find((x) => x.sessions.some((s) => s.id === id));
   return h?.hello?.signs ? { id, host: h.id } : undefined;
 };
 /** attachInSession after the person picked the session for this file (a sheet of Alto's), and its computer told so. */
 export async function attachPicked(id: string, file: { app: string; lw: string; name?: string; role: "editor" }): Promise<AgentSessionView> {
   const v = await attachInSession(id, file);
-  const on = await signsOn(id);
+  // It is attached by now: without the list its agent hears of the file without its name.
+  const on = await signsOn(id).catch(() => undefined);
   if (on) await signOpenedAway(on, v, { [file.lw]: file.name ?? "" });
   return v;
 }

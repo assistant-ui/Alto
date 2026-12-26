@@ -1,7 +1,6 @@
 import { lazy, useEffect, useRef, useState } from "react";
 import { LazyPart } from "../components/ErrorBoundary";
 import { useNavigate, useParams } from "react-router";
-import { AssistantRuntimeProvider, useAuiState } from "@assistant-ui/react";
 import { Button } from "../components/Button";
 import { useAppFilePicker } from "../components/DropToInstall";
 import { GooeyPlus, type GooeyAction } from "../components/GooeyPlus";
@@ -11,7 +10,6 @@ import { Menu, MenuItem, MenuSeparator } from "../components/Menu";
 import { Panels } from "../components/Panels";
 import { downloadApp, getApp, listApps, onAppsChanged, type AppSummary, type InstalledApp } from "../lib/apps";
 import { loadCatalog, loadUnpublished, useStoreAccess, useUnpublishedAccess, type CatalogApp } from "../lib/catalog";
-import { useAssistant } from "../lib/assistant";
 import { setTabInfo } from "../lib/tabs";
 import { createDevApp, forkToDraft, removeDevApp, zipToDraft } from "../lib/dev-apps";
 import { listDevApps, onDevAppsChanged, promotedApp, type DevAppSummary } from "../lib/dev-store";
@@ -21,40 +19,29 @@ import { appBytes } from "../lib/hosted";
 import { openQuickOpen } from "../lib/sandbox";
 import { useFiles } from "../lib/use-files";
 import { useOpenApp } from "../lib/use-open-app";
-import type { DevApp } from "../lib/dev-store";
-import { isStarter } from "../lib/starter";
-import { PageSkeleton, SkeletonReveal } from "../components/SkeletonReveal";
 import { promoteDevApp } from "../lib/tools";
-import { useKept } from "../lib/use-kept";
 import { AGENTS_DOCS } from "../name";
-import { DevAsk, useChatAddress, useDevAssistant } from "./DevAsk";
-import { DevChat } from "./DevChat";
-import { AppBar, AppCode, AppPreview, DevBar, DevCode, DevLogs, DevLogsHead, DevPreview, Tool, useDevApp, useLogs } from "./DevWorkspace";
+import { AppBar, AppCode, AppPreview, DevBar, DevCode, DevLogs, DevLogsHead, DevPreview, useDevApp, useLogs } from "./DevWorkspace";
 
-/** A menu under the button that opened it: Add's, the Chat page's Add tab's, a dev app's, an installed app's or a store app's. */
-type DevMenu = { anchor: HTMLElement } & ({ kind: "add" } | { kind: "tabs" } | { kind: "app"; id: string } | { kind: "home"; id: string });
+/** A menu under the button that opened it: Add's, a dev app's or an installed app's. */
+type DevMenu = { anchor: HTMLElement } & ({ kind: "add" } | { kind: "app"; id: string } | { kind: "home"; id: string });
 
 const AppInfo = lazy(() => import("../components/AppInfo").then((m) => ({ default: m.AppInfo })));
 const CreateAppDialog = lazy(() => import("../components/CreateAppDialog"));
 const AppFileDialog = lazy(() => import("../components/AppFileDialog"));
 
 /**
- * Chat, and the app being made, in panels (components/Panels.tsx). /chat is a conversation with the assistant as a
- * page (DevChat.tsx), and /chat/<thread> one already begun, with the app it is about running in the right panel,
- * where Add tab puts a Code toggle in the panel's header to see its code instead. /dev/<id> is one app open to work on,
- * running (DevWorkspace.tsx), with its code in the right panel and its logs in the bottom one: a draft, or an installed
- * app to look at, itself running beside the files of its build, read-only. An app's menu and its dialogs are here.
- * There is no sidebar of its own: Alto's has Chat, and the conversations and drafts in its Recents (NavSidebar.tsx);
- * the drafts, the assistant's skills and the repository's apps are in Library (Library.tsx). A gooey plus beside the
- * assistant has Add and Quick open.
+ * An app being made, in panels (components/Panels.tsx). /dev/<id> is one app open to work on, running (DevWorkspace.tsx),
+ * with its code in the right panel and its logs in the bottom one: a draft, or an installed app to look at, itself running
+ * beside the files of its build, read-only. An app's menu and its dialogs are here. There is no sidebar of its own: Alto's
+ * has Chat, and the drafts in its Recents (NavSidebar.tsx); the drafts and the repository's apps are in Library
+ * (Library.tsx). A gooey plus beside the assistant has Add and Quick open.
  */
 export function Dev() {
-  const { id: param, thread } = useParams();
-  // /chat names no app: at /dev/<id> a dev app's id starts "dev-", and any other id is an installed app's.
-  // /dev/store, /dev/apps and /dev/files were pages once: what they listed is under Chat's plus.
-  const inChat = param === undefined;
+  const { id: param } = useParams();
+  // A dev app's id starts "dev-", and any other id is an installed app's. /dev/store, /dev/apps and /dev/files were pages once.
   const gone = param === "store" || param === "apps" || param === "files";
-  const id = inChat || gone ? undefined : param;
+  const id = gone ? undefined : param;
   const homeId = id && !id.startsWith("dev-") ? id : undefined;
   const navigate = useNavigate();
   useEffect(() => {
@@ -86,15 +73,8 @@ export function Dev() {
   /** Saves the open app's unsaved text now (set by its editor). */
   const flush = useRef<() => Promise<void>>(async () => {});
   const appFile = useAppFilePicker();
-  const assistant = useDevAssistant(inChat);
-  useChatAddress(assistant.runtime, inChat, inChat ? thread : undefined);
-  /** The Chat page's right panel has a Code toggle in its header (kept on this device), and whether it is pressed. */
-  const [chatCode, setChatCode] = useKept("alto:dev-chat-code", false);
-  const [codeShown, setCodeShown] = useState(false);
-  const showCode = chatCode && codeShown;
-  // The dev app on screen: the one the address names, or on the Chat page the one its thread is about.
-  const [app, setApp] = useDevApp(inChat ? assistant.appId : homeId ? undefined : id);
-  assistant.open.current = app ? { id: app.id, name: app.name } : undefined;
+  /** The dev app the address names. */
+  const [app, setApp] = useDevApp(homeId ? undefined : id);
   /** The installed app that's open, whole: undefined while it loads, null when there is none. */
   const [homeApp, setHomeApp] = useState<{ id: string; app: InstalledApp | null }>();
   const home = homeApp?.id === homeId ? homeApp?.app : undefined;
@@ -165,7 +145,6 @@ export function Dev() {
   // An app here shows its logo as the store has it now, not the one inside the build it runs,
   // which may be an older drawing. An app the store doesn't have keeps its own.
   const logos = new Map([...catalog, ...unpublished].flatMap((c) => (c.icon ? [[c.id, c.icon] as const] : [])));
-  const shownApps = homeApps.map((a) => ({ ...a, icon: logos.get(a.bundleId) ?? a.icon }));
 
   // What one app said doesn't follow the person to the next.
   useEffect(() => setStatus(null), [param]);
@@ -213,7 +192,7 @@ export function Dev() {
     });
   const infoApp = info && homeApps.find((a) => a.id === info);
 
-  const toggleMenu = (anchor: HTMLElement, what: { kind: "add" } | { kind: "tabs" } | { kind: "app"; id: string } | { kind: "home"; id: string }) =>
+  const toggleMenu = (anchor: HTMLElement, what: { kind: "add" } | { kind: "app"; id: string } | { kind: "home"; id: string }) =>
     setMenu((current) => (current?.anchor === anchor ? null : { ...what, anchor }));
   const addMenu = (anchor: HTMLElement) => toggleMenu(anchor, { kind: "add" });
   const appMenu = (appId: string, anchor: HTMLElement) => toggleMenu(anchor, { kind: "app", id: appId });
@@ -226,8 +205,6 @@ export function Dev() {
     if (app) setTabInfo(app.id, { name: app.name, appKey: app.id, title: app.name, app: { did: app.signingKey, name: app.name }, draft: { id: app.id, madeBy: app.madeBy, letIn: app.letIn } });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [app?.id, app?.name, by]);
-  /** The app that is the person's assistant, whose panel is beside this; null: Alto's own chat is in the corner here. */
-  const held = useAssistant();
   const menuPromoted = menuApp && promotedApp(menuApp, installed);
 
   const devBar = app && (
@@ -242,26 +219,14 @@ export function Dev() {
   );
 
   return (
-    // Around every page of Developer: assistant-ui keeps the thread inside its provider, and the conversation outlasts a page.
-    <AssistantRuntimeProvider runtime={assistant.runtime}>
       <div className="dev fills relative flex-1 min-w-0 min-h-0 flex text-ui leading-ui [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:h-auto [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:p-0 [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[border:none] [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[background:none] [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:text-inherit [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[font-family:inherit] [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:text-[length:inherit] [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[font-weight:inherit] [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[font-style:inherit] [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:leading-[inherit] [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:text-left [&_:is(.dev-card,_.dev-file)>.icon-button]:absolute [&_:is(.dev-card,_.dev-file)>.icon-button]:top-1/2 [&_:is(.dev-card,_.dev-file)>.icon-button]:right-[3px] [&_:is(.dev-card,_.dev-file)>.icon-button]:[transform:translateY(-50%)] [&_:is(.dev-card,_.dev-file)>.icon-button]:opacity-0 [&_:is(.dev-card,_.dev-file):is(:hover,_:focus-within)>.icon-button]:opacity-100 [&&_:is(.dev-card,_.dev-file)>.icon-button[aria-expanded='true']]:opacity-100 no-hover:[&_:is(.dev-card,_.dev-file)>.icon-button]:opacity-100 [&_.panel-header-title>.icon-tile]:[--icon:20px] [&_.panel-header-title>.icon-tile]:my-0 [&_.panel-header-title>.icon-tile]:mx-1 [&_.panel-header-title>.icon-tile]:rounded-sm [.about-code>&]:h-full [.about-code>&>*]:flex-1 [.about-code>&>*]:min-w-0">
         <Panels
-          names={{ right: inChat ? "preview" : "code", bottom: "logs" }}
+          names={{ right: "code", bottom: "logs" }}
           // The code opens wide enough for its files beside the one open, and can be drawn out past the preview.
           sizes={{ right: ["520px", "280px", "75%"] }}
-          // With the assistant's panel beside it, the app has the room and its code waits for its toggle.
-          defaultOpen={{ right: !held }}
           keep="alto:dev-panels"
           right={
-            inChat ? (
-              app ? (
-                // The preview stays running behind the code.
-                <>
-                  <ChatPreview key={app.id} app={app} restart={restart} hidden={showCode} />
-                  {showCode && <DevCode key={app.id} app={app} flush={flush} onApp={setApp} />}
-                </>
-              ) : undefined
-            ) : working ? (
+            working ? (
               <>{home ? <AppCode key={home.id} app={home} /> : app && <DevCode key={app.id} app={app} flush={flush} onApp={setApp} />}</>
             ) : undefined
           }
@@ -276,37 +241,12 @@ export function Dev() {
                 onMenu={(anchor) => homeMenu(home.id, anchor)}
                 menuOpen={menu?.kind === "home" && menu.id === home.id}
               />
-            ) : inChat ? undefined : devBar,
-            // On the Chat page the app is in the right panel, under its own bar.
-            right: inChat ? (
-              devBar && (
-                <>
-                  {devBar}
-                  {/* The design system's icon Toggle: pressed, the panel shows the code. */}
-                  {chatCode && <Tool icon="source-code" label="Code" aria-pressed={showCode} onClick={() => setCodeShown(!showCode)} />}
-                  <Tool icon="add-01" label="Add tab" aria-haspopup="menu" aria-expanded={menu?.kind === "tabs"} onClick={(e) => toggleMenu(e.currentTarget, { kind: "tabs" })} />
-                </>
-              )
-            ) : (
-              "Code"
-            ),
+            ) : devBar,
+            right: "Code",
             bottom: id && <DevLogsHead appId={id} count={logs.length} />,
           }}
         >
-          {inChat ? (
-            <DevChat
-              appId={app?.id}
-              apps={apps}
-              onApp={assistant.setApp}
-              installed={shownApps}
-              onInstalled={(app) => navigate(`/dev/${app}`)}
-              onFile={(f) => void openHomeFile(f).then(go, fail)}
-              status={status}
-              model={assistant.model}
-              gateway={assistant.gateway}
-              onModel={assistant.setModel}
-            />
-          ) : id === undefined ? null : home ? (
+          {id === undefined ? null : home ? (
             <AppPreview key={home.id} app={home} restart={restart} file={homeFile} onFile={(file) => setHomeFile(file && { app: home.id, file })} />
           ) : (homeId ? home : app) === null ? (
             <div className="dev-missing flex-1 flex flex-col items-center justify-center gap-1 p-4 text-center text-muted-foreground [&_h2]:m-0 [&_h2]:text-heading [&_h2]:font-book [&_h2]:text-foreground [&_p]:m-0 [&_.button]:mt-3">
@@ -319,11 +259,8 @@ export function Dev() {
           ) : (
             app && <DevPreview key={app.id} app={app} restart={restart} />
           )}
-          {/* The Chat page's composer has that corner. */}
-          {!inChat && <DevGoo beside={!held} onOpen={() => setMenu(null)} onAdd={addMenu} />}
+          <DevGoo onOpen={() => setMenu(null)} onAdd={addMenu} />
         </Panels>
-        {/* On the Chat page the conversation is the page. */}
-        {!inChat && held === null && <DevAsk app={app ? { id: app.id, name: app.name } : undefined} onNew={assistant.startNew} />}
 
         {appFile.input}
         {menu?.kind === "add" && (
@@ -333,20 +270,6 @@ export function Dev() {
             <MenuItem icon="folder-01" onClick={() => setZipping(true)}>Zip file…</MenuItem>
             <MenuSeparator />
             <MenuItem icon="git-branch" onClick={() => window.open(AGENTS_DOCS, "_blank", "noopener,noreferrer")}>Build with agents</MenuItem>
-          </Menu>
-        )}
-        {menu?.kind === "tabs" && (
-          <Menu label="Add tab" anchor={menu.anchor} align="end" onClose={() => setMenu(null)}>
-            <MenuItem
-              icon="source-code"
-              checked={chatCode}
-              onClick={() => {
-                setChatCode(!chatCode);
-                setCodeShown(!chatCode);
-              }}
-            >
-              Code
-            </MenuItem>
           </Menu>
         )}
         {menu?.kind === "app" && menuApp && (
@@ -424,43 +347,15 @@ export function Dev() {
           />
         )}
       </div>
-    </AssistantRuntimeProvider>
-  );
-}
-
-/**
- * The Chat page's app, running: the design system's SkeletonReveal. While the assistant is writing an app that has
- * no page of its own yet (it is still the welcome page), a skeleton of a page pulses in its place; the app cross-fades
- * in once it has one, or the assistant stops.
- */
-function ChatPreview({ app, restart, hidden }: { app: DevApp; restart: number; hidden: boolean }) {
-  const running = useAuiState((s) => s.thread.isRunning);
-  const loading = running && isStarter(app.files["/index.html"]);
-  return (
-    // The Chat page's right panel: the app's preview, which stays running while the header's Code toggle shows its
-    // code.
-    <div className="chat-side-view flex-1 min-h-0 flex flex-col [&[hidden]]:hidden [&>.reveal]:flex-1 [&>.reveal]:min-h-0 [&_.reveal-content]:flex [&_.reveal-content]:flex-col [&_.reveal-content]:min-h-0" hidden={hidden}>
-      <SkeletonReveal
-        loading={loading}
-        skeleton={<PageSkeleton />}
-      >
-        <DevPreview app={app} restart={restart} />
-      </SkeletonReveal>
-    </div>
   );
 }
 
 /** Add and Quick open as a gooey plus beside the assistant. */
-function DevGoo({ beside, onOpen, onAdd }: {
-  /** Alto's own chat is in the corner. */
-  beside: boolean;
-  onOpen: () => void;
-  onAdd: (anchor: HTMLElement) => void;
-}) {
+function DevGoo({ onOpen, onAdd }: { onOpen: () => void; onAdd: (anchor: HTMLElement) => void }) {
   const actions: GooeyAction[] = [
     { icon: "add-01", label: "Add", onClick: (plus) => plus && onAdd(plus) },
     { icon: "search-01", label: "Search", onClick: openQuickOpen },
   ];
-  return /* Developer's: beside the assistant's critter (.ask-ai, 48px at 16px from the right), level with its middle; or in the app's panel, beside the assistant's face or icon while its panel is closed. */ <GooeyPlus className={`dev-goo ${beside ? "[&.dev-goo]:fixed right-19" : "[&.dev-goo]:absolute right-16"} bottom-[calc(30px_+_var(--safe-bottom))] z-30`} label="Developer menu" actions={actions} onOpen={onOpen} />;
+  return /* In the app's panel, beside the assistant's face or icon while its panel is closed. */ <GooeyPlus className="dev-goo [&.dev-goo]:absolute right-16 bottom-[calc(30px_+_var(--safe-bottom))] z-30" label="Developer menu" actions={actions} onOpen={onOpen} />;
 }
 

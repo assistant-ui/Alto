@@ -5,11 +5,9 @@ import { fileIcon } from "alto-ui/file-icon";
 import { folderPicture, type FolderLook } from "alto-ui/folder";
 import { IconButton, ghostButton } from "./Button";
 import { Dialog, dialogActions } from "./Dialog";
-import { AltoFace } from "./AltoFace";
 import { AppIcon } from "./AppIcon";
 import { Icon } from "./Icon";
 import { Skeleton } from "./SkeletonReveal";
-import { Tooltip } from "./Tooltip";
 import { WIDGET_SLOT } from "./FileWidgets";
 import type { HomeDrag } from "./useHomeDrag";
 import { chooses } from "alto-ui/marquee";
@@ -33,8 +31,7 @@ const appLabel = "app-label max-w-full overflow-hidden text-ellipsis whitespace-
 /** An app's cell: its icon over its name; picked, it takes the blue of what is selected. */
 const appIcon = [
   "app-icon [.home-grid>li.is-selected_&]:bg-[color-mix(in_srgb,var(--kit-blue)_14%,transparent)] [.home-grid>li.is-selected_&]:[box-shadow:inset_0_0_0_1px_color-mix(in_srgb,var(--kit-blue)_30%,transparent)]",
-  "[.dock>li.is-selected_&::after]:content-[''] [.dock>li.is-selected_&::after]:absolute [.dock>li.is-selected_&::after]:-inset-[1px] [.dock>li.is-selected_&::after]:rounded-[23%] [.dock>li.is-selected_&::after]:bg-[color-mix(in_srgb,var(--kit-blue)_14%,transparent)] [.dock>li.is-selected_&::after]:[box-shadow:inset_0_0_0_2px_var(--kit-blue)] [.dock>li.is-selected_&::after]:pointer-events-none",
-  "[.dock_&]:w-full [.dock_button&]:gap-0 [.dock_button&]:p-0 flex flex-col items-center gap-2 p-1 rounded-md text-foreground no-underline outline-none [-webkit-touch-callout:none] select-none [-webkit-tap-highlight-color:transparent]",
+  "flex flex-col items-center gap-2 p-1 rounded-md text-foreground no-underline outline-none [-webkit-touch-callout:none] select-none [-webkit-tap-highlight-color:transparent]",
   "motion-safe:[&_.icon-tile]:[transition:transform_160ms_var(--kit-ease),filter_120ms_var(--kit-ease),box-shadow_120ms_var(--kit-ease)] can-hover:[&:hover_.icon-tile]:[filter:brightness(1.04)] motion-safe:[&:active_.icon-tile]:[transform:scale(0.96)] [&:focus-visible_.icon-tile]:[box-shadow:0_0_0_2px_var(--bg),0_0_0_4px_var(--muted)]",
   "h-auto w-full border-none [background:none] [font-family:inherit] text-[length:inherit] [font-style:inherit] leading-[inherit] font-normal cursor-pointer",
   "motion-safe:can-hover:[.home-grid:not(.reordering)_&:not(.app-widget):hover:not(:active)>.icon-tile]:[transform:translateY(-2px)_scale(1.045)]",
@@ -60,7 +57,7 @@ export interface AppsItem {
   selected?: boolean;
   /** Home's apps: a press with Shift or ⌘ takes it in among the picked ones, or lets it go (alto-ui/marquee), and opens nothing. */
   choose?: () => void;
-  /** Open in a tab: a dot under it in the dock. */
+  /** Open in a tab: a screen reader hears it. */
   running?: boolean;
   /** One line under the name, in the list (AppList). */
   description?: string;
@@ -79,26 +76,18 @@ export interface AppsItem {
   folder?: FolderLook;
   /** A file on Home: its picture is the icon of its kind (alto-ui/file-icon), so it isn't taken for the app. */
   file?: { did: string; ext?: string };
-  /** The assistant, at the dock's end: its picture is Alto's face, or the app's own ("app"). */
-  face?: true | "app";
   /**
    * A file or a folder shown as a widget (lib/apps.ts HomePin), as a phone's home screen has one: in Home's grid, a
    * card over several cells (`size`) with its name under it. A file's card is the file itself: its frame is laid over
    * the card (components/FileWidgets.tsx finds it by its key), and until that shows the card is its skeleton, or says
-   * it can't be shown (`state`). A folder's card lists what it holds (`rows`, the first few). The dock and the list
-   * show it as any icon.
+   * it can't be shown (`state`). A folder's card lists what it holds (`rows`, the first few). The list
+   * shows it as any icon.
    */
   widget?: { size: "small" | "medium" | "large"; state?: "shown" | "failed"; rows?: Pick<AppsItem, "key" | "name" | "icon" | "appKey" | "folder" | "file">[] };
 }
 
 /** An item's picture: its app's icon; a folder's; or for a file, the icon of its kind on a tile, or alone where it is `small` (under 32px), as Glyph.tsx has it. */
-function Tile({ a, small }: { small?: boolean; a: Pick<AppsItem, "name" | "icon" | "appKey" | "folder" | "file" | "face"> }) {
-  if (a.face === true)
-    return (
-      <span className={`${iconTile} face-tile [&>svg]:block [&>svg]:w-[78%] [&>svg]:h-[78%]`} aria-hidden>
-        <AltoFace size={52} />
-      </span>
-    );
+function Tile({ a, small }: { small?: boolean; a: Pick<AppsItem, "name" | "icon" | "appKey" | "folder" | "file"> }) {
   // A folder on Home (lib/apps.ts HomePin): the picture Browse has of one.
   if (a.folder) return <AppIcon name={a.name} icon={folderPicture(a.folder)} appKey={a.appKey} />;
   if (a.file && small) return <HugeiconsIcon className="flex-none size-(--icon) text-ink-secondary" icon={fileIcon(a.file)} aria-hidden />;
@@ -108,8 +97,7 @@ function Tile({ a, small }: { small?: boolean; a: Pick<AppsItem, "name" | "icon"
       <HugeiconsIcon icon={fileIcon(a.file)} />
     </span>
   ) : (
-    // The assistant is "Ask" and its name (lib/assistant.ts askName): without an icon, the letter is its name's.
-    <AppIcon name={a.face ? a.name.replace(/^Ask /, "") : a.name} icon={a.icon} appKey={a.appKey} />
+    <AppIcon name={a.name} icon={a.icon} appKey={a.appKey} />
   );
 }
 
@@ -152,64 +140,15 @@ export function useLongPress() {
   };
 }
 
-const dockMotion =
-  typeof matchMedia === "function"
-    ? matchMedia("(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)")
-    : undefined;
-
 /**
- * Measure the resting cells so moving a button cannot change its distance from the pointer. Growth tapers to
- * zero two cells away. Each icon makes room on both sides, keeping the divider and running dots aligned.
- */
-function magnifyDock(e: React.PointerEvent<HTMLUListElement>) {
-  if (e.pointerType !== "mouse" || e.buttons || !dockMotion?.matches) return;
-  const dock = e.currentTarget;
-  const area = dock.closest(".dock-area");
-  const { left, width } = dock.getBoundingClientRect();
-  if (!area || !width || dock.classList.contains("reordering")) return;
-
-  const cells = Array.from(dock.querySelectorAll<HTMLLIElement>(":scope > li"), (cell) => {
-    const rect = cell.getBoundingClientRect();
-    const distance = Math.abs(e.clientX - rect.left - rect.width / 2);
-    const gain = 0.3 * (1 + Math.cos(Math.PI * Math.min(1, distance / (2 * rect.width))));
-    // Only the width includes the gap. The height is the side of the square icon.
-    return { cell, gain, extra: gain * rect.height };
-  });
-
-  const total = cells.reduce((sum, cell) => sum + cell.extra, 0);
-  const room = Math.max(0, area.clientWidth - width);
-  const fit = total > room ? room / total : 1;
-  const spread = total * fit;
-  dock.toggleAttribute("data-magnified", true);
-  dock.style.setProperty("--dock-scale", String(1 + spread / width));
-  dock.style.setProperty(
-    "--light-x",
-    `${(100 * (e.clientX - left + spread / 2)) / (width + spread)}%`,
-  );
-  let shift = -spread / 2;
-  for (const { cell, gain, extra } of cells) {
-    if (cell.classList.contains("dock-end")) cell.style.setProperty("--divider", `${shift}px`);
-    cell.style.setProperty("--shift", `${shift + (extra * fit) / 2}px`);
-    cell.style.setProperty("--grow", String(1 + gain * fit));
-    shift += extra * fit;
-  }
-}
-
-function restDock(e: React.PointerEvent<HTMLUListElement>) {
-  e.currentTarget.removeAttribute("data-magnified");
-}
-
-/**
- * Home's apps, and its dock (`label` "Dock"). Opening an app goes into it, or to its start page for a file-based
+ * Home's apps. Opening an app goes into it, or to its start page for a file-based
  * app (src/lib/files.ts, openApp). With `drag` (useHomeDrag), a drag moves an icon, and a touch held still opens
  * its menu through it (its onLift) in place of the long press here. `listRef`: the list, which the drag measures.
- * `end`: icons that stay at the list's end, past a line (the dock's Ask Alto): no drag takes them, or lands after them.
  * `skeleton`: the same grid as its skeleton, each icon, widget card and name a placeholder where it is, while the page
  * loads again (pages/Dashboard.tsx): nothing in it can be pressed.
  */
-export function AppGrid({ items, end = [], className = "", label = "Apps", drag: listDrag, listRef, skeleton }: {
+export function AppGrid({ items, className = "", label = "Apps", drag: listDrag, listRef, skeleton }: {
   items: AppsItem[];
-  end?: AppsItem[];
   className?: string;
   label?: string;
   drag?: HomeDrag;
@@ -217,28 +156,22 @@ export function AppGrid({ items, end = [], className = "", label = "Apps", drag:
   skeleton?: boolean;
 }) {
   const longPress = useLongPress();
-  const dock = className.split(/\s+/).includes("dock");
   return (
     <ul
       className={`${appGrid} [--icon:72px] grid-cols-[repeat(auto-fill,minmax(96px,1fr))] gap-[28px_8px] max-sm:[--icon:60px] max-sm:grid-cols-[repeat(4,1fr)] ${className}`.trim()}
       aria-label={skeleton ? undefined : label}
       ref={skeleton ? undefined : listRef}
-      {...(dock && !skeleton && { onPointerMove: magnifyDock, onPointerLeave: restDock, onPointerCancel: restDock })}
       inert={skeleton || undefined}
       aria-hidden={skeleton || undefined}
     >
-      {[...items, ...end].map((a, at) => {
-        // One at the end is not the drag's: it has no data-id, which is how useHomeDrag knows its cells.
-        const fixed = at >= items.length;
-        const drag = fixed || skeleton ? undefined : listDrag;
+      {items.map((a) => {
+        const drag = skeleton ? undefined : listDrag;
         const handlers = openHandlers(drag ? { ...a, menu: undefined } : a, longPress);
-        // The dock holds icons only.
-        const widget = dock ? undefined : a.widget;
+        const widget = a.widget;
         const button = (
           <button
             type="button"
             className={widget ? `${appIcon} app-widget [.home-grid_&.app-icon]:w-full [.home-grid_&.app-icon]:grid-rows-[minmax(0,1fr)_auto] [.home-grid_&.app-icon]:justify-items-stretch [.home-grid_&.app-icon]:items-stretch [.home-grid_&.app-icon]:[align-content:stretch] [.home-grid_&.app-icon]:pt-2 [.home-grid_&.app-icon]:px-2 [.home-grid_&.app-icon]:pb-3 [.home-grid_&.app-icon]:rounded-[calc(var(--radius-widget)_+_--spacing(2))] [&&.app-widget]:[&>.icon-tile]:absolute [&>.icon-tile]:inset-0 [&>.icon-tile]:m-auto [&>.icon-tile]:invisible` : appIcon}
-            aria-label={dock ? a.name : undefined}
             aria-description={[note(a), a.running && "Open"].filter(Boolean).join(", ") || undefined}
             aria-pressed={a.selected || undefined}
             {...handlers}
@@ -266,15 +199,13 @@ export function AppGrid({ items, end = [], className = "", label = "Apps", drag:
                     <Skeleton width="100%" height="100%" radius={0} />
                   </span>
                 ) : (
-                  // Home's grid and dock as their skeleton (HomeSheets.tsx AppGrid skeleton): an icon's tile its size,
+                  // Home's grid as its skeleton (HomeSheets.tsx AppGrid skeleton): an icon's tile its size,
                   // a name's line under its middle.
                   <span className="icon-tile w-[var(--icon,72px)] place-items-center overflow-hidden relative [&_img]:w-full [&_img]:h-full [&_img]:object-cover skeleton block flex-none bg-accent [animation:skeleton-pulse_900ms_ease-in-out_infinite_alternate] h-[var(--icon,72px)] rounded-[22.5%] motion-reduce:[animation:none]!" />
                 )}
-                {!dock && (
-                  <span className={appLabel}>
-                    <Skeleton width={Math.min(64, 12 + a.name.length * 5)} />
-                  </span>
-                )}
+                <span className={appLabel}>
+                  <Skeleton width={Math.min(64, 12 + a.name.length * 5)} />
+                </span>
               </>
             ) : widget ? (
               // A widget: its card, and its name under it. Its own picture is the drag's, for what is in hand.
@@ -304,15 +235,15 @@ export function AppGrid({ items, end = [], className = "", label = "Apps", drag:
               <>
                 <Tile a={a} />
                 {a.update && <span className="update-badge absolute top-0 left-[calc(50%_+_var(--icon,72px)_/_2_-_10px)] w-3.5 h-3.5 border-2 border-background rounded-[50%] bg-badge [.home-grid_&]:top-3" aria-hidden="true" title={`Update available: ${a.update}`} />}
-                {!dock && <span className={appLabel}>{a.name}</span>}
+                <span className={appLabel}>{a.name}</span>
                 {a.status && <span className="status-badge absolute top-[calc(var(--icon)_-_13px)] py-px px-1.5 rounded-full bg-background [box-shadow:0_0_0_1px_var(--tile-edge)] text-foreground text-[length:11px] leading-[14px] font-book [.home-grid_&]:top-[calc(var(--icon)_+_3px)]">{a.status}</span>}
               </>
             )}
           </button>
         );
         return (
-          <li key={a.key} data-id={fixed ? undefined : a.key} data-widget={widget?.size} className={[fixed && "dock-end [.dock_li+&]:ml-2.5 [.dock_li+&::before]:content-[''] [.dock_li+&::before]:absolute [.dock_li+&::before]:-left-1.5 [.dock_li+&::before]:bottom-[5px] [.dock_li+&::before]:w-px [.dock_li+&::before]:h-9 [.dock_li+&::before]:bg-(color:--dock-line) [.dock_li.dock-end+&]:ml-0 [.dock_li.dock-end+&::before]:content-[none]", a.face && "dock-chat [&_.icon-tile.skeleton]:rounded-[50%]", a.face === "app" && "is-app", a.selected && "is-selected [.home-column_.app-list>&.app-row]:bg-[color-mix(in_srgb,var(--kit-blue)_14%,transparent)] [.home-column_.app-list>&.app-row]:[box-shadow:inset_0_0_0_1px_color-mix(in_srgb,var(--kit-blue)_30%,transparent)] [.app-list>&.app-row]:bg-selected", a.running && "is-running [.dock_&::after]:content-[''] [.dock_&::after]:absolute [.dock_&::after]:left-[calc(50%_-_2px)] [.dock_&::after]:bottom-[calc(var(--dock-pad)_/_-2_-_2px)] [.dock_&::after]:w-1 [.dock_&::after]:h-1 [.dock_li&::after]:rounded-[50%] [.dock_&::after]:bg-ink-secondary", widget && "is-widget"].filter(Boolean).join(" ") || undefined}>
-            {dock ? <Tooltip trigger={button} offset={8} delay={0}>{a.name}</Tooltip> : button}
+          <li key={a.key} data-id={a.key} data-widget={widget?.size} className={[a.selected && "is-selected [.home-column_.app-list>&.app-row]:bg-[color-mix(in_srgb,var(--kit-blue)_14%,transparent)] [.home-column_.app-list>&.app-row]:[box-shadow:inset_0_0_0_1px_color-mix(in_srgb,var(--kit-blue)_30%,transparent)] [.app-list>&.app-row]:bg-selected", widget && "is-widget"].filter(Boolean).join(" ") || undefined}>
+            {button}
           </li>
         );
       })}
@@ -378,7 +309,7 @@ export function AppsSkeleton({ view }: { view: "list" | "grid" }) {
     // wide window. With no icons it takes no room, so what Home says instead is in the middle.
     <ul className={`${appGrid} ${homeGridCells}`}>
       {[...widths, 72, 88].map((w, i) => (
-        <li key={i} className="app-icon [.home-grid>li.is-selected_&]:bg-[color-mix(in_srgb,var(--kit-blue)_14%,transparent)] [.home-grid>li.is-selected_&]:[box-shadow:inset_0_0_0_1px_color-mix(in_srgb,var(--kit-blue)_30%,transparent)] [.dock>li.is-selected_&]:relative [.dock>li.is-selected_&::after]:content-[''] [.dock>li.is-selected_&::after]:absolute [.dock>li.is-selected_&::after]:-inset-[1px] [.dock>li.is-selected_&::after]:rounded-[23%] [.dock>li.is-selected_&::after]:bg-[color-mix(in_srgb,var(--kit-blue)_14%,transparent)] [.dock>li.is-selected_&::after]:[box-shadow:inset_0_0_0_2px_var(--kit-blue)] [.dock>li.is-selected_&::after]:pointer-events-none [.dock>li.is-selected_&::after]:[scale:var(--grow)] [.dock>li.is-selected_&::after]:[translate:var(--shift)_0] [.dock>li.is-selected_&::after]:[transform-origin:50%_100%] [.dock>li.is-selected_&::after]:[transition:scale_140ms_cubic-bezier(0.22,1,0.36,1),translate_140ms_cubic-bezier(0.22,1,0.36,1)] flex-col items-center rounded-md text-foreground no-underline outline-none [-webkit-touch-callout:none] select-none [-webkit-tap-highlight-color:transparent] [&_.icon-tile]:[transition:transform_0.16s_ease,filter_0.16s_ease,box-shadow_0.16s_ease] [&:hover_.icon-tile]:[filter:brightness(1.04)] [&:active_.icon-tile]:[transform:scale(0.96)] [&:focus-visible_.icon-tile]:[box-shadow:0_0_0_2px_var(--bg),0_0_0_4px_var(--muted)] relative grid justify-items-center [align-content:start] gap-2.5 h-full pt-4 px-2 pb-3 [.home-grid_&]:rounded-[16px] [&.app-icon.app-icon]:[transition:background-color_80ms_ease-out] [&:is(:hover,_:focus-visible)]:bg-kit-hover [.home-grid_&:active]:bg-kit-press max-sm:px-0">
+        <li key={i} className="app-icon [.home-grid>li.is-selected_&]:bg-[color-mix(in_srgb,var(--kit-blue)_14%,transparent)] [.home-grid>li.is-selected_&]:[box-shadow:inset_0_0_0_1px_color-mix(in_srgb,var(--kit-blue)_30%,transparent)] flex-col items-center rounded-md text-foreground no-underline outline-none [-webkit-touch-callout:none] select-none [-webkit-tap-highlight-color:transparent] [&_.icon-tile]:[transition:transform_0.16s_ease,filter_0.16s_ease,box-shadow_0.16s_ease] [&:hover_.icon-tile]:[filter:brightness(1.04)] [&:active_.icon-tile]:[transform:scale(0.96)] [&:focus-visible_.icon-tile]:[box-shadow:0_0_0_2px_var(--bg),0_0_0_4px_var(--muted)] relative grid justify-items-center [align-content:start] gap-2.5 h-full pt-4 px-2 pb-3 [.home-grid_&]:rounded-[16px] [&.app-icon.app-icon]:[transition:background-color_80ms_ease-out] [&:is(:hover,_:focus-visible)]:bg-kit-hover [.home-grid_&:active]:bg-kit-press max-sm:px-0">
           <Skeleton width="var(--icon)" height="var(--icon)" radius="22.5%" />
           <Skeleton width={w * 0.6} />
         </li>

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { commitFirst, composing, escapes } from 'alto-ui/keys';
 import { DocBlockHandle } from './DocBlockHandle';
 import { DocSelectionToolbar, type DocTextFormat } from './DocSelectionToolbar';
 import { DOC_BLOCK_LABELS, DOC_SLASH_BLOCKS, DOC_TEXT_BLOCKS, DocSlashMenu, filterSlashItems, type DocBlockType, type DocSlashItem } from './DocSlashMenu';
@@ -237,7 +238,7 @@ export function DocEditor({ value, defaultValue = START, onChange, title, defaul
   };
 
   const onKeyDown = (block: DocBlock, index: number) => (event: KeyboardEvent<HTMLElement>) => {
-    if (event.nativeEvent.isComposing) return;
+    if (composing(event)) return;
     if (slash?.id === block.id && slashRows.length > 0) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
@@ -246,11 +247,12 @@ export function DocEditor({ value, defaultValue = START, onChange, title, defaul
         return;
       }
       if (event.key === 'Enter') {
+        if (commitFirst(event)) return;
         event.preventDefault();
         pick(slashRows[Math.min(slash.index, slashRows.length - 1)]);
         return;
       }
-      if (event.key === 'Escape') {
+      if (escapes(event)) {
         event.preventDefault();
         setSlash(null);
         return;
@@ -264,6 +266,7 @@ export function DocEditor({ value, defaultValue = START, onChange, title, defaul
     }
     const text = block.text ?? '';
     if (event.key === 'Enter' && !event.shiftKey && block.type !== 'code') {
+      if (commitFirst(event)) return;
       event.preventDefault();
       if (text === '' && block.type !== 'paragraph') {
         turnInto(index, 'paragraph');
@@ -308,7 +311,7 @@ export function DocEditor({ value, defaultValue = START, onChange, title, defaul
               readOnly={readOnly}
               onChange={(text) => setHeading(text.replace(/\n/g, ' '))}
               onKeyDown={(event) => {
-                if (event.key !== 'Enter') return;
+                if (event.key !== 'Enter' || composing(event) || commitFirst(event)) return;
                 event.preventDefault();
                 const first = blocks.find((block) => isText(block.type));
                 if (first) placeCaret(elements.current.get(first.id) ?? null, 'start');

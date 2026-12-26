@@ -703,39 +703,6 @@ textarea:focus-visible:where(:not(.explore-page *)) {
   outline: none;
   border-color: var(--focus-line);
 }
-@keyframes alto-blink {
-  0%,
-  94%,
-  100% {
-    transform: scaleY(1);
-  }
-  97% {
-    transform: scaleY(0.12);
-  }
-}
-@keyframes chat-suggest-in {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-}
-@keyframes chat-attachment-in {
-  from {
-    opacity: 0;
-    transform: scale(0.95);
-  }
-}
-@keyframes chat-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@keyframes chat-thinking-in {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-}
 
 /* Files' tabs, one for each place files are kept, under the page's top. */
 

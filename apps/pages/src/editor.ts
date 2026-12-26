@@ -20,6 +20,7 @@ import { $createListItemNode, $createListNode, $isListItemNode, $isListNode, Lis
 import { BOLD_ITALIC_STAR, BOLD_STAR, CHECK_LIST, CODE, HEADING, HIGHLIGHT, INLINE_CODE, ITALIC_STAR, ORDERED_LIST, QUOTE, registerMarkdownShortcuts, STRIKETHROUGH, UNORDERED_LIST, type ElementTransformer } from "@lexical/markdown";
 import { $createHeadingNode, $createQuoteNode, $isHeadingNode, $isQuoteNode, HeadingNode, QuoteNode, registerRichText } from "@lexical/rich-text";
 import { $patchStyleText } from "@lexical/selection";
+import { composing } from "alto-ui/keys";
 import { stretch } from "alto-ui/rebase";
 import {
   $createLineBreakNode,
@@ -55,7 +56,7 @@ import {
   type SerializedLexicalNode,
   type TextFormatType,
 } from "lexical";
-import { apply, CODES, diff, LISTS, lookOf, MAX, same, sameLook, SOLIDS, type Block, type Edit, type Kind, type Look } from "../backend/src/doc";
+import { apply, CODES, diff, LISTS, lookOf, MAX, same, sameLook, SOLIDS, type Block, type Edit, type Kind, type Look, type Page } from "../backend/src/doc";
 import { fromText, toHtml, toText, type Loose } from "./clip";
 import { BIT, colorOf, fromMarkdown, length, linkAt, linkOf, pageOf, plain, slice, tidy, toMarkdown, type Color, type Mark, type Run } from "./inline";
 
@@ -369,7 +370,7 @@ const RULE: ElementTransformer = {
   type: "element",
 };
 
-type Step = { before: Block[]; after: Block[]; was?: Sel; now?: Sel; group?: string; at: number };
+type Step = { before: Block[]; after: Block[]; was?: Sel; now?: Sel; group?: string; at: number; /** What it changed beside the blocks: the page's title, icon, tags and so on, as they were and as they became. */ page?: { before: Edit; after: Edit } };
 
 export interface EditorOptions {
   /** An id for a new block. */
@@ -796,9 +797,13 @@ export class Editor {
     const step = (again ? this.#redo : this.#undo).pop();
     if (!step || !this.#editable) return;
     (again ? this.#undo : this.#redo).push(step);
-    const next = edited(this.blocks, again ? diff(step.before, step.after) : diff(step.after, step.before));
-    const sel = again ? step.now : step.was;
-    this.#rebuild(next, sel && next.some((b) => b.id === sel.anchor.id) && next.some((b) => b.id === sel.focus.id) ? sel : undefined, UNDOING);
+    const change = again ? diff(step.before, step.after) : diff(step.after, step.before);
+    if (Object.keys(change).length) {
+      const next = edited(this.blocks, change);
+      const sel = again ? step.now : step.was;
+      this.#rebuild(next, sel && next.some((b) => b.id === sel.anchor.id) && next.some((b) => b.id === sel.focus.id) ? sel : undefined, UNDOING);
+    }
+    if (step.page) this.#opts.onChange(again ? step.page.after : step.page.before);
     this.#opts.onSelect();
   }
 
@@ -960,14 +965,32 @@ export class Editor {
 
   /**
    * An edit made for this person, by their assistant: drawn and handed on as a change of their own is, and theirs to
-   * undo. What is selected is let go: the keyboard may be somewhere else.
+   * undo in one step, with what it changes beside the blocks (`was`: the page before). What is selected is let go:
+   * the keyboard may be somewhere else.
    */
-  edit(edit: Edit) {
+  edit({ put, place, remove, ...page }: Edit, was: Page) {
     if (!this.#editable) return;
-    const next = edited(this.held, edit);
-    if (next.length === this.held.length && next.every((b, i) => same(b, this.held[i]))) return;
-    this.choose([]);
-    this.#rebuild(next);
+    const fields = Object.keys(page) as (keyof typeof page)[];
+    const next = edited(this.held, { ...(put && { put }), ...(place && { place }), ...(remove && { remove }) });
+    const drawn = next.length !== this.held.length || next.some((b, i) => !same(b, this.held[i]));
+    if (!drawn && !fields.length) return;
+    // A step of its own, whatever was typed in the second before it.
+    const last = this.#undo.at(-1);
+    if (last) last.group = undefined;
+    if (drawn) {
+      this.choose([]);
+      this.#rebuild(next);
+    }
+    if (!fields.length) return;
+    const step = { before: Object.fromEntries(fields.map((f) => [f, was[f]])), after: page };
+    const drew = this.#undo.at(-1);
+    if (drew && drew !== last) drew.page = step;
+    else {
+      this.#undo.push({ before: this.blocks, after: this.blocks, at: Date.now(), page: step });
+      this.#redo = [];
+    }
+    this.#opts.onChange(page);
+    this.#opts.onSelect();
   }
 
   // Whole blocks
@@ -1069,13 +1092,15 @@ export class Editor {
   // What the browser tells
 
   #key(e: KeyboardEvent) {
-    if (e.isComposing || this.#editor.isComposing()) return;
+    if (composing(e)) return;
     const take = (act?: () => unknown) => {
       e.preventDefault();
       e.stopImmediatePropagation();
       act?.();
     };
     if (this.#opts.onKey(e)) return take();
+    // A word is still being finished (macOS): its keys are the browser's.
+    if (this.#editor.isComposing()) return;
     if (!this.#editable) return;
     if (this.picks.length) return this.#pickedKey(e) ? take() : undefined;
     const mod = e.metaKey || e.ctrlKey;

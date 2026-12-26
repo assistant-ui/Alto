@@ -429,8 +429,9 @@ let cachedShell: CachedShellHtml | undefined;
 function extractShellLinks(html: string, dir = "/"): string | undefined {
   const links: string[] = [];
   const seen = new Set<string>();
-  for (const m of html.matchAll(/\b(?:href|src)="(\/[^"]+\.(?:css|js))"/g)) {
-    if (!m[1]!.startsWith(`${dir}assets/`)) continue;
+  for (const m of html.matchAll(/<[^>]*\b(?:href|src)="(\/[^"]+\.(?:css|js))"[^>]*>/g)) {
+    // One the page itself preloads with its integrity (scripts/react-runtime.ts): asked for without it here, the browser refuses the page's own.
+    if (!m[1]!.startsWith(`${dir}assets/`) || /\bintegrity=/.test(m[0])) continue;
     const asset = m[1]!;
     if (seen.has(asset)) continue;
     seen.add(asset);

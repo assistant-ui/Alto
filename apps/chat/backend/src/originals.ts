@@ -12,7 +12,7 @@
 //                      is skipped, so one cut off goes on where it was
 //   GET /old/<chat>    anyone on the file: the lines of the one that is here whole, each with its size and sum, and its
 //                      `at`; of the one of ?at, whole or not. ?check: the sums worked out now, from what is stored now,
-//                      for a browser that is about to delete its copy
+//                      for a browser that is about to delete its copy: "" for a line that can't be read whole any more
 //   GET /old/<chat>/<n>, GET /old/<chat>/m/<message>   one line of the whole one, byte for byte
 //
 // A line counts only once it is here whole and its SHA-256 is the one the browser said. A short line's is worked out from
@@ -44,11 +44,21 @@ const UNFINISHED_MS = 24 * 60 * 60_000;
 
 const refuse = (status: number, error: string, message: string, more = {}) => Response.json({ error, message, ...more }, { status });
 const hex = (bytes: ArrayBuffer) => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
-/** Takes the bytes as they come, so a long line is never whole in memory. Workers' DigestStream does too, but altod has none. */
-async function summed(body: ReadableStream<Uint8Array>): Promise<string> {
-  const hash = createHash("sha256");
-  for await (const bytes of body) hash.update(bytes);
-  return hash.digest("hex");
+/**
+ * Takes the bytes as they come, so a long line is never whole in memory. Workers' DigestStream does too, but altod has none.
+ * "", which is no line's, where they can't be read to their end, as a stored part is gone or cut short: then nobody deletes a
+ * copy for it, and it is sent again.
+ */
+async function summed(read: () => Promise<ReadableStream<Uint8Array> | null | undefined>): Promise<string> {
+  try {
+    const body = await read();
+    if (!body) return "";
+    const hash = createHash("sha256");
+    for await (const bytes of body) hash.update(bytes);
+    return hash.digest("hex");
+  } catch {
+    return "";
+  }
 }
 const count = (v: string | null) => (v !== null && /^\d{1,16}$/.test(v) ? Number(v) : -1);
 
@@ -183,10 +193,12 @@ export class Originals {
     return run.finally(() => this.#writing.get(key) === run && this.#writing.delete(key));
   }
 
-  /** A line's sum, from what is stored; "" for one whose bytes aren't there. */
-  async #sumNow(chat: string, at: number, n: number): Promise<string> {
-    const { ok, body } = await this.#read(this.#sql(`SELECT * FROM original_lines WHERE chat = ? AND at = ? AND n = ?`, chat, at, n)[0]);
-    return ok && body ? summed(body) : "";
+  /** A line's sum, from what is stored; "" for one whose bytes aren't all there. */
+  #sumNow(chat: string, at: number, n: number): Promise<string> {
+    return summed(async () => {
+      const { ok, body } = await this.#read(this.#sql(`SELECT * FROM original_lines WHERE chat = ? AND at = ? AND n = ?`, chat, at, n)[0]);
+      return ok ? body : null;
+    });
   }
 
   async #read(row: Record<string, unknown> | undefined): Promise<Response> {
@@ -231,7 +243,7 @@ export class Originals {
     if (gone()) return again();
     if (now < size) return Response.json({ size: now, whole: false });
     // Worked out from what is stored, not from what came in.
-    const right = now === size && (await summed((await blobs.get(blob))!.body)) === sum;
+    const right = now === size && (await summed(async () => (await blobs.get(blob))?.body)) === sum;
     if (gone()) return again();
     this.#sql(`DELETE FROM original_uploads WHERE blob = ?`, blob);
     if (!right) {

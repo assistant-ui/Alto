@@ -304,10 +304,10 @@ export async function removeAppsConfirm(apps: { id: string; name: string; bundle
     // Files and Browse show every file there is, so it is said that none goes with them.
     ...apps.filter((a) => mayListFiles(a.bundleId)).map((a) => `The files ${a.name} lists stay where they are.`),
   ];
-  // The assistant (assistant.ts): its place goes back to Alto's chat.
+  // The assistant (assistant.ts): its place goes back to Chat.
   const now = assistantNow();
   const assistant = apps.find((a) => a.id === now?.app?.id);
-  const role = !assistant ? "" : now!.own ? " Ask Alto adds it again." : ` ${assistant.name} is your ${ROLE_WORD}. After this, ${CHAT_ENTRY ? CHAT_ENTRY.name : "Alto's own chat"} is.`;
+  const role = !assistant ? "" : now!.own ? " Ask Alto adds it again." : ` ${assistant.name} is your ${ROLE_WORD}. After this, ${CHAT_ENTRY.name} is.`;
   const title = apps.length === 1 ? `Remove ${apps[0]!.name}?` : `Remove ${apps.length} apps?`;
   const everywhere = accountNow().status === "signed-in" ? ` ${apps.length === 1 ? "It leaves" : "They leave"} Home on all your devices.` : "";
   // Alone, one has nothing here but its view of them.

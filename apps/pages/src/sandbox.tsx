@@ -4,7 +4,7 @@
 // takes back whole at every change.
 import { Add01Icon, ArrowRight01Icon, Delete02Icon, File01Icon, Folder01Icon, FolderOpenIcon, MoreHorizontalIcon, PencilEdit02Icon, PlayIcon, ReloadIcon, StopIcon } from "@hugeicons/core-free-icons";
 import { Icon, IconButton, Item, Menu } from "alto-ui/kit";
-import { radioKeys } from "alto-ui/keys";
+import { escapes, radioKeys } from "alto-ui/keys";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { MAX, pathProblem, SANDBOX, sandboxText, type SandboxFile } from "../backend/src/doc";
 import { filesOf } from "./clip";
@@ -98,7 +98,7 @@ function PathField({ was, onDone }: { was?: string; onDone: (path?: string) => v
         onChange={(e) => setPath(e.target.value)}
         onFocus={(e) => e.currentTarget.select()}
         onBlur={() => onDone()}
-        onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), onDone())}
+        onKeyDown={(e) => escapes(e) && (e.stopPropagation(), onDone())}
       />
     </form>
   );

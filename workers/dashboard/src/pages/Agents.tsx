@@ -7,6 +7,7 @@
 import { ALTO_INSTALL } from "../../../../packages/cli/src/connect.ts";
 import { Suspense, lazy, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { commitFirst, composing, escapes } from "alto-ui/keys";
 import { AppIcon } from "../components/AppIcon";
 import { BesideTicks, nameOf, namedFilesOn, rememberBeside, useBeside, type Beside } from "../components/BesideFiles";
 import { SignInAgain } from "../components/SignInAgain";
@@ -285,7 +286,7 @@ function GetMacApp({ mayAdd = false }: { mayAdd?: boolean }) {
       </Button>
       {mayAdd && (
         <ol className="m-0 pl-5 flex flex-col gap-1 [&_li]:pl-1">
-          <li>Open Alto and choose Log in: your browser opens and brings you back signed in.</li>
+          <li>Open Alto and choose Sign in: your browser opens and brings you back signed in.</li>
           <li>Open Agents and choose Use this Mac. It says what is still missing, such as Claude Code, and installs it.</li>
         </ol>
       )}
@@ -1036,7 +1037,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
                 if (name && name !== s.name) void act(() => renameSession(where, id, name));
               }}
             >
-              <input name="name" aria-label="Session name" defaultValue={s.name} maxLength={80} autoFocus onBlur={(e) => e.currentTarget.form?.requestSubmit()} onKeyDown={(e) => e.key === "Escape" && setRenaming(false)} />
+              <input name="name" aria-label="Session name" defaultValue={s.name} maxLength={80} autoFocus onBlur={(e) => e.currentTarget.form?.requestSubmit()} onKeyDown={(e) => escapes(e) && setRenaming(false)} />
             </form>
           ) : (
             <h1>
@@ -1338,7 +1339,7 @@ function Composer({ id }: { id: string }) {
         rows={2}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) void send(e);
+          if (e.key === "Enter" && !e.shiftKey && !composing(e) && !commitFirst(e)) void send(e);
         }}
       />
       <div className={agentsNew}>
@@ -1513,7 +1514,7 @@ function SignedComposer({ on, host, session }: { on: { id: string; host: string 
         rows={2}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) send(e);
+          if (e.key === "Enter" && !e.shiftKey && !composing(e) && !commitFirst(e)) send(e);
         }}
       />
       <div className={agentsNew}>

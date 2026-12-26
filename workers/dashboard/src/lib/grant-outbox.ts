@@ -258,7 +258,7 @@ const SETTLE_MS = 60_000;
 
 /**
  * Resolves once the signed-in account has taken this device's waiting changes to the app's `cap`: a call the account
- * checks goes out after the yes it needs (askPermission), however slow the connection, or once it is back. Also
+ * checks goes out after the yes it needs (requestPermission), however slow the connection, or once it is back. Also
  * resolves when the account refused the change, or after SETTLE_MS. The account decides on the call either way.
  */
 export async function settled(did: string, cap: AccountCap): Promise<void> {
