@@ -4,7 +4,7 @@ import { Panels, usePanels } from "alto-ui/kit/panels";
 import { alto } from "@alto-os/sdk";
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { same } from "./edit";
-import { Actions, Flow, tooLong, type DragAction } from "./flow";
+import { Actions, Flow, tooLong, type DragAction, type NoteEditor } from "./flow";
 import { message } from "./library";
 import { MAX_INPUT, MAX_STEPS, type Shortcut, type Step } from "./model";
 import { Result, type Snapshot } from "./result";
@@ -172,6 +172,7 @@ function Runner({
 
 type StudioProps = {
   shortcut: Shortcut;
+  note: NoteEditor;
   editable: boolean;
   change: (values: Partial<Shortcut>) => void;
   report: Report;
@@ -181,7 +182,7 @@ type StudioProps = {
   notice: ReactNode;
 };
 
-export function Studio({ shortcut, editable, change, report, sidebar, addShortcut, header, notice }: StudioProps) {
+export function Studio({ shortcut, note, editable, change, report, sidebar, addShortcut, header, notice }: StudioProps) {
   const narrow = useNarrow();
   const [tab, setTab] = useState("actions");
   const [snapshot, setSnapshot] = useState<Snapshot>();
@@ -335,7 +336,7 @@ export function Studio({ shortcut, editable, change, report, sidebar, addShortcu
         >
           <div className="column">
             {notice}
-            <Flow {...{ shortcut, editable, change, report, drag, drop }} add={canAdd ? place : undefined} move={place} />
+            <Flow {...{ shortcut, editable, change, report, drag, drop, note }} add={canAdd ? place : undefined} move={place} />
           </div>
         </main>
       </Panels>

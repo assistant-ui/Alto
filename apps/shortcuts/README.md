@@ -68,9 +68,13 @@ supplied for that run. The examples use no AI.
 
 ## Sharing and limits
 
-Hosted files use Statewire to show edits across tabs. Owners and editors can change shortcuts.
-Viewers can run and export them. Changes to different fields combine. If someone else changes the
-same field first, the page shows their version and offers **Export my copy** for the unsaved edit.
+Each person has one Shortcuts library in Home. Owners and editors can change shortcuts. Viewers can
+run and export them. Statewire shows changes across tabs, and edits to different fields combine.
+
+The note saves when you pause typing or leave the field. **Run** and **Export shortcut** use the words
+in the editor immediately. If someone else saved a different note while you were typing, your draft
+stays in the tab. Run or export it before choosing **Use saved note** to discard it and see their edit.
+For conflicts in other fields, **Export my copy** keeps the unsaved edit.
 
 Agents can call the file's MCP tools. `list` returns saved shortcuts and the current `rev`. Send
 that revision with a complete shortcut to `save` or with an ID to `remove`. A stale revision requires

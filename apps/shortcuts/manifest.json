@@ -8,6 +8,7 @@
   "alto": {
     "apis": ["ai"],
     "movesIn": true,
+    "home": true,
     "actors": { "Shortcuts": { "main": "backend.js" } },
     "mcp": true,
     "mcpListing": "mcp.json"

@@ -24,7 +24,7 @@ import {
   SortingAZ01Icon,
   TickDouble01Icon,
 } from "@hugeicons/core-free-icons";
-import { ChoiceField, Confirm, Icon, IconButton, Item, Line, Menu, Notice, NumberField, Switch, type Toast } from "alto-ui/kit";
+import { ChoiceField, Confirm, Icon, IconButton, Item, Line, Menu, Notice, NumberField, Switch, useDraft, type Toast } from "alto-ui/kit";
 import { usePanels } from "alto-ui/kit/panels";
 import { useRef, useState, type DragEvent } from "react";
 import { message } from "./library";
@@ -322,7 +322,8 @@ function Parameter({ step, change, editable }: { step: Step; change: (step: Step
 }
 
 type Change = (values: Partial<Shortcut>) => void;
-type Editor = { shortcut: Shortcut; editable: boolean; change: Change };
+export type NoteEditor = { type: (text: string) => void; save: () => Promise<boolean> };
+type Editor = { shortcut: Shortcut; editable: boolean; change: Change; note: NoteEditor };
 
 export function tooLong(text: string) {
   return text.length > MAX_INPUT ? (
@@ -332,7 +333,9 @@ export function tooLong(text: string) {
   ) : null;
 }
 
-function Source({ shortcut, change, editable, report }: Editor & { report: (toast: Toast) => void }) {
+function Source({ shortcut, change, editable, report, note }: Editor & { report: (toast: Toast) => void }) {
+  // The kit schedules the save. Run and export need the exact, untrimmed words before it fires.
+  const draft = useDraft(shortcut.input, note.save);
   const picker = useRef<HTMLInputElement>(null);
   const [reading, setReading] = useState(false);
   const [remove, setRemove] = useState<Change>();
@@ -385,7 +388,11 @@ function Source({ shortcut, change, editable, report }: Editor & { report: (toas
             aria-invalid={shortcut.input.length > MAX_INPUT || undefined}
             readOnly={!editable || reading}
             value={shortcut.input}
-            onChange={(e) => change({ input: e.target.value })}
+            onBlur={draft.onBlur}
+            onChange={(e) => {
+              note.type(e.target.value);
+              draft.onChange(e);
+            }}
             placeholder="Type or paste a note…"
           />
         </div>
@@ -424,6 +431,7 @@ function Source({ shortcut, change, editable, report }: Editor & { report: (toas
 
 export function Flow({
   shortcut,
+  note,
   editable,
   change,
   report,
@@ -447,7 +455,7 @@ export function Flow({
   }
   return (
     <>
-      <Source {...{ shortcut, editable, change, report }} />
+      <Source {...{ shortcut, editable, change, report, note }} />
       <ol className="steps" aria-label="Actions">
         {steps.map((step, i) => {
           const { title, icon } = actions[step.kind];

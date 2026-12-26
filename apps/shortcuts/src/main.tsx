@@ -103,6 +103,8 @@ type FileProps = {
   problem: string;
 };
 
+type NoteDraft = { base: Shortcut; text: string; problem?: string };
+
 function App({ state, worker, connection, edit, problem }: FileProps) {
   const { shortcuts } = state;
   const editable = useCanWrite(worker);
@@ -115,9 +117,10 @@ function App({ state, worker, connection, edit, problem }: FileProps) {
   const [pending, setPending] = useState(0);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [unsaved, setUnsaved] = useState<{ shortcut: Shortcut; reason: string }>();
-  const [drafts, setDrafts] = useState<{ base: Shortcut; text: string }[]>([]);
-  const oversize = drafts.find(({ base }) => base.id === saved?.id && !saved.ask);
-  const current = saved && oversize ? { ...saved, input: oversize.text } : saved;
+  const [drafts, setDrafts] = useState<NoteDraft[]>([]);
+  const draft = drafts.find(({ base }) => base.id === saved?.id && !saved.ask);
+  const oversize = draft && draft.text.length > MAX_INPUT;
+  const current = saved && draft ? { ...saved, input: draft.text } : saved;
   const picker = useRef<HTMLInputElement>(null);
   const full = shortcuts.length >= MAX_SHORTCUTS;
   const report = (toast?: Toast) => setToasts(toast ? [toast] : []);
@@ -134,14 +137,15 @@ function App({ state, worker, connection, edit, problem }: FileProps) {
     };
   }, [pending, unsaved, drafts.length, dialog]);
 
-  async function send(input: Edit, draft?: Shortcut) {
+  async function send(input: Edit, recover?: Shortcut | ((reason: string) => void)) {
     setPending((n) => n + 1);
     try {
       edited(state, input);
       await edit(input);
       return true;
     } catch (e) {
-      if (draft) setUnsaved({ shortcut: draft, reason: message(e) });
+      if (typeof recover === "function") recover(message(e));
+      else if (recover) setUnsaved({ shortcut: recover, reason: message(e) });
       else report({ id: Date.now(), text: message(e), problem: true });
       return false;
     } finally {
@@ -153,19 +157,35 @@ function App({ state, worker, connection, edit, problem }: FileProps) {
     setDrafts((all) => all.filter(({ base }) => base.id !== id));
   }
 
+  function typeNote(text: string) {
+    if (!editable || !saved || saved.ask) return;
+    // A remote edit during typing must not become the basis of our next save.
+    const base = draft?.base ?? saved;
+    setDrafts((all) => [...all.filter((d) => d.base.id !== base.id), { base, text }]);
+  }
+
+  async function queueNote() {
+    if (!draft || !editable || oversize || draft.problem) return false;
+    const { base, text } = draft;
+    // Once queued, App owns the pending edit and restores refusals. Let the kit schedule the next
+    // draft immediately, even when only whitespace differs while this save is in flight.
+    discardDraft(base.id);
+    void send(change(base, { input: text }), (problem) => {
+      setDrafts((all) => {
+        const newer = all.find((d) => d.base.id === base.id);
+        return [...all.filter((d) => d.base.id !== base.id), { base, text: newer?.text ?? text, problem }];
+      });
+    });
+    return true;
+  }
+
   function update(values: Partial<Shortcut>) {
     if (!editable || !saved) return;
-    const { input } = values;
-    const base = input !== undefined && oversize ? oversize.base : saved;
-    if (input !== undefined) {
-      if (input.length > MAX_INPUT) {
-        setDrafts((all) => [...all.filter((d) => d.base.id !== base.id), { base, text: input }]);
-        return;
-      }
-      if (oversize) discardDraft(base.id);
-    }
+    const base = values.input !== undefined && draft ? draft.base : saved;
+    if (values.input !== undefined && draft) discardDraft(base.id);
     void send(change(base, values), { ...base, ...values });
   }
+
   async function append(shortcut: Shortcut) {
     if (await send({ kind: "add", shortcut }, shortcut)) select(shortcut.id);
   }
@@ -200,7 +220,7 @@ function App({ state, worker, connection, edit, problem }: FileProps) {
       {!worker && <Notice title="This device keeps a temporary copy.">Export your shortcuts or open this file while signed in to keep them.</Notice>}
       {full && editable && <Notice title="This file holds 50 shortcuts. Remove one to add another." />}
       {drafts
-        .filter((draft) => draft !== oversize && !shortcuts.some((s) => s.id === draft.base.id && !s.ask))
+        .filter(({ base }) => !shortcuts.some((s) => s.id === base.id && !s.ask))
         .map(({ base, text }) => (
           <Notice
             key={base.id}
@@ -212,6 +232,11 @@ function App({ state, worker, connection, edit, problem }: FileProps) {
             The shortcut changed. Download the text before closing this message.
           </Notice>
         ))}
+      {draft?.problem && (
+        <Notice tone="problem" title="Your note hasn’t been saved." action={{ label: "Use saved note", run: () => discardDraft(draft.base.id) }}>
+          {draft.problem} You can still run or export your draft.
+        </Notice>
+      )}
       {unsaved && (
         <Notice
           tone="problem"
@@ -244,7 +269,7 @@ function App({ state, worker, connection, edit, problem }: FileProps) {
           </Item>
         )}
         {oversize ? (
-          <Item icon={FileDownloadIcon} onSelect={() => download(current.name + ".txt", oversize.text, "text/plain")}>
+          <Item icon={FileDownloadIcon} onSelect={() => download(current.name + ".txt", draft.text, "text/plain")}>
             Download note
           </Item>
         ) : (
@@ -265,7 +290,7 @@ function App({ state, worker, connection, edit, problem }: FileProps) {
         {!editable ? (
           <span className="view-only">View only</span>
         ) : (
-          <span>{unsaved || oversize ? "Not saved" : pending ? "Saving…" : worker ? "Saved" : "On this device"}</span>
+          <span>{unsaved || oversize || draft?.problem ? "Not saved" : pending || draft ? "Saving…" : worker ? "Saved" : "On this device"}</span>
         )}
       </div>
     </>
@@ -289,7 +314,14 @@ function App({ state, worker, connection, edit, problem }: FileProps) {
         }}
       />
       {current ? (
-        <Studio key={current.id} shortcut={current} editable={editable} change={update} {...{ sidebar, addShortcut, header, notice, report }} />
+        <Studio
+          key={current.id}
+          shortcut={current}
+          note={{ type: typeNote, save: queueNote }}
+          editable={editable}
+          change={update}
+          {...{ sidebar, addShortcut, header, notice, report }}
+        />
       ) : (
         <main className="alone" id="content" tabIndex={-1}>
           {notice}
@@ -363,7 +395,9 @@ function App({ state, worker, connection, edit, problem }: FileProps) {
       <Dialog open={dialog === "help"} onOpenChange={(open) => !open && setDialog(undefined)} title="How Shortcuts works">
         <ol className="instructions">
           <li>Type, paste or import a note. Anyone on this file can read it. Turn on Ask each run to use a note without saving it.</li>
-          <li>Add actions in order. Each one uses the previous result. Only Ask AI sends items to an AI model: the one set up in Alto Settings, at your cost.</li>
+          <li>
+            Add actions in order. Each one uses the previous result. Only Ask AI sends items to an AI model: the one set up in Alto Settings, at your cost.
+          </li>
           <li>Press Run or {keys("mod+enter")}, review the list, then copy or download it. Running never changes another file.</li>
         </ol>
       </Dialog>
