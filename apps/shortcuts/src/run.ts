@@ -3,6 +3,8 @@ import { z } from "zod";
 import { MAX_INPUT, type Shortcut } from "./model.ts";
 
 const MAX_OUTPUT = 100_000;
+/** Room for an answer about as long as MAX_OUTPUT. Without it, Alto stops a call at 4,096 tokens, less than one full note. */
+const AI_TOKENS = 32_000;
 const placeholders = /\{(item|n|date)\}/g;
 
 function checkSize(length: number) {
@@ -109,7 +111,7 @@ async function ask(items: string[], instruction: string, signal: AbortSignal): P
   try {
     const session = await alto.LanguageModel.create({ initialPrompts: [{ role: "system", content: SYSTEM }], signal });
     try {
-      text = await session.prompt(JSON.stringify({ instruction: instruction.trim(), items }), { responseConstraint: LIST, signal });
+      text = await session.prompt(JSON.stringify({ instruction: instruction.trim(), items }), { responseConstraint: LIST, maxOutputTokens: AI_TOKENS, signal });
     } finally {
       session.destroy();
     }
