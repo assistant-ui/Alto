@@ -24,7 +24,7 @@ function optimistic(draft: State, command: Statewire.Command<Commands>) {
 }
 
 /** What a document with no blocks shows, so there is a line to type in. It is kept with the first edit. */
-const START: Block[] = [{ id: crypto.randomUUID(), type: "paragraph", text: "" }];
+const START: Block[] = [{ id: "b0", type: "paragraph", text: "" }];
 
 const LEVELS = { h1: 1, h2: 2, h3: 3 } as const;
 
