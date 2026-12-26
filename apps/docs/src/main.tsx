@@ -14,7 +14,6 @@ import type { Commands, State } from "../backend/src/host";
 import { DocEditor } from "./base/DocEditor";
 import { DocOutline, type DocOutlineHeading } from "./base/DocOutline";
 import { DocTopBar } from "./base/DocTopBar";
-import { pasteList } from "./paste-list";
 
 const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
 
@@ -83,17 +82,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
       .finally(() => setSaving(--unsent.current));
   }
 
-  function paste(event: React.ClipboardEvent) {
-    if (!canEdit || !(event.target instanceof HTMLElement) || !window.getSelection()?.isCollapsed) return;
-    const id = event.target.dataset.docBlock;
-    if (!id || event.target.textContent) return;
-    const edit = pasteList(event.clipboardData.getData("text/plain"), blocks, id);
-    if (!edit) return;
-    event.preventDefault();
-    send(edit);
-  }
-
-  const editor = (
+  return (
     <DocEditor
       key={refused.times}
       value={blocks.length ? blocks : START}
@@ -120,7 +109,6 @@ function Doc({ worker }: { worker: LiveWorker }) {
       }
     />
   );
-  return <div className="os-root docs" onPaste={paste}>{editor}</div>;
 }
 
 /** The file Alto opened the app on, or one the person picks. */
@@ -140,5 +128,5 @@ async function start(): Promise<{ worker?: LiveWorker; problem?: string }> {
 }
 
 void start().then(({ worker, problem }) =>
-  createRoot(document.getElementById("root")!).render(worker ? <Doc worker={worker} /> : <div className="os-root"><p className="docs-problem">{problem}</p></div>),
+  createRoot(document.getElementById("root")!).render(<div className="os-root docs">{worker ? <Doc worker={worker} /> : <p className="docs-problem">{problem}</p>}</div>),
 );

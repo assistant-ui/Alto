@@ -16,12 +16,8 @@ code, a table or a divider.
   sends one as the person types and shows it before the file answers. Agents use its MCP tools: `read`, `edit` (the
   same edit), and `wait_for_events` for `changed`, raised once a second at most.
 
-Paste a list from [Shortcuts](../shortcuts/README.md) into an empty paragraph to insert an editable heading and
-to-dos, bullets or a numbered list. Docs recognizes a single Markdown `# Heading`, a blank line and a flat list of
-`- [ ]`, `- [x]`, `-` or `1.` items. Other pastes keep the editor's usual behavior.
-
 Limits: two people's edits to different blocks both stay; on one block the last one wins, whole. The editor is Base's
-light stand-in, so marks are on a whole block, and there are no links or nested lists yet. A document
+light stand-in, so marks are on a whole block, and there are no links, nested lists or paste handling yet. A document
 holds 2000 blocks of 20,000 characters, and 2,000,000 characters in all; the page puts back an edit past a limit and
 says why.
 
