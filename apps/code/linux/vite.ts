@@ -1,5 +1,5 @@
 // linux/vite: what index.ts boots, in Code's build, under linux/: unkernel's kernel,
-// gzipped (12.7 MB, 4.8 MB so), its licenses (GPL-2.0 for Linux and BusyBox) and SOURCE.md, which names the source and
+// gzipped (13.3 MB, 5.0 MB so), its licenses (GPL-2.0 for Linux and BusyBox) and SOURCE.md, which names the source and
 // carries the written offer (source.ts). The app's distro image goes in through its public/linux/ (image.ts). `vite`
 // serves the same files.
 //

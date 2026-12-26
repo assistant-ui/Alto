@@ -39,13 +39,13 @@ const price = (input: number, output: number, cacheRead = input / 10): ModelPric
   input,
   output,
   // Anthropic's cache rates: reads at a tenth of input unless the model's own rate is given (0.025x on Fable and
-  // Mythos 5.1 and 5.2, 0.05x on Opus and Sonnet 5.5), 5-minute writes at 1.25x.
+  // Mythos 5.1 and 5.2, 0.05x on Opus and Sonnet 5.5 and 5.6), 5-minute writes at 1.25x.
   cacheRead,
   cacheWrite: input * 1.25,
 });
 
 /**
- * Anthropic's list prices (platform.claude.com/docs/en/about-claude/pricing, read December 13, 2026). A
+ * Anthropic's list prices (platform.claude.com/docs/en/about-claude/pricing, read December 24, 2026). A
  * model id matches the longest key it starts with, so dated or suffixed ids
  * price as their family. A model in LONG_PROMPT_PRICES costs more once a prompt (all its input tokens, cache reads
  * and writes too) passes the threshold.
@@ -57,6 +57,7 @@ const AI_PRICES: Record<string, ModelPrice> = {
   "claude-mythos-5-2": price(8, 40, 0.2),
   "claude-mythos-5-1": price(10, 50, 0.25),
   "claude-mythos-5": price(10, 50),
+  "claude-opus-5-6": price(4, 20, 0.2),
   "claude-opus-5-5": price(4, 20, 0.2),
   "claude-opus-5": price(5, 25),
   "claude-opus-4": price(5, 25),
@@ -64,6 +65,7 @@ const AI_PRICES: Record<string, ModelPrice> = {
   "claude-opus-4-0": price(15, 75),
   "claude-opus-4-1": price(15, 75),
   "claude-opus-4-2025": price(15, 75),
+  "claude-sonnet-5-6": price(2, 10, 0.1),
   "claude-sonnet-5-5": price(2, 10, 0.1),
   "claude-sonnet-5": price(2, 10),
   "claude-sonnet-4-6": price(3, 15),

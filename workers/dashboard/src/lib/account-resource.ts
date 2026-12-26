@@ -3,6 +3,7 @@
 // read failed: a failed read isn't kept, so the next ask (after RETRY_MS, so a burst of asks is one read) tries again.
 import { DOUBT_MS } from "../../../cloud/decided";
 import { loadAccount } from "./cloud";
+import { answered, answeredJson, type Again } from "./cloud-refusal";
 
 export const signedIn = async (): Promise<boolean> => (await loadAccount()).status === "signed-in";
 
@@ -16,7 +17,8 @@ const DEVICE = "alto:device";
 let device: string | undefined;
 /**
  * This browser, to the account and the cloud alone: it orders one device's decisions by their clicks
- * (workers/cloud/decided.ts), and tells a draft only it ever opened (app-runner.ts #blank).
+ * (workers/cloud/decided.ts), and tells a draft only it ever opened (app-runner.ts #blank). Whatever keeps it there is
+ * named in the privacy policy (explore/legal/privacy.md), with how long, or isn't kept.
  */
 export function deviceId(): string {
   try {
@@ -41,7 +43,7 @@ export const decisionPut = (path: string, body: unknown, as: string, { at, seq }
 
 export function accountResource<T>(prefix: string) {
   made.add(prefix);
-  const call = (path: string, init: RequestInit = {}): Promise<Response> =>
+  const send = (path: string, init: RequestInit = {}): Promise<Response> =>
     fetch(`/api/cloud/${prefix}${path}`, {
       credentials: "same-origin",
       cache: "no-store",
@@ -52,7 +54,10 @@ export function accountResource<T>(prefix: string) {
   let failedAt = 0;
   const listeners = new Set<() => void>();
   return {
-    call,
+    /** A call there: its JSON, or a RefusalError in Alto's words (cloud-refusal.ts). Nothing here hands out a bare fetch. */
+    call: <A = unknown>(again: Again, path: string, init?: RequestInit): Promise<A> => answeredJson<A>(again, send(path, init)),
+    /** call(), with the ok answer's body still to read. */
+    open: (again: Again, path: string, init?: RequestInit): Promise<Response> => answered(again, send(path, init)),
     onChanged(fn: () => void): () => void {
       listeners.add(fn);
       return () => listeners.delete(fn);
@@ -70,7 +75,7 @@ export function accountResource<T>(prefix: string) {
       if (account.status === "unavailable" && account.unreachable) return null;
       if (account.status !== "signed-in") return (cached = null);
       if (!force && Date.now() - failedAt < RETRY_MS) return null;
-      const res = await call("").catch(() => undefined);
+      const res = await send("").catch(() => undefined);
       const body = res?.ok ? ((await res.json().catch(() => undefined)) as T | undefined) : undefined;
       // Failed: not kept, and no listener told (each would read again, and again). A forced read's old answer is
       // dropped too: it was forced because it may be stale.

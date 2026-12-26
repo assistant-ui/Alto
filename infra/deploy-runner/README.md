@@ -3,7 +3,8 @@
 Deploys Alto's main on every push from one warm machine, in seconds, without a runner to start, a cold install or a
 cold build. Each deploy is a check run named "Deploy" on its commit (push to live, its phases), posted as the
 assistant-ui-harvest GitHub App. There's no workflow behind it: `watch.mjs`, every 2 minutes beside the container, says
-in `logs/watch.log` (so in nomOS's errors) when the runner is down or main isn't live 5 minutes after its push. To deploy
+in `logs/watch.log` (so in nomOS's errors) when the runner is down, main isn't live 5 minutes after its push, or
+the running runner hasn't been main's for an hour (closed by itself after `install.sh`). To deploy
 from elsewhere while the Mac is down: `node scripts/deploy.mjs build|sign|deploy <dir>` with the secrets below.
 
 - `runner.mjs`: the runner: events, the warm checkout, the install (only when the lockfile, a package.json or pnpm
@@ -20,7 +21,7 @@ from elsewhere while the Mac is down: `node scripts/deploy.mjs build|sign|deploy
   are made anew once a day, so nothing a build left in them reaches later deploys for longer; that deploy installs cold.
 - A new CLI release is packed twice: by the build, and by `checker` (uid 1002) from a checkout, pnpm store and
   node_modules made for it and deleted after, with no install script run. Only when both are the same bytes does the
-  release key sign (`checkRelease` in `runner.mjs`); a deploy that leaves the CLI as it is skips this. It adds the time of a
+  release key sign (`checkRelease` in `runner.mjs`), both compared with the same live release: the site's, or the one this runner last put live when the site still answers with an older one (`liveCli`); a deploy that leaves the CLI as it is skips this. It adds the time of a
   clean install to a deploy that changes the CLI. What it can't tell: a package that is bad in the lockfile itself
   (`minimumReleaseAge` in `pnpm-workspace.yaml` is against that).
 - The pre-push path, for a push from this Mac: Alto's pre-push hook (`scripts/pre-push.sh`, shared by every
@@ -61,5 +62,5 @@ pre-push path needs the pushing clone's `.git` mounted at `/host/alto.git`; with
   `~/.alto-deploy-runner/logs/runner` by the `alto-deploy-logs` container (`mirror-logs.mjs`). The watchdog's are
   `~/.alto-deploy-runner/logs/watch.log`.
 - Each run: `~/.alto-deploy-runner/logs/runner/runs.jsonl` (phase times, push to live), `runner.log` (a line each; a failure
-  says `deploy failed`), `runs/<sha>.log` (all its output; a commit's second run is `<sha>-2.log`, and so on).
+  says `deploy failed`, and a deploy that is live but whose check couldn't tell has a second line, `deploy unchecked`), `runs/<sha>.log` (all its output; a commit's second run is `<sha>-2.log`, and so on).
 - Restart: `docker restart alto-deploy-runner`. After changing the runner or a secret: `sh infra/deploy-runner/install.sh`.

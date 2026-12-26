@@ -5,15 +5,15 @@ FROM node:26-bookworm-slim
 
 # The repo's pnpm (its workflows' PNPM_VERSION), as its standalone binary, by the hash .github/actions/setup pins. Chromium: scripts/verify-live.mjs loads
 # alto-os.com in it after each promote (without it, that check only fetches).
-ARG PNPM_VERSION=12.28.0
+ARG PNPM_VERSION=12.30.1
 RUN apt-get update \
   && apt-get install -y --no-install-recommends git openssh-client ca-certificates curl chromium \
   && rm -rf /var/lib/apt/lists/* \
   && arch=$(dpkg --print-architecture | sed 's/amd64/x64/') \
   && mkdir -p /opt/pnpm \
   && case "$PNPM_VERSION-$arch" in \
-    12.28.0-x64) want="hzT0UVCGIcvN+1/kCLLmBXV0OU8xAtW7wCGEZYr+KHiotWBUIvxtLLxeuZ+lQ1RBdBxkeFn1DYSxRIR3B/PrJg==" ;; \
-    12.28.0-arm64) want="YFAAb/yB0g2xKskSnBZzL2Vp9FO8vH/VjPCEU+X0tGdcSIeSYC6E69/gtMUO6P0iC3tP1g5zgKw+IKR9VAO1bg==" ;; \
+    12.30.1-x64) want="WMPwIwsKex7d1yHcJt+cbaDV3cgqG26kVf3+0D4lk0UbjdPwi2OpTh2lj7XaeC9yLvcY4ymwwDaK6P+TLrP5aQ==" ;; \
+    12.30.1-arm64) want="3SiAKy6D4+Fs7jy3xNIdL1bt1Ag9DD8K5FGBhEV5ouMZXJ8XBcBEdqZrdypwoU3r58m/nd9qy9pRkaMwnapeRg==" ;; \
     *) echo "no pinned hash for pnpm $PNPM_VERSION on $arch" >&2; exit 1 ;; esac \
   && curl -fsSL "https://registry.npmjs.org/@pnpm/exe.linux-$arch/-/exe.linux-$arch-$PNPM_VERSION.tgz" -o /tmp/pnpm.tgz \
   && [ "$(node -p 'require("crypto").createHash("sha512").update(require("fs").readFileSync("/tmp/pnpm.tgz")).digest("base64")')" = "$want" ] \
@@ -26,7 +26,9 @@ RUN apt-get update \
 RUN git config --system --add safe.directory /data/mirror.git \
   && git config --system --add safe.directory /host/alto.git
 COPY known_hosts /app/known_hosts
-COPY runner.mjs mirror-logs.mjs /app/
+COPY runner.mjs checks.mjs mirror-logs.mjs /app/
+# What this runner was installed from: it says when main's differ (runner.mjs OWN).
+COPY . /app/installed/
 
 # The runner runs as root only to read /run/secrets (root's alone) and copy the build's output across; install and build
 # run as uid 1001, sign and deploy as node (runner.mjs).

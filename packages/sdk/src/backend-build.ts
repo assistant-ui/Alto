@@ -29,6 +29,7 @@ export async function bundleBackend({
   alias,
   define,
   minify = true,
+  plugins = [],
 }: {
   root: string;
   entry: string;
@@ -40,6 +41,7 @@ export async function bundleBackend({
   alias?: AliasOptions;
   define?: Record<string, unknown>;
   minify?: boolean | "oxc" | "terser" | "esbuild";
+  plugins?: Plugin[];
 }): Promise<void> {
   const { build } = await import("vite");
   await build({
@@ -48,7 +50,7 @@ export async function bundleBackend({
     ...(mode && { mode }),
     logLevel: "warn",
     resolve: { ...(alias && { alias }) },
-    plugins: [reactShim(shimIn)],
+    plugins: [reactShim(shimIn), ...plugins],
     define: { ...define, "process.env.NODE_ENV": JSON.stringify("production") },
     publicDir: false,
     build: {
@@ -58,7 +60,9 @@ export async function bundleBackend({
       target: "es2022",
       minify,
       lib: { entry, formats: ["es"], fileName: () => fileName },
-      rolldownOptions: { external: [/^cloudflare:/, /^node:/], output: { codeSplitting: false } },
+      // Library mode leaves an ES module's whitespace in, for a consumer that shakes it again. Nothing does: Alto runs this
+      // file as it is, and every install downloads it, so the output's own minify finishes it (a fifth less).
+      rolldownOptions: { external: [/^cloudflare:/, /^node:/], output: { codeSplitting: false, ...((minify === true || minify === "oxc") && { minify: true }) } },
     },
   });
 }

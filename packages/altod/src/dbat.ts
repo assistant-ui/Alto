@@ -15,6 +15,7 @@ import {
   importVerifyingKey,
   mintFor,
   openBroker,
+  parseRefreshCookie,
   syncBrokerCookie,
   verifyDbatToken,
   type DbatCloud,
@@ -55,15 +56,19 @@ const NOBODY: DbatStoreLike = {
   useBroker: () => ({ ok: false, error: "login_required" }),
 };
 
+/** The host's own signing key kept under `k`, made the first time. */
+export async function hostKey(store: Store, k: string): ReturnType<typeof generatePlatformKey> {
+  const kept = store.meta<Awaited<ReturnType<typeof generatePlatformKey>>>(k);
+  if (kept) return kept;
+  const made = await generatePlatformKey();
+  store.setMeta(k, made);
+  return made;
+}
+
 export type AppTokens = Awaited<ReturnType<typeof createAppTokens>>;
 
 export async function createAppTokens(o: { store: Store; origin: string; sessions: Sessions; lookup: Lookup; now: () => number }) {
-  type Kept = { kid: string; privateJwk: JsonWebKey; publicJwk: JsonWebKey };
-  let kept = o.store.meta<Kept>("dbat-key");
-  if (!kept) {
-    kept = await generatePlatformKey();
-    o.store.setMeta("dbat-key", kept);
-  }
+  const kept = await hostKey(o.store, "dbat-key");
   const signing = await importSigningKey(kept.kid, kept.privateJwk);
   const verifying = await importVerifyingKey(kept.kid, kept.publicJwk);
   const { kty = "OKP", crv = "Ed25519", x = "" } = kept.publicJwk;
@@ -86,7 +91,14 @@ export async function createAppTokens(o: { store: Store; origin: string; session
       return true;
     },
     dbatApproved: async (_token, origin) => record.approved(origin),
-    dbatMint: (input) => mintFor(storeOf, signing, input, o.now()),
+    dbatMint: async (input) => {
+      const minted = await mintFor(storeOf, signing, input, o.now());
+      // An app that got its token is a use of the sign-in behind it.
+      const cookie = minted.ok ? parseRefreshCookie(minted.refresh) : undefined;
+      const sid = cookie ? record.sidOf("family", cookie.family) : null;
+      if (sid) o.sessions.used(sid);
+      return minted;
+    },
   };
 
   // A shell's client document: from this machine only while the host is on it too, else a public address checked. A
@@ -124,7 +136,7 @@ export async function createAppTokens(o: { store: Store; origin: string; session
         fetch: cimdFetch,
         loginUrl: (back) => `/login?${new URLSearchParams({ return: back })}`,
         session: async () => {
-          const s = await o.sessions.current(request);
+          const s = await o.sessions.signedIn(request);
           return { session: s ? { accessToken: s.sid, sid: s.sid } : null, setCookies: [] };
         },
       });

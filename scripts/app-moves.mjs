@@ -27,7 +27,7 @@ import { movedToEntry, newDid, newDocument, newFeedPath, NEW_HOST, NEW_KEYS, MOV
 import { checkMove, keysFromDidDocument, movedFromDidDocument, movedToFromDidDocument, parseDid, readDidDocument, verifyMoveProof } from "../workers/dashboard/src/lib/swbn/identity.ts";
 import { fetchDidDocument } from "../workers/dashboard/src/lib/swbn/did-fetch.ts";
 import { verifyBundle } from "../workers/dashboard/src/lib/swbn/verify.ts";
-import { MOVE_HOLD_MS, SET_TIMES } from "../workers/cloud/move-times.ts";
+import { MOVE_HOLD_HOURS, MOVE_HOLD_MS, SET_TIMES } from "../workers/cloud/move-times.ts";
 import { committedApps, logEntries } from "./committed-apps.mjs";
 import { newestBuild } from "./app-store.mjs";
 import { MINT_HOST, mintHeaders } from "../apps/mint/cli/sign-client.ts";
@@ -95,7 +95,7 @@ if (command === "keys") {
   const known = new Set(entries.map((e) => oldApp(e.from)));
   const atOnce = (app) => !known.has(app) && Object.hasOwn(SET_TIMES, app) && Date.now() >= Date.parse(SET_TIMES[app]) + MOVE_HOLD_MS;
   const when = (app) =>
-    committed.has(app) ? "committed already: it moved for good" : !movedToEntry(app) ? undefined : atOnce(app) ? "commits AT ONCE, for good, at the host's first check: taking the proof out cancels nothing" : "commits after 72 hours: taking the proof out before then cancels it";
+    committed.has(app) ? "committed already: it moved for good" : !movedToEntry(app) ? undefined : atOnce(app) ? "commits AT ONCE, for good, at the host's first check: taking the proof out cancels nothing" : `commits after ${MOVE_HOLD_HOURS} hours: taking the proof out before then cancels it`;
   const lost = [...committed].filter((app) => !movedToEntry(app));
   const gone = await documentsLost(committed);
   const notReady = [];
@@ -195,14 +195,14 @@ async function readiness({ app, doc }) {
   const after = old && entry ? oldDocument(old, true) : undefined;
   const proofOk = !!after && (await verifyMoveProof(from, to, entry.proof, keysFromDidDocument(old, from)));
   if (entry) lines.push(`proof: ${proofOk ? "verifies against the old document's keys" : "DOESN'T verify"}`);
-  // The new document lists the key Mint made for it alone, or, for the apps that moved first, the old one's keys less
-  // those kept as files (newDocument).
+  // The new document lists the key Mint made for it (for the apps that moved first, before the old one's of Mint), or
+  // the old one's keys less those kept as files (newDocument).
   const listed = next ? keysFromDidDocument(next, to) : [];
   const made = NEW_KEYS[app] && keysFromDidDocument(newDocument(doc), to);
-  const keysOk = made ? listed.length === 1 && listed[0] === made[0] && listed[0].startsWith("p384:") : !!old && listed.length > 0 && listed.every((k) => keysFromDidDocument(old, from).includes(k));
+  const keysOk = made ? listed.join() === made.join() && listed[0].startsWith("p384:") : !!old && listed.length > 0 && listed.every((k) => keysFromDidDocument(old, from).includes(k));
   const backed = !!next && movedFromDidDocument(next, to).includes(from);
   const expected = JSON.stringify(newDocument(doc)) === JSON.stringify(next);
-  lines.push(`new document (https://${NEW_HOST}/apps/${app}/did.json): ${next ? `${!keysOk ? "OTHER KEYS" : made ? "the P-384 key Mint made, alone" : "the old document's keys"}, ${backed ? "names the old DID" : "DOESN'T NAME the old DID"}${expected ? "" : ", not what this checkout makes"}` : "couldn't read it"}`);
+  lines.push(`new document (https://${NEW_HOST}/apps/${app}/did.json): ${next ? `${!keysOk ? "OTHER KEYS" : made ? `the P-384 key Mint made, ${made.length > 1 ? "and the one before it" : "alone"}` : "the old document's keys"}, ${backed ? "names the old DID" : "DOESN'T NAME the old DID"}${expected ? "" : ", not what this checkout makes"}` : "couldn't read it"}`);
   const build = await newestOnFeed(app, to);
   lines.push(`new feed (https://${NEW_HOST}${newFeedPath(app)}): ${build}`);
   // A copy held on the old DID refuses the new one's builds, so its feed never lists one.

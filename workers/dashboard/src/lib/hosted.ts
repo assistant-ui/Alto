@@ -5,7 +5,7 @@
 //
 // What needs the whole bundle (a host that runs the app's LiveWorkers and lacks this build) gets it once, fetched from
 // the same URL and checked like an install (appBytes).
-import { addApp, appToInstallOver, fetchBundle, installBundle, manifestFields, notifyAppsChanged, type AppSource, type AppSummary, type InstalledApp } from "./apps";
+import { addApp, appToInstallOver, broughtMarks, fetchBundle, installBundle, manifestFields, notifyAppsChanged, type AppSource, type AppSummary, type InstalledApp } from "./apps";
 import { bundleHash, bytesHash, verifyRangeHead } from "./swbn/verify";
 import { committed, req, store } from "./db";
 import { isStorePath } from "../../store";
@@ -13,7 +13,7 @@ import { DEV_ORIGINS } from "./remote-apps";
 import { removalLock } from "./remove-app";
 import { prefetchDid } from "./swbn/did-fetch";
 import { labelForId, parseDid, type Trust } from "./swbn/identity";
-import { checkUpdateUrl } from "./swbn/updates";
+import { checkUpdateUrl, type UpdateEntry } from "./swbn/updates";
 import { innerBundle, isSigned, parseSignedBundle, verifySignatures } from "./swbn/integrity";
 import { manifestInfo, readManifest, type ManifestInfo } from "./swbn/manifest";
 import { parseMcpListing, type McpListing } from "./swbn/mcp-listing";
@@ -181,7 +181,7 @@ export async function saveHosted(
       ...(prev ?? { id: crypto.randomUUID(), addedAt: Date.now(), size: 0 }),
       ...(prev && !installing ? {} : { install: crypto.randomUUID() }),
       // Brought by a link, or added by the person, who then has it as any app they added (first-open.ts).
-      ...(fromLink ? (prev ? {} : { fromLink: "new" as const }) : installing ? { fromLink: undefined } : {}),
+      ...(fromLink ? (prev ? {} : await broughtMarks(read.did)) : installing ? { fromLink: undefined, brought: undefined } : {}),
       // Nothing stored: an app installed here from its bundle gives its copy up (its sandbox drops its own as it
       // loads this build by range, and keeps the app's data).
       bundle: new ArrayBuffer(0),
@@ -279,3 +279,20 @@ export async function installFrom(
   if (isSigned(new Uint8Array(bytes))) await known(parseSignedBundle(new Uint8Array(bytes)).did);
   return installBundle(bytes, source, { fromLink });
 }
+
+/** What a feed says of one of its builds: where it is and, from most, which it is. */
+type Named = Pick<UpdateEntry, "src" | "hash">;
+
+/**
+ * The build a feed names, read at its host before the person is asked about it or anything is kept. Throws when another
+ * app is there, or another build than the feed's. Undefined for one Alto would have to download whole (servedFrom).
+ */
+export async function readBuild(build: Named, did: string): Promise<BundleAt | undefined> {
+  if (!servedFrom(build.src)) return undefined;
+  const read = await readHosted(build.src, did);
+  mustBe(build.src, { did, hash: build.hash }, read);
+  return read;
+}
+
+/** Adds the build a feed names (installFrom). Every feed's goes through here: its hash comes along, so none can leave it out. */
+export const installBuild = (build: Named, options: Omit<Parameters<typeof installFrom>[1], "hash" | "did"> & { did: string }): Promise<AppSummary> => installFrom(build.src, { ...options, hash: build.hash });

@@ -11,9 +11,10 @@ function read<T>(key: string | undefined, initial: T): T {
   }
 }
 
-/** Forgets what `useKept` kept under `key`. */
-export function forgetKept(key: string) {
+/** Forgets what `useKept` kept under `key`; with `only`, when it is still that. */
+export function forgetKept(key: string, only?: string) {
   try {
+    if (only !== undefined && localStorage.getItem(key) !== JSON.stringify(only)) return;
     localStorage.removeItem(key);
   } catch {
     // Nothing was kept.

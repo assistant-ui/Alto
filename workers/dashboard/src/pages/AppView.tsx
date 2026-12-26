@@ -19,9 +19,10 @@ import {
 } from "../lib/apps";
 import { launch, launchLinks, openSettings, sandboxOrigin, type AccessProblem, type OpenTiming } from "../lib/sandbox";
 import { primeSalt, runsOn } from "../lib/origins";
-import { focusFrame } from "../lib/frame-focus";
+import { focusFrame, opening } from "../lib/frame-focus";
 import { APPS, LIVE_FILES, META, transaction } from "../lib/db";
-import { hasFile, loadAccount, ownCloudTree, useAccount, type Account } from "../lib/cloud";
+import { loadAccount, useAccount, type Account } from "../lib/cloud";
+import { followEntry } from "../lib/drive-entry";
 import { signIn } from "../lib/sign-in";
 import { CLOUD, parseLiveWorkerId } from "../lib/live-workers/model";
 import {
@@ -40,6 +41,7 @@ import {
   setTabBadge,
   setTabInfo,
   setTabPath,
+  setTabSelection,
   syncVisibleTabs,
   takeStartPath,
   useAwakeTabs,
@@ -56,19 +58,21 @@ import { allowedKeys, parseDid } from "../lib/swbn/identity";
 import { takeStoreBoot } from "../lib/store-boot";
 import { opened, openingPath, ready, useOpenings } from "../lib/opening";
 import { PageSkeleton } from "../components/SkeletonReveal";
-import { getLiveFile, liveFileTitle, listLiveFiles, onLiveFilesChanged, removeAppConfirm, updateLiveFile, type LiveFile } from "../lib/live-files";
-import { isBuiltinId, isStartId, isStoreId } from "../lib/tab-ids";
+import { getLiveFile, isAppItself, liveFileTitle, listLiveFiles, onLiveFilesChanged, removeAppConfirm, updateLiveFile, type LiveFile } from "../lib/live-files";
+import { isBuiltinId, isStartId, startId } from "../lib/tab-ids";
 import { forgetAiNotNow, frameAllowFor, grantsOf, onPermissionsChanged, requestPermission, withFileNetwork, type Grants } from "../lib/permissions";
 import { fileOnLocalNetwork } from "../lib/live-workers/saved-hosts";
 import { appUrl, cleanAppPath, moveFor, pageAt, pageStep } from "../lib/app-url";
 import { ErrorBoundary, errorText } from "../components/ErrorBoundary";
 import { StartPane } from "../start/StartPane";
-import { StorePane } from "../store/StorePane";
 import { ConfirmDialog } from "../components/HomeSheets";
 import { ForkButton } from "../components/ForkButton";
-import { ghostButton } from "../components/Button";
+import { Button, ghostButton } from "../components/Button";
+import { accountNeeded } from "../lib/picker";
 import { Icon } from "../components/Icon";
 import { background } from "../lib/stale-chunks";
+import { OpenedBar } from "../components/OpenedBar";
+import { useBrought } from "../lib/brought";
 import { appLoading, appMessage, activeLook, appFrame, appPane } from "../components/looks";
 
 /** Reads a live file, its installed app, permissions and salt in one readonly IndexedDB transaction. */
@@ -147,7 +151,7 @@ function TabRoute({ id }: { id?: string }) {
 
 /** File `id` showed (its tab selected, or beside in the side window): Home's recent files and opening its app come back to it. */
 export function markOpened(id: string) {
-  // Built-in tabs (the App Store, start pages) are not live files.
+  // Built-in tabs (start pages) are not live files.
   if (isBuiltinId(id)) return;
   void getLiveFile(id).then((g) => {
     if (g) void updateLiveFile(g.id, { openedAt: Date.now() });
@@ -159,9 +163,11 @@ export function activeAppId(pathname: string): string | undefined {
   return tabAt(pathname)?.id;
 }
 
+/** What the tab of `shown`, open on `liveFile`, says; `all`: this device's live files. */
 function tabInfoOf(
   shown: AppSummary,
-  liveFile?: LiveFile,
+  liveFile: LiveFile | undefined,
+  all: LiveFile[],
   extra?: { verified?: VerifiedSummary | null; timing?: OpenTiming | null; error?: string | null },
 ): TabInfo {
   const origin = sandboxOrigin(runsOn(shown));
@@ -173,10 +179,11 @@ function tabInfoOf(
     name,
     icon: shown.icon,
     appKey: shown.key,
-    // Not an app's home file, as the sidebar's Recents tells one (NavSidebar.tsx).
-    ...(liveFile && !liveFile.home && { file: { bundleId: shown.bundleId, name: shown.name, extension: shown.extension } }),
+    ...(liveFile && !isAppItself(shown, liveFile, all) && { file: { bundleId: shown.bundleId, name: shown.name, extension: shown.extension } }),
     error: extra?.error ?? undefined,
     dev: isDevBuild(shown),
+    app: { did: shown.bundleId, name: shown.name },
+    fileTitle: liveFile?.title,
     title: [
       name,
       publisher,
@@ -253,7 +260,7 @@ export function AppHost({ side }: { side?: string }) {
           if (!isAwake(t) || !getTabInfo(t)) {
             const app = byApp.get(g.app);
             if (app) {
-              setTabInfo(t, tabInfoOf(app, g));
+              setTabInfo(t, tabInfoOf(app, g, liveFiles));
             }
           }
         }
@@ -302,9 +309,11 @@ export function AppHost({ side }: { side?: string }) {
 
   return (
     // Open apps. Always mounted, so app frames survive navigation; hidden unless the route is an app tab. Inactive
-    // frames keep their size, so their scroll positions survive too.
-    <div className={`app-host absolute top-[calc(var(--header-h)_-_1px)] right-[max(8px,var(--safe-right))] bottom-[max(8px,var(--safe-bottom))] left-[max(8px,var(--safe-left))] border border-(color:--chrome-border) rounded-lg bg-background [box-shadow:var(--chrome-shadow)] invisible pointer-events-none max-desk:top-[var(--header-h)] max-desk:right-0 max-desk:bottom-0 max-desk:left-0 [&.app-host]:max-desk:border-0 max-desk:rounded-none max-desk:shadow-none ${active ? " active [&:is(.home-tab,_.app-tab)]:bg-selected [&.active]:visible [&.active]:pointer-events-auto" : ""}`} aria-hidden={active ? undefined : true}>
-      <div className="app-host-inner absolute inset-px border border-(color:--chrome-inner-border) rounded-[calc(var(--radius-lg)_-_2px)] overflow-hidden bg-background max-desk:inset-0 [&.app-host-inner]:max-desk:border-0 max-desk:rounded-none">
+    // frames keep their size, so their scroll positions survive too. They fill what is under the header, edge to edge:
+    // the header's line is all there is between (Layout.tsx).
+    <div className={`app-host absolute top-[var(--header-h)] right-[var(--safe-right)] bottom-0 left-[var(--safe-left)] bg-background invisible pointer-events-none ${active ? " active [&:is(.home-tab,_.app-tab)]:bg-selected [&.active]:visible [&.active]:pointer-events-auto" : ""}`} aria-hidden={active ? undefined : true}>
+      {/* Clear of the sides already, so what is in it counts them as nothing. */}
+      <div className="app-host-inner [--safe-left:0px] [--safe-right:0px] absolute inset-0 overflow-hidden bg-background">
         {mounted.map((id) => (
           <TabPane key={id} id={id} active={id === active || id === side} side={id === side} behind={openingSet.has(id)} />
         ))}
@@ -378,9 +387,7 @@ export function TabPane(props: PaneProps) {
 }
 
 function Pane({ id, active, side, behind }: PaneProps) {
-  return isStoreId(id) ? (
-    <StorePane id={id} active={active} side={side} />
-  ) : isStartId(id) ? (
+  return isStartId(id) ? (
     <StartPane id={id} active={active} side={side} />
   ) : (
     <AppPane id={id} active={active} side={side} behind={behind} />
@@ -412,7 +419,14 @@ function AppPane({ id, active, side, behind }: PaneProps) {
   const [timing, setTiming] = useState<OpenTiming | null>(null);
   const [identity, setIdentity] = useState<VerifiedSummary | null>(null);
   const [access, setAccess] = useState<AccessProblem | null>(null);
+  /** The file never opened here, for `access`: FileShut stands over whatever its app draws instead. */
+  const [unread, setUnread] = useState(false);
   const account = useAccount();
+  // Signed in since, from another tab: an app that had no file starts over, and asks for one again.
+  const retry = access === "needs-account" && account.status === "signed-in";
+  useEffect(() => {
+    if (retry) setGeneration((g) => g + 1);
+  }, [retry]);
   const navigate = useNavigate();
   const location = useLocation();
   const frame = useRef<HTMLIFrameElement>(null);
@@ -461,7 +475,9 @@ function AppPane({ id, active, side, behind }: PaneProps) {
   // An app that lists "notifications" in alto.apis is asked, as it comes into view, whether its notices may reach the
   // person's devices (src/lib/push.ts): signed in only, and only while there's no answer (requestPermission). It runs
   // meanwhile.
-  const notifies = !!app?.apis?.includes("notifications");
+  // One only opened, not added, sends none, so it isn't asked about.
+  const brought = useBrought(id);
+  const notifies = !!app && !app.brought && !!app.apis?.includes("notifications");
   useEffect(() => {
     if (inSight && notifies && app) void background(requestPermission(app, "notifications"));
     // Per signer and each time it comes into view.
@@ -678,6 +694,7 @@ function AppPane({ id, active, side, behind }: PaneProps) {
     setTiming(null);
     setIdentity(null);
     setAccess(null);
+    setUnread(false);
     // A share link's landing, else the page the open it is for asked for (it may still be behind what shows), else the
     // page the URL names (a reload, a copied link), else the page this tab was last on
     // before hibernating or reloading. After alto.restart(), the page the app was on.
@@ -717,7 +734,10 @@ function AppPane({ id, active, side, behind }: PaneProps) {
         },
         onHide: () => setLoaded(false),
         onIdentity: setIdentity,
-        onAccess: setAccess,
+        onAccess: (problem, unread) => {
+          setAccess(problem);
+          setUnread(unread);
+        },
         onLocation: (path, step) => {
           const first = at.current === undefined;
           at.current = cleanAppPath(path);
@@ -743,6 +763,7 @@ function AppPane({ id, active, side, behind }: PaneProps) {
           } else showInUrl(id, at.current, navigateNow.current, step);
         },
         onBadge: (count) => setTabBadge(id, count),
+        onSelection: (selection) => setTabSelection(id, selection),
         // The new frame's allow is read as it loads: the grants first, as they are now.
         // The build too, as it is now: its origin no longer opens the one before.
         onRestart: () =>
@@ -785,6 +806,12 @@ function AppPane({ id, active, side, behind }: PaneProps) {
     frame.current?.classList.toggle("loaded", loaded && !error);
   }, [loaded, error]);
 
+  // Under a message the frame takes no key or focus.
+  const covered = unread || access === "needs-account";
+  useEffect(() => {
+    if (frame.current) frame.current.inert = covered;
+  }, [covered, generation, loaded]);
+
   // Opening behind what shows (src/lib/opening.ts): the open goes on once the app has painted, or has something to say.
   // A frame kept (a sleeping tab's lingering one, chosen again) is ready already: its new open is told so at once.
   const settled = loaded || !!error || app === null;
@@ -792,10 +819,13 @@ function AppPane({ id, active, side, behind }: PaneProps) {
     if (settled) return ready(id);
   }, [id, settled, behind]);
 
-  // The app the route shows takes the keyboard once it's there.
+  // The app the route shows takes the keyboard once it's there (frame-focus.ts).
   useEffect(() => {
-    if (routed && loaded && !error && frame.current) focusFrame(frame.current);
-  }, [routed, loaded, error]);
+    if (routed) opening();
+  }, [routed]);
+  useEffect(() => {
+    if (routed && loaded && !error && !covered && frame.current) focusFrame(frame.current);
+  }, [routed, loaded, error, covered]);
 
   // A grant change applies on the next navigation without restarting a running app.
   useEffect(() => {
@@ -823,32 +853,48 @@ function AppPane({ id, active, side, behind }: PaneProps) {
   // app's, by that update's name and icon.
   const shown = app ?? installed;
   const verified = identity ?? shown?.sandbox?.identity;
-  // A cloud file's tab shows its own address (src/lib/file-addresses.ts), once the cloud names it.
+  // A cloud file's tab shows its own name and address (src/lib/file-addresses.ts), once the cloud says them.
   const actor = liveFile?.actor;
   const extension = shown?.extension;
   useEffect(() => {
     if (!actor || parseLiveWorkerId(actor)?.host !== CLOUD) return;
-    let dead = false;
-    void ownCloudTree(hasFile(actor)).then(({ files }) => {
-      const file = files.find((f) => f.id === actor);
-      // Someone else's file goes by its owner's name for it, now and after they rename it, in its tab and wherever else it shows.
-      if (file?.title)
-        void getLiveFile(id).then((g) => {
-          if (g && (file.role === "owner" ? !g.title : g.title !== file.title)) void updateLiveFile(id, { title: file.title });
-        });
-      const path = file?.path;
-      if (dead || !path) return;
-      const shownPath = extension && !path.toLowerCase().endsWith(`.${extension.toLowerCase()}`) ? `${path}.${extension}` : path;
-      setFileAddress(id, { path, shown: shownPath });
-      showInUrl(id, at.current, navigateNow.current, { push: false, state: atState.current });
+    /** Its name when last read: only another one than that is news. */
+    let last: string | undefined;
+    const entry = followEntry(actor, () => {
+      const before = getLiveFile(id);
+      return (file) => {
+        if (!file) return;
+        const { title: name, path } = file;
+        // A file goes by its owner's name for it, now and after they rename it anywhere, in its tab and wherever else it shows.
+        // One of the person's own that was named here since the listing was asked for keeps that newer name.
+        if (name) {
+          const news = name !== last;
+          last = name;
+          void Promise.all([getLiveFile(id), before]).then(([g, was]) => {
+            const theirs = file.role !== "owner";
+            const title = theirs || !g?.title || (news && g.title === was?.title) ? name : g.title;
+            if (g && (g.title !== title || !!g.theirs !== theirs)) void updateLiveFile(id, { title, theirs });
+          });
+        }
+        if (!path) return;
+        const shownPath = extension && !path.toLowerCase().endsWith(`.${extension.toLowerCase()}`) ? `${path}.${extension}` : path;
+        setFileAddress(id, { path, shown: shownPath });
+        showInUrl(id, at.current, navigateNow.current, { push: false, state: atState.current });
+      };
     });
-    return () => {
-      dead = true;
-    };
+    return entry.stop;
   }, [id, actor, extension]);
   useEffect(() => {
     if (!shown) return;
-    setTabInfo(id, tabInfoOf(shown, liveFile, { verified, timing, error }));
+    let gone = false;
+    // Again as the files change: whether this one is a file or the app goes by the others (isAppItself).
+    const say = () => void listLiveFiles().then((all) => gone || setTabInfo(id, tabInfoOf(shown, liveFile, all, { verified, timing, error })), () => {});
+    say();
+    const off = onLiveFilesChanged(say);
+    return () => {
+      gone = true;
+      off();
+    };
   }, [id, shown, liveFile, timing, verified, error]);
 
   return (
@@ -857,6 +903,7 @@ function AppPane({ id, active, side, behind }: PaneProps) {
       data-app-id={id}
       inert={!active}
     >
+      {brought && !brought.brought!.quiet && <OpenedBar app={brought} verifiedId={identity?.id} />}
       {app === null ? (
         <div className={appMessage}>
           <p>This file is no longer here.</p>
@@ -877,6 +924,15 @@ function AppPane({ id, active, side, behind }: PaneProps) {
           {/* Its publisher can't be reached to check it: the person may make the build that is here their own. */}
           {errorCode === "publisher-unavailable" && app && <ForkButton app={app} />}
         </div>
+      ) : access === "needs-account" && app ? (
+        // Its start page after, which goes on to a new file or the app's own.
+        <div className={appMessage} role="status">
+          <h2>{app.name}</h2>
+          <p>{accountNeeded(app)}</p>
+          <Button onClick={() => signIn(`/apps/${startId(app.id)}`)}>Sign in</Button>
+        </div>
+      ) : access && unread && app ? (
+        <FileShut problem={access} app={app.name} account={account} onSignIn={() => signIn(launchLinks.get(id) ?? `/apps/${id}`)} onSwitch={() => openSettings("accounts")} />
       ) : (
         !loaded && (
           // Over the frame until the app has painted: a page's skeleton (PageSkeleton), never words. It fades in late,
@@ -886,7 +942,7 @@ function AppPane({ id, active, side, behind }: PaneProps) {
           </div>
         )
       )}
-      {app && access && (
+      {app && access && access !== "needs-account" && access !== "missing" && !unread && (
         <AccessBar
           problem={access}
           account={account}
@@ -1125,6 +1181,32 @@ function showInUrl(id: string, path: string | undefined, navigate: ReturnType<ty
   if (appPage) window.history.replaceState({ ...kept, usr }, "");
 }
 
+/** The signed-in person, as a message about their access names them. */
+function whoIs(account: Account) {
+  const user = account.status === "signed-in" ? account.user : undefined;
+  return user?.name && user.email ? `${user.name} (${user.email})` : (user?.name ?? user?.email ?? "another account");
+}
+
+/**
+ * A file that didn't open here, in place of what its app draws without it (an empty board, say): why, and what to do. A
+ * link without a key brings most people here, so it speaks to whoever got one.
+ */
+function FileShut({ problem, app, account, onSignIn, onSwitch }: { problem: AccessProblem; app: string; account: Account; onSignIn: () => void; onSwitch: () => void }) {
+  const [title, text, action, act] =
+    problem === "signed-out"
+      ? [`Sign in to open this ${app} file`, "It's in someone's account and opens for the people it's shared with. Sign in or create an account.", "Sign in", onSignIn]
+      : problem === "not-member"
+        ? [`This ${app} file isn't shared with you`, `You're signed in as ${whoIs(account)}. Ask the person who sent you the link to share the file with you, or switch to the account they shared it with.`, "Switch account", onSwitch]
+        : [`This ${app} file isn't here`, "It was deleted, or the link is incomplete. Ask the person who sent it to send it again. If the file is yours, look in Trash."];
+  return (
+    <div className={appMessage} role="status" data-access={problem}>
+      <h2>{title}</h2>
+      <p>{text}</p>
+      {act && <Button onClick={act}>{action}</Button>}
+    </div>
+  );
+}
+
 /**
  * What's wrong with the person's access to the file the frame runs, said over it at once, with the one thing to do
  * (AUI-323: a signed-out window or a second account just sat there). Static text, no spinner; gone once a call
@@ -1138,22 +1220,22 @@ function AccessBar({
   onSwitch,
   onRetry,
 }: {
-  problem: AccessProblem;
+  problem: Exclude<AccessProblem, "needs-account" | "missing">;
   account: Account;
   file: string;
   onSignIn: () => void;
   onSwitch: () => void;
   onRetry: () => void;
 }) {
-  const user = account.status === "signed-in" ? account.user : undefined;
-  const who = user?.name && user.email ? `${user.name} (${user.email})` : (user?.name ?? user?.email ?? "another account");
   const [text, action, act] =
     problem === "signed-out"
       ? ["You're signed out of Alto.", "Sign in", onSignIn]
       : problem === "sign-in-required"
         ? ["Sign in to use this app.", "Sign in", onSignIn]
       : problem === "not-member"
-          ? [`You're signed in as ${who}, who isn't on ${file}.`, "Switch account", onSwitch]
+          ? [`You're signed in as ${whoIs(account)}, who isn't on ${file}.`, "Switch account", onSwitch]
+      : problem === "no-answer"
+          ? ["Alto can't reach this file right now.", "Try again", onRetry]
           : ["Alto can't reach your account right now. It keeps trying.", "Try again", onRetry];
   return (
     // What's wrong with the person's access to the frame's file: above the frame, over its skeleton.

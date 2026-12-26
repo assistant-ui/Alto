@@ -17,8 +17,9 @@ Base's hard rules win over everything here.
 4. Parts that do the same job look the same and take the same radius, from a radius token.
 5. Depth comes from tone. Only what floats (a menu, a dialog, a popover) takes a shadow.
 6. One primary button on a view: the ink pill. Everything else is quiet.
-7. A popup menu holds its rows close: 4px of padding, and a row's corner is the panel's less that padding, so the two
-   stay concentric.
+7. A popup menu holds its rows close: 6px of padding, 4px in a submenu beside it (`panel` and `subPanel` in
+   MenuParts.tsx), and a row's corner is the panel's less that padding, so
+   the two stay concentric.
 8. An error is dark red text on a light red ground. A stop button is red.
 9. Anything that can be pressed shows the pointer. Every icon button has a tooltip.
 10. A change of state eases; a popup grows from its trigger and leaves quicker than it came; nothing bounces. Reduced
@@ -63,7 +64,8 @@ off the system.
 | `--success` | `--os-success-ink` | #047857 | #34d399 |
 
 Corners: `--radius-xs` 5px, `--radius-sm` 7px, `--radius-md` 10px, `--radius-lg` 16px (every panel: a menu, a card, a
-popover), `--radius-xl` 20px (a dialog, the composer), `--radius-full` for every control.
+popover), `--radius-xl` 20px (a dialog, the composer), `--radius-widget` 22px (Home's widgets, Start's file tiles),
+`--radius-full` for every control.
 
 Shadow: only what floats. `--menu-shadow` and `--dialog-shadow` are a hairline ring under two soft layers, as the
 Alto layer draws them.
@@ -82,7 +84,7 @@ The theme is the shell's tokens. Colours by name: shadcn's for the ones it has (
 `--danger-solid`), the shell's own for the rest (`text-ink-subtle`, `bg-subtle`, `border-line`, `bg-hover`,
 `bg-danger-soft`...), and the kit's shared ones as `kit-*`. Steps are 4px (`p-4` is 16px). Type by its names
 (`text-ui leading-ui`, `text-caption`), weights `font-normal` (400), `font-book` (450) and `font-medium` (500),
-corners `rounded-xs` to `rounded-xl` and `rounded-full`, shadows `shadow-menu` and `shadow-dialog`. `dark:` is
+corners by the tokens above (`rounded-lg`), shadows `shadow-menu` and `shadow-dialog`. `dark:` is
 `data-theme="dark"`; a colour that differs in the dark can also be one `light-dark()` value. Breakpoints are where the
 layouts change: `max-desk:` is a phone or a narrow window (760px and under), `desk:` the rest; `max-xs:`, `max-sm:`,
 `max-md:`, `max-lg:` are 480, 520, 560 and 600px and under. Hover that a touch screen must not keep is `hover:`, or
@@ -90,7 +92,7 @@ layouts change: `max-desk:` is a phone or a narrow window (760px and under), `de
 token covers is written with its name, never a palette value or a number.
 
 - A look used in more than one place is one constant: beside its component when only that file uses it
-  (`menuItem` in Menu.tsx), in `src/components/looks.ts` when several do (`errorLine`, `settingsHint`, `floatBar`).
+  (`row` in MenuParts.tsx), in `src/components/looks.ts` when several do (`errorLine`, `settingsHint`, `floatBar`).
   `looks.ts` imports nothing, so sharing a look never ties one module to another's imports. A component's variants are
   its props (`<Button ghost>`, IconButton's `size`), not classes a caller adds.
 - A state names itself in a variant: `[&.active]:bg-selected`, `aria-expanded:`, `data-[phase=fade]:`, so it wins
@@ -114,6 +116,15 @@ What `src/tailwind.css` keeps as CSS, and why:
 - Keyframes, which utilities name in `[animation:…]`.
 - The one state the code sets on the root, `.app-reordering` while something is dragged: it holds the grabbing cursor
   on every element, which no element's utilities can say for the others.
+
+## Dock and tab motion
+
+On Home the Dock magnifies the icon under the pointer and its neighbors. Measure the resting slots and move the
+buttons and glass together so labels and click targets follow the pictures. A drag clears the magnification before
+the slots change. Touch keeps the icons at rest.
+
+The open app tabs and pill tabs share a reflection on hover. When the selection changes, only the fill slides.
+Labels, close buttons and focus stay in place. Keyboard selection and reduced motion skip the slide.
 
 ## Where the shell keeps its own
 

@@ -1,32 +1,49 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import { AppIcon } from "../components/AppIcon";
 import { Button, IconButton, ghostButton } from "../components/Button";
+import { AppFileItems } from "../components/AppFileItems";
 import { Menu, MenuItem, MenuSeparator, MenuSub } from "../components/Menu";
+import { HostIcon } from "../components/Glyph";
 import { Icon } from "../components/Icon";
 import { Skeleton, SkeletonWait } from "../components/SkeletonReveal";
+import { FileWidgets, WIDGET_SLOT, type FileWidget, type WidgetState } from "../components/FileWidgets";
 import { ago } from "alto-ui/ago";
-import { asQueued, getApp, isDevBuild, onAppsChanged, type InstalledApp } from "../lib/apps";
+import { asQueued, downloadApp, getApp, isDevBuild, onAppsChanged, type InstalledApp } from "../lib/apps";
 import { loadOwnFiles, ownFolders, startLists, type Own, type OwnFiles } from "../lib/app-files";
-import { filesChange } from "../lib/files-app";
+import { canRename, changeFile } from "../lib/change-file";
 import { filesUnread, useAccount } from "../lib/cloud";
-import { DEVICE, hostInSentence, hostLabel, liveFileForLiveWorker, newOf, newPlace, openHomeFile, openMakesFile } from "../lib/files";
+import { DEVICE, hostInSentence, keepsFilesOnHosts, liveFileForLiveWorker, newOf, newPlace, openApp, openHomeFile, openMakesFile, savedName } from "../lib/files";
 import { deleteAsk, deleteGuards } from "../lib/delete-question";
 import { ConfirmDialog } from "../components/HomeSheets";
+import { RenameDialog } from "../components/RenameDialog";
+import { SelectBar, selectAct, selectCount, selectLine } from "../components/SelectBar";
+import { PinButton } from "../components/PinButton";
+import { setPinned, usePinned } from "../lib/pinned";
+import { noteAppOpened } from "../lib/opened-apps";
 import { onLiveFilesChanged } from "../lib/live-files";
 import { onHostsChanged } from "../lib/live-workers/saved-hosts";
-import { classesOf, pickFiles, saveFile } from "../lib/picker";
+import { accountNeeded, pickFiles, saveFile } from "../lib/picker";
+import { signIn } from "../lib/sign-in";
 import { askHostsAgain } from "../lib/live-workers/hosts";
 import { CLOUD } from "../lib/live-workers/model";
-import { eraseAppData, launch, markOpenStart, openShare } from "../lib/sandbox";
+import { launch, markOpenStart } from "../lib/sandbox";
 import { frameAllowFor, grantsOf } from "../lib/permissions";
 import { appManifest } from "../lib/hosted";
 import { ready } from "../lib/opening";
+import { publisherLabel } from "../lib/publisher";
+import { forkRefusal } from "../lib/fork";
+import { useFiles } from "../lib/use-files";
+import { LazyPart } from "../components/ErrorBoundary";
+import { useAddMenu } from "../components/NewApp";
 import { closeTab, replaceTab, setTabInfo } from "../lib/tabs";
 import { renameScreen } from "../lib/windows";
 import { tabAt } from "../lib/file-addresses";
 import { startAppId } from "../lib/tab-ids";
+import type { LiveFile } from "../lib/live-files";
 import { errorLine, appMessage, appPane, appLoading, appStage, appFrame } from "../components/looks";
+
+const AppInfo = lazy(() => import("../components/AppInfo").then((m) => ({ default: m.AppInfo })));
 
 /**
  * An app's own start page (alto.startPage): the app itself, run without a file. It lists its files and asks the
@@ -79,13 +96,14 @@ const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /**
  * A file-based app's start page: what the app opens on from Home or Apps
- * when none of its files is open. The shell draws it, so apps need nothing: the app, New file and
- * Open… (the shell's dialogs), and every file of the app on every host and here as a grid of cards: New first, then
- * its home file, the ones opened on this device (newest first) and the rest by name. Picking or making one turns this
+ * when none of its files is open. The shell draws it, so apps need nothing: the app, Open… (the shell's
+ * dialog, which has New in it) or, where new files go to this device, New, and every file of the app on every host and here as a grid of cards: its home file,
+ * the ones opened on this device (newest first) and the rest by name. Picking or making one turns this
  * tab into the file, in its place. Under the pointer a card has a box to select it and More: Share, Rename, Move to
  * folder and Delete (which asks first), as the Files app does them; selected cards are moved or deleted together, from the bar that shows
  * then. `onPick`: the page is shown outside a tab (Developer's preview), which gets the
- * file picked instead. An app that draws its own start page (alto.startPage) runs here instead, without a file.
+ * file picked instead. An app that draws its own start page (alto.startPage) runs here instead, without a file, unless it
+ * has nowhere for one signed out.
  */
 export function StartPane({ id, active, side, onPick }: { id: string; active: boolean; side?: boolean; onPick?: (file: string) => void }) {
   const appId = startAppId(id);
@@ -105,11 +123,18 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   /** The More that is open: a file's, or (no file) the selection's Move. */
   const [menu, setMenu] = useState<{ anchor: HTMLElement; file?: Own } | null>(null);
-  /** The file being renamed, and the name typed so far. */
-  const [renaming, setRenaming] = useState<{ address: string; name: string } | null>(null);
+  /** The file Rename's dialog is for (components/RenameDialog.tsx). */
+  const [renaming, setRenaming] = useState<Own | null>(null);
   const [folders, setFolders] = useState<{ id: string; path: string }[]>([]);
   /** The files Delete was pressed on: the question it asks first is up. */
   const [deleting, setDeleting] = useState<Own[] | null>(null);
+  /** The pinned files (lib/pinned.ts): each stands in the sidebar's Pinned. */
+  const pins = usePinned();
+  /** The app's own menu, beside Open…: what Home's menu has for the app (App info, Download, Fork…). */
+  const [appMenu, setAppMenu] = useState<HTMLElement | null>(null);
+  const [info, setInfo] = useState(false);
+  const infoFiles = useFiles(info);
+  const add = useAddMenu();
   const account = useAccount();
   const navigate = useNavigate();
   const pane = useRef<HTMLDivElement>(null);
@@ -170,6 +195,8 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
   }, [app?.id, app?.bundleUrl, build, user, relist]);
 
   const description = useMemo(() => (app ? appManifest(app).description : undefined), [app]);
+  /** Who the app is by, as its tab says it, to start a line: "By alto-os.com ✓". */
+  const by = useMemo(() => (app ? publisherLabel(app).text.replace(/^by /, "By ") : undefined), [app]);
   // The home file, then the ones opened here, newest first, then the rest by name.
   const all = useMemo(() => {
     const { recent, all: named } = startLists(own ?? []);
@@ -178,6 +205,46 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
   }, [own]);
   const q = filter.trim().toLowerCase();
   const shown = all.length > FILTER_FROM && q ? all.filter((o) => [o.entry.name, o.entry.folder].some((s) => s.toLowerCase().includes(q))) : all;
+
+  // On its start page, the app is open: it is in the sidebar's Recents (lib/opened-apps.ts), however the page was come to.
+  const here = app?.id;
+  useEffect(() => {
+    if (active && here && !onPick) noteAppOpened(here);
+  }, [active, here, onPick]);
+
+  // Each card shows its file itself, small and read-only, as a widget on Home does (components/FileWidgets.tsx): only
+  // the cards in view or near it, so a long list runs a few frames, not one a file. And only while the page is shown:
+  // a start tab is never put to sleep as an app's is (lib/tabs.ts), so its frames would run for as long as it is open.
+  const [near, setNear] = useState<ReadonlySet<string>>(new Set());
+  const [previews, setPreviews] = useState<Record<string, WidgetState | undefined>>({});
+  const onPreview = useCallback((key: string, state: WidgetState | undefined) => setPreviews((was) => (was[key] === state ? was : { ...was, [key]: state })), []);
+  const addresses = shown.map((o) => o.entry.address).join("\n");
+  useEffect(() => {
+    const root = pane.current;
+    if (!root) return;
+    const sees = new IntersectionObserver(
+      (entries) =>
+        setNear((was) => {
+          const now = new Set(was);
+          for (const e of entries) {
+            const key = e.target.getAttribute(WIDGET_SLOT)!;
+            if (e.isIntersecting) now.add(key);
+            else now.delete(key);
+          }
+          return now;
+        }),
+      { root, rootMargin: "200px" },
+    );
+    for (const slot of root.querySelectorAll(`[${WIDGET_SLOT}]`)) sees.observe(slot);
+    return () => sees.disconnect();
+  }, [addresses]);
+  const widgets: FileWidget[] = (active ? shown : []).flatMap((o) => {
+    const { app: of, liveFile, liveWorker } = o.file;
+    if (!near.has(o.entry.address) || o.file.install || !(liveFile || liveWorker)) return [];
+    // One never opened here runs on a live file of the frame's own, kept nowhere: showing a file doesn't open it.
+    const show = async () => ({ appId: of.id, liveFile: liveFile ?? ({ id: crypto.randomUUID(), app: of.id, did: of.bundleId, kind: "cloud", actor: liveWorker!, from: "file", createdAt: Date.now() } satisfies LiveFile) });
+    return [{ key: o.entry.address, size: "small", show }];
+  });
 
   // Shown: the home file has focus, else the first file, so Enter opens it.
   const focused = useRef(false);
@@ -189,24 +256,33 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
     (pane.current?.querySelector<HTMLElement>(".start-card[data-home]") ?? pane.current?.querySelector<HTMLElement>(".start-card[data-file]"))?.focus({ preventScroll: true });
   }, [active, own, busy]);
 
+  // Signed out, an app that keeps its files on hosts alone has nowhere for one: the page says so, with Sign in, which comes
+  // back here.
+  const needsAccount = !!app && where === DEVICE && account.status === "signed-out" && keepsFilesOnHosts(app);
+
   // Opened with no files yet, on any host, an app whose files start as drafts (drafts.ts) goes straight to a new one.
   // Only for the first list this page gets: deleting the last file here leaves the page as it is.
   useEffect(() => {
     if (!active || onPick || !app || !own || waiting.length || busy || autoOpened.current) return;
+    if (needsAccount) return setStays(true);
     autoOpened.current = true;
+    // One that isn't file-based is here only for want of an account (files.ts newFile): with one, it opens as Home opens it.
+    if (!app.extension) return run(async () => (await openApp(app.id)) ?? null);
     // `listError`: a host didn't answer, and may have some.
     if (!own.length && !listError && openMakesFile(app) && (where === CLOUD || where === DEVICE)) run(() => newOf(app));
     else setStays(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, onPick, app, own, waiting, busy]);
+  }, [active, onPick, app, own, waiting, busy, needsAccount]);
 
-  const settled = !app?.startPage && (stays || !!own?.length || !!listError || app === null);
+  const settled = (!app?.startPage || needsAccount) && (stays || !!own?.length || !!listError || app === null);
   useEffect(() => {
     if (settled) return ready(id);
   }, [id, settled]);
 
   /** This tab becomes the file, where it is: its tab, the side window, the URL. */
   const become = (file: string) => {
+    // Signed out meanwhile: this page is what there is.
+    if (file === id) return setBusy(false), setStays(true);
     if (onPick) {
       setBusy(false);
       return onPick(file);
@@ -231,20 +307,7 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
   };
 
   /** Rename, move, delete or share, as the Files app does them to a file (src/lib/files-app.ts); then the files are listed again. */
-  const change = (o: Own, op: "rename" | "move" | "delete" | "share", more: Record<string, unknown> = {}) =>
-    filesChange(
-      o.file.app.bundleId,
-      { op, key: o.file.key, from: o.entry.name, ...more },
-      {
-        erase: eraseAppData,
-        share: openShare,
-        open: () => {},
-        askFork: async () => false,
-        // The page asked already, of every file selected, and says so (deleteGuards).
-        askGone: async () => true,
-      },
-      true,
-    );
+  const change = (o: Own, op: "rename" | "move" | "delete" | "share", more: Record<string, unknown> = {}) => changeFile(o.file, op, more);
   const act = (jobs: Promise<unknown>) => {
     setFailed(null);
     void jobs.catch((e: unknown) => setFailed(why(e))).then(() => setRelist((n) => n + 1));
@@ -252,13 +315,6 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
   const chosen = all.filter((o) => picked.has(o.entry.address));
   /** The selected files, one after another; the first that fails says why. */
   const each = (job: (o: Own) => Promise<unknown>) => act(chosen.reduce((done, o) => done.then(() => job(o)), Promise.resolve<unknown>(undefined)));
-  const rename = () => {
-    const o = all.find((x) => x.entry.address === renaming?.address);
-    const name = renaming?.name.trim();
-    setRenaming(null);
-    if (o && name && name !== o.entry.name) act(change(o, "rename", { name }));
-  };
-
   const newOne = (a: InstalledApp) => run(() => newOf(a));
   const openOne = (a: InstalledApp) =>
     run(async () => {
@@ -279,34 +335,44 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
   };
 
   /**
-   * A file as a card: a tile with a page on it, the file's name as the page's title, over its name, where it is and
-   * when it was opened here. The page has the name alone: the shell never reads a file's data. Under the pointer, and
-   * while it is selected or its menu is open, it has a box to select it and More.
+   * A file as a card: a tile that shows the file itself, small (its frame is laid over the tile, `widgets`), over its
+   * name, where it is and when it was opened here. A file that can't be shown has a page on its tile, with its name
+   * as the page's title. Under the pointer, and while it is selected or its menu is open, it has a box to select it
+   * and More.
    */
   const card = (a: InstalledApp, o: Own) => {
     const address = o.entry.address;
     const selected = picked.has(address);
+    const preview = previews[address];
+    const can = !o.file.install && !!(o.file.liveFile || o.file.liveWorker);
     return (
       // A card: a tile with the file as a page on it, over the file's name and where it is. Under the pointer, and
       // while it is selected or its menu is open, it has a box to select it and More in the tile's top corners.
-      <li key={address} className="start-item relative grid gap-0.5 text-center [&:is(:hover,_:focus-within,_[data-selected],_[data-menu])_:is(.start-pick,_.start-more)]:opacity-100" data-selected={selected ? "" : undefined} data-menu={menu?.file === o ? "" : undefined}>
+      <li key={address} className="start-item relative grid gap-0.5 text-center [&:is(:hover,_:focus-within,_[data-selected],_[data-menu])_:is(.start-pick,_.start-more,_.start-pin)]:opacity-100" data-selected={selected ? "" : undefined} data-menu={menu?.file === o ? "" : undefined}>
         <button type="button" className="start-card w-full h-auto block p-0 [border:none] rounded-xl [background:none] text-foreground [font-family:inherit] text-[length:inherit] [font-weight:inherit] [font-style:inherit] leading-[inherit] text-center [outline:none] cursor-pointer [button&:disabled]:opacity-60 disabled:cursor-default" data-file="" data-home={o.file.home ? "" : undefined} disabled={busy} aria-label={`Open ${o.entry.name}`} onClick={() => run(() => openHomeFile(o.file))}>
           {/* The tile: a soft ground the page stands on, which runs off its bottom edge. Its tone deepens under the
              pointer and for the focused card, the one Enter opens. */}
-          <span className="start-sheet relative aspect-[7/5] mb-2 pt-[11%] px-[19%] pb-0 flex overflow-hidden rounded-xl bg-muted [transition:background-color_150ms_ease-out] [.start-item:is(:hover,_:focus-within,_[data-menu])_&]:bg-hover [&.start-sheet]:[.start-item[data-selected]_&]:bg-accent-soft">
-            {/* The page: the file's name as its title, and its app's icon small under it. */}
-            <span className="start-page [--icon:16px] flex-1 min-w-0 flex flex-col items-start gap-2 pt-3 px-3 pb-0 rounded-[var(--radius-md)_var(--radius-md)_0_0] bg-background text-left [transition:translate_250ms_cubic-bezier(0.22,1,0.36,1)] [button.start-card:hover:not(:disabled)_&]:[translate:0_-2px] [&_.icon-tile]:flex-none [&_.icon-tile]:rounded-[24%] motion-reduce:[transition:none]!">
-              <span className="start-page-title max-w-full [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden wrap-anywhere text-[length:15px] leading-[19px] font-book tracking-[-0.01em]">{o.entry.name}</span>
-              <AppIcon name={a.name} icon={a.icon} appKey={a.key} />
-            </span>
-            {o.file.draft ? (
-              <span className="start-home absolute top-2 left-2 py-px px-1.5 rounded-full bg-background text-[length:11px] text-muted-foreground">Draft</span>
+          <span className="start-sheet relative aspect-[7/5] mb-2 pt-[11%] px-[19%] pb-0 flex overflow-hidden rounded-widget bg-muted [transition:background-color_150ms_ease-out] [.start-item:is(:hover,_:focus-within,_[data-menu])_&]:bg-hover [&.start-sheet]:[.start-item[data-selected]_&]:bg-accent-soft outline outline-border [.start-item[data-selected]_&]:outline-2 [.start-item[data-selected]_&]:outline-foreground" {...{ [WIDGET_SLOT]: address }}>
+            {can && preview !== "failed" ? (
+              // Until the file shows over it; its shimmer would go on in a page nobody sees.
+              active && !preview && <span className="absolute inset-0 grid [&>.skeleton]:h-full"><Skeleton width="100%" radius={0} /></span>
             ) : (
-              o.file.home && <span className="start-home absolute top-2 left-2 py-px px-1.5 rounded-full bg-background text-[length:11px] text-muted-foreground">Home</span>
+              <>
+              {/* The page: the file's name as its title, and its app's icon small under it. */}
+              <span className="start-page [--icon:16px] flex-1 min-w-0 flex flex-col items-start gap-2 pt-3 px-3 pb-0 rounded-[var(--radius-md)_var(--radius-md)_0_0] bg-background text-left [transition:translate_250ms_cubic-bezier(0.22,1,0.36,1)] [button.start-card:hover:not(:disabled)_&]:[translate:0_-2px] [&_.icon-tile]:flex-none [&_.icon-tile]:rounded-[24%] motion-reduce:[transition:none]!">
+                <span className="start-page-title max-w-full [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden wrap-anywhere text-[length:15px] leading-[19px] font-book tracking-[-0.01em]">{o.entry.name}</span>
+                <AppIcon name={a.name} icon={a.icon} appKey={a.key} />
+              </span>
+              </>
+            )}
+            {o.file.draft ? (
+              <span className="start-home absolute z-1 top-2 left-2 py-px px-1.5 rounded-full bg-background text-[length:11px] text-muted-foreground">Draft</span>
+            ) : (
+              o.file.home && <span className="start-home absolute z-1 top-2 left-2 py-px px-1.5 rounded-full bg-background text-[length:11px] text-muted-foreground">Home</span>
             )}
           </span>
         </button>
-        <label className="start-pick absolute top-2 opacity-0 [transition:opacity_150ms_ease-out] [.start-grid[data-picking]_&]:opacity-100 left-2 w-5 h-5 grid place-items-center border border-muted-foreground rounded-full bg-background text-transparent cursor-pointer [&_input]:absolute [&_input]:inset-0 [&_input]:m-0 [&_input]:opacity-0 [&_input]:cursor-pointer [.start-item[data-selected]_&]:border-foreground [.start-item[data-selected]_&]:bg-foreground [.start-item[data-selected]_&]:text-background [&.start-pick]:no-hover:opacity-100" title={selected ? "Deselect" : "Select"}>
+        <label className="start-pick absolute z-1 top-2 opacity-0 [transition:opacity_150ms_ease-out] [.start-grid[data-picking]_&]:opacity-100 left-2 w-5 h-5 grid place-items-center border border-border rounded-full bg-background text-transparent cursor-pointer [&_input]:absolute [&_input]:inset-0 [&_input]:m-0 [&_input]:opacity-0 [&_input]:cursor-pointer [.start-item[data-selected]_&]:border-foreground [.start-item[data-selected]_&]:bg-foreground [.start-item[data-selected]_&]:text-background [&.start-pick]:no-hover:opacity-100" title={selected ? "Deselect" : "Select"}>
           <input
             type="checkbox"
             aria-label={`Select ${o.entry.name}`}
@@ -315,8 +381,10 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
           />
           <Icon name="tick-02" size={12} />
         </label>
+        {/* Pin, beside More, and shown only with it: a pinned card at rest has nothing on it, as the others. */}
+        <PinButton className="start-pin absolute z-1 top-2 right-10 opacity-0 focus-visible:opacity-100 [transition:opacity_150ms_ease-out] no-hover:opacity-100" pinned={pins.includes(o.file.key)} name={o.entry.name} onChange={(on) => setPinned(o.file.key, on)} />
         <IconButton
-          className="start-more [button&]:absolute top-2 [button&]:opacity-0 [button&]:[transition:opacity_150ms_ease-out] right-2 [button&]:bg-background no-hover:[button&]:opacity-100"
+          className="start-more [button&]:absolute [button&]:z-1 top-2 [button&]:opacity-0 [button&]:[transition:opacity_150ms_ease-out] right-2 [button&]:bg-background no-hover:[button&]:opacity-100"
           size="sm"
           icon="more-horizontal"
           label={`More for ${o.entry.name}`}
@@ -325,28 +393,18 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
           aria-expanded={menu?.file === o}
           onClick={(e) => setMenu(menu?.file === o ? null : { anchor: e.currentTarget, file: o })}
         />
-        {renaming?.address === address ? (
-          // Rename: the name, typed in place, on a sunken pill.
-          <input
-            className="start-rename min-w-0 h-5 py-0 px-2 [border:none] [outline:none] rounded-full bg-muted text-foreground [font-family:inherit] [font-weight:inherit] [font-style:inherit] leading-[inherit] text-ui text-center"
-            aria-label="Name"
-            autoFocus
-            maxLength={120}
-            value={renaming.name}
-            onChange={(e) => setRenaming({ address, name: e.target.value })}
-            onFocus={(e) => e.currentTarget.select()}
-            onBlur={rename}
-            onKeyDown={(e) => {
-              e.stopPropagation();
-              if (e.key === "Enter") e.currentTarget.blur();
-              if (e.key === "Escape") setRenaming(null);
-            }}
-          />
-        ) : (
-          <span className="start-card-name block py-0 px-1 overflow-hidden text-ellipsis whitespace-nowrap text-ui leading-[20px]">{o.entry.name}</span>
-        )}
-        <span className="start-card-meta block py-0 px-1 overflow-hidden text-ellipsis whitespace-nowrap text-caption text-muted-foreground">
-          {[o.file.draft ? "Draft" : o.entry.host, !o.file.draft && o.entry.folder, o.entry.shared && "Shared", o.entry.openedAt !== undefined && ago(o.entry.openedAt)].filter(Boolean).join(" · ")}
+        <span className="start-card-name block py-0 px-1 overflow-hidden text-ellipsis whitespace-nowrap text-ui leading-[20px]">{o.entry.name}</span>
+        {/* Where it is, as a small picture (the cloud, this device, another host: its name is the picture's label, and in
+           words too for another host, as all of those have one picture), then its folder and when it was opened here. */}
+        <span className="start-card-meta flex items-center justify-center gap-1 min-w-0 py-0 px-1 text-caption text-muted-foreground [&_svg]:flex-none">
+          {!o.file.draft && (
+            <span className="flex-none grid" role="img" aria-label={o.entry.host} title={o.entry.host}>
+              <HostIcon host={o.file.host} size={14} />
+            </span>
+          )}
+          <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">
+            {[o.file.draft && "Draft", !o.file.draft && o.file.host !== CLOUD && o.file.host !== DEVICE && o.entry.host, !o.file.draft && o.entry.folder, o.entry.shared && "Shared", o.entry.openedAt !== undefined && ago(o.entry.openedAt)].filter(Boolean).join(" · ")}
+          </span>
         </span>
       </li>
     );
@@ -375,38 +433,61 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
             Close tab
           </Link>
         </div>
-      ) : app?.startPage ? (
+      ) : app?.startPage && !needsAccount ? (
         <OwnStart id={id} app={app} />
       ) : (
         app && (
-          <div className="start @container w-full max-w-220 my-0 mx-auto pt-8 px-4 pb-[calc(32px_+_var(--safe-bottom))]" aria-label={app.name} role="region">
-            <header className="start-head [--icon:48px] flex items-center gap-3.5 [&_.icon-tile]:flex-none [&_.icon-tile]:rounded-[24%] [&_.icon-tile.monogram]:text-[length:22px] @max-[481px]:flex-wrap">
-              <AppIcon name={app.name} icon={app.icon} appKey={app.key} />
-              <div className="start-title flex-1 min-w-0 [&_h1]:mt-0.5 [&_h1]:mx-0 [&_h1]:mb-0 [&_h1]:text-[length:22px] [&_h1]:font-book [&_h1]:tracking-[-0.01em] @max-[481px]:basis-[calc(100%_-_var(--icon)_-_14px)]">
+          <div className="start @container relative w-full max-w-220 my-0 mx-auto pt-8 px-4 pb-[calc(32px_+_var(--safe-bottom))]" aria-label={app.name} role="region">
+            {/* The app as a store page heads one: its icon on a bordered tile, its name over one muted line (who it is
+               by, then what it is), and the page's button at the right end, level with them. */}
+            <header className="start-head [--icon:40px] flex items-center gap-4 @max-[481px]:flex-wrap">
+              <span className="start-icon flex-none grid place-items-center size-16 rounded-[18px] border border-border bg-background [&_.icon-tile.monogram]:text-[length:18px]">
+                <AppIcon name={app.name} icon={app.icon} appKey={app.key} />
+              </span>
+              <div className="start-title flex-1 min-w-0 [&_h1]:m-0 [&_h1]:text-[length:22px] [&_h1]:leading-[28px] [&_h1]:font-book [&_h1]:tracking-[-0.01em] @max-[481px]:basis-[calc(100%_-_80px)]">
                 <h1>{app.name}</h1>
-                {description && <p className="start-desc mt-1 mx-0 mb-0 text-muted-foreground text-ui leading-[1.45]">{description}</p>}
+                <p className="start-desc mt-0.5 mx-0 mb-0 text-muted-foreground text-ui leading-[1.45] line-clamp-1 @max-[481px]:line-clamp-2" title={description}>
+                  {[by, description].filter(Boolean).join(" · ")}
+                </p>
               </div>
-              {/* At the header's right end, as Home's tools are; on a phone or in a narrow side window, on a line of
-                 their own below the title. */}
-              <div className="start-actions flex flex-none gap-2 @max-[481px]:basis-full">
-                {!!own?.length && !app.remote && classesOf(app).length > 0 && (
-                  <Button className="secondary" disabled={busy} onClick={() => openOne(app)}>
-                    Open…
-                  </Button>
-                )}
-                <Button icon="add-01" disabled={busy} onClick={() => newOne(app)}>
-                  New file
+              {/* On a phone or in a narrow side window, on a line of its own below the title. */}
+              <div className="start-actions flex flex-none items-center gap-2 @max-[481px]:basis-full @max-[481px]:flex-row-reverse @max-[481px]:justify-end">
+                {/* The app's own menu, before the button, as a store page has it. */}
+                <IconButton icon="more-horizontal" label={`More for ${app.name}`} tip="More" aria-haspopup="menu" aria-expanded={!!appMenu} onClick={(e) => setAppMenu(appMenu ? null : e.currentTarget)} />
+                {/* One button: Open…, whose dialog has New in it. That dialog has hosts' files alone, so where new files go
+                   to this device (signed out, or an app with no files on hosts) it is New. Its place is kept till that is known. */}
+                <Button className={where ? undefined : "invisible"} disabled={busy} onClick={() => (needsAccount ? signIn(`/apps/${id}`) : where === DEVICE ? newOne(app) : openOne(app))}>
+                  {needsAccount ? "Sign in" : where === DEVICE ? "New" : "Open…"}
                 </Button>
               </div>
             </header>
+            {appMenu && (
+              <Menu label={app.name} anchor={appMenu} align="end" onClose={() => setAppMenu(null)}>
+                <MenuItem icon="information-circle" onClick={() => setInfo(true)}>
+                  App info
+                </MenuItem>
+                <AppFileItems app={app} onDownload={() => void downloadApp(app.id).catch((e: unknown) => setFailed(why(e)))} onFork={() => void add.fork(app).catch((e: unknown) => setFailed(why(e)))} />
+              </Menu>
+            )}
+            {info && (
+              <LazyPart>
+                <AppInfo
+                  app={app}
+                  onClose={() => setInfo(false)}
+                  onOpen={() => setInfo(false)}
+                  onFork={forkRefusal(app) ? undefined : () => (setInfo(false), void add.fork(app).catch((e: unknown) => setFailed(why(e))))}
+                  files={{ tree: infoFiles, onOpen: (f) => (setInfo(false), run(() => openHomeFile(f))), onNew: () => (setInfo(false), newOne(app)) }}
+                />
+              </LazyPart>
+            )}
             {failed && (
-              <p className={`${errorLine} [.popover.tab-tools_&]:m-1 [.popover.tab-tools_&]:rounded-sm [.popover.tab-tools_&]:text-danger [.popover.tab-tools_&]:bg-danger-soft start-error text-ui [&_p]:my-2 [&_p]:mx-0`} role="alert">
+              <p className={`${errorLine} start-error text-ui [&_p]:my-2 [&_p]:mx-0`} role="alert">
                 {failed}
               </p>
             )}
             {listError && (
               <div className="start-error text-ui [&_p]:my-2 [&_p]:mx-0" role="alert">
-                <p className={`${errorLine} [.popover.tab-tools_&]:m-1 [.popover.tab-tools_&]:rounded-sm [.popover.tab-tools_&]:text-danger [.popover.tab-tools_&]:bg-danger-soft`}>{own?.length ? "Some files aren't here: " : "Couldn't list the files: "}
+                <p className={errorLine}>{own?.length ? "Some files aren't here: " : "Couldn't list the files: "}
                   {listError}</p>
                 <button type="button" className={ghostButton} onClick={() => (askHostsAgain(), setRelist((n) => n + 1))}>
                   Try again
@@ -441,37 +522,28 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
                   {all.length > FILTER_FROM && <input type="search" className="start-filter w-[min(220px,50%)] h-7 text-ui" placeholder="Filter…" aria-label="Filter files" value={filter} onChange={(e) => setFilter(e.target.value)} />}
                 </div>
                 <ul className="start-grid list-none m-0 p-0 grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-[24px_16px]" aria-label="Files" data-picking={picked.size ? "" : undefined}>
-                  <li>
-                    <button type="button" className="start-card w-full h-auto block p-0 [border:none] rounded-xl [background:none] [&.start-card]:[button&]:text-foreground [font-family:inherit] [&.start-card]:[button&]:text-[length:inherit] [&.start-card]:[button&]:[font-weight:inherit] [font-style:inherit] leading-[inherit] text-center [outline:none] cursor-pointer disabled:opacity-60 disabled:cursor-default" disabled={busy} onClick={() => newOne(app)}>
-                      <span className="start-sheet relative aspect-[7/5] mb-2 pt-[11%] px-[19%] pb-0 flex overflow-hidden rounded-xl bg-muted [transition:background-color_150ms_ease-out] [.start-item:is(:hover,_:focus-within,_[data-menu])_&]:bg-hover [&.start-sheet]:[.start-item[data-selected]_&]:bg-accent-soft">
-                        {/* New: an empty page with a plus. */}
-                        <span className="start-page [--icon:16px] flex-1 min-w-0 flex flex-col gap-2 pt-3 px-3 pb-0 rounded-[var(--radius-md)_var(--radius-md)_0_0] bg-background text-left [transition:translate_250ms_cubic-bezier(0.22,1,0.36,1)] [button.start-card:hover:not(:disabled)_&]:[translate:0_-2px] [&_.icon-tile]:flex-none [&_.icon-tile]:rounded-[24%] motion-reduce:[transition:none]! start-new items-center justify-center pb-3 text-muted-foreground">
-                          <Icon name="add-01" size={20} />
-                        </span>
-                      </span>
-                      <span className="start-card-name block py-0 px-1 overflow-hidden text-ellipsis whitespace-nowrap text-ui leading-[20px]">New file</span>
-                      <span className="start-card-meta block py-0 px-1 overflow-hidden text-ellipsis whitespace-nowrap text-caption text-muted-foreground">{where === DEVICE ? "On this device" : `In ${hostLabel(where ?? DEVICE)}`}</span>
-                    </button>
-                  </li>
                   {shown.map((o) => card(app, o))}
                 </ul>
-                {all.length > 0 && shown.length === 0 && !waiting.length && <p className="start-empty mt-4 mx-0 mb-0 text-muted-foreground text-ui">Nothing matches.</p>}
+                <FileWidgets widgets={widgets} paused={false} onState={onPreview} />
+                {(needsAccount || (shown.length === 0 && !waiting.length)) && <p className="start-empty mt-4 mx-0 mb-0 text-muted-foreground text-ui">{needsAccount ? accountNeeded(app) : all.length ? "Nothing matches." : "No files yet."}</p>}
                 {chosen.length > 0 && (
-                  // The selection's bar: how many, and what happens to them together. It floats over the foot of the
-                  // page.
-                  <div className="start-bar sticky bottom-4 w-fit mt-6 mx-auto mb-0 flex items-center gap-1 py-1.5 pr-2 pl-4 border border-border rounded-full bg-background text-ui" role="toolbar" aria-label="Selected files">
-                    <span className="start-bar-count mr-2 text-muted-foreground whitespace-nowrap">{chosen.length} selected</span>
-                    <Button ghost icon="folder-01" aria-haspopup="menu" onClick={(e) => setMenu(menu && !menu.file ? null : { anchor: e.currentTarget })}>
-                      Move
-                    </Button>
-                    <Button ghost icon="delete-02" onClick={() => setDeleting(chosen)}>
-                      Delete
-                    </Button>
-                    <Button ghost onClick={() => setPicked(new Set())}>
-                      Clear
-                    </Button>
-                  </div>
+                  // The selection's bar, as Home's is (components/SelectBar.tsx): over the picked cards, how many, a
+                  // hairline, and what happens to them together.
+                  <SelectBar ids={chosen.map((o) => o.entry.address)} find={(address) => pane.current?.querySelector(`[${WIDGET_SLOT}="${CSS.escape(address)}"]`) ?? null}>
+                    <span className={selectCount} role="status">
+                      {chosen.length} selected
+                    </span>
+                    <span className={selectLine} />
+                    <button type="button" className={selectAct} aria-label="Move" aria-haspopup="menu" onClick={(e) => setMenu(menu && !menu.file ? null : { anchor: e.currentTarget })}>
+                      <Icon name="folder-01" />
+                      <span>Move</span>
+                    </button>
+                    <IconButton label="Delete" tip="Delete" icon="delete-02" className="danger" onClick={() => setDeleting(chosen)} />
+                    <span className={selectLine} />
+                    <IconButton label="Deselect" tip="Deselect" icon="cancel-01" onClick={() => setPicked(new Set())} />
+                  </SelectBar>
                 )}
+                {renaming && <RenameDialog name={renaming.entry.name} onClose={() => setRenaming(null)} onRename={(name) => act(change(renaming, "rename", { name }))} />}
                 {menu?.file && (
                   <Menu label={menu.file.entry.name} anchor={menu.anchor} align="end" onClose={() => setMenu(null)}>
                     {menu.file.file.draft && menu.file.file.liveWorker && (
@@ -479,7 +551,7 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
                         icon="folder-01"
                         onClick={() => {
                           const target = menu.file!;
-                          act(saveFile(app, target.file.liveWorker!, { name: target.entry.name !== "Untitled" ? target.entry.name : app.name }));
+                          act(saveFile(app, target.file.liveWorker!, { name: target.entry.name !== "Untitled" ? savedName(target.file) : app.name }));
                         }}
                       >
                         Save to Drive…
@@ -488,9 +560,11 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
                     <MenuItem icon="share-03" onClick={() => act(change(menu.file!, "share"))}>
                       Share
                     </MenuItem>
-                    <MenuItem icon="pencil-edit-02" onClick={() => setRenaming({ address: menu.file!.entry.address, name: menu.file!.entry.name })}>
-                      Rename
-                    </MenuItem>
+                    {canRename(menu.file.file) && (
+                      <MenuItem icon="pencil-edit-02" onClick={() => setRenaming(menu.file!)}>
+                        Rename
+                      </MenuItem>
+                    )}
                     <MenuSub icon="folder-01" label="Move to folder">
                       {places((folder) => act(change(menu.file!, "move", { folder })), menu.file.file.draft ? undefined : menu.file.entry.folder)}
                     </MenuSub>

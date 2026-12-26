@@ -124,7 +124,8 @@ now; `ALTO_AUTO_UPDATE=0` turns the background one off. A release is signed wher
 (`scripts/site.mjs`), signs it in a step of its own with the `ALTO_CLI_RELEASE_KEY` secret (an Ed25519 private key, PEM), and copies it
 into the built site. The CLI installs only a release one of the public keys
 pinned in `src/release.ts` signed, over the package's exact bytes, its name, version, stamp and release build (its
-commit's time), never an older one. A CLI from before the key was pinned there doesn't update itself: install
+commit's time), never an older one. One key is pinned so far, the one that signs every release; a backup can be added
+(`docs/release-keys.md`: how, and what to do when the first is lost or leaked). A CLI from before the key was pinned there doesn't update itself: install
 again with the line above.
 
 ## The Board module

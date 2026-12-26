@@ -7,6 +7,7 @@
 // tips off.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { pickedApp, useAssistant } from "../lib/assistant";
 import { setHomeView } from "../lib/home-view";
 import { AltoFace } from "./AltoFace";
 import { Icon } from "./Icon";
@@ -252,11 +253,15 @@ export const useTipsLeft = () =>
 export function Tips({ on, onShows }: { on: boolean; onShows?: (what: TipShows) => void }) {
   // A phone that turns, or a window made narrow, has the person elsewhere.
   const narrow = useIsMobile();
-  const list = useMemo(() => tips(matchMedia("(pointer: coarse)").matches, narrow), [narrow]);
-  const [top, setTop] = useState(0);
+  // Ask Alto's is about its face, which an assistant of the person's own replaces.
+  const own = !!pickedApp(useAssistant());
+  const list = useMemo(() => tips(matchMedia("(pointer: coarse)").matches, narrow).filter((t) => !own || t.title !== "Ask Alto"), [narrow, own]);
+  const [gone, setTop] = useState(0);
   const pile = useRef<HTMLButtonElement>(null);
   const ring = useRef<HTMLSpanElement>(null);
   const n = list.length;
+  // The last, where the list got shorter meanwhile.
+  const top = Math.min(gone, n - 1);
   const tip = list[top]!;
   // Before paint, and before the pile is placed again: what Home puts up is there to point at from the first frame.
   const shows = on ? tip.shows : undefined;

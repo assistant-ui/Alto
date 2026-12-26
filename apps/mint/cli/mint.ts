@@ -2,7 +2,8 @@
 // mint: your own app store, from a terminal (apps/mint, workers/cloud/mint.ts).
 //
 //   mint login                         sign in to Alto (a device login: a link and a code to approve)
-//   mint store [<name>]                your store; with a name, make it (one each; the name can't change later)
+//   mint store [<name>]                your store; with a name, make it. The name is your Alto handle, and your page is
+//                                      <name>.alto.town: a new name changes your handle, at most once in 30 days
 //   mint deploy [<dir|file>] [--app <name>] [--note "<text>"] [--store <name>]
 //                                      deploy a build: a .wbn, a folder's dist/app.wbn, or a built folder
 //                                      (its dist/, else itself), packed here. Prints its link, which opens it in Alto.
@@ -16,6 +17,9 @@
 //   mint unlist <app>                  take it off your store's catalog and empty its feed: nobody new gets it, and
 //                                      installed copies keep the build they run (its DID document stays)
 //   mint relist <app>                  offer it again, at production
+//   mint takedown|restore <name>[/<app>]
+//                                      Alto's team only: take a person's name or app (or a DID) off alto.town, or put it
+//                                      back. Its DID document goes too, so installed copies stop within minutes
 //   mint sign <file.wbn|dir> [--out <file.wbn>]
 //                                      sign an app you hold a key for here, as it is: the app its manifest's alto.did
 //                                      names. Writes the signed .wbn (<name>.signed.wbn) and prints the App Store upload's proof for it (5 minutes);
@@ -32,6 +36,8 @@
 //   mint key sign-move <old did> <new did>
 //                                      the old DID's proof for its move (scripts/did-move-proof.mjs signs one with a key file);
 //                                      for a did:key, the move op it moves by (identity.ts MoveOp)
+//   mint key rotate <did>               a new P-384 key beside the one Mint holds, the private half never leaving it: list
+//                                      it in the DID document beside the old one, and Mint signs with it from then on
 //   mint key remove <did>               Mint forgets it
 //   mint key share|unshare <did> <@handle>
 //                                      who else may sign with it (not manage it)
@@ -70,6 +76,7 @@ const USAGE = `usage:
   mint rollback <app>                production goes back to the build before
   mint unlist <app>                  off your catalog, its feed empty; installed copies keep their build
   mint relist <app>                  offer it again
+  mint takedown|restore <name>[/<app>]   Alto's team only: a name or an app off alto.town, or back
   mint sign <file.wbn|dir> [--out <file.wbn>]
                                      sign an app whose key Mint holds, as it is (its manifest's alto.did)
   mint key add <did> --key <file.pem>    Mint holds the app's key; you own it
@@ -79,6 +86,8 @@ const USAGE = `usage:
                                          the DID document
   mint key carry <old did> <new did>    the old DID's key, for the DID it moves to
   mint key sign-move <old did> <new did> the old DID's move proof, signed with the key Mint holds
+  mint key rotate <did>                  a new key beside the one Mint holds: list it in the DID document, and
+                                         Mint signs with it from then on
   mint key remove <did>
   mint key share|unshare <did> <@handle> who else may sign with it
 add --json for the cloud's answer as it is`;
@@ -90,6 +99,12 @@ add --json for the cloud's answer as it is`;
 function ownCode(): string {
   const self = fileURLToPath(import.meta.url);
   return self.endsWith("/apps/mint/cli/mint.ts") ? self.slice(0, -"/apps/mint/cli/mint.ts".length) : self;
+}
+
+/** What runs this command: the installed one's name, or from the repository, this file. */
+function mintCommand(): string {
+  const self = fileURLToPath(import.meta.url);
+  return self.endsWith(".ts") ? `node ${relative(process.cwd(), self)}` : "mint";
 }
 
 function die(message: string, code = 1): never {
@@ -127,7 +142,7 @@ async function signedIn(method: string, to: string): Promise<Record<string, stri
   try {
     return await mintHeaders(HOST, method, to);
   } catch (e) {
-    if (e instanceof SignedOut) die(`Not signed in to Alto. Run: mint login`, 2);
+    if (e instanceof SignedOut) die(`Not signed in to Alto. Sign in first: ${mintCommand()} login`, 2);
     throw e;
   }
 }
@@ -207,7 +222,7 @@ async function main() {
       return;
     case "store": {
       const answer = args[0] ? await call("create-store", { store: args[0] }) : await call("store");
-      return out(answer, () => say(answer.store ? `Your store: ${answer.store.slug}. Its catalog: ${answer.store.catalog}` : "You have no store yet: mint store <name>, or mint deploy --store <name>."));
+      return out(answer, () => say(answer.store ? `Your store: ${answer.store.slug}. What it offers: ${answer.store.catalog}` : "You have no store yet: mint store <name>, or mint deploy --store <name>."));
     }
     case "deploy": {
       const { bytes, from, folder } = buildAt(args[0] ?? ".");
@@ -268,13 +283,19 @@ async function main() {
         ),
       );
     }
+    case "takedown":
+    case "restore": {
+      if (!args[0]) die(USAGE, 2);
+      const answer = await call(command, { what: args[0] });
+      return out(answer, () => say(answer.down ? `${args[0]} is down: its pages, DID documents and feeds are gone within a minute, and nothing new is published there. Put it back: mint restore ${args[0]}` : `${args[0]} is back.`));
+    }
     case "sign": {
       const { bytes, from, folder } = buildAt(args[0] ?? ".");
       let signed: MintSigned;
       try {
         signed = await signWithMint(bytes, HOST);
       } catch (e) {
-        if (e instanceof SignedOut) die(`Not signed in to Alto. Run: mint login`, 2);
+        if (e instanceof SignedOut) die(`Not signed in to Alto. Sign in first: ${mintCommand()} login`, 2);
         if (e instanceof MintRefused || e instanceof MintUnreachable) die(e.message);
         throw e;
       }
@@ -324,6 +345,13 @@ async function main() {
           say(`Mint made a key for ${did}: ${answer.key}`);
           say(`It signs once ${did}'s DID document lists it, in verificationMethod and assertionMethod:`);
           say(JSON.stringify({ id: `${did}#mint`, type: "Multikey", controller: did, publicKeyMultibase: answer.key }, null, 2));
+        });
+      }
+      if (sub === "rotate") {
+        const answer = await call("key-rotate", { did });
+        return out(answer, () => {
+          say(`Mint's new key for ${did}: ${answer.key}`);
+          say("Add it to the DID document, in verificationMethod and assertionMethod, beside the old one: Mint signs with it from then on.");
         });
       }
       if (sub === "carry") {

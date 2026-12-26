@@ -1,0 +1,30 @@
+diff --git a/dist/_chunks/core.mjs b/dist/_chunks/core.mjs
+index f405e8ca5955cfc0c12becd21d6e01fe5bd6e22d..e64ead3616822cd17a1c84bd77a44d6ddac8133e 100644
+--- a/dist/_chunks/core.mjs
++++ b/dist/_chunks/core.mjs
+@@ -7140,10 +7140,10 @@ var Session = class {
+ 				let how = {
+ 					read: true,
+ 					write: true,
+-					append: false
++					append: (flags & O_APPEND) !== 0
+ 				};
+ 				try {
+-					file = await this.#open(f, state, this.#need("create")(path, mode & 4095), false);
++					file = await this.#open(f, state, this.#need("create")(path, mode & 4095, { append: how.append }), false);
+ 				} catch (e) {
+ 					if (flags & O_EXCL || e?.code !== "EEXIST") throw e;
+ 					const a = await fs.getattr(path);
+diff --git a/dist/_chunks/index.d.mts b/dist/_chunks/index.d.mts
+index dd085ad09733ddaf0a78fbfff00cf552ae870ff0..624f974e0de2c8a6c4ab06c2bcf0b0adac0ebbeb 100644
+--- a/dist/_chunks/index.d.mts
++++ b/dist/_chunks/index.d.mts
+@@ -3835,7 +3835,7 @@ export interface Fs {
+   /** Open a regular file. */
+   open(path: string, flags: FsOpenFlags): MaybePromise<FsFile>;
+   /** Create a regular file (EEXIST if the name exists) and return it open for reading and writing. */
+-  create?(path: string, mode: number): MaybePromise<FsFile>;
++  create?(path: string, mode: number, flags: { append: boolean }): MaybePromise<FsFile>;
+   mkdir?(path: string, mode: number): MaybePromise<void>;
+   symlink?(path: string, target: string): MaybePromise<void>;
+   readlink?(path: string): MaybePromise<string>;

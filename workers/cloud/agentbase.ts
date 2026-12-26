@@ -32,11 +32,30 @@
 //
 // A host's session ends in Alto when the host says its agent ended.
 //
-// The socket carries JSON { t, … }. From the host: hello { version, platform, providers, folders, sessions },
-// session.state { id, state, conversation?, error? }, and the ping `{"t":"ping"}`, which the runtime answers
-// `{"t":"pong"}` without waking the object. To the host: session.start { id, provider, folder?, prompt? } and
-// session.stop { id }. A start or stop waits in `pending` until the host says the session's state, and goes again
-// on its next hello: a socket can die without either side noticing for a while.
+// The socket carries JSON { t, … }. From the host: hello { version, platform, providers, folders, sessions, confirms?, devices?, added?, asksNew?, choices?, runs?, asks? },
+// session.state { id, state, conversation?, error?, waitsUntil?, why? }, and the ping `{"t":"ping"}`, which the runtime answers
+// `{"t":"pong"}` without waking the object; and session.turn { id, turn, at, status }, a turn its agent ended, which the
+// file that started the session hears (AgentSession.turnEnded), answered turn.ack { id, turn } once that file's runner has
+// it, or nobody is to: until then the host says it again on each connect. To the host: session.start { id, provider, folder?, prompt?,
+// model?, effort?, signature?, confirmation? }, session.stop { id } and device { key, passkey? }, a browser its person may add there. The signature is the person's device's, over the rest of the start (the
+// dashboard's device-key.ts): it goes on as it came, and the host alone checks it, against the devices trusted there
+// (hello's `devices`, their codes; none from a host that takes unsigned starts). A start or stop waits in `pending`
+// until the host says the session's state, and goes again on its next hello: a socket can die without either side
+// noticing for a while.
+//
+// What a person sends an agent that runs on a host that `signs` (a message, a stop, a file they open) is a command,
+// signed by their browser (the dashboard's agent-commands.ts) and checked by the computer alone (harness-launcher's
+// commands.ts): session.command { id, command, event, data, signature }, where `command` is the page's name for it.
+// This object keeps each until the computer answered for good, sends it again on each hello until then, and shows its
+// answer: session.command { id, command, state: received | waits | refused, why?, missing?, value? }. It can hold one
+// back or show an answer nobody gave, and no more: it can't make, change or repeat one.
+//
+// A start that waits on a server may also be answered in the person's Alto for Mac, by that app's own approval key, which
+// they put on the server's list by its code (harness-launcher's approval.ts). The app's main process alone asks for this
+// (approvals, answer, takeBack), never a page. This object passes on, and can make none of it: to the host, approver
+// { key, name }, which counts for nothing until its code is typed there, session.answer { id, answer, signature } and
+// session.take-back { id, writer, signature }; from it, session.question { id, question? }, approver.check { check? } and
+// session.answered { id, what, counted }.
 //
 // The owner's pages may watch the host too (GET /agents/hosts/<id>/watch, agent-sessions-routes.ts): a socket tagged
 // "watch" that only hears `{"t":"changed"}` each time a session's state here changes (an ended one once Alto ended it),
@@ -50,10 +69,12 @@ import { cleanText } from "../dashboard/src/lib/shown-name";
 import { log, platformKeys, type Env } from "./worker";
 import { FILE_TOKEN_TYPE, signPlatformJwt } from "./token";
 import { OAUTH } from "./oauth";
-import { SESSION_APP } from "./agent-sessions";
+import { HOSTS_CLOSED, PROVIDER_NAMES, SESSION_APP, appsOn, cantStart, isChoice, isProvider, startAsSent, type EndedWhy, type HostStart } from "./agent-sessions";
 import { DISCORD_REQUIRED } from "./discord";
-import { AGENTBASE_CLIENT } from "./session-core";
+import { AGENTBASE_CLIENT, type SessionCore, type Turn } from "./session-core";
 import type { Role } from "../dashboard/src/lib/live-workers/model";
+import { UNCONFIRMED_OWNER } from "./auth";
+import type { MembershipNow } from "./oauth-routes";
 
 export const HOST_ID = /^ah_[A-Za-z0-9_-]{22}$/;
 /** A page's watch of a host: the tag of its socket, the URL only agent-sessions-routes.ts asks for, and the header naming its owner. */
@@ -63,6 +84,8 @@ export const WATCH_OWNER = "x-alto-watch-owner";
 const SESSION_ID = /^as_[A-Za-z0-9_-]{22}$/;
 /** A host is online while its socket is open and it was heard from within this long (its pings come every 30 s). */
 const ONLINE_MS = 60_000;
+/** A host whose connection closed is offline once it stayed away this long. */
+const AWAY_MS = 30_000;
 /** The socket close code that tells the daemon the host is gone: it stops dialing. */
 const REVOKED = 4401;
 /** Sessions a host keeps; the oldest ended ones go first. */
@@ -73,29 +96,90 @@ const TRACE_MAX_BYTES = 64 * 1024 * 1024;
 const CHUNK_MAX_BYTES = 8 * 1024 * 1024;
 /** What one read of a trace returns, at most (it says `more`). */
 const READ_MAX_BYTES = 2 * 1024 * 1024;
-const PROVIDERS = ["claude"] as const;
 /** A prompt, at most (characters). */
 const PROMPT_MAX = 32_000;
+/** A start's signature, at most (characters of JSON): one is about 600. */
+const SIGNATURE_MAX = 4096;
 /** A host token lasts this long from the rotation that made it (or the host's sign-in). */
 const TOKEN_LIFE_MS = 30 * 24 * 60 * 60_000;
 
 export type HostState = "starting" | "working" | "idle" | "stopped" | "ended" | "error";
+const TURN_STATUS: readonly Turn["status"][] = ["completed", "failed", "interrupted"];
 const STATES: readonly HostState[] = ["starting", "working", "idle", "stopped", "ended", "error"];
 export interface HostSession {
   id: string;
   provider: string;
   folder?: string;
+  /** What it was started on; none: the agent's own choice. */
+  model?: string;
+  effort?: string;
   state: HostState;
   conversation?: string;
   error?: string;
+  /** Its agent's usage limit stopped it: until when its messages wait there (ms). */
+  waitsUntil?: number;
+  /** The key of the browser that a yes on a server lets write to it, beside those on the server's list. */
+  writer?: string;
   at: number;
 }
+/**
+ * A device on a host's list: `starts` "confirmed" when each of its starts is confirmed on it with its passkey (`code`:
+ * the device's with that), "alone" when its signature is enough, "asks" when the host asks its person about each.
+ */
+export interface AddedDevice {
+  kid: string;
+  starts: "asks" | "confirmed" | "alone";
+  code?: string;
+}
+const STARTS: readonly unknown[] = ["asks", "confirmed", "alone"];
+const addedOf = (list: unknown): AddedDevice[] | undefined =>
+  Array.isArray(list)
+    ? list.slice(0, 256).flatMap((d: Record<string, unknown> | null) => {
+        const [kid, code] = [str(d?.kid, 32), str(d?.code, 32)];
+        return kid && STARTS.includes(d?.starts) ? [{ kid, starts: d!.starts as AddedDevice["starts"], ...(code ? { code } : {}) }] : [];
+      })
+    : undefined;
+/** A browser of the person's, and the passkey it confirms starts with: each host is told, so that the code typed there finds them. */
+export interface NewDevice {
+  key: string;
+  passkey?: string;
+}
+/** A start that its host hasn't said a state for after this long waits for its person there. */
+const ASKS_AFTER_MS = 3_000;
+/** How many of them a host is told on each connect: the last ones. */
+const DEVICES_KEPT = 10;
+/** A P-384 or P-256 public key as its raw point, in base64url; the host checks the rest. */
+export const deviceOf = (body: Record<string, unknown> | null): NewDevice | undefined => {
+  const isKey = (key: unknown, chars: number): key is string => typeof key === "string" && key.length === chars && /^[A-Za-z0-9_-]+$/.test(key);
+  if (!body || !isKey(body.key, 130) || (body.passkey !== undefined && !isKey(body.passkey, 87))) return undefined;
+  return { key: body.key, ...(body.passkey !== undefined ? { passkey: body.passkey as string } : {}) };
+};
 export interface Hello {
   version?: string;
   platform?: string;
   providers?: { kind: string; installed: boolean; version?: string }[];
   folders?: string[];
+  /** Each start waits there until the person says yes in Alto's app on it (harness-sdk's apps/alto-desktop, daemon/gate.ts). */
+  confirms?: true;
+  /** Where it asks, when not in Alto's app: in Agentbase's, or in a terminal (`alto-launcher starts`). */
+  asks?: "terminal" | "agentbase";
+  /** The codes of the devices it starts agents for; none: it takes unsigned starts. */
+  devices?: string[];
+  /** What a start of each of `devices` needs; a host that says it knows confirmations (session.start's `confirmation`). */
+  added?: AddedDevice[];
+  /** A start signed by a device that isn't among `devices` waits there for the person's yes; else it refuses it unasked. */
+  asksNew?: true;
+  /** The codes of the approval keys on a server's list: those apps may answer a start that waits there. */
+  approvers?: string[];
+  /** What a person sends an agent goes there signed, and it takes nothing else in their name. */
+  signs?: true;
+  /** It starts an agent on the model and effort asked for. One from before would leave them out unsaid, so it is never sent any. */
+  choices?: true;
+  /** The agents it starts, by provider; none: Claude Code alone. alto-launcher lists only what is installed, here and in `providers`. */
+  runs?: string[];
 }
+/** `waits`: its start waits there for the person's yes: the host asks for one, and hasn't said a state yet. */
+export type HostSessionView = HostSession & { waits?: true };
 export interface HostView {
   id: string;
   name: string;
@@ -103,12 +187,58 @@ export interface HostView {
   online: boolean;
   lastSeen?: number;
   hello?: Hello;
-  sessions: HostSession[];
+  sessions: HostSessionView[];
   at: number;
 }
 /** `previousHash`: the token the last rotation replaced, good until the next. `tokenAt`: that rotation (else `at`). */
 type HostRecord = { id: string; owner: string; name: string; platform: string; tokenHash: string; previousHash?: string; tokenAt?: number; at: number };
-type Pending = { t: "session.start"; id: string; provider: string; folder?: string; prompt?: string } | { t: "session.stop"; id: string };
+/** A person's signed command for an agent, as the page sent it, and what the computer answered. */
+export interface SessionCommand {
+  command: string;
+  event: string;
+  /** What was signed, until the computer answered for good. */
+  data?: unknown;
+  signature?: unknown;
+  at: number;
+  answer?: CommandAnswer;
+}
+export type CommandAnswer = { state: "received" } | { state: "waits"; missing: number[] } | { state: "refused"; why: { code: string; text: string }; value?: string };
+/** An approval key, as the app that has it said it, and how many are kept. */
+export interface ApproverKey {
+  key: string;
+  name: string;
+}
+const APPROVERS_KEPT = 4;
+export const APPROVER_KEY = /^[A-Za-z0-9_-]{130}$/;
+/** What an approving app reads of a server: the starts it may answer, and the key that is being added there. Its own checks decide about each. */
+export interface Approvals {
+  questions: { id: string; question: unknown }[];
+  check?: unknown;
+}
+/** A server asks about five starts at a time. */
+const QUESTIONS_KEPT = 5;
+const CHECK_MS = 10 * 60_000;
+/** How long the app waits for the server's word on an answer. */
+const ANSWERED_MS = 10_000;
+/** How many of a session's commands are kept, and how large one may be. */
+const COMMANDS_KEPT = 200;
+const COMMANDS_MAX = 1_500_000;
+/** A message at its longest, each of its characters escaped (\u0001), with its signature. */
+export const COMMAND_MAX = 200_000;
+const answerOf = (m: Record<string, unknown>): CommandAnswer | undefined => {
+  if (m.state === "received") return { state: "received" };
+  if (m.state === "waits") return { state: "waits", missing: Array.isArray(m.missing) ? m.missing.filter((n): n is number => Number.isSafeInteger(n)).slice(0, 50) : [] };
+  const why = m.why as { code?: unknown; text?: unknown } | undefined;
+  const value = str(m.value, 100);
+  if (m.state === "refused") return { state: "refused", why: { code: str(why?.code, 40) ?? "unknown", text: str(why?.text, 300) ?? "" }, ...(value ? { value } : {}) };
+  return undefined;
+};
+/** Who asked for a start, for the host alone to check: the device's signature, and the person's confirmation on it. */
+interface Proof {
+  signature?: unknown;
+  confirmation?: unknown;
+}
+type Pending = ({ t: "session.start"; id: string } & Proof & HostStart) | { t: "session.stop"; id: string };
 
 /** A host token: `<host id>.<secret>`; the host keeps the secret's hash. */
 const parseToken = (request: Request) => {
@@ -149,8 +279,16 @@ export class AgentbaseHost extends DurableObject<Env> {
     const pong = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0;
     return Math.max(pong, this.#kv.get<number>("seen") ?? 0);
   }
-  #online() {
+  /** Its daemon can be told something now. */
+  #connected() {
     return !!this.#socket() && (this.#lastSeen() ?? 0) > Date.now() - ONLINE_MS;
+  }
+  /** As people and apps are told: a connection that dropped a moment ago doesn't count as away. */
+  #online() {
+    if (this.#socket()) return this.#connected();
+    // A deploy cuts the connection and says nothing here, and the pings' times go with it: found so, it is away from now
+    // on, as nothing says how long it was quiet before. One never connected is offline.
+    return (this.#kv.get<number>("away") ?? (this.#kv.get("seen") === undefined ? 0 : this.#left(Date.now()))) > Date.now() - AWAY_MS;
   }
 
   /** A new host (ShellEntry, on the owner's device login). False when the id is taken. */
@@ -190,6 +328,8 @@ export class AgentbaseHost extends DurableObject<Env> {
     if (!h || h.owner !== owner) return null;
     const hello = this.#kv.get<Hello>("hello");
     const seen = this.#lastSeen();
+    // A host that asks its person first says nothing of a start until they answered.
+    const waiting = new Set(hello?.confirms ? this.#pending().flatMap((p) => (p.t === "session.start" ? [p.id] : [])) : []);
     return {
       id: h.id,
       name: h.name,
@@ -197,40 +337,126 @@ export class AgentbaseHost extends DurableObject<Env> {
       online: this.#online(),
       ...(seen ? { lastSeen: seen } : {}),
       ...(hello ? { hello } : {}),
-      sessions: Object.values(this.#sessions()).sort((a, b) => b.at - a.at),
+      sessions: Object.values(this.#sessions())
+        .sort((a, b) => b.at - a.at)
+        // one that needs no yes there says its state within moments: until then it only starts
+        .map((s) => (waiting.has(s.id) && Date.now() - s.at > ASKS_AFTER_MS ? { ...s, waits: true as const } : s)),
       at: h.at,
     };
   }
 
   /** Starts a session's agent on this host: only its owner's, only while it is online. */
-  start(owner: string, s: { id: string; provider: string; folder?: string; prompt?: string }): { ok: true } | { error: string; message: string; status: number } {
+  start(owner: string, s: { id: string } & Proof & HostStart): { ok: true } | { error: string; message: string; status: number } {
     const h = this.#host();
     if (!h || h.owner !== owner) return { error: "no-host", message: "No such host.", status: 404 };
-    if (!this.#online()) return { error: "host-offline", message: `${h.name} is offline: open Agentbase on it.`, status: 409 };
+    if (!this.#connected()) return { error: "host-offline", message: `${h.name} isn't connected right now. Try again in a moment, or open ${appsOn({ hello: this.#kv.get<Hello>("hello") })} on it.`, status: 409 };
+    const why = cantStart({ name: h.name, hello: this.#kv.get<Hello>("hello") }, s);
+    if (why) return { error: "cant-start", message: why, status: 409 };
     const sessions = this.#sessions();
-    sessions[s.id] = { id: s.id, provider: s.provider, ...(s.folder ? { folder: s.folder } : {}), state: "starting", at: Date.now() };
+    sessions[s.id] = { id: s.id, provider: s.provider, ...(s.folder ? { folder: s.folder } : {}), ...(s.model ? { model: s.model } : {}), ...(s.effort ? { effort: s.effort } : {}), state: "starting", at: Date.now() };
     this.#keepSessions(sessions);
     this.#ask({ t: "session.start", ...s });
     return { ok: true };
   }
 
+  /** Tells the host of a browser that its person may add there: now, and on its next connects. It adds nothing. */
+  device(owner: string, d: NewDevice): boolean {
+    const h = this.#host();
+    if (!h || h.owner !== owner) return false;
+    const kept = [...this.#devices().filter((one) => one.key !== d.key || (one.passkey && one.passkey !== d.passkey)), d].slice(-DEVICES_KEPT);
+    this.#kv.put("devices", kept);
+    const ws = this.#socket();
+    if (ws) this.#send(ws, { t: "device", ...d });
+    return true;
+  }
+  #devices(): NewDevice[] {
+    return this.#kv.get<NewDevice[]>("devices") ?? [];
+  }
+  /** Who may answer a question of this host, from the app that has the key: passed on, and again at each hello. */
+  offerApprover(owner: string, one: ApproverKey): boolean {
+    const h = this.#host();
+    if (!h || h.owner !== owner) return false;
+    this.#kv.put("approvers", [...(this.#kv.get<ApproverKey[]>("approvers") ?? []).filter((a) => a.key !== one.key), one].slice(-APPROVERS_KEPT));
+    const ws = this.#socket();
+    if (ws) this.#send(ws, { t: "approver", ...one });
+    return true;
+  }
+  #questions() {
+    return this.#kv.get<Record<string, unknown>>("questions") ?? {};
+  }
+  approvals(owner: string): Approvals | null {
+    const h = this.#host();
+    if (!h || h.owner !== owner) return null;
+    const check = this.#kv.get<{ check: unknown; at: number }>("check");
+    return { questions: this.#connected() ? Object.entries(this.#questions()).map(([id, question]) => ({ id, question })) : [], ...(check && check.at > Date.now() - CHECK_MS ? { check: check.check } : {}) };
+  }
+  /** Who waits for the host's word on an answer, or on what was taken back. */
+  #answered = new Map<string, (counted: boolean) => void>();
+  /** Passes an approving app's word on: whether the host counted it, or undefined when it didn't say. */
+  async approve(owner: string, id: string, m: { answer: "start" | "no"; signature: unknown } | { writer: string; signature: unknown }): Promise<boolean | undefined> {
+    const h = this.#host();
+    const ws = this.#socket();
+    if (!h || h.owner !== owner || !Object.hasOwn(this.#sessions(), id)) return false;
+    if (!ws || !this.#connected()) return undefined;
+    const what = "answer" in m ? "answer" : "take-back";
+    const key = `${what} ${id}`;
+    this.#send(ws, { t: `session.${what}`, id, ...m });
+    return new Promise<boolean | undefined>((done) => {
+      const timer = setTimeout(() => (this.#answered.delete(key), done(undefined)), ANSWERED_MS);
+      this.#answered.set(key, (counted) => (clearTimeout(timer), this.#answered.delete(key), done(counted)));
+    });
+  }
+
+  /** A session's commands, oldest first. */
+  commands(id: string): SessionCommand[] {
+    return this.#kv.get<SessionCommand[]>(`commands:${id}`) ?? [];
+  }
+  #command(ws: WebSocket, id: string, { command, event, data, signature }: SessionCommand) {
+    this.#send(ws, { t: "session.command", id, command, event, data, signature });
+  }
+  #commandAll(ws: WebSocket, id: string) {
+    if (this.#sessions()[id]?.state !== "starting") for (const c of this.commands(id)) if (!c.answer || c.answer.state === "waits") this.#command(ws, id, c);
+  }
+  /** Takes a command for a session's agent and passes it on: now, once the agent has started, or on the host's next connect. The same one again goes again. */
+  command(owner: string, id: string, c: Pick<SessionCommand, "command" | "event" | "data" | "signature">): boolean | "full" {
+    const h = this.#host();
+    if (!h || h.owner !== owner || !Object.hasOwn(this.#sessions(), id)) return false;
+    const all = this.commands(id);
+    const had = all.find((one) => one.command === c.command);
+    // Sent again after a refusal, such as one that waits for a missing one: asked again, and answered as the computer has it.
+    const one: SessionCommand = { ...c, at: had?.at ?? Date.now(), ...(had?.answer ? { answer: had.answer } : {}) };
+    const kept = (had ? all.map((o) => (o === had ? one : o)) : [...all, one]).slice(-COMMANDS_KEPT);
+    if (new TextEncoder().encode(JSON.stringify(kept)).length > COMMANDS_MAX) return "full";
+    this.#kv.put(`commands:${id}`, kept);
+    const ws = this.#socket();
+    if (ws && this.#sessions()[id]!.state !== "starting") this.#command(ws, id, one);
+    return true;
+  }
+  commandsFor(owner: string, id: string): { command: string; event: string; at: number; answer?: CommandAnswer }[] | null {
+    const h = this.#host();
+    if (!h || h.owner !== owner || !Object.hasOwn(this.#sessions(), id)) return null;
+    return this.commands(id).map(({ command, event, at, answer }) => ({ command, event, at, ...(answer ? { answer } : {}) }));
+  }
+
   /**
    * Stops a session's agent: now, or on the host's next connect. A start the host hasn't said a state for yet goes
    * first, so its next connect never starts the agent; the stop still goes, for a start that reached it meanwhile (a
-   * host that never started it answers that it ended).
+   * host that never started it answers that it ended). The session is no longer this host's: what it says of it later
+   * ends nothing, as the person may have put it back from Trash by then.
    */
   stop(owner: string, id: string): boolean {
     const h = this.#host();
     const sessions = this.#sessions();
     const s = sessions[id];
     if (!h || h.owner !== owner || !s) return false;
-    const pending = this.#pending();
-    if (pending.some((p) => p.t === "session.start" && p.id === id)) {
-      this.#kv.put("pending", pending.filter((p) => !(p.t === "session.start" && p.id === id)));
-      delete sessions[id];
-      this.#keepSessions(sessions);
-    }
+    this.#kv.put("pending", this.#pending().filter((p) => !(p.t === "session.start" && p.id === id)));
+    delete sessions[id];
+    this.#kv.delete(`commands:${id}`);
+    const { [id]: _, ...questions } = this.#questions();
+    this.#kv.put("questions", questions);
+    this.#keepSessions(sessions);
     this.#ask({ t: "session.stop", id });
+    this.#changed();
     return true;
   }
 
@@ -242,7 +468,7 @@ export class AgentbaseHost extends DurableObject<Env> {
     const h = this.#host();
     if (!h || h.owner !== owner) return false;
     // Its sessions end with it (their files are told), since no agent of theirs runs anywhere now.
-    await Promise.allSettled(Object.keys(this.#sessions()).map((id) => this.ctx.exports.AgentSession.getByName(id).end(owner)));
+    await Promise.all(Object.keys(this.#sessions()).map((id) => this.#end(id, owner)));
     for (const ws of this.ctx.getWebSockets()) {
       try {
         ws.close(REVOKED, "removed");
@@ -277,7 +503,7 @@ export class AgentbaseHost extends DurableObject<Env> {
       pair[1].close(REVOKED, "removed");
       return new Response(null, { status: 101, webSocket: pair[0] } as ResponseInit);
     }
-    if (!token || !h || h.id !== token.host || (await this.ownerOf(token.secret)) === null) return fail("signed-out", "This host's token isn't good: sign in to Agentbase again.", 401);
+    if (!token || !h || h.id !== token.host || (await this.ownerOf(token.secret)) === null) return fail("signed-out", "This computer's sign-in isn't good any more: sign in there again.", 401);
     for (const old of this.#daemons()) {
       try {
         old.close(4000, "replaced");
@@ -290,6 +516,7 @@ export class AgentbaseHost extends DurableObject<Env> {
     this.ctx.acceptWebSocket(server);
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"t":"ping"}', '{"t":"pong"}'));
     this.#kv.put("seen", Date.now());
+    this.#kv.delete("away");
     return new Response(null, { status: 101, webSocket: client } as ResponseInit);
   }
 
@@ -306,18 +533,108 @@ export class AgentbaseHost extends DurableObject<Env> {
     if (m.t === "hello") {
       const providers = Array.isArray(m.providers) ? m.providers.slice(0, 8).map((p: Record<string, unknown>) => ({ kind: str(p?.kind, 32) ?? "?", installed: p?.installed === true, ...(str(p?.version, 32) ? { version: str(p.version, 32) } : {}) })) : [];
       const folders = Array.isArray(m.folders) ? m.folders.slice(0, 16).flatMap((f) => (typeof f === "string" ? [f.slice(0, 512)] : [])) : [];
-      this.#kv.put("hello", { version: str(m.version, 32), platform: str(m.platform, 32), providers, folders } satisfies Hello);
+      const devices = Array.isArray(m.devices) ? m.devices.slice(0, 256).flatMap((d) => (typeof d === "string" ? [d.slice(0, 32)] : [])) : undefined;
+      const added = addedOf(m.added);
+      const approvers = Array.isArray(m.approvers) ? m.approvers.slice(0, APPROVERS_KEPT).flatMap((a) => (typeof a === "string" ? [a.slice(0, 32)] : [])) : undefined;
+      const runs = Array.isArray(m.runs) ? m.runs.slice(0, 8).filter(isProvider) : undefined;
+      const hello = { version: str(m.version, 32), platform: str(m.platform, 32), providers, folders, ...(m.confirms === true ? { confirms: true as const } : {}), ...(devices ? { devices } : {}), ...(added ? { added } : {}), ...(approvers ? { approvers } : {}), ...(m.asksNew === true ? { asksNew: true as const } : {}), ...(m.signs === true ? { signs: true as const } : {}), ...(m.choices === true ? { choices: true as const } : {}), ...(runs ? { runs } : {}), ...(m.asks === "terminal" || m.asks === "agentbase" ? { asks: m.asks } : {}) } satisfies Hello;
+      this.#kv.put("hello", hello);
+      // What waits comes after this, each question anew.
+      this.#kv.delete("questions");
+      if (approvers) for (const a of this.#kv.get<ApproverKey[]>("approvers") ?? []) this.#send(ws, { t: "approver", ...a });
       if (Array.isArray(m.sessions)) for (const s of m.sessions.slice(0, MAX_SESSIONS)) this.#state(s as Record<string, unknown>);
-      this.#changed();
+      if (added) for (const d of this.#devices()) this.#send(ws, { t: "device", ...d });
       // What the host may have missed: each in order, on this socket.
-      for (const p of this.#pending()) this.#send(ws, p);
+      for (const p of this.#pending()) {
+        // It may have gone back to an older version since. Not installed doesn't end a start that waits: an agent is gone for a
+        // moment while it is updated, and the host says so itself if it still is.
+        const why = p.t === "session.start" ? cantStart({ name: this.#host()?.name ?? "This computer", hello: { ...hello, providers: undefined } }, p) : undefined;
+        if (why) this.#state({ id: p.id, state: "error", error: why });
+        else this.#send(ws, p);
+      }
+      // One that waits is asked about again: it may have become too old meanwhile.
+      for (const id of Object.keys(this.#sessions())) this.#commandAll(ws, id);
+      this.#changed();
       return;
     }
-    if (m.t === "session.state" && this.#state(m)) this.#changed();
+    if (m.t === "session.state") {
+      const before = this.#sessions()[String(m.id)]?.state;
+      if (this.#state(m)) this.#changed();
+      if (before === "starting") this.#commandAll(ws, String(m.id));
+    }
+    if (m.t === "session.command") {
+      const [id, answer] = [String(m.id), answerOf(m)];
+      const all = Object.hasOwn(this.#sessions(), id) ? this.commands(id) : [];
+      const at = all.findIndex((c) => c.command === m.command);
+      if (at === -1 || !answer) return;
+      const { command, event, at: sentAt } = all[at]!;
+      all[at] = answer.state === "waits" ? { ...all[at]!, answer } : { command, event, at: sentAt, answer };
+      this.#kv.put(`commands:${id}`, all);
+      this.#changed();
+    }
+    if (m.t === "session.question") {
+      const { [String(m.id)]: _, ...others } = this.#questions();
+      const known = typeof m.question === "object" && m.question && Object.hasOwn(this.#sessions(), String(m.id));
+      this.#kv.put("questions", Object.fromEntries([...Object.entries(others), ...(known ? [[String(m.id), m.question] as const] : [])].slice(-QUESTIONS_KEPT)));
+      this.#changed();
+    }
+    if (m.t === "approver.check") {
+      if (typeof m.check === "object" && m.check) this.#kv.put("check", { check: m.check, at: Date.now() });
+      else this.#kv.delete("check");
+      this.#changed();
+    }
+    if (m.t === "session.answered") this.#answered.get(`${m.what === "answer" ? "answer" : "take-back"} ${String(m.id)}`)?.(m.counted === true);
+    if (m.t === "session.turn") {
+      // One session's turns in the order they ended, each answered before the next.
+      const id = String(m.id);
+      const known = Object.hasOwn(this.#sessions(), id);
+      const turn = (this.#turns.get(id) ?? Promise.resolve()).then(() => this.#turn(ws, m, known));
+      this.#turns.set(id, turn);
+      this.ctx.waitUntil(turn.then(() => void (this.#turns.get(id) === turn && this.#turns.delete(id))));
+    }
   }
 
-  webSocketClose() {}
-  webSocketError() {}
+  /** The daemon went away. It dials again within seconds after a dropped connection or a deploy here, so its computer reads as offline, and the pages that watch hear so, only once it stays away (alarm). */
+  webSocketClose(ws: WebSocket) {
+    // A removed host's: nothing is kept of it.
+    if (!this.#host() || this.ctx.getTags(ws).includes(WATCH) || this.#daemons().some((d) => d !== ws)) return;
+    // Away from now on, or since it was last heard when that is long ago: a sleeping computer's connection closes late.
+    const heard = Math.max(this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0, this.#kv.get<number>("seen") ?? 0);
+    if (heard) this.#kv.put("seen", heard);
+    this.#left(heard > Date.now() - ONLINE_MS ? Date.now() : heard);
+  }
+  /** Notes since when it is away, and looks again once that makes it offline. */
+  #left(at: number): number {
+    this.#kv.put("away", at);
+    void this.ctx.storage.setAlarm(Math.max(Date.now(), at + AWAY_MS) + 500);
+    return at;
+  }
+  alarm() {
+    if (!this.#online()) this.#changed();
+  }
+  webSocketError(ws: WebSocket) {
+    this.webSocketClose(ws);
+  }
+
+  /** Each session's turns being told now. */
+  #turns = new Map<string, Promise<void>>();
+
+  /** A turn a session's agent ended, told to the file that started it (`known`: the session was this host's as it came). One that couldn't be is logged, and comes again on the host's next connect. */
+  async #turn(ws: WebSocket, m: Record<string, unknown>, known: boolean): Promise<void> {
+    const id = str(m.id, 64);
+    const turn = str(m.turn, 64);
+    const status = TURN_STATUS.find((s) => s === m.status);
+    if (!id || !turn || !status || typeof m.at !== "number" || !Number.isFinite(m.at)) return;
+    const owner = this.#host()?.owner;
+    // The time is the computer's own; never one to come.
+    const event: Turn = { turn, at: Math.min(m.at, Date.now()), status };
+    try {
+      if (owner && known) await twice(() => this.ctx.exports.AgentSession.getByName(id).turnEnded(owner, event));
+      this.#send(ws, { t: "turn.ack", id, turn });
+    } catch (e) {
+      log("session-turn-failed", { error: errorKind(e) });
+    }
+  }
 
   /** Keeps a session's state as its host said it. True when its watchers may hear now (an end: once Alto ended it). */
   #state(m: Record<string, unknown>): boolean {
@@ -327,22 +644,42 @@ export class AgentbaseHost extends DurableObject<Env> {
     // The host has it: a start once it says any state, a stop once it says ended (also of a session forgotten here).
     this.#kv.put("pending", this.#pending().filter((p) => !(p.id === id && (p.t === "session.start" || state === "ended"))));
     const sessions = this.#sessions();
-    const s = sessions[id];
-    if (!s) return false;
-    // An ended session is deleted (agent-sessions-routes.ts): the host forgets it too. Its agent ended here, so the
-    // session ends in Alto, and its grants with it (the Agents page's list then deletes it).
+    if (!Object.hasOwn(sessions, id)) return false;
+    const s = sessions[id]!;
+    // Its agent ended here, so the session ends in Alto and goes to Trash. It is this host's until that is done: one cut
+    // off in between ends when the daemon says so again, on its next connect.
     if (state === "ended") {
-      delete sessions[id];
+      sessions[id] = { ...s, state };
       const owner = this.#host()?.owner;
       // Its watchers hear it once Alto ended it, so a page that reads the sessions again finds it gone.
-      if (owner) this.ctx.waitUntil(this.ctx.exports.AgentSession.getByName(id).end(owner).catch(() => {}).then(() => this.#changed()));
+      // Turns it ended before are told first: an ended session tells no more.
+      const why = m.why === "restarted" ? m.why : undefined;
+      if (owner) this.ctx.waitUntil((this.#turns.get(id) ?? Promise.resolve()).then(() => this.#end(id, owner, true, why)).then(() => this.#changed()));
     } else {
       const conversation = str(m.conversation, 64);
       const error = str(m.error, 300);
-      sessions[id] = { id, provider: s.provider, ...(s.folder ? { folder: s.folder } : {}), state, ...(conversation ? { conversation } : {}), ...(error ? { error } : {}), at: s.at };
+      const waitsUntil = Date.parse(str(m.waitsUntil, 32) ?? "");
+      const writer = str(m.writer, 200);
+      sessions[id] = { id, provider: s.provider, ...(s.folder ? { folder: s.folder } : {}), ...(s.model ? { model: s.model } : {}), ...(s.effort ? { effort: s.effort } : {}), state, ...(conversation ? { conversation } : {}), ...(error ? { error } : {}), ...(waitsUntil > Date.now() ? { waitsUntil } : {}), ...(writer ? { writer } : {}), at: s.at };
     }
     this.#keepSessions(sessions);
     return state !== "ended";
+  }
+
+  /** Ends a session in Alto, then (`forget`) it is no longer this host's. One that couldn't be is logged, and goes on there, where its person can end it. */
+  async #end(id: string, owner: string, forget = false, why?: EndedWhy): Promise<void> {
+    try {
+      await twice(() => this.ctx.exports.AgentSession.getByName(id).end(owner, why));
+    } catch (e) {
+      return log("session-end-failed", { error: errorKind(e) });
+    }
+    if (!forget) return;
+    const sessions = this.#sessions();
+    // Put back from Trash meanwhile, it runs on no host: only what ended here goes.
+    if (sessions[id]?.state !== "ended") return;
+    this.#kv.delete(`commands:${id}`);
+    delete sessions[id];
+    this.#keepSessions(sessions);
   }
 
   #ask(p: Pending) {
@@ -363,7 +700,10 @@ export class AgentbaseHost extends DurableObject<Env> {
     const all = Object.values(sessions);
     if (all.length > MAX_SESSIONS) {
       const gone = all.filter((s) => s.state === "ended" || s.state === "error").sort((a, b) => a.at - b.at).slice(0, all.length - MAX_SESSIONS);
-      for (const s of gone) delete sessions[s.id];
+      for (const s of gone) {
+        this.#kv.delete(`commands:${s.id}`);
+        delete sessions[s.id];
+      }
     }
     this.#kv.put("sessions", sessions);
   }
@@ -371,8 +711,12 @@ export class AgentbaseHost extends DurableObject<Env> {
 
 type Answer = { status: 200; acked: number } | { status: 409; expected: number; reason?: "prefix" } | { status: 413 | 507; error: string };
 
-/** A Claude Code session's file, by its path in ~/.claude/projects: its log, or a tool's output beside it. */
-const TRACE_PATH = /^[^/\\]{1,255}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\.jsonl|\/tool-results\/[^/\\]{1,255}\.txt)$/;
+/**
+ * A session's file, by its path in its agent's home: Claude Code's log in projects/, or a tool's output beside it; or
+ * Codex's rollout, which holds its tools' output.
+ */
+const TRACE_PATH =
+  /^(?:[^/\\]{1,255}\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:\.jsonl|\/tool-results\/[^/\\]{1,255}\.txt)|sessions\/\d{4}\/\d\d\/\d\d\/rollout-[\dT-]{19}-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.jsonl)$/;
 
 const PREFIX = 4096;
 const hex = (buf: ArrayBuffer) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -494,13 +838,14 @@ export class AgentTrace extends DurableObject<Env> {
     return { rows, more: rows.length === 1000 };
   }
 
+  /** Deletes the log, as its session is deleted (AgentSession #purge). */
   async forget(owner: string) {
     if (this.placement(owner)) await this.ctx.storage.deleteAll();
   }
 }
 
 /** The host's own routes (see the top of this file): before any sign-in, on the host's token. Null for any other path. */
-export async function agentbaseHostRoute(request: Request, path: string, exports: any, membership: (user: string) => Promise<Membership>): Promise<Response | null> {
+export async function agentbaseHostRoute(request: Request, path: string, exports: any, membership: (user: string) => Promise<MembershipNow>): Promise<Response | null> {
   if (!path.startsWith("/agentbase/")) return null;
   const token = parseToken(request);
   const connect = /^\/agentbase\/hosts\/([^/]+)\/connect$/.exec(path);
@@ -515,14 +860,14 @@ export async function agentbaseHostRoute(request: Request, path: string, exports
   if (!token) return fail("signed-out", "Send the host's token as the bearer.", 401);
   const host = exports.AgentbaseHost.getByName(token.host);
   const owner: string | null = await host.ownerOf(token.secret);
-  if (!owner) return fail("signed-out", "This host's token isn't good: sign in to Agentbase again.", 401);
+  if (!owner) return fail("signed-out", "This computer's sign-in isn't good any more: sign in there again.", 401);
   const rotate = /^\/agentbase\/hosts\/([^/]+)\/token$/.exec(path);
   if (rotate && request.method === "POST") {
     if (rotate[1] !== token.host) return fail("no-host", "No such host.", 404);
     const refused = await notMember(membership, owner);
     if (refused) return refused;
     const next: string | null = await host.rotate(token.secret);
-    if (!next) return fail("signed-out", "This host's token isn't good: sign in to Agentbase again.", 401);
+    if (!next) return fail("signed-out", "This computer's sign-in isn't good any more: sign in there again.", 401);
     log("agentbase-host-token-rotated", {});
     return json({ token: next, expires_in: TOKEN_LIFE_MS / 1000 });
   }
@@ -599,8 +944,19 @@ async function sessionToken(exports: any, owner: string, host: string, id: strin
   return json({ access_token: access, token_type: "Bearer", expires_in: OAUTH.accessS });
 }
 
-/** POST /cli/agentbase/hosts { name, platform }: agentbase login adds the machine, on the person's device login. */
-export async function registerHost(user: string, exports: any, body: { name?: unknown; platform?: unknown } | null): Promise<Response> {
+/**
+ * Whether `user` may connect a computer: ALTO_HOST_OWNERS (wrangler.jsonc), accounts' ids with spaces between, or "*" for
+ * everyone; nobody without it. What a person writes to an agent that runs reaches its computer unsigned (harness-sdk's
+ * agentbase devices.ts), so until it is signed only these connect one (Simon, AUI-1156). One connected before stays.
+ */
+export const mayAddHost = (env: { ALTO_HOST_OWNERS?: string }, user: string): boolean => {
+  const owners = (env.ALTO_HOST_OWNERS ?? "").split(/\s+/);
+  return owners.includes("*") || owners.includes(user);
+};
+
+/** A new computer of `user`'s, from either way there is to add one: agentbase login, and Alto's app on it. A removed one that comes back is a new one. */
+export async function registerHost(env: { ALTO_HOST_OWNERS?: string }, user: string, exports: any, body: { name?: unknown; platform?: unknown } | null): Promise<Response> {
+  if (!mayAddHost(env, user)) return fail("hosts-closed", HOSTS_CLOSED, 403);
   const name = cleanText(body?.name, 64) ?? "Host";
   const platform = typeof body?.platform === "string" && ["darwin", "linux", "win32"].includes(body.platform) ? body.platform : "other";
   const id = `ah_${randomId(16)}`;
@@ -618,11 +974,89 @@ export async function registerHost(user: string, exports: any, body: { name?: un
   return json({ id, token: `${id}.${secret}`, name }, 201);
 }
 
-/** The person's hosts, each as AgentbaseHost.view says; a host gone is forgotten. */
+/** Ends a session for its person: to Trash (AgentSession.end), its agent stopped on its host. Answers whether it was going on. */
+export async function trashSession(exports: any, user: string, id: string): Promise<boolean> {
+  const ended: boolean = await exports.AgentSession.getByName(id).end(user);
+  const placed: { host: string } | null = ended ? await exports.AgentTrace.getByName(id).placement(user) : null;
+  // Now, or when the host connects again.
+  if (placed && HOST_ID.test(placed.host)) await exports.AgentbaseHost.getByName(placed.host).stop(user, id);
+  return ended;
+}
+
+/** Deletes a session for good, without Trash, whether it goes on or ended: one that never started. Throws when some of it is left, which Alto then tries again. */
+export async function deleteSession(exports: any, user: string, id: string): Promise<void> {
+  await trashSession(exports, user, id);
+  const session = exports.AgentSession.getByName(id);
+  if ((await session.purge(user)) === "later") throw new Error("The session couldn't be deleted yet.");
+  // Gone before, and still listed.
+  if ((await session.view(user)) === null) await forgetGone(exports, user, id);
+}
+
+/** A session that is no more: its agent's log, if one was left, then where its person's Workspace lists it. */
+async function forgetGone(exports: any, user: string, id: string): Promise<void> {
+  await exports.AgentTrace.getByName(id).forget(user);
+  await exports.Workspace.getByName(user).forgetSession(id);
+}
+
+/** What `call` answers, asked again at once where it failed: an object that restarts for a deploy fails what it was doing. */
+export const twice = <T>(call: () => Promise<T>): Promise<T> => call().catch(call);
+
+/** An error by its class alone: its message can hold what people wrote. */
+export const errorKind = (e: unknown) => (e instanceof Error ? e.name : typeof e);
+
+/** A session as the Agents page lists it (SessionCore.view); one that couldn't be read now as it was last read, marked `unread`. */
+type ListedSession = SessionView | (KeptSession & { unread: true });
+type SessionView = NonNullable<ReturnType<SessionCore["view"]>>;
+/** What a person's Workspace keeps of a session: its view without its agents, its log's count and its files' tools, which nothing may take from a copy. */
+export type KeptSession = Omit<SessionView, "agents" | "logCount" | "files"> & { files: Omit<SessionView["files"][number], "off" | "tools" | "readOnlyTools" | "events">[] };
+
+const keptOf = ({ agents: _a, logCount: _n, files, ...v }: SessionView): KeptSession => ({ ...v, files: files.map(({ off: _o, tools: _t, readOnlyTools: _r, events: _e, ...f }) => f) });
+
+/**
+ * Keeps a session as it was just read, in its person's Workspace: for the list to show when the session can't be read
+ * (liveSessions). `was`: what is kept of it now, when that is known. One that couldn't be kept is kept by the next read.
+ */
+export async function keepSession(exports: any, user: string, v: SessionView, was?: KeptSession): Promise<void> {
+  const kept = keptOf(v);
+  if (JSON.stringify(kept) === JSON.stringify(was)) return;
+  await exports.Workspace.getByName(user).keepSession(kept).catch((e: unknown) => log("session-keep-failed", { error: errorKind(e) }));
+}
+
+/**
+ * The person's sessions that go on, newest first. Only one that says it ended, or that is gone, is left out, so who
+ * reads the list may take one that isn't in it for ended. One that couldn't be read is in it as it was last read
+ * (`unread`), however long that lasts; `unread` beside the list has the ids of those nothing is kept of. Never an
+ * error for all: one that is damaged for good would take the others with it. One noted that ended goes to Trash, and
+ * one gone is forgotten.
+ */
+export async function liveSessions(exports: any, user: string): Promise<{ sessions: ListedSession[]; unread: string[] }> {
+  const noted: { id: string; kept?: KeptSession }[] = await exports.Workspace.getByName(user).notedSessions();
+  let error: unknown;
+  const views: (SessionView | null | undefined)[] = await Promise.all(noted.map(({ id }) => twice(() => exports.AgentSession.getByName(id).view(user) as Promise<SessionView | null>).catch((e: unknown) => void (error = e))));
+  const failed = views.filter((v) => v === undefined).length;
+  if (failed) log("session-read-failed", { sessions: failed, error: errorKind(error) });
+  await Promise.all(
+    views.map(async (v, i) => {
+      const { id, kept } = noted[i]!;
+      try {
+        if (v === null) await forgetGone(exports, user, id);
+        else if (v?.ended !== undefined) await exports.AgentSession.getByName(id).trash(user);
+        else if (v) await keepSession(exports, user, v, kept);
+      } catch (e) {
+        // It stays noted: the next read of the list tries again.
+        log("session-trash-failed", { error: errorKind(e) });
+      }
+    }),
+  );
+  return {
+    sessions: views.flatMap((v, i): ListedSession[] => (v === undefined ? (noted[i]!.kept ? [{ ...noted[i]!.kept!, unread: true as const }] : []) : v && v.ended === undefined ? [v] : [])),
+    unread: noted.flatMap(({ id, kept }, i) => (views[i] === undefined && !kept ? [id] : [])),
+  };
+}
+
+/** The person's hosts, each as AgentbaseHost.view says; a host gone is forgotten. Throws when they can't be read: none is an answer. */
 export async function hostViews(exports: any, user: string): Promise<HostView[]> {
-  const ws = exports.Workspace.getByName(user);
-  // Its Workspace may run the build before hosts for a few minutes after a deploy: none yet.
-  const ids: string[] = await ws.agentbaseHosts().catch(() => []);
+  const ids: string[] = await exports.Workspace.getByName(user).agentbaseHosts();
   const views = await Promise.all(ids.map((id) => exports.AgentbaseHost.getByName(id).view(user) as Promise<HostView | null>));
   for (const [i, v] of views.entries()) if (v === null) await forgetHostOf(exports, user, ids[i]!);
   return views.filter((v): v is HostView => v !== null);
@@ -635,27 +1069,37 @@ export async function removeHost(exports: any, user: string, id: string): Promis
   return true;
 }
 
-type Membership = "member" | "not-member" | "unknown" | "not-in-discord";
-
 /** A refusal when the host's owner is no longer a member (or that can't be told now); undefined when they are. */
-async function notMember(membership: (user: string) => Promise<Membership>, owner: string): Promise<Response | undefined> {
+async function notMember(membership: (user: string) => Promise<MembershipNow>, owner: string): Promise<Response | undefined> {
   const m = await membership(owner);
   if (m === "member") return undefined;
   log("agentbase-host-membership", { membership: m });
   if (m === "not-in-discord") return fail("discord-required", DISCORD_REQUIRED, 403);
+  if (m === "unconfirmed") return fail("unconfirmed", UNCONFIRMED_OWNER, 403);
+  if (m === "closed") return fail("not-a-member", "This host's owner closed their Alto account, or it was closed.", 403);
   return m === "not-member" ? fail("not-a-member", "This host's owner isn't a member of Alto now.", 403) : fail("try-again", "Alto couldn't check membership just now: try again in a minute.", 503);
 }
 
+/** One that stays noted is forgotten when the hosts are next read. */
 const forgetHostOf = (exports: any, user: string, id: string) => exports.Workspace.getByName(user).forgetAgentbaseHost(id).catch(() => {});
 
+/** What of a start only the host checks. */
+export const proofOf = ({ signature, confirmation }: Proof): Proof => ({ ...(signature !== undefined ? { signature } : {}), ...(confirmation !== undefined ? { confirmation } : {}) });
+
 /** What POST /agents takes to start a session on a host, checked; a string says what is wrong. */
-export function hostStartOf(body: Record<string, unknown>): { host: string; provider: string; folder?: string; prompt?: string } | string {
+export function hostStartOf(body: Record<string, unknown>): ({ host: string; id?: string } & Proof & HostStart) | string {
   if (typeof body.host !== "string" || !HOST_ID.test(body.host)) return "Name the host by its id.";
   const provider = body.provider ?? "claude";
-  if (typeof provider !== "string" || !(PROVIDERS as readonly string[]).includes(provider)) return "A host runs Claude Code (provider claude).";
+  if (!isProvider(provider)) return `provider is one of ${Object.keys(PROVIDER_NAMES).join(", ")}.`;
   if (body.folder !== undefined && (typeof body.folder !== "string" || body.folder.length > 1024)) return "folder is a path on the host.";
   if (body.prompt !== undefined && (typeof body.prompt !== "string" || body.prompt.length > PROMPT_MAX)) return `prompt is text, at most ${PROMPT_MAX} characters.`;
-  const folder = typeof body.folder === "string" && body.folder.trim() ? body.folder.trim() : undefined;
-  const prompt = typeof body.prompt === "string" && body.prompt.trim() ? body.prompt : undefined;
-  return { host: body.host, provider, ...(folder ? { folder } : {}), ...(prompt ? { prompt } : {}) };
+  const choice = (what: "model" | "effort") => (typeof body[what] === "string" ? body[what].trim() : body[what] === undefined ? "" : undefined);
+  const [model, effort] = [choice("model"), choice("effort")];
+  if (model === undefined || (model && !isChoice(model))) return "model is a model's name, as the agent knows it.";
+  if (effort === undefined || (effort && !isChoice(effort))) return "effort is a level's name, as the agent knows it.";
+  if (body.id !== undefined && (typeof body.id !== "string" || !SESSION_ID.test(body.id))) return "id is a new session's id.";
+  if (body.signature !== undefined && (body.id === undefined || JSON.stringify(body.signature).length > SIGNATURE_MAX)) return "A signed start sends its session's id and one signature.";
+  if (body.confirmation !== undefined && (body.signature === undefined || JSON.stringify(body.confirmation).length > SIGNATURE_MAX)) return "A confirmation comes with a signed start.";
+  const signed = { ...(body.id !== undefined ? { id: body.id as string } : {}), ...proofOf(body) };
+  return { host: body.host, ...startAsSent({ provider, folder: body.folder, prompt: body.prompt, model, effort }), ...signed };
 }

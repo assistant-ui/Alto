@@ -6,10 +6,9 @@ import { CloudError, cloudTree, hasFile, loadAccount } from "../lib/cloud";
 import { signIn } from "../lib/sign-in";
 import { hostInSentence, installRef, liveFileForLiveWorker } from "../lib/files";
 import { listLiveFiles } from "../lib/live-files";
-import { LiveWorkerHostClient } from "../lib/live-workers/host-client";
 import type { HostFile } from "../lib/live-workers/hosts";
 import { CLOUD, parseLiveWorkerId } from "../lib/live-workers/model";
-import { addHost, loadHosts } from "../lib/live-workers/saved-hosts";
+import { addHost, hostClient, loadHosts } from "../lib/live-workers/saved-hosts";
 import { pageWait, shareOpen } from "../components/looks";
 
 // A file's link by its LiveWorker id: /apps/<host>-<Class>-<key>[/<page>], as `alto host new` prints it and as an
@@ -60,7 +59,7 @@ export function LiveWorkerOpen({ id, page }: { id: string; page?: string }) {
         const saved = (await loadHosts()).hosts.find((h) => h.id === ref.host);
         if (!saved) return { kind: "add-host", host: ref.host };
         try {
-          files = await new LiveWorkerHostClient(saved).files();
+          files = await hostClient(saved).files();
         } catch (e) {
           const status = (e as { status?: number }).status;
           if (status === 401 || status === 403) return { kind: "error", host: ref.host, message: `${ref.host} no longer takes this device's sign-in.` };

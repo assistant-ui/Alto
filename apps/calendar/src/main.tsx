@@ -118,7 +118,7 @@ function EventRow({ worker, event, onRead }: { worker: LiveWorker; event: Calend
           {event.description && <p className="whitespace-pre-wrap">{event.description}</p>}
           {problem && <p className="text-destructive">{problem}</p>}
           {event.link && (
-            <button type="button" className="underline" onClick={() => void alto.openExternal(event.link!)}>
+            <button type="button" className="underline" onClick={() => void alto.openExternal(event.link!).catch(() => {})}>
               Open in Google Calendar
             </button>
           )}

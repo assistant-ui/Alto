@@ -1,4 +1,5 @@
-// Who sees the App Store (workers/dashboard/worker.ts): people signed in with a
+// Who sees the App Store (workers/dashboard/worker.ts storeFile). With open sign-up (ALTO_MEMBERS_ONLY off), everyone
+// signed in, and its apps' feeds and builds are for anyone. While Alto is for members only: people signed in with a
 // verified @assistant-ui.com email or one the worker's STORE_EXTRA_MEMBERS
 // lists, and accounts' staff.
 // The catalog and the apps only the store lists answer 401 signed out and 403
@@ -10,19 +11,21 @@
 // names its hash to members alone (worker.ts storeOnlyLatest).
 import type { Session } from "aui-auth";
 
-/** The App Store's tab (src/store/StorePane.tsx): a page of the shell. */
+/** Where the store was a tab until Dec 24, 2026: the shell goes on to its page (src/main.tsx). */
 export const STORE_PAGE = /^\/apps\/store\/?$/;
 
 /** The email domain whose accounts see the App Store. */
 const STORE_EMAIL_DOMAIN = "assistant-ui.com";
 
 /**
- * App folders under /apps/ that only the App Store lists: every app the catalog
- * lists with its feed here but whose DID document this dashboard doesn't host.
- * Draw is not here: its install links and update feed predate the store, and
- * everyone's installed copies update from them. Kept by hand, since this file
- * ships in the page and the catalog is for members; the dashboard's build
- * fails when it and the catalog disagree (scripts/app-icons.ts checkCatalog).
+ * App folders under /apps/ that only the App Store lists: the apps whose feed
+ * and bundle are for members, though their DID document is public. Kept by hand,
+ * since this file ships in the page and the catalog is for members; the
+ * dashboard's build fails when one of them isn't in the catalog, or when the
+ * catalog lists an app here whose DID document is on another host and that isn't
+ * one of them (scripts/app-icons.ts checkCatalog). Draw is not here: its install
+ * links and update feed predate the store, and everyone's installed copies
+ * update from them.
  */
 export const STORE_ONLY_DIRS = new Set(["riff", "indexical", "board", "prsummary"]);
 
@@ -60,6 +63,12 @@ export function isStoreMember(session: Session, extraMembers = ""): boolean {
 
 /** Someone on the team: a member without the list of extra members, who are guests of the App Store. */
 export const isTeam = (session: Session): boolean => isStoreMember(session);
+
+/**
+ * Whether accounts vouches for who this is: a confirmed email address, or its staff, who have one. Every member is; with
+ * open sign-up it is what lets someone in at all, so nobody is here under an address that isn't theirs.
+ */
+export const isConfirmed = (who: { staff: boolean; emailVerified: boolean }): boolean => who.staff || who.emailVerified;
 
 /** The same rule from a verified token's claims (the cloud checks a CLI's sign-in with it: workers/cloud/auth.ts). */
 export function isMember(who: { staff: boolean; email: string | null | undefined; emailVerified: boolean }, extraMembers = ""): boolean {

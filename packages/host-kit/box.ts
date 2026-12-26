@@ -4,7 +4,9 @@
 // box-entry.ts, its main module, which keeps the LiveWorker's storage in one SQLite file in the box's folder.
 // boxedLiveWorker makes the host's calls into it over the box's fetch(request), the box's one door. boxPlatform answers
 // its env.alto calls, through the binding the host gives the box as BOX_PLATFORM: the cloud's InstanceApi.
+import type { BlobInfo } from "../../workers/cloud/blobs";
 import { backendModules, isUnattached, noMethod } from "../../workers/cloud/runtime";
+import type { GrantRole, Role } from "../../workers/dashboard/src/lib/live-workers/model";
 import entry from "./box-entry.ts?raw";
 import { PLATFORM_CALLS, fromWire, toWire } from "./box-wire";
 import boxWire from "./box-wire.ts?raw";
@@ -33,7 +35,28 @@ export class NoMethodError extends Error {}
  * The box makes these calls itself. env.alto's own checks run in the box beside the app's code, which can skip them,
  * so check every argument as the cloud's InstanceApi does: a blob's key and size, a schedule's time, a notification.
  */
-export type BoxPlatform = { [call: string]: ((...args: never[]) => unknown) | undefined };
+export type BoxPlatform = { [Call in keyof BoxAnswers]?: (...args: never[]) => BoxAnswers[Call] | Promise<BoxAnswers[Call]> };
+/** What each call answers, as the cloud's does (kit.ts holds it to that): `members` and `roles` leave the owner out. */
+export type BoxAnswers = {
+  profiles: { id: string; role: Role; name?: string; image?: string }[];
+  people: { id: string; role: Role | null; name?: string; image?: string }[];
+  members: { owner: string; members: string[]; roles: Record<string, GrantRole> };
+  webhookUrl: string;
+  signUrl: string | undefined;
+  sealKey: string | undefined;
+  oauthClient: unknown;
+  schedule: string;
+  cancelSchedule: boolean;
+  notify: boolean;
+  removeNotification: boolean;
+  connections: unknown;
+  hostCall: unknown;
+  blobPut: BlobInfo;
+  blobHead: BlobInfo | null;
+  blobPart: ArrayBuffer | Uint8Array | null;
+  blobDelete: boolean;
+  blobList: BlobInfo[];
+};
 
 /** What a boxed LiveWorker is, as the cloud attaches a facet: env.alto's identity, instance, version and origins. */
 export type BoxAttach = {
@@ -65,17 +88,20 @@ export type BoxedLiveWorker = {
   rpc(method: string, args: readonly unknown[], caller: BoxCaller): Promise<unknown>;
   /** The class's onUpgrade(from, to), once the host runs a new version of the backend. */
   upgrade(from: string, to: string): Promise<unknown>;
+  /** The class's onSchedule(data, { id, attempt }), as the owner: what a host's Schedules delivers. Throws what it threw. */
+  scheduled(id: string, data: unknown, info: { attempt: number }): Promise<unknown>;
 };
 
 /**
  * The modules, for a box, that run `className` out of `code` (a verified bundle's backend module), with `mainModule`
  * the one to start. The box runs Node 22.18 or later, which loads TypeScript, and starts in its own folder, where the
- * LiveWorker's storage is kept (liveworker.sqlite).
+ * LiveWorker's storage is kept (liveworker.sqlite). `storageBytes`: its storage quota, as backendModules takes it; none
+ * without it. `dropsKeys`: as backendModules takes it. The quota is checked in the box, beside the app's code, which can write its folder's files past it.
  */
-export function boxModules(code: string, className: string): { modules: Record<string, string>; mainModule: string } {
+export function boxModules(code: string, className: string, options: { dropsKeys?: boolean; storageBytes?: number } = {}): { modules: Record<string, string>; mainModule: string } {
   if (!CLASS_NAME.test(className)) throw new TypeError(`boxModules: ${JSON.stringify(className)} isn't a class name; pass the one the manifest's alto.actors names.`);
   const modules: Record<string, string> = { "box-entry.ts": entry, "box-wire.ts": boxWire, "cloudflare-workers.ts": cloudflareWorkers, "durable-sql.ts": durableSql };
-  for (const [path, { js }] of Object.entries(backendModules(code, [className], { attachFirst: true }))) modules[path] = js;
+  for (const [path, { js }] of Object.entries(backendModules(code, [className], { ...options, attachFirst: true }))) modules[path] = js;
   return { modules, mainModule: "box-entry.ts" };
 }
 
@@ -123,6 +149,10 @@ export function boxedLiveWorker(fetch: (request: Request) => Promise<Response>, 
       await attached();
       return call("upgrade", [from, to]);
     },
+    async scheduled(id, data, info) {
+      await attached();
+      return call("scheduled", [id, data, info]);
+    },
   };
 }
 
@@ -132,7 +162,8 @@ export function boxedLiveWorker(fetch: (request: Request) => Promise<Response>, 
  * that are JSON, bytes or dates, at most 4 MiB of them.
  */
 export function boxPlatform(platform: BoxPlatform): (request: Request) => Promise<Response> {
-  const offered = PLATFORM_CALLS.filter((name) => Object.hasOwn(platform, name) && typeof platform[name] === "function");
+  const calls = platform as Record<string, ((...args: unknown[]) => unknown) | undefined>;
+  const offered = PLATFORM_CALLS.filter((name) => Object.hasOwn(calls, name) && typeof calls[name] === "function");
   return async (request) => {
     const name = new URL(request.url).pathname.slice(1);
     if (request.method === "GET" && name === "") return Response.json({ methods: offered });
@@ -142,8 +173,7 @@ export function boxPlatform(platform: BoxPlatform): (request: Request) => Promis
       if (text === undefined) return Response.json({ error: `A platform call's arguments are at most ${MAX_CALL_BYTES / 1024 / 1024} MiB; put a blob in parts.` }, { status: 413 });
       const args = fromWire(JSON.parse(text));
       if (!Array.isArray(args)) throw new TypeError("A platform call's arguments are a list.");
-      const call = platform[name] as (...args: unknown[]) => unknown;
-      return Response.json({ result: toWire(await call(...args)) });
+      return Response.json({ result: toWire(await calls[name]!(...args)) });
     } catch (e) {
       return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });
     }

@@ -177,6 +177,16 @@
 :is(.toast-close, .toast-act):active {
   background: var(--kit-press);
 }
+/* On a problem's red ground they are in its ink, and under the pointer a wash of it: the grey is for a white toast. */
+.toast.is-problem > .toast-close {
+  color: color-mix(in srgb, var(--kit-danger-ink) 70%, transparent);
+}
+.toast.is-problem > :is(.toast-close, .toast-act):is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--kit-danger-ink) 9%, transparent);
+}
+.toast.is-problem > :is(.toast-close, .toast-act):active {
+  background: color-mix(in srgb, var(--kit-danger-ink) 15%, transparent);
+}
 .toast p {
   margin: 0;
 }

@@ -77,10 +77,3 @@
   --kit-danger-ink: #ffb4ab;
   --kit-problem-ground: #3b2423;
 }
-
-/* The band of light through words: motion.css .shimmer, and a long name in the sidebar (sidebar.css). */
-@keyframes shimmer {
-  to {
-    background-position: 0 0;
-  }
-}

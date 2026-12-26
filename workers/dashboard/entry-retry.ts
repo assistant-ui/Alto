@@ -2,11 +2,15 @@ declare global {
   interface Window {
     /** Set while the page is about to load itself again because one of its files wasn't there (ENTRY_RETRY). */
     altoRetrying?: boolean;
+    /** Says `text` with Reload in a page that drew nothing (ENTRY_RETRY). */
+    altoSay?: (text: string) => void;
   }
 }
 
 /** The tries' pauses, in ms: 15.5 s in all. */
 const PAUSES = [500, 1000, 2000, 4000, 8000];
+/** How long the page may stay blank before it says so. */
+const SLOW_MS = 8_000;
 
 // Inlined first in both pages (index.html, explore/index.html); csp.ts permits its exact hash. For some seconds after a
 // deploy, and after a rollback, some of Cloudflare's machines still run the other version: one answers the page and
@@ -15,16 +19,34 @@ const PAUSES = [500, 1000, 2000, 4000, 8000];
 //   files are there. Never once something is drawn. Tries over a minute old don't count; without sessionStorage (or with
 //   startup.ts's stand-in, which a reload empties) nothing counts them, so there are none.
 // - Its stylesheet: the page draws without it, so the sheet alone is asked for again, never the page.
+// - Its script takes long, or ran and drew nothing: after some seconds the page says so, with Reload, unless it says something
+//   already. It stays until the page draws.
 // Only what the page's HTML names, until the page has loaded: a lazy chunk is asked for again on its own
 // (src/lib/chunk-retry.ts).
 export const ENTRY_RETRY = `{
   const KEY = "alto:entry-retry", PAUSES = ${JSON.stringify(PAUSES)};
   const say = (text) => {
-    const show = () => { const root = document.getElementById("root"); if (root && !drawn()) root.textContent = text; };
+    const show = () => {
+      const root = document.getElementById("root");
+      if (!root || drawn()) return;
+      const box = document.createElement("div"), button = document.createElement("button");
+      box.dataset.waits = "";
+      box.setAttribute("role", "status");
+      box.style.cssText = "height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;font:14px/20px -apple-system,system-ui,sans-serif";
+      button.style.cssText = "padding:6px 14px;border:0;border-radius:99px;font:inherit;background:CanvasText;color:Canvas;cursor:pointer";
+      button.textContent = "Reload";
+      button.onclick = () => location.reload();
+      box.append(text, button);
+      // Beside the root, not in it: React empties the root as it starts, and the page may still be long in coming.
+      document.querySelector("body > [data-waits]")?.remove();
+      root.before(box);
+      const seen = new MutationObserver(() => { if (drawn()) { seen.disconnect(); box.remove(); } });
+      seen.observe(root, { childList: true });
+    };
     if (document.readyState === "loading") addEventListener("DOMContentLoaded", show, { once: true });
     else show();
   };
-  const drawn = () => !!document.getElementById("root")?.childElementCount;
+  const drawn = () => !!document.querySelector("#root > *");
   const sheet = (link, tries) => {
     if (tries >= PAUSES.length) return;
     setTimeout(() => {
@@ -53,5 +75,7 @@ export const ENTRY_RETRY = `{
     setTimeout(() => { if (!drawn()) location.reload(); }, PAUSES[tries]);
   };
   addEventListener("error", failed, true);
+  window.altoSay = say;
+  setTimeout(() => { if (!window.altoRetrying && !document.querySelector("[data-waits]")) say("Alto is taking long to load."); }, ${SLOW_MS});
   addEventListener("load", () => removeEventListener("error", failed, true), { once: true });
 }`;

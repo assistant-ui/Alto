@@ -52,7 +52,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import { createRequire } from "node:module";
 import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { manifestPath } from "../../../../workers/dashboard/src/lib/swbn/manifest.ts";
+import { inHead, linkManifest, manifestPath } from "../../../../workers/dashboard/src/lib/swbn/boot-manifest.ts";
 import { ApiUses } from "../apis.ts";
 import { SERVER_MAIN, declareServer, defaultManifest, unescapeHtml } from "../default-manifest.ts";
 import { pack } from "../pack.ts";
@@ -467,8 +467,7 @@ async function writeApp(
   });
   for (const file of htmlFiles(out)) {
     const html = readFileSync(file, "utf8");
-    const head = /<head[^>]*>/i.exec(html);
-    writeFileSync(file, head ? html.replace(head[0], head[0] + SCRIPT) : SCRIPT + html);
+    writeFileSync(file, inHead(html, SCRIPT));
   }
 
   // Alto reads the app's name and icons from the manifest its page links, as the web does (app/manifest.ts makes Next
@@ -482,12 +481,9 @@ async function writeApp(
     const own = ["manifest.webmanifest", "manifest.json"].find((f) => existsSync(join(out, f)));
     if (!own) writeFileSync(join(out, "manifest.webmanifest"), JSON.stringify(defaultManifest(projectDir, index, "Next.js app"), null, 2) + "\n");
     linked = `/${own ?? "manifest.webmanifest"}`;
-    const link = `<link rel="manifest" href="${linked}">`;
     for (const file of htmlFiles(out)) {
       const html = readFileSync(file, "utf8");
-      if (manifestPath(html, "/index.html")) continue;
-      const head = /<head[^>]*>/i.exec(html);
-      writeFileSync(file, head ? html.replace(head[0], head[0] + link) : link + html);
+      if (!manifestPath(html, "/index.html")) writeFileSync(file, linkManifest(html, linked));
     }
   } else if (!existsSync(join(out, linked))) {
     throw new Error(`index.html links its web app manifest at ${linked}, which the build has no file for.`);

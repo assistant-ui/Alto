@@ -5,8 +5,8 @@
 // host didn't change is the same node from one update to the next (Statewire applies the host's statepatch and keeps
 // untouched values), so the transcript draws again only the steps that changed.
 import "./styles.css";
-import type { StepNode, TrajectoryNode } from "@assistant-ui/trajectory/tree";
-import { TrajectoryTranscript, type TrajectoryFallback } from "@assistant-ui/trajectory/react";
+import { totalsLine, type StepNode, type TrajectoryNode } from "@assistant-ui/trajectory/tree";
+import { TrajectoryTreeTranscript, type TrajectoryFallback } from "@assistant-ui/trajectory/react/tree";
 import { cn } from "alto-ui";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -26,11 +26,9 @@ const INTERRUPTED_MS = 6 * 3600_000;
 // serve's /<name>/), straight or through a server that passes it on (nomOS), which then needs no WebSocket.
 const transport = StatewireHttp<State, Commands>({ url: new URL(".", location.href).href });
 
-const tokens = (n: number | undefined) => (n === undefined ? "–" : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n));
-
 function App() {
-  const client = useStatewire<State, Commands>({ transport });
-  const state = client.state as State | undefined;
+  const client = useStatewire<State | undefined, Commands>({ transport });
+  const state = client.state;
   const documents = client.documents;
   const connected = client.connection.status === "connected";
   const [shown, setShown] = useState(CHUNKS_SHOWN);
@@ -159,7 +157,7 @@ function App() {
       <header className="border-border flex flex-wrap items-center gap-x-4 gap-y-1 border-b px-4 py-2 text-sm">
         <span className="min-w-0 max-w-full truncate font-medium">{info?.title ?? view?.id ?? "trajectory-tail"}</span>
         <span className={cn("text-muted-foreground", status === "running" && "text-emerald-600 dark:text-emerald-400")}>{status ?? "…"}</span>
-        <span className="text-muted-foreground">{`${info?.steps ?? 0} steps · ${tokens(info?.input)} in · ${tokens(info?.output)} out${info?.cost !== undefined ? ` · $${info.cost.toFixed(2)}` : ""}`}</span>
+        <span className="text-muted-foreground">{totalsLine(view?.totals).join(" · ")}</span>
         <span className="text-muted-foreground ms-auto">{connected && tree && loaded ? `live · ${((state?.ingest.bytes ?? 0) / 1e6).toFixed(1)} MB read` : view ? "reconnecting…" : client.connection.status}</span>
       </header>
       <div ref={frame} className="relative flex min-h-0 flex-1 flex-col">
@@ -169,7 +167,7 @@ function App() {
             Loading earlier steps…
           </p>
         )}
-        {view ? <TrajectoryTranscript tree={view} className="flex-1" onFallback={reportFallback} /> : <p className="text-muted-foreground p-4 text-sm">{connected ? "Reading the session…" : "Connecting…"}</p>}
+        {view ? <TrajectoryTreeTranscript tree={view} className="flex-1" onFallback={reportFallback} /> : <p className="text-muted-foreground p-4 text-sm">{connected ? "Reading the session…" : "Connecting…"}</p>}
       </div>
     </div>
   );

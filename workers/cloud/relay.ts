@@ -22,13 +22,13 @@ import { RELAY_LIMITS } from "./relay-client";
 import { loggedAlarm } from "./alarm-error";
 import { randomId, timingSafeEqual } from "./b64";
 import { RelayQueue } from "./relay-queue.ts";
-import { isPlatformHeader } from "../dashboard/src/lib/cloud-headers";
+import { isPlatformHeader, isProxyHeader } from "../dashboard/src/lib/cloud-headers";
 import { readJson, readRequestCapped } from "./bodies";
 import { fail, json } from "./answers";
 
 
-/** Headers of the sender that reach the LiveWorker: its own, never credentials or anything the platform sets. */
-const DROPPED = /^(authorization|cookie|host|content-length|connection|cf-.*|x-forwarded-.*|x-real-ip)$/i;
+/** What of a sender's headers never reaches the LiveWorker, beside the platform's and a proxy's: credentials for this cloud, and what is about this connection. */
+const DROPPED = /^(authorization|cookie|host|content-length|connection)$/i;
 
 
 
@@ -81,7 +81,10 @@ export class HookRelay extends DurableObject {
   async #drop(meta: Meta, expired = false) {
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
-    if (expired) this.ctx.storage.kv.put("expired", { owner: meta.owner, at: Date.now() });
+    if (expired) {
+      this.ctx.storage.kv.put("expired", { owner: meta.owner, at: Date.now() });
+      await this.ctx.storage.setAlarm(Date.now() + RELAY_LIMITS.idleMs);
+    }
     if (meta.id) await (this.ctx as unknown as { exports: Exports }).exports.Workspace.getByName(meta.owner).relayGone(meta.id).catch(() => {});
     // A pull waiting here answers now, not later on a table that is gone.
     for (const wake of this.#waiters) wake();
@@ -99,6 +102,11 @@ export class HookRelay extends DurableObject {
     const next = oldest === null ? idle : Math.min(idle, oldest + RELAY_LIMITS.keepMs);
     const set = again ? null : await this.ctx.storage.getAlarm();
     if (set === null || set > next) await this.ctx.storage.setAlarm(next);
+  }
+
+  /** Its owner's account is deleted (operator.ts): one that expired forgets whose it was. */
+  forgetOwner(user: string): boolean {
+    return this.ctx.storage.kv.get<{ owner: string }>("expired")?.owner === user && this.ctx.storage.kv.delete("expired");
   }
 
   /** Whether the relay is there and not expired: its owner's Workspace asks, to count only live relays. */
@@ -121,7 +129,7 @@ export class HookRelay extends DurableObject {
     const n = rate?.minute === minute ? rate.n + 1 : 1;
     this.ctx.storage.kv.put("rate", { minute, n });
     if (n > RELAY_LIMITS.perMinute) return { status: 429, error: "rate-limited" };
-    if (!this.#queue.add(headers.filter(([k]) => !DROPPED.test(k) && !isPlatformHeader(k)), body)) return { status: 429, error: "backlog" };
+    if (!this.#queue.add(headers.filter(([k]) => !DROPPED.test(k) && !isPlatformHeader(k) && !isProxyHeader(k)), body)) return { status: 429, error: "backlog" };
     // Unpulled deliveries go after keepMs even if no sender comes again (alarm).
     await this.#arm();
     for (const wake of this.#waiters) wake();
@@ -179,7 +187,11 @@ export class HookRelay extends DurableObject {
   async alarm(): Promise<void> {
     await loggedAlarm("HookRelay", async () => {
       // #meta drops an expired relay.
-      if (!(await this.#meta())) return;
+      if (!(await this.#meta())) {
+        const at = this.ctx.storage.kv.get<{ at: number }>("expired")?.at;
+        if (at !== undefined && Date.now() >= at + RELAY_LIMITS.idleMs) this.ctx.storage.kv.delete("expired");
+        return;
+      }
       this.#queue.expire();
       await this.#arm(true);
     });
@@ -216,7 +228,7 @@ export async function relayRoute(request: Request, path: string, user: string | 
   if (path === "/cli/relay") {
     if (request.method !== "POST") return fail("method", "POST.", 405);
     const id = randomId(16);
-    if (!(await exports.Workspace.getByName(user).relayMade(id))) return fail("quota", `An account has at most ${RELAY_LIMITS.perAccount} webhook relays; remove one first.`, 429);
+    if (!(await exports.Workspace.getByName(user).relayMade(id))) return fail("quota", `An account has at most ${RELAY_LIMITS.perAccount} webhook relays; remove one first.`, 507);
     const { key }: { key: string } = await stub(id).create(user, id);
     return json({ id, url: `${origin}/api/cloud/hook/relay/${id}/${key}`, pull: `${origin}/api/cloud/cli/relay/${id}/pull` }, 201);
   }

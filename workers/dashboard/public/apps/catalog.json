@@ -22,14 +22,14 @@
       "bundle": "canvas/canvas.wbn"
     },
     {
-      "id": "did:key:z6MkvtRyWNF8kyho8pikh4n4vaAnPxyFMHjymGKNYgdYjXFx",
+      "id": "did:web:alto-os.com:apps:riff",
       "name": "Riff",
       "category": "voice",
       "description": "Maps your conversation as you talk.",
       "needs": "your Anthropic key, in Settings \u2192 AI & voice",
       "icon": "riff/icon.svg",
       "publisher": "assistant-ui",
-      "feed": "riff/updates.json",
+      "feed": "riff/feed.json",
       "bundle": "riff/riff.wbn"
     },
     {
@@ -83,13 +83,13 @@
       "bundle": "codestorage/codestorage.wbn"
     },
     {
-      "id": "did:key:z6Mkpf32SCiwGcm3jps55iAJf6Ta7yrNLcPX8ZUvDe39gYmG",
+      "id": "did:web:alto-os.com:apps:indexical",
       "name": "Indexical",
       "category": "agents",
       "description": "Which AI coding account to use now: limits, resets and what you pay.",
       "icon": "indexical/icon.svg",
       "publisher": "assistant-ui",
-      "feed": "indexical/updates.json",
+      "feed": "indexical/feed.json",
       "bundle": "indexical/indexical.wbn"
     },
     {
@@ -113,14 +113,14 @@
       "bundle": "harvest/harvest.wbn"
     },
     {
-      "id": "did:key:z6MkphCSiNbuFPvgykkCGAQa2tnw7MqWx3P9y7Y2h7dWER6E",
+      "id": "did:web:alto-os.com:apps:prsummary",
       "name": "PR Summaries",
       "category": "developer",
       "description": "One-page summaries of GitHub pull requests, written by Claude.",
       "needs": "a GitHub token and your Anthropic key in Settings \u2192 AI & voice",
       "icon": "prsummary/icon.svg",
       "publisher": "assistant-ui",
-      "feed": "prsummary/updates.json",
+      "feed": "prsummary/feed.json",
       "bundle": "prsummary/prsummary.wbn"
     },
     {
@@ -325,6 +325,37 @@
       "publisher": "alto-os.com",
       "feed": "tictactoe/feed.json",
       "bundle": "tictactoe/tictactoe.wbn"
+    },
+    {
+      "id": "did:web:alto-os.com:apps:artifacts",
+      "name": "Artifacts",
+      "category": "agents",
+      "description": "Everything your agents have made for you, in one place: write-ups, small tools, charts, decks and pictures. Each one runs, and your agents add to it.",
+      "icon": "artifacts/icon.svg",
+      "publisher": "alto-os.com",
+      "feed": "artifacts/feed.json",
+      "bundle": "artifacts/artifacts.wbn"
+    },
+    {
+      "id": "did:web:alto-os.com:apps:chat",
+      "name": "Chat",
+      "category": "create",
+      "description": "Say what you want to make, and it makes the app. Ask for a change, and it changes it.",
+      "needs": "your Anthropic key, in Settings \u2192 AI & voice",
+      "icon": "chat/icon.svg",
+      "publisher": "alto-os.com",
+      "feed": "chat/feed.json",
+      "bundle": "chat/chat.wbn"
+    },
+    {
+      "id": "did:web:alto-os.com:apps:pages",
+      "name": "Pages",
+      "category": "create",
+      "description": "Pages to write on, one per file: headings, lists, to-dos, tables, callouts, math and code, with comments beside the words. Live for everyone on a page and for their agents.",
+      "icon": "pages/icon.svg",
+      "publisher": "alto-os.com",
+      "feed": "pages/feed.json",
+      "bundle": "pages/pages.wbn"
     }
   ]
 }

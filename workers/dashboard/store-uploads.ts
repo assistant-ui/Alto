@@ -8,7 +8,7 @@ import didkeyMoves from "./didkey-moves.json";
 import { normalize } from "./store";
 import { isTeamOnly } from "./team-apps";
 import { bundleUrl } from "./src/lib/bundle-url";
-import { MOVE_PROOFS, movedAway, NEW_HOST, newApp, newDid, newFeedPath, oldDid } from "./app-moves";
+import { keyedDid, MOVE_PROOFS, movedAway, NEW_HOST, newApp, newDid, newFeedPath, oldDid } from "./app-moves";
 
 /** An uploaded build, as the cloud lists them: newest first. */
 export interface Upload {
@@ -70,7 +70,7 @@ export function appFileAt(pathname: string, host?: string): AppFile | undefined 
     did = `did:web:appos.assistant-ui.workers.dev:apps:${own}`;
   }
   const app = newApp(did);
-  if (name === "updates.json") return { did: app && movedAway(oldDid(app)) ? oldDid(app) : did, kind: "feed", own };
+  if (name === "updates.json") return { did: (app && (keyedDid(app) ?? (movedAway(oldDid(app)) ? oldDid(app) : undefined))) ?? did, kind: "feed", own };
   // .swbn: the address before Alto bundles (AUI-846), as above.
   if (own && (name === `${own}.wbn` || name === `${own}.swbn`)) return { did, kind: "bundle", own };
   const build = /-(\d{1,9})\.s?wbn$/.exec(name);
@@ -95,6 +95,8 @@ export function feedPath(did: string): string | undefined {
   if (app) return `/apps/${app.feed}`;
   const own = OWN_APP.exec(did)?.[1];
   if (own) return `/apps/${own}/updates.json`;
+  const keyed = Object.entries(didkeyMoves).find(([, op]) => op.did === did)?.[0];
+  if (keyed) return `/apps/${keyed}/updates.json`;
   const moved = newApp(did);
   return moved && newFeedPath(moved);
 }

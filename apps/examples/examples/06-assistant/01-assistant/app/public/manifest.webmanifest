@@ -1,0 +1,12 @@
+{
+  "name": "Explainer",
+  "description": "An assistant that explains what you select.",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "alto": {
+    "roles": ["assistant"],
+    "home": true,
+    "actors": { "Home": { "main": "backend/index.ts" } }
+  }
+}

@@ -10,14 +10,22 @@
 // The error reaches the edge two ways: the stub's fetch throws it, or the runner catches it from its facet and answers
 // resetAnswer(). Either way a read (GET, HEAD) goes once more on a new stub (Cloudflare: never reuse a stub that
 // threw), which reaches the new code; anything else may have taken effect already, so it gets 503 with Retry-After.
+// Unless the runner says the app never got it (CallUnrun): then any call goes once more, where it can be sent again.
 
 /** Set by a runner on the 503 it answers when a reset cut a request off; the edge reads it and takes it off. */
 export const RUNNER_RESET = "x-alto-runner-reset";
+/** RUNNER_RESET's value when none of the app's code ran for the request (CallUnrun). */
+const UNRUN = "unrun";
+/** How long such a call waits before it goes again: the object it found starts anew (AppRunner #startAnew). */
+const UNRUN_WAIT_MS = 400;
 
 /** Cloudflare's reset of a Durable Object whose code was updated while it ran. An overloaded object's errors never count. */
-export function isCodeReset(e: unknown): boolean {
+function isCodeReset(e: unknown): boolean {
   return e instanceof Error && (e as { overloaded?: unknown }).overloaded !== true && e.message.includes("reset because its code was updated");
 }
+
+/** An error's message. One that came from another Worker may have its name in front (seen between two in wrangler dev). */
+const messageOf = (e: Error): string => e.message.replace(/^(Error: )+/, "");
 
 /** What Workers throws when the connection under a call (to a Durable Object, a facet, a service) dropped mid-call. */
 export const CONNECTION_LOST = "Network connection lost.";
@@ -34,10 +42,10 @@ export const OBJECT_GONE = "this Durable Object instance is no longer active";
  * it, or the error is one it marks `retryable` (Cloudflare: durable-objects/best-practices/error-handling). An
  * overloaded object's errors never count: trying again makes that worse.
  */
-export function isDropped(e: unknown): boolean {
+function isDropped(e: unknown): boolean {
   if (!(e instanceof Error)) return false;
   const flags = e as { retryable?: unknown; overloaded?: unknown };
-  return flags.overloaded !== true && (flags.retryable === true || e.message === CONNECTION_LOST || e.message.includes(OBJECT_GONE));
+  return flags.overloaded !== true && (flags.retryable === true || messageOf(e) === CONNECTION_LOST || e.message.includes(OBJECT_GONE));
 }
 
 /**
@@ -47,42 +55,72 @@ export function isDropped(e: unknown): boolean {
 export const FACET_UPGRADED = "upgraded";
 export const FACET_RESTARTED = "The LiveWorker restarted; try again.";
 
-/** A reset, a dropped connection, or the runner's own replacement of its facet, cut this request off. */
+/** A call that reached no code of the app: its object starts anew, and the call may be made again, whatever it does. */
+export class CallUnrun extends Error {
+  constructor() {
+    super(FACET_RESTARTED);
+  }
+}
+
+/** The runner's own ends of a facet. */
+const OWN_ENDS = new Set([FACET_UPGRADED, FACET_RESTARTED]);
+
+/**
+ * A reset, a dropped connection, or the runner's own replacement of its facet, cut this request off. The one question
+ * callers ask: which of them it was changes nothing. An app's own fetch that lost its connection matches too, so whoever
+ * tries again on it needs a bound of its own.
+ */
 export const isRestart = (e: unknown): boolean =>
-  isCodeReset(e) || isDropped(e) || (e instanceof Error && (e.message === FACET_UPGRADED || e.message === FACET_RESTARTED));
+  isCodeReset(e) || isDropped(e) || (e instanceof Error && OWN_ENDS.has(messageOf(e)));
 
-/** The answer to a request a reset or a dropped connection cut off: try again in a second. */
-export function cutAnswer(): Response {
-  return Response.json({ error: "restarting", message: "Alto was interrupted. Try again." }, { status: 503, headers: { "Retry-After": "1", "Cache-Control": "no-store" } });
-}
-
-/** A runner's cutAnswer, marked for the edge (toRunner). */
-export function resetAnswer(): Response {
-  const res = cutAnswer();
-  res.headers.set(RUNNER_RESET, "1");
-  return res;
-}
+/**
+ * One of our Durable Objects still runs the version before the caller's, for the minutes a deploy takes: it lacks a
+ * method the caller has. Workers' own words for that, whole: an app's "… is not a function" is the app's error.
+ */
+export const isOldObject = (e: unknown): boolean => e instanceof Error && /^(?:TypeError: )?The RPC receiver does not implement the method "\w+"\.$/.test(messageOf(e));
 
 const READS = new Set(["GET", "HEAD"]);
 
 /**
- * A request to an AppRunner: `stub` gives a new stub each time, `make` the request. A read that a reset or a dropped
- * connection cut off goes once more; anything else, or a second reset, is answered 503 with Retry-After. Other errors are thrown as they came.
+ * The answer to a `method` request a reset or a dropped connection cut off: a read goes again in a second. Nothing here
+ * knows how far any other got, so it may have been done, and doing it again may do it twice. A call relayed in a POST
+ * (a connection's) has its own method in the body: whoever relays it says the words (connections-account.ts).
  */
-export async function toRunner(stub: () => { fetch(request: Request): Promise<Response> }, make: () => Request): Promise<Response> {
+export function cutAnswer(method: string, unrun = false): Response {
+  const message = READS.has(method) || unrun ? "Alto was interrupted. Try again." : "Alto was interrupted. This may have gone through: check before you try again.";
+  return Response.json({ error: "restarting", message }, { status: 503, headers: { "Retry-After": "1", "Cache-Control": "no-store" } });
+}
+
+/** A runner's cutAnswer, marked for the edge (toRunner). */
+export function resetAnswer(method: string, unrun = false): Response {
+  const res = cutAnswer(method, unrun);
+  res.headers.set(RUNNER_RESET, unrun ? UNRUN : "1");
+  return res;
+}
+
+/**
+ * A request to an AppRunner: `stub` gives a new stub each time, `make` the request. A read that a reset or a dropped
+ * connection cut off goes once more, and so does a call the app never got (CallUnrun) when `whole`: `make` gives its
+ * body each time (or it has none), not a stream that is gone. Anything else, or a second reset, is answered 503 with
+ * Retry-After. Other errors are thrown as they came.
+ */
+export async function toRunner(stub: () => { fetch(request: Request): Promise<Response> }, make: () => Request, { whole }: { whole: boolean }): Promise<Response> {
   for (let attempt = 0; ; attempt++) {
     const request = make();
     let res: Response;
     try {
       res = await stub().fetch(request);
     } catch (e) {
-      if (!isCodeReset(e) && !isDropped(e)) throw e;
-      res = resetAnswer();
+      if (!isRestart(e)) throw e;
+      res = resetAnswer(request.method);
     }
-    if (res.headers.get(RUNNER_RESET) === null) return res;
-    console.log(JSON.stringify({ src: "alto-cloud", event: "runner-reset", method: request.method, attempt }));
-    if (attempt === 0 && READS.has(request.method)) {
+    const reset = res.headers.get(RUNNER_RESET);
+    if (reset === null) return res;
+    const unrun = reset === UNRUN;
+    console.log(JSON.stringify({ src: "alto-cloud", event: "runner-reset", method: request.method, attempt, ...(unrun ? { unrun } : {}) }));
+    if (attempt === 0 && (READS.has(request.method) || (unrun && whole))) {
       await res.body?.cancel().catch(() => {});
+      if (unrun) await new Promise((go) => setTimeout(go, UNRUN_WAIT_MS));
       continue;
     }
     const out = new Response(res.body, res);

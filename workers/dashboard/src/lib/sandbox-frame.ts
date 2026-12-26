@@ -291,7 +291,7 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
       const refused = options.refuseOpen?.();
       if (refused) post({ type: "alto:open-external:reply", id, ...refused });
       else if ((options.openExternal ?? openExternal)(data.url)) post({ type: "alto:open-external:reply", id });
-      else post({ type: "alto:open-external:reply", id, error: "bad-request", message: "Only https links off this page's own origin can be opened." });
+      else post({ type: "alto:open-external:reply", id, error: "bad-request", message: "Only https links off this page's own origin, with no name or password in front of the host, can be opened." });
       return;
     }
 

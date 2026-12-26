@@ -71,7 +71,7 @@ function asRead(g: AgentGrant): AgentGrant {
 export type Refusal = { error: string; description: string; revoked?: AgentGrant };
 export const isRefusal = (r: unknown): r is Refusal => typeof (r as Refusal | null)?.error === "string";
 
-const PREFIX = "agent:";
+export const PREFIX = "agent:";
 const BAD_CODE = { error: "invalid_grant", description: "This authorization code is not valid." } as const;
 const BAD_REFRESH = { error: "invalid_grant", description: "This refresh token is not valid." } as const;
 

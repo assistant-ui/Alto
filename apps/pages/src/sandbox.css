@@ -1,0 +1,255 @@
+/* A sandbox (sandbox.tsx): a card as high as its head, 40px and a hairline, and what shows under it, which is as high
+   for the preview as for the code, so changing tabs moves nothing on the page. The block itself is only that card's
+   room and ground: the sandbox is drawn over it. Where nothing is drawn over it (a template's picture, a page while it
+   is read) it is the empty card. The first block of a page keeps that room as well. */
+.sheet {
+  --sandbox-frame: 320px;
+}
+.blk[data-kind="sandbox"],
+.doc > .blk[data-kind="sandbox"]:first-child {
+  box-sizing: border-box;
+  height: calc(41px + var(--sandbox-frame));
+  margin: 6px 0;
+  padding: 0;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+/* Picked whole it keeps its card: its corners and its shadow. */
+.blk[data-kind="sandbox"].is-chosen {
+  border-radius: 16px;
+  box-shadow: var(--shadow-card);
+}
+.sandbox {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  height: calc(41px + var(--sandbox-frame));
+  overflow: hidden;
+  border-radius: 16px;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+  /* The tree goes over the code where the card is narrow (below). */
+  container-type: inline-size;
+}
+.sandbox[hidden] {
+  display: none;
+}
+.sandbox-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  box-sizing: content-box;
+  height: 40px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--line);
+}
+/* The tabs: the kit's track, as wide as its two words. */
+.sandbox-head > .seg {
+  width: auto;
+  height: 28px;
+  border-radius: 9px;
+}
+.sandbox-head > .seg > button {
+  flex: none;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 9px;
+  font: 500 12.5px/20px var(--font);
+}
+.sandbox-head > .seg > button:not([aria-checked="true"]) {
+  color: var(--ink-2);
+}
+.sandbox-note {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 6px;
+  color: var(--ink-3);
+  font: 400 12px/20px var(--font);
+  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sandbox-frame {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+}
+/* One of the two shows. The frame stays in the page under the code, so what runs goes on running. */
+.sandbox[data-view="code"] > .sandbox-frame,
+.sandbox[data-view="preview"] > .sandbox-code {
+  display: none;
+}
+.sandbox-code {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 184px minmax(0, 1fr);
+  min-height: 0;
+}
+
+/* The files' tree, after the tree of Base's IDE: rows 28px high with 16px a level, a folder's chevron and then its
+   picture and name, the open file on a sunken ground. A file's menu shows under the pointer. */
+.tree {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+  border-right: 1px solid var(--line);
+  scrollbar-width: thin;
+}
+.tree-item {
+  position: relative;
+  display: flex;
+}
+.tree-row {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px 0 4px;
+  border-radius: 10px;
+  color: var(--ink-2);
+  font: 400 13px/18px var(--font);
+  text-align: start;
+}
+.tree-row > svg {
+  flex: none;
+}
+button.tree-row:is(:hover, :focus-visible),
+.tree-item:has(> .tree-more[data-open]) > .tree-row {
+  background: var(--hover);
+}
+.tree-row[aria-selected="true"],
+.tree-row[aria-selected="true"]:is(:hover, :focus-visible) {
+  background: var(--press);
+  color: var(--ink);
+}
+.tree-chevron {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+  color: var(--ink-3);
+  transition: rotate 120ms ease-out;
+}
+.tree-row[aria-expanded="true"] > .tree-chevron {
+  rotate: 90deg;
+}
+.tree-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tree-add {
+  color: var(--ink-3);
+}
+.tree-more {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  color: var(--ink-3);
+  opacity: 0;
+  transition: opacity 80ms ease-out;
+}
+.tree-item:is(:hover, :focus-within) > .tree-more,
+.tree-more[data-open] {
+  opacity: 1;
+}
+.tree-more:is(:hover, :focus-visible, [data-open]) {
+  background: var(--press);
+  color: var(--ink);
+}
+/* Room for the menu's button at the end of a file's name. */
+.tree-item:has(> .tree-more):is(:hover, :focus-within) > .tree-row,
+.tree-item:has(> .tree-more[data-open]) > .tree-row {
+  padding-right: 28px;
+}
+.tree-row.is-field {
+  background: var(--hover);
+}
+.tree-row.is-field > input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* The open file: its lines' numbers, which stay at its left edge, and its text, in the letters code is in. It scrolls
+   both ways; the text itself is as high and as wide as it is long. */
+.sandbox-file {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  font: 400 12.5px/20px var(--mono);
+  tab-size: 2;
+  scrollbar-width: thin;
+}
+.sandbox-lines {
+  position: sticky;
+  left: 0;
+  flex: none;
+  min-width: 20px;
+  padding: 12px 10px 12px 12px;
+  background: var(--surface);
+  color: var(--ink-4);
+  text-align: end;
+  white-space: pre;
+}
+.sandbox-text {
+  flex: 1 0 auto;
+  box-sizing: border-box;
+  padding: 12px 16px 12px 2px;
+  border: 0;
+  outline: 0;
+  overflow: hidden;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  white-space: pre;
+  resize: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* On a narrow card the tree lies over the code, a few rows high. */
+@container (max-width: 480px) {
+  .sandbox-code {
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tree {
+    max-height: 96px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+}
+@media (pointer: coarse) {
+  .tree-more {
+    opacity: 1;
+  }
+  .tree-item:has(> .tree-more) > .tree-row {
+    padding-right: 28px;
+  }
+}

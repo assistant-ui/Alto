@@ -85,6 +85,8 @@ export function useHomeDrag(options: Options) {
       const { layout, picked } = opts.current;
       s.ids = picked.includes(s.id) ? [...layout.grid, ...layout.dock].filter((id) => picked.includes(id)) : [s.id];
       s.from = layout;
+      // Magnification belongs to the old order. A drop can leave the pointer still over a different icon.
+      dock.current?.removeAttribute("data-magnified");
       for (const list of lists()) list.classList.add("reordering");
       document.documentElement.classList.add("app-reordering");
       opts.current.onDragStart(s.ids);

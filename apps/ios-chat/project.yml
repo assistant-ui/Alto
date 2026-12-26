@@ -1,0 +1,68 @@
+# `xcodegen` in this folder writes AltoChat.xcodeproj and App/Info.plist, which git ignores: edit this file instead.
+name: AltoChat
+options:
+  deploymentTarget:
+    iOS: "26.0"
+  developmentLanguage: en
+settings:
+  base:
+    # The app's name as people see it, only here. The app reads it from its bundle.
+    ALTO_APP_NAME: Countermelody
+    # No name in it: the id stays for good, the name may not.
+    PRODUCT_BUNDLE_IDENTIFIER: com.alto-os.chat
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "6.0"
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    CODE_SIGN_STYLE: Automatic
+targets:
+  AltoChat:
+    type: application
+    platform: iOS
+    sources: [App, ../ios/Shared]
+    configFiles:
+      Debug: App/Signing.xcconfig
+      Release: App/Signing.xcconfig
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    entitlements:
+      path: App/AltoChat.entitlements
+      properties:
+        # A sign-in's last address on alto-os.com comes to this app and no other (workers/dashboard/handoff.ts NATIVE_APPS).
+        com.apple.developer.associated-domains: [webcredentials:alto-os.com]
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: $(ALTO_APP_NAME)
+        # iOS names the app by this one when it asks to sign in.
+        CFBundleName: $(ALTO_APP_NAME)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
+        # Without this a web view has no service workers, and no Alto app opens. Apps' own origins need no entry.
+        WKAppBoundDomains: [alto-os.com]
+        # An open Alto app may ask for these; iOS asks the person each time first.
+        NSCameraUsageDescription: Lets a file you opened take a photo or video when you ask it to.
+        NSMicrophoneUsageDescription: Lets a file you opened record sound when you ask it to.
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+    postBuildScripts:
+      # Debug builds may use an Alto on this Mac (-AltoServer http://localhost:10031), whose apps are on <key>.localhost.
+      # A release build allows neither.
+      - name: Allow localhost in Debug
+        basedOnDependencyAnalysis: false
+        # Named as its input, so Xcode writes the file first.
+        inputFiles: [$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)]
+        script: |
+          [ "$CONFIGURATION" = Debug ] || exit 0
+          plist="$TARGET_BUILD_DIR/$INFOPLIST_PATH"
+          # A build that kept the last one's Info.plist has them already.
+          /usr/libexec/PlistBuddy -c "Print :NSAppTransportSecurity" "$plist" >/dev/null 2>&1 && exit 0
+          /usr/libexec/PlistBuddy -c "Add :WKAppBoundDomains: string localhost" -c "Add :NSAppTransportSecurity:NSExceptionDomains:localhost:NSExceptionAllowsInsecureHTTPLoads bool true" \
+            -c "Add :NSAppTransportSecurity:NSExceptionDomains:localhost:NSIncludesSubdomains bool true" "$plist"

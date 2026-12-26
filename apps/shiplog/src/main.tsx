@@ -4,6 +4,7 @@
 // Alto's GitHub service: the person connects GitHub once in Alto Settings, and this app never holds a token.
 import "./styles.css";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
+import { AppName } from "alto-ui/app-name";
 import { Button, Select } from "alto-ui";
 import { ago } from "alto-ui/ago";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -44,24 +45,25 @@ const fileIndex = (worker: LiveWorker): IndexStore => ({
 
 function problemText(e: unknown): string {
   if (e instanceof CloudError && (e.code === "not-connected" || e.code === "reconnect")) return "Connect GitHub in Alto Settings → Connections, then try again.";
-  if (e instanceof CloudError && e.code === "denied") return "GitHub is off for Shiplog. Turn it on in App info.";
-  if (e instanceof CloudError && e.code === "no-shell") return "Open Shiplog from Alto.";
+  if (e instanceof CloudError && e.code === "denied") return "GitHub is off for this app. Turn it on in App info.";
+  if (e instanceof CloudError && e.code === "no-shell") return "Open this app from Alto.";
   return e instanceof Error ? e.message : String(e);
 }
 
 /** The person's home file (or the file Alto opened the app on): its LiveWorker keeps the index. */
 async function openIndex(): Promise<IndexStore> {
   const id = (await alto.liveFile())?.actor ?? (await alto.files.open({ kind: "Shiplog" }))?.ids[0];
-  if (!id) throw new Error("Open Shiplog from Alto's Home.");
+  if (!id) throw new Error("Open this app from Alto's Home.");
   return fileIndex(await alto.liveWorkers.open(id));
 }
 
 // Links leave the app as new pages: a sandboxed frame's popups can't open sites that send COOP (alto.openExternal).
+// One Alto refuses stays closed: the person may just have said no to it.
 document.addEventListener("click", (e) => {
   const a = (e.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
   if (!a || !/^https:\/\//.test(a.href)) return;
   e.preventDefault();
-  void alto.openExternal(a.href).catch(() => window.open(a.href, "_blank", "noopener,noreferrer"));
+  void alto.openExternal(a.href).catch(() => {});
 });
 
 function App() {
@@ -92,7 +94,7 @@ function App() {
   return (
     <div className="text-body">
       <header className="sticky top-0 z-10 flex h-bar items-center gap-2 border-b bg-background px-gutter">
-        <h1 className="text-title">Shiplog</h1>
+        <h1 className="text-title"><AppName /></h1>
         <span className="min-w-0 truncate font-mono text-meta text-muted-foreground">{REPO}</span>
         <div className="ml-auto flex shrink-0 items-center gap-2">
           <Select aria-label="Person" value={person} onChange={(e) => setPerson(e.target.value)} disabled={!commits} className="max-w-48">

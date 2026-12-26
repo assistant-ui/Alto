@@ -1,11 +1,11 @@
 // The privacy policy and the terms (legal/*.md), at /privacy and /terms for anyone (pages.ts): made into HTML when the
 // page is built, as the module "virtual:legal" for the page, and each as a page of its own beside the landing page's
-// (explore/privacy.html, explore/terms.html), which already holds the words: whoever reads it without running scripts, as
-// a provider's review of a sign-in may, reads all of it. The worker serves those (../worker.ts landingPage).
-import { readFileSync, writeFileSync } from "node:fs";
+// (explore/privacy.html, explore/terms.html), which already holds the words (words.ts).
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Marked } from "marked";
 import type { Plugin } from "vite";
+import { writeWords } from "./words.ts";
 
 const ID = "virtual:legal";
 const NAMES = ["privacy", "terms"] as const;
@@ -31,14 +31,9 @@ export function legal(): Plugin {
     },
     writeBundle(_, bundle) {
       if (!bundle["explore/index.html"]) return;
-      const page = readFileSync(join(out, "explore/index.html"), "utf8");
       for (const name of NAMES) {
         const { title, html } = read(name);
-        const own = page
-          .replace("<title>Alto</title>", () => `<title>${title} · Alto</title>`)
-          .replace('<div id="root"></div>', () => `<div id="root"><main><article class="ex-prose ex-legal">${html}</article></main></div>`);
-        if (!own.includes("ex-legal") || !own.includes(`${title} · Alto`)) throw new Error("explore/index.html has no title or root to put the legal pages in");
-        writeFileSync(join(out, `explore/${name}.html`), own);
+        writeWords(out, name, { title, article: `<article class="ex-prose ex-legal">${html}</article>` });
       }
     },
   };

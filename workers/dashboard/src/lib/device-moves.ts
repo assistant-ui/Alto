@@ -19,9 +19,9 @@
 // person's account keeps something for under its DID. That takes the host's word for the move and its 72 hours
 // (workers/cloud/did-moves.ts), and the people its files are shared with would have to be told too; not built.
 import { getApp, listApps, movedFromOf, replaceBundle, updateApp, verifySigned, type AppSummary, type InstalledApp } from "./apps";
-import { utcDay } from "./ai-spend";
 import { loadAccount } from "./cloud";
-import { APPS, KEYS, META, done, req, transaction } from "./db";
+import { firstToday } from "./daily";
+import { APPS, KEYS, done, req, transaction } from "./db";
 import { listDevApps, moveReleaseKey } from "./dev-store";
 import { appsElsewhere, carryOver, finish, moveLock } from "./did-moves";
 import { fileShellCount, fileShellError } from "./error-filing";
@@ -71,12 +71,12 @@ export async function holdsBack(app: InstalledApp): Promise<Hold | undefined> {
 type Elsewhere = Extract<Hold, "cloud" | "unknown">;
 
 /**
- * What stops a move at its last check, just before the switch. `soon`: the next scan tries again, which first asks
- * outside this device without the lock, so nothing is copied again while nobody answers.
+ * What stops a move at its last check, just before the switch. The next scan looks again, which first asks outside this
+ * device without the lock: it holds the app back while that stays so, and copies nothing again.
  */
-const LATE: Record<Elsewhere, { why: string; soon: boolean }> = {
-  cloud: { why: "Something of it went to the cloud meanwhile.", soon: false },
-  unknown: { why: "Alto couldn't check whether it has anything in the cloud.", soon: true },
+const LATE: Record<Elsewhere, string> = {
+  cloud: "Something of it went to the cloud meanwhile.",
+  unknown: "Alto couldn't check whether it has anything in the cloud.",
 };
 
 /** Whether anything outside this device is kept under the app's DID: "unknown" when anyone who'd know didn't answer. */
@@ -202,8 +202,8 @@ async function move(stored: InstalledApp): Promise<void> {
     // Asked again: a file of it may have gone to a host meanwhile.
     const late = await keptElsewhere(app);
     if (late) {
-      soon = LATE[late].soon;
-      throw new Error(LATE[late].why);
+      soon = true;
+      throw new Error(LATE[late]);
     }
     await replaceBundle(id, bundle, undefined, { staged: verified, over });
     await settle(id, from, to);
@@ -253,12 +253,7 @@ async function countDaily(): Promise<void> {
   const old = apps.filter((a) => onOldKey(a.bundleId));
   const moved = apps.filter((a) => !onOldKey(a.bundleId) && parseDid(a.bundleId)?.method === "key" && movedFromOf(a).some(onOldKey));
   if (!old.length && !moved.length) return;
-  const tx = await transaction(META, "readwrite");
-  const meta = tx.objectStore(META);
-  const last = await req(meta.get(COUNTED_KEY));
-  if (last !== utcDay()) meta.put(utcDay(), COUNTED_KEY);
-  await done(tx);
-  if (last === utcDay()) return;
+  if (!(await firstToday(COUNTED_KEY))) return;
   const held = (why: Hold) => old.filter((a) => holds.get(a.id) === why).length;
   fileShellCount("old-key-apps/installed", old.length);
   fileShellCount("old-key-apps/moved", moved.length);

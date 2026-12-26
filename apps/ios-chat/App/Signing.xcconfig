@@ -1,0 +1,2 @@
+// A team for a real iPhone goes in Signing.local.xcconfig, which git ignores. The simulator needs none.
+#include? "Signing.local.xcconfig"

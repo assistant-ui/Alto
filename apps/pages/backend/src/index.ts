@@ -1,0 +1,69 @@
+// Pages' LiveWorker (alto.actors.Pages): one page of writing. Its data lives in the LiveWorker's own SQLite, and one
+// Statewire host per file (host.ts) serves both doors:
+//
+//   Through Alto, signed in (the browser): /sw/stream and /sw/frames, the file's state over Statewire, and its command;
+//     and, by the page's liveWorker.call, `about` (what the app's list of pages shows of this one)
+//   Through Alto, signed in, for agents: the file's address + /mcp, the host's MCP server, which the manifest declares
+//     (alto.mcp) and the platform hands to onMcp(). The Alto CLI reaches the same tools: `alto attach <link>`,
+//     then `alto pages <tool>`.
+//
+// Who calls is the person the platform verified, with their role on the file (@alto-os/sdk/statewire's checks); nobody gets
+// in without one.
+import { DurableObject } from "cloudflare:workers";
+import { fileEvents } from "@alto-os/sdk/statewire";
+import type { StatewireHost } from "statewire/host";
+import type { Page } from "./doc";
+import { pagesHost, Store, type About } from "./host";
+
+/** The least time between two `changed` events: the browser edits as a person types. */
+const CHANGED_MS = 1000;
+
+export class Pages extends DurableObject {
+  #page = new Store((query, ...bindings) => this.ctx.storage.sql.exec(query, ...bindings).toArray());
+  /** The file's MCP events, kept in its SQLite: made with the file, so none is lost before the host is built. */
+  #events = fileEvents(this.ctx.storage.sql);
+  #host: ((request: Request) => Promise<Response>) | undefined;
+  #told = 0;
+  #later: ReturnType<typeof setTimeout> | undefined;
+
+  /** `changed`, at once after a quiet second (the session that made the edit doesn't hear it), else once the second is up. */
+  #changed(page: Page, by: StatewireHost.Caller): void {
+    const tell = (from?: StatewireHost.Caller) => {
+      this.#told = Date.now();
+      this.#events.emit("changed", { title: page.title, blocks: page.order.length }, from);
+    };
+    const wait = this.#told + CHANGED_MS - Date.now();
+    if (wait <= 0) tell(by);
+    else
+      this.#later ??= setTimeout(() => {
+        this.#later = undefined;
+        tell();
+      }, wait);
+  }
+
+  /** The file's Statewire host, built on its first request (env.alto is ready then). */
+  #serve(request: Request): Promise<Response> {
+    this.#host ??= pagesHost({ page: this.#page, events: this.#events, changed: (page, by) => this.#changed(page, by) }, this.env, this.ctx.storage.sql);
+    return this.#host(request);
+  }
+
+  /** The file's name where its host keeps none: the page's title. */
+  title(): string | undefined {
+    return this.#page.title() || undefined;
+  }
+
+  /** What the list of the person's pages shows of this one, for anyone on it. */
+  about(): About {
+    return this.#page.about();
+  }
+
+  /** The file's MCP server: the platform's /mcp, with who calls. */
+  onMcp(request: Request): Promise<Response> {
+    return this.#serve(request);
+  }
+
+  /** The browser's door: /sw, the host's state and command (any other path is 404). */
+  fetch(request: Request): Promise<Response> {
+    return this.#serve(request);
+  }
+}

@@ -14,7 +14,7 @@ import { DEVICE_GRANT, newUserCode, sha256B64 } from "./oauth";
 import { cleanText } from "../dashboard/src/lib/shown-name";
 import { handleFrom } from "../dashboard/src/lib/handles";
 import { readRequestCapped } from "./bodies";
-import { isMember } from "../dashboard/store";
+import { isConfirmed, isMember } from "../dashboard/store";
 import { AGENT_SCOPES, agentScopes, type AgentScope } from "../dashboard/src/lib/agent-scopes";
 import { json } from "./answers";
 
@@ -23,6 +23,8 @@ export interface Membership {
   staff: boolean;
   email: string | null;
   emailVerified: boolean;
+  /** accounts said the account is deleted or disabled (accounts-membership.ts): never of a sign-in. */
+  closed?: true;
   /** The ids of the accounts orgs the sign-in names: who is in the owner's org (handles.ts sameOrg). */
   orgs?: string[];
 }
@@ -47,6 +49,8 @@ export interface Person {
    * sign-ins say. The email isn't on Person: membershipOf hands it to the Directory alone (handles.ts).
    */
   member?(extraMembers: string): boolean;
+  /** Whether accounts vouches for who they are (store.ts isConfirmed). Only accounts' sign-ins say. */
+  confirmed?: boolean;
   /**
    * A browser's sign-in: accounts' token names its web session (sid). A device login's (a CLI's) names none. Only
    * accounts' sign-ins say.
@@ -59,6 +63,11 @@ export const MEMBERS_ONLY = "x-alto-members-only";
 
 /** The sign-in is good, but Alto is for members only and this person isn't one (workers/dashboard/members-only.ts): a 403. */
 export class NotAMember extends Error {}
+/** A sign-in under an email address its person hasn't confirmed: nobody is let in under one. */
+export class Unconfirmed extends Error {}
+/** The same, told to an agent or a computer of theirs. */
+export const UNCONFIRMED_OWNER = "This person's email address isn't confirmed. It works again once they open the mail from assistant-ui accounts.";
+export const UNCONFIRMED = "Confirm your email address first. Sign in again at https://alto-os.com and open the mail you get.";
 
 export interface AuthAdapter {
   /** The person an access token names, or null for a token that isn't good here. */
@@ -104,6 +113,7 @@ export function accountsAuth(config: { issuer: string; audience: string | string
       ...(cleanImage(p.picture) ? { image: cleanImage(p.picture) } : {}),
       ...(p.email ? { handle: handleFrom(p.email) } : {}),
       web: !!p.sessionId,
+      confirmed: isConfirmed({ staff: !!p.staff, emailVerified: p.claims.email_verified === true }),
       member: (extraMembers) => isMember({ staff: p.staff, email: p.email, emailVerified: p.claims.email_verified === true }, extraMembers),
     };
     memberships.set(person, { staff: !!p.staff, email: p.email ?? null, emailVerified: p.claims.email_verified === true, orgs: p.orgs.map((o) => o.id).slice(0, 50) });

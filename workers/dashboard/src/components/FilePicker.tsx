@@ -1,10 +1,14 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Dialog, dialogActions } from "./Dialog";
-import { composing, radioKeys } from "alto-ui/keys";
+import { folderPicture } from "alto-ui/folder";
+import { commitFirst, composing, escapes, radioKeys } from "alto-ui/keys";
 import { AppIcon } from "./AppIcon";
+import { HostIcon } from "./Glyph";
 import { Icon } from "./Icon";
 import type { InstalledApp } from "../lib/apps";
-import { filesUnread, type CloudFolder } from "../lib/cloud";
+import { filesUnread, useAccount, type CloudFolder } from "../lib/cloud";
+import { signIn } from "../lib/sign-in";
+import { ConfirmDialog } from "./HomeSheets";
 import { isServerHost, type LiveWorkerEntry } from "../lib/live-workers/hosts";
 import { CLOUD, parseLiveWorkerId } from "../lib/live-workers/model";
 import { hostInSentence, hostLabel } from "../lib/files";
@@ -25,6 +29,7 @@ import {
   type PickRequest,
   type Place,
 } from "../lib/picker";
+import { fileName } from "../lib/shown-name";
 import { ghostButton } from "./Button";
 
 const pickerLabel = "picker-label text-ui text-muted-foreground";
@@ -65,7 +70,13 @@ interface Tree {
 export function FilePicker() {
   const [pick, setPick] = useState<PickRequest | undefined>(currentPick);
   useEffect(() => onPicks(() => setPick(currentPick())), []);
-  return pick ? <PickerDialog key={pick.id} pick={pick} /> : null;
+  const account = useAccount();
+  if (!pick) return null;
+  if (account.status === "signed-out" && newHosts().every((h) => h === CLOUD)) {
+    // The Files app's New (an app's own asks don't come this far, picker.ts mustHaveHosts): no host to make a file on.
+    return <ConfirmDialog key={pick.id} title="New file" text="Files made here are kept in your account. Sign in or create one." action="Sign in" harmless onClose={() => answerPick(pick.id, null)} onConfirm={() => signIn()} />;
+  }
+  return <PickerDialog key={pick.id} pick={pick} />;
 }
 
 /** Where the dialog starts: the Files app's folder, else where this app's last file was made or picked here, else the default host's top. */
@@ -370,7 +381,7 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
       const n = byHost.get(r.host)?.length;
       return (
         <button type="button" className={pickerRow} data-row={r.key} tabIndex={tabIndexOf(r)} aria-label={`Host ${hostLabel(r.host)}`} onClick={() => go({ host: r.host, folder: "" })}>
-          {r.host === CLOUD ? <Icon name="cloud" /> : <Icon name="server-stack-01" />}
+          <HostIcon host={r.host} />
           <span className={pickerRowName}>{hostLabel(r.host)}</span>
           {unread(r.host) ? <span className={pickerRowMeta}>Out of reach</span> : n !== undefined && <span className={pickerRowMeta}>{fileCount(n)}</span>}
           <Icon name="arrow-right-01" size={14} />
@@ -387,14 +398,14 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
           aria-label={`Folder ${r.folder.name}`}
           onClick={() => go({ host: place!.host, folder: r.folder.id })}
         >
-          <Icon name="folder-01" />
+          <img className="flex-none" src={folderPicture({ color: r.folder.color })} alt="" width={16} height={16} draggable={false} />
           <span className={pickerRowName}>{r.folder.name}</span>
           <Icon name="arrow-right-01" size={14} />
         </button>
       );
     }
     const f = r.file;
-    const title = titleOf(f.id);
+    const title = fileName(titleOf(f.id)) ?? "Untitled";
     const label = `${title} on ${hostLabel(place!.host)}`;
     const role = tree?.named.get(f.id)?.draft ? "Draft" : roleWords(f.role);
     if (mode === "new" || mode === "save") {
@@ -551,10 +562,11 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
                       autoFocus
                       onFocus={(e) => e.currentTarget.select()}
                       onKeyDown={(e) => {
-                        // Enter and Esc while an input method composes are its own.
+                        // Enter and Esc while an input method composes are its own; the dialog's own Esc (onCancel) isn't told.
+                        if (e.key === "Escape" && !escapes(e)) e.preventDefault();
                         if (composing(e)) return;
-                        if (e.key === "Enter") (e.preventDefault(), void makeFolder(e.currentTarget.value));
-                        if (e.key === "Escape") (e.preventDefault(), e.stopPropagation(), (e.currentTarget.dataset.dropped = "1"), setMaking(false));
+                        if (e.key === "Enter" && !commitFirst(e)) (e.preventDefault(), void makeFolder(e.currentTarget.value));
+                        if (escapes(e)) (e.preventDefault(), e.stopPropagation(), (e.currentTarget.dataset.dropped = "1"), setMaking(false));
                       }}
                       // Leaving it makes the folder, unless Esc dropped it or Cancel is closing the dialog.
                       onBlur={(e) => !closing.current && !e.currentTarget.dataset.dropped && void makeFolder(e.currentTarget.value)}

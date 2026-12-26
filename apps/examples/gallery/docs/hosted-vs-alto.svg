@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 400" role="img" aria-labelledby="hva-title hva-desc">
   <title id="hva-title">Hosted web apps compared with Alto</title>
-  <desc id="hva-desc">On the left, each vendor runs its app, its login and billing, your data and its AI keys. On the right, apps are signed files; the Alto shell runs each in its own sandbox and provides AI, voice, permissions and spend limits; your files live as LiveWorkers on a host you pick, and your agents reach them through MCP, from Agentbase on your Mac or any MCP client.</desc>
+  <desc id="hva-desc">On the left, each vendor runs its app, its login and billing, your data and its AI keys. On the right, apps are signed files; the Alto shell runs each in its own sandbox and provides AI, voice, permissions and spend limits; your files live as LiveWorkers on a host you pick, and your agents reach them through MCP, from your Mac or any MCP client.</desc>
   <style>
     .t { fill: var(--fg, #1c1c1e); font: 600 15px system-ui, sans-serif; }
     .l { fill: var(--fg, #1c1c1e); font: 13px system-ui, sans-serif; }
@@ -51,7 +51,7 @@
   <rect class="item" x="620" y="256" width="90" height="84" rx="10" />
   <text class="l" x="665" y="281" text-anchor="middle" font-weight="600">Your agents</text>
   <text class="s" x="665" y="302" text-anchor="middle">MCP</text>
-  <text class="s" x="665" y="320" text-anchor="middle">Agentbase</text>
+  <text class="s" x="665" y="320" text-anchor="middle">on your Mac</text>
   <path class="arrow" d="M618 298 H594" />
   <text class="s" x="550" y="368" text-anchor="middle">Apps are files. Your data lives where you choose.</text>
 </svg>

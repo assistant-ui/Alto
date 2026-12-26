@@ -20,6 +20,7 @@
 // (the same page asks), temporarily_unavailable.
 import { cookieOf } from "../cloud/cookies";
 import { fetchCimd } from "./src/lib/cimd";
+import { cleanText, shownName } from "./src/lib/shown-name";
 import { CLICK_ARMING_SCRIPT } from "./src/lib/click-arming";
 import { isChain, parseDid, provesOrigin } from "./src/lib/swbn/identity";
 import { loopback, webOrigin } from "./src/lib/web-origin";
@@ -219,8 +220,6 @@ async function mint(request: Request, deps: DbatDeps, via: "refresh" | "broker")
 // ---- Pages
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-/** A name from a CIMD, as shown: printable, one line, at most 60 characters. */
-const shownName = (v: unknown) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g, "").replace(/\s+/g, " ").trim().slice(0, 60) : "");
 
 function page(
   title: string,
@@ -233,7 +232,7 @@ function page(
 @media (prefers-color-scheme:dark){:root{--fg:#eee;--muted:#999;--bg:#111;--line:#333;--accent:#eee;--on-accent:#111}}
 body{margin:0;font:15px/1.5 system-ui,sans-serif;color:var(--fg);background:var(--bg)}
 main{max-width:30rem;margin:12vh auto;padding:0 16px}h1{font-size:1.25rem;line-height:1.35;margin:0 0 .75rem}
-p{margin:.5rem 0}.muted{color:var(--muted);font-size:13px}code{font-size:12px;word-break:break-all}
+p{margin:.5rem 0;overflow:hidden;overflow-wrap:anywhere}.site{font-size:1.25rem;line-height:1.35;font-weight:600;margin:0 0 .75rem}.muted{color:var(--muted);font-size:13px}
 button,.button{font:inherit;font-weight:600;padding:.55rem 1rem;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:var(--on-accent);cursor:pointer;text-decoration:none;display:inline-block}
 .secondary{background:transparent;color:var(--fg);border-color:var(--line)}button:disabled{opacity:.5;cursor:default}
 .row{display:flex;gap:.5rem;align-items:center;margin-top:1.25rem;flex-wrap:wrap}
@@ -383,6 +382,9 @@ function backTo(raw: string | null, id: URL, doc: Cimd | undefined, host: URL): 
   return Array.isArray(doc?.redirect_uris) && doc.redirect_uris.includes(raw) ? u : undefined;
 }
 
+/** Where Alto's own shell runs, now and before it moved (app-moves.ts): only there is a site that names itself Alto Alto. */
+const ALTO_SITES = ["https://alto-os.com", "https://appos.assistant-ui.workers.dev"];
+
 const refused = (message: string, status = 400) => page("Can't continue", `<h1>Can't continue</h1><p>${esc(message)}</p>`, { status });
 
 /**
@@ -416,13 +418,12 @@ async function signin(request: Request, deps: DbatDeps): Promise<Response> {
     return new Response(null, { status: 303, headers: h });
   };
   if (own || (await deps.cloud.dbatApproved(session.accessToken, id.origin, deps.members).catch(() => false))) return go(back);
-  const name = shownName(doc?.client_name) || id.host;
   if (form) {
     // Allow, from the page below only: same-origin by fetch metadata, and its form token, which a cross-site page
     // neither sends (SameSite=Strict) nor reads.
     const site = request.headers.get("sec-fetch-site");
     const token = cookieOf(request.headers.get("cookie"), CONSENT_COOKIE);
-    if ((site !== null && site !== "same-origin") || !token || token !== form.get("go")) return refused(`This page expired. Start again from ${name}.`, 403);
+    if ((site !== null && site !== "same-origin") || !token || token !== form.get("go")) return refused(`This page expired. Start again from ${id.host}.`, 403);
     if (!(await deps.cloud.dbatApprove(session.accessToken, id.origin, deps.members).catch(() => false))) return refused(`${hn} couldn't save that. Try again.`, 503);
     cookies.push(`${CONSENT_COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0`);
     return go(back);
@@ -434,10 +435,17 @@ async function signin(request: Request, deps: DbatDeps): Promise<Response> {
   const fields = Object.entries({ client_id: id.href, redirect_uri: back.href, go: token })
     .map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`)
     .join("");
+  // Only the address says who asks, so it stands alone and large. The name is the site's own words: quoted, and isolated
+  // (bdi, and p hides overflow), so its letters can't turn around, draw over or read on into Alto's.
+  const said = cleanText(doc?.client_name, 60);
+  const shown = said && (ALTO_SITES.includes(id.origin) ? said : shownName(said, id.href));
+  // "(not by Alto)" is Alto's to say: after the quote, not in it.
+  const [, name, note = ""] = /^(.*?)( \(not by Alto\))?$/.exec(shown ?? "")!;
   return page(
-    `Use ${hn} in ${name}`,
-    `<h1><span id="name">${esc(name)}</span> wants to open your apps with your ${esc(hn)} account</h1>
-<p>It runs at <code id="origin">${esc(id.origin)}</code>. Each app you open there gets a short token for itself only; ${esc(name)} never sees an app's token or your sign-in.</p>
+    `Allow ${id.host}?`,
+    `<h1>Let this site open your apps?</h1>
+<p class="site" id="origin">${esc(id.origin)}</p>
+<p>${name ? `It calls itself “<b id="name"><bdi>${esc(name)}</bdi></b>”${note} and wants` : "It wants"} to open your apps with your ${esc(hn)} account. Each app you open there gets a short token for itself only: the site never sees an app's token or your sign-in.</p>
 <form method="post" action="/dbat/signin">${fields}<div class="row"><button id="allow" type="submit">Allow</button><a class="button secondary" id="cancel" href="${esc(cancel.href)}">Cancel</a></div></form>`,
     // Allow's answer is a redirect to the shell: browsers check form-action against it too.
     { setCookies: cookies, formTo: back.origin },

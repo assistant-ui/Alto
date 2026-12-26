@@ -24,12 +24,6 @@ import { pushDeviceId, type PushDeviceSummary, type PushPolicy, type PushSummary
 export const PUSH_READY = true;
 
 const push = accountResource<PushSummary>("push");
-const call = push.call;
-
-async function failure(res: Response): Promise<Error & { code: string }> {
-  const body = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
-  return Object.assign(new Error(body?.message ?? `Something went wrong (${res.status}). Try again.`), { code: body?.error ?? "unavailable" });
-}
 
 /** The account's push: the key devices subscribe with (null: not set up here), and each app's grant. Null signed out. */
 export const loadCloudPush = push.load;
@@ -41,9 +35,7 @@ export const loadCloudPush = push.load;
  * which the kept answer takes first. Throws the refusal.
  */
 export async function putPushPolicy(did: string, policy: PushPolicy | null, as: string, clicked: Clicked): Promise<PushPolicy | null> {
-  const res = await call(...decisionPut("/apps", { [did]: policy }, as, clicked));
-  if (!res.ok) throw await failure(res);
-  const stands = standing<PushPolicy>(await res.json().catch(() => null), did, policy);
+  const stands = standing<PushPolicy>(await push.call("repeatable", ...decisionPut("/apps", { [did]: policy }, as, clicked)), did, policy);
   takePushPolicy(did, stands);
   void loadCloudPush(true);
   return stands;
@@ -114,9 +106,7 @@ async function worker(): Promise<ServiceWorkerRegistration> {
 }
 
 const dropDevice = (endpoint: string, keepalive = false) =>
-  call("/devices", { method: "DELETE", body: JSON.stringify({ endpoint }), keepalive }).then(async (res) => {
-    if (!res.ok) throw await failure(res);
-  });
+  push.open("repeatable", "/devices", { method: "DELETE", body: JSON.stringify({ endpoint }), keepalive });
 
 /**
  * Turns notifications on for this device, for the account signed in. Call it from a click: Safari and Firefox show the
@@ -141,11 +131,10 @@ export function turnOnPush(): Promise<void> {
     }
     const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: new Uint8Array(fromBase64(key)) });
     // Its user agent only names it in Settings' list ("Chrome on Mac"): the account keeps that name, not the user agent.
-    const res = await call("/devices", { method: "PUT", body: JSON.stringify({ ...sub.toJSON(), userAgent: navigator.userAgent }) });
-    if (!res.ok) {
+    await push.open("repeatable", "/devices", { method: "PUT", body: JSON.stringify({ ...sub.toJSON(), userAgent: navigator.userAgent }) }).catch(async (e: unknown) => {
       await sub.unsubscribe();
-      throw await failure(res);
-    }
+      throw e;
+    });
     await writeOwner({ user: account.user.id, endpoint: sub.endpoint });
   })().finally(changed);
 }
@@ -169,9 +158,7 @@ export async function turnOffPush(): Promise<void> {
 
 /** The account's devices with notifications on, newest first, as Settings lists them. Throws why not. */
 export async function loadPushDevices(): Promise<PushDeviceSummary[]> {
-  const res = await call("/devices");
-  if (!res.ok) throw await failure(res);
-  return ((await res.json()) as { devices: PushDeviceSummary[] }).devices;
+  return (await push.call<{ devices: PushDeviceSummary[] }>("repeatable", "/devices")).devices;
 }
 
 /** This device's id in that list: its subscription's, when it holds one for the account signed in here. */
@@ -183,8 +170,7 @@ export async function thisPushDeviceId(): Promise<string | undefined> {
 /** Takes a device out of the account by its id, so it gets no more pushes. This device is turned off instead (turnOffPush). */
 export async function removePushDevice(id: string): Promise<void> {
   if (id === (await thisPushDeviceId())) return turnOffPush();
-  const res = await call(`/devices/${encodeURIComponent(id)}`, { method: "DELETE" });
-  if (!res.ok) throw await failure(res);
+  await push.open("repeatable", `/devices/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 /** Tells `fn` this device's state, now and each time it changes, until the function it returns is called. */

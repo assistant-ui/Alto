@@ -17,7 +17,7 @@ import { basename, join, resolve } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, parseAst, type Plugin } from "vite";
-import { ApiUses } from "../packages/sdk/src/apis.ts";
+import { apisGate } from "../packages/sdk/src/apis-gate.ts";
 import { bundleBackend, reactShim } from "../packages/sdk/src/backend-build.ts";
 import { startupAssets } from "../packages/sdk/src/startup.ts";
 import { reactRuntime } from "../scripts/react-runtime.ts";
@@ -55,21 +55,12 @@ export function staticApp(root: string, port: number, { backend, server, startup
   }
 
   // manifest.json lists every Alto API the app calls (alto.apis): a build whose code calls one it doesn't list fails.
+  const apis = apisGate(name, { root, manifest: `${name}/manifest.json`, listed: () => (readManifest() as { alto: { apis?: string[] } }).alto.apis ?? [] });
+
   function manifest(): Plugin {
     const text = () => `${JSON.stringify(readManifest(), null, 2)}\n`;
-    let uses = new ApiUses(root);
     return {
       name: `${name}-manifest`,
-      buildStart() {
-        uses = new ApiUses(root);
-      },
-      transform: {
-        order: "pre",
-        handler(code, id) {
-          uses.scan(code, id);
-          return undefined;
-        },
-      },
       configureServer(server) {
         server.middlewares.use("/manifest.webmanifest", (_req, res) => {
           res.setHeader("content-type", "application/manifest+json");
@@ -77,8 +68,6 @@ export function staticApp(root: string, port: number, { backend, server, startup
         });
       },
       generateBundle() {
-        const missing = uses.missing((readManifest() as { alto: { apis?: string[] } }).alto.apis ?? []);
-        if (missing.length) this.error(`${name}/manifest.json: add ${missing.map((a) => `"${a}"`).join(", ")} to alto.apis (${uses.why(missing)}).`);
         this.emitFile({ type: "asset", fileName: "manifest.webmanifest", source: text() });
       },
     };
@@ -145,8 +134,10 @@ export function staticApp(root: string, port: number, { backend, server, startup
 
   return defineConfig({
     root,
+    // Its own, or a second dev server (pnpm dev's, another app's) replaces the dependencies this one serves, and both go blank.
+    cacheDir: resolve(import.meta.dirname, "../node_modules/.vite", `app-${name}`),
     base: "/",
-    plugins: [react(), reactRuntime(), tailwindcss(), manifest(), pageCsp, evalCheck, startupAssets(startup), ...(backend ? [backendModule(backend)] : []), ...(server ? [backendModule(server, "_alto/server.js")] : []), listing],
+    plugins: [react(), reactRuntime(), tailwindcss(), manifest(), apis, pageCsp, evalCheck, startupAssets(startup), ...(backend ? [backendModule(backend)] : []), ...(server ? [backendModule(server, "_alto/server.js")] : []), listing],
     server: { port, strictPort: true, host: "127.0.0.1" },
     build: { outDir, emptyOutDir: true, rolldownOptions: { output: { intro } } },
   });

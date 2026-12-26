@@ -4,12 +4,13 @@
 import type { AppSummary } from "./apps";
 import { promptQueue } from "./prompt-queue";
 
-type OfApp = Pick<AppSummary, "name" | "icon" | "key">;
+type OfApp = Pick<AppSummary, "bundleId" | "name" | "icon" | "key">;
 
 /** What the person is asked while a host that may have the app's file doesn't answer. */
 export interface WithoutQuestion {
-  /** The hosts out of reach. */
+  /** The hosts out of reach, and those of them that only want the person to sign in again. */
   missing: string[];
+  signedOut: string[];
   /** Going on without them, on the button, and where a file is meanwhile. */
   without: string;
   there?: string;

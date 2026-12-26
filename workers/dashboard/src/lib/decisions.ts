@@ -233,8 +233,10 @@ async function keepAll(): Promise<void> {
       if (!mine.has(d.id) && !d.failed?.told) setTimeout(() => void sweep(), TELL_MS);
       continue;
     }
-    // An older answer still here failed to be kept: this one stands in its place.
-    if (d.kind !== "limit") for (const old of all()) if (old.did === d.did && old.cap === d.cap && old.kind !== "limit" && old.seq < d.seq) crossOut(old);
+    // An older one still here failed to be kept: this one stands in its place, an answer in an answer's and a limit,
+    // alone or with a yes, in a limit's.
+    const limits = "limit" in d && d.limit !== undefined;
+    for (const old of all()) if (old.did === d.did && old.cap === d.cap && old.seq < d.seq && (old.kind === "limit" ? limits : d.kind !== "limit")) crossOut(old);
     crossOut(d);
   }
 }

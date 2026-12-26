@@ -17,6 +17,7 @@ import { personByHandle, shareLink, useAccount } from "../lib/cloud";
 import { leaveAsk } from "../lib/delete-question";
 import { appHash } from "../lib/hosted";
 import { deleteLiveWorkerLiveFiles, liveFilesOf, liveFileTitle } from "../lib/live-files";
+import { fileName } from "../lib/shown-name";
 import { parseLiveWorkerId, type GrantRole, type Role } from "../lib/live-workers/model";
 import { eraseAppData } from "../lib/sandbox";
 import { signIn } from "../lib/sign-in";
@@ -102,7 +103,7 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
   const here = !liveWorker;
   const signedOut = useAccount().status === "signed-out";
   const [state, setState] = useState<State | null>(null);
-  const [title, setTitle] = useState(given ?? "");
+  const [title, setTitle] = useState(fileName(given) ?? "");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -510,7 +511,7 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
           {error ? "" : note}
         </p>
         {error && (
-          <p className={`${sharingStatus} [&.error]:text-danger error [.popover.tab-tools_p&]:m-1 [.popover.tab-tools_&]:rounded-sm [.popover.tab-tools_p&]:text-danger [.popover.tab-tools_&]:bg-danger-soft [.home-invited_&]:basis-full [.home-invited_&]:mt-0 [.home-invited_&]:mx-3 [.home-invited_&]:mb-2 [.home-invited_&]:text-ui`} role="alert">
+          <p className={`${sharingStatus} [&.error]:text-danger error [.home-invited_&]:basis-full [.home-invited_&]:mt-0 [.home-invited_&]:mx-3 [.home-invited_&]:mb-2 [.home-invited_&]:text-ui`} role="alert">
             {error}
           </p>
         )}

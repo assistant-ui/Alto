@@ -120,7 +120,7 @@ function Inbox({ state, send, canEdit, connection }: { state: State; send: Send;
   const [picked, setPicked] = useState<string>();
   const [deleting, setDeleting] = useState<Thread>();
   const [ending, setEnding] = useState<Thread>();
-  const [archiving, setArchiving] = useState<Thread>();
+  const [archiving, setArchiving] = useState<{ thread: Thread; offline: boolean }>();
   const [fresh, setFresh] = useState(0);
   // Newest first; the thread picked (an archived one too), or the newest one not archived, and one deleted elsewhere
   // hands over to that.
@@ -195,7 +195,7 @@ function Inbox({ state, send, canEdit, connection }: { state: State; send: Send;
    */
   const mayEnd = (t?: Thread) => !!t?.session && sessions.get(t.session.id)?.startedHere === true;
 
-  /** Deletes a thread; the session it started ends with it (the viewer's own: mayEnd), and Alto deletes that. */
+  /** Deletes a thread; the session it started ends with it (the viewer's own: mayEnd), and is in their Trash. */
   async function remove(t: Thread) {
     const s = t.session;
     if (s && mayEnd(t)) {
@@ -263,7 +263,7 @@ function Inbox({ state, send, canEdit, connection }: { state: State; send: Send;
 
   /**
    * Archives `t`, and its session ends with it: Inbox's own is ended, one it joined is let go (detached), and one
-   * another thread still uses stays. Ending one whose agent works waits for the person to say stop it (`stop`); the
+   * another thread still uses stays. Ending one whose agent works, or may work on a computer that is offline, waits for the person to say stop it (`stop`); the
    * others archive at once, since their agent goes on.
    */
   async function archive(t: Thread, stop = false) {
@@ -273,7 +273,8 @@ function Inbox({ state, send, canEdit, connection }: { state: State; send: Send;
         const live = (await alto.agents.list()).find((x) => x.id === s.id);
         const shared = state.threads.some((x) => x.id !== t.id && !x.archived && x.session?.id === s.id);
         const ends = !shared && live?.startedHere === true;
-        if (ends && live?.state === "working" && !stop) return setArchiving(t);
+        // Offline: what it said before its computer went is no longer known, and it may still be at work there.
+        if (ends && (live?.state === "working" || live?.state === "offline") && !stop) return setArchiving({ thread: t, offline: live.state === "offline" });
         if (ends) await alto.agents.end(s.id).catch(endedAlready);
         else if (!shared && live) await alto.agents.detach(s.id);
       }
@@ -332,11 +333,13 @@ function Inbox({ state, send, canEdit, connection }: { state: State; send: Send;
       <Confirm open={!!deleting} onOpenChange={(open) => !open && setDeleting(undefined)} title="Delete this thread?" action="Delete" onAction={() => remove(deleting!)}>
         {mayEnd(deleting) ? "Its messages are gone for good, and its session ends too." : "Its messages are gone for good."}
       </Confirm>
-      <Confirm open={!!archiving} onOpenChange={(open) => !open && setArchiving(undefined)} title="The agent is working" action="Stop and archive" onAction={() => archive(archiving!, true)}>
-        Archiving now stops it mid-turn and ends its session. The thread moves to Archived.
+      <Confirm open={!!archiving} onOpenChange={(open) => !open && setArchiving(undefined)} title={archiving?.offline ? "Stop the agent?" : "The agent is working"} action="Stop and archive" onAction={() => archive(archiving!.thread, true)}>
+        {archiving?.offline
+          ? "Its computer is offline, and the agent may still be working. Archiving ends its session now, and the agent stops once the computer is back."
+          : "Archiving now stops it mid-turn and ends its session. The thread moves to Archived."}
       </Confirm>
       <Confirm open={!!ending} onOpenChange={(open) => !open && setEnding(undefined)} title="End this session?" action="End session" onAction={() => end(ending!)}>
-        Its agent stops and Alto deletes the session. The thread stays here.
+        Its agent stops, and the session is in Trash for 30 days. The thread stays here.
       </Confirm>
       <Toasts connection={connection} canEdit={canEdit} toasts={toasts} onClose={(id) => setToasts((all) => all.filter((t) => t.id !== id))} />
     </>
@@ -375,7 +378,7 @@ function useSessions(any: boolean, gone: (id: string) => void, settle: (live: st
   return sessions;
 }
 
-/** A session's dot: gray until its state is known, navy while it works, red when it failed, faint once it ended. */
+/** A session's dot: gray until its state is known and while its computer is offline, navy while it works, red when it failed, faint once it ended. */
 const Dot = ({ state }: { state?: AgentSession["state"] }) => <span className="inbox-dot" data-state={state} aria-hidden />;
 
 /** The sidebar: the threads by day, each with Archive under the pointer, and the archived ones in their own section. */
@@ -589,6 +592,7 @@ function ThreadView({ thread, messages, canEdit, focus, pick, state, ended, onSa
                 </li>
               ),
             )}
+            {state === "offline" && messages.at(-1)?.from === "person" && <li className="answer">{`${thread.session?.host || "Its computer"} is offline. The agent answers once it is back.`}</li>}
             {(state === "working" || state === "starting") && (
               <li className="answer">
                 <ShimmerText>{state === "working" ? "Working…" : "Starting…"}</ShimmerText>

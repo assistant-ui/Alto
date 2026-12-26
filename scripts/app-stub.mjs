@@ -44,7 +44,8 @@
 // GOOGLE_* for a fake Google, say. A check script can import startStub(app, { env }) instead, which
 // answers { url, close }, and `storage`, the LiveWorker's ctx.storage, for an app that has one (`kept()`: the second one's),
 // `access(event)`, which tells the LiveWorker someone's access changed as the platform does (its onAccess), and
-// `sessionEnded(event)`, that an agent session that had the file open ended (its onSessionEnded).
+// `sessionEnded(event)`, that an agent session that had the file open ended (its onSessionEnded), and `turnEnded(event)`,
+// that the agent of one it started ended a turn (its onTurnEnded).
 // Its `platform` adds to or replaces what the stub's platform gives the LiveWorker: `connections(ticket, op, input)`, say,
 // for a GitHub that answers as the request's x-alto-ticket names its caller (the page's come with none).
 import { existsSync, readFileSync } from "node:fs";
@@ -226,6 +227,13 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
     name: "app-stub-doors",
     configureServer(s) {
       s.middlewares.use("/__alto/actors", served(filesCall));
+      // The listing a build writes where alto.mcpListing names (mcp-listing.mjs), for a page that reads its own: what
+      // this stub's MCP server lists now. Imported when asked for: that module imports this one.
+      if (typeof manifest.alto?.mcpListing === "string" && /^[\w.-]+$/.test(manifest.alto.mcpListing))
+        s.middlewares.use(
+          `/${manifest.alto.mcpListing}`,
+          served(async (req, res) => sendJson(res, 200, await (await import("./mcp-listing.mjs")).readMcpListing(`http://${req.headers.host}`, `apps/${app}`))),
+        );
       s.middlewares.use(
         "/__alto/actor",
         served(async (req, res) => {
@@ -295,7 +303,7 @@ function ask<T>(type: string, data: Record<string, unknown> = {}, timeoutMs?: nu
     logLevel: "warn",
     server: { strictPort: false },
     resolve: { alias: [{ find: /^@alto-os\/sdk$/, replacement: join(repo, "scripts/app-stub-client.ts") }] },
-    define: { __ALTO_STUB_ACTOR__: JSON.stringify(className !== undefined), __ALTO_STUB_START__: JSON.stringify(manifest.alto.startPage === true) },
+    define: { __ALTO_STUB_ACTOR__: JSON.stringify(className !== undefined), __ALTO_STUB_CLASS__: JSON.stringify(className ?? ""), __ALTO_STUB_START__: JSON.stringify(manifest.alto.startPage === true) },
     plugins: [backendReactShim(), cloudflareWorkers, facetModules, shellAsks, shellDoor, ...(className ? [doors] : [])],
   });
   const { PROVIDER_REFUSALS, CUSTOM_REFUSALS } = await server.ssrLoadModule(join(repo, "workers/cloud/connections.ts"));
@@ -389,6 +397,7 @@ function ask<T>(type: string, data: Record<string, unknown> = {}, timeoutMs?: nu
     kept: () => kept().storage,
     access: (event) => worker.__altoAccess(event),
     sessionEnded: (event) => worker.__altoSessionEnded(event),
+    turnEnded: (event) => worker.__altoTurnEnded(event),
     close: async () => {
       detachWs();
       await server.close();
@@ -414,6 +423,7 @@ function stubShell(src, by, files) {
 <iframe class="app" src="${src.replace(/"/g, "&quot;")}"></iframe>
 <script type="module">
 import { serveEmbeds } from "/@fs${join(repo, "workers/dashboard/src/lib/embeds.ts")}";
+import { cleanText } from "/@fs${join(repo, "workers/dashboard/src/lib/shown-name.ts")}";
 import { fileToEmbed } from "/@fs${join(repo, "workers/dashboard/src/lib/embed-file.ts")}";
 const by = ${json(by)};
 const files = ${json(files)};
@@ -426,6 +436,7 @@ const shown = new Set();
 const embeds = serveEmbeds(frame, by, post, {
   find: async () => null,
   mount: () => () => {},
+  cleanText,
   report: (text) => console.warn("[stub shell]", text),
   async openFile(box, address, embed, { loaded, refuse }) {
     const url = files[address];
@@ -491,6 +502,10 @@ if (import.meta.main) {
   const app = process.argv[2];
   if (!app) {
     console.error("pnpm app:stub <app>: an app in apps/ (blueprints, harvest, riff)");
+    process.exit(2);
+  }
+  if (!existsSync(join(repo, "apps", app, "manifest.json"))) {
+    console.error(existsSync(join(repo, "apps", app, "vite.config.ts")) ? `apps/${app} has no manifest.json, so it has no stub: run it with pnpm app dev ${app}.` : `There is no app in apps/${app}.`);
     process.exit(2);
   }
   const dotenv = join(repo, "apps", app, ".env");

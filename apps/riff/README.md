@@ -11,9 +11,9 @@ again. Riff's engine runs in the page; AI and voice come from the shell. Signed 
 recording lives on this device in the page's IndexedDB, only a cache (Safari
 wipes it at every quit), and moves to the person's host the next time it opens
 signed in. It builds with `apps/static-app.vite.ts` and `pnpm app publish riff`
-has Mint sign a release with the did:key it holds for Riff and
-uploads it to the App Store, like the other store apps. Store installs update
-from `https://appos.assistant-ui.workers.dev/apps/riff/updates.json` (members
+has Mint sign a release with the key it holds for Riff
+(did:web:alto-os.com:apps:riff, a did:key until Dec 24, 2026) and uploads it to the App Store, like the other store apps. Store installs update
+from `https://alto-os.com/apps/riff/feed.json` (members
 only; the dashboard fetches its own origin's feeds with the sign-in). Riff
 needs the person's own Anthropic key in Settings → AI & voice.
 

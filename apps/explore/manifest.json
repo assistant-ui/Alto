@@ -1,0 +1,14 @@
+{
+  "name": "Explore",
+  "short_name": "Explore",
+  "description": "Apps to add to Alto.",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "alto": {
+    "apis": ["install"],
+    "did": "did:web:alto-os.com:apps:explore",
+    "update": "https://alto-os.com/apps/explore/feed.json",
+    "roles": ["store"]
+  }
+}

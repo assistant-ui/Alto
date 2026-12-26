@@ -11,7 +11,7 @@ import type { Membership } from "./auth";
 export type AccountsAnswer = { status: "active"; staff: boolean; email: string; emailVerified: boolean } | { status: "disabled" | "deleted" };
 
 /** A disabled or deleted account, as a kept membership: no member, whatever the list. */
-const GONE: Membership = { staff: false, email: null, emailVerified: false };
+const GONE: Membership = { staff: false, email: null, emailVerified: false, closed: true };
 
 /** The membership to keep for an answer. */
 export const membershipFrom = (a: AccountsAnswer): Membership =>

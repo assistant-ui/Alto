@@ -3,6 +3,7 @@
 // has (a fork, lib/fork.ts). The other ways in, a URL, an app file and agents, are a row under them.
 import { useEffect, useState } from "react";
 import { listApps, type AppSummary } from "../lib/apps";
+import { mine } from "../lib/brought";
 import { forkRefusal } from "../lib/fork";
 import { AppIcon } from "./AppIcon";
 import { IconButton } from "./Button";
@@ -24,7 +25,7 @@ export default function StartDialog({ onClose, onScratch, onAssistant, onCopy, m
   const [problem, setProblem] = useState<string>();
   useEffect(() => {
     let stale = false;
-    void listApps().then((all) => stale || setApps(all.filter((a) => !forkRefusal(a)).sort((a, b) => a.name.localeCompare(b.name))));
+    void listApps().then((all) => stale || setApps(mine(all).filter((a) => !forkRefusal(a)).sort((a, b) => a.name.localeCompare(b.name))));
     return () => void (stale = true);
   }, []);
   /** Closes the dialog, then takes the way chosen. */

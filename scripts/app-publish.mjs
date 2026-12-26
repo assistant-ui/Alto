@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Publishes a build of an app built with apps/static-app.vite.ts (every app whose vite.config.ts calls staticApp()) to
-// the App Store: it builds the app, has Mint sign it (apps/mint/cli/sign-client.ts: the key Mint holds for the app, which
-// its DID document lists) and uploads it with Mint's upload proof (scripts/app-store.mjs). Only Mint signs: when it can't
+// the App Store: it builds the app, has Mint sign it (the key Mint holds for the app, which
+// its DID document lists) and uploads it with Mint's upload proof (scripts/app-store.mjs release). Only Mint signs: when it can't
 // be reached the publish fails, and no key file on this machine is used. It is live once the upload answers: the
 // dashboard Worker lists it in its feed, the manifest's alto.update that every installed copy checks
 // (https://alto-os.com/apps/<app>/feed.json for an app moved to alto-os.com, else
@@ -10,7 +10,7 @@
 // that throws, shows an SDK sheet, renders nothing or never asks for its backend releases nothing.
 // The DID document in workers/dashboard/public/apps/<app>/did.json makes the app did:web:appos.assistant-ui.workers.dev:apps:<app>
 // (and, moved, did:web:alto-os.com:apps:<app>: workers/dashboard/app-moves.ts) and lists that feed, so /a/<DID>/… links
-// find the app on devices that don't have it. Riff keeps the did:key in its manifest.json.
+// find the app on devices that don't have it.
 //
 //   pnpm app publish <app>          the next build, version 0.0.<build>, one above the newest the cloud holds
 //                                   (scripts/app.mjs runs this)
@@ -29,13 +29,11 @@
 //   pnpm app publish <app> --did <did>
 //                                   as another DID whose document lists the app's keys (its new DID while it moves)
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { changedSinceNewest, namedTooEarly, newestBuild, releasedBuild, upload } from "./app-store.mjs";
+import { changedSinceNewest, namedTooEarly, newestBuild, release, releasedBuild } from "./app-store.mjs";
 import { checkAppLoad } from "./check-app-load.mjs";
-import { MintRefused, signWithMint } from "../apps/mint/cli/sign-client.ts";
-import { SignedOut } from "../packages/cli/src/auth.ts";
 
 const repo = resolve(import.meta.dirname, "..");
 /** The apps it publishes: each folder in apps/ whose Vite config is staticApp's. */
@@ -71,11 +69,11 @@ const flag = (flagName) => {
 const asDid = flag("--did");
 const did = asDid ?? manifest.alto?.did;
 if (args.includes("--local-key") || args.includes("--key")) {
-  console.error(`app publish ${name}: only Mint signs first-party apps now; a key file isn't used. Give Mint the app's key (mint key add ${did} --key <file.pem>) and publish without it.`);
+  console.error(`app publish ${name}: only Mint signs first-party apps now; a key file isn't used. Give Mint the app's key (node apps/mint/cli/mint.ts key add ${did} --key <file.pem>) and publish without it.`);
   process.exit(1);
 }
 
-/** Builds the app into its dist/ as `version` and `build`; returns a runner of node with the env it built with. */
+/** Builds the app into its dist/ as `version` and `build`. */
 function buildAs(version, build) {
   const env = { ...process.env, INIT_CWD: repo, [`${ENV}_VERSION`]: version, [`${ENV}_BUILD`]: String(build), ...(asDid ? { [`${ENV}_DID`]: asDid } : {}) };
   const node = (a) => execFileSync(process.execPath, a, { cwd: repo, env, stdio: ["ignore", "inherit", "inherit"] });
@@ -89,7 +87,6 @@ function buildAs(version, build) {
       copyFileSync(built, join(app, "dist", `${command}.mjs`));
     }
   }
-  return node;
 }
 
 // The manifest's DID is one the host has yet to commit the app's move to: nothing is released as it (app-store.mjs).
@@ -107,27 +104,10 @@ const build = (asDid ? Math.max((await newestBuild(did))?.build ?? 0, (await rel
 const version = `0.0.${build}`;
 const out = mkdtempSync(join(tmpdir(), `app-publish-${name}-`));
 try {
-  const node = buildAs(version, build);
+  buildAs(version, build);
   const problems = await checkAppLoad(join(app, "dist"));
   if (problems.length) throw new Error(`app publish ${name}: its page failed in the shell's frame (scripts/check-app-load.mjs), so nothing was released: ${problems.join("; ")}.`);
-  // The same .wbn --if-changed compares: packed here, signed by Mint.
-  node([join(repo, "scripts/alto.mjs"), "pack", app, "--no-build", "--out", join(out, "app.wbn")]);
-  let signed;
-  try {
-    signed = await signWithMint(readFileSync(join(out, "app.wbn")));
-  } catch (e) {
-    if (e instanceof SignedOut) throw new Error(`app publish ${name}: not signed in to Alto for Mint. Run: node apps/mint/cli/mint.ts login`);
-    // The automatic release (--changed runs --if-changed) can't release an app whose key Mint doesn't hold: it fails
-    // with what to do (its "skipped:" line is in the release job's summary).
-    if (e instanceof MintRefused && e.code === "not-held" && args.includes("--if-changed")) {
-      throw new Error(`app publish ${name}: skipped: ${e.message} Give Mint its key (mint key add ${did} --key <file.pem>), or list a key Mint makes in its DID document.`);
-    }
-    throw new Error(`app publish ${name}: Mint didn't sign it: ${e instanceof Error ? e.message : String(e)}`);
-  }
-  if (signed.did !== did) throw new Error(`app publish ${name}: Mint signed it as ${signed.did}, not ${did}.`);
-  const file = join(out, `${name}.wbn`);
-  writeFileSync(file, signed.bundle);
-  await upload(did, file, { proof: signed.proof });
+  await release(did, app, join(out, `${name}.wbn`), { who: `app publish ${name}`, automatic: args.includes("--if-changed") });
 } finally {
   rmSync(out, { recursive: true, force: true });
 }

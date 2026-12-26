@@ -12,8 +12,8 @@ export interface ChatModel {
 }
 
 export const CLAUDE_MODELS: ChatModel[] = [
-  { id: "claude-opus-5-5", name: "Opus 5.5", description: "Best at writing apps" },
-  { id: "claude-sonnet-5-5", name: "Sonnet 5.5", description: "Quicker, costs less" },
+  { id: "claude-opus-5-6", name: "Opus 5.6", description: "Best at writing apps" },
+  { id: "claude-sonnet-5-6", name: "Sonnet 5.6", description: "Quicker, costs less" },
   { id: "claude-haiku-5-5", name: "Haiku 5.5", description: "Quickest, costs least" },
 ];
 
@@ -25,8 +25,13 @@ export const GPT_MODELS: ChatModel[] = [
 /** The model Chat asks until the person picks another. */
 export const DEFAULT_CHAT_MODEL = CLAUDE_MODELS[0]!.id;
 
-/** Models OpenAI shut down that Chat offered: a kept pick of one asks its replacement, so it stays on the person's OpenAI key. */
-const REPLACED: Record<string, string> = { "openai/gpt-5": "openai/gpt-6.2-sol", "openai/gpt-5-mini": "openai/gpt-6-luna" };
+/** Models Chat offered before: a kept pick of one asks what came after it, so it stays as dear, and on the same key. */
+const REPLACED: Record<string, string> = {
+  "claude-opus-5-5": "claude-opus-5-6",
+  "claude-sonnet-5-5": "claude-sonnet-5-6",
+  "openai/gpt-5": "openai/gpt-6.2-sol",
+  "openai/gpt-5-mini": "openai/gpt-6-luna",
+};
 
 /** The model with this id, or the one that replaced it, else the default one. */
 export const chatModel = (id: string): ChatModel => [...CLAUDE_MODELS, ...GPT_MODELS].find((m) => m.id === (REPLACED[id] ?? id)) ?? CLAUDE_MODELS[0]!;

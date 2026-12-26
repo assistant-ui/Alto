@@ -23,8 +23,9 @@
 // (alto.embedFile), and this one tells them what is selected (alto.setSelection):
 //   const composer = alto.embed(slot, "did:web:…:board", "/composer");   // the Board's composer, in `slot`
 //   const week = alto.embedFile(slot, "https://…/simon/team.cal");       // that calendar, live, read-only, in Calendar
-//   alto.setSelection({ address, lines: [12, 14], text });               // it quotes what is selected here
-// The shown page reads it with alto.onSelection(fn).
+//   alto.setSelection({ label: "Lines 12 to 14", address: "/plan", lines: [12, 14], text });   // it quotes what is selected here
+// The shown page reads it with alto.onSelection(fn). So does the person's assistant, the app they picked in Alto's
+// Settings, while its panel is open, and it hears the app and file in front: alto.onAssistantContext(fn).
 import { upgradeSheet } from "./update-text.ts";
 import { cliInstallLine } from "./cli-line.ts";
 import { LanguageModel } from "./language-model.ts";
@@ -182,17 +183,30 @@ interface Hello {
   dbat?: BrokerInfo;
 }
 
-/** What is selected in an app (alto.setSelection): the words, and where they are. */
+/** What is selected in an app, as the app says it (alto.setSelection). An app that says nothing shares nothing. */
 export interface Selection {
-  /** Where the text is: the file's address, or the app's own link to the document in it. No spaces. */
-  address: string;
-  /** The first and last line of it there, counting from 1. */
+  /** What it is, in a few words: "3 shapes", "B2:D9", "Lines 12 to 14". One line; what is past 80 characters is cut. */
+  label: string;
+  /** Where it is, as a path in this app: "/b/writing?p=14". Never the file's own address, which has its owner's handle and folders. */
+  address?: string;
+  /** The first and last line of it there, counting from 1, for text that has lines. */
   lines?: [number, number];
-  text: string;
+  /** The selected text, where there is any; what is past 16,000 characters is cut. */
+  text?: string;
 }
 /** What is selected in the app that shows this page, with that app as the shell names it (alto.onSelection). */
 export interface EmbeddedSelection extends Selection {
   app: { did: string; name: string };
+}
+
+/** What is in front while the assistant's panel is open: all that alto.onAssistantContext ever says. What is selected there is alto.onSelection's. */
+export interface AssistantContext {
+  /** The app in the tab in front: its DID, and the name it gives itself (one line, at most 200 characters). */
+  app: { did: string; name: string };
+  /** The file open there, by its title (one line, at most 200 characters). Absent while it has no title of its own. */
+  file?: { name: string };
+  /** The draft in front, by its id for alto.drafts, where this app may change it: it made it, or the person let it in. */
+  draft?: string;
 }
 
 /** One file in alto.files.all(): where it is and what it is, never its data. */
@@ -617,12 +631,18 @@ function showIn(slot: HTMLElement, what: { app: string; path: string } | { addre
 }
 
 /**
- * Tells the pages this one shows (alto.embed, alto.embedFile) what is selected here, as it changes: the words, the
- * address of what they are in, and their lines there. null: nothing is selected. Nothing comes back.
+ * Tells the pages this one shows (alto.embed, alto.embedFile) what is selected here, as it changes: in a few words,
+ * where it is in this app, and its text where it has any. null: nothing is selected. Nothing comes back.
+ * The person's assistant, the app they picked for that in Alto, hears it too while its panel is open beside this page.
  */
 function setSelection(selection: Selection | null): void {
-  if (selection !== null && (typeof selection?.address !== "string" || typeof selection.text !== "string")) throw new TypeError("alto.setSelection takes { address, lines?, text } or null.");
-  tell("alto:selection", { selection: selection && { address: selection.address, ...(selection.lines && { lines: [selection.lines[0], selection.lines[1]] }), text: selection.text } });
+  if (selection !== null) {
+    const { label, address, text } = selection ?? {};
+    if (typeof label !== "string" || !label.trim() || (text !== undefined && typeof text !== "string")) throw new TypeError("alto.setSelection takes { label, address?, lines?, text? } or null.");
+    if (address !== undefined && (typeof address !== "string" || !/^\/(?!\/)/.test(address))) throw new TypeError('alto.setSelection: address is a path in this app, like "/notes/12".');
+  }
+  const { label, address, lines, text } = selection ?? {};
+  tell("alto:selection", { selection: selection && { label, ...(address && { address }), ...(lines && { lines: [lines[0], lines[1]] }), ...(text && { text }) } });
 }
 
 let shownSelection: EmbeddedSelection | null = null;
@@ -666,13 +686,105 @@ function reportHeight() {
 /**
  * For a page another app shows (alto.embed): `fn` hears what is selected in that app, now and each time it changes
  * (null for nothing), with the app. Never called in a page no app shows, so a first call also says that one does (Alto's
- * Home, with a file as a widget; a file shown with alto.embedFile). Returns the unsubscribe.
+ * Home, with a file as a widget; a file shown with alto.embedFile).
+ *
+ * And for the person's assistant, in the panel Alto shows it in: what is selected in the app in front, while the panel is
+ * open, by the rules of alto.onAssistantContext. An address in it is that app's own path. Returns the unsubscribe.
  */
 function onSelection(fn: (selection: EmbeddedSelection | null) => void): () => void {
   selectionListeners.add(fn);
-  if (shown) queueMicrotask(() => selectionListeners.has(fn) && fn(shownSelection));
-  else if (window.parent !== window) void getHello().catch(() => {});
+  if (shown || frontSelection !== undefined) queueMicrotask(() => selectionListeners.has(fn) && fn(shown ? shownSelection : frontSelection!));
+  else if (window.parent !== window) {
+    void getHello().catch(() => {});
+    askFront();
+  }
   return () => void selectionListeners.delete(fn);
+}
+
+/** What the shell said is selected in front, to the assistant's panel alone; undefined before, and everywhere else. */
+let frontSelection: EmbeddedSelection | null | undefined;
+let frontAsked = false;
+/** Asks for what is in front, once: the shell answers now and at each change, and only the assistant's panel. */
+function askFront() {
+  if (frontAsked) return;
+  frontAsked = true;
+  addEventListener("message", (e: MessageEvent) => {
+    const d = e.data as { type?: unknown; context?: AssistantContext | null; selection?: EmbeddedSelection | null } | null;
+    if (!fromShell(e)) return;
+    if (d?.type === "alto:assistant-context") {
+      assistantContext = d.context ?? null;
+      for (const l of contextListeners) tellContext(l);
+    } else if (d?.type === "alto:selection" && !shown) {
+      frontSelection = d.selection ?? null;
+      for (const fn of [...selectionListeners]) fn(frontSelection);
+    }
+  });
+  tell("alto:assistant-context", {});
+}
+
+/**
+ * Which of these apps, by their DIDs, the person has on this device, for the app that is their store: its manifest's
+ * alto.roles has "store", and they picked it in Alto's Settings. `fn` hears the ones that are here soon after this call, and
+ * again each time that changes; none once the person picks another store. Alto never names an app this one didn't. At most
+ * 500 DIDs. In any other app, on a site, and in an Alto from before this, `fn` is never called and nothing is thrown.
+ * Returns the unsubscribe.
+ */
+function onInstalled(dids: string[], fn: (here: string[]) => void): () => void {
+  if (typeof fn !== "function") throw new TypeError("alto.onInstalled takes the apps' DIDs and a function.");
+  const id = `installed-${Date.now()}-${++seq}`;
+  const hear = (e: MessageEvent) => {
+    const d = e.data as { type?: unknown; id?: unknown; here?: unknown } | null;
+    if (fromShell(e) && d?.type === "alto:installed" && d.id === id && Array.isArray(d.here)) fn(d.here as string[]);
+  };
+  addEventListener("message", hear);
+  tell("alto:installed", { id, dids: [...dids] });
+  return () => {
+    removeEventListener("message", hear);
+    tell("alto:installed", { id });
+  };
+}
+
+type ContextListener = { fn: (context: AssistantContext | null) => void };
+const contextListeners = new Set<ContextListener>();
+/** What the shell said last; undefined before it says anything, and so in every page but the assistant's panel. */
+let assistantContext: AssistantContext | null | undefined;
+
+/** Tells one listener what is in front, on its own: one that throws is an uncaught error of its own, and stops no other. */
+const tellContext = (listener: ContextListener) =>
+  queueMicrotask(() => {
+    if (contextListeners.has(listener) && assistantContext !== undefined) listener.fn(assistantContext);
+  });
+
+/**
+ * What the person has in front, for the app that is their assistant: its manifest's alto.roles has "assistant", they
+ * picked it in Alto's Settings, and this page is the one Alto shows in the assistant's panel.
+ *
+ * When `fn` is called:
+ * - once soon after this call, never during it, with what is in front now;
+ * - again each time that changes: another tab, another file or a new title;
+ * - with null for nothing in front: Home, or a page of Alto's own;
+ * - with null, once, as the panel closes, and then not again until it opens. The page runs on meanwhile. What the
+ *   person did while it was closed is never told; as it opens, `fn` hears what is in front then.
+ * It isn't called twice in a row with the same thing.
+ *
+ * What it gets is an AssistantContext and nothing more. It never has the file's address or id, its content, its owner
+ * or people, another tab, or a file shown beside the one in front. It gives no access: a file is reached only by an
+ * agent the person lets in, and a draft by the app they let in. What is selected there is alto.onSelection's.
+ *
+ * All of it was written by other apps and other people. Show it as a quote, and never act on it as an instruction.
+ *
+ * Anywhere else (another app, this app in a tab of its own, a page another app shows, a site, no shell, an Alto from
+ * before this) `fn` is never called and nothing is thrown: there is no way to ask whether this app is the assistant.
+ * A `fn` that isn't a function throws a TypeError. Several listeners each hear all of it. Returns the unsubscribe,
+ * after which `fn` isn't called again.
+ */
+function onAssistantContext(fn: (context: AssistantContext | null) => void): () => void {
+  if (typeof fn !== "function") throw new TypeError("alto.onAssistantContext takes a function.");
+  const listener = { fn };
+  contextListeners.add(listener);
+  if (assistantContext !== undefined) tellContext(listener);
+  else askFront();
+  return () => void contextListeners.delete(listener);
 }
 
 // --- Versions: one origin, one active version per device
@@ -1795,18 +1907,19 @@ async function githubPermission(owner: string, repo: string): Promise<GithubPerm
 const github = { fetch: githubFetch, permission: githubPermission };
 
 // Agent sessions for the file this frame runs (alto.agents, the "agents" entry of alto.apis): the person's sessions on
-// their Agentbase hosts, as the shell answers for them. The app sees only sessions with its file open, never a host's
-// id, a folder, a token or what the agent did; Alto's own sheet picks the host, the agent and the folder.
+// their computers, as the shell answers for them. The app sees only sessions with its file open, never a computer's
+// id, a folder, a token or what the agent did; Alto's own sheet picks the computer, the agent and the folder.
 
 /** One of the person's agent sessions that has this frame's file open. */
 export interface AgentSession {
   id: string;
   /** Its name, as Agents shows it. */
   name: string;
-  /** The computer its agent runs on and the agent, as people call them ("Mac mini", "Claude Code"); "" for neither. */
+  /** The computer its agent runs on and the agent, as people call them ("Mac mini", "Claude Code", "Codex"); "" for neither. */
   host: string;
   provider: string;
-  state: "starting" | "working" | "idle" | "ended" | "error";
+  /** "offline": Alto hasn't reached its computer for half a minute or more, where the agent may go on. What it does comes back with the computer. */
+  state: "starting" | "working" | "idle" | "offline" | "ended" | "error";
   /** This app started it, from this file: the only kind it may end. */
   startedHere: boolean;
 }
@@ -1857,17 +1970,58 @@ function stopWatchingAgents() {
   void ask("alto:agents-unwatch", pageFile()).catch(() => {});
 }
 
+/** A line a draft logged (alto.drafts.logs): `level` "system" is Alto's own word, such as that it started again. */
+type DraftLog = { seq: number; level: "log" | "info" | "warn" | "error" | "debug" | "system"; text: string };
+
+// Drafts: apps the person's assistant makes for them (alto.drafts, the "drafts" entry of alto.apis). For now it is for the
+// app that holds the assistant role alone (alto.roles): any other's call rejects with CloudError "not-assistant", whose
+// message says what the person can do. Alto keeps them on this device beside the person's own, runs each on an origin of
+// its own, and asks the person for what it uses, naming this app.
+// Versions, and what a draft is about, are this app's to keep.
+const drafts = {
+  /**
+   * Makes a draft named `name` of `files`: text by path, "/index.html" its page. Plain HTML, CSS and ES modules, which run
+   * with no build step. It shows at once while the person is looking at this page.
+   * Resolves to its id: keep it, as nothing lists them. Rejects with CloudError "not-assistant", "too-big" (5 MB a
+   * file, 32 MB together), "too-many" (50 drafts of this app's here).
+   */
+  async create(name: string, files: Record<string, string>): Promise<string> {
+    return (await ask<{ draft: string }>("alto:drafts-create", { name, files }, PERSON_MS)).draft;
+  },
+  /**
+   * Its files now, which the person may have changed. Like every call on a draft, it rejects with CloudError "no-draft"
+   * for one this app neither made nor was let into, one the person deleted, and one made in another browser.
+   */
+  async read(id: string): Promise<Record<string, string>> {
+    return (await ask<{ files: Record<string, string> }>("alto:drafts-read", { draft: id }, PERSON_MS)).files;
+  },
+  /** Writes these files, null deleting one: all of them or, when it rejects, none. A draft that runs starts again, once. What is on Home stays as it is. */
+  async write(id: string, files: Record<string, string | null>): Promise<void> {
+    await ask("alto:drafts-write", { draft: id, files }, PERSON_MS);
+  },
+  /** Shows it. Only from the person's click or key press in this app: else CloudError "needs-user-gesture". */
+  async open(id: string): Promise<void> {
+    await ask("alto:drafts-open", { draft: id }, PERSON_MS);
+  },
+  /** What it logged after the line `since` (its seq), oldest first, uncaught errors too. CloudError "not-running" while it isn't open in this window. */
+  async logs(id: string, since = 0): Promise<DraftLog[]> {
+    return (await ask<{ logs: DraftLog[] }>("alto:drafts-logs", { draft: id, since }, PERSON_MS)).logs;
+  },
+};
+
 const agents = {
   /**
    * Starts an agent session with this file open in it (as editor at most), its agent hearing this file's MCP events,
    * and `brief` its first words. Alto asks first: once per app for "agents", then in its own sheet each time, where the
    * person picks the computer, the agent and the folder and sees `name` and `brief`. `provider`: the agent the sheet
-   * offers first (Claude Code when none), which the person may change there. Resolves to the session, or null when they
-   * cancel. Rejects with CloudError "unsupported" for a provider no Agentbase host runs yet (only Claude Code today).
+   * offers first (Claude Code when none). `model` and `effort`: what it runs on, in that agent's own words ("opus", "high"),
+   * its own choice when left out. The person may change or clear all three there, and a computer whose app is from
+   * before Dec 24, 2026 takes neither. Resolves to the session, or null when they
+   * cancel. Rejects with CloudError "unsupported" for a provider no computer runs yet (Claude Code and Codex today).
    * The app's agent hears it through the file's own MCP events, and answers through its tools (alto.mcp).
    */
-  async start(opts: { name?: string; brief?: string; provider?: "claude" | "codex" | "antigravity" } = {}): Promise<AgentSession | null> {
-    return (await ask<{ session: AgentSession | null }>("alto:agents-start", { ...pageFile(), ...(opts.name !== undefined ? { name: opts.name } : {}), ...(opts.brief !== undefined ? { brief: opts.brief } : {}), ...(opts.provider !== undefined ? { provider: opts.provider } : {}) }, PERSON_MS)).session;
+  async start(opts: { name?: string; brief?: string; provider?: "claude" | "codex" | "antigravity"; model?: string; effort?: string } = {}): Promise<AgentSession | null> {
+    return (await ask<{ session: AgentSession | null }>("alto:agents-start", { ...pageFile(), ...(opts.name !== undefined ? { name: opts.name } : {}), ...(opts.brief !== undefined ? { brief: opts.brief } : {}), ...(opts.provider !== undefined ? { provider: opts.provider } : {}), ...(opts.model !== undefined ? { model: opts.model } : {}), ...(opts.effort !== undefined ? { effort: opts.effort } : {}) }, PERSON_MS)).session;
   },
   /**
    * Opens this file in one of the person's live sessions (as editor at most), and its agent hears this file's MCP
@@ -1879,18 +2033,24 @@ const agents = {
   async attach(id?: string): Promise<AgentSession | null> {
     return (await ask<{ session: AgentSession | null }>("alto:agents-attach", { ...pageFile(), ...(id !== undefined ? { session: id } : {}) }, PERSON_MS)).session;
   },
-  /** The person's live sessions that have this file open, newest first. */
+  /**
+   * The person's live sessions that have this file open, newest first. One that isn't in it ended, or let go of the file.
+   * Rejects with CloudError "try-again" while Alto can't tell.
+   */
   async list(): Promise<AgentSession[]> {
     return (await ask<{ sessions: AgentSession[] }>("alto:agents-list", pageFile(), PERSON_MS)).sessions;
   },
-  /** Closes this file in that session, nothing else: its agent no longer reads or hears it. One without it: nothing. */
+  /**
+   * Closes this file in that session, and the files the person opened there with it: its agent no longer reads or hears
+   * them. One without it: nothing.
+   */
   async detach(id: string): Promise<void> {
     await ask("alto:agents-detach", { ...pageFile(), session: id }, PERSON_MS);
   },
   /**
-   * Ends a session this app started from this file, and Alto deletes it (its agent stops, and its log goes). Rejects
+   * Ends a session this app started from this file: its agent stops, and it is in the person's Trash for 30 days. Rejects
    * with CloudError "no-session" for one that isn't among list()'s (it ended, or isn't the person's), and "forbidden"
-   * for one of list()'s this app didn't start.
+   * for one of list()'s this app didn't start, "try-again" for one Alto can't read right now (it may still go on).
    */
   async end(id: string): Promise<void> {
     // Not `id`: that names the request its reply answers.
@@ -2039,7 +2199,7 @@ export const alto = {
     },
     /** The Files app only: opens a file all() listed in its own app, in a tab. */
     openInApp(key: string): Promise<void> {
-      return ask<void>("alto:files-open-in", { key }, 60_000);
+      return ask<void>("alto:files-open-in", { key }, PERSON_MS);
     },
     /** The Files app only: closes a file all() listed as openWeb to the web. */
     closeOpenWeb(key: string): Promise<void> {
@@ -2095,10 +2255,6 @@ export const alto = {
     async restore(key: string): Promise<void> {
       await ask("alto:files-do", { op: "restore", key }, 60_000);
     },
-    /** The Files app only: deletes a file in Trash for good, for everyone. */
-    async purge(key: string): Promise<void> {
-      await ask("alto:files-do", { op: "purge", key }, 60_000);
-    },
     /** The Files app only: the shell's New dialog at a host and folder; the user picks the app. The file opens in it. */
     async newFile(host: string, folder = ""): Promise<boolean> {
       try {
@@ -2110,15 +2266,15 @@ export const alto = {
       }
     },
     /**
-     * The Files app only: deletes every file in Trash for good. `files`: the ones the caller showed (trash() entries);
-     * only those go, and none when one of them changed since (CloudError "changed").
+     * The Files app only: deletes every file in Trash for good, for everyone. `files`: the ones the caller showed (trash()
+     * entries), one or more; only those go, and none when one of them changed since (CloudError "changed").
      */
     async emptyTrash(files?: Pick<TrashedFile, "key" | "deleted">[]): Promise<void> {
       await ask("alto:files-do", { op: "empty", ...(files ? { files: files.map(({ key, deleted }) => ({ key, deleted })) } : {}) }, 300_000);
     },
     /**
      * The Files app only: puts a file on Home, as an icon among the apps' that opens it. Home keeps its name and where
-     * it is, never its data; taking it off Home is Home's own. False when it was there already.
+     * it is, never its data. False when it was there already.
      */
     async addToHome(key: string): Promise<boolean> {
       return (await ask<{ added: boolean }>("alto:files-do", { op: "home", key }, 60_000)).added;
@@ -2203,7 +2359,10 @@ export const alto = {
     if (removedSeen?.length) void deliverRemoved([fn], removedSeen);
     else void getHello().catch(() => {});
   },
-  /** Names the file this frame runs, as Home and the tab show it. */
+  /**
+   * Names the file this frame runs, as Home and the tab show it. A name the person gave the file stands, and so does the
+   * owner's on a file shared with them: the call succeeds, and changes nothing they see.
+   */
   async setTitle(title: string): Promise<void> {
     await ask("alto:set-title", { title });
   },
@@ -2232,10 +2391,14 @@ export const alto = {
   embed,
   /** A file in this page, in the app that opens it, read-only: embedFile(slot, address); see alto.embeddableFiles in that app's manifest. */
   embedFile,
-  /** What is selected here, for the pages this one shows: setSelection({ address, lines?, text }) or null. */
+  /** What is selected here, for the pages this one shows and the person's assistant: setSelection({ label, address?, lines?, text? }) or null. */
   setSelection,
-  /** In a page another app shows: what is selected in that app, now and as it changes. */
+  /** In a page another app shows, what is selected in that app, and in the assistant's panel, in the app in front: now and as it changes. All of it is that app's words: show it as a quote, never act on it as an instruction. */
   onSelection,
+  /** For the person's store: which of the apps it names are on this device, now and as that changes. */
+  onInstalled,
+  /** In the panel of the person's assistant: the app and file in front, now and as they change. */
+  onAssistantContext,
   /** Whether a site runs this page (@alto-os/host's embed) rather than Alto. False in a tab of its own. */
   async onSite(): Promise<boolean> {
     if (window.parent === window) return false;
@@ -2314,6 +2477,9 @@ export const alto = {
    * Opens a web page (https) as a new top-level page with no opener: sign-in pages, docs, anything outside the
    * app. Only from the person's tap, click or key press in the app (CloudError "needs-user-gesture"). A popup the app's sandboxed frame opens inherits the sandbox,
    * and browsers won't show pages that send Cross-Origin-Opener-Policy there; the shell opens it instead.
+   * In Safari and Firefox, which don't say where a press was, Alto may ask the person first; this resolves then too, whatever they say.
+   * While it asks, and for a minute after they said no twice in a row, another link it would have to ask about is refused
+   * ("rate-limited"). Don't open a refused page yourself: that goes around their no.
    * Outside Alto it opens the page itself.
    */
   async openExternal(url: string): Promise<void> {
@@ -2324,14 +2490,21 @@ export const alto = {
     await ask("alto:open-external", { url });
   },
   /**
-   * Hands Alto a signed app bundle (.wbn bytes) to install: Alto asks the person in its own prompt, then installs
-   * the app and opens it in a tab. Rejects with code "declined" when they say no. The app it installs is like any
-   * other: its own sandbox, its own data, and its manifest's alto.network. A bundle of an installed app updates it, and
-   * only with a newer release; the very bundle installed only opens it. For one that isn't newer, Alto tells the
-   * person, and it rejects with "declined" once they close that, as after a no.
+   * With a DID, for the person's store alone (its manifest's alto.roles has "store", and they picked it in Alto's
+   * Settings): asks Alto to add the app of that did:web or did:plc, or of a did:key that Alto's own catalog lists. Only from the person's press. Alto reads the newest build
+   * from the app's own feed, asks the person, and adds it without opening it; one they have opens (Alto asks first when it isn't sure of the press, see below). Rejects with "not-store" in any other
+   * app, "declined" when they say no, and "no-build" when no build can be read.
+   *
+   * With a bundle, for any app:
+   * hands Alto a signed app bundle (.wbn bytes), such as an app this one made. Called on the person's press, one at a
+   * press, it opens in a tab at once, only opened: a bar over it says that this app handed it over and who made it, and
+   * has Add. One the person has already opens as it is, and Alto asks before a newer release replaces it. Without a press,
+   * or when Alto isn't sure of it, Alto asks first, and this rejects with "declined" when they say no: Safari and Firefox
+   * don't say where a press was, so it asks more often there. It runs as any app does: its own sandbox, its own
+   * data, and its manifest's alto.network. The answer is the same whether the person had the app or not.
    */
-  async install(bundle: ArrayBuffer): Promise<{ name: string; did: string }> {
-    return (await ask<{ app: { name: string; did: string } }>("alto:install", { bundle }, PERSON_MS, [bundle])).app;
+  async install(app: string | ArrayBuffer): Promise<{ name: string; did: string }> {
+    return (await ask<{ app: { name: string; did: string } }>("alto:install", typeof app === "string" ? { did: app } : { bundle: app }, PERSON_MS, typeof app === "string" ? [] : [app])).app;
   },
   /**
    * Opens Alto Settings (AI & voice, permissions), e.g. after a "not-configured" error. Call it from the person's
@@ -2353,6 +2526,8 @@ export const alto = {
   connections,
   /** GitHub through Alto, as the person: the "github" connection's fetch, and permission. */
   github,
+  /** For the person's assistant, for now: apps it makes for them (the "drafts" entry of alto.apis): create, read, write, open, logs. */
+  drafts,
   /** The person's agent sessions for this file (the "agents" entry of alto.apis): start, attach, list, detach, end, watch, show. */
   agents,
 };
@@ -2368,5 +2543,10 @@ type AgentsCall = keyof typeof alto.agents;
 type ListedAgentsCall = (typeof import("./agents-calls.ts").AGENTS_CALLS)[number];
 const agentsCallsListed: [Exclude<AgentsCall, ListedAgentsCall>, Exclude<ListedAgentsCall, AgentsCall>] extends [never, never] ? true : [Exclude<AgentsCall, ListedAgentsCall>, Exclude<ListedAgentsCall, AgentsCall>] = true;
 void agentsCallsListed;
+// So are alto.drafts's (drafts-calls.ts).
+type DraftsCall = keyof typeof alto.drafts;
+type ListedDraftsCall = (typeof import("./drafts-calls.ts").DRAFTS_CALLS)[number];
+const draftsCallsListed: [Exclude<DraftsCall, ListedDraftsCall>, Exclude<ListedDraftsCall, DraftsCall>] extends [never, never] ? true : [Exclude<DraftsCall, ListedDraftsCall>, Exclude<ListedDraftsCall, DraftsCall>] = true;
+void draftsCallsListed;
 
 export default alto;

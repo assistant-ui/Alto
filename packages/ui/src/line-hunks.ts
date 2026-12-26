@@ -1,8 +1,8 @@
 // Where one text differs from another in whole lines, as character offsets in both (Slides' replaced lines and putting
-// them back): the `diff` package's line diff, its runs of removed and added lines joined into one hunk each.
+// them back), or as line numbers (merge-lines): the `diff` package's line diff, its runs of removed and added lines joined into one hunk each.
 import { diffArrays } from "diff";
 
-/** Where `b` differs from `a` in whole lines: `a`'s from `from` to `to` became `b`'s from `fromB` to `toB`. */
+/** Where `b` differs from `a` in whole lines: `a`'s from `from` to `to` became `b`'s from `fromB` to `toB`, in characters (lineHunks) or lines (hunksOf). */
 export type Hunk = { from: number; to: number; fromB: number; toB: number };
 
 /**
@@ -21,15 +21,12 @@ function slides(lines: string[], from: number, to: number, by: number) {
 }
 
 /**
- * Where `b` differs from `a`, line by line (a longest common run of lines), in order. Of the diffs as short, one with
+ * Where the lines `lb` differ from `la` (a longest common run of lines), in order. Of the diffs as short, one with
  * few hunks: a line cleared ("alpha" to "") between blank lines is one hunk, not a line removed and a blank line added a
  * line on, which is how the diff alone can match them. So a hunk all added or all removed that reads the same moved over
  * the unchanged lines to its neighbour joins it.
  */
-export function lineHunks(a: string, b: string): Hunk[] {
-  const la = linesOf(a);
-  const lb = linesOf(b);
-  // In lines until the end: a's from `from` to `to`, b's from `fromB` to `toB`.
+export function hunksOf(la: string[], lb: string[]): Hunk[] {
   const hunks: Hunk[] = [];
   let [i, j] = [0, 0];
   const parts = diffArrays(la, lb, { maxEditLength: MAX_EDIT });
@@ -58,11 +55,18 @@ export function lineHunks(a: string, b: string): Hunk[] {
     else if (h && h.from === h.to && slides(lb, h.fromB, h.toB, gap)) [h.from, h.to, h.fromB, h.toB] = [g.from, g.to, h.fromB + gap, g.toB];
     else hunks.push(g);
   }
+  return hunks;
+}
+
+/** Where `b` differs from `a`, line by line, in characters (hunksOf). */
+export function lineHunks(a: string, b: string): Hunk[] {
+  const la = linesOf(a);
+  const lb = linesOf(b);
   const offsets = (lines: string[]) => {
     const at = [0];
     for (const line of lines) at.push(at.at(-1)! + line.length);
     return at;
   };
   const [oa, ob] = [offsets(la), offsets(lb)];
-  return hunks.map((h) => ({ from: oa[h.from]!, to: oa[h.to]!, fromB: ob[h.fromB]!, toB: ob[h.toB]! }));
+  return hunksOf(la, lb).map((h) => ({ from: oa[h.from]!, to: oa[h.to]!, fromB: ob[h.fromB]!, toB: ob[h.toB]! }));
 }

@@ -8,9 +8,13 @@
 // live files share its storage. Apps keep them apart with alto.liveFile().id; the
 // app's first live file (`primary`) owns what the origin held before live files.
 import { keysOf, listApps, removeApp, replaced, sameInstall, type AppSummary, type InstalledApp } from "./apps";
+import { ROLE_WORD, assistantNow } from "./assistant";
+import { accountNow } from "./cloud";
 import { LIVE_FILES, META, REMOVED_PREFIX, committed, done, req, store } from "./db";
 import { parseLiveWorkerId } from "./live-workers/model";
-import { mayListFiles } from "./public-apps";
+import { movePin, setPinned } from "./pinned";
+import { CHAT_ENTRY, mayListFiles } from "./public-apps";
+import { fileName } from "./shown-name";
 import { tabMemo } from "./tab-memo";
 
 export interface LiveFile {
@@ -32,6 +36,8 @@ export interface LiveFile {
   live?: { id: string; key: string };
   /** Shown in Files and in the tab; the app's name when missing. */
   title?: string;
+  /** Its title is its owner's name for it, someone else's: only the cloud's listing changes it (pages/AppView.tsx). */
+  theirs?: boolean;
   /** How it got here. */
   from: "home" | "link" | "file" | "new";
   /** The app's first live file: it owns the origin's data from before live files. */
@@ -89,10 +95,21 @@ function sortRecent(liveFiles: LiveFile[]): LiveFile[] {
   return [...liveFiles].sort((a, b) => (b.openedAt ?? b.createdAt) - (a.openedAt ?? a.createdAt));
 }
 
-/** The title to show: the live file's own, else the app's name. */
+/** The title to show: the live file's own (fileName), else the app's name. */
 export function liveFileTitle(g: Pick<LiveFile, "title">, app: Pick<AppSummary, "name"> | undefined): string {
-  return g.title || app?.name || "Untitled";
+  return fileName(g.title) ?? (app?.name || "Untitled");
 }
+
+/** On this device alone: no host's, no workspace, and not shared by link. */
+const onDevice = (g: LiveFile) => !g.actor && !g.actors && !g.live;
+
+/**
+ * Whether live file `g` of `app` is the app itself, and no file of the person's: its home file, or what an app with no
+ * file type (alto.extension) runs in here. Such an app may still keep files (Riff's recordings), so with more than one
+ * on this device, each is a file. `all`: this device's live files. The sidebar's Recents and the tabs tell them so.
+ */
+export const isAppItself = (app: Pick<AppSummary, "extension">, g: LiveFile, all: LiveFile[]): boolean =>
+  !!g.home || (!app.extension && onDevice(g) && !all.some((o) => o.app === g.app && o.id !== g.id && onDevice(o)));
 
 type NewLiveFile = {
   kind?: "local" | "cloud";
@@ -160,7 +177,7 @@ export async function findLiveWorkerLiveFile(appId: string, liveWorker: string):
   return (await listLiveFiles()).find((g) => g.app === appId && g.kind === "cloud" && g.actor === liveWorker);
 }
 
-export async function updateLiveFile(id: string, patch: Partial<Pick<LiveFile, "title" | "openedAt" | "hash" | "live" | "spare" | "without">>) {
+export async function updateLiveFile(id: string, patch: Partial<Pick<LiveFile, "title" | "theirs" | "openedAt" | "hash" | "live" | "spare" | "without">>) {
   // One transaction: a change made between a read and a write of its own (takeSpare) would be undone.
   const files = await store("readwrite", LIVE_FILES);
   const g = (await req(files.get(id))) as LiveFile | undefined;
@@ -219,6 +236,8 @@ export async function moveLiveFileTo(id: string, actor: string): Promise<LiveFil
   if (!g || g.kind !== "local" || g.live || g.actors) return g;
   const moved: LiveFile = { ...g, kind: "cloud", actor };
   await putLiveFile(moved);
+  // Home and Favorites find it by its id here too (files-app.ts); the sidebar's Pinned by its key alone.
+  movePin(id, actor);
   notifyLiveFilesChanged();
   return moved;
 }
@@ -240,7 +259,7 @@ export type Eraser = (app: AppSummary) => Promise<void>;
  * the app is told at its next launch (alto.onLiveFileRemoved), since live files
  * share the origin. A cloud live file leaves this device; the LiveWorker stays on
  * its host. `created`: the createdAt of the file the person was asked about; a new file that took its id since (an
- * app's first file takes the app's id) is not it, and stays.
+ * app's first file takes the app's id) is not it, and stays. A file that goes is pinned no more, here and below.
  */
 export async function deleteLiveFile(id: string, erase: Eraser, created?: number): Promise<void> {
   const g = await getLiveFile(id);
@@ -254,13 +273,14 @@ export async function deleteLiveFile(id: string, erase: Eraser, created?: number
   });
   await committed((await store("readwrite", LIVE_FILES)).delete(id));
   invalidateLiveFilesCache();
+  setPinned(g.id, false);
   if (g.kind === "local" && app && !last) await noteRemoved(g.app, g.id);
   notifyLiveFilesChanged();
 }
 
 /**
- * The one confirm before removeAppWithFiles (Home's Remove, an app that can no longer open): its data on this device
- * always goes, with any files here; files on hosts stay, and so does the cloud copy of a file shared by link.
+ * The one confirm before removeAppWithFiles: its data on this device always goes, with any files here; files on hosts
+ * stay, and so does the cloud copy of a file shared by link.
  */
 export async function removeAppConfirm(app: { id: string; name: string; bundleId?: string }): Promise<{ title: string; text: string; action: string; local: string[] }> {
   const { local, ...ask } = await removeAppsConfirm([app]);
@@ -284,10 +304,15 @@ export async function removeAppsConfirm(apps: { id: string; name: string; bundle
     // Files and Browse show every file there is, so it is said that none goes with them.
     ...apps.filter((a) => mayListFiles(a.bundleId)).map((a) => `The files ${a.name} lists stay where they are.`),
   ];
+  // The assistant (assistant.ts): its place goes back to Alto's chat.
+  const now = assistantNow();
+  const assistant = apps.find((a) => a.id === now?.app?.id);
+  const role = !assistant ? "" : now!.own ? " Ask Alto adds it again." : ` ${assistant.name} is your ${ROLE_WORD}. After this, ${CHAT_ENTRY ? CHAT_ENTRY.name : "Alto's own chat"} is.`;
   const title = apps.length === 1 ? `Remove ${apps[0]!.name}?` : `Remove ${apps.length} apps?`;
+  const everywhere = accountNow().status === "signed-in" ? ` ${apps.length === 1 ? "It leaves" : "They leave"} Home on all your devices.` : "";
   // Alone, one has nothing here but its view of them.
   const lister = apps.length === 1 && mayListFiles(apps[0]!.bundleId);
-  return { title, text: lister ? "Its settings on this device are deleted. Your files stay where they are." : text.filter(Boolean).join(" "), action: "Remove", local };
+  return { title, text: (lister ? "Its settings on this device are deleted. Your files stay where they are." : text.filter(Boolean).join(" ")) + everywhere + role, action: "Remove", local };
 }
 
 const localIds = (files: LiveFile[]) => files.filter((f) => f.kind === "local").map((f) => f.id).sort();
@@ -357,6 +382,7 @@ export const wentFromHere = (liveWorker: string | undefined): boolean => liveWor
 export async function deleteLiveWorkerLiveFiles(liveWorker: string, erase: Eraser): Promise<void> {
   went.add(liveWorker);
   for (const g of await listLiveFiles()) if (g.actor === liveWorker) await deleteLiveFile(g.id, erase);
+  setPinned(liveWorker, false);
   notifyLiveFilesChanged();
 }
 

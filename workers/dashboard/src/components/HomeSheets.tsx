@@ -1,4 +1,4 @@
-// Home's app grid, the App Store's list (src/store) and Home's sheets. Shared dialogs live in Dialog.tsx.
+// Home's apps, as a grid and as a list, and Home's sheets. Shared dialogs live in Dialog.tsx.
 import { useRef, useState } from "react";
 import { folderPicture, type FolderLook } from "alto-ui/folder";
 import { IconButton, ghostButton } from "./Button";
@@ -28,12 +28,23 @@ const widgetSays = "widget-says place-self-center text-muted-foreground text-[le
 
 const appLabel = "app-label max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-caption leading-caption [&>.skeleton]:my-[3px] [&>.skeleton]:mx-auto [.home-grid_&]:max-w-full [.home-grid_&]:text-[length:13px] [.home-grid_&]:font-normal [.home-grid_&]:leading-[18px] [.home-grid_.app-widget_&]:justify-self-center";
 
-const widgetCard = "widget-card overflow-hidden rounded-[22px] bg-popover grid min-h-0 shadow-menu text-left [&>.skeleton]:block";
+const widgetCard = "widget-card overflow-hidden rounded-widget bg-popover grid min-h-0 outline outline-tile-edge text-left [&>.skeleton]:block";
 
 
 
 /** An app's cell: its icon over its name; picked, it takes the blue of what is selected. */
-const appIcon = "app-icon [.home-grid>li.is-selected_&]:bg-[color-mix(in_srgb,var(--kit-blue)_14%,transparent)] [.home-grid>li.is-selected_&]:[box-shadow:inset_0_0_0_1px_color-mix(in_srgb,var(--kit-blue)_30%,transparent)] [.dock>li.is-selected_&]:relative [.dock>li.is-selected_&::after]:content-[''] [.dock>li.is-selected_&::after]:absolute [.dock>li.is-selected_&::after]:-inset-[1px] [.dock>li.is-selected_&::after]:rounded-[23%] [.dock>li.is-selected_&::after]:bg-[color-mix(in_srgb,var(--kit-blue)_14%,transparent)] [.dock>li.is-selected_&::after]:[box-shadow:inset_0_0_0_2px_var(--kit-blue)] [.dock>li.is-selected_&::after]:pointer-events-none [.dock>li.is-selected_&::after]:[scale:var(--grow)] [.dock>li.is-selected_&::after]:[translate:var(--shift)_0] [.dock>li.is-selected_&::after]:[transform-origin:50%_100%] [.dock>li.is-selected_&::after]:[transition:scale_140ms_cubic-bezier(0.22,1,0.36,1),translate_140ms_cubic-bezier(0.22,1,0.36,1)] [.dock_&]:w-full [.dock_button&]:gap-0 [.dock_button&]:p-0 flex flex-col items-center gap-2 p-1 rounded-md text-foreground no-underline outline-none [-webkit-touch-callout:none] select-none [-webkit-tap-highlight-color:transparent] [&_.icon-tile]:[transition:transform_0.16s_ease,filter_0.16s_ease,box-shadow_0.16s_ease] [&:hover_.icon-tile]:[filter:brightness(1.04)] [&:active_.icon-tile]:[transform:scale(0.96)] [&:focus-visible_.icon-tile]:[box-shadow:0_0_0_2px_var(--bg),0_0_0_4px_var(--muted)] h-auto w-full border-none [background:none] [font-family:inherit] text-[length:inherit] [font-style:inherit] leading-[inherit] font-normal cursor-pointer [.home-grid_&]:relative [.home-grid_&]:grid [.home-grid_&]:justify-items-center [.home-grid_&]:[align-content:start] [.home-grid_&]:gap-2.5 [.home-grid_&]:h-full [.home-grid_&]:pt-4 [.home-grid_&]:px-2 [.home-grid_&]:pb-3 [.home-grid_&]:rounded-[16px] [&&.app-icon]:[.home-grid_&]:[transition:background-color_80ms_ease-out] [.home-grid_&:is(:hover,_:focus-visible)]:bg-kit-hover [&&.app-icon]:[.home-grid_&:active]:bg-kit-press max-sm:[.home-grid_&]:px-0";
+const appIcon = [
+  "app-icon [.home-grid>li.is-selected_&]:bg-[color-mix(in_srgb,var(--kit-blue)_14%,transparent)] [.home-grid>li.is-selected_&]:[box-shadow:inset_0_0_0_1px_color-mix(in_srgb,var(--kit-blue)_30%,transparent)]",
+  "[.dock>li.is-selected_&::after]:content-[''] [.dock>li.is-selected_&::after]:absolute [.dock>li.is-selected_&::after]:-inset-[1px] [.dock>li.is-selected_&::after]:rounded-[23%] [.dock>li.is-selected_&::after]:bg-[color-mix(in_srgb,var(--kit-blue)_14%,transparent)] [.dock>li.is-selected_&::after]:[box-shadow:inset_0_0_0_2px_var(--kit-blue)] [.dock>li.is-selected_&::after]:pointer-events-none",
+  "[.dock_&]:w-full [.dock_button&]:gap-0 [.dock_button&]:p-0 flex flex-col items-center gap-2 p-1 rounded-md text-foreground no-underline outline-none [-webkit-touch-callout:none] select-none [-webkit-tap-highlight-color:transparent]",
+  "motion-safe:[&_.icon-tile]:[transition:transform_160ms_var(--kit-ease),filter_120ms_var(--kit-ease),box-shadow_120ms_var(--kit-ease)] can-hover:[&:hover_.icon-tile]:[filter:brightness(1.04)] motion-safe:[&:active_.icon-tile]:[transform:scale(0.96)] [&:focus-visible_.icon-tile]:[box-shadow:0_0_0_2px_var(--bg),0_0_0_4px_var(--muted)]",
+  "h-auto w-full border-none [background:none] [font-family:inherit] text-[length:inherit] [font-style:inherit] leading-[inherit] font-normal cursor-pointer",
+  "motion-safe:can-hover:[.home-grid:not(.reordering)_&:not(.app-widget):hover:not(:active)>.icon-tile]:[transform:translateY(-2px)_scale(1.045)]",
+  "[.home-grid_&]:relative [.home-grid_&]:grid [.home-grid_&]:justify-items-center [.home-grid_&]:[align-content:start] [.home-grid_&]:gap-2.5 [.home-grid_&]:h-full [.home-grid_&]:pt-4 [.home-grid_&]:px-2 [.home-grid_&]:pb-3 [.home-grid_&]:rounded-[16px]",
+  "motion-safe:[&&.app-icon]:[.home-grid_&]:[transition:background-color_140ms_var(--kit-ease),box-shadow_140ms_var(--kit-ease)] [.home-grid_&:focus-visible]:bg-kit-hover",
+  "can-hover:[.home-grid:not(.reordering)>li:not(.is-selected)>&:hover:not(:active)]:bg-(color:--kit-glass) can-hover:[.home-grid:not(.reordering)>li:not(.is-selected)>&:hover:not(:active)]:[box-shadow:inset_0_1px_light-dark(#fff,#ffffff26),inset_0_0_0_1px_var(--tile-edge)]",
+  "[&&.app-icon]:[.home-grid_&:active]:bg-kit-press max-sm:[.home-grid_&]:px-0",
+].join(" ");
 
 /** One app on Home: its icon and name, opened by a click; its menu by a right-click or a long press. */
 export interface AppsItem {
@@ -45,10 +56,6 @@ export interface AppsItem {
   appKey: string;
   /** Its state in a word, as a badge on its icon and before its line in the list: "Opening…". */
   status?: string;
-  /** A store app: in your apps already (a check) or not yet (a plus). */
-  added?: boolean;
-  /** The App Store's own entry while its icon is on Home: there is nothing to add or open, so its button only says so. */
-  onHome?: boolean;
   /** "Update available", with a badge. */
   update?: string;
   /** Picked on Home (a drag over the ground): ringed. */
@@ -57,11 +64,9 @@ export interface AppsItem {
   choose?: () => void;
   /** Open in a tab: a dot under it in the dock. */
   running?: boolean;
-  /** One line under the name, in the App Store's list (AppList). */
+  /** One line under the name, in the list (AppList). */
   description?: string;
   open: () => void;
-  /** In the App Store's list: a press on the card shows the app's details, and its button opens it. */
-  details?: () => void;
   /** A press that may become a click: starts what opening takes (src/lib/opening.ts). */
   press?: () => void;
   /** The press ended without a click. */
@@ -76,8 +81,8 @@ export interface AppsItem {
   folder?: FolderLook;
   /** A file on Home: its picture is its app's icon, small on a sheet, so it isn't taken for the app. */
   file?: true;
-  /** Ask Alto, at the dock's end: its picture is Alto's face. */
-  face?: true;
+  /** The assistant, at the dock's end: its picture is Alto's face, or the app's own ("app"). */
+  face?: true | "app";
   /**
    * A file or a folder shown as a widget (lib/apps.ts HomePin), as a phone's home screen has one: in Home's grid, a
    * card over several cells (`size`) with its name under it. A file's card is the file itself: its frame is laid over
@@ -90,7 +95,7 @@ export interface AppsItem {
 
 /** An item's picture: its app's icon; a folder's; or for a file, its app's icon on a sheet. */
 function Tile({ a }: { a: Pick<AppsItem, "name" | "icon" | "appKey" | "folder" | "file" | "face"> }) {
-  if (a.face)
+  if (a.face === true)
     return (
       <span className={`${iconTile} face-tile [&>svg]:block [&>svg]:w-[78%] [&>svg]:h-[78%]`} aria-hidden>
         <AltoFace size={52} />
@@ -98,10 +103,11 @@ function Tile({ a }: { a: Pick<AppsItem, "name" | "icon" | "appKey" | "folder" |
     );
   // A folder on Home (lib/apps.ts HomePin): the picture Browse has of one.
   if (a.folder) return <AppIcon name={a.name} icon={folderPicture(a.folder)} appKey={a.appKey} />;
-  const icon = <AppIcon name={a.name} icon={a.icon} appKey={a.appKey} />;
+  // The assistant is "Ask" and its name (lib/assistant.ts askName): without an icon, the letter is its name's.
+  const icon = <AppIcon name={a.face ? a.name.replace(/^Ask /, "") : a.name} icon={a.icon} appKey={a.appKey} />;
   return a.file ? (
     // A file on Home: its app's icon, small on a sheet, so it isn't taken for the app beside it.
-    <span className={`${iconTile} file-tile [--sheet:var(--icon,72px)] bg-popover [box-shadow:inset_0_0_0_1px_var(--tile-edge)] [&>.icon-tile]:[--icon:calc(var(--sheet)_*_0.56)] [.dock_li_&>.icon-tile]:w-[56%] [.dock_li_&>.icon-tile]:[scale:none] [.dock_li_&>.icon-tile]:[translate:none]`} aria-hidden>
+    <span className={`${iconTile} file-tile [--sheet:var(--icon,72px)] bg-popover [box-shadow:inset_0_0_0_1px_var(--tile-edge)] [&>.icon-tile]:[--icon:calc(var(--sheet)_*_0.56)] [.dock_li_&>.icon-tile]:w-[56%]`} aria-hidden>
       {icon}
     </span>
   ) : (
@@ -109,20 +115,8 @@ function Tile({ a }: { a: Pick<AppsItem, "name" | "icon" | "appKey" | "folder" |
   );
 }
 
-/** What a screen reader hears after an app's name: its waiting update, or whether a store app is in your apps. */
-const note = (a: AppsItem) => (a.update ? "Update available" : a.added === undefined ? undefined : a.added ? "Added" : "Not added");
-
-/** A store app's mark: a check once it is in your apps, a plus until then. */
-function AddedMark({ added, size }: { added?: boolean; size: number }) {
-  if (added === undefined) return null;
-  return (
-    // A store app's mark: a check once it is in your apps, a plus until then. At the end of its list row; on its
-    // icon's corner in a grid.
-    <span className="added-mark flex-none inline-flex items-center justify-center w-7 h-7 text-muted-foreground [.home-grid_&]:absolute [.home-grid_&]:top-3 [.home-grid_&]:left-[calc(50%_+_var(--icon)_/_2_-_12px)] [.home-grid_&]:w-4.5 [.home-grid_&]:h-4.5 [.home-grid_&]:rounded-[50%] [.home-grid_&]:bg-background [.home-grid_&]:[box-shadow:0_0_0_1px_var(--tile-edge)] [.home-grid_&]:text-foreground" aria-hidden>
-      <Icon name={added ? "tick-02" : "add-01"} size={size} />
-    </span>
-  );
-}
+/** What a screen reader hears after an app's name: its waiting update. */
+const note = (a: AppsItem) => (a.update ? "Update available" : undefined);
 
 /**
  * A long press on a phone opens a menu, like a right-click: a touch held 500 ms without moving calls `open`, and the
@@ -160,6 +154,53 @@ export function useLongPress() {
   };
 }
 
+const dockMotion =
+  typeof matchMedia === "function"
+    ? matchMedia("(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)")
+    : undefined;
+
+/**
+ * Measure the resting cells so moving a button cannot change its distance from the pointer. Growth tapers to
+ * zero two cells away. Each icon makes room on both sides, keeping the divider and running dots aligned.
+ */
+function magnifyDock(e: React.PointerEvent<HTMLUListElement>) {
+  if (e.pointerType !== "mouse" || e.buttons || !dockMotion?.matches) return;
+  const dock = e.currentTarget;
+  const area = dock.closest(".dock-area");
+  const { left, width } = dock.getBoundingClientRect();
+  if (!area || !width || dock.classList.contains("reordering")) return;
+
+  const cells = Array.from(dock.querySelectorAll<HTMLLIElement>(":scope > li"), (cell) => {
+    const rect = cell.getBoundingClientRect();
+    const distance = Math.abs(e.clientX - rect.left - rect.width / 2);
+    const gain = 0.3 * (1 + Math.cos(Math.PI * Math.min(1, distance / (2 * rect.width))));
+    // Only the width includes the gap. The height is the side of the square icon.
+    return { cell, gain, extra: gain * rect.height };
+  });
+
+  const total = cells.reduce((sum, cell) => sum + cell.extra, 0);
+  const room = Math.max(0, area.clientWidth - width);
+  const fit = total > room ? room / total : 1;
+  const spread = total * fit;
+  dock.toggleAttribute("data-magnified", true);
+  dock.style.setProperty("--dock-scale", String(1 + spread / width));
+  dock.style.setProperty(
+    "--light-x",
+    `${(100 * (e.clientX - left + spread / 2)) / (width + spread)}%`,
+  );
+  let shift = -spread / 2;
+  for (const { cell, gain, extra } of cells) {
+    if (cell.classList.contains("dock-end")) cell.style.setProperty("--divider", `${shift}px`);
+    cell.style.setProperty("--shift", `${shift + (extra * fit) / 2}px`);
+    cell.style.setProperty("--grow", String(1 + gain * fit));
+    shift += extra * fit;
+  }
+}
+
+function restDock(e: React.PointerEvent<HTMLUListElement>) {
+  e.currentTarget.removeAttribute("data-magnified");
+}
+
 /**
  * Home's apps, and its dock (`label` "Dock"). Opening an app goes into it, or to its start page for a file-based
  * app (src/lib/files.ts, openApp). With `drag` (useHomeDrag), a drag moves an icon, and a touch held still opens
@@ -178,11 +219,16 @@ export function AppGrid({ items, end = [], className = "", label = "Apps", drag:
   skeleton?: boolean;
 }) {
   const longPress = useLongPress();
-  // In the dock, an icon's name is its Tooltip, at once, 32px above the icon: clear of it as it is grown under the
-  // pointer (19px, the dock's own).
   const dock = className.split(/\s+/).includes("dock");
   return (
-    <ul className={`${appGrid} [--icon:72px] grid-cols-[repeat(auto-fill,minmax(96px,1fr))] gap-[28px_8px] max-sm:[--icon:60px] max-sm:grid-cols-[repeat(4,1fr)] ${className}`.trim()} aria-label={skeleton ? undefined : label} ref={skeleton ? undefined : listRef} inert={skeleton || undefined} aria-hidden={skeleton || undefined}>
+    <ul
+      className={`${appGrid} [--icon:72px] grid-cols-[repeat(auto-fill,minmax(96px,1fr))] gap-[28px_8px] max-sm:[--icon:60px] max-sm:grid-cols-[repeat(4,1fr)] ${className}`.trim()}
+      aria-label={skeleton ? undefined : label}
+      ref={skeleton ? undefined : listRef}
+      {...(dock && !skeleton && { onPointerMove: magnifyDock, onPointerLeave: restDock, onPointerCancel: restDock })}
+      inert={skeleton || undefined}
+      aria-hidden={skeleton || undefined}
+    >
       {[...items, ...end].map((a, at) => {
         // One at the end is not the drag's: it has no data-id, which is how useHomeDrag knows its cells.
         const fixed = at >= items.length;
@@ -193,7 +239,7 @@ export function AppGrid({ items, end = [], className = "", label = "Apps", drag:
         const button = (
           <button
             type="button"
-            className={widget ? `${appIcon} app-widget [.home-grid_&.app-icon]:w-full [.home-grid_&.app-icon]:grid-rows-[minmax(0,1fr)_auto] [.home-grid_&.app-icon]:justify-items-stretch [.home-grid_&.app-icon]:items-stretch [.home-grid_&.app-icon]:[align-content:stretch] [.home-grid_&.app-icon]:pt-2 [.home-grid_&.app-icon]:px-2 [.home-grid_&.app-icon]:pb-3 [&&.app-widget]:[&>.icon-tile]:absolute [&>.icon-tile]:inset-0 [&>.icon-tile]:m-auto [&>.icon-tile]:invisible` : appIcon}
+            className={widget ? `${appIcon} app-widget [.home-grid_&.app-icon]:w-full [.home-grid_&.app-icon]:grid-rows-[minmax(0,1fr)_auto] [.home-grid_&.app-icon]:justify-items-stretch [.home-grid_&.app-icon]:items-stretch [.home-grid_&.app-icon]:[align-content:stretch] [.home-grid_&.app-icon]:pt-2 [.home-grid_&.app-icon]:px-2 [.home-grid_&.app-icon]:pb-3 [.home-grid_&.app-icon]:rounded-[calc(var(--radius-widget)_+_--spacing(2))] [&&.app-widget]:[&>.icon-tile]:absolute [&>.icon-tile]:inset-0 [&>.icon-tile]:m-auto [&>.icon-tile]:invisible` : appIcon}
             aria-label={dock ? a.name : undefined}
             aria-description={[note(a), a.running && "Open"].filter(Boolean).join(", ") || undefined}
             aria-pressed={a.selected || undefined}
@@ -259,7 +305,6 @@ export function AppGrid({ items, end = [], className = "", label = "Apps", drag:
             ) : (
               <>
                 <Tile a={a} />
-                <AddedMark added={a.added} size={12} />
                 {a.update && <span className="update-badge absolute top-0 left-[calc(50%_+_var(--icon,72px)_/_2_-_10px)] w-3.5 h-3.5 border-2 border-background rounded-[50%] bg-badge [.home-grid_&]:top-3" aria-hidden="true" title={`Update available: ${a.update}`} />}
                 {!dock && <span className={appLabel}>{a.name}</span>}
                 {a.status && <span className="status-badge absolute top-[calc(var(--icon)_-_13px)] py-px px-1.5 rounded-full bg-background [box-shadow:0_0_0_1px_var(--tile-edge)] text-foreground text-[length:11px] leading-[14px] font-book [.home-grid_&]:top-[calc(var(--icon)_+_3px)]">{a.status}</span>}
@@ -268,8 +313,8 @@ export function AppGrid({ items, end = [], className = "", label = "Apps", drag:
           </button>
         );
         return (
-          <li key={a.key} data-id={fixed ? undefined : a.key} data-widget={widget?.size} className={[fixed && "dock-end [.dock_li+&]:ml-2.5 [.dock_li+&::before]:content-[''] [.dock_li+&::before]:absolute [.dock_li+&::before]:-left-1.5 [.dock_li+&::before]:bottom-[5px] [.dock_li+&::before]:w-px [.dock_li+&::before]:h-9 [.dock_li+&::before]:bg-(color:--dock-line) [.dock_li.dock-end+&]:ml-0 [.dock_li.dock-end+&::before]:content-[none]", a.face && "dock-chat [&_.icon-tile.skeleton]:rounded-[50%]", a.selected && "is-selected [.home-column_.app-list>&.app-row]:bg-[color-mix(in_srgb,var(--kit-blue)_14%,transparent)] [.home-column_.app-list>&.app-row]:[box-shadow:inset_0_0_0_1px_color-mix(in_srgb,var(--kit-blue)_30%,transparent)] [.app-list>&.app-row]:bg-selected", a.running && "is-running [.dock_&::after]:content-[''] [.dock_&::after]:absolute [.dock_&::after]:left-[calc(50%_-_2px)] [.dock_&::after]:bottom-[calc(var(--dock-pad)_/_-2_-_2px)] [.dock_&::after]:w-1 [.dock_&::after]:h-1 [.dock_li&::after]:rounded-[50%] [.dock_&::after]:bg-ink-secondary", widget && "is-widget"].filter(Boolean).join(" ") || undefined}>
-            {dock ? <Tooltip trigger={button} offset={32} delay={0}>{a.name}</Tooltip> : button}
+          <li key={a.key} data-id={fixed ? undefined : a.key} data-widget={widget?.size} className={[fixed && "dock-end [.dock_li+&]:ml-2.5 [.dock_li+&::before]:content-[''] [.dock_li+&::before]:absolute [.dock_li+&::before]:-left-1.5 [.dock_li+&::before]:bottom-[5px] [.dock_li+&::before]:w-px [.dock_li+&::before]:h-9 [.dock_li+&::before]:bg-(color:--dock-line) [.dock_li.dock-end+&]:ml-0 [.dock_li.dock-end+&::before]:content-[none]", a.face && "dock-chat [&_.icon-tile.skeleton]:rounded-[50%]", a.face === "app" && "is-app", a.selected && "is-selected [.home-column_.app-list>&.app-row]:bg-[color-mix(in_srgb,var(--kit-blue)_14%,transparent)] [.home-column_.app-list>&.app-row]:[box-shadow:inset_0_0_0_1px_color-mix(in_srgb,var(--kit-blue)_30%,transparent)] [.app-list>&.app-row]:bg-selected", a.running && "is-running [.dock_&::after]:content-[''] [.dock_&::after]:absolute [.dock_&::after]:left-[calc(50%_-_2px)] [.dock_&::after]:bottom-[calc(var(--dock-pad)_/_-2_-_2px)] [.dock_&::after]:w-1 [.dock_&::after]:h-1 [.dock_li&::after]:rounded-[50%] [.dock_&::after]:bg-ink-secondary", widget && "is-widget"].filter(Boolean).join(" ") || undefined}>
+            {dock ? <Tooltip trigger={button} offset={8} delay={0}>{a.name}</Tooltip> : button}
           </li>
         );
       })}
@@ -278,20 +323,15 @@ export function AppGrid({ items, end = [], className = "", label = "Apps", drag:
 }
 
 /**
- * Apps as cards, in the App Store, each drawn as a chat's Settings item is (SettingsCard.tsx) with a border for its
- * ground: the 36px icon, the name, one line under it, and a button: Open once it is added, Add until then. The card
- * itself shows the app's details where an item has them. Two columns where there is room. Home's own list is the same
- * rows in one card: the icon, the name over what the app is, and at the row's end its menu.
+ * Home's apps as rows in one card: the icon, the name over what the app is, and at the row's end its menu.
  */
 export function AppList({ items, label = "Apps" }: { items: AppsItem[]; label?: string }) {
   const longPress = useLongPress();
   return (
-    // The App Store's apps as cards, each as the chat's Settings item (.settings-card) with a border for its ground: a
-    // 36px icon, the name and one muted line, then Open or Add.
     <ul className={appList} aria-label={label}>
       {items.map((a) => (
         <li key={a.key} className={a.selected ? `${appRow} is-selected [.home-column_.app-list>&.app-row]:bg-[color-mix(in_srgb,var(--kit-blue)_14%,transparent)] [.home-column_&.app-row]:[box-shadow:inset_0_0_0_1px_color-mix(in_srgb,var(--kit-blue)_30%,transparent)] [&.app-row]:bg-selected` : appRow}>
-          <button type="button" className="app-row-open [.home-column_&]:[--icon:var(--row)] [.home-column_&]:gap-3 [.home-column_&]:py-1.5 [.home-column_&]:pr-2 [.home-column_&]:pl-1.5 [.home-column_&:focus-visible]:outline-none gap-3 py-2.5 pr-0 pl-2.5 rounded-[inherit] focus-visible:[outline-offset:0] focus-visible:rounded-[inherit] [--icon:36px] flex-1 min-w-0 h-auto flex items-center border-none [background:none] text-foreground [font-family:inherit] text-[length:inherit] [font-style:inherit] leading-[inherit] font-normal text-left cursor-pointer [-webkit-touch-callout:none] select-none focus-visible:[outline:2px_solid_var(--ring)]" aria-description={note(a)} aria-pressed={a.details ? Boolean(a.selected) : undefined} {...openHandlers(a.details ? { ...a, open: a.details } : a, longPress)}>
+          <button type="button" className="app-row-open [.home-column_&]:[--icon:var(--row)] [.home-column_&]:gap-3 [.home-column_&]:py-1.5 [.home-column_&]:pr-2 [.home-column_&]:pl-1.5 [.home-column_&:focus-visible]:outline-none gap-3 py-2.5 pr-0 pl-2.5 rounded-[inherit] focus-visible:[outline-offset:0] focus-visible:rounded-[inherit] [--icon:36px] flex-1 min-w-0 h-auto flex items-center border-none [background:none] text-foreground [font-family:inherit] text-[length:inherit] [font-style:inherit] leading-[inherit] font-normal text-left cursor-pointer [-webkit-touch-callout:none] select-none focus-visible:[outline:2px_solid_var(--ring)]" aria-description={note(a)} {...openHandlers(a, longPress)}>
             <span className="app-row-media flex-none inline-flex">
               <Tile a={a} />
             </span>
@@ -306,11 +346,6 @@ export function AppList({ items, label = "Apps" }: { items: AppsItem[]; label?: 
               )}
             </span>
           </button>
-          {a.added !== undefined && (
-            <button type="button" className="button inline-flex items-center justify-center gap-1.5 h-auto py-1.5 px-4 border-0 rounded-full text-ui leading-ui font-book flex-none min-h-8 whitespace-nowrap [transition:background-color_150ms_ease-in-out] [&:is(:hover,_[aria-expanded='true']):not(:disabled)]:bg-foreground bg-muted text-inherit [&:hover:not(:disabled)]:bg-muted [&:hover:not(:disabled)]:[box-shadow:inset_0_0_0_100vmax_var(--hover)] focus-visible:[outline:2px_solid_var(--fg)] focus-visible:outline-offset-2 motion-reduce:[transition:none]! secondary" disabled={a.onHome} aria-label={a.onHome ? `${a.name} is on Home` : `${a.added ? "Open" : "Add"} ${a.name}`} onClick={a.open}>
-              {a.onHome ? "On Home" : a.added ? "Open" : "Add"}
-            </button>
-          )}
           {/* Home's rows: what a right-click opens, for a finger and for who doesn't know to right-click. */}
           {a.menu && (
             // Home's rows' menu button, the shell's IconButton: shown while the row is pointed at or has the focus,
@@ -333,7 +368,7 @@ export function AppList({ items, label = "Apps" }: { items: AppsItem[]; label?: 
   );
 }
 
-/** Apps while they load: placeholders in the shape of the list's rows (the App Store), or of the grid's icons and names (Home). */
+/** Apps while they load: placeholders in the shape of the list's rows, or of the grid's icons and names. */
 export function AppsSkeleton({ view }: { view: "list" | "grid" }) {
   const widths = [72, 96, 64, 88, 80, 104];
   return view === "grid" ? (
@@ -405,7 +440,7 @@ function openHandlers(a: AppsItem, longPress: ReturnType<typeof useLongPress>) {
  * Are you sure? For deleting data, its action in red; `harmless` for one that takes nothing away, in the plain primary
  * (a fork). `decline`: what the way out says. An onConfirm that answers a promise keeps the dialog up while it runs, its action
  * saying `busy` (else its own name) and nothing else to press, so a slow delete never reads as one that did nothing;
- * the caller closes it when that settles.
+ * the caller closes it when that settles. `text`: a paragraph, or a list of short points.
  */
 export function ConfirmDialog({
   title,
@@ -418,7 +453,7 @@ export function ConfirmDialog({
   onConfirm,
 }: {
   title: string;
-  text: string;
+  text: string | readonly string[];
   action: string;
   busy?: string;
   harmless?: boolean;
@@ -435,7 +470,7 @@ export function ConfirmDialog({
       onCancel={(e) => running && e.preventDefault()}
       onClose={onClose}
       heading={title}
-      description={<p>{text}</p>}
+      description={typeof text === "string" ? <p>{text}</p> : <ul className="m-0 pl-4 flex flex-col gap-1.5 list-disc">{text.map((point) => <li key={point}>{point}</li>)}</ul>}
       actions={
         <>
           <button className={ghostButton} autoFocus disabled={running}>

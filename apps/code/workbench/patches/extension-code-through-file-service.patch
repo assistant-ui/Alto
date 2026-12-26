@@ -1,5 +1,5 @@
 diff --git a/src/vs/workbench/api/browser/mainThreadExtensionService.ts b/src/vs/workbench/api/browser/mainThreadExtensionService.ts
-index 4cfaf6a5..56c1d88e 100644
+index cb232b1c..d7758df8 100644
 --- a/src/vs/workbench/api/browser/mainThreadExtensionService.ts
 +++ b/src/vs/workbench/api/browser/mainThreadExtensionService.ts
 @@ -4,10 +4,10 @@
@@ -15,23 +15,23 @@ index 4cfaf6a5..56c1d88e 100644
  import Severity from '../../../base/common/severity.js';
  import { URI, UriComponents } from '../../../base/common/uri.js';
  import { localize } from '../../../nls.js';
-@@ -15,6 +15,7 @@ import { ICommandService } from '../../../platform/commands/common/commands.js';
- import { ILocalExtension } from '../../../platform/extensionManagement/common/extensionManagement.js';
+@@ -16,6 +16,7 @@ import { ILocalExtension } from '../../../platform/extensionManagement/common/ex
  import { areSameExtensions } from '../../../platform/extensionManagement/common/extensionManagementUtil.js';
  import { ExtensionIdentifier, IExtensionDescription } from '../../../platform/extensions/common/extensions.js';
+ import { IExtensionLockService } from '../../../platform/extensions/common/extensionLock.js';
 +import { IFileService } from '../../../platform/files/common/files.js';
  import { INotificationService } from '../../../platform/notification/common/notification.js';
  import { IRemoteConnectionData, ManagedRemoteConnection, RemoteConnection, RemoteConnectionType, ResolvedAuthority, WebSocketRemoteConnection } from '../../../platform/remote/common/remoteAuthorityResolver.js';
  import { ExtHostContext, ExtHostExtensionServiceShape, MainContext, MainThreadExtensionServiceShape } from '../common/extHost.protocol.js';
-@@ -46,6 +47,7 @@ export class MainThreadExtensionService implements MainThreadExtensionServiceSha
- 		@ITimerService private readonly _timerService: ITimerService,
+@@ -50,6 +51,7 @@ export class MainThreadExtensionService implements MainThreadExtensionServiceSha
  		@ICommandService private readonly _commandService: ICommandService,
  		@IWorkbenchEnvironmentService protected readonly _environmentService: IWorkbenchEnvironmentService,
+ 		@IExtensionLockService extensionLockService: IExtensionLockService,
 +		@IFileService private readonly _fileService: IFileService,
  	) {
  		this._extensionHostKind = extHostContext.extensionHostKind;
  
-@@ -190,7 +192,15 @@ export class MainThreadExtensionService implements MainThreadExtensionServiceSha
+@@ -195,7 +197,15 @@ export class MainThreadExtensionService implements MainThreadExtensionServiceSha
  	}
  
  	async $asBrowserUri(uri: UriComponents): Promise<UriComponents> {
@@ -46,5 +46,5 @@ index 4cfaf6a5..56c1d88e 100644
 +		const content = await this._fileService.readFile(browserUri);
 +		return URI.from({ scheme: Schemas.data, path: `text/javascript;base64,${encodeBase64(content.value)}` });
  	}
- }
  
+ 	$acquireExtensionLock(callId: string, extensionId: string): Promise<void> {

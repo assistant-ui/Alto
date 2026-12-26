@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@alto-os/sdk": "workspace:*",
-    "@assistant-ui/tap": "0.9.28",
+    "@assistant-ui/tap": "0.9.29",
     "frame": "link:..",
     "statewire": "0.38.1"
   }

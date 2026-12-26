@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
+  <style>
+    .head { fill: #141518; }
+    .eyes { fill: #ffffff; }
+    @media (prefers-color-scheme: dark) {
+      .head { fill: #ededed; }
+      .eyes { fill: #141518; }
+    }
+  </style>
+  <circle class="head" cx="20" cy="20" r="20"/>
+  <g class="eyes">
+    <circle cx="15.2" cy="17.5" r="3"/>
+    <circle cx="24.8" cy="17.5" r="3"/>
+  </g>
+</svg>

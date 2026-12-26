@@ -34,7 +34,7 @@ export class Store {
   constructor(sql: Sql, blobs: () => Blobs | undefined) {
     this.#sql = sql;
     this.#blobs = blobs;
-    // `shown`: 1 for the original the file shows; 0 for one on its way here, or on its way out.
+    // `shown`: 1 for the original the file shows; 0 for one on its way here.
     sql(`CREATE TABLE IF NOT EXISTS originals (id TEXT PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL, size INTEGER NOT NULL, at INTEGER NOT NULL, shown INTEGER NOT NULL DEFAULT 0)`);
     sql(`CREATE TABLE IF NOT EXISTS parts (id TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (id, n)) WITHOUT ROWID`);
   }
@@ -50,7 +50,8 @@ export class Store {
 
   /** Makes room for an original that is on its way. The same id again goes on with it. */
   async begin(o: Original): Promise<void> {
-    await this.#clear(`SELECT id FROM originals WHERE shown = 0 AND id != ? AND at < ?`, o.id, Date.now() - ABANDONED_MS);
+    this.#sql(`DELETE FROM originals WHERE shown = 0 AND id != ? AND at < ?`, o.id, Date.now() - ABANDONED_MS);
+    await this.#sweep();
     this.#sql(`INSERT OR IGNORE INTO originals (id, name, type, size, at) VALUES (?, ?, ?, ?, ?)`, o.id, o.name, o.type, o.size, o.at);
   }
 
@@ -73,15 +74,16 @@ export class Store {
     if (row.shown) return original(row);
     const [{ here }] = this.#sql(`SELECT COUNT(*) AS here FROM parts WHERE id = ?`, id) as [{ here: number }];
     if (Number(here) !== partsOf(Number(row.size))) reject("Some of the file hasn't arrived yet.", "missing-parts");
-    // at = 0: the one before counts as given up at once, so a delete cut off here is the next upload's to finish.
-    this.#sql(`UPDATE originals SET shown = (id = ?), at = CASE WHEN id = ? THEN ? WHEN shown = 1 THEN 0 ELSE at END`, id, id, Date.now());
-    void this.#clear(`SELECT id FROM originals WHERE shown = 0 AND at = 0`).catch(() => {});
+    this.#sql(`DELETE FROM originals WHERE shown = 1`);
+    this.#sql(`UPDATE originals SET shown = 1, at = ? WHERE id = ?`, Date.now(), id);
+    void this.#sweep().catch(() => {});
     return this.shown()!;
   }
 
   /** Gives up an upload. One that is shown stays. */
   cancel(id: string): Promise<void> {
-    return this.#clear(`SELECT id FROM originals WHERE shown = 0 AND id = ?`, id);
+    this.#sql(`DELETE FROM originals WHERE shown = 0 AND id = ?`, id);
+    return this.#sweep();
   }
 
   rename(name: string): Original | null {
@@ -110,12 +112,14 @@ export class Store {
     return out;
   }
 
-  /** The originals `query` names, gone: their blobs first, so a row is there until nothing of it is left. */
-  async #clear(query: string, ...bindings: unknown[]): Promise<void> {
-    for (const { id } of this.#sql(query, ...bindings)) {
-      for (const { n } of this.#sql(`SELECT n FROM parts WHERE id = ?`, id)) await this.blobs.delete(keyOf(String(id), Number(n)));
-      this.#sql(`DELETE FROM parts WHERE id = ?`, id);
-      this.#sql(`DELETE FROM originals WHERE id = ? AND shown = 0`, id);
+  /**
+   * Deletes the parts whose original is gone. Its row goes first, so a part still being written finds none and goes too (put);
+   * a part's own row goes after its blob, so what a delete cut off here leaves is the next upload's to finish.
+   */
+  async #sweep(): Promise<void> {
+    for (const { id, n } of this.#sql(`SELECT id, n FROM parts WHERE id NOT IN (SELECT id FROM originals)`)) {
+      await this.blobs.delete(keyOf(String(id), Number(n)));
+      this.#sql(`DELETE FROM parts WHERE id = ? AND n = ?`, id, n);
     }
   }
 }

@@ -6,10 +6,13 @@ import { Button } from "../components/Button";
 import { useAppFilePicker } from "../components/DropToInstall";
 import { GooeyPlus, type GooeyAction } from "../components/GooeyPlus";
 import { ConfirmDialog } from "../components/HomeSheets";
+import { AppFileItems } from "../components/AppFileItems";
 import { Menu, MenuItem, MenuSeparator } from "../components/Menu";
 import { Panels } from "../components/Panels";
 import { downloadApp, getApp, listApps, onAppsChanged, type AppSummary, type InstalledApp } from "../lib/apps";
-import { loadCatalog, loadUnpublished, useStoreAccess, type CatalogApp } from "../lib/catalog";
+import { loadCatalog, loadUnpublished, useStoreAccess, useUnpublishedAccess, type CatalogApp } from "../lib/catalog";
+import { useAssistant } from "../lib/assistant";
+import { setTabInfo } from "../lib/tabs";
 import { createDevApp, forkToDraft, removeDevApp, zipToDraft } from "../lib/dev-apps";
 import { listDevApps, onDevAppsChanged, promotedApp, type DevAppSummary } from "../lib/dev-store";
 import { newFile, openHomeFile } from "../lib/files";
@@ -66,12 +69,11 @@ export function Dev() {
   const infoFiles = useFiles(info !== null);
   /** A question a store app's menu asks before it acts. */
   const store = useStoreAccess();
-  /** The repository's apps the store doesn't list yet: for members, as the store is. */
+  const member = useUnpublishedAccess();
+  /** The repository's apps the store doesn't list yet: for members. */
   const [unpublished, setUnpublished] = useState<CatalogApp[]>([]);
-  /** The store's apps, for their logos and Chat's Store: undefined while they load, an Error when they couldn't. */
-  const [catalog, setCatalog] = useState<CatalogApp[] | Error>();
-  /** Counts Chat's Store's Try again: each loads the catalog again. */
-  const [catalogTry, setCatalogTry] = useState(0);
+  /** The store's apps, for their logos. */
+  const [catalog, setCatalog] = useState<CatalogApp[]>([]);
   const [menu, setMenu] = useState<DevMenu | null>(null);
   const [creating, setCreating] = useState(false);
   /** Add's "Zip file…", open. */
@@ -80,7 +82,7 @@ export function Dev() {
   const [promoting, setPromoting] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const fail = (e: unknown) => setStatus(e instanceof Error ? e.message : String(e));
-  const { go, goFromHere, launch, opening, storeList } = useOpenApp(fail);
+  const { go, goFromHere, launch } = useOpenApp(fail);
   /** Saves the open app's unsaved text now (set by its editor). */
   const flush = useRef<() => Promise<void>>(async () => {});
   const appFile = useAppFilePicker();
@@ -144,25 +146,25 @@ export function Dev() {
 
   useEffect(() => {
     let stale = false;
-    if (store) void loadUnpublished().then((list) => !stale && setUnpublished(list), () => {});
+    if (member) void loadUnpublished().then((list) => !stale && setUnpublished(list), () => {});
     else setUnpublished([]);
+    return () => {
+      stale = true;
+    };
+  }, [member]);
+
+  useEffect(() => {
+    let stale = false;
+    if (store) void loadCatalog().then((list) => !stale && setCatalog(list), () => {});
+    else setCatalog([]);
     return () => {
       stale = true;
     };
   }, [store]);
 
-  useEffect(() => {
-    let stale = false;
-    setCatalog(undefined);
-    if (store) void loadCatalog().then((list) => !stale && setCatalog(list), (e: unknown) => !stale && setCatalog(e instanceof Error ? e : new Error(String(e))));
-    return () => {
-      stale = true;
-    };
-  }, [store, catalogTry]);
-
   // An app here shows its logo as the store has it now, not the one inside the build it runs,
   // which may be an older drawing. An app the store doesn't have keeps its own.
-  const logos = new Map([...(Array.isArray(catalog) ? catalog : []), ...unpublished].flatMap((c) => (c.icon ? [[c.id, c.icon] as const] : [])));
+  const logos = new Map([...catalog, ...unpublished].flatMap((c) => (c.icon ? [[c.id, c.icon] as const] : [])));
   const shownApps = homeApps.map((a) => ({ ...a, icon: logos.get(a.bundleId) ?? a.icon }));
 
   // What one app said doesn't follow the person to the next.
@@ -218,6 +220,14 @@ export function Dev() {
   const homeMenu = (appId: string, anchor: HTMLElement) => toggleMenu(anchor, { kind: "home", id: appId });
   const menuApp = menu?.kind === "app" ? apps?.find((a) => a.id === menu.id) : undefined;
   const menuHome = menu?.kind === "home" ? homeApps.find((a) => a.id === menu.id) : undefined;
+  // What is in front, for the assistant beside it (lib/assistant.ts).
+  const by = JSON.stringify([app?.madeBy, app?.letIn]);
+  useEffect(() => {
+    if (app) setTabInfo(app.id, { name: app.name, appKey: app.id, title: app.name, app: { did: app.signingKey, name: app.name }, draft: { id: app.id, madeBy: app.madeBy, letIn: app.letIn } });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [app?.id, app?.name, by]);
+  /** The app that is the person's assistant, whose panel is beside this; null: Alto's own chat is in the corner here. */
+  const held = useAssistant();
   const menuPromoted = menuApp && promotedApp(menuApp, installed);
 
   const devBar = app && (
@@ -234,12 +244,13 @@ export function Dev() {
   return (
     // Around every page of Developer: assistant-ui keeps the thread inside its provider, and the conversation outlasts a page.
     <AssistantRuntimeProvider runtime={assistant.runtime}>
-      <div className="dev relative flex-1 min-w-0 min-h-0 flex text-ui leading-ui [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:h-auto [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:p-0 [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[border:none] [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[background:none] [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:text-inherit [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[font-family:inherit] [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:text-[length:inherit] [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[font-weight:inherit] [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[font-style:inherit] [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:leading-[inherit] [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:text-left [&_:is(.dev-card,_.dev-file)>.icon-button]:absolute [&_:is(.dev-card,_.dev-file)>.icon-button]:top-1/2 [&_:is(.dev-card,_.dev-file)>.icon-button]:right-[3px] [&_:is(.dev-card,_.dev-file)>.icon-button]:[transform:translateY(-50%)] [&_:is(.dev-card,_.dev-file)>.icon-button]:opacity-0 [&_:is(.dev-card,_.dev-file):is(:hover,_:focus-within)>.icon-button]:opacity-100 [&&_:is(.dev-card,_.dev-file)>.icon-button[aria-expanded='true']]:opacity-100 no-hover:[&_:is(.dev-card,_.dev-file)>.icon-button]:opacity-100 [&_.panel-header-title>.icon-tile]:[--icon:20px] [&_.panel-header-title>.icon-tile]:my-0 [&_.panel-header-title>.icon-tile]:mx-1 [&_.panel-header-title>.icon-tile]:rounded-sm [.about-code>&]:h-full [.about-code>&>*]:flex-1 [.about-code>&>*]:min-w-0">
+      <div className="dev fills relative flex-1 min-w-0 min-h-0 flex text-ui leading-ui [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:h-auto [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:p-0 [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[border:none] [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[background:none] [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:text-inherit [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[font-family:inherit] [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:text-[length:inherit] [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[font-weight:inherit] [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[font-style:inherit] [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:leading-[inherit] [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:text-left [&_:is(.dev-card,_.dev-file)>.icon-button]:absolute [&_:is(.dev-card,_.dev-file)>.icon-button]:top-1/2 [&_:is(.dev-card,_.dev-file)>.icon-button]:right-[3px] [&_:is(.dev-card,_.dev-file)>.icon-button]:[transform:translateY(-50%)] [&_:is(.dev-card,_.dev-file)>.icon-button]:opacity-0 [&_:is(.dev-card,_.dev-file):is(:hover,_:focus-within)>.icon-button]:opacity-100 [&&_:is(.dev-card,_.dev-file)>.icon-button[aria-expanded='true']]:opacity-100 no-hover:[&_:is(.dev-card,_.dev-file)>.icon-button]:opacity-100 [&_.panel-header-title>.icon-tile]:[--icon:20px] [&_.panel-header-title>.icon-tile]:my-0 [&_.panel-header-title>.icon-tile]:mx-1 [&_.panel-header-title>.icon-tile]:rounded-sm [.about-code>&]:h-full [.about-code>&>*]:flex-1 [.about-code>&>*]:min-w-0">
         <Panels
           names={{ right: inChat ? "preview" : "code", bottom: "logs" }}
           // The code opens wide enough for its files beside the one open, and can be drawn out past the preview.
           sizes={{ right: ["520px", "280px", "75%"] }}
-          defaultOpen={{ right: true }}
+          // With the assistant's panel beside it, the app has the room and its code waits for its toggle.
+          defaultOpen={{ right: !held }}
           keep="alto:dev-panels"
           right={
             inChat ? (
@@ -290,8 +301,6 @@ export function Dev() {
               installed={shownApps}
               onInstalled={(app) => navigate(`/dev/${app}`)}
               onFile={(f) => void openHomeFile(f).then(go, fail)}
-              store={store ? { items: Array.isArray(catalog) ? storeList(catalog, homeApps, "").items : catalog, retry: () => setCatalogTry((n) => n + 1) } : undefined}
-              opening={opening}
               status={status}
               model={assistant.model}
               gateway={assistant.gateway}
@@ -311,10 +320,10 @@ export function Dev() {
             app && <DevPreview key={app.id} app={app} restart={restart} />
           )}
           {/* The Chat page's composer has that corner. */}
-          {!inChat && <DevGoo onOpen={() => setMenu(null)} onAdd={addMenu} />}
+          {!inChat && <DevGoo beside={!held} onOpen={() => setMenu(null)} onAdd={addMenu} />}
         </Panels>
         {/* On the Chat page the conversation is the page. */}
-        {!inChat && <DevAsk app={app ? { id: app.id, name: app.name } : undefined} onNew={assistant.startNew} />}
+        {!inChat && held === null && <DevAsk app={app ? { id: app.id, name: app.name } : undefined} onNew={assistant.startNew} />}
 
         {appFile.input}
         {menu?.kind === "add" && (
@@ -356,8 +365,7 @@ export function Dev() {
           <Menu label={menuHome.name} anchor={menu.anchor} align="end" onClose={() => setMenu(null)}>
             <MenuItem icon="arrow-up-right-01" onClick={() => void launch(menuHome.id)}>Open</MenuItem>
             <MenuItem icon="information-circle" onClick={() => setInfo(menuHome.id)}>App info</MenuItem>
-            <MenuItem icon="download-01" onClick={() => void downloadApp(menuHome.id).catch((e: Error) => setStatus(`Could not save ${menuHome.name}: ${e.message}`))}>Download</MenuItem>
-            {!menuHome.remote && <MenuItem icon="git-fork" onClick={() => homeFork(menuHome)}>Fork to Drafts</MenuItem>}
+            <AppFileItems app={menuHome} fork="Fork to Drafts" onDownload={() => void downloadApp(menuHome.id).catch((e: Error) => setStatus(`Could not save ${menuHome.name}: ${e.message}`))} onFork={() => homeFork(menuHome)} />
           </Menu>
         )}
         {infoApp && (
@@ -443,7 +451,9 @@ function ChatPreview({ app, restart, hidden }: { app: DevApp; restart: number; h
 }
 
 /** Add and Quick open as a gooey plus beside the assistant. */
-function DevGoo({ onOpen, onAdd }: {
+function DevGoo({ beside, onOpen, onAdd }: {
+  /** Alto's own chat is in the corner. */
+  beside: boolean;
   onOpen: () => void;
   onAdd: (anchor: HTMLElement) => void;
 }) {
@@ -451,6 +461,6 @@ function DevGoo({ onOpen, onAdd }: {
     { icon: "add-01", label: "Add", onClick: (plus) => plus && onAdd(plus) },
     { icon: "search-01", label: "Search", onClick: openQuickOpen },
   ];
-  return /* Developer's: beside the assistant's critter (.ask-ai, 48px at 16px from the right), level with its middle. */ <GooeyPlus className="dev-goo [&.dev-goo]:fixed right-19 bottom-[calc(30px_+_var(--safe-bottom))] z-30" label="Developer menu" actions={actions} onOpen={onOpen} />;
+  return /* Developer's: beside the assistant's critter (.ask-ai, 48px at 16px from the right), level with its middle; or in the app's panel, beside the assistant's face or icon while its panel is closed. */ <GooeyPlus className={`dev-goo ${beside ? "[&.dev-goo]:fixed right-19" : "[&.dev-goo]:absolute right-16"} bottom-[calc(30px_+_var(--safe-bottom))] z-30`} label="Developer menu" actions={actions} onOpen={onOpen} />;
 }
 

@@ -23,10 +23,10 @@
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
-import { RELEASE_KEYS, fingerprint, sha256Of, signRelease, verifyRelease, releaseKeyOf } from "../src/release.ts";
+import { RELEASE_KEYS, fingerprint, pinned, sha256Of, signRelease, verifyRelease, releaseKeyOf } from "../src/release.ts";
 import { cliStamp } from "./stamp.mjs";
 import { createPrivateKey } from "node:crypto";
 
@@ -71,8 +71,8 @@ function tgz(dir) {
 }
 
 /**
- * Every relative import in the package's own scripts (bin/, the compiled dist/, the plugins'), and every file or folder
- * of this folder's they read by a URL relative to themselves, names one the package ships: a CLI whose bin imports a file left out of PACKAGE_FILES dies on its first line, and so can't update itself
+ * Every relative import in the package's own scripts (bin/, the compiled dist/, the plugins') names a file the package
+ * ships: a CLI whose bin imports a file left out of PACKAGE_FILES dies on its first line, and so can't update itself
  * (0.1.0 shipped bin/alto.js without the bin/failure-log.js it imports). Throws, naming each one, so the deploy fails.
  */
 function importsResolve(dir) {
@@ -85,14 +85,34 @@ function importsResolve(dir) {
       const target = resolve(dirname(file), m[1]);
       if (relative(dir, target).startsWith("..") || !statSync(target, { throwIfNoEntry: false })?.isFile()) missing.push(`${relative(dir, file)} imports ${m[1]}`);
     }
-    // A file or folder of this package's that it reads by its place beside it (new URL("../antigravity-plugin",
-    // import.meta.url)): one this folder has must ship. (The Board CLI's own, such as monitor-plugin, aren't here.)
-    for (const m of text.matchAll(/\bnew URL\(\s*["'](\.\.?\/[^"']*)["']\s*,\s*import\.meta\.url\s*\)/g)) {
-      const at = relative(dir, resolve(dirname(file), m[1]));
-      if (at && !at.startsWith("..") && statSync(join(cli, at), { throwIfNoEntry: false }) && !statSync(join(dir, at), { throwIfNoEntry: false })) missing.push(`${relative(dir, file)} reads ${m[1]}`);
-    }
   }
   if (missing.length) throw new Error(`The package doesn't ship what its scripts import (add it to PACKAGE_FILES):\n  ${missing.join("\n  ")}`);
+}
+
+/**
+ * Every plugin and marketplace an agent installs from this folder (a plugin.json or marketplace.json in it, wherever)
+ * is in the package. Throws, naming each one that isn't.
+ */
+function pluginsShip(dir) {
+  const files = readdirSync(cli, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && e.name !== "node_modules" && e.name !== "dist")
+    .flatMap((e) => readdirSync(join(cli, e.name), { recursive: true }).map((f) => join(e.name, f)))
+    .filter((f) => /^(plugin|marketplace)\.json$/.test(basename(f)));
+  const missing = files.filter((f) => !statSync(join(dir, f), { throwIfNoEntry: false })?.isFile());
+  if (missing.length) throw new Error(`The package doesn't ship these plugins (add their folders to PACKAGE_FILES):\n  ${missing.join("\n  ")}`);
+}
+
+/** The one-file CLI runs with nothing beside it, and says its version. Throws when it doesn't. */
+function runsAlone(text, version) {
+  const alone = mkdtempSync(join(tmpdir(), "alto-cli-one-file-"));
+  try {
+    const file = join(alone, "alto.mjs");
+    writeFileSync(file, text);
+    const said = execFileSync(process.execPath, [file, "--version"], { cwd: alone, encoding: "utf8", env: { PATH: process.env.PATH, HOME: alone } }).trim();
+    if (said !== version) throw new Error(`The one-file CLI (scripts/cli-bundle.ts) says it is ${JSON.stringify(said)}, not ${version}.`);
+  } finally {
+    rmSync(alone, { recursive: true, force: true });
+  }
 }
 
 /**
@@ -100,20 +120,25 @@ function importsResolve(dir) {
  * package's name before the Alto rename): built in a folder of its own, its package.json without scripts or devDependencies.
  */
 async function pack() {
+  // A key pasted wrong would leave every CLI of this release without it: the deploy fails instead.
+  pinned(...RELEASE_KEYS);
   const work = mkdtempSync(join(tmpdir(), "alto-cli-pack-"));
   try {
     const dir = join(work, "package");
     execFileSync(join(cli, "node_modules/.bin/tsc"), ["-p", "tsconfig.json", "--outDir", join(dir, "dist")], { cwd: cli, stdio: ["ignore", "inherit", "inherit"] });
     for (const name of PACKAGE_FILES) cpSync(join(cli, name), join(dir, name), { recursive: true });
     importsResolve(dir);
+    pluginsShip(dir);
     // The whole CLI as one file, as Alto's dev server serves it at /__alto/cli.mjs: the install's developer commands run
     // from it (src/dev-tool.ts), and git credential helpers that alto git-setup set up before name it.
     mkdirSync(join(dir, "dev-tool"), { recursive: true });
     // Imported here, not at the top: it loads vite, and --sign (which holds the release key) must load only node's own
     // modules and src/release.ts.
     const { bundleCli } = await import("../../../scripts/cli-bundle.ts");
-    writeFileSync(join(dir, "dev-tool/alto.mjs"), await bundleCli(), { mode: 0o755 });
+    const oneFile = await bundleCli();
+    writeFileSync(join(dir, "dev-tool/alto.mjs"), oneFile, { mode: 0o755 });
     const { name: _, version, description, license, type, bin, dependencies, engines, repository } = JSON.parse(readFileSync(join(cli, "package.json"), "utf8"));
+    runsAlone(oneFile, version);
     const files = [["alto-cli", "alto-cli"], ["appos-cli", "appos-cli"]];
     const packed = (name, stamp) => {
       writeFileSync(join(dir, "package.json"), `${JSON.stringify({ name, version, description, license, type, bin, dependencies, engines, repository }, null, 2)}\n`);
@@ -138,8 +163,13 @@ async function pack() {
   }
 }
 
-/** The live site's release of `file` (alto-cli.json, or appos-cli.json beside it), or undefined when there's none to read. */
+/**
+ * The live site's release of `file` (alto-cli.json, or appos-cli.json beside it), or undefined when there's none to read.
+ * ALTO_CLI_LIVE, when set, is what the deploy runner knows of both ({ "alto-cli": …, "appos-cli": … }): it packs a new
+ * release twice and compares, and for some seconds after a deploy the site still answers with the release before.
+ */
 async function liveRelease(file) {
+  if (process.env.ALTO_CLI_LIVE) return JSON.parse(process.env.ALTO_CLI_LIVE)[file];
   const live = process.env.ALTO_CLI_LIVE_URL;
   if (!live) return undefined;
   const url = file === "alto-cli" ? live : new URL(`${file}.json`, live).href;

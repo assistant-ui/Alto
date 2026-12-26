@@ -6,6 +6,7 @@
 // one takes a press: the widget under it opens the file, and a drag moves it. While icons are in hand the frames are
 // out of the way, and each is back over its card once they have settled.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { accountNow, onAccount } from "../lib/cloud";
 import type { LiveFile } from "../lib/live-files";
 import { showFileIn } from "../lib/sandbox";
 
@@ -27,14 +28,26 @@ export interface FileWidget {
 function Frame({ widget, paused, onState }: { widget: FileWidget; paused: boolean; onState: (key: string, state: WidgetState | undefined) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const [shown, setShown] = useState(false);
+  /** Counts up as its frame starts anew. */
+  const [tries, setTries] = useState(0);
   const latest = useRef({ widget, onState });
   latest.current = { widget, onState };
 
-  // The frame: started once for the widget, and taken away with it.
+  // The frame: started for the widget, and taken away with it. One that failed starts anew, once, when the person has
+  // signed in since it started (from another tab: in this one the page loads again). Whatever failed it doesn't matter,
+  // and one started signed in never does, so it can't go on starting.
   useEffect(() => {
     let gone = false;
     let failed = false;
     let stop: (() => void) | undefined;
+    const signedIn = () => accountNow().status === "signed-in";
+    let anew = !signedIn();
+    const retry = () => {
+      if (gone || !failed || !anew || !signedIn()) return;
+      anew = false;
+      setTries((n) => n + 1);
+    };
+    const offAccount = onAccount(retry);
     // Once it has failed it stays so: a frame that can't run its app still "shows" its page, which says why in the
     // sandbox's own words, on white, and the card under it says it better.
     const say = (state: WidgetState | undefined) => {
@@ -42,6 +55,7 @@ function Frame({ widget, paused, onState }: { widget: FileWidget; paused: boolea
       failed = state === "failed";
       setShown(state === "shown");
       latest.current.onState(latest.current.widget.key, state);
+      retry();
     };
     void latest.current.widget
       .show()
@@ -52,10 +66,11 @@ function Frame({ widget, paused, onState }: { widget: FileWidget; paused: boolea
       );
     return () => {
       gone = true;
+      offAccount();
       stop?.();
       latest.current.onState(latest.current.widget.key, undefined);
     };
-  }, [widget.key]);
+  }, [widget.key, tries]);
 
   // Over its card, wherever that is now: after every render of Home, and when the window or the card changes size.
   useLayoutEffect(() => {
@@ -76,7 +91,7 @@ function Frame({ widget, paused, onState }: { widget: FileWidget; paused: boolea
     return () => sizes.disconnect();
   });
 
-  return /* The card: a file's is the file itself, whose frame is laid over it (.widget-frame); a folder's lists what it holds. */ <div ref={box} className="widget-frame overflow-hidden rounded-[22px] bg-popover [--k:0.34] absolute opacity-0 [transition:opacity_400ms_ease] data-[size=medium]:[--k:0.42] [&.widget-frame]:data-[size=large]:[--k:0.5] data-shown:opacity-100 [&_iframe]:block [&_iframe]:w-[calc(100%_/_var(--k))] [&_iframe]:h-[calc(100%_/_var(--k))] [&_iframe]:border-0 [&_iframe]:[transform:scale(var(--k))] [&_iframe]:[transform-origin:0_0] [&_iframe]:pointer-events-none" data-size={widget.size} data-shown={shown || undefined} />;
+  return /* The card: a file's is the file itself, whose frame is laid over it (.widget-frame); a folder's lists what it holds. */ <div ref={box} className="widget-frame overflow-hidden rounded-widget bg-popover [--k:0.34] absolute opacity-0 [transition:opacity_400ms_ease] data-[size=medium]:[--k:0.42] [&.widget-frame]:data-[size=large]:[--k:0.5] data-shown:opacity-100 [&_iframe]:block [&_iframe]:w-[calc(100%_/_var(--k))] [&_iframe]:h-[calc(100%_/_var(--k))] [&_iframe]:border-0 [&_iframe]:[transform:scale(var(--k))] [&_iframe]:[transform-origin:0_0] [&_iframe]:pointer-events-none" data-size={widget.size} data-shown={shown || undefined} />;
 }
 
 /** `paused`: icons are in hand, so no frame shows till they settle. `onState`: what each widget's card should say under its frame. */

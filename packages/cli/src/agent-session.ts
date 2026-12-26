@@ -7,7 +7,8 @@
  *   alto session open <id> <address> [--as <alias>] [--view]
  *                                                      opens one of your files in it (its address in Alto)
  *   alto session close <id> <alias>                   closes it
- *   alto session end <id>                             ends the session (every agent disconnected, every file closed)
+ *   alto session end <id>                             ends the session (every agent disconnected, every file closed);
+ *                                                      in Alto it is in Trash for 30 days, where its person can put it back
  *   alto session connect <url|id>                     connects this machine's agent: a grant on the session for this
  *                                                      CLI, kept here (its refresh token rotates on every use)
  *   alto session headers <id>                         an access token for it, as the JSON headers harness-launcher's
@@ -23,7 +24,8 @@
  * A personal host that runs agent sessions (its sign-in metadata says `alto_agent_sessions`, like nomOS): the same
  * calls at `/alto-host/v1/cli/agents`, on this machine's sign-in there for sessions (`alto session login --host
  * <host>`, the device grant with the sessions scope, approved in person on the host). Its grant answers its own
- * `token_endpoint`, and is kept here per host and session. Such a session opens connections only, never Alto files.
+ * `token_endpoint`, and is kept here per host and session. The person opens its
+ * connections and that host's files on its page in Alto, never from here.
  */
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
@@ -107,7 +109,10 @@ function idOf(raw: string | undefined): string {
 }
 
 type View = { id: string; name: string; url: string; at: number; ended?: number; files: { alias: string; name: string; role: string; tools: string[]; events: string[] }[]; agents: { name: string; connected: boolean }[] };
-const line = (s: View) => `${s.id}  ${s.name}${s.ended ? " (ended)" : ""}  ${s.files.length} files  ${s.agents.filter((a) => a.connected).length}/${s.agents.length} agents connected\n    ${s.url}`;
+/** One Alto couldn't read just now, as it was last read: nothing of its agents. */
+type Unread = Omit<View, "agents" | "files"> & { unread: true; files: { alias: string; name: string; role: string }[] };
+const UNREAD = "can't be read right now";
+const line = (s: View | Unread) => `${s.id}  ${s.name}${s.ended ? " (ended)" : ""}  ${s.files.length} files  ${"unread" in s ? UNREAD : `${s.agents.filter((a) => a.connected).length}/${s.agents.length} agents connected`}\n    ${s.url}`;
 
 /**
  * How long a refresh may hold the grants' lock before it counts as left behind: under harness-launcher's 15 s limit on
@@ -230,8 +235,10 @@ export async function sessionCommand(argv: string[], io: Out): Promise<number> {
       return 0;
     }
     case "ls": {
-      const { sessions } = (await call(at, "")) as { sessions: View[] };
-      io.out(json ? JSON.stringify({ sessions }) : sessions.length ? sessions.map(line).join("\n") : "No agent sessions. Start one: alto session new [name]");
+      // `unread`: ids of those Alto can't read just now and keeps nothing of. One it keeps is listed as last read.
+      const { sessions, unread = [] } = (await call(at, "")) as { sessions: (View | Unread)[]; unread?: string[] };
+      const lines = [...sessions.map(line), ...unread.map((id) => `${id}  ${UNREAD}`)];
+      io.out(json ? JSON.stringify({ sessions, ...(unread.length && { unread }) }) : lines.length ? lines.join("\n") : "No agent sessions. Start one: alto session new [name]");
       return 0;
     }
     case "new": {

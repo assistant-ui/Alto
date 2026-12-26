@@ -19,7 +19,7 @@ export const EXCLUDED_EXTENSIONS = [
 ];
 
 /** Paths dropped from the build, relative to its root: a folder ends in "/". */
-const DROPPED = [
+export const DROPPED = [
   // The Agents window, a separate entry point the workbench never loads.
   "out/vs/sessions/",
   // Chat's spoken voices and its remote agent host's crypto.
@@ -33,8 +33,6 @@ const DROPPED = [
   "node_modules/@vscode/tree-sitter-wasm/",
   // Language detection's model, with workbench.editor.languageDetection off.
   "node_modules/@vscode/vscode-languagedetection/",
-  // The codicon source package: the workbench uses its own copy of the font (out/media/codicon.ttf).
-  "node_modules/@vscode/codicons/",
   // KaTeX (only markdown-math and chat used it) and commander, its CLI's.
   "node_modules/katex/",
   "node_modules/commander/",

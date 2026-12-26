@@ -12,10 +12,12 @@ import { committed, store } from "./db";
 import { removalLock } from "./remove-app";
 import { createLiveFile, liveFilesOf, type LiveFile } from "./live-files";
 import { fetchOnAppServer, normalizeAppUrl, onAppServer } from "./remote";
+import { openingTags } from "./swbn/boot-manifest";
 import { checkUpdateUrl, devUpdateOrigins } from "./swbn/updates";
 import { labelForUrl, labelIn } from "./swbn/identity";
 import { readHosted, saveHosted } from "./hosted";
 import { MAX_ICON_BYTES, iconDataUrl } from "./bundle-meta";
+import { cleanText } from "./shown-name";
 import { readCapped } from "./swbn/did-fetch";
 
 /** A URL whose path ends in .wbn: a signed bundle to read by ranges, not a server. */
@@ -91,7 +93,7 @@ export async function openRemoteApp(raw: string): Promise<LiveFile> {
 
 /** The first `<link rel="manifest" href>` of an HTML page. */
 function manifestHref(html: string): string | undefined {
-  for (const tag of html.match(/<link\b[^>]*>/gi) ?? []) {
+  for (const { text: tag } of openingTags(html, "link")) {
     const rel = /\brel\s*=\s*["']?([^"'>]+)/i.exec(tag)?.[1] ?? "";
     const href = /\bhref\s*=\s*["']?([^"'\s>]+)/i.exec(tag)?.[1];
     if (href && rel.toLowerCase().split(/\s+/).includes("manifest")) return href.replace(/&amp;/g, "&");
@@ -134,8 +136,7 @@ async function readRemoteManifest(base: string): Promise<{ name: string; start: 
   const m = await fetchOnAppServer(base, manifestUrl, "application/manifest+json, application/json");
   const manifest = (await m.json().catch(() => undefined)) as Record<string, unknown> | undefined;
   if (!m.ok || !manifest || typeof manifest !== "object" || Array.isArray(manifest)) throw new Error("The manifest is not JSON.");
-  const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 80) : undefined);
-  const name = text(manifest.name) ?? text(manifest.short_name);
+  const name = cleanText(manifest.name, 80) ?? cleanText(manifest.short_name, 80);
   if (!name) throw new Error("The manifest has no name.");
   let start = new URL(base).pathname;
   try {

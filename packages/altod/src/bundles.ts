@@ -1,5 +1,5 @@
 // The builds altod keeps: a signed bundle (.wbn) the shell sends, checked as the cloud checks a deploy (the kit's
-// verifyDeploy: signatures, the DID's keys, no downgrade, the actor module), with its LiveWorker module kept beside it.
+// verifyDeploy: signatures, the DID's keys, the actor module), with its LiveWorker module kept beside it.
 // altod runs only code a kept build carries.
 import { createHash, randomBytes } from "node:crypto";
 import { lstatSync, openAsBlob, statSync, type Stats } from "node:fs";
@@ -11,13 +11,13 @@ import {
   DeployError,
   MAX_BUNDLE_BYTES,
   bundleFile,
+  bundleManifest,
   fetchDidDocument,
-  releaseLess,
-  releaseOf,
   verifyDeploy,
   verifyStoredBundle,
 } from "./kit.ts";
 import type { BuildRow, Store } from "./store.ts";
+import { cleanText } from "../../../workers/dashboard/src/lib/shown-name.ts";
 
 export const bundlePath = (dataDir: string, hash: string) => join(dataDir, "builds", `${hash}.wbn`);
 export const codePath = (dataDir: string, hash: string) => join(dataDir, "builds", `${hash}.js`);
@@ -30,24 +30,41 @@ function storedBuild(store: Store, hash: string) {
   return BUNDLE_HASH.test(hash) ? store.build(hash) : undefined;
 }
 
-/**
- * A missing or damaged module counts as a missing build, so the host answers bundle-unknown and the shell
- * sends the build again (keepBundle).
- */
+/** Try local recovery before asking the shell to resend a kept build. */
 export async function keptBuild(o: BundleStore, hash: string): Promise<BuildRow | undefined> {
   const build = storedBuild(o.store, hash);
-  if (!build || !(await moduleMatches(codePath(o.dataDir, hash), build.record))) return;
-  if (onDisk(bundlePath(o.dataDir, hash)) || (await recoverBundle(o.dataDir, build))) return build;
+  if (!build) return;
+  const hasModule = await moduleMatches(codePath(o.dataDir, hash), build.record);
+  if (hasModule && onDisk(bundlePath(o.dataDir, hash))) return build;
+  if (await recoverBundle(o.dataDir, build)) return build;
 }
 
-/**
- * A new device may need the signed bundle itself to resend a build whose extracted module is gone.
- * Check a kept .wbn once per file before handing it out.
- */
+/** Check a kept .wbn once per file before handing it out. */
 export async function bundleForDownload(o: BundleStore, hash: string): Promise<Blob | undefined> {
   const build = storedBuild(o.store, hash);
   if (!build) return;
   if (await recoverBundle(o.dataDir, build)) return openAsBlob(bundlePath(o.dataDir, hash));
+}
+
+// What each build calls its app, by hash, once read: a hash's bytes never change, and a bundle can be 32 MB.
+const names = new Map<string, string | undefined>();
+
+/**
+ * The name in a kept build's signed manifest, cleaned and cut as the shell does for an app it has (bundle-meta.ts).
+ * Undefined when it has none, or when its bundle can't be read: that one is asked again, as the shell may resend it.
+ */
+export async function buildName(o: BundleStore, hash: string): Promise<string | undefined> {
+  if (names.has(hash)) return names.get(hash);
+  try {
+    const bundle = await bundleForDownload(o, hash);
+    if (!bundle) return;
+    const manifest = bundleManifest(new Uint8Array(await bundle.arrayBuffer()));
+    const name = cleanText(manifest?.short_name, 80) ?? cleanText(manifest?.name, 80);
+    names.set(hash, name);
+    return name;
+  } catch {
+    return;
+  }
 }
 
 // Recovery checks and restores a build's files once, never per request: callers at once share one, keyed by the
@@ -181,13 +198,6 @@ async function removeIfSame(path: string, stamp: string) {
   if (file && stampOf(path, file) === stamp) await rm(path, { force: true });
 }
 
-/** The newest of an app's kept builds, by release. */
-export function newest(builds: BuildRow[]): BuildRow | undefined {
-  let best: BuildRow | undefined;
-  for (const b of builds) if (!best || releaseLess(releaseOf(best.record), releaseOf(b.record))) best = b;
-  return best;
-}
-
 export async function keepBundle(
   o: { store: Store; dataDir: string; now: number; lookup?: Lookup },
   did: string,
@@ -201,10 +211,10 @@ export async function keepBundle(
   const hasModule = kept && (await moduleMatches(module, kept.record));
   if (kept && hasModule && onDisk(bundle)) return kept;
 
-  // A repair verifies the release already kept at this hash, even if the host has since kept a newer one.
-  const previous = kept ?? newest(o.store.builds(did));
   const lookup = o.lookup ?? systemLookup;
-  const { record, bundle: signed } = await verifyDeploy(bytes, previous?.record, {
+  // No `previous`, as in the cloud: a build older than another kept one is kept too, for a shell that is behind. What a
+  // file may run is gate's (server.ts) and start's (files.ts) to say.
+  const { record, bundle: signed } = await verifyDeploy(bytes, undefined, {
     now: o.now,
     // A did:web app's DID document (asked as /__alto/did?id=<did>), fetched from its publisher at a public address only.
     fetcher: (url) =>

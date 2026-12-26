@@ -23,6 +23,7 @@ import { personalInbox } from "./inbox.ts";
 import { runSpan, spanToolNames, type McpFile, type Span, type SpanOptions } from "./mcp-app.ts";
 import { movedEndingRefusal } from "./moved-ending.ts";
 import { sessionName } from "./session.ts";
+import { textFromStdin } from "./stdin-text.ts";
 import { signedFileHash } from "./trust.ts";
 import { CLI_VERSION } from "./update.ts";
 import { WorkspaceClient } from "./workspace.ts";
@@ -131,7 +132,8 @@ export async function boardCommand(argv: string[], io: Out): Promise<number> {
   let given = argv;
   if (!argv.includes("--help") && !argv.includes("-h")) {
     const workspace = personalInbox();
-    given = await withNamedDates(argv, async () => (workspace ? new WorkspaceClient(workspace, identityOf()).dates() : []));
+    // A lone `-` is the text on stdin, as in the module's commands (cli.ts main).
+    given = await withNamedDates(textFromStdin(argv), async () => (workspace ? new WorkspaceClient(workspace, identityOf()).dates() : []));
     const [command, ...rest] = given;
     if (identityOf().agent) {
       const prefixes = span.root ? Object.keys(boards()) : span.parts.map((p) => p.name);

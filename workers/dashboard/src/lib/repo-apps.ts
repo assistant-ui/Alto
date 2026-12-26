@@ -1,4 +1,4 @@
-// The repository's apps Developer lists on the dev server (a few of apps/: scripts/relay.ts REPO_SHOWN), run from
+// The repository's apps Library lists on the dev server (a few of apps/: scripts/relay.ts REPO_SHOWN), run from
 // their source in dev mode by the dev relay (`alto dev`), which builds one again on every change to its folder. A
 // production build has no repository: there the list is empty.
 const BASE = "/__alto/relay";

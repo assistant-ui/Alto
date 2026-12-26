@@ -4,7 +4,7 @@
 // (packages/host-kit/kit.ts), by any other Alto host. It needs two things from the runtime it runs on:
 //   - a SQLite to keep its table in (`exec`: the supervisor's own, never the app's);
 //   - one primitive, "wake me at T, at least once" (`setAlarm`): a Durable Object alarm in the cloud,
-//     Pinboard's ctx.alarm on a Mac. The runtime calls `run()` when it fires.
+//     altod's one timer for all its files (packages/altod/src/wakes.ts). The runtime calls `run()` when it fires.
 //
 // Delivery is at least once: a schedule's row goes only after its handler
 // resolved. A handler that throws, or a process that dies under it, is tried again after 5 s, doubling up to
@@ -98,7 +98,11 @@ export class Schedules {
     const when = Math.max(at, now);
     if (when > now + SCHEDULE_LIMITS.aheadMs) throw new Error("schedule(): at most a year ahead.");
     const text = JSON.stringify(data ?? null);
-    if (text.length > SCHEDULE_LIMITS.dataBytes) throw new Error("schedule(): data is over 16 KB.");
+    const maxBytes = SCHEDULE_LIMITS.dataBytes;
+    // UTF-8 takes at least one byte per UTF-16 code unit, so skip encoding obvious oversize inputs.
+    if (text.length > maxBytes || new TextEncoder().encode(text).byteLength > maxBytes) {
+      throw new Error("schedule(): data is over 16 KB.");
+    }
     const key = scheduleKey(options);
     const exec = this.#rt.exec;
     const [pending, params] = this.#pending();
@@ -134,7 +138,8 @@ export class Schedules {
     const own = (rows[0]?.at as number | null | undefined) ?? null;
     const retry = this.#delivering.size ? this.#retryAt : null;
     const due = own === null ? retry : retry === null ? own : Math.min(own, retry);
-    const next = due === null ? null : Math.max(due, this.#wokeAt + SCHEDULE_LIMITS.wakeGapMs);
+    // The last wake is never later than now: on a machine whose clock was set back it would hold every schedule until then.
+    const next = due === null ? null : Math.max(due, Math.min(this.#wokeAt, this.#now()) + SCHEDULE_LIMITS.wakeGapMs);
     if (next === this.#armed) return;
     this.#armed = next;
     try {

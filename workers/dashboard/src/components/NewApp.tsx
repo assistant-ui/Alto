@@ -11,7 +11,7 @@ import { signIn } from "../lib/sign-in";
 import { useAppFilePicker } from "./DropToInstall";
 import { Icon, type IconName } from "./Icon";
 import { useForkFlow } from "./ForkFlow";
-import { barButton, barWords, floatBar } from "./looks";
+import { barButton, barWords, headerBar } from "./looks";
 
 const CreateAppDialog = lazy(() => import("./CreateAppDialog"));
 const StartDialog = lazy(() => import("./StartDialog"));
@@ -100,7 +100,7 @@ export const useAddMenu = () => useContext(AddMenu)!;
 export function NewAppMenu({ start }: { start: () => void }) {
   return (
     // A plus and the word, as aiellie.apps' New app is (apps/apps/src/apps.tsx): a phone's has the plus alone.
-    <div className={floatBar}>
+    <div className={headerBar}>
       <button type="button" className={barButton} aria-label="Create" aria-haspopup="dialog" onClick={start}>
         <Icon name="add-01" size={16} />
         <span className={barWords}>Create</span>

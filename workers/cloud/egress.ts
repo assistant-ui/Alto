@@ -9,9 +9,10 @@
 //   address, and no IPv6 form of one. A name that resolves to nothing is refused too.
 //
 // Redirects are never followed by the Gateway: each comes back to the app, whose next fetch passes here again, so a
-// redirect to a private host is checked like any other request. The check and the fetch resolve the name separately,
-// since a Worker can't pin the address it connects to, so a name that changes its answer in between (DNS rebinding)
-// is caught only when its first answer is private; Cloudflare's network doesn't route to private addresses either.
+// redirect to a private host is checked like any other request, and one to another origin keeps only KEPT_HEADERS (withoutKeys).
+// The check and the fetch resolve the name separately, since a Worker can't pin the address it connects to, so a name that
+// changes its answer in between (DNS rebinding) is caught only when its first answer is private; Cloudflare's network
+// doesn't route to private addresses either.
 // A host that can connect to the address it checked (nomOS, on Node) passes its own `lookup` and connects only to the
 // addresses the verdict answers, so no second answer is ever used.
 
@@ -142,6 +143,32 @@ export async function checkEgress(url: URL, network: Network, lookup: (host: str
     return { ok: false, status: 403, reason: "private-address", message: `Alto: ${host} resolves to a private address; backends can't fetch it.` };
   }
   return { ok: true, addresses };
+}
+
+/**
+ * What a request keeps when a redirect takes it to another origin: what describes its body, what it accepts, and which part
+ * or version it asks for. Everything else stays with the origin the app called, since any header may carry a key,
+ * whatever it is called. The one list: runtime.ts FETCH is filled in from it.
+ */
+export const KEPT_HEADERS = [
+  ...["accept", "accept-encoding", "accept-language", "cache-control", "pragma", "user-agent"],
+  ...["content-type", "content-length", "content-encoding", "content-language", "content-disposition", "content-md5", "content-range", "digest", "content-digest"],
+  ...["range", "if-match", "if-none-match", "if-modified-since", "if-unmodified-since", "if-range"],
+];
+/** The origin an app's fetch() was made to, on each of its hops (runtime.ts FETCH sets it when the request has a header to lose). */
+export const FIRST_ORIGIN = "x-alto-first-origin";
+/**
+ * An app's request to `url` as it goes out. The app's own runtime follows redirects, so its method, body, limit, abort and
+ * final URL are the runtime's, and each hop passes the host (the Gateway, altod's box), which calls this. A hop back at
+ * the first origin has the headers that were meant for it.
+ */
+export function withoutKeys(headers: Headers, url: URL): Headers {
+  const first = headers.get(FIRST_ORIGIN);
+  if (first === null) return headers;
+  const out = new Headers(headers);
+  out.delete(FIRST_ORIGIN);
+  if (first !== url.origin) for (const name of [...out.keys()]) if (!KEPT_HEADERS.includes(name)) out.delete(name);
+  return out;
 }
 
 /** DNS over HTTPS (RFC 8484's JSON form, as Cloudflare's resolver answers it): every A and AAAA, CNAMEs followed. Throws when it can't tell. */

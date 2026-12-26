@@ -47,7 +47,7 @@ on a page drawn with the kit. Read the four files below before you change them, 
 
 **Data**
 - Real data goes in the file's backend. The page's own storage is a cache that Safari empties at every quit: a view
-  setting at most.
+  setting at most. Every browser tab shares `localStorage`; `sessionStorage` is one browser tab's, shared by every file of the app open in Alto there, so what is true of one file has the file's id in its key.
 - `alto.liveFile()` with no `actor` is a file on this device that no host has taken yet. That happens signed in too
   (the host can't be reached), so it is no proof that nobody is signed in: only a `signed-out` CloudError is.
 - Data merged by whose write is newest (a live text two pages write, as Canvas's link board): stamp a change
@@ -56,28 +56,40 @@ on a page drawn with the kit. Read the four files below before you change them, 
   text). And whoever can write the shared text can write any number: bound every number read from it (Canvas takes
   whole-number stamps up to 1e15). Bound a merged stamp by a constant, never by this page's clock, which may be far
   behind the others'.
+- A page or a tool that saves a whole text also says which version of it it changed, and the host refuses a stale one or
+  merges it (`alto-ui/merge-lines`; for what agents write, `alto-ui/given-texts`, as IDE does): else typing erases what an agent wrote in the same moment. Try that in
+  the stub, an agent's write between the last key and the save.
 - A command names things by id, changes as little as it can, and gives the same result when it is sent twice: the page makes a new thing's id, so adding
   it again adds nothing (baseline's `add` is simpler than that).
 - ⌘S is Alto's: it asks a draft's name and folder, and says Saved. An app with text of its own still to write holds the
   key (`preventDefault`), writes, and sends the same key on once that worked (Markdown does). A change to what the shell
   does with a key greps `apps/` for it.
+- Read what you need from an element of a list in the state before you change that list: after a removal, the same
+  variable is silently its neighbour.
+- Once an app's feed has a build, a change to its SQLite tables says what happens to the rows files have already.
 - Check every input in the command, with limits, and refuse in words a person can act on:
   `throw new StatewireReject("A list holds at most 500 items.", { code: "full" })`. Check `canWrite(this)` in every command
   that changes something.
 - People and agents share the commands. A tool's description says what it does and what it answers, so an agent needs
-  nothing else. After moving where data lives, reread the MCP server's instructions and every tool's description for
+  nothing else. After moving where data lives, or changing how the app shows something, reread the MCP server's instructions and every tool's description for
   what they say about it.
 - `alto.agents.start({ provider })` names the agent ("claude", "codex", "antigravity"): Alto's sheet offers it first and
   the person may pick another, so read the session's `provider` rather than assume yours. One no host runs yet rejects
-  with "unsupported": have a way to do without it.
+  with "unsupported": have a way to do without it. `model` and `effort` are only a suggestion: the person may change or
+  clear them, and the app isn't told.
 - `alto.agents` (list, watch, end, show) answers with the viewer's own sessions that have the file open, not the
   file's: a page another editor opens sees none of the owner's. Never take a session missing from it as ended; act on
   an end the page heard (watch's `"ended"`). For one that ended while no page looked, keep who bound it (the command's
   `this.caller.auth`) and let the file drop only the caller's own that their `list()` no longer has (Inbox's `settle`).
   The file hears every end itself first: its LiveWorker's `onSessionEnded({ session, at })` runs as a session that had it
   open ends, however it ends (Inbox's backend unbinds that session's threads there); the page's checks are the fallback.
+  The file that started a session also hears each turn its agent ends, `onTurnEnded({ session, turn, at, status })`:
+  how it ended ("completed", "failed", "interrupted"), never what was said. Both events may come
+  twice, for the same session or `turn` (an end with a later `at`): make their handlers safe to run again.
   `end` answers "no-session" for a session not among the viewer's (ended, or someone else's): take that as ended.
   "forbidden" is one of theirs the app didn't start, still live: never take it as ended.
+- To get an answer from an agent the app started, give the file an MCP tool whose input schema is the answer's format, and
+  name it in `brief`; take it only from a session the file asked (`@alto-os/sdk`'s README, Getting an answer from an agent).
 - A new file's first contents (seeded channels, a welcome) and its tables hold only what the shipped commands can use:
   no table, column or kind of thing for a part not built yet, and no seeded text that points to one. The part adds them.
 - A change that removes a field's last reader removes the field and every writer of it too (old stored data may keep
@@ -100,14 +112,18 @@ on a page drawn with the kit. Read the four files below before you change them, 
 - Somebody else's change arriving while this person is typing: `useDraft`.
 - A change shows at once, before the server answers: `useStatewire`'s `optimistic` (`apps/docs/src/main.tsx`).
 
+**Code an app doesn't trust.** A sandboxed frame has an origin of its own but not a thread: a script in it that never ends
+freezes the page around it. Run it only after a press, never in a list or a preview (Artifacts' still pictures).
+
 **Where an app runs.** It is a sandboxed frame: no full screen, print, `alert`, `confirm`, `prompt` or reading the
 clipboard, and a request is at most 1 MB. `env.alto.blobs` takes that much in one `put`, so an app whose files are at
 most 1 MB sends each in one request, with no parts. A model call is `alto.LanguageModel`, on the person's own key
-(`apps/code/src/language-model.ts`). `alto.openExternal` opens `https` links only. The SDK is `packages/sdk/README.md`.
+(`apps/code/src/language-model.ts`). `alto.openExternal` opens `https` links only; when it
+refuses, never open the page another way: the person may just have said no. The SDK is `packages/sdk/README.md`.
 
 **Code.** Less is more correct: no option nobody asked for, no dependency the repo doesn't have. Match the comments in
 `apps/baseline`. No tests in the repo: write checks in a temporary folder. A helper a second app needs goes in
-`packages/ui` as a module of its own (`alto-ui/find`, `alto-ui/ago`, `alto-ui/files`), imported by both, never
+`packages/ui` as a module of its own (`alto-ui/find`, `alto-ui/ago`, `alto-ui/files`, `alto-ui/line-hunks` for where two texts differ), imported by both, never
 copied: two copies of a rule drift. Before storing something that can be worked out (an origin, a key, a label), check
 whether code in the same change already works it out from what is stored: keep the inputs, and compute the rest.
 When a change makes a rule do something else, rewrite the comment that says what it does; never add a second comment

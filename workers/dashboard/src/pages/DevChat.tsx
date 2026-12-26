@@ -24,9 +24,9 @@ import { someIdeas } from "../lib/dev-ideas";
 import type { DevAppSummary } from "../lib/dev-store";
 import { hostLabel, unlisted, type HomeFile } from "../lib/files";
 import { hostsThat, useFiles } from "../lib/use-files";
-import type { StoreItem } from "../lib/use-open-app";
 import { toolWords, Why } from "./DevAsk";
-import { chatShimmer, pageSkeletonLines, pageSkeletonRow } from "../components/looks";
+import { ShimmerText } from "alto-ui/kit/shimmer-text";
+import { pageSkeletonLines, pageSkeletonRow } from "../components/looks";
 
 const chatMic = "chat-mic w-7 h-7 rounded-[50%]";
 
@@ -44,18 +44,18 @@ const chatStop = "chat-stop [button&.icon-button]:w-7 [button&.icon-button]:h-7 
 
 const chatAttachments = "chat-attachments flex flex-wrap gap-1.5 empty:hidden [.chat-composer>&]:pt-0 [.chat-composer>&]:px-0 [.chat-composer>&]:pb-1.5 [.chat:not([data-empty])_.chat-composer>&]:flex-none [.chat:not([data-empty])_.chat-composer>&]:w-full max-desk:[.chat:not([data-empty])_.chat-composer>&]:-order-1 [.chat-msg-user>&]:justify-end";
 
-const chatPick = "chat-pick [&.menu]:w-70 [&.menu]:max-h-[min(380px,calc(100dvh_-_16px))]";
+const chatPick = "w-70 max-h-[min(380px,var(--radix-dropdown-menu-content-available-height))]";
 
 /**
  * /chat: a conversation with Developer's assistant (DevAsk.tsx's useDevAssistant) as a page, drawn with
  * assistant-ui in the design system's parts: Composer (its card on a new thread, its one line under a conversation),
  * Attachment's chip, Message, ToolCall and ThinkingIndicator. A new thread offers requests to try, as pills, and its
  * composer names the model the assistant asks, over a menu of them. The composer's plus opens
- * Apps, Files and the Store as lists: the apps as Home has them (a draft is the app the thread is about), the files
- * as the Files app has them, over the device's own picker, and the store's apps as the App Store has them. The sidebar's Chat starts a new thread here and its Chats lists the others. The
+ * Apps and Files as lists: the apps as Home has them (a draft is the app the thread is about), the files
+ * as the Files app has them, over the device's own picker. The sidebar's Chat starts a new thread here and its Chats lists the others. The
  * app the thread is about (`appId`) runs in the right panel, which opens for it; the conversation stays here.
  */
-export function DevChat({ appId, apps, onApp, installed, onInstalled, onFile, store, opening, status, model, onModel, gateway }: {
+export function DevChat({ appId, apps, onApp, installed, onInstalled, onFile, status, model, onModel, gateway }: {
   appId: string | undefined;
   /** The dev apps, for Apps. */
   apps: DevAppSummary[] | null;
@@ -65,14 +65,7 @@ export function DevChat({ appId, apps, onApp, installed, onInstalled, onFile, st
   onInstalled: (id: string) => void;
   /** A pick of one of the person's files opens it in its app. */
   onFile: (file: HomeFile) => void;
-  /**
-   * The store's apps as the App Store lists them, from the catalog Developer already has (undefined while it loads, an
-   * Error when it couldn't, with Try again); missing for a person without the App Store.
-   */
-  store: { items: StoreItem[] | Error | undefined; retry: () => void } | undefined;
-  /** The store apps being added now. */
-  opening: string[];
-  /** Developer's last word on what it did: how opening a store app or a file went, here where it was asked for. */
+  /** Developer's last word on what it did: how opening a file went, here where it was asked for. */
   status: string | null;
   /** The model the assistant asks (lib/dev-models.ts), by id. */
   model: string;
@@ -109,7 +102,7 @@ export function DevChat({ appId, apps, onApp, installed, onInstalled, onFile, st
     <ThreadPrimitive.Root className="chat flex-1 min-w-0 min-h-0 flex flex-col text-body leading-body [&:not([data-empty])_:is(.chat-model,_.chat-mic,_.chat-primary)]:order-2" data-empty={empty ? "" : undefined}>
       <ThreadPrimitive.Viewport className="chat-view flex-1 min-h-0 flex flex-col items-center pt-6 px-6 pb-0 overflow-y-auto [&>*]:flex-none [&>*]:w-full [&>*]:max-w-184 [.chat[data-empty]_&]:justify-center [.chat[data-empty]_&]:pb-[calc(24px_+_var(--safe-bottom))] max-desk:pt-4 max-desk:px-4 max-desk:pb-0">
         {empty && (
-          <ChatHello face={<AltoFace size={56} />} greeting="What do you want to make?" pills={ideas.map((idea) => ({ label: idea.label, onPick: () => void aui.thread().append(idea.ask) }))} />
+          <ChatHello face={<AltoFace size={56} alive />} greeting="What do you want to make?" pills={ideas.map((idea) => ({ label: idea.label, onPick: () => void aui.thread().append(idea.ask) }))} />
         )}
         <ThreadPrimitive.Messages>{({ message }) => (message.role === "user" ? <Asked /> : <Answer />)}</ThreadPrimitive.Messages>
         {/* Under a conversation the composer stays at the foot of the page, over what scrolls behind it. */}
@@ -132,11 +125,10 @@ export function DevChat({ appId, apps, onApp, installed, onInstalled, onFile, st
         <Menu label="Add" anchor={menu.anchor} onClose={() => setMenu(null)}>
           <MenuItem icon="grid-view" keepOpen onClick={() => show("apps")}>Apps</MenuItem>
           <MenuItem icon="folder-01" keepOpen onClick={() => show("files")}>Files</MenuItem>
-          {store && <MenuItem icon="store-01" keepOpen onClick={() => show("store")}>Store</MenuItem>}
         </Menu>
       )}
       {menu?.kind === "apps" && (
-        // A list the Chat page's plus leads to (Apps, Files, Store): a menu of a fixed width that scrolls past ten
+        // A list the Chat page's plus leads to (Apps, Files): a menu of a fixed width that scrolls past ten
         // rows or so.
         <Menu label="Apps" anchor={menu.anchor} className={chatPick} onClose={() => setMenu(null)}>
           {!apps?.length && !installed.length && <MenuItem disabled>No apps yet</MenuItem>}
@@ -155,7 +147,6 @@ export function DevChat({ appId, apps, onApp, installed, onInstalled, onFile, st
         </Menu>
       )}
       {menu?.kind === "files" && <FilesMenu anchor={menu.anchor} onClose={() => setMenu(null)} onUpload={() => upload.current?.click()} onFile={onFile} />}
-      {menu?.kind === "store" && store && <StoreMenu anchor={menu.anchor} onClose={() => setMenu(null)} store={store} opening={opening} />}
     </ThreadPrimitive.Root>
   );
 }
@@ -295,8 +286,8 @@ function Answer() {
       <div className={chatMsgBody}>
         <MessagePrimitive.Parts components={{ Text: Said, tools: { Fallback: ToolRow } }} />
         {thinking && (
-          <div className="chat-thinking [&+p]:mt-2.5 flex items-center gap-2 min-w-0 h-7" role="status">
-            <span className="chat-shimmer inline-block text-ink-subtle [background:linear-gradient(90deg,var(--ink-subtle)_42%,var(--ink)_50%,var(--ink-subtle)_58%)_100%_0_/_300%_100%_no-repeat] [-webkit-background-clip:text] [background-clip:text] [-webkit-text-fill-color:transparent] [animation:chat-shimmer_2s_linear_infinite,chat-thinking-in_350ms_cubic-bezier(0.22,1,0.36,1)_both] motion-reduce:[animation:none]!">Thinking</span>
+          <div className="chat-thinking [&+p]:mt-2.5 flex items-center gap-2 min-w-0 h-7 [animation:chat-thinking-in_350ms_cubic-bezier(0.22,1,0.36,1)_both] motion-reduce:[animation:none]!" role="status">
+            <ShimmerText>Thinking</ShimmerText>
           </div>
         )}
         <MessagePrimitive.Error>
@@ -310,7 +301,7 @@ function Answer() {
 const Plain = ({ text }: TextMessagePartProps) => <>{text}</>;
 const Said = ({ text }: TextMessagePartProps) => <p>{text}</p>;
 
-type MenuKind = "add" | "apps" | "files" | "store";
+type MenuKind = "add" | "apps" | "files";
 
 /**
  * The models the assistant can ask: Claude's, which Alto calls itself, and ChatGPT's, which only the AI Gateway app
@@ -339,7 +330,7 @@ const ROWS = 40;
 
 /**
  * The person's files as the Files app has them (lib/files.ts), the last opened first: each under its app's icon, with
- * where it is kept. Over them, the device's own picker. The menu is placed again once the files are in, at its new size.
+ * where it is kept. Over them, the device's own picker.
  */
 function FilesMenu({ anchor, onClose, onUpload, onFile }: { anchor: HTMLElement; onClose: () => void; onUpload: () => void; onFile: (file: HomeFile) => void }) {
   const tree = useFiles();
@@ -347,7 +338,7 @@ function FilesMenu({ anchor, onClose, onUpload, onFile }: { anchor: HTMLElement;
   const loading = !tree || (!(tree instanceof Error) && hostsThat(tree, "loading").length > 0);
   const files = tree && !(tree instanceof Error) ? [...tree.files].sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).slice(0, ROWS) : [];
   return (
-    <Menu key={tree ? "in" : "wait"} label="Files" anchor={anchor} className={chatPick} onClose={onClose}>
+    <Menu label="Files" anchor={anchor} className={chatPick} onClose={onClose}>
       <MenuItem icon="upload-01" onClick={onUpload}>Upload from this device</MenuItem>
       {tree instanceof Error && <MenuItem disabled>Couldn&apos;t list your files</MenuItem>}
       {missing && <MenuItem disabled>{missing}</MenuItem>}
@@ -377,32 +368,6 @@ const MenuWait = ({ label }: { label: string }) => (
     ))}
   </SkeletonWait>
 );
-
-/** The store's apps as the App Store has them (useOpenApp's storeList): one opens its copy here, and is added first when there is none. */
-function StoreMenu({ anchor, onClose, store, opening }: { anchor: HTMLElement; onClose: () => void; store: { items: StoreItem[] | Error | undefined; retry: () => void }; opening: string[] }) {
-  const { items, retry } = store;
-  return (
-    <Menu key={items ? "in" : "wait"} label="Store" anchor={anchor} className={chatPick} onClose={onClose}>
-      {!items && <MenuWait label="Loading the store" />}
-      {items instanceof Error && <MenuItem disabled description={items.message}>Couldn&apos;t load the store</MenuItem>}
-      {items instanceof Error && <MenuItem icon="refresh" keepOpen onClick={retry}>Try again</MenuItem>}
-      {Array.isArray(items) && !items.length && <MenuItem disabled>Nothing in the store yet</MenuItem>}
-      {(Array.isArray(items) ? items : []).map(({ app, added, description, open }) => (
-        <MenuItem
-          key={app.id}
-          media={<AppIcon name={app.name} icon={app.icon} appKey={app.id} />}
-          description={opening.includes(app.id) ? "Opening…" : `${added ? "Added · " : ""}${description ?? ""}`}
-          disabled={opening.includes(app.id)}
-          // Open while it's added, so "Opening…" shows; how it went shows over the composer.
-          keepOpen
-          onClick={open}
-        >
-          {app.name}
-        </MenuItem>
-      ))}
-    </Menu>
-  );
-}
 
 /** What a tool was given or gave back, as ToolCall shows it: a string as it is, anything else as indented JSON. */
 function Code({ title, value }: { title: string; value: unknown }) {
@@ -435,7 +400,7 @@ function ToolRow({ toolName, args, result, isError, status }: ToolCallMessagePar
       <button type="button" className="chat-tool-trigger [.chat_&]:flex [.chat_&]:items-center [.chat_&]:gap-2 [.chat_&]:min-w-0 [.chat_&]:h-7 [.chat_&]:w-fit [.chat_&]:max-w-full [.chat_&]:rounded-md [.chat_&]:border-0 [.chat_&]:p-0 [.chat_&]:[background:none] [.chat_&]:text-inherit [.chat_&]:[font-family:inherit] [.chat_&]:text-[length:inherit] [.chat_&]:[font-weight:inherit] [.chat_&]:[font-style:inherit] [.chat_&]:leading-[inherit] [.chat_&]:text-left [.chat_&]:[transition:color_150ms_ease-in-out] [.chat_&:hover]:text-muted-foreground focus-visible:[outline:2px_solid_var(--ring)] focus-visible:outline-offset-2 [.chat-tool[data-state='failed']_&]:text-danger" aria-expanded={open} onClick={() => setChosen(!open)}>
         <span className="chat-tool-state flex-none inline-flex items-center justify-center w-4 h-4 [.chat-tool[data-state='done']_&]:text-success">{state === "running" ? <span className="chat-spinner inline-block w-3.5 h-3.5 border-[1.5px] border-muted-foreground [border-right-color:transparent] rounded-[50%] [animation:chat-spin_1s_linear_infinite] motion-reduce:[animation-duration:1.6s]" role="img" aria-label="Running" /> : <Icon name={state === "done" ? "tick-02" : state === "failed" ? "alert-02" : "cancel-01"} />}</span>
         <span className="chat-tool-label min-w-0 overflow-hidden text-ellipsis whitespace-nowrap [.chat-tool[data-state='cancelled']_&]:line-through">
-          {state === "running" ? <span className={chatShimmer}>{words.doing}</span> : state === "failed" ? words.failed : state === "done" ? words.done : words.doing} <span className="chat-tool-name text-muted-foreground not-italic font-medium text-ui leading-body font-mono [.chat-tool[data-state='failed']_&]:text-danger [&.chat-tool-name]:[.chat-tool[data-state='cancelled']_&]:text-inherit">{words.what}</span>
+          {state === "running" ? <ShimmerText>{words.doing}</ShimmerText> : state === "failed" ? words.failed : state === "done" ? words.done : words.doing} <span className="chat-tool-name text-muted-foreground not-italic font-medium text-ui leading-body font-mono [.chat-tool[data-state='failed']_&]:text-danger [&.chat-tool-name]:[.chat-tool[data-state='cancelled']_&]:text-inherit">{words.what}</span>
         </span>
         <span className="chat-tool-chevron flex-none inline-flex opacity-70 [transition:transform_250ms_cubic-bezier(0.16,1,0.3,1)] [[aria-expanded='true']>&]:[transform:rotate(90deg)] motion-reduce:[transition:none]!">
           <Icon name="arrow-right-01" size={14} />

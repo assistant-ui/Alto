@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { storeApps } from "./store-apps.ts";
 import { docs } from "./guides.ts";
 import { legal } from "./legal.ts";
+import { mac } from "./mac.ts";
 import { ENTRY_RETRY } from "../entry-retry.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -16,7 +17,7 @@ export default defineConfig({
   root,
   publicDir: false,
   define: { "import.meta.env.ALTO_ENTRY_RETRY": JSON.stringify(ENTRY_RETRY) },
-  plugins: [react(), storeApps(), docs(), legal()],
+  plugins: [react(), storeApps(true), docs(), legal(), mac()],
   build: {
     outDir: "dist",
     emptyOutDir: false,

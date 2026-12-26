@@ -3,23 +3,22 @@ import docs from "virtual:docs";
 import legal from "virtual:legal";
 import storeApps from "virtual:store-apps";
 import { Button, Footer, Icon, IconButton, IconSwap, NavBar, SearchDialog } from "./ds";
-import { AppDetails, AppSheet, type App } from "./AppDetails";
+import { AppDetails, AppSheet, type App, type Tool } from "./AppDetails";
 import { AppIcon } from "./AppIcon";
-import { Apps, type Tab } from "./Apps";
-import { Demos, demos } from "./Demos";
-import { DocReader, Docs, docIcon, docName, type Doc } from "./Docs";
+import { Apps } from "./Apps";
+import { demoPath, demos } from "./Demos";
+import { DocPage, Docs, docIcon, docName, docPath, plainPress, toHeading } from "./Docs";
+import { AltoForMac } from "./AltoForMac";
+import { MAC_TITLE } from "./mac-words";
 import { SearchPreview, type Found } from "./SearchPreview";
-import { PAGES, isLegal, pageAt, type Page } from "./pages";
+import { docAt, isLegal, pageAt, type PAGES } from "./pages";
 import { LANGUAGES, choose, chosen, detected, setTheme, theme } from "./strings";
 import { leave, signIn } from "../src/lib/sign-in";
-import { FOR_EVERYONE } from "../src/lib/public-apps";
-import { SOURCE, SOURCE_OPEN } from "../src/name";
+import { FOR_GUESTS } from "../src/lib/public-apps";
+import { SOURCE, SOURCE_OPEN, STORE_NAME } from "../src/name";
 
-/** Which of the page's own pages is shown, by the address. */
-const shownAt = (): Page => pageAt(location.pathname) ?? "explore";
-
-/** A link into the docs: #docs opens the Docs tab, #docs/<slug> that page too (the shell's Help and Build with agents, src/name.ts). */
-const docsLink = () => /^#docs(?:\/([\w-]+))?$/.exec(location.hash);
+/** The docs were Explore's until Dec 2026, at #docs and #docs/<slug>: links to them go on to their own pages. */
+const docsLink = () => /^#docs(?:\/[\w-]+)?$/.exec(location.hash)?.[0].replace("#", "/");
 
 /** Home. */
 const HOME = "/";
@@ -29,24 +28,27 @@ const HOME = "/";
  * own, and its links go to the shell's pages without a page load.
  */
 export interface InShell {
-  page: Page;
+  /** Its address, one of its own pages' (pages.ts). */
+  path: string;
   member: boolean;
   dark: boolean;
   setDark: (dark: boolean) => void;
-  /** To a page of the shell. */
-  go: (path: string) => void;
-  /** Goes Home, with one of the apps Home has for everyone back on it if it was taken off, by its name. */
-  toHome: (name: string) => void;
+  /** To a page of the shell; `replace`: in this one's place. */
+  go: (path: string, replace?: boolean) => void;
+  /** Goes Home, with one of the apps Home has for everyone back on it if it was taken off. */
+  toHome: (app: App) => void;
+  /** Signed out, says that adding this one takes an account, with Sign in. */
+  needsAccount: (app: App) => void;
   /**
-   * The App Store, for whoever has it: whether an app listed here is one of the person's already, by its name
-   * (undefined for one the store doesn't have), and what its button does: adds it, or opens the one that is here.
-   * `more`: what the store has for this person and not for everyone (../team-apps.ts), listed after the rest.
+   * Signed in: whether an app is one of the person's already, and what its button does: adds it, or opens the one that is
+   * here. `more`: what is listed for this person and not for everyone, among the rest. `catalog`: where the list is as
+   * data, once it was read. `tools`: what an app's files serve agents, for its details; null for one that says none.
    */
-  store?: { more: App[]; has: (name: string) => boolean | undefined; add: (name: string) => void; open: (name: string) => void };
+  store?: { more: App[]; catalog?: string; has: (app: App) => boolean; /** It is being added now: its button waits. */ adding: (app: App) => boolean; add: (app: App) => void; open: (app: App) => void; tools: (app: App) => Promise<Tool[] | null> };
 }
 
-/** The apps Home has for whoever is there, signed in or not (src/lib/public-apps.ts). */
-const GUEST_APPS = new Set<string>(FOR_EVERYONE.map((a) => a.name));
+/** The apps that work signed out (src/lib/public-apps.ts). */
+const GUEST_APPS = new Set<string>(FOR_GUESTS.map((a) => a.id));
 
 export function Explore({ shell }: { shell?: InShell }) {
   const more = shell?.store?.more;
@@ -59,13 +61,13 @@ export function Explore({ shell }: { shell?: InShell }) {
    * Home for a member (the shell's page alone has one), else sign-in, which comes back to Home. The sign-in drops a
    * #fragment (a link's key), so it is kept for the shell to put back as it starts (src/lib/sign-in.ts).
    */
-  function open(app?: { name: string }) {
-    // In the shell, for whoever has the store: the app is added right here, and one that is here opens.
-    const here = app && shell?.store?.has(app.name);
-    if (here !== undefined) return here ? shell!.store!.open(app!.name) : shell!.store!.add(app!.name);
+  function open(app?: App) {
+    // In the shell, signed in: the app is added right here, and one that is here opens.
+    if (app && shell?.store) return shell.store.has(app) ? shell.store.open(app) : shell.store.add(app);
     // Canvas, Stickies and Browse work signed out, on Home as a guest's: their Add goes there, not to sign-in.
-    if (app && GUEST_APPS.has(app.name)) return shell ? shell.toHome(app.name) : go(HOME);
+    if (app && GUEST_APPS.has(app.did)) return shell ? shell.toHome(app) : go(HOME);
     if (shell?.member) return go(HOME);
+    if (app && shell) return shell.needsAccount(app);
     signIn(HOME + location.hash);
   }
   const [lang, setLang] = useState(() => chosen() ?? detected);
@@ -75,37 +77,45 @@ export function Explore({ shell }: { shell?: InShell }) {
   const showDetails = (app: App) => (setDetail(app), setDetailed(true));
   const closeDetails = () => setDetailed(false);
   /** Whether an app is the person's already, which only the shell knows: its button is a tick, and opens it. */
-  const added = (app: App) => shell?.store?.has(app.name) === true;
-  // The link it was opened by, read as it opens: the shell's page opens again without a page load, at another address.
-  const [linked] = useState(docsLink);
-  const [doc, setDoc] = useState<Doc | undefined>(() => (linked?.[1] ? docs.find((d) => d.slug === linked[1]) : undefined));
-  // Explore's tab, and the demo search picked, which its tab brings into view.
-  const [tab, setTab] = useState<Tab>(linked ? "docs" : "apps");
-  const [demo, setDemo] = useState<{ slug: string }>();
+  const added = (app: App) => shell?.store?.has(app) === true;
+  const adding = (app: App) => shell?.store?.adding(app) === true;
   const [ownDark, setDark] = useState(() => !shell && theme() === "dark");
   const dark = shell ? shell.dark : ownDark;
-  // The shell's page has no bar: its search opens from a button beside the tabs.
+  // The shell's page has no bar: its search opens from a button beside its title.
   const [finding, setFinding] = useState(false);
-  // Which of the page's own pages this is (pages.ts): Explore, the privacy policy or the terms.
-  const [ownPage, setPage] = useState<Page>(shownAt);
-  const page = shell ? shell.page : ownPage;
+  // Which of the page's own pages this is (pages.ts), and which page of the docs.
+  const [ownPath, setPath] = useState(location.pathname);
+  const path = shell ? shell.path : ownPath;
+  const page = pageAt(path) ?? "explore";
+  const doc = docs.find((d) => d.slug === docAt(path));
+  /** To another of them, without a page load. */
+  const turnTo = (to: string, replace = false) => {
+    // Already on that page, it is drawn; else the page goes there once it is.
+    if (to.includes("#")) toHeading(to.slice(to.indexOf("#")));
+    if (shell) return shell.go(to, replace);
+    history[replace ? "replaceState" : "pushState"](null, "", to);
+    setPath(location.pathname);
+    if (!location.hash) scrollTo(0, 0);
+  };
   useEffect(() => {
-    const back = () => setPage(shownAt());
+    const linked = page === "explore" && docsLink();
+    if (linked) turnTo(linked, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page]);
+  useEffect(() => {
+    const back = () => setPath(location.pathname);
     addEventListener("popstate", back);
     return () => removeEventListener("popstate", back);
   }, []);
   /** A link to one of them, shown without a page load. */
-  const link = (path: keyof typeof PAGES, name: string) => ({
+  const link = (to: keyof typeof PAGES, name: string) => ({
     label: name,
-    href: path,
-    current: page === PAGES[path],
+    href: to,
+    current: page === pageAt(to),
     onClick: (e: MouseEvent) => {
+      if (!plainPress(e)) return;
       e.preventDefault();
-      if (shell) return shell.go(path);
-      const next = PAGES[path];
-      if (next !== page) history.pushState(null, "", path);
-      setPage(next);
-      scrollTo(0, 0);
+      turnTo(to);
     },
   });
   const t = LANGUAGES.find((l) => l.code === lang)!.strings;
@@ -125,10 +135,10 @@ export function Explore({ shell }: { shell?: InShell }) {
     if (!shell) document.documentElement.lang = lang;
   }, [lang, shell]);
   useEffect(() => {
-    document.title = isLegal(page) ? `${legal[page].title} · Alto` : "Alto";
+    document.title = isLegal(page) ? `${legal[page].title} · Alto` : page === "docs" ? `${doc?.title ?? t.docs} · Alto` : page === "mac" ? `${MAC_TITLE} · Alto` : "Alto";
     // The shell's other pages don't name the tab.
     return () => void (document.title = "Alto");
-  }, [page]);
+  }, [page, doc, t]);
   const search = {
     label: t.searchAlto,
     placeholder: t.searchAlto,
@@ -146,15 +156,11 @@ export function Explore({ shell }: { shell?: InShell }) {
     onSelect: (item: { id?: string }) => {
       const at = found.get(item.id!);
       if (!at) return;
-      if ("doc" in at) setDoc(at.doc);
+      if ("doc" in at) turnTo(docPath(at.doc));
       else if ("app" in at) showDetails(at.app);
       else {
-        // A demo is a card on Explore's Demos tab: there, from whichever page this is.
-        if (shell) shell.go("/explore");
-        else if (page !== "explore") history.pushState(null, "", "/explore");
-        setPage("explore");
-        setTab("demos");
-        setDemo({ slug: at.demo.slug });
+        // A demo is a card under the docs: there, from whichever page this is.
+        turnTo(demoPath(at.demo));
       }
     },
   };
@@ -180,7 +186,7 @@ export function Explore({ shell }: { shell?: InShell }) {
           </>
         }
         brandHref="/explore"
-        links={[link("/explore", t.explore)]}
+        links={[link("/explore", STORE_NAME), link("/docs", t.docs)]}
         sticky
         search={search}
         actions={[logIn, create]}
@@ -189,20 +195,27 @@ export function Explore({ shell }: { shell?: InShell }) {
       )}
       <Main className="ex-main">
         {page === "explore" ? (
-          <Apps apps={apps} t={t} open={open} onDetails={showDetails} tab={tab} onTab={setTab} docs={<Docs t={t} onOpen={setDoc} />} demos={<Demos t={t} shown={demo} />} added={added} end={shell && <IconButton icon="search-01" label={t.searchAlto} onClick={() => setFinding(true)} />} />
-        ) : page === "privacy" || page === "terms" ? (
+          <Apps apps={apps} t={t} open={open} onDetails={showDetails} added={added} adding={adding} end={shell && <IconButton icon="search-01" label={t.searchAlto} onClick={() => setFinding(true)} />} catalog={shell?.store?.catalog} />
+        ) : page === "docs" ? (
+          // One that isn't there is the list, as the worker's 404 for it says.
+          doc ? <DocPage doc={doc} t={t} go={turnTo} /> : <Docs t={t} go={turnTo} />
+        ) : isLegal(page) ? (
           // In English in every language: the one text there is.
           <article data-deploy-check="legal" className="ex-prose ex-legal" lang="en" dangerouslySetInnerHTML={{ __html: legal[page].html }} />
+        ) : page === "mac" ? (
+          <AltoForMac dark={dark} />
         ) : null}
-        <DocReader doc={doc} onOpen={setDoc} onClose={() => setDoc(undefined)} />
         <AppSheet open={detailed} onClose={closeDetails} t={t}>
-          {detail && <AppDetails app={detail} t={t} added={added(detail)} add={() => open(detail)} />}
+          {detail && <AppDetails app={detail} t={t} added={added(detail)} adding={adding(detail)} add={() => open(detail)} tools={shell?.store?.tools} />}
         </AppSheet>
       </Main>
       <Footer
         note={
           <>
             <a href="https://www.agentbase.dev/">© {new Date().getFullYear()} AgentbaseAI Inc.</a>
+            <a href="/docs" onClick={link("/docs", t.docs).onClick}>
+              {t.docs}
+            </a>
             <a href="/privacy" onClick={shell && link("/privacy", t.privacy).onClick}>
               {t.privacy}
             </a>

@@ -5,13 +5,13 @@ did:web:appos.assistant-ui.workers.dev:apps:code: both DID documents come from
 `workers/dashboard/public/apps/code/did.json`, `workers/dashboard/app-moves.ts`) is Code-OSS, the MIT core of VS Code,
 built from source: Microsoft's own web build is licensed for development
 devices only. `node apps/code/workbench/build.ts`
-clones the pinned tag (1.148.0, pinned there) into
+clones the pinned tag (1.151.1, pinned there) into
 `~/.cache/alto/vscode-<version>` (or uses `VSCODE_SRC`), applies
 `apps/code/workbench/patches/`, runs `gulp vscode-web-min` with the Node in
 its `.nvmrc` (through fnm) and copies the build, trimmed
 (`apps/code/workbench/trim.ts`), into `apps/code/public/vscode/`
 (gitignored), which `vite build` puts in the bundle. The signed bundle is
-106 MiB, under the 128 MiB the local relay takes (`scripts/relay.ts`), with
+111 MiB, under the 128 MiB the local relay takes (`scripts/relay.ts`), with
 TypeScript's language features, the extension runner's esbuild and the
 terminal's Linux in; Mermaid, HTML's language server, Markdown math, the Agents
 window, tree-sitter and KaTeX are out. The patches apply in name order;
@@ -96,7 +96,7 @@ guest changed, for the Explorer. With no process host on the web the workbench
 never opens a default profile itself (Ctrl+` only shows the panel, and New
 Terminal asks which profile), so the extension binds Ctrl+` (while there's no
 terminal) and Ctrl+Shift+` to its New Linux Terminal. The kernel ships gzipped
-in `linux/` (12.7 MB, 4.8 MB gzipped) next to its licenses (`LICENSE`, GPL-2.0, for
+in `linux/` (13.3 MB, 5.0 MB gzipped) next to its licenses (`LICENSE`, GPL-2.0, for
 Linux and BusyBox; `LICENSE-MIT` for unkernel's SDK; `THIRD-PARTY.md`) and
 `SOURCE.md`, which names the complete corresponding source and carries the
 GPL-2.0 written offer (`linux/vite.ts` puts them there, from
@@ -111,6 +111,27 @@ Bumping unkernel fails the build until its pins are updated. It
 needs JSPI (Chrome and Edge 137 or later) and runs on one CPU, since the app's
 frame isn't cross-origin isolated. Files keep no modes, so `chmod +x` doesn't
 stick.
+
+Linux and the editor share the folder's files as two programs share a disk: a
+write counts from when it was made (`writeInto` in `src/store.ts` decides, in
+one transaction; `src/terminal-fs.ts` has the rest):
+
+| Who does what | What the file holds |
+| --- | --- |
+| A program appends, the editor saves within a second | Both, the append at the end (a disk would keep the save alone) |
+| A program appends, the editor saves after that | The editor's save, as on a disk: with the append if the editor had loaded it |
+| The editor saves, a program appends later | Both, the append at the file's real end |
+| A program writes in the middle, the editor saves later | The editor's save |
+| The editor saves, a program writes in the middle later | That write, made to the saved text |
+| A program rewrites the whole file after the editor's save | The program's |
+| The editor saves last, during a program's rewrite | The editor's save |
+| Deleted in the editor while a program has it open | It stays deleted; a program that opens the name makes a new file |
+| Deleted and made again in the editor | The new file; the program's writes to the old one go nowhere |
+| Renamed in the editor, or in another window | The program goes on in the renamed file |
+| Made longer in the editor | Linux reads all of it, git's mapped reads included |
+
+What a program writes is in the store within a second, or once it syncs or
+closes the file.
 
 The distro image is `linux/code.erofs` in the bundle: Alpine 3.24 aarch64
 with git, Node.js and npm, built by `node apps/code/linux/image.ts apps/code/linux.json`
@@ -129,7 +150,7 @@ says so in its terminal.
 
 In the App Store, as "Code". Release: `pnpm app publish code`, signed by
 the key Mint holds for it.
-At 106 MiB the app goes to the App Store in parts (`pnpm app publish code`,
+At 111 MiB the app goes to the App Store in parts (`pnpm app publish code`,
 `workers/dashboard/src/lib/swbn/parts.ts`) and opens read by Range: the image is
 downloaded whole the first time the guest reads it, then kept on the device. Build the
 workbench (`node apps/code/workbench/build.ts`) and the image (`node apps/code/linux/image.ts apps/code/linux.json`)

@@ -3,7 +3,7 @@
 // a fork of its app (src/lib/files-app.ts). The app only asks; the answer becomes a grant on the file's LiveWorker,
 // or the copy, never something the app holds.
 
-import { shownName } from "./shown-name";
+import { fileName, shownName } from "./shown-name";
 import { promptQueue } from "./prompt-queue";
 
 export interface OwnerPrompt {
@@ -29,6 +29,6 @@ export const answerOwnerPrompt = prompts.answer;
 
 /** Asks the owner and waits for their answer. */
 export async function askOwner({ did, ...prompt }: Omit<OwnerPrompt, "id" | "answer"> & { did: string }): Promise<boolean> {
-  const [allow] = await prompts.ask({ ...prompt, appName: shownName(prompt.appName, did) });
+  const [allow] = await prompts.ask({ ...prompt, appName: shownName(prompt.appName, did), fileName: fileName(prompt.fileName) ?? "Untitled" });
   return allow;
 }

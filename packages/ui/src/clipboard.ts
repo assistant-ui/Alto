@@ -15,6 +15,8 @@ export async function copyText(text: string) {
 function copyWithCommand(text: string) {
   const area = document.createElement("textarea");
   area.value = text;
+  // An iPhone would raise its keyboard for a box that can be typed in.
+  area.readOnly = true;
   area.style.position = "fixed";
   area.style.opacity = "0";
   document.body.append(area);

@@ -17,9 +17,11 @@ import { answerOwnerPrompt, type OwnerPrompt } from "../lib/owner-prompts";
 import { answerDeletePrompt, type DeletePrompt } from "../lib/delete-question";
 import { hostInSentence } from "../lib/files";
 import { answerHomePrompt, type HomePrompt, type WithoutQuestion } from "../lib/home-question";
-import { answerInstallPrompt, type InstallPrompt } from "../lib/app-install";
+import { signInAgain } from "../lib/live-workers/saved-hosts";
+import { answerAddPrompt, type AddPrompt } from "../lib/add-question";
 import { answerUrlInstallPrompt, type UrlInstallPrompt } from "../lib/install-question";
 import { answerNetworkPrompt, promptLayerMounted, type NetworkUpdatePrompt } from "../lib/network-question";
+import { answerPressPrompt, type PressPrompt } from "../lib/press-question";
 import { onAnyPrompt, shownPrompt, shownValue, type PromptKind } from "../lib/prompt-kinds";
 import { addWithKey, addWithSignIn, answerConnectionPrompt, type ConnectionPrompt } from "../lib/connections-account";
 import { gb } from "../../../cloud/blobs";
@@ -32,9 +34,13 @@ import { answerConnectPrompt, type ConnectPrompt } from "../lib/dbat";
 import type { DevicePush } from "../lib/push";
 import { errorLine, noticeLine } from "./looks";
 import { answerAgentAttachPrompt, answerAgentStartPrompt, lastPick, type AgentAttachPrompt, type AgentStartPrompt } from "../lib/agent-start";
-import { listHosts, PROVIDER_NAMES, type AgentbaseHostView } from "../lib/agent-sessions";
+import { NotConfirmed } from "../lib/device-key";
+import { useSetUpWords } from "../lib/mac-app";
+import { appOn, appsOn, cantStart, PROVIDER_NAMES } from "../../../cloud/agent-sessions";
+import { newFolderIn, readHosts, type AgentbaseHostView } from "../lib/agent-sessions";
 
-const installAddress = "install-address block my-2 mx-0 py-2 px-2.5 border border-border rounded-sm not-italic font-normal text-caption leading-[1.5] font-mono wrap-anywhere whitespace-pre-wrap max-h-[8em] overflow-y-auto";
+/** An address. As tall as the longest host (253 characters) needs on a small phone: its end, which says whose it is, is never below the fold. */
+const installAddress = "install-address block my-2 mx-0 py-2 px-2.5 border border-border rounded-sm not-italic font-normal text-caption leading-[1.5] font-mono wrap-anywhere whitespace-pre-wrap max-h-[18em] overflow-y-auto";
 
 const promptNote = "notice text-muted-foreground m-0";
 
@@ -79,9 +85,13 @@ function ShownDialog({ kind, value }: { kind: PromptKind; value: object }) {
       const p = value as HomePrompt;
       return p.other === undefined ? <WithoutHostDialog key={p.id} prompt={p} /> : <OtherFileDialog key={p.id} prompt={p} />;
     }
-    case "install": {
-      const p = value as InstallPrompt;
-      return <InstallDialog key={p.id} prompt={p} />;
+    case "press": {
+      const p = value as PressPrompt;
+      return <PressDialog key={p.id} prompt={p} />;
+    }
+    case "add": {
+      const p = value as AddPrompt;
+      return <AddDialog key={p.id} prompt={p} />;
     }
     case "url-install": {
       const p = value as UrlInstallPrompt;
@@ -361,11 +371,14 @@ const hostList = (hosts: string[], type: "conjunction" | "disjunction") => new I
  * goes by itself once the file is found. Escape or Not now: the app isn't opened.
  */
 function WithoutHostDialog({ prompt }: { prompt: Extract<HomePrompt, { question: WithoutQuestion }> }) {
-  const [{ missing, without, there }, setQuestion] = useState(prompt.question);
+  const [{ missing, signedOut, without, there }, setQuestion] = useState(prompt.question);
   const [looking, setLooking] = useState(true);
   const shown = useRef(true);
+  const [error, setError] = useState<string>();
   const one = missing.length === 1;
   const names = missing.map(hostInSentence);
+  /** The host to sign in to again, once no other is being asked. */
+  const out = looking ? undefined : signedOut[0];
   /** Follows the hosts being asked: the question changes as they answer, and goes when there is nothing to ask. */
   const look = async (again: boolean) => {
     setLooking(true);
@@ -383,21 +396,46 @@ function WithoutHostDialog({ prompt }: { prompt: Extract<HomePrompt, { question:
     return () => void (shown.current = false);
   }, []);
   return (
-    <Dialog onClose={() => answerHomePrompt(prompt.id, undefined)} heading={looking ? `Looking for your ${prompt.app.name} file` : `${hostList(names, "conjunction").replace(/^the /, "The ")} ${one ? "is" : "are"} out of reach`} icon={<AppIcon name={prompt.app.name} icon={prompt.app.icon} appKey={prompt.app.key} />}>
+    <Dialog
+      onClose={() => answerHomePrompt(prompt.id, undefined)}
+      heading={
+        looking
+          ? `Looking for your ${prompt.app.name} file`
+          : // One question at a time: once signed in again, the app asks about the others.
+            out
+            ? `You're signed out of ${hostList(signedOut.map(hostInSentence), "conjunction")}`
+            : `${hostList(names, "conjunction").replace(/^the /, "The ")} ${one ? "is" : "are"} out of reach`
+      }
+      icon={<AppIcon name={prompt.app.name} icon={prompt.app.icon} appKey={prompt.app.key} />}
+    >
       <p className={noticeLine}>
-        {looking ? `It may be on ${hostList(names, "disjunction")}. No answer yet.` : `Your ${prompt.app.name} file may be on ${one ? "it" : "one of them"}.`} {there ? `There is also one on ${there}. ` : ""}Go on without {one ? names[0] : "them"}, and Alto tells you if {one ? "it has" : "they have"} one when {one ? "it's" : "they're"} back. You keep both.
+        {out ? (
+          `Your ${prompt.app.name} file may be ${one ? "there" : "on one of them"}. ${there ? `There is also one on ${there}, and you keep both.` : "If you start a new one now, you keep both."}`
+        ) : (
+          <>
+            {looking ? `It may be on ${hostList(names, "disjunction")}. No answer yet.` : `Your ${prompt.app.name} file may be on ${one ? "it" : "one of them"}.`} {there ? `There is also one on ${there}. ` : ""}Go on without {one ? names[0] : "them"}, and Alto tells you if {one ? "it has" : "they have"} one when {one ? "it's" : "they're"} back. You keep both.
+          </>
+        )}
       </p>
       <div className={dialogActions}>
         <button type="button" className="ghost" onClick={() => answerHomePrompt(prompt.id, undefined)}>
           Not now
         </button>
-        <button type="button" className="ghost" autoFocus disabled={looking} onClick={() => void look(true)}>
-          {looking ? "Looking…" : "Try again"}
-        </button>
-        <button type="button" onClick={() => answerHomePrompt(prompt.id, "without")}>
+        {!out && (
+          <button type="button" className="ghost" autoFocus disabled={looking} onClick={() => void look(true)}>
+            {looking ? "Looking…" : "Try again"}
+          </button>
+        )}
+        <button type="button" className={out && "ghost"} onClick={() => answerHomePrompt(prompt.id, "without")}>
           {without}
         </button>
+        {out && (
+          <button type="button" autoFocus onClick={() => void signInAgain(out, `/a/${prompt.app.bundleId}`).catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))}>
+            Sign in again
+          </button>
+        )}
       </div>
+      {error && <p className={noticeLine} role="alert">{error}</p>}
     </Dialog>
   );
 }
@@ -485,7 +523,7 @@ function OwnerDialog({ prompt }: { prompt: OwnerPrompt }) {
 }
 
 /**
- * "Install an app from cdn.example?": an install link, or an agent, named a bundle's address. The address shows whole
+ * "Add an app from cdn.example?", for an address that is asked about itself (install-question.ts). It shows whole
  * in a box of its own, as text: the question's words are Alto's, never the URL's. An address Alto doesn't install
  * from (not https) gets a notice saying so instead, with the address shown the same way.
  */
@@ -504,12 +542,12 @@ function UrlInstallDialog({ prompt }: { prompt: UrlInstallPrompt }) {
     return (
       <Dialog
         onClose={() => answer(false)}
-        heading="Alto didn't install this app"
+        heading="Alto didn't add this app"
       >
-        <p className={noticeLine}>{who} asked Alto to install an app from this address:</p>
+        <p className={noticeLine}>{who} asked Alto to add an app from this address:</p>
         {/* An install's address (UrlInstallDialog): whole, as text, apart from the question's words. */}
         <code className={installAddress}>{shown}</code>
-        <p className={noticeLine}>Alto installs apps only from https addresses, so it didn't ask you.</p>
+        <p className={noticeLine}>Alto adds apps only from https addresses, so it didn't ask you.</p>
         <div className={dialogActions}>
           <button type="button" autoFocus onClick={() => answer(false)}>
             OK
@@ -521,17 +559,17 @@ function UrlInstallDialog({ prompt }: { prompt: UrlInstallPrompt }) {
   return (
     <Dialog
       onClose={() => answer(false)}
-      heading={`Install an app from ${prompt.url.host}?`}
+      heading={`Add an app from ${prompt.url.host}?`}
     >
-      <p className={noticeLine}>{who} asked Alto to install the app at this address:</p>
+      <p className={noticeLine}>{who} asked Alto to add the app at this address:</p>
       <code className={installAddress}>{prompt.url.href}</code>
-      <p className={noticeLine}>Install apps only from publishers you trust. It runs in its own sandbox, apart from your other apps and their data.</p>
+      <p className={noticeLine}>Add apps only from people you trust. It runs in its own sandbox, apart from your other apps and their data.</p>
       <div className={dialogActions}>
         <button type="button" className="ghost" autoFocus onClick={() => answer(false)}>
           Cancel
         </button>
         <button type="button" disabled={!armed} onClick={() => answer(true)}>
-          Install and open
+          Add
         </button>
       </div>
     </Dialog>
@@ -539,65 +577,72 @@ function UrlInstallDialog({ prompt }: { prompt: UrlInstallPrompt }) {
 }
 
 /**
- * "Install <name> from <app>?", or when that app is installed "Update <name> to <release>, from <app>?", "Open <name>
- * from <app>?" for the very bundle installed, or "<name> is already on <release> or newer" for one that isn't newer: an
- * app hands Alto a bundle (alto.install); Alto asks, never the app. Escape, Cancel or OK on that notice: nothing is
- * installed.
+ * "Add Docs?", under the app's own icon and who made it: what it may ask for, who asks, and a word when another app the
+ * person has goes by the same name (add-question.ts). "Update Docs to 1.2?" for a newer build of one they have, and "You
+ * have Docs already", with Open, for the rest. Escape or Cancel: nothing changes.
  */
-function InstallDialog({ prompt }: { prompt: InstallPrompt }) {
-  const { installed } = prompt;
+function AddDialog({ prompt }: { prompt: AddPrompt }) {
+  const { name, have, twin } = prompt;
   const answered = useRef(false);
   const armed = useArmed();
-  const answer = (install: boolean) => {
+  const answer = (yes: boolean) => {
     if (answered.current) return;
     answered.current = true;
-    answerInstallPrompt(prompt.id, install);
+    answerAddPrompt(prompt.id, yes);
   };
+  const update = have?.kind === "update" ? have : undefined;
   return (
     <Dialog
       onClose={() => answer(false)}
-      heading={
-        installed?.kind === "current"
-          ? `${installed.name} is already on ${installed.to} or newer`
-          : installed?.kind === "moving"
-            ? `${installed.name} is here already`
-          : installed?.kind === "open"
-            ? `Open ${installed.name} from ${prompt.appName}?`
-            : installed
-              ? `Update ${installed.name} to ${installed.to}, from ${prompt.appName}?`
-              : `Install ${prompt.name} from ${prompt.appName}?`
-      }
-      icon={<AppIcon name={prompt.appName} icon={prompt.icon} appKey={prompt.appKey} />}
-      description={<p>{prompt.publisher}</p>}
+      heading={update ? `Update ${name} to ${update.to}?` : have ? `You have ${name} already` : `Add ${name}?`}
+      icon={<AppIcon name={name} icon={prompt.icon} appKey={prompt.did} />}
+      description={<p>{prompt.by}</p>}
     >
-      <p className={noticeLine}>
-        {installed?.kind === "current" ? (
-          `${prompt.appName} offered ${installed.name} ${installed.to}; ${installed.from} is installed, so nothing changes.`
-        ) : installed?.kind === "moving" ? (
-          `${prompt.appName} offered ${installed.name} ${installed.to}, under another address of the same app. Yours gets its updates by itself, so nothing changes.`
-        ) : installed?.kind === "open" ? (
-          `${installed.name} ${installed.from} is installed already, from this same bundle; nothing changes.`
-        ) : (
-          installed
-            ? `${prompt.appName} holds this build, signed by ${installed.name}'s publisher; Alto hasn't checked what it does. It replaces ${installed.from}, keeping ${installed.name}'s data.`
-            : `${prompt.appName} made or holds this app; Alto hasn't checked what it does. It runs in its own sandbox, apart from your other apps and their data.`
-        )}
-      </p>
+      {twin && <p className={`${noticeLine} text-foreground!`} role="alert">{`This isn't the ${name} you know. That one is ${twin.charAt(0).toLowerCase()}${twin.slice(1)}.`}</p>}
+      {update ? <p className={noticeLine}>{`It replaces ${update.from} and keeps what ${name} has.`}</p> : !have && prompt.uses.map((line) => <p key={line} className={noticeLine}>{line}</p>)}
+      <p className={noticeLine}>{prompt.asker ? `${prompt.asker} asked for this.` : "A link asked for this."}</p>
       <div className={dialogActions}>
-        {installed?.kind === "current" || installed?.kind === "moving" ? (
-          <button type="button" autoFocus onClick={() => answer(false)}>
-            OK
-          </button>
-        ) : (
-          <>
-            <button type="button" className="ghost" autoFocus onClick={() => answer(false)}>
-              Cancel
-            </button>
-            <button type="button" disabled={!armed} onClick={() => answer(true)}>
-              {installed?.kind === "open" ? "Open" : installed ? "Update and open" : "Install and open"}
-            </button>
-          </>
-        )}
+        <button type="button" className="ghost" autoFocus onClick={() => answer(false)}>
+          {have && !update ? "Close" : "Cancel"}
+        </button>
+        <button type="button" disabled={!armed} onClick={() => answer(true)}>
+          {update ? "Update" : have ? "Open" : "Add"}
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
+/** "Start Snake?": Alto couldn't tell that the person pressed in the app (press-question.ts). Escape or Not now: nothing happens. */
+function PressDialog({ prompt }: { prompt: PressPrompt }) {
+  const answered = useRef(false);
+  const armed = useArmed();
+  const answer = (yes: boolean) => {
+    if (answered.current) return;
+    answered.current = true;
+    if (yes) prompt.go?.();
+    answerPressPrompt(prompt.id, yes);
+  };
+  return (
+    <Dialog onClose={() => answer(false)} heading={prompt.ask.heading} icon={<AppIcon name={prompt.name} icon={prompt.icon} appKey={prompt.appKey} />} description={<p>{prompt.by}</p>}>
+      <p className={noticeLine}>{prompt.ask.text}</p>
+      {prompt.ask.address && <code className={installAddress}>{prompt.ask.address}</code>}
+      {prompt.ask.list && (
+        <ul className={`${noticeLine} text-foreground! list-none p-0`}>
+          {prompt.ask.list.map((line, i) => (
+            <li key={i} className="truncate">
+              {line}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className={dialogActions}>
+        <button type="button" className="ghost" autoFocus onClick={() => answer(false)}>
+          Not now
+        </button>
+        <button type="button" disabled={!armed} onClick={() => answer(true)}>
+          {prompt.ask.yes}
+        </button>
       </div>
     </Dialog>
   );
@@ -726,25 +771,35 @@ function NetworkUpdateDialog({ prompt }: { prompt: NetworkUpdatePrompt }) {
   );
 }
 
+/** Models and efforts to offer for each agent, by the lists' ids. Any other the agent knows can be typed. */
+const CHOICES: Record<string, Record<"agent-models" | "agent-efforts", string[]>> = {
+  claude: { "agent-models": ["fable", "opus", "sonnet", "haiku"], "agent-efforts": ["low", "medium", "high", "xhigh", "max"] },
+  codex: { "agent-models": ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra"], "agent-efforts": ["low", "medium", "high", "xhigh", "max"] },
+};
+
 /**
  * "Inbox wants to start an agent": an app's alto.agents.start (src/lib/agent-start.ts). The person picks the agent
- * (the app's provider first), one of their online hosts and a folder there (the last ones picked come first), and sees
- * the session's name and the agent's first words, the app's brief. Start makes the session with the app's file open in it; what goes wrong (a host gone
+ * (the app's provider first), one of their online hosts, a folder there (the last ones picked come first), and the model
+ * and effort (what the app asked for; empty is the agent's own choice), and sees the session's name and the agent's first words, the app's brief. Start makes the session with the app's file open in it; what goes wrong (a host gone
  * offline) shows here, to try again. Escape or Cancel: the app's call answers null.
  */
 function AgentStartDialog({ prompt }: { prompt: AgentStartPrompt }) {
   const answered = useRef(false);
   const armed = useArmed();
   const [hosts, setHosts] = useState<AgentbaseHostView[]>();
+  const [mayAdd, setMayAdd] = useState<boolean>();
   const [host, setHost] = useState<string>();
   const [folder, setFolder] = useState(() => lastPick().folder ?? "");
   const [provider, setProvider] = useState(prompt.provider);
+  const [model, setModel] = useState(prompt.model ?? "");
+  const [effort, setEffort] = useState(prompt.effort ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   useEffect(() => {
-    listHosts().then(
-      (all) => {
+    readHosts().then(
+      ({ hosts: all, mayAdd }) => {
         setHosts(all);
+        setMayAdd(mayAdd);
         const online = all.filter((h) => h.online);
         const last = lastPick().host;
         setHost(online.find((h) => h.id === last)?.id ?? online[0]?.id);
@@ -759,16 +814,24 @@ function AgentStartDialog({ prompt }: { prompt: AgentStartPrompt }) {
     answered.current = true;
     answerAgentStartPrompt(id, session);
   };
+  const setUp = useSetUpWords(mayAdd);
   const online = hosts?.filter((h) => h.online) ?? [];
   const picked = online.find((h) => h.id === host);
-  const start = () => {
-    if (!picked) return;
+  /** An older one would start the agent on another model than this sheet says: it gets none, and the sheet says so. */
+  const chooses = picked?.hello?.choices === true;
+  const cant = picked && cantStart(picked, { provider });
+  /** Not confirmed here: the computer picked can ask instead. */
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const start = (asksThere = false) => {
+    if (!picked || cant) return;
     setBusy(true);
     setError(undefined);
-    prompt.start({ host: picked.id, provider, ...(folder.trim() ? { folder: folder.trim() } : {}) }).then(
+    setUnconfirmed(false);
+    prompt.start({ host: picked, asksThere, provider, ...(folder.trim() ? { folder: folder.trim() } : {}), ...(chooses && model.trim() ? { model: model.trim() } : {}), ...(chooses && effort.trim() ? { effort: effort.trim() } : {}) }).then(
       (session) => answer(prompt.id, session),
       (e: unknown) => {
         setError(e instanceof Error ? e.message : String(e));
+        setUnconfirmed(e instanceof NotConfirmed);
         setBusy(false);
       },
     );
@@ -781,7 +844,7 @@ function AgentStartDialog({ prompt }: { prompt: AgentStartPrompt }) {
       description={<p>{prompt.publisher}</p>}
     >
       <p className={noticeLine}>
-        {PROVIDER_NAMES[provider] ?? provider} starts on the computer you pick, in a session named “{prompt.name}” with {prompt.appName}’s file open. {prompt.appName} sees only that session, never your files or what the agent does on your computer.
+        {PROVIDER_NAMES[provider] ?? provider} starts on the computer you pick, in a session named “{prompt.name}” with {prompt.appName}’s file open. {prompt.appName} sees only that session and when the agent ends a turn, never your files or what the agent does on your computer.
       </p>
       {prompt.brief && (
         <>
@@ -789,8 +852,8 @@ function AgentStartDialog({ prompt }: { prompt: AgentStartPrompt }) {
           <blockquote className={installAddress}>{prompt.brief}</blockquote>
         </>
       )}
-      {hosts && !hosts.length && <p className={noticeLine}>No computers yet. Get Agentbase for Mac on the Agents page and sign in to it with Alto, then try again.</p>}
-      {hosts && hosts.length > 0 && !online.length && <p className={noticeLine}>None of your computers is online. Open Agentbase on one, then try again.</p>}
+      {hosts && !hosts.length && <p className={noticeLine}>No computers yet. {setUp && setUp.replace(/\.?$/, ".")}</p>}
+      {hosts && hosts.length > 0 && !online.length && <p className={noticeLine}>None of your computers is online. Open {appsOn(...hosts)} on one, then try again.</p>}
       {online.length > 0 && (
         <form
           className="agent-start mt-4 flex flex-col gap-3 [&_label]:flex [&_label]:items-center [&_label]:gap-2"
@@ -803,7 +866,7 @@ function AgentStartDialog({ prompt }: { prompt: AgentStartPrompt }) {
             <legend className="mb-1.5 text-muted-foreground">Agent</legend>
             {Object.entries(PROVIDER_NAMES).map(([kind, label]) => (
               <label key={kind}>
-                <input type="radio" name="agent-provider" checked={kind === provider} onChange={() => setProvider(kind)} /> {label}
+                <input type="radio" name="agent-provider" checked={kind === provider} onChange={() => (setProvider(kind), setModel(""), setEffort(""))} /> {label}
               </label>
             ))}
           </fieldset>
@@ -819,11 +882,37 @@ function AgentStartDialog({ prompt }: { prompt: AgentStartPrompt }) {
             type="text"
             className="w-full box-border"
             aria-label="Folder"
-            placeholder={`Folder (a new one in ${picked?.hello?.folders?.[0] ?? "the computer's folder"})`}
+            placeholder={newFolderIn(picked)}
             value={folder}
             disabled={busy}
             onChange={(e) => setFolder(e.target.value)}
           />
+          <div className="flex gap-3 [&_label]:flex-1 [&_label]:min-w-0 [&_label]:flex-col [&_label]:items-stretch [&_label]:gap-1.5 [&_input]:w-full [&_input]:box-border">
+            {(
+              [
+                ["Model", "agent-models", chooses ? model : "", setModel],
+                ["Effort", "agent-efforts", chooses ? effort : "", setEffort],
+              ] as const
+            ).map(([label, list, value, set]) => (
+              <label key={label}>
+                <span className="text-muted-foreground">{label}</span>
+                <input type="text" list={list} placeholder="The agent’s own" autoComplete="off" spellCheck={false} value={value} disabled={busy || !chooses} onChange={(e) => set(e.target.value)} />
+              </label>
+            ))}
+          </div>
+          {Object.entries(CHOICES[provider] ?? {}).map(([list, words]) => (
+            <datalist key={list} id={list}>
+              {words.map((w) => (
+                <option key={w} value={w} />
+              ))}
+            </datalist>
+          ))}
+          {cant && <p className={noticeLine}>{cant}</p>}
+          {picked && !cant && !chooses && (
+            <p className={noticeLine}>
+              {picked.name} can’t take a model or effort yet{prompt.model || prompt.effort ? `, so ${[prompt.model, prompt.effort && `${prompt.effort} effort`].filter(Boolean).join(" and ")} from ${prompt.appName} ${prompt.model && prompt.effort ? "are" : "is"} left out` : ""}. Update {appOn(picked.hello)} on it to pick them.
+            </p>
+          )}
           {error && (
             <p className={errorLine} role="alert">
               {error}
@@ -833,7 +922,12 @@ function AgentStartDialog({ prompt }: { prompt: AgentStartPrompt }) {
             <button type="button" className="ghost" onClick={() => answer(prompt.id, null)}>
               Cancel
             </button>
-            <button type="submit" disabled={!armed || busy || !picked}>
+            {unconfirmed && picked && (
+              <button type="button" className="ghost" disabled={busy} onClick={() => start(true)}>
+                Ask on {picked.name}
+              </button>
+            )}
+            <button type="submit" disabled={!armed || busy || !picked || !!cant}>
               Start
             </button>
           </div>
@@ -858,7 +952,7 @@ function AgentStartDialog({ prompt }: { prompt: AgentStartPrompt }) {
 }
 
 /** A session as the attach picker names it: "Claude Code on Mac mini", or where it runs on no computer, its state. */
-const SESSION_STATE: Record<AgentAttachPrompt["sessions"][number]["state"], string> = { starting: "Starting", working: "Working", idle: "Idle", ended: "Ended", error: "Stopped" };
+const SESSION_STATE: Record<AgentAttachPrompt["sessions"][number]["state"], string> = { starting: "Starting", working: "Working", idle: "Idle", offline: "Offline", ended: "Ended", error: "Stopped" };
 
 /**
  * "Inbox wants to join an agent session": an app's alto.agents.attach (src/lib/agent-start.ts). The person picks one
@@ -915,7 +1009,7 @@ function AgentAttachDialog({ prompt }: { prompt: AgentAttachPrompt }) {
             {prompt.sessions.map((s) => (
               <label key={s.id}>
                 <input type="radio" name="agent-session" checked={s.id === picked} onChange={() => setPicked(s.id)} /> {s.name}
-                <span className="text-muted-foreground">{s.provider && s.host ? `${s.provider} on ${s.host}` : SESSION_STATE[s.state]}</span>
+                <span className="text-muted-foreground">{s.provider && s.host ? `${s.provider} on ${s.host}${s.state === "offline" ? ", offline" : ""}` : SESSION_STATE[s.state]}</span>
               </label>
             ))}
           </fieldset>

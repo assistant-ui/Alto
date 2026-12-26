@@ -9,16 +9,17 @@ import { fileHost } from "../../../../packages/sdk/src/dbat.ts";
 const SIGN_IN_HOME: Record<string, string> = { "https://alto-os.com": "https://appos.assistant-ui.workers.dev" };
 
 /**
- * The start of a sign-in for the app `did`'s file by the host that holds it, the only place an app's sign-in may send
+ * The start of a sign-in for a file of the app `dids` names (the DID it runs as, and those it had: a host keeps an app's
+ * files, and what its owner registered with a provider, under the DID they were made under) by the host that holds it, the only place an app's sign-in may send
  * the tab (DBCR is host-only: no relay, no other origin): /dbcr/<DID>/start?flow=… on the origin of the file's own host
  * (fileHost, from the file's id, never from the app: the shell's own, `shell`, for a cloud file, one on this device, or
  * none), or SIGN_IN_HOME's. That host's /dbcr/<DID>/callback is where the provider's code comes back.
  */
-export function hostSignIn(raw: unknown, did: string, actor: string | undefined, shell: string): URL | undefined {
+export function hostSignIn(raw: unknown, dids: readonly string[], actor: string | undefined, shell: string): URL | undefined {
   const url = typeof raw === "string" && raw.length <= 8192 ? URL.parse(raw) : null;
   if (!url || url.username || url.password) return undefined;
   const host = fileHost(actor, shell);
   if (url.origin !== host && !(host === shell && url.origin === SIGN_IN_HOME[shell])) return undefined;
-  if (url.pathname !== `/dbcr/${did}/start` || url.hash || [...url.searchParams.keys()].join() !== "flow") return undefined;
+  if (!dids.some((did) => url.pathname === `/dbcr/${did}/start`) || url.hash || [...url.searchParams.keys()].join() !== "flow") return undefined;
   return url;
 }

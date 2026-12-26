@@ -17,6 +17,7 @@
     "workers",
     "packages/host-kit",
     "packages/*/src",
+    "packages/*/viewer",
     "apps/*/src",
     "apps/*/extensions",
     "apps/*/backend",

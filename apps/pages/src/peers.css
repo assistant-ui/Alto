@@ -1,0 +1,94 @@
+/* The other people on a page (peers.tsx): a caret and a name flag for each, in their color, and their color under what
+   they have selected. The selections' colors are doc.ts's PEER_COLORS, in the same order, written out: a highlight of
+   this kind takes no variables in every browser. */
+::highlight(pages-peer-0) {
+  background-color: rgb(0 144 255 / 0.24);
+}
+::highlight(pages-peer-1) {
+  background-color: rgb(142 78 198 / 0.24);
+}
+::highlight(pages-peer-2) {
+  background-color: rgb(18 165 148 / 0.24);
+}
+::highlight(pages-peer-3) {
+  background-color: rgb(247 107 21 / 0.24);
+}
+::highlight(pages-peer-4) {
+  background-color: rgb(233 61 130 / 0.24);
+}
+::highlight(pages-peer-5) {
+  background-color: rgb(48 164 108 / 0.24);
+}
+
+/* Nothing high, so the layer takes no room; over the words, and out of the pointer's way but for a caret's own top,
+   which shows its flag. */
+.peers {
+  position: relative;
+  z-index: 2;
+  height: 0;
+  pointer-events: none;
+}
+.peer-caret {
+  position: absolute;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--color);
+  pointer-events: auto;
+  transition:
+    top 80ms ease-out,
+    left 80ms ease-out;
+}
+/* A little wider than it looks, so the pointer finds it. */
+.peer-caret::before {
+  content: "";
+  position: absolute;
+  inset: -2px -4px;
+}
+/* The flag: the person's face and name on their color, over the caret's top. It shows for a moment each time the caret
+   moves, then goes; under the pointer it stays. */
+.peer-flag {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 180px;
+  padding: 2px 7px 2px 2px;
+  border-radius: 10px 10px 10px 0;
+  background: var(--color);
+  color: #fff;
+  font: 500 11px/16px var(--font);
+  white-space: nowrap;
+  opacity: 0;
+  animation: peer-flag 2400ms ease-out;
+}
+.peer-caret:hover > .peer-flag,
+.peer-box > .peer-flag {
+  opacity: 1;
+  animation: none;
+}
+@keyframes peer-flag {
+  0%,
+  80% {
+    opacity: 1;
+  }
+}
+.peer-flag > .avatar {
+  flex: none;
+}
+.peer-flag > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* A block someone picked whole: their color around it, their name at its corner. */
+.peer-box {
+  position: absolute;
+  box-sizing: border-box;
+  border-radius: 8px;
+  box-shadow: 0 0 0 2px var(--color);
+}
+.peer-box > .peer-flag {
+  left: -2px;
+}

@@ -8,7 +8,7 @@ export const RESERVED = new Set(
   (
     "a f s u api app apps accounts account settings dev share shared canvas assets fonts icons voice files file folders " +
     "trash home docs store admin root system appos assistant-ui login logout signin signout sign-in sign-out auth oauth help about " +
-    "new open me you everyone support security static public www mail null undefined favicon manifest sw boot cloud mint dbcr explore agents privacy terms legal library chat"
+    "new open me you everyone support security static public www mail null undefined favicon manifest sw boot cloud mint dbcr explore agents privacy terms legal library chat desktop mac"
   ).split(" "),
 );
 

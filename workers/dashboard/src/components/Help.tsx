@@ -1,20 +1,17 @@
 import { useState } from "react";
 import { setHomeView, useHomeView } from "../lib/home-view";
-import { useInstall } from "../lib/pwa";
-import { DOCS, PRODUCT_NAME, SOURCE, SOURCE_OPEN } from "../name";
+import { DOCS, SOURCE, SOURCE_OPEN } from "../name";
 import { VideoDialog } from "./AltoVideo";
 import { IconButton } from "./Button";
 import { GooeyPlus, type GooeyAction } from "./GooeyPlus";
 import { useTipsLeft } from "./Tips";
-import { barGoo, floatBar } from "./looks";
+import { barGoo, headerBar } from "./looks";
 
 /**
  * Home's Help: an item in the account's menu (components/HeaderMenus.tsx) that lets out, from under the account's bar,
  * what tells how Alto works, as the gooey plus lets out its actions. Tips turns Home's tour on (components/Tips.tsx);
- * Docs opens Alto's docs (Explore's Docs, readable signed out) in a tab of its own; Video plays Alto's video in a dialog; Source on GitHub
- * shows once the repository is open (name.ts SOURCE_OPEN); and, where
- * this browser can install Alto as an app of its own, Install does: Chromium's install dialog, or on an iPhone the hint
- * that says how. While the tips are on, Tips is not among them: it is out in the header (TipsBar).
+ * Docs opens Alto's docs (/docs, readable signed out) in a tab of its own; Video plays Alto's video in a dialog; Source on GitHub
+ * shows once the repository is open (name.ts SOURCE_OPEN). While the tips are on, Tips is not among them: it is out in the header (TipsBar).
  */
 export function HelpGoo({ open, onClose }: { open: boolean; onClose: (refocus: boolean) => void }) {
   const { actions, video } = useHelp();
@@ -26,10 +23,9 @@ export function HelpGoo({ open, onClose }: { open: boolean; onClose: (refocus: b
   );
 }
 
-/** What Help has, for the goo and for the rows under Help in the menu the sidebar's person opens (NavSidebar.tsx), which leaves out `tips` away from Home, and `install`, a button of its own there. Render `video`: the dialog Video plays in. */
-export function useHelp({ tips = true, install: installs = true }: { tips?: boolean; install?: boolean } = {}) {
+/** What Help has, for the goo and for the rows under Help in the menu the sidebar's person opens (NavSidebar.tsx), which leaves out `tips` away from Home. Render `video`: the dialog Video plays in. */
+export function useHelp({ tips = true }: { tips?: boolean } = {}) {
   const view = useHomeView();
-  const install = useInstall();
   const [video, setVideo] = useState(false);
   const actions: GooeyAction[] = [
     ...(view.tips || !tips ? [] : [{ icon: "bulb", label: "Tips", onClick: () => setHomeView({ tips: true }) } satisfies GooeyAction]),
@@ -37,7 +33,6 @@ export function useHelp({ tips = true, install: installs = true }: { tips?: bool
     { icon: "play-circle", label: "Video", onClick: () => setVideo(true) },
     ...(SOURCE_OPEN ? [{ icon: "source-code", label: "Source on GitHub", onClick: () => void window.open(SOURCE, "_blank", "noopener,noreferrer") } satisfies GooeyAction] : []),
   ];
-  if (install && installs) actions.push({ icon: "download-01", label: `Install ${PRODUCT_NAME}`, onClick: install });
   return { actions, video: video && <VideoDialog onClose={() => setVideo(false)} /> };
 }
 
@@ -53,7 +48,7 @@ export function TipsBar() {
     // Home's tips while they are on: the lit bulb in a bar of its own beside the account's, which comes in as its
     // badge does. On it: how many tips are left, in the badge's blue with the bar's surface for its edge. A new number
     // drops in from over the old, as the kit's NumberPop has a number that shrinks (packages/ui/src/kit/motion.css number-down).
-    <div className={`${floatBar} tips-bar relative [animation:tips-count-in_150ms_cubic-bezier(0.4,0,0.2,1)] motion-reduce:[animation:none]!`}>
+    <div className={`${headerBar} tips-bar relative [animation:tips-count-in_150ms_cubic-bezier(0.4,0,0.2,1)] motion-reduce:[animation:none]!`}>
       <IconButton label={`Tips: ${left} left`} tip="Tips" icon="idea-01" aria-pressed onClick={() => setHomeView({ tips: false })} />
       {left > 0 && (
         <span className="tips-count absolute -top-[5px] -right-[5px] min-w-4 h-4 py-0 px-1 grid place-items-center rounded-full bg-badge [box-shadow:0_0_0_2px_var(--bar-surface)] text-white text-[length:10px] [font-weight:600] leading-none tabular-nums [perspective:300px] pointer-events-none [animation:tips-count-in_150ms_cubic-bezier(0.4,0,0.2,1)] [&>span]:block [&>span]:[transform-origin:50%_60%] [&>span]:[animation:tips-count-down_400ms_cubic-bezier(0.34,1.36,0.64,1)_both] motion-reduce:[animation:none]! [&.tips-count]:motion-reduce:[&>span]:[animation:none]!" aria-hidden>

@@ -325,9 +325,9 @@ export function flush(): Promise<void> {
         taken = await send(op);
       } catch (e) {
         const error = e instanceof Error ? e.message : typeof (e as { message?: unknown })?.message === "string" ? (e as { message: string }).message : String(e);
-        // A refusal has the account's code; a failed fetch has none, and "unavailable" is a cloud that is down.
-        const code = (e as { code?: unknown })?.code;
-        const refused = typeof code === "string" && code !== "unavailable";
+        // Only a no the account said is one: a failed fetch, a deploy or an outage isn't (cloud-refusal.ts). Such a change
+        // may have been taken all the same, and sent again it is the same click, which changes nothing (decided.ts).
+        const { code, answered: refused = false } = e as { code?: unknown; answered?: boolean };
         await update((ops) => ops.map((o) => (o.id === op.id ? { ...o, error, refused } : o)));
         changed(op.did, op.cap);
         held.add(`${op.did} ${op.cap}`);

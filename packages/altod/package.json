@@ -15,11 +15,11 @@
     "typecheck": "pnpm -w host:kit && tsc --noEmit"
   },
   "dependencies": {
-    "@assistant-ui/pinboard": "0.21.5",
-    "hono": "^4.13.26"
+    "@assistant-ui/pinboard": "0.21.8",
+    "hono": "^4.13.27"
   },
   "devDependencies": {
     "@types/node": "26.6.12",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   }
 }

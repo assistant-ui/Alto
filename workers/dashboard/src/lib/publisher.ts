@@ -1,13 +1,14 @@
 // Who an app is by, as Alto checked it: never a name the app gives itself. App info, Home and the tab say it; so do
 // Alto's dialogs that ask the person something for an app (PermissionPrompts), under the app's name.
 
-import type { AppSummary } from "./apps";
+import type { AppSummary, InstalledApp } from "./apps";
 import { canOpenCached, isPlatformHost, parseDid } from "./swbn/identity.ts";
 import { hostedBy } from "./remote.ts";
 import { readMintDid } from "../../../cloud/mint-did.ts";
+import { readTownDid, TOWN } from "../../../cloud/town-did.ts";
 
 /** What publisherLabel reads: the app's record, as installed (InstalledApp has every field). */
-export type PublisherOf = Pick<AppSummary, "bundleId" | "signedHere" | "source" | "sandbox" | "provenance" | "trust"> & { verifiedId?: string; remote?: unknown };
+export type PublisherOf = Pick<AppSummary, "bundleId" | "signedHere" | "source" | "sandbox" | "provenance" | "trust"> & Pick<InstalledApp, "changedBy"> & { verifiedId?: string; remote?: unknown };
 
 interface PublisherInfo {
   text: string;
@@ -36,6 +37,9 @@ function publisherOf(did: NonNullable<ReturnType<typeof parseDid>>, mintHost: st
   if (did.method !== "web") return { who: did.id, proven: false };
   const mint = readMintDid(did.id, isPlatformHost(did.host!) ? did.host! : mintHost);
   if (mint) return ALTO_STORES.has(mint.store) && isPlatformHost(did.host!) ? { who: mint.store, proven: true } : { who: `${mint.store} on Mint, not reviewed by Alto`, proven: false };
+  // Its person's public name, which they picked: nobody checked who they are.
+  const town = readTownDid(did.id);
+  if (town) return { who: `${town.name}.${TOWN}, not reviewed by Alto`, proven: false };
   const path = did.path ?? [];
   if (isPlatformHost(did.host!)) {
     const own = path.length === 2 && (path[0] === "apps" || path[0] === "shell") && !did.host!.endsWith(".alto.town");
@@ -45,6 +49,14 @@ function publisherOf(did: NonNullable<ReturnType<typeof parseDid>>, mintHost: st
   if (did.host === "assistant-ui.com") return { who: did.host, proven: true };
   return { who: [did.host, ...path].join("/"), proven: path.length === 0 };
 }
+
+const provenanceOf = (app: PublisherOf) =>
+  app.provenance ??
+  // Older installs: a local key on a file or URL means it came in unsigned.
+  (app.source?.kind === "push" || app.source?.kind === "dev" ? "created" : app.signedHere ? "imported" : undefined);
+
+/** Whether the person can publish the app (components/PublishDialog.tsx): one made or forked on this device. */
+export const canPublish = (app: PublisherOf): boolean => !app.remote && parseDid(app.bundleId)?.method === "key" && provenanceOf(app) === "created";
 
 /**
  * Who an app is by: "by simonfarshid.com ✓" (did:web), "by example.com/apps/riff" or "by did:plc:…"
@@ -69,14 +81,7 @@ export function publisherLabel(app: PublisherOf, mintHost: string = globalThis.l
     const check = verified && proven;
     return { text: `by ${who}${check ? " ✓" : ""}`, verified, who, check };
   }
-  const provenance =
-    app.provenance ??
-    // Older installs: a local key on a file or URL means it came in unsigned.
-    (app.source?.kind === "push" || app.source?.kind === "dev"
-      ? "created"
-      : app.signedHere
-        ? "imported"
-        : undefined);
+  const provenance = provenanceOf(app);
   if (provenance === "created") return { text: "Made on this device", verified: false };
   if (provenance === "imported") return { text: "Unsigned", verified: false, unsigned: true };
   return { text: "Unverified publisher", verified: false };
@@ -86,9 +91,10 @@ export function publisherLabel(app: PublisherOf, mintHost: string = globalThis.l
  * The line under an app's name in Alto's dialogs: "By simonfarshid.com ✓" once Alto checked the publisher's DID,
  * "By stripe on Mint, not reviewed by Alto" for a name nobody checked, "By simonfarshid.com, not verified" before, "By simonfarshid.com: its keys changed, not verified" once Alto found
  * them revoked or changed, "Made on this device", "Unsigned, by an unknown publisher", or "By an
- * unverified publisher".
+ * unverified publisher"; for a draft, the apps that may change it.
  */
 export function authorLine(app: PublisherOf): string {
+  if (app.changedBy) return `A draft that ${app.changedBy} can change at any time`;
   const p = publisherLabel(app);
   if (p.keysChanged) return `By ${p.who}: its keys changed, not verified`;
   if (p.who) return p.verified ? `By ${p.who}${p.check ? " ✓" : ""}` : `By ${p.who}, not verified`;

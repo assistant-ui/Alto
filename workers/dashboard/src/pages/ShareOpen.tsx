@@ -21,7 +21,7 @@ import { compareReleases } from "../lib/swbn/release";
 import { checkUpdateUrl, fetchPublished } from "../lib/swbn/updates";
 import { relaunchTab } from "../lib/tabs";
 import { installCloudBuild } from "../lib/updates";
-import { appHash, installFrom } from "../lib/hosted";
+import { appHash, installBuild } from "../lib/hosted";
 import { offered, offeredWith } from "../lib/offered";
 import { bundleUrl } from "../lib/bundle-url";
 import { backendApp, callByDid, noteShellJoin, shareCall } from "../lib/backend";
@@ -59,7 +59,7 @@ type Allowed = (did: string) => Promise<void>;
 function fromFeed(did: string, link: string, allowed: Allowed): Promise<AppSummary | undefined> {
   return fromDidFeeds(did, (best) => {
     const bundleUrl = checkUpdateUrl(best.src);
-    return linkedApp(did, best.src, best.hash, link, allowed, async () => {
+    return linkedApp(did, best, link, allowed, async () => {
       if (typeof bundleUrl === "string") throw new Error(bundleUrl);
       const b = await fetchPublished(bundleUrl, "bundle");
       return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
@@ -68,16 +68,15 @@ function fromFeed(did: string, link: string, allowed: Allowed): Promise<AppSumma
 }
 
 /**
- * A link's app from `url` (installFrom: by range, else downloaded by `download`), checked as the build `hash` names and
+ * A link's app from `build` (installBuild: by range, else downloaded by `download`), checked as the build its hash names and
  * run under `did`. Undefined when it couldn't be got there; a bundle that isn't the app the link names is an error.
  */
-async function linkedApp(did: string, url: string, hash: string | undefined, link: string, allowed: Allowed, download: () => Promise<ArrayBuffer>): Promise<AppSummary | undefined> {
+async function linkedApp(did: string, build: { src: string; hash?: string }, link: string, allowed: Allowed, download: () => Promise<ArrayBuffer>): Promise<AppSummary | undefined> {
   let failed: unknown;
   try {
-    return await installFrom(url, {
+    return await installBuild(build, {
       allowed,
       did,
-      hash,
       source: { kind: "url", value: link },
       fallBack: true,
       fromLink: true,
@@ -128,7 +127,7 @@ export async function appForLink(linked: string, linkedHint: string | undefined,
         : (hint ?? latest?.hash);
     // The cloud's copy, read by range: nothing downloaded. Downloaded whole only when that read fails.
     const cloud = best
-      ? await linkedApp(did, bundleUrl(did, best), best, link, allowed, () => fetchCloudBundle(did, best))
+      ? await linkedApp(did, { src: bundleUrl(did, best), hash: best }, link, allowed, () => fetchCloudBundle(did, best))
       : undefined;
     // Checked as its sandbox checks it (installBundle). Cached, not on Home: the live file below goes to Recent.
     app = cloud ?? (await fromFeed(did, link, allowed));

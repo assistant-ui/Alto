@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/stream.ts at 97f774fcbfadc363c1ca5bfca78eac7608db4103: change it there, then pnpm -C packages/cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/stream.ts at 46e5a595c0d3a053e316c5e72028081c5f8698a0: change it there, then pnpm -C packages/cli sync:board.
 /**
  * `board stream`: the events lane of every attached board as lines an agent follows. The board plugin's monitor runs it
  * for the whole of a Claude Code session (`board codex` for a Codex one); an agent starts one itself only as `board connect` says (its Monitor on `board stream --for 29m`, connect.ts).
@@ -31,10 +31,10 @@
 import { cmd } from "./edition.ts";
 import type { Attached } from "./boards.ts";
 import { SignedOut } from "./auth.ts";
-import { Refused, type Identity } from "./client.ts";
+import { Refused, type BoardClient, type Identity } from "./client.ts";
 import { openedIn, position, saveOpenedIn, savePosition, sessionState } from "./config.ts";
 import type { BoardEvent, By, Message, Task } from "./protocol.ts";
-import { brief, namesOf, repeated, stepText, type Brief, type Check, type MessageContext, type Names } from "./text.ts";
+import { brief, clip, namesOf, repeated, stepText, type Brief, type Check, type MessageContext, type Names } from "./text.ts";
 import { answerOf, approvalReason, byAgent, checkAgentMessage, checkAnswer, checkEcho, checkForward, checkMessage, checkOf, checkSessionMessage, checking, delivered, inPerson, isYes, signedAnswers } from "./trust.ts";
 import { isUpdateRequired, updateLine, type UpdateRequiredData } from "./update.ts";
 import { INBOX_LANE, InboxClient, inboxBrief, type InboxLaneEvent, type InboxPlacement } from "./inbox.ts";
@@ -89,7 +89,7 @@ export function lines(events: Brief[]): string[] {
       out.push(JSON.stringify([event]));
       continue;
     }
-    if (!fits([event])) event = { ...event, text: event.text.slice(0, Math.max(20, event.text.length - (JSON.stringify([event]).length - MAX_LINE) - 1)) };
+    if (!fits([event])) event = { ...event, text: clip(event.text, Math.max(20, event.text.length - (JSON.stringify([event]).length - MAX_LINE) - 1)) };
     if (batch.length && !fits([...batch, event])) {
       out.push(JSON.stringify(batch));
       batch = [];
@@ -100,11 +100,54 @@ export function lines(events: Brief[]): string[] {
   return out;
 }
 
+/** The most tasks and conversations one answer reads at a time. */
+const READS_AT_ONCE = 8;
+
+type Reads = Pick<BoardClient, "task" | "conversation">;
+
+/**
+ * A board's tasks and conversations, READS_AT_ONCE at a time: a lane can bring thousands of events at once (`board
+ * events --since 0`, a stream that was down), and a read for each stopped a board (LIFE-4163).
+ *
+ * `once`: for events that are all here already: each is read once. Else, for a lane that goes on, an event shares a
+ * read only until it starts: one under way may have the task as it was before the event.
+ */
+function readsOf(client: BoardClient, once: boolean): Reads {
+  const waiting: (() => void)[] = [];
+  let going = 0;
+  const shared = <T>(read: (key: string) => Promise<T>) => {
+    const made = new Map<string, Promise<T>>();
+    const run = async (key: string) => {
+      if (going >= READS_AT_ONCE) await new Promise<void>((go) => waiting.push(go));
+      else going++;
+      if (!once) made.delete(key);
+      try {
+        return await read(key);
+      } finally {
+        // Its place goes to the next one waiting, or is free.
+        const next = waiting.shift();
+        if (next) next();
+        else going--;
+      }
+    };
+    return (key: string) => {
+      const there = made.get(key);
+      if (there) return there;
+      // In the map before it runs: it takes itself out as it starts, which can be at once.
+      const read = Promise.resolve().then(() => run(key));
+      made.set(key, read);
+      return read;
+    };
+  };
+  return { task: shared((key) => client.task(key)), conversation: shared((key) => client.conversation(key)) };
+}
+
 /**
  * The messages that replies answer, for one board: those the lane brought, else read from the reply's conversation
  * (an agent's own messages never come back on its lane, and the owner's reply is most often to one of them).
+ * `reads`: how a task or a conversation is read (readsOf).
  */
-function repliesOf(board: Attached) {
+function repliesOf(board: Attached, reads: Reads) {
   const known = new Map<string, Pick<Message, "id" | "by" | "text">>();
   const keep = (m: Pick<Message, "id" | "by" | "text">) => {
     if (known.size > 5000) known.clear();
@@ -124,13 +167,13 @@ function repliesOf(board: Attached) {
       const checks = checking();
       const now = checks ? Date.now() : undefined;
       const agent = board.client.identity.agent;
-      const messages = (key: string) => () => board.client.conversation(key).then((c) => c.messages, () => undefined);
+      const messages = (key: string) => () => reads.conversation(key).then((c) => c.messages, () => undefined);
       const again = (what: string) => (now !== undefined ? delivered(`${board.prefix}|${what}`) : undefined);
       const data = (event.data ?? {}) as { step?: string; outcome?: { by?: By }; message?: Message; teammate?: unknown; forwarded?: { at?: unknown; text?: unknown; sig?: unknown } };
       // An outcome (an answer, a reply, a merge): which step it came in on, by number, and what that step asked.
       if (event.type === "step.outcome" && event.task) {
         const id = data.step;
-        const task = id ? (await board.client.task(event.task).catch(() => undefined))?.task : undefined;
+        const task = id ? (await reads.task(event.task).catch(() => undefined))?.task : undefined;
         const i = task?.steps.findIndex((s) => s.id === id) ?? -1;
         const s = i >= 0 ? task!.steps[i]! : undefined;
         const answer = (s?.data as { answer?: { text?: unknown } } | undefined)?.answer?.text;
@@ -155,7 +198,7 @@ function repliesOf(board: Attached) {
       const key = m.task ?? event.task ?? "";
       // The step it quotes (its number on the task now, its type, whether it is still open), and the task, read once.
       let read: Promise<Task | undefined> | undefined;
-      const taskOf = () => (read ??= board.client.task(key).then((t) => t.task, () => undefined));
+      const taskOf = () => (read ??= reads.task(key).then((t) => t.task, () => undefined));
       // A teammate's words are information already; the board's lines and an agent's are nobody's to sign. Whatever its kind.
       const own = checks && !data.teammate && inPerson(m.by);
       // The step it quotes, as the task has it: its question is what the signature covers.
@@ -188,7 +231,7 @@ function repliesOf(board: Attached) {
         if (s) step = { n: i + 1, type: s.type, title: stepText(s), open: s.state === "open" || s.state === "doing" };
       }
       if (m.replyTo && !known.has(m.replyTo)) {
-        const conversation = await board.client.conversation(key).catch(() => undefined);
+        const conversation = await reads.conversation(key).catch(() => undefined);
         for (const x of conversation?.messages ?? []) keep(x);
       }
       const replied = m.replyTo ? known.get(m.replyTo) : undefined;
@@ -200,7 +243,8 @@ function repliesOf(board: Attached) {
 /** What a checked answer says, as the agent reads it: an approval's yes or no and its words after; a choice by its labels. */
 function answerSaid(step: { type: string; outcome?: { note?: string } }, words: string): NonNullable<MessageContext["answer"]> {
   if (step.type === "user.approve") return { said: approvalReason(words), approved: isYes(words) };
-  if (step.type === "user.choose") return { said: step.outcome?.note ?? words };
+  // Its note has at most 4,000 characters of his own words: they are said whole.
+  if (step.type === "user.choose") return { said: step.outcome?.note !== undefined && step.outcome.note.length < 3980 ? step.outcome.note : words };
   return { said: words };
 }
 
@@ -277,7 +321,7 @@ export async function stream(
     copy?: boolean;
     /**
      * The session whose own stream this is, for its restarts (the Alto CLI's, replay.ts, assistant-ui/alto packages/cli
-     * section 7): it keeps the lines it prints; one that starts again after another ran in the session prints the old
+     * README, "Restarts"): it keeps the lines it prints; one that starts again after another ran in the session prints the old
      * one's last lines first ([replay]), then what came while it was down (missed, or a recap past MISSED_MAX), then
      * what waits, every start.
      */
@@ -333,7 +377,7 @@ export async function stream(
     let from: number | "now" = options.from ?? (options.json ? undefined : position(board.prefix, key)) ?? "now";
     let announced = false;
     let wait = options.retryMs ?? 1000;
-    const replies = repliesOf(board);
+    const replies = repliesOf(board, readsOf(board.client, false));
     const inbox = board.client instanceof InboxClient;
     // People's names, for message events only (an Inbox has only its owner): read at the first message, kept NAMES_MS.
     // A connection lasts about a minute, so reading them per connection was a whole document every minute.
@@ -443,12 +487,13 @@ export async function stream(
                   // Each as the lane's row would be briefed, ahead of what this read replays; the rest counted in one line.
                   // Checked as an event heard now (AUI-465): its signature within a day by this machine's clock, and the
                   // same words handed over before (an earlier session's) said to be a repeat.
-                  const waiting = (start.open ?? []).filter((row) => !saidMissed.has(rowId(row) ?? ""));
+                  const waiting = (start.open ?? []).filter((row) => inbox || !saidMissed.has(rowId(row as BoardEvent) ?? ""));
                   const rows = waiting.slice(0, budget);
                   budget -= rows.length;
-                  for (const row of rows) {
-                    if (inbox) pending.push(placements.briefOf(row as unknown as InboxLaneEvent, board.client as InboxClient) as Promise<Brief | undefined>);
+                  for (const given of rows) {
+                    if (inbox) pending.push(placements.briefOf(given as InboxLaneEvent, board.client as InboxClient) as Promise<Brief | undefined>);
                     else {
+                      const row = given as BoardEvent;
                       replies.seen(row);
                       pending.push(Promise.all([namesFor(row, attempt.signal), replies.context(row)]).then(([names, context]) => brief(row, board.prefix, names, context)));
                     }
@@ -459,25 +504,31 @@ export async function stream(
                   timer ??= setTimeout(flush, DEBOUNCE_MS);
                 }
               },
-              onEvent: (event) => {
+              onPlace: (place) => {
+                from = typeof from === "number" ? Math.max(from, place) : place;
+                if (options.json) return;
+                reached.set(board.prefix, { seq: from, key });
+                timer ??= setTimeout(flush, DEBOUNCE_MS);
+              },
+              onEvent: (row, place = row.seq) => {
                 // The highest seq heard: a row that came late (below one heard already) never moves the position back.
-                const seq = typeof from === "number" ? Math.max(from, event.seq) : event.seq;
+                const seq = typeof from === "number" ? Math.max(from, place) : place;
                 from = seq;
                 // A ping (board ping) is for the reader that keeps its own position (--json): an agent's lines leave it out.
-                if (!options.json && event.type === PING) {
+                if (!options.json && row.type === PING) {
                   reached.set(board.prefix, { seq, key });
                   timer ??= setTimeout(flush, DEBOUNCE_MS);
                   return;
                 }
                 if (inbox) {
-                  const lane = event as unknown as InboxLaneEvent;
+                  const lane = row as InboxLaneEvent;
                   placements.saw(lane);
                   // A follow-up of an entry placed before this stream started: where that one went is read once.
                   const said = placements.briefOf(lane, board.client as InboxClient);
                   if (options.json) {
                     queue(async () => {
                       const brief = await said;
-                      if (brief) write(JSON.stringify({ kind: "event", board: board.prefix, seq: event.seq, event, brief }));
+                      if (brief) write(JSON.stringify({ kind: "event", board: board.prefix, seq: lane.seq, event: lane, brief }));
                     });
                     return;
                   }
@@ -486,6 +537,7 @@ export async function stream(
                   timer ??= setTimeout(flush, DEBOUNCE_MS);
                   return;
                 }
+                const event = row as BoardEvent;
                 replies.seen(event);
                 const made = Promise.all([namesFor(event, attempt.signal), replies.context(event)]).then(([names, context]) => brief(event, board.prefix, names, context));
                 if (options.json) {
@@ -658,7 +710,7 @@ export async function newEvents(boards: Attached[], options: { since?: number; w
         move(board, got, from);
         got.events = shown;
         const names = got.events.some((e) => e.type === "message") ? await peopleOf(board) : undefined;
-        const replies = repliesOf(board);
+        const replies = repliesOf(board, readsOf(board.client, true));
         for (const event of got.events) replies.seen(event);
         return Promise.all(got.events.map(async (event) => brief(event, board.prefix, names, await replies.context(event))));
       } catch (error) {

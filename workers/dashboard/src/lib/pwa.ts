@@ -1,28 +1,21 @@
 // Alto as an installed app: the dashboard's service worker (workers/dashboard/src/sw.js,
 // production builds only), its updates (applied once every tab agrees: at once when nothing is in use or running,
-// else when the page is hidden and its work done),
-// and the install affordances (beforeinstallprompt on Chromium, a Share-sheet hint on iOS Safari).
+// else when the page is hidden and its work done). Alto doesn't offer to be installed so: it offers Alto for Mac
+// (mac-app.ts), and what a browser offers by itself is the browser's.
 import { useSyncExternalStore } from "react";
 import { fileShellError } from "./error-filing";
 import { errorMessage } from "./error-reports";
 import { appsInUse } from "./tabs";
 import { onActivity, workInFlight } from "./work";
 
-interface BeforeInstallPromptEvent extends Event {
-  prompt(): Promise<void>;
-  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
-}
-
 interface PwaState {
   /** A new version is installed and waiting for a reload. */
   updateReady: boolean;
   /** The person put its bar in the header away (UpdateBar): until a newer one. */
   updateDismissed: boolean;
-  /** Chromium's install prompt, saved for the "Install Alto" button. */
-  canInstall: boolean;
 }
 
-let state: PwaState = { updateReady: false, updateDismissed: false, canInstall: false };
+let state: PwaState = { updateReady: false, updateDismissed: false };
 const listeners = new Set<() => void>();
 function set(patch: Partial<PwaState>) {
   state = { ...state, ...patch };
@@ -36,22 +29,12 @@ export function usePwa(): PwaState {
 }
 
 let waiting: ServiceWorker | null = null;
-let installEvent: BeforeInstallPromptEvent | null = null;
 
-/** Registers the service worker (production only) and listens for installs. */
+/** Registers the service worker (production only). */
 export function startPwa() {
   for (const type of ["pointerdown", "keydown"]) {
     window.addEventListener(type, () => ((lastInput = Date.now()), withdraw()), { capture: true, passive: true });
   }
-  window.addEventListener("beforeinstallprompt", (e) => {
-    e.preventDefault();
-    installEvent = e as BeforeInstallPromptEvent;
-    set({ canInstall: true });
-  });
-  window.addEventListener("appinstalled", () => {
-    installEvent = null;
-    set({ canInstall: false });
-  });
   if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
   holdShell();
   // Wait for first paint before registering. The worker schedules the lazy downloads separately.
@@ -358,18 +341,6 @@ export function applyUpdate() {
 /** Puts Update away in the header until a newer version. This one still applies as it would: hidden, or at the next load. */
 export const dismissUpdate = () => set({ updateDismissed: true });
 
-/** Shows Chromium's install dialog. */
-async function promptInstall() {
-  const e = installEvent;
-  if (!e) return;
-  await e.prompt();
-  const { outcome } = await e.userChoice;
-  if (outcome === "accepted") {
-    installEvent = null;
-    set({ canInstall: false });
-  }
-}
-
 /** Running as an installed app (Home Screen on iOS, or a desktop window). */
 export function isStandalone(): boolean {
   return (
@@ -382,44 +353,6 @@ export function isStandalone(): boolean {
 export function isIos(): boolean {
   const ua = navigator.userAgent;
   return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
-}
-
-/** Safari on iPhone or iPad, the only iOS browser with Add to Home Screen
- * for web apps (others put it elsewhere, or not at all). */
-export function isIosSafari(): boolean {
-  const ua = navigator.userAgent;
-  return isIos() && /Safari\//.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS|GSA\//.test(ua);
-}
-
-const IOS_HINT_KEY = "alto:ios-install-hint";
-
-/** The iOS Add to Home Screen hint shows once, in Safari, when not installed. */
-export function shouldShowIosHint(): boolean {
-  if (!isIosSafari() || isStandalone()) return false;
-  try {
-    return localStorage.getItem(IOS_HINT_KEY) === null;
-  } catch {
-    return false;
-  }
-}
-
-export function dismissIosHint() {
-  try {
-    localStorage.setItem(IOS_HINT_KEY, "seen");
-  } catch {
-    // Private mode: it shows again next time, which is fine.
-  }
-}
-
-/** Shows the iOS hint again (components/PwaPrompts.tsx). */
-export const SHOW_IOS_HINT = "alto:show-ios-hint";
-
-const showIosHint = () => void window.dispatchEvent(new Event(SHOW_IOS_HINT));
-const promptNow = () => void promptInstall();
-/** Installs Alto as an app of its own: Chromium's install dialog, or on an iPhone the hint that says how. Undefined where it can't be installed, or already is. */
-export function useInstall(): (() => void) | undefined {
-  const { canInstall } = usePwa();
-  return canInstall ? promptNow : isIosSafari() && !isStandalone() ? showIosHint : undefined;
 }
 
 interface LaunchParams {

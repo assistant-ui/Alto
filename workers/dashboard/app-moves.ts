@@ -13,6 +13,7 @@
 // The new feed is feed.json, not updates.json: alto-os.com/apps/<app>/updates.json is the old DID's feed for the shell
 // there (the catalog names feeds relative to itself) until the catalog names the new DIDs.
 import proofs from "./app-moves.json" with { type: "json" };
+import keyed from "./didkey-moves.json" with { type: "json" };
 import newKeys from "./app-new-keys.json" with { type: "json" };
 import { isUpdatesEntry } from "./src/lib/swbn/platform-key.ts";
 
@@ -30,10 +31,15 @@ export const newDid = (app: string) => `did:web:${NEW_HOST}:apps:${app}`;
 /** The new DID's update feed. */
 export const newFeedPath = (app: string) => `/apps/${app}/feed.json`;
 
+/** The ops the did:keys of Riff, Indexical and PR Summaries signed for their move here (Dec 24, 2026), by app folder. */
+const KEYED: Readonly<Record<string, { did: string }>> = keyed;
+/** The did:key an app was before it moved here, for the three that were one. */
+export const keyedDid = (app: string): string | undefined => (Object.hasOwn(KEYED, app) ? KEYED[app]!.did : undefined);
+
 /** Every DID a first-party app has had, its newest first; any other app's DID alone. */
 export function firstPartyDids(did: string): string[] {
-  const app = newApp(did) ?? oldApp(did);
-  return app ? [newDid(app), oldDid(app)] : [did];
+  const app = newApp(did) ?? oldApp(did) ?? Object.keys(KEYED).find((a) => KEYED[a]!.did === did);
+  return app ? [newDid(app), keyedDid(app) ?? oldDid(app)] : [did];
 }
 
 /**
@@ -57,7 +63,11 @@ export const MOVED_FIRST: ReadonlySet<string> = new Set([
   "aigateway", "bakeoff", "blueprints", "braindump", "calendar", "code", "codestorage", "docs", "files", "frame", "harvest", "lightbox", "mail", "markdown", "mint", "shiplog", "slides", "switchboard", "tracehub", "tracelake",
 ]);
 
-/** The P-384 key Mint made for the new DID of any other app (scripts/app-moves.mjs keys), by app folder. Never take one out once its app has a build there. */
+/**
+ * The P-384 key Mint made for the new DID, by app folder: any other app's, which is its document's only one
+ * (scripts/app-moves.mjs keys), and one of MOVED_FIRST's (mint key rotate), listed beside the Ed25519 key it takes
+ * over from. Never take one out once its app has a build it signed.
+ */
 export const NEW_KEYS: Readonly<Record<string, string>> = newKeys;
 
 /** The old documents' keys kept as files (on the Mac mini, then offline): never listed on alto-os.com. */
@@ -71,8 +81,9 @@ const services = (d: Doc): Service[] => (Array.isArray(d.service) ? (d.service a
 /**
  * The new DID's document, from the old DID's: every "<old>" and "<old>#…" named as the new DID's, so the keys sign
  * for it, but only Mint's (#mint) where it lists one: the old keys kept as files (#alto, #release) don't. With a key of
- * its own (NEW_KEYS) it lists that one alone. Its updates entry (with the same floor) points at its own feed, it has no
- * move entries of the old one's, and it names the old DID: in alsoKnownAs, or AltoMovedFrom for the apps that moved first.
+ * its own (NEW_KEYS) it lists that one alone, or, for the apps that moved first, before the old #mint, now #mint-1. Its
+ * updates entry (with the same floor) points at its own feed, it has no move entries of the old one's, and it names the
+ * old DID: in alsoKnownAs, or AltoMovedFrom for the apps that moved first.
  * Undefined for a document that isn't a first-party app's, and for an app that has yet to get its new key.
  */
 export function newDocument(old: unknown): Doc | undefined {
@@ -84,11 +95,18 @@ export function newDocument(old: unknown): Doc | undefined {
   const [from, to] = [oldDid(app), newDid(app)];
   const doc = JSON.parse(JSON.stringify(d).replaceAll(`"${from}"`, `"${to}"`).replaceAll(`"${from}#`, `"${to}#`)) as Doc;
   const methods = Array.isArray(doc.verificationMethod) ? (doc.verificationMethod as { id?: unknown }[]) : [];
-  if (key) {
-    doc.verificationMethod = [{ id: `${to}#mint`, type: "Multikey", controller: to, publicKeyMultibase: key }];
+  const made = key && { id: `${to}#mint`, type: "Multikey", controller: to, publicKeyMultibase: key };
+  if (made && !MOVED_FIRST.has(app)) {
+    doc.verificationMethod = [made];
     doc.assertionMethod = [`${to}#mint`];
     for (const rel of ["authentication", "capabilityInvocation", "capabilityDelegation"]) delete doc[rel];
     doc.alsoKnownAs = [from];
+  } else if (made) {
+    // Both of Mint's: builds the one before signed run for as long as it is listed.
+    const before = methods.find((m) => m?.id === `${to}#mint`);
+    doc.verificationMethod = [made, { ...before, id: `${to}#mint-1` }];
+    doc.assertionMethod = [`${to}#mint`, `${to}#mint-1`];
+    for (const rel of ["authentication", "capabilityInvocation", "capabilityDelegation"]) delete doc[rel];
   } else if (methods.some((m) => m?.id === `${to}#mint`)) {
     const filed = new Set(FILED_KEYS.map((k) => `${to}#${k}`));
     doc.verificationMethod = methods.filter((m) => !filed.has(m?.id as string));
@@ -100,7 +118,7 @@ export function newDocument(old: unknown): Doc | undefined {
     ...services(doc)
       .filter((s) => !typed(s, "AltoMovedTo") && !typed(s, "AltoMovedFrom"))
       .map((s) => (isUpdatesEntry(s.type) ? { ...s, serviceEndpoint: `https://${NEW_HOST}${newFeedPath(app)}` } : s)),
-    ...(key ? [] : [{ id: `${to}#moved-from`, type: "AltoMovedFrom", serviceEndpoint: from }]),
+    ...(made && !MOVED_FIRST.has(app) ? [] : [{ id: `${to}#moved-from`, type: "AltoMovedFrom", serviceEndpoint: from }]),
   ];
   return doc;
 }

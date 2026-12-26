@@ -17,21 +17,84 @@ export interface BootManifestInfo {
   buildError?: string;
 }
 
+/** One opening tag: where it ends in the page, and its text. */
+interface Tag {
+  end: number;
+  text: string;
+}
+
 /**
- * `html` without what a browser never reads as the page's own elements: comments, <script> and <style> text (a
- * markup example in a text/plain script), and <template> contents, templates nested in templates included. What the
- * page's <link rel="manifest"> and <title> are looked up in.
+ * The page's opening tags of these names (lowercase), in order, each up to its first `>`. What reads a page an app or a website
+ * made looks for its tags with this, never with a pattern such as `<link[^>]*>`: the page may be made to be slow to search,
+ * and with no `>` ahead that pattern reads to the page's end at every `<link` (468 KB of them held a host up for 15 s).
+ * This reads the page once: the first tag with no `>` ahead is its last.
  */
-export function liveHtml(html: string): string {
-  let live = "";
+export function* openingTags(html: string, ...names: string[]): Generator<Tag> {
+  const start = new RegExp(`<(?:${names.join("|")})(?=[\\s/>])`, "gi");
+  for (let m = start.exec(html); m; m = start.exec(html)) {
+    const end = html.indexOf(">", m.index) + 1;
+    if (!end) return;
+    yield { end, text: html.slice(m.index, end) };
+    start.lastIndex = end;
+  }
+}
+
+/**
+ * The parts of `html` but what a browser never reads as the page's own elements: comments, <script> and <style> text (a
+ * markup example in a text/plain script), and <template> contents, templates nested in templates included. What the
+ * page's <link rel="manifest">, <title> and <head> are looked up in. Read once, as openingTags reads.
+ */
+function liveParts(html: string): { at: number; text: string }[] {
+  const start = /<!--|<(script|style)(?=[\s/>])|<(\/?)template(?=[\s/>])/gi;
+  const parts: { at: number; text: string }[] = [];
   let depth = 0;
   let at = 0;
-  for (const m of html.matchAll(/<!--[\s\S]*?(?:-->|$)|<(script|style)(?=[\s/>])[\s\S]*?(?:<\/\1\s*>|$)|<(\/?)template(?=[\s/>])[^>]*>/gi)) {
-    if (!depth) live += html.slice(at, m.index);
-    at = m.index + m[0].length;
-    if (m[2] !== undefined) depth = m[2] ? Math.max(0, depth - 1) : depth + 1;
+  for (let m = start.exec(html); m; m = start.exec(html)) {
+    const [opener, raw, slash] = m;
+    if (!depth) parts.push({ at, text: html.slice(at, m.index) });
+    /** Where what it opens ends: a comment or a script that isn't closed takes the rest of the page. */
+    let end: number;
+    if (raw) {
+      const close = new RegExp(`</${raw}\\s*>`, "gi");
+      close.lastIndex = m.index + opener.length;
+      end = close.exec(html) ? close.lastIndex : html.length;
+    } else {
+      const [close, from] = slash === undefined ? ["-->", m.index + opener.length] : [">", m.index];
+      const found = html.indexOf(close, from);
+      end = found < 0 ? html.length : found + close.length;
+      if (slash !== undefined && found >= 0) depth = slash ? Math.max(0, depth - 1) : depth + 1;
+    }
+    at = start.lastIndex = end;
   }
-  return depth ? live : live + html.slice(at);
+  if (!depth) parts.push({ at, text: html.slice(at) });
+  return parts;
+}
+const liveHtml = (html: string) => liveParts(html).map((p) => p.text).join("");
+
+/** A page's doctype, with what may stand before it: anything else there, a tag above all, puts the page in quirks mode. */
+const DOCTYPE = /^(?:\s|<\?[^>]*>)*<!doctype[^>]*>/i;
+
+/** `html` with `added` right after its `<head>`, the one a browser reads (not one in a comment), or, with none or `atStart`, ahead of all but its doctype. */
+export function inHead(html: string, added: string, atStart = false): string {
+  const parts = liveParts(html);
+  const live = parts.map((p) => p.text).join("");
+  const head = atStart ? undefined : openingTags(live, "head").next().value;
+  // Where that ends in the live text, then in the page.
+  let left = head?.end ?? DOCTYPE.exec(live)?.[0].length;
+  if (left === undefined) return added + html;
+  const part = parts.find((p) => left! <= p.text.length || void (left! -= p.text.length))!;
+  return html.slice(0, part.at + left) + added + html.slice(part.at + left);
+}
+
+/** The words of the page's own `<title>`: the first with nothing but words in it. */
+export function pageTitle(page: string): string | undefined {
+  const html = liveHtml(page);
+  for (const { end } of openingTags(html, "title")) {
+    const next = html.indexOf("<", end);
+    if (next < 0) return undefined;
+    if (html.slice(next, next + 8).toLowerCase() === "</title>") return html.slice(end, next);
+  }
+  return undefined;
 }
 
 /**
@@ -40,12 +103,19 @@ export function liveHtml(html: string): string {
  */
 export function manifestPath(html: string, primary: string): string | undefined {
   // An attribute is its own name, not the end of data-href.
-  for (const tag of liveHtml(html).match(/<link\b[^>]*>/gi) ?? []) {
+  for (const { text: tag } of openingTags(liveHtml(html), "link")) {
     const rel = /\srel\s*=\s*["']?([^"'>]+)/i.exec(tag)?.[1] ?? "";
     const href = /\shref\s*=\s*["']?([^"'\s>]+)/i.exec(tag)?.[1];
     if (href && rel.toLowerCase().split(/\s+/).includes("manifest")) return pathOfUrl(href.replace(/&amp;/g, "&"), primary);
   }
   return undefined;
+}
+
+/** `html` with a link to the manifest at `path` where manifestPath finds it: in its head, or at its start when the page has another link ahead of that. */
+export function linkManifest(html: string, path: string): string {
+  const link = `<link rel="manifest" href="${path}">`;
+  const linked = inHead(html, link);
+  return manifestPath(linked, "/") === path ? linked : inHead(html, link, true);
 }
 
 /**

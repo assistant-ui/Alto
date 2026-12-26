@@ -99,80 +99,6 @@
   }
 }
 
-.like {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 999px;
-  color: var(--ink-2);
-}
-.like:is(:hover, :focus-visible) {
-  background: var(--hover);
-}
-.like[aria-pressed="true"] {
-  color: var(--ink);
-}
-.like[aria-pressed="true"] path {
-  fill: currentColor;
-}
-.like-heart {
-  position: relative;
-  display: inline-flex;
-  transition: transform 150ms var(--ease);
-}
-.like:active .like-heart {
-  transform: scale(0.86);
-}
-.like-heart.is-popping > svg {
-  animation: like-pop 400ms var(--spring) both;
-}
-@keyframes like-pop {
-  from {
-    transform: scale(0.4);
-  }
-}
-.like-burst {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-.like-burst > i {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 3px;
-  height: 3px;
-  margin: -1.5px;
-  border-radius: 50%;
-  background: currentColor;
-  opacity: 0;
-  animation: like-ray 500ms var(--ease) both;
-}
-@keyframes like-ray {
-  0% {
-    opacity: 0;
-    transform: rotate(var(--a)) translateY(-5px);
-  }
-  25% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-    transform: rotate(var(--a)) translateY(calc(var(--d) * -1 - 5px)) scale(0.3);
-  }
-}
-
-.shimmer {
-  display: inline-block;
-  background: linear-gradient(90deg, var(--ink-3) 42%, var(--ink) 50%, var(--ink-3) 58%) 100% 0 / 300% 100% no-repeat;
-  background-clip: text;
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: shimmer 2s linear infinite;
-}
-
 .streaming {
   white-space: pre-wrap;
 }
@@ -501,11 +427,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .shimmer {
-    color: var(--ink-2);
-    -webkit-text-fill-color: currentColor;
-  }
-  .shimmer,
   .skeleton {
     animation: none !important;
   }

@@ -7,6 +7,7 @@
 //               origin has a path to it.
 //   ShellEntry  the dashboard worker, for the rest of /api/cloud/* (token minting, bundle upload, notifications,
 //               the drive, relays, Mint), with the person's assistant-ui access token when signed in.
+//   TownEntry   alto.town's Worker (workers/town), for what people published there: public, and it only reads (town.ts).
 //
 // Durable Objects (wrangler.jsonc's migrations):
 //   AppRunner       the supervisor of one instance; the app's class runs inside it as a facet (Worker Loader +
@@ -16,7 +17,7 @@
 //   Inbox           one per user: notifications apps sent them, the apps they have files of, their profile
 //   Drive           one per user: their folders, and the name and folder of each file they own (drive.ts)
 //   Directory       one: handles, each person's unique name here, and their latest sign-in's membership, email
-//                   included, for members-only checks (handles.ts); the beta gate's Discord links (discord.ts)
+//                   included, for members-only checks (handles.ts); the Discord gate's links (discord.ts)
 //   Workspace       one per user: their webhook relays' count, which files they let an agent into, their agent
 //                   sessions and Agentbase hosts, and which app holds each of their OS roles (roles.ts)
 //   AiAccount       one per user: their AI key (encrypted) and each app's spend limit (ai-account.ts)
@@ -31,18 +32,20 @@
 //   AgentbaseHost   one per Agentbase host, a person's machine that runs agents for them: its socket and its
 //                   sessions' state (agentbase.ts)
 //   AgentTrace      one per agent session on an Agentbase host: its agent's log as raw chunks (agentbase.ts)
+import type { EndedWhy } from "./agent-sessions";
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { type Membership } from "./auth";
 import { fetchDidDocument, readCapped } from "../dashboard/src/lib/swbn/did-fetch";
-import { isPlatformHeader } from "../dashboard/src/lib/cloud-headers";
+import { isPlatformHeader, isProxyHeader } from "../dashboard/src/lib/cloud-headers";
 import { isStorePath } from "../dashboard/store";
 import { MANIFEST_MAX_BYTES, checkUpdateUrl, parseUpdateManifest, type UpdateEntry } from "../dashboard/src/lib/swbn/updates";
 import { BUNDLES_ORIGIN, BUNDLE_BY_HASH, bundleObject } from "../dashboard/src/lib/bundle-url";
 import { type InstanceTarget } from "./routing";
-import { checkEgress, type Network } from "./egress";
+import { checkEgress, withoutKeys, type Network } from "./egress";
 import { type GrantRole, type Role } from "../dashboard/src/lib/live-workers/model";
 import { OAuthClients } from "./oauth-clients";
 import { FileQuota, LiveFile } from "./livefile";
+import { type KeptSession, liveSessions } from "./agentbase";
 import { HookRelay } from "./relay";
 import { RELAY_LIMITS } from "./relay-client";
 import { SignInRenewals } from "./renewals";
@@ -51,21 +54,30 @@ import { readJson } from "./bodies";
 import { gatewayResponse, isAltoGatewayCall, refusalResponse, type CallBudget, type Refusal } from "./ai";
 import { declares, notDeclared, type Api } from "../dashboard/src/lib/swbn/manifest";
 import { AiAccount } from "./ai-account";
-import { storageDid } from "./did-alias";
+import { appRunner, appStore, storageDid, type StorageDid } from "./did-alias";
+import type { StoreAbout } from "./app-store";
 import { aiByRole } from "./roles";
 import { listedHolders, type RoleName, type RolesState } from "../dashboard/src/lib/roles";
 import { MintStore, mintOrigin, mintPublic } from "./mint";
 import { parseMintPath } from "./mint-core";
+import { ownTownFile } from "./town";
 import { ConnectionsAccount } from "./connections-account";
 import { NO_KEY_MESSAGE, overLimitMessage } from "../dashboard/src/lib/ai-spend";
 import { DriveError, ROOT, Tree, type DriveFile, type Folder } from "./drive";
-import { Directory as HandleDirectory } from "./handles";
+import { HomeRecords, type HomeAnswer, type HomeWrite } from "./home-layout";
+import { Directory as HandleDirectory, type About, type Holder, type Standing } from "./handles";
 import { DiscordLinks } from "./discord";
+import { Closings, type Closing } from "./closing";
 import { HandleError } from "../dashboard/src/lib/handles";
 import { importUrlKey } from "./signed-url";
 import { cleanImage, generatePlatformKey, importSigningKey, importVerifyingKey, type SigningKey, type VerifyingKey } from "./token";
 import { fail } from "./answers";
-import type { By } from "./decided";
+import { FILE_STORAGE_BYTES } from "./runtime";
+import { aiKeysSecret } from "./ai-keys";
+import { loggedAlarm } from "./alarm-error";
+import { allStorageKey, allStorageNotice, storageWarning } from "./storage-warning";
+import { AllStorage, PersonStorage, RECOUNT_MS, STORAGE, BUILDS_FULL, YOURS_FULL, amount, fileKey, type StorageKind, type StorageUse } from "./person-storage";
+import { forget, wakeBy, type By } from "./decided";
 import { MAX_DEVICES, decidePush, pushGone, pushPayload, sendPush, vapidErrorCode, vapidKey, type PushDevice, type PushPolicy } from "./push";
 
 export interface Env {
@@ -96,17 +108,20 @@ export interface Env {
    */
   ALTO_AI_KEYS_SECRET?: string;
   APPOS_AI_KEYS_SECRET?: string;
+  /**
+   * Secret, as it lists people: names Alto's team would be known by, space separated. Only the team takes one as its
+   * handle (handles.ts). Unset: none is kept back.
+   */
+  ALTO_TEAM_NAMES?: string;
   /** Alto's GitHub App (workers/cloud/github.ts): client id and secret, Worker secrets. Without them GitHub is off. */
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
   /** Alto's GitHub App's slug, for Settings' install link: a Worker secret, so a deploy's vars block leaves it. */
   GITHUB_APP_SLUG?: string;
   /**
-   * The hosted dashboard's origins whose folders builds name, space separated (appos). Their
-   * store-only app folders (workers/dashboard/store.ts) answer 401 to the public, so feeds and bundles there, and the builds
-   * those feeds list by hash, are read through STORE_FILES, the dashboard's StoreFiles entrypoint.
+   * The dashboard's StoreFiles entrypoint: store-only app folders (workers/dashboard/store.ts) on a shell origin answer 401
+   * to the public, so feeds and bundles there, and the builds those feeds list by hash, are read through it.
    */
-  ALTO_STORE_ORIGIN?: string;
   STORE_FILES: { fetch(request: Request): Promise<Response> };
   /** Mint: the Mint app's DID, the one app whose LiveWorkers may call env.alto.host.call("mint", …). */
   MINT_APP?: string;
@@ -117,20 +132,24 @@ export interface Env {
    */
   ALTO_VAPID_KEY?: string;
   APPOS_VAPID_KEY?: string;
+  /** Who may connect a computer (agentbase.ts mayAddHost). */
+  ALTO_HOST_OWNERS?: string;
   /**
-   * Secrets for the beta gate's Discord (discord.ts): the "nom" application's OAuth client secret, and its bot's token,
+   * Alto's own Discord application, for the Discord gate (discord.ts DiscordEnv): its id, its OAuth client secret, and its bot's token,
    * which checks who is in Alto's server and adds people to it. Unset: nobody can connect, and checks keep what's kept.
    */
-  DISCORD_CLIENT_SECRET?: string;
-  DISCORD_BOT_TOKEN?: string;
+  ALTO_DISCORD_CLIENT_ID?: string;
+  ALTO_DISCORD_CLIENT_SECRET?: string;
+  ALTO_DISCORD_BOT_TOKEN?: string;
 }
 
 /** The little of R2 the blob store and the bundles sent in parts use. */
 export interface R2BucketLike {
-  put(key: string, value: ArrayBuffer | Uint8Array | ReadableStream, options?: { httpMetadata?: Record<string, string> }): Promise<unknown>;
-  get(key: string, options?: { range: { offset: number; length?: number } }): Promise<{ size: number; body: ReadableStream<Uint8Array>; arrayBuffer(): Promise<ArrayBuffer> } | null>;
+  put(key: string, value: ArrayBuffer | Uint8Array | ReadableStream, options?: { httpMetadata?: Record<string, string>; onlyIf?: Headers }): Promise<unknown>;
+  get(key: string, options?: { range: { offset: number; length?: number } }): Promise<{ size: number; httpEtag: string; body: ReadableStream<Uint8Array>; arrayBuffer(): Promise<ArrayBuffer> } | null>;
   head(key: string): Promise<{ size: number } | null>;
   delete(keys: string | string[]): Promise<void>;
+  list(options: { prefix: string }): Promise<{ objects: { key: string }[] }>;
   createMultipartUpload(key: string): Promise<R2UploadLike>;
   resumeMultipartUpload(key: string, uploadId: string): R2UploadLike;
 }
@@ -143,7 +162,7 @@ interface R2UploadLike {
 
 /**
  * Where a bundle sent in parts is kept in the bucket. LiveWorkers' blobs sit under 64-hex prefixes (r2Objects), so
- * nothing of theirs is under "bundles/".
+ * nothing of theirs is under "bundles/" or "restores/" (restore.ts).
  */
 export const bundleKey = (did: string, hash: string) => `bundles/${did}/${hash}`;
 
@@ -154,7 +173,6 @@ export const bundleKey = (did: string, hash: string) => `bundles/${did}/${hash}`
 export const BUNDLE_HTTP = { contentType: "application/octet-stream", contentDisposition: "attachment", cacheControl: "public, max-age=31536000, immutable" };
 
 export const shellOrigins = (env: Env) => (env.ALTO_SHELL_ORIGINS ?? "").split(/\s+/).filter(Boolean);
-export const storeOrigins = (env: Env) => (env.ALTO_STORE_ORIGIN ?? "").split(/\s+/).filter(Boolean);
 
 // --- Limits
 export const LIMITS = {
@@ -167,7 +185,13 @@ export const LIMITS = {
   /** Apps ShellEntry GET /actors lists one user's LiveWorkers of (the most recent). */
   appsPerUser: 200,
   /** A facet's SQLite; above it, writes that grow it are refused (runtime.ts sealCtx). */
-  storageBytes: 256 * 1024 * 1024,
+  storageBytes: FILE_STORAGE_BYTES,
+  /**
+   * The same while an update runs (a new build's constructor and onUpgrade): room for a full file to copy itself, and
+   * storageBytes more. A file an earlier update left bigger has updateSpareBytes above its size (AppRunner #updateRoom).
+   */
+  updateBytes: 3 * FILE_STORAGE_BYTES,
+  updateSpareBytes: 64 * 1024 * 1024,
   /** Per invocation of app code. */
   cpuMs: 5000,
   /** Per request of an app's server. A LiveWorker's facet has FACET_BUDGET (workers/cloud/facet-budget.ts). */
@@ -184,13 +208,19 @@ export const LIMITS = {
   schedulesTold: 50,
   /** Invites one person sends per hour, across their files: a flood can't push real ones out of an Inbox. */
   invitesPerHour: 30,
+  /** New files one person makes per day (UTC), in every app: the per-app cap alone is none for someone who makes apps. */
+  newFilesPerDay: 500,
+  /** Bytes of builds one person sends the cloud per day (UTC), in every app. */
+  buildBytesPerDay: 4 * 1024 ** 3,
   /** Invites one person may have waiting in another's Invited at once: one sender can't fill it. */
   invitesPendingFromOne: 5,
   membersPerLiveWorker: 100,
   /** Access events waiting for an app that doesn't take them (oldest dropped). */
   accessQueue: 200,
-  /** Agent sessions' ends waiting for an app that doesn't take them yet (oldest dropped). */
-  sessionEndedQueue: 50,
+  /** Agent sessions' and turns' ends waiting for an app that doesn't take them yet (the oldest dropped, turns first). */
+  sessionEventQueue: 50,
+  /** Turns a file hears per minute of the agents one person started from it (the rest dropped). */
+  turnsPerMinute: 60,
   /** Webhook deliveries per LiveWorker per minute. */
   webhooksPerMinute: 120,
   /** Requests from the open web to one LiveWorker its owner opened. */
@@ -206,6 +236,31 @@ export const LIMITS = {
   // MAX_OUTPUT_TOKENS a call, DEFAULT_OUTPUT_TOKENS unless it asks (workers/cloud/ai.ts).
 } as const;
 
+/** Inbox.spend for `user`; true when it can't be counted (an Inbox a deploy behind has no such method for some minutes). */
+const spendToday = (exports: any, user: string, what: "newFilesPerDay" | "buildBytesPerDay", n: number): Promise<boolean> =>
+  Promise.resolve(exports.Inbox.getByName(user).spend(what, n)).catch(() => true);
+
+/** The refusal when `user` sent more bytes of builds today than LIMITS.buildBytesPerDay with these `bytes`; undefined when they fit, and then they are counted. */
+export async function overBuilds(exports: any, user: string, bytes: number): Promise<Response | undefined> {
+  const use: StorageUse | undefined = await exports.Workspace.getByName(user).storage(user, "builds").catch(() => undefined);
+  if (use?.limit != null && use.used + bytes > use.limit) return fail("quota", BUILDS_FULL, 507);
+  if (await spendToday(exports, user, "buildBytesPerDay", bytes)) return undefined;
+  log("over-day-limit", { what: "buildBytesPerDay" });
+  return fail("quota", `At most ${LIMITS.buildBytesPerDay / 1024 ** 3} GB of builds a day. Try again tomorrow.`, 507);
+}
+
+/**
+ * The refusal when `user`'s storage is full, or they made LIMITS.newFilesPerDay files today; undefined while they may
+ * make one more, and then it is counted.
+ */
+export async function overFiles(exports: any, user: string): Promise<Response | undefined> {
+  const use: StorageUse | undefined = await exports.Workspace.getByName(user).storage(user, "files").catch(() => undefined);
+  if (use?.limit != null && use.used >= use.limit) return fail("quota", YOURS_FULL, 507);
+  if (await spendToday(exports, user, "newFilesPerDay", 1)) return undefined;
+  log("over-day-limit", { what: "newFilesPerDay" });
+  return fail("quota", `At most ${LIMITS.newFilesPerDay} new files a day. Try again tomorrow.`, 507);
+}
+
 /** What every request without the platform's sign-in gets, unless it reaches a file its owner opened to the web. */
 export const signedOut = () => fail("signed-out", "Sign in to Alto to use this app's cloud.", 401);
 
@@ -215,12 +270,14 @@ export function log(event: string, fields: Record<string, unknown>) {
 }
 
 /**
- * The DID resolver the shared verification code uses (/__alto/did?id=…). Mint's own DID documents (workers/cloud/mint.ts)
- * are read from its store here, not over the internet: the same document the public route serves.
+ * The DID resolver the shared verification code uses (/__alto/did?id=…). Mint's own DID documents (workers/cloud/mint.ts,
+ * and alto.town's, town.ts) are read from their store here, not over the internet: the same document the public route serves.
  */
 export function didFetcher(env: Env, exports: any) {
   const origin = mintOrigin(env);
   const fetcher = async (url: string, init?: RequestInit) => {
+    const town = await ownTownFile(exports, url);
+    if (town) return town;
     const u = new URL(url);
     const m = u.origin === origin ? parseMintPath(u.pathname) : undefined;
     if (!m || m.file !== "did.json") return fetch(url, init);
@@ -267,7 +324,7 @@ export async function getPublicWith(env: Env, raw: string, max: number, timeoutM
   const kept = internal ? keptBundle(env, url) : undefined;
   if (kept) return readKept(env, kept, url, max);
   // The dashboard's store-only folders: through its internal entrypoint, never a public request.
-  const store = internal && storeOrigins(env).includes(url.origin) && isStorePath(url.pathname);
+  const store = internal && shellOrigins(env).includes(url.origin) && isStorePath(url.pathname);
   const res = store ? await env.STORE_FILES.fetch(new Request(url.href, init)) : await fetch(url.href, init);
   if (res.status >= 300 && res.status < 400) {
     // A store app's bundle (/apps/<app>/<app>.wbn) is its newest build's address.
@@ -283,14 +340,14 @@ export async function getPublicWith(env: Env, raw: string, max: number, timeoutM
 }
 
 /**
- * The BUNDLES object a URL names: a build's address (bundleUrl), or its old one on a store origin
+ * The BUNDLES object a URL names: a build's address (bundleUrl), or its old one on a shell origin
  * (/api/cloud/bundles/<DID>/<hash>, which redirects there).
  */
 function keptBundle(env: Env, url: URL): string | undefined {
   const m =
     url.origin === BUNDLES_ORIGIN
       ? /^\/([^/]+)\/((?:[0-9a-f]{64}){1,2})$/.exec(url.pathname)
-      : storeOrigins(env).includes(url.origin)
+      : shellOrigins(env).includes(url.origin)
         ? BUNDLE_BY_HASH.exec(url.pathname)
         : null;
   if (!m) return undefined;
@@ -311,8 +368,11 @@ async function readKept(env: Env, key: string, url: URL, max: number): Promise<{
 
 // --- Following the feeds
 
-async function readFeed(env: Env, feed: string): Promise<UpdateEntry[]> {
-  return parseUpdateManifest(JSON.parse(new TextDecoder().decode(await getPublic(env, feed, MANIFEST_MAX_BYTES, 10_000))), feed);
+async function readFeed(env: Env, exports: any, feed: string): Promise<UpdateEntry[]> {
+  // One on alto.town is the cloud's own (town.ts), read here like its DID document.
+  const town = await ownTownFile(exports, feed);
+  if (town && !town.ok) throw new Refused(new URL(feed).host, town.status);
+  return parseUpdateManifest(town ? await town.json() : JSON.parse(new TextDecoder().decode(await getPublic(env, feed, MANIFEST_MAX_BYTES, 10_000))), feed);
 }
 
 /** What one feed said: its entries, or why it couldn't be read. */
@@ -323,8 +383,8 @@ export interface FeedRead {
 }
 
 /** What each of `feeds` says, failed ones too. It decides nothing: whether a failure matters depends on what the caller asks. */
-export const readFeeds = (env: Env, feeds: string[]): Promise<FeedRead[]> =>
-  Promise.all(feeds.map((feed) => readFeed(env, feed).then((entries) => ({ feed, entries }), (failed: unknown) => ({ feed, failed }))));
+export const readFeeds = (env: Env, exports: any, feeds: string[]): Promise<FeedRead[]> =>
+  Promise.all(feeds.map((feed) => readFeed(env, exports, feed).then((entries) => ({ feed, entries }), (failed: unknown) => ({ feed, failed }))));
 
 /**
  * Why what `said` lists together isn't all there is, or undefined. A feed that isn't there (404, 410) lists nothing while
@@ -428,6 +488,11 @@ export interface Invite {
 }
 
 export class Inbox extends DurableObject<Env> {
+  /** Deletes all of it: the account is being deleted (operator.ts). */
+  async wipe(): Promise<void> {
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+  }
   /**
    * Puts an invite in, in place of one for the same file: false, and nothing put, when its sender already has
    * LIMITS.invitesPendingFromOne others waiting here.
@@ -435,12 +500,27 @@ export class Inbox extends DurableObject<Env> {
   addInvite(i: Invite): boolean {
     const rest = this.invites().filter((x) => !(x.app === i.app && x.id === i.id));
     if (rest.filter((x) => x.by === i.by).length >= LIMITS.invitesPendingFromOne) return false;
+    // One that ran out leaves the list here: what said so, with its sender's name, goes with it.
+    this.#dropOldInvites();
     this.ctx.storage.kv.put("invites", [i, ...rest].slice(0, 200));
     return true;
   }
   /** The open invites `by` sent here. */
   invitesFrom(by: string): Invite[] {
     return this.invites().filter((x) => x.by === by);
+  }
+  #dropOldInvites() {
+    const open = new Set(this.invites().map((i) => inviteNoticeKey(i.app, i.id)));
+    const all = this.ctx.storage.kv.get<Notice[]>("list") ?? [];
+    const rest = all.filter((n) => !(ownNotice(n) && n.key!.startsWith("invite ") && !open.has(n.key!)));
+    if (rest.length !== all.length) this.ctx.storage.kv.put("list", rest);
+  }
+  /** Someone's account is deleted: the invites they sent here go, open or run out, and what said so with their name. */
+  forgetSender(user: string): boolean {
+    this.#dropOldInvites();
+    const theirs = (this.ctx.storage.kv.get<Invite[]>("invites") ?? []).filter((x) => x.by === user);
+    for (const i of theirs) this.removeInvite(i.app, i.id);
+    return theirs.length > 0;
   }
   removeInvite(app: string, id: string) {
     const all = this.ctx.storage.kv.get<Invite[]>("invites") ?? [];
@@ -455,6 +535,15 @@ export class Inbox extends DurableObject<Env> {
     const n = sent?.hour === hour ? sent.n + 1 : 1;
     if (n > LIMITS.invitesPerHour) return false;
     this.ctx.storage.kv.put("invites-sent", { hour, n });
+    return true;
+  }
+  /** Counts `n` more of `what` for this person today (UTC): false, and nothing counted, when that is over LIMITS[what]. */
+  spend(what: "newFilesPerDay" | "buildBytesPerDay", n: number): boolean {
+    const day = Math.floor(Date.now() / 86_400_000);
+    const spent = this.ctx.storage.kv.get<{ day: number; n: number }>(`spent:${what}`);
+    const total = (spent?.day === day ? spent.n : 0) + n;
+    if (total > LIMITS[what]) return false;
+    this.ctx.storage.kv.put(`spent:${what}`, { day, n: total });
     return true;
   }
   /** The invites still open, newest first. */
@@ -524,7 +613,21 @@ export class Inbox extends DurableObject<Env> {
     this.ctx.storage.kv.put("push-apps", next.apps);
     this.ctx.storage.kv.put("push-decided", next.decided);
     this.ctx.storage.kv.put("push-decided-by", next.by ?? {});
+    this.ctx.waitUntil(this.tidy());
     return stands;
+  }
+  /** Drops when and where those were decided once that is past its use (decided.ts forget). */
+  async tidy(): Promise<void> {
+    const kv = this.ctx.storage.kv;
+    if (!kv.get("push-decided")) return;
+    const ledger = { at: kv.get<Record<string, number>>("push-decided") ?? {}, by: kv.get<Record<string, By>>("push-decided-by") ?? {} };
+    const next = forget(ledger, Date.now());
+    kv.put("push-decided", ledger.at);
+    kv.put("push-decided-by", ledger.by);
+    await wakeBy(this.ctx.storage, next);
+  }
+  alarm(): Promise<void> {
+    return loggedAlarm("Inbox", () => this.tidy());
   }
   /** The devices the person turned notifications on for, newest first: ShellEntry lists them by id (GET /push/devices), never by endpoint. */
   devices(): PushDevice[] {
@@ -582,10 +685,52 @@ export class Inbox extends DurableObject<Env> {
   }
 }
 
-// --- Drive: one person's file tree here (drive.ts). The AppStores stay the truth for which files exist.
+// --- Drive: one person's file tree here (drive.ts). The AppStores stay the truth for which files exist. And their Home
+// (home-layout.ts), with a socket for each of their browsers that hears when it changed.
+
+const HOME = "home";
 
 export class Drive extends DurableObject<Env> {
   #tree = new Tree(this.ctx.storage.sql);
+  #home = new HomeRecords(this.ctx.storage.sql);
+  /** Deletes all of it: the account is being deleted (operator.ts). */
+  async wipe(): Promise<void> {
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+    this.#tree = new Tree(this.ctx.storage.sql);
+    this.#home = new HomeRecords(this.ctx.storage.sql);
+    for (const ws of this.ctx.getWebSockets(HOME)) ws.close(1000, "deleted");
+  }
+  home(device: string, since: number, writes: HomeWrite[], expect: number | undefined, marks: boolean): HomeAnswer {
+    const was = this.#home.rev();
+    const answer = this.#home.sync(device, since, writes, expect, marks);
+    if (answer.rev !== was) this.#send({ t: "home", rev: answer.rev });
+    return answer;
+  }
+  /** Shows `text`, Alto's own words, in each page of Alto they have open. */
+  say(text: string): void {
+    this.#send({ t: "say", text });
+  }
+  #send(what: object) {
+    for (const ws of this.ctx.getWebSockets(HOME)) {
+      try {
+        ws.send(JSON.stringify(what));
+      } catch {
+        // Closing: it reads when it is back.
+      }
+    }
+  }
+  /** GET /home/watch (shell-entry.ts, for the person alone): the socket only listens; a ping is answered without waking this. */
+  async fetch(request: Request): Promise<Response> {
+    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("Connect with a WebSocket.", { status: 426 });
+    const pair = new WebSocketPair();
+    this.ctx.acceptWebSocket(pair[1], [HOME]);
+    this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"t":"ping"}', '{"t":"pong"}'));
+    return new Response(null, { status: 101, webSocket: pair[0] } as ResponseInit);
+  }
+  webSocketMessage() {}
+  webSocketClose() {}
+  webSocketError() {}
   list() {
     return this.#tree.list();
   }
@@ -601,9 +746,6 @@ export class Drive extends DurableObject<Env> {
       return d ? { ...d, ...(path ? { path } : {}) } : null;
     });
   }
-  resolve(segments: string[]) {
-    return this.#tree.resolve(segments) ?? null;
-  }
   /** The file a URL path reaches and the path inside it (drive.ts locate): a resource an agent names (workers/cloud/oauth.ts). */
   locate(segments: string[]) {
     return this.#tree.locate(segments) ?? null;
@@ -613,6 +755,10 @@ export class Drive extends DurableObject<Env> {
   }
   restore(app: string, id: string) {
     return this.#tree.restore(app, id) ?? null;
+  }
+  /** When a file was made (ms), or null when it isn't here. */
+  made(app: string, id: string): number | null {
+    return this.#tree.made(app, id);
   }
   forget(app: string, id: string) {
     this.#tree.forget(app, id);
@@ -654,20 +800,83 @@ export type DriveOp =
 // --- Directory: handles (handles.ts). One for the host ("all").
 
 export class Directory extends DurableObject<Env> {
-  #dir = new HandleDirectory(this.ctx.storage.sql);
+  #dir = new HandleDirectory(this.ctx.storage.sql, this.env.ALTO_TEAM_NAMES, aiKeysSecret(this.env));
   #discord = new DiscordLinks(this.ctx.storage.sql);
-  // The beta gate's Discord links and flows (discord.ts).
+  #stored = new AllStorage(this.ctx.storage.sql, this.ctx.storage.kv);
+  // Accounts being deleted (closing.ts), for the operator (operator.ts) and ShellEntry's check.
+  #closings = new Closings(this.ctx.storage.sql);
+  closings(): Closing[] {
+    return this.#closings.all();
+  }
+  closingOf(user: string): Closing | null {
+    return this.#closings.of(user);
+  }
+  closingAsk(user: string, by: string, pass: Record<string, string>): Closing {
+    return this.#closings.ask(user, by, pass, Date.now());
+  }
+  closingCancel(user: string): boolean {
+    return this.#closings.cancel(user, Date.now());
+  }
+  closingLock(user: string, by: string): Closing | null {
+    return this.#closings.lock(user, by, Date.now());
+  }
+  closingEnding(user: string, place: string, why?: string): void {
+    this.#closings.ending(user, place, why);
+  }
+  closingEndingOf(user: string, place: string): string | null | undefined {
+    return this.#closings.endingOf(user, place);
+  }
+  closingTold(user: string): boolean {
+    return this.#closings.told(user);
+  }
+  closingFinish(user: string, by: string, skipped: string[]): void {
+    this.#closings.finish(user, by, skipped, Date.now());
+  }
+  closingReopen(user: string, by: string): boolean {
+    return this.#closings.reopen(user, by);
+  }
+  lockedOut(): string[] {
+    return this.#closings.locked();
+  }
+  /** What is kept of who someone is, for an operator to tell them from another (operator.ts). */
+  about(user: string, apps: string[]): About {
+    return this.#dir.about(user, apps);
+  }
+  /** Forgets an account being deleted: its handles (handles.ts forget), email, orgs and Discord link. */
+  forgetPerson(user: string, apps: string[]): void {
+    this.#dir.forget(user, apps);
+    this.#discord.forget(user);
+    this.#stored.forget(user);
+  }
+  // How much each person keeps here (person-storage.ts), as their Workspace last told it.
+  storageNote(user: string, files: number, builds: number): void {
+    if (!this.#closings.shut(user)) this.#stored.note(user, files, builds, this.memberNow(user, "") === true);
+  }
+  storageUncounted(limit: number): string[] {
+    return this.#stored.uncounted(limit);
+  }
+  storageHour() {
+    return this.#stored.hour(Date.now());
+  }
+  userByEmail(email: string): string | null {
+    return this.#dir.userByEmail(email);
+  }
+  // The Discord gate's links and flows (discord.ts).
   discordLinkOf(user: string) {
     return this.#discord.linkOf(user);
   }
-  discordLink(user: string, discord: string): boolean {
-    return this.#discord.link(user, discord, Date.now());
+  discordLink(user: string, discord: string, member = true): boolean | "used" {
+    return this.#discord.link(user, discord, member, Date.now());
   }
-  discordNoteCheck(user: string, discord: string, member: boolean): void {
-    this.#discord.noteCheck(user, discord, member, Date.now());
+  discordNoteCheck(user: string, discord: string, member: boolean, at = Date.now()): void {
+    this.#discord.noteCheck(user, discord, member, at);
   }
   discordBegin(user: string, back: string) {
     return this.#discord.begin(user, back, Date.now());
+  }
+  /** The hourly cleanup's: forgets what ran out (discord.ts). */
+  discordSweep(): void {
+    this.#discord.sweep(Date.now());
   }
   discordTake(state: string) {
     return this.#discord.take(state, Date.now());
@@ -678,12 +887,29 @@ export class Directory extends DurableObject<Env> {
   handleOf(user: string): string | null {
     return this.#dir.handleOf(user);
   }
-  userOf(handle: string): string | null {
-    return this.#dir.userOf(handle);
+  /** Who has `handle`; with `past`, who had it too: an old handle is never anyone else's, so its files' addresses go on. */
+  userOf(handle: string, past = false): string | null {
+    return past ? (this.#dir.holder(handle)?.user ?? null) : this.#dir.userOf(handle);
+  }
+  holder(handle: string): Holder | null {
+    return this.#dir.holder(handle);
+  }
+  mayPublish(user: string, handle: string): boolean {
+    return this.#dir.mayPublish(user, handle);
+  }
+  confirm(user: string, handle: string): void {
+    this.#dir.confirm(user, handle, Date.now());
   }
   noteMembership(user: string, m: Membership): void {
+    // Being deleted, or deleted: a device or an agent of theirs that asks brings nothing back.
+    if (this.#closings.shut(user)) return;
     this.#dir.noteMembership(user, m, Date.now());
   }
+  standing(user: string, extraMembers: string | null): Standing | undefined {
+    // Being deleted, or deleted (closing.ts): what they let in ends as for an account that accounts closed.
+    return this.#closings.shut(user) ? "closed" : this.#dir.standing(user, extraMembers);
+  }
+
   memberNow(user: string, extraMembers: string): boolean | undefined {
     return this.#dir.memberNow(user, extraMembers);
   }
@@ -692,6 +918,15 @@ export class Directory extends DurableObject<Env> {
   }
   sameOrg(a: string, b: string): boolean {
     return this.#dir.sameOrg(a, b);
+  }
+  /** The next people for the cleanup of ended sessions (sweepSessions), by id; none once it went over everyone. */
+  sweep(limit: number): string[] | null {
+    const at = this.ctx.storage.kv.get<string | null>("sessions-swept");
+    return at === null ? null : this.#dir.people(at ?? "", limit);
+  }
+  /** It is done up to this person, or, with null, over everyone. */
+  swept(last: string | null): void {
+    this.ctx.storage.kv.put("sessions-swept", last);
   }
   /** The handles of those of `users` who have one: the Share sheet shows each person's. */
   handlesOf(users: string[]): Record<string, string> {
@@ -721,8 +956,28 @@ const AGENT_SESSIONS = 100;
 /** The Agentbase hosts a person's Workspace lists. */
 const AGENTBASE_HOSTS = 50;
 
-/** One person's own bookkeeping: their webhook relays' count, and pointers to the files they let an agent into. */
+/** A count of everything a person keeps, under way: the apps left, and how many of the first one's files are done. */
+interface StorageCount {
+  user: string;
+  started: number;
+  apps?: string[];
+  from?: number;
+  missed?: number;
+}
+/** The files one round of it asks. */
+const COUNTED_AT_ONCE = 200;
+
+/** One person's own bookkeeping: how much they keep, their webhook relays' count, and pointers to the files they let an agent into. */
 export class Workspace extends DurableObject<Env> {
+  /** Deletes all of it: the account is being deleted (operator.ts). */
+  async wipe(): Promise<void> {
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+  }
+  /** The webhook relays this person made, by id. */
+  relays(): string[] {
+    return [...this.ctx.storage.kv.list<number>({ prefix: "relay:" })].map(([k]) => k.slice("relay:".length));
+  }
   /**
    * The webhook relays this person made (relay.ts), by id: false, and none noted, when they have RELAY_LIMITS.perAccount
    * already. A relay that expires or is removed drops itself (relayGone).
@@ -757,6 +1012,121 @@ export class Workspace extends DurableObject<Env> {
     this.ctx.storage.kv.delete(`relay:${id}`);
   }
 
+  // --- How much they keep here (person-storage.ts). `user`: whose Workspace this is.
+
+  #stored = new PersonStorage(this.ctx.storage.kv);
+  /** Whether they are on the team, which has no limit: asked again after a minute. */
+  #team?: { is: boolean; at: number };
+  async #limit(user: string): Promise<number | null> {
+    if (!this.#team || Date.now() - this.#team.at > 60_000) this.#team = { is: (await this.ctx.exports.Directory.getByName("all").memberNow(user, "")) === true, at: Date.now() };
+    return this.#team.is ? null : STORAGE.bytes;
+  }
+  async storage(user: string, kind: StorageKind): Promise<StorageUse> {
+    const limit = await this.#limit(user);
+    return { used: this.#stored.total(kind), limit };
+  }
+  /**
+   * `key` (a file, or a store's builds of theirs) holds `bytes` now. With `ask` it would once they are added: `ok` false,
+   * and nothing noted, when they don't fit. Either way what they use, for the file to know whether more fits.
+   */
+  async storageSet(user: string, kind: StorageKind, key: string, bytes: number, ask = false): Promise<StorageUse & { ok: boolean }> {
+    const limit = await this.#limit(user);
+    // Nothing awaits from here to the write: another file's ask sees this one's.
+    const now = Date.now();
+    const s = this.#stored;
+    const had = s.has(kind, key);
+    if (ask && limit !== null && bytes > had && s.total(kind) - had + bytes > limit) {
+      log("storage-full", { kind });
+      if (kind === "files") this.#storageNotice(user, key, s.total(kind), limit, true);
+      // Before anyone is told that twice: rows of files that are gone, if there are any.
+      void this.countStorage(user, 86_400_000);
+      return { ok: false, used: s.total(kind), limit };
+    }
+    // Until everything they had is counted, a file that tells its size for the first time may be an old one.
+    s.set(kind, key, bytes, now, this.ctx.storage.kv.get("storage-counted") === undefined && !had && !ask);
+    const grew = s.grewPast(limit === null ? STORAGE.teamDayBytes : STORAGE.dayBytes, now);
+    if (grew !== undefined) console.error(JSON.stringify({ src: "alto-cloud", event: "storage-person-error", message: `${limit === null ? "Someone on the team" : "One person"} added unusually much to their storage today (${user}: ${amount(grew)} today, ${amount(s.total("files"))} of files and ${amount(s.total("builds"))} of builds now)` }));
+    if (kind === "files") this.#storageNotice(user, key, s.total(kind), limit);
+    this.#tellAll(user);
+    void this.countStorage(user, RECOUNT_MS);
+    return { ok: true, used: s.total(kind), limit };
+  }
+  /** Their notice that it fills up (storage-warning.ts): one when it does, one when it is full or something was `refused`, none once there is room again. */
+  #storageNotice(user: string, key: string, used: number, limit: number | null, refused = false) {
+    const kv = this.ctx.storage.kv;
+    const said = kv.get<"filling" | "full">("storage-said");
+    const next = limit === null ? "clear" : storageWarning(used, limit, said !== undefined);
+    const inbox = this.ctx.exports.Inbox.getByName(user);
+    if (next === "clear") {
+      if (!said) return;
+      kv.delete("storage-said");
+      this.ctx.waitUntil(inbox.remove(allStorageKey).catch(() => {}));
+      return;
+    }
+    // A single thing too big for what is left says so where it was refused: this is for a storage that is filling.
+    const say = limit !== null && used / limit >= 0.8 && (refused || used >= limit) ? "full" : next === "warn" ? "filling" : undefined;
+    if (!say || said === "full" || say === said) return;
+    kv.put("storage-said", say);
+    this.ctx.waitUntil(inbox.add(allStorageNotice(key.split("\n")[0]!, used, limit!, say === "full", Date.now())).catch(() => {}));
+  }
+  #toldAll?: { all: number; at: number };
+  /** The Directory's row of it: at once for a change of 10 MB, else with the first change after 10 minutes. */
+  #tellAll(user: string, now = false) {
+    const [files, builds] = [this.#stored.total("files"), this.#stored.total("builds")];
+    const was = this.#toldAll;
+    if (!now && was && Math.abs(files + builds - was.all) < 10 * 1024 ** 2 && Date.now() - was.at < 600_000) return;
+    this.#toldAll = { all: files + builds, at: Date.now() };
+    this.ctx.waitUntil(this.ctx.exports.Directory.getByName("all").storageNote(user, files, builds).catch(() => (this.#toldAll = was)));
+  }
+  /** Counts everything they have (alarm), unless that was done within `every`, or is under way. */
+  async countStorage(user: string, every = 0): Promise<void> {
+    const kv = this.ctx.storage.kv;
+    if (kv.get("storage-count") || Date.now() - (kv.get<number>("storage-counted") ?? 0) < every) return;
+    kv.put("storage-count", { user, started: Date.now() } satisfies StorageCount);
+    await this.ctx.storage.setAlarm(Date.now() + 1000);
+  }
+  alarm(): Promise<void> {
+    return loggedAlarm("Workspace", () => this.#count());
+  }
+  /** One round: COUNTED_AT_ONCE files of one app, each asked what it holds. An app or a file that doesn't answer keeps the rows it has. */
+  async #count(): Promise<void> {
+    const kv = this.ctx.storage.kv;
+    const c = kv.get<StorageCount>("storage-count");
+    if (!c) return;
+    const x = this.ctx.exports;
+    if (!c.apps) {
+      const [noted, drive]: [string[], { files: { app: string }[] }] = await Promise.all([x.Inbox.getByName(c.user).apps(), x.Drive.getByName(c.user).list()]);
+      c.apps = [...new Set(await Promise.all([...noted, ...drive.files.map((f) => f.app), ...this.#stored.apps()].filter((app) => app.startsWith("did:")).map((app) => storageDid(x, app))))];
+    }
+    const app = c.apps[0] as StorageDid | undefined;
+    if (app) {
+      const about: StoreAbout | undefined = await appStore(x, app).about(c.user).catch(() => undefined);
+      const from = c.from ?? 0;
+      const owned = about?.owned ?? [];
+      for (let i = from; i < Math.min(owned.length, from + COUNTED_AT_ONCE); i += 20) {
+        await Promise.all(owned.slice(i, i + 20).map((f) => appRunner(x, app, f).platformStored(c.user).catch(() => void (c.missed = (c.missed ?? 0) + 1))));
+      }
+      if (from + COUNTED_AT_ONCE < owned.length) c.from = from + COUNTED_AT_ONCE;
+      else {
+        if (about) this.#stored.keepOnly(app, new Set(owned.map((f) => fileKey({ app, ...f }))), c.started, Date.now());
+        c.apps.shift();
+        delete c.from;
+      }
+    }
+    // Wiped meanwhile: the account is being deleted (operator.ts).
+    if (!kv.get("storage-count")) return;
+    if (c.apps.length) {
+      kv.put("storage-count", c);
+      await this.ctx.storage.setAlarm(Date.now());
+      return;
+    }
+    this.#stored.sum();
+    kv.put("storage-counted", Date.now());
+    kv.delete("storage-count");
+    if (c.missed) log("storage-count-missed", { files: c.missed });
+    this.#tellAll(c.user, true);
+  }
+
   /**
    * The files this person let an agent into (the consent page's or the device page's Allow, ShellEntry decide): which
    * file and which grant, so the Accounts page can list their agents there and end them. Only a pointer: each file
@@ -788,8 +1158,43 @@ export class Workspace extends DurableObject<Env> {
   sessions(): string[] {
     return [...this.ctx.storage.kv.list<number>({ prefix: "session:" })].sort((a, b) => b[1] - a[1]).map(([k]) => k.slice("session:".length));
   }
+  /** The same, each with what is kept of it for when it can't be read (agentbase.ts keepSession). */
+  notedSessions(): { id: string; kept?: KeptSession }[] {
+    return this.sessions().map((id) => {
+      const kept = this.ctx.storage.kv.get<KeptSession>(`kept:${id}`);
+      return { id, ...(kept ? { kept } : {}) };
+    });
+  }
+  /** Only while it is among them: one that ended meanwhile leaves nothing here. */
+  keepSession(v: KeptSession): void {
+    if (this.ctx.storage.kv.get(`session:${v.id}`) !== undefined) this.ctx.storage.kv.put(`kept:${v.id}`, v);
+  }
+  /** One of them ended: it is in Trash (AgentSession), and no longer counts. */
+  trashSession(s: { id: string; name: string; deleted: number; why?: EndedWhy }): void {
+    const kv = this.ctx.storage.kv;
+    const at = kv.get<number>(`session:${s.id}`) ?? kv.get<{ at: number }>(`trashed:${s.id}`)?.at ?? Date.now();
+    kv.put(`trashed:${s.id}`, { name: s.name, deleted: s.deleted, ...(s.why ? { why: s.why } : {}), at });
+    kv.delete(`session:${s.id}`);
+    kv.delete(`kept:${s.id}`);
+  }
+  /** Back from Trash, in its old place among them: false, and it stays there, at AGENT_SESSIONS. */
+  restoreSession(id: string): boolean {
+    const kv = this.ctx.storage.kv;
+    if (kv.get(`session:${id}`) !== undefined) return true;
+    if (this.sessions().length >= AGENT_SESSIONS) return false;
+    kv.put(`session:${id}`, kv.get<{ at: number }>(`trashed:${id}`)?.at ?? Date.now());
+    kv.delete(`trashed:${id}`);
+    return true;
+  }
+  /** This person's agent sessions in Trash, the last to go there first. */
+  trashedSessions(): { id: string; name: string; deleted: number; why?: EndedWhy }[] {
+    return [...this.ctx.storage.kv.list<{ name: string; deleted: number; why?: EndedWhy }>({ prefix: "trashed:" })].map(([k, s]) => ({ id: k.slice("trashed:".length), name: s.name, deleted: s.deleted, ...(s.why ? { why: s.why } : {}) })).sort((a, b) => b.deleted - a.deleted);
+  }
+  /** It was deleted for good. */
   forgetSession(id: string) {
     this.ctx.storage.kv.delete(`session:${id}`);
+    this.ctx.storage.kv.delete(`kept:${id}`);
+    this.ctx.storage.kv.delete(`trashed:${id}`);
   }
 
   /** This person's Agentbase hosts (agentbase.ts), by id: false, and none noted, at AGENTBASE_HOSTS, as noteSession. */
@@ -913,7 +1318,7 @@ export class Gateway extends WorkerEntrypoint<Env> {
     // Redirects come back to the app, whose next fetch passes here again, so each hop is checked. Only the checked URL,
     // the method, headers and body go out: never the request's cf options (resolveOverride, cache keys), which would
     // send it somewhere or keep it in a way the check never saw.
-    const headers = new Headers(request.headers);
+    const headers = withoutKeys(new Headers(request.headers), url);
     for (const name of [...headers.keys()]) if (name.startsWith("cf-")) headers.delete(name);
     const body = request.method === "GET" || request.method === "HEAD" ? undefined : request.body;
     return fetch(url, { method: request.method, headers, body, redirect: "manual" });
@@ -967,6 +1372,9 @@ export class InstanceApi extends WorkerEntrypoint<Env> {
   }
   changed(writes: number) {
     return this.#runner().platformChanged(writes);
+  }
+  refused(what: unknown, caller: unknown, scheduled?: unknown, attachment?: unknown) {
+    return this.#runner().platformRefused(what, caller, scheduled === true, attachment === true);
   }
   members() {
     return this.#runner().platformMembers();
@@ -1081,6 +1489,12 @@ export interface Call {
    */
   session?: { id: string; role: Role; grant?: string; client?: string; name?: string };
   /**
+   * The shell's reading of the files this one lists as belonging with it (agent-sessions.ts filesBeside), before its
+   * person opens it in an agent session: to /mcp alone, as an agent's call is, so the app's code reaches no other file,
+   * connection or service through it. The file isn't told of any session. Never from a client.
+   */
+  beside?: true;
+  /**
    * Another file of the same app calling this one's fetch() as the person whose request it serves (app-runner.ts
    * fromRefused): `file`, the calling file's LiveWorker id; `chain`, the files the request passed through before it,
    * first first; `depth`, how many such calls deep this one is (1 for a call made while serving the person's own
@@ -1093,8 +1507,8 @@ export interface Call {
  * Whether `call` is an agent's: its grant on the file (agent), or an agent session's relay (session), whether one of
  * the session's agents made it or the session itself did, listing what the file offers for them.
  */
-export function isAgentCall(call: Pick<Call, "agent" | "session">): boolean {
-  return !!call.agent || !!call.session;
+export function isAgentCall(call: Pick<Call, "agent" | "session" | "beside">): boolean {
+  return !!call.agent || !!call.session || !!call.beside;
 }
 
 // --- AppEntry: requests an app made through its backend handle (through the dashboard worker)
@@ -1108,14 +1522,14 @@ export function safeDecode(s: string): string {
 }
 
 /**
- * A request's headers as app code may see them: no cookie, nothing the platform sets (x-alto-*), and no
- * Authorization unless `authorization` (the open web's own: a caller's credential for the app, not Alto's).
+ * A request's headers as app code may see them: no cookie, nothing the platform sets (x-alto-*), nothing Cloudflare adds
+ * about who is calling, such as their address, and no Authorization unless `authorization` (the open web's own: a caller's credential for the app, not Alto's).
  */
 export function appHeaders(from: Headers, keep: { authorization?: boolean } = {}): Headers {
   const headers = new Headers();
   for (const [k, v] of from) {
     const name = k.toLowerCase();
-    if (name === "cookie" || isPlatformHeader(name) || (name === "authorization" && !keep.authorization)) continue;
+    if (name === "cookie" || isPlatformHeader(name) || isProxyHeader(name) || (name === "authorization" && !keep.authorization)) continue;
     headers.set(k, v);
   }
   return headers;
@@ -1141,6 +1555,7 @@ export { AgentSession } from "./agent-session";
 export { AgentbaseHost, AgentTrace } from "./agentbase";
 export { DidMoves } from "./did-moves";
 export { RecoveryLog } from "./recovery-log";
+export { RestoreEntry } from "./restore";
 
 /**
  * `search` without the parameters `names` holds (by name as URLSearchParams reads it), the rest byte for byte and in
@@ -1164,11 +1579,49 @@ export function withoutParams(search: string, names: Set<string>): string {
   return kept.length ? `?${kept.join("&")}` : "";
 }
 
+/** People whose ended sessions one run of sweepSessions looks for. */
+const SWEEP_PEOPLE = 25;
+/**
+ * Once over everyone, SWEEP_PEOPLE an hour: the agent sessions that ended before ending moved them to Trash (Dec 24,
+ * 2026) go there, for 30 days from then, instead of waiting for their person to open the Agents page. It deletes none.
+ * Remove it, and Directory sweep and swept, on Jan 12, 2027.
+ */
+async function sweepSessions(exports: any): Promise<void> {
+  const dir = exports.Directory.getByName("all");
+  const people: string[] | null = await dir.sweep(SWEEP_PEOPLE);
+  if (!people) return;
+  let failed = 0;
+  for (const user of people) {
+    try {
+      const { sessions, unread } = await liveSessions(exports, user);
+      if (unread.length || sessions.some((s) => "unread" in s)) failed++;
+    } catch {
+      // The next person still gets their turn; what is left of this one's goes when their list is read.
+      failed++;
+    }
+  }
+  await dir.swept(people.at(-1) ?? null);
+  log(failed ? "session-sweep-failed" : "retention", { what: "agent-sessions", people: people.length, ...(failed ? { failed } : {}) });
+}
+
+/** Everyone's storage once an hour (person-storage.ts): a line, an error line when it grew fast, and a first count of whoever has none. */
+async function storageHour(exports: any): Promise<void> {
+  const dir = exports.Directory.getByName("all");
+  const { fast, ...now }: ReturnType<AllStorage["hour"]> = await dir.storageHour();
+  log("storage-total", now);
+  if (fast) console.error(JSON.stringify({ src: "alto-cloud", event: "storage-all-error", message: `Everyone's storage together grew unusually fast in 24 hours (${amount(now.grew)} more: ${amount(now.files)} of files and ${amount(now.builds)} of builds of ${now.people} people now)` }));
+  for (const user of (await dir.storageUncounted(200)) as string[]) await exports.Workspace.getByName(user).countStorage(user).catch(() => {});
+}
+
 export { AppStore } from "./app-store";
 
 export { AppEntry } from "./app-entry";
 
 export { ShellEntry } from "./shell-entry";
+
+export { TownEntry } from "./town";
+
+export { Operator } from "./operator";
 
 export default {
   fetch(): Response {
@@ -1177,10 +1630,13 @@ export default {
   },
   /**
    * The cloud's cleanup (wrangler.jsonc triggers): OAuth client registrations no consent page has used for 90 days
-   * go.
+   * go, and what the Discord gate no longer needs.
    */
   async scheduled(_event: unknown, _env: Env, ctx: { exports: any }): Promise<void> {
     const r = await ctx.exports.OAuthClients.getByName("dcr").sweep();
     log("retention", { what: "oauth-registrations", ...r });
+    await ctx.exports.Directory.getByName("all").discordSweep();
+    await sweepSessions(ctx.exports);
+    await storageHour(ctx.exports);
   },
 };

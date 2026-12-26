@@ -1,21 +1,23 @@
-// A session's agent, live: its Claude Code log as its Agentbase host sent it (the cloud keeps the raw chunks,
+// A session's agent, live: its Claude Code or Codex log as its Agentbase host sent it (the cloud keeps the raw chunks,
 // workers/cloud/agentbase.ts AgentTrace), folded here with @assistant-ui/trajectory's LogFold, a line at a time, and
-// drawn with its TrajectoryTranscript (trajectory-ui, styled by the shell's Tailwind, src/tailwind.css). The transcript
+// drawn with its TrajectoryTreeTranscript (trajectory-ui, styled by the shell's Tailwind, src/tailwind.css). The transcript
 // tree is made here as trajectory-tail's host makes it, without its code colored: only the steps the fold changed are
 // made again, so the others keep their nodes. Loaded only on the page of a session that runs on a host (Agents.tsx).
 import { useEffect, useRef, useState } from "react";
-import { claudeCodeFold, claudeCodeSessionDocument, type LogFold } from "@assistant-ui/trajectory/convert";
+import { claudeCodeFold, claudeCodeSessionDocument, codexFold, codexSessionDocument, type LogFold } from "@assistant-ui/trajectory/convert";
 import type { Step } from "@assistant-ui/trajectory";
-import { TrajectoryTranscript } from "@assistant-ui/trajectory/react";
+import { TrajectoryTreeTranscript } from "@assistant-ui/trajectory/react/tree";
 import { headerOf, stepToTree, totalsOf, treeContext, type StepNode, type TrajectoryNode } from "@assistant-ui/trajectory/tree";
+import { noteLines } from "../lib/agent-said";
 import { readTrace, type TraceRow } from "../lib/agent-sessions";
 import { agentsError, agentsEmpty } from "./looks";
 
 /** How often the page asks for what the host sent since, while it is shown. */
 const POLL_MS = 1500;
 
-type Log = { fold: LogFold; session: string; lines: string[]; size: number; first: number; nodes: Map<Step, StepNode>; tree?: TrajectoryNode };
+type Log = { fold: LogFold; codex: boolean; session: string; lines: string[]; size: number; first: number; nodes: Map<Step, StepNode>; tree?: TrajectoryNode };
 const encoder = new TextEncoder();
+const isCodex = (path: string) => path.startsWith("sessions/") && path.includes("/rollout-");
 
 /** The folds of a session's logs, from its chunks in order. False from apply: a chunk past a gap, so read again from 0. */
 function traceFold() {
@@ -30,9 +32,10 @@ function traceFold() {
       }
       let log = logs.get(row.path);
       if (!log || row.offset === 0) {
-        // The session's id is the log's name: <project>/<session>.jsonl.
-        const session = row.path.slice(row.path.lastIndexOf("/") + 1).replace(/\.jsonl$/, "");
-        log = { fold: claudeCodeFold({ path: row.path, session, persisted: (name) => wholes.get(name) }), session, lines: [], size: 0, first: row.seq, nodes: new Map() };
+        // The session's id is at the end of the log's name: <project>/<session>.jsonl, or Codex's sessions/<day>/rollout-<time>-<session>.jsonl.
+        const session = row.path.slice(-".jsonl".length - 36, -".jsonl".length);
+        const codex = isCodex(row.path);
+        log = { fold: codex ? codexFold({ path: row.path, session }) : claudeCodeFold({ path: row.path, session, persisted: (name) => wholes.get(name) }), codex, session, lines: [], size: 0, first: row.seq, nodes: new Map() };
         logs.set(row.path, log);
       }
       if (row.offset !== log.size) return false;
@@ -51,6 +54,17 @@ function traceFold() {
   };
 }
 
+/** What this person signed for the agent, as their computer handed it over (harness-launcher's channel), is theirs, under their device's name there. */
+function saidByPerson(step: Step): Step {
+  for (const e of Object.values(step.extensions ?? {})) {
+    const c = (e as { channel?: { attributes?: Record<string, string>; body?: string } } | undefined)?.channel;
+    const { server, event, trust, signer } = c?.attributes ?? {};
+    if (c?.body && server === "person" && event === "message" && trust === "signed" && signer)
+      return { ...step, source: "user", content: [{ type: "text", text: c.body }], extensions: { ...step.extensions, "com.assistant-ui.message": { via: { label: signer, channel: "harness-launcher" } } } };
+  }
+  return step;
+}
+
 /** The log's transcript tree now: a step the fold didn't change since keeps its node. */
 function treeOf(log: Log): TrajectoryNode | undefined {
   const { fold, nodes } = log;
@@ -58,13 +72,13 @@ function treeOf(log: Log): TrajectoryNode | undefined {
   if (!removed && changed.size === 0 && log.tree) return log.tree;
   if (removed) nodes.clear();
   else for (const s of changed) nodes.delete(s);
-  const doc = claudeCodeSessionDocument([fold.trajectory()], log.session, fold.title, fold.cost);
+  const doc = log.codex ? codexSessionDocument([fold.trajectory()], log.session) : claudeCodeSessionDocument([fold.trajectory()], log.session, fold.title, fold.cost);
   const entry = doc.trajectories[0];
   if (!entry) return undefined;
   const context = treeContext(doc);
   const children = fold.steps.map((s, i) => {
     let node = nodes.get(s);
-    if (!node) nodes.set(s, (node = stepToTree(s, i, entry, context)));
+    if (!node) nodes.set(s, (node = stepToTree(saidByPerson(s), i, entry, context)));
     return node;
   });
   return (log.tree = { ...(headerOf(entry) as TrajectoryNode), totals: totalsOf(doc), children });
@@ -100,6 +114,7 @@ export default function AgentTranscript({ id }: { id: string }) {
         }
         setError(undefined);
         const log = fold.current();
+        noteLines(id, log?.lines ?? []);
         setTree((log && treeOf(log)) ?? null);
       } catch (e) {
         if (!dead) setError((e as Error).message);
@@ -133,7 +148,7 @@ export default function AgentTranscript({ id }: { id: string }) {
       }}
     >
       {error && <p className={agentsError} role="alert">{error}</p>}
-      {tree === undefined ? <p className={agentsEmpty}>Reading the agent's log…</p> : tree === null || tree.children.length === 0 ? <p className={agentsEmpty}>Nothing yet: the agent's log comes here as it writes it.</p> : <TrajectoryTranscript tree={tree} />}
+      {tree === undefined ? <p className={agentsEmpty}>Reading the agent's log…</p> : tree === null || tree.children.length === 0 ? <p className={agentsEmpty}>Nothing yet: the agent's log comes here as it writes it.</p> : <TrajectoryTreeTranscript tree={tree} />}
     </div>
   );
 }

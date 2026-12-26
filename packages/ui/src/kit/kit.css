@@ -8,6 +8,8 @@
 @import "./shared.css";
 @import "./toasts.css";
 @import "./motion.css";
+@import "./shimmer-text.css";
+@import "./like-button.css";
 @import "./chart.css";
 @import "./panels.css";
 @import "./pieces.css";
@@ -741,6 +743,9 @@ button.field:is(:hover, :focus-visible, [data-open]) {
   padding: 0 14px 0 12px;
   white-space: nowrap;
 }
+.bar-side > .pill.is-words {
+  flex: 0 1 auto;
+}
 .bar-side:first-child:has(> .is-words) {
   flex: 0 1 auto;
   min-width: 0;
@@ -749,6 +754,9 @@ button.field:is(:hover, :focus-visible, [data-open]) {
 .is-words > span {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.pill.is-words > svg {
+  flex: none;
 }
 
 /* Things in a list, on the page: 6px in, so a row's corner is its own less that. */
@@ -767,7 +775,7 @@ button.field:is(:hover, :focus-visible, [data-open]) {
   bottom: 8px;
   display: flex;
   flex-direction: column;
-  width: 296px;
+  width: var(--panel-width, 296px);
   border-radius: 16px;
   outline: none;
   background: var(--surface);
@@ -779,6 +787,16 @@ button.field:is(:hover, :focus-visible, [data-open]) {
 @keyframes panel {
   from {
     translate: calc(100% + 8px) 0;
+  }
+}
+.panel.is-left {
+  right: auto;
+  left: 8px;
+  animation-name: panel-left;
+}
+@keyframes panel-left {
+  from {
+    translate: calc(-100% - 8px) 0;
   }
 }
 .panel.is-sheet {
@@ -828,7 +846,7 @@ button.field:is(:hover, :focus-visible, [data-open]) {
   display: flex;
   flex-direction: column;
   gap: 32px;
-  width: 264px;
+  width: calc(var(--panel-width, 296px) - 32px);
 }
 .is-sheet > .panel-body {
   padding: 4px 16px 24px;

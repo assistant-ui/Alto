@@ -7,23 +7,43 @@
  *   - What is signed: one line of JSON, `["appos-cli-release/1", name, version, stamp, build, sha256]`: the package's
  *     name, version and build stamp (null when it has none), the release's build number (its commit's time, as the deploy
  *     runner that made it sets it: one per release, counting up) and the SHA-256 of the .tgz's exact bytes. Ed25519.
- *   - A new key: add it here, ship a CLI with both, then sign with the new one. A key is dropped only once no CLI that
- *     still needs it is out.
+ *   - One key is pinned so far: the one the deploy signs with. There is room for a backup, kept offline, that signs
+ *     nothing until the first is lost or leaked: an installed CLI takes a release either one signed, so it can still be
+ *     moved to a CLI with other keys. Making it, and replacing the first key with it: docs/release-keys.md.
  */
 import { createHash, createPublicKey, sign, verify, type KeyObject } from "node:crypto";
 
 /**
- * The release keys this CLI trusts: Ed25519 public keys, base64 of their SPKI DER (`openssl pkey -pubout -outform DER
- * | base64`). Each one's fingerprint, the SHA-256 of those bytes, is beside it.
- *
- * A CLI from before a key was pinned here trusts none, so it never updates itself (`alto update` says why): it is
- * installed again with the site's install line.
+ * The key the deploy signs with (ALTO_CLI_RELEASE_KEY), made Nov 28, 2026: an Ed25519 public key, base64 of its SPKI DER.
+ * Fingerprint, the SHA-256 of those bytes: e231d773a7da9e4741dace4793c4fb4ac7c4474891e6d36040b41df806df09a3.
  */
-export const RELEASE_KEYS: readonly string[] = [
-  // ALTO_CLI_RELEASE_KEY, made Nov 28, 2026.
-  // Fingerprint e231d773a7da9e4741dace4793c4fb4ac7c4474891e6d36040b41df806df09a3.
-  "MCowBQYDK2VwAyEAukeRa/6cE7UwdLIupxwQHpZsg6okn9Pu2NbcqYKDscM=",
-];
+const FIRST_KEY = "MCowBQYDK2VwAyEAukeRa/6cE7UwdLIupxwQHpZsg6okn9Pu2NbcqYKDscM=";
+
+/**
+ * The backup key's public half, in the same form, with its fingerprint in this comment. Its private half is offline, in
+ * 1Password. Not made yet: undefined, never a stand-in, since a stand-in is a key somebody may be able to sign for.
+ */
+const BACKUP_KEY: string | undefined = undefined;
+
+/** What every key here begins with: SPKI DER's 12 bytes that say Ed25519, before the key's own 32. */
+const ED25519_SPKI = "302a300506032b6570032100";
+
+/** The keys among `keys`, or why they aren't what this CLI may pin: each is an Ed25519 public key, written exactly as releaseKeyOf writes it, once. */
+export function pinned(...keys: (string | undefined)[]): string[] {
+  const set = keys.filter((k) => k !== undefined);
+  for (const key of set) {
+    const der = Buffer.from(key, "base64");
+    if (der.length !== 44 || !der.toString("hex").startsWith(ED25519_SPKI) || der.toString("base64") !== key) throw new Error(`Not an Ed25519 public key as release.ts pins one: ${JSON.stringify(key.slice(0, 80))}`);
+  }
+  if (new Set(set).size !== set.length) throw new Error("The same release key is pinned twice: the backup must be a key of its own.");
+  return set;
+}
+
+/**
+ * The release keys this CLI trusts. A CLI from before a key was pinned here trusts none, so it never updates itself
+ * (`alto update` says why): it is installed again with the site's install line.
+ */
+export const RELEASE_KEYS: readonly string[] = [FIRST_KEY, BACKUP_KEY].filter((k) => k !== undefined);
 
 /** The domain of a release signature: never a Board CLI release's (`board-cli-release/2`), nor anything else signed. */
 const RELEASE_DOMAIN = "appos-cli-release/1";

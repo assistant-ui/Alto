@@ -84,7 +84,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { asText, formatSize, imageType } from "./content";
 import { DiffRows, LineCounts } from "alto-ui/diff";
-import { composing } from "alto-ui/keys";
+import { commitFirst, composing, escapes } from "alto-ui/keys";
 import { openAtFirst } from "alto-ui/diff-counts";
 import { fileDiff } from "./file-diff";
 import type { RepoFs } from "./fs";
@@ -766,7 +766,7 @@ function BranchPicker() {
             value={q}
             className="h-control"
             onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && !composing(e) && list[0] && choose(list[0])}
+            onKeyDown={(e) => e.key === "Enter" && !composing(e) && !commitFirst(e) && list[0] && choose(list[0])}
           />
         </div>
         <div className="max-h-72 overflow-y-auto">
@@ -1256,10 +1256,10 @@ function About({ readmePath }: { readmePath?: string }) {
               defaultValue={desc}
               onKeyDown={(e) => {
                 if (composing(e)) return;
-                if (e.key === "Enter" && !e.shiftKey) {
+                if (e.key === "Enter" && !e.shiftKey && !commitFirst(e)) {
                   e.preventDefault();
                   e.currentTarget.form?.requestSubmit();
-                } else if (e.key === "Escape") void go(() => (editingDescription = false));
+                } else if (escapes(e)) void go(() => (editingDescription = false));
               }}
             />
             <span className="flex justify-end gap-1.5">
@@ -2236,7 +2236,7 @@ function CommitBar({ items }: { items: { path: string; status: Status }[] }) {
   const run = () => void commit(asking ? { name: name.current!, email: email.current! } : undefined);
   const enter = (e: React.KeyboardEvent) => {
     // Enter while an input method composes is its own.
-    if (e.key === "Enter" && !composing(e)) {
+    if (e.key === "Enter" && !composing(e) && !commitFirst(e)) {
       e.preventDefault();
       run();
     }

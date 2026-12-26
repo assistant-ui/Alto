@@ -21,23 +21,6 @@
   gap: 6px;
   min-width: 0;
 }
-.inbox-bar > .bar-side:first-child {
-  flex: 0 1 auto;
-  min-width: 0;
-}
-.inbox-bar > .bar-side:last-child {
-  flex: none;
-}
-/* The thread's name gives way first: it ends in an ellipsis before it meets its session. */
-.inbox-bar .pill.is-words {
-  min-width: 0;
-  max-width: 100%;
-}
-.inbox-bar .pill.is-words > span:not(.inbox-dot) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 /* On a phone the session keeps its dot and drops its words. */
 @media (max-width: 720px) {
   .inbox-session > span:not(.inbox-dot) {
@@ -48,7 +31,7 @@
   }
 }
 
-/* A session's dot: gray until known or while it waits, navy while it works, red when it failed, faint once ended. */
+/* A session's dot: gray until known or while it waits, faint while its computer is offline, navy while it works, red when it failed, faint too once ended. */
 .inbox-dot {
   flex: none;
   width: 8px;
@@ -57,6 +40,7 @@
   background: var(--ink-3);
 }
 .inbox-dot:not([data-state]),
+.inbox-dot[data-state="offline"],
 .inbox-dot[data-state="ended"] {
   background: var(--ink-4);
 }

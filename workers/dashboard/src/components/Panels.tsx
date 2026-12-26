@@ -6,6 +6,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { Group, Panel, Separator, usePanelRef, type Layout, type LayoutChangedMeta } from "react-resizable-panels";
 import { IconButton } from "./Button";
+import { besideDialog } from "../lib/beside-dialog";
 import { useKept } from "../lib/use-kept";
 import { IconSwap, type IconName } from "./Icon";
 import { panelHandle, panelTitle } from "./looks";
@@ -190,12 +191,7 @@ export function PanelSheet({ side, label, header, close, open, onClose, children
       className={`panel-sheet fixed top-0 right-auto bottom-0 left-0 w-[min(18rem,100vw_-_48px)] h-full max-w-none max-h-none m-0 pt-[var(--safe-top)] px-0 pb-[var(--safe-bottom)] border-0 bg-background text-foreground flex-col [transform:translateX(-100%)] [transition:transform_200ms_cubic-bezier(0.4,0,0.2,1),overlay_200ms_allow-discrete,display_200ms_allow-discrete] open:flex open:[transform:none] backdrop:bg-scrim backdrop:opacity-0 backdrop:[transition:opacity_200ms_ease-in-out,overlay_200ms_allow-discrete,display_200ms_allow-discrete] open:backdrop:opacity-100 starting:open:[transform:translateX(-100%)] starting:open:backdrop:opacity-0 motion-reduce:[transition:none]! [&.panel-sheet]:motion-reduce:backdrop:[transition:none]! ${side === "right" ? "panel-sheet-right [&.panel-sheet-right]:top-0 [&.panel-sheet-right]:right-0 [&.panel-sheet-right]:bottom-0 [&.panel-sheet-right]:left-auto [&.panel-sheet-right]:w-[min(26rem,100vw_-_48px)] [&.panel-sheet-right]:[transform:translateX(100%)] [&.panel-sheet-right]:open:[transform:none] [&.panel-sheet-right]:starting:open:[transform:translateX(100%)]" : "panel-sheet-left"}`}
       aria-label={label}
       onClose={onClose}
-      onClick={(e) => {
-        // The backdrop's presses target the dialog.
-        if (e.target !== e.currentTarget) return;
-        const { left, right } = e.currentTarget.getBoundingClientRect();
-        if (e.clientX < left || e.clientX > right) onClose();
-      }}
+      onClick={(e) => besideDialog(e) && onClose()}
     >
       {shown && (
         <>
@@ -228,7 +224,7 @@ function useSnapAnimation(skip: RefObject<boolean>) {
       const panel = el.querySelector<HTMLElement>(`:scope > [id="${id}"]`);
       if (!panel || previous[id] === undefined) continue;
       panel.getAnimations().forEach((animation) => animation.cancel());
-      panel.animate([{ flexGrow: previous[id] }, { flexGrow: layout[id] }], { duration: DURATION, easing: EASE_MOVE });
+      panel.animate([{ flexGrow: previous[id] / 100 }, { flexGrow: layout[id] / 100 }], { duration: DURATION, easing: EASE_MOVE });
     }
   };
 
@@ -282,7 +278,8 @@ export function Split({ id, side, at = "left", size, open, onOpenChange, childre
       }}
     >
       {at === "left" && pane}
-      <Panel id={`${id}-main`} className={panelLook} style={{ overflow: "hidden" }}>
+      {/* While `side` is open the window's edge there is its own, and so is that edge's safe area. */}
+      <Panel id={`${id}-main`} className={panelLook} style={{ overflow: "hidden", ...(open && { [`--safe-${at}`]: "0px" }) }}>
         {children}
       </Panel>
       {at === "right" && pane}

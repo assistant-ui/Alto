@@ -1,5 +1,5 @@
 diff --git a/src/vs/workbench/api/browser/mainThreadClipboard.ts b/src/vs/workbench/api/browser/mainThreadClipboard.ts
-index 84946f0..a00b2fd 100644
+index 84946f0b..a00b2fd0 100644
 --- a/src/vs/workbench/api/browser/mainThreadClipboard.ts
 +++ b/src/vs/workbench/api/browser/mainThreadClipboard.ts
 @@ -21,10 +21,11 @@ export class MainThreadClipboard implements MainThreadClipboardShape {
@@ -17,10 +17,10 @@ index 84946f0..a00b2fd 100644
  
  	$writeText(value: string): Promise<void> {
 diff --git a/src/vs/workbench/api/browser/mainThreadDocumentsAndEditors.ts b/src/vs/workbench/api/browser/mainThreadDocumentsAndEditors.ts
-index 17e82f2..daa39dd 100644
+index f44ce93f..c9304aec 100644
 --- a/src/vs/workbench/api/browser/mainThreadDocumentsAndEditors.ts
 +++ b/src/vs/workbench/api/browser/mainThreadDocumentsAndEditors.ts
-@@ -26,7 +26,6 @@ import { ITextFileService } from '../../services/textfile/common/textfiles.js';
+@@ -27,7 +27,6 @@ import { IFilesConfigurationService } from '../../services/filesConfiguration/co
  import { IWorkbenchEnvironmentService } from '../../services/environment/common/environmentService.js';
  import { IWorkingCopyFileService } from '../../services/workingCopy/common/workingCopyFileService.js';
  import { IUriIdentityService } from '../../../platform/uriIdentity/common/uriIdentity.js';
@@ -28,15 +28,15 @@ index 17e82f2..daa39dd 100644
  import { IPathService } from '../../services/path/common/pathService.js';
  import { diffSets, diffMaps } from '../../../base/common/collections.js';
  import { IPaneCompositePartService } from '../../services/panecomposite/browser/panecomposite.js';
-@@ -327,7 +326,6 @@ export class MainThreadDocumentsAndEditors extends Disposable implements IMainTh
+@@ -328,7 +327,6 @@ export class MainThreadDocumentsAndEditors extends Disposable implements IMainTh
  		@IWorkbenchEnvironmentService environmentService: IWorkbenchEnvironmentService,
  		@IWorkingCopyFileService workingCopyFileService: IWorkingCopyFileService,
  		@IUriIdentityService uriIdentityService: IUriIdentityService,
 -		@IClipboardService private readonly _clipboardService: IClipboardService,
  		@IPathService pathService: IPathService,
  		@IConfigurationService configurationService: IConfigurationService,
- 		@IQuickDiffModelService quickDiffModelService: IQuickDiffModelService
-@@ -356,7 +354,7 @@ export class MainThreadDocumentsAndEditors extends Disposable implements IMainTh
+ 		@IQuickDiffModelService quickDiffModelService: IQuickDiffModelService,
+@@ -358,7 +356,7 @@ export class MainThreadDocumentsAndEditors extends Disposable implements IMainTh
  		// added editors
  		for (const apiEditor of delta.addedEditors) {
  			const mainThreadEditor = new MainThreadTextEditor(apiEditor.id, apiEditor.editor.getModel(),
@@ -46,7 +46,7 @@ index 17e82f2..daa39dd 100644
  			this._textEditors.set(apiEditor.id, mainThreadEditor);
  			addedEditors.push(mainThreadEditor);
 diff --git a/src/vs/workbench/api/browser/mainThreadEditor.ts b/src/vs/workbench/api/browser/mainThreadEditor.ts
-index 03dfacf..05bbe98 100644
+index 03dfacf0..05bbe982 100644
 --- a/src/vs/workbench/api/browser/mainThreadEditor.ts
 +++ b/src/vs/workbench/api/browser/mainThreadEditor.ts
 @@ -17,9 +17,6 @@ import { SnippetController2 } from '../../../editor/contrib/snippet/browser/snip
@@ -113,10 +113,10 @@ index 03dfacf..05bbe98 100644
  
  		return true;
 diff --git a/src/vs/workbench/api/test/browser/mainThreadDocumentsAndEditors.test.ts b/src/vs/workbench/api/test/browser/mainThreadDocumentsAndEditors.test.ts
-index 38c0444..0054bf0 100644
+index 83c5d8fe..92d28b12 100644
 --- a/src/vs/workbench/api/test/browser/mainThreadDocumentsAndEditors.test.ts
 +++ b/src/vs/workbench/api/test/browser/mainThreadDocumentsAndEditors.test.ts
-@@ -25,7 +25,6 @@ import { TestDialogService } from '../../../../platform/dialogs/test/common/test
+@@ -26,7 +26,6 @@ import { TestDialogService } from '../../../../platform/dialogs/test/common/test
  import { TestNotificationService } from '../../../../platform/notification/test/common/testNotificationService.js';
  import { TestTextResourcePropertiesService, TestWorkingCopyFileService } from '../../../test/common/workbenchTestServices.js';
  import { UriIdentityService } from '../../../../platform/uriIdentity/common/uriIdentityService.js';
@@ -124,7 +124,7 @@ index 38c0444..0054bf0 100644
  import { IPaneCompositePartService } from '../../../services/panecomposite/browser/panecomposite.js';
  import { TextModel } from '../../../../editor/common/model/textModel.js';
  import { DisposableStore, toDisposable } from '../../../../base/common/lifecycle.js';
-@@ -132,11 +131,6 @@ suite('MainThreadDocumentsAndEditors', () => {
+@@ -150,11 +149,6 @@ suite('MainThreadDocumentsAndEditors', () => {
  			TestEnvironmentService,
  			new TestWorkingCopyFileService(),
  			new UriIdentityService(fileService),

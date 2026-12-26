@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/join.ts at 97f774fcbfadc363c1ca5bfca78eac7608db4103: change it there, then pnpm -C packages/cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/join.ts at 46e5a595c0d3a053e316c5e72028081c5f8698a0: change it there, then pnpm -C packages/cli sync:board.
 /**
  * A session with the board plugin is dormant until it joins (AUI-489; Simon: "install the plugin but have sessions be
  * dormant unless some sort of activation command runs"). With the plugin on for every session (scripts/install.sh turns
@@ -73,7 +73,7 @@ const pluginFile = (session: string) => join(configDir(), "plugins", `${safe(ses
 /**
  * A session the Board CLI runs, which the Alto CLI leaves alone so no session registers twice or runs two streams: a
  * named agent's (BOARD_AGENT or BOARD_JOIN=on, or a folder a standing agent registered in), which stays on the Board CLI until named
- * agents come to alto (assistant-ui/alto packages/cli, section 4), and one the Board CLI's `board agent` started (BOARD_LAUNCH
+ * agents come to alto (assistant-ui/alto packages/cli), and one the Board CLI's `board agent` started (BOARD_LAUNCH
  * without ALTO_LAUNCH, which `alto agent` sets beside it, agent.ts).
  */
 export const boardCliSession = (env: NodeJS.ProcessEnv, cwd: string) => !!env.BOARD_AGENT || env.BOARD_JOIN === "on" || (!!env.BOARD_LAUNCH && env.ALTO_LAUNCH !== "1") || !!namedFor(cwd);

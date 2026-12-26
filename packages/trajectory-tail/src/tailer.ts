@@ -1,6 +1,7 @@
 // The tailer: sends a session's files to a trace host (host.ts) as they grow, read-only, from where the host is. It
 // opens each file for reading only (no lock: the agent keeps writing it), reads with a position (pread) from the
-// offset the host acked, and starts over if the file shrinks, is replaced or the host asks (409).
+// offset the host acked, and starts over if the file shrinks, is replaced, changes just before that offset or the
+// host asks (409).
 //
 //   a log (.jsonl)            its new bytes up to the last complete line, at most CHUNK_MAX at a time (a line longer
 //                             than that goes whole); Offset and Prefix-Digest (sha256 of the PREFIX bytes before it)
@@ -10,7 +11,7 @@
 // At most one chunk per file is in flight, and PARALLEL over all: bytes written meanwhile go in the next one, so a
 // slow host gets fewer, bigger chunks. A file whose send failed waits before it tries again (BACKOFF, doubling). fs.watch tells it a file changed; a look every LOOK_MS catches what the watch misses and new files.
 import { closeSync, fstatSync, openSync, readSync, readdirSync, statSync, watch, type FSWatcher } from "node:fs";
-import { join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import type { Part } from "./agents.ts";
 import { PREFIX, prefixDigest } from "./ingest.ts";
 
@@ -37,11 +38,24 @@ export interface TailerOptions {
   fetch?: (input: string, init?: RequestInit) => Promise<Response>;
 }
 
+interface LogPrefix {
+  at: number;
+  /** Digest of up to PREFIX bytes just before the acknowledged offset. */
+  digest: string;
+  /** How far we looked for a newline, including any unfinished line. */
+  through: number;
+  mtimeNs: bigint;
+  ctimeNs: bigint;
+}
+
 interface Sending {
   /** What the host holds (undefined: not asked yet). */
   acked?: number;
   /** The last log opened at this path, even if it had no new lines. */
   logId?: { dev: bigint; ino: bigint };
+  /** A log's size at the last look. */
+  size?: number;
+  prefix?: LogPrefix;
   restart?: boolean;
   busy: boolean;
   again: boolean;
@@ -108,33 +122,60 @@ export function tail(options: TailerOptions): { close(): void } {
     });
     while (!closed) {
       const fd = openSync(abs, "r");
+      let at = s.acked!;
       let chunk: Buffer<ArrayBuffer>;
-      let prefix: Buffer;
+      let digest: string;
+      let next: LogPrefix;
       try {
-        const { dev, ino, size: bytes } = fstatSync(fd, { bigint: true });
+        const { dev, ino, size: bytes, mtimeNs, ctimeNs } = fstatSync(fd, { bigint: true });
         const size = Number(bytes);
         const replaced = s.logId && (s.logId.dev !== dev || s.logId.ino !== ino);
         if (!s.logId || replaced) s.logId = { dev, ino };
-        // Remember the restart even if the log grows back while we wait for a complete line or retry.
-        if (replaced || size < s.acked!) s.restart = true;
-        if (s.restart) s.acked = 0;
-        if (size === s.acked) return;
-        let length = Math.min(CHUNK_MAX, size - s.acked!);
-        chunk = readAt(fd, s.acked!, length);
+        // Keep the restart even if the log grows back before we retry a failed send.
+        // During a replay the host's offset trails what it holds, so the size at the last look counts too.
+        if (replaced || size < Math.max(at, s.size ?? 0)) s.restart = true;
+        s.size = size;
+        if (s.restart) at = 0;
+        const last = !s.restart && s.prefix?.at === at ? s.prefix : undefined;
+        if (last?.through === size && last.mtimeNs === mtimeNs && last.ctimeNs === ctimeNs) return;
+
+        // Even at EOF or with only a partial line, a rewrite can change what the host holds.
+        const prefix = readAt(fd, Math.max(0, at - PREFIX), Math.min(PREFIX, at));
+        digest = prefixDigest(prefix);
+        if (last && digest !== last.digest) {
+          s.restart = true;
+          continue;
+        }
+        let length = Math.min(CHUNK_MAX, size - at);
+        chunk = readAt(fd, at, length);
         let end = chunk.lastIndexOf(0x0a) + 1;
         // A line longer than CHUNK_MAX goes whole, once it's complete.
-        while (end === 0 && s.acked! + length < size) {
-          length = Math.min(length * 2, size - s.acked!);
-          chunk = readAt(fd, s.acked!, length);
+        while (end === 0 && at + length < size) {
+          length = Math.min(length * 2, size - at);
+          chunk = readAt(fd, at, length);
           end = chunk.lastIndexOf(0x0a) + 1;
         }
-        if (end === 0) return;
+        const checked = { through: at + chunk.length, mtimeNs, ctimeNs };
+        // An empty restart clears the old transcript before the first new line is complete.
+        if (end === 0 && !s.restart) {
+          s.prefix = { at, digest, ...checked };
+          return;
+        }
         chunk = chunk.subarray(0, end);
-        prefix = readAt(fd, Math.max(0, s.acked! - PREFIX), Math.min(PREFIX, s.acked!));
+        // Use the bytes we send. The file can change while the host answers.
+        const tail =
+          end >= PREFIX
+            ? chunk.subarray(-PREFIX)
+            : Buffer.concat([prefix.subarray(end - PREFIX), chunk]);
+        next = { at: at + end, digest: prefixDigest(tail), ...checked };
       } finally {
         closeSync(fd);
       }
-      s.acked = await post(path, s.acked!, chunk, { "prefix-digest": prefixDigest(prefix), ...(s.restart && { restart: "1" }) });
+      s.acked = await post(path, at, chunk, {
+        "prefix-digest": digest,
+        ...(s.restart && { restart: "1" }),
+      });
+      s.prefix = s.acked === next.at ? next : undefined;
       // A replay request also means the host took the restart. Sending it again would reset the fold.
       s.restart = false;
     }
@@ -218,11 +259,16 @@ export function tail(options: TailerOptions): { close(): void } {
 
   look();
   const timer = setInterval(look, LOOK_MS);
+  const logName = basename(log);
   for (const target of [log, ...parts.map((p) => p.dir)]) {
+    // Watch the parent so an atomic replacement doesn't leave us watching the old inode.
+    const isLog = target === log;
+    const dir = isLog ? dirname(log) : target;
     try {
-      const watcher = watch(target, { recursive: target !== log }, (_, name) => {
-        if (target === log) send(log);
-        else if (name && /\.(jsonl|txt|json)$/.test(name)) look();
+      const watcher = watch(dir, { recursive: !isLog }, (_, name) => {
+        if (isLog) {
+          if (!name || name === logName) send(log);
+        } else if (name && /\.(jsonl|txt|json)$/.test(name)) look();
       });
       watchers.add(watcher);
       watcher.on("error", () => {

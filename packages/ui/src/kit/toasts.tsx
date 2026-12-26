@@ -12,8 +12,10 @@ export type Connection = { reconnect: () => void } & ({ degraded: false } | { de
 /** `detail`, `media`: a toast as a card, for one the person acts on: what happened over what it is about, a picture where one says something, and `action`, the way on. Its Dismiss is on its corner. Any toast goes with a swipe up, but one that is `busy` with an `action`: closing it would hide the action while the work goes on, so it stays till that is over, with no Dismiss. */
 export type Toast = { id: number; text: string; problem?: boolean; busy?: boolean; action?: { label: string; run: () => void }; detail?: string; media?: ReactNode };
 const stays = (t: Toast) => !!t.busy && !!t.action;
+/** No toasts, as one list: a new one at every render would read as a change each time. */
+const NONE: Toast[] = [];
 /** What went wrong, or is going on, and that the page is offline: at the top, over every popup and dialog. `at`: the middle of what they are about, from the left; `top`: how far down (the kit's, under its bars, unless given). No `connection`: no offline toast (a page with no file). */
-export function Toasts({ connection, canEdit = true, toasts = [], at = "50%", top, onClose }: { connection?: Connection; canEdit?: boolean; toasts?: Toast[]; at?: number | string; top?: number | string; onClose?: (id: number) => void }) {
+export function Toasts({ connection, canEdit = true, toasts = NONE, at = "50%", top, onClose }: { connection?: Connection; canEdit?: boolean; toasts?: Toast[]; at?: number | string; top?: number | string; onClose?: (id: number) => void }) {
   const stopped = !!connection?.degraded && connection.status === "stopped";
   const node = useRef<HTMLDivElement>(null);
   // A toast that is closed stays a moment, where it was, to fade out.

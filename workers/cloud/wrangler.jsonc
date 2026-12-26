@@ -55,17 +55,21 @@
     // An app origin reaches AppEntry only with its own DBAT token (workers/dashboard/app-direct.ts).
     // The first is the address the cloud writes into the URLs it makes (files' addresses, webhooks, CLI URLs, Mint's
     // DIDs, apps' sign-in redirect URIs at providers): it stays the workers.dev one, which serves forever. alto-os.com
-    // is the same shell on the same Worker.
+    // is the same shell on the same Worker. Their store-only app folders are read through STORE_FILES, never publicly.
     "ALTO_SHELL_ORIGINS": "https://appos.assistant-ui.workers.dev https://alto-os.com",
-    // Store-only app folders, read through STORE_FILES, never publicly: on appos, which store builds name as their feed.
-    "ALTO_STORE_ORIGIN": "https://appos.assistant-ui.workers.dev",
     // Mint (workers/cloud/mint.ts): the one app that may call it from a LiveWorker. Its files and DIDs are on the
     // first shell origin.
-    "MINT_APP": "did:web:appos.assistant-ui.workers.dev:apps:mint"
+    "MINT_APP": "did:web:appos.assistant-ui.workers.dev:apps:mint",
+    // Alto's Discord application (discord.ts), which nothing else uses.
+    "ALTO_DISCORD_CLIENT_ID": "1585694217852952608",
+    // Who may connect a computer (agentbase.ts mayAddHost): accounts' ids with spaces between, "*" for everyone. Simon alone
+    // until messages to running agents are signed (AUI-1156).
+    "ALTO_HOST_OWNERS": "user_31w07xSNqIuxsgMVHRXsWLrb87m"
   },
   // Web push (push.ts) signs with ALTO_VAPID_KEY (APPOS_VAPID_KEY until that is set), a secret: node scripts/vapid-key.mjs makes one and says how to set it.
   // Without it, notices stay in the Inbox and nothing is pushed.
-  // The beta gate's Discord (discord.ts): DISCORD_CLIENT_SECRET (the "nom" application's) and DISCORD_BOT_TOKEN, secrets.
+  // The Discord gate (discord.ts): ALTO_DISCORD_CLIENT_SECRET and ALTO_DISCORD_BOT_TOKEN, secrets of the Discord application
+  // ALTO_DISCORD_CLIENT_ID names.
   // The cleanup, hourly (worker.ts scheduled).
   "triggers": { "crons": ["23 * * * *"] },
   // Store-only app folders (feeds, bundles) are read through the dashboard's StoreFiles entrypoint.

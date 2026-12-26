@@ -1,4 +1,5 @@
 import * as React from "react"
+import { createPortal } from "react-dom"
 import { MENU_MOTION } from "./classes"
 import { cn } from "./cn"
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui"
@@ -61,20 +62,43 @@ function DropdownMenuTrigger({
   )
 }
 
+/**
+ * In the trigger's place, for a menu that something else opens: it hangs `at` an element, such as a button that only
+ * says to open it, or at a point, such as a right-click's. The menu's code can load once the first one opens, as
+ * nothing of it is on the page before. Name the menu with an aria-label, and give the focus back in onCloseAutoFocus.
+ */
+function DropdownMenuAnchor({ at }: { at: Element | { x: number; y: number } }) {
+  const [box] = React.useState(() => (at instanceof Element ? at.getBoundingClientRect() : { left: at.x, top: at.y, width: 0, height: 0 }))
+  return createPortal(
+    <DropdownMenuPrimitive.Trigger asChild>
+      <span aria-hidden tabIndex={-1} style={{ position: "fixed", left: box.left, top: box.top, width: box.width, height: box.height, visibility: "hidden", pointerEvents: "none" }} />
+    </DropdownMenuPrimitive.Trigger>,
+    document.body
+  )
+}
+
 /** A checkbox or radio row: room on the right for its mark. */
 const CHOICE_ROW = "relative flex cursor-default items-center gap-1.5 min-h-item rounded-control py-1 pr-8 pl-1.5 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground focus:[&_svg]:text-accent-foreground focus:[&_.text-muted-foreground]:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
 
-/** `still`: it opens and closes at once, with no motion (a menu on the board, which stays still). */
+/** Where the menu is drawn, for its submenus: the page's end, unless it was given a `container`. */
+const Container = React.createContext<HTMLElement | null | undefined>(undefined)
+
+/**
+ * `still`: it opens and closes at once, with no motion (a menu on the board, which stays still). `container`: where it
+ * is drawn, for a menu in an open <dialog>, which is over everything outside it.
+ */
 function DropdownMenuContent({
   className,
   align = "start",
   sideOffset = 4,
   collisionPadding = 8,
   still,
+  container,
+  children,
   ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.Content> & { still?: boolean }) {
+}: React.ComponentProps<typeof DropdownMenuPrimitive.Content> & { still?: boolean; container?: HTMLElement | null }) {
   return (
-    <DropdownMenuPrimitive.Portal>
+    <DropdownMenuPrimitive.Portal container={container}>
       <DropdownMenuPrimitive.Content
         data-slot="dropdown-menu-content"
         sideOffset={sideOffset}
@@ -82,7 +106,9 @@ function DropdownMenuContent({
         align={align}
         className={cn("z-50 max-h-(--radix-dropdown-menu-content-available-height) w-(--radix-dropdown-menu-trigger-width) min-w-32 has-[[data-inline]]:w-auto has-[[data-inline]]:max-w-[calc(100vw-1rem)] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-surface bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 data-[state=closed]:overflow-hidden", !still && MENU_MOTION, className )}
         {...props}
-      />
+      >
+        <Container.Provider value={container}>{children}</Container.Provider>
+      </DropdownMenuPrimitive.Content>
     </DropdownMenuPrimitive.Portal>
   )
 }
@@ -294,6 +320,7 @@ function DropdownMenuSubContent({
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.SubContent>) {
   const inline = React.useContext(InlineSub)
+  const container = React.useContext(Container)
   const ref = React.useRef<HTMLDivElement>(null)
   React.useEffect(() => {
     if (inline?.open) ref.current?.scrollIntoView?.({ block: "nearest" })
@@ -312,20 +339,24 @@ function DropdownMenuSubContent({
       </DropdownMenuPrimitive.Group>
     )
   }
+  // Beside the menu, not in it: a menu that scrolls, or is glass (a backdrop-filter), would cut it off at its edge.
   return (
-    <DropdownMenuPrimitive.SubContent
-      data-slot="dropdown-menu-sub-content"
-      className={cn("z-50 min-w-[96px] origin-(--radix-dropdown-menu-content-transform-origin) overflow-hidden rounded-surface bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-foreground/10", MENU_MOTION, className )}
-      {...props}
-    >
-      {children}
-    </DropdownMenuPrimitive.SubContent>
+    <DropdownMenuPrimitive.Portal container={container}>
+      <DropdownMenuPrimitive.SubContent
+        data-slot="dropdown-menu-sub-content"
+        className={cn("z-50 min-w-[96px] origin-(--radix-dropdown-menu-content-transform-origin) overflow-hidden rounded-surface bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-foreground/10", MENU_MOTION, className )}
+        {...props}
+      >
+        {children}
+      </DropdownMenuPrimitive.SubContent>
+    </DropdownMenuPrimitive.Portal>
   )
 }
 
 export {
   DropdownMenu,
   DropdownMenuTrigger,
+  DropdownMenuAnchor,
   DropdownMenuContent,
   DropdownMenuLabel,
   DropdownMenuItem,

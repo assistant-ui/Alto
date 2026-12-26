@@ -16,7 +16,8 @@
 // Storage. This object began as GithubAccount, so GitHub's rows keep their first names: "token", "who", "policies",
 // "states". Another provider's are "<provider>:token" and so on (#key). Each custom connection is a row of its own,
 // "custom-row:<id>"; their sign-ins in progress, "custom-states". The class is still bound as GithubAccount (workers/cloud/worker.ts).
-import { decide, stricterGrant, type By, type Ledger } from "./decided";
+import { loggedAlarm } from "./alarm-error";
+import { decide, forget, stricterGrant, wakeBy, type By, type Ledger } from "./decided";
 import { DurableObject } from "cloudflare:workers";
 import { aiKeysSecret, keysKey, openKey, sealKey } from "./ai-keys";
 import {
@@ -25,6 +26,7 @@ import {
   asRefused,
   customRefusal,
   grantedScopes,
+  textAnswer,
   type ConnectionInfo,
   type ConnectionResult,
   type Provider,
@@ -38,11 +40,15 @@ import {
   type CustomSummary,
   type ProviderSummary,
   type SharedSummary,
+  type StreamedResult,
 } from "./connections";
 import { CustomConnections, type CustomInput, type Sealed } from "./custom-connections";
 import { checkEgress } from "./egress";
 import { PROVIDERS, providerOf } from "./providers";
 import type { ConnectionsInfo } from "../dashboard/src/lib/swbn/manifest";
+
+/** How long a provider gets to end a sign-in the person disconnects. */
+const END_MS = 10_000;
 
 interface ConnectionsEnv {
   ALTO_AI_KEYS_SECRET?: string;
@@ -85,6 +91,12 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
     return this.ctx.storage.kv;
   }
 
+  /** Deletes all of it: the account is being deleted (operator.ts). */
+  async wipe(): Promise<void> {
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+  }
+
   #bind(user: string) {
     const had = this.#kv.get<string>("user");
     if (had && had !== user) throw new Error("ConnectionsAccount user mismatch");
@@ -115,6 +127,16 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
   #session(p: Provider): ProviderSession | undefined {
     let s = this.#sessions.get(p.id);
     if (s || !aiKeysSecret(this.env)) return s;
+    s = p.session(this.#store(p), this.env, async (input, init) => {
+      const req = new Request(input, init);
+      return this.#egress(new URL(req.url), { method: req.method, headers: req.headers, body: req.body ? await req.arrayBuffer() : undefined, signal: req.signal });
+    });
+    if (s) this.#sessions.set(p.id, s);
+    return s;
+  }
+
+  /** Its two rows, sealed (#session). */
+  #store(p: Provider): SessionStore {
     const bound = (name: "token" | "states") => (name === "token" ? p.id : `${p.id}:${name}`);
     const store: SessionStore = {
       get: async (name) => {
@@ -122,15 +144,14 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
         if (typeof sealed?.iv !== "string" || typeof sealed.ct !== "string" || !this.#kv.get<string>("user")) return undefined;
         return this.#open(bound(name), sealed);
       },
-      put: async (name, plain) => this.#kv.put(this.#key(p.id, name), await this.#seal(bound(name), plain)),
+      row: (name) => this.#kv.get<Sealed>(this.#key(p.id, name))?.iv,
+      put: async (name, plain, over) => {
+        const sealed = await this.#seal(bound(name), plain);
+        if (over === undefined || store.row(name) === over) this.#kv.put(this.#key(p.id, name), sealed);
+      },
       delete: (name) => void this.#kv.delete(this.#key(p.id, name)),
     };
-    s = p.session(store, this.env, async (input, init) => {
-      const req = new Request(input, init);
-      return this.#egress(new URL(req.url), { method: req.method, headers: req.headers, body: req.body ? await req.arrayBuffer() : undefined, signal: req.signal });
-    });
-    if (s) this.#sessions.set(p.id, s);
-    return s;
+    return store;
   }
 
   /** The sign-in gone: the provider stopped accepting it. Settings shows Connect again. */
@@ -141,6 +162,11 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
 
   #policies(p: Provider) {
     return this.#kv.get<Record<string, ConnectionPolicy>>(this.#key(p.id, "policies")) ?? {};
+  }
+
+  /** The providers a sign-in is kept for, whatever else is: what an account's deletion has to end (operator.ts). */
+  signedIn(): string[] {
+    return Object.values(PROVIDERS).filter((p) => this.#store(p).row("token") !== undefined).map((p) => p.id);
   }
 
   #providerSummary(p: Provider): ProviderSummary {
@@ -213,13 +239,21 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
     }
   }
 
-  /** Disconnects: the provider ends Alto's authorization (best effort), and the token is gone from here either way. */
-  async disconnect(provider: string): Promise<{ revoked: boolean }> {
+  /** Disconnects: the provider ends Alto's authorization (best effort), and the token is gone from here either way. Answers why the provider's part failed, for the log. */
+  async disconnect(provider: string): Promise<string | undefined> {
     const p = providerOf(provider);
-    if (!p) return { revoked: false };
-    const revoked = (await this.#session(p)?.end().catch(() => false)) ?? false;
+    if (!p) return undefined;
+    const signal = AbortSignal.timeout(END_MS);
+    const late = new Promise<string>((ok) => signal.addEventListener("abort", () => ok(`no answer in ${END_MS / 1000} s`)));
+    const session = this.#session(p);
+    const had = this.#store(p).row("token") !== undefined;
+    // Taken and forgotten before the provider is asked, so no call goes out with it and a new sign-in stays.
+    const kept = session && this.#store(p).get("token");
     this.#forget(p);
-    return { revoked };
+    if (!had) return undefined;
+    if (!session) return "Alto can't sign in there now";
+    // The error's name only: its message may quote the token.
+    return Promise.race([session.end(kept!, signal).catch((e) => (e instanceof Error ? e.name : "unknown")), late]);
   }
 
   /**
@@ -232,7 +266,7 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
     const p = providerOf(provider);
     if (!p) return {};
     const all = this.#policies(p);
-    const ledger: Ledger = { at: this.#kv.get<Record<string, number>>(this.#key(p.id, "decided")) ?? {}, by: this.#kv.get<Record<string, By>>(this.#key(p.id, "decided-by")) ?? {} };
+    const ledger = this.#ledger(p.id);
     const out: Record<string, ConnectionPolicy | null> = {};
     for (const [did, policy] of Object.entries(patch)) {
       if (decide(ledger, did, { at, by }, stricterGrant(policy, all[did]))) {
@@ -242,12 +276,35 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
       out[did] = all[did] ?? null;
     }
     this.#kv.put(this.#key(p.id, "policies"), all);
-    this.#kv.put(this.#key(p.id, "decided"), ledger.at);
-    this.#kv.put(this.#key(p.id, "decided-by"), ledger.by);
+    this.#setLedger(p.id, ledger);
+    this.ctx.waitUntil(this.tidy());
     return out;
   }
 
-  async #callProvider(p: Provider, caller: Caller, request: unknown): Promise<ConnectionResult> {
+  #ledger(provider: string): Ledger {
+    return { at: this.#kv.get<Record<string, number>>(this.#key(provider, "decided")) ?? {}, by: this.#kv.get<Record<string, By>>(this.#key(provider, "decided-by")) ?? {} };
+  }
+  #setLedger(provider: string, ledger: Ledger) {
+    this.#kv.put(this.#key(provider, "decided"), ledger.at);
+    this.#kv.put(this.#key(provider, "decided-by"), ledger.by);
+  }
+  /** Drops when and where decisions were made once that is past its use (decided.ts forget). */
+  async tidy(): Promise<void> {
+    const next = Object.keys(PROVIDERS).map((id) => {
+      const ledger = this.#ledger(id);
+      if (!this.#kv.get(this.#key(id, "decided"))) return Infinity;
+      const more = forget(ledger, Date.now()) ?? Infinity;
+      this.#setLedger(id, ledger);
+      return more;
+    });
+    const at = Math.min(...next);
+    await wakeBy(this.ctx.storage, Number.isFinite(at) ? at : undefined);
+  }
+  alarm(): Promise<void> {
+    return loggedAlarm("ConnectionsAccount", () => this.tidy());
+  }
+
+  async #callProvider(p: Provider, caller: Caller, request: unknown): Promise<StreamedResult> {
     const refuse = (code: RefusalCode) => new Refusal(code, p.refusals[code]);
     const session = this.#session(p);
     if (!session) throw refuse("not-configured");
@@ -258,12 +315,15 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
     if (!who || !this.#kv.get(this.#key(p.id, "token"))) throw refuse("not-connected");
     if (!policy) throw refuse("ask");
     if (!policy.allowed) throw refuse("denied");
-    const res = await session.send(p.check(request, grantedScopes(declared, policy.scopes), who)).catch((e) => {
-      // The provider no longer takes the sign-in: it is gone here too, and the user connects again.
-      if (e instanceof Refusal && e.code === "reconnect") this.#forget(p);
+    const req = p.check(request, grantedScopes(declared, policy.scopes), who);
+    const { row } = this.#store(p);
+    const was = row("token");
+    const res = await session.send(req).catch((e) => {
+      // The provider no longer takes the sign-in: it is gone here too, and the user connects again. A newer one stays.
+      if (e instanceof Refusal && e.code === "reconnect" && [was, undefined].includes(row("token"))) this.#forget(p);
       throw e;
     });
-    return { ok: await answerOf(res, p.answerHeader, () => refuse("too-large")) };
+    return { ok: await answerOf(req.method, res, p.answerHeader, () => refuse("too-large")) };
   }
 
   // --- Custom connections (custom-connections.ts)
@@ -297,14 +357,20 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
     return this.#customs.start(input, redirectUri, signIn);
   }
 
-  /** Finishes that sign-in with the code and state the server sent the browser back with: the connection, added. */
+  /** Starts a new sign-in for one of this user's connections of `app`, which finishCustom() puts in the old one's place. */
+  renewCustom(user: string, id: string, app: string, redirectUri: string): Promise<{ url: string } | Refused> {
+    this.#bind(user);
+    return this.#customs.renew(id, app, redirectUri);
+  }
+
+  /** Finishes that sign-in with the code and state the server sent the browser back with: the connection, added or renewed. */
   finishCustom(user: string, code: string, state: string, iss?: string): Promise<CustomSummary | Refused> {
     this.#bind(user);
     return this.#customs.finish(code, state, iss);
   }
 
   /** Removes a custom connection, its credential with it (a sign-in's tokens are ended where they were issued). */
-  removeCustom(id: string, app?: string, liveWorker?: string): Promise<{ removed: boolean; app?: string; liveWorker?: string }> {
+  removeCustom(id: string, app?: string, liveWorker?: string): Promise<{ removed: boolean; app?: string; liveWorker?: string; ended?: boolean }> {
     return this.#customs.remove(id, app, liveWorker);
   }
 
@@ -320,16 +386,15 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
 
   /**
    * One call of an app's through connection `id`: checked against what the app declares and what the user allowed
-   * it, then made with the user's credential. A provider's id is its name ("github").
+   * it, then made with the user's credential. A provider's id is its name ("github"). The answer's body is passed on as
+   * it arrives (textAnswer reads it): this object serves all of the person's apps, and a few large answers collected
+   * here at once would pass its 128 MB and end every call in it. Without `passOn` the body is text: a caller still on
+   * the version before this, for the minutes after a deploy, can't read any other.
    */
-  async call(caller: Caller, id: unknown, request: unknown): Promise<ConnectionResult> {
-    try {
-      const p = typeof id === "string" ? providerOf(id) : undefined;
-      if (p) return await this.#callProvider(p, caller, request);
-    } catch (e) {
-      return asRefused(e);
-    }
-    return this.#customs.call(caller, id, request);
+  async call(caller: Caller, id: unknown, request: unknown, passOn?: true): Promise<StreamedResult | ConnectionResult> {
+    const p = typeof id === "string" ? providerOf(id) : undefined;
+    const r = p ? await this.#callProvider(p, caller, request).catch(asRefused) : await this.#customs.stream(caller, id, request);
+    return passOn ? r : textAnswer(r, p?.refusals);
   }
 
   /**

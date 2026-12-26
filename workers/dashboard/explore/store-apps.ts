@@ -4,10 +4,12 @@
 // bundle. The apps offered to the team alone (TEAM_ONLY_DIRS) are left out. Each app's icon is the store's own (apps/<app>/public/icon.svg, or the store's copy in public/apps/ for an app
 // not in this repository), inlined as a data: URL, so the page keeps no copy of its own and loads none from /apps/.
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { Plugin } from "vite";
 import { searchName } from "../former-names.ts";
 import { TEAM_ONLY_DIRS } from "../team-apps.ts";
+import { STORE_NAME } from "../src/name.ts";
+import { escape, writeWords } from "./words.ts";
 
 const dashboard = join(import.meta.dirname, "..");
 const catalog = join(dashboard, "public/apps/catalog.json");
@@ -44,16 +46,30 @@ const iconFile = (icon: string) => {
   return existsSync(copy) ? copy : join(dashboard, "../../apps", app!, "public", ...rest);
 };
 
-export function storeApps(): Plugin {
+/** `files`: also the list as a file, /explore/list.json, which the Explore app (apps/explore) reads, and as words (words.ts), beside the landing page (its own build). */
+export function storeApps(files = false): Plugin {
+  let all: { name: string; did: string; description: string; icon?: string }[] = [];
+  let out = "";
   return {
     name: "alto-store-apps",
+    configResolved(config) {
+      out = resolve(config.root, config.build.outDir);
+    },
+    generateBundle() {
+      if (files) this.emitFile({ type: "asset", fileName: "explore/list.json", source: JSON.stringify({ apps: all }) });
+    },
+    writeBundle(_, bundle) {
+      if (!files || !bundle["explore/index.html"]) return;
+      const rows = [...all].sort((a, b) => a.name.localeCompare(b.name)).map((a) => `<li><a href="/a/${a.did}">${escape(a.name)}</a>: ${escape(a.description)}</li>`);
+      writeWords(out, "apps", { title: STORE_NAME, article: `<article class="ex-prose"><h1>${STORE_NAME}</h1><ul>${rows.join("")}</ul></article>` });
+    },
     resolveId: (id) => (id === ID ? "\0" + ID : undefined),
     load(id) {
       if (id !== "\0" + ID) return;
       this.addWatchFile(catalog);
       const { apps } = JSON.parse(readFileSync(catalog, "utf8")) as { apps: { id: string; name: string; category: string; description: string; needs?: string; publisher: string; feed: string; icon?: string }[] };
       const listed = apps.filter(({ feed }) => !TEAM_ONLY_DIRS.has(feed.split("/")[0]!)).map(({ id, name, category, description, needs, publisher, feed, icon }) => ({ name, did: id, finds: searchName(name, id), category, description, needs, publisher, apis: apis(feed), icon }));
-      const all = [...listed, ...Object.entries(SOON).map(soon)].map(({ icon, ...app }) => {
+      all = [...listed, ...Object.entries(SOON).map(soon)].map(({ icon, ...app }) => {
         const file = icon && iconFile(icon);
         if (!file || !existsSync(file)) return app;
         this.addWatchFile(file);

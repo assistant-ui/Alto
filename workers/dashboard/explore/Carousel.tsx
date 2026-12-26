@@ -5,10 +5,10 @@ import { IconButton } from "./ds";
 import type { Strings } from "./strings";
 
 /**
- * `label`: its heading; without one, `name` says what it is. `drag`: a mouse drags it as a finger does; off where its
+ * `label`: its heading, by `id`. `drag`: a mouse drags it as a finger does; off where its
  * items hold text to select. `children`: its items, each an <li>.
  */
-export function Carousel({ id, label, name, t, className, drag = true, children }: { id?: string; label?: string; name?: string; t: Strings; className: string; drag?: boolean; children: ReactNode }) {
+export function Carousel({ id, label, t, className, drag = true, children }: { id: string; label: string; t: Strings; className: string; drag?: boolean; children: ReactNode }) {
   const track = useRef<HTMLUListElement>(null);
   const [edge, setEdge] = useState({ start: true, end: true });
   useEffect(() => {
@@ -76,9 +76,9 @@ export function Carousel({ id, label, name, t, className, drag = true, children 
     el.scrollTo({ left: (Math.round(el.scrollLeft / view) + by) * view, behavior: "smooth" });
   }
   return (
-    <section className="ex-explore-section" aria-labelledby={label ? id : undefined} aria-label={label ? undefined : name}>
+    <section className="ex-explore-section" aria-labelledby={id}>
       <div className="ex-explore-sechead">
-        {label ? <h2 id={id}>{label}</h2> : <span />}
+        <h2 id={id}>{label}</h2>
         {edge.start && edge.end ? null : (
           <div className="ex-explore-arrows">
             <IconButton icon="arrow-left-02" label={t.previous} disabled={edge.start} onClick={() => page(-1)} />

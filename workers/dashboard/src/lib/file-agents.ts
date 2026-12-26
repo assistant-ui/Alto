@@ -5,16 +5,19 @@
 // alto.agents.start and attach do.
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { getApp, onAppsChanged, type InstalledApp } from "./apps";
-import { getLiveFile, onLiveFilesChanged } from "./live-files";
+import { getLiveFile, liveFileTitle, onLiveFilesChanged } from "./live-files";
 import { parseLiveWorkerId } from "./live-workers/model";
 import { isBuiltinId } from "./tab-ids";
-import { attachInSession, closeInSession, listHosts, listSessions, onSessionsChanged, setPinned, startOnHost, type AgentbaseHostView, type PlacedSession } from "./agent-sessions";
+import { attachPicked, listSessions, onSessionsChanged, readHosts, setPinned, startOnHost, type AgentbaseHostView, type PlacedSession } from "./agent-sessions";
+import { closeFile, tellLeft } from "./session-pair";
 import { isFile, lastPick, seen, type AgentsFile, type AppAgentSession } from "./agent-start";
 
 /** A tab's file that runs as a LiveWorker (on any host): its app and its LiveWorker. Sessions open only the cloud's (inCloud). */
 export interface TabFile {
   app: InstalledApp;
   lw: string;
+  /** As its tab shows it. */
+  name: string;
 }
 
 /** The file tab `id` runs, as a TabFile; undefined for a built-in tab, a file on this device only or a workspace. */
@@ -23,7 +26,7 @@ async function tabFile(id: string): Promise<TabFile | undefined> {
   const g = await getLiveFile(id);
   if (g?.kind !== "cloud" || !g.actor || g.actors) return undefined;
   const app = await getApp(g.app);
-  return app ? { app, lw: g.actor } : undefined;
+  return app ? { app, lw: g.actor, name: liveFileTitle(g, app) } : undefined;
 }
 
 /** Each tab's file as last read, so a component that reads it next (the tab's menu) has it from its first paint. */
@@ -82,6 +85,7 @@ export const inCloud = (file: TabFile | null): file is TabFile => !!file && pars
 interface Known {
   sessions: PlacedSession[];
   hosts: AgentbaseHostView[];
+  mayAdd?: boolean;
 }
 let known: Known = { sessions: [], hosts: [] };
 /** Whether they were read since the page loaded: the pinned agents read them once at the start. */
@@ -101,8 +105,8 @@ export function refresh(): Promise<void> {
   }
   reading = (async () => {
     try {
-      const [sessions, hosts] = await Promise.all([listSessions(undefined), listHosts()]);
-      known = { sessions, hosts };
+      const [{ sessions }, { hosts, mayAdd }] = await Promise.all([listSessions(), readHosts()]);
+      known = { sessions, hosts, mayAdd };
       read = true;
       for (const l of listeners) l();
     } catch {
@@ -153,15 +157,18 @@ function useKnown(file: TabFile | null): Known {
 
 const asFile = (f: TabFile): AgentsFile => ({ lw: f.lw });
 
-/** What a tab's menu and mark show of its file's agents: the sessions with it open, the others, and the online hosts. */
+/** What a tab's menu and mark show of its file's agents: the sessions with it open, the others, and the person's hosts, online and offline. */
 export interface FileAgents {
   attached: AppAgentSession[];
   others: AppAgentSession[];
   hosts: AgentbaseHostView[];
+  offline: AgentbaseHostView[];
+  /** The person may connect a computer; undefined while unread. */
+  mayAdd: boolean | undefined;
 }
 
 export function useFileAgents(file: TabFile | null): FileAgents | null {
-  const { sessions, hosts } = useKnown(file);
+  const { sessions, hosts, mayAdd } = useKnown(file);
   if (!inCloud(file)) return null;
   const f = asFile(file);
   const has = (s: PlacedSession) => s.files.some((x) => isFile(x, f));
@@ -169,12 +176,14 @@ export function useFileAgents(file: TabFile | null): FileAgents | null {
     attached: sessions.filter(has).map((s) => seen(s, hosts, f)),
     others: sessions.filter((s) => !has(s)).map((s) => seen(s, hosts, f)),
     hosts: hosts.filter((h) => h.online),
+    offline: hosts.filter((h) => !h.online),
+    mayAdd,
   };
 }
 
 /** The file open in session `id` (as editor at most), its agent hearing it too, as alto.agents.attach does. */
 export async function addToSession(file: TabFile, id: string): Promise<void> {
-  await attachInSession(id, { app: file.app.bundleId, lw: file.lw, role: "editor" });
+  await attachPicked(id, { app: file.app.bundleId, lw: file.lw, name: file.name, role: "editor" });
   await refresh();
 }
 
@@ -182,9 +191,9 @@ export async function addToSession(file: TabFile, id: string): Promise<void> {
  * A new session on `host` with the file open, as alto.agents.start makes one, named `name`: in the folder last picked
  * there (the start sheet's), else a new one in the host's folder. Its agent gets no first words; it hears the file.
  */
-export async function startWithFile(file: TabFile, host: string, name: string): Promise<string> {
+export async function startWithFile(file: TabFile, host: string, name: string, asksThere = false): Promise<string> {
   const last = lastPick();
-  const made = await startOnHost({ host, prompt: "", name, ...(last.host === host && last.folder ? { folder: last.folder } : {}), open: { app: file.app.bundleId, lw: file.lw, role: "editor" } });
+  const made = await startOnHost({ host, asksThere, known: known.hosts.find((h) => h.id === host), prompt: "", name, ...(last.host === host && last.folder ? { folder: last.folder } : {}), open: { app: file.app.bundleId, lw: file.lw, name: file.name, role: "editor" } });
   await refresh();
   return made.id;
 }
@@ -222,10 +231,11 @@ export async function pin(id: string, on: boolean): Promise<void> {
   await refresh();
 }
 
-/** The file closed in session `id`, as alto.agents.detach does: nothing else changes there. */
+/** The file closed in session `id`, as alto.agents.detach does; the person is told what is still open on their other server. */
 export async function removeFromSession(file: TabFile, id: string): Promise<void> {
   const f = asFile(file);
   const open = known.sessions.find((s) => s.id === id)?.files.find((x) => isFile(x, f));
-  if (open) await closeInSession(undefined, id, open.alias);
+  const left = open ? (await closeFile(undefined, id, open)).left : [];
   await refresh();
+  tellLeft(left);
 }

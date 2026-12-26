@@ -22,9 +22,15 @@ export { default } from "../packages/sdk/src/index.ts";
  * (alto.newLiveFile()) then opens the stub's LiveWorker as the new file.
  */
 declare const __ALTO_STUB_ACTOR__: boolean;
-/** Whether the app draws its own start page (alto.startPage): it opens on that, with no file, and ?file=<id> is one of its files. */
+/** That LiveWorker's class, the manifest's first (alto.actors); "" without one. */
+declare const __ALTO_STUB_CLASS__: string;
+/**
+ * Whether the app draws its own start page (alto.startPage): it opens on that, with no file, and ?file=<id> is one of
+ * its files. An app without one opens on the stub's LiveWorker, and ?file=<id> is another file of it (one that
+ * alto.liveWorkers.create() or New made), so a page that lists the person's files (alto.files.list()) can open them.
+ */
 declare const __ALTO_STUB_START__: boolean;
-const opened = __ALTO_STUB_START__ ? new URLSearchParams(location.search).get("file") : null;
+const opened = __ALTO_STUB_START__ || __ALTO_STUB_ACTOR__ ? new URLSearchParams(location.search).get("file") : null;
 const localId = new URLSearchParams(location.search).get("local");
 const signedOut = new URLSearchParams(location.search).has("signedout");
 const file: LiveFile = opened
@@ -115,18 +121,28 @@ alto.liveFile = async () => (__ALTO_STUB_START__ && !opened && !localId ? undefi
 alto.files.open = (async () => ({ ids: [file.actor ?? file.id] })) as typeof alto.files.open;
 alto.liveWorkers.open = async (id) => Object.assign(new LiveWorker(id), { roles: [shared ?? ("owner" as const)] });
 alto.markSpace = async () => 0;
-if (__ALTO_STUB_START__) {
-  /** A file of the app in this tab, with the rest of the address (?role) as it is. */
-  const go = (id: string) => {
-    const to = new URL(location.href);
-    to.searchParams.set("file", id);
-    location.assign(to);
-  };
+/** A file of the app in this tab, with the rest of the address (?role) as it is. "stub" is the one an app without a start page opens on. */
+const go = (id: string) => {
+  const to = new URL(location.href);
+  if (id === "stub") to.searchParams.delete("file");
+  else to.searchParams.set("file", id);
+  location.assign(to);
+};
+if (__ALTO_STUB_START__ || __ALTO_STUB_ACTOR__) {
+  const entry = (id: string, name: string) => ({ name, folder: "", host: "Alto cloud", shared: false, address: id, actor: id });
   alto.files.list = async () => {
     const { files } = (await (await fetch("/__alto/actors")).json()) as { files: { id: string; title: string }[] };
-    return files.map((f) => ({ name: f.title, folder: "", host: "Alto cloud", shared: false, address: f.id, actor: f.id }));
+    // The stub's own file is in no list of the server's: an app without a start page has it first.
+    return [...(__ALTO_STUB_START__ ? [] : [entry("stub", "Stub")]), ...files.map((f) => entry(f.id, f.title))];
   };
-  alto.files.open = (async (address?: unknown) => (typeof address === "string" ? go(address) : null)) as typeof alto.files.open;
+  const pick = alto.files.open;
+  alto.files.open = (async (address?: unknown) => (typeof address === "string" ? go(address) : __ALTO_STUB_START__ ? null : pick())) as typeof alto.files.open;
+}
+if (__ALTO_STUB_START__) {
+  alto.files.rename = async (address, name) => {
+    await fetch(`/__alto/actors/${address}`, { method: "PUT", body: JSON.stringify({ title: name }) });
+    return name;
+  };
   alto.setTitle = async (title) => {
     document.title = title;
     if (opened) await fetch(`/__alto/actors/${opened}`, { method: "PUT", body: JSON.stringify({ title }) });
@@ -136,6 +152,13 @@ if (localId && __ALTO_STUB_ACTOR__)
   alto.newLiveFile = async () => {
     location.search = "";
     return { id: "stub", kind: "cloud" };
+  };
+// New, for an app with a LiveWorker: another file of its first class, opened in this tab (Alto opens it in its own).
+else if (__ALTO_STUB_ACTOR__)
+  alto.newLiveFile = async () => {
+    const { id } = await alto.liveWorkers.create(__ALTO_STUB_CLASS__);
+    go(id);
+    return { id, kind: "cloud" };
   };
 
 const { embed, embedFile, setSelection } = alto;

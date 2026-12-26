@@ -9,8 +9,9 @@
 // How the gallery's pages are found and made into HTML is the gallery's (gallery/doc-pages.ts): this calls it with the
 // files, and changes only the links this site follows (pages() below). Don't rebuild any of it here.
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
 import type { Plugin } from "vite";
+import { writeWords } from "./words.ts";
 import { docPages, iconName, readme, render, type DocAssets, type DocHtml } from "../../../apps/examples/gallery/doc-pages.ts";
 
 const gallery = join(import.meta.dirname, "../../../apps/examples/gallery");
@@ -19,6 +20,7 @@ const ID = "virtual:docs";
 const NUMBERED = /^\d+-([\w-]+)$/;
 const CONTRACT = join(import.meta.dirname, "../../../packages/cli/docs/contract.md");
 
+const escape = (s: string) => s.replace(/[&<>]/g, (c) => `&#${c.charCodeAt(0)};`);
 const plain = (html: string) => html.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 /** The numbered names in a folder, in order. */
 const numbered = (folder: string, name: RegExp) => readdirSync(folder).filter((f) => name.test(f)).sort();
@@ -92,7 +94,7 @@ function pages(read: (file: string) => string): Page[] {
       const route = /^#\/([\w-]+)(?:\/([\w-]+))?$/.exec(href);
       if (route) {
         if (route[1] === p.slug) return route[2] ? `<a href="#${route[2]}"${rest}>${text}</a>` : text;
-        return here.has(route[1]) ? `<a href="#${route[1]}" data-doc="${route[1]}"${rest}>${text}</a>` : text;
+        return here.has(route[1]) ? `<a href="/docs/${route[1]}${route[2] ? `#${route[2]}` : ""}" data-doc${rest}>${text}</a>` : text;
       }
       return /^https:\/\//.test(href) ? `<a href="${href}"${rest} target="_blank" rel="noopener">${text}</a>` : text;
     }),
@@ -116,7 +118,7 @@ function markdown(p: Page, here: Set<string>): string {
 
 /**
  * /llms.txt (served at the root by worker.ts): what Alto is, how an agent gets to a person's files, and every page of the
- * docs as Markdown at /explore/docs/<slug>.md. People read the same pages on Explore's Docs tab (/explore#docs/<slug>).
+ * docs as Markdown at /explore/docs/<slug>.md. People read the same pages at /docs/<slug>.
  */
 function llms(all: Page[]): string {
   const line = (p: Page) => `- [${p.group ? `${p.group}: ${p.title}` : p.title}](${SITE}/explore/docs/${p.slug}.md)`;
@@ -128,13 +130,10 @@ function llms(all: Page[]): string {
     "",
     "## Start here",
     "",
-    "Agentbase for Mac runs a coding agent (Claude Code) on a person's Mac, with the Alto files they add as its tools:",
+    `An agent can use a file whose app serves MCP: connect an MCP client to the file's address plus \`/mcp\` and sign in with OAuth ([What is Alto](${SITE}/explore/docs/what-is-alto.md) says more).`,
     "",
-    `1. Get it from Alto's Agents page, ${SITE}/agents, which has the steps to open it (the download alone: ${SITE}/agentbase/Agentbase-mac.zip). It needs an Apple silicon Mac, macOS 13 or later, and Node.js 22.18 or later.`,
-    "2. In Agentbase, choose Sign in with Alto.",
-    "3. Open a file in Alto and choose Add agent in its tab's menu, or start an agent on the Agents page and open files in its session.",
-    "",
-    `Any other agent can use a file whose app serves MCP: connect an MCP client to the file's address plus \`/mcp\` and sign in with OAuth ([What is Alto](${SITE}/explore/docs/what-is-alto.md) says more).`,
+    // True before it is out and after: the page offers it from then on by itself (src/lib/mac-app.ts).
+    `Alto for Mac runs coding agents (Claude Code or Codex) on a person's Mac, with the Alto files they add as its tools. Once it is out, its page, ${SITE}/mac, has it and the steps (the download alone: ${SITE}/desktop/Alto-mac.zip, 404 until then).`,
     "",
     ...section("Docs", "concepts"),
     ...section("Reference", "api"),
@@ -146,11 +145,28 @@ function llms(all: Page[]): string {
   ].join("\n");
 }
 
-/** `files`: also each page as Markdown, llms.txt and the Board's contract, beside the landing page (its own build; the shell's has the module alone). */
+/** A page as the module gives it: without its Markdown, and with its first paragraph and how long it takes. */
+type Listed = Omit<Page, "text"> & { summary: string; minutes: number };
+
+/** The docs' list, as words (words.ts): each section's pages, as links. */
+const listed = (all: Listed[]) =>
+  `<article class="ex-prose"><h1>Docs</h1>${[["Concepts", "concepts"], ["API reference", "api"], ["Examples", "examples"]].map(([name, category]) => `<h2>${name}</h2><ul>${all.filter((p) => p.category === category).map((p) => `<li><a href="/docs/${p.slug}">${p.group ? `${p.group}: ` : ""}${p.title}</a>${p.summary ? `: ${escape(p.summary)}` : ""}</li>`).join("")}</ul>`).join("")}</article>`;
+
+/** `files`: also each page with its words in it (words.ts) and as Markdown, llms.txt and the Board's contract, beside the landing page (its own build; the shell's has the module alone). */
 export function docs(files = true): Plugin {
   let built: Page[] = [];
+  let shown: Listed[] = [];
+  let out = "";
   return {
     name: "alto-explore-docs",
+    configResolved(config) {
+      out = resolve(config.root, config.build.outDir);
+    },
+    writeBundle(_, bundle) {
+      if (!files || !bundle["explore/index.html"]) return;
+      writeWords(out, "docs", { title: "Docs", description: "How Alto works, and how to make apps for it.", article: listed(shown) });
+      for (const p of shown) writeWords(out, `docs/${p.slug}`, { title: p.title, description: p.summary, article: `<article class="ex-prose"><h1>${p.title}</h1>${p.html}</article>` });
+    },
     generateBundle() {
       if (!files) return;
       const here = new Set(built.map((p) => p.slug));
@@ -168,8 +184,8 @@ export function docs(files = true): Plugin {
         return readFileSync(file, "utf8");
       };
       built = pages(read);
-      const all = built.map(({ text: _, ...p }) => ({ ...p, summary: plain(/<p>([\s\S]*?)<\/p>/.exec(p.html)?.[1] ?? ""), minutes: Math.max(1, Math.round(plain(p.html).split(/\s+/).length / 220)) }));
-      return `export default ${JSON.stringify(all)};\n`;
+      shown = built.map(({ text: _, ...p }) => ({ ...p, summary: plain(/<p>([\s\S]*?)<\/p>/.exec(p.html)?.[1] ?? ""), minutes: Math.max(1, Math.round(plain(p.html).split(/\s+/).length / 220)) }));
+      return `export default ${JSON.stringify(shown)};\n`;
     },
   };
 }

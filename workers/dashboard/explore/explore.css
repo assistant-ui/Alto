@@ -159,10 +159,11 @@ main {
   padding: var(--space-48) var(--space-24) 96px;
   color: var(--ink);
 }
-/* The title and what it is, then the tabs (apps, docs, demos) over what they show. */
+/* The title and what it is, and at the row's end the shell's search. */
 .ex-explore-head {
   display: flex;
-  flex-direction: column;
+  align-items: end;
+  justify-content: space-between;
   gap: var(--space-16);
 }
 .ex-explore-intro {
@@ -170,6 +171,21 @@ main {
   flex-direction: column;
   gap: var(--space-4);
   min-width: 0;
+}
+/* Under the apps: the list as data, a quiet link by its file's name. */
+.ex-catalog {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 16px;
+}
+.ex-catalog > a {
+  color: var(--ink-muted);
+  text-decoration: none;
+}
+.ex-catalog > a:is(:hover, :focus-visible) {
+  color: var(--ink);
+  text-decoration: underline;
 }
 /* The title and the line under it are set as the shell's Agents page has them (src/pages/Agents.tsx). */
 .ex-explore h1 {
@@ -276,6 +292,12 @@ main {
 .ex-row .hs-iconbtn {
   pointer-events: auto;
 }
+/* A team app's row: its mark, then its button. */
+.ex-row-end {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
 /* Focus is the hover look, as everywhere in the design system. */
 .ex-row-open:is(:hover, :focus-visible) + .hs-row .hs-row-title {
   text-decoration: underline;
@@ -304,6 +326,10 @@ main {
 @media (max-width: 360px) {
   .ex-explore {
     padding-inline: var(--space-16);
+  }
+  /* The tabs closer together too: with their longest words (Spanish, French) the search button after them still fits. */
+  .ex-explore .hs-tab {
+    padding: 0 var(--space-12);
   }
 }
 
@@ -375,7 +401,7 @@ main {
   flex: none;
 }
 
-/* A dialog in the design system's look: a guide (Docs.tsx), and an app's sheet (.ex-sheet). */
+/* A dialog in the design system's look: an app's sheet (.ex-sheet). */
 .ex-details {
   box-sizing: border-box;
   width: calc(100% - var(--space-32));
@@ -498,6 +524,25 @@ body {
   color: inherit;
   text-underline-offset: 3px;
 }
+/* A tool a row: its name over what it does. */
+.ex-app-tools {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ex-app-tools li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-10, 10px) 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.ex-app-tools span {
+  color: var(--ink-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
 /* An app's sheet: the dialog along the right edge, which slides in and out over the scrim. */
 .ex-sheet {
   inset: 0 0 0 auto;
@@ -549,8 +594,29 @@ body {
   }
 }
 
-/* Docs (Docs.tsx): a carousel a category, three cards a view (two, then one, as the page narrows), and the page
-   itself in a wider dialog. A card: its category's icon, its title, how it opens, and at its foot where it belongs and
+/* What an address's #part goes to (Docs.tsx toHeading) stops under the bar over the page: the shell's header, or the landing page's own (ds NavBar). */
+:is(.ex-explore, .ex-doc) [id] {
+  scroll-margin-top: calc(var(--header-h, 60px) + var(--space-12));
+}
+
+/* A page of the docs (Docs.tsx DocPage), and the way back over it. */
+.ex-doc {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: var(--space-48) var(--space-24) 96px;
+}
+.ex-doc .ex-doc-back {
+  display: inline-block;
+  margin-bottom: var(--space-16);
+  color: var(--ink-muted);
+  text-decoration: none;
+}
+.ex-doc .ex-doc-back:is(:hover, :focus-visible) {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+/* The docs' list (Docs.tsx): a carousel a category, three cards a view (two, then one, as the page narrows). A card: its category's icon, its title, how it opens, and at its foot where it belongs and
    how long it takes. */
 .ex-doc-cards {
   --per: 3;
@@ -577,7 +643,7 @@ body {
   color: inherit;
   font: inherit;
   text-align: start;
-  cursor: pointer;
+  text-decoration: none;
 }
 .ex-doc-card:hover {
   box-shadow: inset 0 0 0 100vmax var(--hover);
@@ -638,9 +704,6 @@ body {
   .ex-doc-cards {
     --per: 1;
   }
-}
-.ex-reader {
-  max-width: 720px;
 }
 /* Demos (Demos.tsx): a carousel, a card a view. A card: what the step is and its three views' switch, then a window
    that shows the one picked. The window is the design system's AppExample without its own bar and edge. */
@@ -892,5 +955,113 @@ body {
 @media (max-width: 480px) {
   .ex-prose {
     padding: var(--space-24) var(--space-20, 20px) var(--space-32);
+  }
+}
+/* Alto for Mac (AltoForMac.tsx): its icon, name and words, the download, and its window under them. */
+.mac {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: var(--space-48) var(--space-32);
+  text-align: center;
+  font-size: 15px;
+  line-height: 24px;
+}
+.mac p {
+  margin: 0;
+}
+.mac-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 480px;
+}
+.mac-icon {
+  width: 88px;
+  height: 88px;
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px #0000000f, 0 2px 4px #0000000a, 0 8px 24px #00000014;
+}
+.mac-head h1 {
+  margin: var(--space-24) 0 var(--space-8);
+  font-size: 32px;
+  line-height: 40px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+.mac-head p {
+  color: var(--ink-muted);
+  text-wrap: balance;
+}
+.mac-get {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-12);
+  min-height: 84px;
+  margin: var(--space-32) 0 !important;
+}
+.mac-download {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  height: 48px;
+  padding: 0 28px 0 24px;
+  border-radius: 24px;
+  background: var(--solid);
+  color: var(--on-solid);
+  font-size: 16px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: background-color 150ms ease-in-out;
+}
+.mac-download:hover {
+  background: var(--ink);
+}
+.mac-download:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.mac-needs,
+.mac-note {
+  color: var(--ink-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+.mac-steps {
+  margin: var(--space-12) 0 0;
+  padding-inline-start: var(--space-24);
+  text-align: start;
+}
+.mac-steps li + li {
+  margin-top: var(--space-4);
+}
+.mac-window {
+  display: block;
+  width: 100%;
+  height: auto;
+  filter: drop-shadow(0 0 1px #00000059) drop-shadow(0 16px 32px #00000029);
+}
+[data-theme="dark"] .mac-window {
+  filter: drop-shadow(0 0 1px #ffffff73) drop-shadow(0 16px 32px #00000080);
+}
+.mac-note {
+  max-width: 480px;
+  margin-top: var(--space-32) !important;
+  text-wrap: balance;
+}
+@media (max-width: 760px) {
+  .mac {
+    padding: var(--space-32) var(--space-16);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mac-download {
+    transition: none;
   }
 }

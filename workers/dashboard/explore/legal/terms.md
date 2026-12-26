@@ -1,6 +1,6 @@
 # Terms of service
 
-Last updated December 22, 2026
+Last updated December 25, 2026
 
 These terms are the agreement between you and AgentbaseAI Inc. ("we"), a Delaware company, for using Alto: alto-os.com, the Alto cloud, and Alto's own apps and command line tools. By using Alto, you agree to them. If you use Alto for a company, you agree for it, and confirm that you may.
 
@@ -63,7 +63,7 @@ Where Alto's code is published under an open source license, that license covers
 
 ## Price
 
-Alto is free today. If we start charging, we will tell you first, and you won't pay unless you agree.
+Alto is free today. Each person can keep up to 2 GB of files, those in Trash included, and up to 2 GB of app builds. When your files are full, nothing new fits until you delete something. If you need more room for app builds, write to [contact@assistant-ui.com](mailto:contact@assistant-ui.com). We don't delete your files for it. If we start charging, we will tell you first, and you won't pay unless you agree.
 
 ## Ending it
 

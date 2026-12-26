@@ -1,5 +1,13 @@
 import type { PromptQueue, Queued } from "./prompt-queue";
 
+/** The shell's own event: open this draft's page (an app's alto.drafts, app-drafts.ts; Layout listens). */
+export const OPEN_DRAFT = "alto:open-draft";
+/** The draft, and the app that shows it, by its DID. */
+export interface DraftShown {
+  id: string;
+  by: string;
+}
+
 /**
  * Requests that act on the shell where the person sees it: a tab, a dialog, a prompt, a page or a sign-in. An app gets
  * SHELL_ACTIONS_MAX of them in any SHELL_ACTION_WINDOW_MS, across all its frames; more are refused ("rate-limited"),
@@ -15,6 +23,8 @@ const SHELL_ACTIONS = new Set([
   "alto:files-open-address",
   "alto:open-web",
   "alto:install",
+  "alto:drafts-create",
+  "alto:drafts-open",
   "alto:storage",
   "alto:share-sheet",
   "alto:sign-in",

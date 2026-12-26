@@ -3,7 +3,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { appRunner, appStore, forAccount, forDevices, keptDid, movedTo, publicDid, storageDid, storeOf } from "./did-alias";
 import { BUNDLE_HASH } from "../dashboard/src/lib/swbn/integrity";
-import { MEMBERS_ONLY, NotAMember, SignInUnavailable, accountsAuth, sharedVerify, membershipOf } from "./auth";
+import { MEMBERS_ONLY, NotAMember, SignInUnavailable, UNCONFIRMED, Unconfirmed, accountsAuth, sharedVerify, membershipOf } from "./auth";
 import { labelForId, labelForUrl, parseDid } from "../dashboard/src/lib/swbn/identity";
 import type { Upload } from "../dashboard/store-uploads";
 import { BUNDLE_PART_BYTES, MAX_PARTS_BUNDLE_BYTES, type Deployed } from "./deploy";
@@ -13,36 +13,38 @@ import { DBCR_FLOW_HEADER, backToShell, callbackPage, dbcrRoute, flowCookie, par
 import { parseLiveWorkerId, type Role } from "../dashboard/src/lib/live-workers/model";
 import { membershipNow, oauthRoute } from "./oauth-routes";
 import { accountsMembership } from "./accounts-membership";
-import { DISCORD_GATE, discordAccess, discordBegin, discordFinish, DISCORD_REQUIRED, type DiscordAccess, type DiscordFinishError, type DiscordStore } from "./discord";
+import { DISCORD_GATE, discordAccess, discordBegin, discordFinish, DISCORD_REQUIRED, type DiscordAccess, type DiscordFinish, type DiscordStore } from "./discord";
 import { liveFileRoute } from "./livefile";
 import { relayRoute } from "./relay";
-import { cutAnswer, isDropped, toRunner } from "./runner-reset";
+import { RESTORING } from "./restore";
+import { cutAnswer, isRestart, toRunner } from "./runner-reset";
 import { leaving, readJson, readRequestCapped } from "./bodies";
 import { modelCall } from "./ai";
 import { MAX_AI_REQUEST } from "../dashboard/src/lib/ai-call";
 import { parseLimitAlone, parsePolicy } from "./ai-account";
 import { aiByRole, pickHolder } from "./roles";
-import { mintCall, mintDeploy, mintPublic, mintSign, mintSignParts, mintSignSecrets } from "./mint";
+import { mintCall, mintDeploy, mintPublic, mintSign, mintSignParts, mintSignSecrets, publishApp, publishing, unpublishApp } from "./mint";
 import { MAX_DEPLOY_BYTES, MintError, parseMintPath } from "./mint-core";
 import { aiKeysSecret, isAiKey } from "./ai-keys";
 import { membersOnly, parseConnectionPolicy, type CustomInput } from "./connections-account";
-import { CUSTOM_ID, type ConnectionPolicy, type ConnectionResult, type ConnectionsSummary, type CustomSummary, type RefusalCode } from "./connections";
+import { CUSTOM_ID, jsonAnswer, type ConnectionPolicy, type ConnectionResult, type ConnectionsSummary, type CustomSummary, type RefusalCode, type StreamedResult } from "./connections";
 import { providerOf } from "./providers";
 import { parseConnections } from "../dashboard/src/lib/swbn/manifest";
 import { type AiDecision, type AiSummary, type SpendLimit } from "../dashboard/src/lib/ai-spend";
 import { MAX_UPLOAD_BYTES, SECRETS_TOO_BIG } from "./secrets";
 import { fromBase64 } from "../dashboard/src/lib/swbn/keys";
-import { ROOT } from "./drive";
+import { ROOT, fileAtAddress } from "./drive";
 import { filePeople } from "./file-people";
 import { filesAsTheyCome, listFiles } from "./file-list";
+import { homeWrites } from "./home-layout";
 import { cleanHandle } from "../dashboard/src/lib/handles";
 import { MAX_REPORTS_BYTES, SHELL_APP, errorReportLines, isReportApp, reportEvent, urlAppReportId } from "../dashboard/src/lib/error-reports";
 import { MAX_PERF, MAX_PERF_BYTES, readPerfReports, reportVersion } from "../dashboard/src/lib/perf-reports";
 import { TOKEN_LIFETIME_S, importSigningKey, isJkt, mintAppToken, type SigningKey } from "./token";
-import { closeBroker, cloudDbatStore, mintFor, openBroker, type MintResult, type Requester } from "./dbat";
-import type { By } from "./decided";
-import { isOldStore, type AppPerson } from "./people";
-import { fail, json } from "./answers";
+import { closeBroker, cloudDbatStore, mintFor, openBroker, parseBrokerCookie, parseRefreshCookie, type MintResult, type Requester } from "./dbat";
+import { DECIDED_AGE_MAX_MS, type By } from "./decided";
+import type { AppPerson } from "./people";
+import { NO_STORE, fail, json } from "./answers";
 import { RECOVERY_LOG_PAGE } from "./recovery-log-page";
 import { agentsRoute } from "./agent-sessions-routes";
 import { agentbaseHostRoute, registerHost } from "./agentbase";
@@ -50,7 +52,10 @@ import { SESSION_APP } from "./agent-sessions";
 import { deviceSummary, parseDevice, parsePushPolicy, pushDeviceId, pushEndpoint, vapidErrorCode, vapidKey, type PushDevice, type PushDeviceSummary, type PushPolicy, type PushSummary } from "./push";
 import { STORE_CATALOG } from "./names";
 import { NOT_OFFERED, isOffered } from "./offers";
-import { Drive, type DriveOp, type Env, LIMITS, type Profile, aiBudget, aiGrant, bundleKey, getPublicWith, jsonBody, log, platformKeys, safeDecode, shellOrigins, storeOrigins } from "./worker";
+import { Drive, type DriveOp, type Env, LIMITS, type Profile, aiBudget, aiGrant, bundleKey, getPublicWith, jsonBody, log, overBuilds, platformKeys, safeDecode, shellOrigins } from "./worker";
+import { BUNDLE_MAX_BYTES } from "../dashboard/src/lib/swbn/updates";
+import { CLIENT_IP_HEADER } from "../dashboard/src/lib/cloud-headers";
+import { ipBucket } from "../dashboard/src/livefile/protocol";
 
 class BodyTooBig extends Error {}
 
@@ -72,17 +77,20 @@ function aiApp(app: string): boolean {
   return !!parseDid(app) || normalizeAppUrl(app) === app;
 }
 
-/** How each refusal answers (workers/cloud/connections.ts): what the shell tells the person, or the app. */
+/**
+ * How each refusal answers (workers/cloud/connections.ts): what the shell tells the person, or the app. Only
+ * "unavailable" may work when asked again: the shell reads any 5xx but 501 and 507 as no answer (src/lib/cloud-refusal.ts).
+ */
 const REFUSAL_STATUS: Record<RefusalCode, number> = {
   "bad-request": 400,
-  "not-configured": 503,
+  "not-configured": 501,
   "not-connected": 403,
   "not-declared": 403,
   ask: 403,
   denied: 403,
   scope: 403,
   reconnect: 403,
-  "too-large": 502,
+  "too-large": 413,
   unavailable: 502,
   "no-caller": 403,
   "not-found": 404,
@@ -104,7 +112,14 @@ const membershipSeen = new Map<string, string>();
 const discordSeen = new Map<string, number>();
 const DISCORD_SEEN_MS = 60_000;
 
-/** The beta gate is on and this person isn't in Alto's Discord (discord.ts): a 403. */
+/** The accounts shut out while they are deleted (closing.ts), as this isolate last read them, at most a minute ago. */
+let lockedOut: { at: number; users: ReadonlySet<string> } | undefined;
+const LOCKED_SEEN_MS = 60_000;
+
+/** This account is being deleted, or was (closing.ts): a 403. */
+class AccountClosing extends Error {}
+
+/** The Discord gate is on and this person isn't in Alto's Discord (discord.ts): a 403. */
 class NotInDiscord extends Error {}
 
 /** The few ops on a person's Drive, from a page's or a CLI's JSON; undefined for anything else. */
@@ -134,9 +149,6 @@ function driveOp(body: Record<string, unknown> | null): DriveOp | undefined {
  * /ai/refused (an app server's call refused since a time), and POST
  * /ai/call, the shell's own model calls for an app.
  */
-/** The oldest a queued grant change may say it is: one older counts as this old. */
-const DECIDED_AGE_MAX_MS = 30 * 24 * 3600_000;
-
 /**
  * When the person made the grant change a PUT …/apps carries, on the cloud's clock. Two rules decide which stands
  * (decided.ts), and each needs its own answer: one device's changes go in the order of its clicks (decidedBy, a number
@@ -242,7 +254,7 @@ async function aiRoute(request: Request, path: string, user: string, env: Env, e
     if (path === "/ai/key" && request.method === "PUT") {
       const { key } = await body();
       if (!isAiKey(key)) return fail("bad-key", "That doesn't look like an Anthropic API key (sk-ant-…).", 400);
-      if (!aiKeysSecret(env)) return fail("unavailable", "This cloud can't store AI keys yet.", 503);
+      if (!aiKeysSecret(env)) return fail("unavailable", "This cloud can't store AI keys yet.", 501);
       const saved = await account.setKey(user, key);
       log("ai-key-saved", {});
       return json(saved);
@@ -336,7 +348,7 @@ async function rolesRoute(request: Request, user: string, exports: any): Promise
  * - Custom ones, for Alto's own Add connection dialog: POST /connections/custom/probe { app, liveWorker?, url } (does the server sign
  *   people in itself?), POST /connections/custom { app, liveWorker?, url, label?, key? } (with the key the person
  *   typed there, or none), POST /connections/custom/oauth { app, liveWorker?, url, label? } (the server's sign-in
- *   URL) and { code, state, iss? } (finish it), DELETE /connections/custom/<id> (remove; with ?app= only that app's).
+ *   URL; { renew: <id> } for a new sign-in in the old one's place) and { code, state, iss? } (finish it), DELETE /connections/custom/<id> (remove; with ?app= only that app's).
  * - An app frame's calls, which the shell relays with what the app's signed manifest declares: POST
  *   /connections/call { app, declared, id, request } and POST /connections/list { app, declared }.
  */
@@ -409,9 +421,15 @@ async function connectionsRoute(request: Request, path: string, user: string, en
     if (path === "/connections/call" && request.method === "POST") {
       const { app, declared, id, request: call } = await body();
       if (typeof app !== "string" || !parseDid(app)) return fail("bad-did", "Name the app by its DID.", 400);
-      const r: ConnectionResult = await account.call({ app: await storageDid(exports, app), declared: parseConnections(declared) }, id, call);
-      log("connection", { app, provider: typeof id === "string" && providerOf(id) ? id : "custom", via: "shell", ...("ok" in r ? { status: r.ok.status } : { refused: r.refused }) });
-      return "ok" in r ? json(r.ok) : refused(r);
+      const provider = typeof id === "string" ? providerOf(id) : undefined;
+      const r: StreamedResult | ConnectionResult = await account.call({ app: await storageDid(exports, app), declared: parseConnections(declared) }, id, call, true);
+      const said = (what: { status: number } | { refused: RefusalCode }) => log("connection", { app, provider: provider?.id ?? "custom", via: "shell", ...what });
+      if ("refused" in r) {
+        said({ refused: r.refused });
+        return refused(r);
+      }
+      said({ status: r.ok.status });
+      return new Response(jsonAnswer(r.ok, provider?.refusals, (code) => said({ refused: code })), { headers: { "Content-Type": "application/json", ...NO_STORE } });
     }
     if (path === "/connections/list" && request.method === "POST") {
       const { app, declared } = await body();
@@ -436,6 +454,12 @@ async function connectionsRoute(request: Request, path: string, user: string, en
       const b = await body();
       if (b.code === undefined && b.state === undefined) {
         if (!fromShell()) return fail("bad-origin", "Add connections from Alto's own page.", 403);
+        // Signing in again, for a connection of the person's agent sessions.
+        if (b.renew !== undefined) {
+          if (typeof b.renew !== "string" || !CUSTOM_ID.test(b.renew)) return fail("not-found", "No such connection.", 404);
+          const r: { url: string } | { refused: RefusalCode; message: string } = await account.renewCustom(user, b.renew, SESSION_APP, `${origin}/settings/connections`);
+          return "refused" in r ? refused(r) : json(r);
+        }
         const input = await customInput(b);
         if (input instanceof Response) return input;
         const r: { url: string } | { refused: RefusalCode; message: string } = await account.startCustom(user, input, `${origin}/settings/connections`, typeof b.signIn === "string" ? b.signIn.slice(0, 253) : undefined);
@@ -467,12 +491,13 @@ async function connectionsRoute(request: Request, path: string, user: string, en
     const provider = m ? providerOf(m[1]!) : undefined;
     if (!provider) return fail("not-found", "Not found", 404);
     if (!m![2] && request.method === "DELETE") {
-      const out = await account.disconnect(provider.id);
-      log("connection-disconnected", { provider: provider.id, revoked: out.revoked });
-      return json(out);
+      const revokeFailed = await account.disconnect(provider.id);
+      log("connection-disconnected", { provider: provider.id, ...(revokeFailed && { revokeFailed }) });
+      // The page hears that the provider didn't confirm, never why.
+      return json(revokeFailed ? { unconfirmed: true } : {});
     }
     if (m![2] === "/connect" && request.method === "POST") {
-      if (!aiKeysSecret(env)) return fail("unavailable", `This cloud can't keep ${provider.label} sign-ins yet.`, 503);
+      if (!aiKeysSecret(env)) return fail("unavailable", `This cloud can't keep ${provider.label} sign-ins yet.`, 501);
       const { code, state, iss, account: as } = await body();
       if (code === undefined && state === undefined) {
         if (!fromShell()) return fail("bad-origin", `Connect ${provider.label} from Alto's own page.`, 403);
@@ -577,12 +602,12 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
         try {
           return ((await store.peopleOf([sub])) as Record<string, AppPerson>)[sub]!.id;
         } catch (e) {
-          // As before ids, for the minutes a deploy takes to reach the app's store.
-          if (isOldStore(e)) return undefined;
           if (tries === 3) throw e;
         }
       }
     };
+    const sub = (input.via === "refresh" ? parseRefreshCookie(input.cookie) : parseBrokerCookie(input.cookie))?.sub;
+    if (sub && (await this.#closing(sub))) return { ok: false, error: "login_required" };
     let r: MintResult;
     try {
       r = await mintFor((sub) => cloudDbatStore(this.#dbatStore(sub), current), (await this.#dbatKey()).signing, mint, undefined, idIn);
@@ -596,13 +621,13 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     return r;
   }
 
-  // --- The beta gate (discord.ts): the dashboard asks these for a person whose sign-in it verified.
+  // --- The Discord gate (discord.ts): the dashboard asks these for a person whose sign-in it verified.
 
   #discordStore = (): DiscordStore => this.ctx.exports.Directory.getByName("all");
 
-  async #discordAccess(user: string): Promise<DiscordAccess> {
+  async #discordAccess(user: string, pressed = false): Promise<DiscordAccess> {
     if ((discordSeen.get(user) ?? 0) > Date.now()) return "member";
-    const access = await discordAccess(this.#discordStore(), this.env, user, log);
+    const access = await discordAccess(this.#discordStore(), this.env, user, log, pressed);
     if (access !== "member") discordSeen.delete(user);
     else {
       if (discordSeen.size >= 10_000) discordSeen.clear();
@@ -612,17 +637,17 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
   }
 
   /** Whether `user` may use Alto now, while the gate is on. */
-  discordAccess(user: string): Promise<DiscordAccess> {
-    return this.#discordAccess(user);
+  discordAccess(user: string, pressed = false): Promise<DiscordAccess> {
+    return this.#discordAccess(user, pressed);
   }
 
   /** Connect Discord: the Discord page to send `user` to, coming back to `redirect`, then to `back`. */
-  discordBegin(user: string, back: string, redirect: string): Promise<string> {
-    return discordBegin(this.#discordStore(), user, back, redirect);
+  discordBegin(user: string, back: string, redirect: string, ask = false): Promise<string | null> {
+    return discordBegin(this.#discordStore(), this.env, user, back, redirect, ask);
   }
 
   /** Discord's callback, for `user` signed in on the browser that brought it. */
-  discordFinish(user: string, state: string, code: string, redirect: string): Promise<{ back: string } | { error: DiscordFinishError }> {
+  discordFinish(user: string, state: string, code: string, redirect: string): Promise<DiscordFinish> {
     return discordFinish(this.#discordStore(), this.env, user, state, code, redirect, log, (p) => this.ctx.waitUntil(p));
   }
 
@@ -681,14 +706,23 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     );
   }
 
-  /** A refusal for a DID that moved to another (did-alias.ts movedTo): its app takes builds and secrets there now. */
+  /** A refusal for a DID that moved to another (did-alias.ts movedTo): its app takes builds and secrets, and its removal, there now. Before every publisher's write. */
   async #movedOut(did: string): Promise<Response | undefined> {
     const to = await movedTo(this.ctx.exports, did);
-    return to ? fail("moved", `This app moved to ${to}: publish, deploy and set secrets as ${to}.`, 409, { to }) : undefined;
+    return to ? fail("moved", `This app moved to ${to}: publish, deploy, set secrets and remove it as ${to}.`, 409, { to }) : undefined;
   }
 
   storeHeads(dids: string[]): Promise<Record<string, Upload>> {
     return this.ctx.exports.AppStore.getByName(STORE_CATALOG).catalogHeads(dids);
+  }
+
+  /** Whether the account is shut out, being deleted. The Directory not answering keeps what was read, else lets them in: deleting waits (LOCK_MS) and looks again at its end. */
+  async #closing(user: string): Promise<boolean> {
+    if (!lockedOut || Date.now() - lockedOut.at > LOCKED_SEEN_MS) {
+      const users: string[] | undefined = await this.ctx.exports.Directory.getByName("all").lockedOut().catch(() => undefined);
+      if (users) lockedOut = { at: Date.now(), users: new Set(users) };
+    }
+    return lockedOut?.users.has(user) ?? false;
   }
 
   /** The person a verified accounts token names, with the name and avatar it carries. */
@@ -699,6 +733,8 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     // Shared between requests, safely (workers/cloud/auth.ts, sharedVerify): this request is kept alive until its verify is done.
     verifyShared ??= sharedVerify(() => accountsAuth({ issuer: this.env.AUI_ISSUER, audience: this.env.AUI_AUDIENCE.split(/\s+/).filter(Boolean) }), (error) => log("verify-retry", { error }));
     const p = await verifyShared(request, (promise) => this.ctx.waitUntil(promise));
+    // Before anything of theirs is written.
+    if (p && (await this.#closing(p.id))) throw new AccountClosing();
     // Kept for agents' refreshes (oauth-routes.ts memberNow), from every verified sign-in, a refused one too (first, so
     // a sign-in that no longer passes replaces a record that did); written when it changed, once per person per isolate.
     const membership = p && membershipOf(p);
@@ -716,7 +752,8 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     // sign-in only the cloud verifies. Only the dashboard's binding reaches this entrypoint, with headers it wrote.
     const members = request.headers.get(MEMBERS_ONLY);
     if (p && members !== null && !p.member?.(members)) throw new NotAMember();
-    // The beta gate (discord.ts), on the same requests.
+    if (p?.confirmed === false) throw new Unconfirmed();
+    // The Discord gate (discord.ts), on the same requests.
     if (p && request.headers.get(DISCORD_GATE) === "1" && (await this.#discordAccess(p.id)) !== "member") throw new NotInDiscord();
     return p ? { sub: p.id, name: p.name, image: p.image, handle: p.handle } : undefined;
   }
@@ -765,7 +802,33 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
           headers: { "content-type": "application/octet-stream", "cache-control": "no-store", "x-alto-did": s.did, "x-alto-bundle-hash": s.hash, "x-alto-upload-proof": s.proof },
         });
       }
+      const over = await overBuilds(this.ctx.exports, user, bytes.length);
+      if (over) return over;
       return json(await mintDeploy(this.ctx.exports, user, { app: q.get("app") ?? "", bytes, note: q.get("note") ?? undefined, store: q.get("store") ?? undefined }));
+    } catch (e) {
+      if (e instanceof MintError) return fail(e.code, e.message, e.status);
+      throw e;
+    }
+  }
+
+  /**
+   * The shell's Publish (mint.ts, alto.town). GET /publish: the person's public name and what they published. POST
+   * /publish?app= with the app's .wbn: publishes its next build, or with ?once=&name= a new app (mint.ts publishApp). DELETE
+   * /publish?app=: takes it off. Both
+   * name whom the page asked for, ?as=: another tab may have signed someone else in since, and a publish can't be undone.
+   */
+  async #publish(request: Request, user: string): Promise<Response> {
+    const q = new URL(request.url).searchParams;
+    try {
+      if (request.method === "GET") return json(await publishing(this.ctx.exports, user));
+      if (q.get("as") !== user) return fail("other-user", "Someone else is signed in now. Close this and open it again.", 409);
+      if (request.method === "DELETE") return json(await unpublishApp(this.ctx.exports, user, q.get("app") ?? ""));
+      if (request.method !== "POST") return fail("method", "POST it.", 405);
+      const bytes = await readRequestCapped(request, MAX_DEPLOY_BYTES);
+      if (!bytes) return fail("too-big", `An app of over ${MAX_DEPLOY_BYTES >> 20} MB can't be published yet.`, 413);
+      const over = await overBuilds(this.ctx.exports, user, bytes.length);
+      if (over) return over;
+      return json(await publishApp(this.ctx.exports, user, { bytes, app: q.get("app") ?? undefined, once: q.get("once") ?? undefined, name: q.get("name") ?? undefined }));
     } catch (e) {
       if (e instanceof MintError) return fail(e.code, e.message, e.status);
       throw e;
@@ -855,24 +918,9 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
    */
   async #resolvePath(p: string, user: string): Promise<Response> {
     const none = () => fail("not-found", "Nothing at that address, or it isn't shared with you.", 404);
-    let segments: string[];
-    try {
-      segments = p.split("/").filter(Boolean).map((s) => decodeURIComponent(s));
-    } catch {
-      return none();
-    }
-    if (segments.length < 2 || segments.length > 66) return none();
-    let handle: string;
-    try {
-      handle = cleanHandle(segments[0]);
-    } catch {
-      return none();
-    }
-    const owner: string | null = await this.ctx.exports.Directory.getByName("all").userOf(handle);
-    if (!owner) return none();
-    const hit: { app: string; id: string } | null = await this.ctx.exports.Drive.getByName(owner).resolve(segments.slice(1));
-    const ref = hit && parseLiveWorkerId(hit.id);
-    if (!hit || !ref) return none();
+    const at = await fileAtAddress(this.ctx.exports, p);
+    if (!at) return none();
+    const { hit, ref } = at;
     const store = appStore(this.ctx.exports, keptDid(hit.app));
     const [role, latest]: [Role | null, Deployed | null] = await Promise.all([store.roleOf(ref.name, ref.key, user), store.latest()]);
     if (!role) return none();
@@ -912,15 +960,19 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     } catch (e) {
       // Never a bare 500 to the shell: JSON it can read, and retry.
       if (e instanceof NotAMember) return fail("not-a-member", "Alto is private for now, and this account has no access.", 403);
+      if (e instanceof Unconfirmed) return fail("unconfirmed", UNCONFIRMED, 403);
+      if (e instanceof AccountClosing) return fail("account-closing", "This account is being deleted, or was. Write to privacy@assistant-ui.com if you didn't ask for that.", 403);
       if (e instanceof NotInDiscord) return fail("discord-required", DISCORD_REQUIRED, 403);
       if (e instanceof SignInUnavailable) {
         log("sign-in-unavailable", { error: e.message.slice(0, 200) });
         return fail("sign-in-unavailable", "Alto couldn't check your sign-in just now. Try again.", 503);
       }
-      // A call Cloudflare dropped on the way (runner-reset.ts isDropped): the next try goes through.
-      if (isDropped(e)) {
+      // An error keeps only its message from one object to another.
+      if (e instanceof Error && e.message === RESTORING) return fail("restoring", RESTORING, 503);
+      // A call a deploy or Cloudflare cut off (runner-reset.ts isRestart).
+      if (isRestart(e)) {
         log("shell-cut", { path: new URL(request.url).pathname });
-        return cutAnswer();
+        return cutAnswer(request.method);
       }
       log("shell-error", { path: new URL(request.url).pathname, error: e instanceof Error ? e.message.slice(0, 300) : String(e) });
       return fail("cloud-error", "The Alto cloud hit an error. Try again.", 500);
@@ -1018,6 +1070,12 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
           return fail("no-upload", `That upload isn't open: ${e instanceof Error ? e.message : String(e)}`, 404);
         }
       }
+      // A start says its whole size (beginParts holds it to that); its end only names the parts.
+      if (by && !q.has("hash")) {
+        const size = Number(q.get("size"));
+        const over = Number.isSafeInteger(size) && size > 0 ? await overBuilds(this.ctx.exports, by, size) : undefined;
+        if (over) return over;
+      }
       const to = new URL("https://store/parts");
       for (const name of ["size", "hash", "upload", "at", "sig"]) if (q.has(name)) to.searchParams.set(name, q.get(name)!);
       to.searchParams.set("did", did);
@@ -1040,11 +1098,15 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       }
       // GET and HEAD of a bundle by hash: the dashboard worker redirects them to BUNDLES itself (toBundle).
       if (request.method === "POST" && !m[2]) {
-        if (!(await this.#user(request))) return fail("signed-out", "Sign in to upload app backends.", 401);
+        const by = await this.#user(request);
+        if (!by) return fail("signed-out", "Sign in to upload app backends.", 401);
         const moved = await this.#movedOut(did);
         if (moved) return moved;
+        // A body that doesn't say its size counts as the most one may be.
+        const over = await overBuilds(this.ctx.exports, by, Math.min(Number(request.headers.get("content-length")) || BUNDLE_MAX_BYTES, BUNDLE_MAX_BYTES));
+        if (over) return over;
         return store.fetch(
-          new Request(`https://store/put?did=${encodeURIComponent(did)}`, {
+          new Request(`https://store/put?did=${encodeURIComponent(did)}&by=${encodeURIComponent(by)}`, {
             method: "POST",
             body: request.body,
             headers: { "content-length": request.headers.get("content-length") ?? "" },
@@ -1075,6 +1137,8 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     if (upload && request.method === "DELETE") {
       const did = didIn(upload[1]);
       if (!did) return fail("bad-did", "Not a supported DID.", 400);
+      const moved = await this.#movedOut(did);
+      if (moved) return moved;
       const q = url.searchParams;
       let signature: Uint8Array;
       try {
@@ -1090,6 +1154,14 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     if (sec && request.method === "POST") {
       const did = didIn(sec[1]);
       if (!did) return fail("bad-did", "Not a supported DID.", 400);
+      // An app's secrets have a size of their own (secrets.ts), but anyone can make apps: so many uploads per network,
+      // as live files, in a count apart from theirs. No address: a dashboard a deploy behind, for some minutes.
+      const ip = request.headers.get(CLIENT_IP_HEADER);
+      const quota: { ok: boolean; retryAfter?: number } = ip === null ? { ok: true } : await this.ctx.exports.FileQuota.getByName(`secrets:${ipBucket(ip)}`).take();
+      if (!quota.ok) {
+        log("secrets-rate-limited", {});
+        return json({ error: "rate-limited", message: "Too many secrets uploads from this network. Try again later." }, 429, { "Retry-After": String(quota.retryAfter ?? 3600) });
+      }
       const raw = await readRequestCapped(request, MAX_UPLOAD_BYTES);
       if (!raw) return fail("too-big", SECRETS_TOO_BIG, 413);
       let body: unknown;
@@ -1132,6 +1204,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       return toRunner(
         () => appRunner(this.ctx.exports, kept, target),
         () => new Request("https://runner.invalid/_hook", { method: "POST", headers, body: request.body }),
+        { whole: false },
       );
     }
     // Alto as the OAuth server for agents (workers/cloud/oauth-routes.ts): the public endpoints need no
@@ -1151,7 +1224,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
             return "";
           }
         };
-        return isPlatformHost(h) || shellOrigins(this.env).some((o) => hostOf(o) === h) || storeOrigins(this.env).some((o) => hostOf(o) === h);
+        return isPlatformHost(h) || shellOrigins(this.env).some((o) => hostOf(o) === h);
       },
       person: async () => {
         const p = await this.#person(request);
@@ -1197,11 +1270,14 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       if (!parseDid(app)) return fail("bad-did", "Name the app by its DID.", 400);
       return (await isOffered(this.ctx.exports, user, app)) ? json({ offered: true }) : fail("not-offered", NOT_OFFERED, 403);
     }
+    // What they keep here, and the most they may (person-storage.ts).
+    if (path === "/storage" && request.method === "GET") return json(await this.ctx.exports.Workspace.getByName(user).storage(user, "files"));
     if (path === "/me/handle" && request.method === "PUT") {
       const body = (await jsonBody(request)) as { handle?: unknown } | null;
       const r: { handle?: string; error?: { code: string; message: string; status: number } } = await this.ctx.exports.Directory.getByName("all").set(user, body?.handle);
       return r.error ? fail(r.error.code, r.error.message, r.error.status) : json({ handle: r.handle });
     }
+    if (path === "/publish") return this.#publish(request, user);
     const who = /^\/people\/([^/]+)$/.exec(path);
     if (who && request.method === "GET") {
       // Invite by handle: the person it names, with what Alto shows of them. Never an email.
@@ -1225,6 +1301,17 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     // The person's file tree (workers/cloud/drive.ts): the page's, or a CLI's on their device login.
     const drive = path === "/drive" || path.startsWith("/drive/") ? path : path === "/cli/drive" || path.startsWith("/cli/drive/") ? path.slice(4) : undefined;
     if (drive) return this.#drive(request, drive, user);
+    // Their Home, the same on all their devices (workers/cloud/home-layout.ts), for the shell alone: POST /home sends a
+    // device's changes and answers what changed since it read last; GET /home/watch hears {"t":"home"} as it changes, and
+    // {"t":"say","text"}, Alto's own word on something they did (Drive say).
+    if (path === "/home" && request.method === "POST") {
+      const sent = homeWrites(await jsonBody(request), Date.now());
+      if (!sent) return fail("bad-request", "Send { device, since, now, writes: [{ k, v, at }] }.", 400);
+      // The page's sign-in may have changed since it wrote this down: another person's Home is never written.
+      if (new URL(request.url).searchParams.get("as") !== user) return fail("other-user", "Someone else is signed in now.", 409);
+      return json(await this.ctx.exports.Drive.getByName(user).home(sent.device, sent.since, sent.writes, sent.expect, sent.marks));
+    }
+    if (path === "/home/watch" && request.method === "GET") return this.ctx.exports.Drive.getByName(user).fetch(new Request("https://drive.internal/home", { headers: { upgrade: request.headers.get("upgrade") ?? "" } }));
     // /token: the shell's, per app, bound to the key its page names (`jkt`), so it stands only with that key's proof
     // for each request (routing.ts checkShell). /cli/token: the same for a CLI signed in by
     // device login (the dashboard worker sends it here only without an Origin);
@@ -1255,8 +1342,8 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       return json({ token, user, app, exp: claims.exp, expiresAt: claims.exp * 1000, lifetime: TOKEN_LIFETIME_S });
     }
     if (path === "/actors" && request.method === "GET") {
-      // The user's LiveWorkers of every app and their Trash, with their folders (file-list.ts). Home and opening a file wait
-      // for this answer: who is in the shared ones is /actors/people.
+      // The user's LiveWorkers of every app and their Trash, with their folders and their agent sessions in Trash
+      // (file-list.ts). Home and opening a file wait for this answer: who is in the shared ones is /actors/people.
       const listed = await listFiles(this.ctx.exports, user, person!.handle);
       this.ctx.waitUntil(listed.logged);
       if (new URL(request.url).searchParams.has("parts")) return filesAsTheyCome(listed);
@@ -1273,9 +1360,9 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     if (as !== null && as !== user) return fail("other-user", "Someone else is signed in here now. This change waits for its own account.", 409);
     // Agent sessions (agent-session.ts): the Agents page's, or alto session on the CLI's device login.
     // agentbase login: this person's machine becomes one of their Agentbase hosts (agentbase.ts), on their device login.
-    if (path === "/cli/agentbase/hosts" && request.method === "POST") return registerHost(user, this.ctx.exports, (await jsonBody(request)) as { name?: unknown; platform?: unknown } | null);
+    if (path === "/cli/agentbase/hosts" && request.method === "POST") return registerHost(this.env, user, this.ctx.exports, (await jsonBody(request)) as { name?: unknown; platform?: unknown } | null);
     if (path === "/agents" || path.startsWith("/agents/") || path === "/cli/agents" || path.startsWith("/cli/agents/")) {
-      return agentsRoute(request, path.startsWith("/cli/") ? path.slice(4) : path, user, path.startsWith("/cli/"), { origin: shellOrigins(this.env)[0] ?? "", exports: this.ctx.exports });
+      return agentsRoute(request, path.startsWith("/cli/") ? path.slice(4) : path, user, path.startsWith("/cli/"), { origin: shellOrigins(this.env)[0] ?? "", exports: this.ctx.exports, env: this.env });
     }
     if (path === "/ai" || path.startsWith("/ai/")) return aiRoute(request, path, user, this.env, this.ctx.exports, (p) => this.ctx.waitUntil(p));
     // The other shells this person let open their apps with this account (/dbat/signin's Allow): GET lists them, DELETE { origin } takes one back.

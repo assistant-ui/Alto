@@ -22,6 +22,7 @@ export { DeployError, releaseLess, releaseOf, type Deployed } from "../../worker
 export { BUNDLE_MAX_BYTES as MAX_BUNDLE_BYTES } from "../../workers/dashboard/src/lib/swbn/updates";
 export { rangeAnswer } from "../../workers/dashboard/src/lib/swbn/range";
 export { verifyStoredBundle } from "../../workers/dashboard/src/lib/swbn/verify";
+import { findManifestAt, type ManifestJson } from "../../workers/dashboard/src/lib/swbn/boot-manifest";
 import { pathOfUrl, readWbn } from "../../workers/dashboard/src/lib/swbn/wbn";
 
 /** Kit 41: the file at `path` in a bundle verifyStoredBundle checked (its LiveWorker module, say), or undefined. */
@@ -29,9 +30,19 @@ export function bundleFile(bytes: Uint8Array, path: string): Uint8Array | undefi
   const res = readWbn(bytes).byPath.get(pathOfUrl(`/${path}`));
   return res?.status === 200 ? res.body : undefined;
 }
-export { RESERVED_METHODS, backendModules, noMethod } from "../../workers/cloud/runtime";
+
+/** Kit 47: the manifest of a bundle verifyStoredBundle checked, found as that check finds it, or undefined. */
+export function bundleManifest(bytes: Uint8Array): ManifestJson | undefined {
+  const { primary, byPath } = readWbn(bytes);
+  const text = (path: string) => {
+    const res = byPath.get(path);
+    return res?.status === 200 ? new TextDecoder().decode(res.body) : undefined;
+  };
+  return findManifestAt(text, primary !== undefined ? pathOfUrl(primary) : byPath.has("/") ? "/" : "/index.html")?.manifest;
+}
+export { FILE_STORAGE_BYTES, RESERVED_METHODS, backendModules, noMethod } from "../../workers/cloud/runtime";
 export { BOX_PLATFORM, NoMethodError, boxModules, boxPlatform, boxedLiveWorker, type BoxAttach, type BoxCaller, type BoxPlatform, type BoxedLiveWorker } from "./box";
-export { CLOUD, ROLES, liveWorkerId, hostLiveWorkerId, isRole, parseLiveWorkerId, parseHostLiveWorkerId, type LiveWorkerRef, type Role } from "../../workers/dashboard/src/lib/live-workers/model";
+export { CLOUD, ROLES, SIGN_IN_ENDED, liveWorkerId, hostLiveWorkerId, isRole, parseLiveWorkerId, parseHostLiveWorkerId, type LiveWorkerRef, type Role } from "../../workers/dashboard/src/lib/live-workers/model";
 export { createLiveWorker, registerLiveWorkerHost, routeLiveWorker, setDefaultLiveWorkerHost, type LiveWorkerEntry, type LiveWorkerHost, type CloudSide } from "../../workers/dashboard/src/lib/live-workers/hosts";
 export {
   APP_HEADER,
@@ -114,7 +125,9 @@ export { fileBlobObjects } from "./file-blobs";
 // `lookup` of your own and connect only to the addresses the verdict names, so no second DNS answer is ever used.
 // isPrivateAddress is its address rule alone, for the host's own fetches (a shell's client document, a did:web
 // document), which may reach Alto's hosts as a box may not.
-export { checkEgress, isPrivateAddress, type EgressVerdict, type Network } from "../../workers/cloud/egress";
+export { checkEgress, isPrivateAddress, withoutKeys, type EgressVerdict, type Network } from "../../workers/cloud/egress";
+// An app's server secrets as its publisher uploads them (workers/cloud/secrets.ts), checked against its DID document.
+export { MAX_UPLOAD_BYTES, SecretsError, verifySecrets } from "../../workers/cloud/secrets";
 // How verifyDeploy's `fetcher` answers a `/__alto/did?id=<did>` request (no redirects, 64 KB, JSON, the DID's own
 // document), over the network fetch a host passes: on Node, one that keeps off private addresses.
 export { fetchDidDocument } from "../../workers/dashboard/src/lib/swbn/did-fetch";
@@ -133,6 +146,7 @@ export {
   closeBroker,
   mintFor,
   openBroker,
+  parseRefreshCookie,
   verifyDbatToken,
   type DbatClaims,
   type DbatSql,
@@ -178,7 +192,7 @@ export {
 // (workers/cloud/custom-connections.ts), over a CustomPlace (rows, seal, egress). A host's session opens connections
 // only unless its place has files. Kit 40: a connection's events/poll nextPollMs paces its polls (at least 1 s).
 export { SessionCore, UpstreamError as SessionUpstreamError, type CallRow, type FileToOpen, type OpenFile, type SessionCaller, type SessionConnectionRequest, type SessionPlace, type SessionSql } from "../../workers/cloud/session-core";
-export { SESSION_APP, SESSION_ID, STATIC_SUFFIX as SESSION_STATIC_SUFFIX } from "../../workers/cloud/agent-sessions";
+export { SESSION_APP, SESSION_ID, STATIC_SUFFIX as SESSION_STATIC_SUFFIX, aliasFrom, filesBeside, pairOf, type BesideFile } from "../../workers/cloud/agent-sessions";
 export { AgentGrants, type AgentGrant, type AgentView, type Kv } from "../../workers/cloud/agents";
 export { CustomConnections, type CustomCaller, type CustomInput, type CustomPlace, type Sealed } from "../../workers/cloud/custom-connections";
 export { Refusal as ConnectionRefusal, type ConnectionAnswer, type ConnectionInfo, type ConnectionResult, type CustomSummary, type RefusalCode } from "../../workers/cloud/connections";
@@ -187,7 +201,7 @@ export { Refusal as ConnectionRefusal, type ConnectionAnswer, type ConnectionInf
 export const APP_SANDBOXES = ["https://{key}.apps.auiusercontent.com"] as const;
 
 /** Bumped when the kit's API or wire changes; a host may check it. */
-export const KIT_VERSION = 44;
+export const KIT_VERSION = 58;
 
 /**
  * The cloud's deploy checks, plus one of a host's own: it refuses an app whose backend may reach any public host
@@ -211,6 +225,8 @@ export const verifyDeploy: typeof verifyCloudDeploy = async (...args) => {
 // values exported here, each one the kit's export satisfies, and the records a host reads or implements match theirs,
 // field for field and type for type
 // (AUI-518: nomOS read record.mcp, which the types left out; alto#211: HostSignIn.alwaysOn). A mismatch fails below.
+import type { AppRunner } from "../../workers/cloud/app-runner";
+import type { BoxAnswers } from "./box";
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 type Fields<A, B> = { [K in keyof A | keyof B]-?: K extends keyof A ? (K extends keyof B ? Same<A[K], B[K]> : false) : false };
 type AllSame<A, B> = false extends Fields<A, B>[keyof Fields<A, B>] ? false : true;
@@ -222,7 +238,14 @@ type Declared = typeof import("./alto-host-kit");
 type Public<T> = T extends abstract new (...args: infer P) => infer I ? { [K in Exclude<keyof T, "prototype">]: T[K] } & (new (...args: P) => { [K in keyof I]: I[K] }) : T;
 type Satisfies<A, B> = [Public<A>] extends [Public<B>] ? true : false;
 type ValuesSatisfy = { [K in keyof Kit & keyof Declared]: Satisfies<Kit[K], Declared[K]> }[keyof Kit & keyof Declared];
+/** What the cloud's AppRunner answers a box's call with. */
+type CloudAnswer<Call extends string> = `platform${Capitalize<Call>}` extends infer M extends keyof AppRunner ? (AppRunner[M] extends (...args: never[]) => infer A ? Awaited<A> : never) : never;
+/** Each call a box's host answers is the cloud's, and its answer too: one left unknown says nothing, and a blob's part may also come as a Uint8Array. */
+type AnswersMatch = {
+  [Call in keyof BoxAnswers]: unknown extends BoxAnswers[Call] ? true : Same<Call extends "blobPart" ? Uint8Array | CloudAnswer<Call> : CloudAnswer<Call extends "cancelSchedule" ? "cancel" : Call>, BoxAnswers[Call]>;
+}[keyof BoxAnswers];
 export type _KitTypesMatch = [
+  Holds<false extends AnswersMatch ? false : true>,
   Holds<Same<keyof Declared, keyof Kit>>,
   Holds<false extends ValuesSatisfy ? false : true>,
   Holds<AllSame<import("./alto-host-kit").LiveWorkerEntry, import("../../workers/dashboard/src/lib/live-workers/hosts").LiveWorkerEntry>>,

@@ -42,10 +42,11 @@ export function onChatDeleted(fn: (id: string) => void): () => void {
   deleted.addEventListener("deleted", heard);
   return () => deleted.removeEventListener("deleted", heard);
 }
-/** Deletes the conversation `id`, and says so when there was one. */
-export async function deleteChat(id: string): Promise<void> {
+/** Deletes the conversation `id`, and says so when there was one. With `at`, only if nothing was added to it since. */
+export async function deleteChat(id: string, at?: number): Promise<void> {
   const chats = await store("readwrite");
-  if ((await req(chats.getKey(id))) === undefined) return;
+  const kept = (await req(chats.get(id))) as Chat | undefined;
+  if (!kept || (at !== undefined && kept.at !== at)) return;
   await committed(chats.delete(id));
   tell(id);
   channel?.postMessage(id);

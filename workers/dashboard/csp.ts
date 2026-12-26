@@ -15,7 +15,8 @@ const inline = (await Promise.all([ENTRY_RETRY, STARTUP].map(async (script) => `
  * form-action: the one form is Sign out (src/lib/cloud.ts signOut), a POST to
  * this origin's /api/auth/logout that redirects to accounts' end-session and
  * back. Browsers check a form's redirects against form-action too, so the
- * issuer's origin is listed; nothing else is.
+ * issuer's origin is listed; nothing else is, but on the sign-in page that posts to Alto Desktop (`formTo`: a port of
+ * this computer's, handoff.ts).
  *
  * `broker`: this host's DBAT broker (dbat.ts, /dbat/frame), the one page of its own the shell frames.
  *
@@ -27,7 +28,7 @@ const inline = (await Promise.all([ENTRY_RETRY, STARTUP].map(async (script) => `
  */
 const REMOTE_BROKERS = [`https://*${REMOTE_BROKER_PATH}`, `http://localhost:*${REMOTE_BROKER_PATH}`, `http://127.0.0.1:*${REMOTE_BROKER_PATH}`].join(" ");
 
-export function csp(apps: string, issuer?: string, broker?: string): string {
+export function csp(apps: string, issuer?: string, broker?: string, formTo?: string): string {
   let accounts = "";
   try {
     if (issuer) accounts = ` ${new URL(issuer).origin}`;
@@ -49,7 +50,7 @@ export function csp(apps: string, issuer?: string, broker?: string): string {
     "worker-src 'self' blob:",
     "object-src 'none'",
     "base-uri 'none'",
-    `form-action 'self'${accounts}`,
+    `form-action 'self'${accounts}${formTo ? ` ${formTo}` : ""}`,
     "frame-ancestors 'none'",
   ].join("; ");
 }

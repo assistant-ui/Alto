@@ -8,7 +8,7 @@
 //   onMcp(request) { return this.#serve(request); }    // agents: the file's address + /mcp
 //   fetch(request) { return this.#serve(request); }    // the page: /sw, Statewire's stream and frames; else 404
 //
-// One host instance is the file. The page attaches to its state at /sw (cloudTransport, below),
+// One host instance is the file. The page attaches to its state at /sw (cloudTransport),
 // and agents reach its MCP server (statewire/mcp's useMcpServer, declared by the manifest's alto.mcp) at /mcp.
 // What Alto adds to Statewire:
 //   - every attach and MCP request is authorized as the user the platform verified (env.alto.passport), so
@@ -23,7 +23,7 @@
 // through it, so one made while the host isn't built yet is kept too. A command passes its caller,
 // events.emit(name, payload, this.caller), and the MCP session whose request ran it doesn't hear it back.
 //
-// The page's half, cloudTransport: a Statewire transport to an Alto LiveWorker.
+// The page's half, cloudTransport (cloud-transport.ts): a Statewire transport to an Alto LiveWorker.
 //
 //   const board = await alto.liveWorkers.open(id);
 //   const { state, commands } = useStatewire({ transport: cloudTransport(board) });
@@ -39,12 +39,12 @@
 // own numbers, which the file's host remembers (fileClients), so none is lost and none runs twice. A 410 is the file's
 // host closing for a restart; a 403 is often a token that was being refreshed. Refused past that, the stream stops,
 // and the page reports why to Alto (stream-stopped: the reason and status only).
-import { type Statewire } from "statewire";
-import { credential, serveHost, upgradeOf, type StatewireHost } from "statewire/host";
-import { StatewireHttp } from "statewire/http";
+import { credential, serveHost, type StatewireHost } from "statewire/host";
 import type { StatewireMcp } from "statewire/mcp";
-import { alto, type LiveWorker } from "./index.ts";
-import { statewireFetch } from "./statewire-socket.ts";
+import { DAY_MS, fileClients, withSocket, type Sql } from "./statewire-serve.ts";
+
+export { cloudTransport } from "./cloud-transport.ts";
+export type { Sql };
 
 /** What command handlers see as `this.caller.claims`; `this.caller.auth` is the user's id. */
 export interface AltoClaims {
@@ -125,15 +125,6 @@ function altoStatewireOptions(env: unknown): Pick<StatewireHost.ServeOptions, "a
   };
 }
 
-/** Cloudflare Workers server WebSocket (WebSocketPair[1]), typed without pulling in @cloudflare/workers-types. */
-interface CfServerSocket {
-  accept(): void;
-  send(data: string): void;
-  close(code?: number, reason?: string): void;
-  addEventListener(type: "message", fn: (ev: { data: unknown }) => void): void;
-  addEventListener(type: "close", fn: (ev?: unknown) => void): void;
-}
-
 /**
  * The file's Statewire host as one fetch handler: its state for the page at /sw/ws (a WebSocket) and at /sw/stream
  * and /sw/frames (Statewire over HTTP: hosts without sockets, and pages built before them), and its MCP server
@@ -151,87 +142,12 @@ export function statewireFile(host: () => Parameters<typeof serveHost>[0], env: 
     const sub = url.pathname === "/mcp" ? "/mcp" : url.pathname.startsWith("/sw/") ? url.pathname.slice("/sw".length) : undefined;
     if (sub === undefined) return Response.json({ error: "not-found", message: "Not found." }, { status: 404 });
     const res = await handler(new Request(new URL(`${sub}${url.search}`, url), request));
-    const up = upgradeOf(res);
-    if (!up) return res;
-    const Pair = (globalThis as unknown as { WebSocketPair?: new () => Record<0 | 1, CfServerSocket> }).WebSocketPair;
-    // On Node there is none: app:stub completes this answer itself (statewire/node), and a host that takes no sockets
-    // refuses the handshake, so the page goes over HTTP (statewire-socket.ts).
-    if (!Pair) return res;
-    const pair = new Pair();
-    const client = pair[0];
-    const server = pair[1];
-    server.accept();
-    let onMessage: ((ev: { data: unknown }) => void) | null = null;
-    let onClose: ((ev?: unknown) => void) | null = null;
-    server.addEventListener("message", (ev) => onMessage?.({ data: ev.data }));
-    server.addEventListener("close", (ev) => onClose?.(ev));
-    up.attach({
-      send: (data) => server.send(data),
-      close: (code, reason) => {
-        try {
-          if (code === undefined) server.close();
-          else server.close(code, reason);
-        } catch {
-          // Closed already.
-        }
-      },
-      get onmessage() {
-        return onMessage;
-      },
-      set onmessage(fn) {
-        onMessage = fn;
-      },
-      get onclose() {
-        return onClose;
-      },
-      set onclose(fn) {
-        onClose = fn;
-      },
-    });
-    return new Response(null, { status: 101, webSocket: client, headers: { "Sec-WebSocket-Protocol": up.protocol } } as ResponseInit);
+    return withSocket(res);
   };
-}
-
-/** The part of a LiveWorker's SQLite (ctx.storage.sql) that statewireFile and fileEvents use. */
-export interface Sql {
-  exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[] };
 }
 
 /** How long the file remembers a page that sent it nothing: a retry after that starts over (statewire's lost session). */
-const DAY_MS = 24 * 60 * 60 * 1000;
 const CLIENT_IDLE_MS = 7 * DAY_MS;
-
-/**
- * Statewire's client store, in the file's SQLite: each page's (client id's) last admitted command number per lane, so a
- * command the page sends again after the LiveWorker restarted (its result was lost) answers `expired` instead of running
- * twice. The save is synchronous and statewire runs the command right after it, in the same turn, so the LiveWorker's
- * implicit transaction keeps the number and the command's own writes together: neither is kept without the other. So
- * every command writes a row, whatever it does: what comes many times a second (a cursor) goes on an ephemeral
- * subprotocol instead, which keeps nothing (Canvas's presence, apps/canvas/backend/src/host.ts). A page attaching
- * again with nothing new writes none, at most once a day. Rows idle past CLIENT_IDLE_MS are pruned.
- */
-function fileClients(sql: Sql): NonNullable<StatewireHost.Options["clients"]> {
-  const all = (query: string, ...bindings: unknown[]) => sql.exec(query, ...bindings).toArray();
-  all("CREATE TABLE IF NOT EXISTS statewire_clients (id TEXT PRIMARY KEY, touched INTEGER NOT NULL, lanes TEXT NOT NULL, principal TEXT)");
-  return {
-    load: (id) => {
-      const [r] = all("SELECT touched, lanes, principal FROM statewire_clients WHERE id = ?", id);
-      if (!r) return null;
-      return { id, touched: Number(r.touched), lanes: JSON.parse(String(r.lanes)) as Record<string, number>, principal: r.principal === null ? undefined : String(r.principal) };
-    },
-    save: (records) => {
-      for (const r of records) {
-        all(
-          `INSERT INTO statewire_clients (id, touched, lanes, principal) VALUES (?, ?, ?, ?)
-           ON CONFLICT (id) DO UPDATE SET touched = excluded.touched, lanes = excluded.lanes, principal = excluded.principal
-           WHERE lanes <> excluded.lanes OR principal IS NOT excluded.principal OR touched < excluded.touched - ${DAY_MS}`,
-          r.id, r.touched, JSON.stringify(r.lanes), r.principal ?? null,
-        );
-      }
-    },
-    prune: (before) => void all("DELETE FROM statewire_clients WHERE touched < ?", before),
-  };
-}
 
 /** How many occurrences of each event statewire's MCP server keeps; an event written while it isn't up keeps as many. */
 const KEPT = 1000;
@@ -326,36 +242,4 @@ export function fileEvents(sql: Sql): FileEvents {
       };
     },
   };
-}
-
-type HttpOptions = Parameters<typeof StatewireHttp>[0];
-
-type Commands = Statewire.Commands;
-
-/** How long a run of 403s and 410s is taken for a passing refusal. */
-const REFUSAL_GRACE_MS = 15_000;
-
-export function cloudTransport<TState = unknown, TCommands extends Commands = Commands>(
-  liveWorker: LiveWorker,
-  options: Omit<HttpOptions, "url" | "fetch"> = {},
-) {
-  const send = statewireFetch(liveWorker);
-  return StatewireHttp<TState, TCommands>({
-    refusalGraceMs: REFUSAL_GRACE_MS,
-    ...options,
-    // A backend path, not a URL: only the LiveWorker understands it.
-    url: `${liveWorker.path}/sw`,
-    fetch: async (input: RequestInfo | URL, init: RequestInit = {}) => {
-      // Statewire passes `${url}/stream` and `${url}/frames`: backend paths under the LiveWorker's. LiveWorker.fetch
-      // gives sign-in, update and approval problems the SDK's own sheets, for this LiveWorker.
-      if (typeof input !== "string" || !input.startsWith(`${liveWorker.path}/`)) throw new TypeError("cloudTransport sends the LiveWorker's backend paths only.");
-      return send(input.slice(liveWorker.path.length), init);
-    },
-    onChange: (connection: Parameters<NonNullable<HttpOptions["onChange"]>>[0]) => {
-      options.onChange?.(connection);
-      // Why it stopped, in fixed words only: the reason, and the HTTP status when that is what Statewire says.
-      if (connection.status === "stopped")
-        alto.reportError("stream-stopped", `${connection.reason}${/^HTTP \d{3}$/.test(connection.message ?? "") ? ` (${connection.message})` : ""}`);
-    },
-  } as HttpOptions);
 }

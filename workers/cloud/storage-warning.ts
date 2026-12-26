@@ -1,7 +1,8 @@
 // A live file filling up is told before it refuses writes (app-runner.ts #storageWarning). The team board reached its
 // quota on Nov 24 2026 with nothing said until every write failed.
-import { noticeText } from "./push";
+import { fileName } from "../dashboard/src/lib/shown-name";
 import type { Notice } from "./worker";
+import { amount, ownerFull } from "./person-storage";
 
 /** The share of the quota at which a file's owner hears it is filling. */
 const STORAGE_WARN = 0.8;
@@ -23,13 +24,40 @@ export const storageNoticeKey = (app: string, id: string) => `storage ${app} ${i
  * it when tapped. A file with no name or address yet is "A live file", and the notice opens nothing.
  */
 export function storageNotice(file: { app: string; id: string; name?: string; path?: string }, size: number, limit: number, at: number): Notice {
+  const name = fileName(file.name);
   const mb = (n: number) => Math.round(n / (1 << 20));
   return {
     app: file.app,
     key: storageNoticeKey(file.app, file.id),
-    title: `${file.name ? `“${noticeText(file.name)}”` : "A live file"} is ${Math.round((size / limit) * 100)}% full`,
+    title: `${name ? `“${name}”` : "A live file"} is ${Math.round((size / limit) * 100)}% full`,
     body: `${mb(size)} of ${mb(limit)} MB. Once full, it takes nothing new until something in it is removed.`,
     ...(file.path ? { path: file.path } : {}),
+    at,
+  };
+}
+
+/** The Inbox key of the notice that a schedule's writes to a file aren't saved, `kind` for its attachments or its database. */
+export const refusedNoticeKey = (app: string, id: string, kind: RefusedKind) => `storage refused ${kind} ${app} ${id}`;
+export type RefusedKind = "attachment" | "database";
+/** That notice: nobody was there to see it, so it waits in the owner's Inbox until a write like it is saved again. `why`: person-storage.ts refusedText. */
+export function refusedNotice(file: { app: string; id: string; name?: string; path?: string }, kind: RefusedKind, why: string, at: number): Notice {
+  const name = fileName(file.name);
+  return { app: file.app, key: refusedNoticeKey(file.app, file.id, kind), title: `${name ? `“${name}”` : "A live file"} couldn't save by itself`, body: why, ...(file.path ? { path: file.path } : {}), at };
+}
+
+/** The Inbox key of the notice on everything a person keeps (Workspace #storageNotice). */
+export const allStorageKey = "storage all";
+/**
+ * The person's one notice that their whole storage fills up, and in its place, that it is full: an app's own words when
+ * a write is refused may not say so. It opens Settings, Accounts, where what they use shows. `app`: whose file filled it.
+ */
+export function allStorageNotice(app: string, used: number, limit: number, full: boolean, at: number): Notice {
+  return {
+    app,
+    key: allStorageKey,
+    title: full ? "Your Alto storage is full" : `Your Alto storage is ${Math.floor((used / limit) * 100)}% full`,
+    body: full ? ownerFull({ used, limit }) : `${amount(used)} of ${amount(limit)} used. Once full, nothing new fits until you delete files and empty Trash.`,
+    path: "/accounts",
     at,
   };
 }

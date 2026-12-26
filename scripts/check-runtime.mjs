@@ -5,13 +5,15 @@
 // compatibility date and flags, the way the Worker Loader loads them: an import with no matching export ("does not
 // provide an export named …", as 35858664 shipped), a module that throws while it loads, or one that does what Workers
 // refuses at load (a fetch, a timer) fails the deploy instead of every app backend. Then alto.js must export the app's
-// class, wrapped.
+// class, wrapped. The modules an app's server loads (serverModules) are checked the same way, and in both the app's
+// fetch(), the platform's (alto-fetch.js), must send what the runtime's own would, and name where a request with a
+// header that may carry a key was sent.
 import { createRequire } from "node:module";
 import { build } from "esbuild-wasm";
 
 const bundled = (
   await build({
-    entryPoints: ["workers/cloud/runtime.ts"],
+    stdin: { contents: `export * from "./workers/cloud/runtime.ts"; export { FIRST_ORIGIN, KEPT_HEADERS, withoutKeys } from "./workers/cloud/egress.ts"; export { isOldObject } from "./workers/cloud/runner-reset.ts";`, resolveDir: process.cwd() },
     bundle: true,
     write: false,
     format: "esm",
@@ -20,19 +22,84 @@ const bundled = (
     logLevel: "error",
   })
 ).outputFiles[0].text;
-const { backendModules, COMPATIBILITY_DATE, COMPATIBILITY_FLAGS } = await import(`data:text/javascript;base64,${Buffer.from(bundled).toString("base64")}`);
+const { backendModules, serverModules, CLOUD_BACKEND, COMPATIBILITY_DATE, COMPATIBILITY_FLAGS, FIRST_ORIGIN, KEPT_HEADERS, withoutKeys, isOldObject } = await import(`data:text/javascript;base64,${Buffer.from(bundled).toString("base64")}`);
 
 // An app as a deploy stores it: one Durable Object class, which alto.js wraps and re-exports.
 const app = `import { DurableObject } from "cloudflare:workers";\nexport class App extends DurableObject {}\n`;
-const sources = backendModules(app, ["App"], { attachFirst: true, storageBytes: 1 });
+const sources = backendModules(app, ["App"], { ...CLOUD_BACKEND, storageBytes: 1 });
+// What stands in for the runtime's own fetch(), set before the platform's modules run: it answers with the request it was
+// given, read as fetch() reads one.
+const recorder = `export const plain = async (input, init) => {
+  const r = new Request(input, init);
+  return { url: r.url, method: r.method, redirect: r.redirect, headers: Object.fromEntries(r.headers), body: await r.text(), aborted: r.signal?.aborted ?? false, cf: r.cf ?? null };
+};
+globalThis.fetch = plain;`;
+// The ways an app may call fetch(), each through the platform's (alto-fetch.js) and without it: both must send the same,
+// but for the mark on a request with a header to lose. Runs in workerd and, for altod's boxes, in Node. In Dec 2026 a wrapper that
+// read its arguments twice lost headers given as an iterator, and threw on a Request given as init.
+const calls = `async (send, plain) => {
+  const URL_ = "https://api.example/a?b=c";
+  const stream = () => new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode("streamed")); c.close(); } });
+  const used = () => { const r = new Request(URL_, { method: "POST", body: "x" }); r.text(); return r; };
+  const post = (headers) => new Request(URL_, { method: "POST", body: "from the request", headers });
+  const cases = {};
+  const kinds = { "nothing to lose": { accept: "a/b", range: "bytes=0-1" }, "an app's own header": { "x-other": "o" } };
+  for (const name of ["authorization", "cookie", "x-api-key"]) kinds[name] = { accept: "a/b", [name]: "key" };
+  for (const [kind, h] of Object.entries(kinds)) Object.assign(cases, {
+    ["an object of headers, " + kind]: () => [URL_, { headers: h }],
+    ["Headers, " + kind]: () => [new URL(URL_), { headers: new Headers(h) }],
+    ["pairs, " + kind]: () => [URL_, { headers: Object.entries(h) }],
+    ["an iterator of headers, " + kind]: () => [URL_, { headers: new Headers(h).entries() }],
+    ["a generator of headers, " + kind]: () => [URL_, { headers: (function* () { yield* Object.entries(h); })() }],
+    ["a Map of headers, " + kind]: () => [URL_, { headers: new Map(Object.entries(h)) }],
+    ["a Request, " + kind]: () => [post(h)],
+    ["a Request as init, " + kind]: () => [URL_, post(h)],
+    ["a Request and an init over it, " + kind]: () => [post(h), { method: "PUT", body: "from the init" }],
+    ["a Request and headers over its own, " + kind]: () => [post({ "x-first": "f" }), { headers: h }],
+    ["a stream, " + kind]: () => [URL_, { method: "POST", body: stream(), duplex: "half", headers: h }],
+    ["a Request with a stream, " + kind]: () => [new Request(URL_, { method: "POST", body: stream(), duplex: "half", headers: h })],
+    ["a form, " + kind]: () => [URL_, { method: "POST", body: new URLSearchParams({ a: "1" }), headers: h }],
+    ["an init with a prototype, " + kind]: () => [URL_, Object.create({ method: "PUT", body: "inherited", headers: h })],
+    ["redirect manual, " + kind]: () => [URL_, { redirect: "manual", headers: h }],
+    ["redirect error, " + kind]: () => [URL_, { redirect: "error", headers: h }],
+    ["an aborted signal, " + kind]: () => [URL_, { signal: AbortSignal.abort(), headers: h }],
+    ["cf options, " + kind]: () => [URL_, { cf: { cacheTtl: 5 }, headers: h }],
+    ["a used Request, " + kind]: () => [used(), { headers: h }],
+  });
+  Object.assign(cases, { "no arguments": () => [], "a null init": () => [URL_, null], "a bad address": () => ["nope"], "a bad header": () => [URL_, { headers: { "x-api-key": "a\\nb" } }], "bad headers in an iterator": () => [URL_, { headers: [["x-api-key", "a\\nb"]].values() }] });
+  const failures = [];
+  const said = async (fn, args) => { let p; try { p = fn(...args); } catch (e) { return "threw at once, not a rejection"; } try { return await p; } catch (e) { return "rejected: " + e.name; } };
+  for (const [what, args] of Object.entries(cases)) {
+    const want = await said(plain, args());
+    const got = await said(send, args());
+    if (typeof want === "object") {
+      const kept = ${JSON.stringify([...KEPT_HEADERS, "authorization"])};
+      if (Object.keys(want.headers).some((name) => !kept.includes(name))) want.headers[${JSON.stringify(FIRST_ORIGIN)}] = "https://api.example";
+      want.headers = Object.entries(want.headers).sort().join();
+      if (typeof got === "object") got.headers = Object.entries(got.headers).sort().join();
+    }
+    if (JSON.stringify(got) !== JSON.stringify(want)) failures.push("fetch() with " + what + " sent " + JSON.stringify(got) + ", not " + JSON.stringify(want));
+  }
+  return failures.slice(0, 5);
+}`;
+// An app's server: it lends the check its own fetch(), as its code would call it.
+const server = `export default { fetch: () => fetch };`;
+const serverEntry = `import { plain } from "./recorder.js";
+import server from "./alto-server.js";
+export default {
+  async fetch() {
+    return Response.json({ failures: await (${calls})(server.fetch(), plain), exports: [] });
+  },
+};`;
 // The check's own entry: it loads alto.js and answers what it exports, and whether each of alto-prims.js's exports
 // is defined (one that is there but undefined links and still breaks alto.js; a missing one fails the link).
-const entry = `import * as platform from "./alto.js";
+const entry = `import { plain } from "./recorder.js";
+import * as platform from "./alto.js";
 import * as app from "./app.js";
 import * as prims from "./alto-prims.js";
 export default {
-  fetch() {
-    const failures = [];
+  async fetch() {
+    const failures = await (${calls})(fetch, plain);
     for (const [name, value] of Object.entries(prims)) if (value === undefined) failures.push("alto-prims.js's " + name + " is undefined");
     if (typeof platform.App !== "function") failures.push("alto.js doesn't export the app's class App");
     else if (platform.App === app.App) failures.push("alto.js exports the app's class App unwrapped");
@@ -40,40 +107,68 @@ export default {
   },
 };`;
 
+// What goes on after a redirect (withoutKeys): all of it on the origin that was called, only harmless headers past it.
+{
+  const sent = { accept: "a/b", "content-type": "text/plain", range: "bytes=0-1", cookie: "c", "x-api-key": "k", "x-auth-token": "t", [FIRST_ORIGIN]: "https://api.example" };
+  const after = (url) => Object.keys(Object.fromEntries(withoutKeys(new Headers(sent), new URL(url)))).sort().join();
+  const [stayed, left] = [after("https://api.example/b"), after("https://other.example/")];
+  if (stayed !== "accept,content-type,cookie,range,x-api-key,x-auth-token" || left !== "accept,content-type,range") {
+    console.error(`A redirect takes the wrong headers along: ${stayed} on the same origin, ${left} on another.`);
+    process.exit(1);
+  }
+}
+
+// In Node, which altod's boxes run (host-kit box.ts): the same calls.
+{
+  const own = globalThis.fetch;
+  const load = (source) => import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
+  try {
+    const { plain } = await load(recorder);
+    await load(sources["alto-fetch.js"].js);
+    const failures = await (0, eval)(calls)(globalThis.fetch, plain);
+    if (failures.length) {
+      console.error(`An app's fetch() doesn't work in Node (altod's boxes):\n  ${failures.join("\n  ")}`);
+      process.exit(1);
+    }
+  } finally {
+    globalThis.fetch = own;
+  }
+}
+
 const { Miniflare } = await import(createRequire(createRequire(import.meta.url).resolve("wrangler/package.json")).resolve("miniflare"));
-const mf = new Miniflare({
-  workers: [
-    {
-      config: {
-        name: "runtime-check",
-        compatibilityDate: COMPATIBILITY_DATE,
-        compatibilityFlags: [...COMPATIBILITY_FLAGS],
-        manifest: {
-          mainModule: "check.js",
-          modules: Object.fromEntries([["check.js", entry], ...Object.entries(sources).map(([path, { js }]) => [path, js])].map(([path, contents]) => [path, { type: "esm", contents }])),
-        },
-      },
-    },
-  ],
-});
+const esm = (files) => Object.fromEntries(files.map(([path, contents]) => [path, { type: "esm", contents }]));
 let failures;
 let exports = [];
-try {
-  const res = await mf.dispatchFetch("http://check/");
-  const text = await res.text();
+for (const [what, check, modules] of [["an app's server", serverEntry, serverModules(server)], ["an app's backend", entry, sources]]) {
+  const mf = new Miniflare({
+    workers: [
+      {
+        config: {
+          name: "runtime-check",
+          compatibilityDate: COMPATIBILITY_DATE,
+          compatibilityFlags: [...COMPATIBILITY_FLAGS],
+          manifest: { mainModule: "check.js", modules: esm([["check.js", check], ["recorder.js", recorder], ...Object.entries(modules).map(([path, { js }]) => [path, js])]) },
+        },
+      },
+    ],
+  });
   try {
-    ({ failures, exports } = JSON.parse(text));
-  } catch {
-    failures = [`the modules didn't load: ${text.slice(0, 500)}`];
+    const res = await mf.dispatchFetch("http://check/");
+    const text = await res.text();
+    try {
+      ({ failures, exports } = JSON.parse(text));
+    } catch {
+      failures = [`the modules didn't load: ${text.slice(0, 500)}`];
+    }
+  } catch (e) {
+    failures = [`the modules didn't load: ${e instanceof Error ? e.message : String(e)}`];
+  } finally {
+    await mf.dispose().catch(() => {});
   }
-} catch (e) {
-  failures = [`the modules didn't load: ${e instanceof Error ? e.message : String(e)}`];
-} finally {
-  await mf.dispose().catch(() => {});
-}
-if (failures.length) {
-  console.error(`The runtime's modules don't load in workerd:\n  ${failures.join("\n  ")}`);
-  process.exit(1);
+  if (failures.length) {
+    console.error(`The runtime's modules for ${what} don't work in workerd:\n  ${failures.join("\n  ")}`);
+    process.exit(1);
+  }
 }
 
 // A hostile app: before its backend starts, it puts a get on Object.prototype (which the platform's lookups must never
@@ -119,10 +214,10 @@ const probe = `export default {
     const seen = await s.__altoRpc("seen", [], { user: "owner-1", roles: ["owner"] });
     if (seen.realCtx) failures.push("app code was handed the runtime's real ctx through Object.prototype.get");
     if (seen.restore) failures.push("app code can schedule a rewind of its storage (onNextSessionRestoreBookmark), which rewinds its supervisor's too");
-    return Response.json({ failures });
+    const missing = await s.missing().then(() => "nothing", (e) => e.message);
+    return Response.json({ failures, missing });
   },
 };`;
-const esm = (files) => Object.fromEntries(files.map(([path, contents]) => [path, { type: "esm", contents }]));
 // Both ways the runtime seals an app's ctx: with a storage quota (sealCtx) and without one (wrap's own seal, which
 // app-stub and host-kit hosts without a quota run).
 for (const [mode, options] of [["with a storage quota", { storageBytes: 1 << 20 }], ["without a storage quota", {}]]) {
@@ -158,7 +253,10 @@ for (const [mode, options] of [["with a storage quota", { storageBytes: 1 << 20 
   try {
     const text = await (await hostileMf.dispatchFetch("http://check/")).text();
     try {
-      failures = JSON.parse(text).failures;
+      const said = JSON.parse(text);
+      failures = said.failures;
+      // Workers' words for a method an object lacks: by them a call into one a deploy hasn't reached yet is tried again.
+      if (said.missing && !isOldObject(new Error(said.missing))) failures.push(`isOldObject (workers/cloud/runner-reset.ts) doesn't know what Workers says of a missing method: ${said.missing}`);
     } catch {
       failures = [`the hostile app's check didn't run: ${text.slice(0, 500)}`];
     }
@@ -168,8 +266,8 @@ for (const [mode, options] of [["with a storage quota", { storageBytes: 1 << 20 
     await hostileMf.dispose().catch(() => {});
   }
   if (failures.length) {
-    console.error(`A hostile app gets past the runtime (${mode}):\n  ${failures.join("\n  ")}`);
+    console.error(`The runtime with a hostile app isn't as it should be (${mode}):\n  ${failures.join("\n  ")}`);
     process.exit(1);
   }
 }
-console.log(`runtime modules load in workerd (${COMPATIBILITY_DATE}): ${Object.keys(sources).join(", ")}; alto.js exports ${exports.join(", ")}; a hostile app, with or without a quota, gets no real ctx, no storage rewind and no untagged socket`);
+console.log(`runtime modules load in workerd (${COMPATIBILITY_DATE}): ${[...new Set([...Object.keys(sources), ...Object.keys(serverModules(""))])].join(", ")}; alto.js exports ${exports.join(", ")}; a hostile app, with or without a quota, gets no real ctx, no storage rewind and no untagged socket`);

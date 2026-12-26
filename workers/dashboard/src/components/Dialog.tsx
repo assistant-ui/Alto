@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, type ComponentPropsWithoutRef, type ReactNode, type RefObject } from "react";
-import { focusFrame } from "../lib/frame-focus";
+import { useState, useEffect, useId, useRef, type ComponentPropsWithoutRef, type ReactNode, type RefObject } from "react";
+import { besideDialog } from "../lib/beside-dialog";
+import { focusFrame, letGo, openings } from "../lib/frame-focus";
 
 /**
  * The shell's modal surface. A layout sets --dialog-width or its own padding. Every dialog opens the same way: it fades
@@ -42,22 +43,26 @@ export function Dialog({
   const dialog = ref ?? local;
   const titleId = useId();
   const descriptionId = useId();
+  // What had focus before: an app's frame, mostly. A dialog React removes while open skips the browser's own return of
+  // focus, and on iOS a tap on a button in the frame doesn't focus the frame again, so the shell never saw the app's next
+  // tap (a sign-in asked again after Cancel was refused as not the person's). Read as it first renders: a field in it that
+  // focuses itself has the focus by the time it is shown.
+  const [before] = useState(() => document.activeElement);
   useEffect(() => {
     const el = dialog.current;
-    // What had focus before: an app's frame, mostly. A dialog React removes while open skips the browser's own return
-    // of focus, and on iOS a tap on a button in the frame doesn't focus the frame again, so the shell never saw the
-    // app's next tap (a sign-in asked again after Cancel was refused as not the person's).
-    const before = document.activeElement;
+    const had = openings();
     if (el && !el.open) el.showModal();
     return () => {
       const now = document.activeElement;
+      // Something was opened from it: that gets the focus once it is there, not what had it before.
+      if (openings() !== had) return void (now === before && letGo());
       if (!(before instanceof HTMLElement) || !before.isConnected) return;
       // An app's frame, through its window (focusFrame), also when the dialog's own close gave it back by the element.
       if (before instanceof HTMLIFrameElement) {
         if (!now || now === document.body || now === before) focusFrame(before);
       } else if (!now || now === document.body) before.focus({ preventScroll: true });
     };
-  }, [dialog]);
+  }, [dialog, before]);
 
   const content = (
     <>
@@ -83,12 +88,7 @@ export function Dialog({
       aria-labelledby={heading != null ? titleId : props["aria-labelledby"]}
       aria-describedby={description != null ? descriptionId : props["aria-describedby"]}
       onClose={onClose}
-      onClick={(e) => {
-        if (!dismissOnBackdrop || e.target !== e.currentTarget) return;
-        // The native backdrop and the dialog's own padding both target the dialog.
-        const { left, right, top, bottom } = e.currentTarget.getBoundingClientRect();
-        if (e.clientX < left || e.clientX > right || e.clientY < top || e.clientY > bottom) e.currentTarget.close();
-      }}
+      onClick={(e) => dismissOnBackdrop && besideDialog(e) && e.currentTarget.close()}
     >
       {actions == null ? (
         content

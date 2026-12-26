@@ -1,0 +1,293 @@
+/* The assistant's chat (chat.tsx), after aiellie.apps' Decks: its bubble in the window's lower right corner, and the
+   card it opens there. Both step aside for the panel at the page's right, and in a narrow window the card is as wide
+   as the window. */
+.chat-bubble {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  color: var(--ink-2);
+  transition: right 300ms var(--ease);
+}
+.chat-bubble:is(:hover, :focus-visible) {
+  background-image: linear-gradient(var(--hover), var(--hover));
+}
+/* It has answered meanwhile: a dot. It is working: a spinner in the dot's place. */
+.chat-news {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--blue);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.chat-news:has(.spin) {
+  top: -3px;
+  right: -3px;
+  display: grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  background: var(--surface);
+}
+/* The kit's ring, small. */
+.chat-spin {
+  flex: none;
+  width: 10.5px;
+  height: 10.5px;
+  border-width: 1.5px;
+}
+
+.chat {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  width: min(372px, calc(100% - 32px));
+  height: min(520px, calc(100% - 68px));
+  border-radius: 22px;
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+  font-size: 14px;
+  line-height: 22.75px;
+  animation: chat 200ms var(--ease);
+  transition: right 300ms var(--ease);
+}
+@keyframes chat {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+@media (min-width: 721px) {
+  .page[data-panel] ~ :is(.chat, .chat-bubble) {
+    right: 320px;
+  }
+  /* The comments' panel is 32px wider than the others. */
+  .page[data-panel="comments"] ~ :is(.chat, .chat-bubble) {
+    right: 352px;
+  }
+}
+@media (max-width: 720px) {
+  .chat {
+    right: 8px;
+    bottom: 8px;
+    width: calc(100% - 16px);
+    height: min(520px, 72dvh);
+  }
+}
+
+/* Its head: what it is, and the buttons that start over and put it away. */
+.chat-head {
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: 46px;
+  padding: 0 6px 0 16px;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 18px;
+}
+.chat-title {
+  margin-right: auto;
+  font-weight: 500;
+}
+.chat-head > .chat-spin {
+  margin-inline: 8px;
+}
+.chat-head > .ib {
+  color: var(--ink-3);
+}
+
+/* What is said */
+.chat-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--line-2) transparent;
+  scrollbar-width: thin;
+}
+.chat-messages {
+  padding: 8px 16px 24px;
+}
+/* With nothing said yet: a line on what it is for, and a few things to ask, which go into the field. The card is only
+   as high as that, until there is something to read. */
+.chat:has(.chat-welcome) {
+  height: auto;
+}
+.chat-welcome {
+  display: grid;
+  gap: 12px;
+  padding: 4px 16px 14px;
+  color: var(--ink-2);
+}
+.chat-starts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chat-start {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 18px;
+}
+.chat-start:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.chat-turn {
+  display: flex;
+  flex-direction: column;
+}
+.chat-turn + .chat-turn {
+  margin-top: 28px;
+}
+.chat-said {
+  align-self: flex-end;
+  max-width: 85%;
+  padding: 8px 14px;
+  border-radius: 18px;
+  background: var(--hover);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.chat-answer {
+  margin-top: 16px;
+}
+.chat-answer > * + * {
+  margin-top: 12px;
+}
+.chat-answer .trace-step {
+  font-size: 13px;
+}
+.chat-quiet {
+  display: block;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+.chat-more {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.chat-more > button {
+  height: 30px;
+  font-size: 13px;
+}
+.chat-answer .notice {
+  font-size: 13px;
+  line-height: 18px;
+}
+
+/* An answer's words, from Markdown. */
+.chat .prose {
+  overflow-wrap: anywhere;
+}
+.chat .prose > * + * {
+  margin-top: 10px;
+}
+.chat .prose :is(strong, th, h1, h2, h3, h4, h5, h6) {
+  font-weight: 500;
+}
+.chat .prose :is(h1, h2, h3, h4, h5, h6) {
+  font-size: inherit;
+}
+.chat .prose a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.chat .prose ul,
+.chat .prose ol {
+  padding-left: 22px;
+  list-style: disc;
+}
+.chat .prose ol {
+  list-style: decimal;
+}
+.chat .prose li + li,
+.chat .prose li > :is(ul, ol) {
+  margin-top: 4px;
+}
+.chat .prose blockquote {
+  margin-inline: 0;
+  padding-left: 12px;
+  border-left: 2px solid var(--line-2);
+  color: var(--ink-2);
+}
+.chat .prose code {
+  padding: 1px 4px;
+  border-radius: 5px;
+  background: var(--track);
+  font: 12.5px var(--mono);
+}
+.chat .prose pre {
+  padding: 10px 12px;
+  overflow-x: auto;
+  border-radius: 10px;
+  background: var(--track);
+  line-height: 18px;
+}
+.chat .prose pre > code {
+  padding: 0;
+  background: none;
+}
+.chat .prose table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 18px;
+}
+.chat .prose :is(th, td) {
+  padding: 6px 16px 6px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: start;
+  vertical-align: top;
+}
+.chat .prose hr {
+  height: 1px;
+  border: 0;
+  background: var(--line);
+}
+
+/* The field and the button that sends, under a hairline. */
+.chat-write {
+  display: flex;
+  align-items: flex-end;
+  flex: none;
+  gap: 8px;
+  padding: 8px 8px 8px 16px;
+  border-top: 1px solid var(--line);
+}
+.chat-write > textarea {
+  flex: 1;
+  min-width: 0;
+  margin: 3px 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  resize: none;
+}
+.chat-write > textarea::placeholder {
+  color: var(--ink-4);
+}

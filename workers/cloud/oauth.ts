@@ -172,7 +172,8 @@ export function grantVia(clientId: string, segments: readonly string[]): Via {
  */
 export function clientHeader(client: string | undefined, name: string | undefined): string | undefined {
   if (!client || !name || Object.hasOwn(ALTO_CLIENTS, client)) return undefined;
-  // A name cut to its length (cleanText) can end in half an emoji, which encodeURIComponent throws at.
+  // encodeURIComponent throws at half an emoji: a client can send one in its name, and names kept before Dec 23, 2026 were
+  // cut without looking (cleanText does since).
   return `${clientDocUrl(client) ? "published" : "unverified"} ${encodeURIComponent(name.replace(/[\ud800-\udfff]/gu, ""))}`;
 }
 

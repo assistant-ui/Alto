@@ -7,7 +7,10 @@
 
 import { parseLiveWorkerId } from "./live-workers/model";
 
-const byId = new Map<string, { path: string; shown: string }>();
+type Address = { path: string; shown: string };
+const byId = new Map<string, Address>();
+/** The addresses an open file had before it was renamed or moved: the page's URL and its history may still name them. A file that has one now goes first. */
+const before = new Map<string, Address[]>();
 
 /** A path's segments decoded, to compare an address however a browser encoded it. */
 const decoded = (p: string) => {
@@ -19,7 +22,9 @@ const decoded = (p: string) => {
 };
 
 /** Live file `id` is the cloud file at `path`, shown as `shown` (with its app's extension), both percent-encoded as the cloud gives them; undefined: none. */
-export function setFileAddress(id: string, address: { path: string; shown: string } | undefined): void {
+export function setFileAddress(id: string, address: Address | undefined): void {
+  const was = byId.get(id);
+  if (was && was.path !== address?.path) before.set(id, [...(before.get(id) ?? []), was]);
   if (address) byId.set(id, address);
   else byId.delete(id);
 }
@@ -47,6 +52,8 @@ export function tabAt(pathname: string): { id: string; page?: string } | undefin
   if (m) return parseLiveWorkerId(m[1]) ? undefined : { id: m[1], page: m[2] };
   const { address, page } = splitAddress(pathname);
   const want = decoded(address);
-  for (const [id, a] of byId) if (decoded(a.path) === want || decoded(a.shown) === want) return { id, page };
+  const at = (a: Address) => decoded(a.path) === want || decoded(a.shown) === want;
+  for (const [id, a] of byId) if (at(a)) return { id, page };
+  for (const [id, all] of before) if (all.some(at)) return { id, page };
   return undefined;
 }

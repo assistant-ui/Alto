@@ -57,8 +57,28 @@ export const BROWSE_ENTRY = {
  * on a board kept on this device. Draw was the second until Canvas took its place: it is still in the App Store.
  */
 export const STARTERS = [STICKIES_ENTRY, CANVAS_ENTRY];
-/** Every entry here that Home shows whoever is signed in: each is held to the catalog's at build (scripts/app-icons.ts checkCatalog). */
-export const FOR_EVERYONE = [...STARTERS, BROWSE_ENTRY];
+/**
+ * Chat, the app that is everyone's assistant until they pick another (assistant.ts): added by its first open, as Browse is.
+ * The one switch between it and Alto's own chat in the shell (components/AltoChat.tsx, pages/DevChat.tsx): with undefined
+ * here, that chat is there as it was. The privacy policy says where each of the two keeps conversations
+ * (explore/legal/privacy.md), so it stays true either way. Unlisted, Chat is still offered to the App Store's members.
+ */
+export const CHAT_ENTRY: (typeof BROWSE_ENTRY & { needs: string }) | undefined = {
+  id: "did:web:alto-os.com:apps:chat",
+  name: "Chat",
+  category: "create",
+  description: "Say what you want to make, and it makes the app. Ask for a change, and it changes it.",
+  needs: "your Anthropic key, in Settings → AI & voice",
+  icon: "chat/icon.svg",
+  publisher: "alto-os.com",
+  feed: "chat/feed.json",
+  bundle: "chat/chat.wbn",
+};
+
+/** The apps that work with nobody signed in, on Home as a guest's (explore/Explore.tsx). Chat needs an account. */
+export const FOR_GUESTS = [...STARTERS, BROWSE_ENTRY];
+/** Every entry here that Home shows, or Alto opens, whoever is signed in: each is held to the catalog's at build (scripts/app-icons.ts checkCatalog). */
+export const FOR_EVERYONE = [...FOR_GUESTS, ...(CHAT_ENTRY ? [CHAT_ENTRY] : [])];
 
 /**
  * The store's apps Home has an icon for before they are here, by that icon's key, which stays the app's once it is here:
@@ -97,3 +117,14 @@ export const isBrowseApp = (did: string | undefined): boolean => isSlot("browse"
  * none of them, so removing it touches none, which its removal says.
  */
 export const mayListFiles = (did: string | undefined): boolean => isBrowseApp(did) || isSlot("files", did);
+
+/** Explore's DID: the one app Alto hands the team's rows (store-lists.ts), whether or not EXPLORE_ENTRY is set. */
+const EXPLORE_DID = "did:web:alto-os.com:apps:explore";
+export const isExploreApp = (did: string | undefined): boolean => did === EXPLORE_DID;
+
+/**
+ * Explore, the app (apps/explore) that is everyone's store until they pick another (store-role.ts), for someone signed in. The
+ * one switch between it and the shell's own page (pages/Explore.tsx): undefined, and that page is there for everyone.
+ * It isn't in the catalog: a store doesn't list itself.
+ */
+export const EXPLORE_ENTRY: (typeof BROWSE_ENTRY) | undefined = undefined;

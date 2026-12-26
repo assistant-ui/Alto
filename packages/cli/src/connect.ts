@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/connect.ts at 97f774fcbfadc363c1ca5bfca78eac7608db4103: change it there, then pnpm -C packages/cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/connect.ts at 46e5a595c0d3a053e316c5e72028081c5f8698a0: change it there, then pnpm -C packages/cli sync:board.
 /**
  * `board connect` (AUI-487; Simon: "paste a prompt and convert their currently running thread into a board agent"): a
  * coding agent's session that is already running joins the board as it is, with no restart and no plugin. Its owner
@@ -31,8 +31,8 @@ export const MONITOR_TIMEOUT_MS = 1_800_000;
  * The Board CLI is now the Alto CLI's Board module (assistant-ui/alto packages/cli): `alto board <command>`,
  * and `board <command>` through the board command it adds. The Alto site serves it, and this is its install line, which
  * the Board's Connect dialog shows too. npm's @agentbase/board is only the notice that it moved (moved/). This CLI stays
- * for named agents (BOARD_AGENT, a standing agent's folder) and checkouts, until named agents come to alto (Alto
- * assistant-ui/alto packages/cli, section 4).
+ * for named agents (BOARD_AGENT, a standing agent's folder) and checkouts, until named agents come to alto
+ * (assistant-ui/alto packages/cli).
  */
 export const ALTO_INSTALL = "npm i -g --allow-remote=all 'https://alto-os.com/alto-cli.tgz'";
 

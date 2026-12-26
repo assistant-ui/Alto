@@ -7,7 +7,7 @@ const LEAST = 0.02;
 const MOST = 16;
 
 export default function Picture(props: ViewerProps) {
-  const { reader, onReady, onFail } = props;
+  const { onReady, onFail } = props;
   const url = useUrl(useWhole(props));
   const scroller = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<{ width: number; height: number }>();
@@ -80,11 +80,11 @@ export default function Picture(props: ViewerProps) {
 
   return (
     <div className="picture">
-      <div ref={scroller} className="picture-scroll" tabIndex={0} aria-label={reader.original.name} onPointerDown={drag} onDoubleClick={(e) => (chosen === undefined ? zoom(whole < 1 ? 1 : 2, e.clientX, e.clientY) : setChosen(undefined))}>
+      <div ref={scroller} className="picture-scroll" tabIndex={0} aria-label={props.name} onPointerDown={drag} onDoubleClick={(e) => (chosen === undefined ? zoom(whole < 1 ? 1 : 2, e.clientX, e.clientY) : setChosen(undefined))}>
         {url && (
           <img
             src={url}
-            alt={reader.original.name}
+            alt={props.name}
             draggable={false}
             style={size && { width: size.width * scale, height: size.height * scale }}
             onLoad={(e) => {

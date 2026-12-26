@@ -71,6 +71,15 @@ export class People {
     this.sql.exec(`UPDATE people SET agreed = ? WHERE user = ? AND agreed IS NULL`, Date.now(), user);
   }
 
+  has(user: string): boolean {
+    return this.sql.exec(`SELECT 1 FROM people WHERE user = ?`, user).toArray().length > 0;
+  }
+
+  /** Their account is deleted: the id stays in what they wrote, and says whose it was no more. */
+  forget(user: string): void {
+    this.sql.exec(`DELETE FROM people WHERE user = ?`, user);
+  }
+
   /** Whose id this is here, or null. */
   userOf(id: string): string | null {
     const row = this.sql.exec(`SELECT user FROM people WHERE id = ?`, id).toArray()[0];
@@ -82,6 +91,3 @@ export class People {
 
 /** Letters and digits only: apps put a person's id in their own keys, paths and mentions. */
 const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
-
-/** A store from before this file, for the minutes a deploy takes: it has none of these methods. */
-export const isOldStore = (e: unknown): boolean => /does not implement|is not a function/i.test(e instanceof Error ? e.message : String(e));

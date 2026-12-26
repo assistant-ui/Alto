@@ -85,13 +85,14 @@ export function PlaceTree({ index }: { index: FileIndex }) {
   // What is selected in the place shown, where the tree has it in sight: else the place.
   const seen = b.picked && !isInside(b.picked) && opened.includes(place) ? b.picked.id : place;
 
-  // Going into a folder, from anywhere, opens the tree down to it. What is in a closed branch isn't drawn, so the tree can't find it itself.
+  // Going into a folder, from anywhere, opens the tree down to it, once its host has listed it. What is in a closed branch isn't drawn, so the tree can't find it itself.
+  const listed = entryOf(index, place) !== undefined;
   useEffect(() => {
-    if (b.place.at !== "folder") return;
+    if (b.place.at !== "folder" || !listed) return;
     const { host, folder } = b.place;
     const above = folder ? [folderId(host, ""), ...pathTo(index, host, folder).slice(0, -1).map((d) => folderId(host, d.id))] : [];
     if (above.some((id) => !opened.includes(id))) setOpened([...new Set([...opened, ...above])]);
-  }, [place]);
+  }, [place, listed]);
 
   /** A press: a place opens, and a file is shown where it is. */
   function press(id: string) {

@@ -2,7 +2,7 @@
 // ${…} or right after its } ("object-cover${small ? …}", "}text-ui") is no such word, so its rule is never made and
 // the element quietly goes without it. This finds every word glued to ${ or } in the shell's and the kit's sources and
 // fails on any that Tailwind's design system (the shell's src/tailwind.css) knows as a utility. Exits 1 naming each.
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative } from "node:path";
 import { __unstable__loadDesignSystem } from "tailwindcss";
@@ -10,10 +10,22 @@ import { __unstable__loadDesignSystem } from "tailwindcss";
 const root = join(import.meta.dirname, "..");
 const css = join(root, "workers/dashboard/src/tailwind.css");
 const twDir = dirname(createRequire(css).resolve("tailwindcss/package.json"));
+// A package's stylesheet, from the file that imports it: a package of styles alone names it under "style", which require doesn't read.
+const styleOf = (id, base) => {
+  const require = createRequire(join(base, "_.css"));
+  try {
+    return require.resolve(id);
+  } catch (e) {
+    const dir = require.resolve.paths(id).map((d) => join(d, id)).find((d) => existsSync(join(d, "package.json")));
+    const style = dir && JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).exports?.["."]?.style;
+    if (!style) throw e;
+    return join(dir, style);
+  }
+};
 const ds = await __unstable__loadDesignSystem(readFileSync(css, "utf8"), {
   base: dirname(css),
   loadStylesheet: async (id, base) => {
-    const path = id.startsWith("tailwindcss/") ? join(twDir, id.slice("tailwindcss/".length)) : id.startsWith(".") ? join(base, id) : createRequire(css).resolve(id);
+    const path = id.startsWith("tailwindcss/") ? join(twDir, id.slice("tailwindcss/".length)) : id.startsWith(".") ? join(base, id) : styleOf(id, base);
     return { path, base: dirname(path), content: readFileSync(path, "utf8") };
   },
 });
