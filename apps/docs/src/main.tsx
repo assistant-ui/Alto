@@ -14,6 +14,7 @@ import type { Commands, State } from "../backend/src/host";
 import { DocEditor } from "./base/DocEditor";
 import { DocOutline, type DocOutlineHeading } from "./base/DocOutline";
 import { DocTopBar } from "./base/DocTopBar";
+import { pasteList } from "./paste-list";
 
 const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
 
@@ -23,7 +24,7 @@ function optimistic(draft: State, command: Statewire.Command<Commands>) {
 }
 
 /** What a document with no blocks shows, so there is a line to type in. It is kept with the first edit. */
-const START: Block[] = [{ id: "b0", type: "paragraph", text: "" }];
+const START: Block[] = [{ id: crypto.randomUUID(), type: "paragraph", text: "" }];
 
 const LEVELS = { h1: 1, h2: 2, h3: 3 } as const;
 
@@ -82,10 +83,25 @@ function Doc({ worker }: { worker: LiveWorker }) {
       .finally(() => setSaving(--unsent.current));
   }
 
-  return (
+  const visible = blocks.length ? blocks : START;
+  function paste(event: React.ClipboardEvent) {
+    const target = event.target;
+    if (!canEdit || event.defaultPrevented || !(target instanceof HTMLParagraphElement) || target.textContent) return;
+    const selection = window.getSelection();
+    if (!selection?.isCollapsed || !target.contains(selection.anchorNode)) return;
+    const index = visible.findIndex((b) => b.id === target.dataset.docBlock && b.type === "paragraph" && !b.text);
+    if (index < 0) return;
+    const list = pasteList(event.clipboardData.getData("text/plain"));
+    if (!list) return;
+    event.preventDefault();
+    // Leave the paragraph under the caret. A concurrent edit to it should survive the paste.
+    send(diff(blocks, [...visible.slice(0, index), ...list, ...visible.slice(index)]));
+  }
+
+  const editor = (
     <DocEditor
       key={refused.times}
-      value={blocks.length ? blocks : START}
+      value={visible}
       onChange={(next) => send(diff(blocks, next))}
       title={state.title}
       onTitleChange={(title) => send({ title })}
@@ -109,6 +125,11 @@ function Doc({ worker }: { worker: LiveWorker }) {
       }
     />
   );
+  return (
+    <div className="os-root docs" onPaste={paste}>
+      {editor}
+    </div>
+  );
 }
 
 /** The file Alto opened the app on, or one the person picks. */
@@ -128,5 +149,13 @@ async function start(): Promise<{ worker?: LiveWorker; problem?: string }> {
 }
 
 void start().then(({ worker, problem }) =>
-  createRoot(document.getElementById("root")!).render(<div className="os-root docs">{worker ? <Doc worker={worker} /> : <p className="docs-problem">{problem}</p>}</div>),
+  createRoot(document.getElementById("root")!).render(
+    worker ? (
+      <Doc worker={worker} />
+    ) : (
+      <div className="os-root docs">
+        <p className="docs-problem">{problem}</p>
+      </div>
+    ),
+  ),
 );
