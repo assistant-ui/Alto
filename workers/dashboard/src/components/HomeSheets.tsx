@@ -1,5 +1,7 @@
 // Home's apps, as a grid and as a list, and Home's sheets. Shared dialogs live in Dialog.tsx.
 import { useRef, useState } from "react";
+import { HugeiconsIcon } from "@hugeicons/react";
+import { fileIcon } from "alto-ui/file-icon";
 import { folderPicture, type FolderLook } from "alto-ui/folder";
 import { IconButton, ghostButton } from "./Button";
 import { Dialog, dialogActions } from "./Dialog";
@@ -11,7 +13,7 @@ import { Tooltip } from "./Tooltip";
 import { WIDGET_SLOT } from "./FileWidgets";
 import type { HomeDrag } from "./useHomeDrag";
 import { chooses } from "alto-ui/marquee";
-import { appFieldError, appGrid, homeGridCells, iconTile, sheetLook } from "./looks";
+import { appFieldError, appGrid, homeGridCells, iconTile, sheetLook, widgetCard } from "./looks";
 
 
 
@@ -27,10 +29,6 @@ const appList = "app-list [.home-column_&]:grid-cols-[1fr] [.home-column_&]:gap-
 const widgetSays = "widget-says place-self-center text-muted-foreground text-[length:12px] leading-[16px]";
 
 const appLabel = "app-label max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-caption leading-caption [&>.skeleton]:my-[3px] [&>.skeleton]:mx-auto [.home-grid_&]:max-w-full [.home-grid_&]:text-[length:13px] [.home-grid_&]:font-normal [.home-grid_&]:leading-[18px] [.home-grid_.app-widget_&]:justify-self-center";
-
-const widgetCard = "widget-card overflow-hidden rounded-widget bg-popover grid min-h-0 outline outline-tile-edge text-left [&>.skeleton]:block";
-
-
 
 /** An app's cell: its icon over its name; picked, it takes the blue of what is selected. */
 const appIcon = [
@@ -79,8 +77,8 @@ export interface AppsItem {
   menu?: (x: number, y: number) => void;
   /** A folder on Home, by how it looks: its picture is a folder, where an app's is its icon. */
   folder?: FolderLook;
-  /** A file on Home: its picture is its app's icon, small on a sheet, so it isn't taken for the app. */
-  file?: true;
+  /** A file on Home: its picture is the icon of its kind (alto-ui/file-icon), so it isn't taken for the app. */
+  file?: { did: string; ext?: string };
   /** The assistant, at the dock's end: its picture is Alto's face, or the app's own ("app"). */
   face?: true | "app";
   /**
@@ -93,8 +91,8 @@ export interface AppsItem {
   widget?: { size: "small" | "medium" | "large"; state?: "shown" | "failed"; rows?: Pick<AppsItem, "key" | "name" | "icon" | "appKey" | "folder" | "file">[] };
 }
 
-/** An item's picture: its app's icon; a folder's; or for a file, its app's icon on a sheet. */
-function Tile({ a }: { a: Pick<AppsItem, "name" | "icon" | "appKey" | "folder" | "file" | "face"> }) {
+/** An item's picture: its app's icon; a folder's; or for a file, the icon of its kind on a tile, or alone where it is `small` (under 32px), as Glyph.tsx has it. */
+function Tile({ a, small }: { small?: boolean; a: Pick<AppsItem, "name" | "icon" | "appKey" | "folder" | "file" | "face"> }) {
   if (a.face === true)
     return (
       <span className={`${iconTile} face-tile [&>svg]:block [&>svg]:w-[78%] [&>svg]:h-[78%]`} aria-hidden>
@@ -103,15 +101,15 @@ function Tile({ a }: { a: Pick<AppsItem, "name" | "icon" | "appKey" | "folder" |
     );
   // A folder on Home (lib/apps.ts HomePin): the picture Browse has of one.
   if (a.folder) return <AppIcon name={a.name} icon={folderPicture(a.folder)} appKey={a.appKey} />;
-  // The assistant is "Ask" and its name (lib/assistant.ts askName): without an icon, the letter is its name's.
-  const icon = <AppIcon name={a.face ? a.name.replace(/^Ask /, "") : a.name} icon={a.icon} appKey={a.appKey} />;
+  if (a.file && small) return <HugeiconsIcon className="flex-none size-(--icon) text-ink-secondary" icon={fileIcon(a.file)} aria-hidden />;
   return a.file ? (
-    // A file on Home: its app's icon, small on a sheet, so it isn't taken for the app beside it.
-    <span className={`${iconTile} file-tile [--sheet:var(--icon,72px)] bg-popover [box-shadow:inset_0_0_0_1px_var(--tile-edge)] [&>.icon-tile]:[--icon:calc(var(--sheet)_*_0.56)] [.dock_li_&>.icon-tile]:w-[56%]`} aria-hidden>
-      {icon}
+    // A file on Home: the icon of its kind (alto-ui/file-icon) on a tile, as Library and Search draw one (Glyph.tsx), so it isn't taken for the app beside it. In the small list (28px) it is alone.
+    <span className={`${iconTile} file-tile bg-popover text-ink-secondary [box-shadow:inset_0_0_0_1px_var(--tile-edge)] [&>svg]:w-1/2 [&>svg]:h-1/2 [[data-size='small']_.home-column_&]:bg-transparent! [[data-size='small']_.home-column_&]:[box-shadow:none]! [[data-size='small']_.home-column_&]:[&>svg]:size-full!`} aria-hidden>
+      <HugeiconsIcon icon={fileIcon(a.file)} />
     </span>
   ) : (
-    icon
+    // The assistant is "Ask" and its name (lib/assistant.ts askName): without an icon, the letter is its name's.
+    <AppIcon name={a.face ? a.name.replace(/^Ask /, "") : a.name} icon={a.icon} appKey={a.appKey} />
   );
 }
 
@@ -287,7 +285,7 @@ export function AppGrid({ items, end = [], className = "", label = "Apps", drag:
                     widget.rows.length ? (
                       widget.rows.map((row) => (
                         <span key={row.key} className="widget-row flex items-center gap-2 min-w-0 text-[length:12px] leading-[16px] [&>span:last-child]:overflow-hidden [&>span:last-child]:text-ellipsis [&>span:last-child]:whitespace-nowrap">
-                          <Tile a={row} />
+                          <Tile a={row} small />
                           <span>{row.name}</span>
                         </span>
                       ))

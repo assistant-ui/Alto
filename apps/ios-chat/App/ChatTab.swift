@@ -148,7 +148,7 @@ struct NewChatView: View {
           TextField("What should the agent do?", text: $prompt, axis: .vertical).lineLimit(4...10).focused($focused)
         } footer: { if let error { Text(error).foregroundStyle(.red) } }
         Section {
-          if online.isEmpty { Text("None of your computers is online. Turn one on, then try again.").foregroundStyle(.secondary) } else {
+          if online.isEmpty { Text("None of your computers is online. Open Alto or Agentbase on one, then try again.").foregroundStyle(.secondary) } else {
             Picker("Runs on", selection: Binding(get: { host?.id }, set: { hostID = $0 })) {
               ForEach(online) { Text($0.name).tag(Optional($0.id)) }
             }

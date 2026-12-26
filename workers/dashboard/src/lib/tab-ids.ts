@@ -1,4 +1,4 @@
-// The ids of the shell's built-in tabs (start pages), beside app tabs, which are live files. And the store's, which is a page.
+// The ids of the shell's built-in tabs (start pages, the new tab's page, and the shell's own pages that open as tabs), beside app tabs, which are live files. And the store's, which is a page.
 import { STORE_NAME } from "../name";
 
 /**
@@ -22,5 +22,24 @@ export const startId = (appId: string) => `${START_PREFIX}${appId}`;
 /** The app a start page tab is of. */
 export const startAppId = (id: string) => id.slice(START_PREFIX.length);
 
-/** Built-in tabs: shell UI, not live files. Start pages are the only ones. */
-export const isBuiltinId = isStartId;
+/** The new tab's page (src/start/NewTabPane.tsx): the tab the strip's plus opens, one at a time, until something is picked there. */
+export const NEW_TAB_ID = "new-tab";
+
+/**
+ * The shell's pages that open as tabs, each by its tab's id, and its address: the tab is in the strip while the person
+ * has the page open, and its link is the page's address, not /apps/<id>. The page itself is the route's, as ever.
+ */
+export const PAGE_TABS: Readonly<Record<string, string>> = { "page-agents": "/agents", "page-explore": STORE_PATH, "page-library": "/library" };
+export const isPageTabId = (id: string) => Object.hasOwn(PAGE_TABS, id);
+/**
+ * Home, as a tab: the first in the strip, always there, with no Close (Layout.tsx HomeTab). It is not among the open tabs
+ * (tabs.ts), which can be closed and moved.
+ */
+export const HOME_TAB_ID = "page-home";
+/** A tab that is one of the shell's pages, Home among them. */
+export const isPageId = (id: string) => id === HOME_TAB_ID || isPageTabId(id);
+/** The page tab an address is of: the page's own address, or one under it. */
+export const pageTabAt = (pathname: string) => Object.keys(PAGE_TABS).find((id) => pathname === PAGE_TABS[id] || pathname.startsWith(`${PAGE_TABS[id]}/`));
+
+/** Built-in tabs: shell UI, not live files. Start pages, the new tab's page, and the pages that open as tabs. */
+export const isBuiltinId = (id: string) => isStartId(id) || id === NEW_TAB_ID || isPageTabId(id);

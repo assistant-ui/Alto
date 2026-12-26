@@ -468,6 +468,9 @@ async function loadShellHtml(env: Env, url: string): Promise<CachedShellHtml | u
 const KNOWN_SPA_ROUTE = new RegExp(`^/(?:${SHELL_PAGES.filter((p) => p !== "apps" && p !== "explore").join("|")})(?:/|$)`, "i");
 const APP_TAB_SPA_ROUTE = /^\/apps\/(?:start-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/|$)/i;
 
+/** A file's address under /apps/ and Mint's /mint/, which no page of the shell has. */
+const APP_FILE = /^\/(?:apps|mint)\/.+\.(?:json|s?wbn)$/;
+
 /**
  * An app's files under /apps/ from the App Store's uploads (workers/dashboard/store-uploads.ts): its feed, its stable bundle
  * (the newest build), each build's own file name, and its CLI from the newest build. Every other path is a static
@@ -1435,6 +1438,11 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
     // A top-level file this deploy doesn't have (/sitemap.xml, /AGENTS.md, /favicon.ico) is a 404, never the shell's page.
     if (/^\/[^/]+\.(?:txt|xml|md|json|ico)$/i.test(pathname) && (res.headers.get("Content-Type") ?? "").startsWith("text/html")) {
       res = new Response("Not found\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+    }
+    // A feed, a bundle or another file of an app that isn't there (/apps/<app>/feed.json, /mint/<store>/<app>/<app>.wbn): a
+    // program reads the shell's page as a broken file. Not a path inside an app's tab, which is a page.
+    if (APP_FILE.test(normalize(pathname)) && !APP_TAB_SPA_ROUTE.test(pathname) && res.status === 200 && (res.headers.get("Content-Type") ?? "").startsWith("text/html")) {
+      res = NOT_FOUND();
     }
     // A chunk this deploy doesn't have, which the assets' page fallback answers with the page's HTML: a 404, never
     // kept, so no browser stores the page as the chunk. It says which version answered: the deploy's check

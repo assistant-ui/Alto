@@ -21,8 +21,9 @@
 //
 // Each upload of a long line is a blob with a name of its own that is never used again (original_uploads remembers it, to
 // go on with). So what the sweep deletes, of a conversation that is gone, can never be what a later upload writes.
+import { createHash } from "node:crypto";
 import { canWrite } from "@alto-os/sdk/statewire";
-import { ID } from "./chat";
+import { ID, PART } from "./chat";
 
 /** The part of env.alto.blobs this uses. */
 export interface Blobs {
@@ -34,8 +35,6 @@ export interface Blobs {
 type Caller = { roles: string[] } | undefined;
 type Query = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
 
-/** A request to a file takes 1 MB. */
-export const PART = 1_000_000;
 /** The longest line that is a row, and no blob. */
 const ROW = 500_000;
 /** The longest line there is. */
@@ -43,14 +42,13 @@ const MOST = 512 * 1024 * 1024;
 /** How long the parts of a line that never got whole are kept, to go on with. */
 const UNFINISHED_MS = 24 * 60 * 60_000;
 
-/** Workers' own: takes the bytes as they come, so a long line is never whole in memory. */
-const Digest = (crypto as unknown as { DigestStream: new (name: string) => WritableStream<Uint8Array> & { digest: Promise<ArrayBuffer> } }).DigestStream;
 const refuse = (status: number, error: string, message: string, more = {}) => Response.json({ error, message, ...more }, { status });
 const hex = (bytes: ArrayBuffer) => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
+/** Takes the bytes as they come, so a long line is never whole in memory. Workers' DigestStream does too, but altod has none. */
 async function summed(body: ReadableStream<Uint8Array>): Promise<string> {
-  const digest = new Digest("SHA-256");
-  await body.pipeTo(digest);
-  return hex(await digest.digest);
+  const hash = createHash("sha256");
+  for await (const bytes of body) hash.update(bytes);
+  return hash.digest("hex");
 }
 const count = (v: string | null) => (v !== null && /^\d{1,16}$/.test(v) ? Number(v) : -1);
 

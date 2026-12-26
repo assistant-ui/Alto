@@ -31,7 +31,7 @@ export function PinnedAgents() {
   const pins = usePinnedAgents(signedIn, shown);
   if (!pins.length) return null;
   return (
-    <div className={headerBar} role="toolbar" aria-label="Pinned agents">
+    <div className={`${headerBar} pinned-agents [&.pinned-agents]:flex-[0_1_auto] min-w-0`} role="toolbar" aria-label="Pinned agents">
       {pins.map((p) => (
         <Pin key={p.session.id} pin={p} file={shown} app={app} />
       ))}
@@ -66,7 +66,7 @@ function Pin({ pin: { session, here }, file, app }: { pin: PinnedAgent; file: Ta
     <>
       <button
         type="button"
-        className={`${barButton} pinned-agent max-w-40 aria-pressed:bg-kit-tint aria-pressed:text-kit-on-tint [&[aria-pressed='true']_.agent-dots>span]:bg-current aria-busy:opacity-60`}
+        className={`${barButton} pinned-agent max-w-40 min-w-0 aria-pressed:bg-kit-tint aria-pressed:text-kit-on-tint [&[aria-pressed='true']_.agent-dots>span]:bg-current aria-busy:opacity-60`}
         aria-label={label}
         title={where ? `${label} (${where})` : label}
         aria-pressed={file ? here : undefined}

@@ -37,7 +37,7 @@ import { fail, json } from "./answers";
 import { mintBundlesInUse } from "./mint";
 import { SecretsError, verifySecrets } from "./secrets";
 import { STORE_CATALOG } from "./names";
-import { BUNDLE_HTTP, type Env, LIMITS, bundleKey, didFetcher, feedFailure, jsonBody, listedKey, log, readFeeds } from "./worker";
+import { BUNDLE_HTTP, type Env, LIMITS, bundleKey, didFetcher, feedFailure, jsonBody, listedKey, log, logFeedFailure, readFeeds } from "./worker";
 
 /** How long an upload in parts stays open with no part coming (AppStore.beginParts), and at most, from its start. */
 const UPLOAD_IDLE_MS = 30 * 60_000;
@@ -359,8 +359,7 @@ export class AppStore extends DurableObject<Env> {
     }
     kv.put("feed-next", now + FEED_POLL_MS);
     const said = await readFeeds(this.env, this.ctx.exports, feeds);
-    const failed = feedFailure(said);
-    if (failed) log("feed-error", { app: did, message: failed instanceof Error ? failed.message : String(failed) });
+    logFeedFailure(kv, did, feedFailure(said));
     // Each feed's newest entry (listedKey). Before Dec 23, 2026: one for all of them, "feed-seen".
     const kept = kv.get<Record<string, string>>("feeds-seen") ?? {};
     const seen: Record<string, string> = {};

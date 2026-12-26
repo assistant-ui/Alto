@@ -33,15 +33,20 @@ function follow(slot: HTMLElement, layer: HTMLElement): () => void {
     const from = layer.offsetParent?.getBoundingClientRect() ?? { left: 0, top: 0 };
     Object.assign(layer.style, { left: `${at.left - from.left + slot.clientLeft}px`, top: `${at.top - from.top + slot.clientTop}px`, width: `${slot.clientWidth}px`, height: `${slot.clientHeight}px` });
   };
-  place();
-  // The slot's own changes (the sidebar opening, a drag of its edge), and the window's, which move it without them.
+  // The slot comes in moving (the floating panel rises, the sidebar's slides in from the side): with it, frame by frame.
+  let frame = 0;
+  const come = () => {
+    place();
+    frame = slot.getAnimations().some((a) => a.playState === "running") ? requestAnimationFrame(come) : 0;
+  };
+  come();
+  // The slot's own changes (a drag of the sidebar's edge), and the window's, which move it without them.
   const sizes = new ResizeObserver(place);
   sizes.observe(slot);
   sizes.observe(document.documentElement);
-  slot.addEventListener("animationend", place);
   return () => {
     sizes.disconnect();
-    slot.removeEventListener("animationend", place);
+    cancelAnimationFrame(frame);
   };
 }
 
@@ -234,9 +239,9 @@ export default function AssistantPanel({ assistant, tab, slot, open, byPress, do
   return (
     <div
       ref={layer}
-      // Over the floating panel, or the sidebar's pane and under the handle that sizes it, whose drag it leaves alone. Solid,
+      // Over the floating panel, or the sidebar's card (Panels.tsx UnderPanel), with its corners and on its ground. Solid,
       // not the chat's glass: what an app draws under the panel must not show in Alto's own lines.
-      className={`assistant-panel outline-none absolute flex flex-col overflow-hidden bg-background text-ink text-body leading-body [.panels-split:has([data-separator='active'])~&]:pointer-events-none ${shows ? "" : "invisible pointer-events-none"} ${docked ? "z-1" : "z-30 rounded-[calc(var(--radius-xl)_-_1px)]"}`}
+      className={`assistant-panel outline-none absolute flex flex-col overflow-hidden bg-background text-ink text-body leading-body ${shows ? "" : "invisible pointer-events-none"} ${docked ? "z-5 rounded-[16px] [--bg:var(--kit-surface)]" : "z-30 rounded-[calc(var(--radius-xl)_-_1px)]"}`}
       role="group"
       aria-label={name}
       tabIndex={-1}
@@ -247,8 +252,7 @@ export default function AssistantPanel({ assistant, tab, slot, open, byPress, do
         onClose();
       }}
     >
-      {/* The line is inside the head's height, as in Alto's header beside it, so the two meet. */}
-      <div className={`assistant-head flex-none flex items-center gap-2 pl-3 [--icon:20px] [box-shadow:inset_0_-1px_var(--border)] ${docked ? "h-[var(--header-h)] pt-[var(--safe-top)] pr-[max(8px,var(--safe-right))]" : "h-12 pr-2"}`}>
+      <div className="assistant-head flex-none flex items-center gap-2 h-12 pl-3 pr-2 [--icon:20px] [box-shadow:inset_0_-1px_var(--border)]">
         {assistant.own ? <AltoFace size={20} /> : app && <AppIcon name={app.name} icon={app.icon} appKey={app.key} />}
         <span className={`${panelTitle} px-0! flex-1`}>{name}</span>
         {onDock && <IconButton icon="sidebar-right" label="Open in side panel" tip="Open in side panel" size="sm" onClick={onDock} />}

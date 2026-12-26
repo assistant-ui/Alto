@@ -1,9 +1,9 @@
 // Panels: a main area with up to two collapsible panels (right, bottom) on react-resizable-panels, each with a 40px
 // header and its own show/hide toggle. ⌘I and ⌘J toggle them (⌘B is Alto's sidebar's, NavSidebar.tsx); dragging a panel
 // past its minimum snaps it shut. On a phone the right panel is a sheet over the page. Opening and closing ease the panel's size over
-// 200ms; reduced motion snaps. Split is one such panel beside the rest, for a split inside a panel, or around the
-// whole shell (Sidebar.tsx, which takes a panel's header, body and sheet from here too).
-import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+// 200ms; reduced motion snaps. Split is one such panel beside the rest, for a split inside a panel. UnderPanel is the
+// shell's own: a card under its header (NavSidebar.tsx, Sidebar.tsx).
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type Ref, type RefObject } from "react";
 import { Group, Panel, Separator, usePanelRef, type Layout, type LayoutChangedMeta } from "react-resizable-panels";
 import { IconButton } from "./Button";
 import { besideDialog } from "../lib/beside-dialog";
@@ -271,7 +271,7 @@ export function Split({ id, side, at = "left", size, open, onOpenChange, childre
   return (
     <Group
       {...snap}
-      className="panels-split [.shell>&]:flex-1 [.shell>&]:min-h-0 [&[data-animating]>*]:[transition:flex-grow_200ms_cubic-bezier(0.4,0,0.2,1)] [&:has([data-separator='active'])_iframe]:pointer-events-none motion-reduce:[&[data-animating]>*]:[transition:none]!"
+      className="panels-split [&[data-animating]>*]:[transition:flex-grow_200ms_cubic-bezier(0.4,0,0.2,1)] [&:has([data-separator='active'])_iframe]:pointer-events-none motion-reduce:[&[data-animating]>*]:[transition:none]!"
       data-animating={animating || undefined}
       onLayoutChanged={(layout, { isUserInteraction }) => {
         if (isUserInteraction) onOpenChange((layout[`${id}-side`] ?? 0) > 0);
@@ -284,6 +284,59 @@ export function Split({ id, side, at = "left", size, open, onOpenChange, childre
       </Panel>
       {at === "right" && pane}
     </Group>
+  );
+}
+
+/**
+ * A panel under the shell's header, as an app has one under its bar (the kit's Panel, apps/pages): a card along the
+ * window's left or right side, 8px in, which comes in from that side as the kit's does. The page keeps to the room that
+ * is left (Layout.tsx `.main`), so the card covers none of it. Its inner edge is dragged to size it, as Pages' App info is.
+ * There only while it is open. `sheet`: on a phone, a card at the foot of the page, as wide as it is, over what is there.
+ */
+export function UnderPanel({ at = "left", sheet, label, width, limits: [min, max], onWidth, className = "", ref, children }: {
+  at?: "left" | "right";
+  sheet?: boolean;
+  label: string;
+  /** How wide it is, in px, and the least and most a drag makes it. */
+  width: number;
+  limits: readonly [min: number, max: number];
+  onWidth: (width: number) => void;
+  className?: string;
+  ref?: Ref<HTMLElement>;
+  children?: ReactNode;
+}) {
+  const [sizing, setSizing] = useState(false);
+  const edge = `max(8px, var(--safe-${at}))`;
+  return (
+    <>
+      <aside
+        ref={ref}
+        className={`under-panel absolute z-5 ${sheet ? "inset-x-2 max-h-[60%] shadow-kit-menu" : "top-[calc(var(--header-h)_+_5px)] shadow-kit-pill"} bottom-[max(8px,var(--safe-bottom))] flex flex-col overflow-hidden rounded-[16px] bg-kit-surface motion-safe:[animation:under-panel_300ms_var(--kit-ease)] ${className}`}
+        style={{ ...(sheet ? { "--from-foot": "calc(100% + 8px)" } : { [at]: edge, width, "--from": at === "left" ? "calc(-100% - 8px)" : "calc(100% + 8px)" }) } as CSSProperties}
+        aria-label={label}
+      >
+        {children}
+      </aside>
+      {/* Its inner edge: 8px to take hold of, over the gap between the card and the page, and a hairline under the pointer. */}
+      {!sheet && (
+        <div
+          className="panel-edge absolute z-6 top-[calc(var(--header-h)_+_21px)] bottom-6 w-2 cursor-col-resize touch-none after:content-[''] after:absolute after:inset-y-0 after:inset-x-[3px] after:rounded-[1px] after:[transition:background-color_120ms_ease-out] [&:is(:hover,:active,[data-sizing])]:after:bg-[color-mix(in_srgb,var(--kit-ink-3)_50%,transparent)]"
+          style={{ [at]: `calc(${edge} + ${width - 4}px)` }}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={`Width of ${label}`}
+          data-sizing={sizing || undefined}
+          onPointerDown={(e) => (e.currentTarget.setPointerCapture(e.pointerId), setSizing(true))}
+          onPointerMove={(e) => {
+            if (!sizing) return;
+            const card = e.currentTarget.previousElementSibling!.getBoundingClientRect();
+            onWidth(Math.round(Math.min(max, Math.max(min, at === "left" ? e.clientX - card.left : card.right - e.clientX))));
+          }}
+          onPointerUp={() => setSizing(false)}
+          onPointerCancel={() => setSizing(false)}
+        />
+      )}
+    </>
   );
 }
 

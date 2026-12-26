@@ -489,6 +489,8 @@ export class SessionCore {
    * closes with that one.
    */
   async openFile(user: string, input: { alias: string; suggested?: boolean; app: string; lw: string; name: string; role: Role; viewing?: true; aud: string; with?: string }, handle?: string): Promise<{ file: OpenFile } | { error: string; message: string; status: number }> {
+    // Before anything it has is looked at: another person learns nothing of what is open here.
+    if (this.#live()?.owner !== user) return { error: "no-session", message: "No such session.", status: 404 };
     if (this.#files().some((f) => !f.kind && f.app === input.app && f.lw === input.lw)) return { error: "open-already", message: "This file is open in this session already.", status: 409 };
     const { suggested, ...file } = input;
     // Or a mark for one open in the session this one is paired with, on its own server.

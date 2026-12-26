@@ -372,7 +372,18 @@ async function readFeed(env: Env, exports: any, feed: string): Promise<UpdateEnt
   // One on alto.town is the cloud's own (town.ts), read here like its DID document.
   const town = await ownTownFile(exports, feed);
   if (town && !town.ok) throw new Refused(new URL(feed).host, town.status);
-  return parseUpdateManifest(town ? await town.json() : JSON.parse(new TextDecoder().decode(await getPublic(env, feed, MANIFEST_MAX_BYTES, 10_000))), feed);
+  let json: unknown;
+  if (town) json = await town.json();
+  else {
+    const text = new TextDecoder().decode(await getPublic(env, feed, MANIFEST_MAX_BYTES, 10_000));
+    try {
+      json = JSON.parse(text);
+    } catch {
+      // The parser's own message quotes what the host sent.
+      throw new Error(`${new URL(feed).host} answered with something that isn't JSON`);
+    }
+  }
+  return parseUpdateManifest(json, feed);
 }
 
 /** What one feed said: its entries, or why it couldn't be read. */
@@ -394,6 +405,22 @@ export function feedFailure(said: FeedRead[]): unknown {
   const answered = said.some((s) => s.entries);
   const gone = (e: unknown) => e instanceof Refused && (e.status === 404 || e.status === 410);
   return said.find((s) => !s.entries && !(answered && gone(s.failed)))?.failed;
+}
+
+/**
+ * Logs why an app's feeds couldn't be read, once for as long as it stays the same: they are read every minute, and a feed
+ * may be missing or broken for good. `failed` undefined: they were read, and the next failure is logged again.
+ */
+export function logFeedFailure(kv: DurableObject["ctx"]["storage"]["kv"], app: string, failed: unknown) {
+  const was = kv.get<string>("feed-failed");
+  if (!failed) {
+    if (was !== undefined) kv.delete("feed-failed");
+    return;
+  }
+  const message = failed instanceof Error ? failed.message : String(failed);
+  if (message === was) return;
+  kv.put("feed-failed", message);
+  log("feed-error", { app, message });
 }
 
 /** One feed entry: its build, version and bundle. */

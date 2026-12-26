@@ -12,6 +12,7 @@ import {
   type ToolCallMessagePartProps,
 } from "@assistant-ui/react";
 import { AppIcon } from "../components/AppIcon";
+import { FileGlyph } from "../components/Glyph";
 import { ChatHello } from "../components/ChatHello";
 import { IconButton } from "../components/Button";
 import { AltoFace } from "../components/AltoFace";
@@ -329,7 +330,7 @@ function ModelMenu({ anchor, onClose, model, onModel, gateway }: { anchor: HTMLE
 const ROWS = 40;
 
 /**
- * The person's files as the Files app has them (lib/files.ts), the last opened first: each under its app's icon, with
+ * The person's files as the Files app has them (lib/files.ts), the last opened first: each under the icon of its kind, with
  * where it is kept. Over them, the device's own picker.
  */
 function FilesMenu({ anchor, onClose, onUpload, onFile }: { anchor: HTMLElement; onClose: () => void; onUpload: () => void; onFile: (file: HomeFile) => void }) {
@@ -344,7 +345,7 @@ function FilesMenu({ anchor, onClose, onUpload, onFile }: { anchor: HTMLElement;
       {missing && <MenuItem disabled>{missing}</MenuItem>}
       {files.length > 0 && <MenuLabel>Your files</MenuLabel>}
       {files.map((f) => (
-        <MenuItem key={f.key} media={<AppIcon name={f.app.name} icon={f.app.icon} appKey={f.app.key} />} description={`${f.app.name} · ${hostLabel(f.host)}`} onClick={() => onFile(f)}>
+        <MenuItem key={f.key} media={<FileGlyph app={f.app} size={20} />} description={`${f.app.name} · ${hostLabel(f.host)}`} onClick={() => onFile(f)}>
           {f.title}
         </MenuItem>
       ))}

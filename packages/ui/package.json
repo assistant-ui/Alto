@@ -15,7 +15,7 @@
     "./dropdown-menu": "./src/dropdown-menu.tsx",
     "./files": "./src/files.ts",
     "./folder": "./src/folder.ts",
-    "./sheet": "./src/sheet.ts",
+    "./file-icon": "./src/file-icon.ts",
     "./find": "./src/find.ts",
     "./find-again": "./src/find-again.ts",
     "./highlight": "./src/highlight.ts",

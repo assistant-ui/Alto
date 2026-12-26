@@ -1,4 +1,4 @@
-import { getApp, onAppsChanged, replaced, sameInstall, sandboxTrust, updateApp, type AppSummary, type InstalledApp, type VerifiedSummary } from "./apps";
+import { getApp, isDevRun, onAppsChanged, replaced, sameInstall, sandboxTrust, updateApp, type AppSummary, type InstalledApp, type VerifiedSummary } from "./apps";
 import { authorLine } from "./publisher";
 import { asTrust, canOpenCached, PUBLISHER_REQUIRED, type Trust } from "./swbn/identity";
 import { backendApp, serveBackend, tellAgreed, uploadedBuild, warmBackend } from "./backend";
@@ -101,7 +101,7 @@ export type SettingsPane = "ai" | "appearance" | "roles" | "connections" | "noti
 export const openSettings = (pane: SettingsPane = "ai", setting?: string) => void window.dispatchEvent(new CustomEvent(OPEN_SETTINGS, { detail: { pane, setting } }));
 /** Asks the shell for Quick open, its search of apps, drafts, files and places (Layout listens). */
 export const OPEN_QUICK = "alto:quick-open";
-/** Opens Quick open over the page that is open, as ⌘K does. */
+/** Opens Search over the page that is open, as ⌘K does: the header's bar, or its dialog on a phone. */
 export const openQuickOpen = () => void window.dispatchEvent(new Event(OPEN_QUICK));
 /** Asks the shell for its New app dialog, the header's Create (Layout listens). */
 export const OPEN_NEW_APP = "alto:open-new-app";
@@ -2051,12 +2051,13 @@ export function launch(
         break;
       case "alto:error-report":
         // An error the app's page reports, filed with the host
-        // of the file it has open, or the cloud's log (src/lib/error-filing.ts).
-        fileAppErrorReport(app, liveFile?.actor, (data as { report?: unknown }).report);
+        // of the file it has open, or the cloud's log (src/lib/error-filing.ts). Not one alto dev serves: its developer
+        // has the page's console, and a half-written app's errors are nobody else's.
+        if (!isDevRun(app)) fileAppErrorReport(app, liveFile?.actor, (data as { report?: unknown }).report);
         break;
       case "alto:perf-report":
         // The page's slow frames and web vitals (sandbox/src/slow-spots.ts), filed under this frame's app, as its errors.
-        fileAppPerfReport(app, (data as { report?: unknown }).report);
+        if (!isDevRun(app)) fileAppPerfReport(app, (data as { report?: unknown }).report);
         break;
       case "alto:embed":
       case "alto:embed-end":
@@ -2213,9 +2214,11 @@ export function launch(
     },
     // At once from a press that is surely here, as the browser opens a page only then. Else Alto asks, and its Open is the press.
     openExternal: (value) => {
-      if (presses.here()) return openExternal(value);
       const url = externalUrl(value);
-      if (url) {
+      // The person pressed, and nothing would show for it.
+      if (!url) say("Alto can't open this link", true);
+      else if (presses.here()) return openExternal(url);
+      else {
         linksQuiet = Infinity;
         void seen
           .then(() => !disposed && askLink(app, url, () => openExternal(url)))

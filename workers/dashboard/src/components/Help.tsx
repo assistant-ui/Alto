@@ -17,7 +17,8 @@ export function HelpGoo({ open, onClose }: { open: boolean; onClose: (refocus: b
   const { actions, video } = useHelp();
   return (
     <>
-      <GooeyPlus className={`${barGoo} account-goo [&.goo]:absolute top-0 left-0 -z-1`} label="Help" toward="down" actions={actions} open={open} onClose={onClose} />
+      {/* Out of sight until it opens: the bar it is behind has no ground of its own to cover it. */}
+      <GooeyPlus className={`${barGoo} account-goo [&.goo]:absolute top-0 left-0 -z-1 [transition:opacity_150ms_ease-out] [&:not([data-open])]:opacity-0 [&:not([data-open])]:[transition-delay:200ms]`} label="Help" toward="down" actions={actions} open={open} onClose={onClose} />
       {video}
     </>
   );

@@ -16,19 +16,16 @@ type Listing = McpTool[] | { error: string };
  */
 export function TabTools({ file, name }: { file: TabFile; name: string }) {
   return (
-    // Over the end of the tab, so it takes no room of its own: it shows while the tab is hovered or it is focused from
-    // the keyboard, and the name fades out under it. A touch screen has no hover: there the tab that is shown has it.
-    // A tab with it keeps some of its name while both show. A little more to hit than it shows. It stays while its list
-    // does (aria-describedby).
+    // In the tab, before Close and drawn as it is: always there, a little more to hit than it shows. It is lit while its list shows (aria-describedby).
     <HoverPreview label={`${name}'s tools`} pressShows className={`${previewPanel} w-90 max-w-[calc(100vw_-_32px)] p-1 [&_p]:m-0 [&_p]:py-1.5 [&_p]:px-2`} content={<Tools file={file} />}>
       <button
         type="button"
-        className="app-tab-tools focus-visible:opacity-100 focus-visible:pointer-events-auto [&:is(:hover,_[aria-describedby])]:bg-hover [&:is(:hover,_[aria-describedby])]:text-ink absolute top-1.5 w-5 h-5 opacity-0 pointer-events-none p-0 inline-flex items-center justify-center border-none rounded-[50%] bg-transparent text-muted-foreground text-[length:15px] leading-none font-normal [transition:background-color_150ms_cubic-bezier(0.215,0.61,0.355,1),color_150ms_cubic-bezier(0.215,0.61,0.355,1),opacity_150ms_cubic-bezier(0.215,0.61,0.355,1)] right-[calc(28px+var(--agent-w,0px))] after:content-[''] after:absolute after:top-1/2 after:left-1/2 after:w-6 after:h-6 after:[translate:-50%_-50%] [&[aria-describedby]]:opacity-100 [&[aria-describedby]]:pointer-events-auto"
+        className="app-tab-tools relative flex-none w-5 h-5 mr-0.5 p-0 inline-flex items-center justify-center border-none rounded-[50%] bg-transparent text-(color:--kit-ink-2) leading-none font-normal outline-none [transition:background-color_150ms_cubic-bezier(0.215,0.61,0.355,1),color_150ms_cubic-bezier(0.215,0.61,0.355,1)] after:content-[''] after:absolute after:top-1/2 after:left-1/2 after:w-6 after:h-6 after:[translate:-50%_-50%] [&:is(:hover,:focus-visible,[aria-describedby])]:bg-hover [&:is(:hover,:focus-visible,[aria-describedby])]:text-ink"
         aria-label={`${name}'s tools`}
         title=""
         onPointerDown={(e) => e.stopPropagation()}
       >
-        <Icon name="wrench-01" size={14} />
+        <Icon name="wrench-01" size={12} />
       </button>
     </HoverPreview>
   );

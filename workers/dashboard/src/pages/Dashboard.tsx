@@ -14,7 +14,7 @@ import {
 import { ViewMenu, ViewRows } from "../components/HeaderMenus";
 import { AppFileItems } from "../components/AppFileItems";
 import { Menu, MenuChoices, MenuItem, MenuLabel, MenuSeparator } from "../components/Menu";
-import { FileWidgets, type FileWidget, type WidgetState } from "../components/FileWidgets";
+import { FileWidgets, WIDGET_SIZES, type FileWidget, type WidgetState } from "../components/FileWidgets";
 import { SkeletonReveal } from "../components/SkeletonReveal";
 import { useHomeDrag, type HomeLayout } from "../components/useHomeDrag";
 import { usePullToRefresh } from "../components/usePullToRefresh";
@@ -72,7 +72,7 @@ import { releaseLabel } from "../lib/swbn/release";
 import { askName, pickedApp, toggleChat, useAssistant } from "../lib/assistant";
 import { Tips, type TipShows } from "../components/Tips";
 import { fileName } from "../lib/shown-name";
-import { dockGrid, homeGrid, homeLook } from "../components/looks";
+import { homeGrid, homeLook } from "../components/looks";
 
 
 
@@ -514,12 +514,6 @@ export function Dashboard() {
   const assistant = useAssistant();
   const ask = askName(assistant);
   const asked = pickedApp(assistant);
-  /** Ask Alto off the dock, or back in it: Home's own menu has the way back. */
-  const hideChat = () => {
-    setOff(["chat"], true);
-    setAlert({ id: Date.now(), text: `${ask} hidden`, detail: `${touched() ? "Touch and hold" : "Right-click"} Home to show it again`, action: { label: "Undo", run: () => setOff(["chat"], false) } });
-  };
-
   const appItem = (a: AppSummary): AppsItem => ({
     key: a.id,
     appId: a.id,
@@ -570,8 +564,8 @@ export function Dashboard() {
     notHere.set(key, e);
     icons.set(key, { key, name: e.name, icon: e.icon, appKey: e.id, description: e.description, open: () => openFromStore(e) });
   }
-  // Files and folders on Home (Browse's Add to Home; lib/apps.ts HomePin), each an icon as an app's: a file's is its
-  // app's under the file's name, a folder's is a folder. Shown as a widget (its menu's View as), one says more: where a
+  // Files and folders on Home (Browse's Add to Home; lib/apps.ts HomePin), each an icon as an app's: a file's is that
+  // of its kind, a folder's is a folder. Shown as a widget (its menu's View as), one says more: where a
   // file is and when it was opened, or what a folder holds (HomeSheets.tsx AppGrid).
   const pinOf = (key: string) => (key.startsWith(PIN) ? pins.find((p) => p.key === key) : undefined);
   /** A pin's name as it shows: a file's may be someone else's words. */
@@ -618,7 +612,7 @@ export function Dashboard() {
     if (pin.kind === "folder") {
       const inside = [
         ...folders.filter((d) => d.host === pin.host && d.parent === pin.id).map((d) => ({ key: d.id, name: d.name, appKey: d.id, folder: { color: d.color } })),
-        ...files.filter((f) => f.host === pin.host && f.folder === pin.id).map((f) => ({ key: f.key, name: f.title, icon: f.app.icon, appKey: f.app.key, file: true as const })),
+        ...files.filter((f) => f.host === pin.host && f.folder === pin.id).map((f) => ({ key: f.key, name: f.title, appKey: f.app.key, file: { did: f.app.bundleId, ext: f.app.extension } })),
       ];
       const folder = folders.find((d) => d.host === pin.host && d.id === pin.id);
       icons.set(pin.key, {
@@ -642,15 +636,14 @@ export function Dashboard() {
       continue;
     }
     const f = files.find(isPinned(pin));
-    // Its app: the file's, or before the file is made (Welcome) the one here or the store's entry, for its icon and name.
+    // Its app: the file's, or before the file is made (Welcome) the one here or the store's entry, for its name.
     const app = f?.app ?? (pin.app ? (copyOf(homeApps, pin.app) ?? starters().find((e) => firstPartyDids(e.id).includes(pin.app!))) : undefined);
     const what = app ? `${app.name} file` : "File";
     icons.set(pin.key, {
       key: pin.key,
       name: f?.title ?? pinName(pin),
-      icon: app?.icon,
       appKey: pin.app ?? pin.key,
-      file: true,
+      file: { did: f?.app.bundleId ?? pin.app ?? "", ext: f?.app.extension },
       running: !!f?.liveFile && tabs.includes(f.liveFile.id),
       description: f ? `${what} · ${fileLocation(f)}` : what,
       open: () => openPin(pin),
@@ -678,14 +671,17 @@ export function Dashboard() {
   // Removed, and in the store to add again: in no view here.
   if (store) for (const key of [...icons.keys()]) if (standsIn(key) && saved.hidden?.includes(key)) icons.delete(key);
   icons.set("chat", { key: "chat", name: ask, ...(asked ? { icon: asked.icon, appKey: asked.key, face: "app" } : { appKey: "chat", face: true }), open: toggleChat });
-  const chatHidden = !!saved.hidden?.includes("chat");
   // In the person's own order, or by name (the View menu): then a drag still moves an icon into the dock or
   // out of it, and one moved among the grid's others goes back to where its name puts it, their own order kept.
   // Not on Home: the icons it leaves to the library, and the ones the person took off it (the bar's Hide from Home),
   // which the library puts back. The dock's end is no part of the layout.
   const off = [...icons.keys()].filter((k) => saved.hidden?.includes(k) && !TUCKED.has(k) && !DOCK_END.includes(k));
   const tucked = [...[...icons.keys()].filter((k) => TUCKED.has(k)), ...off];
-  const own = placed([...icons.keys()].filter((k) => !tucked.includes(k) && !DOCK_END.includes(k)), saved, DOCKED);
+  // Home has no dock to show now. What a saved
+  // layout has in the dock, or would start there, stands after the grid's own, and is the grid's once the person
+  // moves an icon: nothing saved changes before that.
+  const at = placed([...icons.keys()].filter((k) => !tucked.includes(k) && !DOCK_END.includes(k)), saved, DOCKED);
+  const own: HomeLayout = { grid: [...at.grid, ...at.dock], dock: [] };
   const byName = (keys: string[]) => [...keys].sort((a, b) => icons.get(a)!.name.localeCompare(icons.get(b)!.name));
   const layout = dragged ?? (view.sort === "name" ? { ...own, grid: byName(own.grid) } : own);
   // The icons that are picked (useMarquee), in the order they stand in, which the bar beside them acts on (SelectBar)
@@ -696,9 +692,6 @@ export function Dashboard() {
   const selected = pickable.current.filter((id) => picked.includes(id));
   /** Whether Remove is for all the picked ones: any app, here or not. A file or a folder (HomePin) has its own. */
   const removable = selected.every((id) => appOf(id) || standsIn(id));
-  const pickedInDock = selected.every((id) => layout.dock.includes(id));
-  /** Whether the dock has room for all the picked ones. */
-  const dockTakes = layout.dock.filter((id) => !selected.includes(id)).length + selected.length <= DOCK_MAX;
 
   /** Keeps a layout: the shell's own icons, and apps still here, keep their places while hidden. */
   const saveLayout = (next: HomeLayout) => {
@@ -706,12 +699,6 @@ export function Dashboard() {
     const home = withHidden(next, saved, (k) => SHELL_KEYS.has(k) || away.has(k) || !apps || apps.has(k) || !!pinOf(k));
     setSaved((was) => ({ ...was, ...home }));
     void setHomeLayout(home).catch(fail);
-  };
-  /** Puts icons (the picked ones, or one's menu's) in the dock, after what is in it, or takes them out of it, to the end of the grid. */
-  const dockIcons = (ids: string[], into: boolean) => {
-    const next: HomeLayout = { grid: layout.grid.filter((id) => !ids.includes(id)), dock: layout.dock.filter((id) => !ids.includes(id)) };
-    next[into ? "dock" : "grid"].push(...ids);
-    saveLayout(next);
   };
   /**
    * Takes icons (the picked ones, or one's menu's) off Home, as aiellie.apps' Apps does (apps/apps/src/chosen.tsx
@@ -794,10 +781,6 @@ export function Dashboard() {
   /** The file or folder it is, when it is one put on Home (lib/apps.ts HomePin). */
   const menuPin = menuKey ? pinOf(menuKey) : undefined;
   const menuSeveral = !!menuKey && selected.length > 1 && selected.includes(menuKey);
-  const menuInDock = !!menuKey && layout.dock.includes(menuKey);
-  /** Whether the icon is one of Home's own layout, which the dock takes and gives back; and whether the dock has room for it. */
-  const menuPlaced = !!menuKey && (menuInDock || layout.grid.includes(menuKey));
-  const menuDockRoom = menuInDock || layout.dock.length < DOCK_MAX;
   // The ground: Home but for what is on it. A right-click there, or a long press, opens Add's menu.
   const ground = useLongPress();
   const onGround = (e: { target: EventTarget }) => !(e.target as Element).closest("button, a, .dock, .goo, .home-invited, .select-bar");
@@ -844,8 +827,6 @@ export function Dashboard() {
   }, [sheet]);
 
   const infoApp = sheet?.kind === "info" ? apps?.get(sheet.appId) : undefined;
-  const dockItems = apps ? iconsAt(layout.dock) : [];
-  const dockEnd = apps ? iconsAt(DOCK_END.filter((k) => k !== "chat" || !chatHidden)) : [];
   return (
     <div
       ref={homeRef}
@@ -925,12 +906,6 @@ export function Dashboard() {
             {selected.length} selected
           </span>
           <span className={selectLine} />
-          {(pickedInDock || dockTakes) && (
-            <button type="button" className={selectAct} aria-label={pickedInDock ? "Remove from Dock" : "Add to Dock"} onClick={() => dockIcons(selected, !pickedInDock)}>
-              <Icon name="pin" />
-              <span>{pickedInDock ? "Remove from Dock" : "Add to Dock"}</span>
-            </button>
-          )}
           <button type="button" className={selectAct} aria-label="Hide from Home" onClick={() => hideIcons(selected)}>
             <Icon name="view-off" />
             <span>Hide from Home</span>
@@ -946,30 +921,16 @@ export function Dashboard() {
       {viewAt && viewAt.isConnected && <ViewMenu anchor={viewAt} align="start" onClose={() => setViewAt(null)} />}
       {/* A tour of how to get around, while Help's Tips are on (components/Help.tsx): a card a tip, beside what it is about. */}
       <Tips on={view.tips} onShows={setTipShows} />
-      {/* The dock: at the bottom of the pane while Home scrolls behind it. */}
-      <div className="dock-area sticky bottom-2 z-1 mt-auto pt-4 flex flex-col items-center gap-3 pointer-events-none max-desk:bottom-3 max-desk:pt-8">
-        {/* Empty until the apps and the saved layout are read, so the dock never shows icons the person moved out. */}
-        {/* Ask Alto, the dock's last icon: Alto's face, or the assistant's icon, which opens it (components/Sidebar.tsx). */}
-        {/* Loading again (a pull), it is its skeleton, as the rest of Home is. */}
-        {/* With nothing in it there is none, but while an icon is in hand: it can be dropped where the dock was. */}
-        {(dockItems.length > 0 || dockEnd.length > 0 || dragging) && (
-          <SkeletonReveal loading={reloading} skeleton={<AppGrid items={dockItems} end={dockEnd} className={dockGrid} skeleton />}>
-            <AppGrid items={dockItems} end={dockEnd} className={dockGrid} label="Dock" drag={drag} listRef={drag.dock} />
-          </SkeletonReveal>
-        )}
-      </div>
-
       {menu?.kind === "add" && (
         <Menu label="Add" x={menu.x} y={menu.y} onClose={closeMenu}>
           <MenuItem icon="add-01" onClick={add.create}>Create…</MenuItem>
           <MenuItem icon="git-branch" onClick={add.withAgents}>Build with agents</MenuItem>
           <MenuItem icon="file-01" onClick={add.fromFile}>App file…</MenuItem>
           <MenuItem icon="link-01" onClick={add.fromUrl}>Open by URL…</MenuItem>
-          {/* What may be off Home: the store, always here, with the way back for its icon once that is removed; and Ask Alto while it is hidden. */}
-          {(store || chatHidden) && <MenuSeparator />}
+          {/* What may be off Home: the store, always here, with the way back for its icon once that is removed. */}
+          {store && <MenuSeparator />}
           {store && <MenuItem icon="store-01" onClick={() => navigate(STORE_PATH)}>{storePlace.name}</MenuItem>}
           {storeHidden && <MenuItem icon="home-01" onClick={() => setOff([STORE_ID], false)}>Show {storePlace.name} on Home</MenuItem>}
-          {chatHidden && <MenuItem icon="message-01" onClick={() => setOff(["chat"], false)}>Show {ask}</MenuItem>}
           {/* Then what a click on the ground can't say: every app picked, or none, and how they are shown. */}
           <MenuSeparator />
           <MenuItem icon="cursor-02" disabled={!pickable.current.length} onClick={() => setPicked(pickable.current)}>Select all</MenuItem>
@@ -983,9 +944,6 @@ export function Dashboard() {
         <Menu label={`${selected.length} selected`} x={menu!.x} y={menu!.y} onClose={closeMenu}>
           <MenuLabel>{selected.length} selected</MenuLabel>
           <MenuItem icon="arrow-up-right-01" onClick={() => void openPicked(selected).catch(fail)}>Open</MenuItem>
-          {(pickedInDock || dockTakes) && (
-            <MenuItem icon="pin" onClick={() => dockIcons(selected, !pickedInDock)}>{pickedInDock ? "Remove from Dock" : "Add to Dock"}</MenuItem>
-          )}
           <MenuItem icon="view-off" onClick={() => hideIcons(selected)}>Hide from Home</MenuItem>
           <MenuItem icon="cancel-01" onClick={() => setPicked([])}>Deselect</MenuItem>
           {removable && (
@@ -1003,17 +961,15 @@ export function Dashboard() {
       {menuKey && menuIcon && !menuSeveral && (
         <Menu label={menuIcon.name} x={menu!.x} y={menu!.y} onClose={closeMenu}>
           {/* A file or a folder on Home: how it shows among the icons, as a phone's home screen has a widget's sizes
-              across its menu's top. The dock holds icons only. */}
-          {menuPin && !menuInDock && (
+              across its menu's top. */}
+          {menuPin && (
             <>
               <MenuChoices
                 label="Show as"
                 value={menuPin.view ?? "icon"}
                 options={[
                   { value: "icon", label: "Icon", icon: "grid-view" },
-                  { value: "small", label: "Small widget", icon: "square" },
-                  { value: "medium", label: "Medium widget", icon: "rectangular" },
-                  { value: "large", label: "Large widget", icon: "layout-bottom" },
+                  ...WIDGET_SIZES,
                 ]}
                 onChange={(view) => void setHomePinView(menuPin.key, view === "icon" ? undefined : view).catch(fail)}
               />
@@ -1022,19 +978,10 @@ export function Dashboard() {
           )}
           <MenuItem icon="arrow-up-right-01" onClick={menuIcon.open}>{menuPin?.kind === "folder" ? "Open in Browse" : "Open"}</MenuItem>
           {menuApp && <MenuItem icon="add-01" onClick={() => void makeNew(menuApp.id).catch(fail)}>New file</MenuItem>}
-          {menuKey === "chat" && (
-            <>
-              <MenuSeparator />
-              <MenuItem icon="view-off" onClick={hideChat}>Hide</MenuItem>
-            </>
-          )}
           {!DOCK_END.includes(menuKey) && (
             <>
               <MenuSeparator />
               {menuIsApp && <MenuItem icon="information-circle" onClick={() => void appHere(menuKey).then((a) => setSheet({ kind: "info", appId: a.id }), fail)}>App info</MenuItem>}
-              {menuPlaced && menuDockRoom && (
-                <MenuItem icon="pin" onClick={() => dockIcons([menuKey], !menuInDock)}>{menuInDock ? "Remove from Dock" : "Add to Dock"}</MenuItem>
-              )}
               {/* One that isn't here keeps nothing: off Home it is removed, which is its Remove below. */}
               {!standsIn(menuKey) && !menuPin && (
                 <MenuItem icon="view-off" onClick={() => hideIcons([menuKey])}>Hide from Home</MenuItem>

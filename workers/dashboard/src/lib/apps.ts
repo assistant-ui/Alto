@@ -17,7 +17,7 @@ import { asDidSource, didSource, keepPin, pinnableKey, pinnedSource, pinOf, pinR
 import type { RoleName } from "./roles";
 import type { FolderLook } from "alto-ui/folder";
 import { offered } from "./offered";
-import { DRAW_ENTRY, STARTER, standInKeys } from "./public-apps";
+import { DRAW_ENTRY, STARTER, slotKeys, standInKeys } from "./public-apps";
 import { appIcon, type HomeApp } from "./home-records";
 import { removalLock, removalOf } from "./remove-app";
 
@@ -294,6 +294,12 @@ export function sourceLabel(app: Pick<InstalledApp, "name" | "source">): string 
 export function isDevBuild(app: Pick<InstalledApp, "source">): boolean {
   return app.source?.kind === "push" || app.source?.kind === "dev";
 }
+
+/** The id of an app `alto dev` serves starts with this (dev-run.ts). */
+export const DEV_RUN = "dev-run-";
+
+/** Whether an app is one `alto dev` serves: half-written, on its developer's own page. */
+export const isDevRun = (app: Pick<InstalledApp, "id">): boolean => app.id.startsWith(DEV_RUN);
 
 type Provenance = "created" | "imported";
 
@@ -749,8 +755,8 @@ export async function appToInstallOver(bundleId: string): Promise<InstalledApp |
 
 const appsMemo = tabMemo("apps", async (): Promise<AppSummary[]> => {
   const tx = await transaction([APPS, META], "readonly");
-  const [all, order] = await Promise.all([readApps(tx.objectStore(APPS)), req(tx.objectStore(META).get(ORDER_KEY))]);
-  return sortApps(all.map(summarize), Array.isArray(order) ? (order as string[]) : []);
+  const [all, ...kept] = await Promise.all([readApps(tx.objectStore(APPS)), ...[ORDER_KEY, DOCK_KEY].map((key) => req(tx.objectStore(META).get(key)))]);
+  return sortApps(all.map(summarize), kept.flatMap((keys) => (Array.isArray(keys) ? (keys as string[]) : [])));
 });
 
 const invalidateAppsCache = appsMemo.invalidate;
@@ -767,17 +773,19 @@ export const onAppsChanged = appsMemo.onChange;
 export const listApps = appsMemo.get;
 
 /**
- * Orders apps by the saved home screen order. Apps missing from it, such as
- * new installs, go at the end by install time.
+ * Orders apps by the saved home screen order, its grid and then its dock, each by the key Home has it under (slotKeys).
+ * Apps missing from it, such as new installs, go at the end by install time.
  */
-function sortApps<T extends Pick<AppSummary, "id" | "addedAt">>(
+function sortApps<T extends Pick<AppSummary, "id" | "bundleId" | "addedAt">>(
   apps: T[],
   order: string[],
 ): T[] {
-  const rank = new Map(order.map((id, i) => [id, i]));
+  const rank = new Map(order.map((key, i) => [key, i]));
+  const slots = slotKeys(apps);
+  const rankOf = (a: T) => rank.get(slots.get(a.id) ?? a.id) ?? Infinity;
   return [...apps].sort((a, b) => {
-    const ra = rank.get(a.id) ?? Infinity;
-    const rb = rank.get(b.id) ?? Infinity;
+    const ra = rankOf(a);
+    const rb = rankOf(b);
     return ra === rb ? a.addedAt - b.addedAt : ra - rb;
   });
 }

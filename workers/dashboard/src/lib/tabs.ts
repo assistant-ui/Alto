@@ -434,8 +434,8 @@ export interface TabInfo {
   name: string;
   icon?: string;
   appKey: string;
-  /** The tab is a file of its app, not the app itself (its home file, its start page): its app, for the page its picture is drawn as (components/Glyph.tsx), as the sidebar draws the file. */
-  file?: { bundleId: string; name: string; extension?: string };
+  /** The tab is a file of its app, not the app itself (its home file, its start page): its app, for the icon of its kind (components/Glyph.tsx), as the sidebar draws the file. */
+  file?: { bundleId: string; extension?: string };
   title: string;
   error?: string;
   /** A build made on this machine (`alto push`, the Dev page): its tab says "dev". */

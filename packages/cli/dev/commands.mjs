@@ -1188,12 +1188,16 @@ async function dev(target, opts) {
         return;
       }
       // A dev build is an app of its own under the dev key, which no published DID's document lists: a manifest that
-      // names one (did:web, did:plc) runs as the key's did:key.
+      // names one (did:web, did:plc) runs as the key's did:key. It follows no feed: the published app's lists builds this
+      // key didn't sign, and an app that isn't published yet has none to read.
       if (declared && !declared.startsWith("did:key:")) {
         const did = didKeyFor(publicKeyOf(devKey(dir, "-dev")));
         const rewrite = manifestRewriter(wbn);
         if (!rewrite) die(`The manifest names ${declared}, which the dev key can't sign as, and it can't be changed in this bundle.`);
-        wbn = Buffer.from(rewrite((manifest) => withPlatformFields(manifest, { ...platformFields(manifest), did })));
+        wbn = Buffer.from(rewrite((manifest) => {
+          const { update: _update, channels: _channels, ...alto } = platformFields(manifest) ?? {};
+          return withPlatformFields(manifest, { ...alto, did });
+        }));
         console.error(`${declared} runs in dev mode as ${did}.`);
         declared = did;
       }

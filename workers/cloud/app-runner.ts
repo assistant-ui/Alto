@@ -52,7 +52,7 @@ import { RESTORING, isShut, readRecord, readShut, startedAt, writeRecord } from 
 import type { KeysRefusal } from "./app-store";
 import { AGENT_REFUSED } from "./names";
 import type { AppPerson } from "./people";
-import { LIMITS, TooBig, appHeaders, didFetcher, getPublic, inviteNoticeKey, isAgentCall, jsonBody, feedFailure, listedKey, log, overFiles, readFeeds, shellOrigins, signedOut, urlKey, withoutPlatformHeaders, type Call, type Env, type Invite, type Notice, type Profile, type R2BucketLike } from "./worker";
+import { LIMITS, TooBig, appHeaders, didFetcher, getPublic, inviteNoticeKey, isAgentCall, jsonBody, feedFailure, listedKey, log, logFeedFailure, overFiles, readFeeds, shellOrigins, signedOut, urlKey, withoutPlatformHeaders, type Call, type Env, type Invite, type Notice, type Profile, type R2BucketLike } from "./worker";
 
 /** One LiveWorker's objects in the bucket: under a prefix only its supervisor knows how to name. */
 function r2Objects(bucket: R2BucketLike, prefix: string): BlobObjects {
@@ -317,7 +317,7 @@ export interface Purged {
 
 /** How long until Alto tells someone again that a write in this file was refused (platformRefused). */
 const REFUSED_AGAIN_MS = 20_000;
-/** The database size before a scheduled write was refused. Attachments and older runtimes leave only `true`. */
+/** `before`: the database's size once a scheduled write was refused and its transaction had ended (runtime.ts sealCtx). Attachments and older runtimes leave only `true`. */
 type RefusalMarker = true | { before: number };
 
 /** The most blob parts one _fork call copies (each a read and a write of up to 1 MB): the call after goes on. */
@@ -1495,7 +1495,7 @@ export class AppRunner extends DurableObject<Env> {
     if (hash !== running.bundleHash && releaseLess(releaseOf(running), client)) {
       const upgraded =
         (await this.#upgradeFromFeed(running, client, hash).catch((e) => {
-          log("feed-error", { app: call.app, message: e instanceof Error ? e.message : String(e) });
+          logFeedFailure(this.#kv, call.app, e);
           return false;
         })) ||
         // The owner's own newer client is the owner's approval (a DID document that can't be read: asked again next time).
@@ -1640,8 +1640,9 @@ export class AppRunner extends DurableObject<Env> {
       const feeds = await trustedFeeds(this.env, this.ctx.exports, running, true);
       await this.#store(app).watchFeeds(app, feeds);
       await this.#upgradeToNewest(running, feeds);
+      logFeedFailure(this.#kv, app, undefined);
     } catch (e) {
-      log("feed-error", { app, message: e instanceof Error ? e.message : String(e) });
+      logFeedFailure(this.#kv, app, e);
     }
   }
 

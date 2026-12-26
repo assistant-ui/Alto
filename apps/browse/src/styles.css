@@ -206,7 +206,7 @@
   padding-top: 18px;
 }
 
-/* An app is its icon, or its first letter on a plate like one; a file is a page with that on its corner. A folder is a picture of its own (alto-ui/folder). */
+/* An app is its icon, or its first letter on a plate like one; a file is the icon of its kind, on a tile from 32px on. A folder is a picture of its own (alto-ui/folder). */
 .glyph {
   display: grid;
   place-items: center;
@@ -219,21 +219,14 @@
   font-weight: 500;
   line-height: 1;
 }
-/* A file: a page, white in dark too, and its app's icon over the corner. */
+/* A file's tile: the page's own ground inside a fine edge, with an app icon's corners. */
 .glyph.is-file {
-  position: relative;
-}
-.is-file > .glyph + .glyph {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-}
-.is-file > .is-plate {
-  background: #6b7280;
-  color: #fff;
+  border-radius: 22%;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line-2);
 }
 /* On gray it is the page's own color, or it would be gone. */
-:is(.tile, .row, .column-row, .thumb):is(:hover, :focus-visible, [data-open]):not([aria-selected="true"]) .is-plate:not(.is-file > *) {
+:is(.tile, .row, .column-row, .thumb):is(:hover, :focus-visible, [data-open]):not([aria-selected="true"]) .is-plate {
   background: var(--surface);
 }
 .ext,

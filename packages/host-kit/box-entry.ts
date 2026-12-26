@@ -27,10 +27,33 @@ type Facet = {
   __altoScheduled(id: unknown, data: unknown, info: unknown): Promise<unknown>;
 };
 
+// The app's Request takes what the cloud's does, and so does fetch(), which makes one of what it's given (alto-fetch.js and
+// Pinboard's runner): a stream as a body without `duplex: "half"`, which Node asks for, and a method in small letters. Node
+// reads the app's init through this, each field once: an init may be a Request, frozen or made of getters.
+globalThis.Request = new Proxy(Request, {
+  construct(target, args: unknown[], newTarget) {
+    const init = args[1] as Record<PropertyKey, unknown>;
+    const get = (_: object, key: PropertyKey) => {
+      if (key === "duplex") return "half";
+      const value = init[key];
+      return key === "method" && typeof value === "string" ? value.toUpperCase() : value;
+    };
+    // An init that is no object is Node's to refuse.
+    if (Object(init) === init) args[1] = new Proxy({}, { get });
+    return Reflect.construct(target, args, newTarget);
+  },
+});
+Request.prototype.constructor = Request;
+
 registerHooks({
   resolve: (specifier, context, next) =>
     specifier === "cloudflare:workers" ? { url: new URL("./cloudflare-workers.ts", import.meta.url).href, shortCircuit: true } : next(specifier, context),
 });
+// What the app lets fail with nobody waiting for it, a promise or a timer, goes to its log and the box goes on, as in the
+// cloud: Node would end the box, and with it the file's memory and every open page. Node brings failed promises here too,
+// unless the app listens for those itself. Set before the app's code loads. The box still ends with its channel to the
+// host: Pinboard's runner sees to that.
+process.on("uncaughtException", (e) => console.error("Uncaught", e));
 // A path in a variable, so TypeScript leaves the import of a module it can't see alone.
 const ALTO_MODULE = "./alto.js";
 const classes = Object.values((await import(ALTO_MODULE)) as Record<string, unknown>);

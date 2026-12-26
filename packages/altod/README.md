@@ -110,6 +110,8 @@ Anything else is refused at `start`, before altod serves.
   - It has memory and time limits. A box that crashes or passes a limit is started again on the next call. The calls it
     ended hear why in a sentence (`box-memory-limit`, `box-call-timeout`, `box-exited`, 503). The log has the details:
     what the box printed, and the stack of an error from loading the app, its constructor or its `fetch()`.
+  - What a method returns is at most 32 MiB as JSON, about as in the cloud: past that, the call fails with `rpc-error`
+    (400). An answer from `fetch()` can be longer.
   - Its SQLite holds at most 256 MB, as in the cloud, or what `--storage-mb` says. A write that would grow it past
     that is undone and fails with `storage-full` (507). Reads, deletes and writes that don't grow it still work, so a
     full file can be cleaned up. Blobs don't count towards it; they have a limit of their own (1 GB).

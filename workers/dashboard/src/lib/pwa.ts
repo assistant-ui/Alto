@@ -344,7 +344,7 @@ export const dismissUpdate = () => set({ updateDismissed: true });
 /** Running as an installed app (Home Screen on iOS, or a desktop window). */
 export function isStandalone(): boolean {
   return (
-    matchMedia("(display-mode: standalone)").matches ||
+    matchMedia("(display-mode: standalone), (display-mode: window-controls-overlay)").matches ||
     (navigator as Navigator & { standalone?: boolean }).standalone === true
   );
 }

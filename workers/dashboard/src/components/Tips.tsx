@@ -2,7 +2,7 @@
 // Alto. Each tip is a card, and the cards are a pile laid as the kit's CardStack lays three
 // (packages/ui/src/kit/motion.css .card-stack): the top one straight, one leaning out behind it at each side, the rest
 // under them. The pile sits beside what its top tip is about, which has a ring around it, and the card has a small
-// picture that acts the tip out once: a pointer opens an app, drags an icon into the dock, and so on. A press puts the
+// picture that acts the tip out once: a pointer opens an app, drags an icon to a new place, and so on. A press puts the
 // next card on top, and the pile and the ring go on to its place; after the last tip the press is Done, which turns the
 // tips off.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
@@ -11,7 +11,6 @@ import { pickedApp, useAssistant } from "../lib/assistant";
 import { setHomeView } from "../lib/home-view";
 import { AltoFace } from "./AltoFace";
 import { Icon } from "./Icon";
-import { useIsMobile } from "./Panels";
 
 const homeTips = "home-tips fixed z-15 w-62 h-47 p-0 border-0 rounded-lg [background:none] text-ink [font-family:inherit] [font-weight:inherit] [font-style:inherit] text-ui leading-ui text-start cursor-pointer outline-none [-webkit-tap-highlight-color:transparent] opacity-0 invisible [translate:0_8px] [scale:0.96] [transition:opacity_80ms_ease-out,translate_80ms_ease-out,scale_80ms_ease-out,visibility_0s_80ms] data-on:opacity-100 data-on:visible data-on:[translate:none] data-on:[scale:none] data-on:[transition:opacity_150ms_var(--kit-ease),translate_150ms_var(--kit-ease),scale_150ms_var(--kit-ease)] motion-reduce:[transition:none]! motion-reduce:[animation:none]!";
 
@@ -26,11 +25,8 @@ const tipTile = "tip-tile [--size:28px] relative flex-none w-[var(--size)] h-[va
 const MAC = /Mac|iP(hone|ad|od)/.test(navigator.platform);
 
 const all = (selector: string) => [...document.querySelectorAll(selector)];
-/** Home's icons, as the grid or the library has them; with none (a list, a new Home), the dock's. */
-const icons = () => {
-  const cells = all(".home-grid > li");
-  return cells.length ? cells : all(".dock > li");
-};
+/** Home's icons, as the grid or the library has them. */
+const icons = () => all(".home-grid > li");
 
 /** An app's icon in a picture: a tile in one of the hues a monogram has (AppIcon.tsx). */
 const Tile = ({ hue, className, children }: { hue: number; className?: string; children?: ReactNode }) => (
@@ -47,8 +43,8 @@ const Tile = ({ hue, className, children }: { hue: number; className?: string; c
 type Tip = { title: string; text: string; art: ReactNode; at: () => Element[]; round?: boolean; above?: boolean; shows?: "drop" };
 export type TipShows = Tip["shows"];
 
-/** What Home does, as Dashboard.tsx has it: a finger's words and a finger in the pictures on a phone, a mouse's elsewhere. Picking several needs a mouse. `narrow`: a phone's width, where the person and their menu are in the sidebar's sheet. */
-function tips(touch: boolean, narrow: boolean): Tip[] {
+/** What Home does, as Dashboard.tsx has it: a finger's words and a finger in the pictures on a phone, a mouse's elsewhere. Picking several needs a mouse. */
+function tips(touch: boolean): Tip[] {
   const pointer = <span className="tip-pointer absolute z-1 flex [&_svg]:fill-kit-surface [&_i]:w-4 [&_i]:h-4 [&_i]:-m-1.5 [&_i]:rounded-[50%] [&_i]:bg-[color-mix(in_srgb,var(--ink)_28%,transparent)] [&_i]:[box-shadow:0_0_0_1px_color-mix(in_srgb,var(--ink)_40%,transparent)] [.tip-open>&]:left-[calc(50%_-_46px)] [.tip-open>&]:top-9 [&&.tip-pointer]:[.tip-moved>&]:left-3 [&&.tip-pointer]:[.tip-moved>&]:top-3 [&&.tip-pointer.tip-pointer]:[.tip-more>&]:left-[calc(50%_-_60px)] [&&.tip-pointer.tip-pointer]:[.tip-more>&]:top-9.5 [&&.tip-pointer.tip-pointer.tip-pointer]:[.tip-band>&]:left-[calc(100%_-_3px)] [&&.tip-pointer.tip-pointer.tip-pointer]:[.tip-band>&]:top-[calc(100%_-_3px)] [&&.tip-pointer.tip-pointer.tip-pointer.tip-pointer]:[.tip-file>&]:left-[13px] [&&.tip-pointer.tip-pointer.tip-pointer.tip-pointer]:[.tip-file>&]:top-[15px] [.home-tips[data-on]_.home-tip:not([aria-hidden])_.tip-open>&]:[--from-t:44px_20px] [.home-tips[data-on]_.home-tip:not([aria-hidden])_.tip-open>&]:[animation:tip-in_500ms_var(--kit-ease)_400ms_both] [&.tip-pointer]:[.home-tips[data-on]_.home-tip:not([aria-hidden])_.tip-more>&]:[--from-t:40px_22px] [&.tip-pointer]:[.home-tips[data-on]_.home-tip:not([aria-hidden])_.tip-more>&]:[animation:tip-in_500ms_var(--kit-ease)_400ms_both]">{touch ? <i /> : <Icon name="cursor-02" />}</span>;
   return [
     {
@@ -70,10 +66,10 @@ function tips(touch: boolean, narrow: boolean): Tip[] {
     },
     {
       title: "Make Home yours",
-      text: `${touch ? "Hold an icon, then drag it" : "Drag an icon"} to a new place, or into the Dock to keep it close.`,
-      // An icon comes down into the dock, in hand.
+      text: `${touch ? "Hold an icon, then drag it" : "Drag an icon"} to a new place among the others.`,
+      // An icon comes down among the others, in hand.
       art: (
-        // Make Home yours: an icon comes down into the dock, in hand.
+        // Make Home yours: an icon comes down among the others, in hand.
         <span className={`${tipArt} tip-arrange items-end pb-2`}>
           <span className="tip-dock flex gap-[5px] p-[5px] rounded-[11px] bg-kit-surface shadow-kit-pill">
             <Tile hue={25} />
@@ -84,7 +80,7 @@ function tips(touch: boolean, narrow: boolean): Tip[] {
           </span>
         </span>
       ),
-      at: () => all(".dock"),
+      at: () => icons().slice(-1),
     },
     {
       title: touch ? "Touch and hold for more" : "Right-click for more",
@@ -146,10 +142,10 @@ function tips(touch: boolean, narrow: boolean): Tip[] {
           </span>
         </span>
       ),
-      // A file or a folder that is on Home (lib/apps.ts PIN); with none, the dock, where Browse is.
+      // A file or a folder that is on Home (lib/apps.ts PIN); with none, Home's tab.
       at: () => {
         const pins = all('.home-grid > li[data-id^="pin:"]');
-        return pins.length ? pins.slice(0, 1) : all(".dock");
+        return pins.length ? pins.slice(0, 1) : all(".home-tab-link");
       },
     },
     {
@@ -192,7 +188,7 @@ function tips(touch: boolean, narrow: boolean): Tip[] {
     },
     {
       title: "Ask Alto",
-      text: "Alto's face, in the Dock, opens a chat with the assistant.",
+      text: "Alto's face, in the corner, opens a chat with the assistant.",
       // Alto asks what the Chat page asks (pages/DevChat.tsx).
       art: (
         // Ask Alto: its face, and what it asks.
@@ -201,12 +197,12 @@ function tips(touch: boolean, narrow: boolean): Tip[] {
           <span className="tip-bubble h-7 py-0 px-3 rounded-full bg-kit-surface shadow-kit-pill text-caption leading-[28px] [transform-origin:0_50%] [.home-tips[data-on]_.home-tip:not([aria-hidden])_&]:[--from-o:0] [.home-tips[data-on]_.home-tip:not([aria-hidden])_&]:[--from-s:0.9] [.home-tips[data-on]_.home-tip:not([aria-hidden])_&]:[animation:tip-in_200ms_var(--kit-ease)_600ms_both]">What do you want to make?</span>
         </span>
       ),
-      at: () => all(".home .dock .dock-chat"),
+      at: () => all(".chat-face"),
       round: true,
     },
     {
       title: "Help is in your menu",
-      text: narrow ? "Open the sidebar: your menu, at its foot, has these tips, Alto's docs and a video." : "Your menu has Help: these tips, Alto's docs and a video.",
+      text: "Your menu has Help: these tips, Alto's docs and a video.",
       // Help's actions come out from the account, one after another (components/Help.tsx).
       art: (
         // Help is in your menu: the account's face, and Help's actions out beside it.
@@ -223,7 +219,7 @@ function tips(touch: boolean, narrow: boolean): Tip[] {
           </span>
         </span>
       ),
-      at: () => all(narrow ? ".header .nav-toggle" : ".header .account-bar, .nav-sidebar .sidebar-account"),
+      at: () => all(".header .account-bar, .nav-sidebar .sidebar-account"),
       round: true,
     },
   ];
@@ -251,11 +247,9 @@ export const useTipsLeft = () =>
  * `onShows`: told what the top tip has Home put up (a tip's `shows`), and nothing once it is no more the top one or the tips are off.
  */
 export function Tips({ on, onShows }: { on: boolean; onShows?: (what: TipShows) => void }) {
-  // A phone that turns, or a window made narrow, has the person elsewhere.
-  const narrow = useIsMobile();
   // Ask Alto's is about its face, which an assistant of the person's own replaces.
   const own = !!pickedApp(useAssistant());
-  const list = useMemo(() => tips(matchMedia("(pointer: coarse)").matches, narrow).filter((t) => !own || t.title !== "Ask Alto"), [narrow, own]);
+  const list = useMemo(() => tips(matchMedia("(pointer: coarse)").matches).filter((t) => !own || t.title !== "Ask Alto"), [own]);
   const [gone, setTop] = useState(0);
   const pile = useRef<HTMLButtonElement>(null);
   const ring = useRef<HTMLSpanElement>(null);

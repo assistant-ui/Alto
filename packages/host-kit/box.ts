@@ -15,6 +15,8 @@ import durableSql from "./durable-sql.ts?raw";
 
 /** The header on the host's own calls into the box (box-entry.ts's CALL_HEADER). */
 const CALL_HEADER = "x-alto-call";
+/** The most a box's answer to one of the host's calls takes, as JSON: what a Workers RPC, the cloud's same call, may return. */
+const MAX_ANSWER_BYTES = 32 * 1024 * 1024;
 const CLASS_NAME = /^[A-Za-z_$][\w$]*$/;
 /** The most a platform call's arguments take: a blob's part (1 MB) and then some. */
 const MAX_CALL_BYTES = 4 * 1024 * 1024;
@@ -80,7 +82,10 @@ export type BoxAttach = {
  */
 export type BoxCaller = { user: string; roles: readonly string[]; via?: string; agent?: string; ticket?: string };
 
-/** A boxed LiveWorker as its host calls it. Every answer comes from the box, so it's the app's word. */
+/**
+ * A boxed LiveWorker as its host calls it. Every answer comes from the box, so it's the app's word. Every call but
+ * fetch takes at most 32 MiB of JSON for an answer, and throws the box's own error if the box ends while it answers.
+ */
 export type BoxedLiveWorker = {
   /** A request for the LiveWorker's fetch(), with the host's x-alto-* headers on it. An x-alto-call on it is dropped. */
   fetch(request: Request): Promise<Response>;
@@ -107,14 +112,67 @@ export function boxModules(code: string, className: string, options: { dropsKeys
 
 /**
  * The host's calls into a box that runs boxModules, through `fetch`, the box's own (a sandbox's box.fetch). The box is
- * attached with `attach` before the first call, and again after an attach that failed.
+ * attached with `attach` before the first call, and again after an attach that failed. `pieceMs`: how long the box may
+ * take for the next piece of an answer it began, before that call fails; no less than a call into the box may run, which
+ * can keep it from sending.
  */
-export function boxedLiveWorker(fetch: (request: Request) => Promise<Response>, attach: BoxAttach): BoxedLiveWorker {
+export function boxedLiveWorker(fetch: (request: Request) => Promise<Response>, attach: BoxAttach, { pieceMs = 30_000 }: { pieceMs?: number } = {}): BoxedLiveWorker {
+  /** Settles once no long answer is being read. */
+  let reading: Promise<void> = Promise.resolve();
+  /**
+   * An answer's JSON, its length checked as it comes: the app can change the code that makes it. One of more than a piece
+   * waits for the one being read, so however many calls are made at once, the host reads one long answer and the others
+   * stay in the box.
+   */
+  const textOfAnswer = async (op: string, response: Response): Promise<string> => {
+    const decoder = new TextDecoder();
+    let text = "";
+    let size = 0;
+    let done: (() => void) | undefined;
+    const reader = response.body?.getReader();
+    /** The next piece; undefined at the answer's end. One that never comes would keep the turn, and its caller, for good. */
+    const next = async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`The box stopped partway through its answer to the host's ${op} call.`)), pieceMs);
+      });
+      try {
+        return (await Promise.race([reader!.read(), late])).value;
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    try {
+      for (let piece = reader && (await next()); piece; piece = await next()) {
+        if (size > 0 && !done) {
+          const before = reading;
+          reading = new Promise((resolve) => (done = resolve));
+          await before;
+        }
+        size += piece.byteLength;
+        if (size > MAX_ANSWER_BYTES) throw new Error(`The box's answer to the host's ${op} call is over ${MAX_ANSWER_BYTES / 1024 / 1024} MiB of JSON. Return less at a time, or stream it from fetch().`);
+        text += decoder.decode(piece, { stream: true });
+      }
+      return text + decoder.decode();
+    } catch (e) {
+      // The rest is dropped in the box.
+      void reader?.cancel().catch(() => {});
+      throw e;
+    } finally {
+      done?.();
+    }
+  };
   const call = async (op: string, args: readonly unknown[]): Promise<unknown> => {
     const response = await fetch(
       new Request(`http://box.invalid/${op}`, { method: "POST", headers: { [CALL_HEADER]: op, "content-type": "application/json" }, body: JSON.stringify(args) }),
     );
-    const answer: unknown = await response.json().catch(() => undefined);
+    const text = await textOfAnswer(op, response);
+    let answer: unknown;
+    try {
+      answer = JSON.parse(text);
+    } catch {
+      // Not JSON: it has no result either.
+    }
     if (typeof answer === "object" && answer !== null) {
       if ("error" in answer && typeof answer.error === "string") throw new Error(answer.error);
       if (response.ok && "result" in answer) {

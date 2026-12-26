@@ -1,53 +1,56 @@
-import { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
-import { TabSelection, lightTab, useTabSlide } from "./components/Tabs";
+import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent } from "react";
 import { useReorder } from "./components/useReorder";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
+import { NavLink, Outlet, useLocation, useNavigate, useNavigationType } from "react-router";
 import { AppIcon } from "./components/AppIcon";
-import { FileGlyph } from "./components/Glyph";
 import { Icon } from "./components/Icon";
+import { IconButton } from "./components/Button";
 import { ErrorBoundary, LazyPart, errorText } from "./components/ErrorBoundary";
 import { DropToInstall } from "./components/DropToInstall";
 import { InstallLink } from "./components/InstallLink";
 import { UpdateBar } from "./components/UpdateBar";
 import { AllowSheet, DbatBroker, useAllowWanted } from "./lib/dbat";
-import { useAccount } from "./lib/cloud";
-import { closeTab, getTabInfo, getTabs, lastUsedTab, openTab, reorderTabs, useIsAwake, useTabBadge, useTabInfo, useTabs } from "./lib/tabs";
+import { getTabInfo, getTabs, openTab, reorderTabs, setTabInfo, setTabPath, useIsAwake, useTabBadge, useTabInfo, useTabs } from "./lib/tabs";
 import { closeSide, isWide, openFromApp, pruneSide, setMain, sideId, useWindows } from "./lib/windows";
-import { useGoHome } from "./lib/use-go-home";
 import { appManifest } from "./lib/hosted";
-import { HomeTab } from "./components/HomeTab";
-import { Menu, MenuItem, MenuSeparator, loadMenus } from "./components/Menu";
+import { AddressBar, loadAddressField } from "./components/AddressBar";
+import { usePages } from "./components/HeaderNav";
+import { loadMenus } from "./components/Menu";
 import { AltoFace } from "./components/AltoFace";
-import { AddItem, AgentItems, TabMenu, showAgent } from "./components/TabMenu";
+import { TabMenu, showAgent } from "./components/TabMenu";
+import { TabIcon, tabHref, useCloseTab } from "./components/TabParts";
+import { AllTabs, type AllTabsHandle } from "./components/AllTabs";
+import { useLeftPages } from "./components/LiveTab";
+import { PEEK_OUT_MS, TabPreview, type Peek } from "./components/TabPreview";
 import { AgentDots } from "./components/AgentDots";
 import { PinnedAgents } from "./components/PinnedAgents";
 import { useFileAgents, useTabFile } from "./lib/file-agents";
-import { AssistantButton, WithSidebar, useSidebar } from "./components/Sidebar";
-import { SearchButton } from "./components/SearchButton";
-import { NavToggle, WithNavSidebar, useNavSidebar } from "./components/NavSidebar";
+import { AssistantButton, ChatPanel, useSidebar } from "./components/Sidebar";
+import { NavPanel, NavToggle, useNavSidebar } from "./components/NavSidebar";
 import { askName, assistantNow, isAssistantKey, pickedApp, toggleChat, useAssistant } from "./lib/assistant";
 import { Wallpaper } from "./components/Wallpaper";
-import { HistoryButtons } from "./components/HistoryButtons";
 import { HeaderMenus } from "./components/HeaderMenus";
 import { SkeletonWait } from "./components/SkeletonReveal";
-import { AddMenu, NewAppMenu, useNewApp } from "./components/NewApp";
+import { AddMenu, useNewApp } from "./components/NewApp";
 import { OPEN_FORK, OPEN_LIVE_FILE, OPEN_NEW_APP, OPEN_QUICK, OPEN_SETTINGS, OPEN_SHARE, type ForkAsk, type SettingsPane } from "./lib/sandbox";
 import { OPEN_AGENT_SESSION } from "./lib/agent-start";
 import { OPEN_DRAFT, type DraftShown } from "./lib/shell-actions";
 import { CHAT_ENTRY } from "./lib/public-apps";
 import { anyPrompt, onAnyPrompt } from "./lib/prompt-kinds";
 import { toggleTheme } from "./lib/theme";
-import { DRAGS, altoDesktop, onThisMac, windowBar } from "./lib/alto-desktop";
+import { onThisMac, useTitleBar, windowBar } from "./lib/alto-desktop";
 import { currentPick, onPicks } from "./lib/picker";
 import { saveTab } from "./lib/drafts";
 import { SaveDraft } from "./components/SaveDraft";
 import { Said } from "./components/Said";
-import { STORE_ID, STORE_PATH, isBuiltinId } from "./lib/tab-ids";
+import { HOME_TAB_ID, NEW_TAB_ID, PAGE_TABS, STORE_ID, STORE_PATH, isBuiltinId, pageTabAt } from "./lib/tab-ids";
 import { useBrought } from "./lib/brought";
+import { useStorePlace } from "./lib/store-role";
 import { AppHost, activeAppId, markOpened } from "./pages/AppView";
+import { PRODUCT_NAME } from "./name";
+import { useGoHome } from "./lib/use-go-home";
 import { withParam } from "./lib/app-url";
-import { abandon, abandonOpenings, cancelPreload, hover, openAt, preload, unhover } from "./lib/opening";
-import { floatBar, headerBar, homeTab, tabGlass, appMessage, pageWait } from "./components/looks";
+import { abandonOpenings, cancelPreload, hover, openAt, preload, unhover } from "./lib/opening";
+import { floatBar, appMessage, pageWait } from "./components/looks";
 
 const appTabName = "app-tab-name overflow-hidden text-ellipsis whitespace-nowrap [.app-tab.has-error_&]:text-danger";
 
@@ -72,9 +75,6 @@ function paneAt(pathname: string): SettingsPane | undefined {
   return undefined;
 }
 
-/** What is under a phone's header where a page scrolls under it: that page's ground (Explore's is its own, explore/in-shell.css), solid behind the icons and gone just below them. */
-const phoneGround = "max-desk:before:content-[''] max-desk:before:absolute max-desk:before:inset-x-0 max-desk:before:top-0 max-desk:before:-bottom-2 max-desk:before:-z-1 max-desk:before:[background:linear-gradient(var(--page-ground,var(--bg))_70%,transparent)]";
-
 /** Countermelody opens a file in a web view under a bar of its own, and names itself in the user agent (apps/ios-chat FileView): the shell draws no header there, nor its sidebar, whose toggle is in it. */
 const NATIVE_BAR = /\bAltoAgents\//.test(navigator.userAgent);
 
@@ -83,21 +83,19 @@ const draftAt = (pathname: string) => /^\/dev\/(dev-[^/]+)/.exec(pathname)?.[1];
 
 export function Layout() {
   const location = useLocation();
+  const navigationType = useNavigationType();
   const navigate = useNavigate();
   const inApp = Boolean(activeAppId(location.pathname));
-  // An open app, a draft's workspace (pages/DevWorkspace.tsx) or one alto dev runs fills what is under the header, and a
-  // line parts them.
   // Alto Desktop's own part is over this tab (pages/Agents.tsx), the corner Alto's face is in too: it is in the header there.
   const thisMac = onThisMac(location.pathname);
-  const filled = inApp || /^\/dev\/[^/]/.test(location.pathname);
-  // Home is the page, or behind Settings at one of its addresses: its wallpaper is behind the header and the page.
+  // Home is the page, or behind Settings at one of its addresses: its wallpaper is behind the page.
   const onHome = location.pathname.replace(/\/+$/, "") === "" || paneAt(location.pathname) !== undefined;
   // The windows (src/lib/windows.ts): the route is the main window; on a wide
   // screen, a file an app opened shows beside it.
   const windows = useWindows();
   const tabs = useTabs();
   const active = activeAppId(location.pathname);
-  // The sidebar is the person's assistant, or the chat with Alto, which its face opens: Home's, in its dock, and the one in the corner of the other pages. Where Alto's own chat is the page it is away, and with no app picked on a draft's too, whose corner has that chat.
+  // The sidebar is the person's assistant, or the chat with Alto, which its face opens, in the corner of the shell's pages. Where Alto's own chat is the page it is away, and with no app picked on a draft's too, whose corner has that chat.
   const assistant = useAssistant();
   const chat = !!CHAT_ENTRY || !(assistant ? /^\/chat(\/|$)/ : /^\/(chat|dev)(\/|$)/).test(location.pathname);
   const chatBar = useSidebar(!chat);
@@ -107,9 +105,8 @@ export function Layout() {
   const dockNow = useRef(chatBar.dock);
   dockNow.current = chatBar.dock;
   const sidebar = chat ? chatBar : { ...chatBar, open: false, panel: false, popup: false };
-  // Alto's own sidebar, in a left panel at the start: where to go (NavSidebar.tsx).
+  // Alto's own sidebar, in a panel under the header at the window's start: where to go (NavSidebar.tsx).
   const nav = useNavSidebar(sidebar.phone, NATIVE_BAR);
-  const signedOut = useAccount().status === "signed-out";
   const [wide, setWide] = useState(isWide);
   useEffect(() => {
     const resize = () => setWide(isWide());
@@ -128,6 +125,27 @@ export function Layout() {
     if (linked) openTab(linked);
   }, []);
   useEffect(() => setMain(location.pathname), [location.pathname]);
+  // A page of the shell that opens as a tab (lib/tab-ids.ts PAGE_TABS) has its tab in the strip while the person is on
+  // it, however they came, and the tab remembers where in the page they were. Explore is a page only while no app has
+  // the store's role: that app opens in a tab of its own.
+  const pages = usePages();
+  const storeIsApp = !!useStorePlace().did;
+  const pageTab = pageTabAt(location.pathname);
+  const pageName = pages.find((p) => p.href === PAGE_TABS[pageTab ?? ""])?.name;
+  const pageAt = location.pathname + location.search;
+  useEffect(() => {
+    if (!pageTab || !pageName || (pageTab === "page-explore" && storeIsApp)) return;
+    openTab(pageTab);
+    setTabPath(pageTab, pageAt);
+  }, [pageTab, pageName, pageAt, storeIsApp]);
+  useEffect(() => setTabInfo(HOME_TAB_ID, { name: PRODUCT_NAME, appKey: HOME_TAB_ID, title: PRODUCT_NAME }), []);
+  // Each of those tabs says its page's name, also one kept from an earlier visit, which no page is open to say it for.
+  useEffect(() => {
+    for (const id of tabs) {
+      const name = pages.find((p) => p.href === PAGE_TABS[id])?.name;
+      if (name && getTabInfo(id)?.name !== name) setTabInfo(id, { name, appKey: id, title: name });
+    }
+  });
   // The person went elsewhere (another tab, a page) while a file was opening behind: it doesn't open over them.
   const where = active ?? location.pathname;
   useEffect(() => abandonOpenings(), [where]);
@@ -211,7 +229,7 @@ export function Layout() {
     return () => window.removeEventListener(OPEN_FORK, fork);
   }, [add.fork]);
   const [share, setShare] = useState<{ appId: string; liveWorker: string; title?: string } | null>(null);
-  // ⌘K or Ctrl+K: quick open, and again to close it; not over another sheet. Only keys the shell's own page gets: one
+  // ⌘K or Ctrl+K: Search, in the header's bar (on a phone, its dialog), and again to close it; not over another sheet. Only keys the shell's own page gets: one
   // pressed in an app's frame is the app's, and never reaches here.
   const [finding, setFinding] = useState(false);
   useEffect(() => {
@@ -221,9 +239,9 @@ export function Layout() {
       // Closed as Escape closes it, so focus goes back to where it was.
       const shown = document.querySelector<HTMLDialogElement>("dialog.find");
       if (shown) shown.close();
-      else if (!document.querySelector("dialog:modal")) setFinding(true);
+      else if (!document.querySelector("dialog:modal")) setFinding((on) => !on);
     };
-    // A button for it: Developer's gooey plus.
+    // Buttons for it: the header's bar, Developer's gooey plus.
     const asked = () => setFinding(true);
     document.addEventListener("keydown", onKey);
     window.addEventListener(OPEN_QUICK, asked);
@@ -288,9 +306,12 @@ export function Layout() {
   const prompting = useSyncExternalStore(onAnyPrompt, anyPrompt, anyPrompt);
   const [voiceShown, setVoiceShown] = useState(false);
   const [bridgeReady, setBridgeReady] = useState(false);
-  // The menus' code, once the shell is up and idle, so the first menu opens at once (components/Menu.tsx).
+  // The menus' code and the header's field's, once the shell is up and idle, so the first opens at once (components/Menu.tsx, AddressBar.tsx).
   useEffect(() => {
-    const load = () => void loadMenus().catch(() => {});
+    const load = () => {
+      void loadMenus().catch(() => {});
+      loadAddressField();
+    };
     if (typeof requestIdleCallback === "function") requestIdleCallback(load, { timeout: 4000 });
     else setTimeout(load, 1500);
   }, []);
@@ -300,60 +321,104 @@ export function Layout() {
     window.addEventListener("alto:voice-notice", show, { once: true });
     return () => window.removeEventListener("alto:voice-notice", show);
   }, []);
+  // All tabs (components/AllTabs.tsx): put away as another tab or page comes to the front, but not as one takes the place of a tab closed there.
+  const [allTabs, setAllTabs] = useState(false);
+  const allOpen = useMemo(() => [HOME_TAB_ID, ...tabs], [tabs]);
+  const zoom = useRef<AllTabsHandle>(null);
+  const staying = useRef(false);
+  const main = useRef<HTMLElement>(null);
+  useLeftPages(main);
+  const front = active ?? pageTab ?? location.pathname;
+  // Going to what is in front already counts too (a pick in the header's search); the URL put right in its place doesn't.
+  const went = useRef(location.key);
+  if (navigationType !== "REPLACE") went.current = location.key;
+  useLayoutEffect(() => {
+    if (staying.current) staying.current = false;
+    else setAllTabs(false);
+  }, [front, went.current]);
+  // The header's top row is a phone's higher, for a finger; under it the tabs have a row of their own.
+  // As the window's title bar the top row is 40px, as high as the browser's and macOS's own, so what is in it is level with the window's buttons.
+  const titleBar = useTitleBar();
+  const top = titleBar ? 40 : sidebar.phone ? 52 : 48;
+  const under = (px: number) => (NATIVE_BAR ? "0px" : titleBar ? `${px}px` : `calc(${px}px + var(--safe-top))`);
+  const headerH = under(top + 43);
+  // Beside an open panel the page keeps to the room that is left, 8px from the card.
+  const beside = { marginLeft: nav.open ? nav.width + 16 : 0, marginRight: sidebar.panel ? sidebar.width + 16 : 0 };
   return (
     <AddMenu value={add}>
-    <div data-deploy-check="shell" className={`shell fixed top-[var(--vv-top,0px)] left-0 right-0 h-[var(--vv-height,100dvh)] flex flex-col overflow-hidden bg-background ${NATIVE_BAR ? "[--header-h:0px]" : altoDesktop() ? "[--header-h:40px]" : "[--header-h:calc(48px_+_var(--safe-top))]"} [--bar-surface:var(--kit-surface)] [--bar-shadow:var(--kit-shadow-pill)] [--bar-icon:var(--kit-icon)] [--bar-hover:var(--kit-hover)] [--bar-press:var(--kit-press)] ${inApp ? " in-app" : ""}${sidebar.panel ? " chat-docked" : ""}`}>
-      {/* The shell in panels: the header and the page, beside them the sidebar, which is the assistant or the chat, and before them the one that goes places (NavSidebar.tsx). */}
-      <WithSidebar sidebar={sidebar} tab={active ?? draftAt(location.pathname)}>
-        <WithNavSidebar nav={nav} onHome={onHome}>
+    <div data-deploy-check="shell" style={{ "--header-h": headerH } as CSSProperties} className={`shell fixed top-[var(--vv-top,0px)] left-0 right-0 h-[var(--vv-height,100dvh)] flex flex-col overflow-hidden bg-background [--bar-surface:var(--kit-surface)] [--bar-shadow:var(--kit-shadow-pill)] [--bar-icon:var(--kit-icon)] [--bar-hover:var(--kit-hover)] [--bar-press:var(--kit-press)] [&:has(.panel-edge[data-sizing])_iframe]:pointer-events-none ${inApp ? " in-app" : ""}`}>
+        {/* The header is the window's top, from edge to edge, and under it are the page and the panels that open beside it, as an app's are under its bar (apps/pages): at the start the sidebar that goes places (NavSidebar.tsx), at the end the one that is the assistant or the chat (Sidebar.tsx). */}
         {onHome && <Wallpaper />}
-        {/* The header has no ground of its own, and a line only over what fills the page under it (`filled`): its bars float over the page, Home and then the open apps'
-           tabs at its start, New app, the pinned agents and the account at its end. Home and Developer scroll under them
-           (.main's padding keeps their start clear), and an app's pane starts below (.app-host). The bars are 32px
-           with 8px around them. --header-h is the header's height, with the status bar's inset. On a phone its icons are flat, with no
-           bar of their own: a page that scrolls under them fades out there (phoneGround), as its words ran through them. */}
-        {!NATIVE_BAR && <header className={`header absolute top-0 left-0 right-0 z-10 h-[var(--header-h)] min-w-0 flex items-center gap-1.5 max-desk:gap-0.5 max-desk:[--bar-surface:transparent] max-desk:[--bar-shadow:none] pt-[var(--safe-top)] pr-[max(8px,var(--safe-right))] pb-0 pl-[max(8px,var(--safe-left))] pointer-events-none [&.header]:[&>*]:pointer-events-auto ${nav.open ? DRAGS : windowBar} ${filled ? "[box-shadow:inset_0_-1px_var(--border)]" : chat && !onHome ? phoneGround : ""}`}>
-          {/* Bars that float over the page: the sidebar's toggle and Search, Back and Forward, Home and the open apps' tabs, then at the end Update (while a new version waits), Create (Home only), the agents pinned to the top bar (PinnedAgents), over an open app the person's assistant (elsewhere its face has it), and the person, whose menu has Agents and Home's View and Help (HeaderMenus). While the sidebar is open it has its toggle, Search, Back and Forward, Home, Create and the person, and the header has the rest. A phone has fewer: no Back and Forward (its own back does that), Search at the end, and Home and the open apps under one button (PhoneTabs). */}
-          {!nav.open && (
-            <div className={headerBar}>
-              <NavToggle nav={nav} />
-              {!sidebar.phone && <SearchButton />}
-            </div>
-          )}
-          {!sidebar.phone && !nav.open && <HistoryButtons />}
-          {sidebar.phone ? (
-            <PhoneTabs />
-          ) : (
-            <>
-              {!nav.open && (
-                <div className={headerBar}>
-                  <HomeTab />
+        {allTabs && <AllTabs ref={zoom} tabs={allOpen} front={active ?? pageTab ?? (onHome ? HOME_TAB_ID : undefined)} beside={beside} onStay={() => (staying.current = true)} onClose={() => setAllTabs(false)} />}
+        {/* The header, as a site's: a pane of glass over a line, as the floating chat is one, so the page that scrolls
+           under it (and Home's wallpaper) shows through, blurred, with no bars of its own for what is in it
+           (--bar-surface, --bar-shadow). --header-h is its height, with the status bar's inset: the page, an app's pane
+           (.app-host) and the panels start under it. It is two rows, a line under each. The top one has in the
+           middle the bar that says which app is in front, and searches (AddressBar); and at its end what one can do:
+           Update (while a new version waits), the agents pinned to the top bar (PinnedAgents), Create and the person
+           (HeaderMenus). Under it is what is open: the sidebar's toggle; Alto, which is Home, as a tab that is always there and has no
+           Close (HomeTab); the open apps' tabs, the shell's own pages among them (lib/tab-ids.ts PAGE_TABS), and at
+           its end two buttons as one group: a new tab, whose page is where one goes from (start/NewTabPane.tsx), so
+           the pages have no links here beside their own tabs, and all tabs (AllTabs.tsx). It has no Back and Forward,
+           and with a keyboard no button for the assistant: over an open app its keys open it (lib/assistant.ts). A phone's is the same
+           made for a finger: the toggle is a menu button (NavSidebar.tsx NavMenu), which has the pages too, Home's tab is
+           its face alone, and what is in the rows is 36px. */}
+        {!NATIVE_BAR && (
+          <header className="header absolute top-0 left-0 right-0 z-10 h-[var(--header-h)] min-w-0 flex flex-col bg-[color-mix(in_srgb,var(--bg)_62%,transparent)] [-webkit-backdrop-filter:blur(28px)_saturate(1.8)] [backdrop-filter:blur(28px)_saturate(1.8)] [box-shadow:inset_0_-1px_color-mix(in_srgb,var(--fg)_8%,transparent)] [--bar-surface:transparent] [--bar-shadow:none] pt-[var(--safe-top)]">
+            {/* A line under the top row too, so the two read as two. */}
+            <div className={`flex-1 min-h-0 min-w-0 flex items-center gap-1 pr-[max(8px,var(--safe-right))] pl-[max(8px,var(--safe-left))] [box-shadow:inset_0_-1px_var(--border)] ${titleBar ? windowBar : ""}`}>
+              {/* As much room before the bar as after it, so it is in the window's middle, until the end needs more; the bar keeps 160px, and past that the pinned agents' names give way. */}
+              {!sidebar.phone && <div className="flex-1 basis-0" />}
+              <div className={`${sidebar.phone ? "flex-1" : "flex-[0_1_480px]"} min-w-0`}>
+                <AddressBar id={active ?? pageTab ?? draftAt(location.pathname)} open={finding && !sidebar.phone} onOpen={() => setFinding(true)} onClose={() => setFinding(false)} />
+              </div>
+              {/* While a phone's menu is open the bar has the row to itself: the menu's foot has Create and Sign in. */}
+              {!nav.sheet && (
+                <div className={`${sidebar.phone ? "flex-none" : "flex-1 basis-0 max-w-[calc(100%_-_168px)]"} flex items-center justify-end gap-1`}>
+                  <UpdateBar />
+                  <PinnedAgents />
+                  {/* Alto Desktop's own page has the corner taken: there the assistant's button is in the row. So it is over an open app where the person may have no keys for it: on a phone, and on a touch screen. */}
+                  {chat && thisMac && <AssistantButton open={sidebar.open} always />}
+                  {chat && inApp && (
+                    <div className={sidebar.phone ? "contents" : "hidden no-hover:contents"}>
+                      <AssistantButton open={sidebar.open} />
+                    </div>
+                  )}
+                  <HeaderMenus onHome={onHome} />
                 </div>
               )}
-              <AppTabs />
-            </>
-          )}
-          <div className="float-end ml-auto flex-none flex items-center gap-1.5 !pointer-events-none [&>*]:pointer-events-auto">
-            <UpdateBar />
-            {/* Signed out, Create is beside Sign in (HeaderMenus). */}
-            {/* Elsewhere on a wide screen its place is kept, so many tabs are as wide as on Home. */}
-            {!nav.open && !signedOut && (onHome || !sidebar.phone) && (
-              <div className={onHome ? undefined : "invisible"}>
-                <NewAppMenu start={add.start} />
+            </div>
+            {/* A phone's open menu is under this row, over the page: any press here but the menu's own button puts it away, also one that goes nowhere (All tabs, the tab in front). */}
+            <div onClickCapture={(e) => nav.sheet && !(e.target as Element).closest(".nav-toggle") && nav.setSheet(false)} className="flex-none h-[43px] min-w-0 flex items-center gap-1 pr-[max(8px,var(--safe-right))] pl-[max(8px,var(--safe-left))]">
+              <div className={sidebar.phone ? "flex-none flex items-center" : floatBar}>
+                <NavToggle nav={nav} />
               </div>
-            )}
-            <PinnedAgents />
-            {chat && (inApp || thisMac) && <AssistantButton open={sidebar.open} always={thisMac} />}
-            <HeaderMenus onHome={onHome} nav={nav.open} phone={sidebar.phone} />
-          </div>
-        </header>}
+              <AppTabs side={side} onHome={onHome} face={sidebar.phone} onPick={allTabs ? (id) => zoom.current?.leave(id) : undefined} />
+              <div role="group" aria-label="Tabs" className={`${sidebar.phone ? "flex-none flex items-center" : floatBar} ml-auto`}>
+                <IconButton
+                  icon="add-01"
+                  label="New tab"
+                  tip="New tab"
+                  onClick={() => {
+                    if (allTabs && tabs.includes(NEW_TAB_ID)) return zoom.current?.leave(NEW_TAB_ID);
+                    openTab(NEW_TAB_ID);
+                    navigate(`/apps/${NEW_TAB_ID}`);
+                  }}
+                />
+                <IconButton icon="copy-01" label="All tabs" tip="All tabs" aria-expanded={allTabs} onClick={() => (allTabs ? zoom.current?.leave() : setAllTabs(true))} />
+              </div>
+            </div>
+          </header>
+        )}
         {/* A page that fills it to the edges (its root has `fills`), as an open app does, scrolls inside itself, so .main keeps no room for a scrollbar. */}
         {/* On a phone, Home pulls down to load again, drawn by Home itself (components/usePullToRefresh.ts), so it
            works where the browser has no pull of its own (a home-screen web app, a web view) and nothing bounces
            anywhere. .main doesn't bounce under Home either, so only the pull moves it. Only on Home (.home-dashboard,
            pages/Dashboard.tsx), not every .home: an agent's session (pages/Agents.tsx) is a .home too, and a pull
            there is its own. */}
-        <main className={`main [&:has(.home-dashboard)]:[overscroll-behavior-y:none] relative flex-1 min-h-0 flex overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable] [overscroll-behavior:contain] [-webkit-overflow-scrolling:touch] pt-[var(--header-h)] pr-[var(--safe-right)] pb-[var(--safe-bottom)] pl-[var(--safe-left)] [&:has(>_:is(.fills,.app-host.active))]:overflow-hidden [&:has(>_:is(.fills,.app-host.active))]:[scrollbar-gutter:auto]`}>
+        {/* Beside an open panel it keeps to the room that is left (`beside`), so the card covers none of it: it gives way as the card comes in, and keeps up with a drag of the card's edge with no easing between. */}
+        {/* Under all tabs it is inert, and lets the cards behind it be pressed: what is open lies over them (AllTabs.tsx). */}
+        <main ref={main} style={beside} inert={allTabs} data-all-tabs={allTabs || undefined} className={`main group/main data-all-tabs:overflow-hidden motion-safe:[transition:margin_300ms_var(--kit-ease)] [.shell:has(.panel-edge[data-sizing])_&]:[transition:none] [&:has(.home-dashboard)]:[overscroll-behavior-y:none] relative flex-1 min-h-0 flex overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable] [overscroll-behavior:contain] [-webkit-overflow-scrolling:touch] pt-[var(--header-h)] pr-[var(--safe-right)] pb-[var(--safe-bottom)] pl-[var(--safe-left)] [&:has(>_:is(.fills,.app-host.active))]:overflow-hidden [&:has(>_:is(.fills,.app-host.active))]:[scrollbar-gutter:auto]`}>
           {/* A page that fails (a lazy page whose download failed) stops alone: the open apps beside it stay. Going elsewhere clears it. */}
           <ErrorBoundary
             resetOn={location.pathname}
@@ -371,13 +436,13 @@ export function Layout() {
           </ErrorBoundary>
           <AppHost side={side} />
         </main>
-        </WithNavSidebar>
-      </WithSidebar>
-      {/* The assistant in the bottom right corner of the shell's own pages, Alto's face or the app's icon, but Home, whose dock has it, and Chat, which is Alto's chat as a page: it opens the chat, or the app, in its small panel over it (Sidebar.tsx). Not over an open app, nor while the chat is docked. */}
-      {chat && !onHome && !inApp && !thisMac && !sidebar.panel && (
+        <NavPanel nav={nav} onHome={onHome} />
+        <ChatPanel sidebar={sidebar} tab={active ?? draftAt(location.pathname)} />
+      {/* The assistant in the bottom right corner of the shell's own pages, Alto's face or the app's icon, which opens the chat, or the app, in its small panel over it (Sidebar.tsx). Not over an open app, nor while the chat is docked. */}
+      {chat && !inApp && !thisMac && !sidebar.panel && !allTabs && (
         <button
           type="button"
-          className="chat-face fixed right-4 bottom-[calc(14px_+_var(--safe-bottom))] z-30 size-10 [--icon:40px] [&_.icon-tile]:rounded-full p-0 border-0 rounded-full bg-transparent [box-shadow:var(--kit-shadow-pill)] focus-visible:[outline:2px_solid_var(--ring)] focus-visible:outline-offset-2"
+          className="chat-face fixed right-4 bottom-[calc(14px_+_var(--safe-bottom))] z-30 size-10 [--icon:40px] [&_.icon-tile]:rounded-full p-0 border-0 rounded-full bg-transparent [box-shadow:var(--kit-shadow-pill)] outline-none"
           aria-label={askName(assistant)}
           aria-expanded={sidebar.popup}
           onClick={sidebar.toggle}
@@ -421,7 +486,7 @@ export function Layout() {
           <ShareSheet key={share.liveWorker} appId={share.appId} liveWorker={share.liveWorker} title={share.title} onClose={() => setShare(null)} />
         </LazyPart>
       )}
-      {finding && (
+      {finding && (sidebar.phone || NATIVE_BAR) && (
         <LazyPart>
           <QuickOpen onClose={() => setFinding(false)} />
         </LazyPart>
@@ -429,11 +494,6 @@ export function Layout() {
     </div>
     </AddMenu>
   );
-}
-
-/** A tab's picture: its app's icon, or for a file of the app a page with that icon on its corner, as the sidebar, Library and Search draw a file (components/Glyph.tsx). */
-function TabIcon({ info, name, appKey, size }: { info: ReturnType<typeof useTabInfo>; name: string; appKey: string; size: number }) {
-  return info?.file ? <FileGlyph app={{ ...info.file, icon: info.icon }} size={size} /> : <AppIcon name={name} icon={info?.icon} appKey={info?.appKey ?? appKey} />;
 }
 
 /** A badge in words, for a screen reader, as iOS says an app's. */
@@ -452,98 +512,33 @@ function TabBadge({ count }: { count: number }) {
   );
 }
 
+/** How long the pointer rests on a tab before its preview shows. */
+const PEEK_MS = 300;
+
 type Reorder = ReturnType<typeof useReorder<string>>;
 
-/**
- * A phone's Home and tabs, at the header's start. With no app open it is nothing: Home is Alto's name in the sidebar's
- * sheet. With apps open, a row of tabs would run off the screen, so it is one button for where the person is (Home's mark, or the
- * open app's icon and name) and under it a menu: Home, every open app, the one shown checked, each with its badge (the button has their sum), then for that one its
- * file's agents (TabMenu's AgentItems) and Close.
- */
-function PhoneTabs() {
-  const goHome = useGoHome();
+/** Home's tab, and the open apps' tabs. Drag these to reorder (touch: hold, then drag). A right-click, or a touch held still, opens a tab's menu (TabMenu). `face`: Home's is Alto's face alone. `onPick`: what a press does instead of going to the tab, while all tabs show. */
+function AppTabs({ side, onHome, face, onPick }: { side: string | undefined; onHome: boolean; face: boolean; onPick?: (id: string) => void }) {
   const tabs = useTabs();
-  const active = activeAppId(useLocation().pathname);
-  const info = useTabInfo(active ?? "");
-  const file = useTabFile(active ?? "");
-  const agents = useFileAgents(active ? file : null);
-  const navigate = useNavigate();
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const count = useTabBadge(...tabs);
-  const brought = useBrought(active);
-  if (!tabs.length) return null;
-  const name = active ? (info?.name ?? "…") : "Home";
-  // As a tab's press does: one that is asleep paints behind what shows first, so switching never flashes a blank pane.
-  const go = (id: string) => openAt({ id }, navigate);
-  const close = (id: string) => {
-    abandon(id);
-    closeTab(id);
-    const next = lastUsedTab(id);
-    navigate(next ? `/apps/${next}` : "/");
-  };
-  return (
-    <div className={`${floatBar} tabs-bar`}>
-      {/* A phone's Home and tabs under one button: Home's mark, or the open app's icon and name, then a chevron for the
-         menu of them. A button, where the Home tab is a link. */}
-      <button type="button" onPointerMove={lightTab} className={`${homeTab} tabs-button max-w-[44vw] border-none bg-transparent [font-family:inherit] [font-style:inherit] leading-[inherit] text-ui font-book [&>svg]:flex-none [&>svg]:text-(color:--bar-icon) max-desk:w-auto max-desk:py-0 max-desk:pr-1.5 max-desk:pl-1`} aria-haspopup="menu" aria-expanded={!!anchor} aria-label={`${name}: open apps${count ? `, ${badgeWords(count)}` : ""}`} onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}>
-        {active ? <TabIcon info={info} name={name} appKey={active} size={20} /> : <AltoFace size={20} />}
-        {active && <span className={appTabName}>{name}</span>}
-        <Icon name="arrow-down-01" size={14} />
-        {/* After the chevron: every open app's together, not the shown one's alone. */}
-        <TabBadge count={count} />
-      </button>
-      {active && <SaveDraft id={active} file={file} name={name} className="mr-1.5 h-6" />}
-      {anchor && (
-        <Menu label="Open apps" anchor={anchor} width={220} sideOffset={10} onClose={() => setAnchor(null)}>
-          <MenuItem media={<AltoFace size={20} />} checked={!active} onClick={goHome}>
-            Home
-          </MenuItem>
-          <MenuSeparator />
-          {tabs.map((id) => (
-            <PhoneTab key={id} id={id} active={id === active} onOpen={() => go(id)} />
-          ))}
-          {active && (
-            <>
-              <MenuSeparator />
-              <AddItem app={brought} />
-              {file && agents && (
-                <>
-                  <AgentItems file={file} agents={agents} name={name} />
-                  <MenuSeparator />
-                </>
-              )}
-              <MenuItem icon="cancel-01" onClick={() => close(active)}>
-                Close {name}
-              </MenuItem>
-            </>
-          )}
-        </Menu>
-      )}
-    </div>
-  );
-}
-
-/** One open app in a phone's menu of them (PhoneTabs): its icon and name, checked while it is the one shown. */
-function PhoneTab({ id, active, onOpen }: { id: string; active: boolean; onOpen: () => void }) {
-  const info = useTabInfo(id);
-  const count = useTabBadge(id);
-  const name = info?.name ?? "…";
-  return (
-    <MenuItem media={<TabIcon info={info} name={name} appKey={id} size={20} />} checked={active} onClick={onOpen}>
-      <span className="flex items-center gap-2">
-        <span className="min-w-0 overflow-hidden text-ellipsis">{name}</span>
-        <TabBadge count={count} />
-      </span>
-    </MenuItem>
-  );
-}
-
-/** App tabs, after the system tabs. Drag to reorder (touch: hold, then drag);
- * the system tabs never move. A right-click, or a touch held still, opens a tab's menu (TabMenu). */
-function AppTabs() {
-  const tabs = useTabs();
-  const active = activeAppId(useLocation().pathname);
+  // The tab shown: an app's, or the tab of the shell's page the person is on.
+  const { pathname } = useLocation();
+  const active = activeAppId(pathname) ?? pageTabAt(pathname) ?? (onHome ? HOME_TAB_ID : undefined);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  // The tab the pointer rests on, whose preview shows (TabPreview): after a moment, and on the next tab at once while one shows. A press puts it away.
+  const [peek, setPeek] = useState<Peek>();
+  const peekTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const onPeek = (next?: Peek, now?: boolean) => {
+    clearTimeout(peekTimer.current);
+    if (now || (next && peek)) setPeek(next);
+    else if (next) peekTimer.current = setTimeout(() => setPeek(next), PEEK_MS);
+    else
+      peekTimer.current = setTimeout(() => {
+        setPeek((was) => was && { ...was, out: true });
+        peekTimer.current = setTimeout(() => setPeek(undefined), PEEK_OUT_MS);
+      }, 100);
+  };
+  useEffect(() => () => clearTimeout(peekTimer.current), []);
+  const peeked = peek && !onPick && !menu && peek.id !== active && peek.id !== side && (peek.id === HOME_TAB_ID || tabs.includes(peek.id)) ? peek : undefined;
   const reorder = useReorder<string>({
     items: tabs,
     getId: (id) => id,
@@ -559,44 +554,61 @@ function AppTabs() {
     },
     onReorder: reorderTabs,
   });
-  useTabSlide(reorder.gridRef, active);
   return (
     <>
-    {/* Open apps: the strip after Home's, as wide as its tabs up to the room there is. Its tabs get narrower as there
-       are more, then it scrolls sideways. It has no ground: each tab has its own over a page, and over an app lies on
-       the header, which is a matter of colour alone (--tab-ground, --tab-shade): a tab is in the same place in both.
-       Its padding, which its margin takes back, is the room --bar-shadow takes (12px over a tab, 20 under it, 16 at its
-       sides), as a strip that scrolls cuts off what is outside it: a press there is the page's, and tabs that scroll
-       by fade out in it, under the bars beside the strip. */}
+    <HomeTab active={active === HOME_TAB_ID} face={face} onPick={onPick} peeked={peeked?.id === HOME_TAB_ID && !peeked.out} onPeek={onPeek} />
+    {/* Open apps: the strip in the header, Base's TabStrip (base-omega-six.vercel.app/TabStrip): tabs 4px
+       apart, as wide as they are up to the room there is, narrower as there are more, and then it scrolls sideways.
+       Its padding at its sides, which its margin takes back, is where tabs that scroll by fade out, so a press there
+       is what is beside the strip's. */}
     <ul
-      className="app-tabs relative -z-1 flex items-center gap-1 flex-initial min-w-0 -mt-3 -mb-5 -mx-4 pt-3 pb-5 px-4 pointer-events-none! [&>*]:pointer-events-auto [mask-image:linear-gradient(to_right,transparent,#000_16px,#000_calc(100%_-_16px),transparent)] list-none overflow-x-auto [overscroll-behavior-x:contain] [scroll-padding:0_16px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&[hidden]]:hidden [--tab-ground:var(--bar-surface)] [--tab-shade:var(--bar-shadow)] [.shell.in-app_&]:[--tab-ground:transparent] [.shell.in-app_&]:[--tab-shade:0_0_#0000,0_0_#0000]"
+      className="app-tabs relative flex items-center gap-1 flex-initial min-w-0 -mx-4 px-4 pointer-events-none! [&>*]:pointer-events-auto [mask-image:linear-gradient(to_right,transparent,#000_16px,#000_calc(100%_-_16px),transparent)] list-none overflow-x-auto [overscroll-behavior-x:contain] [scroll-padding:0_16px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&[hidden]]:hidden"
       ref={reorder.gridRef}
       role="tablist"
       aria-label="Open apps"
       hidden={tabs.length === 0}
+      onScroll={() => onPeek(undefined, true)}
     >
       {tabs.map((id) => (
-        <AppTab key={id} id={id} active={id === active} reorder={reorder} onMenu={(x, y) => setMenu({ id, x, y })} />
+        <AppTab key={id} id={id} active={id === active} reorder={reorder} onPick={onPick} peeked={peeked?.id === id && !peeked.out} onPeek={onPeek} onMenu={(x, y) => setMenu({ id, x, y })} />
       ))}
     </ul>
+    {peeked && <TabPreview peek={peeked} />}
     {/* Outside the tabs: no press in the menu reaches a tab's drag or preload. */}
     {menu && tabs.includes(menu.id) && <AppTabMenu key={menu.id} id={menu.id} active={menu.id === active} x={menu.x} y={menu.y} onClose={() => setMenu(null)} />}
     </>
   );
 }
 
-/** Closes tab `id`; the one shown gives way to the last one used, or Home. */
-function useCloseTab() {
-  const navigate = useNavigate();
-  return (id: string, active: boolean) => {
-    // A tab closed as it wakes doesn't come back when its app paints.
-    abandon(id);
-    closeTab(id);
-    if (active) {
-      const next = lastUsedTab(id);
-      navigate(next ? `/apps/${next}` : "/");
-    }
-  };
+// A tab's ground and ink: filled while it is the one shown, and under the pointer, or while its preview shows, the hover's tone.
+const tabTone = (active: boolean, peeked: boolean) =>
+  active ? " active bg-kit-hover [&.app-tab]:text-ink" : ` hover:bg-[color-mix(in_srgb,var(--kit-hover)_70%,transparent)] [&.app-tab]:hover:text-ink ${peeked ? "bg-[color-mix(in_srgb,var(--kit-hover)_70%,transparent)] [&.app-tab]:text-ink" : ""}`;
+
+/** Home, as the first tab: Alto, drawn as the tabs after it are. It is always there, so it has no Close and no menu, doesn't move, and stays as they scroll by. */
+function HomeTab({ active, face, onPick, peeked, onPeek }: { active: boolean; face: boolean; onPick?: (id: string) => void; peeked: boolean; onPeek: (next?: Peek, now?: boolean) => void }) {
+  const goHome = useGoHome();
+  return (
+    <a
+      href="/"
+      className={`app-tab home-tab-link flex-none h-7 flex items-center gap-1.5 rounded-[10px] text-(color:--kit-ink-3) text-[length:13px] leading-[18px] no-underline outline-none select-none focus-visible:bg-kit-hover motion-safe:[transition:background-color_150ms_var(--kit-ease),color_150ms_var(--kit-ease)] ${face ? "w-9 justify-center" : "pl-2 pr-3"}${tabTone(active, peeked)}`}
+      aria-label={`${PRODUCT_NAME}: Home`}
+      aria-current={active ? "page" : undefined}
+      draggable={false}
+      onPointerEnter={(e) => {
+        if (e.pointerType === "mouse" && e.buttons === 0) onPeek(active ? undefined : { id: HOME_TAB_ID, tab: e.currentTarget });
+      }}
+      onPointerLeave={() => onPeek()}
+      onPointerDown={() => onPeek(undefined, true)}
+      onClick={(e) => {
+        if (!onPick || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return goHome(e);
+        e.preventDefault();
+        onPick(HOME_TAB_ID);
+      }}
+    >
+      <AltoFace size={16} />
+      {!face && PRODUCT_NAME}
+    </a>
+  );
 }
 
 /** Tab `id`'s menu (TabMenu), at the point it was asked for. */
@@ -609,7 +621,7 @@ function AppTabMenu({ id, active, x, y, onClose }: { id: string; active: boolean
   return <TabMenu name={name} brought={brought} file={file} agents={agents} x={x} y={y} onClose={onClose} onCloseTab={() => closeIt(id, active)} />;
 }
 
-function AppTab({ id, active, reorder, onMenu }: { id: string; active: boolean; reorder: Reorder; onMenu: (x: number, y: number) => void }) {
+function AppTab({ id, active, reorder, onPick, peeked, onPeek, onMenu }: { id: string; active: boolean; reorder: Reorder; onPick?: (id: string) => void; peeked: boolean; onPeek: (next?: Peek, now?: boolean) => void; onMenu: (x: number, y: number) => void }) {
   const info = useTabInfo(id);
   const file = useTabFile(id);
   const agents = useFileAgents(file);
@@ -633,25 +645,30 @@ function AppTab({ id, active, reorder, onMenu }: { id: string; active: boolean; 
     closeIt(id, active);
   };
   return (
-    // A tab, as the Base design system's TabStrip has one (alto-ui/kit TabStrip, pieces.css .doctab), but
-    // as high as the header's bars (32px, 12px corners), 238px wide, narrower as there are more down to 88px, and then the strip scrolls. A
-    // draft stays wider, by what its Save (and its agent) takes, so its name has as much room.
-    // It is quiet until it is the one shown, which is filled. Close and its tools are over its end while the pointer
-    // is on it, and its name fades out under them; a touch screen has no hover, so there the shown tab has them.
+    // A tab, as Base's TabStrip has one (base-omega-six.vercel.app/TabStrip .os-doctab; the kit's is pieces.css .doctab):
+    // 28px high with 10px corners, but 160px wide where Base's is 238, narrower as there are more down to 88px, and then the strip scrolls. A
+    // draft stays wider, by what its Save (and its agent) takes, so its name has as much room. It is quiet, in the
+    // faint ink, until it is the one shown, which is filled; under the pointer, and while its preview shows, it has the
+    // hover's tone, as the header's pages do. What is at its end is always there, each in its own
+    // place after the name: Save, its agent, its tools, and Close.
     <li
       ref={ref}
-      className={`app-tab ${tabGlass} bg-(color:--tab-ground) [box-shadow:var(--tab-shade)] [.shell:not(.in-app)_&]:isolate [.shell:not(.in-app)_&]:hover:bg-(color:--kit-glass) [.shell:not(.in-app)_&]:[backdrop-filter:var(--kit-menu-blur)] hover:text-ink [.app-tabs.reordering>&.is-dragging]:z-2 [.app-tabs.reordering>&.is-dragging]:bg-background [.app-tabs.reordering>&.is-dragging]:[box-shadow:0_0_0_1px_var(--border),var(--tab-shade)] [.app-tabs.reordering>&.is-dragging]:[transition:none] [&.is-settling]:z-2 [&.is-settling]:bg-background [&.is-settling]:[box-shadow:0_0_0_1px_var(--border),var(--tab-shade)] [&.is-lifted]:bg-selected h-8 rounded-[12px] motion-safe:[transition:color_120ms_var(--kit-ease),background-color_150ms_var(--kit-ease),box-shadow_150ms_var(--kit-ease)] [-webkit-touch-callout:none] select-none [&:has(.app-tab-agent)]:[--agent-w:22px] [&:has(.save-draft)]:[--save-w:48px] [&:has(.save-draft)]:[--agent-w:48px] [&:has(.save-draft):has(.app-tab-agent)]:[--agent-w:70px] [&:has(.save-draft)_.app-tab-link]:pr-14.5! no-hover:[&.active:has(.save-draft)_.app-tab-link]:pr-20.5! [.app-tabs.reordering>&]:[transition:transform_0.2s_cubic-bezier(0.2,0.8,0.2,1)] motion-reduce:[.app-tabs.reordering>&]:[transition:none]! [--icon:16px] w-[238px] min-w-22 shrink grow-0 inline-flex items-center text-ink-subtle [&_.icon-tile]:rounded-xs [&:has(.dev-tag)]:min-w-31 [&&.app-tab]:[&:has(.app-tab-tools)]:min-w-30 [&&&.app-tab]:[&:has(.save-draft)]:min-w-34 [&&&.app-tab]:[&:has(.save-draft):has(.app-tab-agent)]:min-w-40 can-hover:[&:hover_:is(.app-tab-close,_.app-tab-tools)]:opacity-100 can-hover:[&:hover_:is(.app-tab-close,_.app-tab-tools)]:pointer-events-auto ${active ? " active [&.app-tab]:text-ink no-hover:[&_:is(.app-tab-close,_.app-tab-tools)]:opacity-100 no-hover:[&_:is(.app-tab-close,_.app-tab-tools)]:pointer-events-auto no-hover:[&_.app-tab-link]:pr-7 no-hover:[&:has(.app-tab-tools)_.app-tab-link]:pr-12.5" : ""}${info?.error ? " has-error" : ""}`}
+      className={`app-tab relative w-40 min-w-22 shrink grow-0 h-7 inline-flex items-center rounded-[10px] text-(color:--kit-ink-3) [--icon:14px] [&_.icon-tile]:rounded-xs [-webkit-touch-callout:none] select-none motion-safe:[transition:background-color_150ms_var(--kit-ease),color_150ms_var(--kit-ease)] [&:has(.dev-tag)]:min-w-31 [&:has(.app-tab-tools)]:min-w-30 [&:has(.save-draft)]:min-w-34 [&:has(.save-draft):has(.app-tab-agent)]:min-w-40 [.app-tabs.reordering>&]:[transition:transform_0.2s_cubic-bezier(0.2,0.8,0.2,1)] motion-reduce:[.app-tabs.reordering>&]:[transition:none]! [.app-tabs.reordering>&.is-dragging]:z-2 [.app-tabs.reordering>&.is-dragging]:bg-background [.app-tabs.reordering>&.is-dragging]:[box-shadow:0_0_0_1px_var(--border)] [.app-tabs.reordering>&.is-dragging]:[transition:none] [&.is-settling]:z-2 [&.is-settling]:bg-background [&.is-settling]:[box-shadow:0_0_0_1px_var(--border)] [&.is-lifted]:bg-selected ${tabTone(active, peeked)}${info?.error ? " has-error" : ""}`}
       role="tab"
       aria-selected={active}
       data-id={id}
+      onPointerEnter={(e) => {
+        if (e.pointerType === "mouse" && e.buttons === 0) onPeek(active ? undefined : { id, tab: e.currentTarget });
+      }}
       onPointerMove={(e) => {
-        lightTab(e);
         if (e.pointerType === "mouse" && e.buttons === 0 && !active) hover(id, () => id);
       }}
       onPointerLeave={(e) => {
+        onPeek();
         if (e.pointerType === "mouse" && e.buttons === 0) unhover(id);
       }}
       onPointerDown={(e) => {
+        onPeek(undefined, true);
         if (e.button === 0 && !active) preload(id);
         reorder.onPointerDown(id, e);
       }}
@@ -667,18 +684,23 @@ function AppTab({ id, active, reorder, onMenu }: { id: string; active: boolean; 
         const r = e.currentTarget.getBoundingClientRect();
         onMenu(e.clientX || r.left, e.clientY || r.bottom);
       }}
-      title={info?.title}
+      // The others have their preview, which this would lie over.
+      title={active ? info?.title : undefined}
     >
-      <TabSelection />
       <NavLink
-        to={`/apps/${id}`}
-        className="app-tab-link [transition:padding-right_200ms_cubic-bezier(0.215,0.61,0.355,1)] motion-reduce:[transition:none] [.app-tab:has(.app-tab-tools:is(:focus-visible,_[aria-describedby]))_&]:[mask-image:linear-gradient(to_left,transparent_calc(46px+var(--save-w,0px)),#000_calc(62px+var(--save-w,0px)))] flex-1 min-w-0 h-full flex items-center gap-1.5 py-0 px-2.5 text-inherit text-ui leading-ui no-underline rounded-[12px] outline-none focus-visible:[box-shadow:inset_0_0_0_2px_var(--muted)] can-hover:[.app-tab:hover_&]:[mask-image:linear-gradient(to_left,transparent_calc(24px+var(--save-w,0px)),#000_calc(40px+var(--save-w,0px)))] can-hover:[.app-tab:has(.app-tab-tools):hover_&]:[mask-image:linear-gradient(to_left,transparent_calc(46px+var(--save-w,0px)),#000_calc(62px+var(--save-w,0px)))] [&&.app-tab-link]:[.app-tab:has(.app-tab-close:focus-visible)_&]:[mask-image:linear-gradient(to_left,transparent_calc(24px+var(--save-w,0px)),#000_calc(40px+var(--save-w,0px)))]"
+        to={tabHref(id)}
+        className="app-tab-link flex-1 min-w-0 h-7 flex items-center gap-1.5 py-0 pr-1 pl-2.5 rounded-[10px] text-inherit text-[length:13px] leading-[18px] no-underline outline-none focus-visible:bg-kit-hover focus-visible:text-ink"
         draggable={false}
         onDragStart={(e) => e.preventDefault()}
         onClick={(e) => {
           // The click that ends a drag doesn't select the tab.
           if (reorder.consumeClick(e.detail)) {
             e.preventDefault();
+            return;
+          }
+          if (onPick && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+            e.preventDefault();
+            onPick(id);
             return;
           }
           // The selected tab is where the person is: clicking it again leaves the URL and its Forward history alone.
@@ -694,18 +716,18 @@ function AppTab({ id, active, reorder, onMenu }: { id: string; active: boolean; 
         }}
         onAuxClick={(e) => e.button === 1 && close(e)}
       >
-        <TabIcon info={info} name={name} appKey={id} size={16} />
+        <TabIcon info={info} name={name} id={id} size={14} />
         <span className={appTabName}>{name}</span>
         {info?.dev && <span className="dev-tag flex-none h-4 py-0 px-1.5 rounded-full bg-accent-soft text-caption leading-[16px] font-book text-accent-ink select-none">dev</span>}
         <TabBadge count={count} />
       </NavLink>
-      {/* A draft's Save, at the tab's end as its agent is, and as level with its name. */}
-      <SaveDraft id={id} file={file} name={name} className="absolute top-1.5 right-2.5 [.app-tab:has(.app-tab-agent)_&]:right-8" />
+      {/* A draft's Save, after its name. */}
+      <SaveDraft id={id} file={file} name={name} className="mr-1" />
       {agent && (
-        // The tab's agent: its mark, at the tab's end, before where Close and the tools show (--agent-w moves them).
+        // The tab's agent: its mark, before its tools and Close.
         <button
           type="button"
-          className="app-tab-agent flex-none w-5 h-5 mr-0.5 p-0 inline-flex items-center justify-center border-none rounded-[50%] bg-transparent hover:bg-hover focus-visible:[outline:2px_solid_var(--ring)]"
+          className="app-tab-agent flex-none w-5 h-5 mr-1 p-0 inline-flex items-center justify-center border-none rounded-[50%] bg-transparent hover:bg-hover focus-visible:[outline:2px_solid_var(--ring)]"
           aria-label={`${agent.name}, in ${name}: open in Agents`}
           title={`${agent.name}: open in Agents`}
           onPointerDown={(e) => e.stopPropagation()}
@@ -719,16 +741,14 @@ function AppTab({ id, active, reorder, onMenu }: { id: string; active: boolean; 
           <TabTools file={file} name={name} />
         </LazyPart>
       )}
-      {/* Over the end of the tab, so it takes no room of its own: it shows while the tab is hovered or it is focused
-         from the keyboard, and the name fades out under it. A touch screen has no hover: there the tab that is shown
-         has it. A little more to hit than it shows. */}
+      {/* Close, last in the tab and always there, as Base's is: 20px, a little more to hit than it shows. */}
       <button
-        className="app-tab-close focus-visible:opacity-100 focus-visible:pointer-events-auto absolute top-1.5 right-[calc(6px+var(--agent-w,0px))] w-5 h-5 opacity-0 pointer-events-none p-0 inline-flex items-center justify-center border-none rounded-[50%] bg-transparent text-muted-foreground text-[length:15px] leading-none font-normal [transition:background-color_150ms_cubic-bezier(0.215,0.61,0.355,1),color_150ms_cubic-bezier(0.215,0.61,0.355,1),opacity_150ms_cubic-bezier(0.215,0.61,0.355,1)] after:content-[''] after:absolute after:top-1/2 after:left-1/2 after:w-6 after:h-6 after:[translate:-50%_-50%] hover:bg-hover hover:text-ink"
+        className="app-tab-close relative flex-none w-5 h-5 mr-1 p-0 inline-flex items-center justify-center border-none rounded-[50%] bg-transparent text-(color:--kit-ink-2) [transition:background-color_150ms_cubic-bezier(0.215,0.61,0.355,1),color_150ms_cubic-bezier(0.215,0.61,0.355,1)] after:content-[''] after:absolute after:top-1/2 after:left-1/2 after:w-6 after:h-6 after:[translate:-50%_-50%] [&:is(:hover,:focus-visible)]:bg-hover [&:is(:hover,:focus-visible)]:text-ink outline-none"
         aria-label={`Close ${name}`}
         onPointerDown={(e) => e.stopPropagation()}
         onClick={close}
       >
-        <Icon name="cancel-01" size={14} />
+        <Icon name="cancel-01" size={12} />
       </button>
     </li>
   );

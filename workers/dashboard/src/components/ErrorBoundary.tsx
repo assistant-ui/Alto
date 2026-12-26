@@ -41,25 +41,28 @@ export class ErrorBoundary extends Component<
 /** An error as plain text, whatever was thrown. */
 export const errorText = (error: unknown) => (isStaleChunk(error) ? CHUNK_FAILED : error instanceof Error ? error.message : typeof error === "string" ? error : "Unknown error");
 
-function OfferReload() {
-  useEffect(() => notice(), []);
+function OfferReload({ onFail }: { onFail?: () => void }) {
+  useEffect(() => {
+    notice();
+    onFail?.();
+  }, []);
   return null;
 }
 
 /**
- * A part of the shell whose code comes when it is first shown: nothing until then. When that code doesn't load, the
+ * A part of the shell whose code comes when it is first shown: nothing until then, or `loading`. When that code doesn't load, the
  * rest of the shell runs on, and the person, who asked for the part, is offered a reload; not for one in the
- * `background`, which nobody asked for. Any other failure is the boundary's above.
+ * `background`, which nobody asked for. `onFail` then puts away what opened it. Any other failure is the boundary's above.
  */
-export function LazyPart({ background, children }: { background?: boolean; children: ReactNode }) {
+export function LazyPart({ background, loading = null, onFail, children }: { background?: boolean; loading?: ReactNode; onFail?: () => void; children: ReactNode }) {
   return (
     <ErrorBoundary
       fallback={(error) => {
         if (!isStaleChunk(error)) throw error;
-        return background ? null : <OfferReload />;
+        return background ? null : <OfferReload onFail={onFail} />;
       }}
     >
-      <Suspense fallback={null}>{children}</Suspense>
+      <Suspense fallback={loading}>{children}</Suspense>
     </ErrorBoundary>
   );
 }

@@ -5,7 +5,7 @@
 // fallback, dev-safari-bridge.ts, loaded only then, which needs a click. Either way each build must be signed, by a
 // did:key, and no app installed here may have its identity; it runs in the ordinary sandbox under that did:key, and is
 // never stored, so it isn't on Home and doesn't open without alto dev.
-import { appWithBundleId, isDevBuild, manifestFields, verifySigned, type InstalledApp } from "./apps";
+import { DEV_RUN, appWithBundleId, isDevBuild, manifestFields, verifySigned, type InstalledApp } from "./apps";
 import { readBundleMeta } from "./bundle-meta";
 import { connectDevServer, type DevEvent, type DevLink, type DevTransport } from "./dev-server";
 import { newPlacement } from "./origins";
@@ -154,7 +154,7 @@ async function devApp(buffer: ArrayBuffer): Promise<InstalledApp> {
   if (installed && !isDevBuild(installed)) throw new Error(`${installed.name} is installed here with this build's identity (${identity.id}), so it can't run in dev mode.`);
   const meta = readBundleMeta(inner);
   const app: InstalledApp = {
-    id: `dev-run-${identity.id}`,
+    id: DEV_RUN + identity.id,
     key: await labelForId(identity.id),
     bundleId: identity.id,
     name: meta.name ?? "Dev app",

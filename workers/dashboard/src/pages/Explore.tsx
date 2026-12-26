@@ -9,7 +9,7 @@ import "../../explore/ds/bundle.css?scoped";
 import "../../explore/explore.css?scoped";
 import "../../../../apps/examples/gallery/diagram.css?scoped";
 import "../../explore/dark.css?scoped";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { copyOf } from "../../app-moves";
 import { Explore as LandingPage, type InShell } from "../../explore/Explore";
@@ -105,13 +105,15 @@ export function Explore() {
   /** The app whose + someone signed out pressed: it says why it leaves for sign-in, before it does. */
   const [wanted, setWanted] = useState<App>();
   const dark = useSyncExternalStore(onThemeChanged, shellScheme) === "dark";
-  // Each of them starts at its top, but at a heading its link names: the shell's page is what scrolls.
-  useEffect(() => void (location.hash || document.querySelector(".main")?.scrollTo(0, 0)), [path]);
+  // Each of them starts at its top, but at a heading its link names: the shell's page is what scrolls. Drawn for its tab's picture (components/LiveTab.tsx) it is in no page.
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => void (location.hash || root.current?.closest(".main")?.scrollTo(0, 0)), [path]);
   return (
     // The shell's .main scrolls. self-start lets the page grow past the viewport so its background reaches the footer.
     // Mirror the shell's top and bottom padding so the background also covers the header and the phone's safe area.
     <>
       <div
+        ref={root}
         className="explore-page flex-1 self-start min-w-0 box-content! min-h-full! overflow-visible! -mt-[var(--header-h)]! pt-[var(--header-h)]! -mb-[var(--safe-bottom)]! pb-[var(--safe-bottom)]!"
         data-ds-root
         data-theme={dark ? "dark" : "light"}

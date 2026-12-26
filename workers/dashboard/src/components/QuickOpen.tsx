@@ -1,19 +1,20 @@
-// Search (⌘K or Ctrl+K, Layout.tsx), laid out as aiellie.apps' is (apps/apps/src/find.tsx): a field over two parts, at
+// Search's dialog, on a phone, where the header's bar has no room for its list (AddressBar.tsx; elsewhere the bar is the
+// field, and ⌘K or Ctrl+K goes there), laid out as aiellie.apps' is (apps/apps/src/find.tsx): a field over two parts, at
 // the left everything that was found, by kind (apps, drafts in Dev, Alto's places, files on this device or any host),
 // at the right the one the pointer or the keyboard is on, larger, with what it is and what Enter does. Found by name
 // (alto-ui/find, as the Files app's search), never by what's in a file, and opened as Home and Alto's menus open it.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router";
 import { findByName } from "alto-ui/find";
 import { AppIcon } from "./AppIcon";
 import { Dialog } from "./Dialog";
 import { FileGlyph } from "./Glyph";
 import { Icon, type IconName } from "./Icon";
-import { listApps, type AppSummary } from "../lib/apps";
+import { listApps, onAppsChanged, type AppSummary } from "../lib/apps";
 import { useAccount } from "../lib/cloud";
 import { mine } from "../lib/brought";
 import { useStorePlace } from "../lib/store-role";
-import { listDevApps, promotedApp, type DevAppSummary } from "../lib/dev-store";
+import { listDevApps, onDevAppsChanged, promotedApp, type DevAppSummary } from "../lib/dev-store";
 import { folderNames, hostLabel, openApp, openHomeFile, unlisted, type HomeFile } from "../lib/files";
 import { openAt, type OpenAt } from "../lib/opening";
 import { hostsThat, useFiles } from "../lib/use-files";
@@ -39,14 +40,14 @@ const PLACES: ({ key: string; name: string; within?: string; meta: string; glyph
 ];
 
 /** Where a pick goes: a tab (an app's file, or its start page), a page of the shell, or a pane of Settings (with a setting in it in view). */
-type Where = { tab: string | OpenAt } | { path: string } | { settings: SettingsPane; setting?: string };
+export type Where = { tab: string | OpenAt } | { path: string } | { settings: SettingsPane; setting?: string };
 const tabOf = (tab: string | OpenAt | undefined): Where | undefined => (tab ? { tab } : undefined);
 
 /** Something found: its kind, its name, what it is (for a file, where), what Enter does in a word, and where it goes. */
-type Hit = { key: string; group: string; name: string; /** What a name typed is matched to, when not its name alone. */ finds?: string; ext?: string; within?: string; meta: string; does: string; icon: { name: string; icon?: string; appKey: string } | { file: HomeFile["app"] } | IconName; open: () => Promise<Where | undefined> };
+export type Hit = { key: string; group: string; name: string; /** What a name typed is matched to, when not its name alone. */ finds?: string; ext?: string; within?: string; meta: string; does: string; icon: { name: string; icon?: string; appKey: string } | { file: HomeFile["app"] } | IconName; open: () => Promise<Where | undefined> };
 
-/** An app's picture; for a file a page with its app's icon on the corner, as the sidebar, Library and Browse draw one (Glyph.tsx); or for one of Alto's places its icon, in the room the picture would take. */
-function HitIcon({ icon, large }: { icon: Hit["icon"]; large?: boolean }) {
+/** An app's picture; for a file the icon of its kind, as the sidebar, Library and Browse draw one (Glyph.tsx); or for one of Alto's places its icon, in the room the picture would take. */
+export function HitIcon({ icon, large }: { icon: Hit["icon"]; large?: boolean }) {
   if (typeof icon !== "string") return "file" in icon ? <FileGlyph app={icon.file} size={large ? 56 : 20} /> : <AppIcon {...icon} />;
   return (
     // One of Alto's places: its icon, where an app has its picture; on the card, on a tile.
@@ -56,29 +57,36 @@ function HitIcon({ icon, large }: { icon: Hit["icon"]; large?: boolean }) {
   );
 }
 
-export function QuickOpen({ onClose }: { onClose: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const navigate = useNavigate();
+/**
+ * Everything a name finds (all there is, for none typed): by kind, in the order the list has them, each kind's best
+ * match first. Search's dialog lists it, and so does a new tab's page (start/NewTabPane.tsx), under its own field.
+ * With it, what there is to say of the files and apps that couldn't be listed (`missing`), and whether what is found is all
+ * there is: files may still be on their way (`waiting`), or not listed (`partly`).
+ */
+export function useFound(query: string) {
   const signedIn = useAccount().status === "signed-in";
   const storePlace = useStorePlace();
   const [apps, setApps] = useState<AppSummary[] | Error>([]);
   const [drafts, setDrafts] = useState<DevAppSummary[]>([]);
   // Files wait on their hosts, and join the list as they come in.
   const tree = useFiles();
-  const [query, setQuery] = useState("");
-  const [picked, setPicked] = useState<string>();
-  const [opening, setOpening] = useState<string>();
-  const [error, setError] = useState<string>();
   useEffect(() => {
     let stale = false;
-    // Apps are on this device and come first.
-    listApps().then(
-      (a) => !stale && setApps(mine(a)),
-      (e: unknown) => !stale && setApps(e instanceof Error ? e : new Error(String(e))),
-    );
-    listDevApps().then((d) => !stale && setDrafts(d), () => {});
+    // Apps are on this device and come first. Read again as they change: a new tab's page stays as long as its tab.
+    const readApps = () =>
+      void listApps().then(
+        (a) => !stale && setApps(mine(a)),
+        (e: unknown) => !stale && setApps(e instanceof Error ? e : new Error(String(e))),
+      );
+    const readDrafts = () => void listDevApps().then((d) => !stale && setDrafts(d), () => {});
+    readApps();
+    readDrafts();
+    const offApps = onAppsChanged(readApps);
+    const offDrafts = onDevAppsChanged(readDrafts);
     return () => {
       stale = true;
+      offApps();
+      offDrafts();
     };
   }, []);
 
@@ -115,6 +123,29 @@ export function QuickOpen({ onClose }: { onClose: () => void }) {
   // Each kind keeps its own order (Home's for files: the last opened first) until a name is typed, then its best match
   // is first.
   const found = kinds.flatMap((kind) => (typed ? findByName<Hit>(kind, typed, (h) => h.finds ?? h.name) : kind));
+  const missing = [
+    apps instanceof Error && `Couldn't list your apps: ${apps.message}`,
+    tree instanceof Error ? `Couldn't list your files: ${tree.message}` : unlisted(loaded) && `Some files aren't here: ${unlisted(loaded)}`,
+  ].filter((text) => typeof text === "string");
+  return { found, typed, missing, waiting: !tree || hostsThat(loaded, "loading").length > 0, partly: !loaded || !!unlisted(loaded) };
+}
+
+/** Goes where a pick goes: a pane of Settings, a page of the shell, or a tab. */
+export function goTo(to: Where, navigate: ReturnType<typeof useNavigate>) {
+  if ("settings" in to) openSettings(to.settings, to.setting);
+  else if ("path" in to) navigate(to.path);
+  else openAt(typeof to.tab === "string" ? { id: to.tab } : to.tab, navigate);
+}
+
+/**
+ * What a field that searches does, wherever it is (Search's dialog, the header's bar): what `query` finds, the row that is
+ * picked and the keys that move it, and opening one, which ends in `done` with where to go.
+ */
+export function useSearch(query: string, done: (to: Where) => void) {
+  const [picked, setPicked] = useState<string>();
+  const [opening, setOpening] = useState<string>();
+  const [error, setError] = useState<string>();
+  const { found, typed, missing, waiting, partly } = useFound(query);
   const shown = found.slice(0, SHOWN);
   // The pick follows its row as files join the list; the top one until another is picked.
   const pick = Math.max(0, shown.findIndex((h) => h.key === picked));
@@ -127,10 +158,7 @@ export function QuickOpen({ onClose }: { onClose: () => void }) {
       (to) => {
         // Not opened (openApp's no): the person is still here.
         if (!to) return setOpening(undefined);
-        dialog.current?.close();
-        if ("settings" in to) openSettings(to.settings, to.setting);
-        else if ("path" in to) navigate(to.path);
-        else openAt(typeof to.tab === "string" ? { id: to.tab } : to.tab, navigate);
+        done(to);
       },
       (e: unknown) => {
         setOpening(undefined);
@@ -145,14 +173,73 @@ export function QuickOpen({ onClose }: { onClose: () => void }) {
 
   const notes = [
     found.length > SHOWN && `${found.length - SHOWN} more. Type more of the name to find them.`,
-    apps instanceof Error && `Couldn't list your apps: ${apps.message}`,
-    tree instanceof Error ? `Couldn't list your files: ${tree.message}` : unlisted(loaded) && `Some files aren't here: ${unlisted(loaded)}`,
+    ...missing,
     error,
   ].map((text, i) => text && (
     <p key={i} className={i ? `error [.home-invited_&]:basis-full [.home-invited_&]:mt-0 [.home-invited_&]:mx-3 [.home-invited_&]:mb-2 [.home-invited_&]:text-ui ${findNote}` : findNote} role={i ? "alert" : undefined}>
       {text}
     </p>
   ));
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    // While an input method (Japanese, Chinese…) is choosing a word, its keys are its own: Enter takes the word.
+    // Safari sends that Enter after the word is in, as key code 229.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (shown.length) move((pick + (e.key === "ArrowDown" ? 1 : -1) + shown.length) % shown.length);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (on && !opening) open(on);
+    }
+  };
+  return { shown, typed, picked, setPicked, pick, on, opening, open, move, onKeyDown, notes, waiting, partly };
+}
+
+/** The words where a name finds nothing: none while files are on their way, which may yet have it. */
+export function NothingFound({ search: { typed, waiting, partly } }: { search: Pick<ReturnType<typeof useFound>, "typed" | "waiting" | "partly"> }) {
+  if (waiting) return null;
+  return partly ? <p>Nothing found so far for “{typed}”.</p> : <p>Nothing here is called “{typed}”. Search looks at names, not at what's in files.</p>;
+}
+
+/** A row of what was found, under its kind's name where that begins. `lit`: the one Enter opens. */
+export function FoundRow({ search, hit: h, i, lit }: { search: ReturnType<typeof useSearch>; hit: Hit; i: number; lit: boolean }) {
+  return (
+    <li role="presentation">
+      {h.group !== search.shown[i - 1]?.group && <p className="find-group pt-2.5 px-2.5 pb-1 text-(color:--find-ink-3) text-caption leading-caption">{h.group}</p>}
+      <button
+        type="button"
+        id={`quick-open-${i}`}
+        role="option"
+        aria-selected={lit}
+        aria-busy={search.opening === h.key}
+        tabIndex={-1}
+        // A press keeps the caret in the field, so typing goes on.
+        onMouseDown={(e) => e.preventDefault()}
+        // Moving the pointer picks, so the row it's on is the one Enter opens; a list scrolled under a still one doesn't.
+        onPointerMove={() => !lit && search.setPicked(h.key)}
+        onClick={() => !search.opening && search.open(h)}
+      >
+        <HitIcon icon={h.icon} />
+        <span>
+          {h.name}
+          {h.ext && <span className="find-ext text-(color:--find-ink-3)">.{h.ext}</span>}
+          {h.within && <span className="find-ext text-(color:--find-ink-3)"> in {h.within}</span>}
+        </span>
+      </button>
+    </li>
+  );
+}
+
+export function QuickOpen({ onClose }: { onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const navigate = useNavigate();
+  const [query, setQuery] = useState("");
+  const search = useSearch(query, (to) => {
+    dialog.current?.close();
+    goTo(to, navigate);
+  });
+  const { shown, pick, on, notes } = search;
 
   return (
     // Search (src/components/QuickOpen.tsx, ⌘K), as aiellie.apps' Apps has it (apps/apps/src/app.css .find): a field
@@ -178,56 +265,22 @@ export function QuickOpen({ onClose }: { onClose: () => void }) {
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
-            setPicked(undefined);
+            search.setPicked(undefined);
           }}
-          onKeyDown={(e) => {
-            // While an input method (Japanese, Chinese…) is choosing a word, its keys are its own: Enter takes the word.
-            // Safari sends that Enter after the word is in, as key code 229.
-            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-              e.preventDefault();
-              if (shown.length) move((pick + (e.key === "ArrowDown" ? 1 : -1) + shown.length) % shown.length);
-            } else if (e.key === "Enter") {
-              e.preventDefault();
-              if (on && !opening) open(on);
-            }
-          }}
+          onKeyDown={search.onKeyDown}
         />
         <kbd>esc</kbd>
       </label>
       {!on ? (
-        // Files still on their way may yet have the name.
         <div className="find-none min-h-28.5 py-12 px-4 text-(color:--find-ink-2) text-center">
-          {tree && !hostsThat(loaded, "loading").length && (!loaded || unlisted(loaded) ? <p>Nothing found so far for “{typed}”.</p> : <p>Nothing here is called “{typed}”. Search looks at names, not at what's in files.</p>)}
+          <NothingFound search={search} />
           {notes}
         </div>
       ) : (
         <div className="find-parts flex min-h-0 h-110">
           <ul id="quick-open-list" className="find-list m-0 pt-0.5 px-1.5 pb-1.5 list-none overflow-y-auto [overscroll-behavior:contain] flex-none w-[44%] min-w-58 [scroll-padding-block:32px_6px] [&_button]:[--icon:20px] [&_button]:flex [&_button]:items-center [&_button]:gap-2.5 [&_button]:w-full [&_button]:h-8.5 [&_button]:py-0 [&_button]:px-2.5 [&_button]:border-none [&_button]:rounded-[10px] [&_button]:[background:none] [&_button]:text-inherit [&_button]:[font-family:inherit] [&_button]:text-[length:inherit] [&_button]:[font-weight:inherit] [&_button]:[font-style:inherit] [&_button]:leading-[inherit] [&_button]:text-start [&_button[aria-selected='true']]:bg-(color:--find-tile-2) [&_button>span:last-child]:min-w-0 [&_button>span:last-child]:overflow-hidden [&_button>span:last-child]:text-ellipsis [&_button>span:last-child]:whitespace-nowrap max-lg:w-full" role="listbox" aria-label="Found">
             {shown.map((h, i) => (
-              <li key={h.key} role="presentation">
-                {h.group !== shown[i - 1]?.group && <p className="find-group pt-2.5 px-2.5 pb-1 text-(color:--find-ink-3) text-caption leading-caption">{h.group}</p>}
-                <button
-                  type="button"
-                  id={`quick-open-${i}`}
-                  role="option"
-                  aria-selected={h === on}
-                  aria-busy={opening === h.key}
-                  tabIndex={-1}
-                  // A press keeps the caret in the field, so typing goes on.
-                  onMouseDown={(e) => e.preventDefault()}
-                  // Moving the pointer picks, so the row it's on is the one Enter opens; a list scrolled under a still one doesn't.
-                  onPointerMove={() => i !== pick && setPicked(h.key)}
-                  onClick={() => !opening && open(h)}
-                >
-                  <HitIcon icon={h.icon} />
-                  <span>
-                    {h.name}
-                    {h.ext && <span className="find-ext text-(color:--find-ink-3)">.{h.ext}</span>}
-                    {h.within && <span className="find-ext text-(color:--find-ink-3)"> in {h.within}</span>}
-                  </span>
-                </button>
-              </li>
+              <FoundRow key={h.key} search={search} hit={h} i={i} lit={h === on} />
             ))}
             <li role="presentation">{notes}</li>
           </ul>

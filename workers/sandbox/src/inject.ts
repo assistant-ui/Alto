@@ -264,6 +264,50 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     },
     true,
   );
+  // A link to another site would take this frame there, which the shell's page refuses, and the app would be gone. The
+  // person's click on one opens it as alto.openExternal(url) does instead, by the shell's rules, and the app stays. Never a
+  // script's click. A link with a target of its own the browser opens in a tab itself, and so one clicked with ⌘, Ctrl,
+  // Shift or the middle button, but in WebKit: it checks those against the shell's page too, and opens nothing.
+  // The app has the last word, as with the keys above: a click it prevents is its own. One it stops on its way up still
+  // follows the link, so this listens at each element up from it, last, and acts where the click ends. Three get past it
+  // and take the frame there as before: one stopped on its way down, one stopped with stopImmediatePropagation, and one on
+  // a link in a closed shadow root.
+  const LINK = "alto:link";
+  const hrefOf = (el: Element) => el.getAttribute("href") ?? el.getAttributeNS("http://www.w3.org/1999/xlink", "href");
+  let way: AbortController | undefined;
+  const webkit = "GestureEvent" in window;
+  const clicked = (e: MouseEvent) => {
+    if (!e.isTrusted) return;
+    way?.abort();
+    if (e.button > 1 || (!webkit && (e.button === 1 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey))) return;
+    const path = e.composedPath();
+    const link = path.find((n): n is Element => n instanceof Element && /^(a|area)$/.test(n.localName) && hrefOf(n) !== null);
+    // In text being edited the browser follows no link.
+    if (!link || (link as HTMLElement).isContentEditable) return;
+    way = new AbortController();
+    const last = (at: Event) => {
+      if (at !== e || e.defaultPrevented || !(e.cancelBubble || e.currentTarget === window)) return;
+      // _top and _parent do nothing in this frame.
+      const name = link.getAttribute("target") ?? document.querySelector("base[target]")?.getAttribute("target") ?? "";
+      const url = URL.parse(hrefOf(link) ?? "", link.baseURI);
+      if (!/^(_self|_top|_parent)?$/i.test(name) || !url) return;
+      // Mail and calls: Chromium refuses this frame them as it does another site. In a new tab the browser hands them to
+      // the person's own program, by its own rules. Chrome leaves no empty tab behind; whether Safari does isn't known.
+      const program = /^(mailto|tel):$/.test(url.protocol);
+      if (!program && (!/^https?:$/.test(url.protocol) || url.origin === location.origin)) return;
+      e.preventDefault();
+      if (program) window.open(url.href, "_blank", "noopener,noreferrer");
+      else post({ type: "alto:open-external", id: LINK, url: url.href });
+    };
+    for (const step of path) step.addEventListener(e.type, last, { signal: way.signal });
+  };
+  for (const type of ["click", "auxclick"] as const) window.addEventListener(type, clicked, true);
+  // One the shell didn't open says why in the app's log.
+  window.addEventListener("message", (e) => {
+    if (e.source !== window.parent || e.origin !== target) return;
+    const d = e.data as { type?: unknown; id?: unknown; error?: unknown; message?: unknown } | null;
+    if (d?.type === "alto:open-external:reply" && d.id === LINK && d.error) send("warn", [`A link wasn't opened: ${d.message}`]);
+  });
   // A shell that shows this page in its address bar owns the page's history (alto:own-history): the app's
   // pushState is a step of the shell's (alto:location with push and the state), and the frame keeps one entry. Back
   // and Forward then reach the app's pages after the shell removes the frame (a hibernated tab): the shell opens it

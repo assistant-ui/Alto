@@ -30,12 +30,12 @@ export const ROLES = {
     /** The one place that names it: every other line that says the word reads it from here. */
     title: "Assistant",
     builtIn: "Alto",
-    hint: "Opens from the dock, the top bar and a key (⌘. or Ctrl+.). While it is open, it sees which app and file you have in front, and what you select where the app says it. It can make apps for you, as drafts.",
+    hint: "Opens from its button and a key (⌘. or Ctrl+.). While it is open, it sees which app and file you have in front, and what you select where the app says it. It can make apps for you, as drafts.",
   },
   store: {
     title: "Store",
     builtIn: "Explore",
-    hint: "Opens from the sidebar, the dock and Search. It sees which of the apps it lists you have here, and may ask you to add one. Alto asks you each time.",
+    hint: "Opens from a new tab and Search. It sees which of the apps it lists you have here, and may ask you to add one. Alto asks you each time.",
   },
 } as const;
 

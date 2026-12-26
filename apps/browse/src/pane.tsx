@@ -56,7 +56,7 @@ import { createPortal, flushSync } from "react-dom";
 import { canMove, daysLeft, fileKind, formatSize, isDraft, ownsFile, pathTo } from "alto-ui/files";
 import { appAwaited, appFiles, appsOf, appUnlisted, authorOf, awaited, changedAt, countIn, countOf, didDocument, downloadsFiles, dropWord, dropWordOf, entryOf, favoritesIn, filesOf, filters, folderId, folderInOrder, groupsOf, hasLink, hostLabel, isCounted, items, keepsLooks, liveUrl, makesApps, moveTargets, onHome, takesOffHome, NO_FILTER, opensInTrash, peopleIn, placeName, holderOf, placeOf, roleOf, ROLES, samePlace, sharedTargets, sharingOf, sharingUnknown, sortsOf, whereIs, accountOn, readTools, saysTools, toolName, toolsKnown, toolWords, trashUnread, unlisted, type Choices, type Entry, type FileEntry, type Filter, type Order, type Place, type SortBy, type AppTool, type ListedApp } from "./files";
 import { STORE_NAME } from "../../../workers/dashboard/src/name";
-import { sheetPicture } from "alto-ui/sheet";
+import { fileIcon } from "alto-ui/file-icon";
 
 export type View = "icons" | "list" | "columns" | "gallery";
 export const VIEWS: { value: View; label: string; icon: AnyIcon }[] = [
@@ -199,7 +199,7 @@ export const Picture = ({ src, size }: { src: string; size: number }) => <img cl
 /** An app's icon: its first letter when it has none. */
 const AppPicture = ({ app, size }: { app: { name: string; icon?: string }; size: number }) => (app.icon ? <Picture src={app.icon} size={size} /> : <Plate size={size} letter={[...app.name][0]?.toUpperCase()} />);
 
-/** A location's drive, a folder, an app's icon, or for a file a page with its app's icon on the corner. */
+/** A location's drive, a folder, an app's icon, or for a file the icon of its kind (alto-ui/file-icon): from 32px on, on a tile. */
 export function Glyph({ entry, size }: { entry: Entry; size: number }) {
   // Too small a one has no room for its icon, and keeps its color.
   if (entry.kind === "folder") return <Picture src={folderPicture(size < 32 ? { color: entry.folder.color } : entry.folder)} size={size} />;
@@ -207,9 +207,8 @@ export function Glyph({ entry, size }: { entry: Entry; size: number }) {
   if (entry.kind === "app") return <AppPicture app={entry.app} size={size} />;
   const small = size < 32;
   return (
-    <span className="glyph is-file" style={{ width: size, height: size }} aria-hidden>
-      <Picture src={sheetPicture(entry.file.app, small)} size={size} />
-      <AppPicture app={entry.file.app} size={Math.round(size * (small ? 0.58 : 0.53))} />
+    <span className={cx("glyph", !small && "is-file")} style={{ width: size, height: size }} aria-hidden>
+      <Icon name={fileIcon(entry.file.app)} size={small ? size : Math.round(size * 0.5)} />
     </span>
   );
 }

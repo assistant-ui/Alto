@@ -22,9 +22,9 @@ export function SelectBar({ ids, children, find = (id) => document.querySelector
     const icons = ids.flatMap((id) => find(id)?.getBoundingClientRect() ?? []);
     if (!icons.length) return;
     const middle = (Math.min(...icons.map((r) => r.left)) + Math.max(...icons.map((r) => r.right))) / 2;
-    // The highest it goes: clear of the header. The lowest: clear of the dock.
+    // The highest it goes: clear of the header. The lowest: clear of the window's foot.
     const highest = (document.querySelector(".header")?.getBoundingClientRect().bottom ?? 0) + 4;
-    const lowest = (document.querySelector(".dock")?.getBoundingClientRect().top ?? innerHeight) - 8 - TOOLS;
+    const lowest = innerHeight - 8 - TOOLS;
     const above = Math.min(...icons.map((r) => r.top)) - GAP - TOOLS;
     const below = Math.max(...icons.map((r) => r.bottom)) + GAP;
     const y = Math.max(highest, Math.min(above < highest && below <= lowest ? below : above, lowest));

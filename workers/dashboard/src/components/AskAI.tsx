@@ -76,7 +76,7 @@ export function AskAI({ title, name, greeting, suggestions = [], thread, busy, o
 
   const panel = (
     <>
-        <div className="ask-ai-head [.chat-side_&]:border-b-0 [.chat-float_&]:[border-bottom-color:color-mix(in_srgb,var(--fg)_8%,transparent)] [.panel_.chat-side_&]:h-[var(--header-h)] [.panel_.chat-side_&]:pt-[var(--safe-top)] [.panel_.chat-side_&]:pr-[max(8px,var(--safe-right))] [.panel_.chat-side_&]:pb-0 [.panel_.chat-side_&]:pl-3 flex-none flex items-center gap-1 h-12 py-0 pr-2 pl-3 border-b border-b-line [&>:first-child]:mr-auto">
+        <div className="ask-ai-head [.chat-side_&]:border-b-0 [.chat-float_&]:[border-bottom-color:color-mix(in_srgb,var(--fg)_8%,transparent)] flex-none flex items-center gap-1 h-12 py-0 pr-2 pl-3 border-b border-b-line [&>:first-child]:mr-auto">
           <span className={panelTitle}>{name}</span>
           <IconButton
             ref={historyButton}

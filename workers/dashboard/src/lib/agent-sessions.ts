@@ -296,7 +296,7 @@ export async function signOpened(on: { id: string; host: string }, v: AgentSessi
   return sent;
 }
 /** signOpened away from the session's page, which shows what became of it: here the person is told when the computer refuses. */
-const signOpenedAway = async (on: { id: string; host: string }, v: AgentSessionView, picked: Picked): Promise<void> => {
+export const signOpenedAway = async (on: { id: string; host: string }, v: AgentSessionView, picked: Picked): Promise<void> => {
   const sent = await signOpened(on, v, picked);
   void outcomeOf(on.id, on.host, sent).then((now) => {
     for (const s of refusedOpens(now ?? []))

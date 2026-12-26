@@ -73,6 +73,16 @@ export function cancelPreload(id: string) {
   drop(id);
 }
 
+/** Keeps the frame a hover or a press started for `id` past its time, while something shows it (components/TabPreview.tsx). Answers what to call once nothing does. */
+export function keepOpening(id: string): () => void {
+  const o = openings.get(id);
+  if (!o || o.go) return () => {};
+  clearTimeout(o.timer);
+  return () => {
+    if (openings.get(id) === o && !o.go) o.timer = setTimeout(() => drop(id), DROP_MS);
+  };
+}
+
 /** What an open goes to: a file, by its id, on whatever page it shows, or on its app's page `path`. */
 export type OpenAt = { id: string; path?: string };
 

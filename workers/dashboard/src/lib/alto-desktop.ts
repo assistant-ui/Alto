@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 /** What Alto Desktop (harness-sdk's apps/alto-desktop, src/alto-desktop.ts) gives this page, in its window only. It can say where the app draws its own part, and prove a request to a host with the app's key, and start nothing. */
 interface AltoDesktop {
@@ -44,7 +44,18 @@ export const THIS_MAC_PATH = "/agents";
 export const onThisMac = (pathname: string) => pathname === THIS_MAC_PATH && !!altoDesktop()?.placeThisMac;
 
 const inDesktop = typeof window !== "undefined" && !!altoDesktop();
-/** What drags the app's window by its ground: all but what is there to press. */
-export const DRAGS = inDesktop ? "[-webkit-app-region:drag] [&_:is(button,a,input,[role=tab],[draggable=true])]:[-webkit-app-region:no-drag]" : "";
-/** The window's top at its left: that, and room for macOS's three buttons, which the app tells the page of as browsers do (none in full screen, or under a bar of macOS's own). */
-export const windowBar = inDesktop ? `${DRAGS} [&&]:pl-[max(8px,env(titlebar-area-x,0px))]` : "";
+/** Alto installed from Chrome or Edge, with the browser's title bar put away (public/manifest.webmanifest display_override): the page reaches the window's top. The person puts it away and back as they like, with a button in it. */
+const OVERLAY = "(display-mode: window-controls-overlay)";
+const watchOverlay = (changed: () => void) => {
+  const query = matchMedia(OVERLAY);
+  query.addEventListener("change", changed);
+  return () => query.removeEventListener("change", changed);
+};
+/** The header is the window's own title bar: in Alto Desktop, and in Alto installed from a browser that lets it be. */
+export const useTitleBar = () => useSyncExternalStore(watchOverlay, () => inDesktop || matchMedia(OVERLAY).matches);
+/**
+ * The header's row as the window's title bar: its ground drags the window, all but what is there to press, and it keeps
+ * room at its ends for the window's own buttons. Where those are the app or the browser tells the page: macOS's three at
+ * the left (none in full screen, or under a bar of macOS's own), a browser's menu at the right.
+ */
+export const windowBar = "[-webkit-app-region:drag] [&_:is(button,a,input,[role=tab],[draggable=true])]:[-webkit-app-region:no-drag] [&&]:pl-[max(8px,env(titlebar-area-x,0px))] [&&]:pr-[max(8px,calc(100vw_-_env(titlebar-area-x,0px)_-_env(titlebar-area-width,100vw)))]";
