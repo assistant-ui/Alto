@@ -52,6 +52,8 @@ function Doc({ worker }: { worker: LiveWorker }) {
   const [refused, setRefused] = useState({ times: 0, block: "" });
   const [outline, setOutline] = useState(true);
   const roomy = useWide();
+  /** The list just pasted, until the next edit here, and the paragraph under it that has the caret: Undo there takes the list out. */
+  const pasted = useRef<{ list: Block[]; under: EventTarget }>(undefined);
   useLayoutEffect(() => {
     if (refused.block) document.querySelector(`[data-doc-block="${refused.block}"]`)?.scrollIntoView({ block: "nearest" });
   }, [refused]);
@@ -96,13 +98,28 @@ function Doc({ worker }: { worker: LiveWorker }) {
     event.preventDefault();
     // Leave the paragraph under the caret. A concurrent edit to it should survive the paste.
     send(diff(blocks, [...visible.slice(0, index), ...list, ...visible.slice(index)]));
+    pasted.current = { list, under: target };
+    // A long list moves the caret's paragraph out of sight.
+    requestAnimationFrame(() => target.scrollIntoView({ block: "nearest" }));
+  }
+  /** The browser's own Undo doesn't know the paste: it would take back what was typed before it. What someone else changed stays. */
+  function undoPaste(event: React.KeyboardEvent) {
+    if (event.key.toLowerCase() !== "z" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.target !== pasted.current?.under) return;
+    const remove = pasted.current.list.filter((b) => JSON.stringify(state!.blocks[b.id]) === JSON.stringify(b)).map((b) => b.id);
+    pasted.current = undefined;
+    if (!remove.length) return;
+    event.preventDefault();
+    send({ remove });
   }
 
   const editor = (
     <DocEditor
       key={refused.times}
       value={visible}
-      onChange={(next) => send(diff(blocks, next))}
+      onChange={(next) => {
+        pasted.current = undefined;
+        send(diff(blocks, next));
+      }}
       title={state.title}
       onTitleChange={(title) => send({ title })}
       readOnly={!canEdit}
@@ -126,7 +143,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
     />
   );
   return (
-    <div className="os-root docs" onPaste={paste}>
+    <div className="os-root docs" onPaste={paste} onKeyDown={undoPaste}>
       {editor}
     </div>
   );

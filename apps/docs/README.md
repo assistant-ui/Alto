@@ -26,8 +26,8 @@ each item into editable blocks. For example, this creates two to-dos with the fi
 - [ ] Bread
 ```
 
-Bullets (`- `) and numbered lists (`1.`, `2.`, …) work too. The caret stays in the paragraph below the list.
-Other pastes keep the editor's usual plain-text behavior.
+Bullets (`- `) and numbered lists (`1.`, `2.`, …) work too. The caret stays in the paragraph below the list,
+and Undo there takes the list out again. Other pastes keep the editor's usual plain-text behavior.
 
 Limits: two people's edits to different blocks both stay; on one block the last one wins, whole. The editor is Base's
 light stand-in, so marks are on a whole block, and there are no links or nested lists yet. A document
