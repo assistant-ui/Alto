@@ -173,7 +173,8 @@ function App({ state, worker, connection, edit, problem }: FileProps) {
     void send(change(base, { input: text }), (problem) => {
       setDrafts((all) => {
         const newer = all.find((d) => d.base.id === base.id);
-        return [...all.filter((d) => d.base.id !== base.id), { base, text: newer?.text ?? text, problem }];
+        // On a slow connection two saves can be refused in turn. The later one has the newer words.
+        return [...all.filter((d) => d.base.id !== base.id), { base, text: newer && !newer.problem ? newer.text : text, problem }];
       });
     });
     return true;
