@@ -84,6 +84,15 @@ export class DbatStore extends DurableObject {
   sidOf(kind: "broker" | "family", key: string): string | null {
     return this.#record.sidOf(kind, key);
   }
+  /** The sign-in behind a cookie that is good now: a broker cookie's, or a refresh family's while the secret is its current one. */
+  sidHeld({ via, family, hash }: CookieUse, now = Date.now()): string | null {
+    const rows =
+      via === "refresh"
+        ? this.#sql.exec(`SELECT sid FROM families WHERE id = ? AND current = ? AND revoked = 0 AND exp > ?`, family, hash, now)
+        : this.#sql.exec(`SELECT sid FROM brokers WHERE hash = ? AND revoked = 0 AND exp > ?`, hash, now);
+    const [row] = rows.toArray();
+    return row ? String(row.sid) : null;
+  }
   /** The sign-in ended: its broker cookies and refresh families end, and it isn't seen any more. */
   endSession(sid: string): void {
     this.#record.endSession(sid);

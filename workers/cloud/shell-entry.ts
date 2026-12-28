@@ -12,7 +12,7 @@ import { API_PREFIX, cliUrlApp, isPlatformHost, parseTarget } from "./routing";
 import { DBCR_FLOW_HEADER, backToShell, callbackPage, dbcrRoute, flowCookie, parseFileRef, shellReturn } from "./identity/oauth/sign-in";
 import { parseLiveWorkerId, type Role } from "../../packages/protocol/src/live-workers";
 import { membershipNow, oauthRoute } from "./identity/oauth/routes";
-import { accountsMembership } from "./identity/auth/accounts-membership";
+import { accountsMembership, accountsSignInLive } from "./identity/auth/accounts-membership";
 import { DISCORD_GATE, DISCORD_GATE_LISTED, discordAccess, discordBegin, discordFinish, DISCORD_REQUIRED, type DiscordAccess, type DiscordFinish, type DiscordStore } from "./integrations/discord";
 import { liveFileRoute } from "./files/live/livefile";
 import { relayRoute } from "./agents/relay/relay";
@@ -253,9 +253,10 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     };
     const sub = (input.via === "refresh" ? parseRefreshCookie(input.cookie) : parseBrokerCookie(input.cookie))?.sub;
     if (sub && (await this.#closing(sub))) return { ok: false, error: "login_required" };
+    const live = accountsSignInLive(this.env, log, (work) => this.ctx.waitUntil(work));
     let r: MintResult;
     try {
-      r = await mintFor((sub) => cloudDbatStore(this.#dbatStore(sub), current), (await key).signing, mint, undefined, idIn);
+      r = await mintFor((sub) => cloudDbatStore(this.#dbatStore(sub), current, (sid, late) => live(sub, sid, late)), (await key).signing, mint, undefined, idIn);
     } catch (e) {
       // No token rather than one naming the account: the broker asks again from its own cookie.
       log("dbat-error", { error: e instanceof Error ? e.message.slice(0, 200) : String(e) });
