@@ -16,6 +16,16 @@ export const signedOut = () => fail("signed-out", "Sign in to Alto to use this a
  */
 export const jsonBody = (request: Request): Promise<unknown> => readJson(request, LIMITS.requestBytes);
 
+/** An IANA time zone, or undefined. */
+export function zone(tz: unknown): string | undefined {
+  if (typeof tz !== "string" || tz.length > 64) return undefined;
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone: tz }).resolvedOptions().timeZone;
+  } catch {
+    return undefined;
+  }
+}
+
 /** What AppEntry tells the supervisor about a request it verified. */
 export interface Call {
   app: string;

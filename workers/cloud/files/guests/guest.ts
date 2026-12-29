@@ -21,7 +21,7 @@ import { randomId, timingSafeEqual } from "../../b64";
 import { sha256B64 } from "../../identity/oauth/oauth";
 import { ROOT } from "../drive/tree";
 import { TOKEN_LIFETIME_S, isJkt, mintAppToken, type SigningKey } from "../../identity/auth/token";
-import { jsonBody } from "../../runtime/requests";
+import { jsonBody, zone } from "../../runtime/requests";
 import { log } from "../../platform/log";
 import { platformKeys } from "../../identity/keys";
 import type { Env } from "../../platform/config";
@@ -668,14 +668,4 @@ export async function guestRoute(request: Request, path: string, person: string 
   if ("error" in made) return refusal(made);
   log("guest-draft-made", { app });
   return json({ id: made.id, guest, ...(await guestToken(signing, guest, did, jkt)) } satisfies GuestMade, 201, { [GUEST_SET_HEADER]: await guestCookie(signing, guest) });
-}
-
-/** An IANA time zone, or undefined. */
-function zone(tz: unknown): string | undefined {
-  if (typeof tz !== "string" || tz.length > 64) return undefined;
-  try {
-    return new Intl.DateTimeFormat("en-US", { timeZone: tz }).resolvedOptions().timeZone;
-  } catch {
-    return undefined;
-  }
 }

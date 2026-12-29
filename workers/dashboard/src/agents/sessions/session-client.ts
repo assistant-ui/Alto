@@ -455,7 +455,7 @@ export async function startOnHost({ host, name, open, known, asksThere, provider
   const { id, signature } = signed as { id?: string; signature?: unknown };
   // The start is number 0 of what this browser signs for its agent: kept first, as every command is.
   if (h?.hello?.signs && id && signature) await noteStart(id, signature);
-  const made = (await call<{ session: AgentSessionView }>(undefined, "", { method: "POST", body: { host, ...start, ...(name ? { name } : {}), ...(open ? { open } : {}), ...signed } })).session;
+  const made = (await call<{ session: AgentSessionView }>(undefined, "", { method: "POST", body: { host, ...start, ...(name ? { name } : { tz: Intl.DateTimeFormat().resolvedOptions().timeZone }), ...(open ? { open } : {}), ...signed } })).session;
   startedHere.add(made.id);
   // The file the person started it from is opened next.
   if (h?.hello?.signs && signature && open) tellOpened(made.id, { [open.lw]: open.name ?? "" }, { id: made.id, host });
