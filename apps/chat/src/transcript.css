@@ -1,0 +1,65 @@
+/*
+ * What trajectory-ui draws of an agent (transcript.tsx) in the kit's look: its Tailwind utilities, under shadcn's names,
+ * on the kit's tokens, mapped here and nowhere else. What Tailwind's reset does and the
+ * kit's doesn't holds inside .chat-agent alone. Loaded with the transcript, when an agent's conversation is opened.
+ */
+@import "tailwindcss/theme.css" layer(theme);
+/* In no layer: the kit's rules for bare elements are in none, and would win over a layer's. */
+@import "tailwindcss/utilities.css" source(none);
+@source "../../../node_modules/trajectory-next/dist/react";
+@custom-variant dark (@media (prefers-color-scheme: dark));
+
+@theme inline {
+  --color-background: var(--ground);
+  --color-foreground: var(--ink);
+  --color-muted: var(--track);
+  --color-muted-foreground: var(--ink-3);
+  --color-popover: var(--surface);
+  --color-popover-foreground: var(--ink);
+  --color-border: var(--line);
+  --color-ring: var(--blue);
+  --font-sans: var(--font);
+  --font-mono: var(--mono);
+}
+
+/* A call's answer opens in a popover at the page's end. */
+.chat-agent,
+[data-slot="trajectory-transcript-response"] {
+  --aui-tok-comment: var(--hl-comment);
+  --aui-tok-keyword: var(--hl-keyword);
+  --aui-tok-string: var(--hl-string);
+  --aui-tok-regexp: var(--hl-string);
+  --aui-tok-number: var(--hl-number);
+  --aui-tok-constant: var(--hl-number);
+  --aui-tok-property: var(--hl-number);
+  --aui-tok-attribute: var(--hl-number);
+  --aui-tok-function: var(--hl-title);
+  --aui-tok-type: var(--hl-type);
+  --aui-tok-variable: var(--hl-type);
+  --aui-tok-tag: var(--hl-tag);
+  --aui-tok-inserted: var(--hl-added);
+  --aui-tok-deleted: var(--hl-deleted);
+  user-select: text;
+}
+
+:where(.chat-agent, [data-slot="trajectory-transcript-response"]) :is(h1, h2, h3, h4, h5, h6) {
+  font-size: inherit;
+  font-weight: inherit;
+}
+:where(.chat-agent, [data-slot="trajectory-transcript-response"]) a {
+  color: inherit;
+}
+:where(.chat-agent, [data-slot="trajectory-transcript-response"]) :is(code, pre) {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 1em;
+}
+:where(.chat-agent, [data-slot="trajectory-transcript-response"]) :is(*, ::before, ::after) {
+  border: 0 solid var(--line);
+}
+:where(.chat-agent, [data-slot="trajectory-transcript-response"]) table {
+  border-collapse: collapse;
+}
+:where(.chat-agent, [data-slot="trajectory-transcript-response"]) blockquote {
+  margin: 0;
+}

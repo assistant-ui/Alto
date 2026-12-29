@@ -1,0 +1,32 @@
+import { MAX, type Block } from "../shared/doc";
+
+const HEADINGS = { "#": "h1", "##": "h2", "###": "h3" } as const;
+
+/**
+ * The blocks of a pasted Markdown list, with the heading over it if it has one. Only where all of the text is that, so
+ * nothing of it goes. `above`: the type of the block it is pasted under.
+ */
+export function pasteList(text: string, above?: Block["type"]): Block[] | undefined {
+  const items = text.split(/\r?\n/, MAX.blocks + 2);
+  const heading = /^(#{1,3}) (.*\S.*)$/.exec(items[0]!);
+  if (heading) {
+    items.shift();
+    if (items[0] === "") items.shift();
+  }
+  if (items.at(-1) === "") items.pop();
+  if (!items.length || items.length >= MAX.blocks) return;
+
+  const list: Block[] = [];
+  for (const line of items) {
+    const match = /^(?:- (?:\[([ xX])\] )?|(\d+)\. )(.+)$/.exec(line);
+    if (!match) return;
+    const [, check, number, words] = match;
+    if (!words?.trim()) return;
+    const type = number ? "numbered" : check === undefined ? "bullet" : "check";
+    // The editor numbers consecutive blocks itself, on from the ones above. Leave other numbering intact as plain text.
+    if (number && (number !== String(list.length + 1) || (!heading && above === "numbered"))) return;
+    if (list[0] && list[0].type !== type) return;
+    list.push({ id: crypto.randomUUID(), type, text: words, ...(check?.toLowerCase() === "x" && { checked: true }) });
+  }
+  return heading ? [{ id: crypto.randomUUID(), type: HEADINGS[heading[1] as keyof typeof HEADINGS], text: heading[2]! }, ...list] : list;
+}

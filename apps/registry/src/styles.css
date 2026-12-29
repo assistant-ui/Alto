@@ -1,0 +1,266 @@
+/* Registry's own parts. A piece's cell is Kit's (apps/kit/src/styles.css), the files and their code the shared editor's (apps/shared/sandbox/editor.css),
+   the rest the kit's (alto-ui/kit.css). */
+@import "../../kit/src/styles.css";
+
+.lead > code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--track);
+}
+.registry-find {
+  width: 240px;
+}
+/* It floats over the page, as the bar's pills do. */
+.registry-find .field {
+  box-shadow: var(--shadow-pill);
+}
+.registry-none {
+  padding: 48px 16px;
+  color: var(--ink-2);
+  text-align: center;
+}
+/* Liquid glass (glass.ts): every background is clear, and each surface is a lens over what is behind it. Glass of the
+   kit's own is clear by itself. */
+@media not (prefers-reduced-transparency: reduce) {
+  :root[data-glass] {
+    --surface: color-mix(in srgb, var(--kit-surface) 52%, transparent);
+    --glass: var(--surface);
+  }
+  :root[data-glass] :is(.glass-pane, .glass-menu) {
+    --surface: var(--kit-surface);
+  }
+  /* The bar's pills take the shell's token. No heavier than their own rule, so one under the pointer still shows it. */
+  :where(:root[data-glass]) .pill {
+    background: var(--surface);
+  }
+  :root[data-glass] [data-lens] {
+    box-shadow: var(--shadow-glass);
+    -webkit-backdrop-filter: blur(12px) saturate(1.8);
+    backdrop-filter: blur(2px) var(--lens, blur(12px)) blur(1px) saturate(1.6);
+  }
+  :root[data-glass] [data-lens="frosted"] {
+    --surface: color-mix(in srgb, var(--kit-surface) 76%, transparent);
+    background: var(--surface);
+    -webkit-backdrop-filter: blur(24px) saturate(1.8);
+    backdrop-filter: blur(24px) saturate(1.8);
+  }
+  /* A dialog stands on frosted glass the page is seen through, and is nearly solid itself: its words come first. */
+  :root[data-glass] :is(.confirm-scrim, .drawer-scrim) {
+    background: color-mix(in srgb, var(--kit-ground) 55%, transparent);
+    -webkit-backdrop-filter: blur(14px) saturate(1.6);
+    backdrop-filter: blur(14px) saturate(1.6);
+  }
+  :root[data-glass] [data-lens="modal"] {
+    --surface: color-mix(in srgb, var(--kit-surface) 90%, transparent);
+    box-shadow: var(--shadow-float);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+/* What there is to see through it: a small orb that looks out at the corner of a piece's surface, the last where it has
+   several, as a QuoteCard's does. None where the piece has no surface, or a picture of its own under the kit's glass. */
+.registry-orb-drawn {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  opacity: 0;
+  pointer-events: none;
+}
+.registry-orb {
+  display: none;
+  position: absolute;
+  z-index: -1;
+  width: 64px;
+  height: 64px;
+  border-radius: 999px;
+  animation: quote-turn 90s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .registry-orb {
+    animation: none;
+  }
+}
+.stage:has([data-lens]:not([data-lens="modal"])):not(:has(.glass)) {
+  isolation: isolate;
+  anchor-scope: --lens;
+}
+.stage [data-lens]:not([data-lens="modal"]) {
+  anchor-name: --lens;
+}
+.stage:has([data-lens]:not([data-lens="modal"])):not(:has(.glass)) > .registry-orb {
+  display: block;
+  top: calc(anchor(--lens top, 50%) - 22px);
+  right: calc(anchor(--lens right, 50%) - 18px);
+}
+/* Room at the end for Ask Alto, which stands over the last row's buttons otherwise. */
+.page.is-kit {
+  padding-bottom: 68px;
+}
+/* What installs a piece, under it. Where it is too long its middle goes, never the piece's name: the button copies all of it. */
+.command {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  height: 40px;
+  padding: 0 6px 0 16px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-2);
+}
+.command > code {
+  display: flex;
+  min-width: 0;
+  white-space: nowrap;
+  user-select: all;
+  -webkit-user-select: all;
+}
+.command span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* A component somebody added, in its frame: as high as what it draws. */
+.view,
+.view-frame {
+  display: block;
+  width: 100%;
+  border: 0;
+}
+.view-frame {
+  height: 100%;
+}
+.cell .stage:has(> .view) {
+  padding: 0;
+}
+.view-problem {
+  max-width: 320px;
+  padding: 16px;
+  color: var(--ink-2);
+  text-align: center;
+  text-wrap: pretty;
+}
+/* One over the whole page (full.tsx), Ask Alto's corner too, and under the toasts. */
+.full {
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  padding-top: 46px;
+  background: var(--ground);
+  outline: none;
+  animation: full-in 200ms var(--ease);
+}
+.full[data-out] {
+  animation: full-out 150ms ease-out forwards;
+}
+@keyframes full-in {
+  from {
+    opacity: 0;
+    scale: 0.98;
+  }
+}
+@keyframes full-out {
+  to {
+    opacity: 0;
+    scale: 0.98;
+  }
+}
+.full > .bar {
+  z-index: 1;
+}
+.full > .views {
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+  border-top: 1px solid var(--line);
+}
+.full .stage {
+  place-content: safe center;
+  min-height: 0;
+  height: 100%;
+  overflow: auto;
+}
+.full .stage.is-layout {
+  align-content: stretch;
+  overflow: hidden;
+}
+.full .stage:has(> .view) {
+  padding: 0;
+}
+.full .source {
+  overflow: auto;
+}
+.full .source pre {
+  max-height: none;
+}
+.full > .command {
+  flex: none;
+}
+@media (max-width: 720px) {
+  .full .looks {
+    display: none;
+  }
+}
+/* Writing one: its words over its files, and how it looks beside them. */
+.editor {
+  display: grid;
+  grid-template: auto minmax(320px, 1fr) auto / minmax(0, 3fr) minmax(0, 2fr);
+  gap: 12px;
+  padding: 56px 16px 16px;
+}
+.editor-words {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 12px;
+}
+.editor-code,
+.editor-view {
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+.editor-view {
+  display: grid;
+  place-items: center;
+  overflow-y: auto;
+}
+.editor > .about {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+@media (max-width: 720px) {
+  .editor {
+    grid-template: auto 360px auto auto / minmax(0, 1fr);
+  }
+  .editor-words {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .editor-view {
+    min-height: 200px;
+  }
+  .bar-side:has(> .registry-find) {
+    flex: 0 1 auto;
+    min-width: 0;
+    margin-right: 6px;
+  }
+  .registry-find {
+    flex: 0 1 160px;
+    min-width: 0;
+  }
+  /* Only its plus shows, so that the search has room beside Share. Its word is still read out. */
+  .is-add {
+    justify-content: center;
+    width: 32px;
+    padding: 0;
+  }
+  .is-add > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}

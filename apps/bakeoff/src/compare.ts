@@ -4,20 +4,34 @@
 // The base is a run's own starting point unless the page is told otherwise (?base= in its URL):
 //   - a convert run (Play) starts from the files of the run it converts (seed.mjs), so that run is its base, and the
 //     diff is exactly what its agent changed;
+//   - a build run from another run's files (its base, RunBase) starts from them as a convert run does, so that run is
+//     its base too. One from a git repository has no run of its base to compare with: unless it repeats a run (below),
+//     it is compared with the empty repository, and the repository's files count as added too;
 //   - a build run starts from an empty repository, so against that every file is added. Run on a prompt that ran before
-//     (Run again), its base is the last run of the same prompt that finished: what this attempt did differently;
+//     (Run again), its base is the last run of the same prompt, and the same base (a repository at the same commit
+//     and folder), that finished: what this attempt did differently;
 //   - a craft run starts from an empty repository too, and Run again's base is the last craft run of the same request
 //     and target, never a build run of the same words.
-import { lineCounts } from "appos-ui/diff-counts";
-import { LIMITS, type File, type Run } from "../backend/src/store";
+import { lineCounts } from "alto-ui/diff-counts";
+import { LIMITS, type File, type Run } from "../shared/runs";
 
 /** The snapshot a run is compared with: another run's files, or the empty repository every build run starts from. */
 export type Base = number | "empty";
 
+/** The run whose files a run started from: a convert run's, or a build run's base run; none for any other. */
+export const seedOf = (run: Run): number | undefined => run.from ?? (run.base && "run" in run.base ? run.base.run : undefined);
+
+/**
+ * A base as a key for comparing two runs' bases: a repository by its address, folder and the commit it started at (the
+ * one fetched, or the ref asked for before then), so Run again, which asks for the commit its run fetched, matches it.
+ */
+const baseKey = (run: Run) => (!run.base ? "" : "run" in run.base ? `run ${run.base.run}` : JSON.stringify([run.base.url, run.base.path ?? "", run.base.commit ?? run.base.ref ?? ""]));
+
 /** The base a run is compared with when none is picked, as the top of this file says. */
 export function defaultBase(run: Run, runs: readonly Run[]): Base {
-  if (run.from !== undefined) return run.from;
-  const sameJob = (r: Run) => !r.craft === !run.craft && r.craft?.target === run.craft?.target;
+  const seed = seedOf(run);
+  if (seed !== undefined && runs.some((r) => r.id === seed)) return seed;
+  const sameJob = (r: Run) => !r.craft === !run.craft && r.craft?.target === run.craft?.target && baseKey(r) === baseKey(run);
   const last = runs.filter((r) => r.id < run.id && r.from === undefined && sameJob(r) && r.status === "done" && r.prompt === run.prompt).sort((a, b) => b.id - a.id)[0];
   return last ? last.id : "empty";
 }

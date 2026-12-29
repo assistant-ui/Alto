@@ -1,0 +1,47 @@
+/* Where an assistant is asked. Beside what goes before it, its label is in the middle until somebody writes. */
+.ask-bar {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) 36px;
+  align-items: end;
+  gap: 4px;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px;
+  border-radius: 24px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+/* With nothing before the words, they start where the bar does. */
+.ask-bar:has(> span:first-child) {
+  grid-template-columns: 6px minmax(0, 1fr) 36px;
+}
+.ask-bar > :is(.ib, .send) {
+  width: 36px;
+  height: 36px;
+}
+.ask-bar > textarea {
+  display: block;
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 4px;
+  font-size: 15px;
+  line-height: 20px;
+  resize: none;
+}
+.ask-bar > textarea::placeholder {
+  color: var(--ink-3);
+}
+.ask-bar > :not(span) + textarea:placeholder-shown:not(:focus) {
+  text-align: center;
+}
+@media (pointer: coarse) {
+  .ask-bar > textarea {
+    font-size: 16px;
+  }
+}
+.ask-bar > .is-hearing {
+  color: var(--danger-ink);
+}
+.ask-bar > .is-hearing path {
+  fill: currentColor;
+}

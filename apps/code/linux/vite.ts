@@ -1,5 +1,5 @@
 // linux/vite: what index.ts boots, in Code's build, under linux/: unkernel's kernel,
-// gzipped (12.7 MB, 4.8 MB so), its licenses (GPL-2.0 for Linux and BusyBox) and SOURCE.md, which names the source and
+// gzipped (13.3 MB, 5.0 MB so), its licenses (GPL-2.0 for Linux and BusyBox) and SOURCE.md, which names the source and
 // carries the written offer (source.ts). The app's distro image goes in through its public/linux/ (image.ts). `vite`
 // serves the same files.
 //
@@ -25,7 +25,7 @@ export function linux(configFile: string): Plugin[] {
       // unkernel names its kernel and its GL and Vulkan renderers next to itself (`new URL("./…", import.meta.url)`),
       // which Vite would put in the bundle as they are. index.ts passes the kernel, gzipped, and asks for neither
       // renderer, so they stay out.
-      name: "appos-linux-assets-out",
+      name: "alto-linux-assets-out",
       enforce: "pre",
       transform(code, id) {
         if (!id.startsWith(`${unkernel}/dist/`)) return;
@@ -33,7 +33,7 @@ export function linux(configFile: string): Plugin[] {
       },
     },
     {
-      name: "appos-linux",
+      name: "alto-linux",
       apply: "build",
       configResolved: (resolved) => void (outDir = resolved.build.outDir),
       async closeBundle() {
@@ -42,7 +42,7 @@ export function linux(configFile: string): Plugin[] {
       },
     },
     {
-      name: "appos-linux-dev",
+      name: "alto-linux-dev",
       apply: "serve",
       configureServer(server) {
         for (const [name, make] of Object.entries(files)) server.middlewares.use(`/linux/${name}`, (_req, res) => res.end(make()));

@@ -6,19 +6,26 @@
   "id": "did:web:appos.assistant-ui.workers.dev:apps:codestorage",
   "verificationMethod": [
     {
-      "id": "did:web:appos.assistant-ui.workers.dev:apps:codestorage#appos",
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:codestorage#alto",
       "type": "Multikey",
       "controller": "did:web:appos.assistant-ui.workers.dev:apps:codestorage",
       "publicKeyMultibase": "z6Mko64FveAbxWbxGkTwXxnPL3tVnndmjVL62X7QqVR5KpH9"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:codestorage#mint",
+      "type": "Multikey",
+      "controller": "did:web:appos.assistant-ui.workers.dev:apps:codestorage",
+      "publicKeyMultibase": "z6MkujPeFuAkFteWmtJwNjZSwbPGKE6tgUTymhNFcYTjKsVH"
     }
   ],
   "assertionMethod": [
-    "did:web:appos.assistant-ui.workers.dev:apps:codestorage#appos"
+    "did:web:appos.assistant-ui.workers.dev:apps:codestorage#alto",
+    "did:web:appos.assistant-ui.workers.dev:apps:codestorage#mint"
   ],
   "service": [
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:codestorage#updates",
-      "type": "AppOSUpdates",
+      "type": "AltoUpdates",
       "serviceEndpoint": "https://appos.assistant-ui.workers.dev/apps/codestorage/updates.json"
     }
   ]

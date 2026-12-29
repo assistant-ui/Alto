@@ -1,5 +1,5 @@
 // Heavy work one at a time, across every repository this isolate runs. A Worker has 128 MB, and one isolate runs many
-// LiveWorkers: indexing a push's pack holds objects of up to 16 MB and what it makes of them (src/pack.ts; the pack
+// LiveWorkers: indexing a push's pack holds objects of up to 16 MB and what it makes of them (shared/pack.ts; the pack
 // itself is stored as it came, intake.ts), so a few at once, to one repository or to several, pass it. So that work
 // waits its turn at this module's gate (every repository in the isolate shares it); a request that would wait too long, or
 // behind too many, is answered at once that the server is busy, to try again, instead of piling up.
@@ -190,7 +190,7 @@ export const heavy = new Gate();
 
 /**
  * The isolate's places for pushes in hand. Each lasts as long as what's left of its push may: as each part of its body
- * is waited for, it's renewed to the most that wait may last (index.ts, Deadline.onWait), then its wait for a turn and
+ * is waited for, it's renewed to the most that wait may last (body.ts, Deadline.onWait), then its wait for a turn and
  * its turn. So one whose LiveWorker is aborted as its body comes (its file deleted) is free again within
  * HEAVY.idleMs + waitMs + leaseMs (70 s) of its last byte, sooner as it falls behind HEAVY.minRate, where it was held
  * HEAVY.bodyMs + waitMs + leaseMs (21 minutes) from when it was taken; and never later than that.
@@ -229,7 +229,7 @@ export const negotiations = new Slots({
 });
 
 /** What a request that didn't get its turn is told. */
-export const BUSY = "CodeStorage is busy with another push or clone here: try again in a moment.";
+export const BUSY = "Forge is busy with another push or clone here: try again in a moment.";
 
 /** No turn came in time. */
 export class NoTurn extends Error {

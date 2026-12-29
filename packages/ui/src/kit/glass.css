@@ -1,0 +1,62 @@
+/* Glass (glass.tsx), under what floats on it. */
+.glass {
+  position: relative;
+  isolation: isolate;
+  border-radius: 999px;
+}
+.glass-map {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+/* Its light: brightest where it comes from, at the top left, and again across from it. */
+.glass-pane {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--kit-surface) 58%, transparent);
+  box-shadow: var(--kit-shadow-glass);
+  -webkit-backdrop-filter: blur(12px) saturate(1.8);
+  backdrop-filter: blur(12px) saturate(1.8);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .glass-pane {
+    background: var(--kit-surface);
+  }
+}
+
+/* Glass that is pressed: light where the pointer is, and it swells a little. */
+.glass.is-live {
+  transition: scale 400ms cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+.glass.is-live:has(button:active) {
+  scale: 1.06;
+}
+.glass.is-live > .glass-pane::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(circle 48px at var(--light-x, 50%) var(--light-y, 50%), light-dark(#ffffff80, #ffffff33), transparent);
+  opacity: 0;
+  transition: opacity 200ms ease-out;
+}
+.glass.is-live:is(:hover, :has(:focus-visible)) > .glass-pane::after {
+  opacity: 1;
+}
+.glass.is-frosted > .glass-pane {
+  background: color-mix(in srgb, var(--kit-surface) 76%, transparent);
+  -webkit-backdrop-filter: blur(24px) saturate(1.8);
+  backdrop-filter: blur(24px) saturate(1.8);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .glass.is-frosted > .glass-pane {
+    background: var(--kit-surface);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .glass.is-live {
+    transition: none;
+  }
+}

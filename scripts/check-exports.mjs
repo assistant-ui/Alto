@@ -1,20 +1,21 @@
 #!/usr/bin/env node
 // Each published package exports the names Simon approved, no more and no fewer. A published package is one under
-// packages/ that isn't private and has an `exports` map (@assistant-ui/appos and @assistant-ui/appos-host); its
-// publishConfig.exports, when it has them, are what npm gets. Its public-exports.json holds,
-// per entry of `exports`, the `approved` names: the names npm has (seeded from @assistant-ui/appos 0.0.2's tarball)
-// and the changes Simon approved since. A name added to or removed from an entry fails the check until the export is
-// undone or Simon approves the change to that file: changing `approved` is the approval. A name waiting on a decision
-// of his is listed under `pending`, by entry, with where he decides it: the check passes on it and lists it, and
-// `--publish=<package dir>` (npm-publish.yml, one per package) refuses while that package has a pending name, and
-// fails for a dir that is no published package. A pending name nothing exports fails.
+// packages/ that isn't private and has an `exports` map (@alto-os/sdk, @alto-os/shell and @alto-os/host, its old
+// name, which re-exports it and is held to its list); its publishConfig.exports, when it has them, are what npm gets.
+// Its public-exports.json holds, per entry of `exports`, the `approved` names: the names npm has (seeded from
+// @assistant-ui/appos 0.0.2's tarball) and the changes Simon approved since. A name added to or removed from an entry
+// fails the check until the export is undone or Simon approves the change to that file: changing `approved` is the
+// approval. A name waiting on a decision of his is listed under `pending`, by entry, with where he decides it: the
+// check passes on it and lists it, and `--publish=<package dir>` (npm-publish.yml, one per package) refuses while
+// that package has a pending name, and fails for a dir that is no published package. A pending name nothing exports
+// fails.
 //
 // Names are read from a commit's files (git), not the working tree, so pre-push checks what the push sends:
 // each entry's declaration file (its `types` condition) is traced back to the source tsc emits it from
 // (tsconfig.build.json's rootDir and outDir), and that source's export statements are read, `export *` followed.
 //
 //   node scripts/check-exports.mjs [<commit>]              every difference fails (pre-push)
-//   node scripts/check-exports.mjs [<commit>] --publish=packages/appos-host   that package's pending names fail too
+//   node scripts/check-exports.mjs [<commit>] --publish=packages/shell   that package's pending names fail too
 //                                                          (npm-publish.yml, per package)
 import { execFileSync } from "node:child_process";
 import { posix } from "node:path";
@@ -26,7 +27,7 @@ const APPROVED = "public-exports.json";
 /**
  * The names a module exports, `export *` followed (`default` excepted, as ES modules do). `read(path)` gives a
  * repo-relative file's text, or undefined. Throws for what it can't list: a file it can't read or parse, `export =`,
- * or an `export *` from a package.
+ * or an `export *` from a package that isn't one of this repo's.
  */
 function moduleNames(file, read, seen = new Set()) {
   if (seen.has(file)) return new Set();
@@ -64,8 +65,14 @@ function bindingNames(pattern) {
   return [];
 }
 
-/** A relative specifier's file, as TypeScript looks for it: as written, then by extension, then an index file. */
+/**
+ * A relative specifier's file, as TypeScript looks for it: as written, then by extension, then an index file. For an
+ * entry of a package in this repo (@alto-os/host re-exports @alto-os/shell), the source its `exports` name.
+ */
 function resolveModule(from, specifier, read) {
+  const [, pkg, entry = ""] = /^@alto-os\/([\w-]+)(\/.+)?$/.exec(specifier) ?? [];
+  const source = pkg && JSON.parse(read(`packages/${pkg}/package.json`) ?? "null")?.exports?.[`.${entry}`];
+  if (typeof source === "string") return posix.join("packages", pkg, source);
   if (!specifier.startsWith(".")) throw new Error(`${from}: export * from "${specifier}" re-exports a package, whose names can't be listed here`);
   const base = posix.join(posix.dirname(from), specifier);
   const stem = base.replace(/\.[cm]?js$/, "");
@@ -88,7 +95,13 @@ function typesPath(target) {
   return undefined;
 }
 
-/** Each published package among `packageDirs` (repo-relative folders): `{ dir, name, entries: { ".": [names], … } }`. */
+/** The package of this repo a source only re-exports (`export * from "@alto-os/shell/react"` and nothing else), as its folder. */
+const reexported = (text) => /^export \* from "@alto-os\/([\w-]+)(?:\/[\w-]+)?";\n?$/.exec(text)?.[1];
+
+/**
+ * Each published package among `packageDirs` (repo-relative folders): `{ dir, name, entries: { ".": [names], … }, list }`,
+ * `list` the folder whose approved names it is held to: its own, or that of the package all its entries only re-export.
+ */
 function publishedExports(read, packageDirs) {
   const packages = [];
   for (const dir of packageDirs) {
@@ -101,6 +114,7 @@ function publishedExports(read, packageDirs) {
     if (!rootDir || !outDir) throw new Error(`${dir}/tsconfig.build.json sets no rootDir and outDir, so ${manifest.name}'s declarations can't be traced to their source`);
     const map = typeof exports === "string" || !Object.keys(exports).some((k) => k.startsWith(".")) ? { ".": exports } : exports;
     const entries = {};
+    const from = new Set();
     for (const [key, target] of Object.entries(map)) {
       const types = typesPath(target);
       if (!types) throw new Error(`${manifest.name}: exports["${key}"] names no types, so its names can't be listed`);
@@ -110,8 +124,10 @@ function publishedExports(read, packageDirs) {
       const source = [`${stem}.ts`, `${stem}.tsx`].find((f) => read(f) !== undefined);
       if (!source) throw new Error(`${manifest.name}: exports["${key}"] (${types}) has no source at ${stem}.ts(x)`);
       entries[key] = [...moduleNames(source, read)].sort();
+      from.add(reexported(read(source)));
     }
-    packages.push({ dir, name: manifest.name, entries });
+    const [other] = from;
+    packages.push({ dir, name: manifest.name, entries, list: from.size === 1 && other ? `packages/${other}` : dir });
   }
   return packages;
 }
@@ -162,8 +178,8 @@ function check(cwd, commit, { publish } = {}) {
     failed = true;
     lines.push(`check-exports: --publish=${publish} names no published package (${packages.map((p) => p.dir).join(", ")}).`);
   }
-  for (const { dir, name, entries } of packages) {
-    const file = `${dir}/${APPROVED}`;
+  for (const { dir, name, entries, list } of packages) {
+    const file = `${list}/${APPROVED}`;
     const text = at.read(file);
     if (text === undefined) {
       failed = true;

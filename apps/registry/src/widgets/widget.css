@@ -1,0 +1,47 @@
+/* What every widget starts from, in the kit's tokens: its type, and with is-card its ground. */
+.widget {
+  --lift: 0 0 0 0.5px light-dark(#00000018, #ffffff24), 0 4px 16px light-dark(#0000000d, #00000047);
+  --spring: cubic-bezier(0.34, 1.36, 0.64, 1);
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--ink);
+  font: 400 13px/18px var(--font);
+  text-align: start;
+}
+:where(.widget).is-card {
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+:where(.widget) :where(p, ul, ol, h2) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+:where(.widget) :where(button, input, textarea) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+}
+:where(.widget) :where(button) {
+  cursor: pointer;
+}
+:where(.widget) :where(strong) {
+  font-weight: 500;
+}
+:where(.widget) :where(small) {
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 16px;
+}

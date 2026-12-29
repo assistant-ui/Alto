@@ -1,5 +1,5 @@
 // The dashboard's service worker (production builds only; see
-// scripts/pwa.ts, which fills in the version and file lists). It makes appOS open
+// scripts/build/pwa.ts, which fills in the version and file lists). It makes Alto open
 // offline. It is not the sandbox worker: that one runs on the apps origins
 // and serves app bundles.
 //
@@ -8,22 +8,22 @@
 // - Navigations: network first (the navigation preload), the precached index.html when offline; sign-in, the
 //   cloud and the broker's pages only from the network.
 // - /assets/* (hashed, immutable): cache first.
-// - /__appos/* and other origins: never touched.
+// - /__alto/* and other origins: never touched.
 // - Pushes: the notices apps send (src/lib/push.ts, workers/cloud/push.ts), shown under the app's name; a tap opens
 //   what the notice opens, else Home.
 //
 // Updates: a new build installs in the background and waits until every
 // open page agrees (src/lib/pwa.ts, a shared Web Lock): at once where no app is
 // open or opening and nothing was just clicked, else once the page is hidden
-// and its work done, showing "Update available" meanwhile. Then one posts
+// and its work done, with its toast meanwhile. Then one posts
 // SKIP_WAITING and each reloads into it, so activate deletes caches no tab
-// still runs on. Otherwise it takes over once every appOS window has closed.
+// still runs on. Otherwise it takes over once every Alto window has closed.
 
-const VERSION = self.__APPOS_VERSION__;
-const PRECACHE = self.__APPOS_PRECACHE__;
-const LAZY = self.__APPOS_LAZY__;
-const CACHE = `appos-shell-${VERSION}`;
-// Home's page: the shell (/home is the landing page). Not "/index.html": Workers static assets redirect it.
+const VERSION = self.__ALTO_VERSION__;
+const PRECACHE = self.__ALTO_PRECACHE__;
+const LAZY = self.__ALTO_LAZY__;
+const CACHE = `alto-shell-${VERSION}`;
+// Home's page: the shell. Not "/index.html": Workers static assets redirect it.
 const INDEX = "/";
 
 // CPU idle can come while the Store is still loading. Give the first click
@@ -62,6 +62,13 @@ self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
     await cache.addAll(PRECACHE.map(offlineRequest));
+    // Right after a deploy the page can still be the version before's, whose files aren't in this cache: not installed,
+    // and the next update check tries again.
+    const page = await (await cache.match(INDEX, { ignoreVary: true })).text();
+    if (PRECACHE.some((path) => path.startsWith("/assets/") && !page.includes(path))) {
+      await caches.delete(CACHE);
+      throw new Error("The page is another version's");
+    }
     if (self.registration.active) await fill(cache);
   })());
 });
@@ -70,7 +77,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
       for (const key of await caches.keys()) {
-        if (key.startsWith("appos-shell-") && key !== CACHE) await caches.delete(key);
+        if (/^(alto|appos)-shell-/.test(key) && key !== CACHE) await caches.delete(key);
       }
       await self.registration.navigationPreload?.enable();
       await self.clients.claim();
@@ -101,7 +108,7 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   // Sign-in, the cloud and the token broker always go to the network (offline, the broker's frame must not become the shell).
   const networkOnly =
-    url.pathname.startsWith("/__appos/") || url.pathname.startsWith("/api/") || url.pathname === "/sw.js" ||
+    url.pathname.startsWith("/__alto/") || url.pathname.startsWith("/api/") || url.pathname === "/sw.js" ||
     url.pathname.startsWith("/dbat/") || url.pathname.startsWith("/.well-known/");
 
   // Every navigation is answered here, with its navigation preload. One left to the browser goes to the network a
@@ -142,7 +149,7 @@ self.addEventListener("fetch", (event) => {
 
 // A push is a notice an app sent (workers/cloud/push.ts PushPayload). Every push shows one, since Safari ends a
 // subscription whose pushes show nothing: the app's name as the title (as the person allowed it), so no app passes as
-// appOS or as another app, and its text under it. A notice with an Inbox key (notify()'s key, which the cloud keeps
+// Alto or as another app, and its text under it. A notice with an Inbox key (notify()'s key, which the cloud keeps
 // per app and file) is tagged with it, so a newer one replaces it and the shell closes it once the notice is gone
 // (src/lib/push.ts); one without a key stands alone.
 self.addEventListener("push", (event) => {
@@ -150,15 +157,15 @@ self.addEventListener("push", (event) => {
   try {
     p = event.data?.json() ?? null;
   } catch {
-    // Not a notice: still shown, as appOS's.
+    // Not a notice: still shown, as Alto's.
   }
   const text = (v) => (typeof v === "string" && v.trim() ? v : undefined);
   const lines = [text(p?.title), text(p?.body)].filter(Boolean);
   const key = text(p?.key);
   const path = text(p?.path);
   event.waitUntil(
-    self.registration.showNotification(text(p?.name) ?? "appOS", {
-      body: lines.length ? lines.join("\n") : "Open appOS to see it.",
+    self.registration.showNotification(text(p?.name) ?? "Alto", {
+      body: lines.length ? lines.join("\n") : "Open Alto to see it.",
       icon: "/icons/icon-192.png",
       ...(key ? { tag: key } : {}),
       ...(typeof p?.at === "number" ? { timestamp: p.at } : {}),
@@ -167,7 +174,7 @@ self.addEventListener("push", (event) => {
   );
 });
 
-// A tap opens the notice's path in the shell (one of its own pages, never another origin), else Home: in an appOS
+// A tap opens the notice's path in the shell (one of its own pages, never another origin), else Home: in an Alto
 // window that's open, else in a new one.
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
@@ -179,7 +186,7 @@ self.addEventListener("notificationclick", (event) => {
       const client = open.find((c) => c.focused) ?? open[0];
       if (client) {
         // Told first: it opens even where the window can't be brought forward.
-        client.postMessage({ type: "appos:open", path });
+        client.postMessage({ type: "alto:open", path });
         await client.focus();
         return;
       }

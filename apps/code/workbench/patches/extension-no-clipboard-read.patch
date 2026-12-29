@@ -1,0 +1,138 @@
+diff --git a/src/vs/workbench/api/browser/mainThreadClipboard.ts b/src/vs/workbench/api/browser/mainThreadClipboard.ts
+index 84946f0b..a00b2fd0 100644
+--- a/src/vs/workbench/api/browser/mainThreadClipboard.ts
++++ b/src/vs/workbench/api/browser/mainThreadClipboard.ts
+@@ -21,10 +21,11 @@ export class MainThreadClipboard implements MainThreadClipboardShape {
+ 		// nothing
+ 	}
+ 
++	// Nothing: the workbench's permission to read the clipboard is for the person's Paste, and would otherwise reach
++	// every extension, which could read it at any time. Paste in the workbench reads the clipboard service itself.
+ 	$readText(): Promise<string> {
+ 		this._logService.trace('MainThreadClipboard#readText');
+-		const readText = this._clipboardService.readText();
+-		return readText;
++		return Promise.resolve('');
+ 	}
+ 
+ 	$writeText(value: string): Promise<void> {
+diff --git a/src/vs/workbench/api/browser/mainThreadDocumentsAndEditors.ts b/src/vs/workbench/api/browser/mainThreadDocumentsAndEditors.ts
+index f44ce93f..c9304aec 100644
+--- a/src/vs/workbench/api/browser/mainThreadDocumentsAndEditors.ts
++++ b/src/vs/workbench/api/browser/mainThreadDocumentsAndEditors.ts
+@@ -27,7 +27,6 @@ import { IFilesConfigurationService } from '../../services/filesConfiguration/co
+ import { IWorkbenchEnvironmentService } from '../../services/environment/common/environmentService.js';
+ import { IWorkingCopyFileService } from '../../services/workingCopy/common/workingCopyFileService.js';
+ import { IUriIdentityService } from '../../../platform/uriIdentity/common/uriIdentity.js';
+-import { IClipboardService } from '../../../platform/clipboard/common/clipboardService.js';
+ import { IPathService } from '../../services/path/common/pathService.js';
+ import { diffSets, diffMaps } from '../../../base/common/collections.js';
+ import { IPaneCompositePartService } from '../../services/panecomposite/browser/panecomposite.js';
+@@ -328,7 +327,6 @@ export class MainThreadDocumentsAndEditors extends Disposable implements IMainTh
+ 		@IWorkbenchEnvironmentService environmentService: IWorkbenchEnvironmentService,
+ 		@IWorkingCopyFileService workingCopyFileService: IWorkingCopyFileService,
+ 		@IUriIdentityService uriIdentityService: IUriIdentityService,
+-		@IClipboardService private readonly _clipboardService: IClipboardService,
+ 		@IPathService pathService: IPathService,
+ 		@IConfigurationService configurationService: IConfigurationService,
+ 		@IQuickDiffModelService quickDiffModelService: IQuickDiffModelService,
+@@ -358,7 +356,7 @@ export class MainThreadDocumentsAndEditors extends Disposable implements IMainTh
+ 		// added editors
+ 		for (const apiEditor of delta.addedEditors) {
+ 			const mainThreadEditor = new MainThreadTextEditor(apiEditor.id, apiEditor.editor.getModel(),
+-				apiEditor.editor, { onGainedFocus() { }, onLostFocus() { } }, this._mainThreadDocuments, this._modelService, this._clipboardService);
++				apiEditor.editor, { onGainedFocus() { }, onLostFocus() { } }, this._mainThreadDocuments, this._modelService);
+ 
+ 			this._textEditors.set(apiEditor.id, mainThreadEditor);
+ 			addedEditors.push(mainThreadEditor);
+diff --git a/src/vs/workbench/api/browser/mainThreadEditor.ts b/src/vs/workbench/api/browser/mainThreadEditor.ts
+index 03dfacf0..05bbe982 100644
+--- a/src/vs/workbench/api/browser/mainThreadEditor.ts
++++ b/src/vs/workbench/api/browser/mainThreadEditor.ts
+@@ -17,9 +17,6 @@ import { SnippetController2 } from '../../../editor/contrib/snippet/browser/snip
+ import { IApplyEditsOptions, IEditorPropertiesChangeData, IResolvedTextEditorConfiguration, ISnippetOptions, ITextEditorConfigurationUpdate, TextEditorRevealType } from '../common/extHost.protocol.js';
+ import { IEditorPane } from '../../common/editor.js';
+ import { equals } from '../../../base/common/arrays.js';
+-import { CodeEditorStateFlag, EditorState } from '../../../editor/contrib/editorState/browser/editorState.js';
+-import { IClipboardService } from '../../../platform/clipboard/common/clipboardService.js';
+-import { SnippetParser } from '../../../editor/contrib/snippet/browser/snippetParser.js';
+ import { MainThreadDocuments } from './mainThreadDocuments.js';
+ import { ISnippetEdit } from '../../../editor/contrib/snippet/browser/snippetSession.js';
+ 
+@@ -166,7 +163,6 @@ export class MainThreadTextEditor {
+ 	private readonly _model: ITextModel;
+ 	private readonly _mainThreadDocuments: MainThreadDocuments;
+ 	private readonly _modelService: IModelService;
+-	private readonly _clipboardService: IClipboardService;
+ 	private readonly _modelListeners = new DisposableStore();
+ 	private _codeEditor: ICodeEditor | null;
+ 	private readonly _focusTracker: IFocusTracker;
+@@ -182,7 +178,6 @@ export class MainThreadTextEditor {
+ 		focusTracker: IFocusTracker,
+ 		mainThreadDocuments: MainThreadDocuments,
+ 		modelService: IModelService,
+-		clipboardService: IClipboardService,
+ 	) {
+ 		this._id = id;
+ 		this._model = model;
+@@ -191,7 +186,6 @@ export class MainThreadTextEditor {
+ 		this._focusTracker = focusTracker;
+ 		this._mainThreadDocuments = mainThreadDocuments;
+ 		this._modelService = modelService;
+-		this._clipboardService = clipboardService;
+ 
+ 		this._onPropertiesChanged = new Emitter<IEditorPropertiesChangeData>();
+ 
+@@ -516,17 +510,6 @@ export class MainThreadTextEditor {
+ 			return false;
+ 		}
+ 
+-		// check if clipboard is required and only iff read it (async)
+-		let clipboardText: string | undefined;
+-		const needsTemplate = SnippetParser.guessNeedsClipboard(template);
+-		if (needsTemplate) {
+-			const state = new EditorState(this._codeEditor, CodeEditorStateFlag.Value | CodeEditorStateFlag.Position);
+-			clipboardText = await this._clipboardService.readText();
+-			if (!state.validate(this._codeEditor)) {
+-				return false;
+-			}
+-		}
+-
+ 		if (this._codeEditor.getModel().getVersionId() !== modelVersionId) {
+ 			return false;
+ 		}
+@@ -543,8 +526,9 @@ export class MainThreadTextEditor {
+ 		snippetController.apply(edits, {
+ 			overwriteBefore: 0, overwriteAfter: 0,
+ 			undoStopBefore: opts.undoStopBefore, undoStopAfter: opts.undoStopAfter,
++			// No clipboardText: ${CLIPBOARD} in an extension's snippet resolves as if the clipboard were empty, since
++			// extensions don't read it (MainThreadClipboard.$readText says why).
+ 			adjustWhitespace: !opts.keepWhitespace,
+-			clipboardText
+ 		});
+ 
+ 		return true;
+diff --git a/src/vs/workbench/api/test/browser/mainThreadDocumentsAndEditors.test.ts b/src/vs/workbench/api/test/browser/mainThreadDocumentsAndEditors.test.ts
+index 83c5d8fe..92d28b12 100644
+--- a/src/vs/workbench/api/test/browser/mainThreadDocumentsAndEditors.test.ts
++++ b/src/vs/workbench/api/test/browser/mainThreadDocumentsAndEditors.test.ts
+@@ -26,7 +26,6 @@ import { TestDialogService } from '../../../../platform/dialogs/test/common/test
+ import { TestNotificationService } from '../../../../platform/notification/test/common/testNotificationService.js';
+ import { TestTextResourcePropertiesService, TestWorkingCopyFileService } from '../../../test/common/workbenchTestServices.js';
+ import { UriIdentityService } from '../../../../platform/uriIdentity/common/uriIdentityService.js';
+-import { IClipboardService } from '../../../../platform/clipboard/common/clipboardService.js';
+ import { IPaneCompositePartService } from '../../../services/panecomposite/browser/panecomposite.js';
+ import { TextModel } from '../../../../editor/common/model/textModel.js';
+ import { DisposableStore, toDisposable } from '../../../../base/common/lifecycle.js';
+@@ -150,11 +149,6 @@ suite('MainThreadDocumentsAndEditors', () => {
+ 			TestEnvironmentService,
+ 			new TestWorkingCopyFileService(),
+ 			new UriIdentityService(fileService),
+-			new class extends mock<IClipboardService>() {
+-				override readText() {
+-					return Promise.resolve('clipboard_contents');
+-				}
+-			},
+ 			new TestPathService(),
+ 			new TestConfigurationService(),
+ 			new class extends mock<IQuickDiffModelService>() {

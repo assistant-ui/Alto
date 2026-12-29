@@ -1,0 +1,25 @@
+{
+  "@context": [
+    "https://www.w3.org/ns/did/v1",
+    "https://w3id.org/security/multikey/v1"
+  ],
+  "id": "did:web:alto-os.com:apps:shortcuts",
+  "verificationMethod": [
+    {
+      "id": "did:web:alto-os.com:apps:shortcuts#mint",
+      "type": "Multikey",
+      "controller": "did:web:alto-os.com:apps:shortcuts",
+      "publicKeyMultibase": "z82LkvvkfQe97YChW4X2ZQqSwPwQtTkMG2uMfu3RyPwG3zT8AnwcUBhQeb21RXvswTkyh4V"
+    }
+  ],
+  "assertionMethod": [
+    "did:web:alto-os.com:apps:shortcuts#mint"
+  ],
+  "service": [
+    {
+      "id": "did:web:alto-os.com:apps:shortcuts#updates",
+      "type": "AltoUpdates",
+      "serviceEndpoint": "https://alto-os.com/apps/shortcuts/feed.json"
+    }
+  ]
+}

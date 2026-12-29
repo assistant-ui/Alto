@@ -1,6 +1,6 @@
-// The models come from appOS (appos.LanguageModel): the shell holds the key, picks the provider and caches each
+// The models come from Alto (alto.LanguageModel): the shell holds the key, picks the provider and caches each
 // prompt, so this file names a model only as a hint.
-import { LanguageModel, type LanguageModelCallUsage, type LanguageModelTool } from "@assistant-ui/appos";
+import { LanguageModel, type LanguageModelCallUsage, type LanguageModelTool } from "@alto-os/sdk";
 import { DEFAULT_SPEAKER_NAME, type Segment, type Utterance } from "@shared/protocol.ts";
 import { formatSegments } from "./format.ts";
 import { modelCall } from "./pricing.ts";
@@ -92,12 +92,11 @@ function follow(session: Session, runId: string, model: LanguageModel, asked: st
   let thought = false;
   let lastInput = 0;
   let lastFinish: LanguageModelCallUsage["finishReason"] | null = null;
-  const onReasoning = (e: Event) => {
+  const onReasoning = (e: Event & { delta: string }) => {
     thought = true;
-    session.appendReasoning(runId, (e as Event & { delta: string }).delta);
+    session.appendReasoning(runId, e.delta);
   };
-  const onUsage = (e: Event) => {
-    const usage = (e as Event & { usage: LanguageModelCallUsage }).usage;
+  const onUsage = ({ usage }: Event & { usage: LanguageModelCallUsage }) => {
     if (thought) session.appendReasoning(runId, "\n\n");
     thought = false;
     lastInput = usage.inputTokens;
@@ -116,12 +115,12 @@ function follow(session: Session, runId: string, model: LanguageModel, asked: st
     },
     {
       /**
-       * Throws when the prompt ended on a call cut off at its output limit (MAX_OUTPUT_TOKENS, or less when appOS cut
+       * Throws when the prompt ended on a call cut off at its output limit (MAX_OUTPUT_TOKENS, or less when Alto cut
        * the call to fit Riff's AI spend limit): an answer that ran out before its edits or its stop is not a finished
        * run, so its transcript stays for the next one. The model's own finish reason says so, not a token count.
        */
       assertWhole() {
-        if (lastFinish === "length") throw new Error("The model reached its output limit before it finished; the transcript is left for the next run.");
+        if (lastFinish === "length") throw new Error("The model's answer was cut off.");
       },
     },
   );

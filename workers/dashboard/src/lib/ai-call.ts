@@ -1,6 +1,6 @@
 // The "ai" capability's call, as an app sends it: AI SDK LanguageModelV4
-// call options. Shared by appOS's own shell (workers/dashboard/src/lib/capabilities/ai.ts) and
-// @assistant-ui/appos-host (the embed's port and the gateway helper in ./server), so every
+// call options. Shared by Alto's own shell (workers/dashboard/src/runtime/capabilities/ai.ts) and
+// @alto-os/shell (the embed's port and the gateway helper in ./server), so every
 // shell lets through the same options. No imports: Node runs this file as is.
 
 /** Call options an app may set. Headers and signals stay the shell's. */
@@ -82,8 +82,13 @@ function withPromptOptions(v: Record<string, unknown>): Record<string, unknown> 
   return kept ? { ...rest, providerOptions: kept } : rest;
 }
 
-/** A file inline only: a URL or provider reference has the provider fetch it, from the network or the user's account. */
+/**
+ * A file inline only: a URL or provider reference has the provider fetch it, from the network or the user's account. Its
+ * bytes may come as the base64 alone, as alto.LanguageModel sent a picture before SDK 0.0.6, whose bundles are still
+ * installed: they are given the shape the provider reads. (Text that isn't base64, an address say, is refused.)
+ */
 function inlineFile(v: Record<string, unknown>) {
+  if (typeof v.data === "string" && /^[A-Za-z0-9+/]+={0,2}$/.test(v.data)) v.data = { type: "data", data: v.data };
   const t = isObject(v.data) ? v.data.type : undefined;
   if (t !== "data" && t !== "text") throw new AiError("bad-request", "ai takes files inline (data or text), not by URL or provider reference.");
 }
@@ -156,7 +161,7 @@ export function sanitizeAiOptions(options: unknown): Record<string, unknown> {
 }
 
 /**
- * appOS's own shells call Anthropic with its server-side refusal fallback on the models that have one (all but Haiku):
+ * Alto's own shells call Anthropic with its server-side refusal fallback on the models that have one (all but Haiku):
  * a refused call is answered by the fallback model instead. An app's own choice stays.
  */
 export function withRefusalFallback(options: Record<string, unknown>, modelId: string): Record<string, unknown> {

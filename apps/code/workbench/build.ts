@@ -2,7 +2,7 @@
 // the pinned tag, with our patches (patches/), trimmed (trim.ts) and copied into public/vscode/, which `vite build`
 // puts in the bundle. Code-OSS is MIT; Microsoft's own web build is licensed for development devices only.
 //
-//   node apps/code/workbench/build.ts                     clones the tag into ~/.cache/appos/vscode-<version> (or reuses it)
+//   node apps/code/workbench/build.ts                     clones the tag into ~/.cache/alto/vscode-<version> (or reuses it)
 //   VSCODE_SRC=<dir> node apps/code/workbench/build.ts    an existing checkout of the tag
 //
 // The checkout is this build's own: each run puts its tracked files back as the tag has them and applies the patches
@@ -13,21 +13,21 @@ import { execFileSync, type ExecFileSyncOptions } from "node:child_process";
 import { cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative } from "node:path";
-import { EXCLUDED_EXTENSIONS, keep } from "./trim.ts";
+import { DROPPED, EXCLUDED_EXTENSIONS, keep } from "./trim.ts";
 
 /** The Code-OSS release this app runs: its tag and that tag's commit. */
-const VERSION = "1.148.0";
-const COMMIT = "661626d0e72f97806550790a98fb87116c9db825";
+const VERSION = "1.151.1";
+const COMMIT = "5333c1dd678257d8b3d71cbd683e0923ad2d3d0d";
 
 /**
- * What `appos push` takes (scripts/relay.ts, 128 MiB), less the 43 MiB the app adds (its page, extensions, Linux kernel
+ * What `alto push` takes (scripts/dev/relay.ts, 128 MiB), less the 43 MiB the app adds (its page, extensions, Linux kernel
  * and distro image); the build warns past it.
  */
 const RELAY_CAP = 85 * 2 ** 20;
 
 const app = dirname(import.meta.dirname);
 const out = join(app, "public/vscode");
-const src = process.env.VSCODE_SRC ?? join(homedir(), ".cache/appos", `vscode-${VERSION}`);
+const src = process.env.VSCODE_SRC ?? join(homedir(), ".cache/alto", `vscode-${VERSION}`);
 
 const run = (cmd: string, args: string[], options: ExecFileSyncOptions = {}) =>
   execFileSync(cmd, args, { cwd: src, stdio: "inherit", ...options });
@@ -49,11 +49,13 @@ for (const patch of readdirSync(join(import.meta.dirname, "patches")).filter((f)
 
 // Code-OSS's own Node (its preinstall refuses another major) and pnpm (packageManager in its package.json).
 const node = readFileSync(join(src, ".nvmrc"), "utf8").trim();
+run("fnm", ["install", node]);
 const pnpm = (...args: string[]) => run("fnm", ["exec", `--using=${node}`, "--", "pnpm", ...args], { env: { ...process.env, VSCODE_EXCLUDE_EXTENSIONS: EXCLUDED_EXTENSIONS.join(",") } });
 if (!existsSync(join(src, "node_modules"))) pnpm("install", "--frozen-lockfile");
 pnpm("run", "gulp", "vscode-web-min");
 
 const built = join(src, "../vscode-web");
+for (const path of DROPPED) if (!existsSync(join(built, path))) console.warn(`${path} isn't in this build any more: take it off DROPPED (workbench/trim.ts).`);
 rmSync(out, { recursive: true, force: true });
 cpSync(built, out, { recursive: true, filter: (path) => statSync(path).isDirectory() || keep(relative(built, path).split("\\").join("/")) });
 cpSync(join(src, "LICENSE.txt"), join(out, "LICENSE.txt"));
@@ -69,4 +71,4 @@ const size = (dir: string) => {
 size(out);
 const mib = (n: number) => `${(n / 2 ** 20).toFixed(1)} MiB`;
 console.log(`\nCode-OSS ${VERSION} → ${relative(process.cwd(), out)}: ${mib(bytes)}`);
-if (bytes > RELAY_CAP) console.warn(`That's past the ${mib(RELAY_CAP)} \`appos push\` takes; trim more (workbench/trim.ts).`);
+if (bytes > RELAY_CAP) console.warn(`That's past the ${mib(RELAY_CAP)} \`alto push\` takes; trim more (workbench/trim.ts).`);

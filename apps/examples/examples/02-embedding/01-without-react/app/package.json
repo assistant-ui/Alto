@@ -1,5 +1,5 @@
 {
-  "name": "appos-example-without-react-app",
+  "name": "alto-example-without-react-app",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -9,11 +9,11 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "@assistant-ui/appos": "workspace:*",
+    "@alto-os/sdk": "workspace:*",
     "@tailwindcss/vite": "4.3.5",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "tailwindcss": "4.3.5",
-    "typescript": "7.0.2",
-    "vite": "8.4.2"
+    "typescript": "7.1.2",
+    "vite": "8.4.5"
   }
 }

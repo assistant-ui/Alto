@@ -1,6 +1,6 @@
 // Who may read and upload a repository's traces on this host: the hosted TraceHub's rule (PRIVACY.md, "Who sees a
-// trace"), current GitHub write, maintain or admin access to the exact repository. appOS asks GitHub as the person
-// calling (env.appos.github, apps/examples/gallery/docs/01-spec/09-github.md); the app never sees their token. Every route asks here, per
+// trace"), current GitHub write, maintain or admin access to the exact repository. Alto asks GitHub as the person
+// calling (env.alto.github); the app never sees their token. Every route asks here, per
 // repository, before it reads or stores anything, and an answer GitHub can't give is a no.
 import type { RepoScope } from "../upstream/tracehub/src/storage/keys";
 
@@ -15,15 +15,15 @@ export class NoGithub extends Error {}
 
 const WHY = "TraceHub shows a repository's traces to people with write access to it on GitHub.";
 const REASONS: Record<string, string> = {
-  "not-connected": `Connect GitHub in appOS Settings. ${WHY}`,
-  ask: `Open TraceHub in appOS and allow it to use your GitHub. ${WHY}`,
-  denied: `GitHub is turned off for TraceHub: reset it for TraceHub in appOS Settings, then open TraceHub and allow it. ${WHY}`,
-  reconnect: `GitHub no longer accepts appOS's sign-in: connect GitHub again in appOS Settings. ${WHY}`,
+  "not-connected": `Connect GitHub in Alto Settings. ${WHY}`,
+  ask: `Open TraceHub in Alto and allow it to use your GitHub. ${WHY}`,
+  denied: `GitHub is turned off for TraceHub: reset it for TraceHub in Alto Settings, then open TraceHub and allow it. ${WHY}`,
+  reconnect: `GitHub no longer accepts Alto's sign-in: connect GitHub again in Alto Settings. ${WHY}`,
 };
 
 /** Whether the caller has write access to the repository on GitHub. Throws NoGithub when GitHub can't be asked. */
 export async function mayAccess(github: Github | undefined, scope: RepoScope): Promise<boolean> {
-  if (!github) throw new NoGithub(`This appOS offers no GitHub. ${WHY}`);
+  if (!github) throw new NoGithub(`This Alto offers no GitHub. ${WHY}`);
   try {
     return MAINTAINERS.includes((await github.permission(scope.owner, scope.repo)) ?? "");
   } catch (e) {
@@ -33,4 +33,4 @@ export async function mayAccess(github: Github | undefined, scope: RepoScope): P
   }
 }
 
-export const refusal = (scope: RepoScope) => `Only people with write access to ${scope.owner}/${scope.repo} on GitHub read and upload its traces.`;
+export const refusal = (scope: RepoScope) => `Only people with write access to ${scope.owner}/${scope.repo} on GitHub can read its traces here.`;

@@ -1,21 +1,24 @@
 // The page's hunch reviews (backend/src/reviews.ts): the loop's steps as Simon meets them.
 //   /r        Delegate: trust per principle over its last reviews; Calibrate: the philosophy edits waiting; the reviews
 //   /r/<id>   one review. Verify: the agent's hunches, each checked against the code, with evidence that opens in the
-//             diff. Compare: Simon agrees or disagrees with each verdict (a one-line note), and adds hunches it missed.
+//             diff. Compare: Simon agrees or disagrees with each verdict (a one-line note), and adds hunches it missed
+//             (or takes one back).
 // He still reviews the change himself; this page is where his hunches meet the agent's. Quiet like the rest: one tap
 // records an answer, nothing moves on its own.
-import { Button, cn, Input, Select } from "appos-ui";
-import { LineCounts } from "appos-ui/diff";
+import { Button, cn, ConfirmButton, Input, Select } from "alto-ui";
+import { escapes } from "alto-ui/keys";
+import { LineCounts } from "alto-ui/diff";
+import { errorText } from "alto-ui/error-text";
 import { useEffect, useRef, useState } from "react";
 import type { Answer, Evidence, Hunch, Miss, PrincipleTrust, Review, ReviewSummary, Trust } from "../backend/src/reviews";
 import { inline } from "./markdown";
-import { call, Colophon, errorText, Header, Lede, Link, plural, post, Quiet, Row, Screen, Section, Tag, Time } from "./page";
+import { call, Colophon, Header, isOwner, Lede, Link, plural, post, Quiet, Row, Screen, Section, Tag, Time } from "./page";
 
 type Shown = { review: Review; answers: Answer[]; misses: Miss[]; principles: string[] };
 type OpenProposal = { id: number; blueprint: string; reason: string; by: string; status: string; updated: number };
 
 
-/** A change's short name: board#684, life-hub@9d4b912, life-hub@9d4b912..f6a17b4. */
+/** A change's short name: board#684, nomos@9d4b912, nomos@9d4b912..f6a17b4. */
 function shortRef(ref: string): string {
   const m = /^[^/]+\/([^#@]+)([#@])(.+)$/.exec(ref);
   if (!m) return ref;
@@ -98,7 +101,7 @@ export function ReviewsScreen({ data: { reviews, trust, open } }: { data: Review
             ))}
           </Section>
           <Section title="Calibrate">
-            <Lede>A one-off disagreement is error rate. When one principle diverges again and again, the gardener proposes a philosophy edit.</Lede>
+            <Lede>One disagreement is noise. When you keep disagreeing on one principle, an agent can propose a philosophy edit.</Lede>
             {open.length ? (
               open.map((o) => (
                 <Row
@@ -210,6 +213,8 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
   const picked = principles.includes(missPrinciple) ? missPrinciple : "";
   const id = r.id;
   const s = r.subject;
+  /** Only the owner answers and adds misses (backend/src/index.ts): anyone else reads. */
+  const owner = isOwner();
 
   /** One tap: the answer is recorded (a disagreement opens the note field); the review is read again. */
   async function answer(h: Hunch, agree: boolean, said: Answer | undefined, note?: string) {
@@ -249,6 +254,17 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
     setMissBusy(false);
   }
 
+  /** A miss taken back (a slip): it stops counting against trust. */
+  async function removeMiss(m: Miss) {
+    setMissProblem(undefined);
+    try {
+      await post(`/reviews/${id}/miss/${m.id}/remove`, {});
+      await readAgain();
+    } catch (e) {
+      setMissProblem(errorText(e));
+    }
+  }
+
   const answerOf = new Map(answers.map((a) => [a.hunch, a]));
   const judged = r.hunches.filter((h) => answerOf.has(h.id)).length;
   const sized = s.additions !== undefined || s.deletions !== undefined;
@@ -274,7 +290,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
           value={field.text}
           className="h-control-lg"
           onChange={(e) => setNoting({ ...field, text: e.target.value })}
-          onKeyDown={(e) => e.key === "Escape" && setNoting(undefined)}
+          onKeyDown={(e) => escapes(e) && setNoting(undefined)}
         />
         <div className={ACTIONS}>
           <Button type="submit" disabled={!!sending}>
@@ -381,7 +397,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
             })}
           </ul>
         )}
-        {judge(h, answerOf.get(h.id))}
+        {owner && judge(h, answerOf.get(h.id))}
       </section>
     );
   }
@@ -438,34 +454,43 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
                 <Time at={m.at} />
               </>
             }
+            aside={
+              owner && (
+                <ConfirmButton ask="Remove?" className="-my-0.5" onConfirm={() => void removeMiss(m)}>
+                  Remove
+                </ConfirmButton>
+              )
+            }
           />
         ))}
-        <form
-          className="mt-3 flex flex-col gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void addMiss();
-          }}
-        >
-          <Input aria-label="A hunch you had that it missed" placeholder="A hunch you had that it missed" maxLength={300} enterKeyHint="done" value={missText} className="h-control-lg" onChange={(e) => setMissText(e.target.value)} />
-          <div className="flex gap-2">
-            <Select aria-label="Its principle" value={picked} onChange={(e) => setMissPrinciple(e.target.value)} className="h-control-lg flex-1">
-              <option value="">No principle</option>
-              {principles.map((q) => (
-                <option key={q} value={q}>
-                  {q}
-                </option>
-              ))}
-            </Select>
-            <Button type="submit" size="lg" disabled={missBusy || !missText.trim()}>
-              {missBusy ? "Adding" : "Add"}
-            </Button>
-          </div>
-          {missProblem && <p className="text-sm text-destructive">{missProblem}</p>}
-        </form>
+        {owner && (
+          <form
+            className="mt-3 flex flex-col gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void addMiss();
+            }}
+          >
+            <Input aria-label="A hunch you had that it missed" placeholder="A hunch you had that it missed" maxLength={300} enterKeyHint="done" value={missText} className="h-control-lg" onChange={(e) => setMissText(e.target.value)} />
+            <div className="flex gap-2">
+              <Select aria-label="Its principle" value={picked} onChange={(e) => setMissPrinciple(e.target.value)} className="h-control-lg flex-1">
+                <option value="">No principle</option>
+                {principles.map((q) => (
+                  <option key={q} value={q}>
+                    {q}
+                  </option>
+                ))}
+              </Select>
+              <Button type="submit" size="lg" disabled={missBusy || !missText.trim()}>
+                {missBusy ? "Adding" : "Add"}
+              </Button>
+            </div>
+            {missProblem && <p className="text-sm text-destructive">{missProblem}</p>}
+          </form>
+        )}
       </Section>
       <Colophon>
-        {"Your answers feed trust per principle and the gardener's look at the philosophy: "}
+        {"Your answers feed trust per principle and future philosophy edits: "}
         <Link to="/r" className="underline underline-offset-2">
           Reviews
         </Link>

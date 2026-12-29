@@ -1,9 +1,9 @@
 import { Check, ScrollText, Sparkles, X } from "lucide-react";
 import { motion } from "motion/react";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type AgentRun, type ModelCall, type Segment, speakerLabel, type Utterance } from "@shared/protocol";
-import { useStickToBottom } from "@/hooks/use-stick-to-bottom";
-import { Button, Tooltip, TooltipContent, TooltipTrigger } from "appos-ui";
+import { useFoot } from "alto-ui/use-foot";
+import { Button, Tooltip, TooltipContent, TooltipTrigger } from "alto-ui";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useSidebar } from "@/components/ui/sidebar";
@@ -78,7 +78,8 @@ export function TranscriptPanel({
     return byLine;
   }, [runs, transcript.length]);
 
-  const { ref, onScroll } = useStickToBottom<HTMLDivElement>(`${transcript.length}:${caughtUp}:${partial?.text.length ?? 0}`);
+  const ref = useRef<HTMLDivElement>(null);
+  const foot = useFoot(ref, 40);
   const waiting = transcript.length - caughtUp;
 
   const [flashed, setFlashed] = useState<{ index: number; n: number } | null>(null);
@@ -87,7 +88,8 @@ export function TranscriptPanel({
     onJumped();
     const index = lineFor(transcript, jump);
     if (index === -1) return;
-    ref.current?.querySelector(`[data-line="${index}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+    const line = ref.current?.querySelector(`[data-line="${index}"]`);
+    if (line) foot.show(line);
     setFlashed({ index, n: jump.n });
     // Only a new pick scrolls; the transcript growing afterwards must not pull the view back.
   }, [jump?.n]);
@@ -115,7 +117,7 @@ export function TranscriptPanel({
           <TooltipContent>Close the transcript</TooltipContent>
         </Tooltip>
       </div>
-      <ScrollArea className="min-h-0 flex-1" viewportRef={ref} onViewportScroll={onScroll}>
+      <ScrollArea className="min-h-0 flex-1" viewportRef={ref} viewportProps={foot.handlers}>
         {transcript.length === 0 && !partial ? (
           <p className="p-4 text-sm text-muted-foreground">
             What you say appears here as it is transcribed, with a marker on the last line the agent has read. Hover a

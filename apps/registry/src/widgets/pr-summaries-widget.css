@@ -1,0 +1,146 @@
+/* Only the sheets, with no card. */
+.pr-summaries-widget {
+  position: relative;
+  width: 320px;
+  height: 236px;
+}
+.pr-summaries-widget > article {
+  position: absolute;
+  inset: 4px 0 20px;
+  padding: 18px 20px;
+  overflow: hidden;
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow: var(--lift);
+  transform: translateY(calc(var(--place) * 8px)) scaleX(calc(1 - var(--place) * 0.05));
+  transform-origin: 50% 100%;
+  transition: transform 600ms var(--spring);
+}
+.pr-summaries-widget > [data-place="3"] {
+  opacity: 0;
+}
+/* The one that was read goes out to the side, then under the rest. */
+.pr-summaries-widget > [data-back] {
+  animation: pr-summaries-widget-back 620ms var(--ease);
+}
+.pr-summaries-widget > article:not([data-place="0"]) > * {
+  opacity: 0;
+}
+.pr-summaries-widget > article > * {
+  transition: opacity 250ms ease-out;
+}
+.pr-summaries-widget > article > button {
+  position: absolute;
+  inset: 0;
+}
+.pr-summaries-widget > [data-place="0"]:has(> button:is(:hover, :focus-visible)) {
+  transform: translateY(-3px);
+}
+.pr-summaries-widget header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pr-summaries-widget i {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 13px;
+  background: light-dark(#ece7fd, #37305c);
+  color: light-dark(#5a3fc0, #c4b6ff);
+}
+.pr-summaries-widget > [data-place="0"] i {
+  animation: pr-summaries-widget-sign 500ms var(--spring);
+}
+.pr-summaries-widget h2 {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  margin-top: 12px;
+  font-size: 18px;
+  font-weight: 500;
+  letter-spacing: -0.3px;
+  line-height: 23px;
+  text-wrap: balance;
+}
+.pr-summaries-widget p {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-top: 4px;
+  color: var(--ink-2);
+  text-wrap: pretty;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.pr-summaries-widget a {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  color: inherit;
+}
+.pr-summaries-widget a:is(:hover, :focus-visible) {
+  outline: 0;
+  background: light-dark(#00000014, #ffffff24);
+}
+.pr-summaries-widget > .pr-summaries-widget-none {
+  display: grid;
+  place-items: center;
+}
+/* Its shape, until GitHub answers. */
+.pr-summaries-widget > .pr-summaries-widget-wait {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+}
+.pr-summaries-widget .pr-summaries-widget-wait > i {
+  width: 100%;
+  height: 14px;
+  border-radius: 7px;
+  background: var(--track);
+  animation: pr-summaries-widget-wait 1.4s ease-in-out infinite alternate;
+}
+.pr-summaries-widget .pr-summaries-widget-wait > i:first-child {
+  width: 40px;
+  height: 40px;
+  border-radius: 13px;
+}
+@keyframes pr-summaries-widget-wait {
+  to {
+    opacity: 0.45;
+  }
+}
+@keyframes pr-summaries-widget-sign {
+  from {
+    rotate: -14deg;
+    scale: 0.7;
+  }
+}
+@keyframes pr-summaries-widget-back {
+  0% {
+    z-index: 9;
+    transform: none;
+  }
+  45% {
+    z-index: 9;
+    transform: translateX(58%) rotate(6deg) scale(0.96);
+  }
+  46% {
+    z-index: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pr-summaries-widget > article {
+    animation: none !important;
+    transition: none !important;
+  }
+  .pr-summaries-widget i {
+    animation: none !important;
+  }
+}

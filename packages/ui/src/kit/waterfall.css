@@ -1,0 +1,120 @@
+.waterfall {
+  container-type: inline-size;
+  width: 100%;
+  padding: 12px 8px 8px;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  text-align: start;
+}
+.waterfall > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px 6px;
+}
+.waterfall > header > h3 {
+  font-weight: 500;
+}
+.waterfall > p {
+  padding: 4px 8px 8px;
+  color: var(--ink-2);
+}
+.waterfall li {
+  animation: waterfall-in 250ms var(--ease);
+}
+@keyframes waterfall-in {
+  from {
+    opacity: 0;
+    translate: -6px 0;
+  }
+}
+.waterfall-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 52px;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+}
+@container (max-width: 360px) {
+  .waterfall-row {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) 52px;
+    gap: 8px;
+  }
+}
+button.waterfall-row:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  background: var(--hover);
+}
+.waterfall-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.waterfall-name > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.waterfall-name > svg {
+  flex: none;
+  color: var(--ink-3);
+  transition: rotate 150ms var(--ease);
+}
+[aria-expanded="true"] > .waterfall-name > svg {
+  rotate: 90deg;
+}
+.waterfall-line {
+  position: relative;
+  height: 6px;
+}
+.waterfall-line > i {
+  position: absolute;
+  inset-block: 0;
+  border-radius: 999px;
+  background: var(--ink-3);
+  transition: width 250ms linear;
+}
+.waterfall-line > [data-status="running"] {
+  background: var(--blue);
+  animation: skeleton 900ms ease-in-out infinite alternate;
+}
+.waterfall-line > [data-status="failed"] {
+  background: var(--danger);
+}
+.waterfall-time {
+  color: var(--ink-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+.waterfall-detail {
+  padding: 4px 8px 8px;
+  font-size: 12px;
+  line-height: 18px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.waterfall-detail > div {
+  display: flex;
+  gap: 12px;
+}
+.waterfall-detail dt {
+  flex: none;
+  width: 64px;
+  color: var(--ink-2);
+}
+.waterfall-detail dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: reduce) {
+  .waterfall-line > [data-status="running"] {
+    animation: none !important;
+  }
+}

@@ -1,0 +1,154 @@
+.music {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  width: 300px;
+  height: 430px;
+  padding: 18px 20px 14px;
+  border-radius: 28px;
+}
+.music-top {
+  display: grid;
+  flex: none;
+  place-items: center;
+  height: 186px;
+  margin-inline: -20px;
+}
+/* It is larger while it plays, as a record that is taken out. */
+.music-cover {
+  animation: music-in 500ms var(--ease);
+}
+.music-cover > .cover {
+  border-radius: 14px;
+  box-shadow: 0 0 0 0.5px light-dark(#00000014, #ffffff24), 0 12px 28px -10px light-dark(#00000047, #000000a6);
+  scale: 0.86;
+  transition: scale 600ms var(--spring);
+}
+.music[data-playing] .music-cover > .cover {
+  scale: 1;
+}
+.music ol {
+  width: 100%;
+  height: 186px;
+  margin: 0;
+  padding: 0 20px;
+  overflow: hidden;
+  list-style: none;
+  mask-image: linear-gradient(transparent, #000 34px, #000 calc(100% - 56px), transparent);
+}
+.music li {
+  height: 62px;
+  translate: 0 calc(34px + var(--line) * -62px);
+  transition: translate 700ms var(--ease);
+}
+.music li > button {
+  display: block;
+  font-size: 21px;
+  font-weight: 500;
+  letter-spacing: -0.3px;
+  line-height: 25px;
+  text-wrap: balance;
+  opacity: 0.45;
+  filter: blur(calc(var(--far) * 0.7px));
+  transform-origin: 0 50%;
+  scale: 0.94;
+  transition: opacity 500ms ease-out, filter 500ms ease-out, scale 500ms var(--ease);
+}
+.music li > button[aria-current] {
+  opacity: 1;
+  scale: 1;
+}
+.music li > button:is(:hover, :focus-visible) {
+  opacity: 0.85;
+  filter: none;
+}
+.music-song {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+.music-song > p {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.music-song > p > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.music-song strong {
+  font-size: 16px;
+  line-height: 20px;
+}
+.music-song span,
+.music-times {
+  color: var(--ink-2);
+}
+.music-song > button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-inline-end: -6px;
+  border-radius: 10px;
+}
+.music-song > button:is(:hover, :focus-visible),
+.music-song > button[aria-pressed="true"] {
+  background: var(--hover);
+}
+.music > .wave {
+  margin-top: 8px;
+}
+.music-times {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.music-keys {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 22px;
+  margin-top: auto;
+}
+.music-keys > button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  transition: background-color 200ms ease-out, scale 300ms var(--spring);
+}
+.music-keys path {
+  fill: currentColor;
+}
+.music-keys > button:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.music-keys > button:active {
+  scale: 0.86;
+}
+.music > .write-line {
+  flex: none;
+  margin-top: 10px;
+}
+@keyframes music-in {
+  from {
+    opacity: 0;
+    scale: 0.8;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .music * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -1,0 +1,87 @@
+.clock-widget {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  width: 352px;
+  height: 170px;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  container-type: inline-size;
+}
+.clock-widget > li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: hidden;
+  padding: 10px 4px 0;
+  border-radius: 14px;
+  text-align: center;
+}
+/* Night is a shade darker. */
+.clock-widget > [data-night] {
+  background: var(--track);
+}
+.clock-widget > li > span {
+  overflow: hidden;
+  max-width: 100%;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.clock-widget strong {
+  font-size: min(17px, 4.7cqw);
+  font-weight: 500;
+  letter-spacing: -0.4px;
+  line-height: 24px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.clock-widget small {
+  margin-inline-start: 1px;
+  font-size: min(10px, 2.9cqw);
+  letter-spacing: 0;
+}
+/* The sun goes over them, and at night the moon. */
+.clock-widget i {
+  position: absolute;
+  bottom: calc(58px + var(--high) * 16px);
+  left: calc(14% + var(--way) * 56%);
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: #ffc21a;
+}
+.clock-widget [data-night] i {
+  background: none;
+  box-shadow: inset -3.5px -2px 0 0 light-dark(#9aa3b5, #c9d0de);
+  rotate: -20deg;
+}
+.clock-widget svg {
+  width: min(56px, 90%);
+  height: auto;
+  margin-top: auto;
+  margin-bottom: -7px;
+  transform-origin: 50% 88%;
+  animation: clock-widget-sway 2.8s ease-in-out infinite;
+}
+.clock-widget > :nth-child(even) svg {
+  animation-duration: 3.4s;
+}
+.clock-widget [data-night] svg {
+  opacity: 0.6;
+  animation-duration: 4.6s;
+}
+@keyframes clock-widget-sway {
+  50% {
+    transform: scale(1.04, 0.94);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .clock-widget * {
+    animation: none !important;
+  }
+}

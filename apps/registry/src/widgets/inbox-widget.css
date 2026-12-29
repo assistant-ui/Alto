@@ -1,0 +1,85 @@
+.inbox-widget {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  width: 352px;
+  height: 184px;
+}
+.inbox-widget-said {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  left: 56px;
+  display: grid;
+  gap: 2px;
+  padding: 11px 14px 12px;
+  border-radius: 18px 18px 18px 5px;
+  background: var(--track);
+  font-size: 14px;
+  line-height: 20px;
+  text-wrap: pretty;
+  transform-origin: 0 100%;
+  animation: inbox-widget-says 450ms 260ms var(--spring) backwards;
+}
+.inbox-widget-said > small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inbox-widget-who {
+  position: absolute;
+  bottom: -10px;
+  left: 8px;
+  animation: inbox-widget-comes 600ms var(--spring);
+}
+.inbox-widget-who > svg {
+  display: block;
+  transform-origin: 50% 88%;
+  animation: inbox-widget-hop 2.6s 1.2s ease-in-out infinite;
+}
+.inbox-widget .write-line {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  left: 100px;
+}
+.inbox-widget-none {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  height: 184px;
+  color: var(--ink-2);
+}
+@keyframes inbox-widget-comes {
+  from {
+    translate: -100px 0;
+    rotate: -12deg;
+  }
+}
+@keyframes inbox-widget-says {
+  from {
+    opacity: 0;
+    scale: 0.8;
+  }
+}
+@keyframes inbox-widget-hop {
+  0%,
+  60%,
+  100% {
+    transform: none;
+  }
+  66% {
+    transform: scale(1.06, 0.9);
+  }
+  76% {
+    transform: translateY(-9px) scale(0.97, 1.05);
+  }
+  86% {
+    transform: scale(1.05, 0.93);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .inbox-widget * {
+    animation: none !important;
+  }
+}

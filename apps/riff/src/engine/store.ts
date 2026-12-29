@@ -1,74 +1,73 @@
-// One recording = one appOS live file. Its whole state (transcript, map,
+// One recording = one Alto live file. Its whole state (transcript, map,
 // agent runs) is kept in the file's LiveWorker on the person's host (backend/index.ts), or, for a file on this device
 // (signed out), as one record in this origin's IndexedDB, keyed by the live file's id. That storage is only a cache
-// (Safari wipes it at every quit): a file on this device moves to the person's host as soon as one takes it, and its
-// record moves into the file (openFile). The Session (session.ts) runs here in the page: it mutates the state in place, so the state sits
-// behind a proxy that marks it dirty; the page re-renders from snapshots,
-// and the record is saved a moment after each change.
+// (Safari wipes it at every quit): a file on this
+// device moves to the person's host as soon as one takes it, and its record moves into the file (openFile). The Session
+// (session.ts) runs here in the page: it mutates the state in place, so the state sits behind a proxy that marks it
+// dirty; the page re-renders from snapshots, and the record is saved a moment after each change.
 //
 // One tab runs a recording: it holds the recording's Web Lock, runs the updater and saves. Another tab of the same
 // recording shows it read-only, follows the running tab's saves, and takes over once that tab closes. The lock is this
 // browser's: another device or editor runs the recording too. A save names the revision it was made from, the file
-// refuses it once another save landed since, and the page then shows the newer copy, never overwrites it (useRecording).
+// refuses it once another save landed since, and the page then shows the newer copy, never overwrites it, with the lines
+// this page heard since added on top (useRecording). A save that fails otherwise shows, and is tried again while it may
+// still go through.
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { appos, CloudError, type LiveFile, type LiveWorker } from "@assistant-ui/appos";
-import { assemble, batches, diff, fromItems, type Items, toItems } from "./file-state";
-import type { SessionState } from "@shared/protocol";
+import { deviceDb } from "alto-ui/device-db";
+import { isRetryable } from "alto-ui/retry";
+import { alto, CloudError, type LiveFile, type LiveWorker } from "@alto-os/sdk";
+import { assemble, batches, diff, fromItems, type Items, toItems } from "../../shared/file-state";
+import type { Segment, SessionState, Utterance } from "@shared/protocol";
 import { restoreSessionState, Session } from "./session.ts";
 
-const DB = "riff";
-const STORE = "recordings";
+const tx = deviceDb("riff", "recordings");
 const SAVE_MS = 500;
 /** A file on a host is saved less often: each save goes over the network. */
 const HOST_SAVE_MS = 2000;
 const RENDER_MS = 50;
+/** What is said is kept on this device this soon (Heard). */
+const HEARD_MS = 30;
+/** A save that failed but may go through later (the host or network is down) is tried again after this, doubling, */
+const RETRY_MS = 2000;
+/** up to this; it never gives up while the page is open. */
+const MAX_RETRY_MS = 60_000;
 
 type RecordingRecord = { id: string; createdAt: number; state: SessionState };
+/** Why the last save didn't go through, and whether Riff tries it again on its own. */
+export type SaveError = { message: string; retrying: boolean };
 
 /** The running tab says "saved" here after each save, so a read-only tab of the same recording can follow it. */
 const saves = new BroadcastChannel("riff-saves");
-
-let dbPromise: Promise<IDBDatabase> | undefined;
-/** The database once open, so a write can start in the same task (a closing frame runs no later one). */
-let opened: IDBDatabase | undefined;
-function db() {
-  dbPromise ??= new Promise((resolve, reject) => {
-    const open = indexedDB.open(DB, 1);
-    open.onupgradeneeded = () => open.result.createObjectStore(STORE, { keyPath: "id" });
-    open.onsuccess = () => resolve((opened = open.result));
-    open.onerror = () => reject(open.error);
-  });
-  return dbPromise;
-}
-
-/** Settles once the transaction has committed (or failed): a write that succeeded but didn't commit isn't saved. */
-function run<T>(d: IDBDatabase, mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const t = d.transaction(STORE, mode);
-    const r = fn(t.objectStore(STORE));
-    t.oncomplete = () => resolve(r.result);
-    t.onabort = () => reject(t.error ?? new DOMException("The save was aborted.", "AbortError"));
-    // Commit now, not when the task ends: the frame may be gone by then (a tab closed right after an edit).
-    t.commit?.();
-  });
-}
-
-function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  return opened ? run(opened, mode, fn) : db().then((d) => run(d, mode, fn));
-}
 
 /** Where a recording's record is kept: this origin's IndexedDB, or its file's LiveWorker. */
 interface Kept {
   load(): Promise<RecordingRecord | undefined>;
   save(rec: RecordingRecord): Promise<void>;
+  /** What names it among the words kept here (Heard): a file on a host by its LiveWorker, as another file may get its id here once it is deleted. */
+  heard: string;
 }
 
 function deviceKept(id: string): Kept {
   return {
+    heard: id,
     load: async () => (await tx("readonly", (s) => s.get(id))) as RecordingRecord | undefined,
     save: async (rec) => void (await tx("readwrite", (s) => s.put(rec))),
   };
 }
+
+/**
+ * What this page heard that its file may not have yet, the words still being spoken too: on this device from the moment
+ * it is said, until a save has them. A tab that closed, a crash or a lost connection then loses the last moment at most:
+ * the next page that runs the recording here adds it (Recording.recover).
+ */
+type Heard = { id: string; lines: Segment[]; partial: Utterance | null };
+/**
+ * Whether words that were still being spoken are in one of `lines` by now: one that was being said as they began (timed by
+ * its words, so not to the moment). One begun after them is another sentence.
+ */
+const finished = ({ start }: Utterance, lines: readonly Utterance[]) => lines.some((line) => line.start === start || (line.start <= start + 1 && line.end > start));
+const heardId = (name: string) => `heard:${name}`;
+const loadHeard = (name: string) => tx("readonly", (s) => s.get(heardId(name))).catch(() => undefined) as Promise<Heard | undefined>;
 
 /** A save the file refused, or that failed, while the file has a newer copy than the one the save was made from. */
 class NewerCopy extends Error {
@@ -84,6 +83,7 @@ function fileKept(id: string, worker: LiveWorker): Kept {
   let rev = 0;
   let saving = Promise.resolve();
   return {
+    heard: worker.id,
     async load() {
       // A save already on its way was made from the copy before this one, so it goes (or is refused) first.
       await saving.catch(() => {});
@@ -138,7 +138,7 @@ function fileKept(id: string, worker: LiveWorker): Kept {
 }
 
 /**
- * This frame's file: its live file id, and where its recording is kept. appOS moves a file on this device to the
+ * This frame's file: its live file id, and where its recording is kept. Alto moves a file on this device to the
  * person's host as soon as one takes it (signed in), and the record this origin kept for it goes into the file, then
  * leaves here; a file that has a recording already keeps its own, and the record here stays. Signed out, it stays here.
  */
@@ -148,25 +148,73 @@ export const openFile = () =>
     const file = await currentFile();
     const { actor } = file;
     if (!actor) return { id: file.id, kept: deviceKept(file.id) };
-    const worker = await appos.liveWorkers.open(actor);
+    const worker = await alto.liveWorkers.open(actor);
     const kept = fileKept(file.id, worker);
-    const here = await deviceKept(file.id).load().catch(() => undefined);
-    if (here) {
-      try {
-        if (!(await kept.load())) await kept.save(here);
-        // In the file now (or the file has its own): this device's copy goes only once it's in.
-        const there = await kept.load();
-        if (there && !diff(toItems(there.state), toItems(here.state)).length) await tx("readwrite", (s) => s.delete(file.id));
-      } catch (e) {
-        console.error("[riff] couldn't move this device's recording into the file; it stays here:", e);
-      }
-    }
+    await moveIn(file.id, kept);
     return { id: file.id, kept, worker };
   })());
 
-/** Deletes the data of recordings the user deleted in appOS (they share this origin). */
-appos.onLiveFileRemoved(async (ids) => {
-  for (const id of ids) await tx("readwrite", (s) => s.delete(id)).catch(() => {});
+/** Moves the recording this device kept for file `id` into the file (`kept`), as openFile says. */
+async function moveIn(id: string, kept: Kept) {
+  // Again when another tab, open since before the file had a host, said more meanwhile.
+  for (let tries = 0; tries < 5; tries++) {
+    const here = await deviceKept(id).load().catch(() => undefined);
+    if (!here) return;
+    let own = false;
+    try {
+      let there = await kept.load();
+      own = !!there;
+      if (!there) {
+        await kept.save(here);
+        there = await kept.load();
+      }
+      if (!there) return;
+      // Another recording than this one: the file keeps its own, and this one stays here.
+      if (there.createdAt !== here.createdAt && diff(toItems(there.state), toItems(here.state)).length) return;
+      const ids = new Set(there.state.transcript.map((line) => line.id));
+      if (await leave(id, here, here.state.transcript.filter((line) => !ids.has(line.id)), kept.heard, there.state.subjectsText === here.state.subjectsText)) return;
+    } catch (e) {
+      console.error("[riff] couldn't move this device's recording into the file; it stays here:", e);
+      // Opened empty, the next words would be the file's own recording, and this one could never go in.
+      if (!own) throw e;
+      return;
+    }
+  }
+}
+
+/**
+ * Takes the recording of file `id` out of this device, if it is still `here`; whether it was. What the file lacks of it
+ * (`lines`), and what was heard for it and not saved, waits under the file's own name (`to`) for the page that runs it.
+ * Not `whole`: the file's map is another one, so the recording stays here too, with its own.
+ */
+async function leave(id: string, here: RecordingRecord, lines: Segment[], to: string, whole: boolean): Promise<boolean> {
+  let same = false;
+  await tx("readwrite", (s) => {
+    const now = s.get(id);
+    const old = s.get(heardId(id));
+    const had = s.get(heardId(to));
+    // The last of the three to answer.
+    had.onsuccess = () => {
+      same = JSON.stringify(now.result) === JSON.stringify(here);
+      if (!same) return;
+      if (whole) s.delete(id);
+      s.delete(heardId(id));
+      const [before, since] = [old.result, had.result] as (Heard | undefined)[];
+      const all = [...lines, ...(before?.lines ?? []), ...(since?.lines ?? [])];
+      // Whoever recorded here may still be talking: their sentence stays unfinished (recover). The one that waited is a line
+      // of its own, unless it is the same sentence, heard earlier.
+      const [talking, waited] = [before?.partial, since?.partial];
+      if (talking && waited && !finished(waited, [...here.state.transcript, ...all, talking])) all.push({ ...waited, id: crypto.randomUUID() });
+      const heard: Heard = { id: heardId(to), lines: [...new Map(all.map((line) => [line.id, line])).values()], partial: talking ?? waited ?? null };
+      if (heard.lines.length || heard.partial) s.put(heard);
+    };
+  });
+  return same;
+}
+
+/** Deletes the data of recordings the user deleted in Alto (they share this origin). */
+alto.onLiveFileRemoved(async (ids) => {
+  for (const id of ids) for (const key of [id, heardId(id)]) await tx("readwrite", (s) => s.delete(key)).catch(() => {});
 });
 
 /** Wraps `target` so every write anywhere inside it calls `onWrite`. */
@@ -211,10 +259,24 @@ export class Recording {
   private stale = false;
   /** Called once the file turns out to have a newer copy (useRecording shows that copy instead). */
   onNewerCopy = () => {};
+  /** This is the newer copy another device or editor saved, shown in place of this page's older one. */
+  replacedOlder = false;
+  /** The last save failed, and no save has gone through since: the page says so. */
+  saveError: SaveError | null = null;
+  /** A save is on its way; `again`: what changed since goes with the next. */
+  private saving = false;
+  private again = false;
+  /** How many of the lines the last save had. */
+  private savedLines: number;
+  private heardTimer: ReturnType<typeof setTimeout> | undefined;
+  /** What of it is on this device now (Heard), as JSON. */
+  private heard = "";
+  /** Saves that failed in a row, for the wait before the next try. */
+  private failures = 0;
 
   /**
-   * `readOnly`: another tab runs this recording. This one never runs the updater or saves, and shows what the running
-   * tab saves (follow).
+   * `readOnly`: another tab runs this recording, or the person only views it. This one never runs the updater or saves,
+   * and shows what the running tab saves (follow).
    */
   constructor(
     readonly id: string,
@@ -226,6 +288,7 @@ export class Recording {
   ) {
     const raw = restoreSessionState(restored, readOnly);
     this.snapshot = plain(raw);
+    this.savedLines = raw.transcript.length;
     this.state = watch(raw, () => this.changed());
     this.session = new Session(this.state, {
       setAlarm: (at) => {
@@ -236,6 +299,32 @@ export class Recording {
     });
     // Segments may have arrived just before the page closed.
     this.session.schedule();
+  }
+
+  /**
+   * Takes this page's older copy's transcript lines this newer copy lacks (heard since the older one last saved, and
+   * refused with it), and saves them on top of the newer copy. Lines are only ever appended, so this loses nothing.
+   */
+  takeOver(older: Recording) {
+    const ids = new Set(this.state.transcript.map((line) => line.id));
+    this.session.addLines(plain(older.state.transcript).filter((line) => !ids.has(line.id)));
+    this.replacedOlder = true;
+    return this;
+  }
+
+  /** Adds what a page before this one heard and didn't save. Words that were still being spoken become a line. */
+  recover(heard: Heard | undefined) {
+    if (!heard) return this;
+    // It is on this device, so it goes from here once the file has it.
+    this.heard = JSON.stringify(heard);
+    const had = this.state.transcript;
+    const ids = new Set(had.map((line) => line.id));
+    const lines: Utterance[] = heard.lines.filter((line) => !ids.has(line.id));
+    const { partial } = heard;
+    if (partial && !finished(partial, [...had, ...heard.lines])) lines.push(partial);
+    this.session.addLines(lines);
+    this.keepHeard();
+    return this;
   }
 
   /** A read-only tab: shows the state the running tab saved. */
@@ -250,24 +339,74 @@ export class Recording {
       this.snapshot = plain(this.state);
       this.listeners.forEach((fn) => fn());
     }, RENDER_MS);
-    clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(() => void this.save(), this.saveMs);
+    this.heardTimer ??= setTimeout(() => this.keepHeard(), HEARD_MS);
+    // From the first change, not the last: while somebody talks, there is no last.
+    this.saveSoon();
   }
 
+  /** After a failure, longer each time. */
+  private saveSoon() {
+    this.saveTimer ??= setTimeout(() => void this.save(), this.failures ? Math.min(MAX_RETRY_MS, RETRY_MS * 2 ** (this.failures - 1)) : this.saveMs);
+  }
+
+  private keepHeard() {
+    clearTimeout(this.heardTimer);
+    this.heardTimer = undefined;
+    if (this.readOnly) return;
+    const lines = plain(this.state.transcript.slice(this.savedLines));
+    const partial = plain(this.state.partial);
+    const heard: Heard | undefined = lines.length || partial ? { id: heardId(this.kept.heard), lines, partial } : undefined;
+    const now = heard ? JSON.stringify(heard) : "";
+    if (now === this.heard) return;
+    this.heard = now;
+    // Where it can't be kept, the save alone counts, as its failure does.
+    const kept = heard ? tx("readwrite", (s) => s.put(heard)) : tx("readwrite", (s) => s.delete(heardId(this.kept.heard)));
+    void kept.catch(() => (this.heard = "?"));
+  }
+
+  /** Never rejects: a failed save shows as `saveError`, and one that may go through later is tried again. */
   async save() {
     clearTimeout(this.saveTimer);
+    this.saveTimer = undefined;
+    this.keepHeard();
     if (this.readOnly || this.stale) return;
+    if (this.saving) return void (this.again = true);
+    this.saving = true;
+    this.again = false;
+    // Words still being spoken are only on this device: nobody reads them from the file.
+    const state = { ...plain(this.state), partial: null };
     try {
-      await this.kept.save({ id: this.id, createdAt: this.createdAt, state: plain(this.state) });
+      await this.kept.save({ id: this.id, createdAt: this.createdAt, state });
     } catch (e) {
-      if (!(e instanceof NewerCopy)) throw e;
-      if (!this.stale) {
-        this.stale = true;
-        this.onNewerCopy();
+      if (e instanceof NewerCopy) {
+        if (!this.stale) {
+          this.stale = true;
+          this.onNewerCopy();
+        }
+        return;
       }
+      console.error("[riff] couldn't save the recording:", e);
+      // A refusal comes back the same every time: it waits for the next change instead.
+      const retrying = isRetryable(e);
+      this.failures++;
+      if (retrying || this.again) this.saveSoon();
+      this.setSaveError({ message: e instanceof Error ? e.message : String(e), retrying });
       return;
+    } finally {
+      this.saving = false;
     }
+    this.failures = 0;
+    this.savedLines = state.transcript.length;
+    this.keepHeard();
+    if (this.again) this.saveSoon();
+    this.setSaveError(null);
     saves.postMessage(this.id);
+  }
+
+  private setSaveError(error: SaveError | null) {
+    if (!error && !this.saveError) return;
+    this.saveError = error;
+    this.listeners.forEach((fn) => fn());
   }
 
   subscribe = (fn: () => void) => {
@@ -289,23 +428,24 @@ async function openRecording(readOnly: boolean): Promise<Recording> {
   return new Recording(id, rec?.createdAt ?? Date.now(), rec?.state, readOnly, kept, worker ? HOST_SAVE_MS : SAVE_MS);
 }
 
-/** This frame's file in appOS, or "dev" when Riff runs on its own (pnpm dev). */
+/** This frame's file in Alto, or "dev" when Riff runs on its own (pnpm dev). */
 async function currentFile(): Promise<Pick<LiveFile, "id"> & Partial<Pick<LiveFile, "kind" | "actor">>> {
   const of = (file: LiveFile | undefined) => ({ id: file?.id ?? "primary", ...(file && { kind: file.kind }), ...(file?.actor && { actor: file.actor }) });
   try {
-    return of(await appos.liveFile());
+    return of(await alto.liveFile());
   } catch (e) {
     if (e instanceof CloudError && e.code === "no-shell") return { id: "dev" };
-    // A lookup that failed inside appOS is asked again; another failure shows, never another file's recording.
-    return of(await appos.liveFile());
+    // A lookup that failed inside Alto is asked again; another failure shows, never another file's recording.
+    return of(await alto.liveFile());
   }
 }
 
 /**
  * The recording this frame shows, once loaded. The tab holding the recording's Web Lock runs it; any other tab gets
  * it read-only, follows the running tab's saves, and runs it itself once the lock comes free (that tab closed).
+ * `writer`: whether the person may change it. A viewer's tab only ever reads it, and opens it again if that changes.
  */
-export function useRecording(): Recording | "failed" | undefined {
+export function useRecording(writer: boolean): Recording | "failed" | undefined {
   const [rec, setRec] = useState<Recording | "failed">();
   useEffect(() => {
     let live = true;
@@ -315,8 +455,9 @@ export function useRecording(): Recording | "failed" | undefined {
       opened?.dispose();
       opened = r;
       // Another device or editor saved since this copy was read: show theirs (listening goes on into it).
+      // Read at the swap, so the lines heard while the newer copy loaded come along too.
       r.onNewerCopy = () =>
-        void openRecording(false).then(show, (e: unknown) => {
+        void openRecording(false).then((newer) => show(newer.takeOver(r)), (e: unknown) => {
           console.error("[riff] couldn't read the newer copy of the recording:", e);
           if (live) setRec("failed");
         });
@@ -333,10 +474,17 @@ export function useRecording(): Recording | "failed" | undefined {
     const run = async () => {
       const held = new Promise<void>((resolve) => (release = resolve));
       if (!live) return;
-      show(await openRecording(false));
+      const { id, kept, worker } = await openFile();
+      // The tab that ran it until now may be from before the file had a host.
+      if (worker) await moveIn(id, kept);
+      const [mine, heard] = await Promise.all([openRecording(false), loadHeard(kept.heard)]);
+      show(mine.recover(heard));
       return held;
     };
     void openFile().then(async ({ id }) => {
+      // A viewer never runs the recording (it can't save, so the updater would only spend their AI on the sharer's
+      // text), so it takes no lock. `writer` follows their role while the page is open, where the worker's roles don't.
+      if (!writer) return show(await openRecording(true));
       // Without Web Locks (an old browser), every tab runs the recording, as before.
       if (!navigator.locks) return void run();
       const name = `riff:${id}`;
@@ -350,15 +498,21 @@ export function useRecording(): Recording | "failed" | undefined {
       if (live && !opened) setRec("failed");
     });
     const flush = () => void opened?.save();
+    // The network or the page coming back tries a failed save again at once.
+    const resave = () => document.visibilityState === "visible" && opened?.saveError?.retrying && flush();
     window.addEventListener("pagehide", flush);
+    window.addEventListener("online", resave);
+    document.addEventListener("visibilitychange", resave);
     return () => {
       live = false;
       saves.removeEventListener("message", follow);
       window.removeEventListener("pagehide", flush);
+      window.removeEventListener("online", resave);
+      document.removeEventListener("visibilitychange", resave);
       opened?.dispose();
       release();
     };
-  }, []);
+  }, [writer]);
   return rec;
 }
 

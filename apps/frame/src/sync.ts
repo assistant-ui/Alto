@@ -1,5 +1,6 @@
 // A shared file's sync, as plain functions: what the page keeps between its Editor, which knows nothing of the wire,
-// and the file's Statewire host (backend/src/host.ts). SharedFile.tsx wires them to useStatewire.
+// and the file's Statewire host (backend/src/host.ts). shared-file.tsx wires them to useStatewire.
+import { MOVING } from "alto-ui/move-in";
 import type { Statewire } from "statewire";
 import type { Commands, Presence, State } from "../backend/src/host";
 import { apply, emptyDoc, transact, treeError, type Vec } from "./model";
@@ -7,9 +8,11 @@ import { apply, emptyDoc, transact, treeError, type Vec } from "./model";
 /**
  * Statewire's optimistic reducer: the file's nodes as the server has them, with each of this page's batches it hasn't
  * answered yet run on top, in order, through the same transact() the server runs. Statewire runs it again on every new
- * server state, and drops a batch once the server applied or refused it, so a refused one simply goes.
+ * server state, and drops a batch once the server applied or refused it, so a refused one simply goes. Not what a move
+ * sends (`sent`, alto-ui/move-in MOVING): that is in the design once the file says so.
  */
-export function optimistic(draft: State, command: Statewire.Command<Commands>) {
+export function optimistic(draft: State, command: Statewire.Command<Commands>, sent: { localMeta: unknown }) {
+  if (sent.localMeta === MOVING) return;
   if (command.method !== "apply") return;
   // A batch that breaks the tree is one the server refuses: it never shows, and transact() never walks a cycle.
   if (treeError(apply({ ...emptyDoc(), nodes: draft.nodes }, command.params[0]).doc.nodes)) return;

@@ -1,0 +1,131 @@
+.app-of-the-day {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  width: 300px;
+  height: 332px;
+  border-radius: 24px;
+  animation: app-of-the-day-in 500ms ease-out;
+}
+.app-of-the-day .app-of-the-day-art {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+}
+.app-of-the-day-art > img {
+  position: absolute;
+  top: 30px;
+  left: calc(50% - 66px);
+  width: 132px;
+  height: 132px;
+  filter: drop-shadow(0 14px 18px #00000024);
+  animation: app-of-the-day-float 6s ease-in-out infinite, app-of-the-day-lands 700ms var(--spring) backwards;
+}
+/* The same one, further off and out of focus. */
+.app-of-the-day-art > img:not(:first-child) {
+  width: 62px;
+  height: 62px;
+  opacity: 0.4;
+  filter: blur(3px);
+}
+.app-of-the-day-art > img:nth-child(2) {
+  top: 22px;
+  left: 14px;
+  rotate: -18deg;
+  animation-delay: -2s, 120ms;
+}
+.app-of-the-day-art > img:nth-child(3) {
+  top: 128px;
+  left: calc(100% - 66px);
+  rotate: 16deg;
+  animation-delay: -3.4s, 180ms;
+}
+.app-of-the-day-art > img:nth-child(4) {
+  top: 10px;
+  left: calc(100% - 72px);
+  width: 40px;
+  height: 40px;
+  rotate: 8deg;
+  filter: blur(5px);
+  animation-delay: -5s, 240ms;
+}
+.app-of-the-day-art:hover > img:first-child {
+  scale: 1.05;
+}
+.app-of-the-day-art > img:first-child {
+  transition: scale 500ms var(--spring);
+}
+.app-of-the-day > p {
+  position: absolute;
+  inset: auto 20px 72px;
+  display: grid;
+  gap: 2px;
+  pointer-events: none;
+}
+.app-of-the-day > p > span {
+  color: var(--ink-2);
+}
+.app-of-the-day > p > strong {
+  font-size: 25px;
+  letter-spacing: -0.7px;
+  line-height: 29px;
+  text-wrap: balance;
+}
+.app-of-the-day > .app-of-the-day-foot {
+  position: absolute;
+  inset: auto 12px 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 48px;
+  padding: 0 8px;
+}
+.app-of-the-day > .app-of-the-day-foot > span {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.app-of-the-day > .app-of-the-day-foot > span > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-of-the-day > .app-of-the-day-foot > button {
+  height: 28px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--track);
+  color: var(--blue);
+  font-weight: 500;
+  transition: scale 300ms var(--spring);
+}
+.app-of-the-day > .app-of-the-day-foot > button:is(:hover, :focus-visible) {
+  scale: 1.06;
+}
+.app-of-the-day > .app-of-the-day-foot > button:active {
+  scale: 0.94;
+}
+@keyframes app-of-the-day-float {
+  50% {
+    transform: translateY(-9px) rotate(2deg);
+  }
+}
+@keyframes app-of-the-day-lands {
+  from {
+    opacity: 0;
+    scale: 0.5;
+    translate: 0 40px;
+  }
+}
+@keyframes app-of-the-day-in {
+  from {
+    opacity: 0.4;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-of-the-day,
+  .app-of-the-day * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

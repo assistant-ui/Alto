@@ -6,19 +6,26 @@
   "id": "did:web:appos.assistant-ui.workers.dev:apps:mail",
   "verificationMethod": [
     {
-      "id": "did:web:appos.assistant-ui.workers.dev:apps:mail#appos",
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:mail#alto",
       "type": "Multikey",
       "controller": "did:web:appos.assistant-ui.workers.dev:apps:mail",
       "publicKeyMultibase": "z6MkrmGi4iEX53JixEnZiUsbyzkZmVGmWjpmBcGJd4FAJ8AF"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:mail#mint",
+      "type": "Multikey",
+      "controller": "did:web:appos.assistant-ui.workers.dev:apps:mail",
+      "publicKeyMultibase": "z6Mkrd9kheydnm5bYcKEfMm1pgN4UN6CxCfXDuhyJD7Q9ujj"
     }
   ],
   "assertionMethod": [
-    "did:web:appos.assistant-ui.workers.dev:apps:mail#appos"
+    "did:web:appos.assistant-ui.workers.dev:apps:mail#alto",
+    "did:web:appos.assistant-ui.workers.dev:apps:mail#mint"
   ],
   "service": [
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:mail#updates",
-      "type": "AppOSUpdates",
+      "type": "AltoUpdates",
       "serviceEndpoint": "https://appos.assistant-ui.workers.dev/apps/mail/updates.json",
       "minimumBuild": 31
     }

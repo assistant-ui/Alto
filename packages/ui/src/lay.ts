@@ -1,0 +1,200 @@
+// Two people's changes to one text, in one text (a dump, a sticky, a note on a board): what each of them wrote stays.
+// What becomes of the words both changed is decided here alone (lay). And how a field shows it while somebody types in it.
+import { holds, rebase, stretch } from "./rebase";
+
+/**
+ * `mine`, changed from `base`, over the file as it is now (`theirs`): both changes (alto-ui/rebase). Where both changed
+ * the same words theirs stay, and the lines written in `mine` go below, so nobody's words go. `move` takes an offset
+ * in `mine` to the new text, for the caret. `line`: a text of one line (a table's cell): what two wrote in an empty one
+ * stands side by side, `mine` first, as the file has it (lay-blocks' bothCells). `later`: of two alike, `mine` is the one
+ * that came to the file later, and stands below (above, in one line): its page knows, once the file has answered the first
+ * words from there. That answer is `below`: `mine` were the first words of their writer, and somebody else's stood there.
+ */
+export function lay(base: string, mine: string, theirs: string, line = false, later = line): { text: string; move: (offset: number) => number; below?: true } {
+  if (beganTwice(base, mine, theirs, line)) return line ? { text: `${mine} ${theirs}`, move: (i) => i } : { text: `${theirs.trimEnd()}\n\n${mine}`, move: (i) => theirs.trimEnd().length + 2 + i, below: true };
+  const [there, here] = mine === theirs ? [-1, -1] : [standsAt(base, theirs, line, !later), standsAt(base, mine, line, !line)];
+  if (there >= 0) {
+    const [above, after] = [theirs.slice(0, there), theirs.slice(there + base.length)];
+    // All of it taken out: the blank lines around it go too.
+    if (!mine.trim() && !line && above.trim() && after.trim()) return { text: `${above.trimEnd()}\n\n${after.trimStart()}`, move: () => above.trimEnd().length };
+    return { text: above + mine + after, move: (i) => there + i };
+  }
+  // The other way round: what `mine` was put beside is what they changed.
+  if (here >= 0) {
+    const end = here + base.length;
+    return { text: mine.slice(0, here) + theirs + mine.slice(end), move: (i) => (i <= here ? i : i >= end ? i + theirs.length - base.length : here + carried(base, theirs, i - here)) };
+  }
+  const both = rebase(base, mine, theirs);
+  const { from, to, toB } = stretch(base, mine);
+  // In what is being typed the caret stays there; anywhere else it stays with the words around it.
+  if (!both.lost) return { text: both.text, move: (i) => ((to > from || toB > from) && i >= from && i <= toB ? both.move(i) : carried(mine, both.text, i)) };
+  if (!mine.slice(from, toB).trim()) return { text: theirs, move: (i) => Math.min(i, theirs.length) };
+  const [start, end] = lines(mine, from, toB);
+  const text = below(theirs, mine.slice(start, end));
+  return { text, move: (i) => (text === theirs ? Math.min(i, text.length) : text.length - Math.min(end - start, Math.max(0, end - i))) };
+}
+
+/**
+ * The same where a change may be laid over a text that has it already: a board kept in one browser lays its last ones again
+ * (shared-kept), so does a draft's queue (begun, since), and an Undo pressed by two brings one text back. There, words begun in an empty text and found in this one
+ * are the same words, not somebody else's like them.
+ */
+export const layAgain = (base: string, mine: string, theirs: string): string => (!base.trim() && has(theirs, mine) ? theirs : lay(base, mine, theirs).text);
+
+/**
+ * Whether two who had nothing there both wrote something: two texts, not one, also where they are alike so far ("no" and
+ * "not now"). In one line (`line`), where every key is sent, more than a letter alike is one text: it was put in whole.
+ */
+export const beganTwice = (was: string, mine: string, there: string, line = false): boolean => !was.trim() && !!mine.trim() && !!there.trim() && (!line || mine !== there || mine.trim().length === 1);
+
+/**
+ * Where all of `was` stands in `now` still, as lines of its own ("A" in "Alice\n\nA", not in "Alice"), or in one line
+ * (`line`) as words of its own; -1 where it doesn't. What is changed from it changes there, not where its letters happen
+ * to come in somebody else's. The last such place, or the `first`.
+ */
+export function standsAt(was: string, now: string, line = false, first = false): number {
+  if (!was.trim()) return -1;
+  const ends = (c: string | undefined) => c === undefined || (line ? !c.trim() : c === "\n");
+  const next = (i: number) => (first ? now.indexOf(was, i + 1) : i ? now.lastIndexOf(was, i - 1) : -1);
+  for (let i = first ? now.indexOf(was) : now.lastIndexOf(was); i >= 0; i = next(i)) if (ends(now[i - 1]) && ends(now[i + was.length])) return i;
+  return -1;
+}
+
+/** From where to where the whole lines go that hold a stretch of `text`, so they can be read. */
+const lines = (text: string, from: number, to: number): [number, number] => {
+  const end = text.indexOf("\n", to);
+  return [text.lastIndexOf("\n", from - 1) + 1, end < 0 ? text.length : end];
+};
+
+/**
+ * What a field shows once the file answered: `sent`, changed from `base`, is in `theirs`, and `mine` is what was typed on
+ * from it since. Where the file put the lines sent below somebody else's, the typing goes on in them there: laid like any
+ * change, it would go where they stood before, into the other's words.
+ */
+export function layOn(base: string, sent: string, mine: string, theirs: string): ReturnType<typeof lay> {
+  const was = stretch(base, sent);
+  const [start, end] = lines(sent, was.from, was.toB);
+  const [typed, put] = [stretch(sent, mine), sent.slice(start, end)];
+  // Theirs may end in the same lines by itself: then nothing was put below (below).
+  const itself = end < sent.length && sent.endsWith(`\n\n${put}`);
+  if (theirs === sent || itself || !put.trim() || !theirs.endsWith(`\n\n${put}`) || (mine !== sent && (typed.from < start || typed.to > end))) return lay(sent, mine, theirs);
+  const at = theirs.length - put.length;
+  return { text: theirs.slice(0, at) + mine.slice(start, end + mine.length - sent.length), move: (i) => (i < start ? carried(sent, theirs, i) : at + Math.min(i, end + mine.length - sent.length) - start) };
+}
+
+/** Its lines, without the spaces that end them and the blank ones around it. */
+const linesOf = (text: string) => `\n${text.split("\n").map((line) => line.trimEnd()).join("\n").replace(/^\n+|\n+$/g, "")}\n`;
+
+/** Whether `own` has `text` already, as lines of its own: "no" isn't in "I know". */
+const has = (own: string, text: string) => linesOf(own).includes(linesOf(text));
+
+/** Whether the file has a save. "below": they were the first words of their writer in an empty text, and somebody else's stood there by then, above them (lay). */
+export type Kept = boolean | "below";
+/** A save on its way: the words sent, and the file's they were changed from. */
+export type Save = { from: string; text: string; n: number; before: Save[] };
+/** The last of `saves`, which nobody answered, that `file` has (alto-ui/rebase's holds), so it isn't laid in twice. */
+const lastIn = (saves: readonly Save[], file: string) => saves.filter((save) => holds(save.from, save.text, file)).at(-1);
+
+/**
+ * What the words in a field were changed from, while its saves go out and are answered, fail, or are never answered: a
+ * save that failed may have reached the file all the same, which only shows in the file's next words. All there is to know
+ * of a save on its way is here. One field, one Base.
+ */
+export class Base {
+  #from: string;
+  /** The saves that failed since the file was heard, and that it didn't have then: one may still show in its next words. */
+  #unsure: Save[] = [];
+  #n = 0;
+  /** The first words in an empty text, while the file hasn't answered them. */
+  #first?: Save;
+  /** The file put them below somebody else's, which the field hasn't heard yet. */
+  #below = false;
+
+  constructor(file: string) {
+    this.#from = file;
+  }
+
+  /** The file's words the field's are changed from now, or those last sent. */
+  get from(): string {
+    return this.#from;
+  }
+
+  /**
+   * Whether the first words here aren't answered: until then nobody knows if somebody else's stand above them, maybe alike,
+   * so nothing is heard and no other save goes.
+   */
+  get begins(): boolean {
+    return !!this.#first;
+  }
+
+  /** The file says `file`: answers what the field's words were changed from, to lay the two together, and lay's `later`. */
+  heard(file: string): { from: string; later: boolean } {
+    const there = lastIn(this.#unsure, file);
+    const heard = { from: there?.text ?? this.#from, later: this.#below };
+    // One that isn't there may still show, with what somebody else wrote since around it.
+    this.#unsure = there ? [] : this.#unsure.map((save) => ({ ...save, from: file, text: lay(save.from, save.text, file).text }));
+    this.#below = false;
+    this.#from = file;
+    return heard;
+  }
+
+  /** The field's words go out. */
+  sent(text: string): Save {
+    // What failed before is in these words too: once they are in the file, that says nothing of the earlier save.
+    const save = { from: this.#from, text, n: ++this.#n, before: this.#unsure };
+    this.#unsure = [];
+    this.#from = text;
+    if (!save.from.trim() && text.trim()) this.#first = save;
+    return save;
+  }
+
+  /** The file has the save, and with it whatever failed before it. */
+  kept(save: Save, how: Kept = true): void {
+    if (this.#first === save) this.#first = undefined;
+    if (how === "below") this.#below = true;
+    this.#unsure = this.#unsure.filter((other) => other.n > save.n);
+  }
+
+  /** The save failed, and the file says `file` now. Answers whether its words are to be laid into the field again: the file's were heard without them meanwhile. */
+  failed(save: Save, file: string): boolean {
+    if (this.#first === save) this.#first = undefined;
+    const { from, text, before } = save;
+    const there = lastIn([...before, save], file);
+    if (this.#from === text) {
+      this.#from = there?.text ?? from;
+      this.#unsure = there ? [] : [...before, save];
+      return false;
+    }
+    if (there === save) return false;
+    this.#unsure = [...this.#unsure, { ...save, from: this.#from, text: lay(from, text, this.#from).text }];
+    return true;
+  }
+}
+
+/** `text` below `own`, or in its place when that is blank; `own` as it is when it has it already. */
+export const below = (own: string, text: string) => (!text.trim() || has(own, text) ? own : own.trim() ? `${own.trimEnd()}\n\n${text}` : text);
+
+/** Where a caret at `at` in a text is once somebody else made it `now`: words they put in right there come after it. */
+export function carried(was: string, now: string, at: number): number {
+  const typed = rebase(was, `${was.slice(0, at)}\0${was.slice(at)}`, now);
+  return Math.min(typed.lost ? stretch(was, now).toB : typed.move(at), now.length);
+}
+
+/**
+ * Lays the file's newer text (`theirs`) over what a field shows (`mine`, changed from `from`), and puts the
+ * result and the selection into the element itself. Answers what the field shows then. Whoever calls it sets what they
+ * compare the next key with in the same step: a text the field gets only when React draws lets a key in between be
+ * read as if its writer had taken out what they never saw. React's own next draw finds the text there already.
+ * `base`: what `from` was changed from, where it is what this page sent last (layOn).
+ */
+export function layInto(field: HTMLInputElement | HTMLTextAreaElement, from: string, mine: string, theirs: string, later = false, base?: string): string {
+  const both = base === undefined ? lay(from, mine, theirs, false, later) : layOn(base, from, mine, theirs);
+  if (both.text === mine) return mine;
+  const { selectionStart, selectionEnd } = field;
+  const [start, end] = [both.move(selectionStart ?? 0), both.move(selectionEnd ?? 0)];
+  // Words picked that somebody changed are picked no more: typing would take out what isn't seen yet.
+  const picked = both.text.slice(start, end) === mine.slice(selectionStart ?? 0, selectionEnd ?? 0);
+  field.value = both.text;
+  if (document.activeElement === field) field.setSelectionRange(picked ? start : end, end);
+  return both.text;
+}

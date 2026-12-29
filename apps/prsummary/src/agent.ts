@@ -1,8 +1,8 @@
-// pr-summary's agent (its src/agent.ts) on appos.LanguageModel: Claude with one bash tool over an in-memory filesystem
+// pr-summary's agent (its src/agent.ts) on alto.LanguageModel: Claude with one bash tool over an in-memory filesystem
 // holding the PR (just-bash, in the page), and write_summary, which runs pr-summary's page checks. The model is
-// appOS's AI capability, so every call runs on the person's own Anthropic key under the app's daily spend limit, and
+// Alto's AI capability, so every call runs on the person's own Anthropic key under the app's daily spend limit, and
 // the shell caches each turn's prompt.
-import { LanguageModel, type LanguageModelTool } from "@assistant-ui/appos";
+import { LanguageModel, type LanguageModelTool } from "@alto-os/sdk";
 import type { Bash } from "just-bash";
 import { checkSummary } from "../vendor/src/check";
 import { BLOCKS_DOC } from "../vendor/src/docs";

@@ -1,14 +1,14 @@
-// Mail's LiveWorker (appos.actors.Mail): the person's home file, and the page's only door to their mail. Read-only:
+// Mail's LiveWorker (alto.actors.Mail): the person's home file, and the page's only door to their mail. Read-only:
 // nothing here sends, drafts, labels, archives, deletes or marks mail read.
 //
 // Where the mail comes from (types.ts MailSource): the person's Gmail (google.ts), signed in from this file with the
-// host's sign-in (env.appos.oauth(gmail), apps/shared/google/clients.ts): the page signs in with liveWorker.oauth(gmail),
+// host's sign-in (env.alto.oauth(gmail), apps/shared/google/clients.ts): the page signs in with liveWorker.oauth(gmail),
 // the runtime keeps the tokens sealed in this file, and this code only asks for a token. The Google OAuth client is the
 // publisher's (its secrets GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET) or the one the file's owner gave the host. Until a
 // sign-in, none: the page asks for it.
 //
 // The page's calls (RPC), the file's owner only and never an agent's CLI (caller().via): mail is shown to the person
-// in this app and goes nowhere else. status(), folders(), list(query, { limit }), message(id), forgetKept() (after a
+// in this app and goes nowhere else. status(), folders(), list(query, { limit, after }), message(id), forgetKept() (after a
 // sign-out).
 //
 // Offline first: every list and message read is kept here (sealed: shared/google/vault.ts), so the page still has
@@ -17,7 +17,6 @@
 // logs mail.
 import { DurableObject } from "cloudflare:workers";
 import { GoogleAccount, type OAuthHost } from "../../../shared/google/account";
-import { retireRelaySignIn } from "../../../shared/google/legacy";
 import { Vault } from "../../../shared/google/vault";
 import { GMAIL, GoogleSource } from "./google";
 import { MailError, type MailFolder, type MailList, type MailMessage, type MailSource } from "./types";
@@ -34,7 +33,7 @@ export interface Status {
 export type Kept<T> = T & { at: number; stale?: string };
 
 type Caller = { role?: string; via?: string; web?: boolean; signed?: boolean };
-type Appos = OAuthHost & { caller(): Caller | undefined; instance?: { className?: string; name?: string; owner?: string }; sealKey?(): Promise<string | undefined> };
+type AltoHost = OAuthHost & { caller(): Caller | undefined; instance?: { className?: string; name?: string; owner?: string }; sealKey?(): Promise<string | undefined> };
 
 const MAX_LIMIT = 50;
 const KEEP_LISTS = 40;
@@ -48,25 +47,25 @@ export class Mail extends DurableObject {
     return sql;
   })();
 
-  get #appos(): Appos | undefined {
-    return (this.env as { appos?: Appos }).appos;
+  get #alto(): AltoHost | undefined {
+    return (this.env as { alto?: AltoHost }).alto;
   }
 
   /** The person themself, in this app: not an agent's CLI, not the open web. */
   #person() {
-    const c = this.#appos?.caller();
+    const c = this.#alto?.caller();
     if (c?.role !== "owner" || c.via || c.web || c.signed) throw new MailError("forbidden", "Only this file's owner reads its mail, in the Mail app.");
   }
 
   #openVault = Vault.kept(() => {
     // Bound to this file: its instance (class, key, owner) as the platform names it.
-    const i = this.#appos?.instance;
+    const i = this.#alto?.instance;
     const file = i?.name ? `${i.className ?? "Mail"}:${i.name}:${i.owner ?? ""}` : String(this.ctx.id ?? "");
-    return Vault.forApp((this.env as Record<string, unknown>).MAIL_VAULT_KEY, this.#appos, file, "appos-mail-vault-v1");
+    return Vault.forApp((this.env as Record<string, unknown>).MAIL_VAULT_KEY, this.#alto, file, "appos-mail-vault-v1" /* a salt: sealed vaults derive from it, so it stays */);
   });
 
   #google() {
-    return new GoogleAccount(GMAIL, this.#appos);
+    return new GoogleAccount(GMAIL, this.#alto);
   }
 
   async #source(): Promise<MailSource | undefined> {
@@ -77,7 +76,7 @@ export class Mail extends DurableObject {
 
   async #needSource(): Promise<MailSource> {
     const s = await this.#source();
-    if (!s) throw new MailError("no-source", "Connect your mail first.");
+    if (!s) throw new MailError("no-source", "Sign in to Gmail first.");
     return s;
   }
 
@@ -123,12 +122,8 @@ export class Mail extends DurableObject {
 
   // ---- The page (RPC)
 
-  /** The sign-in Mail kept itself before the host's: revoked and deleted once (shared/google/legacy.ts). */
-  #retired = false;
-
   async status(): Promise<Status> {
     this.#person();
-    if (!this.#retired) this.#retired = await retireRelaySignIn(this.ctx.storage.sql, await this.#openVault()).catch(() => false);
     const source = await this.#source();
     let accounts: Status["accounts"];
     try {
@@ -145,12 +140,14 @@ export class Mail extends DurableObject {
     return (await this.#read("list", `folders:${source.kind}`, async () => ({ folders: await source.folders() }))).folders;
   }
 
-  async list(query: unknown, opts?: { limit?: unknown }): Promise<Kept<MailList>> {
+  /** One page of the list; `after` (an answer's own) is where the next one starts. */
+  async list(query: unknown, opts?: { limit?: unknown; after?: unknown }): Promise<Kept<MailList>> {
     this.#person();
     const q = typeof query === "string" ? query.trim().slice(0, 500) : "";
     const limit = Number.isInteger(opts?.limit) ? Math.min(Math.max(opts!.limit as number, 1), MAX_LIMIT) : 25;
+    const after = typeof opts?.after === "string" ? opts.after.slice(0, 500) : "";
     const source = await this.#needSource();
-    return this.#read("list", `list:${source.kind}:${limit}:${q}`, () => source.list(q, limit));
+    return this.#read("list", `list:${source.kind}:${limit}:${after}:${q}`, () => source.list(q, limit, after));
   }
 
   /** One message. A message doesn't change once read, so the kept copy answers first; `refresh` reads it again. */

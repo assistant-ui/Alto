@@ -48,8 +48,8 @@ export interface MailFolder {
 
 export interface MailList {
   messages: MailSummary[];
-  /** More match than were listed. */
-  more?: boolean;
+  /** More match than were listed: list()'s `after` for the next page. */
+  after?: string;
   /** Accounts that couldn't answer, and why. */
   skipped?: { account: string; error: string }[];
 }
@@ -58,8 +58,8 @@ export interface MailSource {
   readonly kind: "google";
   accounts(): Promise<MailAccount[]>;
   folders(): Promise<MailFolder[]>;
-  /** Newest first. `query` is in the provider's search syntax ("in:inbox", "from:x", words). */
-  list(query: string, limit: number): Promise<MailList>;
+  /** Newest first. `query` is in the provider's search syntax ("in:inbox", "from:x", words); `after`: an answer's own. */
+  list(query: string, limit: number, after?: string): Promise<MailList>;
   message(id: string): Promise<MailMessage>;
 }
 

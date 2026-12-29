@@ -1,0 +1,104 @@
+// Mentions on the page: the list that comes up as a person types "@" (useMentionPicker), and the names a message
+// mentions, marked in its words (markMentions). Which names those are, the host reads (shared/mentions.ts).
+import { commitFirst, composing, escapes } from "alto-ui/keys";
+import { Avatar, Icon } from "alto-ui/kit";
+import { UserGroupIcon } from "@hugeicons/core-free-icons";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import type { Mention } from "../shared/community";
+import { AgentFace } from "./agents";
+import { EVERYONE } from "../shared/mentions";
+
+/** Someone a message can mention: a person, or an agent. */
+export type Mentionable = { id: string; name: string; image?: string; agent?: boolean };
+
+/** What is typed of a name right before the caret, from its "@" on. */
+const TYPED = /(?:^|[\s(])@([^\n@]{0,40})$/;
+const SHOWN = 6;
+
+/** The picker of the text box `box`: its list, to be drawn beside it, what the box takes (`props`), and its keys, which answer whether they took one. */
+export function useMentionPicker(box: RefObject<HTMLTextAreaElement | null>, text: string, setText: (text: string) => void, people: Mentionable[]) {
+  const id = useId();
+  const [caret, setCaret] = useState(0);
+  const [at, setAt] = useState(0);
+  /** The "@" whose list was closed, or whose name was picked. */
+  const [closed, setClosed] = useState<number>();
+  const typed = TYPED.exec(text.slice(0, caret))?.[1]?.toLowerCase();
+  const from = caret - (typed?.length ?? 0) - 1;
+  const matches =
+    typed === undefined || closed === from
+      ? []
+      : people.filter((p) => {
+          const name = p.name.toLowerCase();
+          return name.startsWith(typed) || name.split(/\s+/).some((word) => word.startsWith(typed));
+        });
+  // A name typed whole needs no picking.
+  const list = matches.length === 1 && matches[0]!.name.toLowerCase() === typed ? [] : matches.slice(0, SHOWN);
+  const on = Math.min(at, list.length - 1);
+  // Its "@" gone, or the message sent, the next one there has its list again.
+  useEffect(() => {
+    if (closed !== undefined && text[closed] !== "@") setClosed(undefined);
+  }, [text, closed]);
+  const look = () => {
+    const now = box.current?.selectionStart ?? 0;
+    if (now !== caret) (setCaret(now), setAt(0));
+  };
+  /** Where the caret goes with the picked name's words, before another key is typed. */
+  const moved = useRef<number>(undefined);
+  useLayoutEffect(() => {
+    if (moved.current === undefined) return;
+    box.current?.focus();
+    box.current?.setSelectionRange(moved.current, moved.current);
+    moved.current = undefined;
+  }, [text]);
+  function pick(p: Mentionable) {
+    const before = `${text.slice(0, from)}@${p.name} `;
+    setText(before + text.slice(caret).replace(/^ /, ""));
+    setClosed(from);
+    setCaret(before.length);
+    moved.current = before.length;
+  }
+  function onKey(e: KeyboardEvent): boolean {
+    if (!list.length || composing(e)) return false;
+    const picks = (e.key === "Enter" || e.key === "Tab") && !e.shiftKey;
+    if (picks && commitFirst(e)) return true;
+    if (e.key === "ArrowDown") setAt((on + 1) % list.length);
+    else if (e.key === "ArrowUp") setAt((on - 1 + list.length) % list.length);
+    else if (escapes(e)) setClosed(from);
+    else if (picks) pick(list[on]!);
+    else return false;
+    e.preventDefault();
+    e.stopPropagation();
+    return true;
+  }
+  return {
+    onKey,
+    props: { onSelect: look, "aria-autocomplete": "list" as const, "aria-controls": list.length ? id : undefined, "aria-activedescendant": list.length ? `${id}-${on}` : undefined },
+    list: list.length > 0 && (
+      <ul id={id} className="menu mention-list" role="listbox" aria-label="People to mention">
+        {list.map((p, i) => (
+          <li key={p.id} id={`${id}-${i}`} className="mi" role="option" aria-selected={i === on} data-highlighted={i === on || undefined} onPointerMove={() => i !== on && setAt(i)} onMouseDown={(e) => (e.preventDefault(), pick(p))}>
+            {p.id === EVERYONE ? <Icon name={UserGroupIcon} /> : p.agent ? <AgentFace name={p.name} size={16} /> : <Avatar name={p.name} image={p.image} size={16} />}
+            <span className="mi-text">{p.name}</span>
+          </li>
+        ))}
+      </ul>
+    ),
+  };
+}
+
+type Node = { type: string; tagName?: string; value?: string; properties?: Record<string, unknown>; children?: Node[] };
+
+/** Markdown's step (rehype) that puts each mentioned name of a message in a span of its own, outside code. */
+export function markMentions(mentions: Mention[]) {
+  const names = [...new Set(mentions.map((m) => `@${m.as}`))].sort((a, b) => b.length - a.length);
+  const any = new RegExp(`(${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\p{L}\\p{N}_])`, "u");
+  const walk = (node: Node) => {
+    if (node.tagName === "code") return;
+    node.children = node.children?.flatMap((child): Node[] => {
+      if (child.type !== "text") return (walk(child), [child]);
+      // Split by a group, every second part is a name.
+      return child.value!.split(any).flatMap((value, i): Node[] => (!value ? [] : i % 2 ? [{ type: "element", tagName: "span", properties: { className: ["mention"] }, children: [{ type: "text", value }] }] : [{ type: "text", value }]));
+    });
+  };
+  return () => walk;
+}

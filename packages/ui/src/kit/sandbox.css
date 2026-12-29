@@ -1,0 +1,469 @@
+/*
+ * A sandbox (sandbox.tsx Sandbox), a small browser (web-preview.tsx WebPreview), and the code and files a sandbox shows
+ * (code.tsx, code-files.tsx). In the kit's tokens that Alto's shell has too (shared.css --kit-*), so the shell draws them
+ * with controls.css and without the rest of kit.css.
+ */
+/* Pieces with a file of their own: code, tabs, waterfall and dialog. The sidebar's is sidebar.css. */
+
+.code-block {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--kit-surface);
+  box-shadow: var(--shadow-card);
+  text-align: start;
+}
+.code-block.is-bare {
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 40px;
+  padding: 0 6px 0 16px;
+  color: var(--kit-ink-2);
+}
+.code-head > span {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-block > pre {
+  max-height: 420px;
+  margin: 0;
+  padding: 2px 16px 16px;
+  overflow: auto;
+  font: 400 12.5px/20px var(--mono, var(--font-mono));
+  letter-spacing: 0;
+  tab-size: 2;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.code-block.is-bare > pre {
+  padding-top: 12px;
+}
+.code-block code {
+  font: inherit;
+}
+.code-block [class^="hljs-"] {
+  font-weight: 400;
+}
+
+/* A file's kind, dark in its color on a light tile of it. */
+.file-kind {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: light-dark(color-mix(in srgb, var(--kind) 10%, var(--kit-surface)), color-mix(in srgb, var(--kind) 18%, var(--kit-surface)));
+  color: light-dark(color-mix(in oklab, var(--kind) 82%, #000), color-mix(in oklab, var(--kind) 62%, #fff));
+}
+.file-kind > span {
+  display: grid;
+}
+.files-split {
+  height: 100%;
+}
+
+/* A small browser: its tabs, its bar, then the page, which scrolls. It fills what it is put in. */
+.web {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background: var(--kit-surface);
+  container: web / inline-size;
+}
+.web-tabs,
+.web-bar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  min-width: 0;
+  height: 40px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--kit-line);
+}
+.web-bar {
+  height: 44px;
+}
+.web-pick[aria-pressed="true"] {
+  background: var(--kit-tint);
+  color: var(--kit-on-tint);
+}
+.web-bar > .web-address {
+  flex: 1;
+  min-width: 0;
+}
+.web-address > input {
+  width: 100%;
+  height: 100%;
+  padding: 0 12px;
+  text-align: center;
+}
+.web-page {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.web-view {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+}
+.web-view > iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.web-view.is-picking,
+.web-view.is-picking * {
+  cursor: crosshair;
+}
+.web-frame {
+  position: absolute;
+  border: 2px solid var(--kit-blue);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--kit-blue) 10%, transparent);
+  pointer-events: none;
+}
+/* All tabs: a card for each, in the page's own shape, with its name and Close under it. */
+.web-all {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden auto;
+  outline: none;
+  background: light-dark(#ebebeb, #171717);
+  scrollbar-width: none;
+}
+.web-all > ul {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  justify-content: center;
+  gap: 16px 20px;
+  box-sizing: border-box;
+  min-height: 100%;
+  margin: 0;
+  padding: 20px;
+  list-style: none;
+  transform-origin: 0 0;
+}
+.web-all li {
+  position: relative;
+  color: var(--kit-ink-2);
+}
+.web-all li:is([data-front], :has(> .web-open:is(:hover, :focus-visible))) {
+  color: var(--kit-ink);
+}
+.web-card {
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--kit-surface);
+  box-shadow: var(--kit-shadow-pill);
+  color: var(--kit-ink);
+  transition: box-shadow 150ms var(--kit-ease);
+}
+.web-all li:has(> .web-open:is(:hover, :focus-visible)) > .web-card {
+  box-shadow: var(--kit-shadow-float);
+}
+.web-shot {
+  position: relative;
+  overflow: hidden;
+  transform-origin: 0 0;
+}
+.web-shot > iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.web-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 28px 0 4px;
+}
+.web-name > :is(svg, img) {
+  flex: none;
+}
+.web-name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Over the card, not around it: the page in it has buttons of its own. */
+.web-open {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+}
+.web-all li > .ib {
+  position: absolute;
+  right: 0;
+  bottom: 4px;
+  width: 24px;
+  height: 24px;
+  color: var(--kit-ink-2);
+}
+.web-all li > .ib:is(:hover, :focus-visible) {
+  background: var(--kit-press);
+  color: var(--kit-ink);
+}
+/* Beside something else, or on a phone, its icon says it. */
+@container web (max-width: 520px) {
+  .web-bar > .web-pick {
+    padding: 0 8px;
+  }
+  .web-pick > span {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  .web-address {
+    font-size: 16px;
+  }
+}
+
+/* A sandbox (sandbox.tsx): what runs, on the colors of its icon, and its buttons on them too. */
+.sand {
+  --on-ground: color-mix(in srgb, var(--kit-surface) 46%, transparent);
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px 12px;
+  overflow: hidden;
+  border-radius: 20px;
+  background: var(--kit-track);
+  text-align: start;
+}
+.sand-ground {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+}
+.sand-ground > img {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 130%;
+  max-width: none;
+  aspect-ratio: 1;
+  filter: blur(44px) saturate(1.3);
+  transform: translate(-82%, -72%) rotate(-24deg);
+}
+.sand-ground > img:nth-child(2) {
+  transform: translate(-16%, -34%) rotate(150deg);
+}
+.sand-ground > img:nth-child(3) {
+  width: 90%;
+  transform: translate(-60%, -8%) rotate(70deg);
+}
+/* Paler than the icon, so what is written on it reads. */
+.sand-ground::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--kit-surface) 54%, transparent);
+}
+.sand-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 32px;
+}
+.sand-bar > .seg {
+  flex: none;
+  width: auto;
+  background: var(--on-ground);
+}
+.sand-pill {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 32px;
+  padding: 0 2px;
+  border-radius: 999px;
+  background: var(--on-ground);
+}
+.sand-name {
+  padding: 0 4px 0 10px;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sand-box {
+  position: relative;
+  height: 400px;
+  margin-top: 10px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--kit-surface);
+}
+.sand-live {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  overflow: auto;
+}
+/* At its own size out of sight: it runs on there. */
+.sand-live[hidden] {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+}
+.sand-live > iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.sand-foot {
+  margin-top: 10px;
+  color: var(--kit-ink);
+  text-align: center;
+  text-wrap: balance;
+}
+.sand-files,
+.sand-text,
+.sand-text > .code-block > pre {
+  height: 100%;
+}
+.sand-text {
+  display: flex;
+  flex-direction: column;
+}
+.sand-text > .code-head {
+  flex: none;
+}
+.sand-text > .code-block {
+  flex: 1;
+  min-height: 0;
+}
+.sand-text > .code-block > pre {
+  max-height: none;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  white-space: pre-wrap;
+}
+.sand-tree {
+  padding: 8px;
+}
+.sand-tree [role="treeitem"] {
+  outline: none;
+}
+.sand-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  margin-bottom: 2px;
+  padding: 0 10px 0 calc(4px + (var(--tree-level) - 1) * 14px);
+  border-radius: 10px;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: background-color 120ms ease-out;
+}
+.sand-row > svg {
+  flex: none;
+  color: var(--kit-ink-2);
+}
+.sand-row:hover,
+[role="treeitem"]:focus-visible > .sand-row {
+  background: color-mix(in srgb, var(--kit-hover) 70%, transparent);
+}
+[role="treeitem"][data-current] > .sand-row {
+  background: var(--kit-hover);
+}
+.sand-arrow {
+  flex: none;
+  width: 16px;
+  margin-inline-end: -4px;
+  color: var(--kit-ink-2);
+}
+.sand-arrow > * {
+  display: grid;
+  place-items: center;
+  height: 28px;
+}
+.sand-arrow svg {
+  transition: rotate 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+[role="treeitem"][data-expanded] > .sand-row .sand-arrow svg {
+  rotate: 90deg;
+}
+.sand-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sand-group {
+  height: var(--tree-group-height);
+  overflow: hidden;
+  transition: height 220ms cubic-bezier(0.4, 0, 0.2, 1), opacity 160ms ease-out;
+}
+/* A hairline, with a grip in its middle while it can be taken. The library makes the part that takes the pointer wider. */
+.panels-handle {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  outline: none;
+  background: var(--kit-line);
+}
+.panels-handle[aria-orientation="vertical"] {
+  width: 1px;
+}
+.panels-handle[aria-orientation="horizontal"] {
+  height: 1px;
+}
+.panels-handle::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 4px;
+  height: 24px;
+  border-radius: 4px;
+  background: var(--kit-ink-4);
+  opacity: 0;
+  translate: -50% -50%;
+  transition: opacity 150ms ease-out;
+}
+.panels-handle[aria-orientation="horizontal"]::after {
+  width: 24px;
+  height: 4px;
+}
+.panels-handle:is(:hover, :focus-visible, [data-separator="hover"], [data-separator="active"])::after {
+  opacity: 1;
+}
+.panels-handle:is([aria-disabled="true"], [data-separator="disabled"]) {
+  visibility: hidden;
+  pointer-events: none;
+}
+/* Its grip is wider than it, and hidden it would still make a closed panel's page scroll sideways. */
+.panels-handle:is([aria-disabled="true"], [data-separator="disabled"])::after {
+  content: none;
+}

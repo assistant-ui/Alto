@@ -1,0 +1,835 @@
+/*
+ * The shell's styles: Tailwind v4, through @tailwindcss/vite. Its pages and components are drawn with utilities in
+ * their class names (workers/dashboard/DESIGN.md); this file is the theme they name, and what utilities don't express.
+ * Utilities are made for the words in the shell's own code and in @assistant-ui/trajectory's transcript
+ * (TrajectoryTranscript, which AgentTranscript draws). Colours are the shell's tokens, under shadcn's names where it
+ * has one; dark is <html data-theme="dark">. No global preflight: the shell relies on the browser's defaults where it
+ * sets nothing (a <dialog> centred by its auto margin, a link's underline, a control's own look), so the reset applies
+ * only inside .tw, which trajectory-ui's transcript expects.
+ */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+/* The kit's tokens the header's bars and menus share with apps (--kit-*, packages/ui/src/kit/shared.css), and the
+   kit's toasts, which Home shows (dashboard.tsx), its ScrollFade and Strip, which its WebPreview's tabs are in, its Sidebar (nav-sidebar.tsx) and the card its rows' and the tabs' pictures are on (tab-preview.tsx), its WebPreview and a Sandbox's code with the controls in them (draft-beside.tsx), its LikeButton, which is Pin (pin-button.tsx), and its usage ring and bars, beside the person (account/usage). The kit
+   is apps' CSS (their own builds don't make utilities), so these stay its stylesheets. */
+@import "alto-ui/kit/shared.css";
+@import "alto-ui/kit/toasts.css";
+@import "alto-ui/kit/like-button.css";
+@import "alto-ui/kit/scroll-fade.css";
+@import "alto-ui/kit/strip.css";
+@import "alto-ui/kit/sidebar.css";
+@import "alto-ui/kit/preview-card.css";
+@import "alto-ui/kit/sandbox.css";
+@import "alto-ui/highlight.css";
+@import "alto-ui/kit/controls.css";
+@import "alto-ui/kit/checkbox.css";
+@import "alto-ui/kit/folder-look.css";
+@import "alto-ui/kit/glass.css";
+@import "alto-ui/kit/agent-dots.css";
+/* The video's player, for the face it has in Welcome before it is pressed. */
+@import "../explore/film.css";
+@import "alto-ui/kit/list-row.css";
+@import "alto-ui/kit/composer-tools.css";
+/* What is linked in a new tab's field (shell/tabs/new-tab-links.tsx). */
+@import "alto-ui/kit/tag-field.css";
+@import "alto-ui/kit/app-name.css";
+@import "alto-ui/kit/sign-menu.css";
+@import "alto-ui/kit/suggestions.css";
+@import "alto-ui/kit/usage-ring.css";
+@import "alto-ui/kit/usage-meter.css";
+/* The backgrounds, in Customize (background-choice.tsx). */
+@import "alto-ui/kit/carousel.css";
+/* The rows in its panels (components/app-info.tsx, apps/start/new-file-panel.tsx). */
+@import "alto-ui/kit/settings.css";
+/* The kit's dropdown menu and its hover preview, on Radix (alto-ui/dropdown-menu, alto-ui/hover-preview): their utilities are made here, on the shell's tokens. */
+@import "alto-ui/radix.css";
+@source "../../../packages/ui/src/dropdown-menu.tsx";
+@source "../../../packages/ui/src/hover-preview.tsx";
+@source "../../../packages/ui/src/popover.tsx";
+@source "../../../packages/ui/src/classes.ts";
+@source "./";
+@source "../../../node_modules/@assistant-ui/trajectory/dist";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+/* Hover only where a pointer hovers (a phone's tap leaves no hover behind), and its opposite: what a touch screen shows
+   without hover. Tailwind's hover: has the first built in; an arbitrary variant naming :hover needs can-hover:. */
+@custom-variant can-hover {
+  @media (hover: hover) {
+    @slot;
+  }
+}
+@custom-variant no-hover {
+  @media (hover: none) {
+    @slot;
+  }
+}
+
+@theme inline {
+  --color-background: var(--bg);
+  --color-foreground: var(--fg);
+  --color-muted: var(--fill);
+  --color-muted-foreground: var(--muted);
+  --color-border: var(--border);
+  --color-input: var(--border);
+  --color-ring: var(--ring);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--fg);
+  --color-accent: var(--fill-hover);
+  --color-accent-foreground: var(--fg);
+  --color-destructive: var(--danger-solid);
+  /* The rest of the shell's colours (:root, below), by their own names: text-ink-subtle, bg-subtle, border-line. */
+  --color-ink: var(--ink);
+  --color-ink-secondary: var(--ink-secondary);
+  --color-ink-subtle: var(--ink-subtle);
+  --color-placeholder: var(--placeholder);
+  --color-subtle: var(--subtle);
+  --color-solid: var(--solid);
+  --color-hover: var(--hover);
+  --color-selected: var(--selected);
+  --color-fill-selected: var(--fill-selected);
+  --color-line: var(--line);
+  --color-input-line: var(--input);
+  --color-focus-line: var(--focus-line);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-success: var(--success);
+  --color-badge: var(--badge);
+  --color-scrim: var(--scrim);
+  --color-overlay: var(--overlay);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-ink: var(--accent-ink);
+  --color-tile-edge: var(--tile-edge);
+  /* The kit's, which the header's bars and menus share with apps (alto-ui/kit/shared.css). */
+  --color-kit-ink: var(--kit-ink);
+  --color-kit-ink-2: var(--kit-ink-2);
+  --color-kit-surface: var(--kit-surface);
+  --color-kit-hover: var(--kit-hover);
+  --color-kit-press: var(--kit-press);
+  --color-kit-track: var(--kit-track);
+  --color-kit-blue: var(--kit-blue);
+  --color-kit-tint: var(--kit-tint);
+  --color-kit-tint-2: var(--kit-tint-2);
+  --color-kit-on-tint: var(--kit-on-tint);
+  --color-kit-danger-soft: var(--kit-danger-soft);
+  --color-kit-icon: var(--kit-icon);
+  --shadow-menu: var(--menu-shadow);
+  --shadow-dialog: var(--dialog-shadow);
+  --shadow-thumb: var(--thumb-shadow);
+  --shadow-kit-pill: var(--kit-shadow-pill);
+  --shadow-kit-menu: var(--kit-shadow-menu);
+  --ease-kit: var(--kit-ease);
+}
+
+/*
+ * The shell's scale: 4px steps (p-4 is 16px; the root's 14px would make Tailwind's 0.25rem 3.5px), its type by name
+ * (text-ui, leading-ui), its weights (font-normal 400, font-book 450, font-medium 500) and its
+ * corners (rounded-lg is a panel's 16px). Breakpoints are the widths its layouts change at: max-desk: is a phone or a
+ * narrow window (760px and under), desk: the rest; max-xs: 480px and under, max-sm: 520, max-md: 560, max-lg: 600.
+ */
+@theme {
+  --spacing: 4px;
+  --breakpoint-*: initial;
+  --breakpoint-xs: 481px;
+  --breakpoint-sm: 521px;
+  --breakpoint-md: 561px;
+  --breakpoint-lg: 601px;
+  --breakpoint-desk: 761px;
+  --text-caption: 12px;
+  --text-ui: 13px;
+  --text-body: 14px;
+  --text-heading: 16px;
+  --text-title-lg: 24px;
+  --leading-caption: 16px;
+  --leading-ui: 18px;
+  --leading-body: 20px;
+  --leading-heading: 22px;
+  --font-weight-book: 450;
+  --radius-xs: 5px;
+  --radius-sm: 7px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-widget: 22px;
+}
+
+/*
+ * Tailwind's preflight, inside `.tw` only: what is drawn with utilities alone (trajectory-ui's transcript) starts from
+ * the reset its classes expect, and the rest of the shell keeps the browser's and its own. In the base layer, so every
+ * utility wins over it, and :where() keeps it as weak as one class.
+ */
+@layer base {
+  /* trajectory-ui's transcript is drawn on Tailwind's own step (0.25rem) and corners, not the shell's 4px and its radii. */
+  .tw {
+    --spacing: 0.25rem;
+    --radius-sm: 0.25rem;
+    --radius-md: 0.375rem;
+  }
+  .tw :where(*, ::before, ::after) {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    border: 0 solid;
+  }
+  .tw :where(h1, h2, h3, h4, h5, h6) {
+    font-size: inherit;
+    font-weight: inherit;
+  }
+  .tw :where(a) {
+    color: inherit;
+    text-decoration: inherit;
+  }
+  .tw :where(b, strong) {
+    font-weight: bolder;
+  }
+  .tw :where(code, kbd, samp, pre) {
+    font-family: var(--font-mono);
+    font-size: 1em;
+  }
+  .tw :where(small) {
+    font-size: 80%;
+  }
+  .tw :where(table) {
+    text-indent: 0;
+    border-color: inherit;
+    border-collapse: collapse;
+  }
+  .tw :where(ol, ul, menu) {
+    list-style: none;
+  }
+  .tw :where(img, svg, video, canvas, audio, iframe, embed, object) {
+    display: block;
+    vertical-align: middle;
+  }
+  .tw :where(img, video) {
+    max-width: 100%;
+    height: auto;
+  }
+  .tw :where(button, input, select, optgroup, textarea) {
+    height: auto;
+    font: inherit;
+    font-feature-settings: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+    border-radius: 0;
+    background-color: transparent;
+    opacity: 1;
+  }
+  .tw :where(button) {
+    cursor: pointer;
+  }
+  .tw :where(hr) {
+    height: 0;
+    color: inherit;
+    border-top-width: 1px;
+  }
+  .tw :where([hidden]:not([hidden="until-found"])) {
+    display: none !important;
+  }
+}
+
+/*
+ * What Tailwind's utilities don't express, in plain CSS: the tokens' values for light and dark (the theme above names
+ * them), the shell's type, its element defaults (in the base layer, under every utility), the page's own html and
+ * body (unlayered, over index.html's boot style), the native select's look, keyframes, and the few states the code sets
+ * on elements it makes or on the root.
+ */
+/* The shell's type, in one place: its two families, its three weights and its sizes. Utilities take their font from here
+   (the theme's text-ui, font-mono and the like). The sizes are the Alto design system's type set (Base,
+   src/styles/tokens.json), by its names. A size written in px in a rule is off this scale. */
+:root {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  /* Three weights. Medium is ordinary text. Bold is what stands out: titles of rows and dialogs, buttons, the selected
+     tab. Extra bold is the heaviest there is. The system's font draws 450; a font with fixed weights rounds it to 400. */
+  --weight-medium: 400;
+  --weight-bold: 450;
+  --weight-extra-bold: 500;
+  /* Each size, and the line height that goes with it where a rule sets one (the rest take the root's 1.5). */
+  --text-caption: 12px; /* Second lines and fine print: a row's meta, a menu item's description, notes, badges, code. */
+  --leading-caption: 16px;
+  --text-ui: 13px; /* Most of the shell: menu rows, buttons, tabs, file names, descriptions, notices, tooltips. */
+  --leading-ui: 18px;
+  --text-body: 14px; /* The root's size: panel headers, titles of rows and cards, Settings' rows, fields. */
+  --leading-body: 20px;
+  --text-heading: 16px; /* Headings in a dialog or a page's section, the sidebar's title, quick open's field. */
+  --leading-heading: 22px;
+  --text-title-lg: 24px; /* A page's title: Developer, Settings, an app's About. */
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  line-height: 1.5;
+  /* As the design system draws its text: without it macOS thickens every letter, and 400 reads as heavier than it is. */
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Not in Explore's page, which keeps the landing page's own looks (explore/in-shell.css): here and wherever a rule below leaves it out. */
+code:where(:not(.explore-page *)),
+pre:where(:not(.explore-page *)) {
+  font-family: var(--font-mono);
+}
+
+:root {
+  /* This sheet applied (src/shell/shell-styles.ts checks it as the page starts). */
+  --alto-shell-css: 1;
+  /* The Alto design system's tokens (Base, src/styles/tokens.json, its os- set; DESIGN.md): corners, then colours;
+     type is above. Every rule takes its corner from this scale, and nothing is heavier than 500. */
+  --radius-xs: 5px;
+  --radius-sm: 7px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-full: 9999px;
+  --fill-selected: #f0f0f0;
+  --overlay: #00000014;
+  --accent-soft: #e1e9fb;
+  --accent-ink: #143680;
+  --thumb-shadow: 0 0 0 1px #0000000d, 0 2px 4px #0000000a;
+  /* Selected text: a wash of blue (Tailwind's blue-500 here, blue-400 in the dark), so the text under it keeps its colour. */
+  --selection: color-mix(in oklab, oklch(62.3% 0.214 259.815) 18%, transparent);
+  /* Every scrollbar's thumb is the line colour, on no track. It inherits, so one line covers the shell. */
+  scrollbar-color: var(--border) transparent;
+  --bg: #ffffff;
+  --fg: #171717;
+  --muted: #686868;
+  --border: #e6e6e6;
+  --subtle: #f7f7f7;
+  --accent: #171717;
+  --danger: #701315;
+  /* The shell's red, and a light wash of it: what's destructive (a button, a menu item once picked) is the dark red
+     (--danger, the design system's danger-ink) on the wash. */
+  --danger-solid: #d1242f;
+  --danger-soft: color-mix(in srgb, var(--danger-solid) 6%, transparent);
+  /* What went well: a tool call's tick (the design system's success-ink). */
+  --success: #047857;
+  --tile-edge: rgb(0 0 0 / 0.08);
+  --badge: #1f8ae6;
+  /* Form controls, from assistant-cloud's theme (packages/theme/tokens.css): lines and fills are the foreground over
+     the ground, so they hold on any surface, and floating lists are lifted by a ring, not a shadow. */
+  --input: color-mix(in srgb, var(--fg) 12%, transparent);
+  --fill: color-mix(in srgb, var(--fg) 4.5%, transparent);
+  --fill-hover: color-mix(in srgb, var(--fg) 6%, transparent);
+  --ring: color-mix(in srgb, var(--fg) 55%, transparent);
+  /* A field's edge while it is typed in: a step darker than its resting line, no more. */
+  --focus-line: color-mix(in srgb, var(--fg) 30%, var(--bg));
+  --popover: #ffffff;
+  /* Home's ink and surfaces, after the Alto design system (Menu, Dialog, Tabs, Button, the search field). */
+  --ink: #171717;
+  --ink-secondary: #444444;
+  /* Quiet text: section labels, unselected tabs. As dark as agentbase's muted text (4.7:1 on the ground). */
+  --ink-subtle: #737373;
+  --placeholder: #8f8f8f;
+  --selected: #f3f3f3;
+  --hover: #0000000d;
+  --line: #eeeeee;
+  --solid: #303030;
+  --scrim: rgb(0 0 0 / 0.5);
+  --dialog-shadow: 0 0 0 1px #0000000a, 0 4px 16px #0000000f, 0 24px 64px #00000029;
+  --menu-shadow: 0 0 0 1px #00000008, 0 2px 4px #00000008, 0 8px 24px #00000014;
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23686868' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+  /* Safe-area insets (notch, status bar, home indicator), as variables so
+     they can be emulated. */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  /* The room the page's end leaves for what floats in the bottom corners, the person and the assistant (layout.tsx). */
+  --corner-room: 66px;
+  /* Light unless <html data-theme="dark">: the kept choice, else the system's (src/lib/theme.ts, set before the first
+     paint by startup.ts). */
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0a0a0a;
+  --fg: #ededed;
+  --muted: #8f8f8f;
+  --border: #262626;
+  --subtle: #111111;
+  --accent: #ededed;
+  --danger: #ff6369;
+  --danger-solid: var(--danger);
+  --danger-soft: color-mix(in srgb, var(--danger-solid) 10%, transparent);
+  --success: #34d399;
+  --tile-edge: rgb(255 255 255 / 0.1);
+  --badge: #3b8eff;
+  --input: color-mix(in srgb, var(--fg) 14%, transparent);
+  --fill: color-mix(in srgb, var(--fg) 5%, transparent);
+  --fill-hover: color-mix(in srgb, var(--fg) 8%, transparent);
+  --ring: color-mix(in srgb, var(--fg) 60%, transparent);
+  --popover: #171717;
+  --ink: var(--fg);
+  --ink-secondary: #cccccc;
+  --ink-subtle: #a3a3a3;
+  --placeholder: #737373;
+  --selected: var(--fill-hover);
+  --fill-selected: var(--fill-hover);
+  --overlay: color-mix(in srgb, var(--fg) 16%, transparent);
+  --accent-soft: color-mix(in srgb, #1f8ae6 24%, transparent);
+  --accent-ink: #a7d7fb;
+  --thumb-shadow: 0 0 0 1px rgb(0 0 0 / 0.3), 0 2px 4px rgb(0 0 0 / 0.3);
+  --selection: color-mix(in oklab, oklch(70.7% 0.165 254.624) 25%, transparent);
+  --hover: var(--fill-hover);
+  --line: var(--border);
+  --solid: var(--fg);
+  --scrim: rgb(0 0 0 / 0.5);
+  --dialog-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 4px 16px rgb(0 0 0 / 0.4), 0 24px 64px rgb(0 0 0 / 0.6);
+  --menu-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 1px 2px rgb(0 0 0 / 0.3), 0 6px 16px rgb(0 0 0 / 0.4);
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238f8f8f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
+@layer base {
+
+* {
+  box-sizing: border-box;
+}
+
+::selection {
+  background: var(--selection);
+}
+}
+
+/* No pinch or double-tap zoom on the shell's own chrome (src/platform/browser/viewport.ts). Not on an app frame or anything that
+   holds one: an owner's touch-action can carry into the frame (Chrome does), and apps decide their own zoom. */
+:where(body :not(iframe, :has(iframe))) {
+  touch-action: pan-x pan-y;
+}
+
+/* The document never scrolls; the shell is exactly the viewport and its
+   pages scroll inside .main (apps scroll inside their frames). On iOS this
+   keeps the header in place when Safari's bars show and hide, on swipes and
+   when the keyboard opens. */
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+/* On a phone, Home pulls down to load again, drawn by Home itself (components/use-pull-to-refresh.ts), so it works where
+   the browser has no pull of its own (a home-screen web app, a web view) and nothing bounces anywhere. .main doesn't
+   bounce under Home either, so only the pull moves it. Only on Home (.home-dashboard, pages/dashboard.tsx), not every
+   .home: Agents has one too (pages/agents.tsx), and a pull there is its own. */
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+}
+/* The docs in the shell's noscript fallback (worker.ts withWords) have no .main to scroll them. */
+noscript > .ex-static {
+  box-sizing: border-box;
+  max-width: 744px;
+  margin: 0 auto;
+  height: 100%;
+  overflow: auto;
+  padding: max(24px, env(safe-area-inset-top)) 20px max(32px, env(safe-area-inset-bottom));
+  font: 400 16px/1.6 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+noscript > .ex-static :is(pre, .doc-table) {
+  overflow-x: auto;
+  font-size: 14px;
+}
+noscript > .ex-static :is(th, td) {
+  text-align: start;
+  vertical-align: top;
+  padding: 6px;
+}
+noscript > .ex-static img {
+  max-width: 100%;
+  height: auto;
+}
+@keyframes chat-float-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+/* A phone's menu comes in from a little over its place, as Base's NavBar's sheet does (nav-sidebar.tsx NavMenu). */
+@keyframes nav-menu-in {
+  from {
+    opacity: 0;
+    translate: 0 -6px;
+  }
+}
+/* A phone's bars: the pictures alone, each round. Its Home and tabs button keeps its app's name and its chevron. */
+
+/* A button's default look, in the base layer (src/tailwind.css): every class's rule wins over it, as before, and so do
+   Tailwind's utilities and the reset inside .tw. */
+@layer base {
+  button {
+    height: 32px;
+    padding: 0 16px;
+    border: 1px solid var(--solid);
+    border-radius: var(--radius-full);
+    background: var(--solid);
+    color: var(--bg);
+    font: inherit;
+    font-weight: var(--weight-bold);
+    cursor: pointer;
+  }
+
+  button:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+}
+
+/* Select: assistant-cloud's Select (apps/web/components/ui/select.tsx) on a native <select>, so keyboards, screen
+   readers and phone pickers keep the platform's behavior. Every browser gets the field; a browser with customizable
+   select also gets the list, and the others open their own. */
+@layer base {
+select {
+  appearance: none;
+  height: 28px;
+  min-width: 0;
+  padding: 0 28px 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: var(--bg) var(--chevron) no-repeat right 8px center / 14px 14px;
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-ui);
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+}
+
+select:hover:not(:disabled) {
+  background-color: var(--selected);
+}
+
+select:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+
+select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@supports (appearance: base-select) {
+  @layer base {
+  select,
+  ::picker(select) {
+    appearance: base-select;
+  }
+
+  select {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  select::picker-icon {
+    display: none;
+  }
+  }
+
+  select:open {
+    background-color: var(--selected);
+  }
+
+  @layer base {
+
+  ::picker(select) {
+    margin-block: 4px;
+    padding: 4px;
+    border: none;
+    border-radius: var(--radius-md);
+    background: var(--popover);
+    color: var(--fg);
+    box-shadow: 0 0 0 1px var(--border);
+    opacity: 0;
+    scale: 0.96;
+    transform-origin: top center;
+    transition-property: opacity, scale, overlay, display;
+    transition-duration: 100ms;
+    transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+    transition-behavior: allow-discrete;
+  }
+  }
+
+  select:open::picker(select) {
+    opacity: 1;
+    scale: 1;
+    transition-duration: 150ms;
+  }
+
+  @starting-style {
+    select:open::picker(select) {
+      opacity: 0;
+      scale: 0.96;
+    }
+  }
+
+  @layer base {
+
+  select option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: var(--radius-sm);
+    font-size: var(--text-ui);
+    line-height: 20px;
+    cursor: default;
+  }
+  }
+
+  select option:hover,
+  select option:focus-visible {
+    outline: none;
+    background: var(--fill-hover);
+  }
+
+  @layer base {
+
+  select option::checkmark {
+    order: 1;
+    display: block;
+    width: 14px;
+    height: 14px;
+    margin-left: auto;
+    content: "";
+    background: var(--muted);
+    mask: var(--check) center / 14px 14px no-repeat;
+  }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  @layer base {
+  ::picker(select) {
+    transition: none;
+  }
+  }
+}
+
+/* A change of theme or of Home's background (src/lib/theme.ts): the page fades from the one to the other. */
+@layer base {
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 300ms;
+  animation-timing-function: ease-in-out;
+}
+
+/* Keep the account menu's picker live over the page fade, with its own ground and no old pill left behind. */
+:root:has(.theme-toggle)::view-transition {
+  pointer-events: none;
+}
+::view-transition-group(account-theme) {
+  background: var(--kit-surface);
+  border-radius: var(--radius-full);
+}
+::view-transition-old(account-theme) {
+  display: none;
+}
+::view-transition-new(account-theme) {
+  animation: none;
+}
+}
+@keyframes badge-in {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
+@keyframes tips-count-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+@keyframes tips-count-down {
+  from {
+    opacity: 0;
+    filter: blur(2px);
+    transform: translateY(-55%) rotateX(70deg);
+  }
+}
+/* The acting: only on the top card while the tips are on, 400ms in, once the pile is in its place. */
+@keyframes tip-in {
+  from {
+    opacity: var(--from-o, 1);
+    translate: var(--from-t, 0 0);
+    rotate: var(--from-r, 0deg);
+    scale: var(--from-s, 1);
+  }
+}
+@keyframes tip-press {
+  50% {
+    scale: 0.86;
+  }
+}
+@keyframes tip-band {
+  from {
+    width: 0;
+    height: 0;
+  }
+}
+@keyframes tip-type {
+  from {
+    max-width: 0;
+  }
+}
+@keyframes tip-picked {
+  from {
+    outline-color: transparent;
+  }
+}
+@keyframes select-bar {
+  from {
+    opacity: 0;
+  }
+}
+/* Where Home has no room for the words, each is its icon. */
+@keyframes home-swap {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes home-empty-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+.app-reordering,
+.app-reordering * {
+  cursor: grabbing !important;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.97);
+  }
+}
+@keyframes dialog-backdrop-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* A phone's, or a narrow window's: no frame. The app runs to the edges and the bottom, behind the home indicator, so
+   its own background fills that strip (the store and start pages pad it themselves). */
+
+@keyframes app-loading-in {
+  to {
+    opacity: 1;
+  }
+}
+
+@layer base {
+
+h1,
+h2 {
+  letter-spacing: -0.02em;
+}
+}
+
+/* Dev viewer */
+
+/* Text-like inputs only: a checkbox or a radio keeps its own look. :where() keeps this as weak as plain `input`, so a
+   class's rule (input.picker-folder-name, .agents-new input) still wins. */
+@layer base {
+input:where(:not([type="checkbox"], [type="radio"])) {
+  height: 36px;
+  min-width: 0;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  transition: border-color 150ms ease-in-out;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--placeholder);
+  opacity: 1;
+}
+}
+
+/* A field being typed in darkens its edge a step (--focus-line); no ring. */
+input:focus-visible:where(:not(.explore-page *)),
+textarea:focus-visible:where(:not(.explore-page *)) {
+  outline: none;
+  border-color: var(--focus-line);
+}
+
+/* Files' tabs, one for each place files are kept, under the page's top. */
+
+/* A main panel drawn very narrow keeps the name: where the app stands goes. */
+
+/* A phone, or a narrow window (panels.tsx NARROW): the apps and the preview are sheets. */
+
+/* --- /a/… share links */
+@keyframes icon-swap-in {
+  from {
+    opacity: 0;
+    filter: blur(2px);
+    transform: scale(0.25);
+  }
+}
+@keyframes icon-swap-out {
+  to {
+    opacity: 0;
+    filter: blur(2px);
+    transform: scale(0.25);
+  }
+}
+@keyframes skeleton-pulse {
+  to {
+    opacity: 0.45;
+  }
+}
+@keyframes field-shake {
+  20% {
+    transform: translateX(-8px);
+  }
+  40% {
+    transform: translateX(8px);
+  }
+  60% {
+    transform: translateX(-6px);
+  }
+  80% {
+    transform: translateX(6px);
+  }
+}
+@keyframes field-error-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+/* Close and Disconnect show on hover where there is one; on touch they stay. */
+
+/* Agentbase hosts (agents.tsx HostsStrip, StartOnHost), and the box a host session's live transcript scrolls in (agent-transcript.tsx). */
+/* A phone: a sheet that rises from the bottom. */
+@keyframes new-app-sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes update-check {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* What lies over the bar that drags the window is there to press, not to drag by (lib/alto-desktop.ts windowDrag). */
+:is(dialog, [popover], [role="menu"], [role="listbox"]) {
+  -webkit-app-region: no-drag;
+}

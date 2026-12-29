@@ -17,9 +17,10 @@
 // same token: accounts answers the second with the first's answer inside its grace, and both are written down alike.
 
 import { REFRESH_MARGIN_MS, type TokenCookieNames } from "aui-auth";
-import { sha256, sha256Hex } from "./src/lib/swbn/digest";
+import { cookiePairs } from "../cloud/identity/auth/cookies";
+import { sha256, sha256Hex } from "../../packages/app-bundle/src/swbn/digest";
 
-/** Where exchanges are written down: shared by every isolate (workers/cloud/renewals.ts). */
+/** Where exchanges are written down: shared by every isolate (workers/cloud/integrations/renewals.ts). */
 export type RenewalStore = {
   get(id: string): Promise<string | null>;
   put(id: string, value: string): Promise<void>;
@@ -46,29 +47,11 @@ type Prepared = {
   stale: boolean;
 };
 
-/**
- * The Cookie header's pairs, names as the browser stored them. A browser trims only spaces and tabs from a name and
- * checks the __Host- prefix on what is left, so another site of the domain can set a cookie whose name starts or ends
- * with other whitespace (a vertical tab, a form feed, a 0xA0 byte): not __Host- to the browser, but a trim() (aui-auth's, too) makes it
- * one. Such a name is no cookie of ours: it is left out, never trimmed.
- */
-function cookies(header: string | null): [string, string][] {
-  const out: [string, string][] = [];
-  for (const part of (header ?? "").split(";")) {
-    const i = part.indexOf("=");
-    if (i <= 0) continue;
-    const name = part.slice(0, i).replace(/^[ \t]+|[ \t]+$/g, "");
-    if (!name || /\s/.test(name)) continue;
-    out.push([name, part.slice(i + 1).trim()]);
-  }
-  return out;
-}
-
-/** The request with only the cookies `cookies` reads (the same header when nothing is left out), for aui-auth to read. */
+/** The request with only the cookies `cookiePairs` reads (the same header when nothing is left out), for aui-auth to read. */
 function withPlainCookies(request: Request): Request {
   const header = request.headers.get("cookie");
   if (header === null) return request;
-  const kept = cookies(header);
+  const kept = cookiePairs(header);
   if (kept.length === header.split(";").filter((p) => p.indexOf("=") > 0).length) return request;
   return withCookieHeader(request, kept.map(([n, v]) => `${n}=${v}`).join("; "));
 }
@@ -77,23 +60,31 @@ function withPlainCookies(request: Request): Request {
 function tokenCookies(header: string | null, names: TokenNames) {
   let at: { name: string; value: string } | undefined;
   let rt: { name: string; value: string } | undefined;
-  for (const [name, value] of cookies(header)) {
+  for (const [name, value] of cookiePairs(header)) {
     if (name === names.accessToken && !at) at = { name, value };
     if (name === names.refreshToken && !rt) rt = { name, value };
   }
   return { at, rt };
 }
 
-/** When an access token says it expires, read unverified: by itself it never makes a token fresh (fresh() verifies it too). */
-function expiresAt(jwt: string): number | undefined {
+/** A token's claims, read unverified. */
+function claimsOf(jwt: string): { exp?: unknown; email_verified?: unknown } {
   try {
     const payload = jwt.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/");
-    const exp = (JSON.parse(atob(payload + "=".repeat((4 - (payload.length % 4)) % 4))) as { exp?: unknown }).exp;
-    return typeof exp === "number" ? exp * 1000 : undefined;
+    return JSON.parse(atob(payload + "=".repeat((4 - (payload.length % 4)) % 4)));
   } catch {
-    return undefined;
+    return {};
   }
 }
+
+/** When an access token says it expires: by itself it never makes a token fresh (fresh() verifies it too). */
+function expiresAt(jwt: string): number | undefined {
+  const { exp } = claimsOf(jwt);
+  return typeof exp === "number" ? exp * 1000 : undefined;
+}
+
+/** Whether an access token says its person's address is confirmed: for a token the caller knows was verified. */
+export const emailVerifiedIn = (jwt: string): boolean => claimsOf(jwt).email_verified === true;
 
 /**
  * The request as a session is resolved from: its URL, method and headers, without its body. A renewal goes on with a
@@ -162,6 +153,11 @@ function isTokenCookie(setCookie: string, names: TokenNames): boolean {
   return isTokenName(pair.slice(0, pair.indexOf("=")).trim(), names);
 }
 
+/** Whether a Set-Cookie list takes a sign-in's token cookie away: accounts refused it, or it was nothing's. */
+export function dropsToken(setCookies: string[], names: TokenNames): boolean {
+  return setCookies.some((c) => isTokenCookie(c, names) && /^[^=]*=\s*(;|$)/.test(c));
+}
+
 /** Whether an access token verifies (aui-auth's verifier): its signature, issuer and audience. */
 export type Verify = (accessToken: string) => Promise<boolean>;
 
@@ -190,7 +186,7 @@ async function prepare(request: Request, store: RenewalStore, names: TokenNames,
   const record = await store.get(await renewalId(rt.value)).catch(() => null);
   const opened = record ? await open(rt.value, record) : undefined;
   if (!opened) return { ...plain, spends: rt.value };
-  const others = cookies(header).filter(([name]) => !isTokenName(name, names));
+  const others = cookiePairs(header).filter(([name]) => !isTokenName(name, names));
   const rest = others.map(([n, v]) => `${n}=${v}`);
   const secure = rt.name.startsWith("__Host-");
   if (await store.get(opened.nextId).catch(() => null)) {
@@ -240,14 +236,27 @@ function setTokenPairs(setCookies: string[], names: TokenNames): Map<string, str
   return out;
 }
 
-/** Renewals under way in this isolate, by the refresh token they spend: the token cookies each answer set. */
-const underway = new Map<string, Promise<string[]>>();
+/** Renewals under way in this isolate, by the refresh token they spend: since when, and the token cookies each answer set. */
+const underway = new Map<string, { at: number; set: Promise<string[]> }>();
+/**
+ * Longer than any renewal and its record's write take. One whose request was cut off never ends, and its cookies are spent
+ * by the browser's next renewal: past this it is nobody's answer.
+ */
+const UNDERWAY_MS = 30_000;
+
+function underwayNow(refreshToken: string): Promise<string[]> | undefined {
+  const held = underway.get(refreshToken);
+  return held && Date.now() - held.at < UNDERWAY_MS ? held.set : undefined;
+}
 
 /**
  * Resolves a request's session (`run`, aui-auth) with renewals done once: a request that would renew with a token
  * another request in this isolate is renewing waits for it and goes on with its new cookies; one that would renew
  * with a token already exchanged is answered from the record (`prepare`); a renewal is written down (`record`).
- * Answers what `run` answered and the Set-Cookies to send.
+ * The record is written while the answer is on its way: `waitUntil`, the request's own, keeps it alive for that. Until it
+ * is there, this isolate answers the spent token from `underway`, and accounts answers it elsewhere with the same new one
+ * (its 60-second grace).
+ * Answers what `run` answered, the Set-Cookies to send, and `stale`: the request is older than the browser's cookies.
  */
 export async function renewOnce<T>(
   request: Request,
@@ -256,36 +265,45 @@ export async function renewOnce<T>(
   verify: Verify,
   run: (request: Request) => Promise<T>,
   setCookiesOf: (result: T) => string[],
-): Promise<{ result: T; setCookies: string[] }> {
+  waitUntil: (promise: Promise<unknown>) => void,
+): Promise<{ result: T; setCookies: string[]; stale: boolean }> {
   // Whatever reads the cookies from here on (this file, aui-auth) reads the same ones, none a planted __Host- look-alike.
   request = withPlainCookies(request);
   const due = await renewalDue(request, names, verify);
-  const running = due ? underway.get(due) : undefined;
+  const running = due ? underwayNow(due) : undefined;
   if (running) {
     const set = await running.catch(() => [] as string[]);
     const fresh = setTokenPairs(set, names);
     if (fresh.size > 0) {
-      const others = cookies(request.headers.get("cookie")).filter(([name]) => !isTokenName(name, names));
+      const others = cookiePairs(request.headers.get("cookie")).filter(([name]) => !isTokenName(name, names));
       const header = [...others.map(([n, v]) => `${n}=${v}`), ...[...fresh].map(([n, v]) => `${n}=${v}`)].join("; ");
       const result = await run(withCookieHeader(request, header));
-      return { result, setCookies: [...set.filter((c) => isTokenCookie(c, names)), ...setCookiesOf(result)] };
+      return { result, setCookies: [...set.filter((c) => isTokenCookie(c, names)), ...setCookiesOf(result)], stale: false };
     }
   }
   // The first request to renew with a token here leads; later ones (above) take its cookies.
-  let finish: ((set: string[]) => void) | undefined;
-  if (due && !underway.has(due)) underway.set(due, new Promise<string[]>((done) => (finish = done)));
+  let finish!: (set: string[]) => void;
+  const mine = { at: Date.now(), set: new Promise<string[]>((done) => (finish = done)) };
+  const leads = !!due && !underwayNow(due);
+  if (leads) underway.set(due, mine);
+  let written: Promise<void> | undefined;
   try {
     const prepared = await prepare(request, store, names, due);
     const result = await run(prepared.request);
     const set = setCookiesOf(result);
-    await record(store, prepared.spends, set, names).catch((e) => console.error("renewal-record", e instanceof Error ? e.message : String(e)));
+    written = record(store, prepared.spends, set, names).catch((e) => console.error("renewal-record", e instanceof Error ? e.message : String(e)));
+    waitUntil(written);
     const answer = answerCookies(prepared, set, names);
-    finish?.(answer);
-    return { result, setCookies: answer };
+    finish(answer);
+    return { result, setCookies: answer, stale: prepared.stale };
   } finally {
-    if (finish) {
+    if (leads) {
       finish([]);
-      underway.delete(due!);
+      const over = () => {
+        if (underway.get(due) === mine) underway.delete(due);
+      };
+      if (written) void written.then(over);
+      else over();
     }
   }
 }

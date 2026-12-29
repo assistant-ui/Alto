@@ -1,0 +1,189 @@
+/* A table to type in: a hairline between its cells, its first row on a gray. A grip on the row and the column the
+   keyboard is in, and a bar at its right and under it that add one. */
+.cells {
+  --table-line: color-mix(in srgb, var(--ink) 10%, transparent);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  color: var(--ink);
+  white-space: normal;
+}
+/* The room at its top and left is for the grips, which stand on its edge. */
+.cells-scroll {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 0;
+  margin: -8px 0 0 -8px;
+  padding: 8px 0 0 8px;
+  overflow-x: auto;
+}
+.cells-grid {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  table-layout: fixed;
+  border: 1px solid var(--table-line);
+  border-radius: 10px;
+  border-spacing: 0;
+  border-collapse: separate;
+}
+.cells-cell {
+  position: relative;
+  padding: 0;
+  border-right: 1px solid var(--table-line);
+  border-bottom: 1px solid var(--table-line);
+  font-weight: 400;
+  text-align: start;
+  vertical-align: top;
+}
+.cells-cell:last-child {
+  border-right: 0;
+}
+.cells-row:last-child > .cells-cell {
+  border-bottom: 0;
+}
+.cells-cell.is-header {
+  background: var(--track);
+  font-weight: 500;
+}
+.cells-row:first-child > .cells-cell:first-child {
+  border-top-left-radius: 9px;
+}
+.cells-row:first-child > .cells-cell:last-child {
+  border-top-right-radius: 9px;
+}
+.cells-row:last-child > .cells-cell:first-child {
+  border-bottom-left-radius: 9px;
+}
+.cells-row:last-child > .cells-cell:last-child {
+  border-bottom-right-radius: 9px;
+}
+/* A cell's field and, under it and unseen, its words again: the two share one place, so the field is as high as they are. */
+.cells-text {
+  display: grid;
+  min-height: 40px;
+  border-radius: inherit;
+}
+.cells-text::after {
+  content: attr(data-words);
+  visibility: hidden;
+}
+.cells-text > textarea,
+.cells-text::after {
+  grid-area: 1 / 1;
+  min-width: 0;
+  padding: 8px 12px;
+  font: inherit;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.cells-text > textarea {
+  overflow: hidden;
+  border: 0;
+  border-radius: inherit;
+  outline: 0;
+  background: none;
+  color: inherit;
+  resize: none;
+}
+/* The cell the keyboard is in is on the tone of what is under the pointer: no ring. */
+.cells-text > textarea:focus:not(:read-only) {
+  background: var(--hover);
+}
+.cells-handle {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms cubic-bezier(0.215, 0.61, 0.355, 1);
+}
+.cells-handle:is(.is-shown, :focus-within, :has([data-open])) {
+  opacity: 1;
+  pointer-events: auto;
+}
+.cells-handle-column {
+  top: -7px;
+  left: 50%;
+  transform: translate(-50%);
+}
+.cells-handle-row {
+  top: 50%;
+  left: -7px;
+  transform: translateY(-50%);
+}
+.cells-grip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--table-line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-3);
+  transition:
+    background-color 150ms cubic-bezier(0.215, 0.61, 0.355, 1),
+    color 150ms cubic-bezier(0.215, 0.61, 0.355, 1),
+    border-color 150ms cubic-bezier(0.215, 0.61, 0.355, 1);
+}
+.cells-handle-column > .cells-grip {
+  width: 24px;
+  height: 12px;
+}
+.cells-handle-row > .cells-grip {
+  width: 12px;
+  height: 24px;
+}
+.cells-grip:is(:hover, :focus-visible, [data-open]) {
+  border-color: var(--ink-4);
+  background-image: linear-gradient(var(--hover), var(--hover));
+  color: var(--ink);
+}
+.cells-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border-radius: 5px;
+  background: var(--hover);
+  color: var(--ink-3);
+  opacity: 0;
+  transition:
+    opacity 150ms cubic-bezier(0.215, 0.61, 0.355, 1),
+    background-color 150ms cubic-bezier(0.215, 0.61, 0.355, 1);
+}
+.cells:is(:hover, :focus-within) .cells-add,
+.cells-add:focus-visible {
+  opacity: 1;
+}
+.cells-add:is(:hover, :focus-visible) {
+  background: var(--press);
+  color: var(--ink);
+}
+.cells-add[aria-disabled="true"] {
+  display: none;
+}
+.cells-add-column {
+  width: 16px;
+}
+.cells-add-row {
+  width: calc(100% - 20px);
+  height: 16px;
+}
+@media (pointer: coarse) {
+  .cells-handle {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .cells-add {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cells-handle,
+  .cells-add {
+    transition: none;
+  }
+}

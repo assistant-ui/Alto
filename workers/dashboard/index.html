@@ -3,29 +3,40 @@
   <head>
     <meta charset="utf-8" />
     <!-- Warm the anonymous bundle connection before the shell's scripts load. -->
-    <link rel="preconnect" href="%APPOS_BUNDLES_ORIGIN%" crossorigin="anonymous" />
-    <script>%APPOS_STARTUP%</script>
+    <link rel="preconnect" href="%ALTO_BUNDLES_ORIGIN%" crossorigin="anonymous" />
+    <script>%ALTO_ENTRY_RETRY%</script>
+    <script>%ALTO_STARTUP%</script>
     <!-- viewport-fit=cover: the page draws under the notch and home
-         indicator; styles.css pads with env(safe-area-inset-*). The shell
-         doesn't zoom (src/lib/viewport.ts); maximum-scale=1 also keeps iOS
+         indicator; the shell pads with env(safe-area-inset-*). The shell
+         doesn't zoom (src/platform/browser/viewport.ts); maximum-scale=1 also keeps iOS
          from zooming into a focused field. -->
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-    <title>appOS</title>
-    <meta name="description" content="A home screen for signed web apps." />
+    <title>Alto</title>
+    <meta name="description" content="Apps for Alto. Each one is a screen over data you own." />
+    <!-- What a site shows for a link to Alto: Explore's own words (explore/strings.ts exploreText). The picture is drawn from them too. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Alto" />
+    <meta property="og:title" content="Alto" />
+    <meta property="og:description" content="Apps for Alto. Each one is a screen over data you own." />
+    <meta property="og:image" content="https://alto-os.com/icons/preview.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Alto. Apps that are screens over data you own." />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon-180.png" />
-    <!-- The first match wins: the colour scheme's, else the dark default. -->
+    <!-- The first match wins: the colour scheme's, else the dark default. src/lib/theme.ts sets all three to the shell's theme. -->
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0a0a0a" media="(prefers-color-scheme: dark)" />
     <meta name="theme-color" content="#0a0a0a" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-title" content="appOS" />
+    <meta name="apple-mobile-web-app-title" content="Alto" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <style>
-      :root { color-scheme: light dark; background: #ffffff; color: #0a0a0a; }
-      @media (prefers-color-scheme: dark) { :root { background: #0a0a0a; color: #ededed; } }
+      :root { color-scheme: light; background: #ffffff; color: #0a0a0a; }
+      :root[data-theme="dark"] { color-scheme: dark; background: #0a0a0a; color: #ededed; }
       body { margin: 0; background: inherit; color: inherit; }
     </style>
   </head>

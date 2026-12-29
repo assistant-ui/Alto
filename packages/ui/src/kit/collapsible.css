@@ -1,0 +1,58 @@
+/* One section that opens under its name. */
+.collapsible {
+  min-width: 0;
+}
+.collapsible-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 999px;
+  color: var(--ink);
+  font: 500 13px/18px var(--font);
+  text-align: start;
+}
+.collapsible-head:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.collapsible-head > svg {
+  flex: none;
+}
+.collapsible-head > svg:last-child {
+  color: var(--ink-3);
+  transition: rotate 220ms var(--ease);
+}
+.collapsible-head[data-open] > svg:last-child {
+  rotate: 180deg;
+}
+.collapsible-head > span:not(.collapsible-end) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.collapsible-end {
+  flex: none;
+  color: var(--ink-3);
+  font-weight: 400;
+}
+.collapsible-panel {
+  height: var(--collapsible-panel-height, auto);
+  overflow: hidden;
+  transition: height 220ms var(--ease), opacity 220ms var(--ease);
+}
+.collapsible-panel:is([data-starting-style], [data-ending-style]) {
+  height: 0;
+  opacity: 0;
+}
+.collapsible-panel > div {
+  display: grid;
+  gap: 6px;
+  padding: 6px 10px 12px;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 18px;
+}

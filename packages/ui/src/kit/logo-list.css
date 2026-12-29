@@ -1,0 +1,39 @@
+/* Marks, each with its name and what it is there for. */
+.logo-list {
+  display: grid;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.logo-list :is(a, div) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 40px;
+  color: inherit;
+  text-decoration: none;
+}
+.logo-list a {
+  margin-inline: -8px;
+  padding-inline: 8px;
+  border-radius: 12px;
+}
+.logo-list a:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.logo-list :is(a, div) > span:last-child:not(:nth-child(2)) {
+  flex: none;
+  margin-left: auto;
+  color: var(--ink-2);
+}
+.logo-disc {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color, var(--ink)) 7%, transparent);
+  color: var(--color, var(--ink));
+}

@@ -1,0 +1,10 @@
+; alto.town's DNS records, for Cloudflare's DNS > Records > Import (proxied: the comment tags say which are).
+; alto.town's own and www's aren't here: Cloudflare keeps those (custom domains). For mail as alto.town, _dmarc is enough.
+; The addresses are placeholders: every request goes to the Worker's routes (wrangler.jsonc).
+$ORIGIN alto.town.
+*            1 IN AAAA 100:: ; cf_tags=cf-proxied:true
+; No mail is sent or taken on alto.town or any name under it, so nobody can write as someone@simon.alto.town.
+*            1 IN MX   0 .
+*            1 IN TXT  "v=spf1 -all"
+_dmarc       1 IN TXT  "v=DMARC1; p=reject; sp=reject; adkim=s; aspf=s"
+*._domainkey 1 IN TXT  "v=DKIM1; p="

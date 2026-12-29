@@ -1,0 +1,14 @@
+{
+  "path": "bases/next",
+  "changed": {
+    ".gitignore": "node_modules\n.next\nout\nnext-env.d.ts\n*.tsbuildinfo\n",
+    "next.config.ts": "import type { NextConfig } from \"next\";\n\nconst nextConfig: NextConfig = {};\n\nexport default nextConfig;\n",
+    "package.json": "{\n  \"name\": \"next-app\",\n  \"private\": true,\n  \"version\": \"0.0.0\",\n  \"type\": \"module\",\n  \"packageManager\": \"pnpm@12.29.0\",\n  \"scripts\": {\n    \"dev\": \"next dev\",\n    \"build\": \"next build\"\n  },\n  \"dependencies\": {\n    \"next\": \"^16.4.6\",\n    \"react\": \"^19.3.1\",\n    \"react-dom\": \"^19.3.1\"\n  },\n  \"devDependencies\": {\n    \"@types/node\": \"^26.6.12\",\n    \"@types/react\": \"^19.3.3\",\n    \"@types/react-dom\": \"^19.3.0\",\n    \"typescript\": \"^7.0.2\"\n  }\n}\n"
+  },
+  "unchanged": [
+    "src/app/layout.tsx",
+    "src/app/page.tsx",
+    "tsconfig.json"
+  ],
+  "removed": []
+}

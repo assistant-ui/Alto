@@ -1,0 +1,264 @@
+// The pictures, videos, sounds and other files on a page (a media block, ../shared/doc.ts). A block says what its file is;
+// the bytes are the page's (backend/src/media.ts), read once a block that shows them comes near the window. One this
+// person puts on the page shows at once, from here, while it uploads.
+import { Download01Icon, PauseIcon, PlayIcon, VolumeHighIcon, VolumeOffIcon } from "@hugeicons/core-free-icons";
+import type { LiveWorker } from "@alto-os/sdk";
+import { errorText } from "alto-ui/error-text";
+import { fileIcon } from "alto-ui/file-icon";
+import { kindOf } from "alto-ui/file-kinds";
+import { formatSize } from "alto-ui/files";
+import { Icon, IconButton, Skeleton } from "alto-ui/kit";
+import { clock, MediaTrack, usePlayer, useWave } from "alto-ui/kit/media-track";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { MEDIA, type Media } from "../shared/doc";
+import { mediaIn } from "./clip";
+import "./media.css";
+
+/** What the browser's dialog offers for each row of the "/" menu that puts a file here. */
+export const TAKES = { image: "image/*", video: "video/*", audio: "audio/*", file: "" } as const;
+
+/** A file as this page has it. `share`: how much of it is uploaded, until all of it is. `problem`: why it isn't here, or not in the page's file. */
+type Held = { url?: string; blob?: Blob; share?: number; problem?: string };
+const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+/** The files of the page behind `worker`, to and from it. */
+export class PageFiles {
+  readonly #worker: LiveWorker;
+  readonly #held = new Map<string, Held>();
+  /** The reads under way: whoever asks meanwhile waits for the same one. */
+  readonly #reading = new Map<string, Promise<Blob>>();
+  readonly #hear = new Set<() => void>();
+
+  constructor(worker: LiveWorker) {
+    this.#worker = worker;
+  }
+  subscribe = (fn: () => void) => (this.#hear.add(fn), () => void this.#hear.delete(fn));
+  get = (id: string): Held | undefined => this.#held.get(id);
+  #set(id: string, to: Held) {
+    this.#held.set(id, to);
+    for (const fn of this.#hear) fn();
+  }
+
+  /** A file of the person's as it will be on the page. It uploads from now on (send). */
+  async take(file: File): Promise<Media> {
+    if (!file.size) throw new Error(`${file.name} is empty.`);
+    if (file.size > MEDIA.bytes) throw new Error(`${file.name} is ${formatSize(file.size)}. A file on a page is at most ${MEDIA.bytes >> 20} MB.`);
+    const type = file.type.split(";")[0]!.trim() || "application/octet-stream";
+    const url = URL.createObjectURL(file);
+    const media: Media = { id: crypto.randomUUID(), name: file.name.replace(/\s+/g, " ").slice(-200) || "File", type, size: file.size, ...(await sides(type, url)) };
+    this.#set(media.id, { url, blob: file, share: 0 });
+    void this.send(media.id);
+    return media;
+  }
+
+  /** Uploads a file that is here, again after it failed. */
+  async send(id: string): Promise<void> {
+    const { blob, url } = this.#held.get(id)!;
+    this.#set(id, { url, blob, share: 0 });
+    try {
+      await upload(this.#worker, id, blob!, (share) => this.#set(id, { url, blob, share }));
+      this.#set(id, { url, blob });
+    } catch (e) {
+      this.#set(id, { url, blob, problem: errorText(e) });
+    }
+  }
+
+  /** A file's bytes: here, on their way, or read from the page now, again after that failed. Rejects with why there are none, which `get` says too. One here that didn't upload is sent again. */
+  read(media: Media): Promise<Blob> {
+    const held = this.#held.get(media.id);
+    if (held?.blob) {
+      if (held.problem) void this.send(media.id);
+      return Promise.resolve(held.blob);
+    }
+    let reading = this.#reading.get(media.id);
+    if (!reading) this.#reading.set(media.id, (reading = this.#load(media).finally(() => this.#reading.delete(media.id))));
+    return reading;
+  }
+  async #load(media: Media): Promise<Blob> {
+    this.#set(media.id, {});
+    try {
+      for (let tries = 0; ; tries++) {
+        const res = await this.#worker.fetch(`/media/${media.id}`).catch(() => undefined);
+        const bytes = res?.ok ? await res.arrayBuffer().catch(() => undefined) : undefined;
+        if (bytes) {
+          const blob = new Blob([bytes], { type: media.type });
+          this.#set(media.id, { blob, url: URL.createObjectURL(blob) });
+          return blob;
+        }
+        const said = (await res?.json().catch(() => undefined)) as { error?: string; message?: string } | undefined;
+        // Somebody is putting it here now: its block comes a moment before its first bytes do.
+        if (said?.error !== "arriving" && tries >= 3) throw new Error(said?.message ?? "This file didn't load.");
+        await wait(3000);
+      }
+    } catch (e) {
+      this.#set(media.id, { problem: errorText(e) });
+      throw e;
+    }
+  }
+
+  /** The bytes of these files, put in another page's file: a copy of this one's. Answers those that couldn't be. */
+  async copyTo(other: LiveWorker, files: Media[]): Promise<Media[]> {
+    const missing: Media[] = [];
+    for (const media of new Map(files.map((m) => [m.id, m])).values()) {
+      try {
+        await upload(other, media.id, await this.read(media));
+      } catch {
+        missing.push(media);
+      }
+    }
+    return missing;
+  }
+}
+
+/** A file's bytes, part after part, each again when it doesn't get through. */
+async function upload(worker: LiveWorker, id: string, blob: Blob, onShare: (share: number) => void = () => {}): Promise<void> {
+  for (let at = 0; at < blob.size; at += MEDIA.part) {
+    const body = await blob.slice(at, at + MEDIA.part).arrayBuffer();
+    for (let tries = 0; ; tries++) {
+      const res = await worker.fetch(`/media/${id}?size=${blob.size}&at=${at}`, { method: "PUT", body, headers: { "content-type": "application/octet-stream" } }).catch(() => undefined);
+      if (res?.ok) break;
+      const said = (await res?.json().catch(() => undefined)) as { message?: string } | undefined;
+      // The page's own refusal stands. Anything else may pass.
+      if (tries === 3 || (res && (res.status < 500 || res.status === 501 || res.status === 507))) throw new Error(said?.message ?? "It didn't upload. Check your connection.");
+      await wait(500 * 2 ** tries);
+    }
+    onShare(Math.min(1, (at + MEDIA.part) / blob.size));
+  }
+}
+
+/** How large a picture or a video is, or nothing for what this browser shows as neither. */
+async function sides(type: string, url: string): Promise<{ w?: number; h?: number }> {
+  if (type.startsWith("image/")) {
+    const img = new Image();
+    img.src = url;
+    return img.decode().then(() => ({ w: img.naturalWidth || 1, h: img.naturalHeight || 1 }), () => ({}));
+  }
+  if (!type.startsWith("video/")) return {};
+  const video = document.createElement("video");
+  return new Promise((done) => {
+    video.onloadedmetadata = () => done(video.videoWidth ? { w: video.videoWidth, h: video.videoHeight } : {});
+    video.onerror = () => done({});
+    video.src = url;
+  });
+}
+
+export const Files = createContext<PageFiles | undefined>(undefined);
+
+/** A media block, drawn over its row: a picture, a video or a sound that plays, and any other file as a row to download. */
+export function MediaBlock({ id, text, canEdit, place, onProblem }: { id: string; text: string; canEdit: boolean; place: () => void; onProblem: (text: string) => void }) {
+  const files = useContext(Files)!;
+  const media = mediaIn(text);
+  const held = useSyncExternalStore(files.subscribe, () => media && files.get(media.id));
+  const box = useRef<HTMLDivElement>(null);
+  /** What it is turned out not to play here. */
+  const [plain, setPlain] = useState(false);
+  const family = media?.type.split("/")[0];
+  // Why it didn't load is said on the block (held).
+  const show = () => void files.read(media!).catch(() => {});
+  const kind = plain || !media ? "file" : family === "audio" ? "audio" : (family === "image" || family === "video") && media.w ? family : "file";
+  useLayoutEffect(place);
+  // A file that is only a row is read as it is downloaded.
+  useEffect(() => {
+    if (!media || kind === "file" || files.get(media.id)) return;
+    const near = new IntersectionObserver(([seen]) => seen!.isIntersecting && (near.disconnect(), show()), { rootMargin: "600px" });
+    near.observe(box.current!);
+    return () => near.disconnect();
+  }, [media?.id, kind]);
+
+  const save = async () => {
+    if (!media) return;
+    const blob = held?.blob ?? (await files.read(media).catch((e: unknown) => onProblem(errorText(e))));
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    Object.assign(document.createElement("a"), { href: url, download: media.name }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const saving = <IconButton icon={Download01Icon} label="Download" side="top" onClick={() => void save()} />;
+  /** How its upload goes, or why it isn't here, with a way to try again. */
+  const state = held?.problem ? (
+    <span className="media-state is-problem" role="alert">
+      <span>{held.problem}</span>
+      {media && (canEdit || !held.blob) && (
+        <button type="button" className="muted-btn" onClick={show}>
+          Try again
+        </button>
+      )}
+    </span>
+  ) : held?.share !== undefined ? (
+    <span className="media-state">Uploading {Math.round(held.share * 100)}%</span>
+  ) : null;
+
+  return (
+    <div ref={box} className="drawn-media" data-for={id} data-kind="media">
+      {(kind === "image" || kind === "video") && media ? (
+        <figure className="media-frame" style={{ aspectRatio: `${media.w} / ${media.h}`, maxWidth: `min(100%, ${media.w}px, ${(70 * media.w!) / media.h!}vh)` }}>
+          {held?.url ? (
+            kind === "image" ? (
+              <img src={held.url} alt={media.name} draggable={false} onError={() => setPlain(true)} />
+            ) : (
+              <Video src={held.url} name={media.name} onFail={() => setPlain(true)} />
+            )
+          ) : (
+            !held?.problem && <Skeleton width="100%" height="100%" radius={0} />
+          )}
+          <div className="pill media-save">{saving}</div>
+          {state}
+        </figure>
+      ) : (
+        <div className="media-row">
+          {kind === "audio" && held?.url ? (
+            <Sound src={held.url} blob={held.blob} name={media!.name} onFail={() => setPlain(true)} />
+          ) : (
+            <>
+              <span className="media-icon" aria-hidden>
+                <Icon name={fileIcon({ did: "preview", ext: "preview" }, media?.name)} size={20} />
+              </span>
+              <span className="media-words">
+                <span>{media?.name ?? "This file can't be read"}</span>
+                {media && <small>{kindOf(media.name, media.type) === "audio" && !held?.problem ? "Audio" : formatSize(media.size)}</small>}
+              </span>
+            </>
+          )}
+          {state}
+          {media && saving}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Video({ src, name, onFail }: { src: string; name: string; onFail: () => void }) {
+  const { playing, at, length, toggle, seek, element } = usePlayer<HTMLVideoElement>();
+  const [muted, setMuted] = useState(false);
+  return (
+    <>
+      <video {...element} src={src} playsInline muted={muted} aria-label={name} onClick={toggle} onError={onFail} />
+      {length > 0 && (
+        <div className="pill media-bar" role="toolbar" aria-label="Player" data-still={!playing || undefined}>
+          <IconButton swap icon={playing ? PauseIcon : PlayIcon} label={playing ? "Pause" : "Play"} side="top" onClick={toggle} />
+          <MediaTrack at={at} length={length} onSeek={seek} />
+          <span className="media-time">
+            {clock(at)} / {clock(length)}
+          </span>
+          <IconButton swap icon={muted ? VolumeOffIcon : VolumeHighIcon} label={muted ? "Unmute" : "Mute"} side="top" onClick={() => setMuted(!muted)} />
+        </div>
+      )}
+    </>
+  );
+}
+
+function Sound({ src, blob, name, onFail }: { src: string; blob?: Blob; name: string; onFail: () => void }) {
+  const { playing, at, length, toggle, seek, element } = usePlayer<HTMLAudioElement>();
+  const wave = useWave(blob);
+  return (
+    <>
+      <audio {...element} src={src} onError={onFail} />
+      <IconButton swap icon={playing ? PauseIcon : PlayIcon} label={playing ? "Pause" : "Play"} side="top" className="media-play" onClick={toggle} />
+      <span className="media-words">
+        <span>{name}</span>
+        <MediaTrack wave={wave} at={at} length={length} onSeek={seek} />
+      </span>
+      <span className="media-time">{clock(playing || at ? at : length)}</span>
+    </>
+  );
+}

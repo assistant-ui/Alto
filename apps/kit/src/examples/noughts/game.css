@@ -1,0 +1,31 @@
+.noughts {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+}
+.noughts-board {
+  display: grid;
+  grid-template-columns: repeat(3, 72px);
+  gap: 6px;
+}
+.noughts-board > button {
+  display: grid;
+  place-items: center;
+  height: 72px;
+  border-radius: 16px;
+  background: var(--track);
+  font: 400 30px/1 var(--font);
+  transition: background-color 120ms ease-out;
+}
+.noughts-board > button:enabled:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.noughts-board > [data-mark="X"] {
+  color: #3b7de0;
+}
+.noughts-board > [data-mark="O"] {
+  color: #e0527a;
+}
+.noughts-board > [data-won] {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}

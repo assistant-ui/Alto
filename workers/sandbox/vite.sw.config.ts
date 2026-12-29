@@ -8,9 +8,9 @@ import { defineConfig, type Plugin } from "vite";
 const root = import.meta.dirname;
 
 /**
- * Bakes the SHA-256 of each file the boot cache may serve (boot.html and /__appos/fonts/) and of the "no app here" page
- * (index.html and its scripts under /__appos/assets/, which a companion origin keeps), as the main sandbox build left
- * them in the output folder, into the worker as __APPOS_BOOT_DIGESTS__: it serves a cached copy
+ * Bakes the SHA-256 of each file the boot cache may serve (boot.html and /__alto/fonts/) and of the "no app here" page
+ * (index.html and its scripts under /__alto/assets/, which a companion origin keeps), as the main sandbox build left
+ * them in the output folder, into the worker as __ALTO_BOOT_DIGESTS__: it serves a cached copy
  * only if it still matches (sw.ts, serveBootFile). Run after `vite build -c workers/sandbox/vite.config.ts`.
  */
 function bootDigests(): Plugin {
@@ -24,19 +24,19 @@ function bootDigests(): Plugin {
         else out[`/${relative(outDir, path).split("\\").join("/")}`] = createHash("sha256").update(readFileSync(path)).digest("hex");
       }
     };
-    walk(join(outDir, "__appos"));
+    walk(join(outDir, "__alto"));
     // The "no app here" page: a companion origin's service worker keeps it for offline opens (sw.ts companionPage).
     out["/index.html"] = createHash("sha256").update(readFileSync(join(outDir, "index.html"))).digest("hex");
-    delete out["/__appos/sw.js"];
-    delete out["/__appos/boot-hash.txt"];
+    delete out["/__alto/sw.js"];
+    delete out["/__alto/boot-hash.txt"];
     return out;
   };
   return {
-    name: "appos-boot-digests",
+    name: "alto-boot-digests",
     configResolved: (config) => void (outDir = config.build.outDir),
     transform(code, id) {
       if (!id.endsWith("/sandbox/src/sw.ts")) return undefined;
-      const fallback = 'typeof __APPOS_BOOT_DIGESTS__ === "undefined" ? {} : __APPOS_BOOT_DIGESTS__';
+      const fallback = 'typeof __ALTO_BOOT_DIGESTS__ === "undefined" ? {} : __ALTO_BOOT_DIGESTS__';
       if (!code.includes(fallback)) throw new Error(`workers/sandbox/src/sw.ts no longer reads ${fallback}`);
       return code.replace(fallback, JSON.stringify(digests()));
     },
@@ -52,8 +52,8 @@ export default defineConfig({
     lib: {
       entry: resolve(root, "src/sw.ts"),
       formats: ["iife"],
-      name: "apposSandboxSw",
-      fileName: () => "__appos/sw.js",
+      name: "altoSandboxSw",
+      fileName: () => "__alto/sw.js",
     },
   },
 });

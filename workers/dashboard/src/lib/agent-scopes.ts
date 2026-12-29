@@ -1,5 +1,5 @@
 // What an agent may do on a host itself, outside any app's files: one table, for the auth provider that grants them
-// (workers/cloud/auth.ts, a host with one account), the hosts that check them, and the shell that shows them (Accounts).
+// (workers/cloud/identity/auth/auth.ts, a host with one account), the hosts that check them, and the shell that shows them (Accounts).
 // Pure, with no imports, so the browser takes it as it is.
 
 /**
@@ -10,6 +10,7 @@
 export const AGENT_SCOPES = {
   "apps:list": "See which apps this host keeps a build of",
   "files:create": "Make a new file of an app on this host (sending the app's signed build if the host has none)",
+  "sessions:use": "Make and end your agent sessions on this host, open your connections on this host in them (your keys and sign-ins), and connect itself to them. It uses a file only after you open it in one of its sessions",
 } as const;
 export type AgentScope = keyof typeof AGENT_SCOPES;
 const isAgentScope = (s: string): s is AgentScope => Object.hasOwn(AGENT_SCOPES, s);

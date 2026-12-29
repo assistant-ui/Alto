@@ -9,7 +9,7 @@ import { DEV_HOST_CLOSE, DEV_HOST_EVENT, DEV_HOST_OPEN, DEV_HOST_SHOW, type DevH
 import { runBuild, type Workspace } from "./build";
 
 /** The build task: "npm: build", as preLaunchTask names it. Its own type, as npm's is for shells only. */
-const TASK_TYPE = "appos-npm";
+const TASK_TYPE = "appos-npm"; // VS Code ids (a workspace's tasks.json names it): "appos" stays from before the Alto rename
 /**
  * What an `extensionHost` session runs as. The workbench restarts `extensionHost` sessions by asking desktop's dev
  * host window to reload, over a channel the web workbench without a server doesn't have; a session of its own type

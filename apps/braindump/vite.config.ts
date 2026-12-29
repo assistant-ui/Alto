@@ -1,5 +1,5 @@
 // Brain Dump: say or type everything on your mind in one file, then have AI turn it into stickies, a few bullets, a
-// write-up or an evaluation (did:web:appos.assistant-ui.workers.dev:apps:braindump). A static bundle with one
+// write-up or an evaluation (did:web:alto-os.com:apps:braindump). A static bundle with one
 // LiveWorker (backend/, a package), signed into its feed by scripts/app-publish.mjs.
 import { staticApp } from "../static-app.vite.ts";
 

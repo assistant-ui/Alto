@@ -1,0 +1,120 @@
+# Shortcuts
+
+**Save the steps you repeat on a note and run them again with new text.** Each action works on
+the previous result. A run never edits another file, reads live files or runs on a schedule.
+
+## Try it
+
+Open the [local preview](#local-preview), choose **Shopping list** and press **Run** or
+**⌘ / Ctrl + Enter**. Splitting `Coffee, bread, milk, bread, apples` gives five items. Removing the
+second “bread” leaves four.
+
+1. Open **Run details** to see the item count after each step. Tick any groceries you already have.
+   **Markdown** shows the exact text you can copy or download, including checked items.
+2. Replace the note with `Tea, rice, milk, tea` or import a UTF-8 `.txt`, `.md` or `.markdown` file.
+   **Previous run** keeps the original list available for comparison. Press **Run** again.
+   **Groceries** now has three items.
+3. Choose **Copy** to paste the result elsewhere, or **Download .md** to keep a file. If the
+   browser blocks copying, select the text in the preview and copy it manually.
+
+Import takes a snapshot. Paste or import again when the source changes. Switching between **Actions**
+and **Result** preserves the review. If a run fails, **Previous run** keeps the last successful list
+and its checkmarks. The next successful run resets the checkboxes. Switching shortcuts or reloading
+clears the review.
+
+**Meeting tasks** keeps unchecked Markdown tasks such as `- [ ] Send notes`. It skips checked tasks
+and fenced code, including examples inside list items and quotes.
+
+**Save links** finds HTTP(S) links even when only a comma or semicolon separates them.
+For example, `https://a.test/?utm_source=foo,HTTPS://b.test/` gives `https://a.test/` and
+`HTTPS://b.test/`. It removes known tracking keys such as `utm_source` and `fbclid` and keeps other
+query parameters and fragments. Review links before sharing. They can still contain private information.
+
+## Make your own
+
+Choose **New shortcut** beside the Shortcuts title, give it a name and search **Actions**. Select an
+action to add it at the end, or use the plus between steps to insert one. Drag steps on desktop or
+use a step's menu to move or remove it. On a phone, the left panel holds your shortcuts and the
+right panel holds the actions and result.
+
+| Group | Actions |
+|---|---|
+| Text & lists | **Split text** (“1,5 l” and “1,200” stay whole; in a list of numbers, put a space after each comma), **Clean up items** (drops bullets, a list’s numbers and checkboxes, but keeps days such as “3. Oktober” and “3. OCT”), **Remove duplicates**, **Count repeats** (`bread ×2`), **Sort items**, **Limit items** (first or last 1–1,000) |
+| Filter & change | **Filter items** (keep or remove matches), **Replace text** (plain text, any case), **Format each item** (`Buy {item}`, with `{n}` for its number and `{date}` for the day) |
+| Extract | **Get unchecked tasks**, **Clean links**, **Extract details** (email addresses, `#tags`, `@mentions`, or numbers and prices) |
+| AI | **Ask AI** (an instruction such as “Group by supermarket aisle”) |
+
+**Remove duplicates** and **Count repeats** treat `é` and `e` followed by a combining acute accent
+as the same letter, even after **Replace text** or **Format each item**. Both keep the first spelling
+they receive. **Count repeats** ignores case. In **Remove duplicates**, choose **Match case** to keep
+`É` and `é` separate.
+
+In **Extract details**, **Email addresses** keeps `person@example.xn--p1ai` whole and leaves out
+a sentence’s final period. It skips addresses with unsupported endings, such as `person@example.com7`.
+
+**Numbers & prices** keeps an ISO timestamp such as `2026-12-20T14:35:20Z`
+or `2026-12-20T14:35:20.123+05:30` as one item, exactly as written. A currency symbol before
+or after the amount keeps groups of three digits together, as in `€1 234,56` or `1 234,56 €`.
+With an ordinary space and no currency symbol, `1 200` gives two items.
+
+Under **Output**, choose a checklist, bullets, a numbered list or plain text. The result has
+**Copy** and **Download**. Plain text downloads as a `.txt` file. Type `{date}` in the
+list title to include the day of the run.
+
+The shortcut menu can rename, duplicate, export or delete a shortcut. **Import shortcut** adds a
+copy from an exported `.shortcut.json`. Deleting every shortcut leaves the file empty until you
+create one, import one or restore the examples.
+
+## Which text is shared?
+
+Anyone with access to the file can read saved notes. Exports include them too. Turn on **Ask each run**
+to supply a note when you press **Run**. Confirming removes any saved note for everyone. The new note
+stays in that tab, out of the file, agent tools and shortcut exports. You can still copy or download
+the result.
+
+**Ask AI** is optional. Before a run that uses AI, review the instructions and choose **Run with AI**.
+Each AI step sends its current items and instruction to the AI model set up in Alto Settings, at your
+cost, up to about the daily limit you gave Shortcuts there. That includes items derived from a note you
+supplied for that run. The examples use no AI.
+
+- Shortcuts uses `alto.LanguageModel` with a JSON response schema and no tools. An invalid answer
+  stops the run. Review the result before sharing it.
+- **Stop** cancels a request. Switching shortcuts also stops it.
+- Alto controls access and spending. If AI isn't set up, is denied or is over its limit, choose
+  **Open Settings** from the error message.
+
+## Sharing and limits
+
+Each person has one Shortcuts library in Home. Owners and editors can change shortcuts. Viewers can
+run and export them. Statewire shows changes across tabs, and edits to different fields combine.
+
+The note, the title and the text in steps save when you pause typing or leave the field. **Run** and
+**Export shortcut** use the words in the editor immediately. If someone else changed the same field while
+you were typing, your words stay in the tab. Run or export them before choosing **Use saved version** to
+discard them and see the other edit. For conflicts in other fields, **Export my copy** keeps the unsaved edit.
+
+Agents can call the file's MCP tools. `list` returns saved shortcuts and the current `rev`. Send
+that revision with a complete shortcut to `save` or with an ID to `remove`. A stale revision requires
+another `list`. With `ask: true`, send an empty `input`. The `changed` event
+(`wait_for_events`) says only that it changed: `list` has the new revision. Agents cannot run a shortcut or see a run's results.
+
+Signed-out files use temporary device storage shared by tabs. Export a copy to keep it. When a file
+moves to a host, the owner's device copy goes in by itself only while the file is untouched and nobody
+else can open it. Otherwise the page asks first, and adds the shortcuts beside the file's own.
+
+- A file holds 50 shortcuts and up to 100 KiB of JSON. Each shortcut holds up to 16 steps.
+- A note can contain 20,000 characters. Longer pastes stay visible with a warning so you can shorten
+  them. Step text fields hold 200 characters and AI instructions hold 500.
+- Each step can produce up to 100,000 characters across all items. The final list and each AI step
+  accept up to 1,000 items. Put **Limit items** before an expanding step to reduce its input.
+
+## Local preview
+
+Run `pnpm app:stub shortcuts` and open the printed URL. Open it in a second tab to check live edits
+or append `?role=viewer` for read-only access. The stub uses the app backend with in-memory SQLite.
+Reloading keeps edits until you stop the stub with Ctrl+C. The stub has no shell, so **Ask AI**
+reports that it runs inside Alto.
+
+Build with `pnpm exec vite build -c apps/shortcuts/vite.config.ts`. The app's Vite port is 10087.
+People add it from Explore. A change on main is released by itself, or with `pnpm app publish shortcuts` (Mint signs it). See the
+[file handoff decision](ADR-file-handoff.md).

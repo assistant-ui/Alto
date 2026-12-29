@@ -1,0 +1,90 @@
+# Pages
+
+`apps/pages` (did:web:alto-os.com:apps:pages, DID document
+`workers/dashboard/public/apps/pages/did.json`) is a page of writing per file: a
+title, an icon and a cover if it has them, and blocks in an order (paragraphs,
+headings, lists, to-dos, quotes, callouts, code, math, tables, sandboxes,
+boxes of HTML and dividers). The page lives in the file's LiveWorker (`backend/src`,
+alto.actors.Pages), a row per block in its SQLite, and is live for everyone on
+it through Statewire: two people's edits all stay, in one block too, and where
+both changed the same words both versions stand, one below the other
+(`alto-ui/lay-blocks`). An agent's edit replaces the block. The editor is Lexical (`src/editor.ts`); a
+block's words are inline Markdown (`shared/doc.ts` says how).
+
+- **Markdown lists and quotes.** When you copy or download Markdown, Pages
+  indents each extra line of a list's item to stand under its text: two spaces
+  after `- `, three after `1. `. Import and paste keep those lines in the same
+  item. A new list marker starts another item, even when nested. A blank line
+  ends the item. Pages adds a backslash before a blank line or list marker that
+  belongs to the item's text. Every line of a quote starts with `> `.
+- **Markdown tables.** When you import or paste plain text, Pages stops before
+  changing the page if a table exceeds 200 rows (including the header) or 20
+  columns. The alert gives the table's starting line so you can split it and try again.
+  The same goes for any block over 20,000 characters, as the page's file counts
+  them: a table with the quotes around its cells, a sandbox with all its files.
+- **Subpages and links.** A page can be inside another (its `parent`), and a
+  link can go to another of the person's pages (`page:<file id>`). Markdown
+  links can have balanced parentheses in the address, as in
+  `[About](https://example.org/wiki/Foo_(bar))`. Pages writes them as `%28` and
+  `%29`, which every version of it reads.
+- **"@"** opens a menu of who the page is shared with, a few days, and what
+  the person can link to: their pages, and their files in other apps, their apps
+  and their conversations in Chat, by name (`alto.files.links()`, which Alto asks
+  the person about the first time they open one of those tabs). A person tagged is a link too
+  (`person:<their id in this app>`). Nobody is told that they were tagged. So is a
+  day (`date:2026-12-26`): a press on it opens a calendar to change it.
+- **Pictures, videos, sounds and files** are media blocks (`src/media.tsx`), put
+  there from the "/" menu, pasted, or let go over the page. The block says what
+  its file is; the bytes are the page's own (`backend/src/media.ts`), at most
+  100 MB each, uploaded and kept in parts of 1 MB. One no block shows any more is
+  deleted after a week, so Undo brings it back until then. Duplicate copies them,
+  and says which it couldn't; a block pasted into another page has no bytes there, and says so.
+- **Comments** are beside the page, not in it (`src/comments.tsx`): about some
+  words, which stay marked, or a whole block, in threads with replies and
+  reactions.
+- **Sandbox.** A sandbox block is a small web app in files. It is code the app
+  doesn't trust, so it is drawn in a sandboxed frame inside `frame.html`
+  (which says why there are two), with no script until the person presses Run.
+  With an `App.tsx` it is a React app: `apps/shared/sandbox/react.ts` compiles its files in the
+  page, and `apps/shared/sandbox/packages.ts` serves the frame and the packages they may import.
+  When you import Markdown or paste plain text, adjacent code fences labeled
+  with paths like `js sandbox src/main.js` form one sandbox. If a path is invalid
+  or repeated, or the group has more than 24 files, Pages shows the line number
+  and leaves the page unchanged. A fence with no path is one `index.html`. A
+  fence whose title says more than a language, `sandbox` and a path is plain code.
+- **Sandbox pages.** A page with files of its own (`Page.files`) is a sandbox
+  page: its Code tab shows them, and each example block (`src/example.tsx`) is
+  one of their components, live. A design system written as a document.
+- **One name.** The page's title and its file's name are the same, whichever the
+  person changes (`src/named.ts`). The file keeps how the two last were, so every
+  device tells a rename from a name another page gave it. Were both changed,
+  each stays until one changes again.
+- **Skills.** A page can be a skill (`Page.skill`): how to do something, written
+  down for agents. It says so under its title, with the name agents call it by
+  and when to use it, agents that read the page are told, and it downloads as a
+  `SKILL.md`. An agent follows it only when its person asks for it: anyone who
+  edits the page can write one. The Make an Alto app template is one.
+- **Ask Pages**, the assistant in the corner (`alto-ui/ask-alto`), answers, writes
+  and edits through `alto.LanguageModel`, with the page's own read and edit
+  tools (`src/assistant.ts`). Pictures, text files and the person's other pages
+  can go with a message (`src/tagging.tsx`); of other apps' files, apps and chats
+  only the name and address do (`alto.files.links()`). What is said can be
+  dictated.
+  The chats about a page are in its title's menu, only on the device they were
+  had on for now, and Safari drops them when it quits. Its options pick the
+  model, how long it thinks, and whether it may change the page. Its card is
+  dragged anywhere, by its edges to another size, or is a panel at the right.
+- **Find.** The bar's search button opens out to a field (`src/find.tsx`) that goes
+  through the words as they are drawn, and marks them where they stand.
+- **Settings.** How a page is set (`Page.look`: its font, spacing, background,
+  numbered headings, a title in the middle) is the file's, the same for everyone
+  on it. How a person likes pages (`src/prefs.ts`) is theirs, on their device.
+
+Agents reach a file through its MCP server, at the file's address + `/mcp`
+(`backend/src/host.ts`, `shared/tools.ts`): `read` answers the page and
+its comments, `edit` changes it by block id, `comment` adds a comment or an
+answer, and `resolve_comment` settles a thread. `changed` is raised when the
+page or its comments change, once a second at most.
+
+Run it with `pnpm app:stub pages`. Release: `pnpm app publish pages` has Mint
+sign the next build and uploads it to the App Store.

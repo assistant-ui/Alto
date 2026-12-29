@@ -1,0 +1,41 @@
+diff --git a/dist/client/session.js b/dist/client/session.js
+index 651cb87062eee7a5d392abd2da46ba9e00ff6c0b..2e4c09ac5a9cd8041a190093761b20cd641e41a5 100644
+--- a/dist/client/session.js
++++ b/dist/client/session.js
+@@ -1228,10 +1228,12 @@ const handleDetach = (s) => {
+ 	else detachEphemeralLanes(s);
+ 	wake(s);
+ };
+-const handleFinish = (s, { reason }) => {
++// https://github.com/assistant-ui/harness-sdk/pull/1114
++const handleFinish = (s, { reason, status }) => {
+ 	if (reason === "reconnect" || reason === "error") return;
+ 	s.attach = "finished";
+-	settleAll(s, "gone");
++	const kept = s.options.keepCommandsOnStop === true && !s.shared && (reason !== "protocol-error" || status === 404);
++	if (!kept) settleAll(s, "gone");
+ 	publish(s);
+ 	wake(s);
+ };
+diff --git a/dist/statewire.d.ts b/dist/statewire.d.ts
+index a2c8a838b2b1757537da057495b8270a954415e4..5351f49c9a330d4596a0b2f1e86b1f6854f69344 100644
+--- a/dist/statewire.d.ts
++++ b/dist/statewire.d.ts
+@@ -394,6 +394,8 @@ export declare namespace StatewireClient {
+         credentialRefreshLeadMs?: number;
+         /** How long the host's 403s and 410s are taken as passing (a host restarting, a credential mid-refresh): the client attaches again, its commands held, before it stops; default 0. */
+         refusalGraceMs?: number;
++        /** https://github.com/assistant-ui/harness-sdk/pull/1114 */
++        keepCommandsOnStop?: boolean;
+         /** The session does not exist on the server yet: the first attach waits for the first command send (or an explicit `reconnect()`). */
+         isNew?: boolean;
+         headers?: HeadersOption;
+@@ -418,6 +420,8 @@ export declare namespace StatewireClient {
+         credentialRefreshLeadMs?: number;
+         /** How long the host's 403s and 410s are taken as passing (a host restarting, a credential mid-refresh): the client attaches again, its commands held, before it stops; default 0. */
+         refusalGraceMs?: number;
++        /** https://github.com/assistant-ui/harness-sdk/pull/1114 */
++        keepCommandsOnStop?: boolean;
+         /** The session does not exist on the server yet: the first attach waits for the first command send (or an explicit `reconnect()`). */
+         isNew?: boolean;
+         /** Sent with the attach and, from Statewire 2026-11-20, with every frame. */

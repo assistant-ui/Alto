@@ -1,5 +1,5 @@
 // Google Calendar, read-only (calendar.readonly), through the person's Google account signed in from this file: the
-// sign-in is appOS's apps' one Google sign-in (apps/shared/google/account.ts, Mail's too), with Calendar's scope and API
+// sign-in is Alto's apps' one Google sign-in (apps/shared/google/account.ts, Mail's too), with Calendar's scope and API
 // (GOOGLE_CALENDAR). Below: the primary calendar's events, as Calendar shows them.
 import { GoogleError, type GoogleAccount, type GoogleApp } from "../../../shared/google/account";
 import { googleCalendar } from "../../../shared/google/clients";

@@ -1,0 +1,215 @@
+import "./styles.css";
+import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
+import { cloudTransport } from "@alto-os/sdk/statewire";
+import { AskAlto } from "alto-ui/ask-alto";
+import { isBusy, useAssistant } from "alto-ui/assistant";
+import { errorText } from "alto-ui/error-text";
+import { useHere } from "alto-ui/here";
+import { ShimmerText, Skeleton, SkeletonReveal, Toasts, Waiting, type Toast } from "alto-ui/kit";
+import { useCanWrite } from "alto-ui/live";
+import { Unsaved } from "alto-ui/unsaved";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createRoot } from "react-dom/client";
+import { useStatewire, type Statewire } from "statewire";
+import type { Commands, State, Wire } from "../backend/src/host";
+import { unpack, type Snapshot } from "../shared/snapshot";
+import type { Change, PageEdit } from "../backend/src/store";
+import type { Viewport } from "../../shared/viewport";
+import { download } from "./project";
+import { DesignAssistant } from "./assistant";
+import { FileBar } from "alto-ui/file-bar";
+import { elementOf } from "./canvas";
+import { snapshot } from "./capture";
+import { fontRules } from "../shared/output";
+import { importPicture } from "./pictures";
+import { Editor } from "./editor";
+import { apply, checkSize, drawing, layers, readDesign, uid, type Design, type Op } from "../shared/model";
+
+type Detail = { slot: number; doc: Design };
+
+function optimistic(state: Wire, command: Statewire.Command<Commands>, current?: Detail) {
+  if (command.method !== "edit") return;
+  const [revision, changes, request, generated, page] = command.params;
+  if (!page || !Array.isArray(changes) || revision !== state.revision) return;
+  const doc = state.preview?.page === page ? state.preview.doc
+    : current?.slot === state.pages.find((p) => p.id === page)?.slot ? current?.doc : undefined;
+  if (!doc) return;
+  try {
+    state.preview = { page, doc: apply(doc, changes) };
+    state.revision++;
+    state.drawing = generated ? { page, ...drawing(request, changes) } : null;
+  } catch {
+    return;
+  }
+}
+
+function File({ worker }: { worker: LiveWorker }) {
+  const [transport] = useState(() => cloudTransport<Wire, Commands>(worker));
+  const current = useRef<Detail>(undefined);
+  const { state: wire, documents, getState, commands, connection, setContext } = useStatewire<Wire | undefined, Commands>({
+    transport, optimistic: (draft, command) => optimistic(draft, command, current.current),
+  });
+  const [requested, choose] = useState<string>();
+  const item = wire?.pages.find((p) => p.id === requested) ?? wire?.pages[0];
+  const page = item?.id;
+  useEffect(() => { if (page && requested !== page) choose(page); }, [page, requested]);
+  const [views] = useState(() => new Map<string, Viewport>());
+  const pageScroll = useRef(0);
+  const [layersOpen, showLayers] = useState(innerWidth >= 1100);
+  const [retry, reload] = useState(0);
+  const [problem, fail] = useState("");
+  const live = connection.status === "connected";
+  const loaded = useSyncExternalStore(
+    (listen) => documents?.subscribe(listen) ?? (() => {}),
+    () => page ? documents?.get("default", [page]) as { slot: number; doc: Snapshot | Design } | undefined : undefined,
+  );
+  const detail = useMemo(() => loaded && { slot: loaded.slot, doc: unpack(loaded.doc) }, [loaded]);
+  current.current = detail;
+  useEffect(() => {
+    if (!page || !live) return;
+    let active = true;
+    fail("");
+    void commands.open(page).catch((e) => { if (active) fail(errorText(e)); });
+    return () => { active = false; };
+  }, [page, commands, live, retry]);
+  const preview = wire?.preview;
+  const doc = preview && preview.page === page ? preview.doc : detail?.slot === item?.slot ? detail?.doc : undefined;
+  useEffect(() => {
+    if (!page || doc || !live) return;
+    const timer = setTimeout(() => fail("This page is taking too long to load."), 15000);
+    return () => clearTimeout(timer);
+  }, [page, !!doc, live, retry]);
+  const state: State | undefined = wire && doc && page ? {
+    ...wire, doc, page, here: wire.here.filter((p) => p.page === page),
+    drawing: wire.drawing?.page === page ? wire.drawing : null,
+  } : undefined;
+  const [chosen, setChosen] = useState<{ page?: string; id?: string }>({});
+  const selection = chosen.page === page ? chosen.id : undefined;
+  const select = (id?: string) => setChosen({ page, id });
+  const selected = state && layers(state.doc.boards).find((n) => n.id === selection);
+  const active = selected?.id;
+  const context = useCallback((protocol: string, said: Record<string, unknown>) => setContext(protocol, { ...said, page, selected: active ?? null }), [setContext, page, active]);
+  const people = useHere(worker, wire?.here, context);
+  const me = people.find((p) => p.me)?.id;
+  const canEdit = useCanWrite(worker);
+  const [assistant] = useState(() => new DesignAssistant(worker.id));
+  const working = useAssistant(assistant, (a) => a.turns.some(isBusy));
+  const [toasts, say] = useState<Toast[]>([]);
+  const [unsaved, keep] = useState<{ text: string; why: string }>();
+  const pending = useRef(0);
+  useEffect(() => alto.onRestart(() => pending.current || unsaved ? false : undefined), [unsaved]);
+  useEffect(() => {
+    alto.setSelection(selected ? { label: selected.name, text: selected.text.slice(0, 1000) } : null);
+  }, [active, selected?.name, selected?.text]);
+  const fonts = useMemo(() => state ? fontRules(state.doc) : "", [state?.doc]);
+  const shot = state?.shot;
+  useEffect(() => {
+    if (!shot || (!shot.image && shot.page !== page) || shot.user !== me || shot.revision !== state?.revision) return;
+    const controller = new AbortController();
+    const el = !shot.image && elementOf(shot.id);
+    const capture = shot.image && canEdit ? importPicture(shot.image, controller.signal) : el ? snapshot(el, fonts) : Promise.resolve("");
+    void capture.catch(() => "").then(async (data) => {
+      if (!controller.signal.aborted) await commands.captured(shot.ticket, data);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [shot?.ticket, me, page, state?.revision, canEdit]);
+
+  async function run(work: () => Promise<unknown>): Promise<boolean> {
+    try {
+      await work();
+      return true;
+    } catch (e) {
+      if (!(e instanceof CloudError && e.code === "cancelled")) say([{ id: Date.now(), text: errorText(e), problem: true }]);
+      return false;
+    }
+  }
+  async function send(revision: number, changes: Change, request: string, generated = false, target = page) {
+    pending.current++;
+    try {
+      if (Array.isArray(changes)) checkSize(changes);
+      return await commands.edit(revision, changes, request, generated, target);
+    } finally {
+      pending.current--;
+    }
+  }
+  const edit = (changes: Op[] | "undo" | "redo", revision = getState()!.revision) => run(async () => {
+    try {
+      await send(revision, changes, uid());
+    } catch (e) {
+      if (Array.isArray(changes)) {
+        const words = changes.flatMap((c) => c.type === "set" && c.fields.text ? [c.fields.text] : []);
+        if (words.length) keep({ text: words.join("\n"), why: errorText(e) });
+      }
+      throw e;
+    }
+  });
+  const manage = (target: string, op: PageEdit) => run(async () => {
+    const receipt = await send(state!.revision, op, uid(), false, target);
+    if (op.type === "create" || (op.type === "delete" && target === page)) choose(receipt.page);
+  });
+  const importPages = (file: File) => run(async () => {
+    if (file.size > 64000000) throw new Error("Choose a design file up to 64 MB.");
+    const data = JSON.parse(await file.text());
+    const pages = data?.pages ?? [{ name: file.name.replace(/\.json$/i, ""), design: data }];
+    if (!Array.isArray(pages) || !pages.length || pages.length + (state!.pages[0]!.slot || state!.pages.length > 1 ? state!.pages.length : 0) > 100) throw new Error("This file holds up to 100 pages.");
+    const validated = pages.map(({ name, design }) => {
+      if (typeof name !== "string" || !name.trim() || name.length > 100) throw new Error("Check the page names in this file.");
+      return { name, design: readDesign(design) };
+    });
+    let revision = state!.revision, target = page;
+    for (const [index, { name, design }] of validated.entries()) {
+      try {
+        const receipt = await send(revision, { type: "import", name, design }, uid(), false, target);
+        revision = receipt.revision;
+        target = receipt.page;
+      } catch (error) {
+        throw new Error("Imported " + index + " of " + validated.length + " pages. " + errorText(error));
+      }
+    }
+    choose(target);
+  });
+  const backup = () => void run(async () => {
+    if (!state) return;
+    const pages = [];
+    for (const { id, name } of state.pages) pages.push({ id, name, design: await commands.readPage(id, state.revision) });
+    download("Design.json", new Blob([JSON.stringify({ pages })], { type: "application/json" }));
+  });
+  if (state) assistant.desk = {
+    page: state.page,
+    doc: state.doc, revision: state.revision, selected: active,
+    write: canEdit ? (changes, revision, request) => send(revision, changes, request, true) : undefined,
+  };
+  else assistant.desk = undefined;
+  return <>
+    {working && canEdit && <div className="pill is-words design-working" role="status"><ShimmerText>Working on the design…</ShimmerText></div>}
+    {fonts && <style>{fonts}</style>}
+    {!state && <FileBar />}
+    {!state && problem ? <div className="alone" role="alert">{problem}
+        <button className="outline-btn" onClick={() => reload(retry + 1)}>Try again</button></div> :
+      !state && connection.degraded ? <Waiting worker={worker} connection={connection} what="design" /> :
+      <SkeletonReveal loading={!state} skeleton={<div className="alone"><Skeleton width={240} height={160} /></div>}>
+        {state && <main className="design-editor"><Editor key={state.page} {...{ views, pageScroll, layersOpen, showLayers, choose, manage, importPages, backup, worker, state, canEdit, me, selected, select, people, edit, run }}>
+          <AskAlto assistant={assistant} about={canEdit ? "Describe a screen or change the selected layer." : "Ask about this design."}
+            placeholder={canEdit ? "What would you like to design?" : "Ask about this design"}
+            starts={canEdit ? ["Design a sign in screen", "Create a podcast player for iPhone", "Make three variations on the right"] : ["Explain this layout", "Review the typography"]} />
+        </Editor></main>}
+      </SkeletonReveal>}
+    {unsaved && <div className="design-unsaved">
+      <Unsaved why={unsaved.why} text={() => unsaved.text} name="Design text.txt" />
+      <button className="muted-btn" onClick={() => keep(undefined)}>Dismiss</button>
+    </div>}
+    <Toasts connection={connection} canEdit={canEdit} toasts={toasts} onClose={(id) => say((all) => all.filter((t) => t.id !== id))} />
+  </>;
+}
+
+async function start() {
+  const root = createRoot(document.getElementById("root")!);
+  try {
+    const id = (await alto.liveFile())?.actor ?? (await alto.files.open({ kind: "Design" }))?.ids[0];
+    if (!id) throw new Error("Open a Design file from Alto.");
+    root.render(<File worker={await alto.liveWorkers.open(id)} />);
+  } catch (e) {
+    root.render(<><FileBar /><div className="alone" role="alert">{errorText(e)}</div></>);
+  }
+}
+void start();

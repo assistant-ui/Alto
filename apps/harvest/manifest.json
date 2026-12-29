@@ -5,13 +5,15 @@
   "start_url": "/",
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
-  "appos": {
+  "alto": {
     "apis": ["files"],
-    "did": "did:web:appos.assistant-ui.workers.dev:apps:harvest",
+    "did": "did:web:alto-os.com:apps:harvest",
     "extension": "harvest",
-    "update": "https://appos.assistant-ui.workers.dev/apps/harvest/updates.json",
+    "update": "https://alto-os.com/apps/harvest/feed.json",
     "home": true,
     "actors": { "Harvest": { "main": "backend.js" } },
-    "mcp": true
+    "mcp": true,
+    "mcpListing": "mcp.json",
+    "cli": ["harvest"]
   }
 }

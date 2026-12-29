@@ -3,7 +3,7 @@
 // conflicts with; wrangler bundles this file's imports itself.)
 declare module "cloudflare:workers" {
   export interface SqlStorage {
-    exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[]; one(): Record<string, unknown> };
+    exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[]; one(): Record<string, unknown>; readonly rowsWritten: number };
     readonly databaseSize: number;
   }
   export interface DurableObjectStorage {
@@ -14,10 +14,17 @@ declare module "cloudflare:workers" {
       list<T = unknown>(options?: { prefix?: string }): Iterable<[string, T]>;
     };
     sql: SqlStorage;
+    transactionSync<T>(fn: () => T): T;
     setAlarm(at: number): Promise<void>;
     deleteAlarm(): Promise<void>;
     deleteAll(): Promise<void>;
     getAlarm(): Promise<number | null>;
+    /** Once everything written so far is kept: what isn't yet, an abort drops. */
+    sync(): Promise<void>;
+    // Point-in-time recovery: 30 days back, not in local development.
+    getCurrentBookmark(): Promise<string>;
+    getBookmarkForTime(at: number | Date): Promise<string>;
+    onNextSessionRestoreBookmark(bookmark: string): Promise<string>;
   }
   export interface FacetStub {
     fetch(request: Request): Promise<Response>;
@@ -28,6 +35,8 @@ declare module "cloudflare:workers" {
     id: { toString(): string };
     storage: DurableObjectStorage;
     exports: any;
+    /** Resets this object: its calls end with `reason`, and the next one makes it anew. */
+    abort(reason?: unknown): never;
     facets: {
       get(name: string, startup: () => Promise<{ class: unknown; id?: unknown }> | { class: unknown; id?: unknown }): FacetStub;
       abort(name: string, reason: unknown): void;
@@ -35,7 +44,11 @@ declare module "cloudflare:workers" {
     };
     acceptWebSocket(ws: WebSocket, tags?: string[]): void;
     getWebSockets(tag?: string): WebSocket[];
+    getTags(ws: WebSocket): string[];
+    setWebSocketAutoResponse(pair?: WebSocketRequestResponsePair): void;
+    getWebSocketAutoResponseTimestamp(ws: WebSocket): Date | null;
     waitUntil(p: Promise<unknown>): void;
+    blockConcurrencyWhile<T>(fn: () => Promise<T>): Promise<T>;
   }
   export class DurableObject<Env = unknown> {
     ctx: DurableObjectState;
@@ -54,10 +67,16 @@ declare module "cloudflare:workers" {
   }
 }
 
+interface WebSocket {
+  /** What a hibernated socket of a Durable Object's keeps with it, 16 KB at most. */
+  serializeAttachment(value: unknown): void;
+  deserializeAttachment(): unknown;
+}
+
 interface WorkerLoader {
   get(id: string, code: () => Promise<unknown>): {
     getEntrypoint(name?: string | null, options?: unknown): any;
-    getDurableObjectClass(name: string): unknown;
+    getDurableObjectClass(name: string, options?: { props?: unknown }): unknown;
   };
 }
 
@@ -68,5 +87,8 @@ interface Response {
   readonly webSocket?: unknown;
 }
 
-// Durable Object WebSockets (hibernation API).
-declare const WebSocketPair: { new (): { 0: WebSocket; 1: WebSocket } };
+// Durable Object WebSockets (direct acceptance and hibernation).
+declare const WebSocketPair: { new (): { 0: WebSocket; 1: WebSocket & { accept(): void } } };
+declare class WebSocketRequestResponsePair {
+  constructor(request: string, response: string);
+}

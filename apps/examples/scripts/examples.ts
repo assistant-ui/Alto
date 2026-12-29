@@ -1,7 +1,7 @@
 // The examples are grouped by feature area: examples/<nn>-<area>/<nn>-<slug>/. The numbers order the areas and the
 // examples in the gallery's sidebar; <slug> names an example in URLs and its bundle (/apps/<slug>.wbn), so it is unique
 // across areas. An area folder holds a README.md (its title, the first "# " line) and its examples. Each example holds
-// its app in app/ and, when it shows a host page of its own, that page in host/: two packages, neither importing the
+// its app in app/ and, when it shows a site of its own, that page in host/: two packages, neither importing the
 // other (README.md, "Layout"). The gallery (gallery/examples.ts) reads the same names through import.meta.glob.
 //
 // The page imports this file, so it uses nothing of Node's; list-examples.ts reads the folders from disk.

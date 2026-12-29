@@ -1,6 +1,8 @@
-/* The look is appOS's (packages/appos-ui): its tokens, Geist and its dark scheme (prefers-color-scheme). Frame's own names below map onto them,
+/* The look is Alto's (packages/ui): its tokens, Geist and its dark scheme (prefers-color-scheme). Frame's own names below map onto them,
    plus its mark (vermilion: the selection, the pressed tool, the primary action) and the cobalt of snap guides. */
-@import "appos-ui/styles.css";
+@import "alto-ui/styles.css";
+@import "alto-ui/kit/shared.css";
+@import "alto-ui/kit/toasts.css";
 
 :root {
   --panel: var(--background);

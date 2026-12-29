@@ -1,0 +1,20 @@
+/* The flags are the kit's (its people.css). Here is only the face on one. */
+.who-face {
+  display: grid;
+  flex: none;
+  place-items: center;
+  overflow: hidden;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #171717;
+  font-size: 7px;
+  line-height: 1;
+}
+.who-name:has(> .who-face) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px 2px 2px;
+}

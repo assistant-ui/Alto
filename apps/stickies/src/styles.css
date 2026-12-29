@@ -1,0 +1,169 @@
+/* The look is the kit's (alto-ui/kit.css, .claude/skills/alto-app/design.md). Below is only Stickies' own. */
+@import "alto-ui/kit.css";
+
+/* A sticky's paper: the one color on the page that is the person's own. Each has a dark sheet, not the light one dimmed. */
+:root {
+  --paper-yellow: #fdf0a6;
+  --paper-pink: #fbd3df;
+  --paper-blue: #cde2fb;
+  --paper-green: #cfeccf;
+  --paper-purple: #e0d7fb;
+  --paper-gray: #ebebeb;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper-yellow: #5a4f14;
+    --paper-pink: #5c2a3a;
+    --paper-blue: #1e3f60;
+    --paper-green: #23492b;
+    --paper-purple: #3c3066;
+    --paper-gray: #3a3a3a;
+  }
+}
+[data-color="yellow"] {
+  --paper: var(--paper-yellow);
+}
+[data-color="pink"] {
+  --paper: var(--paper-pink);
+}
+[data-color="blue"] {
+  --paper: var(--paper-blue);
+}
+[data-color="green"] {
+  --paper: var(--paper-green);
+}
+[data-color="purple"] {
+  --paper: var(--paper-purple);
+}
+[data-color="gray"] {
+  --paper: var(--paper-gray);
+}
+
+/* The board fills the window and scrolls each way, under the bar, where what scrolls fades out. A double click on it
+   puts a sticky up (main.tsx). */
+.page {
+  position: relative;
+  height: 100%;
+  overflow: auto;
+  -webkit-mask-image: linear-gradient(transparent 16px, #000 60px);
+  mask-image: linear-gradient(transparent 16px, #000 60px);
+}
+/* The ground the stickies stand on, each where it was put: as large as the window at least, and past the last one. */
+.board {
+  position: relative;
+  box-sizing: border-box;
+  min-width: 100%;
+  min-height: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* A phone's: a list, clear of the bar. */
+.board.is-list {
+  display: grid;
+  gap: 12px;
+  padding: 72px 16px 96px;
+}
+/* With none, what goes here, in the middle; the ground under it still takes the double click. */
+.board-empty {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.board-empty > button {
+  pointer-events: auto;
+}
+
+/* A sticky: a sheet as wide as a sticky is (board.ts SIZE) and as tall as its words, a square at least. Its handle is
+   at its head and its tools float at its foot, both under the pointer or the caret. */
+.sticky {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  width: 208px;
+  min-height: 208px;
+  border-radius: 16px;
+  background: var(--paper);
+  box-shadow: var(--shadow-card);
+}
+.board.is-list > .sticky {
+  position: relative;
+  width: auto;
+}
+/* In hand it is over the others, lifted. */
+.sticky.is-held {
+  z-index: 1;
+  box-shadow: var(--shadow-float);
+}
+.sticky > textarea {
+  flex: 1;
+  min-width: 0;
+  /* As tall as what is written, where the browser can; else it scrolls in its square. */
+  field-sizing: content;
+  min-height: 184px;
+  padding: 0 16px 48px;
+  border: 0;
+  border-radius: 0 0 16px 16px;
+  outline: 0;
+  background: none;
+  color: var(--ink);
+  font: 400 14px/20px var(--font);
+  resize: none;
+  overflow-wrap: anywhere;
+}
+/* With no handle over them (a viewer's, a list's), the words start where the sheet does. */
+.sticky > textarea:first-child {
+  min-height: 208px;
+  padding-top: 16px;
+  border-radius: inherit;
+}
+.sticky > textarea::placeholder {
+  color: var(--ink-3);
+}
+/* The handle: the sheet's head, with a grip that shows as the tools do. A drag on it moves the sticky. */
+.sticky-handle {
+  display: grid;
+  place-items: center;
+  flex: none;
+  height: 24px;
+  border-radius: 16px 16px 0 0;
+  color: var(--ink-3);
+  cursor: grab;
+  touch-action: none;
+}
+.sticky-handle > svg {
+  opacity: 0;
+  transition: opacity 80ms var(--ease);
+}
+.sticky.is-held > .sticky-handle {
+  cursor: grabbing;
+}
+.sticky-tools {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  opacity: 0;
+  transition: opacity 80ms var(--ease);
+}
+.sticky:is(:hover, :focus-within) > .sticky-tools,
+.sticky:is(:hover, :focus-within) > .sticky-handle > svg,
+.sticky-tools:has([data-open], [aria-expanded="true"]) {
+  opacity: 1;
+}
+/* No pointer to hover with: they are there. */
+@media (hover: none) {
+  .sticky-tools,
+  .sticky-handle > svg {
+    opacity: 1;
+  }
+}
+
+/* A color in the menu: a dot of its paper. */
+.sticky-dot {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}

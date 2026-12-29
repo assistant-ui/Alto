@@ -1,0 +1,27 @@
+# The checks a push to main gets, on pull requests: a merge on GitHub runs no local hook, so what a pull request would
+# put on main is checked here. scripts/pre-push.sh is the only list of checks.
+name: PR checks
+
+# Never pull_request_target: this runs the pull request's own code.
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The pull request merged into its base, and both parents: the first is the base, which the script diffs against.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      # Fed as git feeds the hook, as a push of the merge commit to main. No remote URL, so it tells no deploy runner.
+      - run: echo "HEAD $(git rev-parse HEAD) refs/heads/main $(git rev-parse HEAD^1)" | sh scripts/pre-push.sh origin

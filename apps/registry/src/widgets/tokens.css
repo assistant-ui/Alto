@@ -1,0 +1,6 @@
+.tokens {
+  display: grid;
+  gap: 8px;
+  width: 352px;
+  padding: 18px 20px 12px;
+}

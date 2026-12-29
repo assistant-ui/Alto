@@ -1,0 +1,185 @@
+/* Alto's video player (film.tsx). */
+.film {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+.film:fullscreen {
+  background: #000;
+}
+.film > video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+/* Its controls. Each comes in 150ms and leaves in 80. */
+.film-over {
+  position: absolute;
+  transition: opacity 150ms ease-out;
+}
+.film-over[inert],
+.film[data-playing][data-resting] > .film-foot:not(:hover, :has(:focus-visible, [aria-expanded="true"])) {
+  opacity: 0;
+  pointer-events: none;
+  transition-duration: 80ms;
+}
+/* Paused, the bar is there while the pointer is on the video. A finger has no such place: there it stays. */
+@media (hover: hover) {
+  .film:not([data-playing], :hover) > .film-foot:not(:has(:focus-visible, [aria-expanded="true"])) {
+    opacity: 0;
+    pointer-events: none;
+    transition-duration: 80ms;
+  }
+}
+.film[data-playing][data-resting]:not(:has(.film-foot:hover, .film-foot :focus-visible, [aria-expanded="true"])) {
+  cursor: none;
+}
+/* The kit's glass, clearer: it is over a picture in both themes, so its ink is white, and the picture is what is seen through it. */
+.film-glass {
+  color: #fff;
+}
+.film-glass > :not(.glass-pane, .glass-map) {
+  filter: drop-shadow(0 0 2px rgb(0 0 0 / 0.35));
+}
+.film-glass > .glass-pane {
+  -webkit-backdrop-filter: blur(3px) saturate(1.6);
+  backdrop-filter: blur(3px) saturate(1.6);
+  background: linear-gradient(rgb(255 255 255 / 0.14), rgb(255 255 255 / 0.04)), rgb(0 0 0 / 0.14);
+  box-shadow:
+    inset 1px 1px 1px -0.5px rgb(255 255 255 / 0.8),
+    inset -1px -1px 1px -0.5px rgb(255 255 255 / 0.5),
+    inset 0 0 8px rgb(255 255 255 / 0.16),
+    0 8px 24px rgb(0 0 0 / 0.2);
+}
+.film-play {
+  inset: 0;
+  display: grid;
+  place-items: center;
+  /* The video around it is pressed too. */
+  pointer-events: none;
+}
+.film-round {
+  width: 64px;
+  height: 64px;
+}
+.film-round > :is(button, .film-face) {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  outline: none;
+}
+.film-round path {
+  fill: currentColor;
+}
+.film-play:not([inert]) .film-round > button {
+  pointer-events: auto;
+  cursor: pointer;
+}
+.film-foot {
+  inset: auto 12px 12px;
+  max-width: 720px;
+  margin-inline: auto;
+  container: film / inline-size;
+}
+.film-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.film-bar .ib:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  background: rgb(255 255 255 / 0.14);
+}
+.film-bar .ib:active {
+  background: rgb(255 255 255 / 0.2);
+}
+.film-bar > input {
+  flex: 1;
+  min-width: 0;
+  height: 4px;
+  margin: 0 6px;
+  border-radius: 4px;
+  background: linear-gradient(#fff, #fff) 0 / var(--at) 100% no-repeat, rgb(255 255 255 / 0.36);
+  appearance: none;
+  outline: none;
+  cursor: pointer;
+}
+.film-bar > .film-volume {
+  flex: 0 0 64px;
+  margin-left: 2px;
+}
+.film-bar > input::-webkit-slider-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.3);
+  appearance: none;
+}
+.film-bar > input::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.3);
+}
+/* Its menu: the kit's, of the same glass. */
+.film-menu.film-menu {
+  --ink: #fff;
+  --ink-3: rgb(255 255 255 / 0.72);
+  --hover: rgb(255 255 255 / 0.14);
+  background: linear-gradient(rgb(255 255 255 / 0.14), rgb(255 255 255 / 0.04)), rgb(0 0 0 / 0.14);
+  box-shadow:
+    inset 1px 1px 1px -0.5px rgb(255 255 255 / 0.7),
+    inset -1px -1px 1px -0.5px rgb(255 255 255 / 0.4),
+    0 8px 24px rgb(0 0 0 / 0.2);
+  -webkit-backdrop-filter: blur(8px) saturate(1.6);
+  backdrop-filter: blur(8px) saturate(1.6);
+  text-shadow: 0 0 2px rgb(0 0 0 / 0.35);
+}
+/* No room for all of it: how far it is stays, and how long it is goes. */
+@container film (max-width: 420px) {
+  .film-length,
+  .film-bar > .film-volume {
+    display: none;
+  }
+}
+/* There a menu is taller than the video, so it is dark enough for its words over the page too. */
+@media (max-width: 640px) {
+  .film-menu.film-menu {
+    background: rgb(20 20 20 / 0.62);
+    -webkit-backdrop-filter: blur(20px) saturate(1.6);
+    backdrop-filter: blur(20px) saturate(1.6);
+  }
+  /* The speeds lie over the menu where the screen has no room beside it. */
+  .film-menu .film-menu.film-menu {
+    background: rgb(38 38 38 / 0.94);
+  }
+}
+/* A finger's. Phones have buttons of their own for the volume, and an iPhone lets no page change it. */
+@media (hover: none) {
+  .film-bar .ib {
+    width: 36px;
+    height: 36px;
+  }
+  .film-bar > .film-volume {
+    display: none;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .film-glass > .glass-pane,
+  .film-menu.film-menu {
+    background: #262626;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .film-over {
+    transition: none;
+  }
+}

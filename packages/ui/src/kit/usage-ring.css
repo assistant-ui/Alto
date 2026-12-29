@@ -1,0 +1,14 @@
+/* How much of a plan is left (usage-ring.tsx). In the tokens Alto's shell has too, which draws it as well. */
+.usage-ring circle {
+  stroke: currentColor;
+}
+.usage-ring circle:first-child {
+  opacity: 0.25;
+}
+.usage-ring rect {
+  fill: currentColor;
+  opacity: 0.4;
+}
+.usage-ring.is-low {
+  color: var(--kit-danger-ink);
+}

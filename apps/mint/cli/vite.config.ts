@@ -1,4 +1,4 @@
-// The mint CLI as one file, dist/mint.mjs, with the appOS CLI's sign-in and appOS's packer in it, so it runs on its
+// The mint CLI as one file, dist/mint.mjs, with the Alto CLI's sign-in and Alto's packer in it, so it runs on its
 // own (`pnpm exec vite build -c apps/mint/cli/vite.config.ts`; mint.ts says how). Node's own modules stay imports.
 import { defineConfig } from "vite";
 

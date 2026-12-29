@@ -1,0 +1,52 @@
+/* A few words on glass. What is behind it looks out at the top right corner, and takes a minute and a half to go around. */
+.quote-card {
+  position: relative;
+  width: 280px;
+  max-width: 100%;
+  margin: 0;
+}
+.quote-behind {
+  position: absolute;
+  top: -22px;
+  right: -18px;
+  animation: quote-turn 90s linear infinite;
+}
+.quote-card > .glass {
+  display: grid;
+  place-content: center;
+  gap: 4px;
+  min-height: 160px;
+  padding: 24px;
+  border-radius: 28px;
+  color: var(--ink);
+  text-align: center;
+}
+.quote-card blockquote {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 28px;
+  text-wrap: balance;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.quote-card blockquote::before {
+  content: "\201c";
+}
+.quote-card blockquote::after {
+  content: "\201d";
+}
+.quote-card figcaption {
+  font-size: 13px;
+  line-height: 18px;
+}
+@keyframes quote-turn {
+  to {
+    rotate: 360deg;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .quote-behind {
+    animation: none;
+  }
+}

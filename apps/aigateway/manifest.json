@@ -1,17 +1,19 @@
 {
   "name": "AI Gateway",
   "short_name": "AI Gateway",
-  "description": "Your AI provider keys in one place. Anthropic, OpenAI and Google: make it your AI gateway in appOS Settings, under Roles, and every app's AI calls go through it. Apps never see a key.",
+  "description": "Your AI provider keys in one place. Anthropic, OpenAI and Google: make it your AI gateway in Alto Settings, under Roles, and every app's AI calls go through it. Apps never see a key.",
   "start_url": "/",
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
-  "appos": {
-    "did": "did:web:appos.assistant-ui.workers.dev:apps:aigateway",
-    "update": "https://appos.assistant-ui.workers.dev/apps/aigateway/updates.json",
+  "alto": {
+    "did": "did:web:alto-os.com:apps:aigateway",
+    "update": "https://alto-os.com/apps/aigateway/feed.json",
     "home": true,
     "apis": ["files"],
     "actors": { "Gateway": { "main": "backend.js" } },
     "roles": ["ai-gateway"],
+    "mcp": true,
+    "mcpListing": "mcp.json",
     "network": ["api.anthropic.com", "api.openai.com", "generativelanguage.googleapis.com"]
   }
 }

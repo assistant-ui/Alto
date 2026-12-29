@@ -1,7 +1,13 @@
 # Error reports
 
-Inside appOS, the shell files an app's errors where someone can see them. Embedded, `forwardErrors` sends them to your server, and `onLog` gives your page the app's console.
+See what reaches your server when an embedded app breaks. [The site](host/src/host.tsx) sends batches to `/api/reports` with `forwardErrors`. `onLog` sends console messages to a separate panel.
 
-- The sandbox reports every uncaught error, rejected promise and file that failed to load. An error the app catches and shows, it reports itself with `appos.reportError(code, error)`.
-- The page batches reports (a new one waits 5 s for others) and sends each code and message once, with repeats as a `count`: `POST { app, reports: [{ code, message, route?, count }] }`.
-- Your endpoint is public, so it checks the body with `readErrorReports` from `@assistant-ui/appos-host/server`. A report carries what failed, never what people wrote.
+The sandbox reports uncaught errors, unhandled promise rejections and resources that fail to load. For an error your app handles, call `alto.reportError(code, error)`. Keep names, file contents and secrets out of messages and URLs.
+
+## Try it
+
+1. Click **Load notes** twice in quick succession. The app shows **Your notes didn’t load.**
+2. Wait about five seconds for the batch, plus a moment for the page to refresh. Under **Reports the server received**, look for `notes-didnt-load` with a count of two.
+3. Try **Throw**, **Reject** or **Missing image** and compare the results.
+
+The sample server calls `readErrorReports` and keeps the last 20 reports in memory. Its GET route shows the log to anyone who can reach the server. Keep it local. Use an access-controlled log and enforce request limits on your own server.

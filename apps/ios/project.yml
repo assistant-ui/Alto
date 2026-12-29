@@ -1,0 +1,84 @@
+# XcodeGen makes Alto.xcodeproj from this (run.sh does). The project is not committed: edit this file.
+name: Alto
+options:
+  # What a link may open (Shared/linked.swift), from the shell's own lists.
+  preGenCommand: node ../../scripts/link-rule.mjs Shared/link-rule.swift
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    MARKETING_VERSION: "0.0.1"
+    CURRENT_PROJECT_VERSION: "2"
+targets:
+  Alto:
+    type: application
+    platform: iOS
+    sources:
+      - Alto
+      - path: Shared
+        excludes: [LinkRule.swift]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.alto-os.ios
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      configs:
+        # A debug build also runs a local Alto (run.sh http://localhost:10031).
+        Debug: { ALTO_DEV_DOMAIN: localhost }
+        Release: { ALTO_DEV_DOMAIN: alto-os.com }
+    entitlements:
+      path: Alto/Alto.entitlements
+      properties:
+        # Where a sign-out ends on alto-os.com comes to this app and no other (workers/dashboard/handoff.ts NATIVE_APPS).
+        com.apple.developer.associated-domains: [webcredentials:alto-os.com]
+    info:
+      path: Alto/Info.plist
+      properties:
+        CFBundleDisplayName: Alto
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        LSRequiresIPhoneOS: true
+        # The pages the web view may show, and the only ones WebKit gives service workers and storage it never clears.
+        # An app's frame counts as the page it is in, so the sandbox's domain is not listed.
+        WKAppBoundDomains: [alto-os.com, $(ALTO_DEV_DOMAIN)]
+        # For a local Alto: http on this computer only, and its app frames on http://<app>.localhost.
+        NSAppTransportSecurity:
+          NSExceptionDomains:
+            localhost:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
+        # alto://a/<app> opens https://alto-os.com/a/<app>. Any app can take this scheme too, so nothing secret goes in it.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.alto-os.link
+            CFBundleURLSchemes: [alto]
+        # An Alto app is a file: one from Files, Mail or AirDrop opens here.
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.alto-os.webbundle
+            UTTypeDescription: Alto app
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [wbn, swbn]
+              public.mime-type: [application/webbundle]
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Alto app
+            LSItemContentTypes: [com.alto-os.webbundle]
+            LSHandlerRank: Alternate
+            CFBundleTypeRole: Viewer
+        LSSupportsOpeningDocumentsInPlace: false
+        NSCameraUsageDescription: Apps you open in Alto can take a photo when you ask them to.
+        NSMicrophoneUsageDescription: Apps you open in Alto can listen when you ask them to, for example to talk to an assistant.
+        NSPhotoLibraryAddUsageDescription: Alto saves a picture to Photos when you choose Save Image.
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+          UIImageName: LaunchLogo
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Alto
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).SceneDelegate

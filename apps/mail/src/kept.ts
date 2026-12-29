@@ -2,8 +2,11 @@
 // messages already read even when its file can't be reached (offline, the host asleep). Best effort: a browser that
 // keeps nothing (a private window) just shows nothing until the file answers. At most MAX entries, oldest out first.
 // Each entry is kept under [the file's LiveWorker id, key] and read back only for that file: this origin is Mail's on
-// this browser, the same for every file and every person who signs in here.
-const DB = "mail";
+// this browser, the same for every file and every person who signs in here. As the person signs out it goes: here while Mail
+// is open, else by Alto (COPIES, workers/sandbox/src/erase-page.ts).
+import { COPIES } from "alto-ui/kept-names";
+
+const DB = `${COPIES}mail`;
 const STORE = "kept";
 const MAX = 400;
 
@@ -11,12 +14,10 @@ let db: Promise<IDBDatabase | undefined> | undefined;
 function open(): Promise<IDBDatabase | undefined> {
   db ??= new Promise((resolve) => {
     try {
-      const req = indexedDB.open(DB, 2);
-      // Version 1 kept entries under bare keys, for whichever file was open: dropped, never shown.
-      req.onupgradeneeded = () => {
-        if (req.result.objectStoreNames.contains(STORE)) req.result.deleteObjectStore(STORE);
-        req.result.createObjectStore(STORE);
-      };
+      // Its name before Dec 28, 2026, which no sign-out cleared.
+      indexedDB.deleteDatabase("mail");
+      const req = indexedDB.open(DB, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore(STORE);
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => resolve(undefined);
     } catch {
@@ -48,7 +49,18 @@ export async function keptGet<T>(file: string, key: string): Promise<T | undefin
   return v?.value;
 }
 
+/** The person signed out: what was asked for before that isn't kept any more. */
+let out = false;
+addEventListener("message", (e: MessageEvent<{ type?: unknown } | null>) => {
+  if (e.source !== window.parent) return;
+  if (e.data?.type === "alto:signed-in") out = false;
+  if (e.data?.type !== "alto:signing-out") return;
+  out = true;
+  void keptClear();
+});
+
 export async function keptPut(file: string, key: string, value: unknown): Promise<void> {
+  if (out) return;
   await run("readwrite", (s) => s.put({ at: Date.now(), value }, [file, key]));
   const keys = await run<IDBValidKey[]>("readonly", (s) => s.getAllKeys());
   if (!keys || keys.length <= MAX) return;

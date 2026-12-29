@@ -15,7 +15,7 @@ function attrs(values: Record<string, string | number | undefined>): string {
 }
 
 /** SVG transform for a node within its parent: x/y, then rotation around the center. */
-function nodeTransform(node: SceneNode): string | undefined {
+export function nodeTransform(node: SceneNode): string | undefined {
   const parts: string[] = [];
   if (node.x || node.y) parts.push(`translate(${round(node.x)} ${round(node.y)})`);
   if (node.rotation) parts.push(`rotate(${round(node.rotation)} ${round(node.width / 2)} ${round(node.height / 2)})`);
@@ -71,11 +71,11 @@ function paintAttrs(layer: ReturnType<typeof paintLayers>[number]) {
   };
 }
 
-function nodeSvg(doc: Doc, node: SceneNode, exclude: ReadonlySet<string>, transform?: string): string {
-  if (!node.visible || exclude.has(node.id)) return "";
+function nodeSvg(doc: Doc, node: SceneNode, canvas?: { exclude: ReadonlySet<string> }, transform?: string): string {
+  if (!node.visible || canvas?.exclude.has(node.id)) return "";
   const layers = paintLayers(node).map((layer) => shapeElement(node, paintAttrs(layer)));
   let children = childrenOf(doc, node.id)
-    .map((child) => nodeSvg(doc, child, exclude))
+    .map((child) => nodeSvg(doc, child, canvas))
     .join("");
   let defs = "";
   if (node.type === "frame" && node.clipsContent && children) {
@@ -83,7 +83,7 @@ function nodeSvg(doc: Doc, node: SceneNode, exclude: ReadonlySet<string>, transf
     defs = `<clipPath${attrs({ id })}><rect${attrs({ width: node.width, height: node.height, rx: node.cornerRadius || undefined })}/></clipPath>`;
     children = `<g${attrs({ "clip-path": `url(#${id})` })}>${children}</g>`;
   }
-  const g = attrs({ transform: transform ?? nodeTransform(node), opacity: node.opacity === 1 ? undefined : node.opacity });
+  const g = attrs({ "data-node": canvas ? node.id : undefined, transform: transform ?? nodeTransform(node), opacity: node.opacity === 1 ? undefined : node.opacity });
   return `<g${g}>${defs}${layers.join("")}${children}</g>`;
 }
 
@@ -99,8 +99,9 @@ function matrixAttr(m: Matrix, node: SceneNode): string | undefined {
  * the canvas to draw. Sharing this with export keeps both pictures identical.
  */
 export function sceneSvg(doc: Doc, exclude: ReadonlySet<string> = new Set()): string {
+  const canvas = { exclude };
   return childrenOf(doc, null)
-    .map((node) => nodeSvg(doc, node, exclude))
+    .map((node) => nodeSvg(doc, node, canvas))
     .join("");
 }
 
@@ -144,7 +145,7 @@ export function exportSvg(doc: Doc, ids: readonly string[], measure: MeasureText
     .sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0))
     .map((id) => {
       const node = doc.nodes[id] as SceneNode;
-      return nodeSvg(doc, node, new Set(), matrixAttr(parentMatrix(doc, node), node));
+      return nodeSvg(doc, node, undefined, matrixAttr(parentMatrix(doc, node), node));
     })
     .join("");
   const width = Math.max(1, Math.ceil(bounds.width));

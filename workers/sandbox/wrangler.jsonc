@@ -1,7 +1,7 @@
 // The sandbox origin: every app runs on its own <app-key>.apps.auiusercontent.com.
 // Build first (pnpm sandbox:build), or use pnpm sandbox:deploy.
 {
-  "name": "appos-sandbox",
+  "name": "alto-sandbox",
   "main": "worker.ts",
   "compatibility_date": "2026-12-01",
   "account_id": "5c52327048f352f85fb041947c406ab4",
@@ -12,7 +12,7 @@
     "binding": "ASSETS",
     // Every request goes through worker.ts so it can set headers.
     "run_worker_first": true,
-    // Serve /__appos/boot.html as is, no redirect to /__appos/boot.
+    // Serve /__alto/boot.html as is, no redirect to /__alto/boot.
     "html_handling": "none",
     // Unknown navigations get index.html, the "no app here" page.
     "not_found_handling": "single-page-application"

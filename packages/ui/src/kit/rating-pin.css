@@ -1,0 +1,36 @@
+/* A place on a map. */
+.rating-pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 0 0 1px #0000000a, 0 1px 4px #00000029;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.rating-pin > svg * {
+  fill: currentColor;
+}
+button.rating-pin {
+  position: relative;
+  cursor: pointer;
+}
+/* Room for a finger. */
+button.rating-pin::after {
+  content: "";
+  position: absolute;
+  inset: -6px -2px;
+}
+button.rating-pin:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--ink) 6%, var(--surface));
+}
+button.rating-pin[aria-pressed="true"] {
+  background: var(--solid);
+  color: var(--on-solid);
+}

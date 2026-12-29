@@ -1,0 +1,135 @@
+/* A picture, a video, a sound or another file on the page (media.tsx). The block is only its room. */
+.blk[data-kind="media"],
+.doc > .blk[data-kind="media"]:first-child {
+  margin: 12px 0;
+  padding: 0;
+}
+.blk[data-kind="media"].is-chosen {
+  border-radius: 14px;
+}
+.drawn-media {
+  position: absolute;
+  z-index: 1;
+  font: 400 13px/18px var(--font);
+  cursor: default;
+}
+.drawn-media[hidden] {
+  display: none;
+}
+/* A picture or a video as large as it is, no wider than the column and no higher than most of the window. */
+.media-frame {
+  position: relative;
+  margin: 0;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--track);
+}
+.media-frame > :is(img, video) {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.media-frame > video {
+  cursor: pointer;
+}
+.media-save {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+.media-bar {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  left: 8px;
+}
+/* While a video plays its controls are there for a pointer over it. */
+.media-save,
+.media-bar:not([data-still]) {
+  opacity: 0;
+  transition: opacity 120ms var(--ease);
+}
+.media-frame:is(:hover, :focus-within) > :is(.media-save, .media-bar) {
+  opacity: 1;
+}
+@media (hover: none) {
+  .media-save {
+    opacity: 1;
+  }
+}
+.media-time {
+  flex: none;
+  padding: 0 6px;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.media-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+.media-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--hover);
+  color: var(--ink-2);
+}
+.media-words {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.media-words > :is(span, small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.media-words > small {
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 16px;
+}
+.media-words > .media-track {
+  --wave: 28px;
+}
+.ib.media-play {
+  width: 36px;
+  height: 36px;
+  background: var(--hover);
+}
+.media-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.media-frame > .media-state {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  max-width: calc(100% - 16px);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--shadow-pill);
+}
+.media-frame > .media-state.is-problem {
+  padding: 4px 4px 4px 12px;
+}
+/* Over a video that isn't up yet its state has the controls' place. */
+.media-frame:has(> .media-state) > .media-bar {
+  bottom: 44px;
+}

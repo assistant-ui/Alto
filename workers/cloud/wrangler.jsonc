@@ -1,8 +1,9 @@
-// appOS cloud: runs the backends signed app bundles carry.
+// Alto cloud: runs the backends signed app bundles carry.
 // No routes and no workers.dev: only the dashboard worker reaches it, over service bindings to AppEntry (CLOUD_APP)
 // and ShellEntry (CLOUD); routing.ts says which requests go where.
 // Deploy before the dashboard: pnpm cloud:deploy.
 {
+  // The Worker keeps its name from before the Alto rename: its Durable Objects, data and workers.dev host are under it.
   "name": "appos-cloud",
   "main": "worker.ts",
   "compatibility_date": "2026-12-01",
@@ -21,43 +22,84 @@
     { "tag": "v9", "new_sqlite_classes": ["Workspace"] },
     { "tag": "v10", "new_sqlite_classes": ["GithubAccount"] },
     { "tag": "v11", "new_sqlite_classes": ["MintStore"] },
-    // Shared canvas frames went with appOS Desktop: their rooms are deleted.
+    // Shared canvas frames went with Alto Desktop: their rooms are deleted.
     { "tag": "v12", "deleted_classes": ["ShareRoom"] },
-    { "tag": "v13", "new_sqlite_classes": ["DbatStore"] }
+    { "tag": "v13", "new_sqlite_classes": ["DbatStore"] },
+    { "tag": "v14", "new_sqlite_classes": ["AgentSession"] },
+    // Apps moving to another DID (did-moves.ts, AUI-1063).
+    { "tag": "v15", "new_sqlite_classes": ["DidMoves"] },
+    // Agentbase hosts and their sessions' logs (agentbase.ts, AUI-1156).
+    { "tag": "v16", "new_sqlite_classes": ["AgentbaseHost", "AgentTrace"] },
+    // The Alto Recovery Log (recovery-log.ts, AUI-1063).
+    { "tag": "v17", "new_sqlite_classes": ["RecoveryLog"] },
+    // Drafts of people without an account (guest.ts, AUI-1369).
+    { "tag": "v18", "new_sqlite_classes": ["Guest", "GuestCount"] }
   ],
   "worker_loaders": [{ "binding": "LOADER" }],
-  // Blob storage for actors (env.appos.blobs, workers/cloud/blobs.ts): each actor's files under a prefix of its own.
+  // Which deploy runs: a restart by one costs a guest's draft nothing (files/guests/account.ts guestExit).
+  "version_metadata": { "binding": "VERSION" },
+  // Blob storage for actors (env.alto.blobs, workers/cloud/files/storage/blobs.ts): each actor's files under a prefix of its own.
   // Signed bundles by DID and hash (BUNDLES): public at https://bundles.cdn.auiusercontent.com/<DID>/<hash>, its custom domain. Never
-  // BLOBS, which is private.
+  // BLOBS, which is private. The buckets, like the Workers, keep their names from before the Alto rename: they hold the data.
+  // Accounts sign-in for the cloud's own client (ACCOUNTS_CLIENT_ID): a fresh token per token request.
+  "oidc_tokens": [{ "binding": "ACCOUNTS_OIDC", "audience": "https://accounts.assistant-ui.com" }],
   "r2_buckets": [
     { "binding": "BLOBS", "bucket_name": "appos-blobs" },
     { "binding": "BUNDLES", "bucket_name": "appos-bundles" }
   ],
   "vars": {
     "AUI_ISSUER": "https://accounts.assistant-ui.com",
-    // The dashboard's origin client: its tokens name its origin as audience.
-    "AUI_AUDIENCE": "https://appos.assistant-ui.workers.dev",
-    // The cloud's own client at accounts (accounts-membership.ts): its key, AUI_CLIENT_KEY, is a secret the
-    // worker-key workflow (.github/workflows/worker-key.yml) registers and writes.
-    "ACCOUNTS_CLIENT_ID": "appos-cloud",
+    // The dashboard's origin clients, one per shell origin: their tokens name their origin as audience.
+    "AUI_AUDIENCE": "https://appos.assistant-ui.workers.dev https://alto-os.com",
+    // The cloud's own client at accounts (accounts-membership.ts): it proves itself with this Worker's OIDC token
+    // (oidc_tokens above), which accounts trusts for this client by the Worker's id. No key to rotate. Its id is registered
+    // at accounts from before the Alto rename, so it stays.
+    "ACCOUNTS_CLIENT_ID": "appos-cloud-oidc",
     // The page that relays app backend requests (an app's handle) with an app token, and the issuer of DBAT tokens.
     // An app origin reaches AppEntry only with its own DBAT token (workers/dashboard/app-direct.ts).
-    // The first is the address the cloud writes into the URLs it makes (files' addresses, webhooks, CLI URLs).
-    "APPOS_SHELL_ORIGINS": "https://appos.assistant-ui.workers.dev",
-    // Store-only app folders, read through STORE_FILES, never publicly: on appos, or on app-os (a redirect to appos since
-    // AUI-853), which Riff 0.0.7+ and PR Summaries builds name as their feed.
-    "APPOS_STORE_ORIGIN": "https://appos.assistant-ui.workers.dev https://app-os.assistant-ui.workers.dev",
-    // Mint (workers/cloud/mint.ts): the one app that may call it from a LiveWorker. Its files and DIDs are on the
+    // The first is the address the cloud writes into the URLs it makes (files' addresses, webhooks, CLI URLs, Mint's
+    // DIDs, apps' sign-in redirect URIs at providers): it stays the workers.dev one, which serves forever. alto-os.com
+    // is the same shell on the same Worker. Their store-only app folders are read through STORE_FILES, never publicly.
+    "ALTO_SHELL_ORIGINS": "https://appos.assistant-ui.workers.dev https://alto-os.com",
+    // Mint (workers/cloud/apps/publishing/mint.ts): the one app that may call it from a LiveWorker. Its files and DIDs are on the
     // first shell origin.
     "MINT_APP": "did:web:appos.assistant-ui.workers.dev:apps:mint",
-    // The scheduled cleanup's OAuth registrations (worker.ts scheduled): "dry" counts them in the log, "delete" deletes.
-    "OAUTH_RETENTION": "delete"
+    // Alto's Discord application (discord.ts), which nothing else uses.
+    "ALTO_DISCORD_CLIENT_ID": "1585694217852952608",
+    // Alto's admins (admin-changes.ts), who may change who a file or a key Mint holds is shared with, each time with their
+    // own passkey: accounts' ids with spaces between, each as <id>=<passkey>, once more for each further passkey.
+    // alto-os.com/admin/passkey makes it and shows the entry. Empty: nobody is one. @simon.
+    "ALTO_ADMINS": "user_31w07xSNqIuxsgMVHRXsWLrb87m=VjbRAFEeT5KbXjqQqM86CA.BP1m-JpzEKZat4l_w_1qfjwn1sPrn7KMYE1i8L09kELa29Lvg3B9AhCxIwSCZssMHEkqRff1EpOuJ7ejyelpSdU",
+    // Drafts for people without an account (guest.ts): "1" for on. Off, no new ones are made, and those there are go on.
+    "ALTO_GUEST_DRAFTS": "0",
+    // Handing a file over to somebody on it (hand-over.ts): "1" for on. Off, nobody can ask or accept.
+    "ALTO_HAND_OVER": "0",
+    // Who may connect a computer (agentbase.ts mayAddHost): accounts' ids with spaces between, "*" for everyone. Simon alone
+    // until messages to running agents are signed (AUI-1156).
+    "ALTO_HOST_OWNERS": "user_31w07xSNqIuxsgMVHRXsWLrb87m",
+    // For whom the chat app they chose may read the agents on their computers (agentbase.ts linesOn), as ALTO_HOST_OWNERS.
+    "ALTO_ASSISTANT_HOSTS": "user_31w07xSNqIuxsgMVHRXsWLrb87m"
   },
-  // Web push (push.ts) signs with APPOS_VAPID_KEY, a secret: node scripts/vapid-key.mjs makes one and says how to set it.
+  // Web push (push.ts) signs with ALTO_VAPID_KEY (APPOS_VAPID_KEY until that is set), a secret: node scripts/vapid-key.mjs makes one and says how to set it.
   // Without it, notices stay in the Inbox and nothing is pushed.
+  // The Discord gate (discord.ts): ALTO_DISCORD_CLIENT_SECRET and ALTO_DISCORD_BOT_TOKEN, secrets of the Discord application
+  // ALTO_DISCORD_CLIENT_ID names.
   // The cleanup, hourly (worker.ts scheduled).
   "triggers": { "crons": ["23 * * * *"] },
   // Store-only app folders (feeds, bundles) are read through the dashboard's StoreFiles entrypoint.
   "services": [{ "binding": "STORE_FILES", "service": "appos", "entrypoint": "StoreFiles" }],
+  // The shell's timings (shell-entry.ts #shellTimings), per person: one or two each time the page hides.
+  // What a share link gives, and joining by one (app-entry.ts), per address: a class behind one address still gets in.
+  "ratelimits": [
+    { "name": "TIMINGS_LIMIT", "namespace_id": "4170205", "simple": { "limit": 30, "period": 60 } },
+    { "name": "LINKS_LIMIT", "namespace_id": "4170206", "simple": { "limit": 120, "period": 60 } },
+    // Handles one person looks up or tries to take (directory.ts): they answer who has one, so not a list of guesses.
+    { "name": "HANDLES_LIMIT", "namespace_id": "4170210", "simple": { "limit": 60, "period": 60 } },
+    // One guest's calls (guest.ts): at their drafts (a page without sockets sends its cursor as requests), and to the shell's routes.
+    { "name": "GUEST_LIMIT", "namespace_id": "4170207", "simple": { "limit": 3000, "period": 60 } },
+    { "name": "GUEST_SHELL_LIMIT", "namespace_id": "4170208", "simple": { "limit": 120, "period": 60 } },
+    // New drafts asked for from one address: a class of 100 may all begin in one minute.
+    { "name": "GUEST_NEW_LIMIT", "namespace_id": "4170209", "simple": { "limit": 150, "period": 60 } }
+  ],
   "observability": { "enabled": true, "head_sampling_rate": 1 }
 }

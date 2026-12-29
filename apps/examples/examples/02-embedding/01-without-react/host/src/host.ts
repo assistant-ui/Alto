@@ -1,4 +1,4 @@
-import { embedApp, type LiveOptions } from "@assistant-ui/appos-host";
+import { embedApp, type LiveOptions } from "@alto-os/shell";
 
 // embedApp runs an app in an iframe you own: no React needed. It returns a handle to change live options and to tear
 // the app down. mount() fills an element (main.ts passes the page's root); call the cleanup it returns to remove it.

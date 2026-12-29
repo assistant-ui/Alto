@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 100 100" role="img" aria-label="Bloom Library">
+<title>Bloom Library</title>
+<defs>
+<radialGradient id="bl5x0" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(13 23) rotate(0) scale(21 26)"><stop offset="0%" stop-color="#4cdafa" stop-opacity="0.98"/><stop offset="26%" stop-color="#4cdafa" stop-opacity="0.833"/><stop offset="57%" stop-color="#4cdafa" stop-opacity="0.353"/><stop offset="100%" stop-color="#4cdafa" stop-opacity="0"/></radialGradient>
+<radialGradient id="bl5x1" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(19 81) rotate(0) scale(22 27)"><stop offset="0%" stop-color="#5c61fa" stop-opacity="0.9"/><stop offset="26%" stop-color="#5c61fa" stop-opacity="0.765"/><stop offset="57%" stop-color="#5c61fa" stop-opacity="0.324"/><stop offset="100%" stop-color="#5c61fa" stop-opacity="0"/></radialGradient>
+<radialGradient id="bl5x2" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(38 75) rotate(0) scale(23 29)"><stop offset="0%" stop-color="#5adbe8" stop-opacity="0.96"/><stop offset="26%" stop-color="#5adbe8" stop-opacity="0.816"/><stop offset="57%" stop-color="#5adbe8" stop-opacity="0.346"/><stop offset="100%" stop-color="#5adbe8" stop-opacity="0"/></radialGradient>
+<radialGradient id="bl5x3" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(52 14) rotate(0) scale(23 28)"><stop offset="0%" stop-color="#59e494" stop-opacity="0.97"/><stop offset="26%" stop-color="#59e494" stop-opacity="0.825"/><stop offset="57%" stop-color="#59e494" stop-opacity="0.349"/><stop offset="100%" stop-color="#59e494" stop-opacity="0"/></radialGradient>
+<radialGradient id="bl5x4" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(70 27) rotate(0) scale(26 21)"><stop offset="0%" stop-color="#ffdf33" stop-opacity="0.96"/><stop offset="26%" stop-color="#ffdf33" stop-opacity="0.816"/><stop offset="57%" stop-color="#ffdf33" stop-opacity="0.346"/><stop offset="100%" stop-color="#ffdf33" stop-opacity="0"/></radialGradient>
+<radialGradient id="bl5x5" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(77 85) rotate(0) scale(25 28)"><stop offset="0%" stop-color="#ff8047" stop-opacity="0.97"/><stop offset="26%" stop-color="#ff8047" stop-opacity="0.825"/><stop offset="57%" stop-color="#ff8047" stop-opacity="0.349"/><stop offset="100%" stop-color="#ff8047" stop-opacity="0"/></radialGradient>
+</defs>
+<path d="M14 16h11q6 0 6 6v57q0 6 -6 6h-11q-6 0 -6 -6v-57q0 -6 6 -6Z" fill="#3185fc"/>
+<path d="M14 16h11q6 0 6 6v57q0 6 -6 6h-11q-6 0 -6 -6v-57q0 -6 6 -6Z" fill="url(#bl5x0)"/>
+<path d="M14 16h11q6 0 6 6v57q0 6 -6 6h-11q-6 0 -6 -6v-57q0 -6 6 -6Z" fill="url(#bl5x1)"/>
+<path d="M40 11h11q6 0 6 6v62q0 6 -6 6h-11q-6 0 -6 -6v-62q0 -6 6 -6Z" fill="#0fbd89"/>
+<path d="M40 11h11q6 0 6 6v62q0 6 -6 6h-11q-6 0 -6 -6v-62q0 -6 6 -6Z" fill="url(#bl5x2)"/>
+<path d="M40 11h11q6 0 6 6v62q0 6 -6 6h-11q-6 0 -6 -6v-62q0 -6 6 -6Z" fill="url(#bl5x3)"/>
+<g transform="rotate(-13 75 53)">
+<path d="M70 20h11q6 0 6 6v53q0 6 -6 6h-11q-6 0 -6 -6v-53q0 -6 6 -6Z" fill="#ffb705"/>
+<path d="M70 20h11q6 0 6 6v53q0 6 -6 6h-11q-6 0 -6 -6v-53q0 -6 6 -6Z" fill="url(#bl5x4)"/>
+<path d="M70 20h11q6 0 6 6v53q0 6 -6 6h-11q-6 0 -6 -6v-53q0 -6 6 -6Z" fill="url(#bl5x5)"/>
+</g>
+</svg>

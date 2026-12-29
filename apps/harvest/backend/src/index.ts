@@ -1,10 +1,10 @@
-// Harvest's LiveWorker (appos.actors.Harvest): one file of feedback that
+// Harvest's LiveWorker (alto.actors.Harvest): one file of feedback that
 // agents post to and a person triages. Its items live in this LiveWorker's
 // own SQLite (items.ts). Every door needs a sign-in: the file has no webhook
 // URL and no URL it signs, so nobody who isn't on the file posts, reads or
 // triages (AUI-540).
 //
-//   Through appOS, signed in (the page):
+//   Through Alto, signed in (the page):
 //     GET  /items?state=<state>&source=<source>&before=<n>   newest first (sort=severity: most severe, then most
 //                                            recently seen, next an offset)
 //     GET  /dashboard?source=<source>        a source's counts, what's open (most severe first), what came back, what's parked
@@ -12,14 +12,14 @@
 //     POST /items/<id> { state, note?, links?, until? }   triage (owner, editor)
 //     /sw/stream, /sw/frames                 the file's state ({ head }, mcp.ts) over Statewire: it moves with every
 //                                            change, and the page reads again when it does
-//   Through appOS, signed in, for agents: the file's address + /mcp, its MCP
-//     server (backend/src/mcp.ts), which the manifest declares (appos.mcp) and the
+//   Through Alto, signed in, for agents: the file's address + /mcp, its MCP
+//     server (backend/src/mcp.ts), which the manifest declares (alto.mcp) and the
 //     platform hands to onMcp(): post, list and mark as tools; `posted`, an
 //     event for each new item, and `marked`, one for each status change
 //     through any door (the page too, and the returns to New). The `harvest`
 //     CLI (apps/harvest/cli) calls these tools with its sign-in.
 //   The page's state and the MCP server are one Statewire host, served as the baseline app serves its host
-//     (apps/baseline, appos-statewire's statewireFile).
+//     (apps/baseline, @alto-os/sdk/statewire's statewireFile).
 //   Every mark, through any door, needs a note saying why unless it is
 //   in-progress; fixed needs a link too, and snoozed its until, in ms
 //   (items.ts parseMark).
@@ -28,7 +28,7 @@
 //   status is then Harvest's own (changedBy "harvest"), and `marked` says so.
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { Items, PREVIEW_CHARS, RETURNS, SOURCES, STATES, isSource, isState, parseMark, type By, type Facts, type From, type Listed, type Mark, type Source, type Told } from "./items";
-import { canWrite, fileEvents, type FileEvents } from "appos-statewire/server";
+import { canWrite, fileEvents, type FileEvents } from "@alto-os/sdk/statewire";
 import type { StatewireHost } from "statewire/host";
 import { harvestHost } from "./mcp";
 
@@ -36,8 +36,8 @@ import { harvestHost } from "./mcp";
 type Caller = StatewireHost.Caller;
 
 interface Env {
-  appos: {
-    /** The verified caller (the runtime reads the platform's x-appos-* stamp): undefined for nobody. */
+  alto: {
+    /** The verified caller (the runtime reads the platform's x-alto-* stamp): undefined for nobody. */
     caller(): { user?: string; roles: string[]; via?: string } | undefined;
     /** Runs onSchedule later; a pending one with the same key is replaced. */
     schedule(when: Date, data: unknown, options: { key: string }): Promise<unknown>;
@@ -65,7 +65,7 @@ export class Harvest extends DurableObject<Env> {
     this.#sql = (query, ...bindings) => sql.exec(query, ...bindings).toArray();
     this.#items = new Items(this.#sql);
     this.#events = fileEvents(sql);
-    // Until build 15 a change made while no MCP server listened waited in its own table, untold; appos-statewire
+    // Until build 15 a change made while no MCP server listened waited in its own table, untold; @alto-os/sdk/statewire
     // keeps those now (fileEvents), so what waited goes there, in order, and the table goes.
     if (this.#sql(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'untold'`).length) {
       for (const row of this.#sql(`SELECT told FROM untold ORDER BY seq`)) {
@@ -128,7 +128,7 @@ export class Harvest extends DurableObject<Env> {
     const at = this.#items.nextBack();
     if (at === undefined) return;
     try {
-      await this.env.appos.schedule(new Date(at), null, { key: "back" });
+      await this.env.alto.schedule(new Date(at), null, { key: "back" });
       this.#unarmed = false;
     } catch (e) {
       this.#unarmed = true;
@@ -176,9 +176,9 @@ export class Harvest extends DurableObject<Env> {
     const url = new URL(request.url);
     const path = url.pathname;
     // The platform names the caller; nothing else reaches fetch() (agents' MCP comes through onMcp).
-    const caller = this.env.appos.caller();
+    const caller = this.env.alto.caller();
     this.#rearm();
-    if (!caller?.user) return error(401, "signed-out", "Sign in through appOS.");
+    if (!caller?.user) return error(401, "signed-out", "Sign in through Alto.");
     if (path.startsWith("/sw/")) return this.#serve(request);
     const roles = caller.roles;
     const source = url.searchParams.get("source");

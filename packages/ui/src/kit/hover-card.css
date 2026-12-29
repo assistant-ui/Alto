@@ -1,0 +1,16 @@
+/* What a link goes to, over the page. */
+.hover-card > * {
+  padding: 14px;
+}
+.hover-link {
+  border-radius: 4px;
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--line-2);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  transition: text-decoration-color 150ms var(--ease);
+}
+.hover-link:is(:hover, :focus-visible, [data-open]) {
+  text-decoration-color: currentColor;
+}

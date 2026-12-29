@@ -5,6 +5,7 @@ dist
 .wrangler
 # wrangler dev's secrets (scripts/vapid-key.mjs --dev writes the cloud's).
 .dev.vars
+.alto-token
 .appos-token
 dist-host
 # The Code app's workbench, built from Code-OSS by `node apps/code/workbench/build.ts`.
@@ -15,5 +16,5 @@ apps/code/linux-source/
 apps/code/public/linux/
 # A wrangler deploy --dry-run bundle (--outdir resolves beside the Worker's wrangler.jsonc, so at any depth).
 cloud-out/
-# An app's server secrets for `appos secrets`: never committed.
+# An app's server secrets for `alto secrets`: never committed.
 apps/*/.env

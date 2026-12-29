@@ -1,0 +1,68 @@
+/* Who a menu is about. */
+.menu-who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 6px 8px;
+}
+.menu-who > span:last-child {
+  display: grid;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 18px;
+}
+.menu-who small {
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 16px;
+}
+/* What is new: a ring for each, and a line down to the next. */
+.mi-step {
+  position: relative;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.mi-step::before {
+  content: "";
+  position: absolute;
+  inset: 4.5px;
+  border: 1px solid var(--ink-3);
+  border-radius: 50%;
+}
+.mi:not(:last-child) > .mi-step::after {
+  content: "";
+  position: absolute;
+  top: 15px;
+  left: 7.5px;
+  width: 1px;
+  height: 11px;
+  background: var(--line-2);
+}
+/* What a UsageRing shows once it is pressed. */
+.usage {
+  width: 248px;
+  padding: 6px;
+}
+.usage dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+}
+.usage :is(dt, dd) {
+  margin: 0;
+  padding: 5px 8px;
+  line-height: 18px;
+}
+.usage dd {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.usage button.mi {
+  text-align: start;
+}
+.usage > .usage-meter {
+  padding: 6px 8px;
+}

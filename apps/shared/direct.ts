@@ -2,13 +2,13 @@
 // relays none of what it carries (a sign-in's code, a client secret, mail or events): Mail's and Calendar's every call
 // to their file, through backend.fetch, which sends the app's data straight to the file's host.
 //
-// No fallback to the shell's port: where the shell names no broker for the file's host (a file on another host, appOS
+// No fallback to the shell's port: where the shell names no broker for the file's host (a file on another host, Alto
 // signed out), the call fails with words that say so.
-import { backend, CloudError, type LiveWorker } from "@assistant-ui/appos";
+import { backend, CloudError, type LiveWorker } from "@alto-os/sdk";
 
 const UNREACHABLE: Record<string, string> = {
-  "no-broker": "This appOS can't hand the app a token of its own for this file's host (signed out, or a host without direct calls), and the app doesn't send your data through appOS.",
-  "wrong-host": "This file's host doesn't take the app's calls directly here, and the app doesn't send your data through appOS.",
+  "no-broker": "Can't reach this file's host. If you're signed out of Alto, sign in and try again. This app never sends your data through Alto.",
+  "wrong-host": "This file's host doesn't accept direct calls from here, and this app never sends your data through Alto.",
 };
 
 /** `worker`'s method `method` with `args`, as `worker.call` does, but straight to the host. Throws a CloudError. */
@@ -31,3 +31,14 @@ export async function callDirect<T = unknown>(worker: LiveWorker, method: string
   }
   return body.result as T;
 }
+
+/**
+ * What a failed call shows, and its way on: Sign in when the file's host wants the person first (signed out there, or
+ * this Alto not let in yet). Asking again then brings up Alto's "Connect <host>", whose Continue goes to that host's
+ * sign-in; anything else, Try again. A problem is never shown without one.
+ */
+export type Problem = { text: string; signIn: boolean };
+export const problemOf = (e: unknown): Problem => ({
+  text: e instanceof Error ? e.message : String(e),
+  signIn: e instanceof CloudError && (e.code === "login_required" || e.code === "consent_required"),
+});

@@ -1,0 +1,7 @@
+[
+  {
+    "name": "alto-events",
+    "command": "command -v alto >/dev/null && exec alto stream || exit 0",
+    "description": "Events from the boards this session follows, one JSON array per line."
+  }
+]

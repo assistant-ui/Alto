@@ -1,0 +1,120 @@
+// The shell's end of an app's port (packages/sdk). An app's own data never comes here: backend.fetch's data
+// calls and backend.connect go straight from the app's origin to the host they reach, with the app's own token
+// (DBAT: @alto-os/sdk's ownCall, and workers/dashboard/app-direct.ts on the cloud's side). What the port carries:
+//
+//   - Alto's controls (@alto-os/sdk's controlCall): /actors and /trash, a file's _info, _members, _profiles,
+//     _upgrade, _invite and _join, and what only the shell does (shellOnlyCall). They go to
+//     /api/cloud/app/v1/<path> on this origin with the app's token and its running build, which the shell adds
+//     itself, or to the host a file is on (the LiveWorker router, src/runtime/live-workers/hosts.ts, which also picks a
+//     new file's host). The frame never sees that token.
+//   - "seen": what one of the app's own calls answered (its status, the role it says, an AI call refused), for the
+//     shell's notices; an AI refusal is checked with the cloud (aiRefusedSince), never taken on the app's word.
+//   - Data calls and sockets from an app built on @assistant-ui/appos 0.0.34 or older, before the direct calls, relayed as
+//     before (socket.ts).
+//
+// The direct calls get only the build they name from the shell (uploadedBuild, messages/sdk-handler.ts's alto:dbat-build).
+
+import { AI_REFUSED_HEADER, AI_SINCE_HEADER } from "../../../../../packages/protocol/src/cloud-headers";
+import type { BackendApp } from "./app";
+import { aiRefusedSince, type Access, accessOf, seen, type Seen } from "./access";
+import { frameRequest, type FrameRequest } from "./requests";
+import { socketRelay, type SocketMessage } from "./socket";
+
+type Message =
+  | FrameRequest
+  | { op: "abort"; id: number }
+  | SocketMessage
+  | Seen;
+
+export interface BackendFrame {
+  /** An update may replace the bundle while the frame runs. */
+  current(): Promise<BackendApp>;
+  onAiRefused?(refused: string): void;
+  onAccess?(access: Access): void;
+  onShareCall?(liveWorker: string): void;
+  /** Embedded files run as a viewer at most. */
+  cap?: "viewer";
+  /** A link's first press must precede creating a file or using a server with network access. */
+  started(making: boolean): Promise<void>;
+  /** Creates the frame's own file on its first change, if it began in the page. */
+  begun?(): Promise<string | undefined>;
+}
+
+export function serveBackend(port: MessagePort, frame: BackendFrame): () => void {
+  const { current, onAiRefused, onAccess } = frame;
+  const aborts = new Map<number, AbortController>();
+  const send = (m: unknown, transfer: Transferable[] = []) => port.postMessage(m, transfer);
+
+  const relay = socketRelay(frame, aborts, send);
+
+  async function doFetch(m: FrameRequest) {
+    const abort = new AbortController();
+    aborts.set(m.id, abort);
+    try {
+      const { signal } = abort;
+      const { path, res: answer } = await frameRequest(m, frame, signal);
+      if (signal.aborted) {
+        void answer.body?.cancel().catch(() => {});
+        return;
+      }
+      // Access checks clone error bodies. Stop both branches even when a host ignores cancellation.
+      const res = !answer.ok && answer.body ? new Response(answer.body.pipeThrough(new TransformStream(), { signal }), answer) : answer;
+      const refused = res.headers.get(AI_REFUSED_HEADER);
+      const since = res.headers.get(AI_SINCE_HEADER);
+      if (refused) onAiRefused?.(refused);
+      const access = await accessOf(res, path);
+      if (signal.aborted) {
+        void res.body?.cancel().catch(() => {});
+        return;
+      }
+      if (access) onAccess?.(access);
+      // For the shell, not the app: the page hears its role through alto.onAccess.
+      const headers = [...res.headers].filter(([k]) => !/^x-alto-(ai-|role$)/i.test(k));
+      send({ op: "head", id: m.id, status: res.status, statusText: res.statusText, headers });
+      if (res.body) {
+        const chunks = new WritableStream<Uint8Array>({
+          write: (data) => send({ op: "chunk", id: m.id, data }, [data.buffer]),
+        });
+        await res.body.pipeTo(chunks, { signal });
+      }
+      if (signal.aborted) return;
+      send({ op: "end", id: m.id });
+      // A streamed server response makes its model calls as it streams: once it ends, was one refused?
+      if (onAiRefused && !refused && since && !res.headers.get("content-length")) {
+        const app = await current();
+        void aiRefusedSince(app.did, since).then((r) => r && onAiRefused(r));
+      }
+    } catch (e) {
+      if (!abort.signal.aborted) send({ op: "error", id: m.id, code: "network", message: e instanceof Error ? e.message : String(e) });
+    } finally {
+      aborts.delete(m.id);
+    }
+  }
+
+  port.onmessage = (e: MessageEvent<Message>) => {
+    const m = e.data;
+    if (m && typeof m === "object" && m.op === "seen") return void seen(m, frame);
+    if (!m || typeof m !== "object" || typeof m.id !== "number") return;
+    switch (m.op) {
+      case "fetch":
+        void doFetch(m);
+        break;
+      case "abort":
+        aborts.get(m.id)?.abort();
+        aborts.delete(m.id);
+        break;
+      case "ws":
+      case "ws-send":
+      case "ws-close":
+        relay.handle(m);
+        break;
+    }
+  };
+  port.start();
+  return () => {
+    for (const a of aborts.values()) a.abort();
+    aborts.clear();
+    relay.close();
+    port.close();
+  };
+}

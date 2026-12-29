@@ -166,10 +166,10 @@ export class Session {
     this.run(runId)?.calls.push(call);
   }
 
-  /** Appends newly finalized lines. */
-  addLines(lines: Utterance[]) {
+  /** Appends newly finalized lines. One that comes from a copy of this recording keeps its id, which tells it is the same. */
+  addLines(lines: (Utterance & { id?: string })[]) {
     if (lines.length === 0) return;
-    const fresh = lines.map((line) => ({ ...line, id: crypto.randomUUID() }));
+    const fresh = lines.map((line) => ({ ...line, id: line.id ?? crypto.randomUUID() }));
     this.state.transcript.push(...fresh);
     this.relink(fresh);
     this.waitingSince ??= Date.now();
@@ -186,7 +186,7 @@ export class Session {
 
   /**
    * While runs are failing, tries again now instead of at the end of the wait: Try again, recording again, picking a
-   * model, or the person coming back to the page (from appOS Settings, say). The wait keeps growing if it fails again.
+   * model, or the person coming back to the page (from Alto Settings, say). The wait keeps growing if it fails again.
    */
   retry() {
     if (!this.state.failing) return;
@@ -218,6 +218,9 @@ export class Session {
     this.reorganizing = true;
     this.runsSinceReorganize = 0;
     this.lastReorganizeAt = Date.now();
+    // Undo is for the latest pass only: one copy of the map is kept, not one per run in the log.
+    for (const run of this.state.runs) if (run.before !== undefined) Object.assign(run, { before: undefined, after: undefined });
+    const before = this.state.subjectsText;
     const runId = this.createRun(instruction ? `Command: ${instruction}` : `Reorganize: ${reason}`);
     void import("./agent.ts")
       .then(({ runReorganize }) => runReorganize(this, runId, reason, instruction))
@@ -231,8 +234,23 @@ export class Session {
       .finally(() => {
         this.reorganizing = false;
         this.reorganizedText = this.state.subjectsText;
+        // Undo puts back the map from before the pass, so only a pass no updater run changed the map alongside.
+        const alone = !this.busy && this.runsSinceReorganize === 0;
+        if (alone && this.state.subjectsText !== before) this.patchRun(runId, { before, after: this.state.subjectsText });
       });
     return true;
+  }
+
+  /**
+   * Puts the map back as it was before the latest reorganize pass, while it is still as that pass left it. The updater
+   * hears of it as of any change outside its conversation: it last knew either map, and is told only if it knew the
+   * pass's.
+   */
+  undoReorganize() {
+    const run = this.state.runs.find((r) => r.after === this.state.subjectsText);
+    if (this.reorganizing || run?.before === undefined) return;
+    this.setSubjects(run.before);
+    Object.assign(run, { before: undefined, after: undefined });
   }
 
   /** Starts the periodic pass when enough updater runs have changed the map since the last one. */

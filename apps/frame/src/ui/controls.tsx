@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
-import { composing } from "appos-ui/keys";
-import { Select } from "appos-ui";
+import { commitFirst, composing, escapes, radioKeys } from "alto-ui/keys";
+import { Select } from "alto-ui";
 
 export function IconButton({
   icon,
@@ -140,8 +140,8 @@ export function NumberField({
         }}
         onBlur={commitDraft}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !composing(e)) e.currentTarget.blur();
-          if (e.key === "Escape") {
+          if (e.key === "Enter" && !composing(e) && !commitFirst(e)) e.currentTarget.blur();
+          if (escapes(e)) {
             cancelled.current = true;
             e.currentTarget.blur();
           }
@@ -215,7 +215,7 @@ export function HexField({ label, color, onCommit }: { label: string; color: str
       }}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
-      onKeyDown={(e) => e.key === "Enter" && !composing(e) && e.currentTarget.blur()}
+      onKeyDown={(e) => e.key === "Enter" && !composing(e) && !commitFirst(e) && e.currentTarget.blur()}
       className="h-7 w-full min-w-0 rounded-md bg-transparent px-1.5 font-mono text-[11px] uppercase outline-none hover:outline hover:outline-line focus-visible:outline-2 focus-visible:outline-mark"
     />
   );
@@ -223,7 +223,7 @@ export function HexField({ label, color, onCommit }: { label: string; color: str
 
 export function SelectField<T extends string | number>({ label, value, options, onChange }: { label: string; value: T | "mixed"; options: { value: T; label: string }[]; onChange: (value: T) => void }) {
   return (
-    // The panel's field look (as NumberField's and HexField's) on appOS's select, which brings the chevron and the list.
+    // The panel's field look (as NumberField's and HexField's) on Alto's select, which brings the chevron and the list.
     <Select
       size="sm"
       aria-label={label}
@@ -246,13 +246,15 @@ export function SelectField<T extends string | number>({ label, value, options, 
 
 /** A row of mutually exclusive icon buttons. */
 export function Segmented<T extends string>({ label, value, options, onChange }: { label: string; value: T | "mixed"; options: { value: T; label: string; icon: IconName }[]; onChange: (value: T) => void }) {
+  const stop = Math.max(0, options.findIndex((o) => o.value === value));
   return (
-    <div role="radiogroup" aria-label={label} className="flex h-7 rounded-md bg-field p-0.5">
-      {options.map((o) => (
+    <div role="radiogroup" aria-label={label} onKeyDown={(e) => radioKeys(e, (i) => onChange(options[i]!.value))} className="flex h-7 rounded-md bg-field p-0.5">
+      {options.map((o, i) => (
         <button
           key={o.value}
           type="button"
           role="radio"
+          tabIndex={i === stop ? 0 : -1}
           aria-checked={value === o.value}
           aria-label={o.label}
           title={o.label}

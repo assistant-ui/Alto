@@ -1,0 +1,77 @@
+/* Something made, by its first page. */
+.page-card {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  text-align: start;
+  line-height: 20px;
+}
+.page-card > strong {
+  margin-top: 10px;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.page-card > small {
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 18px;
+}
+.page-tile {
+  position: relative;
+  display: block;
+  aspect-ratio: 2.6;
+  min-height: 112px;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--track);
+  transition: background-color 150ms ease-out;
+}
+.page-sheet {
+  position: absolute;
+  inset: 13% 10% -10px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  overflow: hidden;
+  padding: 14px;
+  border-radius: 12px 12px 0 0;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 16px;
+  transition: translate 350ms var(--ease);
+}
+.page-sheet > * {
+  flex: none;
+}
+.page-sheet > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.page-sheet > i {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--track);
+}
+.page-sheet > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.page-card:is(:hover, :focus-visible) > .page-tile {
+  background: var(--press);
+}
+.page-card:is(:hover, :focus-visible) .page-sheet {
+  translate: 0 -5px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .page-sheet {
+    transition: none;
+  }
+}

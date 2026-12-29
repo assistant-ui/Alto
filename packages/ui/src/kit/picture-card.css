@@ -1,0 +1,142 @@
+/* A card with a picture at its start, 3px in, so its corner is the card's less that. */
+.picture-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  min-height: 78px;
+  padding: 3px 16px 3px 3px;
+  border-radius: 20px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-card);
+  text-align: start;
+  text-decoration: none;
+}
+:is(button, a).picture-card {
+  cursor: pointer;
+  transition: background-color 80ms var(--ease);
+}
+:is(button, a).picture-card:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--ink) 3%, var(--surface));
+}
+.picture-words {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 18px;
+}
+.picture-words > strong {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+.picture-words > span {
+  color: var(--ink-2);
+}
+/* It is a picture: light, with dark words, in the dark too. */
+.picture-art {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  flex: none;
+  isolation: isolate;
+  width: 112px;
+  height: 72px;
+  border-radius: 17px;
+  color: #171717;
+  font-size: 6.5px;
+  line-height: 9px;
+  overflow: hidden;
+}
+/* A wallpaper is pale, for a page to be read on; this small, it takes more color. */
+.picture-art::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: var(--wallpaper);
+  filter: saturate(1.8) brightness(0.96);
+}
+.picture-tiles {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+}
+.picture-tiles > span {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 25px;
+  height: 25px;
+  border-radius: 8px;
+  background: #ffffff;
+}
+.picture-rows {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+}
+.picture-rows > span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 15px;
+  margin-inline: 14px -8px;
+  padding-inline: 6px;
+  border-radius: 999px;
+  background: #ffffff;
+  white-space: nowrap;
+}
+.picture-rows > span:nth-child(2) {
+  margin-inline-start: 23px;
+}
+.picture-rows > span:nth-child(3) {
+  margin-inline-start: 32px;
+}
+.picture-stack {
+  display: grid;
+  justify-items: center;
+  width: 100%;
+}
+.picture-stack > span {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 88px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 7px;
+  background: #ffffff;
+  box-shadow: 0 1px 3px #0000001f;
+  white-space: nowrap;
+}
+.picture-stack > span > span {
+  display: grid;
+  font-size: 6px;
+  line-height: 7.5px;
+}
+.picture-stack b {
+  font-weight: 500;
+}
+.picture-stack > span:nth-child(2) {
+  z-index: 2;
+  width: 79px;
+  margin-top: -8px;
+  padding-top: 6px;
+  height: 25px;
+}
+.picture-stack > span:nth-child(3) {
+  z-index: 1;
+  width: 71px;
+  margin-top: -13px;
+  padding-top: 11px;
+  height: 25px;
+}
+.picture-stack > span:nth-child(n + 2) b {
+  display: none;
+}

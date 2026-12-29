@@ -1,15 +1,21 @@
 // Every example and its files, from the examples/ folder at build time. An example is
 // examples/<nn>-<area>/<nn>-<slug>/ (README.md, "Layout"):
 //   README.md  its title (the first "# " line) and what it shows
-//   app/       the appOS app, a package of its own, packed into /apps/<slug>.wbn by its own build (scripts/build-apps.ts)
+//   app/       the Alto app, a package of its own, packed into /apps/<slug>.wbn by its own build (scripts/build-apps.ts)
 //   host/      optional: the page that embeds the app, a package of its own: src/host.tsx (a React component as default
 //              export, or host.ts exporting mount(el)), and api/, its backend's routes at /api/<route> (gallery/server.ts)
-// An example with host/ is a host and an app; without it, an app alone, which the gallery embeds with <AppOSApp src>.
+//   prompt.md, trajectory.json   optional: what the agent that built it was asked, and its run as a trajectory
+//              (scripts/trajectory.ts writes it from the agent's session log), for the Agent run tab
+//   base.json  optional: the repository folder the agent started from, and its text of each file it changed
+//              (scripts/base.ts), so its Code tab highlights exactly what the agent changed
+// An example with host/ is a site and an app; without it, an app alone, which the gallery embeds with <AltoApp src>.
+import type { TrajectoryDocument } from "@assistant-ui/trajectory";
 import type { ComponentType } from "react";
-import { version as appVersion } from "../../../packages/appos-client/package.json";
-import { version as hostVersion } from "../../../packages/appos-host/package.json";
+import { exampleHighlights, projectSteps, published } from "./published.ts";
+import type { Base } from "../scripts/base.ts";
 import { exampleFolders } from "../scripts/examples.ts";
-import { ESSENTIALS, type Essential } from "./essentials.ts";
+import { readme } from "./doc-pages.ts";
+import { ESSENTIALS, changedLines, essentialLines } from "./essentials.ts";
 
 export interface HostModule {
   default?: ComponentType;
@@ -20,18 +26,20 @@ export interface HostModule {
 export interface SourceFile {
   /** Relative to the example's folder: "host/src/host.tsx", "app/main.tsx". */
   path: string;
+  /** Its text; for an image, its URL. */
   load: () => Promise<string>;
-  /** The lines this example is about, highlighted (gallery/essentials.ts). */
-  essentials?: readonly Essential[];
+  image?: boolean;
+  /** The 1-based lines this example is about in its text, highlighted (gallery/essentials.ts); none when it has none. */
+  highlight?: (text: string) => number[];
 }
 
-/** One package of an example: its app, or its host page. */
+/** One package of an example: its app, or its site. */
 export interface Codebase {
   /** Its folder in the example, the first part of each of its files' paths. */
   dir: "host" | "app";
-  label: "Host" | "App";
+  label: "Site" | "App";
   files: SourceFile[];
-  /** The file its tab opens on: the first with essential lines, else the first. */
+  /** Start with the same file the website uses to explain this example. */
   main: SourceFile;
 }
 
@@ -44,10 +52,17 @@ export interface Example {
   title: string;
   /** README.md after its title. */
   body: string;
-  /** The example's own host page; an app alone has none, and the gallery embeds it itself. */
+  steps: string;
+  /** The example's own site; an app alone has none, and the gallery embeds it itself. */
   host?: () => Promise<HostModule>;
-  /** The host's, if it has one, then the app's. */
+  /** The site's, if it has one, then the app's. */
   codebases: Codebase[];
+  /** What the agent that built it was asked (prompt.md), when the example keeps it. */
+  prompt?: () => Promise<string>;
+  /** The agent's run that built it, as a trajectory (trajectory.json), when the example keeps it. */
+  trajectory?: () => Promise<TrajectoryDocument>;
+  /** What the agent started from (base.json), when it didn't start from nothing. */
+  base?: Base;
 }
 
 const hosts = import.meta.glob<HostModule>("../examples/*/*/host/src/host.{tsx,ts}");
@@ -56,18 +71,35 @@ const readmes = import.meta.glob<string>(["../examples/*/README.md", "../example
   import: "default",
   eager: true,
 });
-// What a fresh copy of each codebase holds: not what install and the builds write (its .gitignore lists them).
+// What the Code tab lists of each codebase: its files but what its .gitignore lists (what install and the builds write;
+// the repo's .gitignore adds *.log) and package managers' lockfiles. import.meta.glob takes only literals, so images
+// repeat the folders of the list.
 const sources = import.meta.glob<string>(
   [
     "../examples/*/*/{app,host}/**/*",
     "!**/node_modules/**",
     "!**/dist/**",
     "!**/public/apps/**",
-    "!**/*.wbn",
     "!**/.next/**",
+    "!**/out/**",
     "!**/next-env.d.ts",
+    "!**/*.tsbuildinfo",
+    "!**/*.log",
+    "!**/{pnpm-lock.{yaml,json},package-lock.json,yarn.lock,bun.lock{,b}}",
+    "!**/*.{png,jpg,webp}",
   ],
   { query: "?raw", import: "default" },
+);
+const images = import.meta.glob<string>(
+  [
+    "../examples/*/*/{app,host}/**/*.{png,jpg,webp}",
+    "!**/node_modules/**",
+    "!**/dist/**",
+    "!**/public/apps/**",
+    "!**/.next/**",
+    "!**/out/**",
+  ],
+  { query: "?url", import: "default" },
 );
 // Dotfiles take `exhaustive`, which `vite build` needs to see them.
 const dotfiles = import.meta.glob<string>("../examples/*/*/{app,host}/.gitignore", {
@@ -76,14 +108,11 @@ const dotfiles = import.meta.glob<string>("../examples/*/*/{app,host}/.gitignore
   exhaustive: true,
 });
 
-const PREFIX = "../examples/";
+const prompts = import.meta.glob<string>("../examples/*/*/prompt.md", { query: "?raw", import: "default" });
+const trajectories = import.meta.glob<TrajectoryDocument>("../examples/*/*/trajectory.json", { import: "default" });
+const bases = import.meta.glob<Base>("../examples/*/*/base.json", { import: "default", eager: true });
 
-/**
- * A package.json as a copy of the example has it: in this repo it takes appOS's packages from the workspace
- * ("workspace:*"), so the gallery runs main's; a copy takes them from npm, at main's versions.
- */
-const published = (text: string) =>
-  text.replace(/"(@assistant-ui\/appos(-host)?)": "workspace:\*"/g, (_, name: string, host?: string) => `"${name}": "^${host ? hostVersion : appVersion}"`);
+const PREFIX = "../examples/";
 
 /** The order of the phone's file picker: the code that embeds or is the app first, then the rest. */
 function rank(path: string): number {
@@ -93,26 +122,41 @@ function rank(path: string): number {
   return 3;
 }
 
-/** A README's title (its first line, a "# " heading) and the rest. */
-function readme(text: string): { title: string; body: string } {
-  const [first, ...rest] = text.split("\n");
-  return { title: first.replace(/^#\s*/, ""), body: rest.join("\n").trim() };
-}
 
 function build(): Example[] {
   const paths = Object.keys(readmes).map((k) => k.slice(PREFIX.length, -"/README.md".length));
-  const all = Object.entries({ ...sources, ...dotfiles });
+  const all = Object.entries({ ...sources, ...dotfiles, ...images });
   return exampleFolders(paths).map(({ folder, slug }) => {
-    const { title, body } = readme(readmes[`${PREFIX}${folder}/README.md`]);
+    const source = readmes[`${PREFIX}${folder}/README.md`];
+    const { title, body } = readme(source);
+    const base = bases[`${PREFIX}${folder}/base.json`];
+    // With a base, the app's files it doesn't have are the agent's whole, and those it changed, the lines that differ.
+    const highlight = (path: string): SourceFile["highlight"] => {
+      if (!base) {
+        const essentials = ESSENTIALS[folder]?.[path];
+        return essentials && ((text) => essentialLines(text, essentials));
+      }
+      if (!path.startsWith("app/")) return undefined;
+      const own = path.slice("app/".length);
+      if (own in base.changed) return (text) => changedLines(base.changed[own], text);
+      return base.unchanged.includes(own) ? undefined : (text) => text.replace(/\n$/, "").split("\n").map((_, i) => i + 1);
+    };
     const codebase = (dir: Codebase["dir"], label: Codebase["label"]): Codebase => {
       const files = all
         .filter(([k]) => k.startsWith(`${PREFIX}${folder}/${dir}/`))
         .map(([k, load]) => {
           const path = k.slice(`${PREFIX}${folder}/`.length);
-          return { path, load: path.endsWith("package.json") ? () => load().then(published) : load, essentials: ESSENTIALS[folder]?.[path] };
+          return {
+            path,
+            load: path.endsWith("package.json") ? () => load().then(published) : load,
+            image: k in images,
+            highlight: k in images ? undefined : highlight(path),
+          };
         })
         .sort((a, b) => rank(a.path) - rank(b.path) || a.path.localeCompare(b.path));
-      return { dir, label, files, main: files.find((f) => f.essentials) ?? files[0] };
+      const lesson = exampleHighlights(slug).find((path) => path.startsWith(`${dir}/`));
+      const main = files.find((f) => f.path === lesson) ?? files.find((f) => f.highlight) ?? files[0];
+      return { dir, label, files, main };
     };
     const hostKey = Object.keys(hosts).find((k) => k.startsWith(`${PREFIX}${folder}/`));
     return {
@@ -121,8 +165,12 @@ function build(): Example[] {
       area: readme(readmes[`${PREFIX}${folder.split("/")[0]}/README.md`]).title,
       title,
       body,
+      steps: projectSteps(slug, !!hostKey, source),
       host: hostKey ? hosts[hostKey] : undefined,
-      codebases: hostKey ? [codebase("host", "Host"), codebase("app", "App")] : [codebase("app", "App")],
+      codebases: hostKey ? [codebase("host", "Site"), codebase("app", "App")] : [codebase("app", "App")],
+      prompt: prompts[`${PREFIX}${folder}/prompt.md`],
+      trajectory: trajectories[`${PREFIX}${folder}/trajectory.json`],
+      base,
     };
   });
 }
@@ -130,7 +178,7 @@ function build(): Example[] {
 export const examples = build();
 
 /**
- * Where a README link goes in the gallery: a file of the example opens in its Source tab ("app/main.tsx"), a file of
+ * Where a README link goes in the gallery: a file of the example opens in its Code tab ("app/main.tsx"), a file of
  * another example opens in that one's ("../../04-ai/01-ai/app/main.tsx"). Anything else (a URL, "#…") is left as written.
  */
 export function linkHref(example: Example, href: string): string {

@@ -1,0 +1,17 @@
+{
+  "name": "Design",
+  "short_name": "Design",
+  "description": "Design responsive interfaces on a shared canvas. Try a prototype and take the React code with you.",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "alto": {
+    "apis": ["files", "ai", "microphone"],
+    "did": "did:web:alto-os.com:apps:design",
+    "extension": "design",
+    "update": "https://alto-os.com/apps/design/feed.json",
+    "actors": { "Design": { "main": "backend.js" } },
+    "mcp": true,
+    "mcpListing": "mcp.json"
+  }
+}

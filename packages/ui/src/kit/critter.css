@@ -1,0 +1,13 @@
+/* A small creature. */
+.critter {
+  display: block;
+  flex: none;
+}
+.critter > circle:last-child {
+  transition: translate 80ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .critter > circle:last-child {
+    transition: none;
+  }
+}

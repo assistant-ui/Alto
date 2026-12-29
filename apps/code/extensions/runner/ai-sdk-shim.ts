@@ -1,11 +1,11 @@
 // What `@ai-sdk/anthropic` and `@ai-sdk/openai` resolve to when the runner builds an extension (build.ts): a model over
-// VS Code's language model API, which in this app is appOS's AI (vendor "appos", ../language-model.ts), so an extension
+// VS Code's language model API, which in this app is Alto's AI (vendor "appos", ../language-model.ts), so an extension
 // written for a provider and its API key runs here with neither. The model id is passed along as a hint; the host picks.
 // The runner compiles this file's source into the extension, so it imports nothing but `vscode` (and types).
 import type { LanguageModelV4, LanguageModelV4Prompt, LanguageModelV4StreamPart, LanguageModelV4Usage, SharedV4Warning } from "@ai-sdk/provider";
 import * as vscode from "vscode";
 
-const VENDOR = "appos";
+const VENDOR = "appos"; // a VS Code id from before the Alto rename, as language-model.ts keeps it
 
 /** VS Code's response has no token counts. */
 const USAGE: LanguageModelV4Usage = {

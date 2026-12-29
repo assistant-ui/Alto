@@ -1,0 +1,137 @@
+// A field of words that more than one person may write in at once (a sticky, a note): what others write shows in it
+// while its person types, laid together with theirs (lay.ts), and what they typed is saved with the words it was changed
+// from, so the file can lay it together too.
+import { useEffect, useRef, useState, type ChangeEvent, type CompositionEvent, type FocusEvent } from "react";
+import { Base, lay, layInto, layOn, type Kept, type Save } from "./lay";
+import { onPageAway } from "./storage/on-page-away";
+
+type Field = HTMLInputElement | HTMLTextAreaElement;
+
+export type { Kept };
+
+/** How long a pause in typing is, before what was typed is saved. */
+const PAUSE_MS = 600;
+
+/**
+ * Spread what it answers on an input or a textarea. `value`: the file's words, with this page's own changes the file
+ * hasn't answered yet already in them. `save` gets the field's words and the file's they were changed from, and answers
+ * whether they are kept; ones that aren't stay in the field. It is also called as the field goes from the page while
+ * somebody writes in it, since what they write in may just have been removed. `required`: a blank field isn't saved.
+ * `code`: a code file's text. It is saved as it was typed, with the spaces and lines around it, and one save at a time:
+ * what is typed while one is on its way goes with the next, over what the file answered. Two at once would each be laid
+ * over somebody else's words on their own, and one word typed in between could end up in two places.
+ */
+export function useSharedDraft(value: string, save: (text: string, from: string) => Promise<Kept>, { required = false, code = false } = {}) {
+  /** What the field shows while somebody is in it, or while it has words the file hasn't; the file's own else. */
+  const [draft, setDraft] = useState<string>();
+  const [, drawAgain] = useState(0);
+  // Read and set by events, which may come between two draws: the field's words and the file's they were changed from never part.
+  const [at] = useState(() => ({ file: value, text: value, base: new Base(value), failed: [] as Save[], waits: false, sending: 0, answered: 0, last: undefined as Save | undefined, held: false, typed: false, composing: false, field: null as Field | null, pause: undefined as ReturnType<typeof setTimeout> | undefined }));
+  at.file = value;
+  const put = (text: string) => setDraft((at.text = text));
+  const hold = () => {
+    if (at.held) return;
+    at.held = true;
+    // The same Base: a save sent before the caret left can still fail.
+    at.base.heard(at.file);
+    put(at.file);
+  };
+  /** What came from the file since, laid under what is in the field. Not into words being composed (Japanese, an accent). */
+  const hear = () => {
+    if (!at.held || at.composing || at.base.begins || at.file === at.base.from) return;
+    const { from, later } = at.base.heard(at.file);
+    const over = at.last?.text === from ? at.last.from : undefined;
+    at.last = undefined;
+    const text = at.field ? layInto(at.field, from, at.field.value, at.file, later, over) : (over === undefined ? lay(from, at.text, at.file, false, later) : layOn(over, from, at.text, at.file)).text;
+    put(text);
+  };
+  const same = (text: string) => (code ? text : text.trim());
+  /** `going`: the field goes from the page. `now`: the page goes, so nothing waits. */
+  const commit = async (going = false, now = going): Promise<boolean> => {
+    clearTimeout(at.pause);
+    // Until the next draw nobody knows what the last save's words are changed from now (settle).
+    if ((at.failed.length || at.base.begins || (code && at.sending)) && !now) return (at.waits = true), false;
+    const [text, base] = [same(at.text), at.base];
+    if (!at.held || (required && !text.trim()) || (text === same(base.from) && !going)) return true;
+    const sent = base.sent(text);
+    const { begins } = base;
+    if (code) at.last = sent;
+    at.sending++;
+    const kept = await save(text, sent.from);
+    at.answered++;
+    if (kept) base.kept(sent, kept);
+    else at.failed.push(sent);
+    if (!kept || begins || code) drawAgain((n) => n + 1);
+    return !!kept;
+  };
+  /** Saves that failed, once the page is drawn without them: until then `value` still has their words, as if the file did. */
+  const settle = () => {
+    for (const sent of at.failed.splice(0)) {
+      if (!at.base.failed(sent, at.file)) continue;
+      // The file's words were heard without them, and so the field's are too by now.
+      const again = lay(sent.from, sent.text, at.text).text;
+      if (at.field) at.field.value = again;
+      put(again);
+    }
+    // A save is over once what the file answered is drawn, which is now.
+    at.sending -= at.answered;
+    at.answered = 0;
+    if (at.base.begins) return;
+    // What came from the file, before the next save goes: heard after it, the file's words would be without that save's.
+    hear();
+    if (!at.waits || (code && at.sending)) return;
+    at.waits = false;
+    if (at.field) void commit();
+    else leave();
+  };
+  /** Saves what is in a field nobody is in, which then shows the file's words again. */
+  const leave = () => {
+    const text = at.text;
+    void commit().then((kept) => {
+      if (!kept || at.field || at.text !== text) return;
+      at.held = false;
+      setDraft(undefined);
+    });
+  };
+  const latest = useRef({ hear, commit, settle, leave });
+  latest.current = { hear, commit, settle, leave };
+  useEffect(() => latest.current.settle());
+  useEffect(() => {
+    // Neither a pause nor the caret leaving comes when the tab is closed, reloaded or follows a link, or a phone puts it away.
+    const away = () => (latest.current.settle(), void latest.current.commit(false, true));
+    // Before what else hears the page go, which sends or keeps what the file has by then.
+    const offAway = onPageAway(away, undefined, true);
+    return () => {
+      offAway();
+      latest.current.settle();
+      void latest.current.commit(!!at.field && at.typed, true);
+    };
+  }, []);
+  return {
+    value: draft ?? value,
+    onFocus: (e: FocusEvent<Field>) => {
+      at.field = e.currentTarget;
+      at.typed = false;
+      hold();
+    },
+    onChange: (e: ChangeEvent<Field>) => {
+      hold();
+      at.typed = true;
+      put(e.target.value);
+      clearTimeout(at.pause);
+      at.pause = setTimeout(() => void latest.current.commit(), PAUSE_MS);
+    },
+    onCompositionStart: () => void (at.composing = true),
+    onCompositionEnd: (e: CompositionEvent<Field>) => {
+      at.composing = false;
+      if (e.currentTarget.value !== at.text) put(e.currentTarget.value);
+      latest.current.hear();
+    },
+    onBlur: () => {
+      at.composing = false;
+      at.field = null;
+      latest.current.hear();
+      latest.current.leave();
+    },
+  };
+}

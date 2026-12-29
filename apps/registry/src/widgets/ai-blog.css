@@ -1,0 +1,96 @@
+.blog {
+  overflow: hidden;
+  width: 352px;
+  padding-bottom: 8px;
+}
+.blog img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.blog-lead {
+  position: relative;
+}
+.blog-cover {
+  overflow: hidden;
+  height: 148px;
+  margin: 8px 8px 0;
+  border-radius: 14px;
+}
+.blog-words {
+  padding: 14px 20px 12px;
+  animation: blog-in 450ms var(--ease);
+}
+.blog-lead strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  text-wrap: balance;
+}
+.blog-lead > a {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  background: #ffffffb3;
+  color: #171717;
+  backdrop-filter: blur(12px);
+}
+.blog-lead > a:is(:hover, :focus-visible) {
+  background: #ffffff;
+}
+.blog > button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: calc(100% - 16px);
+  margin: 0 8px;
+  padding: 8px;
+  border-radius: 14px;
+  cursor: pointer;
+}
+.blog > button:is(:hover, :focus-visible) {
+  background: light-dark(#0000000c, #ffffff14);
+}
+.blog > button[aria-pressed="true"] {
+  display: none;
+}
+.blog-art {
+  flex: none;
+  overflow: hidden;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+}
+.blog > button > span:last-child {
+  display: grid;
+  min-width: 0;
+}
+.blog > button > span:last-child > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.blog small {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-2);
+}
+@keyframes blog-in {
+  from {
+    opacity: 0;
+    filter: blur(4px);
+    translate: 0 8px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .blog-words {
+    animation: none;
+  }
+}

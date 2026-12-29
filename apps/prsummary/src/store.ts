@@ -1,19 +1,21 @@
-// Where PR Summaries keeps the person's summaries and the GitHub token they pasted (the fallback while appOS has no
+// Where PR Summaries keeps the person's summaries and the GitHub token they pasted (the fallback while Alto has no
 // GitHub): their file's LiveWorker on their host (backend/index.ts), the token sealed there. This origin's storage is
-// only a cache (Safari wipes it at every quit), so appOS moves a file on this device to the person's host as soon as one
+// only a cache (Safari wipes it at every quit), so Alto moves a file on this device to the person's host as soon as one
 // takes it, and what this browser kept from before moves into it, then leaves here. Signed out, the
 // summaries stay in this browser's localStorage, and a token pasted then is kept in memory only: a secret is never
 // kept in plain storage.
-import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
-import { sameRef, type Saved } from "./saved";
+import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
+import type { MoveIn, MoveWords, Part } from "alto-ui/move-in";
+import { MAX, newer, sameRef, type Saved } from "../shared/saved";
 
 export { sameRef, type Saved };
 
 const TOKEN = "prsummary:github-token";
 const SUMMARIES = "prsummary:summaries";
-const MAX = 100;
 
 export interface Store {
+  /** The file's LiveWorker, once it's on a host: its roles say who may change it. None signed out, where anyone may. */
+  worker?: LiveWorker;
   /** Every summary, newest first. */
   summaries(): Promise<Saved[]>;
   /** Keeps `entry` in place of its PR's, unless a later read's is there (not `replacing`). Answers the list. */
@@ -33,9 +35,6 @@ function kept(): Saved[] {
     return [];
   }
 }
-
-const newer = (entry: Saved, replacing: Saved | undefined) => (p: Saved) =>
-  sameRef(p.ref, entry.ref) && (p.read ?? p.at) > (entry.read ?? entry.at) && !(replacing && p.key === replacing.key && p.at === replacing.at);
 
 /** Signed out: the summaries in this browser, the token in memory for this launch (an old one kept here is read). */
 function browserStore(): Store {
@@ -66,6 +65,7 @@ const channel = new BroadcastChannel("prsummary");
 function fileStore(worker: LiveWorker): Store {
   const said = (list: Saved[]) => (channel.postMessage("changed"), list);
   return {
+    worker,
     summaries: () => worker.call<Saved[]>("list"),
     put: async (entry, replacing) => said(await worker.call<Saved[]>("put", entry, replacing && { key: replacing.key, at: replacing.at })),
     remove: async (key) => said(await worker.call<Saved[]>("remove", key)),
@@ -85,40 +85,67 @@ function fileStore(worker: LiveWorker): Store {
   };
 }
 
+/** When a summary read its PR. */
+const newest = (s: Saved) => s.read ?? s.at;
+
 /**
- * What this browser kept from before the file moved to a host goes into it (oldest first), then leaves here, once the
- * file lists every one (or a newer summary of its PR). A put is the same however often it runs.
+ * How the summaries this browser kept from before the file moved to a host go into it (alto-ui/move-in), oldest first.
+ * A newer one of the same PR there stands for the one here. `heard`: the file's list, after each.
  */
-async function moveIn(store: Store) {
-  const list = kept();
-  let inFile: Saved[] = [];
-  for (const s of [...list].reverse()) inFile = await store.put(s);
-  if (list.length && list.every((s) => inFile.some((f) => f.key === s.key || (sameRef(f.ref, s.ref) && (f.read ?? f.at) >= (s.read ?? s.at)))))
-    localStorage.removeItem(SUMMARIES);
+export function moveOf(store: Store, worker: LiveWorker, list: Saved[], heard: (list: Saved[]) => void): MoveIn {
+  let there = list;
+  const add = async (parts: Part[], got?: (id: string) => void) => {
+    for (const { id, what } of parts) {
+      const s = what as Saved;
+      if (!there.some((f) => f.key === s.key || (sameRef(f.ref, s.ref) && newest(f) >= newest(s)))) {
+        if (there.length >= MAX && !there.some((f) => sameRef(f.ref, s.ref))) throw new Error(`A file keeps at most ${MAX} summaries. Remove some first.`);
+        heard((there = await store.put(s)));
+      }
+      got?.(id);
+    }
+  };
+  return {
+    key: SUMMARIES,
+    to: worker.id,
+    read: () => (localStorage.getItem(SUMMARIES) === null ? undefined : { parts: kept().reverse().map((s) => ({ id: s.key, what: s })) }),
+    empty: () => !there.length,
+    there: (key) => there.find((f) => f.key === key),
+    next: (left) => left.slice(0, 10),
+    add,
+    drop: () => localStorage.removeItem(SUMMARIES),
+  };
+}
+
+export const MOVE_WORDS: MoveWords = {
+  moving: "Moving your summaries from this device…",
+  parts: (n) => `${n} ${n === 1 ? "summary" : "summaries"}`,
+  file: "this file",
+  elsewhere: { text: "Some summaries you made signed out may still be only on this device", detail: "To finish, open the file they were moving into in this browser." },
+};
+
+/** A token kept here goes into the file, sealed, which only its owner reads; then it leaves here. */
+async function moveToken(store: Store) {
   const token = localStorage.getItem(TOKEN);
-  if (token) {
-    if (!(await store.token())) await store.setToken(token);
-    localStorage.removeItem(TOKEN);
-  }
+  if (!token) return;
+  if (!(await store.token())) await store.setToken(token);
+  localStorage.removeItem(TOKEN);
 }
 
 /** The store of the file this frame runs: its LiveWorker once it's on a host, else this browser. */
 export async function openStore(): Promise<Store> {
   let file;
   try {
-    file = await appos.liveFile();
+    file = await alto.liveFile();
   } catch (e) {
-    // Outside appOS (vite dev): this browser.
+    // Outside Alto (vite dev): this browser.
     if (e instanceof CloudError && e.code === "no-shell") return browserStore();
     throw e;
   }
   const actor = file?.actor;
   if (!actor) return browserStore();
-  const worker = await appos.liveWorkers.open(actor);
+  const worker = await alto.liveWorkers.open(actor);
   const store = fileStore(worker);
-  // Only into the person's own file, never one shared with them. Each summary stays here until the file has it, so a
-  // move cut short finishes on the next open; one done leaves nothing here to move again.
-  if (worker.roles.includes("owner"))
-    await moveIn(store).catch((e: unknown) => console.error("[prsummary] couldn't move this browser's summaries into the file; they stay here:", e));
+  // Only the owner has the file's token. The summaries move once the page shows (main.tsx).
+  if (worker.roles.includes("owner")) await moveToken(store).catch((e: unknown) => console.error("[prsummary] couldn't move this browser's GitHub token into the file; it stays here:", e));
   return store;
 }

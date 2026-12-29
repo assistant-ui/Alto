@@ -1,0 +1,26 @@
+/* What a conversation came to: rows as a menu's, under a line for each section. */
+.summary {
+  font-size: 13px;
+  line-height: 18px;
+}
+.summary > section + section {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.summary .mi {
+  gap: 8px;
+  color: inherit;
+  text-align: start;
+  text-decoration: none;
+}
+.summary .mi.is-still {
+  cursor: default;
+}
+.summary .mi > svg {
+  color: var(--ink-2);
+}
+.summary-pop {
+  width: 320px;
+  padding: 6px;
+}

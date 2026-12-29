@@ -1,9 +1,9 @@
-/* Riff's look is appOS's (packages/appos-ui): nomOS's and the Board's tokens, type and components. */
-@import "appos-ui/styles.css";
+/* Riff's look is Alto's (packages/ui): nomOS's and the Board's tokens, type and components. */
+@import "alto-ui/styles.css";
 
 /*
- * Riff's own sidebar (components/ui/sidebar.tsx) draws with these: appOS's colors under its names. Its one sidebar, the
- * transcript, is the page's color, as on a desk (App.tsx), not appOS's canvas tint.
+ * Riff's own sidebar (components/ui/sidebar.tsx) draws with these: Alto's colors under its names. Its one sidebar, the
+ * transcript, is the page's color, as on a desk (app.tsx), not Alto's canvas tint.
  */
 @theme inline {
   --color-sidebar: var(--background);

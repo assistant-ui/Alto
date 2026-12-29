@@ -1,0 +1,116 @@
+/* Only its bar has a ground. */
+.quick-actions {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  width: max-content;
+}
+.quick-actions-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 40px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--lift);
+  animation: quick-actions-in 350ms var(--spring);
+}
+.quick-actions-face {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-inline-end: 4px;
+}
+/* They swell with their voice. */
+.quick-actions-face > svg,
+.quick-actions-video > svg {
+  transform-origin: 50% 90%;
+  transform: scale(calc(1 + var(--level) * 0.05), calc(1 + var(--level) * 0.16));
+  transition: transform 160ms ease-out;
+}
+.quick-actions :is(button, a) {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  outline: 0;
+  color: inherit;
+  transition: background-color 120ms ease-out, scale 300ms var(--spring);
+}
+.quick-actions :is(button, a):is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.quick-actions :is(button, a):active {
+  scale: 0.9;
+}
+.quick-actions button[data-end] {
+  background: #d93a3a;
+  color: #ffffff;
+}
+.quick-actions button[aria-pressed="true"] {
+  color: var(--danger);
+}
+.quick-actions time {
+  min-width: 38px;
+  padding-inline-end: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.quick-actions-video + .quick-actions-bar > time {
+  padding-inline-start: 10px;
+}
+.quick-actions form {
+  display: flex;
+  align-items: center;
+}
+.quick-actions input {
+  width: 168px;
+  height: 32px;
+}
+.quick-actions input::placeholder {
+  color: var(--ink-3);
+}
+.quick-actions-video {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-items: end;
+  overflow: hidden;
+  width: 208px;
+  height: 148px;
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow: var(--lift);
+  animation: quick-actions-in 450ms var(--spring);
+}
+.quick-actions-video > svg {
+  margin-bottom: -16px;
+}
+.quick-actions-video > span {
+  position: absolute;
+  top: 10px;
+  left: 14px;
+}
+@keyframes quick-actions-in {
+  from {
+    opacity: 0;
+    scale: 0.92;
+  }
+}
+@media (pointer: coarse) {
+  .quick-actions input {
+    font-size: 16px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .quick-actions-bar,
+  .quick-actions-video {
+    animation: none;
+  }
+  .quick-actions svg {
+    transform: none !important;
+  }
+}

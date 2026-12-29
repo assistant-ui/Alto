@@ -1,18 +1,29 @@
 // The Draw backend: one LiveWorker per board. Its finished strokes live in the LiveWorker's own SQLite (Strokes), and
-// one Statewire host per board, appos-statewire's statewireFile, serves them to the page at /sw. Strokes in progress
-// live only in the host's state: they don't outlive a restart.
+// one Statewire host per board, @alto-os/sdk/statewire's statewireFile, serves both doors:
+//
+//   Through Alto, signed in (the page): /sw/stream and /sw/frames, the board's state over Statewire, and its commands
+//   Through Alto, signed in, for agents: the board's address + /mcp, the host's MCP server, which the manifest declares
+//     (alto.mcp) and the platform hands to onMcp(). `alto attach <link>`, then `alto draw <tool>`, reaches the same.
+//
+//   Tools   list_strokes { from? }             anyone on the board: a page of its finished strokes, oldest first
+//           add_stroke { points, color?, size? }   owner, editor: one finished stroke, as the page commits one
+//           undo {}                            owner, editor: removes the newest stroke of the person the agent acts for
+//
+// There is no clear tool: Clear can't be undone. Strokes in progress live only in the host's state: they don't outlive
+// a restart.
 //
 // A board made before Draw kept its strokes in SQLite has them in @statewire/cloudflare's snapshot (the storage key
 // statewire:snapshot). The first start of this code copies them into the table once (Strokes.migrate) and leaves the
 // snapshot where it was, untouched, as the board's backup.
 //
-// Built to dist/backend.js and declared in the manifest's appos.actors.
+// Built to dist/backend.js and declared in the manifest's alto.actors.
 import { DurableObject } from "cloudflare:workers";
 import { resource } from "@assistant-ui/tap";
 import { useEffect, useRef } from "react";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
-import { canWrite, statewireFile } from "appos-statewire/server";
-import { MAX_STROKES, strokeOf, type BoardState, type Stroke } from "../src/board";
+import { canWrite, statewireFile } from "@alto-os/sdk/statewire";
+import { tool, useMcpServer } from "statewire/mcp";
+import { clear, COLORS, commit, EDGE, MAX_POINTS, SIZES, strokeOf, undo, type BoardState, type Stroke } from "../shared/board";
 
 /** Where @statewire/cloudflare kept a board's state before. */
 const OLD_SNAPSHOT = "statewire:snapshot";
@@ -29,8 +40,9 @@ class Strokes {
     sql(`CREATE TABLE IF NOT EXISTS draw_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`);
   }
 
-  /** Copies an old board's strokes from its snapshot, once; the snapshot itself is left as it was. */
+  /** Copies an old board's strokes from its snapshot, once; the snapshot itself is left as it was. A board without one keeps no note of it: a blank board has nothing in it. */
   migrate(snapshot: unknown) {
+    if (snapshot === undefined) return;
     if (this.#sql(`SELECT 1 FROM draw_meta WHERE key = 'migrated'`).length) return;
     const old = (snapshot as Partial<BoardState> | undefined)?.strokes;
     if (Array.isArray(old))
@@ -55,14 +67,8 @@ class Strokes {
     this.#sql(`INSERT OR IGNORE INTO strokes (id, by, stroke) VALUES (?, ?, ?)`, stroke.id, stroke.by ?? null, JSON.stringify(stroke));
   }
 
-  /** Removes `by`'s newest stroke; answers its id, if they had one. */
-  removeLast(by: string): string | undefined {
-    const [row] = this.#sql(`DELETE FROM strokes WHERE seq = (SELECT MAX(seq) FROM strokes WHERE by = ?) RETURNING id`, by);
-    return row ? String(row.id) : undefined;
-  }
-
-  clear() {
-    this.#sql(`DELETE FROM strokes`);
+  remove(ids: string[]) {
+    for (const id of ids) this.#sql(`DELETE FROM strokes WHERE id = ?`, id);
   }
 
   /** Strokes from the `from`th on, about PAGE_BYTES of them, and where the next page starts, if there is more. */
@@ -91,6 +97,8 @@ const writer = (ctx: StatewireHost.Ctx) => {
   if (!canWrite(ctx)) throw new StatewireReject("Only the board's owner and editors draw on it.", { code: "forbidden" });
   return ctx.caller.auth!;
 };
+/** What strokeOf refuses, said so an agent can fix its stroke. */
+const notAStroke = () => new StatewireReject(`Not a stroke: 2 to ${MAX_POINTS} numbers [x0, y0, x1, y1, ...], each from ${EDGE.min} to ${EDGE.max} board widths, in one of the page's colors and sizes.`, { code: "invalid" });
 /** A stroke in progress whose author sent nothing for this long is dropped (their page closed or lost its connection). */
 const LIVE_MS = 10_000;
 
@@ -119,7 +127,7 @@ const BoardHost = resource((store: Strokes) => {
     draw(sent: Stroke) {
       const me = writer(this);
       const stroke = strokeOf(sent);
-      if (!stroke) throw new StatewireReject("Not a stroke.");
+      if (!stroke) throw notAStroke();
       // A draw that lands after its own commit would show the stroke live again until it expires.
       if (state.strokes.some((s) => s.id === stroke.id)) return;
       // One stroke in progress per person: a new one replaces the last.
@@ -129,16 +137,14 @@ const BoardHost = resource((store: Strokes) => {
     commit(sent: Stroke) {
       const me = writer(this);
       const stroke = strokeOf(sent);
-      if (!stroke) throw new StatewireReject("Not a stroke.");
-      delete state.live[me];
-      if (state.strokes.some((s) => s.id === stroke.id)) return;
-      if (state.strokes.length >= MAX_STROKES) throw new StatewireReject("This board is full. Clear it to keep drawing.");
+      if (!stroke) throw notAStroke();
       const done = { ...stroke, by: me };
-      store.add(done);
-      state.strokes.push(done);
+      const did = commit(state, done);
+      if (did === "full") throw new StatewireReject("This board is full. Clear it to keep drawing.");
+      if (did === "done") store.add(done);
     },
     /**
-     * The owner's only: strokes of the board Draw kept for this file before appOS moved the file to a host
+     * The owner's only: strokes of the board Draw kept for this file before Alto moved the file to a host
      * (src/move.ts). Those the board doesn't have go in, as the owner's, up to what a board holds.
      */
     takeIn(sent: Stroke[]) {
@@ -147,26 +153,57 @@ const BoardHost = resource((store: Strokes) => {
       if (!Array.isArray(sent)) throw new StatewireReject("Not strokes.");
       for (const s of sent) {
         const stroke = strokeOf(s);
-        if (!stroke || state.strokes.some((had) => had.id === stroke.id)) continue;
-        if (state.strokes.length >= MAX_STROKES) throw new StatewireReject("This board is full.");
+        if (!stroke) continue;
         const done = { ...stroke, by: me };
-        store.add(done);
-        state.strokes.push(done);
+        const did = commit(state, done);
+        if (did === "full") throw new StatewireReject("This board is full.");
+        if (did === "done") store.add(done);
       }
     },
-    undo() {
+    undo(seen?: string[]) {
       const me = writer(this);
-      const id = store.removeLast(me);
-      if (id) state.strokes = state.strokes.filter((s) => s.id !== id);
+      const id = undo(state, seen, (s) => s.by === me);
+      if (id) store.remove([id]);
+      return { removed: id ?? null };
     },
-    clear() {
+    clear(seen?: string[]) {
       writer(this);
-      store.clear();
-      state.strokes = [];
-      state.live = {};
+      store.remove(clear(state, seen));
     },
   });
-  return { state, commands };
+
+  const mcp = useMcpServer({
+    name: "draw",
+    instructions: `A shared whiteboard of freehand strokes. A stroke's points are flat [x0, y0, x1, y1, ...], in board widths from the board's top left: x 0 is the left edge and 1 the right, and y grows down in the same unit. The page zooms out to show every stroke. Each point is from ${EDGE.min} to ${EDGE.max}. Colors are ${COLORS.join(", ")}; sizes, the line's width in board widths, ${SIZES.join(", ")}. Strokes draw in order, newest on top. undo removes the newest stroke of the person you act for, theirs from the page too.`,
+    tools: {
+      list_strokes: tool({
+        description: "The board's finished strokes, oldest first, each with its id, color, size, points and who drew it (by). A page holds about 256 KB; pass next as from for the rest.",
+        parameters: { type: "object", properties: { from: { type: "integer" } } },
+        annotations: { readOnlyHint: true },
+        execute: ({ from }) => store.page(from ?? 0),
+      }),
+      add_stroke: tool({
+        description: `Draws one finished stroke: points [x0, y0, x1, y1, ...] (2 to ${MAX_POINTS} numbers; two make a dot), color (default ${COLORS[0]}) and size (default ${SIZES[1]}). Answers its id.`,
+        parameters: {
+          type: "object",
+          properties: { points: { type: "array", items: { type: "number" } }, color: { type: "string", enum: COLORS }, size: { type: "number", enum: SIZES } },
+          required: ["points"],
+        },
+        execute: async ({ points, color, size }, { caller }) => {
+          const id = crypto.randomUUID().slice(0, 18);
+          await commands.as(caller).commit({ id, color: color ?? COLORS[0]!, size: size ?? SIZES[1]!, points });
+          return { id };
+        },
+      }),
+      undo: tool({
+        description: "Removes the newest stroke of the person you act for. Answers its id, or null when they have none.",
+        parameters: { type: "object", properties: {} },
+        annotations: { destructiveHint: true },
+        execute: (_, { caller }) => commands.as(caller).undo(),
+      }),
+    },
+  });
+  return { state, commands, mcp };
 });
 
 export class Board extends DurableObject {
@@ -186,9 +223,19 @@ export class Board extends DurableObject {
     return this.#strokes.page(from);
   }
 
-  /** The page's door: /sw, the board's state and commands (any other path is 404). Built on the first request, when env.appos is ready. */
-  fetch(request: Request): Promise<Response> {
+  /** The board's Statewire host, built on its first request (env.alto is ready then). */
+  #serve(request: Request): Promise<Response> {
     this.#host ??= statewireFile(() => BoardHost(this.#strokes), this.env, this.ctx.storage.sql);
     return this.#host(request);
+  }
+
+  /** The board's MCP server: the platform's /mcp, with who calls. */
+  onMcp(request: Request): Promise<Response> {
+    return this.#serve(request);
+  }
+
+  /** The page's door: /sw, the board's state and commands (any other path is 404). */
+  fetch(request: Request): Promise<Response> {
+    return this.#serve(request);
   }
 }

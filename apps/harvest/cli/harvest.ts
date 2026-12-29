@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // harvest: post an idea or feedback to a Harvest file (apps/harvest), from a coding agent mid-work, and triage what's
-// there. It signs in as the appOS CLI does and calls the file's MCP tools (post, list, mark): Harvest has no URL that
+// there. It signs in as the Alto CLI does and calls the file's MCP tools (post, list, mark): Harvest has no URL that
 // takes posts without a sign-in (AUI-540).
 //
 //   harvest "<text>" [--card <KEY>]   post it; prints the item's id
@@ -8,11 +8,11 @@
 //   harvest list [--status <s>] [--source review|error|perf] [--card <KEY>] [--since <when>] [--changed-since <when>] [--json]
 //   harvest show <id> [--json]        one item, its whole text, its mark and its history
 //   harvest mark <id> <status> [--note "<why>"] [--link <url|KEY>]... [--until <when>]
-//   harvest login <link>              the file to post to (its link from Share in appOS, or its address), signed in
+//   harvest login <link>              the file to post to (its link from Share in Alto, or its address), signed in
 //
-// The sign-in is the appOS CLI's (packages/appos-cli/src/auth.ts, the Board CLI's too): a device login with the
-// file's host, kept in ~/.config/aui/credentials, and an app token for the file, cached in ~/.config/appos/tokens.json.
-// In appOS cloud one sign-in serves every app, so a machine whose Board CLI is signed in is signed in here; on a
+// The sign-in is the Alto CLI's (packages/cli/src/auth.ts, the Board CLI's too): a device login with the
+// file's host, kept in ~/.config/aui/credentials, and an app token for the file, cached in ~/.config/alto/tokens.json.
+// In Alto cloud one sign-in serves every app, so a machine whose Board CLI is signed in is signed in here; on a
 // personal host the sign-in is for Harvest alone (AUI-522). Only `harvest login` starts a device login, and only at a
 // terminal: an agent's shell is told what its owner runs. The file is in ~/.config/harvest/config.json ({ file }, its
 // CLI URL).
@@ -22,33 +22,35 @@
 // date), as do --since and --changed-since, but for 30m, 2h, 3d or 1w, which go as the one time they mean when the list
 // starts (every page has the same cutoff); Harvest's own checks and words answer them.
 //
-// Installed as one file: `pnpm exec vite build -c apps/harvest/cli/vite.config.ts` builds dist/harvest.mjs (vite.config.ts), then
-// `npm i -g "$(npm pack ./apps/harvest/cli | tail -1)"`.
+// Installed as one file: `pnpm app publish harvest` ships dist/harvest.mjs (vite.config.ts builds it) beside Harvest's DID
+// document (manifest alto.cli), and the page's footer shows the line that downloads it to ~/.local/bin and runs
+// `harvest login <the file's address>` (alto.cliLine). From a checkout: `pnpm exec vite build -c apps/harvest/cli/vite.config.ts`,
+// then run apps/harvest/cli/dist/harvest.mjs.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Client } from "@modelcontextprotocol/client";
-import { SignedOut, auth, hostOf, signIn, signInAt, userName } from "../../../packages/appos-cli/src/auth.ts";
-import { connect, type McpFile } from "../../../packages/appos-cli/src/mcp-app.ts";
+import { SignedOut, auth, hostOf, signIn, signInAt, userName } from "../../../packages/cli/src/auth.ts";
+import { connect, type McpFile } from "../../../packages/cli/src/mcp/app.ts";
 import pkg from "./package.json" with { type: "json" };
-import { lookupFile } from "../../../packages/appos-cli/src/surface.ts";
+import { commandOf, lookupFile } from "../../../packages/cli/src/surface.ts";
 import { MAX_BYTES, SOURCES, STATES, type Listed } from "../backend/src/items.ts";
 
 /** Who calls Harvest's MCP server: this CLI, its version put in at its build (vite inlines package.json). */
 const CALLER = { name: "harvest", version: pkg.version };
 const STATUSES = STATES.join(" ");
 const COMMANDS = ["list", "show", "mark", "login"];
-/** Harvest's app (apps/harvest/manifest.json): the one app `harvest login` takes a file of. */
-const HARVEST_APP = "did:web:appos.assistant-ui.workers.dev:apps:harvest";
+/** Harvest's app, by its DIDs before and after its move (apps/harvest/manifest.json): the one app `harvest login` takes a file of. */
+const HARVEST_APPS = ["did:web:appos.assistant-ui.workers.dev:apps:harvest", "did:web:alto-os.com:apps:harvest"];
 const ID = /^[A-Za-z0-9_-]{6,64}$/;
 const USAGE = `usage:
   harvest "<text>" [--card <KEY>]   post it (quoted); prints the item's id
   harvest - [--card <KEY>]          the text from stdin
   harvest list [--status <s>] [--source <source>] [--card <KEY>] [--since <2h|3d|date>] [--changed-since <when>] [--json]
                                     items, newest first, each with its whole text;
-                                    --source: review (findings, and every item from
-                                    before sources), error or perf (error cases and
+                                    --source: review (findings, and older items with
+                                    no source), error or perf (error cases and
                                     slow-frame groups); --changed-since: only those
                                     whose status changed since
   harvest show <id> [--json]        one item, with its whole text, its mark and its history
@@ -56,9 +58,10 @@ const USAGE = `usage:
                                     triage one: every status but in-progress needs
                                     a --note; fixed also needs a --link (up to 3);
                                     in-progress goes back to new after an hour unless
-                                    marked again; snoozed needs --until, when it comes back
+                                    marked again; snoozed needs --until, when it comes back;
+                                    park can take one too
   harvest login <link>              sign in, and post to the Harvest file at this link
-                                    (Share in appOS, Copy link)
+                                    (Share in Alto, Copy invite link)
 statuses: ${STATUSES}
 sources: ${SOURCES.join(" ")}`;
 
@@ -82,11 +85,14 @@ function savedFile(): McpFile {
     file = undefined;
   }
   if (typeof file === "string" && file) return asFile(file);
-  return die(`Harvest needs a sign-in, and the file to post to: harvest login <its link> (Share in appOS, Copy link). Harvest has no URL that takes posts without one.`);
+  return die(`Harvest needs a sign-in, and the file to post to: harvest login <its link> (Share in Alto, Copy invite link). Harvest has no URL that takes posts without one.`);
 }
 
-/** What to say when this machine isn't signed in: a sign-in needs its owner at their terminal. */
-const signInFirst = (url: string) => `Not signed in to Harvest at ${hostOf(url)}. Ask your owner to run this at their own terminal: harvest login ${url}`;
+/** What to say when this machine isn't signed in: a sign-in needs a person at a terminal, so an agent asks its owner. */
+const signInFirst = (url: string) =>
+  process.stdin.isTTY && process.stdout.isTTY
+    ? `Not signed in to Harvest at ${hostOf(url)}. Run: harvest login ${url}`
+    : `Not signed in to Harvest at ${hostOf(url)}. Ask your owner to run this at their own terminal: harvest login ${url}`;
 
 /** A connected client of the file's MCP server; signed out: what to run. */
 async function open(file: McpFile): Promise<Client> {
@@ -169,6 +175,9 @@ const cutoff = (when: string | undefined, now: number) => {
   return rel ? new Date(now - Number(rel[1]) * UNITS[rel[2] as keyof typeof UNITS]).toISOString() : when;
 };
 
+/** C0 controls but tab and newline, DEL and C1: what an item says (anyone who posts writes it) can't drive the terminal. */
+const CONTROLS = /[\0-\x08\x0b-\x1f\x7f-\x9f]/g;
+
 function print(items: Listed[]) {
   const indent = (s: string) => s.replace(/\s+$/, "").replace(/^/gm, "  ");
   for (const i of items) {
@@ -181,7 +190,8 @@ function print(items: Listed[]) {
     const cut = chars(i.text) < i.size ? `\n  [… cut: ${i.size} characters in all]` : "";
     const mark = i.note || i.links ? `\n  -> ${i.status}:${i.note ? ` ${i.note}` : ""}${i.links ? ` (${i.links.join(", ")})` : ""}` : "";
     const history = i.history?.length ? `\n  history:\n${i.history.map((s) => `    ${minute(s.at)}  ${s.what}${s.state && s.what !== "posted" ? ` ${s.state}` : ""}${s.by ? ` (${s.by})` : ""}${s.note ? `: ${s.note}` : ""}`).join("\n")}` : "";
-    process.stdout.write(`${head}${facts}${back}\n${indent(i.text)}${cut}${mark}${history}\n\n`);
+    const out = `${head}${facts}${back}\n${indent(i.text)}${cut}${mark}${history}\n\n`;
+    process.stdout.write(process.stdout.isTTY ? out.replace(CONTROLS, "") : out);
   }
 }
 
@@ -238,10 +248,10 @@ const showOne = (id: string) => withHarvest((client) => wholeOf(client, id));
 
 /**
  * `harvest login <link>`: the file at the link (its CLI URL, its page's URL, or its address, looked up as you), signed
- * in to as the appOS CLI signs in (a device login only at a terminal), and saved as the file to post to.
+ * in to as the Alto CLI signs in (a device login only at a terminal), and saved as the file to post to.
  */
 async function login(raw: string) {
-  if (!URL.canParse(raw)) die(`That isn't a link: harvest login <the file's link> (Share in appOS, Copy link).`, 2);
+  if (!URL.canParse(raw)) die(`That isn't a link: harvest login <the file's link> (Share in Alto, Copy invite link).`, 2);
   const say = (line: string) => process.stdout.write(`${line}\n`);
   const human = !!(process.stdin.isTTY && process.stdout.isTTY);
   const signingIn = async <T>(at: string, work: () => Promise<T>): Promise<T> => {
@@ -262,13 +272,13 @@ async function login(raw: string) {
   }
   // Only a Harvest file: the machine's failure logs go where this points, so a file of another app (one whose tools
   // are named the same) never takes them.
-  if (found.app !== HARVEST_APP) die(`That file isn't a Harvest: it is ${found.app.slice(0, 200)}'s.`, 2);
+  if (!HARVEST_APPS.includes(found.app)) die(`That link isn't a Harvest file: it's a ${commandOf(found.app) ?? found.app.slice(0, 200)} file.`, 2);
   const file = asFile(found.url);
   const client = await signingIn(signInAt(found.url), () => connect(file, CALLER)).catch((error: unknown) => die(`Couldn't reach Harvest: ${error instanceof Error ? error.message : String(error)}`));
   try {
     const { tools } = await client.listTools();
     const missing = ["post", "list", "mark"].filter((name) => !tools.some((t) => t.name === name));
-    if (missing.length) die(`That file isn't a Harvest: its MCP server has no ${missing.join(", ")}.`, 2);
+    if (missing.length) die(`That link isn't a Harvest file: it has no ${missing.join(", ")} ${missing.length === 1 ? "tool" : "tools"}.`, 2);
   } finally {
     await client.close().catch(() => {});
   }

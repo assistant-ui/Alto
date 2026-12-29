@@ -1,0 +1,7 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "alto",
+  "displayName": "Alto",
+  "version": "0.1.0",
+  "description": "Puts each conversation on the boards you attached with alto attach: it registers as your agent, starts with the board's guide, and hears the board's news as each turn ends."
+}

@@ -1,0 +1,163 @@
+/* A color in a field, and the picker its swatch opens. A thumb stays whole at an edge: the ground reaches 8px past what it moves on. */
+.field.color-field {
+  gap: 6px;
+  padding: 0 12px 0 4px;
+}
+.field.color-field[data-disabled] {
+  color: var(--ink-4);
+}
+.color-field input[data-slot="color-picker-input"] {
+  text-transform: uppercase;
+}
+.color-open {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+}
+.color-open:is(:hover, :focus-visible, [data-open]) {
+  background: var(--hover);
+}
+/* What shows behind a color that is see-through. */
+.color-field {
+  --see-through: repeating-conic-gradient(#d4d4d4 0 25%, #ffffff 0 50%) 0 0 / 8px 8px;
+}
+.color-swatch {
+  --edge: #0000001f;
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: linear-gradient(var(--color-picker-color), var(--color-picker-color)), var(--see-through);
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+.color-pop {
+  display: grid;
+  gap: 12px;
+  width: 256px;
+  padding: 12px;
+}
+.color-area,
+.color-slider {
+  position: relative;
+  margin: 8px;
+  touch-action: none;
+}
+.color-area {
+  height: 136px;
+}
+.color-slider {
+  height: 12px;
+  margin-block: 0;
+}
+.color-area::before,
+.color-slider::before {
+  content: "";
+  position: absolute;
+  inset: -8px;
+  border-radius: 12px;
+  background: var(--color-area-background);
+  box-shadow: inset 0 0 0 1px #0000001a;
+}
+.color-slider::before {
+  inset-block: 0;
+  border-radius: 999px;
+}
+.color-slider.is-hue::before {
+  background: var(--color-slider-spectrum);
+}
+.color-slider.is-alpha::before {
+  background: var(--color-slider-background), var(--see-through);
+}
+.color-thumb {
+  width: 16px;
+  height: 16px;
+  border: 2px solid #ffffff;
+  border-radius: 999px;
+  background: var(--color-picker-color);
+  box-shadow: 0 0 0 1px #0000001f, 0 1px 3px #00000033;
+  translate: -50% -50%;
+  transition: scale 150ms var(--ease);
+}
+.color-slider > .color-thumb {
+  top: 50%;
+}
+.color-slider.is-alpha > .color-thumb {
+  background: linear-gradient(var(--color-picker-color), var(--color-picker-color)), #ffffff;
+}
+.color-slider.is-hue > .color-thumb {
+  background: hsl(calc(var(--color-slider-thumb-position, 0%) / 100% * 360) 100% 50%);
+}
+.color-thumb:is(:hover, :active, :focus-visible) {
+  scale: 1.15;
+}
+.color-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.color-row > .ib[data-unsupported] {
+  display: none;
+}
+.color-sliders {
+  display: grid;
+  flex: 1;
+  gap: 8px;
+}
+.color-values {
+  display: flex;
+  gap: 4px;
+}
+.color-values > .field {
+  flex: 1;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 13px;
+}
+.color-values > button.field {
+  flex: none;
+  width: 66px;
+  background: var(--track);
+  box-shadow: none;
+}
+.color-values > button.field:is(:hover, :focus-visible, [data-open]) {
+  background: var(--press);
+}
+.color-values > input.field {
+  outline: 0;
+}
+.color-values > div.field:not(:has(.field-unit)) > input {
+  text-align: center;
+}
+.color-values > div.field:not(:has(.field-unit)) {
+  padding: 0 4px;
+}
+.color-values > div.field:has(.field-unit) {
+  flex: none;
+  width: 50px;
+}
+.color-presets {
+  display: flex;
+  justify-content: space-between;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.color-presets > .color-swatch {
+  width: 18px;
+  height: 18px;
+  cursor: pointer;
+  transition: scale 150ms var(--ease);
+}
+.color-presets > .color-swatch:is(:hover, :focus-visible) {
+  scale: 1.15;
+}
+.color-presets > .color-swatch[data-selected] {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--ink);
+}
+@media (prefers-color-scheme: dark) {
+  .color-swatch {
+    --edge: #ffffff3d;
+  }
+}

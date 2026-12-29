@@ -1,6 +1,6 @@
 // A copy of assistant-ui/tracehub tracehub/src/storage/traces.ts at e5ddbad8f94445b78a6d579c72264dc815c64c68: change it there, then pnpm tracehub:sync.
 import { readJson, listKeys } from "./bucket.js";
-import type { Agent } from "../../../src/protocol/sessionRef.js";
+import type { Agent } from "../../../src/protocol/session-ref.js";
 import {
   withSystemMessages,
   type Message,

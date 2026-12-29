@@ -2,33 +2,38 @@
 // blueprints (philosophies and specs), and what waits for you first: proposals to decide, and edits to look at. One
 // blueprint as a page of text, under its constraints; every change as a plain file diff, and a revision as only what
 // changed since you last looked at it. An edit is in effect already: it looks good, or goes back with your comment to
-// the agent that made it. A proposal is acknowledged in one tap; rejecting and sending back take a line. Each decision
-// moves on to the next change that waits. The page reads again as the file changes (its Statewire state, mcp.ts),
-// without moving what you're reading; nothing spins. Everything is read from and written to the file's LiveWorker
-// (backend/src/index.ts); nothing is kept here. Drawn with appos-ui, as nomOS and the Board are.
+// the agent that made it. A proposal is acknowledged in one tap (a removal asks first); rejecting and sending back take
+// a line. Only the owner gets these decisions; an editor or viewer reads. Each decision moves on to the next change
+// that waits. The page reads again as the file changes (its Statewire state, mcp.ts), without moving what you're
+// reading; nothing spins, and a line under the header says when the file can't be reached. Everything is read from and
+// written to the file's LiveWorker (backend/src/index.ts); nothing is kept here. Drawn with alto-ui, as nomOS and the
+// Board are.
 //
-// Routes (the page's own paths, so a shell can open one: appos:navigate):
-//   /                    what waits for you, the blueprints, the reviews, what went back to its author
+// Routes (the page's own paths, so a shell can open one: alto:navigate):
+//   /                    what waits for you, the blueprints, the reviews, what went back to its author, the removed
 //   /b/<id>              a blueprint, read whole; ?p=<n> puts that change in front, as its diff
-//   /b/<id>/history      its versions (who made each, why, when), what wasn't taken, and removing it
+//   /b/<id>/history      its versions (who made each, why, when), what wasn't taken, and removing or restoring it
 //   /b/<id>/v/<n>        version n, as its diff from the one before
 //   /r                   hunch reviews: trust per principle, the philosophy edits waiting, the reviews (reviews.tsx)
 //   /r/<n>               one review: its hunches, your agree or disagree on each, and the hunches it missed
 import "./styles.css";
-import { appos } from "@assistant-ui/appos";
-import { cloudTransport } from "appos-statewire/client";
-import { Button, Textarea } from "appos-ui";
+import { alto } from "@alto-os/sdk";
+import { cloudTransport } from "@alto-os/sdk/statewire";
+import { AppName } from "alto-ui/app-name";
+import { Button, confirm, Textarea } from "alto-ui";
 import { History } from "lucide-react";
-import { DiffRows, LineCounts, lineDiff, patchLines, tally, type DiffLine } from "appos-ui/diff";
-import { keep, kept } from "appos-ui/kept";
-import { composing } from "appos-ui/keys";
+import { DiffRows, LineCounts, lineDiff, patchLines, tally, type DiffLine } from "alto-ui/diff";
+import { errorText } from "alto-ui/error-text";
+import { ownKept, type Own } from "alto-ui/own-kept";
+import { Offline } from "alto-ui/live";
+import { commitFirst, composing, escapes } from "alto-ui/keys";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
 import type { Proposal } from "../backend/src/store";
 import { inline, render } from "./markdown";
-import { call, Colophon, errorText, go, Header, keepPlace, Link, liveWorker, onNavigate, Page, plural, post, Quiet, reportSelection, Row, Screen, Section, setMarkSpace, setWorker, Tag, Time } from "./page";
+import { call, Colophon, go, Header, isOwner, keepPlace, Link, liveWorker, onNavigate, Page, plural, post, Quiet, reportSelection, Row, Screen, Section, setMarkSpace, setWorker, Status, Tag, Time } from "./page";
 import { ReviewRow, ReviewScreen, ReviewsScreen } from "./reviews";
 import { blueprintShown, liveRead, load, routeOf, type Asking, type BlueprintShown, type HistoryShown, type Listed, type Shown, type Summary, type View } from "./routes";
 
@@ -40,21 +45,22 @@ let reread: () => void = () => {};
 /** The blueprint on screen, changed by `patch` (the review bar's field, a constraint, an action, its failure). */
 function patch(p: Partial<BlueprintShown>) {
   if (shown?.name !== "blueprint") return caughtUp();
-  // What's typed to send back or reject with is kept until it's sent or cancelled: appOS may put the tab to sleep.
-  if ("asking" in p && shown.front) keep(askKey(shown.front.proposal.id), p.asking?.text.trim() ? p.asking : undefined);
+  // What's typed to send back or reject with is kept until it's sent or cancelled: Alto may put the tab to sleep.
+  if ("asking" in p && shown.front) own.keep(askKey(shown.front.proposal.id), p.asking?.text.trim() ? p.asking : undefined);
   setShown({ ...shown, ...p });
   caughtUp();
 }
 
-/** The file open here, for what's kept of a reply (appos-ui/kept), by proposal. */
+/** The file open here, and the person's own (alto-ui/own-kept), for what's kept of a reply, by proposal. */
 let fileId = "";
+let own!: Own;
 const askKey = (proposal: number) => `blueprints:ask:${fileId}:${proposal}`;
 
 /** `s` with the reply kept for its change in front, when it still takes one: what was typed before the tab slept. */
 function withKept(s: Shown): Shown {
   if (s.name !== "blueprint" || !s.front || s.asking) return s;
   const p = s.front.proposal;
-  const asking = kept<Asking>(askKey(p.id));
+  const asking = own.kept<Asking>(askKey(p.id));
   const open = p.status === "pending" || (p.edit && p.status === "applied" && asking?.kind === "comment");
   return asking && open ? { ...s, asking } : s;
 }
@@ -133,11 +139,11 @@ function tagOf(p: Summary): string | undefined {
 function whatOf(p: Proposal): string {
   if (p.edit) {
     if (p.status === "applied") return `Edit, version ${p.version}, in effect: look at it`;
-    if (p.status === "returned") return `Edit, version ${p.version}, back with ${p.by} for your comment`;
+    if (p.status === "returned") return `Edit, version ${p.version}: sent back to ${p.by} with your comment`;
     if (p.status === "acknowledged") return `Edit, version ${p.version}: you said it looks good`;
     return `Edit, version ${p.version}, ${p.status}`;
   }
-  if (p.status === "returned") return `Proposal, back with ${p.by} for your comment`;
+  if (p.status === "returned") return `Proposal: sent back to ${p.by} with your comment`;
   if (p.status !== "pending") return `Proposal, ${p.status}`;
   if (p.kind === "constraint") return p.target === undefined ? "New constraint: waits for you" : p.text ? "Constraint change: waits for you" : "Constraint removal: waits for you";
   if (!p.text) return "Removal: waits for you";
@@ -148,7 +154,7 @@ function whatOf(p: Proposal): string {
 // The list.
 
 function ListScreen({ s }: { s: Extract<Shown, { name: "list" }> }) {
-  const { blueprints, waiting, back, reviews } = s;
+  const { blueprints, waiting, back, removed, reviews } = s;
   const unjudged = reviews.filter((r) => r.waiting);
   const titles = new Map(blueprints.map((b) => [b.id, b.title]));
   const change = (p: Summary, meta: string) => {
@@ -199,11 +205,11 @@ function ListScreen({ s }: { s: Extract<Shown, { name: "list" }> }) {
       </Section>
     );
   return (
-    <Screen header={<Header title="Blueprints" />}>
+    <Screen header={<Header title={<AppName />} />}>
       {waiting.length > 0 && <Section title="Waiting for you">{waiting.map((p) => change(p, `${p.edit ? ` · version ${p.version}` : ""}${p.revision > 1 ? " · revised" : ""}`))}</Section>}
       {group("Philosophy", blueprints.filter((b) => b.kind === "philosophy"))}
       {group("Specs", blueprints.filter((b) => b.kind === "spec"))}
-      {!blueprints.length && <Quiet>No blueprints yet. Agents write specs and propose philosophies here.</Quiet>}
+      {!blueprints.length && !removed.length && <Quiet>No blueprints yet. Agents write specs and propose philosophies here.</Quiet>}
       {reviews.length > 0 && (
         <Section title="Reviews">
           {unjudged.slice(0, 5).map((r) => (
@@ -215,6 +221,23 @@ function ListScreen({ s }: { s: Extract<Shown, { name: "list" }> }) {
       {back.length > 0 && (
         <Section title="Sent back with your comment" quiet>
           {back.map((p) => change(p, ` · waits for ${p.by}`))}
+        </Section>
+      )}
+      {removed.length > 0 && (
+        <Section title="Removed" quiet>
+          {removed.map((b) => (
+            <Row
+              key={b.id}
+              to={`/b/${b.id}/history`}
+              title={b.title}
+              meta={
+                <>
+                  {`Removed in version ${b.version} · `}
+                  <Time at={b.updated} />
+                </>
+              }
+            />
+          ))}
         </Section>
       )}
     </Screen>
@@ -242,7 +265,7 @@ async function act(p: Proposal, path: string, body: unknown) {
   patch({ busy: true, failed: undefined });
   try {
     await post(`/proposals/${p.id}/${path}`, body);
-    keep(askKey(p.id), undefined);
+    own.keep(askKey(p.id), undefined);
     // Decided: it moves on even when reading what waits now fails (then, by what waited before), so it's never sent twice.
     const waiting = await call<{ waiting: Summary[] }>("/blueprints").then(
       (r) => r.waiting,
@@ -296,8 +319,8 @@ function AskForm({ p, field, busy }: { p: Proposal; field: Asking; busy?: boolea
         onKeyDown={(e) => {
           // Enter and Esc while an input method composes are its own.
           if (composing(e)) return;
-          if (e.key === "Escape") patch({ asking: undefined });
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) e.currentTarget.form?.requestSubmit();
+          if (escapes(e)) patch({ asking: undefined });
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !commitFirst(e)) e.currentTarget.form?.requestSubmit();
         }}
       />
       <div className="flex flex-wrap gap-2">
@@ -358,11 +381,22 @@ function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly 
   const said = front.notes.filter((n) => n.kind === "comment" || n.kind === "reply" || (n.kind === "revised" && n.revision > 1));
   const ask = (kind: Asking["kind"]) => patch({ asking: { kind, text: "" }, failed: undefined });
   const stale = !!s.revised;
-  const buttons =
-    p.status === "pending"
+  // Acknowledging a removal removes the blueprint: it reads so, and asks first.
+  const removal = p.kind !== "constraint" && !p.text;
+  const title = data.blueprint?.title ?? p.blueprint;
+  const buttons = !isOwner()
+    ? []
+    : p.status === "pending"
       ? [
-          <Button key="a" size="lg" disabled={busy || conflict || stale} className="max-sm:flex-1" onClick={() => void acknowledge(p, front.landing)}>
-            {busy ? "Acknowledging" : "Acknowledge"}
+          <Button
+            key="a"
+            size="lg"
+            variant={removal ? "destructive" : "default"}
+            disabled={busy || conflict || stale}
+            className="max-sm:flex-1"
+            onClick={async () => (!removal || (await confirm({ title: `Remove ${title}?`, text: "It leaves your list. You can restore it from its history.", action: "Remove" }))) && void acknowledge(p, front.landing)}
+          >
+            {busy ? (removal ? "Removing" : "Acknowledging") : removal ? "Remove" : "Acknowledge"}
           </Button>,
           <Button key="c" size="lg" variant="outline" disabled={busy || stale} className="max-sm:flex-1" onClick={() => ask("comment")}>
             Send back
@@ -500,8 +534,8 @@ function RuleForm({ s }: { s: BlueprintShown }) {
         onChange={(e) => patch({ rule: { ...rule, text: e.target.value.replace(/\n/g, " ") } })}
         onKeyDown={(e) => {
           if (composing(e)) return;
-          if (e.key === "Escape") patch({ rule: undefined, failed: undefined });
-          if (e.key === "Enter") {
+          if (escapes(e)) patch({ rule: undefined, failed: undefined });
+          if (e.key === "Enter" && !commitFirst(e)) {
             e.preventDefault();
             e.currentTarget.form?.requestSubmit();
           }
@@ -513,7 +547,7 @@ function RuleForm({ s }: { s: BlueprintShown }) {
           {s.busy ? "Saving" : rule.id === undefined ? "Add" : "Save"}
         </Button>
         {rule.id !== undefined && (
-          <Button type="button" variant="destructive" disabled={s.busy} className="max-sm:flex-1" onClick={() => void saveRule(s.page.id, { id: rule.id, remove: true, was: rule.was })}>
+          <Button type="button" variant="destructive" disabled={s.busy} className="max-sm:flex-1" onClick={async () => (await confirm({ title: "Remove this constraint?", text: "Agents stop following it, and it can't be brought back.", action: "Remove" })) && void saveRule(s.page.id, { id: rule.id, remove: true, was: rule.was })}>
             Remove
           </Button>
         )}
@@ -528,6 +562,7 @@ function RuleForm({ s }: { s: BlueprintShown }) {
 /** A blueprint's constraints, over its text: its hard rules, which only you make, change or remove. */
 function Constraints({ s }: { s: BlueprintShown }) {
   const { page, rule } = s;
+  const owner = isOwner();
   return (
     <section className="mb-7" aria-label="Constraints">
       <h2 className="mb-1.5 text-meta font-medium text-muted-foreground">Constraints</h2>
@@ -540,7 +575,7 @@ function Constraints({ s }: { s: BlueprintShown }) {
           ) : (
             <li key={c.id} className="flex items-start justify-between gap-3 border-l-2 border-brand/60 pl-3">
               <span className="text-message">{inline(c.text)}</span>
-              {!rule && (
+              {!rule && owner && (
                 <Button variant="ghost" size="sm" className="-my-0.5 text-muted-foreground" onClick={() => patch({ rule: { id: c.id, text: c.text, was: c.text }, failed: undefined })}>
                   Change
                 </Button>
@@ -554,7 +589,7 @@ function Constraints({ s }: { s: BlueprintShown }) {
           </li>
         )}
       </ul>
-      {!rule && (
+      {!rule && owner && (
         <Button variant="ghost" size="sm" className="mt-1 -ml-2.5 text-muted-foreground" onClick={() => patch({ rule: { text: "" }, failed: undefined })}>
           Add a constraint
         </Button>
@@ -613,7 +648,7 @@ function BlueprintScreen({ s }: { s: BlueprintShown }) {
                 {data.reviews === 1 ? "1 review judged against it" : `${data.reviews} reviews judged against it`}
               </Link>
             )}
-            {!ruled && data.blueprint?.kind === "spec" && !data.removed && (
+            {!ruled && data.blueprint?.kind === "spec" && !data.removed && isOwner() && (
               <>
                 {" · "}
                 <button type="button" className="underline underline-offset-2" onClick={() => patch({ rule: { text: "" }, failed: undefined })}>
@@ -630,12 +665,12 @@ function BlueprintScreen({ s }: { s: BlueprintShown }) {
 
 // History and versions.
 
-/** You remove a blueprint: it leaves the list at once, and its versions stay. */
-async function removeBlueprint(id: string, version: number | undefined) {
+/** You remove a blueprint (it leaves the list at once, and its versions stay), or restore a removed one. */
+async function onBlueprint(id: string, action: "remove" | "restore", version?: number) {
   patchHistory({ busy: true, failed: undefined });
   try {
-    await post(`/blueprints/${id}/remove`, version === undefined ? {} : { version });
-    go("/", true);
+    await post(`/blueprints/${id}/${action}`, version === undefined ? {} : { version });
+    go(action === "remove" ? "/" : `/b/${id}`, true);
   } catch (e) {
     patchHistory({ busy: false, failed: errorText(e) });
   }
@@ -680,14 +715,22 @@ function HistoryScreen({ s }: { s: HistoryShown }) {
           ))}
         </Section>
       )}
-      {data.blueprint && !data.removed && (
+      {data.blueprint && data.removed && isOwner() && (
+        <div className="mt-2 flex flex-col items-start gap-2">
+          <Button variant="outline" disabled={s.busy} onClick={() => void onBlueprint(id, "restore")}>
+            {s.busy ? "Restoring" : "Restore"}
+          </Button>
+          {s.failed && <p className="text-sm text-destructive">{s.failed}</p>}
+        </div>
+      )}
+      {data.blueprint && !data.removed && isOwner() && (
         <div className="mt-2">
           {s.removing ? (
             <div className="flex flex-col gap-2.5 rounded-surface border p-3.5">
-              <p>{`Remove ${title}? It leaves your list, and its versions stay here.`}</p>
+              <p>{`Remove ${title}? It leaves your list, and you can restore it here.`}</p>
               {s.failed && <p className="text-sm text-destructive">{s.failed}</p>}
               <div className="flex flex-wrap gap-2">
-                <Button variant="destructive" disabled={s.busy} className="max-sm:flex-1" onClick={() => void removeBlueprint(id, data.blueprint?.version)}>
+                <Button variant="destructive" disabled={s.busy} className="max-sm:flex-1" onClick={() => void onBlueprint(id, "remove", data.blueprint?.version)}>
                   {s.busy ? "Removing" : "Remove"}
                 </Button>
                 <Button variant="outline" className="max-sm:flex-1" onClick={() => patchHistory({ removing: false, failed: undefined })}>
@@ -777,7 +820,7 @@ function App() {
   }, []);
   // Live: each change in the file moves its head, and the page reads in what changed.
   const [transport] = useState(() => cloudTransport<Live>(liveWorker()));
-  const { state } = useStatewire<Live | undefined>({ transport });
+  const { state, connection } = useStatewire<Live | undefined>({ transport });
   const head = state?.head;
   const heard = useRef<number | undefined>(undefined);
   useEffect(() => {
@@ -788,6 +831,11 @@ function App() {
     if (head !== was) void refresh();
   }, [head]);
   if (!s) return null;
+  // Writes go over REST, so a dropped stream only means what's shown may be behind.
+  return <Status value={<Offline connection={connection} className="border-b px-gutter py-1.5" />}>{screenOf(s)}</Status>;
+}
+
+function screenOf(s: Shown) {
   switch (s.name) {
     case "list":
       return <ListScreen s={s} />;
@@ -807,7 +855,7 @@ function App() {
 }
 
 const Problem = ({ text, back }: { text: string; back?: string }) => (
-  <Screen header={<Header title="Blueprints" back={back} />}>
+  <Screen header={<Header title={<AppName />} back={back} />}>
     <Quiet>{text}</Quiet>
   </Screen>
 );
@@ -817,21 +865,25 @@ async function start() {
   const root = { render: (node: ReactNode) => reactRoot.render(<Page>{node}</Page>) };
   reportSelection();
   try {
-    setMarkSpace(await appos.markSpace());
+    setMarkSpace(await alto.markSpace());
   } catch {
     setMarkSpace(0);
   }
   let id: string | undefined;
   try {
-    id = (await appos.liveFile())?.actor;
-    if (!id) id = (await appos.files.open({ kind: "Blueprints" }))?.ids[0];
+    id = (await alto.liveFile())?.actor;
+    if (!id) id = (await alto.files.open({ kind: "Blueprints" }))?.ids[0];
   } catch (e) {
-    return root.render(<Problem text={`Open Blueprints from appOS. (${errorText(e)})`} />);
+    return root.render(<Problem text={`Open Blueprints from Alto. (${errorText(e)})`} />);
   }
-  if (!id) return root.render(<Problem text="Open a Blueprints file from appOS's Home." />);
+  if (!id) return root.render(<Problem text="Open a Blueprints file from Alto's Home." />);
   fileId = id;
+  own = ownKept({
+    left: () => shown?.name === "blueprint" && setShown(withKept({ ...shown, asking: undefined })),
+    known: (_, now) => shown?.name === "blueprint" && shown.front && !now.has(askKey(shown.front.proposal.id)) && own.kept(askKey(shown.front.proposal.id)) !== undefined && setShown(withKept({ ...shown, asking: undefined })),
+  });
   try {
-    setWorker(await appos.liveWorkers.open(id));
+    setWorker(await alto.liveWorkers.open(id));
   } catch (e) {
     return root.render(<Problem text={errorText(e)} />);
   }

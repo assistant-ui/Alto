@@ -1,0 +1,224 @@
+// A conversation of an agent on one of the person's computers (agents.ts): what it said and did as trajectory-ui
+// draws it (transcript.tsx), the person's words in Chat's own bubble, and a box to write to it, with Stop while it works. A
+// new one starts from Chat's own box (main.tsx Composer), in the same menu. The box sends the person's words and nothing else:
+// none of what Chat's own box adds (the app in front, a selection, links to files and other conversations).
+// What an agent read may be a stranger's words: nothing in it is loaded, and a link is followed only by a press (agents.ts).
+// A piece shows as it arrives, whole: nothing here makes words come one by one.
+import { BrowserIcon, ComputerIcon, ComputerTerminal01Icon } from "@hugeicons/core-free-icons";
+import { Boundary } from "alto-ui/boundary";
+import { type AnyIcon, Composer, Notice, ShimmerText, Skeleton, SkeletonReveal } from "alto-ui/kit";
+import { AntigravityLogo, ClaudeCodeLogo, CodexLogo } from "alto-ui/kit/logos";
+import { useFoot } from "alto-ui/use-foot";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { agents, askRefusedAgain, failed, useAgents, useRefused, useThread, type Agent, type Host, type Message, type Older, type Model, type Thread, type Watched as Now, type Refusal } from "./agents";
+import { Picker, type Place, type Provider } from "./pick";
+
+const size = (bytes: number) => (bytes < 1000 ? `${bytes} B` : bytes < 1_000_000 ? `${Math.round(bytes / 1000)} kB` : `${(bytes / 1_000_000).toFixed(1)} MB`);
+
+/** What draws an agent's messages (transcript.tsx): asked for as the first of its conversations is opened. */
+type Drawing = typeof import("./transcript");
+let drawing: Drawing | undefined;
+function useDrawing(): { drawing?: Drawing; failed: boolean } {
+  const [now, setNow] = useState({ drawing, failed: false });
+  useEffect(() => {
+    if (now.drawing) return;
+    let gone = false;
+    import("./transcript").then(
+      (loaded) => ((drawing = loaded), gone || setNow({ drawing, failed: false })),
+      () => gone || setNow({ drawing: undefined, failed: true }),
+    );
+    return () => void (gone = true);
+  }, [now.drawing]);
+  return now;
+}
+
+/** That more of a message is on the host than it sent. */
+const More = ({ message: { more } }: { message: Message }) => !!more && <Notice title="Too long to show whole">{more === 1 ? "One more part of it is on the host." : `${more} more parts of it are on the host.`}</Notice>;
+
+/** The person's own words, as they typed them. */
+const Typed = ({ part }: { part: Extract<Message["children"][number], { type: "root" }> }) => (
+  <>
+    <p>{part.children.map((node) => (node.type === "text" ? node.value : "")).join("")}</p>
+    {part.data.bytes !== undefined && <Notice title="Too long to show whole">{`This is the beginning of ${size(part.data.bytes)}. The rest is on the host.`}</Notice>}
+  </>
+);
+
+/** A message that can't be drawn, of a wrong shape say, costs its own place alone. */
+const Said = (said: { message: Message; drawing: Drawing }) => (
+  <Boundary of={said.message} instead={<li className="chat-answer"><Notice title="This message can't be shown" /></li>}>
+    <Row {...said} />
+  </Boundary>
+);
+/** Whether the person said it: what a channel brought is theirs only where the host checked that they signed it, whatever name it gives. */
+const isTheirs = ({ role, from }: Message) => role === "user" && (!from || from.signed === true);
+function Row({ message, drawing: { Drawn } }: { message: Message; drawing: Drawing }) {
+  if (isTheirs(message)) return <li className="chat-asked">{message.children.map((part, i) => part.type === "root" && <Typed key={i} part={part} />)}<More message={message} /></li>;
+  const last = message.children.at(-1);
+  // Words that grow and a call that runs show by themselves that it works.
+  const shows = last?.type === "root" ? last.data.part === "text" : last?.type === "call" && last.status === "running";
+  return (
+    <li className="chat-answer">
+      {message.role === "user" && <small>{`From ${[message.from?.name, message.from?.channel].filter(Boolean).join(", over ") || "somebody else"}`}</small>}
+      {message.children.length > 0 && <Drawn message={message} />}
+      {message.status === "streaming" && !shows && <span role="status"><ShimmerText>Thinking</ShimmerText></span>}
+      <More message={message} />
+      {message.status === "interrupted" && <Notice title="Stopped">Commands the agent started in the background go on.</Notice>}
+      {message.status === "failed" && !message.children.some((part) => part.type === "error") && <Notice tone="problem" title="This answer failed" />}
+    </li>
+  );
+}
+
+const Wait = () => (
+  <div className="chat-messages">
+    <div className="chat-asked"><Skeleton width="46%" height={40} radius={16} /></div>
+    <div className="chat-answer">{[92, 84, 52].map((width) => <Skeleton key={width} width={`${width}%`} />)}</div>
+  </div>
+);
+
+/** The newest conversation on `host`, from its end, which stays in view as it grows until the person scrolls away. */
+export const Watch = ({ host, thread, ...rest }: { host: Host; /** One of its conversations; the newest without. */ thread?: string } & Elsewhere & { onProblem: Told }) => <Watched host={host} now={useThread(host.id, thread)} {...rest} />;
+
+/** The computers a new conversation can start on, and what starts one there (none: in this browser), with the words that stand in this one's box. */
+type Elsewhere = { hosts?: Host[]; onElsewhere?: (host: string | undefined, words: string) => void };
+
+/** Says what went wrong, in words for the person. */
+type Told = (problem: string) => void;
+
+/** An agent's mark: its own where the kit has it. */
+const MARKS: Record<string, AnyIcon> = { "claude-code": ClaudeCodeLogo, codex: CodexLogo, "antigravity-cli": AntigravityLogo };
+const markOf = (harness: string) => MARKS[harness] ?? ComputerTerminal01Icon;
+
+/** This browser among the places, first: `browser` is its id. */
+export const BROWSER: Place = { id: "browser", name: "This browser", icon: BrowserIcon };
+/** Why a computer refused, by Alto's code for it, in the two or three words its row has room for; Alto's own sentence is said where it is picked. One without words of its own here "can't be used". */
+const REFUSED: Record<string, string> = { "needs-update": "Needs an update", "not-paired": "Not set up here", "not-allowed": "Not allowed there" };
+/** `refused`: the computers known to refuse, with why (agents.ts useRefused). */
+export const placesOf = (hosts: Host[], refused: Record<string, Refusal> = {}): Place[] => [BROWSER, ...hosts.map((h) => ({ id: h.id, name: h.name, icon: ComputerIcon, ...(!h.online ? { off: "Offline" } : refused[h.id] && { refuses: REFUSED[refused[h.id]!.code] ?? "Can't be used" }) }))];
+const LEVELS: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+/** A model's levels by name. Where the agent names none it takes by itself, "Default" comes first, which asks for none. */
+const levelsOf = (m: Model) => (m.efforts.length ? [...(m.effort ? [] : [{ id: "", name: "Default", default: true as const }]), ...m.efforts.map((id) => ({ id, name: LEVELS[id] ?? id, ...(id === m.effort && { default: true as const }) }))] : undefined);
+/** Why no agent can start on one, after its name. */
+const WHY: Record<NonNullable<Agent["why"]>, string> = { "signed-out": "signed out there", "own-sign-in": "it has only your own sign-in there, which Alto's agents don't get", "not-running": "its server isn't running there", "not-yet": "it can't be started from Alto yet", "no-answer": "it didn't say what it offers there" };
+/** A computer's agents as the menu's providers: one that can't start there says why, and comes last. */
+export const providersOf = (all: Agent[], host: Host): Provider[] =>
+  all
+    .map((a) => ({ id: a.harness, name: a.name, icon: markOf(a.harness), models: (a.models ?? []).map((m) => ({ id: m.id, name: m.provider ? `${m.name}, ${m.provider}` : m.name, default: m.default, efforts: levelsOf(m) })), problem: a.why ? WHY[a.why].replace("there", `on ${host.name}`) : a.signedIn ? undefined : WHY["signed-out"].replace("there", `on ${host.name}`) }))
+    .sort((a, b) => Number(!!a.problem) - Number(!!b.problem));
+/** How agents run today, said at the menu's foot. */
+export const MODES = { "acts on its own": "Full access", "asks first": "Asks first" };
+
+/** The box under an agent's conversation: the person's words to it, and Stop while its turn runs. Where it runs and its agent stay as it started; its model and effort change where the agent can. */
+function Box({ host, thread, hosts = [host], onElsewhere, onProblem }: { host: Host; thread: Thread; onProblem: Told } & Elsewhere) {
+  const [text, setText] = useState("");
+  const { all } = useAgents(host);
+  const refused = useRefused();
+  const agent = all?.find((a) => a.harness === thread.harness);
+  const tell = (e: unknown) => {
+    const why = failed(e, host);
+    if (why) onProblem(why);
+  };
+  const send = () => {
+    const words = text.trim();
+    setText("");
+    // Not sent, it is back in the box, unless the person wrote on meanwhile.
+    agents.send(host.id, thread.id, { id: crypto.randomUUID(), text: words }).catch((e: unknown) => (setText((now) => now || words), tell(e)));
+  };
+  return (
+    <Composer
+      className="chat-composer"
+      docked
+      text={text}
+      onText={setText}
+      hints={[`Write to ${agent?.name ?? "the agent"}`]}
+      onSend={send}
+      onStop={thread.can.interrupt ? () => void agents.interrupt(host.id, thread.id).catch(tell) : undefined}
+      tray={
+        <Picker
+          fixed
+          still={thread.can.model}
+          places={placesOf(hosts.some((h) => h.id === host.id) ? hosts : [host, ...hosts], refused)}
+          onElsewhere={onElsewhere && ((place) => onElsewhere(place === BROWSER.id ? undefined : place, text))}
+          onOpen={askRefusedAgain}
+          providers={all && providersOf(all.filter((a) => a.harness === thread.harness), host)}
+          value={{ place: host.id, provider: thread.harness, model: thread.model, effort: thread.effort }}
+          mode={MODES[thread.mode]}
+          onChange={({ model, effort }) => void agents.set(host.id, thread.id, { model, effort: effort || undefined }).catch(tell)}
+        />
+      }
+    />
+  );
+}
+
+/** The same, from the query's answer as it is `now`. */
+/** Messages that are still on the computer: they come as the person nears them, or at a press. */
+function Earlier({ older, root }: { older: Older; root: React.RefObject<HTMLDivElement | null> }) {
+  const row = useRef<HTMLLIElement>(null);
+  /** How many there were as they were last asked for: a load that brought none isn't asked for again but by a press. */
+  const asked = useRef<number>(undefined);
+  useEffect(() => {
+    if (older.loading || asked.current === older.count) return;
+    const seen = new IntersectionObserver(([e]) => {
+      if (!e!.isIntersecting || asked.current === older.count) return;
+      asked.current = older.count;
+      older.load();
+    }, { root: root.current, rootMargin: "600px 0px" });
+    seen.observe(row.current!);
+    return () => seen.disconnect();
+  }, [older.loading, older.count, older.before]);
+  return (
+    <li ref={row} className="chat-earlier" role="status">
+      {older.loading ? <ShimmerText>Loading earlier messages</ShimmerText> : <button type="button" onClick={() => older.load()}>{older.count === 1 ? "1 earlier message" : `${older.count.toLocaleString("en-US")} earlier messages`}</button>}
+    </li>
+  );
+}
+
+export function Watched({ host, now, onProblem, ...elsewhere }: { host: Host; now: Now; onProblem: Told } & Elsewhere) {
+  const { data, status } = now;
+  const box = useRef<HTMLDivElement>(null);
+  const { drawing, failed: undrawn } = useDrawing();
+  const foot = useFoot(box, 60);
+  const there = !!data && !!drawing;
+  useLayoutEffect(() => {
+    if (there) foot.toFoot();
+  }, [there]);
+  // What the person sends takes them back to the newest words; earlier ones that come in don't.
+  const sent = data && (data.queued.at(-1)?.id ?? data.messages.findLast((m) => m.role === "user")?.id);
+  useLayoutEffect(() => {
+    if (sent) foot.toFoot();
+  }, [sent]);
+  // What was at the top stays where it was on the screen as earlier messages come in above it. Its place is measured in
+  // the list: what offsetTop counts from changes as the loading animation ends.
+  const top = useRef<{ el: HTMLElement; at: number }>(undefined);
+  const placeOf = (el: HTMLElement) => el.offsetTop - el.parentElement!.offsetTop;
+  useLayoutEffect(() => {
+    const was = top.current;
+    if (was?.el.isConnected && box.current) box.current.scrollTop += placeOf(was.el) - was.at;
+    const el = box.current?.querySelector<HTMLElement>("ol > li:not(.chat-earlier)");
+    top.current = el ? { el, at: placeOf(el) } : undefined;
+  });
+  // Every hook is above: what follows leaves early, and may not be so on the next draw.
+  if (status === "ended") return <div className="chat-scroll"><div className="chat-messages"><Notice title={`Chat can't read the agents on ${host.name}`}>{now.message}</Notice></div></div>;
+  if (!host.online && !data) return <div className="chat-scroll"><div className="chat-messages"><Notice tone="warning" title={`${host.name} is offline`}>Open Alto on that host to read its agents' conversations here.</Notice></div></div>;
+  if (data && data.messages.length > 0 && !data.tree) return <div className="chat-scroll"><div className="chat-messages"><Notice title={`Update Alto's program on ${host.name}`}>It is too old to show its agents' conversations here.</Notice></div></div>;
+  if (undrawn) return <div className="chat-scroll"><div className="chat-messages"><Notice tone="problem" title="This conversation couldn't be shown">Reload the page to try again.</Notice></div></div>;
+  return (
+    <>
+    <div className="chat-scroll" style={{ overflowAnchor: data?.older ? "none" : undefined }} ref={box} {...foot.handlers}>
+      <SkeletonReveal loading={!there} skeleton={<Wait />}>
+        {data && drawing && (
+          <drawing.Transcript messages={data.messages} scroller={box.current} onProblem={onProblem}>
+          <ol className="chat-messages" aria-label={data.title}>
+            {data.messages.flatMap((m) => [...(data.older ?? []).filter((o) => o.before === m.id).map((o) => <Earlier key={`before ${m.id}`} older={o} root={box} />), <Said key={m.id} message={m} drawing={drawing} />])}
+            {data.queued.map((w) => <li key={w.id} className="chat-asked"><p>{w.text}</p>{data.status === "running" && <small>The agent reads it after this turn</small>}</li>)}
+            {data.interrupting && <li role="status"><ShimmerText>Stopping</ShimmerText></li>}
+            {!data.messages.length && <li><Notice title="No conversation to show yet">Chat shows the conversations of agents you started from Alto on this host, not ones started in a terminal there.</Notice></li>}
+            {status === "offline" && <li><Notice tone="warning" title={`Not connected to ${host.name}`}>This is what Chat read last. The rest comes by itself once the connection is back.</Notice></li>}
+          </ol>
+          </drawing.Transcript>
+        )}
+      </SkeletonReveal>
+    </div>
+    {data && status === "live" && data.can.send && <Box host={host} thread={data} onProblem={onProblem} {...elsewhere} />}
+    </>
+  );
+}

@@ -1,4 +1,4 @@
-/* appOS components. Colours, radii and shadows come from tokens.css; literal px are measured sizes. */
+/* Alto components. Colours, radii and shadows come from tokens.css; literal px are measured sizes. */
 
 body { margin: 0; font-family: var(--font-sans); font-size: 14px; line-height: 20px; color: var(--ink); background: var(--surface); -webkit-font-smoothing: antialiased; }
 
@@ -158,6 +158,14 @@ body { margin: 0; font-family: var(--font-sans); font-size: 14px; line-height: 2
 .hs-palette-tab { height: 32px; padding: 0 var(--space-12); border-radius: var(--radius-md); color: var(--ink-subtle); font-size: 14px; line-height: 20px; }
 .hs-palette-tab:hover { color: var(--ink); }
 .hs-palette-tab[aria-selected="true"] { background: var(--hover); color: var(--ink); }
+/* A glyph before the field, and beside the list a preview of the active item (SearchDialog's `preview`): one height, so it holds still as the list changes. Narrow, the list alone. */
+.hs-palette-field { display: flex; align-items: center; gap: var(--space-8); flex: none; padding-left: 17px; border-bottom: 1px solid var(--line-strong); color: var(--ink-subtle); }
+.hs-palette-field .hs-palette-input { flex: 1; min-width: 0; padding-left: 0; border-bottom: 0; color: var(--ink); }
+.hs-palette-body { display: flex; flex: 1; min-height: 0; }
+.hs-palette-split .hs-palette-list { flex: none; width: 300px; }
+.hs-palette-preview { flex: 1; min-width: 0; overflow: hidden; border-left: 1px solid var(--line-strong); }
+.hs-searchdlg .hs-palette-split { height: min(520px, 72vh); }
+@media (max-width: 640px) { .hs-palette-split .hs-palette-list { flex: 1; width: auto; } .hs-palette-preview { display: none; } .hs-searchdlg .hs-palette-split { height: auto; } }
 
 /* Tooltip */
 .hs-tooltip { display: inline-flex; align-items: center; gap: var(--space-8); flex: none; height: 28px; padding: 0 5px 0 13px; border-radius: var(--radius-full); background: var(--ink); color: var(--on-ink); font-size: 13px; line-height: 18px; white-space: nowrap; }

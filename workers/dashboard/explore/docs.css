@@ -1,0 +1,1046 @@
+/* The same reader in the standalone page and under Alto's header. Measure the space left by the shell's sidebar. */
+.ex-docs {
+  container: docs / inline-size;
+  --reader-top: calc(var(--header-h, 64px) + 20px);
+  width: 100%;
+  color: var(--ink);
+}
+.ex-docs :where(a, summary, button):focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+.ex-docs a {
+  color: inherit;
+}
+.ex-docs summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  list-style: none;
+  cursor: pointer;
+}
+.ex-docs summary::-webkit-details-marker {
+  display: none;
+}
+.ex-docs summary .hs-icon:last-child {
+  margin-left: auto;
+  color: var(--ink-muted);
+}
+.ex-docs details[open] > summary .hs-icon:last-child {
+  transform: rotate(180deg);
+}
+
+/* Index */
+.ex-library-head, .ex-jumps, .ex-starts a {
+  display: flex;
+  align-items: center;
+}
+.ex-library-head {
+  justify-content: space-between;
+  gap: 16px;
+}
+.ex-library-head h1, .ex-doc h1 {
+  margin: 0;
+  font: 500 32px/1.2 var(--font-sans);
+  letter-spacing: -.03em;
+  text-wrap: balance;
+}
+.ex-library-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.ex-library-title > a {
+  padding: 3px 9px;
+  border-radius: var(--radius-full);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font: var(--text-caption);
+  text-decoration: none;
+}
+.ex-library-title > a:hover {
+  background: var(--accent-soft-hover);
+}
+.ex-library-head p a {
+  color: var(--ink);
+  text-underline-offset: 3px;
+  text-decoration-color: var(--ink-subtle);
+}
+.ex-library-head p a:hover {
+  text-decoration-color: currentColor;
+}
+.ex-library-head p {
+  margin: 6px 0 0;
+  font-size: 15px;
+  line-height: 22px;
+  color: var(--ink-muted);
+}
+.ex-doc-tasks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 28px;
+  margin-block: -12px;
+}
+.ex-doc-tasks a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  font: var(--text-body);
+  text-decoration: none;
+}
+.ex-doc-tasks .hs-icon {
+  color: var(--ink-muted);
+  flex: none;
+}
+.ex-doc-tasks a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ex-starts, .ex-library-section > div {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.ex-starts a {
+  border-radius: var(--radius-lg);
+  background: var(--surface-sunken);
+  border: 1px solid var(--line);
+  font: var(--text-heading);
+  text-decoration: none;
+  padding: 20px;
+  gap: 18px;
+  flex-direction: column;
+  align-items: start;
+  position: relative;
+}
+.ex-starts a:hover {
+  background: var(--fill);
+  border-color: var(--line-strong);
+}
+.ex-project-art {
+  display: block;
+  width: 100%;
+  flex: none;
+}
+.ex-project-art svg {
+  display: block;
+  height: 78px;
+  width: 100%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ex-project-art svg {
+    transition: transform 180ms ease-out;
+  }
+  .ex-starts a:is(:hover, :focus-visible) .ex-project-art svg {
+    transform: translateY(-3px);
+  }
+}
+.ex-starts a > .hs-icon {
+  position: absolute;
+  right: 18px;
+  top: 18px;
+  color: var(--ink-muted);
+}
+.ex-starts small {
+  display: block;
+  max-width: 30ch;
+  margin-top: 4px;
+  font: var(--text-body);
+  color: var(--ink-muted);
+}
+.ex-jumps {
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  border-bottom: 1px solid var(--line-strong);
+  padding-bottom: 16px;
+  font: var(--text-body-strong);
+}
+.ex-jumps a, .ex-guide-group a {
+  text-decoration: none;
+}
+.ex-jumps a:hover, .ex-library .ex-guide-group a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ex-library-section > div {
+  gap: 24px 32px;
+}
+.ex-library-section h2 {
+  margin: 0 0 20px;
+  font: 500 22px/28px var(--font-sans);
+  letter-spacing: -.02em;
+}
+.ex-library-section + .ex-library-section {
+  border-top: 1px solid var(--line);
+  padding-top: 32px;
+}
+.ex-guide-group h3 {
+  margin: 0 0 6px;
+  font: var(--text-body-strong);
+}
+.ex-guide-group ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ex-guide-group a {
+  display: block;
+  padding: 5px 0;
+  font: var(--text-body);
+  color: var(--ink-secondary);
+}
+
+/* Reader, chapters and local outline */
+.ex-static {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  overflow-wrap: anywhere;
+  max-width: 744px;
+  margin: 0 auto;
+  container: docs / inline-size;
+}
+.ex-reader {
+  --reader-inset: 40px;
+  --footer-room: 88px;
+  scroll-margin-top: var(--header-h, 60px);
+  display: grid;
+  grid-template-columns: 228px minmax(0, 680px) 184px;
+  align-items: start;
+  justify-content: center;
+  gap: clamp(32px, 4cqw, 64px);
+  padding: var(--reader-inset) 28px 0;
+}
+.ex-doc, .ex-chapters, .ex-guide-side {
+  min-width: 0;
+}
+/* Only the article has bottom padding, so the sticky columns can use the full row down to the footer. */
+.ex-chapters, .ex-guide-side {
+  --sticky-top: calc(var(--reading-top, 60px) + var(--reader-inset));
+  position: sticky;
+  top: var(--sticky-top);
+  max-height: calc(100dvh - var(--sticky-top) - var(--reader-end, 0px) - var(--footer-room));
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.ex-chapters nav, .ex-guide-side {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: var(--space-8);
+}
+.ex-chapters nav {
+  margin-left: -8px;
+  padding: 4px 8px;
+}
+@media (max-height: 480px) {
+  .ex-reader {
+    --reader-inset: 12px;
+    --footer-room: 80px;
+  }
+  .ex-chapters {
+    gap: 8px;
+  }
+}
+.ex-browse {
+  display: none;
+}
+.ex-chapter-bar {
+  display: contents;
+}
+.ex-skip-article {
+  position: absolute;
+  z-index: 3;
+  padding: 8px 12px;
+  background: var(--surface);
+  scroll-margin-top: var(--reader-top);
+}
+.ex-skip-article:not(:focus) {
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  clip-path: inset(50%);
+}
+.ex-docs h1 {
+  scroll-margin-top: var(--reader-top);
+}
+.ex-docs-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: start;
+  color: var(--ink-secondary);
+  text-decoration: none;
+  font: var(--text-ui-strong);
+}
+.ex-docs-back:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+/* Alto on GitHub: beside the search over the index, and in the row of All docs beside an article. */
+.ex-source {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink-secondary);
+  text-decoration: none;
+  font: var(--text-ui-strong);
+}
+.ex-source::after {
+  content: "";
+  position: absolute;
+  inset: -11px -8px;
+}
+.ex-source:hover {
+  color: var(--ink);
+}
+.ex-library-head .ex-source {
+  margin-left: auto;
+}
+.ex-chapter-bar > .ex-source {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+/* The list, its sections and the phone's row cut off what is above and below them, so the ring goes inside, clear of the icon. */
+.ex-chapters :is(nav a, summary, button):focus-visible {
+  outline-offset: -2px;
+}
+.ex-chapters summary {
+  margin-inline: -4px;
+  padding: 10px 4px;
+  font: var(--text-body-strong);
+}
+.ex-chapters details + details {
+  border-top: 1px solid var(--line);
+}
+/* Keep the arrows in step with the kit's Fold. */
+@media (prefers-reduced-motion: no-preference) {
+  .ex-chapters[data-motion] {
+    --chapter-motion: 220ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  .ex-chapters[data-motion],
+  .ex-chapters[data-motion] details {
+    transition: grid-template-rows var(--chapter-motion);
+  }
+  .ex-chapters[data-motion] :is(summary, .ex-browse) .hs-icon:last-child {
+    transition: transform var(--chapter-motion);
+  }
+  @container docs (max-width: 830px) {
+    .ex-chapters[data-motion] nav {
+      transition:
+        visibility var(--chapter-motion),
+        opacity var(--duration-quick) ease-out;
+    }
+  }
+  @supports selector(details::details-content) {
+    .ex-chapters details {
+      display: grid;
+      grid-template-rows: max-content minmax(0, 0fr);
+      overflow-y: clip;
+    }
+    .ex-chapters details[open] {
+      grid-template-rows: max-content minmax(0, 1fr);
+    }
+    .ex-chapters[data-motion] details::details-content {
+      transition:
+        content-visibility var(--chapter-motion) allow-discrete,
+        opacity var(--duration-quick) ease-out;
+    }
+    .ex-chapters details:not([open])::details-content {
+      opacity: 0;
+    }
+  }
+}
+.ex-chapters .ex-guide-group {
+  margin: 14px 0 22px;
+}
+.ex-chapters .ex-guide-group h3 {
+  font: var(--text-ui-strong);
+  color: var(--ink-muted);
+  padding-inline: 8px;
+}
+.ex-chapters .ex-guide-group a {
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  font: var(--text-ui);
+}
+.ex-chapters .ex-guide-group a:hover {
+  background: var(--hover);
+}
+.ex-chapters .ex-guide-group a[aria-current] {
+  background: var(--fill-selected);
+  color: var(--ink);
+  font-weight: 500;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ex-chapters :where(details[open]) .ex-guide-group a {
+    transition: background-color var(--duration-quick) var(--ease-smooth-out);
+  }
+  .ex-guide-side {
+    scroll-behavior: smooth;
+  }
+  .ex-guide-side .ex-outline a {
+    transition: color var(--duration-quick) var(--ease-smooth-out);
+  }
+}
+/* Where the article will be, as high as most of a window, so what follows it doesn't jump up and back. */
+.ex-doc-wait {
+  min-height: 60vh;
+  padding-top: 16px;
+  color: var(--ink-muted);
+}
+.ex-doc-retry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 8px;
+  color: var(--ink);
+}
+.ex-doc-retry a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ex-doc-meta, .ex-outline > span {
+  font: var(--text-ui-strong);
+  color: var(--ink-muted);
+}
+.ex-doc-meta span {
+  margin: 0 2px;
+}
+.ex-outline > span {
+  display: block;
+  margin-bottom: 8px;
+}
+.ex-outline a {
+  display: block;
+  padding-block: 5px;
+  font: var(--text-ui);
+  color: var(--ink-muted);
+  text-decoration: none;
+}
+.ex-outline a[data-level="3"] {
+  padding-left: 12px;
+}
+.ex-outline a:is(:hover, [aria-current]) {
+  color: var(--ink);
+}
+.ex-outline a[aria-current] {
+  font-weight: 500;
+}
+.ex-guide-side .ex-outline {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line-strong);
+}
+.ex-outline-small, .ex-tools-small, .ex-reading {
+  display: none;
+}
+.ex-doc-tools {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  font: var(--text-ui);
+  color: var(--ink-secondary);
+  gap: 4px;
+}
+.ex-doc-tools > a, .ex-doc .ex-download, .ex-doc-tools .hs-btn {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  min-height: 30px;
+  color: inherit;
+  text-decoration: none;
+  font: var(--text-ui);
+}
+.ex-doc .ex-download {
+  margin-top: 16px;
+  min-height: 38px;
+  padding: 8px 14px;
+  border-radius: var(--radius-full);
+  background: var(--solid);
+  color: var(--on-solid);
+  font: var(--text-ui-strong);
+}
+.ex-doc .ex-download:hover {
+  background: var(--ink-secondary);
+}
+.ex-doc-tools .hs-btn {
+  margin: 0;
+  padding: 0;
+}
+.ex-doc-tools .hs-btn:hover:not(:disabled) {
+  background: transparent;
+}
+.ex-doc-tools > :is(button, a):hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ex-doc-tools > span {
+  color: var(--ink-muted);
+}
+.ex-next {
+  margin-top: 32px;
+  border-top: 1px solid var(--line-strong);
+  padding-top: 22px;
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+}
+.ex-next a {
+  text-decoration: none;
+  max-width: 48%;
+  font: var(--text-body-strong);
+}
+.ex-next a[rel=next] {
+  margin-left: auto;
+  text-align: end;
+}
+.ex-next a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ex-next small {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 4px;
+  color: var(--ink-muted);
+  font: var(--text-ui);
+}
+.ex-next a[rel=next] small {
+  justify-content: flex-end;
+}
+
+/* Prose and the code, screenshots and tables inside it. */
+.ex-doc {
+  padding: 0 0 var(--footer-room);
+  font: 400 16px/1.65 var(--font-sans);
+  overflow-wrap: anywhere;
+}
+.ex-doc header {
+  margin-bottom: 20px;
+}
+.ex-doc h1 {
+  margin: 10px 0 0;
+}
+.ex-doc :is(h2, h3) {
+  font-weight: 500;
+  letter-spacing: -.016em;
+  text-wrap: balance;
+}
+.ex-doc h2 {
+  font-size: 22px;
+  line-height: 1.32;
+  margin: 40px 0 12px;
+}
+.ex-doc h3 {
+  font-size: 18px;
+  line-height: 1.45;
+  margin: 26px 0 8px;
+}
+.ex-doc :is(h2,h3) > a {
+  display: inline-flex;
+  margin-left: 8px;
+  vertical-align: middle;
+  opacity: 0;
+}
+.ex-doc :is(h2,h3):hover > a, .ex-doc :is(h2,h3) > a:focus-visible {
+  opacity: 1;
+}
+.ex-doc :is(h2,h3):focus {
+  outline: none;
+}
+.ex-doc li + li {
+  margin-top: 8px;
+}
+.ex-doc li::marker {
+  color: var(--ink-muted);
+}
+.ex-doc a:hover {
+  text-decoration-thickness: 2px;
+}
+.ex-doc pre.hs-codeblock-pre {
+  border-radius: 0;
+  margin: 0;
+  background: transparent;
+  padding: 8px 16px 16px;
+  max-height: none;
+}
+.ex-doc .hs-codeblock {
+  margin: 16px 0 22px;
+}
+.ex-docs .doc-screen, .ex-static .doc-screen {
+  display: block;
+  box-sizing: border-box;
+  height: auto;
+  max-width: 100%;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  margin: 24px auto;
+}
+.ex-doc blockquote {
+  font-size: 16px;
+  line-height: inherit;
+  margin: 20px 0;
+  color: var(--ink-secondary);
+}
+:is(.ex-doc, .ex-static) .doc-table {
+  margin: 16px 0 24px;
+  overflow-x: auto;
+  /* Not anywhere, which makes a column as narrow as a letter. */
+  overflow-wrap: break-word;
+}
+:is(.ex-doc, .ex-static) table {
+  display: table;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+:is(.ex-doc, .ex-static) :is(th, td) {
+  padding: 10px 12px 10px 0;
+  min-width: 96px;
+  white-space: normal;
+}
+:is(.ex-doc, .ex-static) td:first-child {
+  min-width: 120px;
+}
+:is(.ex-doc, .ex-static) :is(th, td):last-child {
+  padding-right: 0;
+}
+:is(.ex-doc, .ex-static) td code {
+  font-size: 12.5px;
+}
+
+/* Search stays in the docs, even when the shell has another search of its own. */
+.ex-find-docs {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-full);
+  background: var(--surface);
+  color: var(--ink-muted);
+  font: var(--text-body);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ex-find-docs:hover {
+  border-color: var(--ink-subtle);
+}
+.ex-library-head .ex-find-docs {
+  width: 280px;
+  min-height: 44px;
+  padding-inline: 16px 12px;
+}
+.ex-find-docs .hs-kbd {
+  margin-left: auto;
+  min-width: 20px;
+  height: 20px;
+}
+.ex-doc-search {
+  box-sizing: border-box;
+  width: min(600px, 100% - 28px);
+  margin: min(14dvh, 128px) auto 0;
+  background: var(--surface);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-palette);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  padding: 0;
+  max-height: 76dvh;
+  overflow: hidden;
+}
+.ex-doc-search > div {
+  display: flex;
+  flex-direction: column;
+  max-height: inherit;
+}
+.ex-doc-search::backdrop {
+  background: var(--scrim);
+}
+.ex-search-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.ex-search-head .hs-search {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  padding-inline-end: 0;
+  border: 0;
+  box-shadow: none;
+}
+.ex-search-head .hs-search-input {
+  font: var(--text-lead);
+}
+.ex-search-head .hs-search-input::placeholder {
+  color: var(--ink-muted);
+}
+.ex-search-hint {
+  padding: 12px 20px;
+  color: var(--ink-muted);
+  font: var(--text-ui);
+}
+.ex-doc-search [role=listbox] {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 8px 8px;
+}
+.ex-doc-search [role=option] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-decoration: none;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  font: var(--text-body-strong);
+}
+.ex-doc-search [role=option] > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ex-doc-search mark {
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  border-radius: 2px;
+}
+.ex-doc-search .ex-excerpt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-top: 4px;
+  font: var(--text-ui);
+  color: var(--ink-secondary);
+}
+.ex-doc-search [role=option] > .hs-icon {
+  color: var(--ink-muted);
+}
+.ex-doc-search [role=option] > .hs-icon:last-child {
+  margin-left: auto;
+}
+.ex-doc-search [aria-selected=true] {
+  background: var(--fill);
+}
+.ex-doc-search small {
+  display: block;
+  font: var(--text-ui);
+  color: var(--ink-muted);
+}
+
+@container docs (max-width: 1100px) {
+  .ex-reader {
+    grid-template-columns: 216px minmax(0, 680px);
+  }
+  .ex-guide-side {
+    display: none;
+  }
+  .ex-outline-small {
+    display: block;
+    margin-top: 20px;
+    padding-block: 10px;
+    border-block: 1px solid var(--line);
+  }
+  .ex-outline-small summary {
+    font: var(--text-body-strong);
+    color: var(--ink-secondary);
+  }
+  .ex-outline-small .ex-outline {
+    margin-top: 8px;
+  }
+  .ex-outline-small .ex-outline > span {
+    display: none;
+  }
+  .ex-outline-small .ex-outline a {
+    font: var(--text-body);
+    padding-block: 8px;
+  }
+  .ex-tools-small {
+    display: block;
+    margin-top: 36px;
+  }
+  .ex-tools-small a[download] {
+    display: none;
+  }
+  .ex-tools-small .ex-doc-tools {
+    flex-direction: row;
+    flex-wrap: wrap;
+    column-gap: 18px;
+  }
+}
+@container docs (max-width: 830px) {
+  .ex-reader {
+    --footer-room: 104px;
+    grid-template-columns: minmax(0, 680px);
+    padding: 22px 22px 0;
+    gap: 28px;
+  }
+  .ex-chapters {
+    position: static;
+    display: grid;
+    grid-template-rows: max-content minmax(0, 1fr);
+    overflow-y: clip;
+    gap: 0;
+    max-height: none;
+  }
+  .ex-chapter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 14px;
+    /* After the shell's first buttons, where they lie over the page (layout.tsx --nav-room). */
+    padding-left: max(0px, calc(var(--nav-room, 0px) - 14px));
+  }
+  .ex-chapters .ex-docs-back {
+    align-self: center;
+  }
+  /* The mark alone, after the search. */
+  .ex-chapter-bar > .ex-source {
+    position: relative;
+    order: 1;
+  }
+  .ex-chapter-bar > .ex-source span {
+    display: none;
+  }
+  .ex-chapters[data-open="false"] {
+    grid-template-rows: max-content minmax(0, 0fr);
+  }
+  .ex-chapters[data-open="false"] nav {
+    visibility: hidden;
+    pointer-events: none;
+    opacity: 0;
+  }
+  .ex-chapters[data-open="false"] .ex-guide-group a {
+    transition: none;
+  }
+  /* No room of its own, so the page is as high with it as without. */
+  .ex-reading {
+    display: block;
+    position: sticky;
+    top: var(--reading-top, 60px);
+    z-index: 2;
+    height: 0;
+  }
+  .ex-reading > div {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    box-sizing: border-box;
+    padding-inline: max(22px, calc(var(--nav-room, 0px) + 8px)) 12px;
+    background: var(--ground);
+    border-bottom: 1px solid var(--line-strong);
+    font: var(--text-body-strong);
+    transition: opacity 150ms ease-out, visibility 150ms;
+  }
+  .ex-reading[data-shown="false"] > div {
+    visibility: hidden;
+    opacity: 0;
+  }
+  .ex-reading details {
+    flex: 1;
+    min-width: 0;
+  }
+  .ex-reading summary {
+    min-height: 43px;
+    margin-left: -8px;
+    padding-left: 8px;
+  }
+  .ex-reading summary:focus-visible {
+    outline-offset: -4px;
+  }
+  .ex-reading summary .hs-icon:last-child {
+    margin-left: 0;
+    flex: none;
+  }
+  .ex-reading span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ex-reading .ex-outline {
+    position: absolute;
+    inset-inline: 0;
+    top: 44px;
+    max-height: min(50dvh, 420px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    box-sizing: border-box;
+    padding: 4px 22px 12px;
+    scroll-padding-block: 20px;
+    background: var(--ground);
+    border-bottom: 1px solid var(--line-strong);
+  }
+  .ex-reading .ex-outline > span {
+    display: none;
+  }
+  .ex-reading-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 22px;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 4px;
+    padding-bottom: 4px;
+  }
+  .ex-reading .ex-reading-links a {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--ink);
+    min-height: 24px;
+  }
+  .ex-reading .ex-outline a {
+    font: var(--text-body);
+    padding-block: 8px;
+  }
+  /* What a link, a search result or the keyboard goes to stands under the row. */
+  .ex-docs .ex-doc :is(h2, h3, a, button, summary, [tabindex]) {
+    scroll-margin-top: calc(var(--header-h, 60px) + 44px + var(--space-12));
+  }
+  .ex-browse {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin: 0 auto 0 -4px;
+    padding: 10px 6px;
+    background: transparent;
+    color: var(--ink-secondary);
+    border: 0;
+    font: var(--text-ui-strong);
+    cursor: pointer;
+  }
+  .ex-browse[aria-expanded="true"] .hs-icon {
+    transform: rotate(180deg);
+  }
+  .ex-chapters nav {
+    align-self: start;
+    max-height: min(60dvh, 480px);
+    margin: 8px 0 0;
+    padding: 4px;
+    border-block: 1px solid var(--line-strong);
+  }
+  .ex-chapters .ex-guide-group a {
+    padding-block: 9px;
+    font: var(--text-body);
+  }
+  .ex-library-section > div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ex-library-head {
+    position: relative;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .ex-library-head .ex-source {
+    position: absolute;
+    top: 10px;
+    right: 0;
+  }
+  .ex-library-head .ex-find-docs {
+    width: 100%;
+  }
+}
+@container docs (max-width: 640px) {
+  .ex-library {
+    padding: 24px 20px 104px;
+    gap: 24px;
+  }
+  .ex-doc-tasks {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 12px;
+  }
+  .ex-starts {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .ex-starts a {
+    flex-direction: row;
+    align-items: center;
+    padding: 14px;
+    gap: 12px;
+    font: var(--text-body-strong);
+  }
+  .ex-project-art {
+    width: clamp(54px, 17cqw, 94px);
+  }
+  .ex-project-art svg {
+    height: auto;
+  }
+  .ex-starts a > .hs-icon {
+    position: static;
+    margin-left: auto;
+  }
+  .ex-starts small {
+    font: var(--text-ui);
+    margin-top: 2px;
+  }
+  .ex-library-head h1, .ex-doc h1 {
+    font-size: 28px;
+  }
+  .ex-library-head .ex-source span {
+    display: none;
+  }
+  .ex-reader {
+    padding-inline: 18px;
+  }
+  .ex-reading > div, .ex-reading .ex-outline {
+    padding-left: 18px;
+  }
+  .ex-find-docs .hs-kbd {
+    display: none;
+  }
+  .ex-library-section > div {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+  .ex-jumps {
+    gap: 10px 16px;
+  }
+  .ex-library .ex-guide-group a {
+    padding-block: 7px;
+    font-size: 15px;
+  }
+  :is(.ex-doc, .ex-static) .doc-table :is(th, td) {
+    padding-right: 10px;
+    min-width: min(76px, 18cqw);
+  }
+  .ex-doc-search {
+    margin-top: 8px;
+  }
+}
+@container docs (max-width: 350px) {
+  .ex-chapter-bar {
+    column-gap: 8px;
+  }
+  .ex-chapters .ex-find-docs {
+    padding-inline: 8px;
+    gap: 5px;
+    font: var(--text-ui);
+  }
+  .ex-starts a > .hs-icon {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ex-reading > div,
+  .ex-chapters .ex-guide-group a,
+  .ex-chapters .hs-icon,
+  .ex-chapters .hs-icon * {
+    transition: none;
+  }
+  html {
+    scroll-behavior: auto;
+  }
+}

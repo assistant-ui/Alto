@@ -1,12 +1,12 @@
-// Tracelake's store: agents' session files kept byte for byte, each as one blob (env.appos.blobs), and the index the
+// Tracelake's store: agents' session files kept byte for byte, each as one blob (env.alto.blobs), and the index the
 // page lists sessions by, in the file's SQLite.
 //
 // A file arrives as zstd frames, in order, each one request (at most 1 MB, a blob part): the CLI reads only the bytes
 // past what the file already holds, compresses them, and appends. The blob is the frames one after another, which
 // decompress to the file's exact bytes (zstd reads concatenated frames as one stream). Nothing is converted on the
-// way in: the raw file is the truth, and the ATIF view is made from it whenever someone reads it (packages/atif).
+// way in: the raw file is the truth, and the trajectory is made from it whenever someone reads it (@assistant-ui/trajectory).
 //
-//   machines  one row per machine name: who imports it (the appOS user whose append first used the name).
+//   machines  one row per machine name: who imports it (the Alto user whose append first used the name).
 //   files     one row per file: where it came from (machine, agent, path in the agent's store), the session the
 //             agent's converter says it belongs to, the raw bytes held (size), the blob's bytes and frames, the last 4 KB of raw bytes (so the CLI can tell an
 //             append from a rewrite), and for a log, its summary (the converter's FileSummary) of the lines its
@@ -14,6 +14,8 @@
 //             when the store opens; a non-empty one sets skip (the next frame starts inside a line), an empty one
 //             only goes.
 //   sessions  one row per session: the sums and picks of its files' summaries.
+//   dropped   one row per session deleted: an append to any of its files is refused from then on (410 dropped), so a
+//             scheduled import, which sends any file the store doesn't hold, doesn't bring it back.
 //
 // An append at offset 0 replaces the file (a new file, or one rewritten in place, such as a SQLite store). An append
 // at any other offset must be exactly at the end of what is held, or it is refused with what is held, so a rerun
@@ -21,12 +23,12 @@
 // row after: if the LiveWorker stops between them, the blob has a frame the row doesn't count; the next append finds
 // the blob's parts and the row's frames apart, and starts that file over from 0.
 //
-// Only a machine's importer, or the Tracelake file's owner, appends under its name: another member's append is refused,
+// Only a machine's importer, or the Tracelake file's owner, appends under its name or deletes its sessions: another member's append is refused,
 // whatever the path, so no one replaces or adds to a session someone else imported, nor starts one shown as theirs (a
 // machine and a session are only names the CLI sends, and a session's files are all on its machine). A machine from
 // before machines were kept goes to whoever imported most of its files (their per-file importer); one with none goes
 // to the next import under its name.
-import { agentFiles, emptySummary, isoTime, modelsOf, usageOf, type FileSummary } from "atif";
+import { agentFiles, emptySummary, isoTime, modelsOf, usageOf, type FileSummary } from "@assistant-ui/trajectory/convert";
 import { decompress } from "fzstd";
 
 /** The most raw bytes one frame may hold: the CLI's frames are at most 8 MB, so a frame's summary fits in one call. */
@@ -39,7 +41,7 @@ const MACHINE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 type Sql = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
 
-/** What a blob store does for the store: env.appos.blobs's calls it uses. */
+/** What a blob store does for the store: env.alto.blobs's calls it uses. */
 export interface Blobs {
   put(key: string, bytes: Uint8Array, options?: { type?: string; append?: boolean }): Promise<{ size: number; parts: number }>;
   head(key: string): { size: number; parts: number } | null | Promise<{ size: number; parts: number } | null>;
@@ -90,13 +92,14 @@ export interface Part {
 }
 
 export class Refusal extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-    readonly status: number,
-    readonly extra: Record<string, unknown> = {},
-  ) {
+  readonly code: string;
+  readonly status: number;
+  readonly extra: Record<string, unknown>;
+  constructor(code: string, message: string, status: number, extra: Record<string, unknown> = {}) {
     super(message);
+    this.code = code;
+    this.status = status;
+    this.extra = extra;
   }
 }
 
@@ -127,7 +130,7 @@ function frameSize(frame: Uint8Array): number | undefined {
 
 export class Store {
   readonly #sql: Sql;
-  #listeners = new Set<(s: Session) => void>();
+  #listeners = new Set<(s: Session, deleted?: true) => void>();
 
   constructor(sql: Sql) {
     this.#sql = sql;
@@ -153,10 +156,11 @@ export class Store {
       input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL,
       files INTEGER NOT NULL, bytes INTEGER NOT NULL, stored INTEGER NOT NULL,
       PRIMARY KEY (machine, agent, session))`);
+    sql(`CREATE TABLE IF NOT EXISTS dropped (machine TEXT NOT NULL, agent TEXT NOT NULL, session TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (machine, agent, session))`);
   }
 
-  /** Runs `fn` with each session whose row changed. */
-  listen(fn: (s: Session) => void): () => void {
+  /** Runs `fn` with each session whose row changed, and with each one deleted (`deleted`). */
+  listen(fn: (s: Session, deleted?: true) => void): () => void {
     this.#listeners.add(fn);
     return () => this.#listeners.delete(fn);
   }
@@ -173,6 +177,11 @@ export class Store {
     return this.#sql(`SELECT agent, path, size, tail_hash FROM files WHERE machine = ? ORDER BY agent, path`, machine).map((r) => ({ agent: String(r.agent), path: String(r.path), size: Number(r.size), tail: String(r.tail_hash) }));
   }
 
+  /** The sessions deleted from one machine: an import skips them. */
+  dropped(machine: string): { agent: string; session: string }[] {
+    return this.#sql(`SELECT agent, session FROM dropped WHERE machine = ?`, machine).map((r) => ({ agent: String(r.agent), session: String(r.session) }));
+  }
+
   /** The bytes every blob takes, and how many there are. */
   usage(): { stored: number; blobs: number } {
     const [r] = this.#sql(`SELECT coalesce(sum(stored), 0) AS stored, count(*) AS blobs FROM files`);
@@ -183,12 +192,14 @@ export class Store {
     return this.#sql(`SELECT key, path, size, stored FROM files WHERE machine = ? AND agent = ? AND session = ? ORDER BY path`, machine, agent, session).map((r) => ({ key: String(r.key), path: String(r.path), size: Number(r.size), stored: Number(r.stored) }));
   }
 
-  hasKey(key: string): boolean {
-    return this.#sql(`SELECT 1 FROM files WHERE key = ?`, key).length > 0;
+  /** The file a blob key holds: its path in the agent's store and its raw size. */
+  fileOf(key: string): { path: string; size: number } | undefined {
+    const [r] = this.#sql(`SELECT path, size FROM files WHERE key = ?`, key);
+    return r && { path: String(r.path), size: Number(r.size) };
   }
 
   /**
-   * Appends one zstd frame of a file's bytes at `offset`, for `by` (the caller: their appOS user, and whether they own
+   * Appends one zstd frame of a file's bytes at `offset`, for `by` (the caller: their Alto user, and whether they own
    * the Tracelake file): 0 replaces the file, anything else must be what is held. Answers the raw size held after it.
    * Refuses (Refusal) a frame at the wrong offset with what is held, a machine someone else imports (unless `by` is the
    * owner), a path no converter knows, and a frame that isn't one or holds too much.
@@ -216,6 +227,10 @@ export class Store {
     if (importer !== by.user && !by.owner) {
       throw new Refusal("not-yours", `Someone else imports ${machine}: only they and this file's owner add files under it. To import yourself, use another --machine.`, 403);
     }
+    // By session, not path: a new file of a deleted session (a sub-agent's log) would bring part of it back.
+    const dropped = () => this.#sql(`SELECT 1 FROM dropped WHERE machine = ? AND agent = ? AND session = ?`, machine, agent, role.session).length > 0;
+    const refuseDropped = () => new Refusal("dropped", "This session was deleted from the file, so it isn't imported again.", 410);
+    if (dropped()) throw refuseDropped();
     const key = `f${(await sha256(new TextEncoder().encode(`${machine}\n${agent}\n${p}`))).slice(0, 40)}`;
     let row: Record<string, unknown> | undefined = this.#sql(`SELECT * FROM files WHERE key = ?`, key)[0];
     if (row && offset !== 0) {
@@ -262,16 +277,47 @@ export class Store {
       if (code === "full" || code === "too-big" || /^(full|too-big)\b/.test(message)) throw new Refusal("full", `Tracelake's file is full: ${message}`, 507);
       throw error;
     }
+    const tailHash = await sha256(tail);
+    // Deleted while this frame was on its way: its blob goes too, and no row brings the session back. From here to the
+    // row nothing awaits, so a delete can't land in between.
+    if (dropped()) {
+      await blobs.delete(key);
+      throw refuseDropped();
+    }
     this.#sql(
       `INSERT INTO files (key, machine, agent, path, session, role, size, stored, frames, tail, tail_hash, summary, skip, updated)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (key) DO UPDATE SET size = excluded.size, stored = excluded.stored, frames = excluded.frames, tail = excluded.tail,
          tail_hash = excluded.tail_hash, summary = excluded.summary, skip = excluded.skip, updated = excluded.updated`,
-      key, machine, agent, p, role.session, role.role, size, put.size, put.parts, tail, await sha256(tail), summary ? JSON.stringify(summary) : null, skip ? 1 : 0, now,
+      key, machine, agent, p, role.session, role.role, size, put.size, put.parts, tail, tailHash, summary ? JSON.stringify(summary) : null, skip ? 1 : 0, now,
     );
     this.#sql(`INSERT OR IGNORE INTO machines (machine, importer) VALUES (?, ?)`, machine, importer);
     this.#refresh(machine, agent as string, role.session);
     return { size };
+  }
+
+  /**
+   * Deletes a session for `by` (its machine's importer, or the file's owner): its files' blobs and rows, and its row,
+   * kept as dropped first so no append brings it back meanwhile. Answers how many files went.
+   */
+  async drop(blobs: Blobs, machine: string, agent: string, session: string, by: { user: string; owner: boolean }): Promise<{ files: number }> {
+    const files = this.#sql(`SELECT key FROM files WHERE machine = ? AND agent = ? AND session = ?`, machine, agent, session).map((r) => String(r.key));
+    if (!files.length) throw new Refusal("not-found", "No such session.", 404);
+    if (!this.mayDrop(machine, by)) throw new Refusal("not-yours", `Someone else imports ${machine}: only they and this file's owner delete its sessions.`, 403);
+    this.#sql(`INSERT OR REPLACE INTO dropped (machine, agent, session, at) VALUES (?, ?, ?, ?)`, machine, agent, session, Date.now());
+    for (const key of files) {
+      await blobs.delete(key);
+      this.#sql(`DELETE FROM files WHERE key = ?`, key);
+    }
+    this.#sql(`DELETE FROM sessions WHERE machine = ? AND agent = ? AND session = ?`, machine, agent, session);
+    const gone: Session = { machine, agent, session, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, files: 0, bytes: 0, stored: 0 };
+    for (const fn of this.#listeners) fn(gone, true);
+    return { files: files.length };
+  }
+
+  /** Whether `by` may delete a machine's sessions: its importer, or the file's owner. */
+  mayDrop(machine: string, by: { user: string; owner: boolean }): boolean {
+    return by.owner || this.#importer(machine) === by.user;
   }
 
   /** Who imports under a machine name: its row, else (from before machines were kept) who imported most of its files. */

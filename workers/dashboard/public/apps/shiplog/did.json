@@ -6,19 +6,26 @@
   "id": "did:web:appos.assistant-ui.workers.dev:apps:shiplog",
   "verificationMethod": [
     {
-      "id": "did:web:appos.assistant-ui.workers.dev:apps:shiplog#appos",
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:shiplog#alto",
       "type": "Multikey",
       "controller": "did:web:appos.assistant-ui.workers.dev:apps:shiplog",
       "publicKeyMultibase": "z6MkmFhdMKTD2y3mvvhca8JG2dZbYVYrqw1LBicCbpy1Wvdi"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:shiplog#mint",
+      "type": "Multikey",
+      "controller": "did:web:appos.assistant-ui.workers.dev:apps:shiplog",
+      "publicKeyMultibase": "z6MkhzFRKZSMA8dJYMwBizaeUbF9g2gxkLWV5tErpLJrRHiU"
     }
   ],
   "assertionMethod": [
-    "did:web:appos.assistant-ui.workers.dev:apps:shiplog#appos"
+    "did:web:appos.assistant-ui.workers.dev:apps:shiplog#alto",
+    "did:web:appos.assistant-ui.workers.dev:apps:shiplog#mint"
   ],
   "service": [
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:shiplog#updates",
-      "type": "AppOSUpdates",
+      "type": "AltoUpdates",
       "serviceEndpoint": "https://appos.assistant-ui.workers.dev/apps/shiplog/updates.json"
     }
   ]

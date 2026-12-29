@@ -1,0 +1,1 @@
+Add Alto to this app: pack it into a .wbn with alto() from @alto-os/sdk/vite

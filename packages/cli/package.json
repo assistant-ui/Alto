@@ -1,0 +1,35 @@
+{
+  "name": "alto-cli",
+  "version": "0.1.6",
+  "description": "The Alto CLI: attaches a coding agent to Alto apps, the Board first (alto board), with its Claude Code plugin",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "alto": "./bin/alto.js"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.json && node scripts/stamp.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "site": "node scripts/site.mjs",
+    "sync:board": "node scripts/sync-board.mjs"
+  },
+  "dependencies": {
+    "@clack/prompts": "1.9.0",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@statewire/signature": "0.3.0",
+    "aui-auth": "0.5.4",
+    "toolport": "0.4.4"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "typescript": "7.1.2"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/assistant-ui/alto.git",
+    "directory": "packages/cli"
+  }
+}

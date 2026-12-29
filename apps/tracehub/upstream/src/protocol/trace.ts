@@ -1,6 +1,6 @@
 // A copy of assistant-ui/tracehub src/protocol/trace.ts at e5ddbad8f94445b78a6d579c72264dc815c64c68: change it there, then pnpm tracehub:sync.
 import { harnessEvent } from "./harness.js";
-import { AGENTS, type Agent } from "./sessionRef.js";
+import { AGENTS, type Agent } from "./session-ref.js";
 
 // What the CLI uploads for one session at one commit. The Tracehub API
 // validates it with the parsers below; the CLI builds it in src/trace.

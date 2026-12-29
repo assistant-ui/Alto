@@ -1,4 +1,4 @@
-# The appOS libraries and CLI (packages/*; README.md lists them).
+# The Alto libraries and CLI (packages/*; README.md lists them).
 packages:
   - "."
   - "packages/*"
@@ -21,12 +21,25 @@ allowBuilds:
 # minimumReleaseAgeExclude as name@version.
 minimumReleaseAge: 4320
 minimumReleaseAgeExclude:
-  # aui-auth 0.4.0 (Dec 12), assistant-ui's own: renewal.ts names the token cookies through its tokenCookieNames (appOS#413, AUI-888). Can go after Dec 15.
-  - "aui-auth@0.4.0"
-  # aui-auth 0.5.0 (Dec 12), assistant-ui's own: the cloud holds a CLI's DPoP-bound device token to its proof (verifyRequest). Can go after Dec 15.
-  - "aui-auth@0.5.0"
-  # aui-auth 0.5.1 (Dec 14), assistant-ui's own: a personal host checks token-endpoint DPoP proofs with its dpopProofKey. Can go after Dec 17.
-  - "aui-auth@0.5.1"
-  # statewire 0.37.0 and toolport 0.4.1 (Dec 15), assistant-ui's own: cloudTransport's 403/410 grace is statewire's refusalGraceMs. Can go after Dec 18.
-  - "statewire@0.37.0"
-  - "toolport@0.4.1"
+  # statewire 0.38.4 (Dec 29 UTC) and the toolport 0.4.5 it needs, assistant-ui's own: @statewire/query 0.0.3 takes no
+  # earlier one. Can go after Jan 1.
+  - "statewire@0.38.4"
+  - "toolport@0.4.5"
+  # @statewire/query 0.0.3 (Dec 29 UTC), assistant-ui's own: Chat reads an agent's conversation with it. Can go after Jan 1.
+  - "@statewire/query@0.0.3"
+  # tw-shimmer 0.4.16 (Dec 25 UTC), assistant-ui's own: ShimmerText's band shows whole on a word narrower than it. Can go after Dec 28.
+  - "tw-shimmer@0.4.16"
+  # @assistant-ui/pinboard 0.21.10 (Dec 26 UTC), assistant-ui's own: a box's error in parts, and big bodies refused. Can go after Dec 29.
+  - "@assistant-ui/pinboard@0.21.10"
+  # @assistant-ui/trajectory 0.1.4 and the cmdfold 0.2.3 and unist-util-statepatch 0.1.1 it needs (Dec 24 UTC),
+  # assistant-ui's own: /react/tree draws a tree with no converter in its build. Can go after Dec 27.
+  - "@assistant-ui/trajectory@0.1.4"
+  - "cmdfold@0.2.3"
+  - "unist-util-statepatch@0.1.1"
+# unkernel: its 9p server drops O_APPEND when an open creates the file; Code's terminal-fs.ts needs it to append at a
+# file's real end. Its JavaScript only, not the kernel, whose source is kept as it's published (apps/code/linux/source.ts).
+patchedDependencies:
+  unkernel: patches/unkernel.patch
+  # statewire: keepCommandsOnStop, which cloudTransport turns on (https://github.com/assistant-ui/harness-sdk/pull/1114).
+  # Goes once a version that has it is in: 0.38.4 hasn't.
+  statewire@0.38.4: patches/statewire@0.38.4.patch

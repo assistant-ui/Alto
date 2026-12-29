@@ -1,0 +1,142 @@
+import { CLOUD } from "../../lib/live-workers/model";
+import { liveWorkerHosts } from "../../runtime/live-workers/hosts";
+import { getApp } from "../../apps/records/store";
+import { backendApp } from "../../runtime/backend/app";
+import { liveWorkerCall } from "../../runtime/live-workers/files";
+import { purgeSession, restoreSession, SessionError } from "../../agents/sessions/session-client";
+import { CloudError } from "../../platform/cloud/request";
+import { dropCloudTreeCache } from "../listing/cloud-cache";
+import { guestOf, loadAccount } from "../../account/session";
+import { createLiveFile } from "../livefile/create";
+import { deleteLiveWorkerLiveFiles, deleteLiveFile, hideLiveWorker, type Eraser } from "../livefile/remove";
+import { notifyLiveFilesChanged } from "../livefile/records";
+import { say } from "../../lib/say";
+import { type FileHost, DEVICE, hostLabel } from "../location";
+import { type HomeFile, savedName } from "../listing/entries";
+import { fileApp } from "../file-app";
+import { type TrashFile, noteRestored } from "./entries";
+import { callByDid } from "../../runtime/live-workers/calls";
+
+/** What Delete does to a file: "trash" (the cloud), "delete" (for good: another host, this device), or "remove" (only from Files here). */
+export function deleteKind(f: HomeFile): "trash" | "delete" | "remove" {
+  if (!f.liveWorker || f.workspace) return "delete";
+  if (f.role && f.role !== "owner") return "remove";
+  // Without an account there is no Trash.
+  if (f.liveFile?.guest) return "delete";
+  return f.host === CLOUD ? "trash" : "delete";
+}
+
+/** Whether the shell is signed in to a file's host. */
+async function signedInTo(host: FileHost): Promise<boolean> {
+  if (host === DEVICE) return true;
+  if (host === CLOUD) return (await loadAccount()).status === "signed-in";
+  return liveWorkerHosts().some((h) => h.id === host);
+}
+
+/**
+ * Deletes a Home file. A file on this device (or a workspace, or a live
+ * file) goes from this device. A LiveWorker its user owns is deleted on its host
+ * (the cloud's goes to Trash); one shared with them leaves this Home only.
+ * Throws the host's refusal; the file stays.
+ */
+export async function deleteFile(f: HomeFile, erase: Eraser): Promise<void> {
+  const kind = deleteKind(f);
+  // The file the person was asked about: not a new one that took its id since.
+  if (!f.liveWorker || f.workspace) return f.liveFile ? deleteLiveFile(f.liveFile.id, erase, f.liveFile.createdAt) : undefined;
+  if (kind === "remove") return hideLiveWorker(f.liveWorker, erase);
+  if (!(await signedInTo(f.host)) && !(f.liveFile?.guest && guestOf(await loadAccount()))) throw new Error(`Sign in to ${hostLabel(f.host)} to delete.`);
+  try {
+    await liveWorkerCall(await fileApp(f.app), f.liveWorker, "_delete", { title: savedName(f) });
+  } catch (e) {
+    // Gone from its host already: only this device remembered it.
+    if (!(e instanceof CloudError && e.code === "no-actor")) throw e;
+  }
+  trashWords?.postMessage(null);
+  await deleteLiveWorkerLiveFiles(f.liveWorker, erase);
+}
+
+/** Whether the person can leave a file: someone else's in the Alto cloud, which they were given a role in. */
+export const canLeave = (f: HomeFile): boolean => f.host === CLOUD && !!f.liveWorker && !f.workspace && !!f.role && f.role !== "owner";
+
+/**
+ * Leaves someone else's file, as the Share sheet's Leave does: the person's role goes on its host, and the file goes from
+ * this device. Its app needn't be here.
+ */
+export async function leaveFile(f: HomeFile, erase: Eraser): Promise<void> {
+  const account = await loadAccount();
+  if (account.status !== "signed-in") throw new CloudError("signed-out", `Sign in to ${hostLabel(f.host)} to leave.`);
+  try {
+    await callByDid(f.app.bundleId, f.liveWorker!, "_members", { user: account.user.id }, "DELETE", "you may still be on this file");
+  } finally {
+    // Without an answer too: whoever lists the files next sees whether it is there.
+    dropCloudTreeCache();
+  }
+  await deleteLiveWorkerLiveFiles(f.liveWorker!, erase);
+}
+
+/** Tells this browser's other tabs that Trash changed. */
+const trashWords = typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel("alto-trash");
+
+/** `changed` runs when another tab moved files to Trash or out of it. Returns its end. */
+export function onTrashChanged(changed: () => void): () => void {
+  trashWords?.addEventListener("message", changed);
+  return () => trashWords?.removeEventListener("message", changed);
+}
+
+/** Restore: back in Files, with its title. */
+export async function restoreFile(t: TrashFile): Promise<void> {
+  if (t.session) {
+    await restoreSession(t.key);
+    dropCloudTreeCache();
+    trashWords?.postMessage(null);
+    return;
+  }
+  const app = t.install ? undefined : await getApp(t.app.id);
+  await liveWorkerCall(app ? backendApp(app) : { did: t.app.bundleId }, t.key, "_restore");
+  dropCloudTreeCache();
+  noteRestored(t.key);
+  trashWords?.postMessage(null);
+  if (!app) return notifyLiveFilesChanged();
+  await createLiveFile(app, { kind: "cloud", actor: t.key, from: "home", ...(t.saved !== undefined && t.saved !== app.name ? { title: t.saved } : {}) });
+}
+
+/**
+ * Deletes a file or session in Trash for good, before its 30 days. By its app's DID: no app code runs, so its app needn't be here.
+ * The cloud refuses one that isn't in Trash any more ("not-in-trash"), or was put back and deleted again since `t` was
+ * read ("trashed-again").
+ */
+async function purge(t: TrashFile): Promise<void> {
+  try {
+    if (t.session) {
+      await purgeSession(t.key, t.deleted);
+      dropCloudTreeCache();
+    } else await callByDid(t.app.bundleId, t.key, "_purge", { deleted: t.deleted });
+  } catch (e) {
+    // Refused: Trash isn't as it was read.
+    dropCloudTreeCache();
+    throw e;
+  }
+}
+
+/**
+ * Delete forever and Empty Trash: deletes each of these for good, the ones the person was asked about. One put back
+ * elsewhere since stays, one deleted already is nothing to do, and the rest go on. Says so when some stayed.
+ */
+export async function purgeFiles(list: TrashFile[]): Promise<void> {
+  const kept: TrashFile[] = [];
+  try {
+    for (const t of list) {
+      try {
+        await purge(t);
+      } catch (e) {
+        const code = e instanceof CloudError || e instanceof SessionError ? e.code : undefined;
+        if (code === "not-in-trash" || code === "trashed-again") kept.push(t);
+        else if (code !== "no-actor" && code !== "no-session") throw e;
+      }
+    }
+  } finally {
+    trashWords?.postMessage(null);
+  }
+  // A problem when nothing of what was asked happened.
+  if (kept.length) say(kept.length === 1 ? `${kept[0]!.title} was put back elsewhere, so it wasn't deleted.` : `${kept.length} items were put back elsewhere, so they weren't deleted.`, kept.length === list.length);
+}

@@ -1,6 +1,6 @@
 {
   "name": "bakeoff-runner",
-  "version": "0.7.1",
+  "version": "0.7.10",
   "private": true,
   "description": "bakeoff-runner: runs a Bakeoff file's queued runs on this machine, each in a container of its own, and reports them over the file's MCP tools",
   "type": "module",

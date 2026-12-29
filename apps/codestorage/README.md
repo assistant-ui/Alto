@@ -1,15 +1,16 @@
-# CodeStorage
+# Forge
 
-`apps/codestorage` (did:web:appos.assistant-ui.workers.dev:apps:codestorage,
-DID document `workers/dashboard/public/apps/codestorage/did.json`) is git in appOS: each file
-is one repository, and the file's LiveWorker (`appos.actors.Repo`,
+Called CodeStorage until Dec 22, 2026: its folder, DID, feed, stored keys and git agent keep that name.
+`apps/codestorage` (did:web:alto-os.com:apps:codestorage,
+DID document `workers/dashboard/public/apps/codestorage/did.json`) is git in Alto: each file
+is one repository, and the file's LiveWorker (`alto.actors.Repo`,
 `apps/codestorage/backend/`) is its git server. The repository is a bare git
 repo whose files (refs, objects, packs) live in the LiveWorker's own SQLite
 in 1 MB parts (`backend/sqlfs.ts`), written through isomorphic-git
-(`src/git.ts`).
+(`shared/git.ts`).
 
 - **Git from anywhere:** once the file's owner opens it to the web
-  (`appos.openWeb`, appOS's own prompt),
+  (`alto.openWeb`, Alto's own prompt),
   stock git reaches `fetch()` at the file's address plus `.git`:
   `git clone https://appos.assistant-ui.workers.dev/simon/new-repository.git`
   (folders and spaces percent-encoded: `…/simon/My%20Work/Engine%20room.git`;
@@ -27,9 +28,9 @@ in 1 MB parts (`backend/sqlfs.ts`), written through isomorphic-git
   100 MB: past 16 MB it's hashed as it inflates, never held whole, and clones
   get it as it's stored; the app doesn't show it.
 - **Members, signed in:** a repository nobody opened to the web clones for
-  its members through appOS's own sign-in. Once per machine,
-  `node scripts/appos.mjs git-setup` (or `appos git-setup`) points git at
-  `appos git-credential`; the first clone of each file opens appOS to allow
+  its members through Alto's own sign-in. Once per machine,
+  `node scripts/alto.mjs git-setup` (or `alto git-setup`) points git at
+  `alto git-credential`; the first clone of each file opens Alto to allow
   git there, and the helper keeps and refreshes that file's token.
   The token is the file's: the person's role, capped
   on every request, listed and revoked in the Share sheet.
@@ -40,12 +41,27 @@ in 1 MB parts (`backend/sqlfs.ts`), written through isomorphic-git
   not push to it."). A token belongs to the one repository that made it: a
   duplicate of the file starts with none of its tokens, and one made before
   tokens were tied to their repository works nowhere (make a new one). A
-  token stops when revoked or when its person loses access to the file. No
+  token is deleted when revoked or when its person loses access to the file,
+  so adding them back later brings none of their old tokens back. The owner
+  sees everyone's tokens under Clone and can revoke a person's all at once. No
   token, a wrong one, or no access: the same 401 with
   a Basic challenge as an address that names nothing. A CLI signed in by
   device login uses git at the file's CLI URL with its app token
   (`http.extraHeader`). The app's own calls (`/api/…`) are on the signed-in
   path only.
+- **Settings from a CLI or agent:** git can't set the name, the description
+  or the default branch, so a caller signed in by device login sends these
+  to the file's CLI URL (`<origin>/api/cloud/cli/app/<DID>/actor/<id>`) plus
+  the path, with its app token (`Authorization: Bearer <app token>`). Bodies
+  are JSON. Owners and editors write; a viewer's write gets 403 `forbidden`.
+  - `GET /api/refs`: `{ head, branches: { <branch>: <commit> }, name, description, role }`,
+    for anyone on the file.
+  - `POST /api/name` `{ name }`: the repository's name (whitespace collapsed,
+    up to 80 characters). Answers `{ name }`.
+  - `POST /api/description` `{ description }`: About's text (whitespace
+    collapsed, up to 350 characters; empty clears it). Answers `{ description }`.
+  - `POST /api/default` `{ branch }`: the default branch, the HEAD a clone
+    checks out. An existing branch only, else 400. Answers `{ ok: true }`.
 - **The app** reads and writes the server's repository (`src/server.ts`), laid
   out like a code host's repository pages. Code: the home page with the
   branch picker, the latest commit, each file and folder with the commit that
@@ -53,22 +69,23 @@ in 1 MB parts (`backend/sqlfs.ts`), written through isomorphic-git
   through an allowlist), and About (description, languages by bytes,
   contributors); folders with breadcrumbs; files with line numbers,
   highlighting, Raw, Copy and their history; edits, uploads and deletes
-  collected as changes, one commit. Commits by day, with diffs. Branches.
+  collected as changes, one commit (kept on this device; a commit stops once, naming them,
+  if a commit since changed a path under them). Commits by day, with diffs. Branches.
   Insights: commits over time, contributors, languages (`src/insights.tsx`).
   Clone (the URL with Copy, Make clonable, tokens), Repositories. The read
   queries behind these (each row's last commit, a path's history, activity,
-  languages) are in `src/git.ts` and run on the server. Uploads past the 1 MB a request
-  through appOS carries go up in parts. A file from v1 keeps its repository
+  languages) are in `shared/git.ts` and run on the server. A request through Alto carries
+  1 MB at most, so bigger uploads go up in parts. A file from v1 keeps its repository
   on this device (IndexedDB, `src/store.ts`, only a cache: Safari wipes it at
-  every quit). Opened signed in, appOS moves the file itself to the person's host
-  (same id) and, if they own it and it's empty, takes in
-  its history (a bundle, uploaded in parts) and name, reads it back
-  (`src/move.ts`), and only then the copy here goes, again on each open until
-  that's done; signed out, it stays here. A move that fails keeps
+  every quit). When it is opened signed in, Alto moves the file to the person's host
+  under the same id. If they own it and the file there is empty, the app
+  uploads its history (a bundle, in parts) and name, reads them back
+  (`src/move.ts`), and only then deletes the copy on this device. It tries
+  again on each open until that is done. Signed out, the repository stays on
+  this device. A move that fails keeps
   it here and reports `move-to-server-failed` with only the step that failed
   (`send`, `read-back`, `mismatch-branch-count`, `mismatch-commit`,
   `mismatch-default-branch`, `finish`). The v1 path goes Jan 12, 2027.
-- Install: `https://appos.assistant-ui.workers.dev/?install=/apps/codestorage/codestorage.swbn`.
-  Release: `pnpm app publish codestorage` signs the next build with
-  `~/.config/appos/keys/appos-codestorage.pem` (nomOS secret `APPOS_CODESTORAGE_KEY`)
-  and uploads it to the App Store.
+- Install: `https://appos.assistant-ui.workers.dev/?install=/apps/codestorage/codestorage.wbn`.
+  Release: `pnpm app publish codestorage` has Mint sign the next build with
+  the key it holds for the app and uploads it to the App Store.

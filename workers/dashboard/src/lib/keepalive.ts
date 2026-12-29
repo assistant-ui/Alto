@@ -1,13 +1,15 @@
-// Keepalive requests, which outlive their page, within the page's budget for them: fetch fails a keepalive request
-// when the bodies of the page's keepalive requests in flight would pass 64 KiB with it (Fetch Standard, 4.6
-// "HTTP-network-or-cache fetch", step 10). Chromium and WebKit both do. The
-// budget is the whole page's: a site that embeds apps (@assistant-ui/appos-host) spends it with its own sendBeacon and keepalive
-// fetches, which this count can't see, so the embed resends a refused one itself (packages/appos-host/src/embed.ts).
+// Keepalive requests, which outlive their page, within the browser's budget for them: fetch fails a keepalive request
+// when the bodies of the frame's keepalive requests in flight would pass 64 KiB with it (Fetch Standard, 4.6
+// "HTTP-network-or-cache fetch", step 10). Chromium and WebKit both do, at exactly that: headers don't count, and each
+// frame has a budget of its own, an app's beside the shell's (both seen Dec 28, 2026). So each counts for itself: the
+// shell's reports, and in an app's frame what the SDK saves as the page goes (packages/sdk/src/leaving.ts).
+// What else a frame's scripts send so, this count can't see: a site that embeds apps (@alto-os/shell) spends the budget
+// with its own sendBeacon and keepalive fetches, so the embed resends a refused one itself (packages/shell/src/embed.ts).
 
-/** The page's keepalive budget: body bytes in flight together. */
+/** A frame's keepalive budget: body bytes in flight together. */
 const KEEPALIVE_BYTES = 64 * 1024;
 
-/** What this page's keepalive requests sent through withKeepalive carry now. */
+/** What this frame's keepalive requests sent through withKeepalive carry now. */
 let inFlight = 0;
 
 /**

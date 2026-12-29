@@ -1,0 +1,4 @@
+/* The look is Alto's (packages/ui), and @assistant-ui/trajectory's transcript (Tailwind classes in its build). */
+@import "alto-ui/styles.css";
+@source "../node_modules/@assistant-ui/trajectory/dist";
+@source "./";

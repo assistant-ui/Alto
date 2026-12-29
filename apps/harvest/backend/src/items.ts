@@ -105,6 +105,8 @@ const MAX_SNOOZE_MS = 365 * 86_400_000;
 
 /** A technical cap, so a runaway command can't fill the file. */
 export const MAX_BYTES = 1024 * 1024;
+/** All items' text, far past real use and under the file's quota, so a full Harvest still takes marks. */
+export const MAX_TEXT_BYTES = 100 * MAX_BYTES;
 /** How much of each item's text a list carries; get() has all of it. */
 export const PREVIEW_CHARS = 4000;
 /** An agent's note on its mark, and its links (a PR, a card): short, so a list's answer has room for text. */
@@ -115,7 +117,7 @@ const MAX_FROM_CHARS = 1000;
 const PAGE = 100;
 /** Rows listed() reads for one answer. */
 const LISTED_ROWS = 50;
-/** An http(s) URL, a card key (AUI-421) or a GitHub ref (assistant-ui/appOS#120). */
+/** An http(s) URL, a card key (AUI-421) or a GitHub ref (assistant-ui/alto#120). */
 const LINK = /^(?:https?:\/\/\S+|[A-Z][A-Z0-9]{0,15}-\d{1,9}|[\w.-]{1,100}\/[\w.-]{1,100}#\d{1,9})$/;
 
 /** The last triage of an item that said why: the state it set, the note, and where it happened. An in-progress without a note keeps it. */
@@ -265,7 +267,7 @@ export function originOf(o: Record<string, unknown>): From {
 
 /**
  * A mark as any door sends it: { status, note?, links?, until? }. Every status but in-progress (an agent starting on it)
- * needs a note; fixed also needs a link; snoozed needs until (ms), when it comes back, and nothing else takes one. Keep,
+ * needs a note; fixed also needs a link; snoozed needs until (ms), when it comes back, park may take one, and nothing else does. Keep,
  * gone since build 11, is refused with what to send instead.
  */
 export function parseMark(o: Record<string, unknown>): Omit<Mark, "at"> | { error: string } {
@@ -278,13 +280,14 @@ export function parseMark(o: Record<string, unknown>): Omit<Mark, "at"> | { erro
   if (JSON.stringify(note).length > NOTE_CHARS + 2) return { error: `A note is at most ${NOTE_CHARS} characters.` };
   const links = o.links === undefined ? [] : o.links;
   if (!Array.isArray(links) || links.length > MAX_LINKS || !links.every((l) => typeof l === "string" && l.length <= LINK_CHARS && LINK.test(l)))
-    return { error: `links: up to ${MAX_LINKS}, each a URL, a card key (AUI-1) or owner/repo#n.` };
+    return { error: `A link is a URL, a card key (AUI-1) or owner/repo#n, up to ${MAX_LINKS}.` };
   if (o.status === "fixed" && !links.length) return { error: "fixed needs a link: the PR, commit or card." };
   // A park may say when it ends (a known error case's expiry); a snooze must.
   if (o.status !== "snoozed" && (o.status !== "park" || o.until === undefined)) return o.until === undefined ? { state: o.status, note, links: links as string[] } : { error: "until is for snoozed and park only." };
   const until = o.until;
+  if (until === undefined) return { error: "snoozed needs until: when it comes back to New." };
   if (typeof until !== "number" || !Number.isSafeInteger(until) || until <= now || until > now + MAX_SNOOZE_MS)
-    return { error: `${o.status} needs until: when it comes back to New, within a year.` };
+    return { error: "until is a time within the next year: when it comes back to New." };
   return { state: o.status, note, links: links as string[], until };
 }
 
@@ -360,6 +363,11 @@ export class Items {
   #step(id: string, step: Step) {
     this.#sql(`INSERT INTO steps (id, at, what, state, note, by) VALUES (?, ?, ?, ?, ?, ?)`, id, step.at, step.what, step.state ?? null, step.note ?? null, step.by ?? null);
     this.#sql(`DELETE FROM steps WHERE id = ? AND seq NOT IN (SELECT seq FROM steps WHERE id = ? ORDER BY seq DESC LIMIT ?)`, id, id, MAX_STEPS);
+  }
+
+  /** The items' text has reached MAX_TEXT_BYTES. octet_length reads each row's header, not its text. */
+  full(): boolean {
+    return Number(this.#sql(`SELECT total(octet_length(text)) AS n FROM items`)[0]!.n) >= MAX_TEXT_BYTES;
   }
 
   /** A new item, state `new`. */

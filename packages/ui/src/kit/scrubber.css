@@ -1,0 +1,173 @@
+/* A number to drag, with its name and value in its track. */
+.scrubber {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+}
+.scrubber-control {
+  position: relative;
+  display: block;
+  height: 32px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--track);
+  cursor: ew-resize;
+  touch-action: pan-y;
+}
+.scrubber-track {
+  height: 100%;
+  margin-inline: 6px;
+}
+.scrubber-fill {
+  height: 100%;
+}
+.scrubber-fill::before {
+  content: "";
+  position: absolute;
+  inset: 1px -1px 1px -5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 11%, transparent);
+  transition: background-color 150ms ease-out;
+}
+.scrubber.is-range .scrubber-fill::before {
+  inset: 1px 0;
+}
+.scrubber-control:hover .scrubber-fill::before,
+.scrubber:is([data-dragging], :has(:focus-visible)) .scrubber-fill::before {
+  background: color-mix(in srgb, var(--ink) 16%, transparent);
+}
+.scrubber-thumb {
+  width: 4px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--ink);
+  opacity: 0.75;
+  transition:
+    opacity 150ms ease-out,
+    scale 200ms var(--ease);
+}
+.scrubber-thumb:is([data-dragging], :has(:focus-visible)) {
+  opacity: 1;
+  scale: 1 1.2;
+}
+.scrubber-thumb.is-under {
+  opacity: 0;
+}
+.scrubber-words {
+  position: absolute;
+  inset: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  line-height: 18px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.scrubber-words > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.scrubber-words > :last-child {
+  flex: none;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.scrubber-ticks {
+  position: absolute;
+  inset: 0 2px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.scrubber-ticks > i {
+  width: 1px;
+  height: 6px;
+  margin-inline: -0.5px;
+  background: var(--ink);
+  opacity: 0.22;
+}
+/* The words have the middle, so the marks are along the foot. */
+.scrubber:not(.is-bare, .is-vertical) .scrubber-ticks {
+  align-items: end;
+}
+.scrubber:not(.is-bare, .is-vertical) .scrubber-ticks > i {
+  height: 4px;
+}
+.scrubber.is-bare .scrubber-control {
+  height: 20px;
+}
+.scrubber.is-bare .scrubber-thumb {
+  height: 12px;
+}
+.scrubber.is-vertical {
+  justify-items: center;
+  width: auto;
+}
+.scrubber.is-vertical .scrubber-control {
+  width: 44px;
+  height: 160px;
+  border-radius: 16px;
+  cursor: ns-resize;
+  touch-action: pan-x;
+}
+.scrubber.is-vertical .scrubber-track {
+  height: calc(100% - 12px);
+  margin: 6px 0;
+}
+.scrubber.is-vertical .scrubber-fill {
+  width: 100%;
+  height: auto;
+}
+.scrubber.is-vertical .scrubber-fill::before {
+  inset: -1px 1px -5px;
+  border-radius: 15px;
+}
+.scrubber.is-vertical .scrubber-thumb {
+  width: 16px;
+  height: 4px;
+}
+.scrubber.is-vertical .scrubber-thumb:is([data-dragging], :has(:focus-visible)) {
+  scale: 1.2 1;
+}
+.scrubber.is-vertical .scrubber-ticks {
+  inset: 2px 0;
+  flex-direction: column;
+  align-items: end;
+}
+.scrubber.is-vertical .scrubber-ticks > i {
+  width: 4px;
+  height: 1px;
+  margin: -0.5px 0;
+}
+.scrubber.is-vertical .scrubber-words {
+  inset: 8px 0 auto;
+  justify-content: center;
+  font-size: 12px;
+}
+.scrubber-name {
+  font-size: 12px;
+  line-height: 18px;
+}
+.scrubber[data-disabled] {
+  opacity: 0.45;
+}
+.scrubber[data-disabled] .scrubber-control {
+  cursor: default;
+}
+.scrubber[data-disabled] .scrubber-control:hover .scrubber-fill::before {
+  background: color-mix(in srgb, var(--ink) 11%, transparent);
+}
+.scrubbers {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 16px;
+}
+.scrubbers .scrubber-control,
+.scrubbers .scrubber-fill::before {
+  border-radius: 6px;
+}

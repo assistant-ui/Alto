@@ -1,13 +1,19 @@
-# Publishes @assistant-ui/appos (packages/appos-client) and @assistant-ui/appos-host when a push to main bumps a
-# version npm doesn't have. A push publishes only 0.0.x patches; any other version waits for a person to run it
-# manually. A manual run is a dry run unless dry_run is unticked.
-# The publish job holds the npm identity (trusted publishing over OIDC) and runs no package code.
+# Publishes @alto-os/sdk (packages/sdk), @alto-os/shell, @alto-os/host (its old name, which re-exports it) and
+# @alto-os/cli (packages/cli-npm: a starter for the CLI, which the Alto site releases) when a push to main bumps a version
+# npm doesn't have. A push publishes only 0.0.x patches; any other version waits for a person: a manual run, and then a
+# required reviewer's yes on the environment npm-release. A manual run is a dry run unless dry_run is unticked.
+# The publish job holds the npm identity (trusted publishing over OIDC, from the environment npm-publish, main only) and
+# runs no package code: it publishes only a tarball that says the name and version the check job read from the commit.
+# A new package first needs its name on npm (a 0.0.0 placeholder) and a trusted publisher: this file, the environment
+# npm-publish, the permission to run npm publish (npm trust's --allow-publish), and the repository exactly as GitHub writes
+# it, assistant-ui/Alto. With a small a npm finds no match, and the publish fails with "OIDC token exchange error - package
+# not found".
 name: npm Publish
 
 on:
   push:
     branches: [main]
-    paths: [packages/appos-client/package.json, packages/appos-host/package.json]
+    paths: [packages/sdk/package.json, packages/shell/package.json, packages/host/package.json, packages/cli-npm/package.json]
   workflow_dispatch:
     inputs:
       dry_run:
@@ -23,47 +29,95 @@ env:
   NODE_VERSION: "26"
 
 jobs:
-  pack:
+  # What the commit publishes, read before any package is installed or built.
+  check:
     # A dispatch from another branch must never publish.
     if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # To read the environment npm-release's rules.
+      actions: read
+    outputs:
+      sdk: ${{ steps.versions.outputs.sdk }}
+      shell: ${{ steps.versions.outputs.shell }}
+      host: ${{ steps.versions.outputs.host }}
+      cli: ${{ steps.versions.outputs.cli }}
+      person: ${{ steps.versions.outputs.person }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # <package>: its version when npm doesn't have it, else empty. A version npm has staged but not yet released is
+      # invisible to npm view; the publish step skips it on npm's refusal (409 while staged, 403 once its release lands mid-run).
+      - id: versions
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          person=false
+          for package in sdk shell host cli; do
+            dir=packages/$package
+            if [ "$package" = cli ]; then dir=packages/cli-npm; fi
+            version=$(jq -r .version "$dir/package.json")
+            if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then echo "::error::$dir has no version to publish."; exit 1; fi
+            if npm view "@alto-os/$package@$version" version >/dev/null 2>&1; then
+              echo "@alto-os/$package@$version is already on npm; nothing to publish."
+              echo "$package=" >> "$GITHUB_OUTPUT"
+              continue
+            fi
+            echo "@alto-os/$package@$version is new."
+            echo "$package=$version" >> "$GITHUB_OUTPUT"
+            if ! [[ "$version" =~ ^0\.0\.[0-9]+$ ]]; then
+              if [ "$GITHUB_EVENT_NAME" = push ]; then
+                echo "::error::@alto-os/$package@$version is not a 0.0.x patch, so it doesn't publish on push. A person publishes it with a manual run of this workflow, dry_run unticked."
+                exit 1
+              fi
+              person=true
+            fi
+          done
+          # GitHub makes an environment that isn't there, with no rules: a job in it would just run. So it must have a reviewer.
+          if [ "$person" = true ] && [ "${{ inputs.dry_run }}" != true ]; then
+            reviewers=$(gh api "repos/$GITHUB_REPOSITORY/environments/npm-release" --jq '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[]] | length' 2>/dev/null || true)
+            if ! [[ "$reviewers" =~ ^[1-9][0-9]*$ ]]; then
+              echo "::error::The environment npm-release has no required reviewer, so nothing but 0.0.x patches can be published. Set one in the repository's settings."
+              exit 1
+            fi
+          fi
+          echo "person=$person" >> "$GITHUB_OUTPUT"
+
+  pack:
+    needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        package: [appos-client, appos-host]
+        include:
+          - { package: sdk, dir: packages/sdk, build: "client:build" }
+          - { package: shell, dir: packages/shell, build: "shell:build" }
+          - { package: host, dir: packages/host, build: "host:build" }
+          - { package: cli, dir: packages/cli-npm, build: "cli-npm:build" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - run: node scripts/check-exports.mjs --publish=packages/${{ matrix.package }}
-      - run: pnpm ${{ matrix.package == 'appos-client' && 'client' || 'host' }}:build
-      # A version npm has staged but not yet released is invisible to npm view; the publish step skips it on npm's 409.
-      - name: Is this version on npm yet?
-        working-directory: packages/${{ matrix.package }}
-        run: |
-          name=$(node -p 'require("./package.json").name')
-          version=$(node -p 'require("./package.json").version')
-          mkdir -p "$RUNNER_TEMP/pack"
-          if npm view "$name@$version" version >/dev/null 2>&1; then
-            echo "$name@$version is already on npm; nothing to publish."
-            echo false > "$RUNNER_TEMP/pack/publish"
-          else
-            echo "$name@$version is new."
-            if [ "$GITHUB_EVENT_NAME" = push ] && ! [[ "$version" =~ ^0\.0\.[0-9]+$ ]]; then
-              echo "::error::$name@$version is not a 0.0.x patch, so it doesn't publish on push. A person publishes it with a manual run of this workflow, dry_run unticked."
-              exit 1
-            fi
-            echo true > "$RUNNER_TEMP/pack/publish"
-          fi
+      # The CLI's package is a command: it exports nothing.
+      - if: matrix.package != 'cli'
+        run: node scripts/check-exports.mjs --publish=${{ matrix.dir }}
+      - run: pnpm ${{ matrix.build }}
+      # In the repository @alto-os/host re-exports @alto-os/shell's source, which plain Node can't load.
+      - if: matrix.package != 'cli' && matrix.package != 'host'
+        run: node scripts/check-dist-imports.mjs ${{ matrix.dir }}
       - name: Pack
-        working-directory: packages/${{ matrix.package }}
+        working-directory: ${{ matrix.dir }}
         # pnpm packs publishConfig's exports; npm wouldn't.
-        run: pnpm pack --pack-destination "$RUNNER_TEMP/pack"
+        run: mkdir -p "$RUNNER_TEMP/pack" && pnpm pack --pack-destination "$RUNNER_TEMP/pack"
       - name: Publish dry run
-        run: |
-          if [ "$(cat "$RUNNER_TEMP/pack/publish")" = true ]; then npm publish --dry-run --access public "$RUNNER_TEMP"/pack/*.tgz; fi
+        if: needs.check.outputs[matrix.package] != ''
+        run: npm publish --dry-run --access public "$RUNNER_TEMP"/pack/*.tgz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tarball-${{ matrix.package }}
@@ -71,19 +125,31 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish:
-    needs: pack
-    if: ${{ !cancelled() && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
-    environment: npm Publish
+  # A person's yes to anything but a 0.0.x patch: this waits for npm-release's required reviewer.
+  approve:
+    needs: [check, pack]
+    if: ${{ !cancelled() && needs.check.outputs.person == 'true' && github.event_name == 'workflow_dispatch' && !inputs.dry_run }}
+    environment: npm-release
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: echo "Approved."
+
+  publish:
+    needs: [check, pack, approve]
+    # pack's packages fail apart: one that didn't pack has no tarball here, and only its own publish fails.
+    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.check.outputs.person == 'false' || needs.approve.result == 'success') && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+    environment: npm-publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       id-token: write
     strategy:
       fail-fast: false
       matrix:
-        package: [appos-client, appos-host]
+        package: [sdk, shell, host, cli]
     concurrency:
       group: npm-publish-${{ matrix.package }}
       cancel-in-progress: false
@@ -95,15 +161,36 @@ jobs:
         with:
           name: tarball-${{ matrix.package }}
           path: ${{ runner.temp }}/pack
+      # Packing ran the packages' own build. What it packed must be what the commit says, or a version nobody approved could go out.
+      - name: Is this the package the commit names?
+        shell: bash
+        env:
+          WANT: ${{ needs.check.outputs[matrix.package] }}
+        run: |
+          if [ -z "$WANT" ]; then echo "Nothing new to publish."; exit 0; fi
+          got=$(tar -xOzf "$RUNNER_TEMP"/pack/*.tgz package/package.json | jq -r '"\(.name)@\(.version)"')
+          if [ "$got" != "@alto-os/${{ matrix.package }}@$WANT" ]; then echo "::error::The tarball is not @alto-os/${{ matrix.package }}@$WANT."; exit 1; fi
       # Verbose: only then does npm say why the OIDC exchange failed (otherwise just ENEEDAUTH).
       - name: Publish to npm
+        if: needs.check.outputs[matrix.package] != ''
         shell: bash
         run: |
-          if [ "$(cat "$RUNNER_TEMP/pack/publish")" != true ]; then echo "Nothing new to publish."; exit 0; fi
           status=0
-          npm publish --access public --loglevel verbose "$RUNNER_TEMP"/pack/*.tgz 2>&1 | tee "$RUNNER_TEMP/publish.log" || status=$?
-          if [ "$status" != 0 ] && grep -q 'Cannot publish over previously staged version' "$RUNNER_TEMP/publish.log"; then
-            echo "npm already has this version staged, waiting for its release; nothing to publish."
+          npm publish --ignore-scripts --access public --loglevel verbose "$RUNNER_TEMP"/pack/*.tgz 2>&1 | tee "$RUNNER_TEMP/publish.log" || status=$?
+          if [ "$status" != 0 ] && grep -qiE 'Cannot publish over (previously staged version|the previously published versions)' "$RUNNER_TEMP/publish.log"; then
+            echo "npm already has this version, staged or released; nothing to publish."
             exit 0
           fi
-          exit "$status"
+          [ "$status" = 0 ] || exit "$status"
+          # npm answers a publish 202 ("being processed") and lists the version minutes later: wait for it, and fail
+          # when it never comes, so a publish npm took but never released isn't a green run.
+          name=$(tar -xOzf "$RUNNER_TEMP"/pack/*.tgz package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0)).name')
+          version=$(tar -xOzf "$RUNNER_TEMP"/pack/*.tgz package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0)).version')
+          # At most 20 minutes, well inside the job's timeout-minutes, so a version that never shows ends on this error, not
+          # as a cancelled run.
+          for _ in $(seq 1 80); do
+            if [ "$(npm view "$name@$version" version 2>/dev/null)" = "$version" ]; then echo "$name@$version is on npm."; exit 0; fi
+            sleep 15
+          done
+          echo "::error::npm took $name@$version (exit 0) but doesn't list it after 20 minutes. Look at the package on npmjs.com: a staged version waits for a person to release it."
+          exit 1

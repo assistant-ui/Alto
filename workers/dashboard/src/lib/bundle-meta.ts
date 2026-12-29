@@ -1,8 +1,9 @@
-import { findManifestAt } from "./swbn/boot-manifest.ts";
-import { pathOfUrl, readWbn, wbnText, type WbnResponse } from "./swbn/wbn.ts";
+import { cleanText } from "./shown-name.ts";
+import { findManifestAt } from "../../../../packages/app-bundle/src/swbn/boot-manifest.ts";
+import { pathOfUrl, readWbn, wbnText, type WbnResponse } from "../../../../packages/app-bundle/src/swbn/wbn.ts";
 
 interface BundleMeta {
-  /** Manifest name, else the primary document's <title>. */
+  /** Manifest name, else the primary document's <title>, on one line with nothing invisible in it (cleanText). */
   name?: string;
   /** The app icon as a data: URL. */
   icon?: string;
@@ -38,8 +39,11 @@ function iconSize(icon: ManifestIcon): number {
   );
 }
 
-/** Choose the icon using just the file list. A hosted bundle only needs to fetch the chosen file. */
-export function bundleMeta<T extends WbnResponse>(
+/**
+ * Choose the icon using just the file list. A hosted bundle only needs to fetch the chosen file. Its files need no `url`:
+ * a range-read bundle's file list (swbn/range.ts FileEntry) has none.
+ */
+export function bundleMeta<T extends Omit<WbnResponse, "url">>(
   text: (path: string) => string | undefined,
   files: ReadonlyMap<string, T>,
   primaryPath: string,
@@ -71,10 +75,9 @@ export function bundleMeta<T extends WbnResponse>(
   iconPaths.push("/favicon.svg", "/favicon.png", "/favicon.ico");
 
   const name =
-    manifest?.short_name?.trim() ||
-    manifest?.name?.trim() ||
-    doc?.title.trim() ||
-    undefined;
+    cleanText(manifest?.short_name, 80) ??
+    cleanText(manifest?.name, 80) ??
+    cleanText(doc?.title, 80);
   for (const path of iconPaths) {
     const file = files.get(path);
     if (!file || file.status !== 200 || !file.length || file.length > MAX_ICON_BYTES) continue;

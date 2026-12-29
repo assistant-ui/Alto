@@ -1,0 +1,172 @@
+/*
+ * What the kit's components do in code, for a page with none: the apps Chat makes (scripts/apps/app-kit.ts puts this after the
+ * kit's own rules in their /kit.css). A menu is a popover the browser opens beside its button, a question a <dialog>, a
+ * tooltip an icon button's label. Its tokens are the kit's own names, as in kit.css.
+ */
+html,
+body {
+  height: auto;
+  min-height: 100%;
+}
+body {
+  min-height: 100dvh;
+  overflow: visible;
+}
+/* A page that scrolls keeps its controls. */
+.bar,
+.panel {
+  position: fixed;
+}
+.bar {
+  z-index: 30;
+}
+.panel {
+  z-index: 20;
+}
+.alone {
+  min-height: 100dvh;
+}
+.icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+hr.separator {
+  margin: 0;
+  border: 0;
+}
+[hidden] {
+  display: none !important;
+}
+
+/* Opened by its button, beside it, and turned over where there is no room. */
+:is(.menu, .pop)[popover] {
+  position: fixed;
+  inset: auto;
+  max-height: min(480px, 100dvh - 16px);
+  margin: 7px 0;
+  position-area: block-end span-inline-end;
+  position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
+  transition:
+    opacity 150ms ease-out,
+    scale 150ms var(--ease),
+    display 150ms allow-discrete,
+    overlay 150ms allow-discrete;
+}
+:is(.menu, .pop)[popover]:not(:popover-open) {
+  display: none;
+  opacity: 0;
+  scale: 0.97;
+  transition-duration: 80ms;
+}
+@starting-style {
+  :is(.menu, .pop)[popover]:popover-open {
+    opacity: 0;
+    scale: 0.97;
+  }
+}
+/* A browser that can't place it shows it in the middle. */
+@supports not (position-area: block-end) {
+  :is(.menu, .pop)[popover] {
+    inset: 0;
+    height: fit-content;
+    margin: auto;
+  }
+}
+/* What there is to fill in, under the question. */
+.confirm > :is(form, section, label) {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 16px;
+}
+.confirm > label.field {
+  flex-direction: row;
+  gap: 4px;
+}
+.confirm::backdrop {
+  background: #0000004d;
+}
+.confirm[open] {
+  transition:
+    opacity 150ms ease-out,
+    scale 150ms var(--ease);
+}
+@starting-style {
+  .confirm[open] {
+    opacity: 0;
+    scale: 0.97;
+  }
+}
+
+/* What sends, at the end of a line. */
+.field:has(> .send:last-child) {
+  padding-right: 2px;
+}
+
+/* With no thumb to slide, the chosen one has the thumb's ground. */
+.seg > button[aria-checked="true"] {
+  background: var(--thumb);
+}
+
+/* An icon button says its name after half a second under the pointer, and at once on the keyboard's focus: under it, or
+   where there is room. A browser that can't place it shows none. */
+@supports (anchor-scope: --named) {
+  :is(.ib, .send)[aria-label] {
+    anchor-name: --named;
+    anchor-scope: --named;
+  }
+  :is(.ib, .send)[aria-label]::before {
+    content: attr(aria-label);
+    position: fixed;
+    z-index: 40;
+    position-anchor: --named;
+    position-area: block-end;
+    position-try-fallbacks: flip-block, block-end span-inline-start, block-end span-inline-end, block-start span-inline-start;
+    width: max-content;
+    max-width: 280px;
+    margin: 8px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: #171717;
+    color: #ffffff;
+    font: 400 12px/18px var(--font);
+    letter-spacing: -0.15px;
+    box-shadow: inset 0 0 0 1px #ffffff0d, 0 8px 18px #0f172a30;
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 80ms ease-out, visibility 80ms;
+  }
+  :is(.ib, .send)[aria-label]:is(:hover, :focus-visible)::before {
+    opacity: 1;
+    visibility: visible;
+    transition: opacity 150ms ease-out, visibility 150ms;
+  }
+  :is(.ib, .send)[aria-label]:hover:not(:focus-visible)::before {
+    transition-delay: 500ms;
+  }
+}
+@media (hover: none) {
+  :is(.ib, .send)[aria-label]::before {
+    display: none;
+  }
+}
+
+/* A panel is a sheet at the foot of a phone. */
+@media (max-width: 640px) {
+  .panel {
+    top: auto;
+    left: 8px;
+    width: auto;
+    max-height: 70dvh;
+    box-shadow: var(--shadow-float);
+    animation-name: panel-up;
+  }
+  .panel-body {
+    padding: 4px 16px 24px;
+  }
+  .panel-parts {
+    width: auto;
+  }
+}

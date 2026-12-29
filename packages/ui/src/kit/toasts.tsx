@@ -1,0 +1,157 @@
+// What went wrong, or is going on, and that the page is offline: the kit's toasts (Toasts), on their own so a page that
+// doesn't load the rest of the kit draws them too: Alto's shell (workers/dashboard/src/pages/dashboard.tsx). Their look is
+// toasts.css, in the kit's tokens that the shell has as well (shared.css --kit-*).
+import { useEffect, useRef, useState, type HTMLAttributes, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { cx } from "./cx";
+import { Icon } from "./icons";
+import { keep } from "./keep";
+
+/** Whether the page reaches its file (useStatewire's `connection`): offline, it says so, and Try again once it stopped. */
+export type Connection = { reconnect: () => void } & ({ degraded: false } | { degraded: true; status: "retrying" | "stopped"; message?: string });
+
+/** Its mark says what it is before its words do: `good` a green tick, `problem` a red one to read, `busy` a ring that turns. `detail`: a second, quieter line. `media`: a picture or a logo in place of the mark. `action`: the way on. Any toast goes with a swipe up, but one that is `busy` with an `action`: closing it would hide the action while the work goes on, so it stays till that is over, with no Dismiss. An action that `stays` leaves the toast there, whose label then says what came of it. */
+export type Toast = { id: number; text: string; good?: boolean; problem?: boolean; busy?: boolean; action?: { label: string; run: () => void; stays?: boolean }; detail?: string; media?: ReactNode };
+const stays = (t: Toast) => !!t.busy && !!t.action;
+/** A dialog as it opens: the shell's own, and the kit's (@ui-sdk), which is a popover that holds the page. What a button opens beside itself, a menu or a Pop, isn't one. */
+const DIALOG = 'dialog, [role="dialog"][aria-modal="true"], [role="alertdialog"]';
+/** No toasts, as one list: a new one at every render would read as a change each time. */
+const NONE: Toast[] = [];
+
+/** One toast, as `Toasts` draws it. On its own only in a picture of one. */
+export function ToastCard({ toast: t, offline, onClose, className, ...props }: { toast: Omit<Toast, "id">; offline?: boolean; onClose?: () => void } & HTMLAttributes<HTMLDivElement>) {
+  return (
+    <div className={cx("toast", t.problem && "is-problem", t.good && "is-good", className)} {...props}>
+      {t.media != null ? (
+        <span className="toast-media">{t.media}</span>
+      ) : t.busy ? (
+        <span className="spin" />
+      ) : (
+        (t.good || t.problem || offline) && (
+          <svg className="toast-mark" viewBox="0 0 20 20" aria-hidden>
+            <circle cx="10" cy="10" r={t.problem ? 8.5 : 10} />
+            <path d={t.good ? "M6 10.4 8.9 13.2 14 7.2" : offline ? "M6 10h8" : "M10 5.6v5.2M10 14v.1"} pathLength={1} />
+          </svg>
+        )
+      )}
+      <p className="toast-text">
+        <span>{t.text}</span>
+        {t.detail !== undefined && <span>{t.detail}</span>}
+      </p>
+      {t.action && (
+        <button
+          type="button"
+          className="toast-act"
+          onMouseDown={keep}
+          onClick={() => {
+            t.action!.run();
+            if (!t.action!.stays) onClose?.();
+          }}
+        >
+          {t.action.label}
+        </button>
+      )}
+      {onClose && (
+        <button type="button" className="toast-close" aria-label="Dismiss" title="Dismiss" onMouseDown={keep} onClick={onClose}>
+          <Icon name="close" size={12} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** What went wrong, or is going on, and that the page is offline: at the top, over every dialog, and over what is open as they come; a menu opened later is over them. `at`: the middle of what they are about, from the left; `top`: how far down (the kit's, under its bars, unless given). No `connection`: no offline toast (a page with no file). */
+export function Toasts({ connection, canEdit = true, toasts = NONE, at = "50%", top, onClose }: { connection?: Connection; canEdit?: boolean; toasts?: Toast[]; at?: number | string; top?: number | string; onClose?: (id: number) => void }) {
+  const stopped = !!connection?.degraded && connection.status === "stopped";
+  const node = useRef<HTMLDivElement>(null);
+  // A toast that is closed stays a moment, where it was, to fade out.
+  const [shown, setShown] = useState<(Toast & { leaving?: number })[]>(toasts);
+  const [was, setWas] = useState(toasts);
+  if (was !== toasts) {
+    setWas(toasts);
+    const now = new Map(toasts.map((t) => [t.id, t]));
+    const tops = new Map([...(node.current?.querySelectorAll<HTMLElement>("[data-id]") ?? [])].map((el) => [Number(el.dataset.id), el.offsetTop]));
+    const next = shown.flatMap((t) => (now.has(t.id) ? [now.get(t.id)!] : t.leaving !== undefined ? [t] : tops.has(t.id) ? [{ ...t, leaving: tops.get(t.id)! }] : []));
+    setShown([...next, ...toasts.filter((t) => !shown.some((s) => s.id === t.id))]);
+  }
+  const leaving = shown.some((t) => t.leaving !== undefined);
+  useEffect(() => {
+    if (!leaving) return;
+    const done = setTimeout(() => setShown((all) => all.filter((t) => t.leaving === undefined)), 150);
+    return () => clearTimeout(done);
+  }, [leaving]);
+  /** A swipe up takes a toast away: it follows the finger, and goes once it is far enough. */
+  const swipe = (id: number) => (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || (e.target as Element).closest("button")) return;
+    const el = e.currentTarget;
+    const from = e.clientY;
+    let up = 0;
+    el.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => {
+      up = Math.max(0, from - ev.clientY);
+      el.style.translate = `0 ${-up}px`;
+    };
+    const end = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", end);
+      el.removeEventListener("pointercancel", end);
+      el.style.translate = "";
+      if (up > 24) onClose?.(id);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", end);
+    el.addEventListener("pointercancel", end);
+  };
+  const any = !!connection?.degraded || shown.length > 0;
+  // Of what is in the browser's top layer the last shown is on top. A new one comes over what is open, and all of them over
+  // a dialog that opens. A menu, or another popup of a button, stays over them: the person has just asked for it, and once
+  // it closes they are there again.
+  const raise = () => {
+    node.current!.hidePopover();
+    node.current!.showPopover();
+  };
+  const seen = useRef(new Set<number>());
+  useEffect(() => {
+    const more = toasts.some((t) => !seen.current.has(t.id));
+    seen.current = new Set(toasts.map((t) => t.id));
+    if (more) raise();
+  }, [toasts]);
+  useEffect(() => void (any && raise()), [any, stopped]);
+  useEffect(() => {
+    if (!any) return;
+    const el = node.current!;
+    const opened = (e: Event) => void ((e as ToggleEvent).newState === "open" && (e.target as Element).matches(DIALOG) && raise());
+    document.addEventListener("toggle", opened, true);
+    return () => {
+      document.removeEventListener("toggle", opened, true);
+      el.hidePopover();
+    };
+  }, [any]);
+  return (
+    <div ref={node} className="toasts" role="status" popover="manual" style={{ left: at, ...(top !== undefined && { top }) }}>
+      {connection?.degraded && (
+        <ToastCard
+          offline={stopped}
+          toast={{
+            busy: !stopped,
+            text: stopped ? "Disconnected" : "Offline",
+            detail: stopped ? "Changes aren't saved" : canEdit ? "Keep this tab open so changes save" : "Connecting again",
+            action: stopped ? { label: "Try again", run: () => connection.reconnect() } : undefined,
+          }}
+        />
+      )}
+      {shown.map((t) => (
+        <ToastCard
+          key={t.id}
+          toast={t}
+          data-id={t.id}
+          data-leaving={t.leaving !== undefined || undefined}
+          inert={t.leaving !== undefined}
+          style={t.leaving !== undefined ? { top: t.leaving } : undefined}
+          onPointerDown={stays(t) ? undefined : swipe(t.id)}
+          role={t.problem && t.leaving === undefined ? "alert" : undefined}
+          onClose={stays(t) ? undefined : () => onClose?.(t.id)}
+        />
+      ))}
+    </div>
+  );
+}

@@ -1,4 +1,4 @@
-// What the model is asked, and how its answer is read (format.ts asks appOS's AI with it).
+// What the model is asked, and how its answer is read (format.ts asks Alto's AI with it).
 import type { Kind } from "../backend/src/host.ts";
 
 /** What a dump is and how to read one, whatever is made of it. */
@@ -107,10 +107,19 @@ export type EvaluationPart = (typeof EVALUATION_PARTS)[number];
 export type Evaluation = {
   summary: string;
   thoughts: { thought: string; take: string }[];
-  /** A candidate, and after " — " what speaks for or against it. */
+  /** A candidate, and after OPTION_SEP what speaks for or against it. */
   options: string[];
   questions: { question: string; guess: string }[];
 };
+
+/** Between an option's name and its note, as outputs keep it. Copied as "name: note". */
+export const OPTION_SEP = " \u2014 ";
+
+/** An option's name, and its note ("" when it has none). */
+export function optionParts(option: string): { name: string; note: string } {
+  const at = option.indexOf(OPTION_SEP);
+  return at < 0 ? { name: option, note: "" } : { name: option.slice(0, at), note: option.slice(at + OPTION_SEP.length) };
+}
 
 /** An evaluation as an output's items. */
 export function evaluationItems(e: Evaluation): string[] {
@@ -150,7 +159,13 @@ const rows = (v: unknown) => (Array.isArray(v) ? v.filter((r): r is Record<strin
 
 /** The model's answer, checked: text only, and never empty. */
 export function read(kind: Kind, answer: string): { title: string; items: string[] } {
-  const got = JSON.parse(answer) as { title?: unknown; items?: unknown; notes?: unknown; summary?: unknown; thoughts?: unknown; options?: unknown; questions?: unknown };
+  let got: { title?: unknown; items?: unknown; notes?: unknown; summary?: unknown; thoughts?: unknown; options?: unknown; questions?: unknown };
+  try {
+    got = JSON.parse(answer) as typeof got;
+  } catch {
+    // The answer follows its schema, so JSON that doesn't parse stopped short (an output or spend limit).
+    throw new Error("The AI's answer was cut off. Try again, or shorten the dump.");
+  }
   let items: string[];
   if (kind === "stickies") {
     const typed = rows(got.notes)
@@ -168,7 +183,7 @@ export function read(kind: Kind, answer: string): { title: string; items: string
       thoughts,
       options: rows(got.options)
         .filter((o) => text(o.name))
-        .map((o) => (text(o.note) ? `${text(o.name)} — ${text(o.note)}` : text(o.name))),
+        .map((o) => (text(o.note) ? `${text(o.name)}${OPTION_SEP}${text(o.note)}` : text(o.name))),
       questions: rows(got.questions)
         .map((q) => ({ question: text(q.question), guess: text(q.guess) }))
         .filter((q) => q.question),

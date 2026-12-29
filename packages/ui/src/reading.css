@@ -1,0 +1,14 @@
+/* A text that something else soon takes the place of (a long one's source, while it is read): not seen where that is at once. */
+@keyframes shown-late {
+  from {
+    visibility: hidden;
+  }
+}
+.shown-late {
+  /* It moves nothing, so it stays for who asked for less motion (kit.css). */
+  animation: shown-late 0.3s step-end !important;
+}
+/* A text with a word of thousands of letters (markdown-limits.ts). */
+.unkerned {
+  font-kerning: none;
+}

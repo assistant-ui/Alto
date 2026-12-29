@@ -1,0 +1,23 @@
+{
+  "name": "board-channel",
+  "version": "0.1.0",
+  "description": "A trial: the attached boards' events pushed into this session through a Claude Code channel (alto agent --channels loads it beside the alto plugin)",
+  "author": {
+    "name": "Alto"
+  },
+  "repository": "https://github.com/assistant-ui/alto",
+  "mcpServers": {
+    "board": {
+      "command": "alto",
+      "args": [
+        "channel"
+      ]
+    }
+  },
+  "channels": [
+    {
+      "server": "board",
+      "displayName": "Board"
+    }
+  ]
+}

@@ -1,7 +1,12 @@
 # AI in an app
 
-The app opens a session with `appos.LanguageModel.create()`, the browser's Prompt API shape, and reads the answer as it streams from `session.promptStreaming(prompt)`. It never names a provider or holds a key: the shell running it serves the call. Inside appOS that is the person's own AI settings; embedded, it is the host page.
+Wire an app to an AI service without a provider key. Replace the sample question and watch the site repeat your words. The [echo model](host/src/echo-model.ts) runs in the site’s page, so this example is free to try.
 
-- The host serves the `ai` capability with `services={{ ai }}`. An `AiService` is a function from one call to a stream of AI SDK stream parts, so it can be a backend (next example), a model in the page, or a fake. This one is [a stand-in model](host/src/echo-model.ts) that echoes the prompt, so the example runs without a key.
-- `permissions={{ ai: "granted" }}` lets the app use it without asking the visitor.
-- A failed call rejects with a stable `code` the app can act on.
+[The app](app/main.tsx) creates an `alto.LanguageModel` session, reads `promptStreaming()` and destroys the session when it finishes. The site supplies `services={{ ai: echoModel }}` and grants the app permission.
+
+## Try it
+
+1. Replace the text in **Prompt** with **Postcards** and press **Ask**. The reply should be **You said: “Postcards”**.
+2. In `host/src/echo-model.ts`, change the greeting. Repeat the question. The app’s code stays the same.
+
+Each click starts a new session. To see how a real service differs, [move the model to your backend](#/ai-gateway). To ask the visitor first, try the [built-in dialog](#/permission-dialog).

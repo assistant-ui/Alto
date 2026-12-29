@@ -1,0 +1,25 @@
+/* A hairline. */
+.separator {
+  flex: none;
+  width: 100%;
+  height: 1px;
+  background: var(--line-2);
+}
+.separator[data-orientation="vertical"] {
+  align-self: stretch;
+  width: 1px;
+  height: auto;
+  min-height: 1em;
+}
+.separator-named {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 16px;
+}
+.separator-named > .separator {
+  flex: 1;
+}

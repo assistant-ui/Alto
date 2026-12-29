@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { type EmbedError, type EmbeddedApp } from "@assistant-ui/appos-host";
-import { AppOSApp, type AppOSAppProps } from "@assistant-ui/appos-host/react";
+import { type EmbedError, type EmbeddedApp } from "@alto-os/shell";
+import { AltoApp, type AltoAppProps } from "@alto-os/shell/react";
 
 const SOURCES = [
   { label: "Sunrise", src: "/apps/frame.wbn" },
@@ -8,8 +8,8 @@ const SOURCES = [
 ];
 
 // One frame for every app on your site: the app's name and icon in your own header, and your own words for what
-// went wrong. It takes everything <AppOSApp> takes and passes it on.
-function AppFrame({ onVerified, onError, style, ...props }: AppOSAppProps) {
+// went wrong. It takes everything <AltoApp> takes and passes it on.
+function AppFrame({ onVerified, onError, style, ...props }: AltoAppProps) {
   const [app, setApp] = useState<EmbeddedApp>();
   const [error, setError] = useState<EmbedError>();
   return (
@@ -19,7 +19,7 @@ function AppFrame({ onVerified, onError, style, ...props }: AppOSAppProps) {
         <strong>{app?.name ?? (error ? "Can't open this app" : "Opening…")}</strong>
         {error && <span className="error">{error.code === "not-a-bundle" ? "That file isn't an app." : error.message}</span>}
       </div>
-      <AppOSApp
+      <AltoApp
         {...props}
         onVerified={(verified) => {
           setApp(verified);

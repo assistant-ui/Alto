@@ -7,7 +7,7 @@ export async function loggedAlarm(className: string, run: () => Promise<void>): 
   try {
     await run();
   } catch (e) {
-    console.log(JSON.stringify({ src: "appos-cloud", event: "alarm-error", class: className, message: e instanceof Error ? (e.stack ?? e.message) : String(e) }));
+    console.log(JSON.stringify({ src: "alto-cloud", event: "alarm-error", class: className, message: e instanceof Error ? (e.stack ?? e.message) : String(e) }));
     throw e;
   }
 }

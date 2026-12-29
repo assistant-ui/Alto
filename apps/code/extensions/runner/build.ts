@@ -257,7 +257,7 @@ export async function runBuild(workspace: Workspace, log: (text: string) => void
   // as a source for the hash and Tailwind's classes too.
   const earlier = await readAll(listed.filter((path) => !isDependency(path) && isOutput(path) && !isWritten(path)), new Map());
   // Besides the sources and the dependencies' manifests, the output changes with this runner (its flags, the shim),
-  // esbuild and Tailwind: an appOS update rebuilds. The key can't be a workspace path.
+  // esbuild and Tailwind: an Alto update rebuilds. The key can't be a workspace path.
   const runner = encoder.encode([runnerSource, shimSource, esbuild.version, ...Object.values(TAILWIND)].join("\0"));
   const hashed = await readAll(listed.filter((path) => isDependency(path) && isManifest(path)), new Map([...sources, ...earlier, ["\0runner", runner]]));
   const hash = await seedHash(hashed);

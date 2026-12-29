@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { loadBundle } from "@assistant-ui/appos-host";
-import { AppOSApp } from "@assistant-ui/appos-host/react";
+import { loadBundle } from "@alto-os/shell";
+import { AltoApp } from "@alto-os/shell/react";
 
 const SRC = "/apps/inspect.wbn";
 
@@ -21,7 +21,7 @@ export default function Host() {
     return () => abort.abort();
   }, []);
 
-  if (running) return <AppOSApp src={SRC} style={{ flex: 1 }} />;
+  if (running) return <AltoApp src={SRC} style={{ flex: 1 }} />;
   if (error) return <p className="panel error">{error}</p>;
   if (!bundle) return <p className="panel muted">Checking the bundle…</p>;
   return (

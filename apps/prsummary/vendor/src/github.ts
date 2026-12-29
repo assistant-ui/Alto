@@ -43,7 +43,7 @@ function client(token: string, signal?: AbortSignal) {
     "x-github-api-version": "2022-11-28",
   };
   async function get<T>(path: string, accept?: string): Promise<T> {
-    // Calls through appOS can finish after Stop. Don't start another page or batch with their result.
+    // Calls through Alto can finish after Stop. Don't start another page or batch with their result.
     signal?.throwIfAborted();
     const res = await fetch(path.startsWith("http") ? path : API + path, { signal, headers: accept ? { ...headers, accept } : headers });
     if (!res.ok) {

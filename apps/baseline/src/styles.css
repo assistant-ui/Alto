@@ -1,2 +1,196 @@
-/* The look is appOS's (packages/appos-ui): nomOS's and the Board's tokens, type and components. */
-@import "appos-ui/styles.css";
+/* The look is the kit's (alto-ui/kit.css, .claude/skills/alto-app/design.md). Below is only Baseline's own. */
+@import "alto-ui/kit.css";
+
+.pill > img {
+  width: 18px;
+  height: 18px;
+}
+
+/* The notes on the ground, clear of the bar and of what adds one; what scrolls fades out under both. */
+.page {
+  position: relative;
+  height: 100dvh;
+}
+.wall {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 248px), 1fr));
+  grid-auto-rows: max-content;
+  align-content: start;
+  gap: 12px;
+  height: 100%;
+  margin: 0;
+  padding: 64px max(16px, 50% - 528px) 120px;
+  overflow-y: auto;
+  -webkit-mask-image: linear-gradient(transparent 16px, #000 56px calc(100% - 104px), transparent calc(100% - 40px));
+  mask-image: linear-gradient(transparent 16px, #000 56px calc(100% - 104px), transparent calc(100% - 40px));
+}
+
+/* A note: its words, as high as they are up to a point, and under them when it was written and Remove. */
+.note {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 148px;
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  list-style: none;
+  transition: opacity 200ms var(--ease), scale 200ms var(--ease);
+}
+@starting-style {
+  .note {
+    opacity: 0;
+    scale: 0.96;
+  }
+}
+@media (max-width: 720px) {
+  .note {
+    min-height: 0;
+  }
+}
+/* Its picture, little, to the card's edges. */
+.note-picture {
+  position: relative;
+  height: 128px;
+  margin: 6px 6px 0;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--track);
+}
+.note-picture > :is(img, div) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: opacity 200ms var(--ease);
+}
+@starting-style {
+  .note-picture > :is(img, div) {
+    opacity: 0;
+  }
+}
+.note > .note-picture > .ib:not(.is-danger) {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.note > textarea::placeholder {
+  color: var(--ink-3);
+}
+.note > textarea {
+  flex: 1;
+  width: 100%;
+  /* Six lines and a half, so that it shows there is more. All of it, nearly, while it is written. */
+  max-height: 163px;
+  padding: 16px 18px 4px;
+  font-size: 15px;
+  line-height: 22px;
+  resize: none;
+  field-sizing: content;
+}
+.note > textarea:focus {
+  max-height: 384px;
+}
+.note > footer {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 8px 4px 18px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.note > footer > .by {
+  display: grid;
+  color: var(--ink);
+}
+.note > footer > span:last-child:not(.by) {
+  display: flex;
+  margin-inline-start: auto;
+}
+.note .ib:not(.is-danger) {
+  color: var(--ink-3);
+}
+@media (hover: hover) {
+  .note:not(:hover, :focus-within, [data-held], :has([data-open])) .ib {
+    opacity: 0;
+  }
+}
+/* Its handle, and the note in hand, over the others. */
+.note .handle {
+  cursor: grab;
+  touch-action: none;
+}
+.note[data-held] {
+  z-index: 1;
+  box-shadow: var(--shadow-menu);
+}
+:root:has(.note[data-held]) * {
+  cursor: grabbing;
+}
+:root:has(.note[data-held]) .tip {
+  visibility: hidden;
+}
+/* Under the wallpapers, a picture of one's own, a hairline over it. */
+.upload {
+  margin: 0 10px;
+  padding: 5px 0 6px;
+  border-top: 1px solid var(--line);
+}
+/* An iPhone enlarges the page around a field with smaller words. */
+@media (pointer: coarse) {
+  .note > textarea {
+    font-size: 16px;
+  }
+}
+.note.is-waiting {
+  gap: 12px;
+  padding: 20px 18px;
+}
+
+/* What adds one: in the middle of an empty file, and at the foot once there are notes. */
+.add {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  display: grid;
+  gap: 20px;
+  width: min(100% - 32px, 520px);
+  translate: -50%;
+  transition: bottom 400ms var(--ease);
+}
+.add[data-empty] {
+  bottom: 50%;
+}
+.add > h2 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 400;
+  line-height: 32px;
+  letter-spacing: -0.02em;
+  text-align: center;
+}
+
+/* Ask Alto (alto-ui/ask-alto.css): level with what adds a note, and the notes make room for it once it is open. */
+body .chat-bubble {
+  bottom: 24px;
+}
+@media (min-width: 721px) {
+  body:has(.chat) .page {
+    width: calc(100% - 380px);
+  }
+}
+@media (max-width: 720px) {
+  .add:not([data-empty]) {
+    left: 16px;
+    width: calc(100% - 76px);
+    translate: none;
+  }
+}

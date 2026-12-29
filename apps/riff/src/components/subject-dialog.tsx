@@ -1,6 +1,6 @@
 import type { Subject } from "@shared/protocol";
 import { PointText } from "@/components/timeline/point-text";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "appos-ui";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "alto-ui";
 import { formatOffset } from "@/lib/format";
 import type { TimelineBlock, TranscriptTarget } from "@/lib/timeline";
 import { cn } from "@/lib/utils";

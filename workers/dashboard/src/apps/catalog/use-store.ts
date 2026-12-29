@@ -1,0 +1,63 @@
+import { useEffect, useMemo, useState } from "react";
+import { copyOf } from "../../../app-moves";
+import type { InShell } from "../../../explore/explore";
+import type { App } from "../../../explore/app-details";
+import { listApps, onAppsChanged } from "../records/store";
+import type { AppSummary } from "../records/model";
+import { mine as added } from "../../lib/brought";
+import { loadCatalog, loadUnpublished, storeApp, type CatalogApp } from "./catalog";
+import { useAccount } from "../../account/session";
+import { addedByPerson } from "../../lib/first-open";
+import { failed } from "../../lib/say";
+import { useRemovals } from "../../lib/remove-app";
+import { rowsBeside } from "./store-lists";
+import type { useAdding } from "./use-adding";
+import { useOpenApp } from "../../files/opening/use-open-app";
+
+/**
+ * The store behind the page's list, signed in: an app's + adds it to the person's apps, right there, and says so; one that
+ * is here has a menu (explore-menu.tsx). Undefined for a guest, whose + goes to Home or to sign-in as on the landing page.
+ * `add`: useAdding's, which the page shares with a guest's +. The page's own list is everyone's. What only the team sees is among it for whoever may read it, marked (apps/catalog/store-lists.ts).
+ */
+export function useStore(add: ReturnType<typeof useAdding>["add"]): (NonNullable<InShell["store"]> & { /** The person's own copy of it. */ copy: (app: App) => AppSummary | undefined }) | undefined {
+  const signedIn = useAccount().status === "signed-in";
+  const { launch } = useOpenApp(failed);
+  const [catalog, setCatalog] = useState<CatalogApp[]>();
+  const [unpublished, setUnpublished] = useState<CatalogApp[]>([]);
+  const [all, setMine] = useState<AppSummary[]>([]);
+  const { removing } = useRemovals();
+  const mine = useMemo(() => all.filter((a) => !removing.has(a.id)), [all, removing]);
+  useEffect(() => {
+    if (!signedIn) return;
+    let stale = false;
+    // Neither is told of here: a + that needs the catalog reads it again, and says why it can't.
+    void loadCatalog().then((list) => !stale && setCatalog(list), () => {});
+    void loadUnpublished().then((list) => !stale && setUnpublished(list), () => {});
+    const read = () => void listApps().then((list) => !stale && setMine(added(list)), () => {});
+    read();
+    const off = onAppsChanged(read);
+    return () => {
+      stale = true;
+      off();
+      setCatalog(undefined);
+      setUnpublished([]);
+    };
+  }, [signedIn]);
+  const more = useMemo(() => rowsBeside(catalog ?? [], unpublished, mine), [catalog, unpublished, mine]);
+  if (!signedIn) return undefined;
+  const entry = (list: CatalogApp[], did: string) => [...list, ...unpublished].find((c) => c.id === did);
+  const install = async ({ did, name }: App) => {
+    const c = entry(catalog ?? (await loadCatalog()), did);
+    if (!c) throw new Error(`${name} isn't open to your account yet.`);
+    // Theirs from now on, also when a link had brought it here.
+    await addedByPerson((await storeApp(c)).id);
+  };
+  return {
+    more,
+    catalog: catalog && "/apps/catalog.json",
+    copy: ({ did }) => copyOf(mine, did),
+    has: ({ did }) => !!copyOf(mine, did),
+    add: (app) => void add(app, () => install(app)),
+    open: ({ did }) => void launch(copyOf(mine, did)!.id),
+  };
+}

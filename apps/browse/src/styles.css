@@ -1,0 +1,1091 @@
+/* The look is the kit's (alto-ui/kit.css, .claude/skills/alto-app/design.md). What an app's info is drawn with is shared with Alto (alto-ui/app-info.css). Below is only Browse's own. */
+@import "alto-ui/kit.css";
+@import "alto-ui/app-info.css";
+
+/* The page is a column in the middle, as wide as Explore's and spaced as it is (workers/dashboard/explore/explore.css .ex-explore). What scrolls goes to the page's edges, so the room beside the column is padding: --beside. */
+.panels-main {
+  --beside: max(0px, (100% - 1008px) / 2);
+}
+/* The page's head: its name and a line about it, as Explore has them, and the kit's pills across from the name. */
+.panels-main > .panels-head {
+  height: auto;
+  padding: 48px calc(24px + var(--beside)) 32px;
+}
+.page-head {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+}
+.page-head > h1 {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 22px;
+  font-weight: 450;
+  letter-spacing: -0.02em;
+  line-height: 33px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.page-head > p {
+  flex: 0 0 100%;
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 20px;
+}
+.page-head > p > button {
+  color: inherit;
+  font: inherit;
+}
+.page-head > p > button:is(:hover, :focus-visible) {
+  color: var(--ink);
+}
+/* Search, the Filter menu, then New: across from the name, and on a short bar a row of their own under it, where Search takes what is left. */
+.panels-main > .panels-head {
+  container: head / inline-size;
+}
+.page-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.page-head > p {
+  order: 1;
+}
+.page-head > .kind-tabs {
+  order: 2;
+}
+.search {
+  gap: 6px;
+  width: 240px;
+  min-width: 0;
+  padding-inline: 10px 3px;
+}
+.search > svg {
+  flex: none;
+  color: var(--ink-3);
+}
+.search > input {
+  flex: 1;
+  min-width: 0;
+}
+.search > input::placeholder {
+  color: var(--ink-3);
+}
+@container head (width < 560px) {
+  .page-tools {
+    order: 1;
+    flex: 0 0 100%;
+    margin-top: 12px;
+  }
+  .search {
+    flex: 1;
+    width: auto;
+  }
+}
+/* An iPhone enlarges the page around a field with smaller words. */
+@media (pointer: coarse) {
+  .search {
+    font-size: 16px;
+  }
+}
+
+/* An item's menu button, and a gallery's Open. */
+.more-wait {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+}
+.gallery-stage > .button-wait {
+  flex: none;
+  margin-top: 12px;
+}
+.columns-wait {
+  display: flex;
+  height: 100%;
+}
+.skeleton-reveal-was > :is(.gallery, .info) {
+  height: 100%;
+}
+
+/* The pane fills what the bar and the path leave. What it shows and its skeleton share that room. */
+.pane-frame,
+.pane-frame > .skeleton-reveal,
+.pane-frame .skeleton-reveal-now,
+.columns {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  min-height: 0;
+}
+.pane-frame {
+  flex: 1;
+  container-type: inline-size;
+}
+.pane-frame .skeleton-reveal-was {
+  overflow: hidden;
+}
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.pane-scroll,
+.columns {
+  flex: 1;
+}
+/* One thing: gray under the pointer and the keyboard, the selected one on the pick ground. */
+.tile,
+.item,
+.row,
+.column-row,
+.thumb {
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: background-color 80ms ease-out;
+}
+:is(.tile, .item, .row, .column-row, .thumb):is(:hover, :focus-visible),
+:is(.column-row, .thumb)[data-open] {
+  background: var(--hover);
+}
+:is(.tile, .item, .row, .column-row, .thumb)[aria-selected="true"] {
+  background: var(--pick);
+}
+/* The band of a drag that selects, as Home's. */
+.marquee {
+  position: fixed;
+  z-index: 5;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--blue) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 55%, transparent);
+  pointer-events: none;
+}
+/* What a dragged file would go into has the outline of what is selected. */
+:is(.tile, .item, .row, .column-row, .thumb, .column, .path-crumb > *)[data-over] {
+  box-shadow: inset 0 0 0 1.5px var(--navy);
+}
+/* The whole page is no one thing to outline: its ground takes the hover tone. */
+.pane[data-over] {
+  border-radius: 16px;
+  background: var(--hover);
+}
+
+/* A group: its days or its kind, then its things. As far in as a row's words, with room over every group but the first. */
+.group > p {
+  padding: 6px 10px;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 16px;
+}
+.group + .group > p {
+  padding-top: 18px;
+}
+
+/* On gray it is the page's own color, or it would be gone. */
+:is(.tile, .item, .row, .column-row, .thumb):is(:hover, :focus-visible, [data-open]):not([aria-selected="true"]) .is-plate {
+  background: var(--surface);
+}
+.shared-mark {
+  color: var(--ink-3);
+}
+.shared-mark {
+  flex: none;
+}
+.shared-mark.is-link {
+  color: var(--tint-ink);
+}
+
+/* Icons */
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  align-content: start;
+  gap: 2px;
+  padding: 0 calc(14px + var(--beside)) 24px;
+}
+/* Its things are in the tiles' own columns. */
+.tiles > .group {
+  display: contents;
+}
+.tiles > .group > p {
+  grid-column: 1 / -1;
+}
+.tile[role="option"]:nth-child(n + 41) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 96px;
+}
+.tile {
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 12px 6px 10px;
+  border-radius: 12px;
+  text-align: center;
+}
+.tile-name {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* The Default view's tabs, under the page's name: their words start where it does. */
+.kind-tabs {
+  flex: 0 0 100%;
+  min-width: 0;
+  margin-top: 16px;
+}
+.kind-row {
+  display: flex;
+  gap: 4px;
+  width: max-content;
+}
+.kind-row > * {
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  color: var(--ink-2);
+  font-size: 14px;
+  transition:
+    background-color 80ms ease-out,
+    color 80ms ease-out;
+}
+.kind-row > button:is(:hover, :focus-visible) {
+  color: var(--ink);
+}
+.kind-row > button:focus-visible,
+.kind-row > [aria-checked="true"] {
+  background: var(--track);
+  color: var(--ink);
+}
+
+/* Over what is in Trash, when some of it couldn't be read. */
+.pane-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 0 calc(24px + var(--beside)) 16px;
+  color: var(--ink-2);
+}
+
+/* The Default view: a file's card is an app's start page's (workers/dashboard/src/apps/start/start-pane.tsx). Alto has the file behind this page, on this page's own color, so the page is clear once one is there. */
+body:has(.big-sheet[data-shown]),
+:is(.panels, .panels-main):has(.big-sheet[data-shown]) {
+  background: none;
+}
+.tiles.cards {
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 24px 16px;
+  padding: 0 calc(24px + var(--beside)) 32px;
+}
+.cards > .group > p {
+  padding: 0;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  margin-bottom: -12px;
+}
+.cards > .group + .group > p {
+  padding-top: 8px;
+}
+.cards > .group > .tile[role="option"]:nth-child(n + 41) {
+  contain-intrinsic-block-size: auto 200px;
+}
+.tile.big {
+  gap: 2px;
+  padding: 0;
+  border-radius: 22px;
+}
+.tile.big:is(:hover, :focus-visible, [aria-selected="true"]) {
+  background: none;
+}
+.big-ground {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 7 / 5;
+  margin-bottom: 8px;
+  overflow: hidden;
+  border-radius: 22px;
+  background: var(--track);
+}
+.big-ground:has(> [data-shown]) {
+  background: none;
+}
+/* The hover and pick tones, over the file, and a thin edge. */
+.big-ground::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition: background-color 150ms ease-out;
+  pointer-events: none;
+}
+.big:is(:hover, :focus-visible, :focus-within) > .big-ground::after {
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+}
+.big[aria-selected="true"] > .big-ground::after {
+  background: color-mix(in srgb, var(--blue) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 30%, transparent);
+}
+/* A letter's plate is the ground's own gray. */
+.big-ground > .is-plate {
+  background: var(--surface);
+}
+.big-sheet {
+  position: absolute;
+  inset: 0;
+}
+.big-sheet > .skeleton-reveal {
+  height: 100%;
+}
+.big-sheet .skeleton-reveal-now {
+  display: grid;
+  place-items: center;
+}
+/* The file itself, which Alto has behind this, rounded as the card is. */
+.big-live,
+.big-live > .preview-live {
+  position: absolute;
+  inset: 0;
+}
+/* Pin and More. */
+.big-tools {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 1;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 150ms ease-out;
+}
+.big:is(:hover, :focus-within) > .big-ground > .big-tools,
+.big-tools:has([data-open]) {
+  opacity: 1;
+}
+@media (hover: none) {
+  .big-tools {
+    opacity: 1;
+  }
+}
+.big-tools .ib {
+  background: var(--surface);
+}
+.big-name {
+  max-width: 100%;
+  padding: 0 4px;
+  overflow: hidden;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.big-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-height: 16px;
+  padding: 0 4px;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 16px;
+}
+.big-line svg {
+  display: block;
+}
+.big-line > span:last-child:not([role]) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (width < 560px) {
+  .tiles.cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 12px;
+  }
+  /* The rows are closer here; the headings keep their room. */
+  .cards > .group > p {
+    margin-bottom: -4px;
+  }
+  .cards > .group + .group > p {
+    padding-top: 16px;
+  }
+}
+
+/* Where a found thing is, under a name another one has too: all of it, as its end is what differs. */
+.tile-where {
+  max-width: 100%;
+  margin-top: -4px;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+:is(.item, .row)[data-namesake] :is(.item-line, .row-meta, .row-cell[data-column="what"]) {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.column-row:has(small) {
+  height: auto;
+  padding-block: 6px;
+}
+.column-row small {
+  display: block;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* The break before a name's ending is for where names wrap: on one line, a browser would take it all the same. */
+wbr {
+  display: none;
+}
+:is(.tile-name, .gallery-stage > h3, .info-head h3) > wbr {
+  display: inline;
+}
+
+/* Who a thing is by and where it is: both are said in full, the place on a line of its own where they don't fit one. */
+.info-head > div > p.info-on {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.info-on > span {
+  display: inline-block;
+  max-width: 100%;
+}
+
+/* A list: a thing's picture, its name over a line about it, and its menu, two beside each other where there is room. */
+.list,
+.cards-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: 8px 32px;
+}
+/* The apps among the Default view's cards: their icons start where the cards do. */
+.cards-list {
+  grid-column: 1 / -1;
+  margin: -8px;
+}
+/* And its folders: icons alone, as many beside each other as fit. */
+.cards-icons {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 2px;
+  margin: -8px -10px;
+}
+.list {
+  padding: 0 calc(16px + var(--beside)) 24px;
+}
+.list > .group {
+  display: contents;
+}
+.list > .group > p {
+  grid-column: 1 / -1;
+  padding: 0 8px 8px;
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 22px;
+}
+.list > .group + .group > p {
+  padding-top: 28px;
+}
+.item[role="option"]:nth-child(n + 41) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 56px;
+}
+.item {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 56px;
+  padding: 8px;
+  border-radius: 14px;
+}
+.item .row-title {
+  font-size: 14px;
+  line-height: 20px;
+}
+.item-line {
+  overflow: hidden;
+  color: var(--ink-2);
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@container (max-width: 600px) {
+  .list,
+  .cards-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* A table: a checkbox, a name, what it is, how large and when it was opened, then its menu. The tracks are set where the columns are (useColumns). Past its room it scrolls sideways, and its head, the names and the menus stay. */
+.rows {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin-inline: calc(6px + var(--beside));
+  overflow: hidden;
+}
+/* What scrolls goes under the head, so only the foot fades. */
+.rows > .pane-scroll {
+  overflow: auto;
+  scroll-padding-top: 36px;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--after, 0px)), transparent);
+}
+.rows > .pane-scroll > div,
+.rows > :is(.rows-head, .rows-body) {
+  min-width: var(--least);
+}
+.rows-head,
+.row {
+  display: grid;
+  grid-template-columns: var(--cols);
+  align-items: center;
+  gap: 12px;
+}
+.row-start {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  height: 100%;
+  padding-left: 10px;
+}
+.row-end {
+  display: grid;
+  align-items: center;
+  height: 100%;
+}
+/* With columns past an edge, the row's end there is drawn over them, and they fade out as they go under it. */
+.row-start {
+  position: sticky;
+  left: 8px;
+  z-index: 2;
+}
+.row-end {
+  position: sticky;
+  right: 8px;
+  z-index: 2;
+}
+[data-before] > div > * .row-start::before,
+[data-before] > div > * .row-start::after,
+[data-after] > div > * .row-end::before,
+[data-after] > div > * .row-end::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--surface);
+}
+[data-before] > div > * .row-start::before {
+  left: -8px;
+}
+[data-after] > div > * .row-end::before {
+  right: -8px;
+}
+[data-before] > div > * .row-start::after {
+  right: -20px;
+  border-radius: 12px 0 0 12px;
+  background: var(--under);
+  mask-image: linear-gradient(to left, transparent, #000 20px);
+  pointer-events: none;
+}
+[data-after] > div > * .row-end::after {
+  left: -20px;
+  border-radius: 0 12px 12px 0;
+  background: var(--under);
+  mask-image: linear-gradient(to right, transparent, #000 20px);
+  pointer-events: none;
+}
+/* A row is as high as a sidebar's, in a table and in the columns. */
+.row,
+.column-row {
+  height: 32px;
+  border-radius: 12px;
+}
+:is(.row, .column-row) + :is(.row, .column-row) {
+  margin-top: 2px;
+}
+.rows-head {
+  --under: var(--surface);
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  flex: none;
+  height: 32px;
+  margin: 0 8px;
+  background: var(--surface);
+  box-shadow: inset 0 -1px var(--line);
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 16px;
+}
+.rows-head :is(.row-start, .row-end)::before {
+  box-shadow: inset 0 -1px var(--line);
+}
+.rows-head :is(.row-start, .row-end)::after {
+  height: calc(100% - 1px);
+  border-radius: 0;
+}
+/* A column's name opens its menu: gray under the pointer, its words in line with what is under them. */
+.head-btn {
+  display: flex;
+  align-items: center;
+  justify-self: start;
+  gap: 4px;
+  max-width: 100%;
+  height: 24px;
+  margin-left: -6px;
+  padding: 0 6px;
+  border-radius: 8px;
+  color: inherit;
+  transition: background-color 80ms ease-out;
+}
+.head-btn > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.head-btn:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.rows-body {
+  padding: 4px 8px 24px;
+}
+.row-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.row-words {
+  display: grid;
+  min-width: 0;
+}
+.row-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.row-title > span:first-child,
+.row-meta,
+.row-cell {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row-meta,
+.row-cell {
+  color: var(--ink-2);
+}
+.row-cell {
+  font-variant-numeric: tabular-nums;
+}
+.row-cell .skeleton-reveal-now {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* The name of one pointed at comes up over the row. */
+.row-cell:is([data-column="people"], [data-column="tools"], [data-column="events"], [data-column="permissions"], [data-column="connections"], [data-column="dependencies"]),
+.row-cell:is([data-column="tools"], [data-column="events"], [data-column="permissions"], [data-column="connections"], [data-column="dependencies"]) .skeleton-reveal-now {
+  overflow: visible;
+}
+/* The faces stay under the names and the menus the row scrolls under, and the one pointed at is over the rows beside it. */
+.row-cell {
+  position: relative;
+  isolation: isolate;
+}
+.row-cell:has([data-over]) {
+  z-index: 1;
+}
+.by-link {
+  display: inline-flex;
+  vertical-align: top;
+  align-items: center;
+  gap: 4px;
+}
+/* What an app is built with, or connects to: marks, not faces, so each stands on the page's own ground inside a fine edge. */
+.things {
+  display: inline-flex;
+  vertical-align: top;
+}
+.no-things {
+  color: var(--ink-3);
+}
+.things .avatar-group > span > .avatar {
+  background: var(--surface);
+  color: var(--ink);
+}
+.things .avatar-group > span > .avatar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.by-link svg {
+  color: var(--tint-ink);
+}
+.row-meta {
+  display: none;
+  font-size: 12px;
+  line-height: 16px;
+}
+/* Who a shared file is shared with, ringed in its row's ground. The first ones have only the head or the bar over them: a name goes under. */
+.item,
+.row {
+  --under: var(--surface);
+}
+:is(.item, .row):is(:hover, :focus-visible) {
+  --under: color-mix(in srgb, var(--surface), var(--ink) 6%);
+}
+.item[aria-selected="true"],
+.row[aria-selected="true"] {
+  --under: var(--pick);
+}
+.shared-with {
+  display: inline-flex;
+  flex: none;
+  vertical-align: top;
+}
+.item .avatar-group,
+.row .avatar-group {
+  flex: none;
+  padding: 0;
+}
+.item:nth-child(-n + 2) .avatar-group-name,
+.row:first-child .avatar-group-name {
+  top: calc(100% + 6px);
+  bottom: auto;
+}
+/* With no room for columns, what they said is a line under the name. */
+.rows[data-line] .row {
+  height: 48px;
+}
+/* A row grows for all of where a found namesake is. */
+.rows .row[data-namesake] {
+  height: auto;
+  min-height: 32px;
+}
+/* The room is in what grows it, so the row's ends stay as tall as it, over the columns under them. */
+.rows .row[data-namesake] > :not(.row-end) {
+  padding-block: 6px;
+}
+.rows[data-line] .row-meta {
+  display: block;
+}
+
+/* Columns: each a folder deeper, a hairline between them. */
+.columns,
+.columns-wait {
+  margin-inline: calc(6px + var(--beside));
+}
+.columns > .scroll-fade > div {
+  height: 100%;
+}
+.column {
+  flex: none;
+  width: 224px;
+  height: 100%;
+  padding: 8px;
+  overflow-y: auto;
+  box-shadow: inset -1px 0 var(--line);
+  scrollbar-width: none;
+}
+.column-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+}
+.column-row > span:not(.glyph, .shared-mark, .skeleton) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.column-row > svg:last-child {
+  flex: none;
+  color: var(--ink-3);
+}
+.column-none {
+  padding: 7px 10px;
+  color: var(--ink-3);
+}
+
+/* A gallery: one thing large, over a strip of them all. */
+.gallery {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  margin-inline: var(--beside);
+}
+.gallery-stage {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: 4px;
+  min-height: 0;
+  padding: 16px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  text-align: center;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.gallery-stage > :is(.glyph, .skeleton) {
+  flex: none;
+  margin-bottom: 12px;
+}
+.gallery-stage > h3 {
+  max-width: 100%;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.gallery-stage > p {
+  color: var(--ink-2);
+}
+.gallery-shared {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+}
+.gallery-shared:empty {
+  display: none;
+}
+.gallery-stage > button {
+  flex: none;
+  margin-top: 12px;
+}
+.gallery-strip {
+  flex: none;
+  min-width: 0;
+  overflow: hidden;
+  box-shadow: inset 0 1px var(--line);
+}
+/* Fewer than fill it sit in its middle. */
+.gallery-strip > .scroll-fade > div {
+  min-width: 100%;
+}
+.thumbs {
+  display: flex;
+  gap: 2px;
+  margin: 0 auto;
+  padding: 8px;
+}
+.thumb {
+  display: grid;
+  flex: none;
+  justify-items: center;
+  gap: 4px;
+  width: 80px;
+  padding: 8px 6px 6px;
+  border-radius: 12px;
+  font-size: 12px;
+  line-height: 16px;
+}
+.thumb > span:not(.glyph, .skeleton) {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side > .skeleton-reveal {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  height: 100%;
+}
+/* A file open in the right panel: one out of sight keeps its size, as its page keeps running. */
+.side {
+  position: relative;
+  height: 100%;
+}
+.side-file {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.side-file[hidden] {
+  visibility: hidden;
+}
+.side-file > .preview-live {
+  inset: 0;
+}
+/* The path, under the pane: each folder on the way here, and how many things this one holds. */
+.path {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 12px;
+  height: 32px;
+  padding: 0 calc(24px + var(--beside)) 0 calc(18px + var(--beside));
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 16px;
+}
+.path-crumbs {
+  flex: 1;
+}
+.path-crumb {
+  display: flex;
+  align-items: center;
+  flex: none;
+  white-space: nowrap;
+}
+.path-crumb > svg {
+  flex: none;
+  color: var(--ink-4);
+}
+.path-crumb > :is(button, span) {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 999px;
+}
+.path-crumb > button:is(:hover, :focus-visible),
+.path-crumb > [aria-current] {
+  color: var(--ink);
+}
+.path-crumb > button:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.path-note {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.path > .skeleton-reveal {
+  flex: none;
+  align-items: center;
+  justify-items: end;
+}
+.path-count {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Under a table: one pill in the middle, with its pages and what to do with what is selected. */
+.table-foot {
+  display: grid;
+  container-type: inline-size;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  flex: none;
+  gap: 10px;
+  height: 56px;
+  padding: 0 calc(8px + var(--beside));
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 16px;
+}
+.table-foot .pill {
+  grid-column: 2;
+  color: var(--ink);
+}
+/* Who Put back lets in again has a line of its own, whole on a phone too. */
+.table-foot.is-told {
+  height: auto;
+  min-height: 56px;
+  padding-block: 8px;
+}
+.table-foot.is-told > .path-note {
+  grid-column: 1 / -1;
+  text-align: center;
+  white-space: normal;
+}
+.table-pages,
+.table-chosen {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.table-foot .skeleton-reveal {
+  flex: none;
+  align-items: center;
+  justify-items: center;
+}
+.table-count {
+  display: block;
+  padding: 0 8px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.table-foot .tb {
+  padding: 0 10px 0 8px;
+}
+.table-foot .table-size {
+  gap: 4px;
+  padding: 0 8px 0 10px;
+  font-variant-numeric: tabular-nums;
+}
+.table-foot .is-danger:not([aria-disabled="true"]) {
+  color: var(--danger);
+}
+/* With little room, what can be done is by its icon alone. */
+@container (max-width: 640px) {
+  .table-foot .tb:not(.table-size) {
+    width: 28px;
+    justify-content: center;
+    padding: 0;
+  }
+  .table-foot .tb > span {
+    display: none;
+  }
+}
+@container (max-width: 440px) {
+  .table-count > span {
+    display: none;
+  }
+}
+
+/* What a folder is called and how it looks. */
+.ask {
+  display: grid;
+  gap: 14px;
+}
+.ask > p {
+  color: var(--ink-2);
+}

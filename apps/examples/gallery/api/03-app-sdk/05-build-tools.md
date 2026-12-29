@@ -1,0 +1,86 @@
+# Pack, Vite and Next.js
+
+The SDK has three ways to produce an unsigned `.wbn`. Pack a folder if you already have the finished web files. Use the Vite plugin or Next.js adapter if your project needs a build. To install the result in Alto, [sign it](#/distribute). For a website on the same origin, [embed it directly](#/embed-an-app).
+
+## Pack a folder
+
+Install `@alto-os/sdk` with npm. Put a finished page at `site/index.html` with its assets under `site/`.
+
+```sh
+npx alto-sdk pack site --out dist/app.wbn
+```
+
+`alto-sdk pack <dir> [--out <file>]` defaults to `dist/app.wbn`. Use one `[hash]` in the output name to include the first 12 hex characters of the bundle’s SHA-256 digest. Quote that path in your terminal.
+
+From Node.js, save this beside `site/` and run `node pack.mjs`.
+
+```js pack.mjs
+import { pack } from "@alto-os/sdk/pack";
+
+const result = await pack({
+  dir: "site",
+  out: "dist/app.[hash].wbn",
+});
+console.log(result.out, result.files, result.size);
+```
+
+**With `[hash]`, an unsigned app starts with empty storage after every change.** Its identity is its URL, so each new name is a new app. Use a stable name like `dist/app.wbn` if the app keeps data. A signed app keeps its identity under any name.
+
+`pack` takes `PackOptions` with required `dir` and `out` strings. `PackResult` contains the absolute output path `out`, full hex `hash`, `size` in bytes, file count `files` and `manifest` when the packer generated one.
+
+### What goes in
+
+- `index.html` also serves `/`. Check the web app manifest it links, or provide `manifest.webmanifest` or `manifest.json`. With none, the packer adds a default manifest and reports the name. If your page doesn’t link its manifest, the packer adds the link to the page in the bundle. Your files stay as they are. Use your own [manifest](#/manifest) for permissions and files.
+- The packer skips symlinks, the output bundle, the top-level `node_modules`, dotfiles apart from build metadata, and common credential filenames. It doesn’t inspect every file’s contents.
+- A `package.json` in the input root marks a project. The packer also leaves out package metadata, lockfiles, nested dependency installations and files ignored by its `.gitignore` rules.
+- Use a clean, dedicated input directory. Check the resulting app files before publishing. Configuration, test data or source maps under a build directory can be visible to everyone who gets the app.
+
+[Try the plain HTML example](#/pack) or [look inside the bundle](#/file-format).
+
+## Vite plugin
+
+Import `alto` from `@alto-os/sdk/vite` in the Vite config. It returns a Vite plugin. This import is separate from the page SDK.
+
+```js vite.config.mjs
+import { defineConfig } from "vite";
+import { alto } from "@alto-os/sdk/vite";
+
+export default defineConfig({
+  plugins: [alto({ out: "dist/counter.wbn" })],
+});
+```
+
+`AltoPluginOptions` accepts the following fields.
+
+| Field | Meaning |
+| --- | --- |
+| `out` | Output relative to the Vite root. Defaults to `app.wbn` inside `build.outDir`. Supports `[hash]`. |
+| `manifest` | Defaults to `true`. The plugin links or generates a manifest when the page has none. With `false`, make sure the page links its own. |
+| `server` | `{ main, routes }` for a [server module](#/backends/a-server-module-answers-routes). Use a source path relative to the project and 1–256 routes. |
+
+`vite build` stages the web files in `node_modules/.alto/dist/`. Normally the output directory ends up containing the bundle alone. A build can empty that output directory first. Keep keys, feeds and previous releases somewhere else.
+
+If `alto.actors` names a worker source outside the built files, the plugin bundles it, then writes the new module path into the built manifest. A file copied as-is from `public/` must already be runnable. Compare the [single-module worker](#/live-files) with [a worker that imports Statewire](#/statewire).
+
+## Next.js adapter
+
+For Next.js 16.2 or newer, import `withAlto` from `@alto-os/sdk/next`. Call `withAlto(nextConfig, options?)` with your existing configuration. The module’s `default` export is the adapter object for Next itself.
+
+```js next.config.mjs
+import { withAlto } from "@alto-os/sdk/next";
+
+export default withAlto({}, { out: "dist/temperature.wbn" });
+```
+
+`AltoNextOptions` accepts `out` (relative to the project, default `dist/app.wbn`) and `manifest` (default `true`). A custom output path can include `[hash]`. Run `next build`. The unpacked files appear in `<distDir>/alto/`. `next dev` runs the normal site.
+
+Prerendered pages and public assets become bundle files. **Experimental** route handlers become a server module. A working development server doesn’t establish that the bundle can serve every route. [Test a route inside the packaged app](#/nextjs-app/test-the-route).
+
+## Which command to run
+
+| Task | Command |
+| --- | --- |
+| Pack existing web files with the SDK dependency | `npx alto-sdk pack site` |
+| Use your project’s Vite plugin or Next adapter | `npm run build` with the matching build script |
+| Rebuild and open in Alto as you edit | `alto dev .` with the [Alto CLI](#/cli) |
+| Sign a build for other people | [`alto sign` or `alto publish`](#/distribute) |

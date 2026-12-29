@@ -1,0 +1,188 @@
+// What the person's assistant asks of an agent on one of their computers beside reading it (hosts.ts, which checked who asks
+// and that the person pressed): start one, write to it, stop its turn. The app hands over the person's words and gets no key:
+// this signs, on the chain the Agents page signs on too (agent-commands.ts, one lock for all tabs), and the computer alone checks.
+//
+// An agent acts on its own there, so each is worth a command on that computer. A start is confirmed in Alto's own sheet
+// (start-sheet.tsx), which names the computer and the folder. Words and a stop go at once, one for each press.
+import type { InstalledApp } from "../../apps/records/model";
+import { deviceCode } from "../../account/identity/device-key";
+import { authorLine } from "../../lib/publisher";
+import { promptQueue } from "../../lib/prompt-queue";
+import { shownName } from "../../lib/shown-name";
+import { say } from "../../lib/say";
+import { cantStart, isChoice, MESSAGE_MAX, WORDS_ID } from "../../../../cloud/agents/sessions/protocol";
+import { commandsNow, isOver, sendCommand, type Own, type Sent } from "../sessions/agent-commands";
+import { endSession, listHosts, onSessionsChanged, SessionError, startOnHost, type AgentbaseHostView, type HostSessionView } from "../sessions/session-client";
+import type { Asker } from "../../files/trash/delete-question";
+
+export class CallError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+const bad = (message: string) => new CallError("bad-request", message);
+
+/** What the app may ask, by `do`. `thread`: a conversation's id, as the computer names it. */
+export type Call = { do: "start"; how: { harness?: unknown; model?: unknown; effort?: unknown; message?: unknown } } | { do: "send"; thread: unknown; message: unknown } | { do: "interrupt"; thread: unknown };
+export const isCall = (v: unknown): v is Call => typeof v === "object" && v !== null && ["start", "send", "interrupt"].includes(String((v as { do?: unknown }).do));
+
+/** The agents as a conversation names them, and as a computer starts them. */
+const PROVIDERS: Readonly<Record<string, string>> = { "claude-code": "claude", codex: "codex" };
+
+/** The sheet on screen for a start (start-sheet.tsx). */
+export interface StartSheet extends Asker {
+  id: number;
+  /** What the app is called, for the sentence that says what it may do. */
+  app: string;
+  host: AgentbaseHostView;
+  provider: string;
+  model?: string;
+  effort?: string;
+  text: string;
+  /** Starts it in `folder`; `waits` is told while the computer asks its person too. Resolves with the conversation's id, or throws what went wrong. */
+  start(how: { folder?: string; asksThere?: boolean; waits: () => void; gone: AbortSignal }): Promise<string>;
+  answer: (thread: string | null) => void;
+}
+const sheets = promptQueue<StartSheet>();
+export const currentStartSheet = sheets.current;
+export const onStartSheets = sheets.on;
+export const answerStartSheet = sheets.answer;
+
+const wordsOf = (message: unknown): { id: string; text: string } => {
+  const { id, text } = (message ?? {}) as { id?: unknown; text?: unknown };
+  if (typeof id !== "string" || !WORDS_ID.test(id)) throw bad("message.id is a UUID of the app's own.");
+  if (typeof text !== "string" || !text.trim()) throw bad("message.text is what the person wrote.");
+  if (text.length > MESSAGE_MAX) throw new CallError("too-long", `An agent takes ${MESSAGE_MAX.toLocaleString()} characters at once.`);
+  return { id, text };
+};
+
+/** The computer as it is now, to be written to from this browser. */
+async function writable(host: string): Promise<AgentbaseHostView> {
+  const h = (await listHosts()).find((x) => x.id === host);
+  if (!h) throw new CallError("offline", "This host isn't connected to Alto any more.");
+  if (!h.online) throw new CallError("offline", `${h.name} is offline.`);
+  if (!h.hello?.signs || !h.hello.ids) throw new CallError("needs-update", `${h.name} can't be written to from here yet. Update Alto's program on it.`);
+  return h;
+}
+/** How a person puts this browser on a computer's list, which only they can, there: never the code itself, which Alto's Agents page alone shows. */
+export const notPaired = (computer: string) => `This browser isn't on ${computer}'s list yet: in Alto's Settings, open Agents, pick ${computer} and set up this browser there, which shows a code to enter on that host once.`;
+const NOT_PAIRED = (h: AgentbaseHostView) => new CallError("not-paired", notPaired(h.name));
+
+/** How long a start may take until its conversation is there: as long as the computer may wait for its person's yes. */
+const START_MS = 15 * 60_000;
+const cancelled = () => new CallError("cancelled", "The person closed Alto's window.");
+/** The conversation of the session `id`, once its agent has one. "late": it has none after START_MS. */
+function threadOf(host: string, id: string, waits: () => void, gone: AbortSignal): Promise<string> {
+  if (gone.aborted) return Promise.reject(cancelled());
+  return new Promise((resolve, reject) => {
+    const end = (then: () => void) => {
+      off();
+      clearTimeout(late);
+      gone.removeEventListener("abort", left);
+      then();
+    };
+    const left = () => end(() => reject(cancelled()));
+    const look = async () => {
+      const h = (await listHosts().catch(() => undefined))?.find((x) => x.id === host);
+      const s = h?.sessions.find((x) => x.id === id);
+      if (!h) return;
+      if (s?.conversation && s.state !== "error") return end(() => resolve(s.conversation!));
+      if (!s || s.state === "ended" || s.state === "error") return end(() => reject(new CallError("no-agent", s?.error ?? `${h.name} didn't start it.`)));
+      if (s.waits) waits();
+    };
+    const off = onSessionsChanged(() => void look());
+    const late = setTimeout(() => end(() => reject(new CallError("late", "It didn't start in time."))), START_MS);
+    gone.addEventListener("abort", left);
+    void look();
+  });
+}
+
+async function start(app: InstalledApp, host: string, { harness, model, effort, message }: Extract<Call, { do: "start" }>["how"], over: AbortSignal, may: () => Promise<boolean>): Promise<{ thread: string }> {
+  const { id: promptId, text } = wordsOf(message);
+  const provider = typeof harness === "string" && Object.hasOwn(PROVIDERS, harness) ? PROVIDERS[harness]! : undefined;
+  for (const word of [model, effort]) if (word !== undefined && (typeof word !== "string" || !isChoice(word))) throw bad("model and effort are the agent's own names for them.");
+  const choice = { ...(model !== undefined && { model: model as string }), ...(effort !== undefined && { effort: effort as string }) };
+  const h = await writable(host);
+  const why = provider ? cantStart(h, { provider, ...choice }) : "This agent can't be started from Alto yet.";
+  if (!provider || why) throw new CallError("no-agent", why!);
+  if (!h.hello?.devices?.includes((await deviceCode()).kid)) throw NOT_PAIRED(h);
+  const name = shownName(app.name, app.bundleId);
+  if (over.aborted) throw new CallError("cancelled", "It was asked for no more.");
+  const asked = sheets.ask({
+    ...{ appName: name, app: name, icon: app.icon, appKey: app.key, publisher: authorLine(app) },
+    ...{ host: h, provider, text, ...choice },
+    async start({ folder, asksThere, waits, gone }) {
+      // The sheet may have stood a while: another app may be the assistant by now, as picked on another device.
+      if (!(await may())) throw new CallError("no-access", `${name} isn't your assistant any more, or Alto can't check that now.`);
+      if (gone.aborted) throw cancelled();
+      const made = await startOnHost({ host, known: h, asksThere, provider, ...choice, prompt: text, promptId, ...(folder ? { folder } : {}), name: text.trim().split("\n")[0]!.slice(0, 80) });
+      try {
+        return await threadOf(host, made.id, waits, gone);
+      } catch (e) {
+        // Closed while it was starting, or a yes there may still come: it shouldn't run unseen.
+        if (gone.aborted || (e instanceof CallError && e.code === "late")) await endSession(undefined, made.id).catch(() => say(`Alto couldn't stop the agent it was starting on ${h.name}, so it may run there. End it in Settings, under Agents.`, true));
+        throw e;
+      }
+    },
+  });
+  const sheet = sheets.queued().at(-1);
+  const away = () => sheet && answerStartSheet(sheet.id, null);
+  over.addEventListener("abort", away);
+  const [thread] = await asked.finally(() => over.removeEventListener("abort", away));
+  if (!thread) throw cancelled();
+  return { thread };
+}
+
+/** Why the computer didn't take a command, as the app hears it. */
+const REFUSED: Readonly<Record<string, string>> = { late: "late", unlisted: "not-paired", "before-added": "not-paired", "too-many-wait": "too-many-wait", "wrong-place": "ended" };
+
+/** How often it is looked whether the computer answered, unless it says so before. */
+const LOOK_MS = 1_000;
+const NO_ACCESS = () => new CallError("no-access", "It was asked for no more.");
+/** `sent` with the computer's answer, however long that takes; `over` ends the wait, not what was sent. */
+async function answered(session: string, host: string, sent: Sent, over: AbortSignal): Promise<Sent> {
+  for (let now = sent; ; ) {
+    if (isOver(now)) return now;
+    if (over.aborted) throw NO_ACCESS();
+    await new Promise<void>((done) => {
+      const off = onSessionsChanged(() => (off(), done()));
+      setTimeout(() => (off(), done()), LOOK_MS);
+    });
+    const all = await commandsNow(session, host).catch(() => undefined);
+    const own = all?.sent.find((s) => s.command === sent.command);
+    // Not among this browser's any more: somebody else is signed in.
+    if (all && !own) throw NO_ACCESS();
+    now = own ?? now;
+    if (all?.ended && !isOver(now)) throw new CallError("ended", "This conversation ended before the host answered, so it may not have got this.");
+  }
+}
+
+/** Signs `own` for the agent of conversation `thread`, and waits until the computer has it. */
+async function command(host: string, thread: unknown, own: Own, over: AbortSignal): Promise<void> {
+  const h = await writable(host);
+  const s: HostSessionView | undefined = h.sessions.find((x) => typeof thread === "string" && x.conversation === thread);
+  if (!s || s.state === "ended" || s.state === "error") throw new CallError("ended", "This conversation has ended.");
+  const { kid, key } = await deviceCode();
+  if (!h.hello!.devices?.includes(kid) && s.writer !== key) throw NOT_PAIRED(h);
+  if (over.aborted) throw NO_ACCESS();
+  const now = await answered(s.id, host, await sendCommand(s.id, host, own), over);
+  if (now.answer?.state !== "refused") return;
+  const { code, text } = now.answer.why;
+  if (code === "begin-again") throw new CallError(code, `${h.name} lost its record of what you sent, so it takes nothing more until you start over with it: in Alto's Settings, open Agents, then this conversation, and press "Start over with it".`);
+  throw new CallError(REFUSED[code] ?? code, `${h.name} didn't take it: ${text}.`);
+}
+
+/** Does `call` for `app` on the person's computer `host`; `over`: the page that asked may ask no more; `may`: whether the app is still the assistant, asked anew. Throws a CallError, whose message names the computer as the person does. */
+export async function onHost(app: InstalledApp, host: string, call: Call, over: AbortSignal, may: () => Promise<boolean>): Promise<{ thread?: string }> {
+  try {
+    if (call.do === "start") return await start(app, host, call.how ?? {}, over, may);
+    if (call.do === "send") await command(host, call.thread, { event: "message", ...wordsOf(call.message) }, over);
+    else await command(host, call.thread, { event: "interrupt" }, over);
+    return {};
+  } catch (e) {
+    throw e instanceof SessionError ? new CallError(e.code === "device-not-trusted" ? "not-paired" : e.code, e.message) : e;
+  }
+}

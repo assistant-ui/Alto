@@ -1,12 +1,13 @@
 {
   "id": "/",
-  "name": "appOS",
-  "short_name": "appOS",
+  "name": "Alto",
+  "short_name": "Alto",
   "version": "0.0.1",
-  "description": "A home screen for signed web apps.",
+  "description": "Apps for Alto. Each one is a screen over data you own.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "display_override": ["window-controls-overlay"],
   "background_color": "#0a0a0a",
   "theme_color": "#0a0a0a",
   "icons": [
@@ -18,7 +19,7 @@
   "file_handlers": [
     {
       "action": "/",
-      "accept": { "application/webbundle": [".swbn", ".wbn"] },
+      "accept": { "application/webbundle": [".wbn"] },
       "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }],
       "launch_type": "single-client"
     }

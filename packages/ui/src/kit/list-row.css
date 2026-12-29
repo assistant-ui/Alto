@@ -1,0 +1,79 @@
+/* A thing to add or manage. */
+.list-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 56px;
+}
+.list-media {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow: hidden;
+}
+/* A person's picture is round and has an edge of its own. */
+.list-media:has(> .avatar) {
+  border: 0;
+  border-radius: 50%;
+}
+.list-words {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 18px;
+}
+.list-words > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.list-words > strong {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+.list-words > span {
+  color: var(--ink-2);
+}
+/* One that opens: the press is its name's, and reaches over the whole row, under its action. */
+.list-row:has(.list-open) {
+  position: relative;
+  margin-inline: -8px;
+  padding-inline: 8px;
+  border-radius: 12px;
+  transition: background-color 80ms;
+}
+.list-row:has(.list-open:is(:hover, :focus-visible)) {
+  background: var(--hover);
+}
+.list-row:has(.list-open) > .ib {
+  z-index: 1;
+}
+.list-row:has(.list-open) > svg {
+  flex: none;
+  color: var(--ink-3);
+}
+.list-open {
+  display: inline;
+  height: auto;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.list-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}

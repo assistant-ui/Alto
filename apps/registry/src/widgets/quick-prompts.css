@@ -1,0 +1,117 @@
+.quick-prompts {
+  position: relative;
+  overflow: hidden;
+  width: 352px;
+  height: 194px;
+  padding: 18px 0;
+}
+.quick-prompts-title {
+  padding-inline: 20px;
+  font-size: 18px;
+  letter-spacing: -0.2px;
+  line-height: 24px;
+}
+.quick-prompts > :is(.quick-prompts-title, .quick-prompts-rows) {
+  transition: opacity 200ms ease-out, filter 200ms ease-out;
+}
+.quick-prompts-rows {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+  mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+}
+.quick-prompts[data-open] > :is(.quick-prompts-title, .quick-prompts-rows) {
+  opacity: 0;
+  filter: blur(6px);
+}
+.quick-prompts-row {
+  display: flex;
+  width: max-content;
+  animation: quick-prompts-drift 46s linear infinite;
+}
+.quick-prompts-row:nth-child(2) {
+  animation-duration: 58s;
+  animation-direction: reverse;
+}
+.quick-prompts-row:nth-child(3) {
+  animation-duration: 52s;
+  animation-delay: -20s;
+}
+.quick-prompts-rows:is(:hover, :focus-within) > .quick-prompts-row {
+  animation-play-state: paused;
+}
+.quick-prompts-row > div {
+  display: flex;
+  gap: 8px;
+  padding-inline-end: 8px;
+}
+.quick-prompts-row button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px 0 10px;
+  border-radius: 999px;
+  background: var(--track);
+  white-space: nowrap;
+  transition: background-color 120ms ease-out;
+}
+.quick-prompts-row button:is(:hover, :focus-visible) {
+  background: var(--press);
+}
+.quick-prompts svg {
+  color: var(--blue);
+}
+.quick-prompts-open {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 14px 20px 16px;
+  animation: quick-prompts-in 350ms var(--ease);
+}
+.quick-prompts-open > button:first-child {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  margin-inline-start: -6px;
+  padding: 0 10px 0 4px;
+  border-radius: 999px;
+}
+.quick-prompts-open > button:first-child:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.quick-prompts-open > p {
+  flex: 1;
+  margin-top: 8px;
+  font-size: 18px;
+  letter-spacing: -0.2px;
+  line-height: 25px;
+  text-wrap: pretty;
+}
+.quick-prompts-open > [data-main] {
+  height: 32px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: var(--press);
+}
+@keyframes quick-prompts-drift {
+  to {
+    transform: translateX(-50%);
+  }
+}
+@keyframes quick-prompts-in {
+  from {
+    opacity: 0;
+    filter: blur(4px);
+    translate: 0 8px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .quick-prompts-row,
+  .quick-prompts-open {
+    animation: none;
+  }
+}

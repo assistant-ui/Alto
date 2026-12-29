@@ -1,0 +1,73 @@
+import { limited } from "../../lib/answer-limit";
+import { readRefusal } from "./refusal";
+import { ShellError } from "../../lib/shell-error";
+
+/** How long a signed-in request waits for its answer to start before it is sent again. */
+const SIGNED_IN_ANSWER_MS = 10_000;
+
+/**
+ * A request that goes with the sign-in may renew it: the answer carries the new sign-in cookies, and the refresh
+ * token the browser still holds is spent at accounts. If that answer never arrives (a dropped connection, a Mac going
+ * to sleep), the browser keeps the spent token, and the next request sends it; accounts takes a spent token as stolen
+ * once its 60-second grace is over and ends every Alto sign-in the person has (LIFE-3042: a Board tab's update check
+ * on Nov 24, which asked again 95 s later). So the answer's start is waited for SIGNED_IN_ANSWER_MS, and a request
+ * that got none, or no connection, is sent once more at once, inside the grace, where the same token gets the same
+ * answer. Only the wait for the headers is timed: a large bundle may take as long as it takes to arrive.
+ */
+export async function signedInFetch(url: string, init: RequestInit = {}, answerMs = SIGNED_IN_ANSWER_MS): Promise<Response> {
+  const once = async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new DOMException("No answer in time.", "TimeoutError")), answerMs);
+    try {
+      return await fetch(url, { ...init, credentials: "same-origin", signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  try {
+    return await once();
+  } catch {
+    return once();
+  }
+}
+
+export class CloudError extends ShellError {
+  constructor(
+    readonly code: string,
+    message: string,
+    /** Sent to the app's frame next to the code (version, build, hash). */
+    readonly details: Record<string, unknown> = {},
+    /** The cloud decided it, and not for who asks (the sign-in, their storage): it says the same however soon it is asked again. */
+    readonly final = false,
+  ) {
+    super(message);
+  }
+}
+
+function cloudFetch(path: string, init: RequestInit): Promise<Response> {
+  return fetch(`/api/cloud${path}`, { credentials: "same-origin", cache: "no-store", ...init });
+}
+
+export async function cloudJson<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return cloudAnswer<T>(await cloudFetch(path, init));
+}
+
+/** The same, limited (answer-limit.ts): who has a way in to the person's files, and who a handle is. */
+export const readSoon = <T>(path: string, then = "Reload the page to try again."): Promise<T> =>
+  limited("read", () => new CloudError("unreachable", `The Alto cloud didn't answer. ${then}`), async (signal, heard) => {
+    const res = await cloudFetch(path, { signal });
+    heard();
+    return cloudAnswer<T>(res);
+  });
+
+export async function cloudAnswer<T>(res: Response): Promise<T> {
+  const type = res.headers.get("content-type") ?? "";
+  // A page where JSON should be: no cloud on this shell ("unavailable"), or with a server error, one that is down.
+  if (!type.includes("json")) throw new CloudError(res.status >= 500 ? "unreachable" : "unavailable", `The Alto cloud didn't answer as expected (${res.status}). Try again.`);
+  const body = (await res.json()) as T;
+  if (!res.ok) {
+    const { code, message, answered } = readRefusal(res.status, body, "unreachable");
+    throw new CloudError(code, message, {}, answered && ![401, 403, 507].includes(res.status));
+  }
+  return body;
+}

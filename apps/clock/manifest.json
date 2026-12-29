@@ -1,0 +1,13 @@
+{
+  "name": "Clock",
+  "short_name": "Clock",
+  "description": "The time here, and in the cities you pick.",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "alto": {
+    "apis": [],
+    "did": "did:web:alto-os.com:apps:clock",
+    "update": "https://alto-os.com/apps/clock/feed.json"
+  }
+}

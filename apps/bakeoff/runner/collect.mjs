@@ -27,11 +27,11 @@
 // The boundary is this container: no network, no token, user node, and only /work (and the trace, read-only), which
 // the agent already controls. git runs no hook from the hooks folder (core.hooksPath) and no fsmonitor, but the
 // repository's config can still run commands in here: a filter's clean command on `git add`, or a hook the config
-// names (git 2.54 and later). Those run under this container's limits, and the runner removes it with an error after 5
-// minutes (runner.ts's script). The runner's commit is never signed, so a signing setting can't stop the final collect.
+// names (git 2.54 and later). Those run under this container's limits, and root's timer in it kills them after 5 minutes
+// (runner.ts's script). The runner's commit is never signed, so a signing setting can't stop the final collect.
 //
 // What a .gitignore would leave out is never read, staged or committed: the run's own .gitignore files, and under them
-// IGNORED, the dependencies, build output and caches an agent makes without always ignoring them. IGNORED is git's
+// IGNORED, the dependencies, build output and caches an agent makes without always ignoring them. IGNORED (ignored.ts, in argv[1]) is git's
 // excludes file, the lowest of its ignore rules, so a run's .gitignore can take a path back (`!dist`). A path the agent
 // committed itself that these rules ignore is left out too. Nothing says so: it isn't part of what the agent built.
 import { execFileSync } from "node:child_process";
@@ -40,17 +40,18 @@ import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, readSync, r
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const IGNORED = ["node_modules/", ".pnpm-store/", "dist/", "build/", ".next/", ".turbo/", ".cache/", ".venv/", "__pycache__/", "target/", "*.log", ".DS_Store"];
 const scratch = mkdtempSync(join(tmpdir(), "bakeoff-"));
 process.on("exit", () => rmSync(scratch, { recursive: true, force: true }));
 const excludes = join(scratch, "ignore");
-writeFileSync(excludes, `${IGNORED.join("\n")}\n`);
 
-const { final, start, ...limits } = JSON.parse(process.argv[1]);
+const { final, start, ignored: IGNORED, ...limits } = JSON.parse(process.argv[1]);
+writeFileSync(excludes, `${IGNORED.join("\n")}\n`);
 const input = JSON.parse(readFileSync(0, "utf8") || "{}");
 const known = new Map(Object.entries(input.tree ?? {}));
+// git's stderr is collect's own: a process a filter leaves running holds the runner's pipe, which the runner cuts once
+// collect exits, not a pipe of collect's that it would wait on.
 const git = (args, options = {}) =>
-  execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", `core.excludesFile=${excludes}`, ...args], { maxBuffer: 1 << 30, ...options });
+  execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", `core.excludesFile=${excludes}`, ...args], { maxBuffer: 1 << 30, stdio: ["pipe", "pipe", "inherit"], ...options });
 
 /** How many bytes of blobs one `git cat-file --batch` reads at most (one larger blob is read alone). */
 const BATCH = 32 << 20;
@@ -198,7 +199,12 @@ const removed = [...known.keys()].filter((path) => !now.has(path));
 const TRACE = "/trace";
 const traced = new Map(Object.entries(input.trace ?? {}));
 const trace = [];
-let traceBytes = [...traced.values()].reduce((n, [bytes]) => n + bytes, 0);
+// Two rooms: the agent's own files', and Bakeoff's record of its commands' (bakeoff/, commands.bash), which never
+// takes the agent's.
+const RECORD = "bakeoff/";
+const isRecord = (path) => path.startsWith(RECORD);
+let traceBytes = [...traced.entries()].reduce((n, [path, [bytes]]) => n + (isRecord(path) ? 0 : bytes), 0);
+let recordBytes = [...traced.entries()].reduce((n, [path, [bytes]]) => n + (isRecord(path) ? bytes : 0), 0);
 const walk = (dir, at) =>
   readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? walk(`${dir}/${d.name}`, `${at}${d.name}/`) : d.isFile() ? [`${at}${d.name}`] : []));
 for (const path of existsSync(TRACE) ? walk(TRACE, "").sort() : []) {
@@ -223,9 +229,14 @@ for (const path of existsSync(TRACE) ? walk(TRACE, "").sort() : []) {
     if (hash === hadHash) continue;
   }
   if (!bytes.length) continue;
-  // The trace's room: a file that would pass it waits, and the rest of the trace with it.
   const grows = bytes.length - (from === 0 ? had : 0);
-  if (traceBytes + grows > limits.traceText) break;
+  const record = isRecord(path);
+  // The record's room: what doesn't fit is left out (it waits, and may fit no more). The command log keeps a quarter
+  // of it from the output copies (and what went to /dev/null), so a run's later commands are still listed once their
+  // output no longer fits.
+  if (record && recordBytes + grows > (/^bakeoff\/(out|null|before)\//.test(path) ? limits.traceRecord * 0.75 : limits.traceRecord)) continue;
+  // The agent's room: a file that would pass it waits, and the rest of the agent's files with it.
+  if (!record && traceBytes + grows > limits.traceText) break;
   let text;
   try {
     text = decoder.decode(bytes);
@@ -233,7 +244,8 @@ for (const path of existsSync(TRACE) ? walk(TRACE, "").sort() : []) {
     trace.push({ path, from: 0, to: size, hash: "binary" });
     continue;
   }
-  traceBytes += grows;
+  if (record) recordBytes += grows;
+  else traceBytes += grows;
   trace.push({ path, from, to: from + bytes.length, hash, text });
 }
 process.stdout.write(`${JSON.stringify({ files, removed, tree: Object.fromEntries(now), commits, more, trace })}\n`);

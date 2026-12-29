@@ -1,4 +1,4 @@
-import { readErrorReports, type ErrorReport } from "@assistant-ui/appos-host/server";
+import { readErrorReports, type ErrorReport } from "@alto-os/shell/server";
 
 // The last reports, in this server's memory, so the example page can show what arrived. A real site logs them or
 // files them in its error tracker.

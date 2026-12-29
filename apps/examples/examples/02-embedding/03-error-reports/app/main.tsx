@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
-import { appos } from "@assistant-ui/appos";
+import { alto } from "@alto-os/sdk";
 
-// Uncaught errors, rejections and files that fail to load are reported for the app by appOS's sandbox. An error the
-// app catches and shows is reported with appos.reportError: a steady code for what failed, never what people wrote.
+// Uncaught errors, rejections and files that fail to load are reported for the app by Alto's sandbox. An error the
+// app catches and shows is reported with alto.reportError: a steady code for what failed, never what people wrote.
 function App() {
   const [shown, setShown] = useState<string>();
   const [image, setImage] = useState(false);
@@ -15,7 +15,7 @@ function App() {
       setShown(undefined);
     } catch (error) {
       setShown("Your notes didn't load.");
-      appos.reportError("notes-didnt-load", error);
+      alto.reportError("notes-didnt-load", error);
     }
   }
 

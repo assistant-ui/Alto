@@ -11,7 +11,7 @@ inputs:
   node-version:
     default: "26"
   pnpm-version:
-    default: "12.28.0"
+    default: "12.30.1"
 runs:
   using: composite
   steps:
@@ -25,11 +25,11 @@ runs:
         node_bin=$(ls -d "$RUNNER_TOOL_CACHE/node/$NODE_VERSION".*/"$arch"/bin 2>/dev/null | sort -V | tail -1 || true)
         if [ -n "$node_bin" ]; then echo "$node_bin" >> "$GITHUB_PATH"; echo node=found >> "$GITHUB_OUTPUT"; fi
         mkdir -p "$RUNNER_TEMP/pnpm"
-        # pnpm's binary runs beside the Cloudflare token (worker-key.yml): only the very tarball pinned here (npm's
+        # pnpm's binary runs in our jobs: only the very tarball pinned here (npm's
         # dist.integrity for it), never what the registry serves that day. A new pnpm-version needs its two hashes here.
         case "$PNPM_VERSION-$arch" in
-          12.28.0-x64) want="sha512-hzT0UVCGIcvN+1/kCLLmBXV0OU8xAtW7wCGEZYr+KHiotWBUIvxtLLxeuZ+lQ1RBdBxkeFn1DYSxRIR3B/PrJg==" ;;
-          12.28.0-arm64) want="sha512-YFAAb/yB0g2xKskSnBZzL2Vp9FO8vH/VjPCEU+X0tGdcSIeSYC6E69/gtMUO6P0iC3tP1g5zgKw+IKR9VAO1bg==" ;;
+          12.30.1-x64) want="sha512-WMPwIwsKex7d1yHcJt+cbaDV3cgqG26kVf3+0D4lk0UbjdPwi2OpTh2lj7XaeC9yLvcY4ymwwDaK6P+TLrP5aQ==" ;;
+          12.30.1-arm64) want="sha512-3SiAKy6D4+Fs7jy3xNIdL1bt1Ag9DD8K5FGBhEV5ouMZXJ8XBcBEdqZrdypwoU3r58m/nd9qy9pRkaMwnapeRg==" ;;
           *) echo "::error::No pinned hash for pnpm $PNPM_VERSION on $arch (.github/actions/setup/action.yml)"; exit 1 ;;
         esac
         curl -fsSL "https://registry.npmjs.org/@pnpm/exe.linux-$arch/-/exe.linux-$arch-$PNPM_VERSION.tgz" -o "$RUNNER_TEMP/pnpm.tgz"

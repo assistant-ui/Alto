@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 100 100" role="img" aria-label="Satin Pages">
+<title>Satin Pages</title>
+<defs>
+<linearGradient id="satinyx0" gradientUnits="userSpaceOnUse" x1="6" y1="50" x2="49" y2="50"><stop offset="0%" stop-color="#ff6743"/><stop offset="50%" stop-color="#ff6233"/><stop offset="100%" stop-color="#f34526"/></linearGradient>
+<linearGradient id="satinyx1" gradientUnits="userSpaceOnUse" x1="5" y1="23" x2="43.25" y2="88"><stop offset="0%" stop-color="#fff" stop-opacity=".98"/><stop offset="24%" stop-color="#fff" stop-opacity=".61"/><stop offset="48%" stop-color="#fff" stop-opacity=".04"/><stop offset="77%" stop-color="#fff" stop-opacity=".08"/><stop offset="100%" stop-color="#fff" stop-opacity=".77"/></linearGradient>
+<linearGradient id="satinyx2" gradientUnits="userSpaceOnUse" x1="50" y1="23" x2="50" y2="88"><stop offset="0%" stop-color="#fff" stop-opacity=".96"/><stop offset="16%" stop-color="#fff" stop-opacity=".09"/><stop offset="65%" stop-color="#fff" stop-opacity=".02"/><stop offset="91%" stop-color="#ffaaaa" stop-opacity=".28"/><stop offset="100%" stop-color="#fff" stop-opacity=".69"/></linearGradient>
+<linearGradient id="satinyx3" gradientUnits="userSpaceOnUse" x1="14.45" y1="23" x2="35.6" y2="88"><stop offset="0%" stop-color="#ff7d32" stop-opacity=".58"/><stop offset="49%" stop-color="#df005b" stop-opacity=".16"/><stop offset="87%" stop-color="#fd2851" stop-opacity=".64"/><stop offset="100%" stop-color="#ffaaaa" stop-opacity=".3"/></linearGradient>
+<filter id="satinyx4" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="2.05"/></filter>
+<clipPath id="satinyx5" ><path d="M50 36C38 27 19 23 11 23Q5 23 5 31V74Q5 81 12 81Q34 80 50 88Z" fill="#000"/></clipPath>
+<linearGradient id="satinyx6" gradientUnits="userSpaceOnUse" x1="12.2" y1="23" x2="35.6" y2="88"><stop offset="0%" stop-color="#ffb78d"/><stop offset="42%" stop-color="#ff7077"/><stop offset="84%" stop-color="#fd2851"/><stop offset="100%" stop-color="#ffaaaa"/></linearGradient>
+<radialGradient id="satinyx7" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(32.45 61.35) rotate(0) scale(24.750000000000004 33.15)"><stop offset="0%" stop-color="#fd2851" stop-opacity="0.42"/><stop offset="26%" stop-color="#fd2851" stop-opacity="0.357"/><stop offset="57%" stop-color="#fd2851" stop-opacity="0.151"/><stop offset="100%" stop-color="#fd2851" stop-opacity="0"/></radialGradient>
+<radialGradient id="satinyx8" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(6.8 33.4) rotate(0) scale(24.3 39)"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.32"/><stop offset="26%" stop-color="#ffffff" stop-opacity="0.272"/><stop offset="57%" stop-color="#ffffff" stop-opacity="0.115"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0"/></radialGradient>
+<radialGradient id="satinyx9" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(18.95 89.95) rotate(0) scale(36.45 18.849999999999998)"><stop offset="0%" stop-color="#ffaaaa" stop-opacity="0.55"/><stop offset="26%" stop-color="#ffaaaa" stop-opacity="0.468"/><stop offset="57%" stop-color="#ffaaaa" stop-opacity="0.198"/><stop offset="100%" stop-color="#ffaaaa" stop-opacity="0"/></radialGradient>
+<radialGradient id="satinyx10" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(10 30) rotate(0) scale(41 33)"><stop offset="0%" stop-color="#ffb865" stop-opacity="0.3104"/><stop offset="26%" stop-color="#ffb865" stop-opacity="0.264"/><stop offset="57%" stop-color="#ffb865" stop-opacity="0.112"/><stop offset="100%" stop-color="#ffb865" stop-opacity="0"/></radialGradient>
+<radialGradient id="satinyx11" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(14 81) rotate(0) scale(36 26)"><stop offset="0%" stop-color="#ff5076" stop-opacity="0.272"/><stop offset="26%" stop-color="#ff5076" stop-opacity="0.231"/><stop offset="57%" stop-color="#ff5076" stop-opacity="0.098"/><stop offset="100%" stop-color="#ff5076" stop-opacity="0"/></radialGradient>
+<radialGradient id="satinyx12" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(33.35 64.6) rotate(0) scale(22.05 29.25)"><stop offset="0%" stop-color="#ff304a" stop-opacity="0.32"/><stop offset="26%" stop-color="#ff304a" stop-opacity="0.272"/><stop offset="57%" stop-color="#ff304a" stop-opacity="0.115"/><stop offset="100%" stop-color="#ff304a" stop-opacity="0"/></radialGradient>
+<linearGradient id="satinyx13" gradientUnits="userSpaceOnUse" x1="5" y1="50" x2="50" y2="50"><stop offset="0%" stop-color="#ff9412"/><stop offset="50%" stop-color="#ff7a0c"/><stop offset="100%" stop-color="#f55812"/></linearGradient>
+<linearGradient id="satinyx14" gradientUnits="userSpaceOnUse" x1="5" y1="23" x2="43.25" y2="88"><stop offset="0%" stop-color="#fff" stop-opacity=".98"/><stop offset="24%" stop-color="#fff" stop-opacity=".61"/><stop offset="48%" stop-color="#fff" stop-opacity=".04"/><stop offset="77%" stop-color="#fff" stop-opacity=".08"/><stop offset="100%" stop-color="#fff" stop-opacity=".77"/></linearGradient>
+<linearGradient id="satinyx15" gradientUnits="userSpaceOnUse" x1="50" y1="23" x2="50" y2="88"><stop offset="0%" stop-color="#fff" stop-opacity=".96"/><stop offset="16%" stop-color="#fff" stop-opacity=".09"/><stop offset="65%" stop-color="#fff" stop-opacity=".02"/><stop offset="91%" stop-color="#ffd054" stop-opacity=".28"/><stop offset="100%" stop-color="#fff" stop-opacity=".69"/></linearGradient>
+<linearGradient id="satinyx16" gradientUnits="userSpaceOnUse" x1="14.45" y1="23" x2="35.6" y2="88"><stop offset="0%" stop-color="#ffbf00" stop-opacity=".58"/><stop offset="49%" stop-color="#ff3f05" stop-opacity=".16"/><stop offset="87%" stop-color="#ff6b15" stop-opacity=".64"/><stop offset="100%" stop-color="#ffd054" stop-opacity=".3"/></linearGradient>
+<filter id="satinyx17" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="2.05"/></filter>
+<clipPath id="satinyx18" ><path d="M50 36C38 27 19 23 11 23Q5 23 5 31V74Q5 81 12 81Q34 80 50 88Z" fill="#000"/></clipPath>
+<linearGradient id="satinyx19" gradientUnits="userSpaceOnUse" x1="12.2" y1="23" x2="35.6" y2="88"><stop offset="0%" stop-color="#ffd886"/><stop offset="42%" stop-color="#ffa943"/><stop offset="84%" stop-color="#ff6b15"/><stop offset="100%" stop-color="#ffd054"/></linearGradient>
+<radialGradient id="satinyx20" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(32.45 61.35) rotate(0) scale(24.750000000000004 33.15)"><stop offset="0%" stop-color="#ff6b15" stop-opacity="0.42"/><stop offset="26%" stop-color="#ff6b15" stop-opacity="0.357"/><stop offset="57%" stop-color="#ff6b15" stop-opacity="0.151"/><stop offset="100%" stop-color="#ff6b15" stop-opacity="0"/></radialGradient>
+<radialGradient id="satinyx21" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(6.8 33.4) rotate(0) scale(24.3 39)"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.32"/><stop offset="26%" stop-color="#ffffff" stop-opacity="0.272"/><stop offset="57%" stop-color="#ffffff" stop-opacity="0.115"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0"/></radialGradient>
+<radialGradient id="satinyx22" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(18.95 89.95) rotate(0) scale(36.45 18.849999999999998)"><stop offset="0%" stop-color="#ffd054" stop-opacity="0.55"/><stop offset="26%" stop-color="#ffd054" stop-opacity="0.468"/><stop offset="57%" stop-color="#ffd054" stop-opacity="0.198"/><stop offset="100%" stop-color="#ffd054" stop-opacity="0"/></radialGradient>
+<radialGradient id="satinyx23" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(8 26) rotate(0) scale(36 40)"><stop offset="0%" stop-color="#ffdd38" stop-opacity="0.32"/><stop offset="26%" stop-color="#ffdd38" stop-opacity="0.272"/><stop offset="57%" stop-color="#ffdd38" stop-opacity="0.115"/><stop offset="100%" stop-color="#ffdd38" stop-opacity="0"/></radialGradient>
+<radialGradient id="satinyx24" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(34 82) rotate(0) scale(35 25)"><stop offset="0%" stop-color="#ffb354" stop-opacity="0.3104"/><stop offset="26%" stop-color="#ffb354" stop-opacity="0.264"/><stop offset="57%" stop-color="#ffb354" stop-opacity="0.112"/><stop offset="100%" stop-color="#ffb354" stop-opacity="0"/></radialGradient>
+<radialGradient id="satinyx25" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(33.35 64.6) rotate(0) scale(22.05 29.25)"><stop offset="0%" stop-color="#ff7900" stop-opacity="0.32"/><stop offset="26%" stop-color="#ff7900" stop-opacity="0.272"/><stop offset="57%" stop-color="#ff7900" stop-opacity="0.115"/><stop offset="100%" stop-color="#ff7900" stop-opacity="0"/></radialGradient>
+</defs>
+<path d="M50 30Q37 15 17 13Q10 12 10 20V67Q10 74 17 74Q35 75 50 85Z" fill="#ff5737"/>
+<g transform="translate(100 0) scale(-1 1)">
+<path d="M50 30Q37 15 17 13Q10 12 10 20V67Q10 74 17 74Q35 75 50 85Z" fill="#ff9900"/>
+</g>
+<g opacity="0.6435">
+<path d="M50 36C38 27 19 23 11 23Q5 23 5 31V74Q5 81 12 81Q34 80 50 88Z" fill="url(#satinyx6)"/>
+<path d="M50 36C38 27 19 23 11 23Q5 23 5 31V74Q5 81 12 81Q34 80 50 88Z" fill="url(#satinyx7)"/>
+<path d="M50 36C38 27 19 23 11 23Q5 23 5 31V74Q5 81 12 81Q34 80 50 88Z" fill="url(#satinyx8)"/>
+<path d="M50 36C38 27 19 23 11 23Q5 23 5 31V74Q5 81 12 81Q34 80 50 88Z" fill="url(#satinyx9)"/>
+<path d="M50 36C38 27 19 23 11 23Q5 23 5 31V74Q5 81 12 81Q34 80 50 88Z" fill="url(#satinyx10)"/>
+<path d="M50 36C38 27 19 23 11 23Q5 23 5 31V74Q5 81 12 81Q34 80 50 88Z" fill="url(#satinyx11)"/>
+<path d="M50 36C38 27 19 23 11 23Q5 23 5 31V74Q5 81 12 81Q34 80 50 88Z" fill="url(#satinyx12)"/>
+</g>
+<g opacity="0.97">
+<g clip-path="url(#satinyx5)">
+<g filter="url(#satinyx4)">
+<path d="M50 36C38 27 19 23 11 23Q5 23 5 31V74Q5 81 12 81Q34 80 50 88Z" stroke="url(#satinyx1)" stroke-width="8.5" fill="none" stroke-linejoin="round" stroke-linecap="round" opacity="0.63"/>
+</g>
+<path d="M50 36C38 27 19 23 11 23Q5 23 5 31V74Q5 81 12 81Q34 80 50 88Z" stroke="url(#satinyx3)" stroke-width="3.9" fill="none" stroke-linejoin="round" stroke-linecap="round" opacity="0.29"/>
+<path d="M50 36C38 27 19 23 11 23Q5 23 5 31V74Q5 81 12 81Q34 80 50 88Z" stroke="url(#satinyx2)" stroke-width="3" fill="none" stroke-linejoin="round" stroke-linecap="round" opacity="0.57"/>
+<path d="M50 36C38 27 19 23 11 23Q5 23 5 31V74Q5 81 12 81Q34 80 50 88Z" stroke="url(#satinyx1)" stroke-width="1.7" fill="none" stroke-linejoin="round" stroke-linecap="round" opacity="0.74"/>
+</g>
+</g>
+<g transform="translate(100 0) scale(-1 1)">
+<g opacity="0.6435">
+<path d="M50 36C38 27 19 23 11 23Q5 23 5 31V74Q5 81 12 81Q34 80 50 88Z" fill="url(#satinyx19)"/>
+<path d="M50 36C38 27 19 23 11 23Q5 23 5 31V74Q5 81 12 81Q34 80 50 88Z" fill="url(#satinyx20)"/>
+<path d="M50 36C38 27 19 23 11 23Q5 23 5 31V74Q5 81 12 81Q34 80 50 88Z" fill="url(#satinyx21)"/>
+<path d="M50 36C38 27 19 23 11 23Q5 23 5 31V74Q5 81 12 81Q34 80 50 88Z" fill="url(#satinyx22)"/>
+<path d="M50 36C38 27 19 23 11 23Q5 23 5 31V74Q5 81 12 81Q34 80 50 88Z" fill="url(#satinyx23)"/>
+<path d="M50 36C38 27 19 23 11 23Q5 23 5 31V74Q5 81 12 81Q34 80 50 88Z" fill="url(#satinyx24)"/>
+<path d="M50 36C38 27 19 23 11 23Q5 23 5 31V74Q5 81 12 81Q34 80 50 88Z" fill="url(#satinyx25)"/>
+</g>
+<g opacity="0.97">
+<g clip-path="url(#satinyx18)">
+<g filter="url(#satinyx17)">
+<path d="M50 36C38 27 19 23 11 23Q5 23 5 31V74Q5 81 12 81Q34 80 50 88Z" stroke="url(#satinyx14)" stroke-width="8.5" fill="none" stroke-linejoin="round" stroke-linecap="round" opacity="0.63"/>
+</g>
+<path d="M50 36C38 27 19 23 11 23Q5 23 5 31V74Q5 81 12 81Q34 80 50 88Z" stroke="url(#satinyx16)" stroke-width="3.9" fill="none" stroke-linejoin="round" stroke-linecap="round" opacity="0.29"/>
+<path d="M50 36C38 27 19 23 11 23Q5 23 5 31V74Q5 81 12 81Q34 80 50 88Z" stroke="url(#satinyx15)" stroke-width="3" fill="none" stroke-linejoin="round" stroke-linecap="round" opacity="0.57"/>
+<path d="M50 36C38 27 19 23 11 23Q5 23 5 31V74Q5 81 12 81Q34 80 50 88Z" stroke="url(#satinyx14)" stroke-width="1.7" fill="none" stroke-linejoin="round" stroke-linecap="round" opacity="0.74"/>
+</g>
+</g>
+</g>
+<path d="M17 43Q26 43 37 48M17 56Q28 57 35 60" stroke="#fff" stroke-width="5.2" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

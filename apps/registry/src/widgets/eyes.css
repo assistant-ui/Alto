@@ -1,0 +1,67 @@
+.eyes {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--size);
+  height: var(--size);
+  border-radius: 999px;
+  background: light-dark(#00000014, #ffffff21);
+  color: var(--ink);
+}
+.eyes > span {
+  display: flex;
+  gap: calc(var(--size) * 0.11);
+  transition: translate 160ms ease-out;
+}
+.eyes i {
+  width: calc(var(--size) * 0.17);
+  height: calc(var(--size) * 0.17);
+  border-radius: 999px;
+  background: currentColor;
+  animation: eyes-idle 5s ease-in-out infinite;
+}
+.eyes i[data-blink] {
+  animation: eyes-blink 360ms ease-in-out, eyes-idle 5s ease-in-out 1s infinite;
+}
+.eyes[data-mood="happy"] {
+  animation: eyes-joy 600ms var(--spring);
+}
+.eyes[data-mood="happy"] i {
+  box-sizing: border-box;
+  width: calc(var(--size) * 0.2);
+  height: calc(var(--size) * 0.12);
+  border: calc(var(--size) * 0.055) solid currentColor;
+  border-bottom: 0;
+  border-radius: 999px 999px 0 0;
+  background: none;
+  animation: none;
+}
+@keyframes eyes-blink {
+  45% {
+    scale: 1 0.15;
+  }
+}
+@keyframes eyes-idle {
+  0%,
+  92%,
+  100% {
+    scale: 1;
+  }
+  96% {
+    scale: 1 0.15;
+  }
+}
+@keyframes eyes-joy {
+  35% {
+    transform: translateY(-5px) scale(1.08);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .eyes,
+  .eyes i {
+    animation: none !important;
+  }
+  .eyes > span {
+    transition: none;
+  }
+}

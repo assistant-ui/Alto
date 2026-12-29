@@ -1,0 +1,89 @@
+/* A page's headings, a dash each at its edge, and their names in a menu's look beside them. */
+.heads {
+  position: absolute;
+  z-index: 15;
+  top: 50%;
+  right: 0;
+  translate: 0 -50%;
+}
+.heads-dashes {
+  display: flex;
+  flex-direction: column;
+  padding: 12px 0;
+}
+/* A row is as high as from one dash to the next, so a press never falls between two. */
+.heads-dashes > span {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  width: 54px;
+  height: 10px;
+  padding: 0 14px;
+  cursor: pointer;
+}
+.heads-dashes > span::after {
+  content: "";
+  width: var(--w);
+  height: 2px;
+  border-radius: 1px;
+  background: var(--ink-4);
+  transition: background-color 150ms var(--ease);
+}
+.heads-dashes > span[data-over]::after {
+  background: var(--ink-2);
+}
+.heads-dashes > span[data-on]::after {
+  background: var(--ink);
+}
+.heads-names {
+  position: absolute;
+  top: 50%;
+  right: calc(100% - 4px);
+  display: flex;
+  flex-direction: column;
+  width: 232px;
+  max-height: min(480px, 100vh - 120px);
+  padding: 6px;
+  border-radius: var(--kit-menu-radius);
+  background: var(--glass);
+  box-shadow: var(--shadow-menu);
+  -webkit-backdrop-filter: var(--kit-menu-blur);
+  backdrop-filter: var(--kit-menu-blur);
+  overflow-y: auto;
+  translate: 4px -50%;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 150ms var(--ease),
+    translate 150ms var(--ease),
+    visibility 0s 150ms;
+}
+.heads:is(:hover, :focus-within) > .heads-names {
+  translate: 0 -50%;
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+.heads-names > button {
+  flex: none;
+  min-height: 28.57px;
+  padding: 0 8px 0 calc(8px + (var(--level) - 1) * 12px);
+  border-radius: 12px;
+  color: var(--ink-3);
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.heads-names > button:is([data-over], :focus-visible, [aria-current]) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.heads-names:has([data-over]) > button[aria-current]:not([data-over]) {
+  background: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .heads-names {
+    transition: none;
+  }
+}

@@ -4,11 +4,10 @@
 //
 // - A LiveWorker a host serves for this app (nomOS's `Lightbox-nomos`): its
 //   `/source` answers the URL, signed for a while. Opened from Home, or found
-//   with appos.liveWorkers.list() when the app opens on a file of its own.
-// - A URL kept with a file on this device: typed into the app, or brought by
-//   a file link (/a/<did>/<name>#d=<base64url of the URL>).
-import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
-import { decodeLaunch, normalizeUrl } from "./model";
+//   with alto.liveWorkers.list() when the app opens on a file of its own.
+// - A URL kept with a file on this device: typed into the app.
+import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
+import { normalizeUrl } from "./model";
 
 export interface Source {
   name: string;
@@ -44,9 +43,9 @@ export interface Opened {
 
 /** The source this file shows: its LiveWorker's, a URL it keeps, else the first host source there is. */
 export async function openSource(): Promise<Opened> {
-  // Outside appOS there is no file; a lookup that failed inside it is asked again, and a second failure shows, rather
+  // Outside Alto there is no file; a lookup that failed inside it is asked again, and a second failure shows, rather
   // than this file showing (and keeping its URL as) the primary file's source.
-  const liveFile = await appos.liveFile().catch((e: unknown) => (e instanceof CloudError && e.code === "no-shell" ? undefined : appos.liveFile()));
+  const liveFile = await alto.liveFile().catch((e: unknown) => (e instanceof CloudError && e.code === "no-shell" ? undefined : alto.liveFile()));
   const key = keyFor(liveFile && !liveFile.primary ? liveFile.id : undefined);
   const save = (url: string) => {
     try {
@@ -55,12 +54,7 @@ export async function openSource(): Promise<Opened> {
       /* private mode: this launch only */
     }
   };
-  const launched = decodeLaunch(appos.launchData());
-  if (launched) {
-    save(launched);
-    return { source: fromUrl(launched), save };
-  }
-  if (liveFile?.actor) return { source: await fromLiveWorker(await appos.liveWorkers.open(liveFile.actor)), save };
+  if (liveFile?.actor) return { source: await fromLiveWorker(await alto.liveWorkers.open(liveFile.actor)), save };
   let kept: string | null = null;
   try {
     kept = localStorage.getItem(key);
@@ -68,9 +62,9 @@ export async function openSource(): Promise<Opened> {
     /* none */
   }
   if (kept) return { source: fromUrl(kept), save };
-  const liveWorkers = await appos.liveWorkers.list().catch(() => []);
+  const liveWorkers = await alto.liveWorkers.list().catch(() => []);
   const first = liveWorkers.find((a) => a.name === "Lightbox");
-  if (first) return { source: await fromLiveWorker(await appos.liveWorkers.open(first.id)), save };
+  if (first) return { source: await fromLiveWorker(await alto.liveWorkers.open(first.id)), save };
   return { save };
 }
 

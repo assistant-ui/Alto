@@ -6,14 +6,14 @@
 // signature: its sandbox origin's service worker serves whatever that server
 // serves now, read straight from it in the browser (AUI-889: no proxy), so the
 // server must send REMOTE_CORS_HEADER on every file, as must its manifest and icon.
-import { isPlatformHost, isPublicHost } from "./swbn/identity.ts";
+import { isPlatformHost, isPublicHost } from "../../../../packages/app-bundle/src/swbn/identity.ts";
 
-/** The header an app's server must send for appOS to read it (AUI-889: no proxy). */
+/** The header an app's server must send for Alto to read it (AUI-889: no proxy). */
 export const REMOTE_CORS_HEADER = "Access-Control-Allow-Origin: *";
 
 /**
  * The identity of an app at `raw`: https on 443, a public host that isn't
- * appOS's own, no credentials, query or fragment; the path is a folder (a
+ * Alto's own, no credentials, query or fragment; the path is a folder (a
  * last segment with a dot is a file and is dropped; one without gets a "/").
  * `devOrigins` (local runs only) also allows those http origins.
  * Returns the normalized URL, or why it can't be one.
@@ -36,7 +36,7 @@ export function normalizeAppUrl(raw: unknown, devOrigins: readonly string[] = []
     if (url.protocol !== "https:") return { error: "Apps from a URL must use https." };
     if (url.port !== "") return { error: "Apps from a URL must use the standard https port." };
     if (!isPublicHost(url.hostname)) return { error: `${url.hostname} is not a public host.` };
-    if (isPlatformHost(url.hostname)) return { error: "That is an appOS address, not an app." };
+    if (isPlatformHost(url.hostname)) return { error: "That is an Alto address, not an app." };
   }
   let path = url.pathname;
   const last = path.slice(path.lastIndexOf("/") + 1);
@@ -54,19 +54,19 @@ export function hostedBy(base: string): string {
   }
 }
 
-/** True if `target` is on the app's own server (appOS reads nothing else for it). */
+/** True if `target` is on the app's own server (Alto reads nothing else for it). */
 export function onAppServer(base: string, target: URL): boolean {
   return new URL(base).origin === target.origin;
 }
 
 /**
  * A GET of `url` on the app's server at `base`, in the browser: CORS, no cookies, no referrer, and not off that server
- * (a redirect elsewhere is refused). appOS reads the app's manifest with it (remote-apps.ts), and the app's service
+ * (a redirect elsewhere is refused). Alto reads the app's manifest with it (remote-apps.ts), and the app's service
  * worker each of its files (workers/sandbox/src/sw.ts). Rejects with a message that says what is wrong.
  */
 export async function fetchOnAppServer(base: string, url: URL, accept?: string): Promise<Response> {
   const res = await fetch(url.href, { mode: "cors", credentials: "omit", referrerPolicy: "no-referrer", ...(accept ? { headers: { accept } } : {}) }).catch(() => {
-    throw new Error(`Could not read ${url.href}. The app's server must send ${REMOTE_CORS_HEADER}, since the browser reads it directly; or you're offline.`);
+    throw new Error(`Couldn't read ${url.href}. You may be offline or the server is down. If not, the app's server must send ${REMOTE_CORS_HEADER}.`);
   });
   if (!onAppServer(base, new URL(res.url || url.href))) {
     await res.body?.cancel().catch(() => {});

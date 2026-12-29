@@ -1,0 +1,47 @@
+{
+  "name": "@alto-os/shell",
+  "version": "0.0.11",
+  "description": "Embed Alto apps in a website: embedApp, loadApp (./loader), <AltoApp src> (./react), host services (./server), default permissions. Formerly @alto-os/host.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/assistant-ui/alto.git",
+    "directory": "packages/shell"
+  },
+  "type": "module",
+  "files": ["dist", "CHANGELOG.md"],
+  "exports": {
+    ".": "./src/index.ts",
+    "./loader": "./src/loader.ts",
+    "./react": "./src/react.ts",
+    "./server": "./src/server.ts"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/types/packages/shell/src/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./loader": {
+        "types": "./dist/types/packages/shell/src/loader.d.ts",
+        "default": "./dist/loader.js"
+      },
+      "./react": {
+        "types": "./dist/types/packages/shell/src/react.d.ts",
+        "default": "./dist/react.js"
+      },
+      "./server": {
+        "types": "./dist/types/packages/shell/src/server.d.ts",
+        "default": "./dist/server.js"
+      }
+    }
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  }
+}

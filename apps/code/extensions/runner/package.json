@@ -4,7 +4,7 @@
   "description": "Runs the workspace's web extension on F5: its build script in the browser, then an Extension Development Host.",
   "publisher": "appos",
   "version": "1.0.0",
-  "engines": { "vscode": "^1.148.0" },
+  "engines": { "vscode": "^1.151.0" },
   "extensionKind": ["web"],
   "browser": "./extension.js",
   "activationEvents": ["onDebugResolve:extensionHost", "onTaskType:appos-npm"],

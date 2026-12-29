@@ -7,7 +7,7 @@
 // before that, in a folder named as the key (which never starts with "_"), move once when the store opens (migrate).
 import { mkdir, readFile, readdir, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
-import type { BlobObjects } from "../../workers/cloud/blobs";
+import type { BlobObjects } from "../../workers/cloud/files/storage/blobs";
 
 const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
 
@@ -83,19 +83,23 @@ export function fileBlobObjects(dir: string): BlobObjects {
     },
 
     /**
-     * Moves the blobs kept in folders named as their key into their encoded folders, then removes the old folders.
+     * Moves the blobs kept in folders named as their key into their encoded folders.
      * The index says which parts each key has and how big the blob is: a key's parts are copied only when they add up
      * to its size. On a disk that ignores case, two keys that differ only by case shared one old folder, holding
      * whichever was written last; the one whose size matches is copied, the other's bytes were lost when the old
      * layout overwrote them (if both match, both get the same bytes: the old folder can't say whose they are). A
-     * part already in its encoded folder is newer and kept. Nothing old is removed until every key is done, so a
-     * failed move is tried again at the next open.
+     * part already in its encoded folder is newer and kept. A folder that could belong to an incomplete key stays, so
+     * the next open can migrate it after the missing bytes are restored, unless it holds exactly what another key of
+     * that name (in any case) now has: then its bytes were that key's, already moved, and it goes.
      */
     async migrate(blobs) {
       const old = (await readdir(root, { withFileTypes: true }).catch((e) => (missing(e) ? [] : Promise.reject(e)))).filter(
         (d) => d.isDirectory() && !d.name.startsWith("_") && !d.name.startsWith("."),
       );
       if (!old.length) return;
+      const incomplete = new Set<string>();
+      /** The keys moved or already in their encoded folders, by their name in lowercase. */
+      const whole = new Map<string, string[]>();
       for (const b of blobs) {
         const parts: (Uint8Array | null)[] = [];
         let size = 0;
@@ -111,10 +115,33 @@ export function fileBlobObjects(dir: string): BlobObjects {
           parts.push(new Uint8Array(bytes));
           size += bytes.byteLength;
         }
-        if (parts.length !== b.parts || size !== b.size) continue;
+        if (parts.length !== b.parts || size !== b.size) {
+          incomplete.add(b.key.toLowerCase());
+          continue;
+        }
         for (let n = 0; n < parts.length; n++) if (parts[n]) await write(at(`${b.key}/${n}`), parts[n]!);
+        const lower = b.key.toLowerCase();
+        whole.set(lower, [...(whole.get(lower) ?? []), b.key]);
       }
-      for (const d of old) await rm(join(root, d.name), { recursive: true, force: true });
+      /** Whether every file in the old folder is, byte for byte, the same part of one of `keys` in its new folder. */
+      const movedAs = async (folder: string, keys: string[]) => {
+        const files = await readdir(folder, { withFileTypes: true });
+        if (!files.length || files.some((f) => !f.isFile())) return false;
+        const same = async (key: string) => {
+          for (const f of files) {
+            const moved = await readFile(at(`${key}/${f.name}`)).catch((e) => (missing(e) ? undefined : Promise.reject(e)));
+            if (!moved || !moved.equals(await readFile(join(folder, f.name)))) return false;
+          }
+          return true;
+        };
+        for (const key of keys) if (await same(key)) return true;
+        return false;
+      };
+      for (const d of old) {
+        const lower = d.name.toLowerCase();
+        if (incomplete.has(lower) && !(await movedAs(join(root, d.name), whole.get(lower) ?? []))) continue;
+        await rm(join(root, d.name), { recursive: true, force: true });
+      }
     },
   };
 }

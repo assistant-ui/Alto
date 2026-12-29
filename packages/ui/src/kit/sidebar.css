@@ -1,0 +1,430 @@
+/*
+ * The kit's sidebar (sidebar.tsx Sidebar) and what folds in it (fold.tsx Fold). In the kit's tokens that Alto's shell has
+ * too (shared.css --kit-*), so the shell draws the same sidebar without the rest of kit.css.
+ */
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  min-height: 0;
+  text-align: start;
+}
+.sidebar:has(> .sidebar-name) {
+  padding-top: 8px;
+}
+.sidebar-name {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 8px 0 18px;
+}
+.sidebar-name > span {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 450;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar-nav {
+  display: grid;
+  flex: none;
+  gap: 2px;
+  padding: 0 8px;
+}
+.sidebar-nav:last-child {
+  padding-bottom: 8px;
+}
+/* The pages' own nav (sidebar.tsx Pages): one fill for all of its rows, under the open one. */
+.sidebar-nav:has(> .sidebar-fill) {
+  position: relative;
+  isolation: isolate;
+}
+.sidebar-fill {
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  inset-inline: 8px;
+  height: 32px;
+  border-radius: 14px;
+  background: var(--kit-hover);
+  pointer-events: none;
+}
+.sidebar-list {
+  flex: 1;
+  padding: 0 8px 8px;
+}
+.sidebar-section + .sidebar-section {
+  margin-top: 8px;
+}
+.sidebar-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 32px;
+  margin-bottom: 2px;
+  padding: 0 2px 0 10px;
+  color: var(--kit-ink-2);
+}
+.sidebar-label > button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+}
+/* Their own, for the shell, whose buttons are pills. */
+.sidebar :is(.sidebar-label, .sidebar-item) > button {
+  border: 0;
+  background: none;
+  font: inherit;
+}
+.sidebar-label > button {
+  margin-inline-end: auto;
+  padding: 0;
+  color: inherit;
+}
+.sidebar-label > button:is(:hover, :focus-visible) {
+  color: var(--kit-ink);
+}
+.sidebar-label > button > svg,
+.sidebar-chevron > button > svg {
+  transition: rotate 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+:is(.sidebar-label, .sidebar-chevron) > [aria-expanded="true"] > svg {
+  rotate: 90deg;
+}
+.sidebar-end {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--kit-ink-2);
+  transition: opacity 120ms ease-out;
+}
+.sidebar-end + .sidebar-act {
+  margin-inline-start: 2px;
+}
+.sidebar-group > p {
+  padding: 2px 10px 4px;
+  color: var(--kit-ink-2);
+  font-size: 12px;
+  line-height: 16px;
+}
+.sidebar-group + .sidebar-group > p {
+  padding-top: 10px;
+}
+.sidebar-item {
+  position: relative;
+}
+:is(.sidebar-item, .sidebar-fold, .sidebar-folder) + :is(.sidebar-item, .sidebar-fold, .sidebar-folder):not(.sidebar-nav > *),
+:is(.sidebar-fold, .sidebar-folder) > .fold > div > :first-child {
+  margin-top: 2px;
+}
+/* What a row folds (SidebarFold): in line with its name, past its picture, and a little apart from the row after. */
+.sidebar-fold > .fold > div > :last-child {
+  margin-bottom: 8px;
+}
+.sidebar-fold > .fold .sidebar-text {
+  margin-left: 24px;
+}
+.sidebar-item > :is(a, button) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px 0 calc(var(--sidebar-pad, 10px) + var(--level, 0) * 14px);
+  border-radius: 14px;
+  color: var(--kit-ink);
+  text-decoration: none;
+  transition: background-color 120ms ease-out;
+}
+.sidebar-item.has-end > :is(a, button) {
+  padding-right: 34px;
+}
+/* Two buttons at its end, such as a folder's More and New. */
+.sidebar-item:has(> .sidebar-end > :nth-child(2)) > :is(a, button) {
+  padding-right: 64px;
+}
+.sidebar-item > :is(a, button) > svg {
+  flex: none;
+  color: var(--kit-ink-2);
+}
+.sidebar-item:hover > :is(a, button),
+.sidebar-item > :is(a, button):focus-visible {
+  background: color-mix(in srgb, var(--kit-hover) 70%, transparent);
+}
+.sidebar-item > [aria-current] {
+  background: var(--kit-hover) !important;
+}
+.sidebar-fill ~ .sidebar-item > [aria-current] {
+  background: none !important;
+  transition: none;
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .sidebar-fill[data-slide] {
+    transition: transform 220ms var(--kit-ease);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-fill ~ .sidebar-item > :is(a, button) {
+    transition: none;
+  }
+}
+/* A tapped row keeps no hover beside the fill. */
+@media (hover: none) {
+  .sidebar-fill ~ .sidebar-item > :is(a, button):not(:focus-visible) {
+    background: none !important;
+  }
+}
+/* There the fill is hard to see, or not drawn. */
+@media (prefers-contrast: more), (forced-colors: active) {
+  .sidebar-fill ~ .sidebar-item > [aria-current] {
+    text-decoration: underline;
+  }
+}
+/* A folder (SidebarFolder): its picture, and in its place a chevron while the pointer or the keyboard is on the row. */
+.sidebar-swap {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--kit-ink-2);
+}
+.sidebar-swap > * {
+  grid-area: 1 / 1;
+  transition:
+    opacity 120ms ease-out,
+    rotate 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.sidebar-swap > :last-child {
+  opacity: 0;
+}
+[aria-expanded="true"] > .sidebar-swap > :last-child {
+  rotate: 90deg;
+}
+.sidebar-item > button:focus-visible > .sidebar-swap > :first-child {
+  opacity: 0;
+}
+.sidebar-item > button:focus-visible > .sidebar-swap > :last-child {
+  opacity: 1;
+}
+/* What is dragged is dropped in it. */
+.sidebar-folder,
+.sidebar-tree {
+  border-radius: 14px;
+  transition: background-color 120ms ease-out;
+}
+:is(.sidebar-folder, .sidebar-tree)[data-over] {
+  background: var(--kit-tint);
+}
+.sidebar-note {
+  margin: 0;
+  padding: 5px 10px 5px calc(var(--sidebar-pad, 10px) + 24px + var(--level, 0) * 14px);
+  color: var(--kit-ink-2);
+}
+/* One that folds (SidebarFold): its chevron is by its name, as a section's is, and the rest of the row is still its press. */
+.sidebar-item.has-fold {
+  display: flex;
+  isolation: isolate;
+  align-items: center;
+}
+.sidebar-item.has-fold > :is(a, button) {
+  position: static;
+  width: auto;
+  min-width: 0;
+  padding-right: 0;
+  background: none !important;
+}
+.sidebar-item.has-fold > :is(a, button)::before {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 14px;
+  content: "";
+  transition: background-color 120ms ease-out;
+}
+.sidebar-item.has-fold:hover > :is(a, button)::before,
+.sidebar-item.has-fold > :is(a, button):focus-visible::before {
+  background: color-mix(in srgb, var(--kit-hover) 70%, transparent);
+}
+.sidebar-item.has-fold > [aria-current]::before {
+  background: var(--kit-hover) !important;
+}
+.sidebar-chevron {
+  position: relative;
+  flex: none;
+  margin: 0 34px 0 3px;
+  transition: opacity 120ms ease-out;
+}
+.sidebar-chevron > button {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--kit-ink-2);
+}
+.sidebar-chevron > button:is(:hover, :focus-visible) {
+  background: var(--kit-hover);
+  color: var(--kit-ink);
+}
+.sidebar-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: start;
+  /* No dots: a name too long for its row slides along under the pointer to show the rest. */
+  text-overflow: clip;
+  white-space: nowrap;
+}
+.sidebar-text[data-slides] {
+  text-overflow: clip;
+}
+.sidebar-text[data-slides] > span {
+  display: inline-block;
+  translate: calc(var(--slide) * -1) 0;
+  transition: translate var(--slide-time) linear 250ms;
+}
+@starting-style {
+  .sidebar-text[data-slides] > span {
+    translate: 0 0;
+  }
+}
+.sidebar-item small {
+  color: var(--kit-ink-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.sidebar-item small > svg {
+  display: block;
+}
+.sidebar-badge {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--kit-tint);
+  color: var(--kit-tint-ink);
+  font-size: 10px;
+  line-height: 16px;
+}
+.sidebar-item > .sidebar-end {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+}
+/* A finger's. */
+@media (hover: none) {
+  .sidebar-chevron > button {
+    width: 40px;
+    height: 32px;
+  }
+}
+@media (hover: hover) {
+  .sidebar-item:hover > button > .sidebar-swap > :first-child {
+    opacity: 0;
+  }
+  .sidebar-item:hover > button > .sidebar-swap > :last-child {
+    opacity: 1;
+  }
+  /* A note is where the button comes. */
+  .sidebar-item.has-end small {
+    margin-right: -24px;
+    transition: opacity 120ms ease-out;
+  }
+  .sidebar-item.has-end:is(:hover, :has(> .sidebar-end:is(:focus-within, :has([aria-expanded="true"])))) small {
+    opacity: 0;
+  }
+  .sidebar-item:not(:hover) > .sidebar-end:not(:focus-within, :has([aria-expanded="true"])),
+  .sidebar-section:not(:hover) > .sidebar-label > .sidebar-end:not(:focus-within, :has([aria-expanded="true"], .is-fresh)) {
+    opacity: 0;
+  }
+  .sidebar-item:not(:hover) > .sidebar-chevron:not(:focus-within) {
+    opacity: 0;
+  }
+}
+.sidebar-foot {
+  flex: none;
+  padding: 8px;
+  border-top: 1px solid var(--line);
+}
+/* The account with something beside it, such as what is left of its plan. */
+.sidebar-foot:has(> .sidebar-account ~ *) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.sidebar-account {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 36px;
+  padding: 0 10px 0 8px;
+  border: 0;
+  border-radius: 18px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  transition: background-color 120ms ease-out;
+}
+button.sidebar-account:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  background: var(--kit-hover);
+}
+.sidebar-account > span:not(.avatar) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar-account small {
+  color: var(--kit-ink-2);
+  font-size: inherit;
+}
+.sidebar-account > svg {
+  flex: none;
+}
+/* The card beside a sidebar whose rows have pictures. */
+.preview-card.sidebar-preview {
+  /* A page is seen in it, so it is as large as the one under Alto's tabs (preview-card.css .is-across). */
+  --wide: 264px;
+  --high: 191px;
+  --room: 23px 24px;
+  --deep: 134px;
+  --eye: 536px;
+  position: fixed;
+  top: 0;
+  z-index: 30;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-text[data-slides] > span {
+    transition: none !important;
+  }
+}
+
+.fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    grid-template-rows 220ms cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 160ms ease-out,
+    visibility 220ms;
+}
+.fold[data-open] {
+  grid-template-rows: 1fr;
+  visibility: visible;
+  opacity: 1;
+}
+.fold > div {
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}

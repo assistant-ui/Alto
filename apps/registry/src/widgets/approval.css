@@ -1,0 +1,58 @@
+.approval {
+  display: flex;
+  flex-direction: column;
+  width: 170px;
+  height: 170px;
+  padding: 16px;
+}
+.approval p {
+  margin: auto 0 0;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  text-wrap: balance;
+  animation: approval-in 350ms var(--ease);
+}
+.approval > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 12px;
+}
+.approval button {
+  height: 32px;
+  border-radius: 999px;
+  background: light-dark(#00000014, #ffffff21);
+  text-align: center;
+  cursor: pointer;
+  transition: scale 200ms var(--spring);
+}
+.approval button:is(:hover, :focus-visible) {
+  background: light-dark(#dcdcdc, #ffffff30);
+}
+.approval button:active {
+  scale: 0.95;
+}
+.approval button:last-child {
+  background: var(--ink);
+  color: light-dark(#ffffff, #171717);
+}
+.approval button:last-child:is(:hover, :focus-visible) {
+  background: var(--ink);
+  opacity: 0.88;
+}
+@keyframes approval-in {
+  from {
+    opacity: 0;
+    filter: blur(3px);
+    translate: 0 6px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .approval p {
+    animation: none;
+  }
+  .approval button {
+    transition: none;
+  }
+}

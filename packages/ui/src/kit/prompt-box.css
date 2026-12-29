@@ -1,0 +1,45 @@
+/* Something asked for, with room for a few lines. */
+.prompt-box {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 136px;
+  padding: 14px 10px 10px 16px;
+  border-radius: 24px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  cursor: text;
+}
+.prompt-field {
+  flex: 1;
+  max-height: 200px;
+  overflow-y: auto;
+  padding-inline-end: 6px;
+  outline: none;
+  font-size: 15px;
+  line-height: 24px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.prompt-field[data-label]::before {
+  content: attr(data-label);
+  float: left;
+  height: 0;
+  color: var(--ink-3);
+  pointer-events: none;
+}
+@media (pointer: coarse) {
+  .prompt-field {
+    font-size: 16px;
+  }
+}
+.prompt-foot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-top: 8px;
+  cursor: default;
+}
+.prompt-foot > span:empty {
+  flex: 1;
+}

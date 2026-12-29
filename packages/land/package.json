@@ -1,0 +1,10 @@
+{
+  "name": "alto-land",
+  "private": true,
+  "version": "0.0.1",
+  "description": "pnpm land: rebase onto main with a Run trailer, check what the commits can break (when the repo checks anything), push, again when main moved. Alto's and the Board's",
+  "type": "module",
+  "exports": {
+    ".": "./land.mjs"
+  }
+}

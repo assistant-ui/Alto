@@ -1,34 +1,37 @@
-// Blueprints' LiveWorker (appos.actors.Blueprints): one file of blueprints, a person's philosophies and the specs of
+// Blueprints' LiveWorker (alto.actors.Blueprints): one file of blueprints, a person's philosophies and the specs of
 // their software written as it is now, each with its constraints, and the changes agents make to them (store.ts). An
 // agent's change to a spec applies at once, and the owner looks at it; to a philosophy or a constraint, or a removal, it
 // waits for him. Only the owner, in person, decides.
 //
 // Who the owner is "in person" (`simon` below): the platform's caller has the role `owner`, with no `via` (an
 // agent's or a CLI's token: cli, mcp, git) and no `host` role (the host's own code acting for an agent: nomOS's
-// `nomos blueprints`). That is a page the owner opened, in appOS or in a host's own shell (nomOS's dashboard). Every
+// `nomos blueprints`). That is a page the owner opened, in Alto or in a host's own shell (nomOS's dashboard). Every
 // other caller with owner or editor is an agent, and may edit, propose, revise, reply and withdraw, never decide.
 //
-//   Signed in, through appOS (the page, an agent's CLI token, a host's own calls):
-//     GET  /blueprints                        { blueprints, waiting, back }: each blueprint (no text); what waits for
-//                                             the owner, oldest first (proposals, and edits he hasn't looked at); and
-//                                             what went back to its author with his comment
+//   Signed in, through Alto (the page, an agent's CLI token, a host's own calls):
+//     GET  /blueprints                        { blueprints, waiting, back, removed }: each blueprint (no text); what
+//                                             waits for the owner, oldest first (proposals, and edits he hasn't looked
+//                                             at); what went back to its author with his comment; the removed ones
 //     GET  /blueprints/<id>[?version=n]       { blueprint, text, version, constraints, open, history }: open changes
 //                                             with how each would land now (landing: baseText, merged or null for a
-//                                             conflict). A read without a version is a use, which the gardener's
-//                                             schedule counts.
+//                                             conflict). The owner's or an editor's read without a version is a
+//                                             use, which the gardener's schedule counts.
 //     GET  /proposals[?status=&blueprint=]    newest first; open ones unless a status (or all) is named
 //     GET  /proposals/<id>                    { proposal, notes, landing, diff, seen, since? }: diff is unified, from the
 //                                             text before to the text it makes (or from its base, in conflict); seen,
 //                                             the revision the owner last looked at; since, a proposal's diff from that
 //                                             revision to this one
 //     GET  /constraints[?blueprint=]          { constraints }: each blueprint's constraints
-//     POST /edits { blueprint?, kind?, text, reason, by?, base? }   an agent's change (owner or editor): a spec's
+//     POST /edits { blueprint?, kind?, text, reason, by?, base? }   an agent's change (owner or editor), base: the version it
+//                                             was written from, needed for a blueprint that is there: a spec's
 //                                             applies at once, a philosophy's waits; a new one names its kind
 //     POST /constraints { blueprint, id?, text?, remove?, was?, reason?, by? }   a constraint made, changed or removed:
 //                                             the owner in person's at once, an agent's a proposal (with a reason);
 //                                             was: the rule as read, refused (409) once it changed
 //     POST /blueprints/<id>/remove { version?, reason?, by? }       the owner in person's at once, an agent's a proposal;
 //                                             version: the one read, refused (409) once a newer one came in
+//     POST /blueprints/<id>/restore                                 the owner in person: a removed one comes back, its
+//                                                                   last text as its next version
 //     POST /proposals/<id>/revise { text, reason, by?, base? }      its new text: pending again, or applied again
 //     POST /proposals/<id>/reply { text, by? }                      words, no new text
 //     POST /proposals/<id>/withdraw { by? }
@@ -44,23 +47,24 @@
 //     POST /reviews { subject, philosophy, summary, hunches, needsSimon?, by? }   an agent files its review
 //     POST /reviews/<id>/answer { hunch, agree, note? }              the owner in person: agree or disagree with a verdict
 //     POST /reviews/<id>/miss { text, principle? }                  the owner in person: a hunch the review missed
+//     POST /reviews/<id>/miss/<m>/remove                            the owner in person: takes miss m (m1, m2, …) back
 //     GET  /changes?after=<seq>&limit=        { changes, head }: what happened, in order, for a host that tells its
 //                                             person (nomOS: blueprints.proposed, .decided, .reviewed and
 //                                             .review-answered on nom's stream)
 //     /sw/stream, /sw/frames                  the file's state for the page ({ head }, mcp.ts): Statewire over HTTP
 //   An agent names itself with `by`; without it, how it came ("an agent").
-//   Through appOS, for agents: the file's address + /mcp (mcp.ts, the platform hands it to onMcp), which the manifest
-//   declares (appos.mcp).
+//   Through Alto, for agents: the file's address + /mcp (mcp.ts, the platform hands it to onMcp), which the manifest
+//   declares (alto.mcp).
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
-import { canWrite, fileEvents, type FileEvents } from "appos-statewire/server";
-import { blueprintsHost, callerNow, eventOf } from "./mcp";
+import { canWrite, fileEvents, type FileEvents } from "@alto-os/sdk/statewire";
+import { blueprintsHost, callerNow, eventOf, forAgent } from "./mcp";
 import { ID, Refusal, STATUSES, Store, byOf, ruleText, seenOf, titleOf, type Change, type Proposal, type Sql, type Status } from "./store";
 import { unified } from "./diff";
 import { Reviews, UNWRITTEN, lineOf, principleKey } from "./reviews";
 
 interface Env {
-  appos: {
-    /** The verified caller (the runtime reads the platform's x-appos-* stamp): undefined for nobody. */
+  alto: {
+    /** The verified caller (the runtime reads the platform's x-alto-* stamp): undefined for nobody. */
     caller(): { user?: string; roles: string[]; via?: string } | undefined;
     profiles?(): Promise<{ id: string; role: string; name?: string }[]>;
   };
@@ -81,7 +85,7 @@ export interface Who {
   via: string;
 }
 
-function whoOf(caller: ReturnType<Env["appos"]["caller"]>): Who | undefined {
+function whoOf(caller: ReturnType<Env["alto"]["caller"]>): Who | undefined {
   const user = caller?.user;
   if (!user) return undefined;
   const roles = caller.roles;
@@ -90,8 +94,8 @@ function whoOf(caller: ReturnType<Env["appos"]["caller"]>): Who | undefined {
 }
 
 const proposalPath = /^\/proposals\/(\d{1,12})(?:\/(revise|reply|withdraw|acknowledge|reject|comment))?$/;
-const blueprintPath = new RegExp(`^/blueprints/(${ID.source.slice(1, -1)})(?:/(code|garden|remove))?$`);
-const reviewPath = /^\/reviews\/(\d{1,12})(?:\/(answer|miss))?$/;
+const blueprintPath = new RegExp(`^/blueprints/(${ID.source.slice(1, -1)})(?:/(code|garden|remove|restore))?$`);
+const reviewPath = /^\/reviews\/(\d{1,12})(?:\/(answer|miss)|\/miss\/(m\d{1,6})\/remove)?$/;
 
 export class Blueprints extends DurableObject<Env> {
   #store: Store;
@@ -110,14 +114,14 @@ export class Blueprints extends DurableObject<Env> {
       run,
       (change) => {
         const event = eventOf(change);
-        if (event) this.#events.emit(event, change as unknown as Record<string, unknown>, callerNow());
+        if (event) this.#events.emit(event, forAgent(change) as unknown as Record<string, unknown>, callerNow());
         for (const l of this.#changed) l(change);
       },
     );
     this.#reviews = new Reviews(this.#store, run);
   }
 
-  /** The file's name in appOS's Open sheet. */
+  /** The file's name in Alto's Open sheet. */
   title() {
     return "Blueprints";
   }
@@ -133,6 +137,8 @@ export class Blueprints extends DurableObject<Env> {
           return () => void this.#changed.delete(listener);
         },
         view: (p) => this.#view(p),
+        reviews: this.#reviews,
+        review: (id) => this.#review(id),
       },
       this.env,
       this.ctx.storage.sql,
@@ -148,8 +154,8 @@ export class Blueprints extends DurableObject<Env> {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
-    const who = whoOf(this.env.appos.caller());
-    if (!who) return fail(401, "signed-out", "Sign in through appOS.");
+    const who = whoOf(this.env.alto.caller());
+    if (!who) return fail(401, "signed-out", "Sign in through Alto.");
     if (path.startsWith("/sw/")) return this.#statewire(request);
     try {
       return await this.#route(request, url, path, who);
@@ -176,7 +182,7 @@ export class Blueprints extends DurableObject<Env> {
     };
 
     const summary = (p: Proposal) => this.#summary(p);
-    if (path === "/blueprints" && method === "GET") return json({ blueprints: store.list(), waiting: store.waiting().map(summary), back: store.proposals({ status: "returned" }).map(summary) });
+    if (path === "/blueprints" && method === "GET") return json({ blueprints: store.list(), waiting: store.waiting().map(summary), back: store.proposals({ status: "returned" }).map(summary), removed: store.removed() });
     if (path === "/constraints" && method === "GET") return json({ constraints: store.constraints(url.searchParams.get("blueprint") ?? undefined) });
     if (path === "/constraints" && method === "POST") {
       writer();
@@ -207,16 +213,16 @@ export class Blueprints extends DurableObject<Env> {
     const rp = reviewPath.exec(path);
     if (rp) {
       const id = Number(rp[1]);
-      if (!rp[2]) {
+      if (!rp[2] && !rp[3]) {
         if (method !== "GET") return fail(405, "method", "GET.");
-        const review = this.#reviews.get(id);
-        if (!review) return fail(404, "not-found", "No such review.");
-        return json({ review, answers: this.#reviews.answers(id), misses: this.#reviews.misses(id), principles: this.#principles(review.philosophy.blueprint, review.philosophy.proposal, review.hunches.map((h) => h.restsOn ?? h.principle).filter((p) => principleKey(p) !== UNWRITTEN)) });
+        const review = this.#review(id);
+        return review ? json(review) : fail(404, "not-found", "No such review.");
       }
       if (method !== "POST") return fail(405, "method", "POST.");
       simon();
-      const b = await body();
       const name = await this.#ownerName(who.user);
+      if (rp[3]) return json({ removed: this.#reviews.unmiss(id, rp[3], name) });
+      const b = await body();
       if (rp[2] === "answer") return json(this.#reviews.answer(id, { hunch: b.hunch, agree: b.agree, note: b.note, by: name }));
       return json({ miss: this.#reviews.miss(id, { text: b.text, principle: b.principle, by: name }) }, 201);
     }
@@ -237,6 +243,11 @@ export class Blueprints extends DurableObject<Env> {
         const r = store.remove(id, { version: b.version, reason: b.reason, by: who.simon ? await this.#ownerName(who.user) : by(b), via: who.via, owner: who.simon });
         return r.proposal ? json({ proposal: summary(r.proposal) }, 201) : json({ version: r.version });
       }
+      if (bp[2] === "restore") {
+        if (method !== "POST") return fail(405, "method", "POST.");
+        simon();
+        return json(store.restore(id, await this.#ownerName(who.user)));
+      }
       if (bp[2]) {
         if (method !== "POST") return fail(405, "method", "POST.");
         writer();
@@ -256,7 +267,8 @@ export class Blueprints extends DurableObject<Env> {
       const version = v === null ? blueprint.version : Number(v);
       const text = store.versionText(id, version);
       if (text === undefined || version < 1) return fail(404, "no-version", `${id} has versions 1 to ${blueprint.version}.`);
-      if (v === null) store.read(id);
+      // Only the owner's and editors' reads (theirs or their agents') count: a viewer's would steer the gardener.
+      if (v === null && who.writer) store.read(id);
       const { garden: _garden, ...rest } = blueprint;
       return json({
         blueprint: { ...rest, text: undefined },
@@ -335,6 +347,13 @@ export class Blueprints extends DurableObject<Env> {
     return { ...p, title, ...(p.kind === "constraint" && text && { rule: text }), ...(!text && { removal: true as const }) };
   }
 
+  /** A review with the owner's answers and misses, and the principles a miss can name (GET /reviews/<id>, read_review). */
+  #review(id: number) {
+    const review = this.#reviews.get(id);
+    if (!review) return undefined;
+    return { review, answers: this.#reviews.answers(id), misses: this.#reviews.misses(id), principles: this.#principles(review.philosophy.blueprint, review.philosophy.proposal, review.hunches.map((h) => h.restsOn ?? h.principle).filter((p) => principleKey(p) !== UNWRITTEN)) };
+  }
+
   /**
    * What a miss can name: the philosophy's principles as it is now (or the pending proposal the review read, before its
    * first version), then the names the review's hunches used that open none of them.
@@ -349,7 +368,7 @@ export class Blueprints extends DurableObject<Env> {
   /** The owner's name as their account has it, for history ("acknowledged by …"). */
   async #ownerName(user: string): Promise<string> {
     try {
-      const me = (await this.env.appos.profiles?.())?.find((p) => p.id === user);
+      const me = (await this.env.alto.profiles?.())?.find((p) => p.id === user);
       if (me?.name) return me.name.slice(0, 60);
     } catch {
       // A host without profiles.

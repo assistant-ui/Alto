@@ -1,0 +1,32 @@
+{
+  "@context": [
+    "https://www.w3.org/ns/did/v1",
+    "https://w3id.org/security/multikey/v1"
+  ],
+  "id": "did:web:appos.assistant-ui.workers.dev:apps:docs",
+  "verificationMethod": [
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:docs#alto",
+      "type": "Multikey",
+      "controller": "did:web:appos.assistant-ui.workers.dev:apps:docs",
+      "publicKeyMultibase": "z6Mkg2S6MvKU8R7bZLCnPhiNahgRJiEQE8jJf22WYYyhnB5E"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:docs#mint",
+      "type": "Multikey",
+      "controller": "did:web:appos.assistant-ui.workers.dev:apps:docs",
+      "publicKeyMultibase": "z6MkjF7qpXWGR9KhfpL15Lw8Gi9pqFpnzQoXRVoLUqRt73mv"
+    }
+  ],
+  "assertionMethod": [
+    "did:web:appos.assistant-ui.workers.dev:apps:docs#alto",
+    "did:web:appos.assistant-ui.workers.dev:apps:docs#mint"
+  ],
+  "service": [
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:docs#updates",
+      "type": "AltoUpdates",
+      "serviceEndpoint": "https://appos.assistant-ui.workers.dev/apps/docs/updates.json"
+    }
+  ]
+}

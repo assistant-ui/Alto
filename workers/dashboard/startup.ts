@@ -1,24 +1,78 @@
 declare global {
   interface Window {
-    apposHome?: { session: Promise<Response>; store: Promise<boolean>; changes?: BroadcastChannel };
-    apposStarted?: boolean;
+    altoHome?: { session: Promise<Response>; store?: Promise<boolean>; changes?: BroadcastChannel };
+    altoStarted?: boolean;
+    /** Set where the browser blocks localStorage or sessionStorage: a stand-in, gone with the page, is in its place. */
+    altoNoStorage?: true;
   }
 }
 
-/** Only time the wait for session headers. An unanswered renewal is retried immediately (cloud.ts signedInFetch). */
+/** Only time the wait for session headers. An unanswered renewal is retried immediately (src/platform/cloud/request.ts signedInFetch). */
 export const SESSION_ANSWER_MS = 3_000;
 
-// The build inlines this before the modules. csp.ts permits its exact hash.
-// On Home start the session, then the Store access check once its cookies are renewed. Until cloud.ts takes
+/** Where the shell keeps its Light / Dark choice (src/lib/theme.ts); none is System. */
+export const THEME_KEY = "alto:theme";
+/** Where the shell keeps Home's background (src/lib/theme.ts); none is its default. */
+export const BACKGROUND_KEY = "alto:background";
+
+// The build inlines this before the modules.
+// Before all: where the browser blocks localStorage or sessionStorage (reading either throws), a stand-in that lasts as
+// long as the page, so the shell opens (src/main.tsx files it, and says that nothing is kept only where the database can't
+// be opened either). Its entries are its own properties, as
+// Storage's are: Object.keys lists them, and decisions.ts finds a no by it.
+// First, once (AUI-1105): localStorage and sessionStorage keys from before the Alto rename ("appos:…", "appos-…") move
+// to their Alto names ("alto:…", "alto-…"), a key already set under the new name winning, then the old one goes.
+// Idempotent, so tabs at once or a retry are harmless. The IndexedDB databases move in storage-move.ts. Remove after
+// Mar 15, 2027.
+// First the theme, so the first paint has it: <html data-theme> is the kept choice, else the system's. csp.ts
+// permits its exact hash.
+// Start the session, which every page of the shell asks for, then on Home the Store access check once its cookies are renewed. Until src/account/session.ts takes
 // the account channel, a change of sign-in in another tab discards both answers.
 // Check React only on reload or if the entry never ran. This also reaches installations still controlled by an
 // older service worker. The browser can also reload from memory without asking the worker for React.
 // Evict only damaged copies. The worker caches the integrity-checked replacement, even from the HTTP cache offline.
-export const STARTUP = `if (location.pathname === "/" && !("apposDesktop" in window)) {
-  const changes = typeof BroadcastChannel === "function" ? new BroadcastChannel("appos-account") : undefined;
+// Last, a stand-in for React DevTools' hook where it isn't there: react-dom reads the hook once, as it loads, and calls
+// it on every commit, which the shell's slow-spot reports read (src/platform/telemetry/react-commits.ts). It keeps its renderers as
+// DevTools' does: the dev server's Fast Refresh adds itself to a hook already there and reads them.
+export const STARTUP = `for (const name of ["localStorage", "sessionStorage"]) {
+  try {
+    window[name].length;
+  } catch {
+    const kept = Object.create({
+      get length() { return Object.keys(kept).length; },
+      key: (i) => Object.keys(kept)[i] ?? null,
+      getItem: (k) => Object.hasOwn(kept, k) ? kept[k] : null,
+      setItem: (k, v) => void Object.defineProperty(kept, k, { value: String(v), configurable: true, enumerable: true, writable: true }),
+      removeItem: (k) => void delete kept[k],
+      clear: () => Object.keys(kept).forEach((k) => delete kept[k]),
+    });
+    Object.defineProperty(window, name, { configurable: true, value: kept });
+    window.altoNoStorage = true;
+  }
+}
+try {
+  for (const s of [localStorage, sessionStorage]) {
+    const old = [];
+    for (let i = 0; i < s.length; i++) if (/^appos[:-]/.test(s.key(i))) old.push(s.key(i));
+    for (const k of old) {
+      const to = "alto" + k.slice(5);
+      if (s.getItem(to) === null) s.setItem(to, s.getItem(k));
+      if (s.getItem(to) !== null) s.removeItem(k);
+    }
+  }
+} catch {}
+{
+  let theme = null;
+  try {
+    theme = localStorage.getItem(${JSON.stringify(THEME_KEY)});
+  } catch {}
+  document.documentElement.dataset.theme = theme === "light" || theme === "dark" ? theme : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+{
+  const changes = typeof BroadcastChannel === "function" ? new BroadcastChannel("alto-account") : undefined;
   if (changes) changes.onmessage = () => {
     changes.close();
-    delete window.apposHome;
+    delete window.altoHome;
   };
   const once = async () => {
     const controller = new AbortController();
@@ -30,20 +84,28 @@ export const STARTUP = `if (location.pathname === "/" && !("apposDesktop" in win
     }
   };
   const session = once().catch(once);
-  const store = session.then(() => window.apposHome?.session === session &&
+  session.catch(() => {});
+  // The store is asked of someone signed in only: signed out, the catalog is a 401 that ends up in the console.
+  const store = location.pathname === "/" ? session.then(async (r) => window.altoHome?.session === session && (await r.clone().json()).user != null &&
     fetch("/apps/catalog.json", { method: "HEAD", cache: "no-cache" }).then(r => r.ok)
-  ).catch(() => false);
-  window.apposHome = { session, store, changes };
+  ).catch(() => false) : undefined;
+  window.altoHome = { session, store, changes };
 }
-if (navigator.serviceWorker?.controller) addEventListener("load", async () => {
-  if (window.apposStarted && performance.getEntriesByType("navigation")[0]?.type !== "reload") return;
+let controlled = false;
+try {
+  controlled = !!navigator.serviceWorker?.controller;
+} catch (error) {
+  if (error.name !== "SecurityError" && error.name !== "NotAllowedError") throw error;
+}
+if (controlled) addEventListener("load", async () => {
+  if (window.altoStarted && performance.getEntriesByType("navigation")[0]?.type !== "reload") return;
   async function repair() {
-    const link = document.querySelector('link[rel="modulepreload"][integrity][href^="/assets/appos-react-"]');
+    const link = document.querySelector('link[rel="modulepreload"][integrity][href^="/assets/alto-react-"]');
     if (!link) return;
     const { href, integrity } = link;
     let damaged = false;
     for (const name of await caches.keys()) {
-      if (!name.startsWith("appos-shell-")) continue;
+      if (!name.startsWith("alto-shell-")) continue;
       const cache = await caches.open(name);
       const hit = await cache.match(href, { ignoreVary: true });
       if (!hit) continue;
@@ -58,7 +120,11 @@ if (navigator.serviceWorker?.controller) addEventListener("load", async () => {
     return fresh.ok;
   }
   const repaired = await repair().catch(() => false);
-  if (window.apposStarted) return;
+  if (window.altoStarted || window.altoRetrying) return;
   if (repaired) location.reload();
-  else document.getElementById("root").textContent = "Couldn't start appOS. Reconnect and reload.";
-}, { once: true });`;
+  else window.altoSay("Couldn't start Alto. Reconnect and reload.");
+}, { once: true });
+if (!window.__REACT_DEVTOOLS_GLOBAL_HOOK__) {
+  const renderers = new Map();
+  window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = { renderers, supportsFiber: true, inject: (r) => (renderers.set(renderers.size + 1, r), renderers.size), onCommitFiberRoot() {}, onCommitFiberUnmount() {} };
+}`;

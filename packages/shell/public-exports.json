@@ -1,0 +1,75 @@
+{
+  "approved": {
+    ".": [
+      "AiError",
+      "AiErrorCode",
+      "AiErrorData",
+      "AiGatewayOptions",
+      "AiRequest",
+      "AiService",
+      "AiStreamPart",
+      "Capability",
+      "ColorScheme",
+      "ColorSchemePreference",
+      "DEFAULT_SANDBOX",
+      "DbatBroker",
+      "DbatBrokerOptions",
+      "Embed",
+      "EmbedError",
+      "EmbedOptions",
+      "EmbeddedApp",
+      "KeepSaltOptions",
+      "KeysCheck",
+      "LiveOptions",
+      "PermissionRequest",
+      "PermissionState",
+      "Permissions",
+      "RemoteSrc",
+      "Services",
+      "SpendLimit",
+      "SpendStore",
+      "StageOptions",
+      "Trust",
+      "TrustStore",
+      "VerifiedIdentity",
+      "aiGateway",
+      "checkKeys",
+      "copyOrigin",
+      "embedApp",
+      "keepSalt",
+      "loadBundle",
+      "stageApp",
+      "unstable_dbatBroker"
+    ],
+    "./loader": [
+      "AppSource",
+      "BundleUrl",
+      "EmbedError",
+      "EmbeddedApp",
+      "LoadOptions",
+      "LoadedApp",
+      "LoadedBundle",
+      "RemoteSrc",
+      "TrustStore",
+      "loadApp",
+      "loadBundle"
+    ],
+    "./react": [
+      "AltoApp",
+      "AltoAppProps"
+    ],
+    "./server": [
+      "AiError",
+      "AiErrorData",
+      "AiResponseOptions",
+      "ErrorReport",
+      "StreamingModel",
+      "aiErrorResponse",
+      "aiResponse",
+      "readErrorReports"
+    ]
+  },
+  "approvedBy": {
+    "./react": "Simon, Dec 18, AUI-1099: AltoApp and AltoAppProps (were AppOSApp, AppOSAppProps), with no aliases"
+  }
+}

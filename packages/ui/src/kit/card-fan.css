@@ -1,0 +1,42 @@
+/* A pile that fans out. */
+.card-fan {
+  position: relative;
+  flex: none;
+  width: clamp(96px, 30vw, 128px);
+  aspect-ratio: 0.76;
+  outline: none;
+}
+.card-fan > div {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 24px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  transform-origin: 50% 120%;
+  transform: translate(calc(var(--from) * 3px), calc(var(--far) * 2px)) rotate(calc(var(--from) * 4.5deg));
+  transition:
+    transform 500ms cubic-bezier(0.34, 1.36, 0.64, 1) calc(var(--far) * 30ms),
+    box-shadow 300ms ease-out;
+}
+.card-fan:is(:hover, :focus) > div {
+  box-shadow: inset 0 0 0 1px var(--line-2), var(--shadow-float);
+  transform: translate(calc(var(--from) * 46%), calc(var(--far) * 6px - 8px)) rotate(calc(var(--from) * 14deg));
+}
+@media (prefers-reduced-motion: reduce) {
+  .card-fan > div {
+    transition: none;
+  }
+}
+/* The fan that stays open: its sides are further off. */
+.card-fan.is-open > div {
+  border-radius: 16px;
+  box-shadow: inset 0 0 0 1px var(--line-2), var(--shadow-float);
+  transform: translate(calc(var(--from) * 62%), calc(var(--far) * 20px)) rotate(calc(var(--from) * 5deg));
+}
+.card-fan.is-open:not(:hover, :focus) > div:not([style*="--far: 0"]) {
+  filter: blur(1.5px);
+  opacity: 0.8;
+}

@@ -2,15 +2,14 @@
 // App info, Settings), and what the app spent today on this device when the
 // shell calls the provider itself (signed out). Signed in, the limit is the
 // account's (src/lib/ai-account.ts), which meters and enforces it
-// (workers/cloud/ai-account.ts); this device's is used signed out.
-// Prices and formats: src/lib/ai-spend.ts.
-import { META, req, store } from "./db";
-import { DEFAULT_LIMIT, utcDay, type SpendLimit } from "./ai-spend";
-import { signedIn } from "./account-resource";
-import { loadAccount } from "./cloud";
-import { accountView, enqueue, onOutboxChanged } from "./grant-outbox";
+// (workers/cloud/ai/account.ts); this device's is used signed out.
+// Prices and formats: packages/ai/src/pricing.ts and packages/ai/src/limits.ts.
+import { META, committed, req, store } from "./db";
+import { DEFAULT_LIMIT, utcDay, type SpendLimit } from "../../../../packages/ai/src/limits";
+import { decide } from "./decisions";
+import { accountView, onOutboxChanged, type Unread } from "../runtime/permissions/grant-outbox";
 
-const LIMITS = "ai-limits";
+export const LIMITS = "ai-limits";
 const SPEND = "ai-spend";
 
 type Listener = (did: string, what: "limit" | "spend") => void;
@@ -28,36 +27,41 @@ export async function allLimits(): Promise<Record<string, SpendLimit>> {
   return ((await req((await store("readonly", META)).get(LIMITS))) as Record<string, SpendLimit> | undefined) ?? {};
 }
 
-/** The app's daily limit (the account's with this device's waiting changes, signed in); DEFAULT_LIMIT until one is picked. */
-export async function limitOf(did: string): Promise<SpendLimit> {
-  const l = (await signedIn()) ? (await accountView())?.ai[did]?.limit : (await allLimits())[did];
-  return l === undefined ? DEFAULT_LIMIT : l;
+/**
+ * The app's daily limit (the account's with this device's waiting changes, signed in); DEFAULT_LIMIT until one is
+ * picked, and "unread" while the account's can't be.
+ */
+export async function limitOf(did: string): Promise<SpendLimit | Unread> {
+  const view = await accountView();
+  const account = view?.limitOf(did);
+  // Out of reach with a limit of this device's own (a guest's): that one.
+  const l = !view || account === "unread" ? (await allLimits())[did] : account;
+  return l !== undefined ? l : account === "unread" ? "unread" : DEFAULT_LIMIT;
 }
 
 /**
- * Sets the app's daily limit: signed in, through the outbox (src/lib/grant-outbox.ts), after the app's grant if that
- * still waits too; it holds here at once, and Settings shows it waiting or refused. Else on this device.
+ * Sets the app's daily limit: a decision like a grant's (decisions.ts), kept in its turn; Settings shows it waiting or
+ * refused. Rejects, for the person who picked it to read, when it couldn't be kept.
  */
-export async function setLimit(did: string, limit: SpendLimit): Promise<void> {
-  const account = await loadAccount();
-  if (account.status === "signed-in") {
-    await enqueue(account.user.id, { kind: "limit", did, cap: "ai", limit });
-    changed(did, "limit");
-    return;
-  }
+export const setLimit = (did: string, limit: SpendLimit): Promise<void> => decide({ did, cap: "ai", kind: "limit", limit });
+export const limitChanged = (did: string) => changed(did, "limit");
+
+/** Keeps the app's limit on this device: nobody is signed in. */
+export async function keepDeviceLimit(did: string, limit: SpendLimit): Promise<void> {
   const s = await store("readwrite", META);
   const all = ((await req(s.get(LIMITS))) as Record<string, SpendLimit> | undefined) ?? {};
   all[did] = limit;
-  await req(s.put(all, LIMITS));
-  changed(did, "limit");
+  await committed(s.put(all, LIMITS));
 }
+/** Why a change to the account's answers can't be made now. */
+export const UNREACHABLE = "Can't reach your Alto account right now. Try again in a moment.";
 
 /** Drops this device's limit for the app (the account holds it now). */
 export async function clearLimit(did: string): Promise<void> {
   const s = await store("readwrite", META);
   const all = ((await req(s.get(LIMITS))) as Record<string, SpendLimit> | undefined) ?? {};
   delete all[did];
-  await req(s.put(all, LIMITS));
+  await committed(s.put(all, LIMITS));
 }
 
 interface Spend {
@@ -81,6 +85,6 @@ export async function addLocalSpend(did: string, micros: number): Promise<void> 
   const prev = (await req(s.get(SPEND))) as Spend | undefined;
   const cur: Spend = prev?.day === utcDay() ? prev : { day: utcDay(), apps: {} };
   cur.apps[did] = (cur.apps[did] ?? 0) + micros;
-  await req(s.put(cur, SPEND));
+  await committed(s.put(cur, SPEND));
   changed(did, "spend");
 }

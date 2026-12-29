@@ -6,7 +6,7 @@ import { useTranscriptPanel } from "@/hooks/use-transcript-panel";
 import { SubjectDialog } from "@/components/subject-dialog";
 import { type Jump, TranscriptPanel } from "@/components/transcript-panel";
 import { Sidebar, SidebarProvider, SidebarRail, SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
-import { Tooltip, TooltipContent, TooltipTrigger } from "appos-ui";
+import { Tooltip, TooltipContent, TooltipTrigger } from "alto-ui";
 import type { TimelineBlock, TranscriptTarget } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
 
@@ -145,7 +145,7 @@ function MapBody({
                       </span>
                     </SidebarTrigger>
                   </TooltipTrigger>
-                  <TooltipContent>Show the transcript (⌘J)</TooltipContent>
+                  <TooltipContent>Show the transcript (Ctrl/Cmd+J)</TooltipContent>
                 </Tooltip>
               </span>
             </span>

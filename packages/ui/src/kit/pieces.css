@@ -1,0 +1,171 @@
+/* What pieces have in common, and those most apps have: traces, notices, dialogs, and what a menu of suggestions adds. Every
+   other piece has its CSS in a file of its own beside it (composer.css), which its component imports: an app loads what it uses. */
+
+.trace {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  text-align: start;
+}
+.trace > * {
+  min-width: 0;
+}
+.trace-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  color: var(--ink-2);
+  line-height: 20px;
+  text-decoration: none;
+  transition: color 80ms ease-out;
+}
+:is(a, button).trace-step:is(:hover, :focus-visible) {
+  color: var(--ink);
+}
+.trace-step[data-status="failed"] {
+  color: var(--danger);
+}
+:is(a, button).trace-step[data-status="failed"]:is(:hover, :focus-visible) {
+  color: var(--danger-ink);
+}
+.trace-step[data-status="waiting"] {
+  color: var(--ink-3);
+}
+.trace-step > svg {
+  flex: none;
+}
+.trace-step > .trace-title ~ svg {
+  margin-inline-start: -4px;
+  transition: rotate 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.trace-step[aria-expanded="true"] > .trace-title ~ svg {
+  rotate: 90deg;
+}
+.trace-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trace-step > small {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.trace-inside {
+  margin: 8px 0 4px 7px;
+  padding-inline-start: 16px;
+  border-inline-start: 1px solid var(--line);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.trace-inside pre {
+  max-height: 200px;
+  margin: 0;
+  padding: 10px 14px;
+  overflow: auto;
+  border-radius: 12px;
+  background: var(--track);
+  color: var(--ink);
+  font: 400 12px/18px var(--mono);
+}
+
+.dialog {
+  position: fixed;
+  inset: 0;
+  flex-direction: column;
+  width: min(var(--width), 100% - 32px);
+  height: fit-content;
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 20px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-float);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  transition:
+    opacity 150ms ease-out,
+    scale 150ms var(--ease);
+}
+.dialog:is([data-open], [data-ending-style]) {
+  display: flex;
+}
+.dialog-head {
+  flex: none;
+  padding: 20px 52px 0 20px;
+}
+.dialog-head > h2 {
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 20px;
+}
+.dialog-head > p {
+  margin-top: 4px;
+  color: var(--ink-2);
+}
+.dialog-body {
+  margin-top: 16px;
+  padding: 1px 20px 20px;
+}
+.dialog-foot {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 0 20px 20px;
+}
+.dialog-foot > .outline-btn {
+  height: 32px;
+}
+:is(.dialog, .drawer) > .dialog-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  color: var(--ink-3);
+}
+.dialog:is([data-starting-style], [data-ending-style]) {
+  opacity: 0;
+  scale: 0.97;
+}
+
+/* An autocomplete's list: a menu as wide as its field, gone while nothing matches, with what matched in medium. */
+.menu:is(.is-suggest, .is-options) {
+  width: var(--anchor-width);
+}
+.menu.is-suggest:not(:has(.mi:not([hidden]))) {
+  visibility: hidden;
+}
+.mi[hidden] {
+  display: none;
+}
+.mi mark {
+  background: none;
+  color: inherit;
+  font-weight: 500;
+}
+/* What a list says when nothing in it matches. */
+.menu-none:not(:empty) {
+  padding: 5px 8px;
+  color: var(--ink-3);
+}
+.web-pick[aria-pressed="true"]:is(:hover, :focus-visible) {
+  background: var(--tint-2);
+}
+
+.field-unit + .field-slot {
+  margin-left: -6px;
+}
+.sand-group:is([data-starting-style], [data-ending-style]) {
+  height: 0;
+  opacity: 0;
+}

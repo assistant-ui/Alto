@@ -1,7 +1,13 @@
-# Asking for permission
+# Ask in your own UI
 
-`permissions` sets what the app may do before anyone asks: `"granted"`, `"denied"`, or `"prompt"` (the default), which asks the visitor the first time the app uses the capability.
+Ask the visitor before an embedded app uses the site’s AI. [This site](host/src/host.tsx) displays its own toolbar when `onPermissionRequest` fires and returns a promise that resolves to the person’s choice.
 
-- With `onPermissionRequest`, the host asks in its own UI and resolves `true` or `false`. Without it, `<AppOSApp>` shows a small built-in dialog over the frame.
-- The app is [a copy of the one from "AI in an app"](app/main.tsx), unchanged: it calls AI, and the shell asks first. Say no and the call fails with the code `denied`.
-- An answer lasts until the page reloads.
+`"prompt"` is the default. Use `"denied"` to refuse a capability in advance. Grant one in advance only when you intend the app to use it without a prompt.
+
+## Try it
+
+1. Click **Ask**. In the toolbar, choose **Don’t allow**. The app shows `denied`.
+2. Click **Ask** again. This site remembers your refusal for the current embed.
+3. Reload the page. Click **Ask**, then **Allow**. The site repeats your prompt. No provider key is needed.
+
+Keep a way to dismiss the prompt. In your own site, settle the promise even when the person closes your UI. To let the React component handle this, use the [built-in dialog](#/permission-dialog).

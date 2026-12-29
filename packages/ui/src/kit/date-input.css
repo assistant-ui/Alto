@@ -1,0 +1,30 @@
+/* A day in its parts: each an input as wide as its digits, lit while it is typed in. */
+.field.date {
+  gap: 0;
+  padding: 0 8px;
+  font-variant-numeric: tabular-nums;
+}
+.field:is(.date, .date-picker)[data-disabled] {
+  color: var(--ink-4);
+}
+.field.date > input {
+  flex: none;
+  box-sizing: content-box;
+  width: 2ch;
+  padding: 2px 3px;
+  border-radius: 6px;
+  text-align: center;
+}
+.field.date > input[data-type="year"] {
+  width: 4ch;
+}
+.field.date > input[data-type="dayPeriod"] {
+  width: 3ch;
+}
+.field.date > input:focus {
+  background: var(--press);
+}
+.field.date > span {
+  color: var(--ink-3);
+  white-space: pre;
+}

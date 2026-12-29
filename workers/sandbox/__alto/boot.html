@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Alto sandbox</title>
+    <meta name="color-scheme" content="light dark" />
+    <style>
+      /* Same surface as the Alto dashboard, so nothing flashes. Light or
+         dark is the shell's, from the frame's CSS color-scheme. */
+      :root {
+        color-scheme: light dark;
+        background: #ffffff;
+        color: #6b6b6b;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          background: #0a0a0a;
+          color: #8f8f8f;
+        }
+      }
+      body {
+        margin: 0;
+        height: 100vh;
+        display: grid;
+        place-items: center;
+        font: 13px ui-sans-serif, system-ui, sans-serif;
+      }
+    </style>
+  </head>
+  <body>
+    <p id="status">Waiting for app…</p>
+    <script type="module" src="../src/boot.ts"></script>
+  </body>
+</html>

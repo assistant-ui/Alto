@@ -1,0 +1,1 @@
+- Before creating or styling an app, read `.claude/skills/alto-app/design.md`: the kit, Alto apps' design system. Every app follows it.

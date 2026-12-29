@@ -1,5 +1,5 @@
 // Work in flight that a page reload would cut off: an app's AI call, voice or dialog (tabs.ts holdAwake) and a bundle
-// upload (cloud.ts). A dashboard upgrade waits for it (pwa.ts). Activity, which work starting is too, as is an app's
+// upload (apps/install/cloud-bundles.ts). A dashboard upgrade waits for it (pwa.ts). Activity, which work starting is too, as is an app's
 // frame waking or opening (tabs.ts), takes back this tab's agreement to an upgrade.
 
 let count = 0;

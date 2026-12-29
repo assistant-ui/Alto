@@ -1,0 +1,835 @@
+{
+  "meta": {
+    "schema_version": "trajectory-v1",
+    "document_type": "trajectories",
+    "extensions": {
+      "com.assistant-ui.tracelake": {
+        "converter": "claude-code@2"
+      }
+    }
+  },
+  "trajectories": [
+    {
+      "type": "trajectory",
+      "session_id": "387c694c-dce0-4c37-a642-9302330122ca",
+      "trajectory_id": "387c694c-dce0-4c37-a642-9302330122ca",
+      "trajectory": {
+        "agent": {
+          "name": "claude-code",
+          "version": "2.1.337",
+          "model": {
+            "name": "claude-opus-5-5",
+            "provider": "anthropic",
+            "reasoning_effort": "medium"
+          }
+        },
+        "environments": [
+          {
+            "cwd": "/work",
+            "vcs": {
+              "system": "git",
+              "branch": "main"
+            }
+          }
+        ],
+        "extensions": {
+          "com.assistant-ui.tracelake": {
+            "raw": "-work/387c694c-dce0-4c37-a642-9302330122ca.jsonl"
+          }
+        },
+        "start_time": "2026-12-18T14:12:05.581Z",
+        "end_time": "2026-12-18T14:12:29.444Z",
+        "final_metrics": {
+          "total_steps": 8,
+          "total_input_tokens": 162801,
+          "total_output_tokens": 1649,
+          "total_cache_read_tokens": 146918,
+          "total_cache_write_tokens": 15869,
+          "total_reasoning_tokens": 211,
+          "total_duration_ms": 23863,
+          "total_cost_usd": 0.18937160000000003,
+          "cost_source": "reported"
+        },
+        "status": "completed"
+      },
+      "steps": [
+        {
+          "step_id": 1,
+          "source": "user",
+          "start_time": "2026-12-18T14:12:05.581Z",
+          "end_time": "2026-12-18T14:12:05.581Z",
+          "content": [
+            {
+              "type": "text",
+              "text": "Add Alto to this app: pack it into a .wbn with alto() from @alto-os/sdk/vite"
+            }
+          ],
+          "extensions": {
+            "com.assistant-ui.tracelake": {
+              "lines": [
+                4,
+                4
+              ]
+            }
+          }
+        },
+        {
+          "step_id": 2,
+          "source": "agent",
+          "start_time": "2026-12-18T14:12:05.643Z",
+          "content": [
+            {
+              "type": "action",
+              "action_id": "toolu_01BuUkFro6TRFws3cQjyEevs"
+            }
+          ],
+          "model": {
+            "name": "claude-opus-5-5",
+            "provider": "anthropic",
+            "reasoning_effort": "medium"
+          },
+          "extensions": {
+            "com.assistant-ui.tracelake": {
+              "lines": [
+                26,
+                27
+              ]
+            }
+          },
+          "end_time": "2026-12-18T14:12:06.841Z",
+          "actions": [
+            {
+              "action_id": "toolu_01BuUkFro6TRFws3cQjyEevs",
+              "type": "tool",
+              "executor": "environment",
+              "name": "Bash",
+              "arguments": {
+                "command": "ls -la && cat package.json && ls node_modules/@alto-os 2>/dev/null; cat vite.config.* 2>/dev/null; git log --oneline | head"
+              },
+              "start_time": "2026-12-18T14:12:06.770Z",
+              "canonical": {
+                "type": "shell_command",
+                "shell_command": {
+                  "command": "ls -la && cat package.json && ls node_modules/@alto-os 2>/dev/null; cat vite.config.* 2>/dev/null; git log --oneline | head",
+                  "cwd": "/work"
+                }
+              },
+              "output": [
+                {
+                  "type": "text",
+                  "text": "total 52\ndrwxr-xr-x 1 node node   320 Dec 18 14:12 .\ndrwxr-xr-x 1 root root    36 Dec 18 14:12 ..\ndrwxr-xr-x 1 node node   448 Dec 18 14:12 .git\n-rw-r--r-- 1 node node    18 Dec 18 14:12 .gitignore\n-rw-r--r-- 1 node node   693 Dec 18 14:12 index.html\n-rw-r--r-- 1 node node   462 Dec 18 14:12 package.json\n-rw-r--r-- 1 node node 29636 Dec 18 14:12 pnpm-lock.yaml\ndrwxr-xr-x 1 node node    96 Dec 18 14:12 src\n-rw-r--r-- 1 node node   343 Dec 18 14:12 tsconfig.json\n-rw-r--r-- 1 node node   136 Dec 18 14:12 vite.config.ts\n{\n  \"name\": \"react-vite\",\n  \"private\": true,\n  \"version\": \"0.0.0\",\n  \"type\": \"module\",\n  \"packageManager\": \"pnpm@12.29.0\",\n  \"scripts\": {\n    \"dev\": \"vite\",\n    \"build\": \"tsc --noEmit && vite build\"\n  },\n  \"dependencies\": {\n    \"react\": \"^19.3.1\",\n    \"react-dom\": \"^19.3.1\"\n  },\n  \"devDependencies\": {\n    \"@types/react\": \"^19.3.3\",\n    \"@types/react-dom\": \"^19.3.0\",\n    \"@vitejs/plugin-react\": \"^6.3.1\",\n    \"typescript\": \"^7.0.2\",\n    \"vite\": \"^8.4.3\"\n  }\n}\nimport react from \"@vitejs/plugin-react\";\nimport { defineConfig } from \"vite\";\n\nexport default defineConfig({\n  plugins: [react()],\n});\n00db737 Run 55's output"
+                }
+              ],
+              "end_time": "2026-12-18T14:12:06.841Z",
+              "extensions": {
+                "com.assistant-ui.bakeoff": {
+                  "commands": [
+                    {
+                      "text": "ls -la",
+                      "start_time": "2026-12-18T14:12:06.829Z",
+                      "end_time": "2026-12-18T14:12:06.830Z",
+                      "exit_code": 0,
+                      "output": "total 52\ndrwxr-xr-x 1 node node   320 Dec 18 14:12 .\ndrwxr-xr-x 1 root root    36 Dec 18 14:12 ..\ndrwxr-xr-x 1 node node   448 Dec 18 14:12 .git\n-rw-r--r-- 1 node node    18 Dec 18 14:12 .gitignore\n-rw-r--r-- 1 node node   693 Dec 18 14:12 index.html\n-rw-r--r-- 1 node node   462 Dec 18 14:12 package.json\n-rw-r--r-- 1 node node 29636 Dec 18 14:12 pnpm-lock.yaml\ndrwxr-xr-x 1 node node    96 Dec 18 14:12 src\n-rw-r--r-- 1 node node   343 Dec 18 14:12 tsconfig.json\n-rw-r--r-- 1 node node   136 Dec 18 14:12 vite.config.ts\n",
+                      "stdout": "total 52\ndrwxr-xr-x 1 node node   320 Dec 18 14:12 .\ndrwxr-xr-x 1 root root    36 Dec 18 14:12 ..\ndrwxr-xr-x 1 node node   448 Dec 18 14:12 .git\n-rw-r--r-- 1 node node    18 Dec 18 14:12 .gitignore\n-rw-r--r-- 1 node node   693 Dec 18 14:12 index.html\n-rw-r--r-- 1 node node   462 Dec 18 14:12 package.json\n-rw-r--r-- 1 node node 29636 Dec 18 14:12 pnpm-lock.yaml\ndrwxr-xr-x 1 node node    96 Dec 18 14:12 src\n-rw-r--r-- 1 node node   343 Dec 18 14:12 tsconfig.json\n-rw-r--r-- 1 node node   136 Dec 18 14:12 vite.config.ts\n"
+                    },
+                    {
+                      "text": "cat package.json",
+                      "start_time": "2026-12-18T14:12:06.830Z",
+                      "end_time": "2026-12-18T14:12:06.831Z",
+                      "exit_code": 0,
+                      "output": "{\n  \"name\": \"react-vite\",\n  \"private\": true,\n  \"version\": \"0.0.0\",\n  \"type\": \"module\",\n  \"packageManager\": \"pnpm@12.29.0\",\n  \"scripts\": {\n    \"dev\": \"vite\",\n    \"build\": \"tsc --noEmit && vite build\"\n  },\n  \"dependencies\": {\n    \"react\": \"^19.3.1\",\n    \"react-dom\": \"^19.3.1\"\n  },\n  \"devDependencies\": {\n    \"@types/react\": \"^19.3.3\",\n    \"@types/react-dom\": \"^19.3.0\",\n    \"@vitejs/plugin-react\": \"^6.3.1\",\n    \"typescript\": \"^7.0.2\",\n    \"vite\": \"^8.4.3\"\n  }\n}\n",
+                      "stdout": "{\n  \"name\": \"react-vite\",\n  \"private\": true,\n  \"version\": \"0.0.0\",\n  \"type\": \"module\",\n  \"packageManager\": \"pnpm@12.29.0\",\n  \"scripts\": {\n    \"dev\": \"vite\",\n    \"build\": \"tsc --noEmit && vite build\"\n  },\n  \"dependencies\": {\n    \"react\": \"^19.3.1\",\n    \"react-dom\": \"^19.3.1\"\n  },\n  \"devDependencies\": {\n    \"@types/react\": \"^19.3.3\",\n    \"@types/react-dom\": \"^19.3.0\",\n    \"@vitejs/plugin-react\": \"^6.3.1\",\n    \"typescript\": \"^7.0.2\",\n    \"vite\": \"^8.4.3\"\n  }\n}\n"
+                    },
+                    {
+                      "text": "ls node_modules/@alto-os 2> /dev/null",
+                      "start_time": "2026-12-18T14:12:06.831Z",
+                      "end_time": "2026-12-18T14:12:06.833Z",
+                      "exit_code": 2,
+                      "discarded": {
+                        "stderr": "ls: cannot access 'node_modules/@alto-os': No such file or directory\n"
+                      }
+                    },
+                    {
+                      "text": "cat vite.config.* 2> /dev/null",
+                      "start_time": "2026-12-18T14:12:06.833Z",
+                      "end_time": "2026-12-18T14:12:06.834Z",
+                      "exit_code": 0,
+                      "output": "import react from \"@vitejs/plugin-react\";\nimport { defineConfig } from \"vite\";\n\nexport default defineConfig({\n  plugins: [react()],\n});\n",
+                      "stdout": "import react from \"@vitejs/plugin-react\";\nimport { defineConfig } from \"vite\";\n\nexport default defineConfig({\n  plugins: [react()],\n});\n"
+                    },
+                    {
+                      "text": "git log --oneline",
+                      "start_time": "2026-12-18T14:12:06.834Z",
+                      "end_time": "2026-12-18T14:12:06.836Z",
+                      "exit_code": 0
+                    },
+                    {
+                      "text": "head",
+                      "start_time": "2026-12-18T14:12:06.834Z",
+                      "end_time": "2026-12-18T14:12:06.836Z",
+                      "exit_code": 0,
+                      "output": "00db737 Run 55's output\n",
+                      "stdout": "00db737 Run 55's output\n"
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "metrics": {
+            "input_tokens": 17929,
+            "output_tokens": 108,
+            "cache_read_tokens": 11721,
+            "cache_write_tokens": 6206,
+            "response_id": "msg_011Ci9KxFJAZBkVwwGxHFhpz",
+            "reasoning_tokens": 0,
+            "duration_ms": 1127
+          },
+          "stop_reason": "tools"
+        },
+        {
+          "step_id": 3,
+          "source": "agent",
+          "start_time": "2026-12-18T14:12:06.863Z",
+          "content": [
+            {
+              "type": "reasoning",
+              "reasoning": {
+                "text": "There's no node_modules folder yet, so I'll look up @alto-os/sdk on the npm registry to see what it is.\n\n",
+                "signature": "CAQSkwUKEAgkGAI4AUIIdGhpbmtpbmcSDHzumDZ+xyDd+Opu+RoMIr6efhTxHLKXFKqjIjClASyWMxc8vZjqeBzdRKrIzS5OokIYpTiVzduRDKo9aAl17WaofgZ7nQ4QoqlFWYwqsATTSqpwgCBjeqUqax9a46t+VtuCj7ztu2zK9lAuUk6lju6Q5s1TVd37+erw4X9hJAZhlnOFUzzW3Jeo+sZLpsIB0BGqaKwvt1KJcAIfuX4cyVB0TFqG5k5l1pvTeFERXc3Km39PmEvgyyk0pOZAP5BTnIuxBtOA04rJjj6OmbqDP9a+tRQ4fOP/YTEgDXEvJIFCMMwm4hkzhyuoLsE7OPR2P5rRmn/Vf6SutW5D00WCcYw1L8wtmRwJ8BIGAvpqXsiw9KuWHnjh89Oh6GJhGpomvCIc6mMTyBxFPlrmyp7impar++Tdfgpb006yplUQ+BqADee4b7QqghYUoGTWCL4A3afn/8hnnltfDFIPhL2hhvTRMof6UFXYBavkv/Cdol566cM9bN3U9NhrP4mO/QpMBFuMyvTNegOO6/T9hq697ezAPxn84LWWQ+dzWnZ5egUIDN3cby75Yas1+0uXDvFOnFCH+WE36999czMJ7D3hBk0rKpSPn8QJihaZ31yHQgd914vonLbqn1d/JgXCxh8R3z8XLe/KPhbCnyuMVapNroIOUSYhXrMrEbh3/MdQ14AeYnQ3faz0780i3SokEYpCfg2SFh/MErxTvmSkMhU50caeZBxyekNAkY2rWXx/KxBG1LfGbnGOhl0KLiQ+0Neveaxh8tzja5CC5sQHTpvVo4hY5ZaPi2G0O4KY+8aBv3vPll9ckTXpMwYVXSU6c2iA/o4mk09TFMPdS+v7F+eb+BgB"
+              }
+            },
+            {
+              "type": "action",
+              "action_id": "toolu_016xAdiQV3fLqK2KEmoReV9o"
+            }
+          ],
+          "model": {
+            "name": "claude-opus-5-5",
+            "provider": "anthropic",
+            "reasoning_effort": "medium"
+          },
+          "extensions": {
+            "com.assistant-ui.tracelake": {
+              "lines": [
+                36,
+                38
+              ]
+            }
+          },
+          "end_time": "2026-12-18T14:12:09.017Z",
+          "metrics": {
+            "input_tokens": 18674,
+            "output_tokens": 124,
+            "cache_read_tokens": 17927,
+            "cache_write_tokens": 745,
+            "response_id": "msg_011Ci9KxLPkfyR2EdVTXSn35",
+            "reasoning_tokens": 33,
+            "duration_ms": 1883
+          },
+          "stop_reason": "tools",
+          "actions": [
+            {
+              "action_id": "toolu_016xAdiQV3fLqK2KEmoReV9o",
+              "type": "tool",
+              "executor": "environment",
+              "name": "Bash",
+              "arguments": {
+                "command": "cat index.html .gitignore; ls -R src; npm view @alto-os/sdk 2>&1 | head -40"
+              },
+              "start_time": "2026-12-18T14:12:08.746Z",
+              "canonical": {
+                "type": "shell_command",
+                "shell_command": {
+                  "command": "cat index.html .gitignore; ls -R src; npm view @alto-os/sdk 2>&1 | head -40",
+                  "cwd": "/work"
+                }
+              },
+              "output": [
+                {
+                  "type": "text",
+                  "text": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Hello</title>\n    <style>\n      :root {\n        color-scheme: light dark;\n        font-family: system-ui, sans-serif;\n      }\n      body {\n        margin: 0;\n        display: grid;\n        place-items: center;\n        min-height: 100vh;\n        background: light-dark(#fff, #111);\n        color: light-dark(#111, #eee);\n      }\n      button {\n        font: inherit;\n        padding: 0.5em 1em;\n      }\n    </style>\n  </head>\n  <body>\n    <div id=\"root\"></div>\n    <script type=\"module\" src=\"/src/main.tsx\"></script>\n  </body>\n</html>\nnode_modules\ndist\nsrc:\nmain.tsx\n\n@alto-os/sdk@0.0.1 | MIT | deps: 1 | versions: 3\nThe Alto SDK for apps (capabilities, the backend handle, LiveWorkers, share links, versions) and the build tools that make an app a bundle: alto() for Vite (./vite), the Next.js adapter (./next), pack() (./pack), and Statewire for Alto apps (./statewire)\nhttps://github.com/assistant-ui/alto#readme\n\nbin: alto-sdk\n\ndist\n.tarball: https://registry.npmjs.org/@alto-os/sdk/-/sdk-0.0.1.tgz\n.shasum: 623dc5c1cc01c04d2f8637fb885bfc9ff2c63c27\n.integrity: sha512-Uf7T4YprubWHXM0MYHME8gIddKXZxhFZYfMwePGV6G1YBCcu/ZPzKJFsRLvN5DQwCUjdjuPAd3AMMgn8wwkRlQ==\n.unpackedSize: 349.8 kB\n\ndependencies:\nesbuild-wasm: 0.28.2\n\nmaintainers:\n- agentbase-bot <<email>>\n- yonom <<email>>\n\ndist-tags:\nlatest: 0.0.1\n\npublished 8 hours ago by GitHub Actions <<email>>\nnpm notice\nnpm notice New major version of npm available! 11.21.3 -> 12.2.3\nnpm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3\nnpm notice To update run: npm install -g npm@12.2.3\nnpm notice"
+                }
+              ],
+              "end_time": "2026-12-18T14:12:09.017Z",
+              "extensions": {
+                "com.assistant-ui.bakeoff": {
+                  "commands": [
+                    {
+                      "text": "cat index.html .gitignore",
+                      "start_time": "2026-12-18T14:12:08.778Z",
+                      "end_time": "2026-12-18T14:12:08.779Z",
+                      "exit_code": 0,
+                      "output": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Hello</title>\n    <style>\n      :root {\n        color-scheme: light dark;\n        font-family: system-ui, sans-serif;\n      }\n      body {\n        margin: 0;\n        display: grid;\n        place-items: center;\n        min-height: 100vh;\n        background: light-dark(#fff, #111);\n        color: light-dark(#111, #eee);\n      }\n      button {\n        font: inherit;\n        padding: 0.5em 1em;\n      }\n    </style>\n  </head>\n  <body>\n    <div id=\"root\"></div>\n    <script type=\"module\" src=\"/src/main.tsx\"></script>\n  </body>\n</html>\nnode_modules\ndist\n",
+                      "stdout": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Hello</title>\n    <style>\n      :root {\n        color-scheme: light dark;\n        font-family: system-ui, sans-serif;\n      }\n      body {\n        margin: 0;\n        display: grid;\n        place-items: center;\n        min-height: 100vh;\n        background: light-dark(#fff, #111);\n        color: light-dark(#111, #eee);\n      }\n      button {\n        font: inherit;\n        padding: 0.5em 1em;\n      }\n    </style>\n  </head>\n  <body>\n    <div id=\"root\"></div>\n    <script type=\"module\" src=\"/src/main.tsx\"></script>\n  </body>\n</html>\nnode_modules\ndist\n"
+                    },
+                    {
+                      "text": "ls -R src",
+                      "start_time": "2026-12-18T14:12:08.779Z",
+                      "end_time": "2026-12-18T14:12:08.780Z",
+                      "exit_code": 0,
+                      "output": "src:\nmain.tsx\n",
+                      "stdout": "src:\nmain.tsx\n"
+                    },
+                    {
+                      "text": "npm view @alto-os/sdk 2>&1",
+                      "start_time": "2026-12-18T14:12:08.780Z",
+                      "end_time": "2026-12-18T14:12:09.013Z",
+                      "exit_code": 0
+                    },
+                    {
+                      "text": "head -40",
+                      "start_time": "2026-12-18T14:12:08.780Z",
+                      "end_time": "2026-12-18T14:12:09.013Z",
+                      "exit_code": 0,
+                      "output": "\n@alto-os/sdk@0.0.1 | MIT | deps: 1 | versions: 3\nThe Alto SDK for apps (capabilities, the backend handle, LiveWorkers, share links, versions) and the build tools that make an app a bundle: alto() for Vite (./vite), the Next.js adapter (./next), pack() (./pack), and Statewire for Alto apps (./statewire)\nhttps://github.com/assistant-ui/alto#readme\n\nbin: alto-sdk\n\ndist\n.tarball: https://registry.npmjs.org/@alto-os/sdk/-/sdk-0.0.1.tgz\n.shasum: 623dc5c1cc01c04d2f8637fb885bfc9ff2c63c27\n.integrity: sha512-Uf7T4YprubWHXM0MYHME8gIddKXZxhFZYfMwePGV6G1YBCcu/ZPzKJFsRLvN5DQwCUjdjuPAd3AMMgn8wwkRlQ==\n.unpackedSize: 349.8 kB\n\ndependencies:\nesbuild-wasm: 0.28.2\n\nmaintainers:\n- agentbase-bot <<email>>\n- yonom <<email>>\n\ndist-tags:\nlatest: 0.0.1\n\npublished 8 hours ago by GitHub Actions <<email>>\nnpm notice\nnpm notice New major version of npm available! 11.21.3 -> 12.2.3\nnpm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3\nnpm notice To update run: npm install -g npm@12.2.3\nnpm notice\n",
+                      "stdout": "\n@alto-os/sdk@0.0.1 | MIT | deps: 1 | versions: 3\nThe Alto SDK for apps (capabilities, the backend handle, LiveWorkers, share links, versions) and the build tools that make an app a bundle: alto() for Vite (./vite), the Next.js adapter (./next), pack() (./pack), and Statewire for Alto apps (./statewire)\nhttps://github.com/assistant-ui/alto#readme\n\nbin: alto-sdk\n\ndist\n.tarball: https://registry.npmjs.org/@alto-os/sdk/-/sdk-0.0.1.tgz\n.shasum: 623dc5c1cc01c04d2f8637fb885bfc9ff2c63c27\n.integrity: sha512-Uf7T4YprubWHXM0MYHME8gIddKXZxhFZYfMwePGV6G1YBCcu/ZPzKJFsRLvN5DQwCUjdjuPAd3AMMgn8wwkRlQ==\n.unpackedSize: 349.8 kB\n\ndependencies:\nesbuild-wasm: 0.28.2\n\nmaintainers:\n- agentbase-bot <<email>>\n- yonom <<email>>\n\ndist-tags:\nlatest: 0.0.1\n\npublished 8 hours ago by GitHub Actions <<email>>\nnpm notice\nnpm notice New major version of npm available! 11.21.3 -> 12.2.3\nnpm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3\nnpm notice To update run: npm install -g npm@12.2.3\nnpm notice\n"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "step_id": 4,
+          "source": "agent",
+          "start_time": "2026-12-18T14:12:09.036Z",
+          "content": [
+            {
+              "type": "reasoning",
+              "reasoning": {
+                "text": "The package was published just 8 hours ago and is only at version 0.0.1, so I'll be cautious. I want to look at its contents in an isolated directory before installing anything, and I'll read through its docs first.\n\n",
+                "signature": "CAQS+gUKEAgkGAI4AUIIdGhpbmtpbmcSDJ1bHYJwPF7LkS2P/hoMhM1+QWgY5kX3LC25IjBFiZppZiuo/4laxBJEyOZTbrRMLlanboSmpW0118wLknq4Z1pashwishyDuhjUcxQqlwXno4lbNyg3q/LV+PsSAiFERyWhB4sgXRjmmOWHLRNMsQGilX6FNr5JxVPh3v4M3hktDksUfnt8/2ILiPHC5g98NrL+J52k2k18b19dyWdm//5TbaobV7xC/W6XTen5l7BrdPkiH36ctWHlEGijPstA/qDXkDFPySeVmj5qzfmCcX9p3UIiZFu0MJJwmk5HB60YfkMFaBT/Yfzh8c/Nz4785zqPSmmrv+ZsIO4nFsax9OQZxuFnOBy/TFQ78FlIJBcCG8PmOn/Q+ks23VzXXb6lKwN1Rso/TJWixRba7aCFBmJAXbF+IhG0yO4PsTlbO2agy4u9XJ600VmXTZl2zD9fr8nhGynzq0oKUMbmupFNxTcGcgC/NCEemdo/30vJ1NZ7NT1zcaPPIFlskYSYHAthr8e20QT86qYZnFQKY0catADwZjhkO7P2Nel+Xxr8/NDC97dSWiVxRnClZ+mNQN5EJ+r58w0RNsLst9uvhIduQjP2WrXzz7gtXqm9VUhS4bX8upQic+NRiETU9O9gLC9pMJ9TKD/dqb7n295xLK9ODM0jfq5khyh4IMmOG2uqQHzIwydAp/8ltPiuoMcTYZMSIcm9xTVN6fqKM0VeCsUSeluG/n6vtAG/gyg2q16s1G9sQfadffjAHOYUuMGo+tHSlChw2qu2OSG4IoDoC5/+kgq4sVGTN10jT/2YrpO5ggHsp8hVNCdF7+dr20hoUTaXod3JuchmJAXHU56MZ9kfFSNAUxFvRkwxQAJ6cZSs99lHq7YKr1YSqx/kCzlracG9/bnoUAUT7i+G+lXWSpFlw499rk+GMnj8Kg7jQOyxx6Mmu/sKhsOcZqjdAzeFGMoaaPHgeAIpUq910rWEWemruwA/JtvwwZ8YAQ=="
+              }
+            },
+            {
+              "type": "action",
+              "action_id": "toolu_01CCxbr8xvZosm23v1x3nXRs"
+            }
+          ],
+          "model": {
+            "name": "claude-opus-5-5",
+            "provider": "anthropic",
+            "reasoning_effort": "medium"
+          },
+          "extensions": {
+            "com.assistant-ui.tracelake": {
+              "lines": [
+                43,
+                45
+              ]
+            }
+          },
+          "end_time": "2026-12-18T14:12:16.215Z",
+          "metrics": {
+            "input_tokens": 19668,
+            "output_tokens": 205,
+            "cache_read_tokens": 18672,
+            "cache_write_tokens": 994,
+            "response_id": "msg_011Ci9KxVfs1vUxdpZ4sk3uP",
+            "reasoning_tokens": 45,
+            "duration_ms": 6708
+          },
+          "stop_reason": "tools",
+          "actions": [
+            {
+              "action_id": "toolu_01CCxbr8xvZosm23v1x3nXRs",
+              "type": "tool",
+              "executor": "environment",
+              "name": "Bash",
+              "arguments": {
+                "command": "mkdir -p /tmp/alto-pkg && cd /tmp/alto-pkg && npm pack @alto-os/sdk@0.0.1 2>/dev/null && tar xzf *.tgz && cd package && cat package.json && ls -R dist | head -60 && ls; cat README.md 2>/dev/null | head -200"
+              },
+              "start_time": "2026-12-18T14:12:15.744Z",
+              "canonical": {
+                "type": "shell_command",
+                "shell_command": {
+                  "command": "mkdir -p /tmp/alto-pkg && cd /tmp/alto-pkg && npm pack @alto-os/sdk@0.0.1 2>/dev/null && tar xzf *.tgz && cd package && cat package.json && ls -R dist | head -60 && ls; cat README.md 2>/dev/null | head -200",
+                  "cwd": "/work"
+                }
+              },
+              "output": [
+                {
+                  "type": "text",
+                  "text": "alto-os-sdk-0.0.1.tgz\n{\n  \"name\": \"@alto-os/sdk\",\n  \"version\": \"0.0.1\",\n  \"description\": \"The Alto SDK for apps (capabilities, the backend handle, LiveWorkers, share links, versions) and the build tools that make an app a bundle: alto() for Vite (./vite), the Next.js adapter (./next), pack() (./pack), and Statewire for Alto apps (./statewire). Formerly @assistant-ui/appos.\",\n  \"license\": \"MIT\",\n  \"repository\": {\n    \"type\": \"git\",\n    \"url\": \"git+https://github.com/assistant-ui/alto.git\",\n    \"directory\": \"packages/sdk\"\n  },\n  \"type\": \"module\",\n  \"bin\": {\n    \"alto-sdk\": \"./dist/alto-sdk.js\"\n  },\n  \"files\": [\n    \"dist\",\n    \"CHANGELOG.md\"\n  ],\n  \"exports\": {\n    \".\": {\n      \"types\": \"./dist/types/packages/sdk/src/index.d.ts\",\n      \"default\": \"./dist/index.js\"\n    },\n    \"./vite\": {\n      \"types\": \"./dist/types/packages/sdk/src/vite.d.ts\",\n      \"default\": \"./dist/vite.js\"\n    },\n    \"./next\": {\n      \"types\": \"./dist/types/packages/sdk/src/next/adapter.d.ts\",\n      \"default\": \"./dist/next.js\"\n    },\n    \"./pack\": {\n      \"types\": \"./dist/types/packages/sdk/src/pack.d.ts\",\n      \"default\": \"./dist/pack.js\"\n    },\n    \"./statewire\": {\n      \"types\": \"./dist/types/packages/sdk/src/statewire.d.ts\",\n      \"default\": \"./dist/statewire.js\"\n    }\n  },\n  \"dependencies\": {\n    \"esbuild-wasm\": \"0.28.2\"\n  },\n  \"peerDependencies\": {\n    \"vite\": \"^8.0.0\",\n    \"statewire\": \"^0.38.0\"\n  },\n  \"peerDependenciesMeta\": {\n    \"vite\": {\n      \"optional\": true\n    },\n    \"statewire\": {\n      \"optional\": true\n    }\n  },\n  \"devDependencies\": {\n    \"statewire\": \"0.38.0\"\n  }\n}dist:\nalto-sdk.js\nchunks\nindex.js\nnext-page.js\nnext-runtime.js\nnext-server.js\nnext.js\npack.js\nstatewire.js\ntypes\nvite.js\n\ndist/chunks:\nai-gateway.js\napis.js\npack.js\nserver.js\nsrc.js\n\ndist/types:\npackages\n\ndist/types/packages:\nsdk\n\ndist/types/packages/sdk:\nsrc\n\ndist/types/packages/sdk/src:\nindex.d.ts\nlanguage-model.d.ts\nnext\noauth.d.ts\npack.d.ts\nstatewire.d.ts\nvite.d.ts\n\ndist/types/packages/sdk/src/next:\nadapter.d.ts\nconfig.d.ts\nCHANGELOG.md\nLICENSE\nREADME.md\ndist\npackage.json\n# @alto-os/sdk\n\nThe app side of Alto: the SDK an app's page imports, and the build tools\nthat make the app a bundle. A website that runs apps imports the host side,\n[`@alto-os/host`](https://www.npmjs.com/package/@alto-os/host).\n\n```ts\nimport { alto } from \"@alto-os/sdk\";\n\nconst model = await alto.LanguageModel.create();\nconsole.log(await model.prompt(\"Hello\"));\n```\n\n`alto.LanguageModel` is how an app calls a model. The spec says what each capability does (https://appos.assistant-ui.workers.dev/a/did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples#/ai-and-voice).\n\nAlto shows an app once its page has first painted. An app that paints before\nit looks ready holds it off: `const show = alto.delayShow()` as it starts,\nthen `show()` once it's ready (Alto waits a few seconds at most).\n\n## Keeping data\n\nAn app's frame storage (cookies, `localStorage`, IndexedDB, OPFS) is an\nephemeral cache. Safari and the iPhone app wipe it every time they quit, and\nevery browser keeps it apart for each site the app is embedded in. Real data\ngoes in files or the app's backend: a LiveWorker (`alto.actors`; open the\nfile's with `alto.liveWorkers.open(file.actor)`), on the host Alto picks for\nthe person. Keep only what can be rebuilt from there (a view setting, a copy\nfor speed) in the frame. A secret a person gives the app goes to its backend,\nsealed with `env.alto.sealKey()`.\n\n## Shared state with Statewire\n\n`@alto-os/sdk/statewire` serves a file's state from its LiveWorker\nwith [Statewire](https://www.npmjs.com/package/statewire), live to the page\nand as an MCP server to agents. Install `statewire` (0.38) beside it; an app\nthat doesn't use Statewire needs neither.\n\n```ts\n// the LiveWorker: one Statewire host is the file, its data in the LiveWorker's SQLite\nimport { fileEvents, statewireFile } from \"@alto-os/sdk/statewire\";\n#serve(request) { return (this.#host ??= statewireFile(() => NotesHost(this), this.env, this.ctx.storage.sql))(request); }\nfetch(request) { return this.#serve(request); } // the page, at /sw\nonMcp(request) { return this.#serve(request); } // agents\n\n// the page\nimport { cloudTransport } from \"@alto-os/sdk/statewire\";\nconst { state, commands } = useStatewire({ transport: cloudTransport(await alto.liveWorkers.open(id)) });\n```\n\nA manifest with `\"mcp\": true` can add `\"mcpListing\": \"mcp.json\"`: a file in the\nbundle with the server's tools and events as `tools/list` and `events/list`\nanswer them (`{ \"tools\": [...], \"events\": [...] }`), so App info shows them\nfor an app with no file yet; with a file, App info asks that file's server.\n`pack()`, `alto()`, `withAlto` and `alto-sdk pack` refuse a listing that is\nmissing or malformed, and say what is wrong, but never compare it with the\nserver: write it from the server's answers in your build, not by hand.\n\nCallers are the people Alto verified (`this.caller.auth`, their roles in\n`this.caller.claims`; `canWrite(this)` for an owner or editor), and a page\nattaches only from Alto's own pages.\n\n## Making the bundle\n\nPack a built app (an unsigned `.wbn`, which a site embeds from its own URL):\n\n```ts\nimport { pack } from \"@alto-os/sdk/pack\";\n\nconst { out, hash } = await pack({ dir: \"assistant/dist\", out: \"public/apps/assistant.wbn\" });\n// \"[hash]\" in `out` becomes the first 12 hex digits of the SHA-256: assistant.[hash].wbn\n```\n\nor from a shell, with `alto-sdk pack`, the package's command (a hand-written page, or\nanother bundler's output). A site with no bundler packs its own folder, in\npackage.json:\n\n```json\n{ \"scripts\": { \"build\": \"alto-sdk pack . --out dist/app.wbn\" } }\n```\n\n`alto-sdk pack <dir> [--out <file>]` packs every file in `<dir>` at its path,\n`<dir>/index.html` being the page; `--out` defaults to `dist/app.wbn`.\nWhat stays out:\n\n- always: dot files and folders (`.git`, `.env`), files that hold secrets by\n  their name (`*.pem`, `*.key`, `credentials.json`, `wrangler.toml`…), a\n  top-level `node_modules`, and the bundle `--out` names (any `[hash]` of it);\n- in a project folder, one with a package.json (`.`): also `package.json`,\n  lockfiles (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`,\n  `bun.lockb`), every `node_modules`, and what its `.gitignore` files ignore\n  (a nested one for its own folder, as git reads them). A built file the\n  `.gitignore` names stays out too: pack the build's own folder instead.\n\nAlto requires a web app manifest: the one `index.html` links, else\n`manifest.webmanifest` or `manifest.json`. A folder with none gets a default\n`manifest.webmanifest` in the bundle (not on disk), and `alto-sdk pack` says so:\nnamed for the page's `<title>`, else package.json's `name`, with its\n`description`, `start_url` `/`, and `icon*`/`logo*` PNG, SVG or WebP files at\nthe top or in `icons/` as its icons. A manifest of the app's own is never\nchanged. `pack()` does the same, and returns the manifest it wrote as\n`manifest`.\n\n```sh\nalto-sdk pack . --out dist/app.wbn\n# alto: . has no web app manifest; wrote a default manifest.webmanifest (\"Hello\") into the bundle\n# alto: packed . into dist/app.wbn (3 files, 2 KB)\n```\n\nA content-hashed name gives the app a new identity, and new\nstorage, on every change; use a stable name if the app keeps data.\n\nA Vite app can pack itself instead: `alto()` from `@alto-os/sdk/vite`\nhas `vite build` write the app into `node_modules/.alto/dist/` and packs it\ninto `out`, relative to the app's Vite root (default `dist/app.wbn`, in\n`build.outDir`, `[hash]` as above): `dist/` holds only the bundle. Alto requires a web\napp manifest, which it finds as the web does, by `index.html`'s\n`<link rel=\"manifest\">`. When the page links none, `alto()` adds the link: to\n`public/manifest.webmanifest` or `public/manifest.json`, or, with neither, to\na `manifest.webmanifest` named for the page's `<title>`, else\n`package.json`'s `name` (without its scope), with `start_url` `/`, which the\nbuild writes and `vite` dev serves. With no icon in it, Alto uses the page's\n`<link rel=\"icon\">` or `/favicon.*`. The page's own link always wins;\n`alto({ manifest: false })` adds nothing.\n\n```ts\n// assistant/vite.config.ts\nimport react from \"@vitejs/plugin-react\";\nimport { alto } from \"@alto-os/sdk/vite\";\nimport { defineConfig } from \"vite\";\n\nexport default defineConfig({ plugins: [react(), alto({ out: \"../../public/apps/assistant.wbn\" })] });\n```\n\nAn app with a LiveWorker names its source in the manifest, and the build bundles it\ninto the app (one ES module, `backend/<Class>.js`) and names that instead:\n`\"alto\": { \"actors\": { \"Game\": { \"main\": \"backend/index.ts\" } } }`.\n\nAn app with a server names it, as `withAlto` finds a Next app's route handlers:\n`alto({ server: { main: \"server.ts\", routes: [\"/api/chat\", \"/api/items/[id]\"] } })`.\n`main`, relative to the Vite root, is a module whose default export is\n`{ fetch(request) }` (it may use `import.meta.glob` and the app's aliases);\n`routes` are the paths it answers, Next-style. `vite build` bundles it into\n`_alto/server.js`, declares it as the manifest's `alto.server`, and puts a\nsmall script first in the page. In Alto the app's requests to those paths\ngo to its server in the Alto cloud, and only there: signed out they answer\n401 `{ \"error\": \"sign-in-required\" }` (Alto shows \"Sign in to use this app\"),\nand with the cloud unreachable 503 `{ \"error\": \"cloud-unavailable\" }`. Only\nwith no Alto shell (the page in a tab of its own, or embedded in a site with\n@alto-os/host) does the same module run in the app's page. Like every\nfile of a bundle, the server's code is public: secrets go in `alto secrets`,\nwhich its LiveWorkers get as `env` too (a Next app's `.env` files, else the\napp's `.env` or `--env <file>`).\n\n## The APIs an app uses\n\nAn app's manifest lists the Alto APIs it may use in `alto.apis`. The list is\na ceiling, not a grant: a call to an API it doesn't list fails at once with a\n`CloudError` of code `\"not-declared\"`, whose message names the entry to add,\nand Alto asks the person nothing.\n\n```json\n{ \"name\": \"Riff\", \"alto\": { \"apis\": [\"ai\", \"microphone\", \"files\"] } }\n```\n\n| Entry | What it covers | The person is asked |\n| --- | --- | --- |\n| `\"ai\"` | `alto.LanguageModel` and `aiCall`; without it, the app's server's model calls are refused too | the first time the app calls a model |\n| `\"microphone\"` | `alto.voice.transcribe` | the first time it listens |\n| `\"notifications\"` | pushing the notices its LiveWorkers send with `env.alto.notify` to the person's devices, even with Alto closed (without it they stay in Alto's account menu, and `notify()` still works); the build adds it when the app's code or built LiveWorker calls `env.alto.notify` | as the app opens, signed in only; the app's page can't ask or read the answer |\n| `\"files\"` | `alto.files` (the Open and New dialogs, `list`, `recent`, the Files app's calls), `newLiveFile`, `openLiveFile`, `shareFile` | never: declared is enough |\n| `\"install\"` | `alto.install` | Alto's install prompt, as before |\n| `\"sign-in\"` | `liveWorker.oauth(client)` (experimental, host-owned sign-in: the provider sends its code to the file's host at `https://<host>/dbcr/<app DID>/callback`, and the file's backend redeems it) | each time `signIn()` takes the tab: Alto asks first, naming the app and the file |\n\nWhat has a field of its own is declared there, as before: `alto.network`\n(what its server and LiveWorkers may fetch), `alto.actors` (LiveWorkers, and\nsharing their files), `alto.server`, `alto.connections`, `alto.storage`,\n`alto.openWeb`, `alto.mcp`, and `alto.permissions` (`clipboard-read`,\n`local-network`). What every app has needs no entry: the file it runs\n(`liveFile`, `liveText`), `setTitle`, `reportError`, updates, `restart`,\n`openSettings`, `openExternal`, `embed` and `embedFile`.\n\nA manifest without `alto.apis` is from before it: Alto leaves every API open\nto it except `\"notifications\"`, which an app gets only by listing it. `alto()` and `withAlto` fill the list in the built manifest: they add\neach API the app's code calls (`alto()` reads every module the build reads,\n`withAlto` the app's own source files), keep what it lists, and say what they\nadded. A manifest without the field gets one, so every build declares its\nAPIs. A call the build can't see (through a package `withAlto` doesn't read,\nsay) fails with `\"not-declared\"`: add the entry it names.\n\nA Next.js app (16.2+) packs itself with the adapter in `@alto-os/sdk/next`:\nwrap next.config in `withAlto`, and `next build` writes the app as an Alto app in\n`.next/alto/` and packs it into `dist/app.wbn` in the app's folder, or the path\n`out` names (relative to that folder, `[hash]` as above). `manifest: false` works as\nin `alto()`: the build then fails when no page links a manifest. `next dev` is\nuntouched. Nothing else to install: the adapter bundles route handlers with\n`esbuild-wasm`, a dependency with no install script.\n\nA build that sets the adapter with `NEXT_ADAPTER_PATH` instead (as `alto pack`\ndoes, or a site that embeds the app and builds it for Alto) is only for Alto:\nit writes to `<distDir>/cache/alto/` (`.next/cache/alto/` by default), which the app's own `next build` leaves alone,\nShell cwd was reset to /work"
+                }
+              ],
+              "end_time": "2026-12-18T14:12:16.215Z",
+              "extensions": {
+                "com.assistant-ui.bakeoff": {
+                  "commands": [
+                    {
+                      "text": "mkdir -p /tmp/alto-pkg",
+                      "start_time": "2026-12-18T14:12:15.773Z",
+                      "end_time": "2026-12-18T14:12:15.774Z",
+                      "exit_code": 0
+                    },
+                    {
+                      "text": "cd /tmp/alto-pkg",
+                      "start_time": "2026-12-18T14:12:15.774Z",
+                      "end_time": "2026-12-18T14:12:15.774Z",
+                      "exit_code": 0
+                    },
+                    {
+                      "text": "npm pack @alto-os/sdk@0.0.1 2> /dev/null",
+                      "start_time": "2026-12-18T14:12:15.774Z",
+                      "end_time": "2026-12-18T14:12:16.191Z",
+                      "exit_code": 0,
+                      "discarded": {
+                        "stderr": "npm notice\nnpm notice package: @alto-os/sdk@0.0.1\nnpm notice Tarball Contents\nnpm notice 40.2kB CHANGELOG.md\nnpm notice 1.1kB LICENSE\nnpm notice 12.1kB README.md\nnpm notice 3.2kB dist/alto-sdk.js\nnpm notice 620B dist/chunks/ai-gateway.js\nnpm notice 8.7kB dist/chunks/apis.js\nnpm notice 38.7kB dist/chunks/pack.js\nnpm notice 1.4kB dist/chunks/server.js\nnpm notice 107.4kB dist/chunks/src.js\nnpm notice 169B dist/index.js\nnpm notice 7.8kB dist/next-page.js\nnpm notice 4.2kB dist/next-runtime.js\nnpm notice 86B dist/next-server.js\nnpm notice 34.0kB dist/next.js\nnpm notice 46B dist/pack.js\nnpm notice 9.1kB dist/statewire.js\nnpm notice 46.9kB dist/types/packages/sdk/src/index.d.ts\nnpm notice 6.2kB dist/types/packages/sdk/src/language-model.d.ts\nnpm notice 2.1kB dist/types/packages/sdk/src/next/adapter.d.ts\nnpm notice 1.8kB dist/types/packages/sdk/src/next/config.d.ts\nnpm notice 2.9kB dist/types/packages/sdk/src/oauth.d.ts\nnpm notice 1.2kB dist/types/packages/sdk/src/pack.d.ts\nnpm notice 3.7kB dist/types/packages/sdk/src/statewire.d.ts\nnpm notice 2.3kB dist/types/packages/sdk/src/vite.d.ts\nnpm notice 12.2kB dist/vite.js\nnpm notice 1.6kB package.json\nnpm notice Tarball Details\nnpm notice name: @alto-os/sdk\nnpm notice version: 0.0.1\nnpm notice filename: alto-os-sdk-0.0.1.tgz\nnpm notice package size: 116.7 kB\nnpm notice unpacked size: 349.8 kB\nnpm notice shasum: 623dc5c1cc01c04d2f8637fb885bfc9ff2c63c27\nnpm notice integrity: sha512-Uf7T4YprubWHX[...]3AMMgn8wwkRlQ==\nnpm notice total files: 26\nnpm notice\n"
+                      },
+                      "output": "alto-os-sdk-0.0.1.tgz\n",
+                      "stdout": "alto-os-sdk-0.0.1.tgz\n"
+                    },
+                    {
+                      "text": "tar xzf *.tgz",
+                      "start_time": "2026-12-18T14:12:16.191Z",
+                      "end_time": "2026-12-18T14:12:16.198Z",
+                      "exit_code": 0
+                    },
+                    {
+                      "text": "cd package",
+                      "start_time": "2026-12-18T14:12:16.198Z",
+                      "end_time": "2026-12-18T14:12:16.198Z",
+                      "exit_code": 0
+                    },
+                    {
+                      "text": "cat package.json",
+                      "start_time": "2026-12-18T14:12:16.198Z",
+                      "end_time": "2026-12-18T14:12:16.200Z",
+                      "exit_code": 0,
+                      "output": "{\n  \"name\": \"@alto-os/sdk\",\n  \"version\": \"0.0.1\",\n  \"description\": \"The Alto SDK for apps (capabilities, the backend handle, LiveWorkers, share links, versions) and the build tools that make an app a bundle: alto() for Vite (./vite), the Next.js adapter (./next), pack() (./pack), and Statewire for Alto apps (./statewire). Formerly @assistant-ui/appos.\",\n  \"license\": \"MIT\",\n  \"repository\": {\n    \"type\": \"git\",\n    \"url\": \"git+https://github.com/assistant-ui/alto.git\",\n    \"directory\": \"packages/sdk\"\n  },\n  \"type\": \"module\",\n  \"bin\": {\n    \"alto-sdk\": \"./dist/alto-sdk.js\"\n  },\n  \"files\": [\n    \"dist\",\n    \"CHANGELOG.md\"\n  ],\n  \"exports\": {\n    \".\": {\n      \"types\": \"./dist/types/packages/sdk/src/index.d.ts\",\n      \"default\": \"./dist/index.js\"\n    },\n    \"./vite\": {\n      \"types\": \"./dist/types/packages/sdk/src/vite.d.ts\",\n      \"default\": \"./dist/vite.js\"\n    },\n    \"./next\": {\n      \"types\": \"./dist/types/packages/sdk/src/next/adapter.d.ts\",\n      \"default\": \"./dist/next.js\"\n    },\n    \"./pack\": {\n      \"types\": \"./dist/types/packages/sdk/src/pack.d.ts\",\n      \"default\": \"./dist/pack.js\"\n    },\n    \"./statewire\": {\n      \"types\": \"./dist/types/packages/sdk/src/statewire.d.ts\",\n      \"default\": \"./dist/statewire.js\"\n    }\n  },\n  \"dependencies\": {\n    \"esbuild-wasm\": \"0.28.2\"\n  },\n  \"peerDependencies\": {\n    \"vite\": \"^8.0.0\",\n    \"statewire\": \"^0.38.0\"\n  },\n  \"peerDependenciesMeta\": {\n    \"vite\": {\n      \"optional\": true\n    },\n    \"statewire\": {\n      \"optional\": true\n    }\n  },\n  \"devDependencies\": {\n    \"statewire\": \"0.38.0\"\n  }\n}",
+                      "stdout": "{\n  \"name\": \"@alto-os/sdk\",\n  \"version\": \"0.0.1\",\n  \"description\": \"The Alto SDK for apps (capabilities, the backend handle, LiveWorkers, share links, versions) and the build tools that make an app a bundle: alto() for Vite (./vite), the Next.js adapter (./next), pack() (./pack), and Statewire for Alto apps (./statewire). Formerly @assistant-ui/appos.\",\n  \"license\": \"MIT\",\n  \"repository\": {\n    \"type\": \"git\",\n    \"url\": \"git+https://github.com/assistant-ui/alto.git\",\n    \"directory\": \"packages/sdk\"\n  },\n  \"type\": \"module\",\n  \"bin\": {\n    \"alto-sdk\": \"./dist/alto-sdk.js\"\n  },\n  \"files\": [\n    \"dist\",\n    \"CHANGELOG.md\"\n  ],\n  \"exports\": {\n    \".\": {\n      \"types\": \"./dist/types/packages/sdk/src/index.d.ts\",\n      \"default\": \"./dist/index.js\"\n    },\n    \"./vite\": {\n      \"types\": \"./dist/types/packages/sdk/src/vite.d.ts\",\n      \"default\": \"./dist/vite.js\"\n    },\n    \"./next\": {\n      \"types\": \"./dist/types/packages/sdk/src/next/adapter.d.ts\",\n      \"default\": \"./dist/next.js\"\n    },\n    \"./pack\": {\n      \"types\": \"./dist/types/packages/sdk/src/pack.d.ts\",\n      \"default\": \"./dist/pack.js\"\n    },\n    \"./statewire\": {\n      \"types\": \"./dist/types/packages/sdk/src/statewire.d.ts\",\n      \"default\": \"./dist/statewire.js\"\n    }\n  },\n  \"dependencies\": {\n    \"esbuild-wasm\": \"0.28.2\"\n  },\n  \"peerDependencies\": {\n    \"vite\": \"^8.0.0\",\n    \"statewire\": \"^0.38.0\"\n  },\n  \"peerDependenciesMeta\": {\n    \"vite\": {\n      \"optional\": true\n    },\n    \"statewire\": {\n      \"optional\": true\n    }\n  },\n  \"devDependencies\": {\n    \"statewire\": \"0.38.0\"\n  }\n}"
+                    },
+                    {
+                      "text": "ls -R dist",
+                      "start_time": "2026-12-18T14:12:16.200Z",
+                      "end_time": "2026-12-18T14:12:16.204Z",
+                      "exit_code": 0
+                    },
+                    {
+                      "text": "head -60",
+                      "start_time": "2026-12-18T14:12:16.200Z",
+                      "end_time": "2026-12-18T14:12:16.204Z",
+                      "exit_code": 0,
+                      "output": "dist:\nalto-sdk.js\nchunks\nindex.js\nnext-page.js\nnext-runtime.js\nnext-server.js\nnext.js\npack.js\nstatewire.js\ntypes\nvite.js\n\ndist/chunks:\nai-gateway.js\napis.js\npack.js\nserver.js\nsrc.js\n\ndist/types:\npackages\n\ndist/types/packages:\nsdk\n\ndist/types/packages/sdk:\nsrc\n\ndist/types/packages/sdk/src:\nindex.d.ts\nlanguage-model.d.ts\nnext\noauth.d.ts\npack.d.ts\nstatewire.d.ts\nvite.d.ts\n\ndist/types/packages/sdk/src/next:\nadapter.d.ts\nconfig.d.ts\n",
+                      "stdout": "dist:\nalto-sdk.js\nchunks\nindex.js\nnext-page.js\nnext-runtime.js\nnext-server.js\nnext.js\npack.js\nstatewire.js\ntypes\nvite.js\n\ndist/chunks:\nai-gateway.js\napis.js\npack.js\nserver.js\nsrc.js\n\ndist/types:\npackages\n\ndist/types/packages:\nsdk\n\ndist/types/packages/sdk:\nsrc\n\ndist/types/packages/sdk/src:\nindex.d.ts\nlanguage-model.d.ts\nnext\noauth.d.ts\npack.d.ts\nstatewire.d.ts\nvite.d.ts\n\ndist/types/packages/sdk/src/next:\nadapter.d.ts\nconfig.d.ts\n"
+                    },
+                    {
+                      "text": "ls",
+                      "start_time": "2026-12-18T14:12:16.204Z",
+                      "end_time": "2026-12-18T14:12:16.205Z",
+                      "exit_code": 0,
+                      "output": "CHANGELOG.md\nLICENSE\nREADME.md\ndist\npackage.json\n",
+                      "stdout": "CHANGELOG.md\nLICENSE\nREADME.md\ndist\npackage.json\n"
+                    },
+                    {
+                      "text": "cat README.md 2> /dev/null",
+                      "start_time": "2026-12-18T14:12:16.205Z",
+                      "end_time": "2026-12-18T14:12:16.207Z",
+                      "exit_code": 0
+                    },
+                    {
+                      "text": "head -200",
+                      "start_time": "2026-12-18T14:12:16.206Z",
+                      "end_time": "2026-12-18T14:12:16.207Z",
+                      "exit_code": 0,
+                      "output": "# @alto-os/sdk\n\nThe app side of Alto: the SDK an app's page imports, and the build tools\nthat make the app a bundle. A website that runs apps imports the host side,\n[`@alto-os/host`](https://www.npmjs.com/package/@alto-os/host).\n\n```ts\nimport { alto } from \"@alto-os/sdk\";\n\nconst model = await alto.LanguageModel.create();\nconsole.log(await model.prompt(\"Hello\"));\n```\n\n`alto.LanguageModel` is how an app calls a model. The spec says what each capability does (https://appos.assistant-ui.workers.dev/a/did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples#/ai-and-voice).\n\nAlto shows an app once its page has first painted. An app that paints before\nit looks ready holds it off: `const show = alto.delayShow()` as it starts,\nthen `show()` once it's ready (Alto waits a few seconds at most).\n\n## Keeping data\n\nAn app's frame storage (cookies, `localStorage`, IndexedDB, OPFS) is an\nephemeral cache. Safari and the iPhone app wipe it every time they quit, and\nevery browser keeps it apart for each site the app is embedded in. Real data\ngoes in files or the app's backend: a LiveWorker (`alto.actors`; open the\nfile's with `alto.liveWorkers.open(file.actor)`), on the host Alto picks for\nthe person. Keep only what can be rebuilt from there (a view setting, a copy\nfor speed) in the frame. A secret a person gives the app goes to its backend,\nsealed with `env.alto.sealKey()`.\n\n## Shared state with Statewire\n\n`@alto-os/sdk/statewire` serves a file's state from its LiveWorker\nwith [Statewire](https://www.npmjs.com/package/statewire), live to the page\nand as an MCP server to agents. Install `statewire` (0.38) beside it; an app\nthat doesn't use Statewire needs neither.\n\n```ts\n// the LiveWorker: one Statewire host is the file, its data in the LiveWorker's SQLite\nimport { fileEvents, statewireFile } from \"@alto-os/sdk/statewire\";\n#serve(request) { return (this.#host ??= statewireFile(() => NotesHost(this), this.env, this.ctx.storage.sql))(request); }\nfetch(request) { return this.#serve(request); } // the page, at /sw\nonMcp(request) { return this.#serve(request); } // agents\n\n// the page\nimport { cloudTransport } from \"@alto-os/sdk/statewire\";\nconst { state, commands } = useStatewire({ transport: cloudTransport(await alto.liveWorkers.open(id)) });\n```\n\nA manifest with `\"mcp\": true` can add `\"mcpListing\": \"mcp.json\"`: a file in the\nbundle with the server's tools and events as `tools/list` and `events/list`\nanswer them (`{ \"tools\": [...], \"events\": [...] }`), so App info shows them\nfor an app with no file yet; with a file, App info asks that file's server.\n`pack()`, `alto()`, `withAlto` and `alto-sdk pack` refuse a listing that is\nmissing or malformed, and say what is wrong, but never compare it with the\nserver: write it from the server's answers in your build, not by hand.\n\nCallers are the people Alto verified (`this.caller.auth`, their roles in\n`this.caller.claims`; `canWrite(this)` for an owner or editor), and a page\nattaches only from Alto's own pages.\n\n## Making the bundle\n\nPack a built app (an unsigned `.wbn`, which a site embeds from its own URL):\n\n```ts\nimport { pack } from \"@alto-os/sdk/pack\";\n\nconst { out, hash } = await pack({ dir: \"assistant/dist\", out: \"public/apps/assistant.wbn\" });\n// \"[hash]\" in `out` becomes the first 12 hex digits of the SHA-256: assistant.[hash].wbn\n```\n\nor from a shell, with `alto-sdk pack`, the package's command (a hand-written page, or\nanother bundler's output). A site with no bundler packs its own folder, in\npackage.json:\n\n```json\n{ \"scripts\": { \"build\": \"alto-sdk pack . --out dist/app.wbn\" } }\n```\n\n`alto-sdk pack <dir> [--out <file>]` packs every file in `<dir>` at its path,\n`<dir>/index.html` being the page; `--out` defaults to `dist/app.wbn`.\nWhat stays out:\n\n- always: dot files and folders (`.git`, `.env`), files that hold secrets by\n  their name (`*.pem`, `*.key`, `credentials.json`, `wrangler.toml`…), a\n  top-level `node_modules`, and the bundle `--out` names (any `[hash]` of it);\n- in a project folder, one with a package.json (`.`): also `package.json`,\n  lockfiles (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`,\n  `bun.lockb`), every `node_modules`, and what its `.gitignore` files ignore\n  (a nested one for its own folder, as git reads them). A built file the\n  `.gitignore` names stays out too: pack the build's own folder instead.\n\nAlto requires a web app manifest: the one `index.html` links, else\n`manifest.webmanifest` or `manifest.json`. A folder with none gets a default\n`manifest.webmanifest` in the bundle (not on disk), and `alto-sdk pack` says so:\nnamed for the page's `<title>`, else package.json's `name`, with its\n`description`, `start_url` `/`, and `icon*`/`logo*` PNG, SVG or WebP files at\nthe top or in `icons/` as its icons. A manifest of the app's own is never\nchanged. `pack()` does the same, and returns the manifest it wrote as\n`manifest`.\n\n```sh\nalto-sdk pack . --out dist/app.wbn\n# alto: . has no web app manifest; wrote a default manifest.webmanifest (\"Hello\") into the bundle\n# alto: packed . into dist/app.wbn (3 files, 2 KB)\n```\n\nA content-hashed name gives the app a new identity, and new\nstorage, on every change; use a stable name if the app keeps data.\n\nA Vite app can pack itself instead: `alto()` from `@alto-os/sdk/vite`\nhas `vite build` write the app into `node_modules/.alto/dist/` and packs it\ninto `out`, relative to the app's Vite root (default `dist/app.wbn`, in\n`build.outDir`, `[hash]` as above): `dist/` holds only the bundle. Alto requires a web\napp manifest, which it finds as the web does, by `index.html`'s\n`<link rel=\"manifest\">`. When the page links none, `alto()` adds the link: to\n`public/manifest.webmanifest` or `public/manifest.json`, or, with neither, to\na `manifest.webmanifest` named for the page's `<title>`, else\n`package.json`'s `name` (without its scope), with `start_url` `/`, which the\nbuild writes and `vite` dev serves. With no icon in it, Alto uses the page's\n`<link rel=\"icon\">` or `/favicon.*`. The page's own link always wins;\n`alto({ manifest: false })` adds nothing.\n\n```ts\n// assistant/vite.config.ts\nimport react from \"@vitejs/plugin-react\";\nimport { alto } from \"@alto-os/sdk/vite\";\nimport { defineConfig } from \"vite\";\n\nexport default defineConfig({ plugins: [react(), alto({ out: \"../../public/apps/assistant.wbn\" })] });\n```\n\nAn app with a LiveWorker names its source in the manifest, and the build bundles it\ninto the app (one ES module, `backend/<Class>.js`) and names that instead:\n`\"alto\": { \"actors\": { \"Game\": { \"main\": \"backend/index.ts\" } } }`.\n\nAn app with a server names it, as `withAlto` finds a Next app's route handlers:\n`alto({ server: { main: \"server.ts\", routes: [\"/api/chat\", \"/api/items/[id]\"] } })`.\n`main`, relative to the Vite root, is a module whose default export is\n`{ fetch(request) }` (it may use `import.meta.glob` and the app's aliases);\n`routes` are the paths it answers, Next-style. `vite build` bundles it into\n`_alto/server.js`, declares it as the manifest's `alto.server`, and puts a\nsmall script first in the page. In Alto the app's requests to those paths\ngo to its server in the Alto cloud, and only there: signed out they answer\n401 `{ \"error\": \"sign-in-required\" }` (Alto shows \"Sign in to use this app\"),\nand with the cloud unreachable 503 `{ \"error\": \"cloud-unavailable\" }`. Only\nwith no Alto shell (the page in a tab of its own, or embedded in a site with\n@alto-os/host) does the same module run in the app's page. Like every\nfile of a bundle, the server's code is public: secrets go in `alto secrets`,\nwhich its LiveWorkers get as `env` too (a Next app's `.env` files, else the\napp's `.env` or `--env <file>`).\n\n## The APIs an app uses\n\nAn app's manifest lists the Alto APIs it may use in `alto.apis`. The list is\na ceiling, not a grant: a call to an API it doesn't list fails at once with a\n`CloudError` of code `\"not-declared\"`, whose message names the entry to add,\nand Alto asks the person nothing.\n\n```json\n{ \"name\": \"Riff\", \"alto\": { \"apis\": [\"ai\", \"microphone\", \"files\"] } }\n```\n\n| Entry | What it covers | The person is asked |\n| --- | --- | --- |\n| `\"ai\"` | `alto.LanguageModel` and `aiCall`; without it, the app's server's model calls are refused too | the first time the app calls a model |\n| `\"microphone\"` | `alto.voice.transcribe` | the first time it listens |\n| `\"notifications\"` | pushing the notices its LiveWorkers send with `env.alto.notify` to the person's devices, even with Alto closed (without it they stay in Alto's account menu, and `notify()` still works); the build adds it when the app's code or built LiveWorker calls `env.alto.notify` | as the app opens, signed in only; the app's page can't ask or read the answer |\n| `\"files\"` | `alto.files` (the Open and New dialogs, `list`, `recent`, the Files app's calls), `newLiveFile`, `openLiveFile`, `shareFile` | never: declared is enough |\n| `\"install\"` | `alto.install` | Alto's install prompt, as before |\n| `\"sign-in\"` | `liveWorker.oauth(client)` (experimental, host-owned sign-in: the provider sends its code to the file's host at `https://<host>/dbcr/<app DID>/callback`, and the file's backend redeems it) | each time `signIn()` takes the tab: Alto asks first, naming the app and the file |\n\nWhat has a field of its own is declared there, as before: `alto.network`\n(what its server and LiveWorkers may fetch), `alto.actors` (LiveWorkers, and\nsharing their files), `alto.server`, `alto.connections`, `alto.storage`,\n`alto.openWeb`, `alto.mcp`, and `alto.permissions` (`clipboard-read`,\n`local-network`). What every app has needs no entry: the file it runs\n(`liveFile`, `liveText`), `setTitle`, `reportError`, updates, `restart`,\n`openSettings`, `openExternal`, `embed` and `embedFile`.\n\nA manifest without `alto.apis` is from before it: Alto leaves every API open\nto it except `\"notifications\"`, which an app gets only by listing it. `alto()` and `withAlto` fill the list in the built manifest: they add\neach API the app's code calls (`alto()` reads every module the build reads,\n`withAlto` the app's own source files), keep what it lists, and say what they\nadded. A manifest without the field gets one, so every build declares its\nAPIs. A call the build can't see (through a package `withAlto` doesn't read,\nsay) fails with `\"not-declared\"`: add the entry it names.\n\nA Next.js app (16.2+) packs itself with the adapter in `@alto-os/sdk/next`:\nwrap next.config in `withAlto`, and `next build` writes the app as an Alto app in\n`.next/alto/` and packs it into `dist/app.wbn` in the app's folder, or the path\n`out` names (relative to that folder, `[hash]` as above). `manifest: false` works as\nin `alto()`: the build then fails when no page links a manifest. `next dev` is\nuntouched. Nothing else to install: the adapter bundles route handlers with\n`esbuild-wasm`, a dependency with no install script.\n\nA build that sets the adapter with `NEXT_ADAPTER_PATH` instead (as `alto pack`\ndoes, or a site that embeds the app and builds it for Alto) is only for Alto:\nit writes to `<distDir>/cache/alto/` (`.next/cache/alto/` by default), which the app's own `next build` leaves alone,\n",
+                      "stdout": "# @alto-os/sdk\n\nThe app side of Alto: the SDK an app's page imports, and the build tools\nthat make the app a bundle. A website that runs apps imports the host side,\n[`@alto-os/host`](https://www.npmjs.com/package/@alto-os/host).\n\n```ts\nimport { alto } from \"@alto-os/sdk\";\n\nconst model = await alto.LanguageModel.create();\nconsole.log(await model.prompt(\"Hello\"));\n```\n\n`alto.LanguageModel` is how an app calls a model. The spec says what each capability does (https://appos.assistant-ui.workers.dev/a/did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples#/ai-and-voice).\n\nAlto shows an app once its page has first painted. An app that paints before\nit looks ready holds it off: `const show = alto.delayShow()` as it starts,\nthen `show()` once it's ready (Alto waits a few seconds at most).\n\n## Keeping data\n\nAn app's frame storage (cookies, `localStorage`, IndexedDB, OPFS) is an\nephemeral cache. Safari and the iPhone app wipe it every time they quit, and\nevery browser keeps it apart for each site the app is embedded in. Real data\ngoes in files or the app's backend: a LiveWorker (`alto.actors`; open the\nfile's with `alto.liveWorkers.open(file.actor)`), on the host Alto picks for\nthe person. Keep only what can be rebuilt from there (a view setting, a copy\nfor speed) in the frame. A secret a person gives the app goes to its backend,\nsealed with `env.alto.sealKey()`.\n\n## Shared state with Statewire\n\n`@alto-os/sdk/statewire` serves a file's state from its LiveWorker\nwith [Statewire](https://www.npmjs.com/package/statewire), live to the page\nand as an MCP server to agents. Install `statewire` (0.38) beside it; an app\nthat doesn't use Statewire needs neither.\n\n```ts\n// the LiveWorker: one Statewire host is the file, its data in the LiveWorker's SQLite\nimport { fileEvents, statewireFile } from \"@alto-os/sdk/statewire\";\n#serve(request) { return (this.#host ??= statewireFile(() => NotesHost(this), this.env, this.ctx.storage.sql))(request); }\nfetch(request) { return this.#serve(request); } // the page, at /sw\nonMcp(request) { return this.#serve(request); } // agents\n\n// the page\nimport { cloudTransport } from \"@alto-os/sdk/statewire\";\nconst { state, commands } = useStatewire({ transport: cloudTransport(await alto.liveWorkers.open(id)) });\n```\n\nA manifest with `\"mcp\": true` can add `\"mcpListing\": \"mcp.json\"`: a file in the\nbundle with the server's tools and events as `tools/list` and `events/list`\nanswer them (`{ \"tools\": [...], \"events\": [...] }`), so App info shows them\nfor an app with no file yet; with a file, App info asks that file's server.\n`pack()`, `alto()`, `withAlto` and `alto-sdk pack` refuse a listing that is\nmissing or malformed, and say what is wrong, but never compare it with the\nserver: write it from the server's answers in your build, not by hand.\n\nCallers are the people Alto verified (`this.caller.auth`, their roles in\n`this.caller.claims`; `canWrite(this)` for an owner or editor), and a page\nattaches only from Alto's own pages.\n\n## Making the bundle\n\nPack a built app (an unsigned `.wbn`, which a site embeds from its own URL):\n\n```ts\nimport { pack } from \"@alto-os/sdk/pack\";\n\nconst { out, hash } = await pack({ dir: \"assistant/dist\", out: \"public/apps/assistant.wbn\" });\n// \"[hash]\" in `out` becomes the first 12 hex digits of the SHA-256: assistant.[hash].wbn\n```\n\nor from a shell, with `alto-sdk pack`, the package's command (a hand-written page, or\nanother bundler's output). A site with no bundler packs its own folder, in\npackage.json:\n\n```json\n{ \"scripts\": { \"build\": \"alto-sdk pack . --out dist/app.wbn\" } }\n```\n\n`alto-sdk pack <dir> [--out <file>]` packs every file in `<dir>` at its path,\n`<dir>/index.html` being the page; `--out` defaults to `dist/app.wbn`.\nWhat stays out:\n\n- always: dot files and folders (`.git`, `.env`), files that hold secrets by\n  their name (`*.pem`, `*.key`, `credentials.json`, `wrangler.toml`…), a\n  top-level `node_modules`, and the bundle `--out` names (any `[hash]` of it);\n- in a project folder, one with a package.json (`.`): also `package.json`,\n  lockfiles (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`,\n  `bun.lockb`), every `node_modules`, and what its `.gitignore` files ignore\n  (a nested one for its own folder, as git reads them). A built file the\n  `.gitignore` names stays out too: pack the build's own folder instead.\n\nAlto requires a web app manifest: the one `index.html` links, else\n`manifest.webmanifest` or `manifest.json`. A folder with none gets a default\n`manifest.webmanifest` in the bundle (not on disk), and `alto-sdk pack` says so:\nnamed for the page's `<title>`, else package.json's `name`, with its\n`description`, `start_url` `/`, and `icon*`/`logo*` PNG, SVG or WebP files at\nthe top or in `icons/` as its icons. A manifest of the app's own is never\nchanged. `pack()` does the same, and returns the manifest it wrote as\n`manifest`.\n\n```sh\nalto-sdk pack . --out dist/app.wbn\n# alto: . has no web app manifest; wrote a default manifest.webmanifest (\"Hello\") into the bundle\n# alto: packed . into dist/app.wbn (3 files, 2 KB)\n```\n\nA content-hashed name gives the app a new identity, and new\nstorage, on every change; use a stable name if the app keeps data.\n\nA Vite app can pack itself instead: `alto()` from `@alto-os/sdk/vite`\nhas `vite build` write the app into `node_modules/.alto/dist/` and packs it\ninto `out`, relative to the app's Vite root (default `dist/app.wbn`, in\n`build.outDir`, `[hash]` as above): `dist/` holds only the bundle. Alto requires a web\napp manifest, which it finds as the web does, by `index.html`'s\n`<link rel=\"manifest\">`. When the page links none, `alto()` adds the link: to\n`public/manifest.webmanifest` or `public/manifest.json`, or, with neither, to\na `manifest.webmanifest` named for the page's `<title>`, else\n`package.json`'s `name` (without its scope), with `start_url` `/`, which the\nbuild writes and `vite` dev serves. With no icon in it, Alto uses the page's\n`<link rel=\"icon\">` or `/favicon.*`. The page's own link always wins;\n`alto({ manifest: false })` adds nothing.\n\n```ts\n// assistant/vite.config.ts\nimport react from \"@vitejs/plugin-react\";\nimport { alto } from \"@alto-os/sdk/vite\";\nimport { defineConfig } from \"vite\";\n\nexport default defineConfig({ plugins: [react(), alto({ out: \"../../public/apps/assistant.wbn\" })] });\n```\n\nAn app with a LiveWorker names its source in the manifest, and the build bundles it\ninto the app (one ES module, `backend/<Class>.js`) and names that instead:\n`\"alto\": { \"actors\": { \"Game\": { \"main\": \"backend/index.ts\" } } }`.\n\nAn app with a server names it, as `withAlto` finds a Next app's route handlers:\n`alto({ server: { main: \"server.ts\", routes: [\"/api/chat\", \"/api/items/[id]\"] } })`.\n`main`, relative to the Vite root, is a module whose default export is\n`{ fetch(request) }` (it may use `import.meta.glob` and the app's aliases);\n`routes` are the paths it answers, Next-style. `vite build` bundles it into\n`_alto/server.js`, declares it as the manifest's `alto.server`, and puts a\nsmall script first in the page. In Alto the app's requests to those paths\ngo to its server in the Alto cloud, and only there: signed out they answer\n401 `{ \"error\": \"sign-in-required\" }` (Alto shows \"Sign in to use this app\"),\nand with the cloud unreachable 503 `{ \"error\": \"cloud-unavailable\" }`. Only\nwith no Alto shell (the page in a tab of its own, or embedded in a site with\n@alto-os/host) does the same module run in the app's page. Like every\nfile of a bundle, the server's code is public: secrets go in `alto secrets`,\nwhich its LiveWorkers get as `env` too (a Next app's `.env` files, else the\napp's `.env` or `--env <file>`).\n\n## The APIs an app uses\n\nAn app's manifest lists the Alto APIs it may use in `alto.apis`. The list is\na ceiling, not a grant: a call to an API it doesn't list fails at once with a\n`CloudError` of code `\"not-declared\"`, whose message names the entry to add,\nand Alto asks the person nothing.\n\n```json\n{ \"name\": \"Riff\", \"alto\": { \"apis\": [\"ai\", \"microphone\", \"files\"] } }\n```\n\n| Entry | What it covers | The person is asked |\n| --- | --- | --- |\n| `\"ai\"` | `alto.LanguageModel` and `aiCall`; without it, the app's server's model calls are refused too | the first time the app calls a model |\n| `\"microphone\"` | `alto.voice.transcribe` | the first time it listens |\n| `\"notifications\"` | pushing the notices its LiveWorkers send with `env.alto.notify` to the person's devices, even with Alto closed (without it they stay in Alto's account menu, and `notify()` still works); the build adds it when the app's code or built LiveWorker calls `env.alto.notify` | as the app opens, signed in only; the app's page can't ask or read the answer |\n| `\"files\"` | `alto.files` (the Open and New dialogs, `list`, `recent`, the Files app's calls), `newLiveFile`, `openLiveFile`, `shareFile` | never: declared is enough |\n| `\"install\"` | `alto.install` | Alto's install prompt, as before |\n| `\"sign-in\"` | `liveWorker.oauth(client)` (experimental, host-owned sign-in: the provider sends its code to the file's host at `https://<host>/dbcr/<app DID>/callback`, and the file's backend redeems it) | each time `signIn()` takes the tab: Alto asks first, naming the app and the file |\n\nWhat has a field of its own is declared there, as before: `alto.network`\n(what its server and LiveWorkers may fetch), `alto.actors` (LiveWorkers, and\nsharing their files), `alto.server`, `alto.connections`, `alto.storage`,\n`alto.openWeb`, `alto.mcp`, and `alto.permissions` (`clipboard-read`,\n`local-network`). What every app has needs no entry: the file it runs\n(`liveFile`, `liveText`), `setTitle`, `reportError`, updates, `restart`,\n`openSettings`, `openExternal`, `embed` and `embedFile`.\n\nA manifest without `alto.apis` is from before it: Alto leaves every API open\nto it except `\"notifications\"`, which an app gets only by listing it. `alto()` and `withAlto` fill the list in the built manifest: they add\neach API the app's code calls (`alto()` reads every module the build reads,\n`withAlto` the app's own source files), keep what it lists, and say what they\nadded. A manifest without the field gets one, so every build declares its\nAPIs. A call the build can't see (through a package `withAlto` doesn't read,\nsay) fails with `\"not-declared\"`: add the entry it names.\n\nA Next.js app (16.2+) packs itself with the adapter in `@alto-os/sdk/next`:\nwrap next.config in `withAlto`, and `next build` writes the app as an Alto app in\n`.next/alto/` and packs it into `dist/app.wbn` in the app's folder, or the path\n`out` names (relative to that folder, `[hash]` as above). `manifest: false` works as\nin `alto()`: the build then fails when no page links a manifest. `next dev` is\nuntouched. Nothing else to install: the adapter bundles route handlers with\n`esbuild-wasm`, a dependency with no install script.\n\nA build that sets the adapter with `NEXT_ADAPTER_PATH` instead (as `alto pack`\ndoes, or a site that embeds the app and builds it for Alto) is only for Alto:\nit writes to `<distDir>/cache/alto/` (`.next/cache/alto/` by default), which the app's own `next build` leaves alone,\n"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "step_id": 5,
+          "source": "agent",
+          "start_time": "2026-12-18T14:12:16.235Z",
+          "content": [
+            {
+              "type": "reasoning",
+              "reasoning": {
+                "text": "I'm checking the exports in vite.d.ts to see whether the function is named alto or alto. The README's example imports `alto`, but its description refers to alto(), so I need to confirm which name is actually exported.\n\n",
+                "signature": "CAQS7AUKEAgkGAI4AUIIdGhpbmtpbmcSDOTGg9nX3wfI8D7SuxoM0kylmRNL/kiGvv9KIjAFEPi+MY4qB0xny4UlywYqs1sFucBr4BfLZGxPXBmS3C+GhsT5lRA32nkHTsHu01EqiQV+Ez/FBbLvm3JrJ54MszoKjPzxtVxwnYmbobk47Mx+rdXgm/UdTMbVB6r/r4a18+SR2X9BwrTdXa8eADFZtQ5V2fq6IDWwwhMEmTvJnk89yaon+sgSgDqsjayCS7pYvqEZJYHba5qOOLa9h7x5apToC0zUP0Eo+DVLUJabfSXwO+iNK7ZyoLhDBlVaVIEbYkTo4viL/65/3/XDO/n+EwTuHdr0HjYJO69My9vxsrN9QIOkI6hzdhliiaYPTKHZr1LRlqKvrQF091EXv96JPVgrYy7qp1/RuUhWVL51IUsqMf9scJgXKIz68Ow+TXBueoh3vZzbsYUVZIzHq9NwC+ytJ2p+UrM0eS0lu5y3lMiqg9aQmDmVErn4+dLsevOGoQx3PsLwYoU21TFGqYOsE4wA2FsddQI8k4a7ct92F2mUsq8phwriP4HNbRHRgcQ/0793tkVxs8MkVz7gZ7XCTPdNQu6rMmYZ/m8+IZ8RBTES6wMGlOSLKeK0GqmzrI7Pq5PxRoqxuGHvr3r5RPkmwlTzgZHUEiyLeNq0z38Ty3V1wD3sU7JiKS8VskJ7Ad8C4cuvmrI2rbjmToDaPIb7iawzwHi04khQWG1iApjxLcmZ0w8GbeW1lcTXKJqLBKGMTQa/tgpHZpyPJZR3ykpa+yp/cxgcTAxnu45T3PPof4npRmyDxhO+BSc5HXWBkEvYH8bKfd2+dgRyEjz/hLsRcB9PG+T0XaDItSYlqTcEJEZx97rik/VYRISpMNQi0yjO8k+FlDs3QcVyR4l0IeZpOBMUq5e2IwVJNIIKnS2IBbMJqYcLxJUFk3/Sqs9M6rIiGlTDo5slI63GO9CuJCdW/JjnMD2FVQc9Tk0ZGAE="
+              }
+            },
+            {
+              "type": "action",
+              "action_id": "toolu_01GMY9jwAqfsRUKnPkJPKEem"
+            }
+          ],
+          "model": {
+            "name": "claude-opus-5-5",
+            "provider": "anthropic",
+            "reasoning_effort": "medium"
+          },
+          "extensions": {
+            "com.assistant-ui.tracelake": {
+              "lines": [
+                51,
+                53
+              ]
+            }
+          },
+          "end_time": "2026-12-18T14:12:18.103Z",
+          "metrics": {
+            "input_tokens": 25322,
+            "output_tokens": 155,
+            "cache_read_tokens": 19666,
+            "cache_write_tokens": 5654,
+            "response_id": "msg_011Ci9Ky2V23D53y59CrRz79",
+            "reasoning_tokens": 40,
+            "duration_ms": 1849
+          },
+          "stop_reason": "tools",
+          "actions": [
+            {
+              "action_id": "toolu_01GMY9jwAqfsRUKnPkJPKEem",
+              "type": "tool",
+              "executor": "environment",
+              "name": "Bash",
+              "arguments": {
+                "command": "cd /tmp/alto-pkg/package && cat dist/types/packages/sdk/src/vite.d.ts; grep -o 'export *{[^}]*}' dist/vite.js | tail -3"
+              },
+              "start_time": "2026-12-18T14:12:18.084Z",
+              "canonical": {
+                "type": "shell_command",
+                "shell_command": {
+                  "command": "cd /tmp/alto-pkg/package && cat dist/types/packages/sdk/src/vite.d.ts; grep -o 'export *{[^}]*}' dist/vite.js | tail -3",
+                  "cwd": "/work"
+                }
+              },
+              "output": [
+                {
+                  "type": "text",
+                  "text": "import type { Plugin } from \"vite\";\nexport interface AltoPluginOptions {\n    /**\n     * Where to write the .wbn, relative to the Vite root (default \"app.wbn\" in `build.outDir`, so \"dist/app.wbn\").\n     * \"[hash]\" in the name becomes the first 12 hex digits of its SHA-256. Vite's unpacked build goes to\n     * node_modules/.alto/dist/, and `build.outDir` holds only the bundle: a build empties it first, as Vite does, when\n     * `out` is inside it and it is inside the root.\n     */\n    out?: string;\n    /**\n     * Whether to give index.html a web app manifest when it links none (default true). Alto reads only the manifest\n     * the page links (<link rel=\"manifest\">). The plugin links public/'s manifest.webmanifest or manifest.json; with\n     * neither, `vite build` writes manifest.webmanifest (named for the page's <title>, else package.json's name;\n     * start_url \"/\"), `vite` serves it, and index.html links it. The page's own link always wins. false adds, writes and\n     * serves nothing: Alto requires a linked manifest, so the app then links its own.\n     */\n    manifest?: boolean;\n    /**\n     * The app's server, as withAlto makes one of a Next app's route handlers. `main`, relative to the Vite root, is a\n     * module whose default export is `{ fetch(request) }` (a WinterTC module; it may use import.meta.glob and the app's\n     * aliases); `routes` are the paths it answers, Next-style (\"/api/chat\", \"/api/items/[id]\", \"/docs/[...slug]\"), 1 to\n     * 256. `vite build` bundles it into _alto/server.js, declares it as the manifest's alto.server, and puts a\n     * small script in the page. Inside Alto, the app's requests to those paths then go to its server in the Alto\n     * cloud, or, where there is none (signed out, or embedded in a site), to the same module run in the app's page.\n     * Every file of a bundle is public, the server's too: secrets go in `alto secrets`, never in its code.\n     */\n    server?: {\n        main: string;\n        routes: string[];\n    };\n}\n/**\n * Builds the app into node_modules/.alto/dist/ and packs it into `out` (in `build.outDir`) once `vite build` has\n * written it, and links (and, for an app without one, writes) a\n * web app manifest when index.html links none.\n */\nexport declare function alto({ out, manifest: writeManifest, server }?: AltoPluginOptions): Plugin;\nexport { alto }\nShell cwd was reset to /work"
+                }
+              ],
+              "end_time": "2026-12-18T14:12:18.103Z",
+              "extensions": {
+                "com.assistant-ui.bakeoff": {
+                  "commands": [
+                    {
+                      "text": "cd /tmp/alto-pkg/package",
+                      "start_time": "2026-12-18T14:12:18.095Z",
+                      "end_time": "2026-12-18T14:12:18.095Z",
+                      "exit_code": 0
+                    },
+                    {
+                      "text": "cat dist/types/packages/sdk/src/vite.d.ts",
+                      "start_time": "2026-12-18T14:12:18.095Z",
+                      "end_time": "2026-12-18T14:12:18.096Z",
+                      "exit_code": 0,
+                      "output": "import type { Plugin } from \"vite\";\nexport interface AltoPluginOptions {\n    /**\n     * Where to write the .wbn, relative to the Vite root (default \"app.wbn\" in `build.outDir`, so \"dist/app.wbn\").\n     * \"[hash]\" in the name becomes the first 12 hex digits of its SHA-256. Vite's unpacked build goes to\n     * node_modules/.alto/dist/, and `build.outDir` holds only the bundle: a build empties it first, as Vite does, when\n     * `out` is inside it and it is inside the root.\n     */\n    out?: string;\n    /**\n     * Whether to give index.html a web app manifest when it links none (default true). Alto reads only the manifest\n     * the page links (<link rel=\"manifest\">). The plugin links public/'s manifest.webmanifest or manifest.json; with\n     * neither, `vite build` writes manifest.webmanifest (named for the page's <title>, else package.json's name;\n     * start_url \"/\"), `vite` serves it, and index.html links it. The page's own link always wins. false adds, writes and\n     * serves nothing: Alto requires a linked manifest, so the app then links its own.\n     */\n    manifest?: boolean;\n    /**\n     * The app's server, as withAlto makes one of a Next app's route handlers. `main`, relative to the Vite root, is a\n     * module whose default export is `{ fetch(request) }` (a WinterTC module; it may use import.meta.glob and the app's\n     * aliases); `routes` are the paths it answers, Next-style (\"/api/chat\", \"/api/items/[id]\", \"/docs/[...slug]\"), 1 to\n     * 256. `vite build` bundles it into _alto/server.js, declares it as the manifest's alto.server, and puts a\n     * small script in the page. Inside Alto, the app's requests to those paths then go to its server in the Alto\n     * cloud, or, where there is none (signed out, or embedded in a site), to the same module run in the app's page.\n     * Every file of a bundle is public, the server's too: secrets go in `alto secrets`, never in its code.\n     */\n    server?: {\n        main: string;\n        routes: string[];\n    };\n}\n/**\n * Builds the app into node_modules/.alto/dist/ and packs it into `out` (in `build.outDir`) once `vite build` has\n * written it, and links (and, for an app without one, writes) a\n * web app manifest when index.html links none.\n */\nexport declare function alto({ out, manifest: writeManifest, server }?: AltoPluginOptions): Plugin;\n",
+                      "stdout": "import type { Plugin } from \"vite\";\nexport interface AltoPluginOptions {\n    /**\n     * Where to write the .wbn, relative to the Vite root (default \"app.wbn\" in `build.outDir`, so \"dist/app.wbn\").\n     * \"[hash]\" in the name becomes the first 12 hex digits of its SHA-256. Vite's unpacked build goes to\n     * node_modules/.alto/dist/, and `build.outDir` holds only the bundle: a build empties it first, as Vite does, when\n     * `out` is inside it and it is inside the root.\n     */\n    out?: string;\n    /**\n     * Whether to give index.html a web app manifest when it links none (default true). Alto reads only the manifest\n     * the page links (<link rel=\"manifest\">). The plugin links public/'s manifest.webmanifest or manifest.json; with\n     * neither, `vite build` writes manifest.webmanifest (named for the page's <title>, else package.json's name;\n     * start_url \"/\"), `vite` serves it, and index.html links it. The page's own link always wins. false adds, writes and\n     * serves nothing: Alto requires a linked manifest, so the app then links its own.\n     */\n    manifest?: boolean;\n    /**\n     * The app's server, as withAlto makes one of a Next app's route handlers. `main`, relative to the Vite root, is a\n     * module whose default export is `{ fetch(request) }` (a WinterTC module; it may use import.meta.glob and the app's\n     * aliases); `routes` are the paths it answers, Next-style (\"/api/chat\", \"/api/items/[id]\", \"/docs/[...slug]\"), 1 to\n     * 256. `vite build` bundles it into _alto/server.js, declares it as the manifest's alto.server, and puts a\n     * small script in the page. Inside Alto, the app's requests to those paths then go to its server in the Alto\n     * cloud, or, where there is none (signed out, or embedded in a site), to the same module run in the app's page.\n     * Every file of a bundle is public, the server's too: secrets go in `alto secrets`, never in its code.\n     */\n    server?: {\n        main: string;\n        routes: string[];\n    };\n}\n/**\n * Builds the app into node_modules/.alto/dist/ and packs it into `out` (in `build.outDir`) once `vite build` has\n * written it, and links (and, for an app without one, writes) a\n * web app manifest when index.html links none.\n */\nexport declare function alto({ out, manifest: writeManifest, server }?: AltoPluginOptions): Plugin;\n"
+                    },
+                    {
+                      "text": "grep -o 'export *{[^}]*}' dist/vite.js",
+                      "start_time": "2026-12-18T14:12:18.096Z",
+                      "end_time": "2026-12-18T14:12:18.101Z",
+                      "exit_code": 0
+                    },
+                    {
+                      "text": "tail -3",
+                      "start_time": "2026-12-18T14:12:18.096Z",
+                      "end_time": "2026-12-18T14:12:18.101Z",
+                      "exit_code": 0,
+                      "output": "export { alto }\n",
+                      "stdout": "export { alto }\n"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "step_id": 6,
+          "source": "agent",
+          "start_time": "2026-12-18T14:12:18.114Z",
+          "content": [
+            {
+              "type": "text",
+              "text": "The export is `alto` (the README's `alto` import example is stale). Installing and wiring it up:"
+            },
+            {
+              "type": "action",
+              "action_id": "toolu_01C5WLgeSv5f1ee67vdEPmDn"
+            }
+          ],
+          "model": {
+            "name": "claude-opus-5-5",
+            "provider": "anthropic",
+            "reasoning_effort": "medium"
+          },
+          "extensions": {
+            "com.assistant-ui.tracelake": {
+              "lines": [
+                56,
+                58
+              ]
+            }
+          },
+          "end_time": "2026-12-18T14:12:21.844Z",
+          "metrics": {
+            "input_tokens": 26362,
+            "output_tokens": 245,
+            "cache_read_tokens": 25320,
+            "cache_write_tokens": 1040,
+            "response_id": "msg_011Ci9KyAVichacRwox85Hry",
+            "reasoning_tokens": 0,
+            "duration_ms": 2276
+          },
+          "stop_reason": "tools",
+          "actions": [
+            {
+              "action_id": "toolu_01C5WLgeSv5f1ee67vdEPmDn",
+              "type": "tool",
+              "executor": "environment",
+              "name": "Bash",
+              "arguments": {
+                "command": "pnpm add -D @alto-os/sdk@0.0.1 2>&1 | tail -8 && cat > vite.config.ts <<'EOF'\nimport { alto } from \"@alto-os/sdk/vite\";\nimport react from \"@vitejs/plugin-react\";\nimport { defineConfig } from \"vite\";\n\nexport default defineConfig({\n  plugins: [react(), alto()],\n});\nEOF\npnpm build 2>&1 | tail -20; ls -la dist; git status --short"
+              },
+              "start_time": "2026-12-18T14:12:20.390Z",
+              "canonical": {
+                "type": "shell_command",
+                "shell_command": {
+                  "command": "pnpm add -D @alto-os/sdk@0.0.1 2>&1 | tail -8 && cat > vite.config.ts <<'EOF'\nimport { alto } from \"@alto-os/sdk/vite\";\nimport react from \"@vitejs/plugin-react\";\nimport { defineConfig } from \"vite\";\n\nexport default defineConfig({\n  plugins: [react(), alto()],\n});\nEOF\npnpm build 2>&1 | tail -20; ls -la dist; git status --short",
+                  "cwd": "/work"
+                }
+              },
+              "output": [
+                {
+                  "type": "text",
+                  "text": "devDependencies:\n+ @alto-os/sdk 0.0.1\n\n✓ Lockfile passes supply-chain policies\n· 1 dependency has a newer version: vite (see \"pnpm outdated\")\n\nDone in 814ms using pnpm v12.29.0\nAlready up to date\n\n✓ Lockfile passes supply-chain policies\n· Lockfile is up to date, resolution step is skipped\n\nDone in 245ms using pnpm v12.29.0\n$ tsc --noEmit && vite build\nvite v8.4.3 building client environment for production...\ntransforming...\n✓ 15 modules transformed.\nrendering chunks...\ncomputing gzip size...\nnode_modules/.alto/dist/.vite/appos-startup.json    0.02 kB │ gzip:  0.04 kB\nnode_modules/.alto/dist/manifest.webmanifest        0.04 kB\nnode_modules/.alto/dist/index.html                  0.83 kB │ gzip:  0.46 kB\nnode_modules/.alto/dist/assets/index-Bf8OLokF.js  219.17 kB │ gzip: 68.55 kB\n\n✓ built in 64ms\nalto: the manifest has no alto.apis, so the build lists [] (the code calls none of them). Put it in the manifest to keep it there. A call to an API it doesn't list fails in Alto with \"not-declared\", naming the entry to add.\nalto: packed node_modules/.alto/dist into dist/app.wbn (4 files, 216 KB)\ntotal 220\ndrwxr-xr-x 1 node node     96 Dec 18 14:12 .\ndrwxr-xr-x 1 node node    416 Dec 18 14:12 ..\n-rw-r--r-- 1 node node 221516 Dec 18 14:12 app.wbn\n M package.json\n M pnpm-lock.yaml\n M vite.config.ts\n?? pnpm-workspace.yaml"
+                }
+              ],
+              "end_time": "2026-12-18T14:12:21.844Z",
+              "extensions": {
+                "com.assistant-ui.bakeoff": {
+                  "commands": [
+                    {
+                      "text": "pnpm add -D @alto-os/sdk@0.0.1 2>&1",
+                      "start_time": "2026-12-18T14:12:20.414Z",
+                      "end_time": "2026-12-18T14:12:21.306Z",
+                      "exit_code": 0
+                    },
+                    {
+                      "text": "tail -8",
+                      "start_time": "2026-12-18T14:12:20.415Z",
+                      "end_time": "2026-12-18T14:12:21.306Z",
+                      "exit_code": 0,
+                      "output": "\ndevDependencies:\n+ @alto-os/sdk 0.0.1\n\n✓ Lockfile passes supply-chain policies\n· 1 dependency has a newer version: vite (see \"pnpm outdated\")\n\nDone in 814ms using pnpm v12.29.0\n",
+                      "stdout": "\ndevDependencies:\n+ @alto-os/sdk 0.0.1\n\n✓ Lockfile passes supply-chain policies\n· 1 dependency has a newer version: vite (see \"pnpm outdated\")\n\nDone in 814ms using pnpm v12.29.0\n"
+                    },
+                    {
+                      "text": "cat > vite.config.ts <<'EOF'\nimport { alto } from \"@alto-os/sdk/vite\";\nimport react from \"@vitejs/plugin-react\";\nimport { defineConfig } from \"vite\";\n\nexport default defineConfig({\n  plugins: [react(), alto()],\n});\nEOF\n",
+                      "start_time": "2026-12-18T14:12:21.306Z",
+                      "end_time": "2026-12-18T14:12:21.307Z",
+                      "exit_code": 0,
+                      "redirects": [
+                        {
+                          "path": "vite.config.ts",
+                          "mode": "write",
+                          "fd": "stdout",
+                          "bytes": 188
+                        }
+                      ]
+                    },
+                    {
+                      "text": "pnpm build 2>&1",
+                      "start_time": "2026-12-18T14:12:21.307Z",
+                      "end_time": "2026-12-18T14:12:21.829Z",
+                      "exit_code": 0
+                    },
+                    {
+                      "text": "tail -20",
+                      "start_time": "2026-12-18T14:12:21.307Z",
+                      "end_time": "2026-12-18T14:12:21.829Z",
+                      "exit_code": 0,
+                      "output": "Already up to date\n\n✓ Lockfile passes supply-chain policies\n· Lockfile is up to date, resolution step is skipped\n\nDone in 245ms using pnpm v12.29.0\n$ tsc --noEmit && vite build\nvite v8.4.3 building client environment for production...\ntransforming...\n✓ 15 modules transformed.\nrendering chunks...\ncomputing gzip size...\nnode_modules/.alto/dist/.vite/appos-startup.json    0.02 kB │ gzip:  0.04 kB\nnode_modules/.alto/dist/manifest.webmanifest        0.04 kB\nnode_modules/.alto/dist/index.html                  0.83 kB │ gzip:  0.46 kB\nnode_modules/.alto/dist/assets/index-Bf8OLokF.js  219.17 kB │ gzip: 68.55 kB\n\n✓ built in 64ms\nalto: the manifest has no alto.apis, so the build lists [] (the code calls none of them). Put it in the manifest to keep it there. A call to an API it doesn't list fails in Alto with \"not-declared\", naming the entry to add.\nalto: packed node_modules/.alto/dist into dist/app.wbn (4 files, 216 KB)\n",
+                      "stdout": "Already up to date\n\n✓ Lockfile passes supply-chain policies\n· Lockfile is up to date, resolution step is skipped\n\nDone in 245ms using pnpm v12.29.0\n$ tsc --noEmit && vite build\nvite v8.4.3 building client environment for production...\ntransforming...\n✓ 15 modules transformed.\nrendering chunks...\ncomputing gzip size...\nnode_modules/.alto/dist/.vite/appos-startup.json    0.02 kB │ gzip:  0.04 kB\nnode_modules/.alto/dist/manifest.webmanifest        0.04 kB\nnode_modules/.alto/dist/index.html                  0.83 kB │ gzip:  0.46 kB\nnode_modules/.alto/dist/assets/index-Bf8OLokF.js  219.17 kB │ gzip: 68.55 kB\n\n✓ built in 64ms\nalto: the manifest has no alto.apis, so the build lists [] (the code calls none of them). Put it in the manifest to keep it there. A call to an API it doesn't list fails in Alto with \"not-declared\", naming the entry to add.\nalto: packed node_modules/.alto/dist into dist/app.wbn (4 files, 216 KB)\n"
+                    },
+                    {
+                      "text": "ls -la dist",
+                      "start_time": "2026-12-18T14:12:21.829Z",
+                      "end_time": "2026-12-18T14:12:21.830Z",
+                      "exit_code": 0,
+                      "output": "total 220\ndrwxr-xr-x 1 node node     96 Dec 18 14:12 .\ndrwxr-xr-x 1 node node    416 Dec 18 14:12 ..\n-rw-r--r-- 1 node node 221516 Dec 18 14:12 app.wbn\n",
+                      "stdout": "total 220\ndrwxr-xr-x 1 node node     96 Dec 18 14:12 .\ndrwxr-xr-x 1 node node    416 Dec 18 14:12 ..\n-rw-r--r-- 1 node node 221516 Dec 18 14:12 app.wbn\n"
+                    },
+                    {
+                      "text": "git status --short",
+                      "start_time": "2026-12-18T14:12:21.830Z",
+                      "end_time": "2026-12-18T14:12:21.832Z",
+                      "exit_code": 0,
+                      "output": " M package.json\n M pnpm-lock.yaml\n M vite.config.ts\n?? pnpm-workspace.yaml\n",
+                      "stdout": " M package.json\n M pnpm-lock.yaml\n M vite.config.ts\n?? pnpm-workspace.yaml\n"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "step_id": 7,
+          "source": "agent",
+          "start_time": "2026-12-18T14:12:21.855Z",
+          "content": [
+            {
+              "type": "action",
+              "action_id": "toolu_01WUCsAgqxubFSS7ZGL5VmsL"
+            }
+          ],
+          "model": {
+            "name": "claude-opus-5-5",
+            "provider": "anthropic",
+            "reasoning_effort": "medium"
+          },
+          "extensions": {
+            "com.assistant-ui.tracelake": {
+              "lines": [
+                63,
+                64
+              ]
+            }
+          },
+          "end_time": "2026-12-18T14:12:22.898Z",
+          "actions": [
+            {
+              "action_id": "toolu_01WUCsAgqxubFSS7ZGL5VmsL",
+              "type": "tool",
+              "executor": "environment",
+              "name": "Bash",
+              "arguments": {
+                "command": "cat pnpm-workspace.yaml; git diff package.json; cat node_modules/.alto/dist/manifest.webmanifest"
+              },
+              "start_time": "2026-12-18T14:12:22.883Z",
+              "canonical": {
+                "type": "shell_command",
+                "shell_command": {
+                  "command": "cat pnpm-workspace.yaml; git diff package.json; cat node_modules/.alto/dist/manifest.webmanifest",
+                  "cwd": "/work"
+                }
+              },
+              "output": [
+                {
+                  "type": "text",
+                  "text": "minimumReleaseAgeExclude:\n  - '@alto-os/sdk@0.0.1'\ndiff --git a/package.json b/package.json\nindex 304e0e0..5f45e3c 100644\n--- a/package.json\n+++ b/package.json\n@@ -13,6 +13,7 @@\n     \"react-dom\": \"^19.3.1\"\n   },\n   \"devDependencies\": {\n+    \"@alto-os/sdk\": \"0.0.1\",\n     \"@types/react\": \"^19.3.3\",\n     \"@types/react-dom\": \"^19.3.0\",\n     \"@vitejs/plugin-react\": \"^6.3.1\",\n{\"name\":\"Hello\",\"start_url\":\"/\",\"alto\":{\"apis\":[]}}"
+                }
+              ],
+              "end_time": "2026-12-18T14:12:22.898Z",
+              "extensions": {
+                "com.assistant-ui.bakeoff": {
+                  "commands": [
+                    {
+                      "text": "cat pnpm-workspace.yaml",
+                      "start_time": "2026-12-18T14:12:22.892Z",
+                      "end_time": "2026-12-18T14:12:22.892Z",
+                      "exit_code": 0,
+                      "output": "minimumReleaseAgeExclude:\n  - '@alto-os/sdk@0.0.1'\n",
+                      "stdout": "minimumReleaseAgeExclude:\n  - '@alto-os/sdk@0.0.1'\n"
+                    },
+                    {
+                      "text": "git diff package.json",
+                      "start_time": "2026-12-18T14:12:22.892Z",
+                      "end_time": "2026-12-18T14:12:22.894Z",
+                      "exit_code": 0,
+                      "output": "diff --git a/package.json b/package.json\nindex 304e0e0..5f45e3c 100644\n--- a/package.json\n+++ b/package.json\n@@ -13,6 +13,7 @@\n     \"react-dom\": \"^19.3.1\"\n   },\n   \"devDependencies\": {\n+    \"@alto-os/sdk\": \"0.0.1\",\n     \"@types/react\": \"^19.3.3\",\n     \"@types/react-dom\": \"^19.3.0\",\n     \"@vitejs/plugin-react\": \"^6.3.1\",\n",
+                      "stdout": "diff --git a/package.json b/package.json\nindex 304e0e0..5f45e3c 100644\n--- a/package.json\n+++ b/package.json\n@@ -13,6 +13,7 @@\n     \"react-dom\": \"^19.3.1\"\n   },\n   \"devDependencies\": {\n+    \"@alto-os/sdk\": \"0.0.1\",\n     \"@types/react\": \"^19.3.3\",\n     \"@types/react-dom\": \"^19.3.0\",\n     \"@vitejs/plugin-react\": \"^6.3.1\",\n"
+                    },
+                    {
+                      "text": "cat node_modules/.alto/dist/manifest.webmanifest",
+                      "start_time": "2026-12-18T14:12:22.894Z",
+                      "end_time": "2026-12-18T14:12:22.894Z",
+                      "exit_code": 0,
+                      "output": "{\"name\":\"Hello\",\"start_url\":\"/\",\"alto\":{\"apis\":[]}}",
+                      "stdout": "{\"name\":\"Hello\",\"start_url\":\"/\",\"alto\":{\"apis\":[]}}"
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "metrics": {
+            "input_tokens": 27254,
+            "output_tokens": 96,
+            "cache_read_tokens": 26360,
+            "cache_write_tokens": 892,
+            "response_id": "msg_011Ci9KySVe99MvKBaQHXMMn",
+            "reasoning_tokens": 0,
+            "duration_ms": 1028
+          },
+          "stop_reason": "tools"
+        },
+        {
+          "step_id": 8,
+          "source": "agent",
+          "start_time": "2026-12-18T14:12:22.908Z",
+          "content": [
+            {
+              "type": "reasoning",
+              "reasoning": {
+                "text": "The install tool created pnpm-workspace.yaml with a minimumReleaseAgeExclude entry, since the package was published only 8 hours ago and pnpm's supply-chain policy blocks it otherwise. That's worth mentioning to the user. I'll keep the file, because removing it would make the install fail, and I won't commit anything unless asked.\n\n",
+                "signature": "CAQS4wYKEAgkGAI4AUIIdGhpbmtpbmcSDAahh9h8mNQb3BQoORoM4u5fB9yn12Emvh3rIjACp/VWOPxxppfamhbIbUn5B9DhPejotc0Gnd98pQepco3r1jMLmB5VcNemNyM3YwMqgAbT1gHuDlOy+ax/570uAxcwZUZqyJFOGPbCr8c9mQS3v3dEtc0zzQ8/0jPlx2KR4g5qF7JqxKE2I+8iTtMj4Z45vDe+MTjeZ5Q6xtXc9/3VqdaCIKRv/QM1Sm2Ycx+e6drtw+g7jYD8lNLlD/uZ7rOjYCL+msNKrarPXtrMyDfWFsZB38bAaQLZ2IJIlqFOmPwaeAmSjNIEDkzjx2Lx+t5fHSx/OcEjdK1MT1zEvZRL7c2vr8kiTBkodcP30uTMte0HCyOJf563RPb2J9ITTaYSCvMicEe5ZL8r19o/7O6e9dXD8lFN0y1dDwKWM0vPAMbqo5EcVGM9OyCKihERqNIXpSW0lTXSgofvM/+mRgf7fIKm2pcxAGjo2jGdzjMvRwaX4f3U6ZcTuIkKdCa5JWogBlvbEShF7R8Se4s/V9Wp/Mx4GCls5Qt8g/9Vqqx9ZEMA/SpIn+RbiNqcX5v6IgSa6EqCr02O0oaKdx76Vgq8hpnCcOQHZ7D7nzu0Eqtx1niQlT50JCwhtn/53AGEHFR08at7BkhFICySmlInmuNn19QUOmxYcBbEeLn2N9u70vSa19ZyagFMGinz+pC9QAZEKvKsyzoYGjV6RjfdVdMj1mwux3TeeFr/6UknS0dn2bG+v9EDX/uXYkcn4hklj/gu20iVPZj0TwE9yo8YsI3LzFpIYnpCQd6aMoMbg0j51gDVu3wXoFgOw1+r+sqJhyMFz+WAhtY4cqZBYpKtfph+0in4qsjDFQ8yI4LQ6c00/2OXrHNBMDU6y8+JAtHf59glW9TSp6h/kAJG2K2AdodiwKqi7+4MKvEIID+79LXRb1LJi+N8LEC5WEngjc6s9Nyn5GSo39/9mKyg5n2tHfWRujkdhVKTN4K1xUZpPl1HCTiEBvK7AdiqmiyRqHpE3RLHFyPsx/K7RXcunCL6fToBJaGX6+kLJ+HRVzWLqzgxxlBkMUiJtQ9i13S7/cOz3IEyIQ48e475V13m/nHlu+bC82YiRy19XYDtGUbLwEFUQ2oYAQ=="
+              }
+            },
+            {
+              "type": "text",
+              "text": "I added Alto to the app. `pnpm build` now packs it into `dist/app.wbn` (216 KB, 4 files).\n\n**Changes:**\n- **`vite.config.ts`**: added the plugin.\n  ```ts\n  import { alto } from \"@alto-os/sdk/vite\";\n  // ...\n  plugins: [react(), alto()],\n  ```\n- **`package.json` and `pnpm-lock.yaml`**: added `@alto-os/sdk@0.0.1` as a dev dependency.\n\n**What the build does now:** Vite writes the normal build into `node_modules/.alto/dist/`, and `alto()` packs it into `dist/app.wbn`. That bundle is the only thing left in `dist/`. The app had no web app manifest, so the plugin generated one named after the page title: `{\"name\":\"Hello\",\"start_url\":\"/\",\"alto\":{\"apis\":[]}}`.\n\n**Things to know:**\n- **New `pnpm-workspace.yaml`:** pnpm created it on its own. `@alto-os/sdk@0.0.1` was published only about 8 hours ago, and pnpm's minimum-release-age rule would otherwise block it. The file exempts just that one version. Keep it, or the install will fail until the package is old enough. If you'd rather wait than make an exception, delete it.\n- **Wrong name in the package README:** its Vite example imports `alto` from `@alto-os/sdk/vite`, but the package actually exports `alto`, which is what I used.\n- **Empty API list:** the build warned that the app calls no Alto APIs, so it declared none. If you later use things like `alto.LanguageModel` (`\"ai\"`) or `alto.files`, the build adds them for you. You can also list them yourself in a `public/manifest.webmanifest` under `alto.apis`.\n\nNothing is committed yet; tell me if you want me to commit."
+            }
+          ],
+          "model": {
+            "name": "claude-opus-5-5",
+            "provider": "anthropic",
+            "reasoning_effort": "medium"
+          },
+          "extensions": {
+            "com.assistant-ui.tracelake": {
+              "lines": [
+                69,
+                70
+              ]
+            }
+          },
+          "end_time": "2026-12-18T14:12:29.444Z",
+          "metrics": {
+            "input_tokens": 27592,
+            "output_tokens": 716,
+            "cache_read_tokens": 27252,
+            "cache_write_tokens": 338,
+            "response_id": "msg_011Ci9KyWy2NczcLLsAFvPnk",
+            "reasoning_tokens": 93,
+            "duration_ms": 6536
+          },
+          "stop_reason": "completed"
+        }
+      ]
+    }
+  ],
+  "sessions": [
+    {
+      "type": "session",
+      "session_id": "387c694c-dce0-4c37-a642-9302330122ca",
+      "session": {
+        "start_time": "2026-12-18T14:12:05.581Z",
+        "end_time": "2026-12-18T14:12:29.444Z",
+        "final_metrics": {
+          "total_input_tokens": 162801,
+          "total_output_tokens": 1649,
+          "total_cache_read_tokens": 146918,
+          "total_cache_write_tokens": 15869,
+          "total_reasoning_tokens": 211,
+          "total_steps": 8,
+          "total_duration_ms": 23863,
+          "total_cost_usd": 0.18937160000000003,
+          "cost_source": "reported"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,120 @@
+/* Comments: who and when, what they said, and what it was answered with. */
+.talk {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  font-size: 13px;
+  line-height: 18px;
+}
+.talk-note {
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+}
+.talk-note > .avatar {
+  flex: none;
+}
+.talk-note > div {
+  flex: 1;
+  min-width: 0;
+}
+/* The name is at the middle of the face. */
+.talk-note header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+}
+.talk-note header > strong {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.talk-note header > time {
+  flex: none;
+  color: var(--ink-3);
+}
+.talk-acts {
+  display: flex;
+  flex: none;
+  margin: 0 -4px 0 auto;
+}
+.talk-acts > .ib {
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  color: var(--ink-2);
+}
+.talk-note p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.talk-given {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+.talk-given > button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px 0 6px;
+  border-radius: 999px;
+  background: var(--track);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+}
+.talk-given > button[aria-pressed="true"] {
+  background: var(--tint);
+  color: var(--on-tint);
+}
+.talk-given > button:not(:disabled):is(:hover, :focus-visible) {
+  background: var(--press);
+}
+.talk-given > button[aria-pressed="true"]:not(:disabled):is(:hover, :focus-visible) {
+  background: var(--tint-2);
+}
+.talk-reacts {
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+}
+.talk-reacts > button {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  font-size: 17px;
+}
+.talk-reacts > button:is(:hover, :focus-visible, [aria-pressed="true"]) {
+  background: var(--hover);
+}
+.talk-field {
+  display: flex;
+  flex: 1;
+  align-items: flex-end;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 4px 4px 12px;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.talk-field > textarea {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 0;
+  color: var(--ink);
+  resize: none;
+}
+.talk-field > .send {
+  width: 24px;
+  height: 24px;
+}

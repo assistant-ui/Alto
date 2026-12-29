@@ -8,7 +8,7 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
-} from "appos-ui";
+} from "alto-ui";
 
 /** Picks the model the live updater runs on for this recording; the next update switches over to it. */
 export function ModelPicker({ onPick, value }: { onPick: (model: string) => void; value: string }) {

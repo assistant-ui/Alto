@@ -1,0 +1,66 @@
+.ask {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  width: 170px;
+  height: 170px;
+  padding: 24px 16px 18px;
+  cursor: pointer;
+}
+.ask-orb {
+  position: relative;
+  transition: scale 500ms var(--spring);
+}
+.ask:is(:hover, :focus-visible) .ask-orb {
+  scale: 1.05;
+}
+.ask:active .ask-orb {
+  scale: 0.95;
+}
+/* Rings of its own color go out from it while it listens. */
+.ask[aria-pressed="true"] .ask-orb::before,
+.ask[aria-pressed="true"] .ask-orb::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: light-dark(#a5b4fc, #7c8cf0);
+  animation: ask-ring 2s ease-out infinite;
+}
+.ask[aria-pressed="true"] .ask-orb::after {
+  animation-delay: 1s;
+}
+.ask-orb > * {
+  z-index: 1;
+}
+.ask-label {
+  font-weight: 500;
+  animation: ask-in 300ms var(--ease);
+}
+@keyframes ask-ring {
+  from {
+    opacity: 0.5;
+  }
+  to {
+    opacity: 0;
+    scale: 1.5;
+  }
+}
+@keyframes ask-in {
+  from {
+    opacity: 0;
+    filter: blur(3px);
+    translate: 0 4px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ask-orb {
+    transition: none;
+  }
+  .ask .ask-orb::before,
+  .ask .ask-orb::after,
+  .ask-label {
+    animation: none !important;
+  }
+}

@@ -1,12 +1,12 @@
 // The one check of "a page on the app's own origin": a path an app's page or a URL gives (untrusted), before anything
 // goes there or shows it. Every copy imports it: the boot page's landing (boot.ts), the sandbox's script on every app
-// page for appos:navigate (inject.ts, which stringifies it), and the shell's URL (workers/dashboard/src/lib/app-url.ts).
+// page for alto:navigate (inject.ts, which stringifies it), and the shell's URL (workers/dashboard/src/shell/tabs/navigation/location.ts).
 import { RESERVED_PREFIX } from "./config.ts";
 
 /**
  * `raw` as a path on the app's own origin ("/a?b#c"), parsed and normalized as a browser would ("/a/../b" is "/b",
  * a backslash is a slash, spaces and quotes percent-encoded), or undefined: not a string, not a path ("//host",
- * "/\host", a URL, javascript:), the sandbox's own /__appos/, or longer than 2,048 characters before or after.
+ * "/\host", a URL, javascript:), the sandbox's own /__alto/, or longer than 2,048 characters before or after.
  */
 export const appPath = (raw: unknown): string | undefined => checkAppPath(raw, RESERVED_PREFIX);
 

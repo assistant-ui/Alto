@@ -1,0 +1,63 @@
+// alto-os.com: Alto's page, on the Worker alto, the same build as appos (wrangler.jsonc, appos.<subdomain>.workers.dev).
+// Everything but the name, workers_dev and routes must match wrangler.jsonc: scripts/deploy-dashboard.mjs refuses to
+// deploy otherwise, and deploys both. Its own origin client at accounts, bound to this Worker's id (assistant-internal
+// apps/accounts/lib/oidc/origin-clients.ts ORIGIN_WORKERS).
+{
+  "name": "alto",
+  "main": "worker.ts",
+  "compatibility_date": "2026-12-01",
+  "account_id": "5c52327048f352f85fb041947c406ab4",
+  // www.alto-os.com redirects to the apex (worker.ts). Custom domains change with `wrangler triggers deploy -c
+  // workers/dashboard/wrangler.alto.jsonc` (Deploy's version upload and promote leave them as they are).
+  "workers_dev": false,
+  "routes": [
+    { "pattern": "alto-os.com", "custom_domain": true },
+    { "pattern": "www.alto-os.com", "custom_domain": true }
+  ],
+  "preview_urls": false,
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    // Every request goes through worker.ts so it can set headers.
+    "run_worker_first": true,
+    // Client-side routes (/dev, /settings, ...) get index.html.
+    "not_found_handling": "single-page-application"
+  },
+  // ALTO_MEMBERS_ONLY: signing in and the signed-in cloud routes are for members (workers/dashboard/members-only.ts; signed out,
+  // Home is a guest's),
+  // and so is a CLI's sign-in: a verified @assistant-ui.com email, accounts staff, or a verified email the
+  // STORE_EXTRA_MEMBERS secret lists, set on both Workers (`wrangler secret put STORE_EXTRA_MEMBERS -c <each config> --env=""`).
+  // ALTO_MOVED_TO: the shell lives at alto-os.com; this origin's page loads go there (worker.ts movedTo), and it keeps
+  // serving what programs reach by its address (APIs, sign-in callbacks, DID documents, feeds, bundles, the CLI).
+  // ALTO_DISCORD_GATE: "1" has everyone who signs in join Alto's Discord, once (discord-gate.ts, workers/cloud/integrations/discord.ts,
+  // which needs the cloud's ALTO_DISCORD_CLIENT_ID and its two secrets).
+  // Open sign-up is ALTO_MEMBERS_ONLY "0" with ALTO_DISCORD_GATE "1": anyone may sign up, joining the Discord is the way
+  // in, and signed out Alto works on the device. "1" and "0" is members only again. "0" is off for both.
+  "vars": { "AUI_ENV": "production", "ALTO_MEMBERS_ONLY": "0", "ALTO_DISCORD_GATE": "1", "ALTO_MOVED_TO": "https://alto-os.com", "ALTO_APPS_MOVED": "1" },
+  // Which version answers: a 404 for a built file says so (worker.ts).
+  "version_metadata": { "binding": "VERSION" },
+  // CLOUD_APP: /api/cloud/app/*, what apps send through their backend handle.
+  "services": [
+    { "binding": "CLOUD", "service": "appos-cloud", "entrypoint": "ShellEntry" },
+    { "binding": "CLOUD_APP", "service": "appos-cloud", "entrypoint": "AppEntry" }
+  ],
+  // OAuth dynamic client registration and device authorization (POST /oauth/register, /oauth/device_authorization), one
+  // count per client IP: before the cloud's own per-hour count.
+  // DOWNLOADS: the Mac apps' downloads (worker.ts DOWNLOADS).
+  // BUILT_FILES: every deploy's hashed files, which a version serves when it lacks one (worker.ts keptFile). The deploy
+  // puts them there (scripts/built-files.mjs), and stops without its token.
+  "r2_buckets": [
+    { "binding": "DOWNLOADS", "bucket_name": "alto-downloads" },
+    { "binding": "BUILT_FILES", "bucket_name": "alto-built-files" }
+  ],
+  "ratelimits": [
+    { "name": "REGISTER_LIMIT", "namespace_id": "4170201", "simple": { "limit": 20, "period": 60 } },
+    // The token and revocation endpoints, per address (worker.ts oauth).
+    { "name": "TOKEN_LIMIT", "namespace_id": "4170203", "simple": { "limit": 300, "period": 60 } },
+    // A signed-out visitor's error reports (worker.ts guestErrorReports), per address.
+    { "name": "GUEST_REPORT_LIMIT", "namespace_id": "4170202", "simple": { "limit": 10, "period": 60 } }
+  ],
+  // Sign-in proves this Worker's origin to accounts with its Cloudflare OIDC token (worker.ts): no key to rotate.
+  "oidc_tokens": [{ "binding": "ACCOUNTS_OIDC", "audience": "https://accounts.assistant-ui.com" }],
+  "observability": { "enabled": true }
+}

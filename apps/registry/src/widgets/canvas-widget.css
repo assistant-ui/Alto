@@ -1,0 +1,64 @@
+.canvas-widget {
+  overflow: hidden;
+  width: 352px;
+  height: calc(244px * var(--scale));
+  background: radial-gradient(light-dark(#d4d8e0, #ffffff26) 1px, transparent 1.2px) 4px 4px / 16px 16px, var(--surface);
+}
+.canvas-widget > div {
+  position: relative;
+  width: 352px;
+  height: 244px;
+  transform: scale(var(--scale));
+  transform-origin: 0 0;
+}
+.canvas-widget p {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 84px;
+  height: 84px;
+  padding: 10px;
+  border-radius: 5px 5px 14px 5px;
+  background: light-dark(#fdf0a6, #dccb76);
+  color: #1f1b08;
+  box-shadow: 0 1px 2px #0000001a, 0 8px 18px -8px #00000040;
+  line-height: 17px;
+  translate: var(--x) var(--y);
+  rotate: -2deg;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  transition: translate 700ms cubic-bezier(0.3, 0.7, 0.2, 1), rotate 300ms var(--spring), box-shadow 200ms ease-out;
+}
+.canvas-widget p:nth-of-type(2n) {
+  rotate: 2deg;
+}
+/* Yours follows your hand at once. */
+.canvas-widget p[data-mine] {
+  transition: rotate 300ms var(--spring), box-shadow 200ms ease-out;
+}
+.canvas-widget p:active {
+  z-index: 1;
+  rotate: 0deg;
+  box-shadow: 0 1px 2px #0000001a, 0 18px 28px -10px #00000059;
+  cursor: grabbing;
+}
+.canvas-widget [data-new] {
+  animation: canvas-widget-new 450ms var(--spring);
+  pointer-events: none;
+}
+.canvas-widget .who-pointer {
+  transition-duration: 1000ms;
+}
+@keyframes canvas-widget-new {
+  from {
+    scale: 0.4;
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .canvas-widget * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

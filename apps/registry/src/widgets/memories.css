@@ -1,0 +1,76 @@
+/* Only the pictures, with no card. */
+.memories {
+  display: grid;
+  justify-items: center;
+  gap: 22px;
+  width: 340px;
+  container-type: inline-size;
+}
+.memories > div {
+  position: relative;
+  width: min(144px, 42cqw);
+  aspect-ratio: 3 / 4;
+  margin-top: 6px;
+}
+.memories button {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 18px;
+  background: var(--track);
+  box-shadow: 0 0 0 3px light-dark(#ffffff, #3a3a3a), 0 10px 26px -6px #0000004d;
+  transform: translate(calc(var(--from) * min(39px, 11cqw)), calc(var(--far) * 8px)) rotate(calc(var(--from) * 5deg)) scale(calc(1 - var(--far) * 0.09));
+  transform-origin: 50% 110%;
+  transition: transform 700ms var(--spring);
+}
+.memories button[aria-current]:is(:hover, :focus-visible) {
+  transform: translateY(-5px) scale(1.02);
+}
+.memories button:not([aria-current]):is(:hover, :focus-visible) {
+  transform: translate(calc(var(--from) * min(46px, 13cqw)), calc(var(--far) * 8px - 6px)) rotate(calc(var(--from) * 5deg)) scale(calc(1 - var(--far) * 0.09));
+}
+.memories img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.memories > label {
+  position: relative;
+  margin-top: -12px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  color: var(--blue);
+  cursor: pointer;
+}
+.memories > label:is(:hover, :focus-within) {
+  background: var(--hover);
+}
+.memories > label > input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.memories > p {
+  display: grid;
+  justify-items: center;
+  animation: memories-in 450ms var(--ease);
+}
+.memories strong {
+  font-size: 15px;
+  line-height: 20px;
+}
+@keyframes memories-in {
+  from {
+    opacity: 0;
+    filter: blur(4px);
+    translate: 0 5px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .memories * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

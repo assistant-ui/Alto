@@ -1,8 +1,8 @@
 // What every screen of Blueprints' page draws with (main.tsx, reviews.tsx): the file's LiveWorker, links that route
 // inside the page, times, the header, lists of rows, and the foot every screen shares: its review bar and the Board's
-// composer. The look is appos-ui's, as nomOS's and the Board's.
-import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
-import { Button, cn } from "appos-ui";
+// composer. The look is alto-ui's, as nomOS's and the Board's.
+import { alto, type LiveWorker } from "@alto-os/sdk";
+import { Button, cn } from "alto-ui";
 import { ChevronLeft } from "lucide-react";
 import { createContext, use, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
@@ -11,9 +11,10 @@ let worker: LiveWorker | undefined;
 export const setWorker = (w: LiveWorker) => void (worker = w);
 /** The file's LiveWorker, once start() opened it. */
 export const liveWorker = () => worker!;
+/** Only the owner decides (backend/src/index.ts): an editor or a viewer gets no decision or constraint controls. */
+export const isOwner = () => worker!.roles.includes("owner");
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-export const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
 
 export async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await worker!.fetch(path, init);
@@ -80,24 +81,30 @@ export const Time = ({ at }: { at: number }) => (
 );
 
 let markSpace = 0;
-/** The shell's chrome over the header's start (appos.markSpace()), which the header keeps clear of. */
+/** The shell's chrome over the header's start (alto.markSpace()), which the header keeps clear of. */
 export const setMarkSpace = (px: number) => void (markSpace = px);
 
-/** The header: a way back, the title, and a tool (history) at the end. */
-export function Header({ title, back, extra }: { title: string; back?: string; extra?: ReactNode }) {
+/** A line under every screen's header while it holds: the connection's, when it is down (main.tsx). */
+export const Status = createContext<ReactNode>(null);
+
+/** The header: a way back, the title, and a tool (history) at the end; the Status line under it. */
+export function Header({ title, back, extra }: { title: ReactNode; back?: string; extra?: ReactNode }) {
   return (
-    <header className="sticky top-0 z-10 grid min-h-bar shrink-0 grid-cols-[2.5rem_1fr_2.5rem] items-center border-b bg-background px-2 pt-[env(safe-area-inset-top)]" style={markSpace ? { paddingInlineStart: markSpace + 8 } : undefined}>
-      {back ? (
-        <Button asChild variant="ghost" size="icon" className="text-muted-foreground">
-          <Link to={back} aria-label="Back">
-            <ChevronLeft />
-          </Link>
-        </Button>
-      ) : (
-        <span />
-      )}
-      <h1 className="truncate text-center text-title">{title}</h1>
-      {extra ?? <span />}
+    <header className="sticky top-0 z-10 shrink-0 bg-background">
+      <div className="grid min-h-bar grid-cols-[2.5rem_1fr_2.5rem] items-center border-b px-2 pt-[env(safe-area-inset-top)]" style={markSpace ? { paddingInlineStart: markSpace + 8 } : undefined}>
+        {back ? (
+          <Button asChild variant="ghost" size="icon" className="text-muted-foreground">
+            <Link to={back} aria-label="Back">
+              <ChevronLeft />
+            </Link>
+          </Button>
+        ) : (
+          <span />
+        )}
+        <h1 className="truncate text-center text-title">{title}</h1>
+        {extra ?? <span />}
+      </div>
+      {use(Status)}
     </header>
   );
 }
@@ -105,7 +112,7 @@ export function Header({ title, back, extra }: { title: string; back?: string; e
 /**
  * The Board's app (did:web:assistant-ui.com:apps:board). Its composer sits at the foot of every screen (AUI-530; Simon,
  * Nov 28: "I can select something in the writing tab, and then comment on it in the composer directly, and you will know
- * exactly which line range and text I'm in"): appOS shows the Board's page /composer there (appos.embed), and it quotes
+ * exactly which line range and text I'm in"): Alto shows the Board's page /composer there (alto.embed), and it quotes
  * what is selected here (reportSelection). A shell that shows no other app's pages shows nothing in its place.
  */
 const BOARD = "did:web:assistant-ui.com:apps:board";
@@ -135,7 +142,7 @@ function Composer() {
   const slot = useRef<HTMLDivElement>(null);
   useEffect(() => {
     slot.current!.style.height = "0px";
-    const shown = appos.embed(slot.current!, BOARD, "/composer");
+    const shown = alto.embed(slot.current!, BOARD, "/composer");
     return () => shown.remove();
   }, []);
   return <div ref={slot} data-composer-slot className="border-t" />;
@@ -154,9 +161,9 @@ export function Screen({ header, foot, children }: { header: ReactNode; foot?: R
 }
 
 /**
- * Tells appOS what is selected in a screen's text as it changes (appos.setSelection), for the composer at the foot: the
+ * Tells Alto what is selected in a screen's text as it changes (alto.setSelection), for the composer at the foot: the
  * words, the screen's own address (`/b/writing?p=14`: the blueprint, the change in front) and the lines of its text they
- * are on. A blueprint read whole numbers its source's lines, a diff its new text's (markdown.tsx, appos-ui/diff's DiffRows:
+ * are on, in words too. A blueprint read whole numbers its source's lines, a diff its new text's (markdown.tsx, alto-ui/diff's DiffRows:
  * data-line, data-last). Anything else selected, or nothing, is null.
  */
 export function reportSelection() {
@@ -168,11 +175,12 @@ export function reportSelection() {
     const a = text.trim() ? lineOf(s!.anchorNode) : null;
     const b = a ? lineOf(s!.focusNode) : null;
     const lines = a && b ? [a, b].flatMap((e) => [Number(e.dataset.line), Number(e.dataset.last ?? e.dataset.line)]) : [];
-    const selection = lines.length ? { address: location.pathname + location.search, lines: [Math.min(...lines), Math.max(...lines)] as [number, number], text } : null;
+    const [first, last] = [Math.min(...lines), Math.max(...lines)];
+    const selection = lines.length ? { label: first === last ? `Line ${first}` : `Lines ${first} to ${last}`, address: location.pathname + location.search, lines: [first, last] as [number, number], text } : null;
     const key = JSON.stringify(selection);
     if (key === said) return;
     said = key;
-    appos.setSelection(selection);
+    alto.setSelection(selection);
   });
 }
 

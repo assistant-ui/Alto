@@ -1,0 +1,49 @@
+/* Names, and a picture of the one pointed at. */
+.preview-list {
+  --row: 34px;
+  position: relative;
+  width: 100%;
+}
+.preview-list > ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.preview-list button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: var(--row);
+  padding: 0 10px;
+  border-radius: 10px;
+  color: var(--ink-2);
+  text-align: start;
+  transition: color 80ms ease-out, background-color 80ms ease-out;
+}
+.preview-list button > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.preview-list button > i {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--blue);
+}
+.preview-list button:is(:hover, :focus-visible) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.preview-list button[aria-current] {
+  background: var(--press);
+  color: var(--ink);
+}
+.preview-list > .preview-card {
+  position: absolute;
+  top: calc(var(--row) / 2);
+  left: min(130px, 100% - 224px);
+  z-index: 5;
+}

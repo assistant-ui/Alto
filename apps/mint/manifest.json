@@ -1,14 +1,14 @@
 {
   "name": "Mint",
   "short_name": "Mint",
-  "description": "Your own app store. Deploy appOS apps, share each build by link, promote one to production, roll back.",
+  "description": "Your own app store. Deploy Alto apps, share each build by link, promote one to production, roll back.",
   "start_url": "/",
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
-  "appos": {
+  "alto": {
     "apis": ["files"],
-    "did": "did:web:appos.assistant-ui.workers.dev:apps:mint",
-    "update": "https://appos.assistant-ui.workers.dev/apps/mint/updates.json",
+    "did": "did:web:alto-os.com:apps:mint",
+    "update": "https://alto-os.com/apps/mint/feed.json",
     "home": true,
     "actors": { "Mint": { "main": "backend.js" } },
     "cli": ["mint"]

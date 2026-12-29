@@ -1,0 +1,28 @@
+{
+  "name": "Registry",
+  "short_name": "Registry",
+  "description": "Alto's components and your team's, to add to any React project with one command. See each one live, add your own or ask Alto to make one, and share the registry with your team.",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ],
+  "alto": {
+    "apis": ["files", "ai", "microphone"],
+    "did": "did:web:alto-os.com:apps:registry",
+    "extension": "registry",
+    "update": "https://alto-os.com/apps/registry/feed.json",
+    "openWeb": true,
+    "actors": {
+      "Registry": {
+        "main": "backend.js"
+      }
+    },
+    "mcp": true,
+    "mcpListing": "mcp.json"
+  }
+}

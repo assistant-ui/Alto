@@ -1,4 +1,4 @@
-// The tracehub CLI as one file, dist/tracehub.mjs, for the app to serve (manifest appos.cli; scripts/app-publish.mjs
+// The tracehub CLI as one file, dist/tracehub.mjs, for the app to serve (manifest alto.cli; scripts/app-publish.mjs
 // publishes it beside the DID document). It is TraceHub's own CLI, assistant-ui/tracehub src/, at the commit
 // apps/tracehub/upstream is copied from (pnpm tracehub:sync; TRACEHUB_REPO is a TraceHub checkout, default
 // ~/code/tracehub), with TRACEHUB_BUNDLE (its src/bundle.ts) naming its version and where the app serves it: its Git
@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { defineConfig } from "vite";
-import { cliUrl } from "../../../packages/appos-client/src/cli-line.ts";
+import { cliUrl } from "../../../packages/sdk/src/cli-line.ts";
 
 const app = resolve(import.meta.dirname, "..");
 const pinned = /^\/\/ A copy of assistant-ui\/tracehub \S+ at ([0-9a-f]{40}):/.exec(readFileSync(join(app, "upstream/src/protocol/trace.ts"), "utf8"));
@@ -37,14 +37,14 @@ if (!existsSync(join(source, "src/cli.ts"))) {
   renameSync(partial, source);
 }
 const { version } = JSON.parse(readFileSync(join(source, "package.json"), "utf8")) as { version: string };
-const { did } = (JSON.parse(readFileSync(join(app, "manifest.json"), "utf8")) as { appos: { did: string } }).appos;
+const { did } = (JSON.parse(readFileSync(join(app, "manifest.json"), "utf8")) as { alto: { did: string } }).alto;
 
 export default defineConfig({
   root: source,
   logLevel: "warn",
   define: { TRACEHUB_BUNDLE: JSON.stringify({ version, url: cliUrl(did, "tracehub") }) },
-  // Its one dependency, from the appOS CLI's (the same @clack/prompts 1.x).
-  resolve: { alias: { "@clack/prompts": resolve(app, "../../packages/appos-cli/node_modules/@clack/prompts") } },
+  // Its one dependency, from the Alto CLI's (the same @clack/prompts 1.x).
+  resolve: { alias: { "@clack/prompts": resolve(app, "../../packages/cli/node_modules/@clack/prompts") } },
   ssr: { noExternal: true, target: "node" },
   build: {
     ssr: "src/cli.ts",

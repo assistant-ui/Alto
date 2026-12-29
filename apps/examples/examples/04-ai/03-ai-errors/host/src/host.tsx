@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { AiError, type AiErrorCode, type AiService } from "@assistant-ui/appos-host";
-import { AppOSApp } from "@assistant-ui/appos-host/react";
+import { AiError, type AiErrorCode, type AiService } from "@alto-os/shell";
+import { AltoApp } from "@alto-os/shell/react";
 import { echoModel } from "./echo-model";
 
 const FAILURES = new Map<AiErrorCode, string>([
@@ -29,7 +29,7 @@ export default function Host() {
           </label>
         ))}
       </div>
-      <AppOSApp src="/apps/ai-errors.wbn" services={{ ai }} permissions={{ ai: "granted" }} style={{ flex: 1 }} />
+      <AltoApp src="/apps/ai-errors.wbn" services={{ ai }} permissions={{ ai: "granted" }} style={{ flex: 1 }} />
     </>
   );
 }

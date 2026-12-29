@@ -1,0 +1,33 @@
+/* An email, to read before it goes. */
+.mail-draft {
+  display: grid;
+  justify-items: start;
+  gap: 18px;
+  width: 100%;
+  padding: 24px;
+  border-radius: 28px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+.mail-draft > dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 20px;
+  width: 100%;
+  margin: 0;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+  line-height: 20px;
+}
+.mail-draft dd {
+  margin: 0;
+}
+.mail-draft > div {
+  display: grid;
+  gap: 10px;
+  color: var(--ink-2);
+  line-height: 21px;
+}
+.mail-draft > .solid-btn {
+  min-width: 88px;
+}

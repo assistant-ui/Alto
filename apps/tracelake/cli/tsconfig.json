@@ -1,7 +1,6 @@
 {
-  "extends": "../../../packages/appos-cli/tsconfig.json",
-  // Vite bundles the CLI into one file (vite.config.ts), so its imports resolve as a bundler's do: packages/atif takes
-  // its types from atif-ui, whose files import each other without extensions, as shadcn's registry ships them.
+  "extends": "../../../packages/cli/tsconfig.json",
+  // Vite bundles the CLI into one file (vite.config.ts), so its imports resolve as a bundler's do.
   "compilerOptions": { "noEmit": true, "rootDir": "../../..", "module": "preserve", "moduleResolution": "bundler" },
   "include": ["tracelake.ts"]
 }

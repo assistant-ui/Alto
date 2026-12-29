@@ -9,12 +9,13 @@
 // compare-and-swap, all in one SQLite transaction, so a push that raced
 // another is refused for the ref that moved. Git checks fast-forward itself
 // and asks for a non-fast-forward update only with --force.
-import { GITDIR, OID, RefClash, StoreFull, TooManyRefs, ZERO_OID, type Repo } from "../src/git";
-import { validRef } from "../src/refs";
+import { GITDIR, OID, RefClash, StoreFull, TooManyRefs, ZERO_OID, type Repo } from "../shared/git";
+import { validRef } from "../shared/refs";
 import { objectsToSend, packOf, TooManyObjects } from "./fetch";
 import { PackIntake } from "./intake";
 import { ReadTooMuch, type PackObjects } from "./objects";
-import { targetOf, type Reach } from "./reach";
+import { targetOf } from "../shared/links";
+import type { Reach } from "./reach";
 import { REFS_MAX, type SqlFs } from "./sqlfs";
 
 const enc = new TextEncoder();
@@ -407,7 +408,7 @@ async function fetchPack(s: Server, args: string[]): Promise<Response> {
   }
   const { count, stream } = made;
   out.push(pkt("packfile\n"));
-  if (!args.includes("no-progress")) out.push(...sideband(enc.encode(`codestorage: ${count} objects\n`), 2));
+  if (!args.includes("no-progress")) out.push(...sideband(enc.encode(`forge: ${count} objects\n`), 2));
   // The pack on side-band 1 as it's made, after what's above; if it can't be made, why, on side-band 3 (git prints
   // "remote error: …").
   const reader = stream.getReader();

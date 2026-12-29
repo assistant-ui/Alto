@@ -1,0 +1,62 @@
+.wotd {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  width: 352px;
+  height: 170px;
+  padding: 18px 20px;
+  cursor: pointer;
+}
+.wotd > span:not(.wotd-orb),
+.wotd > strong {
+  display: block;
+  max-width: 196px;
+}
+.wotd-label {
+  color: var(--ink-2);
+}
+.wotd strong {
+  margin-top: 18px;
+  font-size: 24px;
+  font-weight: 400;
+  line-height: 30px;
+  letter-spacing: -0.3px;
+}
+.wotd-said {
+  color: var(--ink-2);
+}
+.wotd-text {
+  margin-top: 8px;
+  text-wrap: pretty;
+  animation: wotd-in 350ms var(--ease);
+}
+.wotd-orb {
+  position: absolute;
+  z-index: -1;
+  top: 1px;
+  /* Where the words end, however narrow the card is. */
+  left: calc(max(100%, 352px) - 116px);
+  transition: scale 700ms var(--spring), rotate 900ms var(--ease);
+}
+.wotd:is(:hover, :focus-visible) .wotd-orb {
+  scale: 1.04;
+}
+.wotd[data-used] .wotd-orb {
+  scale: 1.1;
+  rotate: 140deg;
+}
+@keyframes wotd-in {
+  from {
+    opacity: 0;
+    filter: blur(3px);
+    translate: 0 6px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wotd-text {
+    animation: none;
+  }
+  .wotd-orb {
+    transition: none;
+  }
+}

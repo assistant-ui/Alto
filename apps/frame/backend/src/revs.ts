@@ -1,0 +1,69 @@
+// What an agent names a layer by, so that it only replaces or deletes one as it read it (alto-ui/as-seen): its rev, which
+// read answers, and which its ops carry.
+import { markOf, type Unread } from "alto-ui/as-seen";
+import type { NodeProps, Op, SceneNode } from "frame/model";
+
+type Nodes = Readonly<Record<string, SceneNode>>;
+
+/** What a rev covers: all a layer is but its place. A move loses nothing, and auto layout and a group's fit move and size layers that nobody touched. */
+function sayOf(node: SceneNode): Partial<SceneNode> {
+  const { parentId: _parent, index: _index, x: _x, y: _y, width: _width, height: _height, rotation: _rotation, ...rest } = node;
+  return Object.fromEntries(Object.entries(rest).sort(([a], [b]) => (a < b ? -1 : 1)));
+}
+/** Kept as long as the layer is: a changed one is another object. */
+const revs = new WeakMap<SceneNode, string>();
+/** A layer's rev. Of a frame or group it is its own alone: what is in it has revs too. */
+export function revOf(node: SceneNode): string {
+  let rev = revs.get(node);
+  if (!rev) revs.set(node, (rev = markOf(sayOf(node))));
+  return rev;
+}
+
+/** Whether `props` puts other words or another drawing in place of what somebody made: a text's, a path's. */
+const rewrites = (node: SceneNode, props: NodeProps): boolean =>
+  ("content" in node && !!node.content && typeof props.content === "string" && props.content !== node.content) || ("points" in node && node.points.length > 0 && !!props.points && markOf(props.points) !== markOf(node.points));
+
+const nameOf = (node: SceneNode) => `Layer ${node.id} (${node.type} ${JSON.stringify(node.name)})`;
+
+/**
+ * The layers an agent's `ops` would replace or delete without having read them as they are, each op with its `rev`. A frame
+ * or group goes only with all that is in it: one the batch leaves out is one the agent never saw, so it is named here.
+ * Setting other props than a text's words or a path's points asks for none; those that are there already, and a layer put
+ * where the same one stands, are its own call, sent again.
+ */
+export function unreadLayers(nodes: Nodes, ops: readonly (Op & { rev?: unknown })[]): Unread[] {
+  const unread = new Map<string, Unread>();
+  const add = (node: SceneNode, named: unknown, why?: string) => unread.set(node.id, { what: nameOf(node), named, now: revOf(node), text: JSON.stringify(sayOf(node)), ...(why && { why }) });
+  const going = new Set<string>();
+  const kept = new Set<string>();
+  for (const op of ops) {
+    const id = op.type === "create" ? op.node.id : op.id;
+    const node = Object.hasOwn(nodes, id) ? nodes[id] : undefined;
+    (op.type === "delete" ? going : kept).add(id);
+    if (unread.has(id)) continue;
+    // A create with a rev is of a layer that was there: it would bring back what somebody has deleted.
+    if (!node && op.type === "create" && op.rev !== undefined) unread.set(id, { what: nameOf(op.node), named: op.rev, text: "", gone: true });
+    if (!node || op.rev === revOf(node)) continue;
+    if (op.type === "set" && !rewrites(node, op.props)) continue;
+    if (op.type === "create" && (op.keep || op.was !== undefined || revOf(op.node) === revOf(node))) continue;
+    add(node, op.rev);
+  }
+  for (const node of Object.values(nodes)) if (node.parentId !== null && going.has(node.parentId) && !going.has(node.id) && !kept.has(node.id) && !unread.has(node.id)) add(node, undefined, `${nameOf(node)} is in a ${nodes[node.parentId]!.type} that this batch deletes, and the batch doesn't name it.`);
+  return [...unread.values()];
+}
+
+/** The most revs the answer to a batch has: read has the rest. */
+const MOST = 200;
+/**
+ * The revs for the answer to a batch, of its layers as they are `now`: those it made, and those whose rev it named as it was
+ * `before`. One it only moved or colored may hold what the agent never read.
+ */
+export function revsAfter(before: Nodes, now: Nodes, ops: readonly (Op & { rev?: unknown })[]): Record<string, string> {
+  const read = new Set<string>();
+  for (const op of ops) {
+    const id = op.type === "create" ? op.node.id : op.id;
+    const was = Object.hasOwn(before, id) ? before[id] : undefined;
+    if (op.type === "create" ? !was || revOf(op.node) === revOf(was) || op.rev === revOf(was) : !!was && op.rev === revOf(was)) read.add(id);
+  }
+  return Object.fromEntries([...read].filter((id) => Object.hasOwn(now, id)).slice(0, MOST).map((id) => [id, revOf(now[id]!)]));
+}

@@ -1,0 +1,484 @@
+/* The kit's small motions (motion.tsx), with the Base design system's own timings. */
+:root {
+  --spring: cubic-bezier(0.34, 1.36, 0.64, 1);
+}
+
+.number-pop {
+  position: relative;
+  display: inline-flex;
+  font-variant-numeric: tabular-nums;
+  perspective: 300px;
+}
+.number-pop-char {
+  display: inline-block;
+  transform-origin: 50% 60%;
+  white-space: pre;
+}
+.number-pop-char.is-new {
+  animation: number-up 400ms var(--spring) calc(var(--i) * 40ms) both;
+}
+.number-pop[data-down] .is-new {
+  animation-name: number-down;
+}
+@keyframes number-up {
+  from {
+    opacity: 0;
+    filter: blur(2px);
+    transform: translateY(55%) rotateX(-70deg);
+  }
+}
+@keyframes number-down {
+  from {
+    opacity: 0;
+    filter: blur(2px);
+    transform: translateY(-55%) rotateX(70deg);
+  }
+}
+
+.text-swap {
+  position: relative;
+  display: inline-block;
+  white-space: nowrap;
+  transition: width 250ms var(--ease);
+}
+.text-swap-now {
+  display: inline-block;
+}
+.text-swap-now.is-new {
+  animation: text-in 150ms ease-in-out 80ms both;
+}
+.text-swap-was {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  animation: text-out 150ms ease-in-out both;
+}
+@keyframes text-in {
+  from {
+    opacity: 0;
+    filter: blur(2px);
+    transform: translateY(4px);
+  }
+}
+@keyframes text-out {
+  to {
+    opacity: 0;
+    filter: blur(2px);
+    transform: translateY(-4px);
+  }
+}
+
+.icon-swap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+.icon-swap > span {
+  position: absolute;
+  inset: 0;
+}
+.icon-swap > .is-new {
+  animation: icon-in 250ms ease-in-out both;
+}
+.icon-swap > .icon-swap-was {
+  animation: icon-out 250ms ease-in-out both;
+}
+@keyframes icon-in {
+  from {
+    opacity: 0;
+    filter: blur(2px);
+    transform: scale(0.25);
+  }
+}
+@keyframes icon-out {
+  to {
+    opacity: 0;
+    filter: blur(2px);
+    transform: scale(0.25);
+  }
+}
+
+.streaming {
+  white-space: pre-wrap;
+}
+.streaming > span {
+  transition: color 700ms ease-out;
+}
+.streaming > [data-new] {
+  color: var(--blue);
+  transition: none;
+}
+.streaming > i {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-inline-start: 3px;
+  border-radius: 2px;
+  background: var(--blue);
+  vertical-align: -0.12em;
+}
+
+.text-reveal > * {
+  animation: rise 500ms ease-in-out calc(var(--i) * 80ms) both;
+}
+.text-reveal.is-words > * {
+  display: inline-block;
+  animation-delay: calc(var(--i) * 40ms);
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    filter: blur(3px);
+    transform: translateY(12px);
+  }
+}
+
+.skeleton {
+  display: block;
+  flex: none;
+  height: 12px;
+  border-radius: 6px;
+  background: var(--press);
+  animation: skeleton 900ms ease-in-out infinite alternate;
+}
+@keyframes skeleton {
+  to {
+    opacity: 0.45;
+  }
+}
+/* What comes and its skeleton share a cell, so nothing jumps. */
+.skeleton-reveal {
+  display: grid;
+}
+.skeleton-reveal > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.skeleton-reveal-was {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 400ms ease-in-out,
+    visibility 0s linear 400ms;
+}
+.skeleton-reveal-now {
+  transition:
+    opacity 400ms ease-in-out,
+    filter 400ms ease-in-out;
+}
+/* Once what comes is here, its own size counts and the skeleton fades within it: a longer one leaves no gap. */
+.skeleton-reveal:not([data-loading]) > .skeleton-reveal-was {
+  overflow: clip;
+  contain: size;
+}
+.skeleton-reveal[data-loading] > * {
+  transition: none;
+}
+.skeleton-reveal[data-loading] > .skeleton-reveal-was {
+  visibility: visible;
+  opacity: 1;
+}
+.skeleton-reveal[data-loading] > .skeleton-reveal-now {
+  visibility: hidden;
+  opacity: 0;
+  filter: blur(2px);
+}
+
+/* Each droplet stops 46px from the one before. They go back last first. */
+.goo {
+  position: relative;
+  flex: none;
+  width: 36px;
+  height: 36px;
+}
+.goo > svg {
+  position: absolute;
+}
+.goo-drops {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: calc(36px + var(--n) * 46px);
+  height: 36px;
+  pointer-events: none;
+}
+.goo-drops > span {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--solid);
+}
+.goo-drops > span:not(.goo-drop) {
+  transform: scale(0.7);
+  transition: transform 400ms var(--ease) calc((var(--n) - var(--i)) * 40ms);
+}
+.goo[data-open] .goo-drops > span:not(.goo-drop) {
+  transform: translateX(calc(var(--i) * 46px));
+  transition-timing-function: var(--spring);
+  transition-delay: calc((var(--i) - 1) * 40ms);
+}
+.goo-plus,
+.goo-action {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: var(--on-solid);
+}
+.goo-plus {
+  z-index: 1;
+}
+.goo-plus > svg {
+  transition: transform 250ms var(--ease);
+}
+.goo[data-open] .goo-plus > svg {
+  transform: rotate(45deg);
+}
+.goo-action {
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.5);
+  transition:
+    transform 400ms var(--ease),
+    opacity 150ms ease-in-out;
+  transition-delay: calc((var(--n) - var(--i)) * 40ms);
+}
+.goo[data-open] .goo-action {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(calc(var(--i) * 46px));
+  transition-timing-function: var(--spring), ease-in-out;
+  transition-delay: calc((var(--i) - 1) * 40ms);
+}
+.goo-action > svg {
+  transition: transform 150ms var(--ease);
+}
+:is(.goo-plus, .goo-action):is(:hover, :focus-visible) > svg {
+  scale: 1.12;
+}
+
+.error-shake {
+  display: grid;
+  gap: 6px;
+}
+.error-shake > .is-shaking {
+  animation: shake 400ms ease-in-out;
+}
+@keyframes shake {
+  20% {
+    transform: translateX(-8px);
+  }
+  40% {
+    transform: translateX(8px);
+  }
+  60% {
+    transform: translateX(-6px);
+  }
+  80% {
+    transform: translateX(6px);
+  }
+}
+.error-shake[data-error] .field {
+  background: var(--danger-soft);
+  box-shadow: inset 0 0 0 1px var(--danger-ink);
+}
+.error-shake[data-error] .field input {
+  color: var(--danger-ink);
+}
+.error-shake > p {
+  color: var(--danger-ink);
+  font-size: 12px;
+  line-height: 16px;
+  animation: error-in 250ms var(--ease) both;
+}
+@keyframes error-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+/* `--under` is the ground the faces stand on: it rings each of them. */
+/* `--initials` is smaller than an avatar's own: the faces overlap, and two letters would touch the next. */
+.avatar-group {
+  --initials: 0.36;
+  display: inline-flex;
+  align-items: center;
+  padding: 8px 0;
+}
+.avatar-group > span {
+  position: relative;
+  flex: none;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--under, var(--surface));
+  transform: translateY(calc(var(--lift, 0px) * -1)) scale(var(--grow, 1));
+  transition: transform 400ms cubic-bezier(0.34, 3.85, 0.64, 1);
+}
+.avatar-group[data-over] > span {
+  transition: transform 250ms var(--ease);
+}
+.avatar-group > span > .avatar {
+  background: var(--solid);
+  color: var(--on-solid);
+}
+/* A thing's icon is ink on a quiet ground, and its picture has its own. */
+:is(.avatar-group > span, .avatar-group-rest .mi) > .avatar:has(> svg) {
+  background: var(--track);
+  color: var(--ink);
+}
+.avatar-group-rest .avatar:has(> img) {
+  background: none;
+}
+/* The next face covers this one's end: its letters center in what shows. A picture keeps its whole circle, and so does
+   the lifted face, over its neighbour. */
+.avatar-group > span:not(:last-child, [data-over]) > .avatar:not(:has(> :is(img, svg))) {
+  padding-inline-end: 14%;
+}
+.avatar-group > :nth-child(even) > .avatar,
+.avatar-group-more {
+  background: color-mix(in srgb, var(--surface), var(--ink) 12%);
+  color: var(--ink);
+}
+.avatar-group-more {
+  position: relative;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--ink-2);
+  font-weight: 500;
+  transition: background-color 150ms ease-out;
+}
+/* What a finger or a pointer can press is larger, away from the faces. */
+.avatar-group-more::after {
+  content: "";
+  position: absolute;
+  inset: -6px -8px -6px 0;
+}
+:is(.avatar-group-more:is(:hover, :focus-visible, [data-open]), button.avatar-group:is(:hover, :focus-visible, [data-open]) .avatar-group-more) {
+  background: color-mix(in srgb, var(--surface), var(--ink) 20%);
+}
+/* The rest of them, drawn as a menu. There is nothing to press in it. */
+.avatar-group-rest {
+  width: 220px;
+}
+/* All of them may have longer names than people do. */
+.menu.avatar-group-all {
+  width: max-content;
+  min-width: 220px;
+  max-width: min(340px, calc(100vw - 16px));
+}
+.avatar-group-rest .mi {
+  min-height: 32px;
+  gap: 8px;
+  cursor: default;
+}
+.avatar-group-rest p.mi {
+  color: var(--ink-3);
+}
+.avatar-group-name {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--solid);
+  color: var(--on-solid);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 4px) scale(0.98);
+  transition:
+    opacity 150ms ease-in-out,
+    transform 150ms ease-in-out;
+}
+.avatar-group:not([data-open]) > [data-over] > .avatar-group-name {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.card-stack {
+  position: relative;
+  flex: none;
+}
+.card-stack > * {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-menu);
+  transform: translate(calc(var(--k) * 5px), calc(var(--a) * 3px)) rotate(calc(var(--k) * 3deg));
+  transform-origin: 50% 120%;
+  transition: transform 400ms var(--spring);
+}
+.card-stack:is(:hover, :focus-within) > * {
+  transform: translate(calc(var(--k) * 94%), calc(var(--a) * 12px - 6px)) rotate(calc(var(--k) * 6deg));
+  transition: transform 250ms var(--ease) calc(var(--a) * 40ms);
+}
+
+/* LearnMore: an onward link. On hover the chevron grows a stem into an arrow and steps right, and a line draws under
+   the words. */
+.learn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 4px;
+  color: var(--ink);
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+}
+.learn-text {
+  background: linear-gradient(currentColor, currentColor) 0 100% / 0 1px no-repeat;
+  transition: background-size 250ms var(--ease);
+}
+.learn:is(:hover, :focus-visible) .learn-text {
+  background-size: 100% 1px;
+}
+.learn-arrow {
+  flex: none;
+  overflow: visible;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.learn-stem {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  opacity: 0;
+  transition:
+    stroke-dashoffset 250ms var(--ease),
+    opacity 80ms ease-in-out;
+}
+.learn-head {
+  transition: transform 250ms var(--ease);
+}
+.learn:is(:hover, :focus-visible) .learn-stem {
+  stroke-dashoffset: 0;
+  opacity: 1;
+}
+.learn:is(:hover, :focus-visible) .learn-head {
+  transform: translateX(3.5px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none !important;
+  }
+  :is(.number-pop-char, .text-swap-now, .text-reveal > *, .goo-action, .goo-drops > span, .card-stack > *) {
+    animation-delay: 0s !important;
+    transition-delay: 0s !important;
+  }
+}

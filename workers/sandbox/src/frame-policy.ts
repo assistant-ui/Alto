@@ -1,7 +1,7 @@
-// Which pages may frame an app, and on which origin it runs there. There are no trusted shells (AUI-856): appOS,
+// Which pages may frame an app, and on which origin it runs there. There are no trusted shells (AUI-856): Alto,
 // nomOS, any https site (or http on localhost or 127.0.0.1, for dev) and other apps' pages all get the same protocol
 // (boot.ts), for their own copy of the app. The one rule: an app runs on labelIn(its id, the origin of the page right
-// around its frame) (workers/dashboard/src/lib/swbn/identity.ts), or labelInSalted(id, that origin, salt) when the page brings a secret
+// around its frame) (packages/app-bundle/src/swbn/identity.ts), or labelInSalted(id, that origin, salt) when the page brings a secret
 // salt. Either way the origin is bound to the page, as the browser names it (event.origin), so a page can only open,
 // load, update or erase its own copy, and two pages, same-site ones included (two localhost ports, or a
 // site's subdomains), never share one. A page that is itself an app has such a label, so a chain of apps is folded in
@@ -33,15 +33,15 @@ export function frameParent(origin: string, parentIsTop: boolean): FrameParent {
     url = undefined;
   }
   // An origin as the browser writes it: scheme, host and port, nothing else ("null" for an opaque one isn't).
-  if (!url || url.origin !== origin) return { refused: "This frame's parent has no origin appOS can name.", origin };
+  if (!url || url.origin !== origin) return { refused: "Alto apps can't run in a page with no origin (a file, a data: URL or a sandboxed frame).", origin };
   const host = url.hostname.toLowerCase();
   // An app's page is on an app's label; any other name under an app suffix (a developer's foo.localhost) is a site.
   const isApp = isAppLabel(originLabel(host));
   const site = url.protocol === "https:" || (url.protocol === "http:" && LOCAL_HTTP_HOSTS.includes(host));
   if (!isApp && !site) {
-    return { refused: `${origin} can't embed appOS apps: the page around the app must be an https page (or http on localhost or 127.0.0.1), or an appOS app.`, origin };
+    return { refused: `${origin} can't embed Alto apps: the page around the app must be an https page (or http on localhost or 127.0.0.1), or an Alto app.`, origin };
   }
-  // The rule: an app as the top page frames no apps. appOS and the sites that embed apps put an app's pages in a frame;
+  // The rule: an app as the top page frames no apps. Alto and the sites that embed apps put an app's pages in a frame;
   // at the top (someone opened its address), the page runs without them (inject.ts), and hosts nothing.
   if (parentIsTop && isApp) return { refused: "An app's page can't embed apps as the top page.", origin };
   return { origin };

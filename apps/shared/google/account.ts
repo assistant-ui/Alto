@@ -2,13 +2,13 @@
 // Calendar: calendar.readonly). Each app names its OAuth client definition, API and words (GoogleApp); the rest is
 // this one code.
 //
-// The sign-in is the host's (appOS host-owned sign-in): the page asks liveWorker.oauth(app.client) where it stands and
+// The sign-in is the host's (Alto host-owned sign-in): the page asks liveWorker.oauth(app.client) where it stands and
 // signs in from there; Google sends the code to the host's /dbcr/<app DID>/callback, and the file's runtime redeems it,
-// keeps the tokens sealed in the file, and refreshes them. Here, env.appos.oauth(app.client).token() is all there is:
+// keeps the tokens sealed in the file, and refreshes them. Here, env.alto.oauth(app.client).token() is all there is:
 // a fresh access token, or none while the file isn't signed in. The client is the publisher's (its secrets
-// GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, `appos secrets`) or the one the file's owner gave the host; no id is
+// GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, `alto secrets`) or the one the file's owner gave the host; no id is
 // in the code.
-import type { OAuthClient } from "@assistant-ui/appos";
+import type { OAuthClient } from "@alto-os/sdk";
 
 /** What an app reads of Google, and how it says it. */
 export interface GoogleApp {
@@ -35,10 +35,9 @@ export class GoogleError extends Error {
   }
 }
 
-/** What the account reads of env.appos. */
+/** What the account reads of env.alto. */
 export type OAuthHost = { oauth?(client: OAuthClient): { token(): Promise<string | undefined> } };
 
-// Plain fields, no parameter properties: Node runs this file as it is (account.test.ts).
 export class GoogleAccount {
   private readonly app: GoogleApp;
   private readonly host: OAuthHost | undefined;

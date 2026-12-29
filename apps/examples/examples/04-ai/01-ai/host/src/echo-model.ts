@@ -1,8 +1,8 @@
 // A stand-in language model that runs in the page: it streams the last thing the user said back, word by word, and
-// reports token usage the way a real model does. The host serves the "ai" capability with it so the example runs
+// reports token usage the way a real model does. The site serves the "ai" capability with it so the example runs
 // without an API key; a real site sends calls to its backend with aiGateway (the "AI through your backend" example).
 import type { LanguageModelV4Prompt } from "@ai-sdk/provider";
-import type { AiService, AiStreamPart } from "@assistant-ui/appos-host";
+import type { AiService, AiStreamPart } from "@alto-os/shell";
 
 const tokens = (text: string) => Math.ceil(text.length / 4);
 

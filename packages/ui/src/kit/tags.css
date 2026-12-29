@@ -1,0 +1,119 @@
+/* The tags of a thing. A tag's cross lies over the end of its name, which fades out under it. */
+.tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 18px;
+}
+.tag-pill,
+.tag-new {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  height: 28px;
+  padding: 0 11px 0 10px;
+  border-radius: 999px;
+}
+.tag-pill {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  color: var(--ink);
+  transition: opacity 200ms ease-out, scale 250ms var(--ease);
+}
+@starting-style {
+  .tag-pill {
+    opacity: 0;
+    scale: 0.9;
+  }
+}
+.tag-pill > i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-inline: 1.5px;
+  border-radius: 999px;
+  background: var(--color);
+  transition: scale 150ms var(--ease);
+}
+.tag-pill > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Pointed at, its dot is what takes it off. */
+.tag-pill > button {
+  position: absolute;
+  inset: 0 auto 0 0;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  padding-inline-start: 2px;
+  border-radius: 999px;
+  color: var(--ink-2);
+  opacity: 0;
+  scale: 0.6;
+  transition: opacity 120ms ease-out, scale 150ms var(--ease);
+}
+.tag-pill:dir(rtl) > button {
+  inset: 0 0 0 auto;
+}
+.tag-pill > button:is(:hover, :focus-visible) {
+  color: var(--ink);
+}
+.tag-pill:is(:hover, :focus-within) > button {
+  opacity: 1;
+  scale: 1;
+}
+.tag-pill:has(> button):is(:hover, :focus-within) > i {
+  scale: 0;
+}
+/* No pointer to show it: it has its own room. */
+@media (hover: none) {
+  .tag-pill:has(> button) {
+    padding-inline-end: 4px;
+  }
+  .tag-pill > button,
+  .tag-pill:dir(rtl) > button {
+    position: static;
+    width: 20px;
+    height: 28px;
+    margin-inline-start: -4px;
+    padding: 0;
+    opacity: 1;
+    scale: 1;
+  }
+  .tag-pill:has(> button):is(:hover, :focus-within) > i {
+    scale: 1;
+  }
+}
+.tag-new {
+  gap: 4px;
+  padding: 0 11px 0 8px;
+  color: var(--ink-2);
+  cursor: text;
+  transition: background-color 80ms ease-out;
+}
+.tag-new:is(:hover, :focus-within) {
+  background: var(--hover);
+}
+.tag-new > input {
+  field-sizing: content;
+  width: 4ch;
+  min-width: 26px;
+  max-width: 180px;
+  color: var(--ink);
+}
+@supports (field-sizing: content) {
+  .tag-new > input {
+    width: auto;
+  }
+}
+.tag-new > input::placeholder {
+  color: var(--ink-2);
+  opacity: 1;
+}

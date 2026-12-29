@@ -1,5 +1,5 @@
 // Handles: what one is, which are reserved, and the one an email suggests. Pure;
-// the cloud's Directory (workers/cloud/handles.ts) and the shell (a file's address, src/pages/PathOpen.tsx) share it.
+// the cloud's Directory (workers/cloud/identity/accounts/handles.ts) and the shell (a file's address, src/pages/path-open.tsx) share it.
 
 export const HANDLE_RE = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])$/;
 
@@ -8,7 +8,7 @@ export const RESERVED = new Set(
   (
     "a f s u api app apps accounts account settings dev share shared canvas assets fonts icons voice files file folders " +
     "trash home docs store admin root system appos assistant-ui login logout signin signout sign-in sign-out auth oauth help about " +
-    "new open me you everyone support security static public www mail null undefined favicon manifest sw boot cloud mint dbcr explore"
+    "new open me you everyone support security static public www mail null undefined favicon manifest sw boot cloud mint dbcr explore agents privacy terms legal library chat desktop mac dbat agentbase whats-new"
   ).split(" "),
 );
 
@@ -26,7 +26,7 @@ export class HandleError extends Error {
 export function cleanHandle(raw: unknown): string {
   const h = typeof raw === "string" ? raw.trim().replace(/^@/, "").toLowerCase() : "";
   if (!HANDLE_RE.test(h) || h.includes("--")) {
-    throw new HandleError("A handle is 2 to 32 letters, digits or dashes, and starts and ends with a letter or digit.", "bad-handle");
+    throw new HandleError("A handle is 2 to 32 letters (a to z), digits or single dashes, and starts and ends with a letter or digit.", "bad-handle");
   }
   if (RESERVED.has(h)) throw new HandleError(`"${h}" is reserved.`, "reserved", 409);
   return h;

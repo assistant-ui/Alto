@@ -1,24 +1,52 @@
-# appOS
+# Alto
 
-appOS is a home screen on the web. It runs signed app bundles, each on its own sandboxed origin. An app can have a backend that runs in appOS's cloud.
+Alto is a desktop in your browser, for web apps that are files. An app is one file, a web bundle (`.wbn`), with its page and its backend inside. Send it to somebody and it opens in a sandbox, with nothing to install. What you make in an app is a file as well, with its own data, its own small server and its own list of people who can use it.
+
+**[Open Alto](https://alto-os.com)**. If you’re asked, choose **Continue as guest**. You don’t need an account to try it.
+
+Alto is a [developer preview](https://alto-os.com/docs/developer-preview): things will break and change, so start with a small project. An account is free for now, and signing in includes joining Alto’s Discord.
+
+- **Try it.** [Make a board](https://alto-os.com/docs/first-board), then [sign in to keep it and share it](https://alto-os.com/docs/sign-in).
+- **Make an app.** [Start in the browser](https://alto-os.com/docs/build-in-alto) or [build a Vite app from an empty folder](https://alto-os.com/docs/local-development). You don’t need this repository for either.
+- **Embed an app.** [Put a counter on a website](https://alto-os.com/docs/embed-an-app) using React or plain JavaScript.
+- **Read more.** [User guides](https://alto-os.com/docs) · [How apps and files fit together](https://alto-os.com/docs/web-apps-as-files) · [API reference](https://alto-os.com/docs/app-sdk)
+
+**Your own server.** Signed out, your files stay in your browser. Signed in, they’re kept in Alto’s cloud, or on a server you run with [altod](packages/altod/README.md). altod is for one person for now, [without sharing, live sockets or notifications](packages/altod/README.md#what-it-doesnt-do-yet).
+
+**AI** is optional. It runs on [your own key from an AI provider](https://alto-os.com/docs/ai-and-voice#add-your-first-key), who bills you for it.
+
+## Run Alto from this repository
+
+You need Node.js 26 and pnpm. In a clone of this repository, run the following.
 
 ```sh
 pnpm install
-pnpm dev        # appOS on :10031
-pnpm sandbox    # the app sandbox on :10032, <key>.localhost:10032 per app
+pnpm dev
 ```
 
-Make an app with `pnpm app:new <name>`, run it with `pnpm app dev <name>`, ship it with `pnpm app publish <name>`.
+Open [Alto](http://localhost:10031) or [the docs](http://localhost:10031/docs). To open apps, also run `pnpm sandbox` in a second terminal. It serves the sandbox on port 10032.
 
-```
-apps/       the App Store's apps
-packages/   the libraries: appos-client (@assistant-ui/appos), appos-host (@assistant-ui/appos-host), appos-cli,
-            appos-land (pnpm land, the Board's too), appos-statewire, appos-ui, atif, atif-ui and host-kit (the Node
-            host kit nomOS vendors)
-workers/    the Cloudflare Workers: dashboard (appos, the page and its API), cloud (appos-cloud),
-            sandbox (appos-sandbox, the apps' origins) and app-os (a redirect to appos)
-scripts/    the repo's tooling: the appos signing CLI, app tooling, deploys
+Signing in to a local Alto works for the team only for now. Signed out, you can add Canvas and Stickies from Explore. Their data stays in this browser.
+
+### Run one app
+
+For an app under [`apps/`](apps), substitute its directory name.
+
+```sh
+pnpm app:stub draw    # Page and backend with a local stand-in for Alto
+pnpm app dev clock    # Page alone
 ```
 
-Most apps and packages say more in their own README; the rest in the comments at the top of their code. Example apps and the docs for app authors are
-apps/examples, the gallery app in appOS's App Store (https://appos.assistant-ui.workers.dev/a/did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples).
+### Add an app to this repository
+
+This is for the team, as the app is published under Alto’s name. To publish an app of your own, [use Alto itself](https://alto-os.com/docs/publish-an-app). Sign in with `node apps/mint/cli/mint.ts login`, then run `pnpm app:new <name>`. Mint creates and holds the app’s signing key. Once the app is on main, `pnpm app publish <name> --first` releases it.
+
+### Work on the docs and packages
+
+The [guides](apps/examples/gallery/docs) and [reference](apps/examples/gallery/api) feed the website and the Alto examples app. [How to edit and check the docs](apps/examples/README.md#edit-the-docs).
+
+Workspace apps import [`@alto-os/sdk`](packages/sdk) and [`@alto-os/shell`](packages/shell) from source. Use `pnpm client:build` and `pnpm shell:build` for the compiled packages. The [npm workflow](.github/workflows/npm-publish.yml) publishes new 0.0.x patch versions from main. The [downloadable projects](apps/examples/gallery/published.ts) track published versions separately.
+
+## Report a problem
+
+[Open an issue](https://github.com/assistant-ui/alto/issues). For a security problem, follow [SECURITY.md](SECURITY.md) instead.

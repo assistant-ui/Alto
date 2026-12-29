@@ -2,6 +2,50 @@
 /* Light unless the theme button says dark (dark.css). */
 :root {
   color-scheme: light;
+  /* Selected text, as the shell has it (../src/tailwind.css --selection): a wash of blue, so the text under it keeps its colour. */
+  --selection: color-mix(in oklab, oklch(62.3% 0.214 259.815) 18%, transparent);
+}
+::selection {
+  background: var(--selection);
+}
+/* The page scrolls as a document, with a bar's room always, so a shorter tab doesn't shift it sideways. */
+html {
+  font-family: var(--font-sans);
+  overscroll-behavior: none;
+  scroll-behavior: smooth;
+  overflow-y: scroll;
+}
+/* Every scrollbar: a thin pill in the line colour on no track. */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+  background: transparent;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+/* Hidden until the area is hovered, so a long list doesn't always show a bar. */
+::-webkit-scrollbar-thumb {
+  border: 1px solid transparent;
+  border-radius: 9999px;
+  background-clip: padding-box;
+  background-color: transparent;
+}
+:hover::-webkit-scrollbar-thumb {
+  background-color: var(--line-strong);
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in oklab, var(--ink) 25%, transparent);
+}
+::-webkit-scrollbar-button {
+  display: none;
+}
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+  }
 }
 body {
   background: var(--ground);
@@ -12,10 +56,24 @@ body {
   min-height: 100dvh;
 }
 main {
+  display: flex;
   flex: 1;
+  flex-direction: column;
 }
 .hs-footer-note {
   white-space: nowrap;
+}
+.hs-footer-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-16);
+}
+/* The privacy policy and the terms, in the page (legal.ts): one column to read. */
+.ex-legal {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
 }
 .hs-footer-note a {
   color: inherit;
@@ -88,8 +146,9 @@ main {
   }
 }
 
-/* The directory (Apps.tsx), in the design system's Explore layout: a head with search, then sections of catalog rows. */
+/* The directory (apps.tsx), in the design system's Explore layout: a head with search, then sections of catalog rows. */
 .ex-explore {
+  --ex-pad: var(--space-24);
   box-sizing: border-box;
   container-type: inline-size;
   display: flex;
@@ -101,154 +160,701 @@ main {
   padding: var(--space-48) var(--space-24) 96px;
   color: var(--ink);
 }
+/* The docs, when their code didn't load. */
+.ex-failed {
+  align-items: start;
+  gap: var(--space-16);
+}
+.ex-failed p {
+  margin: 0;
+}
+.ex-failed a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+/* The title and what it is, and at the row's end the shell's search. */
 .ex-explore-head {
   display: flex;
-  align-items: flex-start;
+  align-items: end;
   justify-content: space-between;
-  gap: var(--space-24);
+  gap: var(--space-16);
 }
 .ex-explore-intro {
   display: flex;
   flex-direction: column;
-  flex: 1;
   gap: var(--space-4);
   min-width: 0;
 }
+/* Under the apps: the list as data, a quiet link by its file's name. */
+.ex-catalog {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 16px;
+}
+.ex-catalog > a {
+  color: var(--ink-muted);
+  text-decoration: none;
+}
+.ex-catalog > a:is(:hover, :focus-visible) {
+  color: var(--ink);
+  text-decoration: underline;
+}
+/* The title and the line under it are set as the shell's Agents page has them (src/pages/agents.tsx). */
 .ex-explore h1 {
   margin: 0;
-  font-size: 24px;
-  line-height: 32px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
+  font-size: 22px;
+  line-height: 1.5;
+  font-weight: 450;
+  letter-spacing: -0.02em;
 }
 .ex-explore-intro p {
   margin: 0;
   color: var(--ink-muted);
-  font-size: 14px;
-  line-height: 20px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+/* The apps under their headings, and the docs, a shelf a category. */
+.ex-explore-shelves {
+  /* Clear of the bar over the page, for the card that leads here. */
+  scroll-margin-top: 80px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-32);
 }
 .ex-explore-section {
   display: flex;
   flex-direction: column;
   gap: var(--space-12);
 }
-.ex-explore h2 {
+.ex-explore-section > h2 {
   margin: 0;
   font-size: 14px;
   line-height: 20px;
   font-weight: 500;
 }
-.ex-explore-sechead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-16);
-  min-height: 28px;
-}
-.ex-explore-arrows {
-  display: flex;
-  gap: var(--space-4);
-}
-.ex-explore-arrows .hs-iconbtn:disabled {
-  background: none;
-  color: var(--ink-disabled);
-  cursor: default;
-}
-/* A carousel of rows: three down, two columns a view, a view a swipe. Columns fill top to bottom. */
-.ex-catalog-rows {
+/* Apps under a heading (apps.tsx), in rows as the kit's list row is (packages/ui/src/kit/list-row.css), two across where there is room. */
+.ex-rows {
   display: grid;
-  grid-template-rows: repeat(3, auto);
-  grid-auto-flow: column;
-  grid-auto-columns: calc((100% - var(--space-32)) / 2);
-  gap: var(--space-4) var(--space-32);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-8) var(--space-32);
   margin: 0;
   padding: 0;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scroll-snap-type: x mandatory;
-  scrollbar-width: none;
   list-style: none;
 }
-.ex-catalog-rows::-webkit-scrollbar {
-  display: none;
+/* The row's own button is under its text and icon, over its whole width; the one at its end is above it. */
+.ex-row {
+  position: relative;
+  min-width: 0;
 }
-.ex-catalog-row:nth-child(6n + 1) {
-  scroll-snap-align: start;
+.ex-row-open {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  outline: none;
+  background: none;
+  cursor: pointer;
 }
-.ex-catalog-row {
+.ex-row .hs-row {
+  position: relative;
+  gap: var(--space-12);
+  min-height: 56px;
+  pointer-events: none;
+}
+/* An app's icon has its own shape: no frame around it. */
+.ex-row .hs-row-media {
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.ex-row .hs-iconbtn {
+  pointer-events: auto;
+}
+/* An app that isn't in everyone's list: a dot after its name, that says so under the pointer. */
+.ex-row .hs-row-title:has(.ex-dev) {
+  overflow: visible;
+}
+.ex-dev {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.ex-dev > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Its box is larger than it looks, to point at. */
+.ex-dev > i {
+  position: relative;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background: radial-gradient(circle, #f0a800 3px, transparent 3.5px);
+  cursor: pointer;
+  pointer-events: auto;
+}
+.ex-act {
+  position: relative;
+  display: flex;
+  flex: none;
+}
+/* What a row's button or its dot is, over it. */
+:is(.ex-dev, .ex-act) .hs-tooltip {
+  position: absolute;
+  z-index: 1;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  translate: -50%;
+  font-style: normal;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 120ms;
+}
+/* A button's comes as Alto's own do: once the pointer has rested on it, or at once from the keyboard; none while its menu is open or it waits. Touch has none. */
+.ex-act .hs-tooltip {
+  scale: 0.96;
+  transition: opacity 150ms ease-out, scale 150ms ease-out, visibility 0s 150ms;
+}
+.ex-act .hs-iconbtn:focus-visible:not(:disabled, [aria-expanded="true"]) + .hs-tooltip,
+.ex-dev > i:hover .hs-tooltip {
+  opacity: 1;
+  visibility: visible;
+  scale: none;
+  transition-delay: 0s;
+}
+@media (hover: hover) {
+  .ex-act .hs-iconbtn:hover:not(:disabled, [aria-expanded="true"]) + .hs-tooltip {
+    opacity: 1;
+    visibility: visible;
+    scale: none;
+    transition-delay: 400ms;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ex-act .hs-tooltip {
+    scale: none;
+    transition: none;
+  }
+}
+/* Focus is the hover look, as everywhere in the design system. */
+.ex-row-open:is(:hover, :focus-visible, [aria-expanded="true"]) + .hs-row .hs-row-title {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@container (max-width: 640px) {
+  .ex-rows {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.ex-appicon {
+  display: block;
+  flex: none;
+}
+/* An app with no drawing of its own: its first letter. */
+.ex-appicon-letter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 25%;
+  background: var(--surface-sunken);
+  color: var(--ink-muted);
+  font-weight: 500;
+  line-height: 1;
+}
+@media (max-width: 360px) {
+  .ex-explore {
+    --ex-pad: var(--space-16);
+    padding-inline: var(--space-16);
+  }
+  /* The tabs closer together too: with their longest words (Spanish, French) the search button after them still fits. */
+  .ex-explore .hs-tab {
+    padding: 0 var(--space-12);
+  }
+}
+
+/* The bar stays at the top, whole, as the page scrolls under it: on the page's ground. */
+.hs-navbar-sticky {
+  background: var(--ground);
+}
+/* Search (explore.tsx): beside the results, what the one picked is (search-preview.tsx). What runs past the side fades out. */
+.ex-found {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+  box-sizing: border-box;
+  height: 100%;
+  padding: var(--space-24);
+}
+.ex-found-head {
   display: flex;
   align-items: center;
   gap: var(--space-12);
-  min-width: 0;
-  padding: var(--space-6) 0;
 }
-.ex-catalog-tile {
+.ex-found-id {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.ex-found h3 {
+  margin: 0;
+  font-size: 17px;
+  line-height: 24px;
+  font-weight: 500;
+}
+.ex-found-meta {
+  color: var(--ink-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+.ex-found-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 64px), transparent);
+  mask-image: linear-gradient(#000 calc(100% - 64px), transparent);
+}
+.ex-found-body.ex-prose {
+  padding: 0;
+  color: var(--ink-secondary);
+  font-size: 14px;
+  line-height: 22px;
+}
+/* The face and the name in the bar, the name at the page's heaviest weight (500). */
+.hs-navbar-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  font-weight: 500;
+}
+.hs-navbar-brand svg {
+  flex: none;
+}
+
+/* A dialog in the design system's look: an app's sheet (.ex-sheet). */
+.ex-details {
+  box-sizing: border-box;
+  width: calc(100% - var(--space-32));
+  max-width: 560px;
+  max-height: calc(100dvh - var(--space-32));
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 0;
+  border-radius: var(--radius-2xl, 32px);
+  outline: none;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-palette);
+}
+.ex-details[open] {
+  animation: hs-searchdlg-pop var(--duration-fast, 250ms) var(--ease-smooth-out, ease) both;
+}
+.ex-details::backdrop {
+  background: var(--scrim);
+}
+/* The page behind stays put while a dialog, the search or the phone's menu is open, and keeps the scrollbar's room
+   (--scrollbar, main.tsx), so nothing shifts sideways. The design system holds the body still for the last two; here
+   the document is what scrolls, and a body that clips would take the bar off the top. */
+html:has(.ex-details[open], .hs-searchdlg, .hs-navbar[data-open]) {
+  overflow: hidden;
+  padding-right: var(--scrollbar, 0px);
+}
+body {
+  overflow: visible !important;
+}
+/* An app's details (app-details.tsx), in its sheet: its icon, name and button, what it is for, a
+   picture of it, then one fact a row. */
+.ex-app {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-24);
+  padding: var(--space-24);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 20px;
+}
+.ex-app-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-12);
+}
+.ex-app-head .hs-btn {
+  padding-inline-end: var(--space-12);
+}
+/* In the button's place, for an app that can't be added yet. */
+.ex-app-soon {
+  padding: var(--space-4) var(--space-10, 10px);
+  border-radius: var(--radius-full);
+  background: var(--fill);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 20px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.ex-app h2 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.ex-app p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.ex-app-head p {
+  color: var(--ink-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+/* Its box is the picture's shape before the picture loads, so nothing below it moves. */
+.ex-details-preview {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 8 / 5;
+  border-radius: var(--radius-lg, 12px);
+  background: var(--surface-sunken, var(--line));
+  object-fit: cover;
+  object-position: top;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.ex-app h3 {
+  margin: 0 0 var(--space-4);
+  color: var(--ink-muted);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+}
+.ex-app dl {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+/* One fact a row, a hairline between rows; a long value wraps beside its label. */
+.ex-app dl > div {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: var(--space-16);
+  padding: var(--space-10, 10px) 0;
+  border-top: 1px solid var(--line);
+}
+.ex-app dt {
+  color: var(--ink-muted);
+}
+.ex-app dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.ex-app dd a {
+  color: inherit;
+  text-underline-offset: 3px;
+}
+/* A tool a row: its name over what it does. */
+.ex-app-tools {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ex-app-tools li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-10, 10px) 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.ex-app-tools span {
+  color: var(--ink-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+/* An app's sheet: the dialog along the right edge, which slides in and out over the scrim. */
+.ex-sheet {
+  inset: 0 0 0 auto;
+  width: min(416px, 100% - var(--space-48));
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) 0;
+  border-radius: 0;
+  transform: translateX(100%);
+  transition: transform var(--duration-fast, 250ms) var(--ease-smooth-out, ease), overlay var(--duration-fast, 250ms) allow-discrete, display var(--duration-fast, 250ms) allow-discrete;
+}
+.ex-sheet::backdrop {
+  opacity: 0;
+  transition: opacity var(--duration-fast, 250ms) ease, overlay var(--duration-fast, 250ms) allow-discrete, display var(--duration-fast, 250ms) allow-discrete;
+}
+.ex-sheet[open] {
+  transform: none;
+  animation: none;
+}
+.ex-sheet[open]::backdrop {
+  opacity: 1;
+}
+@starting-style {
+  .ex-sheet[open] {
+    transform: translateX(100%);
+  }
+  .ex-sheet[open]::backdrop {
+    opacity: 0;
+  }
+}
+.ex-sheet-bar {
+  display: flex;
+  justify-content: flex-end;
+  padding: var(--space-8) var(--space-8) 0;
+}
+.ex-sheet .ex-app {
+  padding-top: var(--space-8);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ex-sheet,
+  .ex-sheet::backdrop {
+    transition: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ex-details[open] {
+    animation: none;
+  }
+}
+
+/* What an address's #part goes to (doc-list.ts toHeading) stops under the bar over the page: the shell's header, or the landing page's own (ds NavBar). */
+:is(.ex-explore, .ex-doc) [id] {
+  scroll-margin-top: calc(var(--header-h, 60px) + var(--space-12));
+}
+
+.ex-doc-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 40px;
-  height: 40px;
+  width: 36px;
+  height: 36px;
   border-radius: var(--radius-md);
-  background: var(--fill);
+  background: var(--surface);
   color: var(--ink-secondary);
-  font-size: 16px;
-  font-weight: 500;
-  object-fit: cover;
-}
-.ex-catalog-text {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-width: 0;
-}
-.ex-catalog-name {
-  overflow: hidden;
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ex-catalog-desc {
-  overflow: hidden;
-  color: var(--ink-muted);
-  font-size: 13px;
-  line-height: 18px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-@container (max-width: 640px) {
-  .ex-explore-head {
-    flex-direction: column;
-    gap: var(--space-12);
-  }
-  .ex-catalog-rows {
-    grid-auto-columns: 100%;
-  }
-  .ex-catalog-row:nth-child(3n + 1) {
-    scroll-snap-align: start;
-  }
-}
-@media (max-width: 360px) {
-  .ex-explore {
-    padding-inline: var(--space-16);
-  }
 }
 
-/* An app's icon beside its name in the bar's search. */
-.ex-search-icon {
-  width: 20px;
-  height: 20px;
-  border-radius: var(--radius-xs, 4px);
+/* A guide's words: a readable column, code in blocks that scroll sideways, and its diagram in the page's colours. */
+.ex-prose {
+  padding: var(--space-32) var(--space-32) var(--space-48);
+  font-size: 15px;
+  line-height: 24px;
+  overflow-wrap: break-word;
 }
-/* While a mouse drags the carousel it follows the pointer: no snap, and no text selection. */
-.ex-catalog-rows[data-dragging] {
-  scroll-snap-type: none;
-  cursor: grabbing;
-  user-select: none;
-}
-/* The name in the bar, at the page's heaviest weight (500). */
-.hs-navbar-brand {
+.ex-prose h1 {
+  margin: 0 0 var(--space-16);
+  font-size: 24px;
+  line-height: 32px;
   font-weight: 500;
+  letter-spacing: -0.01em;
+}
+.ex-prose h2 {
+  margin: var(--space-32) 0 var(--space-8);
+  font-size: 17px;
+  line-height: 24px;
+  font-weight: 500;
+}
+.ex-prose p,
+.ex-prose ul,
+.ex-prose ol {
+  margin: 0 0 var(--space-16);
+}
+.ex-prose ul,
+.ex-prose ol {
+  padding-inline-start: var(--space-24);
+}
+.ex-prose li + li {
+  margin-top: var(--space-4);
+}
+.ex-prose strong {
+  font-weight: 500;
+}
+.ex-prose a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ex-prose code {
+  padding: 1px var(--space-4);
+  border-radius: 6px;
+  background: var(--fill);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+}
+.ex-prose pre {
+  margin: 0 0 var(--space-16);
+  padding: var(--space-12) var(--space-16);
+  overflow-x: auto;
+  border-radius: var(--radius-md);
+  background: var(--fill);
+  line-height: 20px;
+}
+.ex-prose pre code {
+  padding: 0;
+  background: none;
+}
+/* A reference page's tables and asides: hairlines, no fills; a wide table scrolls in place. */
+.ex-prose table {
+  display: block;
+  width: 100%;
+  margin: 0 0 var(--space-16);
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 14px;
+  line-height: 20px;
+}
+.ex-prose th,
+.ex-prose td {
+  padding: var(--space-8) var(--space-12) var(--space-8) 0;
+  border-bottom: 1px solid var(--line-strong);
+  text-align: start;
+  vertical-align: top;
+}
+.ex-prose th {
+  color: var(--ink-muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.ex-prose blockquote {
+  margin: 0 0 var(--space-16);
+  padding-inline-start: var(--space-16);
+  border-inline-start: 2px solid var(--line-strong);
+  color: var(--ink-secondary);
+}
+.ex-prose h3 {
+  margin: var(--space-24) 0 var(--space-8);
+  font-size: 15px;
+  line-height: 24px;
+  font-weight: 500;
+}
+/* A guide's diagram: the gallery's (apps/examples/gallery/diagram.css), drawn in this page's colours. */
+.ex-prose :is(.diagram, .wbn-sample, .wbn-pending, .doc-tour, .doc-source) {
+  --fg: var(--ink);
+  --muted: var(--ink-muted);
+  --bg: var(--surface);
+  --border: var(--line);
+}
+@media (max-width: 480px) {
+  .ex-prose {
+    padding: var(--space-24) var(--space-20, 20px) var(--space-32);
+  }
+}
+/* Alto for Mac (alto-for-mac.tsx): its icon, name and words, the download, and its window under them. */
+.mac {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: var(--space-48) var(--space-32);
+  text-align: center;
+  font-size: 15px;
+  line-height: 24px;
+}
+.mac p {
+  margin: 0;
+}
+.mac-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 480px;
+}
+.mac-icon {
+  width: 88px;
+  height: 88px;
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px #0000000f, 0 2px 4px #0000000a, 0 8px 24px #00000014;
+}
+.mac-head h1 {
+  margin: var(--space-24) 0 var(--space-8);
+  font-size: 32px;
+  line-height: 40px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+.mac-head p {
+  color: var(--ink-muted);
+  text-wrap: balance;
+}
+.mac-get {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-12);
+  min-height: 84px;
+  margin: var(--space-32) 0 !important;
+}
+.mac-download {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  height: 48px;
+  padding: 0 28px 0 24px;
+  border-radius: 24px;
+  background: var(--solid);
+  color: var(--on-solid);
+  font-size: 16px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: background-color 150ms ease-in-out;
+}
+.mac-download:hover {
+  background: var(--ink);
+}
+.mac-download:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.mac-needs,
+.mac-note {
+  color: var(--ink-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+.mac-steps {
+  margin: var(--space-12) 0 0;
+  padding-inline-start: var(--space-24);
+  text-align: start;
+}
+.mac-steps li + li {
+  margin-top: var(--space-4);
+}
+.mac-window {
+  display: block;
+  width: 100%;
+  height: auto;
+  filter: drop-shadow(0 0 1px #00000059) drop-shadow(0 16px 32px #00000029);
+}
+[data-theme="dark"] .mac-window {
+  filter: drop-shadow(0 0 1px #ffffff73) drop-shadow(0 16px 32px #00000080);
+}
+.mac-note {
+  max-width: 480px;
+  margin-top: var(--space-32) !important;
+  text-wrap: balance;
+}
+@media (max-width: 760px) {
+  .mac {
+    padding: var(--space-32) var(--space-16);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mac-download {
+    transition: none;
+  }
 }

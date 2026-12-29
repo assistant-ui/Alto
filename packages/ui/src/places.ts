@@ -1,0 +1,125 @@
+/**
+ * Where on the page each history entry was left. Back, Forward and a reload go there again: the browser would, but before
+ * the page is drawn, so no further than what is there by then, and in an element that scrolls not at all. A new entry (a
+ * link, a picker) has no place yet, and starts at its title or the heading it names. Kept for the tab, so also a visit to
+ * another site comes back to it.
+ */
+type Where = {
+  /** Where the places are in sessionStorage. */
+  key: string;
+  /** What is drawn at an address. Between two entries with the same nothing is drawn anew, so the way back goes at once. */
+  page: () => string;
+  /** What scrolls: the page itself, unless given. */
+  scroller?: Element;
+};
+/** One page's places. A second copy of a page, drawn for a picture of it, keeps none, and so has nothing here that could move the one being read. */
+export interface Places {
+  /** Goes to where this entry was left, for a page that is drawn now. False for a new one. */
+  goToPlace(): boolean;
+  /** Notes where the page is, before a jump in it that isn't a click on a link. Returns the state for the entry the jump makes, which saves a write of its own. */
+  leavePlace(): { entry: string };
+  stop(): void;
+}
+
+/** The entry's id: ours, or the key a router (React Router) gave it. */
+const entryHere = () => {
+  const state = history.state as { entry?: string; key?: string } | null;
+  return state?.entry ?? state?.key;
+};
+
+/** Keeps the places from now on, until `stop`. */
+export function keepPlaces({ key, page, scroller }: Where): Places {
+  const box = scroller ?? document.scrollingElement!;
+  const target = scroller ?? window;
+  let places: Record<string, number> = {};
+  let entry = "";
+  /** What the entry's state says it is: nothing for one that came without, until there is a place to remember. */
+  let written: string | undefined;
+  let place: number | undefined;
+  let drawn = "";
+  let soon: ReturnType<typeof setTimeout> | undefined;
+  try {
+    places = JSON.parse(sessionStorage.getItem(key) ?? "{}") as typeof places;
+  } catch {
+    // Storage blocked: the places last as long as the page.
+  }
+
+  function save() {
+    clearTimeout(soon);
+    soon = undefined;
+    // A page left before its text came is too short to have been read anywhere: it keeps the place it had.
+    if (box.scrollHeight - (scroller ? box.clientHeight : innerHeight) + 1 < (place ?? 2)) return;
+    // Beside what a router keeps there. Safari takes 100 writes in 10 seconds, pushState's included, so an entry that is
+    // only passed through gets none, and past those one goes without its place.
+    if (!written) {
+      try {
+        history.replaceState({ ...(history.state as object | null), entry }, "");
+        written = entry;
+      } catch {
+        return;
+      }
+    }
+    places[entry] = box.scrollTop;
+    try {
+      sessionStorage.setItem(key, JSON.stringify(places));
+    } catch {
+      // As above.
+    }
+  }
+
+  function arrive() {
+    // Each entry has its own, and in WebKit one made by a link to a heading doesn't take it over from the one before.
+    history.scrollRestoration = "manual";
+    written = entryHere();
+    entry = written ?? crypto.randomUUID();
+    place = places[entry];
+    drawn = page();
+  }
+
+  function leavePlace() {
+    // Pushed since by the page itself, which no event tells.
+    if (entryHere() !== written) arrive();
+    save();
+    return { entry: crypto.randomUUID() };
+  }
+
+  function goToPlace() {
+    if (entryHere() !== written) arrive();
+    if (place === undefined) return false;
+    box.scrollTo({ top: place, behavior: "instant" });
+    return true;
+  }
+
+  function back() {
+    const known = !!entryHere();
+    const same = page() === drawn;
+    // What is on screen is still the entry that is left. But a link to a heading comes here too, once the page has jumped:
+    // its click noted the place. Nor can one that was left be given its ID any more: it was only passed through.
+    if (written && (known || !same)) save();
+    arrive();
+    if (same) goToPlace();
+  }
+
+  // While it is read, too: what a page in a frame, as in Alto, writes as it goes is lost in Chromium.
+  const scrolled = () => void (soon ??= setTimeout(leavePlace, 100));
+
+  arrive();
+  // Before a router's own, and before hashchange, which draw the page.
+  addEventListener("popstate", back, true);
+  addEventListener("pagehide", leavePlace);
+  // What leads on: a link, a picker.
+  for (const event of ["click", "change"]) document.addEventListener(event, leavePlace, true);
+  target.addEventListener("scroll", scrolled, { passive: true });
+  return {
+    goToPlace,
+    leavePlace,
+    stop() {
+      clearTimeout(soon);
+      history.scrollRestoration = "auto";
+      removeEventListener("popstate", back, true);
+      removeEventListener("pagehide", leavePlace);
+      for (const event of ["click", "change"]) document.removeEventListener(event, leavePlace, true);
+      target.removeEventListener("scroll", scrolled);
+    },
+  };
+}

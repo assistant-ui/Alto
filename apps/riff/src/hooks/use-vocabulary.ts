@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { canWrite } from "alto-ui/live";
 import { DEFAULT_VOCABULARY, VocabularySchema } from "@shared/protocol";
 import { openFile } from "@/engine/store";
 
@@ -38,7 +39,7 @@ export function useVocabulary() {
         if (own.success) {
           keep(own.data);
           if (live) setTerms(own.data);
-        } else await worker.call("setVocabulary", load());
+        } else if (canWrite(worker.roles)) await worker.call("setVocabulary", load());
       })
       .catch((e: unknown) => console.error("[riff] couldn't read the recording's words:", e));
     // Saved in another recording's window: the dialog here starts from that list.

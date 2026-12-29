@@ -1,14 +1,24 @@
-// Riff's LiveWorker (appos.actors.Recording): one recording. Its state (transcript, map, agent runs) is kept as items:
+// Riff's LiveWorker (alto.actors.Recording): one recording. Its state (transcript, map, agent runs) is kept as items:
 // each transcript line by its index, each run by its id, and the rest ("head": the map and settings) as one text, each
 // item cut into parts small enough for a request (a request to the file is at most 1 MB). The page saves only what
-// changed since its last save (src/engine/file-state.ts): a new line, the run that moved, the map when it changed.
+// changed since its last save (shared/file-state.ts): a new line, the run that moved, the map when it changed.
 // A save may take several requests: its batches wait under its version and apply together with the last one, so a
 // reader never sees half of one. A save is made from one revision of the recording and is refused once there is a newer
 // one: another device or editor saved since, and its ops (whole items, line and run lists) would undo that save. The
 // words the transcriber listens for are kept here too.
+//
+// Agents read a recording at the file's address + /mcp, which the manifest declares (alto.mcp) and the platform hands
+// to onMcp() (apps/shared/mcp.ts). Its tools only read: a write would move the revision under an open page, whose next
+// save is then refused and drops its unsaved lines.
+//
+//   Tools   get_map {}                  anyone on the file: the subjects file (SubjectsFileSchema, shared/protocol.ts)
+//           get_transcript { from?, to? }
+//                                       anyone on the file: transcript lines from..to-1, as many as fit in a page
 import { DurableObject } from "cloudflare:workers";
+import { tool } from "statewire/mcp";
+import { mcpTools } from "../../shared/mcp.ts";
 import type { SessionState } from "../shared/protocol.ts";
-import { assemble, diff, type Op, toItems } from "../src/engine/file-state.ts";
+import { assemble, diff, type Op, toItems } from "../shared/file-state.ts";
 
 /** The most text one part carries; the page cuts parts by bytes, well under this. */
 const PART_CHARS = 800_000;
@@ -16,8 +26,10 @@ const MAX_BATCHES = 256;
 const MAX_TERMS = 500;
 /** The most bytes of parts one page() answers. */
 const PAGE_BYTES = 700_000;
+/** The most characters of lines one get_transcript answers, which an agent reads into its context. */
+const TRANSCRIPT_CHARS = 80_000;
 
-type Env = { appos: { identity: { roles: readonly string[] } } };
+type Env = { alto: { identity: { roles: readonly string[] } } };
 
 const isOp = (op: unknown): op is Op => {
   if (typeof op !== "object" || op === null) return false;
@@ -92,7 +104,7 @@ export class Recording extends DurableObject<Env> {
   }
 
   #writer() {
-    const roles = this.env.appos.identity.roles;
+    const roles = this.env.alto.identity.roles;
     if (!roles.includes("owner") && !roles.includes("editor")) throw new Error("Only the recording's owner and editors change it.");
   }
 
@@ -164,5 +176,59 @@ export class Recording extends DurableObject<Env> {
     this.#writer();
     if (!Array.isArray(terms) || terms.length > MAX_TERMS || !terms.every((t) => typeof t === "string" && t.length <= 200)) throw new Error("Not a word list.");
     this.ctx.storage.kv.put("vocabulary", terms);
+  }
+
+  /** An item's text, its parts joined; undefined when the recording has none. */
+  #item(key: string): string | undefined {
+    const rows = this.#sql(`SELECT text FROM items WHERE key = ? ORDER BY part`, key);
+    return rows.length ? rows.map((r) => String(r.text)).join("") : undefined;
+  }
+
+  #mcp?: (request: Request) => Promise<Response>;
+
+  /** The file's MCP server: the platform's /mcp, with who calls. */
+  onMcp(request: Request): Promise<Response> {
+    this.#mcp ??= mcpTools(
+      {
+        name: "riff",
+        instructions: "One Riff recording: a conversation's transcript and its map of subjects. get_map reads the map; get_transcript reads the lines, a page at a time.",
+        tools: {
+          get_map: tool({
+            description: "The map: subjects ({ id, title, summary, status, parentId? }) and the timeline of spans and points (at: seconds from the start), as Riff's subjects file holds them; with rev and lines, the transcript's length.",
+            parameters: { type: "object", properties: {} },
+            annotations: { readOnlyHint: true },
+            execute: () => {
+              const { rev, lines } = this.read();
+              const head = this.#item("head");
+              const subjects = head ? (JSON.parse(head) as Pick<SessionState, "subjectsText">).subjectsText : undefined;
+              return { rev, lines, ...(subjects ? (JSON.parse(subjects) as object) : { subjects: [], timeline: [] }) };
+            },
+          }),
+          get_transcript: tool({
+            description: `Transcript lines from (0 first) up to, not including, to: each { id, start, end, speaker?, text }, in seconds from the start. A page holds what fits in about ${TRANSCRIPT_CHARS.toLocaleString("en-US")} characters; pass its next as from for the rest.`,
+            parameters: { type: "object", properties: { from: { type: "integer", minimum: 0 }, to: { type: "integer", minimum: 0 } } },
+            annotations: { readOnlyHint: true },
+            execute: ({ from = 0, to }) => {
+              const { lines: total } = this.read();
+              const end = Math.min(to ?? total, total);
+              const lines: unknown[] = [];
+              let chars = 0;
+              let i = from;
+              for (; i < end; i++) {
+                const text = this.#item(`line:${i}`);
+                if (text === undefined) continue;
+                chars += text.length;
+                if (lines.length && chars > TRANSCRIPT_CHARS) break;
+                lines.push(JSON.parse(text));
+              }
+              return { lines, total, ...(i < end && { next: i }) };
+            },
+          }),
+        },
+      },
+      this.env,
+      this.ctx.storage.sql,
+    );
+    return this.#mcp(request);
   }
 }

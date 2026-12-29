@@ -6,19 +6,26 @@
   "id": "did:web:appos.assistant-ui.workers.dev:apps:markdown",
   "verificationMethod": [
     {
-      "id": "did:web:appos.assistant-ui.workers.dev:apps:markdown#appos",
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:markdown#alto",
       "type": "Multikey",
       "controller": "did:web:appos.assistant-ui.workers.dev:apps:markdown",
       "publicKeyMultibase": "z6Mkf5RsRyEdr9j4WFbfsUjhDJXw9P5ke6W8WBxgnGyWy1A6"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:markdown#mint",
+      "type": "Multikey",
+      "controller": "did:web:appos.assistant-ui.workers.dev:apps:markdown",
+      "publicKeyMultibase": "z6MkfTh1UE1CvzRD29LUysPRt8UBMdgbU8SLz7NS5GKGE6eu"
     }
   ],
   "assertionMethod": [
-    "did:web:appos.assistant-ui.workers.dev:apps:markdown#appos"
+    "did:web:appos.assistant-ui.workers.dev:apps:markdown#alto",
+    "did:web:appos.assistant-ui.workers.dev:apps:markdown#mint"
   ],
   "service": [
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:markdown#updates",
-      "type": "AppOSUpdates",
+      "type": "AltoUpdates",
       "serviceEndpoint": "https://appos.assistant-ui.workers.dev/apps/markdown/updates.json"
     }
   ]

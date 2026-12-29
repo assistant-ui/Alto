@@ -1,6 +1,6 @@
 {
-  "extends": "../../../packages/appos-cli/tsconfig.json",
-  // It packs with appOS's own packer (workers/dashboard/src/lib/pack.ts), written for the root tsconfig's rules.
+  "extends": "../../../packages/cli/tsconfig.json",
+  // It packs with Alto's own packer (packages/app-bundle/src/pack.ts), written for the root tsconfig's rules.
   "compilerOptions": { "noUncheckedIndexedAccess": false, "noEmit": true, "rootDir": "../../..", "module": "preserve", "moduleResolution": "bundler" },
   "include": ["mint.ts"]
 }

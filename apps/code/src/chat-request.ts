@@ -1,5 +1,5 @@
-// A chat request to the workbench's language model service as an appOS AI call (the AI SDK's LanguageModelV4 call
-// options, which appos-client's aiCall sends the shell), and the call's stream parts and errors back as the
+// A chat request to the workbench's language model service as an Alto AI call (the AI SDK's LanguageModelV4 call
+// options, which @alto-os/sdk's aiCall sends the shell), and the call's stream parts and errors back as the
 // workbench's. The workbench hands its own shapes to the page (patches/embedder-language-model.patch): IChatMessage
 // and IChatResponsePart in Code-OSS's contrib/chat/common/languageModels.ts.
 import type {
@@ -107,17 +107,17 @@ export function fromStreamPart(part: LanguageModelV4StreamPart): ResponsePart | 
 type LanguageModelErrorKind = "NotFound" | "NoPermissions" | "Blocked" | "";
 
 const ERRORS: Record<string, [LanguageModelErrorKind, string?]> = {
-  "not-configured": ["NotFound", "Set up AI in appOS Settings."],
-  denied: ["NoPermissions", "appOS AI isn't allowed for this app."],
-  // In appOS's words, which say when to try again, or what the spend limit is and where to change it.
+  "not-configured": ["NotFound", "Set up AI in Alto Settings."],
+  // In Alto's words, which say where to turn AI on, when to try again, or what the spend limit is and where to change it.
+  denied: ["NoPermissions"],
   "rate-limited": ["Blocked"],
   "over-limit": ["Blocked"],
-  unavailable: ["", "appOS AI isn't available here."],
-  // Outside appOS and outside an embedding site: a tab of its own.
-  "no-shell": ["", "appOS AI isn't available here."],
+  unavailable: ["", "Alto AI isn't available here."],
+  // Outside Alto and outside an embedding site: a tab of its own.
+  "no-shell": ["", "Alto AI isn't available here."],
 };
 
-/** An appOS error code and message as a LanguageModelError: which kind, with a short message. */
+/** An Alto error code and message as a LanguageModelError: which kind, with a short message. */
 export function languageModelError(error: { code: string; message: string }): { kind: LanguageModelErrorKind; message: string } {
   const [kind, message] = ERRORS[error.code] ?? [""];
   return { kind, message: message ?? error.message };

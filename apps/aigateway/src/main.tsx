@@ -1,14 +1,15 @@
-// AI Gateway's page: the person's provider keys (each shown only by its last four), and which apps called through it.
+// AI Gateway's page: the person's provider keys, several each (each shown only by its last four), and which apps called through it.
 // The keys and the counts are the home file's (backend/src/index.ts), over RPC; the page never holds a key after Save.
-// Becoming the person's AI gateway is appOS's choice, in its Settings under Roles: the page only says so. Drawn with
-// appos-ui: quiet, no spinners, nothing moves.
+// Becoming the person's AI gateway is Alto's choice, in its Settings under Roles: the page only says so. Drawn with
+// alto-ui: quiet, no spinners, nothing moves.
 import "./styles.css";
-import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
-import { Button, Input } from "appos-ui";
+import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
+import { AppName } from "alto-ui/app-name";
+import { Button, confirm, Input } from "alto-ui";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import type { SavedKey, Usage } from "../backend/src/index";
-import { PROVIDERS, type Provider } from "../backend/src/providers";
+import { PROVIDERS, standIn, type Provider } from "../shared/providers";
 
 const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
 
@@ -18,33 +19,74 @@ function appLabel(app: string): string {
   return app.length > 32 ? `${app.slice(0, 20)}…${app.slice(-6)}` : app;
 }
 
-function KeyRow({ provider, saved, onChange }: { provider: Provider; saved?: SavedKey; onChange: (work: () => Promise<SavedKey[]>) => Promise<boolean> }) {
+const clock = (t: number) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+/** What becomes of AI calls once one of `provider`'s keys is gone, as the backend's #pick has it. */
+function afterRemoval(provider: Provider, keys: SavedKey[]): string {
+  const { name } = PROVIDERS[provider];
+  const left = keys.filter((k) => k.provider === provider).length - 1;
+  if (left) return `AI calls go to your other ${name} ${left === 1 ? "key" : "keys"}.`;
+  const others = new Set(keys.map((k) => k.provider).filter((p) => p !== provider));
+  const next = standIn(others);
+  if (!next) return "It's your only key. AI calls through AI Gateway stop working until you add one.";
+  const to = PROVIDERS[next];
+  // Until now it was also the first with a key, which takes the calls that name no provider or model.
+  const first = standIn(new Set([...others, provider])) === provider;
+  return `It's your only ${name} key. For apps that ask for ${name}, Alto asks you before ${to.name} answers instead, unless you allowed that app before.${first ? ` Calls that name no provider or model go to ${to.name} at once.` : ""} ${to.name} gets what those apps send, on ${to.model}, and charges you for it.`;
+}
+
+/** A provider's keys, each by its last four, and a field to add one. Calls stay on one until it rests. */
+function ProviderKeys({ provider, keys, onChange }: { provider: Provider; /** Every provider's. */ keys: SavedKey[]; onChange: (work: () => Promise<SavedKey[]>) => Promise<boolean> }) {
   const [draft, setDraft] = useState("");
   const { name, placeholder } = PROVIDERS[provider];
+  const saved = keys.filter((k) => k.provider === provider);
   const save = (e: FormEvent) => {
     e.preventDefault();
     const key = draft.trim();
     if (key) void onChange(() => worker!.call<SavedKey[]>("setKey", provider, key)).then((ok) => ok && setDraft(""));
   };
   return (
-    <form aria-label={`${name} key`} className="flex items-center gap-2 border-b py-2.5" onSubmit={save}>
-      <span className="w-24 shrink-0">{name}</span>
-      {saved ? (
-        <>
-          <code className="flex-1 text-meta text-muted-foreground">{saved.hint}</code>
-          <Button type="button" variant="ghost" size="sm" onClick={() => void onChange(() => worker!.call<SavedKey[]>("removeKey", provider))}>
+    <div className="border-b py-1.5">
+      {saved.map((k, i) => (
+        <div key={k.id} className="flex items-center gap-2 py-1">
+          <span className="w-24 shrink-0">{i === 0 && name}</span>
+          <code className="text-meta text-muted-foreground">{k.hint}</code>
+          <span className="flex-1 text-meta text-muted-foreground">
+            {k.rest && `${k.rest.why === "refused" ? "Refused" : "Limited"} by ${name}, resting until ${clock(k.rest.until)}`}
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={async () =>
+              (await confirm({
+                title: `Remove the ${name} key ${k.hint}?`,
+                text: afterRemoval(provider, keys),
+                action: "Remove",
+              })) && void onChange(() => worker!.call<SavedKey[]>("removeKey", k.id))
+            }
+          >
             Remove
           </Button>
-        </>
-      ) : (
-        <>
-          <Input type="password" autoComplete="off" spellCheck={false} aria-label={`${name} API key`} placeholder={placeholder} value={draft} className="h-control flex-1" onChange={(e) => setDraft(e.target.value)} />
-          <Button type="submit" variant="secondary" disabled={!draft.trim()}>
-            Save
-          </Button>
-        </>
-      )}
-    </form>
+        </div>
+      ))}
+      <form aria-label={`${name} key`} className="flex items-center gap-2 py-1" onSubmit={save}>
+        <span className="w-24 shrink-0">{saved.length === 0 && name}</span>
+        <Input
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          aria-label={saved.length ? `Another ${name} API key` : `${name} API key`}
+          placeholder={saved.length ? `Another key (${placeholder})` : placeholder}
+          value={draft}
+          className="h-control flex-1"
+          onChange={(e) => setDraft(e.target.value)}
+        />
+        <Button type="submit" variant="secondary" disabled={!draft.trim()}>
+          {saved.length ? "Add" : "Save"}
+        </Button>
+      </form>
+    </div>
   );
 }
 
@@ -64,7 +106,12 @@ function Gateway() {
       setProblem(errorText(e));
     }
   }, []);
-  useEffect(() => void load(), [load]);
+  // Read again when the person comes back: calls meanwhile rest keys and wake them.
+  useEffect(() => {
+    void load();
+    window.addEventListener("focus", load);
+    return () => window.removeEventListener("focus", load);
+  }, [load]);
   const change = async (work: () => Promise<SavedKey[]>) => {
     try {
       setKeys(await work());
@@ -79,14 +126,16 @@ function Gateway() {
   return (
     <>
       <p className="py-3 text-muted-foreground">
-        Your keys stay in this app. To have it serve your apps' AI calls, open appOS Settings and pick AI Gateway under Roles. Apps never see a key; a call
-        that names a provider you have no key for goes to the first one you have.
+        Your keys stay in this app. To have it serve your apps' AI calls, open Alto Settings and pick AI Gateway under Roles. Apps never see a key. A call
+        that names no provider or model goes to the first one below that has a key, on its default model. When an app asks for a provider you have no key
+        for, or for a model AI Gateway can't match to a provider, Alto asks you before that first one answers instead. Change your answer in Alto Settings, under App permissions. With several keys for a provider, calls
+        stay on one, and move to the next when it is refused or rate limited.
       </p>
       {(Object.keys(PROVIDERS) as Provider[]).map((p) => (
-        <KeyRow key={p} provider={p} saved={keys?.find((k) => k.provider === p)} onChange={change} />
+        <ProviderKeys key={p} provider={p} keys={keys ?? []} onChange={change} />
       ))}
       {problem && <p className="py-2 text-meta text-destructive">{problem}</p>}
-      <h2 className="pt-6 pb-2 text-title">Calls</h2>
+      <h2 className="pt-6 pb-2 text-title">Calls, last 30 days</h2>
       {usage.length === 0 ? (
         <p className="py-2 text-muted-foreground">No app has called through AI Gateway yet.</p>
       ) : (
@@ -110,7 +159,7 @@ function Page({ problem }: { problem?: string }) {
   return (
     <div className="text-body">
       <header className="sticky top-0 z-10 flex h-bar items-center border-b bg-background px-gutter">
-        <h1 className="text-title">AI Gateway</h1>
+        <h1 className="text-title"><AppName /></h1>
       </header>
       <main className="mx-auto max-w-3xl px-gutter pb-8">{worker ? <Gateway /> : <p className="py-6 text-center text-muted-foreground">{problem}</p>}</main>
     </div>
@@ -121,13 +170,13 @@ function Page({ problem }: { problem?: string }) {
 async function start(): Promise<{ problem?: string }> {
   let id: string | undefined;
   try {
-    id = (await appos.liveFile())?.actor ?? (await appos.files.open({ kind: "Gateway" }))?.ids[0];
+    id = (await alto.liveFile())?.actor ?? (await alto.files.open({ kind: "Gateway" }))?.ids[0];
   } catch (e) {
-    return { problem: `Open AI Gateway from appOS, signed in. (${errorText(e)})` };
+    return { problem: `Open AI Gateway from Alto, signed in. (${errorText(e)})` };
   }
-  if (!id) return { problem: "Open AI Gateway from appOS's Home." };
+  if (!id) return { problem: "Open AI Gateway from Alto's Home." };
   try {
-    worker = await appos.liveWorkers.open(id);
+    worker = await alto.liveWorkers.open(id);
     return {};
   } catch (e) {
     return { problem: errorText(e) };

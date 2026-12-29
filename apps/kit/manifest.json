@@ -1,0 +1,18 @@
+{
+  "name": "Kit",
+  "short_name": "Kit",
+  "description": "How an Alto app looks and is made: the design system's components live, with their code, its tokens, rules and icons, and the skill agents build with.",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "alto": {
+    "apis": ["files"],
+    "did": "did:web:alto-os.com:apps:kit",
+    "extension": "kit",
+    "startPage": true,
+    "update": "https://alto-os.com/apps/kit/feed.json",
+    "embeddable": ["/components", "/motion", "/data", "/foundations"],
+    "embeddableFiles": true,
+    "actors": { "Kit": { "main": "backend.js" } }
+  }
+}

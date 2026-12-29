@@ -1,0 +1,347 @@
+// Experimental, and off: the agents on the person's own computers, to read and write to from Chat. Alto's shell gives
+// Chat, as the person's assistant, their computers and a line to one, on which Statewire Query answers "agents"
+// (what can be started there) and "thread": the newest conversation there, a document that grows as the agent writes.
+// Starting one, writing to it and stopping it are calls to the shell, which checks the person's own press and signs:
+// Chat never signs, and never confirms anything itself. Alto gives it only where it is switched on (agents-alto.ts), and for
+// everybody else nothing here shows. On the dev server a page whose address asks for it (?agents=made-up) has a made-up one (agents-made-up.ts).
+//
+// A transcript can hold words a stranger wrote (a web page the agent read, a file, a tool's output). So what is read here
+// is drawn from a closed set of elements (transcript.tsx): no HTML and no picture, and a link only opens by a press. And it stays in
+// this page: none of it goes to Chat's file or backend, into a model's prompt, a title, or what Alto shares as selected.
+import type { ExperimentalHost } from "../../../packages/sdk/src/experimental-hosts";
+import type { MessageTree } from "trajectory-next/react/tree";
+import { keep, kept } from "alto-ui/kept";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+
+/** One answer from the model, one thing a person wrote, or one thing the agent's program put in: what is in it comes as a finished tree, for transcript.tsx to draw. Nothing lasting goes by its id: an answer that grows has one, and the finished one that takes its place another. */
+export type Message = MessageTree;
+
+/** A computer of the person's, by an id Alto made for this app. */
+export type Host = ExperimentalHost;
+/** An agent on a computer. `signedIn` false: it is there, but a start would fail. `models`: none where it didn't say. `why`: the reason none can start on it there now. */
+export interface Agent {
+  harness: string;
+  name: string;
+  signedIn: boolean;
+  models?: Model[];
+  why?: "signed-out" | "own-sign-in" | "not-running" | "not-yet" | "no-answer";
+}
+export interface Model {
+  id: string;
+  name: string;
+  /** Whose agent runs it, where the program runs others': two of them may have the same name. */
+  provider?: string;
+  default?: true;
+  /** How hard it can think, lowest first; empty for a model without levels. `effort`: the one it takes when none is named, where the agent says it. */
+  efforts: string[];
+  effort?: string;
+}
+/** A conversation in a computer's list, the newest first. */
+export interface ThreadHead {
+  id: string;
+  title?: string;
+  harness: string;
+  status: Thread["status"];
+  /** With "waiting": it waits at a usage limit, until then. Without: it waits for the person. */
+  waitsUntil?: string;
+  /** When something last changed in it, ISO 8601; none where the computer doesn't say. */
+  at?: string;
+}
+export interface Thread {
+  id: string;
+  title?: string;
+  harness: string;
+  model?: string;
+  effort?: string;
+  status: "idle" | "running" | "waiting" | "ended";
+  /** A stop was asked for, and the agent hasn't confirmed it yet. */
+  interrupting?: true;
+  /** What the person sent that the agent hasn't read yet, the oldest first: each leaves here in the step in which it stands among the messages. */
+  queued: Sent[];
+  /** What it takes now: the box is there for `send`, Stop for `interrupt`, and its model and effort change for `model`. */
+  can: { send: boolean; interrupt: boolean; answer: boolean; model: boolean };
+  /** How it runs, chosen in Alto's own window as it starts. */
+  mode: "acts on its own" | "asks first";
+  messages: Message[];
+  /** Which version of the tree its messages are in; none from a host whose program is too old to send any. */
+  tree?: number;
+  /** Messages that aren't here but on the computer, each by the one they stand before. */
+  older?: Older[];
+}
+export interface Older {
+  /** The id of the message right after them. */
+  before: string;
+  count: number;
+  loading: boolean;
+  /** Asks for the newest of them. */
+  load(): void;
+}
+/**
+ * A query's answer as it is now: what @statewire/query's useStatewireQuery(client, name, …) gives, so that hook takes
+ * the place of the two below as it is. offline: the line to the computer is away, and `data` is what was read last.
+ * ended: Chat may read it no more, and `data` is gone; `message` says why in Alto's own words (somebody else signed in,
+ * another app is the assistant now, the computer sent more than Alto passes on), which is what the person is told.
+ */
+export type Answer<Data> = { status: "loading"; data?: undefined; message?: undefined } | { status: "live" | "offline"; data: Data; message?: undefined } | { status: "ended"; data?: undefined; reason: string; message?: string };
+export type Watched = Answer<Thread>;
+
+/** What the person wrote, under an id of Chat's own, which the message keeps on the computer: so what stands at once is replaced in its place. Only their words: nothing of Chat's own goes along. */
+export interface Sent {
+  id: string;
+  text: string;
+}
+/** Why a call failed, as the `code` of its error. "cancelled": the person closed Alto's window, and nothing is said. */
+export type AgentError = "cancelled" | "no-press" | "offline" | "not-paired" | "signed-out" | "no-agent" | "ended" | "too-long" | "too-many-wait" | "late" | "no-access";
+
+/** Where they come from. A query tells now and at every change, until what it gives back is called. */
+export interface Source {
+  hosts(tell: (hosts: Host[]) => void): () => void;
+  /** `asking`: the agents there are being asked and none has answered yet, which takes some seconds the first time. */
+  agents(host: string, tell: (now: Answer<{ agents: Agent[]; asking?: true }>) => void): () => void;
+  /** The conversations of the agents on `host`, the newest first. A source without it has one a computer, the newest. */
+  threads?(host: string, tell: (now: Answer<{ threads: ThreadHead[] }>) => void): () => void;
+  /** One of them; without `id`, the newest. */
+  thread(host: string, tell: (now: Watched) => void, id?: string): () => void;
+  /** Alto asks the person in its own window, then the agent starts with their first message: the conversation's id. */
+  start(host: string, how: { harness: string; model?: string; effort?: string; message: Sent }): Promise<{ thread: string }>;
+  /** Done once the computer has it; the agent may read it only after its turn. */
+  send(host: string, thread: string, message: Sent): Promise<void>;
+  /** Stops the turn that runs: the answer it cut says so. */
+  interrupt(host: string, thread: string): Promise<void>;
+  /** Another model or effort for a conversation that runs, from its next turn on. */
+  set(host: string, thread: string, to: { model?: string; effort?: string }): Promise<void>;
+}
+
+const source: Promise<Source> | undefined =
+  import.meta.env.DEV && new URLSearchParams(location.search).get("agents") === "made-up"
+    ? import("./agents-made-up").then((m) => m.madeUp)
+    : window.parent !== window
+      ? import("./agents-alto").then((m) => m.fromAlto)
+      : undefined;
+
+/** A query of the source, as it is now. */
+function useAnswer<Data>(ask: (source: Source, tell: (now: Answer<Data>) => void) => () => void, key: string): Answer<Data> {
+  const [now, setNow] = useState<Answer<Data>>({ status: "loading" });
+  useEffect(() => {
+    let end: (() => void) | undefined;
+    let gone = false;
+    setNow({ status: "loading" });
+    void source?.then((s) => !gone && (end = ask(s, setNow)));
+    return () => ((gone = true), end?.());
+  }, [key]);
+  return now;
+}
+
+/** The person's computers; none while this is off, or before they are known: then nothing of it shows. */
+export function useHosts(): Host[] {
+  const [hosts, setHosts] = useState<Host[]>([]);
+  useEffect(() => {
+    let end: (() => void) | undefined;
+    let gone = false;
+    void source?.then((s) => !gone && (end = s.hosts((hosts) => ((onlineNow = new Set(hosts.flatMap((h) => (h.online ? [h.id] : [])))), setHosts(hosts)))));
+    return () => ((gone = true), end?.());
+  }, []);
+  return hosts;
+}
+/** What can be started on a computer: as it answers, until then as Alto kept it, else as it answered last time in this browser. None while neither is there, or, with Alto's words for it, where Chat may not ask. */
+export function useAgents(on?: Host): { all?: Agent[]; refused?: string } {
+  const host = on?.id;
+  const now = useAnswer<{ agents: Agent[]; asking?: true }>((s, tell) => (host ? s.agents(host, tell) : () => {}), host ?? "");
+  const { data, status, message } = now;
+  const code = now.status === "ended" ? now.reason : undefined;
+  const known = data && !(data.asking && !data.agents.length) ? data.agents : undefined;
+  useEffect(() => void (host && known && keep(`agents:${host}`, known)), [known, host]);
+  useEffect(() => void (host && (code !== undefined ? refuse(host, { code, message: message ?? "" }) : data && refuse(host))), [code, !!data, message, host]);
+  // Without a computer there is nothing to ask.
+  if (!host) return {};
+  return status === "ended" ? { refused: message ?? "" } : { all: known ?? on?.agents ?? kept<Agent[]>(`agents:${host}`) };
+}
+/** Who reads a conversation now, by its computer and id: the list and the open one share one line to the computer. */
+interface Reading {
+  hear: Set<(now: Watched) => void>;
+  now?: Watched;
+  end: () => void;
+  /** Ends its line and asks anew, for everybody who hears it. */
+  again: () => void;
+}
+const reading = new Map<string, Reading>();
+function readThread(s: Source, host: string, id: string | undefined, hear: (now: Watched) => void): () => void {
+  // A source without a list has one conversation a computer, whatever it is asked for.
+  const key = `${host} ${s.threads ? (id ?? "") : ""}`;
+  let all = reading.get(key);
+  if (!all) {
+    const ask = () => (made.end = s.thread(host, (now) => ((made.now = now), made.hear.forEach((h) => h(now))), id));
+    const made: Reading = { hear: new Set(), end: () => {}, again: () => (made.end(), (made.now = undefined), ask()) };
+    reading.set(key, (all = made));
+    ask();
+  }
+  const mine = all;
+  mine.hear.add(hear);
+  if (mine.now) hear(mine.now);
+  return () => {
+    mine.hear.delete(hear);
+    if (!mine.hear.size) (mine.end(), reading.delete(key));
+  };
+}
+/**
+ * The computers that refused to be asked what they can start (their program is too old, reading isn't allowed there),
+ * each with Alto's words for why: kept in this browser, so one known to refuse is grey in the menu before it is picked
+ * again. One that answers since is taken off.
+ */
+/** Why one refused: Alto's code for it, which says what kind it is, and its sentence for people. */
+export interface Refusal {
+  code: string;
+  message: string;
+}
+// One kept before the code was, as a sentence alone, is asked anew.
+let refusals: Record<string, Refusal> = Object.fromEntries(Object.entries(kept<Record<string, Refusal | string>>("refused") ?? {}).flatMap(([host, why]) => (typeof why === "object" && why ? [[host, why]] : [])));
+const refusedHeard = new Set<() => void>();
+function refuse(host: string, why?: Refusal) {
+  if (refusals[host]?.code === why?.code && refusals[host]?.message === why?.message) return;
+  const { [host]: _, ...rest } = refusals;
+  refusals = why === undefined ? rest : { ...rest, [host]: why };
+  keep("refused", refusals);
+  refusedHeard.forEach((hear) => hear());
+}
+export const useRefused = (): Record<string, Refusal> => useSyncExternalStore((hear) => (refusedHeard.add(hear), () => void refusedHeard.delete(hear)), () => refusals);
+/** The computers that are online now, as the list of them said last: only those are asked again. */
+let onlineNow = new Set<string>();
+/** Those being asked again: one ask at a time for each. */
+const asking = new Set<string>();
+/** Who else looks again when the person does: the list, for its own lines that ended. */
+const againHeard = new Set<() => void>();
+// A conversation whose reading ended for good is read again then, for the open page and the list alike: what ended it
+// may be put right since.
+againHeard.add(() => reading.forEach((all) => all.now?.status === "ended" && all.again()));
+/** How long an ask may go without an answer before it is let go: a computer that doesn't answer is dialed again and again. */
+const ASK_MS = 15_000;
+/**
+ * Looks again, as the menu opens or the person comes back: what made a computer refuse may be put right since. Only
+ * what can start there decides whether it refuses (the "agents" query): a conversation that can't be read, such as one
+ * too big to pass on, says nothing about the computer.
+ */
+export function askRefusedAgain() {
+  againHeard.forEach((hear) => hear());
+  void source?.then((s) => {
+    for (const host of Object.keys(refusals)) {
+      if (!onlineNow.has(host) || asking.has(host)) continue;
+      asking.add(host);
+      let done = false;
+      let end: (() => void) | undefined;
+      const over = () => {
+        done = true;
+        clearTimeout(late);
+        asking.delete(host);
+        // Its answer may come before `agents` has given what ends it.
+        queueMicrotask(() => end?.());
+      };
+      const late = setTimeout(() => done || over(), ASK_MS);
+      end = s.agents(host, (now) => {
+        if (now.status === "loading" || done) return;
+        refuse(host, now.status === "ended" ? { code: now.reason, message: now.message ?? "" } : undefined);
+        over();
+      });
+    }
+  });
+}
+
+/** A conversation on `host`, live: the newest without `id`. */
+export const useThread = (host: string, id?: string): Watched => useAnswer<Thread>((s, tell) => readThread(s, host, id, tell), `${host} ${id}`);
+
+/**
+ * A row for the list of all conversations: a conversation on a computer. `newest`: the source has no list, so this is
+ * whichever conversation is the computer's newest, and is opened as that.
+ */
+export interface Remote {
+  host: Host;
+  thread: ThreadHead;
+  newest?: true;
+}
+/**
+ * The conversations of the agents on the computers that are online, to stand among the person's own: all of them where
+ * the source lists them, else the newest of each computer. The list has conversations alone: a computer without one,
+ * or one that can't be read, whatever the reason, adds nothing. Each computer is read
+ * on its own: one that comes or goes leaves the others' rows as they are.
+ */
+export function useRemote(hosts: Host[]): Remote[] {
+  const [all, setAll] = useState<Record<string, Omit<Remote, "host">[]>>({});
+  const lines = useRef(new Map<string, () => void>()).current;
+  /** Those whose list ended for good: read again when the person looks again (askRefusedAgain), so one that can be read since comes back by itself. A single conversation's reader does that itself (readThread). */
+  const ended = useRef(new Set<string>()).current;
+  const online = hosts.filter((h) => h.online).map((h) => h.id).join(" ");
+  const [again, setAgain] = useState(0);
+  useEffect(() => {
+    const hear = () => ended.size && setAgain((n) => n + 1);
+    againHeard.add(hear);
+    return () => void againHeard.delete(hear);
+  }, []);
+  // What made one refuse may be put right while the person was away.
+  useEffect(() => {
+    const back = () => document.visibilityState === "visible" && askRefusedAgain();
+    addEventListener("focus", back);
+    document.addEventListener("visibilitychange", back);
+    return () => (removeEventListener("focus", back), document.removeEventListener("visibilitychange", back));
+  }, []);
+  useEffect(() => {
+    let gone = false;
+    void source?.then((s) => {
+      if (gone) return;
+      const ids = online.split(" ").filter(Boolean);
+      for (const [id, end] of [...lines]) {
+        if (ids.includes(id) && !ended.has(id)) continue;
+        ended.delete(id);
+        end();
+        lines.delete(id);
+        setAll(({ [id]: _, ...rest }) => rest);
+      }
+      for (const id of ids) {
+        if (lines.has(id)) continue;
+        const put = (rows: Omit<Remote, "host">[]) => setAll((now) => ({ ...now, [id]: rows }));
+        /** It ended for good. That is this conversation's, or this list's: whether the computer can start an agent is not said by it. */
+        const over = (now: Answer<unknown>) => now.status === "ended" && ended.add(id);
+        // While it is asked, again too, the rows stay as they were.
+        if (s.threads) lines.set(id, s.threads(id, (now) => now.status === "loading" || (over(now), put(now.data ? now.data.threads.map((thread) => ({ thread })) : []))));
+        else
+          lines.set(
+            id,
+            readThread(s, id, undefined, (now) => {
+              const { data } = now;
+              if (now.status === "loading") return;
+              if (!data?.id) return put([]);
+              // Its time is its newest message's, where the computer says one: never the moment this page saw it.
+              put([{ newest: true, thread: { id: data.id, title: data.title, harness: data.harness, status: data.status, at: data.messages.findLast((m) => m.at)?.at } }]);
+            }),
+          );
+      }
+    });
+    return () => void (gone = true);
+  }, [online, again]);
+  useEffect(() => () => (lines.forEach((end) => end()), lines.clear()), []);
+  return hosts.flatMap((host) => (all[host.id] ?? []).map((row) => ({ host, ...row })));
+}
+
+/** The calls, each from the person's own press. */
+export const agents: Pick<Source, "start" | "send" | "interrupt" | "set"> = {
+  set: async (...how) => (await source!).set(...how),
+  start: async (...how) => (await source!).start(...how),
+  send: async (...how) => (await source!).send(...how),
+  interrupt: async (...how) => (await source!).interrupt(...how),
+};
+
+/** What to say when a call failed, or nothing where the person said no themselves. */
+export function failed(e: unknown, host: Host): string | undefined {
+  const code = (e as { code?: AgentError } | null)?.code;
+  if (code === "cancelled") return undefined;
+  // Safari doesn't say where a press was, so one just made in Alto beside Chat keeps the next from counting for some seconds.
+  if (code === "no-press") return "Alto couldn't tell that you pressed this in Chat. Wait a few seconds, then press it again.";
+  if (code === "too-long") return "That message is too long for an agent. Send it in parts.";
+  if (code === "too-many-wait") return "The agent has 100 messages waiting already. Wait until it has read some.";
+  if (code === "late") return "That took too long to reach the agent, so it wasn't handed on. Send it again.";
+  if (code === "offline") return `${host.name} is offline. Open Alto on that host, then send it again.`;
+  if (code === "signed-out") return `That agent is signed out on ${host.name}. Sign in to it there, then send it again.`;
+  if (code === "no-agent") return `That agent or model isn't on ${host.name} any more. Pick another.`;
+  if (code === "ended") return "This conversation has ended, so nothing more can be sent to it.";
+  if (code === "no-access") return "Chat can't reach your hosts' agents any more.";
+  // Any other reason in Alto's own words, which say the way.
+  return (code && (e as Error).message) || "Chat couldn't do that. Try again.";
+}

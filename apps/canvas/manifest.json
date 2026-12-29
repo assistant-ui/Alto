@@ -1,0 +1,42 @@
+{
+  "name": "Canvas",
+  "short_name": "Canvas",
+  "description": "Boards without edges. Draw, write, drop in shapes, stickies and pictures, and connect them, live for everyone on the board and for their agents.",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ],
+  "alto": {
+    "apis": [
+      "files",
+      "ai"
+    ],
+    "did": "did:web:alto-os.com:apps:canvas",
+    "movesIn": true,
+    "extension": "canvas",
+    "templates": [
+      { "name": "Welcome", "path": "/?template=Welcome" },
+      { "name": "Map of Alto", "path": "/?template=Map%20of%20Alto" },
+      { "name": "Share a file", "path": "/?template=Share%20a%20file" },
+      { "name": "App ideas", "path": "/?template=App%20ideas" },
+      { "name": "Plan an app", "path": "/?template=Plan%20an%20app" },
+      { "name": "Build an app", "path": "/?template=Build%20an%20app" },
+      { "name": "App roadmap", "path": "/?template=App%20roadmap" },
+      { "name": "App feedback", "path": "/?template=App%20feedback" },
+      { "name": "First visit", "path": "/?template=First%20visit" }
+    ],
+    "update": "https://alto-os.com/apps/canvas/feed.json",
+    "actors": {
+      "Canvas": {
+        "main": "backend.js"
+      }
+    },
+    "mcp": true,
+    "mcpListing": "mcp.json"
+  }
+}

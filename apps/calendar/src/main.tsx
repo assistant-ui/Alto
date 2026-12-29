@@ -1,13 +1,14 @@
 // Calendar's page: today's events and the next two weeks', from this app's LiveWorker (backend/src/index.ts), called straight from this page (../../shared/direct.ts), which
 // reads your Google Calendar through its publisher's Google OAuth client or your own; this page never sees a token.
-// Sign in with Google is the host's (apps/shared/google/SignIn.tsx: liveWorker.oauth(googleCalendar)), as Mail's is. Read-only. Drawn with appos-ui:
+// Sign in with Google is the host's (apps/shared/google/sign-in.tsx: liveWorker.oauth(googleCalendar)), as Mail's is. Read-only. Drawn with alto-ui:
 // quiet, nothing moves.
 import "./styles.css";
-import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
-import { Button } from "appos-ui";
-import { GoogleSetup, type GoogleWords } from "../../shared/google/SignIn";
+import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
+import { AppName } from "alto-ui/app-name";
+import { Button } from "alto-ui";
+import { GoogleSetup, type GoogleWords } from "../../shared/google/sign-in";
 import { googleCalendar } from "../../shared/google/clients";
-import { callDirect } from "../../shared/direct";
+import { callDirect, problemOf, type Problem } from "../../shared/direct";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { CalendarEvent } from "../backend/src/index";
@@ -117,7 +118,7 @@ function EventRow({ worker, event, onRead }: { worker: LiveWorker; event: Calend
           {event.description && <p className="whitespace-pre-wrap">{event.description}</p>}
           {problem && <p className="text-destructive">{problem}</p>}
           {event.link && (
-            <button type="button" className="underline" onClick={() => void appos.openExternal(event.link!)}>
+            <button type="button" className="underline" onClick={() => void alto.openExternal(event.link!).catch(() => {})}>
               Open in Google Calendar
             </button>
           )}
@@ -131,7 +132,7 @@ function Events({ worker }: { worker: LiveWorker }) {
   const [events, setEvents] = useState<CalendarEvent[]>();
   /** Google has events past the ones listed (the read stopped at its most, 250). */
   const [more, setMore] = useState(false);
-  const [problem, setProblem] = useState<string>();
+  const [problem, setProblem] = useState<Problem>();
   /** The days the latest read was for, as instants: past midnight, or in another time zone (either end), it's read
    * again, so Today is today's here. */
   const loadedFor = useRef<string>(undefined);
@@ -170,7 +171,7 @@ function Events({ worker }: { worker: LiveWorker }) {
       setProblem(undefined);
     } catch (e) {
       if (mine !== reads.current) return;
-      setProblem(errorText(e));
+      setProblem(problemOf(e));
     }
   }, [worker]);
   useEffect(() => void load(), [load]);
@@ -206,10 +207,10 @@ function Events({ worker }: { worker: LiveWorker }) {
   if (problem)
     return (
       <div className="py-6" data-problem>
-        <p>{problem}</p>
+        <p>{problem.text}</p>
         <div className="flex gap-2 pt-3">
-          <Button variant="ghost" onClick={() => void load()}>
-            Try again
+          <Button variant={problem.signIn ? "default" : "ghost"} onClick={() => void load()}>
+            {problem.signIn ? "Sign in" : "Try again"}
           </Button>
         </div>
       </div>
@@ -243,11 +244,11 @@ function Events({ worker }: { worker: LiveWorker }) {
 
 const WORDS: GoogleWords = { app: "Calendar", service: "Google Calendar", api: "Google Calendar API", scope: "calendar.readonly", yours: "your calendar" };
 
-function Accounts({ worker, google, onChange, onDone }: { worker: LiveWorker; google: Status; onChange: () => void; onDone?: () => void }) {
+function Accounts({ worker, google, problem, onChange, onDone }: { worker: LiveWorker; google: Status; problem?: string; onChange: () => void; onDone?: () => void }) {
   return (
     <div className="text-body">
       <header className="flex h-bar items-center border-b bg-background px-gutter">
-        <h1 className="text-title">Calendar</h1>
+        <h1 className="text-title"><AppName /></h1>
         {onDone && (
           <Button className="ml-auto" variant="ghost" size="sm" onClick={onDone}>
             Done
@@ -255,8 +256,8 @@ function Accounts({ worker, google, onChange, onDone }: { worker: LiveWorker; go
         )}
       </header>
       <main className="mx-auto max-w-2xl px-gutter py-4">
-        <p>Calendar shows your Google Calendar's events, read-only. It never makes, changes or answers an event.</p>
-        <GoogleSetup worker={worker} client={googleCalendar} {...(google.account && { account: google.account })} words={WORDS} onChange={onChange} />
+        <p>Calendar shows your primary Google Calendar's events, read-only. It never creates, edits or RSVPs to events.</p>
+        <GoogleSetup worker={worker} client={googleCalendar} {...(google.account && { account: google.account })} {...(problem && { problem })} words={WORDS} onChange={onChange} />
       </main>
     </div>
   );
@@ -266,7 +267,7 @@ function Accounts({ worker, google, onChange, onDone }: { worker: LiveWorker; go
 
 function App({ worker }: { worker: LiveWorker }) {
   const [google, setGoogle] = useState<Status>();
-  const [problem, setProblem] = useState<string>();
+  const [problem, setProblem] = useState<Problem>();
   const [settings, setSettings] = useState(false);
   const refresh = useCallback(() => {
     callDirect<Status>(worker, "status").then(
@@ -274,54 +275,66 @@ function App({ worker }: { worker: LiveWorker }) {
         setGoogle(s);
         setProblem(undefined);
       },
-      (e) => setProblem(errorText(e)),
+      (e) => setProblem(problemOf(e)),
     );
   }, [worker]);
   useEffect(() => refresh(), [refresh]);
 
-  if (!google) return <Message text={problem ?? "Opening…"} />;
-  if (!google.account || settings) return <Accounts worker={worker} google={google} onChange={refresh} {...(google.account && { onDone: () => setSettings(false) })} />;
+  if (!google && !problem) return <Message text="Opening…" />;
+  // The host wants its sign-in first: nothing on the page works until then.
+  if (!google && problem?.signIn) return <Message text={problem.text} action={{ label: "Sign in", run: refresh }} />;
+  // A status Google refused (or a refresh failed) still offers Disconnect, Use another and Try again.
+  if (!google?.account || settings)
+    return <Accounts worker={worker} google={google ?? {}} {...(problem && { problem: problem.text })} onChange={refresh} {...(google?.account && { onDone: () => setSettings(false) })} />;
   return (
     <div className="text-body">
       <header className="sticky top-0 z-10 flex h-bar items-center border-b bg-background px-gutter">
-        <h1 className="text-title">Calendar</h1>
+        <h1 className="text-title"><AppName /></h1>
         <Button className="ml-auto" variant="ghost" size="sm" onClick={() => setSettings(true)}>
           Account
         </Button>
       </header>
       <main className="mx-auto max-w-3xl px-gutter pb-8">
         <Events worker={worker} />
-        <p className="pt-6 text-meta text-muted-foreground">{google.account}, read-only.</p>
+        <p className="pt-6 text-meta text-muted-foreground">{google.account}, primary calendar, read-only.</p>
       </main>
     </div>
   );
 }
 
-function Message({ text }: { text: string }) {
+/** A page of words, with its way on when it's a problem (`action`). */
+function Message({ text, action }: { text: string; action?: { label: string; run: () => void } }) {
   return (
     <div className="text-body">
       <header className="flex h-bar items-center border-b bg-background px-gutter">
-        <h1 className="text-title">Calendar</h1>
+        <h1 className="text-title"><AppName /></h1>
       </header>
-      <p className="py-6 text-center text-muted-foreground">{text}</p>
+      <p className="px-gutter py-6 text-center text-muted-foreground">{text}</p>
+      {action && (
+        <div className="flex justify-center">
+          <Button onClick={action.run}>{action.label}</Button>
+        </div>
+      )}
     </div>
   );
 }
 
-/** The file appOS opened the app on, or the person's home file. */
+/** The file Alto opened the app on, or the person's home file. */
 async function start(): Promise<{ worker?: LiveWorker; problem?: string }> {
   let id: string | undefined;
   try {
-    id = (await appos.liveFile())?.actor ?? (await appos.files.open({ kind: "Calendar" }))?.ids[0];
+    id = (await alto.liveFile())?.actor ?? (await alto.files.open({ kind: "Calendar" }))?.ids[0];
   } catch (e) {
-    return { problem: `Open Calendar from appOS. (${errorText(e)})` };
+    return { problem: `Open Calendar from Alto. (${errorText(e)})` };
   }
-  if (!id) return { problem: "Open Calendar from appOS's Home." };
+  if (!id) return { problem: "Open Calendar from Alto's Home." };
   try {
-    return { worker: await appos.liveWorkers.open(id) };
+    return { worker: await alto.liveWorkers.open(id) };
   } catch (e) {
     return { problem: errorText(e) };
   }
 }
 
-void start().then((shown) => createRoot(document.getElementById("root")!).render(shown.worker ? <App worker={shown.worker} /> : <Message text={shown.problem ?? ""} />));
+void start().then((shown) =>
+  createRoot(document.getElementById("root")!).render(shown.worker ? <App worker={shown.worker} /> : <Message text={shown.problem ?? ""} action={{ label: "Try again", run: () => location.reload() }} />),
+);

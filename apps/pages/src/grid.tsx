@@ -1,0 +1,198 @@
+// HTML in a page: a box of it, and more beside it and in rows under it as they are added, each a cell with its name and two tabs, what it looks like and its HTML to
+// change. What it holds is the block's text (doc.ts's gridText), which main.tsx hands it and takes back whole at every
+// change. A cell is drawn as a sandbox's page is (apps/shared/sandbox/frame.tsx), with the kit's styles in it.
+import { Add01Icon, ArrowAllDirectionIcon, ArrowDown02Icon, ArrowLeft02Icon, ArrowRight02Icon, ArrowUp02Icon, Copy01Icon, Delete02Icon, InsertColumnLeftIcon, InsertColumnRightIcon, InsertRowDownIcon, InsertRowUpIcon, MoreHorizontalIcon, PlayIcon, StopIcon } from "@hugeicons/core-free-icons";
+import { Icon, IconButton, Item, Line, Menu, Sub } from "alto-ui/kit";
+import kit from "alto-ui/kit/all.css?inline";
+import { useRefusedCaret } from "alto-ui/refused-caret";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { GRID, gridText, MAX, type Cell } from "../shared/doc";
+import { gridIn } from "./clip";
+import { PIECES } from "./pieces";
+import { Frame } from "../../shared/sandbox/frame";
+import { Tabs } from "./sandbox";
+import "./grid.css";
+
+/** What stands around a cell's HTML: the kit, in the page's own light or dark whatever the system's is, and its pieces in the middle. */
+const head = (dark: boolean) =>
+  `<style>${kit.replace(/\(prefers-color-scheme:\s*(light|dark)\)/g, (_, theme) => ((theme === "dark") === dark ? "(min-width: 0px)" : "(max-width: 0px)"))}</style><style>body { display: flex; flex-wrap: wrap; place-content: safe center; align-items: center; gap: 8px; box-sizing: border-box; min-height: 100%; height: auto; margin: 0; padding: 16px; background: none; } html { height: 100%; overflow: auto; background: none; }</style>`;
+const HEADS = { light: head(false), dark: head(true) };
+
+const EMPTY: Cell = { name: "", html: "" };
+/** A list with `gone` of it at `at` taken out, and these put there. */
+const put = <T,>(list: T[], at: number, gone: number, ...these: T[]) => [...list.slice(0, at), ...these, ...list.slice(at + gone)];
+
+/** As DocTable's. `onRemove`: its last box was deleted, and it goes with it. */
+export function DocGrid({ text, canEdit, focus, dark, onWrite, onRemove, onProblem }: { text: string; canEdit: boolean; focus?: boolean; dark: boolean; onWrite: (text: string) => boolean; onRemove: () => void; onProblem: (text: string) => void }) {
+  // What is shown is this person's own, the moment they type it; what someone else changed meanwhile replaces it. Each
+  // has a key of its own here, so one that moves keeps its code open.
+  const seq = useRef(0);
+  const [rows, setRows] = useState(() => gridIn(text).map((row) => row.map((cell) => ({ ...cell, key: seq.current++ }))));
+  /** The cells whose code shows: at first the empty ones, which have nothing else to show. */
+  const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set(canEdit ? rows.flat().filter((cell) => !cell.html).map((cell) => cell.key) : []));
+  /** The cell whose code takes the keyboard: one this person just made. */
+  const [fresh, setFresh] = useState(focus ? rows[0]?.[0]?.key : undefined);
+  const mine = useRef(text);
+  useEffect(() => {
+    if (text === mine.current) return;
+    mine.current = text;
+    // By their places: a change of someone else's words leaves the open code open.
+    setRows((was) => gridIn(text).map((row, r) => row.map((cell, c) => ({ ...cell, key: was[r]?.[c]?.key ?? seq.current++ }))));
+  }, [text]);
+  /** Makes these its boxes; false where the page has no room for them, once the person was told why. */
+  const change = (to: typeof rows) => {
+    const made = to.filter((row) => row.length);
+    const written = gridText(made);
+    if (written.length > MAX.text) return onProblem(`HTML holds at most ${MAX.text.toLocaleString("en-US")} characters.`), false;
+    const was = mine.current;
+    mine.current = written;
+    if (!onWrite(written)) return (mine.current = was), false;
+    setRows(made);
+    return true;
+  };
+  const full = rows.flat().length >= GRID.cells;
+  /** Puts a new box in row `r`, before the one at `c`; with no `c`, in a row of its own before that row. */
+  const add = (cell: Cell, r: number, c?: number) => {
+    if (full) return onProblem(`HTML holds at most ${GRID.cells} boxes.`);
+    const made = { name: cell.name, html: cell.html, key: seq.current++ };
+    const kept = change(c === undefined ? put(rows, r, 0, [made]) : put(rows, r, 1, put(rows[r]!, c, 0, made)));
+    if (kept && !cell.html) (show(made.key, true), setFresh(made.key));
+  };
+  /** Moves a box along its row. */
+  const along = (r: number, c: number, to: number) => change(put(rows, r, 1, put(put(rows[r]!, c, 1), to, 0, rows[r]![c]!)));
+  /** Moves a box up (-1) or down (1): out of its row into one of its own, or, from one of its own, to the end of the next, or past that where it is full. */
+  const across = (r: number, c: number, by: -1 | 1) => {
+    const cell = rows[r]![c]!;
+    const rest = put(rows[r]!, c, 1);
+    if (rest.length) change(put(rows, r, 1, ...(by < 0 ? [[cell], rest] : [rest, [cell]])));
+    else if (rows[r + by]!.length < GRID.across) change(put(put(rows, r + by, 1, [...rows[r + by]!, cell]), r, 1));
+    else change(put(put(rows, r, 1), r + by, 0, [cell]));
+  };
+  /** Whether it has nowhere to go that way. */
+  const stuck = (r: number, by: -1 | 1) => rows[r]!.length === 1 && !rows[r + by];
+  const show = (key: number, code: boolean) => setOpen((was) => new Set(code ? [...was, key] : [...was].filter((k) => k !== key)));
+
+  return (
+    <div className="doc-grid">
+      <div className="doc-grid-rows">
+        {rows.map((row, r) => (
+          // Its oldest box names a row, so a new one beside it leaves the others as they are.
+          <div key={Math.min(...row.map((cell) => cell.key))} className="doc-grid-row">
+            {row.map((cell, c) => (
+              <GridCell key={cell.key} cell={cell} code={open.has(cell.key)} focus={cell.key === fresh} canEdit={canEdit} dark={dark} onCode={(code) => show(cell.key, code)} onChange={(to) => change(put(rows, r, 1, put(row, c, 1, { ...cell, ...to })))}>
+                <Menu label={cell.name || "Box"} width={184} trigger={<IconButton icon={MoreHorizontalIcon} label="More" />}>
+                  <Item icon={InsertColumnLeftIcon} disabled={full || row.length >= GRID.across} onSelect={() => add(EMPTY, r, c)}>
+                    Insert box left
+                  </Item>
+                  <Item icon={InsertColumnRightIcon} disabled={full || row.length >= GRID.across} onSelect={() => add(EMPTY, r, c + 1)}>
+                    Insert box right
+                  </Item>
+                  <Item icon={InsertRowUpIcon} disabled={full} onSelect={() => add(EMPTY, r)}>
+                    Insert box above
+                  </Item>
+                  <Item icon={InsertRowDownIcon} disabled={full} onSelect={() => add(EMPTY, r + 1)}>
+                    Insert box below
+                  </Item>
+                  <Line />
+                  <Sub icon={ArrowAllDirectionIcon} label="Move" width={136}>
+                    <Item icon={ArrowLeft02Icon} disabled={c === 0} onSelect={() => along(r, c, c - 1)}>
+                      Left
+                    </Item>
+                    <Item icon={ArrowRight02Icon} disabled={c === row.length - 1} onSelect={() => along(r, c, c + 1)}>
+                      Right
+                    </Item>
+                    <Item icon={ArrowUp02Icon} disabled={stuck(r, -1)} onSelect={() => across(r, c, -1)}>
+                      Up
+                    </Item>
+                    <Item icon={ArrowDown02Icon} disabled={stuck(r, 1)} onSelect={() => across(r, c, 1)}>
+                      Down
+                    </Item>
+                  </Sub>
+                  <Item icon={Copy01Icon} disabled={full} onSelect={() => (row.length < GRID.across ? add(cell, r, c + 1) : add(cell, r + 1))}>
+                    Duplicate
+                  </Item>
+                  <Line />
+                  <Item icon={Delete02Icon} danger onSelect={() => (rows.flat().length === 1 ? onRemove() : change(put(rows, r, 1, put(row, c, 1))))}>
+                    Delete
+                  </Item>
+                </Menu>
+              </GridCell>
+            ))}
+          </div>
+        ))}
+      </div>
+      {canEdit && (
+        <Menu
+          label="Add a box"
+          width={196}
+          align="start"
+          trigger={
+            <button type="button" className="doc-grid-add">
+              <Icon name={Add01Icon} />
+              Add a box
+            </button>
+          }
+        >
+          <Item onSelect={() => add(EMPTY, rows.length)}>Empty</Item>
+          <Line />
+          {PIECES.map((piece) => (
+            <Item key={piece.name} onSelect={() => add(piece, rows.length)}>
+              {piece.name}
+            </Item>
+          ))}
+        </Menu>
+      )}
+    </div>
+  );
+}
+
+function GridCell({ cell, code, focus, canEdit, dark, onCode, onChange, children }: { cell: Cell; code: boolean; focus: boolean; canEdit: boolean; dark: boolean; onCode: (code: boolean) => void; onChange: (to: Partial<Cell>) => void; children: ReactNode }) {
+  // What runs since Run was pressed; else it is shown with no script, a moment after the last key.
+  const [ran, setRan] = useState<string>();
+  const [shown, setShown] = useState(cell.html);
+  useEffect(() => {
+    const later = setTimeout(() => setShown(cell.html), 200);
+    return () => clearTimeout(later);
+  }, [cell.html]);
+  const name = useRef<HTMLInputElement>(null);
+  useRefusedCaret(name);
+  const running = ran !== undefined;
+  const run = () => (setRan(running ? undefined : cell.html), onCode(false));
+  return (
+    <section className="doc-grid-cell" aria-label={cell.name || "Box"}>
+      <div className="doc-grid-head">
+        <input ref={name} aria-label="Name" placeholder="Name" value={cell.name} maxLength={GRID.name} readOnly={!canEdit} autoComplete="off" onChange={(e) => onChange({ name: e.target.value })} />
+        {(running || /<script[\s>]/i.test(cell.html)) && <IconButton icon={running ? StopIcon : PlayIcon} label={running ? "Stop" : "Run"} onClick={run} />}
+        <Tabs label={cell.name || "Box"} code={code} onCode={onCode} />
+        {canEdit && children}
+      </div>
+      {/* It stays, hidden, under the code: what runs goes on running. */}
+      <Frame className="doc-grid-stage" title={cell.name || "Box"} html={HEADS[dark ? "dark" : "light"] + (ran ?? shown)} running={running} dark={dark} />
+      {code && <GridCode name={cell.name} html={cell.html} canEdit={canEdit} focus={focus} onType={(html) => onChange({ html })} />}
+    </section>
+  );
+}
+
+/** A box's HTML to type in. */
+function GridCode({ name, html, canEdit, focus, onType }: { name: string; html: string; canEdit: boolean; focus: boolean; onType: (html: string) => void }) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  useRefusedCaret(field);
+  useEffect(() => {
+    if (focus) field.current?.focus({ preventScroll: true });
+  }, [focus]);
+  return (
+    <textarea
+      ref={field}
+      className="doc-grid-code"
+      aria-label={`Code of ${name || "the box"}`}
+      placeholder={'<button class="solid-btn">Create</button>'}
+      value={html}
+      readOnly={!canEdit}
+      wrap="off"
+      spellCheck={false}
+      autoCapitalize="off"
+      autoCorrect="off"
+      onChange={(e) => onType(e.target.value)}
+    />
+  );
+}

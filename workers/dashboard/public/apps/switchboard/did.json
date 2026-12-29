@@ -6,19 +6,26 @@
   "id": "did:web:appos.assistant-ui.workers.dev:apps:switchboard",
   "verificationMethod": [
     {
-      "id": "did:web:appos.assistant-ui.workers.dev:apps:switchboard#appos",
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:switchboard#alto",
       "type": "Multikey",
       "controller": "did:web:appos.assistant-ui.workers.dev:apps:switchboard",
       "publicKeyMultibase": "z6Mkt21geTDC4hmXfFYpTVLWtNc8NdztbLxq2icceFqg5nmx"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:switchboard#mint",
+      "type": "Multikey",
+      "controller": "did:web:appos.assistant-ui.workers.dev:apps:switchboard",
+      "publicKeyMultibase": "z6MkwVpM2NSPjNRBLNCPSXc7h4tTE3Wr36PiGh8em12MgH9r"
     }
   ],
   "assertionMethod": [
-    "did:web:appos.assistant-ui.workers.dev:apps:switchboard#appos"
+    "did:web:appos.assistant-ui.workers.dev:apps:switchboard#alto",
+    "did:web:appos.assistant-ui.workers.dev:apps:switchboard#mint"
   ],
   "service": [
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:switchboard#updates",
-      "type": "AppOSUpdates",
+      "type": "AltoUpdates",
       "serviceEndpoint": "https://appos.assistant-ui.workers.dev/apps/switchboard/updates.json"
     }
   ]

@@ -1,0 +1,25 @@
+{
+  "name": "altod",
+  "version": "0.0.0",
+  "private": true,
+  "description": "An Alto host for your own machine, macOS or Linux: each LiveWorker file runs in its own walled box.",
+  "type": "module",
+  "bin": {
+    "altod": "./src/cli.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "pnpm -w host:kit && node src/cli.ts start",
+    "typecheck": "pnpm -w host:kit && tsc --noEmit"
+  },
+  "dependencies": {
+    "@assistant-ui/pinboard": "0.21.10",
+    "hono": "^4.13.27"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "typescript": "7.1.2"
+  }
+}

@@ -1,11 +1,11 @@
-// Files (apps/examples/gallery/docs/01-spec/01-app-files.md, "The Files app"): the user's hosts, then a host's folders and files, as a
+// Files: the user's hosts, then a host's folders and files, as a
 // file manager shows them. Double-click a host to open it, a folder to go in, a file to open it in its app. Search
 // finds a file by name on every host and in every folder; "/" goes to it.
 // The owner renames, moves, shares and deletes a file; Delete moves it to its host's Trash where it has one.
-// It reads only what appos.files.*() gives, which the shell gives this app alone, and never a file's data.
-// Drawn with appos-ui, as nomOS and the Board are.
+// It reads only what alto.files.*() gives, which the shell gives this app alone, and never a file's data.
+// Drawn with alto-ui, as nomOS and the Board are.
 import "./styles.css";
-import { appos, CloudError, type FileIndex, type IndexedFile, type IndexedFolder, type TrashedFile } from "@assistant-ui/appos";
+import { alto, CloudError, type FileIndex, type IndexedFile, type IndexedFolder, type TrashedFile } from "@alto-os/sdk";
 import {
   copyText,
   Button,
@@ -27,17 +27,20 @@ import {
   SEGMENT_ON,
   SEGMENTS,
   Select,
-} from "appos-ui";
+} from "alto-ui";
+import { commitFirst, composing, escapes } from "alto-ui/keys";
 import { ArrowUpDown, Cloud, Ellipsis, FilePlus, Folder, FolderPlus, LayoutGrid, List, Monitor, Search as SearchIcon, Server, Trash2, Users } from "lucide-react";
-import { useSyncExternalStore, type ReactNode } from "react";
+import { memo, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { daysLeft, fileMeta, findFiles, formatSize, hostMeta, hostTiles, itemsIn, moveTargets, ownsFile, pathTo, where, type SortBy } from "./group";
-import { ago } from "appos-ui/ago";
+import { nameParts } from "alto-ui/file-kinds";
+import { canMove, canShare, daysLeft, dropMoves, fileKind, formatSize, goesForGood, isDraft, ownsFile, pathTo, sharesAgain, type BackTo } from "alto-ui/files";
+import { fileMeta, fileSearch, hostMeta, hostTiles, itemsIn, moveTargets, where, type SortBy } from "./group";
+import { ago } from "alto-ui/ago";
 
 type View = { level: "hosts" } | { level: "host"; host: string; folder: string } | { level: "trash"; host: string };
 /** Search's results, with where each file is. */
-type Found = ReturnType<typeof findFiles>;
+type Found = ReturnType<ReturnType<typeof fileSearch>>;
 type Item = { label: string; run: () => void; danger?: boolean };
 /** A question in the dialog: a name to type, a folder to pick, or a yes (Cancel first). */
 type Ask = { title: string; text?: string; name?: string; targets?: { id: string; path: string }[]; action: string; danger?: boolean };
@@ -137,49 +140,41 @@ async function run(fn: () => Promise<unknown>, failing: string) {
     await fn();
     say("");
   } catch (e) {
-    say(`${failing}: ${why(e)}`);
+    // A no to Alto's own question is not a failure.
+    say(e instanceof CloudError && e.code === "cancelled" ? "" : `${failing}: ${why(e)}`);
   }
   await load();
 }
 
+/** The files on their way open: another tap on one meanwhile is the same one's. */
+const opening = new Set<string>();
 function openFile(f: IndexedFile) {
-  appos.files.openInApp(f.key).catch((e: Error) => say(`Couldn't open ${f.title}: ${e.message}`));
+  if (opening.has(f.key)) return;
+  opening.add(f.key);
+  alto.files
+    .openInApp(f.key)
+    .catch((e: Error) => say(`Couldn't open ${f.title}: ${e.message}`))
+    .finally(() => opening.delete(f.key));
 }
 
 async function renameFile(f: IndexedFile) {
   const name = await askName(`Rename ${f.title}`, f.title, "Rename");
-  if (name && name !== f.title) await run(() => appos.files.rename(f.key, name, { from: f.title }), `Couldn't rename ${f.title}`);
+  if (name && name !== f.title) await run(() => alto.files.rename(f.key, name, { from: f.title }), `Couldn't rename ${f.title}`);
 }
 
 async function moveFile(f: IndexedFile) {
   const to = await moveDialog(f.host, f.title);
-  if (to !== null && to !== (f.folder ?? "")) await run(() => appos.files.move(f.key, to, { from: f.title }), `Couldn't move ${f.title}`);
+  if (to !== null && (isDraft(f) || to !== (f.folder ?? ""))) await run(() => alto.files.move(f.key, to, { from: f.title }), `Couldn't move ${f.title}`);
 }
 
-type DeleteKind = "trash" | "delete" | "remove";
-/** What Delete does to a file, as the shell decides it: someone else's, or one whose app isn't here, leaves this view only. */
-const deleteKind = (f: IndexedFile): DeleteKind => (f.install || (f.role && f.role !== "owner") ? "remove" : hostOf(f.host)?.trash ? "trash" : "delete");
-
-/**
- * Deletes a file as the menu said (`kind`). The shell refuses ("changed") when that's no longer what it would do,
- * say its app was installed in another tab meanwhile: then it asks again, saying what Delete does now.
- */
-async function deleteFile(f: IndexedFile, kind = deleteKind(f), changed = false) {
-  const host = hostOf(f.host);
-  const ok =
-    kind === "remove"
-      ? !changed || (await confirmIt(`Remove ${f.title} from Files?`, `It leaves Files on this device and stays on ${host?.label ?? f.hostLabel}.`, "Remove"))
-      : kind === "trash"
-        ? await confirmIt(`Move ${f.title} to Trash?`, `It's deleted for good after 30 days. Until then it's in Trash on ${host?.label ?? f.hostLabel}, and nobody can open it.`, "Move to Trash")
-        : await confirmIt(`Delete ${f.title}?`, f.host === "device" ? "Its data on this device is deleted. This can't be undone." : `It's deleted from ${host?.label ?? f.hostLabel} for everyone who has access. This can't be undone.`, "Delete");
-  if (!ok) return;
+/** Deletes a file. Alto asks first, saying what Delete does to it (Trash, for good, or only off this view); a no changes nothing. */
+async function deleteFile(f: IndexedFile) {
   try {
-    await appos.files.delete(f.key, { expect: kind, at: f.at, from: f.title });
+    await alto.files.delete(f.key, { from: f.title });
     say("");
   } catch (e) {
-    // What Delete does changed: ask again. A name that changed (renamed elsewhere) is said, and the list read again.
-    if (e instanceof CloudError && e.code === "changed" && e.details?.kind) return deleteFile(f, e.details.kind as DeleteKind, true);
-    say(`Couldn't ${kind === "remove" ? "remove" : "delete"} ${f.title}: ${why(e)}`);
+    if (e instanceof CloudError && e.code === "cancelled") return;
+    say(`Couldn't delete ${f.title}: ${why(e)}`);
   }
   await load();
 }
@@ -188,10 +183,10 @@ async function deleteFile(f: IndexedFile, kind = deleteKind(f), changed = false)
 async function copyLink(listed: IndexedFile) {
   // Its address now: the list may have changed under an open menu (a folder renamed).
   const f = index?.files.find((x) => x.key === listed.key);
-  if (!f?.url) return say(`${listed.title} has no link now.`);
+  if (!f?.url) return say(`${listed.title} has no address now.`);
   try {
     await copyText(f.url);
-    say(`Link to ${f.title} copied. It opens for people the file is shared with.`);
+    say(`File address of ${f.title} copied. It opens for people the file is shared with.`);
   } catch {
     say(f.url);
   }
@@ -200,7 +195,7 @@ async function copyLink(listed: IndexedFile) {
 /** Duplicate, or Fork into a fork of the file's app: a copy; the file stays as it is. */
 async function forkFile(f: IndexedFile, into?: string) {
   try {
-    const title = await appos.files.fork(f.key, { from: f.title, ...(into ? { into } : {}) });
+    const title = await alto.files.fork(f.key, { from: f.title, ...(into ? { into } : {}) });
     await load();
     say(into ? `${title} is in your fork of ${f.forks?.find((x) => x.did === into)?.name ?? f.app.name}.` : `Made ${title}.`);
   } catch (e) {
@@ -215,15 +210,15 @@ function fileItems(f: IndexedFile): Item[] {
   return [
     { label: `Open in ${f.app.name}`, run: () => openFile(f) },
     ...(owner || (f.host === "device" && !f.workspace) ? [{ label: "Rename…", run: () => void renameFile(f) }] : []),
-    ...(owner && index.folders.some((x) => x.host === f.host) ? [{ label: "Move to…", run: () => void moveFile(f) }] : []),
-    ...(f.host === "cloud" && !f.install && !f.workspace ? [{ label: "Share…", run: () => void appos.files.share(f.key).catch((e: Error) => say(e.message)) }] : []),
-    ...(f.url ? [{ label: "Copy link", run: () => void copyLink(f) }] : []),
-    // A copy on its host: a duplicate, or into a fork of its app on this device (appOS asks before that one).
-    ...(owner && f.host === "cloud" && !f.install && !f.workspace ? [{ label: "Duplicate", run: () => void forkFile(f) }] : []),
+    ...(canMove(index, f) ? [{ label: "Move to…", run: () => void moveFile(f) }] : []),
+    ...(canShare(index, f) ? [{ label: "Share…", run: () => void alto.files.share(f.key).catch((e: Error) => say(e.message)) }] : []),
+    ...(f.url ? [{ label: "Copy file address", run: () => void copyLink(f) }] : []),
+    // A copy on its host: a duplicate, or into a fork of its app on this device (Alto asks before that one).
+    ...(owner && canShare(index, f) ? [{ label: "Duplicate", run: () => void forkFile(f) }] : []),
     ...(f.forks ?? []).map((fork) => ({ label: `Fork into ${fork.name}…`, run: () => void forkFile(f, fork.did) })),
-    ...(f.openWeb ? [{ label: "Close to the web", run: () => void run(() => appos.files.closeOpenWeb(f.key), `Couldn't close ${f.title}`) }] : []),
+    ...(f.openWeb ? [{ label: "Close to the web", run: () => void run(() => alto.files.closeOpenWeb(f.key), `Couldn't close ${f.title}`) }] : []),
     {
-      label: { remove: "Remove from Files", trash: "Move to Trash", delete: "Delete…" }[deleteKind(f)],
+      label: "Delete…",
       danger: true,
       run: () => void deleteFile(f),
     },
@@ -237,31 +232,31 @@ function folderItems(host: string, d: IndexedFolder): Item[] {
       label: "Rename…",
       run: async () => {
         const name = await askName(`Rename ${d.name}`, d.name, "Rename");
-        if (name && name !== d.name) await run(() => appos.files.folders.rename(host, d.id, name), `Couldn't rename ${d.name}`);
+        if (name && name !== d.name) await run(() => alto.files.folders.rename(host, d.id, name), `Couldn't rename ${d.name}`);
       },
     },
     {
       label: "Move to…",
       run: async () => {
         const to = await moveDialog(host, d.name, d.id);
-        if (to !== null && to !== d.parent) await run(() => appos.files.folders.move(host, d.id, to), `Couldn't move ${d.name}`);
+        if (to !== null && to !== d.parent) await run(() => alto.files.folders.move(host, d.id, to), `Couldn't move ${d.name}`);
       },
     },
-    { label: "Delete", danger: true, run: () => void run(() => appos.files.folders.delete(host, d.id), `Couldn't delete ${d.name}`) },
+    { label: "Delete", danger: true, run: () => void run(() => alto.files.folders.delete(host, d.id), `Couldn't delete ${d.name}`) },
   ];
 }
 
 async function newFolder(host: string, parent: string) {
   const name = await askName("New folder", "untitled folder", "Create");
-  if (name) await run(() => appos.files.folders.create(host, name, parent), "Couldn't make the folder");
+  if (name) await run(() => alto.files.folders.create(host, name, parent), "Couldn't make the folder");
 }
 
 async function emptyTrash() {
   // Only what the person was shown goes.
   const shown = trash;
-  const n = shown.length;
-  if (!(await confirmIt("Empty Trash?", `${n} ${n === 1 ? "file is" : "files are"} deleted for good, for everyone who had access. This can't be undone.`, "Empty Trash"))) return;
-  await run(() => appos.files.emptyTrash(shown), "Couldn't empty Trash");
+  const { title, text, action } = goesForGood(shown, true);
+  if (!(await confirmIt(title, text, action))) return;
+  await run(() => alto.files.emptyTrash(shown), "Couldn't empty Trash");
   await loadTrash();
 }
 
@@ -314,7 +309,7 @@ function setSort(s: SortBy) {
 
 // --- Dragging a file or folder onto a folder (or a crumb, or the open folder's empty space).
 
-const DRAG = "application/x-appos-file";
+const DRAG = "application/x-alto-file";
 
 /** What makes `node` take a dragged file or folder into `folder`; `id` names it while one is over it. */
 function dropProps(id: string, host: string, folder: string) {
@@ -336,8 +331,9 @@ function dropProps(id: string, host: string, folder: string) {
       e.preventDefault();
       e.stopPropagation();
       const { kind, key } = JSON.parse(raw) as { kind: "file" | "folder"; key: string };
-      if (kind === "file") void run(() => appos.files.move(key, folder), "Couldn't move it");
-      else if (key !== folder) void run(() => appos.files.folders.move(host, key, folder), "Couldn't move the folder");
+      if (!index || !dropMoves(index, { kind, key }, host, folder)) return;
+      if (kind === "file") void run(() => alto.files.move(key, folder), "Couldn't move it");
+      else void run(() => alto.files.folders.move(host, key, folder), "Couldn't move the folder");
     },
   };
 }
@@ -383,16 +379,37 @@ function MenuPoint({ x, y, ref, ...props }: { x: number; y: number; ref?: React.
   return createPortal(<span ref={ref} {...props} aria-hidden className="pointer-events-none fixed size-0" style={{ left: x, top: y }} />, document.body);
 }
 
-/** One thing in the pane: selects on click, opens on double-click (a tap on touch), menu on right-click or "…". */
-function Entry(p: { id: string; optionId?: string; label: string; icon: ReactNode; meta: string; cols: string[]; open: () => void; items: () => Item[]; extra?: ReactNode; ext?: string; selected: boolean; className?: string } & React.HTMLAttributes<HTMLDivElement>) {
-  const { id, optionId, label, icon, meta, cols, open, items, extra, ext, selected: on, className, ...rest } = p;
+/** The one option in the tab order (a roving tabindex): the selected one, else the first. */
+const lead = (ids: string[], selected: string) => (ids.includes(selected) ? selected : ids[0]);
+
+/** The option an arrow, Home or End goes to from `from`, as the pane lays them out: on tiles, up and down go a row. */
+function optionFrom(from: HTMLElement, key: string): HTMLElement | undefined {
+  if (!key.startsWith("Arrow") && key !== "Home" && key !== "End") return;
+  const pane = from.closest<HTMLElement>("[role=listbox]");
+  if (!pane) return;
+  const all = [...pane.querySelectorAll<HTMLElement>("[role=option]")];
+  const at = all.indexOf(from);
+  const row = (key === "ArrowDown" || key === "ArrowUp") && pane.dataset.layout === "grid" ? getComputedStyle(pane).gridTemplateColumns.split(" ").length : 1;
+  const to: Record<string, number> = { ArrowLeft: at - 1, ArrowRight: at + 1, ArrowUp: at - row, ArrowDown: at + row, Home: 0, End: all.length - 1 };
+  return key in to ? all[to[key]!] : undefined;
+}
+
+/**
+ * One thing in the pane: selects on click or focus, opens on double-click (a tap on touch), menu on right-click or "…".
+ * Arrows, Home and End move through the pane; only the one that's `tabbable` is in the tab order.
+ */
+function Entry(p: { id: string; optionId?: string; label: string; icon: ReactNode; meta: string; cols: string[]; open: () => void; items: () => Item[]; extra?: ReactNode; app?: IndexedFile["app"]; selected: boolean; tabbable: boolean; className?: string } & React.HTMLAttributes<HTMLDivElement>) {
+  const { id, optionId, label, icon, meta, cols, open, items, extra, app, selected: on, tabbable, className, ...rest } = p;
+  const { stem, ending, ext } = nameParts(app ?? {}, label);
   const menuAt = (x: number, y: number, back: HTMLElement) => openMenu(x, y, items(), back);
   return (
     <div
       {...rest}
       id={optionId}
       role="option"
-      tabIndex={0}
+      tabIndex={tabbable ? 0 : -1}
+      // Its own name, so the "…" inside doesn't run on into it.
+      aria-label={meta ? `${label}, ${meta}` : label}
       aria-selected={on}
       data-selected={on}
       className={cn(
@@ -407,10 +424,20 @@ function Entry(p: { id: string; optionId?: string; label: string; icon: ReactNod
         redraw();
         e.currentTarget.focus();
       }}
-      onDoubleClick={open}
+      onFocus={(e) => {
+        if (e.target !== e.currentTarget || selected === id) return;
+        selected = id;
+        redraw();
+      }}
+      // On a touch screen its two taps did already.
+      onDoubleClick={touch ? undefined : open}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return;
-        if (e.key === "Enter") open();
+        const to = e.metaKey || e.ctrlKey || e.altKey ? undefined : optionFrom(e.currentTarget, e.key);
+        if (to) {
+          e.preventDefault();
+          to.focus();
+        } else if (e.key === "Enter") open();
         else if (e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) items().find((i) => i.danger)?.run();
         else if (e.key === "F2") items().find((i) => i.label === "Rename…")?.run();
         else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
@@ -430,8 +457,10 @@ function Entry(p: { id: string; optionId?: string; label: string; icon: ReactNod
         <span className="flex max-w-full min-w-0 items-center gap-1 group-data-[layout=grid]/pane:justify-center">
           {/* The extension is the app's, for show: dimmed, never part of the name. */}
           <span className="truncate text-13 font-medium group-data-[layout=grid]/pane:line-clamp-2 group-data-[layout=grid]/pane:whitespace-normal group-data-[layout=grid]/pane:break-words">
-            {label}
-            {ext && <span className="font-normal text-muted-foreground">.{ext}</span>}
+            {stem}
+            {/* A list's row is one line, and a browser would break there all the same. */}
+            <wbr className="group-data-[layout=list]/pane:hidden" />
+            {ext ? <span className="font-normal text-muted-foreground">{ending}</span> : ending}
           </span>
           {extra}
         </span>
@@ -442,9 +471,11 @@ function Entry(p: { id: string; optionId?: string; label: string; icon: ReactNod
           {c}
         </span>
       ))}
+      {/* Out of the tab order: the menu key and Shift+F10 open the same menu. */}
       <Button
         variant="ghost"
         size="icon-sm"
+        tabIndex={-1}
         aria-label={`More for ${label}`}
         className="text-muted-foreground opacity-0 group-hover/item:opacity-100 group-focus-within/item:opacity-100 group-data-[selected=true]/item:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 group-data-[layout=grid]/pane:absolute group-data-[layout=grid]/pane:top-1 group-data-[layout=grid]/pane:right-1"
         onClick={(e) => {
@@ -518,7 +549,7 @@ function Tools({ v, finding }: { v: typeof shown; finding: boolean }) {
   if (!finding && view.level === "host") {
     const host = hostOf(view.host);
     // New file: the shell's New dialog, here; the user picks the app, and it opens there.
-    if (view.host !== "device") out.push(<Tool key="new" label="New file" icon={<FilePlus />} onClick={() => void run(() => appos.files.newFile(view.host, view.folder), "Couldn't make the file")} />);
+    if (view.host !== "device") out.push(<Tool key="new" label="New file" icon={<FilePlus />} onClick={() => void run(() => alto.files.newFile(view.host, view.folder), "Couldn't make the file")} />);
     if (host?.folders) out.push(<Tool key="folder" label="New folder" icon={<FolderPlus />} onClick={() => void newFolder(view.host, view.folder)} />);
     if (host?.trash)
       out.push(
@@ -601,16 +632,18 @@ function Search({ v, found }: { v: typeof shown; found?: Found }) {
           onChange={(e) => find(e.currentTarget.value)}
           onKeyDown={(e) => {
             // While an input method (Japanese, Chinese…) is choosing a word, its keys are its own: Enter takes the word.
-            // Safari sends that Enter after the word is in, as key code 229.
-            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+            if (composing(e)) return;
+            // A search field empties itself at Esc, which here only ends what is being composed.
+            if (e.key === "Escape" && !escapes(e)) return e.preventDefault();
             if (e.key === "ArrowDown" || e.key === "ArrowUp") {
               e.preventDefault();
               if (found) pick(Math.min(found.length - 1, Math.max(0, at + (e.key === "ArrowDown" ? 1 : -1))));
             } else if (e.key === "Enter") {
+              if (commitFirst(e)) return;
               e.preventDefault();
               const r = found?.[at];
               if (r) openFile(r.file);
-            } else if (e.key === "Escape") {
+            } else if (escapes(e)) {
               e.preventDefault();
               if (v.query) find("");
               else e.currentTarget.blur();
@@ -626,19 +659,25 @@ function Search({ v, found }: { v: typeof shown; found?: Found }) {
 function Results({ v, found }: { v: typeof shown; found: Found }) {
   if (!found.length) return <Empty>{`No files match “${v.query.trim()}”. Search looks at names, not what's in files.`}</Empty>;
   const at = pickIn(found, v.selected);
-  return found.map(({ file: f, place }, i) => (
+  return found.map((result, i) => (
+    <Result key={result.file.key} result={result} i={i} active={i === at} opened={v.layout === "list" && result.file.at !== undefined ? ago(result.file.at) : ""} />
+  ));
+}
+
+const Result = memo(function Result({ result: { file: f, place }, i, active, opened }: { result: Found[number]; i: number; active: boolean; opened: string }) {
+  return (
     <Entry
-      key={f.key}
       id={f.key}
       optionId={`found-${i}`}
       label={f.title}
-      ext={f.app.ext}
+      app={f.app}
       icon={<AppIcon name={f.app.name} icon={f.app.icon} />}
       meta={place}
-      cols={[place, f.app.name, f.at !== undefined ? ago(f.at) : ""]}
+      cols={[place, fileKind(f), opened]}
       extra={<SharedMark f={f} />}
       title={place}
-      selected={i === at}
+      selected={active}
+      tabbable={active}
       open={() => openFile(f)}
       items={() => {
         const items = fileItems(f);
@@ -647,11 +686,13 @@ function Results({ v, found }: { v: typeof shown; found: Found }) {
       }}
       className="scroll-mt-32"
     />
-  ));
-}
+  );
+});
 
 function Hosts({ v }: { v: typeof shown }) {
-  return hostTiles(v.index!).map((h) => {
+  const tiles = hostTiles(v.index!);
+  const at = lead(tiles.map((h) => `host:${h.id}`), v.selected);
+  return tiles.map((h) => {
     const open = () => go({ level: "host", host: h.id, folder: "" });
     return (
       <Entry
@@ -662,6 +703,7 @@ function Hosts({ v }: { v: typeof shown }) {
         meta={hostMeta(h)}
         cols={[String(h.count), h.size !== undefined ? formatSize(h.size) : ""]}
         selected={v.selected === `host:${h.id}`}
+        tabbable={at === `host:${h.id}`}
         open={open}
         items={() => [{ label: "Open", run: open }, ...(h.trash ? [{ label: "Open Trash", run: () => go({ level: "trash", host: h.id }) }] : [])]}
       />
@@ -671,11 +713,12 @@ function Hosts({ v }: { v: typeof shown }) {
 
 function Host({ v, view }: { v: typeof shown; view: Extract<View, { level: "host" }> }) {
   const index = v.index!;
-  const { folders, files } = itemsIn(index, view.host, view.folder, v.sort);
+  const { folders, files } = useMemo(() => itemsIn(index, view.host, view.folder, v.sort), [index, view.host, view.folder, v.sort]);
   if (!folders.length && !files.length) {
     const host = hostOf(view.host);
     return <Empty>{view.folder ? "This folder is empty." : host?.id === "device" ? "No files on this device." : `No files on ${host?.label ?? view.host} yet.`}</Empty>;
   }
+  const at = lead([...folders.map((d) => `folder:${d.id}`), ...files.map((f) => f.key)], v.selected);
   return (
     <>
       {folders.map((d) => (
@@ -687,6 +730,7 @@ function Host({ v, view }: { v: typeof shown; view: Extract<View, { level: "host
           meta="Folder"
           cols={["Folder", "", ""]}
           selected={v.selected === `folder:${d.id}`}
+          tabbable={at === `folder:${d.id}`}
           open={() => go({ level: "host", host: view.host, folder: d.id })}
           items={() => folderItems(view.host, d)}
           className={cn(v.over === `folder:${d.id}` && DROP)}
@@ -699,15 +743,16 @@ function Host({ v, view }: { v: typeof shown; view: Extract<View, { level: "host
           key={f.key}
           id={f.key}
           label={f.title}
-          ext={f.app.ext}
+          app={f.app}
           icon={<AppIcon name={f.app.name} icon={f.app.icon} />}
           meta={fileMeta(f)}
-          cols={[f.app.name, f.size !== undefined ? formatSize(f.size) : "", f.at !== undefined ? ago(f.at) : ""]}
+          cols={[fileKind(f), f.size !== undefined ? formatSize(f.size) : "", f.at !== undefined ? ago(f.at) : ""]}
           extra={<SharedMark f={f} />}
           selected={v.selected === f.key}
+          tabbable={at === f.key}
           open={() => openFile(f)}
           items={() => fileItems(f)}
-          {...(ownsFile(index, f) && dragProps("file", f.key))}
+          {...(canMove(index, f) && dragProps("file", f.key))}
         />
       ))}
     </>
@@ -715,26 +760,30 @@ function Host({ v, view }: { v: typeof shown; view: Extract<View, { level: "host
 }
 
 function Trash({ v }: { v: typeof shown }) {
-  if (!v.trash.length) return <Empty>Trash is empty.</Empty>;
+  if (!v.trash.length) return trashStatus ? null : <Empty>Trash is empty.</Empty>;
   return v.trash.map((t) => {
-    const left = daysLeft(t.purgeAt);
+    // The shell says who gets in again, in no SDK type.
+    const again = sharesAgain([t as BackTo]);
     return (
       <div key={t.key} className="grid min-h-row grid-cols-[1.5rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 rounded-control px-2 py-1.5 max-sm:grid-cols-[1.5rem_minmax(0,1fr)]">
         <AppIcon name={t.app.name} icon={t.app.icon} />
         <span className="grid min-w-0">
           <span className="truncate text-13 font-medium">{t.title}</span>
-          <span className="truncate text-meta text-muted-foreground">{`${t.app.name} · deleted ${ago(t.deleted)} · gone for good in ${left} ${left === 1 ? "day" : "days"}`}</span>
+          <span className="truncate text-meta text-muted-foreground">{`${t.app.name} · deleted ${ago(t.deleted)} · gone for good in ${daysLeft(t.purgeAt)}`}</span>
+          {again && <span className="text-meta text-pretty text-muted-foreground">{again}</span>}
         </span>
         <span className="flex gap-1.5 max-sm:col-start-2">
-          <Button variant="outline" size="sm" onClick={() => void run(() => appos.files.restore(t.key), `Couldn't restore ${t.title}`).then(loadTrash)}>
-            Restore
+          <Button variant="outline" size="sm" onClick={() => void run(() => alto.files.restore(t.key), `Couldn't put ${t.title} back`).then(loadTrash)}>
+            Put back
           </Button>
           <Button
             variant="destructive"
             size="sm"
             onClick={async () => {
-              if (!(await confirmIt(`Delete ${t.title} forever?`, "It's deleted for good, for everyone who had access. This can't be undone.", "Delete forever"))) return;
-              await run(() => appos.files.purge(t.key), `Couldn't delete ${t.title}`);
+              const { title, text, action } = goesForGood([t]);
+              if (!(await confirmIt(title, text, action))) return;
+              // As it was shown: put back and deleted again meanwhile, it stays.
+              await run(() => alto.files.emptyTrash([t]), `Couldn't delete ${t.title}`);
               await loadTrash();
             }}
           >
@@ -770,8 +819,8 @@ function Pane({ v, found }: { v: typeof shown; found?: Found }) {
   return (
     <div
       id="pane"
-      role="listbox"
-      aria-label={level === "hosts" ? "Hosts" : level === "trash" ? "Trash" : level === "found" ? "Files found" : "Files"}
+      // Trash's rows are not options: they have buttons of their own.
+      {...(level !== "trash" && { role: "listbox", "aria-label": level === "hosts" ? "Hosts" : level === "found" ? "Files found" : "Files" })}
       data-layout={level === "trash" ? "trash" : v.layout}
       className={cn(
         "group/pane min-h-50 content-start rounded-surface",
@@ -884,7 +933,9 @@ const subscribe = (r: () => void) => (redraws.add(r), () => void redraws.delete(
 
 function Files() {
   const v = useSyncExternalStore(subscribe, () => shown);
-  const found = v.index && v.query.trim() ? findFiles(v.index, v.query, v.sort) : undefined;
+  const searching = !!v.query.trim();
+  const search = useMemo(() => v.index && searching ? fileSearch(v.index, v.sort) : undefined, [v.index, searching, v.sort]);
+  const found = useMemo(() => search?.(v.query), [search, v.query]);
   return (
     <div className="min-h-dvh text-body">
       <header className="sticky top-0 z-10 border-b bg-background pt-[env(safe-area-inset-top)]">
@@ -931,7 +982,7 @@ async function load() {
   while (loading) await loading;
   loading = (async () => {
     try {
-      index = await appos.files.all();
+      index = await alto.files.all();
       if (status === "Loading…") status = "";
     } catch (e) {
       index = undefined;
@@ -945,12 +996,19 @@ async function load() {
 
 /** Trash reads started: only the newest one's answer shows (an older one may answer after a restore). */
 let trashReads = 0;
+/** What the last read said it couldn't read. */
+let trashStatus: string | undefined;
 async function loadTrash() {
   const n = ++trashReads;
   try {
-    const listed = await appos.files.trash();
+    const listed = await alto.files.trash();
     if (n !== trashReads) return;
     trash = listed;
+    // What the shell couldn't read of it (on the array itself, in no SDK type yet): the files show all the same.
+    const unread = (listed as { sessionsUnread?: string }).sessionsUnread;
+    if (unread) status = unread;
+    else if (status === trashStatus) status = "";
+    trashStatus = unread;
     // What is in Trash isn't in its folder any more, though the list was read before.
     const gone = new Set(trash.map((t) => t.key));
     if (index) index = { ...index, files: index.files.filter((f) => !gone.has(f.key)) };

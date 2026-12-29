@@ -1,5 +1,5 @@
 // What the host's LiveWorker answers its page (backend/index.ts, /api/…).
-import type { Agent } from "../upstream/src/protocol/sessionRef";
+import type { Agent } from "../upstream/src/protocol/session-ref";
 
 export interface RepoSummary {
   owner: string;
@@ -33,7 +33,7 @@ export interface TraceSummary {
   committedAt: string;
   sessions: number;
   agents: Agent[];
-  /** appOS ids of who uploaded its sessions. */
+  /** Alto ids of who uploaded its sessions. */
   uploaders: string[];
   /** The commits the CLI linked it to. */
   commits: string[];

@@ -1,0 +1,71 @@
+/* A combobox: a field with a list, and with several picked, a chip for each, which wrap as they need. */
+.field.combo {
+  height: auto;
+  min-height: 32px;
+  padding-right: 4px;
+}
+.field.combo[data-disabled] {
+  color: var(--ink-4);
+}
+.combo-chips {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px 0;
+}
+.combo:has(.combo-chip) {
+  padding-left: 4px;
+}
+.combo-chips > input {
+  flex: 1 0 72px;
+  width: 72px;
+  min-width: 0;
+  height: 24px;
+  padding: 0 4px;
+}
+.combo-chips > input::placeholder {
+  color: var(--ink-3);
+}
+.combo-chip {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 24px;
+  padding: 0 4px 0 8px;
+  border-radius: 999px;
+  background: var(--track);
+  font-size: 12px;
+  outline: none;
+}
+.combo-chip:focus-visible {
+  background: var(--press);
+}
+.combo-chip > button {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  color: var(--ink-3);
+}
+.combo-chip > button:is(:hover, :focus-visible) {
+  background: var(--press);
+  color: var(--ink);
+}
+.combo-open {
+  display: grid;
+  place-items: center;
+  flex: none;
+  align-self: end;
+  width: 24px;
+  height: 24px;
+  margin-block: 4px;
+  border-radius: 999px;
+  color: var(--ink-3);
+}
+.combo-open:is(:hover, :focus-visible, [data-open]) {
+  background: var(--hover);
+  color: var(--ink);
+}

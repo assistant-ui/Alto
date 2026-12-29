@@ -1,0 +1,76 @@
+.shiplog-widget {
+  width: 352px;
+  min-height: 216px;
+  padding: 16px 8px 8px;
+}
+.shiplog-widget-top {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: end;
+  gap: 20px;
+  padding: 0 12px 10px;
+}
+.shiplog-widget li > a {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 12px;
+  color: inherit;
+  outline: 0;
+  text-decoration: none;
+}
+.shiplog-widget li > a:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.shiplog-widget li span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shiplog-widget li small {
+  flex: none;
+  color: var(--ink-2);
+}
+/* The number is said beside it. */
+.shiplog-widget-top .data-chart text {
+  display: none;
+}
+/* Its shape, until GitHub answers. */
+.shiplog-widget-wait {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  padding: 20px;
+}
+.shiplog-widget-wait > i {
+  height: 14px;
+  border-radius: 7px;
+  background: var(--track);
+  animation: shiplog-widget-wait 1.4s ease-in-out infinite alternate;
+}
+.shiplog-widget-wait > i:first-child {
+  height: 66px;
+  margin-bottom: 6px;
+  border-radius: 14px;
+}
+.shiplog-widget-wait > i:last-child {
+  width: 70%;
+}
+.shiplog-widget-none {
+  display: grid;
+  place-items: center;
+  color: var(--ink-2);
+}
+@keyframes shiplog-widget-wait {
+  to {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shiplog-widget-wait > i {
+    animation: none;
+  }
+}

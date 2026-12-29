@@ -1,0 +1,188 @@
+---
+name: alto-app
+description: Make an Alto app in this repo, or design, restyle or add to one under apps/. Covers the whole way from a one-line idea to an app that runs (the file and its backend, live state, agent tools, the page, the icon, checking it) and the design system every new app is drawn in (the kit). Use it whenever someone asks for a new app, screen, panel, menu or dialog in apps/, even if they say nothing about how it should look.
+---
+
+# Make an Alto app
+
+An Alto app is a static page plus one small backend per file. People own the files; the app is a screen over them. Every
+file is live for everyone on it, and for their agents, through the same commands.
+
+Read [design.md](design.md) before you write any markup or CSS. It is how every new app looks. If the person asks for
+another look, theirs wins.
+
+## 1. Decide before you build
+
+Settle these from what was asked. Ask only if a wrong guess would mean starting over.
+
+- **What one file is.** A deck, a board, a trip. New opens a blank one at once, with no question: a draft
+  until the person saves it. If the app is one thing per person rather than many files, it is `--single` (a home file,
+  `alto.home`, and no New).
+- **What the person sees first**, and the one thing they do most. The page is built around that, not around a menu of
+  features.
+- **What an agent does with the file.** These are the MCP tools, and the page uses the same commands.
+
+Look through `apps/` first: one that does nearly this is a better start than a blank page.
+
+## 2. Make it
+
+```sh
+pnpm app:new <name> "<Title>" --description "<what it does, in a line or two>"   # add --single for one file a person
+pnpm install
+pnpm app:stub <name>                                                             # the page, live, at the address it prints
+```
+
+`app:new` copies `apps/baseline`, which already has everything apps share: a live file, roles, agent tools, updates and Ask Alto,
+on a page drawn with the kit. Read the files below before you change them, then replace its notes with your app. Mint makes and holds the app's signing key (sign in first: `node apps/mint/cli/mint.ts login`); no key file is made.
+
+| File | Holds |
+|---|---|
+| `backend/src/host.ts` | `Store` (SQLite), the `State` the page shows, the `Commands`, the MCP tools |
+| `backend/src/index.ts` | the LiveWorker. It rarely changes |
+| `src/main.tsx`, `src/styles.css` | the page, and only the CSS that is this app's own |
+| `src/assistant.ts` | Ask Alto: what it is told about the file, and the tools it changes it with, over the page's commands |
+| `src/note.tsx` | a note's card, with its small picture |
+| `src/moves.ts`, `shared/order.ts` | dragging a note to another place on the wall |
+| `src/bar.tsx` | the bar (`alto-ui/file-bar`): the file's name with its menu, who is here, Share. Here are the app's own items in that menu. A `--single` app has one file, so give it a bar of its own, without New, Open, Rename and Delete |
+| `manifest.json` | name, description, the Alto APIs it uses (`alto.apis`), and `alto.mcpListing` |
+| `public/icon.svg` | the icon. The copy has Baseline's notes: draw this app's own, by the drawing rules of the `app-icon` skill in `workers/dashboard/src/lib/dev-skills.ts` (its file names and tools are for dev apps), and look at it |
+
+Put it under the category Explore lists it in for the team, by what it is for: `UNPUBLISHED_CATEGORIES` in
+`workers/dashboard/explore/categories.ts`. One left out lands under Other.
+
+## 3. Build it right
+
+**Data**
+- Real data goes in the file's backend. The page's own storage is a cache that Safari empties at every quit: a view
+  setting at most. Every browser tab shares `localStorage`; `sessionStorage` is one browser tab's, shared by every file of the app open in Alto there, so what is true of one file has the file's id in its key.
+- What waits on who is signed in listens for the account too, not only to its own data: a page that starts again may ask
+  before the sign-in is read, and nothing of its own changes once it is.
+- `alto.liveFile()` with no `actor` is a file on this device that no host has taken yet. That happens signed in too
+  (the host can't be reached), so it is no proof that nobody is signed in: only a `signed-out` CloudError is.
+- A person's id is their host's own: the same person has another on each host. What they wrote is kept in the browser with
+  `alto-ui/own-kept`, which knows that. Code that compares ids itself, before it deletes above all, compares the host first.
+- An app that keeps such a file's work in the frame (`"alto": { "movesIn": true }`) moves it into the file's backend with
+  `useMoveIn` (`alto-ui/move-in`), which asks before work joins a file in use or one others can open, only ever adds, goes on after a
+  move was cut short, and says what stays on the device. It is drawn by `MoveQuestion` with the kit, by `MoveNotes` with `alto-ui`.
+  Riff still has a move of its own (`apps/riff/src/engine/store.ts`), which asks nobody: don't start from it.
+- Data merged by whose write is newest (a live text two pages write, as Canvas's link board): stamp a change
+  max(now, the newest stamp seen + 1), never the bare clock, which is behind on some page.
+  Two pages can stamp alike, so such a merge needs a tie-break every page agrees on (Canvas compares the versions'
+  text). And whoever can write the shared text can write any number: bound every number read from it (Canvas takes
+  whole-number stamps up to 1e15). Bound a merged stamp by a constant, never by this page's clock, which may be far
+  behind the others'.
+- A page or a tool that saves a whole text also says which version of it it changed, and the host refuses a stale one or
+  merges it (`alto-ui/merge-lines`; for what agents write, `alto-ui/given-texts`, as IDE does): else typing erases what an agent wrote in the same moment. Try that in
+  the stub, an agent's write between the last key and the save.
+- A command names things by id, changes as little as it can, and gives the same result when it is sent twice: the page makes a new thing's id, so adding
+  it again adds nothing (baseline's `add` is simpler than that).
+- ⌘S is Alto's: it asks a draft's name and folder, and says Saved. An app with text of its own still to write holds the
+  key (`preventDefault`), writes, and sends the same key on once that worked (Markdown does). A change to what the shell
+  does with a key greps `apps/` for it.
+- Read what you need from an element of a list in the state before you change that list: after a removal, the same
+  variable is silently its neighbour.
+- Once an app's feed has a build, a change to its SQLite tables says what happens to the rows files have already.
+- Check every input in the command, with limits, and refuse in words a person can act on:
+  `throw new StatewireReject("A list holds at most 500 items.", { code: "full" })`. Check `canWrite(this)` in every command
+  that changes something.
+- People and agents share the commands. A tool's description says what it does and what it answers, so an agent needs
+  nothing else. After moving where data lives, or changing how the app shows something, reread the MCP server's instructions and every tool's description for
+  what they say about it.
+- `alto.agents.start({ provider })` names the agent ("claude", "codex", "antigravity"): Alto's sheet offers it first and
+  the person may pick another, so read the session's `provider` rather than assume yours. One no host runs yet rejects
+  with "unsupported": have a way to do without it. `model` and `effort` are only a suggestion: the person may change or
+  clear them, and the app isn't told.
+- `alto.agents` (list, watch, end, show) answers with the viewer's own sessions that have the file open, not the
+  file's: a page another editor opens sees none of the owner's. Never take a session missing from it as ended; act on
+  an end the page heard (watch's `"ended"`). For one that ended while no page looked, keep who bound it (the command's
+  `this.caller.auth`) and let the file drop only the caller's own that their `list()` no longer has (Inbox's `settle`).
+  The file hears every end itself first: its LiveWorker's `onSessionEnded({ session, at })` runs as a session that had it
+  open ends, however it ends (Inbox's backend unbinds that session's threads there); the page's checks are the fallback.
+  The file that started a session also hears each turn its agent ends, `onTurnEnded({ session, turn, at, status })`:
+  how it ended ("completed", "failed", "interrupted"), never what was said. Both events may come
+  twice, for the same session or `turn` (an end with a later `at`): make their handlers safe to run again.
+  `end` answers "no-session" for a session not among the viewer's (ended, or someone else's): take that as ended.
+  "forbidden" is one of theirs the app didn't start, still live: never take it as ended.
+- To get an answer from an agent the app started, give the file an MCP tool whose input schema is the answer's format, and
+  name it in `brief`; take it only from a session the file asked
+  (`apps/examples/gallery/docs/07-app-development/08-agent-integration.md`, Receive an answer).
+- A new file's first contents (seeded channels, a welcome) and its tables hold only what the shipped commands can use:
+  no table, column or kind of thing for a part not built yet, and no seeded text that points to one. The part adds them.
+- A change that removes a field's last reader removes the field and every writer of it too (old stored data may keep
+  it, unread).
+- Templates to start a file from are named in the manifest (`alto.templates`). Alto opens each on a card and as a new file:
+  take both from `alto-ui/templates` (`templateOnCard`, `useTemplateAsked`), as Pages and Canvas do.
+- `"mcpListing": "mcp.json"` in the manifest lets App info show the MCP tools and events of an app with no file yet.
+  The build writes that file from the app's own server (`scripts/mcp-listing.mjs`): never write it by hand. Code that
+  reads the listing takes its path from the manifest with `mcpListingPath`, never a fixed `/mcp.json`.
+
+**What every page handles.** The kit has a piece for each.
+- Opening, and a file that won't open: `Waiting`.
+- Offline, and a save that failed: `Toasts`. What the person typed is never lost.
+- A new build: Alto restarts the page by itself once it looks unused. An app that keeps anything only in the page (a
+  draft in a channel that isn't shown, a change on its way) says so with `alto.onRestart(fn)`: save there, then return
+  `true` (all saved), `false` (not now, ask again) or nothing (Alto looks for itself, as without it). `true` speaks for
+  every field, an open dialog's too (`apps/markdown/src/main.tsx`, `apps/community/src/main.tsx`).
+- A viewer: no controls that change the file, and the bar says "View only" (`useCanWrite`).
+- An empty file, the first thing New shows: one line on what goes here, beside the control that adds it. Opening it
+  writes nothing (no seeded rows, no command sent), so Alto can hand a draft left blank out again.
+- Anything that is gone for good or for everyone: `Confirm` first.
+- Somebody else's change arriving while this person is typing: `useDraft`.
+- A change shows at once, before the server answers: `useStatewire`'s `optimistic` (`apps/docs/src/main.tsx`).
+
+**Code an app doesn't trust.** A sandboxed frame has an origin of its own but not a thread: a script in it that never ends
+freezes the page around it. Run it only after a press, never in a list or a preview (Artifacts' still pictures).
+
+**Where an app runs.** It is a sandboxed frame: no full screen, print, `alert`, `confirm`, `prompt` or reading the
+clipboard, and a request is at most 1 MB. `env.alto.blobs` takes that much in one `put`, so an app whose files are at
+most 1 MB sends each in one request, with no parts. A model call is `alto.LanguageModel`, on the person's own key
+(`apps/code/src/language-model.ts`). A plain link to another site opens in a new tab by itself, as
+`alto.openExternal` does, and a mail or phone link in the person's own program, so an app
+needs no link handler of its own; one it does need leaves those alone. `alto.openExternal` opens `https` links only; when
+it refuses, never open the page another way: the person may just have said no. The SDK's reference is `apps/examples/gallery/api/03-app-sdk/`, from `01-app-sdk.md` on.
+
+**Code.** Less is more correct: no option nobody asked for, no dependency the repo doesn't have. Match the comments in
+`apps/baseline`. No tests in the repo: write checks in a temporary folder. A helper a second app needs goes in
+`packages/ui` as a module of its own (`alto-ui/find`, `alto-ui/ago`, `alto-ui/files`, `alto-ui/line-hunks` for where two texts differ), imported by both, never
+copied: two copies of a rule drift. Before storing something that can be worked out (an origin, a key, a label), check
+whether code in the same change already works it out from what is stored: keep the inputs, and compute the rest.
+When a change makes a rule do something else, rewrite the comment that says what it does; never add a second comment
+beside the old one. Check each thing a rewritten comment names (a word shown, a button, where it sits) against the code
+it describes, and before naming the file a CSS comment is about, grep the class's users: a rule a second page shares
+changes that page too. Before naming a new class, grep that the name isn't taken. When a change moves, renames or removes a concept (where an icon sits,
+what a layout holds), rg its old name and where it was ("over the dock") across the package's comments, and fix each that
+says the old thing. A part loaded lazily waits behind one skeleton: a Suspense fallback is SkeletonWait, never a bare skeleton,
+and where the part then reads data of its own, one SkeletonReveal outside the Suspense covers both waits. A new
+declaration goes above the doc comment of the one after it, never between them. Before wrapping a component another page already shows, rg its callers: use it as they do,
+with an option if it needs one, never a copy of what it does. A fix to a write that several paths share goes where the write
+is, not in the path that showed it: grep the write's callers first, and name them in your report. When what the page
+shows follows the DOM (a line hidden once another element is in), write it in CSS (`:has()`) before a MutationObserver. When moving or deleting code, rg its file's name for comments
+that point there, and fix each.
+
+## 4. Look at it
+
+Types alone prove nothing about a screen. Run `node node_modules/typescript/bin/tsc --noEmit` (an error in a file you didn't
+touch isn't yours: say so and go on), then open the stub and look
+at real pictures of it. A check script can import `startStub` from `scripts/app-stub.mjs` and drive the page with the
+repo's Playwright (`channel: "chrome"`). The top of that file says how to call the app's tools as an agent, and its `platform`
+option adds more people, whom the owner's `worker.info()` then lists in `grants`. `?info=fail` in the page's address has `worker.info()` fail.
+The stub answers at once, which hides what goes wrong while the page waits. Where a page reads more as it goes (history, a long
+list), have that answer take a second or two, scroll and type meanwhile, and let one fail.
+
+- [ ] 1280 and 375 wide, light and dark, each with a menu, a panel and a dialog open
+- [ ] Empty, and with much more in it than usual, long words included
+- [ ] Hover and keyboard focus on every control, and every icon button's tooltip
+- [ ] `?role=viewer`, and `?info=fail` if the page calls `worker.info()`
+- [ ] An agent's change through MCP shows on the open page at once
+- [ ] A change to a saved format: what the last released version wrote, read by the new one, with real addresses (parentheses, `*`, `[]`)
+- [ ] A change to pasting: a plain and a rich clipboard, and a drop
+- [ ] A change to an editor: on an empty page too, with a look at what is sent and at what Undo does
+- [ ] The checklist at the end of design.md
+- [ ] No errors in the console
+
+Fix what you see before you say it is done. Then tell the person how to open it, and what you didn't check.
+
+Every app can be removed, Alto's own too, and stays removed until the person adds it again: no update, catalog or
+sign-in brings one back (`SLOTS` in `workers/dashboard/src/lib/public-apps.ts` has the ones Home starts with).
+
+Publishing an app, and adding it to the App Store's catalog, is for a person to decide: ask first.

@@ -5,11 +5,11 @@
   "start_url": "/",
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
-  "appos": {
+  "alto": {
     "apis": [],
-    "did": "did:web:appos.assistant-ui.workers.dev:apps:lightbox",
+    "did": "did:web:alto-os.com:apps:lightbox",
     "extension": "lightbox",
-    "update": "https://appos.assistant-ui.workers.dev/apps/lightbox/updates.json",
+    "update": "https://alto-os.com/apps/lightbox/feed.json",
     "permissions": ["local-network"]
   }
 }

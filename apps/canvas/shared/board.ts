@@ -1,0 +1,318 @@
+// What a board is, for its host (../backend/src/host.ts) and its page (../src) alike: its items, its settings, what each may be,
+// and how a command changes it. Plain, so the page takes it without the host's code, and the host, the page's own
+// guess at a command it hasn't heard back about, and a board kept in this browser all change a board the same way.
+
+import { lay, layAgain } from "alto-ui/lay";
+
+/** The inks: a line, a pen, words. `ink` is the page's own, dark on a light board and light on a dark one. */
+export const COLORS = ["ink", "gray", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"] as const;
+export type Color = (typeof COLORS)[number];
+/** What fills a shape: nothing, the board's paper, an ink, or its soft sheet. */
+export const FILLS = ["none", "paper", ...COLORS.map((c) => `${c}-soft` as const), ...COLORS] as const;
+export type Fill = (typeof FILLS)[number];
+export const SHAPES = ["rect", "round", "ellipse", "triangle", "diamond", "pentagon", "hexagon", "star"] as const;
+export type Shape = (typeof SHAPES)[number];
+export const DASHES = ["solid", "dash", "dot"] as const;
+export type Dash = (typeof DASHES)[number];
+/** How a line gets from one end to the other, and what is at an end. */
+export const ROUTES = ["straight", "elbow", "curve"] as const;
+export type Route = (typeof ROUTES)[number];
+export const HEADS = ["none", "arrow", "dot"] as const;
+export type Head = (typeof HEADS)[number];
+export const FONTS = ["sans", "serif", "mono"] as const;
+export type Font = (typeof FONTS)[number];
+export const ALIGNS = ["left", "center", "right"] as const;
+export type Align = (typeof ALIGNS)[number];
+export const BACKGROUNDS = ["plain", "dots", "grid", "lines"] as const;
+export type Background = (typeof BACKGROUNDS)[number];
+
+/**
+ * What every item has. `x`, `y`: its top left corner, in board pixels, y growing down; `w`, `h`: its size; `rot`: its
+ * turn about its middle, in degrees clockwise; `z`: its place in the pile, higher is nearer. `group`: the items that
+ * share one are picked and moved together. `lock`: it stays as it is until unlocked.
+ */
+type Base = { id: string; x: number; y: number; w: number; h: number; rot: number; z: number; group?: string; lock?: boolean };
+/** Words in an item. `size`: in board pixels. `color` auto: the ink that reads on what is under them. */
+type Words = { text: string; size: number; font: Font; bold: boolean; italic: boolean; align: Align; color: Color | "auto" };
+
+export type ShapeItem = Base & Words & { kind: "shape"; shape: Shape; fill: Fill; stroke: Color | "none"; sw: number; dash: Dash };
+export type NoteItem = Base & Words & { kind: "note"; fill: Fill };
+/** Words on the board itself: as wide as `w`, and as tall as they come to. */
+export type TextItem = Base & Words & { kind: "text" };
+/** A stroke of the pen: `points` are flat [x0, y0, x1, y1, …], each a part of its box, 0 to 1. `hl`: a highlighter's, see-through. */
+export type PenItem = Base & { kind: "pen"; points: number[]; color: Color; sw: number; hl: boolean };
+/**
+ * A line from (x, y) to (x + w, y + h), so `w` and `h` may be less than nothing. `from`, `to`: the item an end is
+ * joined to, which it then follows; its x, y, w, h are where it was when last moved by a person.
+ */
+export type LineItem = Base & { kind: "line"; from?: string; to?: string; route: Route; start: Head; end: Head; color: Color; sw: number; dash: Dash };
+/** A picture: `image` names its data, kept beside the board (the `image` command, and the file's `image` method). */
+export type ImageItem = Base & { kind: "image"; image: string };
+export type Item = ShapeItem | NoteItem | TextItem | PenItem | LineItem | ImageItem;
+export type Kind = Item["kind"];
+export const KINDS = ["shape", "note", "text", "pen", "line", "image"] as const satisfies readonly Kind[];
+
+/** A change to one item: its id, and the fields that change. null takes an optional one (group, lock, from, to) away. */
+export type Patch = { id: string } & { [key: string]: unknown };
+
+/** The board's own settings, the same for everyone on it. The last block is what a new item starts as. */
+export type Settings = {
+  bg: Background;
+  /** The grid's step, in board pixels: what the background shows and what snapping keeps to. */
+  grid: number;
+  snap: boolean;
+  /** Lines that show, and catch, when an item being moved lines up with another. */
+  guides: boolean;
+  penColor: Color;
+  penSize: number;
+  markerColor: Color;
+  markerSize: number;
+  fill: Fill;
+  stroke: Color | "none";
+  strokeSize: number;
+  noteFill: Fill;
+  textSize: number;
+  font: Font;
+  lineColor: Color;
+  lineRoute: Route;
+  lineEnd: Head;
+};
+
+/** An item in someone's hand: its place, the size its words take on with it, and for a line's end what it is joined to (null: nothing). */
+export type LiveBox = { x: number; y: number; w?: number; h?: number; rot?: number; size?: number; from?: string | null; to?: string | null };
+/** The most items of one person's selection, and of their drag, the others are shown. */
+export const MAX_PRESENT = 200;
+/** What a page says of the person on it, whole each time: Statewire's context, which the file keeps nowhere. */
+export type Presence = {
+  /** The page's own name for itself, by which it leaves itself out of what it draws. Nothing else goes by it. */
+  tab: string;
+  cursor?: { x: number; y: number };
+  /** The items they have picked. */
+  selection: string[];
+  /** Where the items in hand are, before the drag, resize or turn is done and saved. */
+  live?: Record<string, LiveBox>;
+  /** The item they are drawing, not on the board yet; a pen stroke comes once it is done. */
+  drawing?: Item;
+};
+/**
+ * Someone on the board now: one per connection, which the file names, with the person the platform verified. The page
+ * shows their account's name; `name` is for one that has none. `agent`: no person, but an agent at work here through the
+ * board's MCP server (host.ts). It has no `user`, so nobody's name is ever put on it, and its own the page asks for
+ * (AgentNames), since not everyone on the board may see it.
+ */
+export type Peer = Presence & { id: string; user: string; name: string; color: Color; agent?: true };
+/** What the agents on the board call themselves, by their peer's id: those the person who asks may see. `unverified`: nobody checked it. */
+export type AgentNames = Record<string, { name: string; unverified: boolean }>;
+
+export type State = { items: Item[]; settings: Settings; peers?: Peer[] };
+
+/** The most a board keeps, so the page can hold it all: items, the numbers in all its pen strokes, and pictures. */
+export const MAX_ITEMS = 3000;
+export const MAX_POINTS = 2000;
+export const MAX_BOARD_POINTS = 600_000;
+export const MAX_CHARS = 4000;
+export const MAX_IMAGES = 60;
+/** A picture's data, as a data: URL: a request carries 1 MB at most. */
+export const MAX_IMAGE_CHARS = 800_000;
+/** How far from the board's middle anything is, either way. */
+export const FAR = 100_000;
+export const SIZES = [12, 14, 16, 20, 24, 32, 48, 64, 96];
+export const GRIDS = [8, 16, 24, 32, 48, 64];
+
+type Field = { ok: (v: unknown) => boolean; says: string; def?: unknown; optional?: true };
+const num = (min: number, max: number, says = `a number from ${min} to ${max}`, def?: number): Field => ({ ok: (v) => typeof v === "number" && Number.isFinite(v) && v >= min && v <= max, says, def });
+const one = (list: readonly unknown[], def?: unknown): Field => ({ ok: (v) => list.includes(v), says: `one of ${list.join(", ")}`, def });
+const flag = (def = false): Field => ({ ok: (v) => typeof v === "boolean", says: "true or false", def });
+const ID = /^[A-Za-z0-9_-]{1,40}$/;
+const name: Field = { ok: (v) => typeof v === "string" && ID.test(v), says: "1 to 40 letters, digits, dashes or underscores" };
+/** A field an item may go without: it has no value when nobody says. */
+const maybe = (f: Field): Field => ({ ...f, def: undefined, optional: true });
+const place = (def?: number) => num(-FAR, FAR, `a number of board pixels, within ${FAR} of the middle`, def);
+const side = (def?: number) => num(1, 20_000, "a size from 1 to 20000 board pixels", def);
+
+const base = (w?: number, h?: number): Record<string, Field> => ({
+  id: name,
+  x: place(0),
+  y: place(0),
+  w: side(w),
+  h: side(h),
+  rot: num(-360, 360, "a turn from -360 to 360 degrees", 0),
+  z: maybe(num(-1e9, 1e9)),
+  group: maybe(name),
+  lock: maybe(flag()),
+});
+const words = (size: number, align: Align): Record<string, Field> => ({
+  text: { ok: (v) => typeof v === "string" && v.length <= MAX_CHARS, says: `text of at most ${MAX_CHARS} characters`, def: "" },
+  size: num(6, 400, "a text size from 6 to 400", size),
+  font: one(FONTS, "sans"),
+  bold: flag(),
+  italic: flag(),
+  align: one(ALIGNS, align),
+  color: one(["auto", ...COLORS], "auto"),
+});
+const pen = num(0.5, 64, "a line width from 0.5 to 64");
+
+/** Each kind's fields: what one may be, and what it is when nobody says. */
+const FIELDS: Record<Kind, Record<string, Field>> = {
+  shape: { ...base(160, 120), ...words(16, "center"), shape: one(SHAPES, "round"), fill: one(FILLS, "blue-soft"), stroke: one(["none", ...COLORS], "none"), sw: { ...pen, def: 2 }, dash: one(DASHES, "solid") },
+  note: { ...base(200, 200), ...words(16, "left"), fill: one(FILLS, "yellow-soft") },
+  text: { ...base(240, 28), ...words(20, "left") },
+  pen: {
+    ...base(),
+    points: { ok: (v) => Array.isArray(v) && v.length >= 2 && v.length <= MAX_POINTS && v.length % 2 === 0 && v.every((n) => typeof n === "number" && n >= 0 && n <= 1), says: `2 to ${MAX_POINTS} numbers from 0 to 1, as [x0, y0, x1, y1, ...] across its box` },
+    color: one(COLORS, "ink"),
+    sw: { ...pen, def: 3 },
+    hl: flag(),
+  },
+  line: {
+    ...base(),
+    w: place(160),
+    h: place(0),
+    from: maybe(name),
+    to: maybe(name),
+    route: one(ROUTES, "straight"),
+    start: one(HEADS, "none"),
+    end: one(HEADS, "arrow"),
+    color: one(COLORS, "ink"),
+    sw: { ...pen, def: 2 },
+    dash: one(DASHES, "solid"),
+  },
+  image: { ...base(320, 240), image: name },
+};
+
+/** What `fields` make of `raw`: only its own fields, each checked, with what nobody said filled in. A string is what is wrong, in words. */
+function checked(what: string, fields: Record<string, Field>, raw: Record<string, unknown>, out: Record<string, unknown>): Record<string, unknown> | string {
+  for (const [key, f] of Object.entries(fields)) {
+    const v = raw[key] ?? f.def;
+    if (v === undefined) {
+      if (f.optional) continue;
+      return `${what} needs ${key}: ${f.says}.`;
+    }
+    if (!f.ok(v)) return `${what}'s ${key} is ${f.says}.`;
+    out[key] = Array.isArray(v) ? [...v] : v;
+  }
+  return out;
+}
+
+/**
+ * The item the board keeps of what it was sent: only its kind's fields, each checked, so nothing else the sender put in
+ * it is stored or sent on. What nobody said is filled in, but for its id, and its `z`, which the board gives. A string
+ * is what is wrong with it, in words.
+ */
+export function itemOf(raw: unknown): Item | string {
+  const from = (raw ?? {}) as Record<string, unknown>;
+  const kind = from.kind as Kind;
+  if (!KINDS.includes(kind)) return `An item's kind is one of ${KINDS.join(", ")}.`;
+  return checked(`A ${kind}`, FIELDS[kind], from, { kind }) as Item | string;
+}
+
+/** The fields an item of a kind has. */
+export const fieldsOf = (kind: Kind): string[] => Object.keys(FIELDS[kind]);
+
+/** `item` with `patch` made in it: its kind and id stay, and a null takes an optional field away. A string is what is wrong. */
+export function patched(item: Item, patch: Patch): Item | string {
+  const next: Record<string, unknown> = { ...item };
+  for (const [key, v] of Object.entries(patch)) {
+    if (key === "id" || key === "kind") continue;
+    if (v === null) delete next[key];
+    else next[key] = v;
+  }
+  return itemOf(next);
+}
+
+const SETTINGS: Record<keyof Settings, Field> = {
+  bg: one(BACKGROUNDS, "dots"),
+  grid: num(4, 200, "a grid step from 4 to 200", 24),
+  snap: flag(),
+  guides: flag(true),
+  penColor: one(COLORS, "ink"),
+  penSize: { ...pen, def: 3 },
+  markerColor: one(COLORS, "yellow"),
+  markerSize: { ...pen, def: 18 },
+  fill: one(FILLS, "blue-soft"),
+  stroke: one(["none", ...COLORS], "none"),
+  strokeSize: { ...pen, def: 2 },
+  noteFill: one(FILLS, "yellow-soft"),
+  textSize: num(6, 400, "a text size from 6 to 400", 20),
+  font: one(FONTS, "sans"),
+  lineColor: one(COLORS, "ink"),
+  lineRoute: one(ROUTES, "straight"),
+  lineEnd: one(HEADS, "arrow"),
+};
+
+/** A new board's settings. */
+export const DEFAULTS = checked("", SETTINGS, {}, {}) as Settings;
+
+/** The settings in `raw` that are settings, each checked. A string is what is wrong. */
+export function settingsOf(raw: unknown): Partial<Settings> | string {
+  const from = (raw ?? {}) as Record<string, unknown>;
+  const fields = Object.fromEntries(Object.entries(SETTINGS).filter(([key]) => from[key] !== undefined && from[key] !== null));
+  return checked("The board", fields, from, {}) as Partial<Settings> | string;
+}
+
+/** The numbers in an item's stroke, if it is one. */
+export const pointsOf = (item: Item) => (item.kind === "pen" ? item.points.length : 0);
+
+/** Lowest first, as they are painted. A board is nearly always in order already. */
+function pile(state: State) {
+  const { items } = state;
+  for (let i = 1; i < items.length; i++) if (items[i]!.z < items[i - 1]!.z) return void (state.items = [...items].sort((a, b) => a.z - b.z));
+}
+
+/** Adds `items`, each checked already, to the board: one whose id is there adds nothing. Answers those added. */
+export function addItems(state: State, items: Item[]): Item[] {
+  const there = new Set(state.items.map((i) => i.id));
+  const added = items.filter((i) => !there.has(i.id) && there.add(i.id));
+  state.items.push(...added);
+  pile(state);
+  return added;
+}
+
+/**
+ * Makes each patch in the item it names, in place and only in the fields it names, so a stroke that moves keeps its
+ * points as they are. One for an item that is gone changes nothing. `was`: the words of an item, by its id, that its new
+ * ones were changed from: what somebody else wrote since stays (alto-ui/lay), and where there is no room for both nothing
+ * of that item changes. `again`: these changes may be on the board already (a board in one browser, alto-ui/shared-kept).
+ * Answers the items changed, and in `below` those whose new words were the first of their writer and went below somebody
+ * else's (lay); or what is wrong with the first patch that can't be made, and then none is.
+ */
+export function changeItems(state: State, patches: Patch[], was: Record<string, string> = {}, again = false): { items: Item[]; below: string[] } | string {
+  const below: string[] = [];
+  const byId = new Map(state.items.map((item) => [item.id, item]));
+  const made = new Map<Item, { next: Item; keys: Set<string> }>();
+  for (const patch of patches) {
+    const item = byId.get(patch?.id);
+    if (!item) continue;
+    const before = made.get(item);
+    const now = before?.next ?? item;
+    const both = typeof patch.text === "string" && "text" in now && typeof was?.[item.id] === "string" ? (again ? { text: layAgain(was[item.id]!, patch.text, now.text) } : lay(was[item.id]!, patch.text, now.text)) : undefined;
+    if (both && both.text.length > MAX_CHARS && (patch.text as string).length <= MAX_CHARS) continue;
+    const next = patched(now, both ? { ...patch, text: both.text } : patch);
+    if (typeof next === "string") return next;
+    if (both && "below" in both && both.below) below.push(item.id);
+    made.set(item, { next, keys: new Set([...(before?.keys ?? []), ...Object.keys(patch)]) });
+  }
+  for (const [item, { next, keys }] of made) {
+    const to = item as Record<string, unknown>;
+    const from = next as Record<string, unknown>;
+    for (const key of keys) {
+      if (key === "id" || key === "kind") continue;
+      if (key in from) to[key] = from[key];
+      else delete to[key];
+    }
+  }
+  pile(state);
+  return { items: [...made.keys()], below };
+}
+
+/**
+ * Takes the items named off the board. `saw`: the words each had for whoever takes it off, by its id: one somebody else has
+ * written in since stays (a remove can arrive long after it was made). Answers the ids that went.
+ */
+export function removeItems(state: State, ids: string[], saw: Record<string, string> = {}): string[] {
+  const stays = (item: Item | undefined) => !!item && "text" in item && typeof saw?.[item.id] === "string" && item.text !== saw[item.id];
+  const gone = new Set(ids.filter((id) => !stays(state.items.find((i) => i.id === id))));
+  const removed = state.items.filter((i) => gone.has(i.id)).map((i) => i.id);
+  if (removed.length) state.items = state.items.filter((i) => !gone.has(i.id));
+  return removed;
+}

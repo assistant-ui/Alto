@@ -5,15 +5,15 @@
   "start_url": "/",
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
-  "appos": {
+  "alto": {
     "apis": ["files"],
-    "did": "did:web:appos.assistant-ui.workers.dev:apps:tracehub",
+    "did": "did:web:alto-os.com:apps:tracehub",
     "extension": "tracehub",
     "placement": "server",
     "home": true,
     "cli": ["tracehub"],
     "connections": { "github": { "scopes": ["read"] } },
-    "update": "https://appos.assistant-ui.workers.dev/apps/tracehub/updates.json",
+    "update": "https://alto-os.com/apps/tracehub/feed.json",
     "actors": { "Host": { "main": "backend.js" } }
   }
 }

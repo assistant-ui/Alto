@@ -1,5 +1,5 @@
 {
-  "name": "appos-examples",
+  "name": "alto-examples",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -11,28 +11,30 @@
     "preview": "vite preview --host 127.0.0.1",
     "typecheck": "tsc --noEmit && pnpm --filter \"./examples/**\" --workspace-concurrency=4 typecheck",
     "coverage": "node scripts/coverage.ts",
-    "test": "node --test scripts/*.test.ts",
-    "test:e2e": "playwright test",
+    "api-coverage": "node scripts/api-coverage.ts",
     "shots": "node scripts/shots.ts"
   },
   "dependencies": {
-    "@assistant-ui/appos-host": "workspace:*",
-    "@pierre/diffs": "1.7.2",
-    "@pierre/trees": "1.0.0",
-    "marked": "18.4.1",
+    "@alto-os/shell": "workspace:*",
+    "@assistant-ui/trajectory": "0.1.4",
+    "@pierre/diffs": "1.7.3",
+    "@pierre/trees": "1.4.0",
+    "@radix-ui/react-popover": "1.4.1",
+    "cmdfold": "0.2.3",
+    "diff": "9.0.0",
+    "marked": "18.4.2",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@assistant-ui/appos": "workspace:*",
-    "@playwright/test": "1.65.2",
-    "@shikijs/langs": "4.6.0",
-    "@shikijs/types": "4.6.0",
-    "@types/node": "26.6.11",
-    "@types/react": "19.3.3",
+    "@alto-os/sdk": "workspace:*",
+    "@shikijs/langs": "4.7.0",
+    "@shikijs/types": "4.7.0",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
-    "typescript": "7.0.2",
-    "vite": "8.4.2"
+    "typescript": "7.1.2",
+    "vite": "8.4.5"
   }
 }

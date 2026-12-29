@@ -1,0 +1,393 @@
+// The Agents page's calls (ShellEntry, as the signed-in person), and the same for `alto session` on the CLI's device
+// login (/cli/agents/…):
+//   GET    /agents                          { sessions: [view], unread?: [id] }  the person's sessions, newest first.
+//                                           One that couldn't be read now is as it was last read, with unread: true;
+//                                           unread: the ids of those nothing is kept of
+//   POST   /agents { name? }                a new session: { session: view }
+//   GET    /agents/<id>                     { session: view }
+//   POST   /agents/<id>/end                 ends it (again: its agent is told to stop again): it goes to Trash, and is deleted for good after 30 days
+//   POST   /agents/<id>/restore             back from Trash: { session: view }; its agents connect again
+//   DELETE /agents/<id>?deleted=<ms>        deletes one in Trash for good, now, if it is there since then, as the person
+//                                           saw it (the person, in Alto: never a CLI)
+//   PATCH  /agents/<id> { pair: { host, id, as? } | null }    the session on another server that goes with it (the person, in
+//                                           Alto: never a CLI)
+//   PATCH  /agents/<id> { name?, agentsOpen?, pinned? }  renames it; "Agents can open files" (files.open), on or off;
+//                                           pinned to Alto's top bar, or not
+//   POST   /agents/<id>/files { app, lw, name?, alias?, role? } | { path, alias?, role? }
+//                                           opens one of their files in it (path: its address, for the CLI)
+//                                           hear: true (alto.agents.attach): open already is fine, and its agent's
+//                                           channel carries that file too
+//                                           with: <lw> (the person, in Alto: never a CLI): one the open file <lw> lists; it
+//                                           closes with that one
+//   GET    /agents/beside?app=&lw=          the files a file of theirs lists beside itself: { files: [{ id, name }] }, on
+//                                           whichever hosts, as it says: the page asks each one's own host about it
+//   DELETE /agents/<id>/files/<alias>       closes it (a file or a connection)
+//   PATCH  /agents/<id>/files/<alias> { readOnly?, off? with was, refresh? }   its switches: read-only tools only, tools off (was: off as the page had it); refresh reads its tools again
+//   POST   /agents/<id>/connections { connection, alias? }  opens one of their connections for agent sessions
+//   GET    /agents/<id>/log[?before=|?after=]           the call log, newest first (only theirs: arguments may be private)
+//   DELETE /agents/<id>/agents/<grant>      Disconnect: revokes one agent's grant
+//   POST   /cli/agents/<id>/grant { device? }  the CLI only: a grant for appos-cli and its refresh token
+// and for sessions on the person's Agentbase hosts (agentbase.ts):
+//   GET    /agents/hosts                    { hosts: [view], mayAdd }  their hosts, each online or not, with its sessions
+//   POST   /agents/hosts { name, platform, account } { id, token, name }  this Mac as a host of `account`, for Alto's app on it: its main process
+//                                           asks, on the sign-in in its window, and keeps the token. Never a page: the
+//                                           call carries DESKTOP_APP, a header no script in a browser can set
+//   DELETE /agents/hosts/<id>               removes one (its daemon stops dialing)
+//   POST   /agents/devices { key, passkey? } this browser's key, and the passkey its person confirms starts with: each
+//                                           of their hosts is told, so that the code typed there finds it. It adds nothing
+//   GET    /agents/hosts/<id>/approvals     { questions, check? }: the starts that wait on a server for the person's yes, for Alto's app on
+//                                           their Mac, which may answer them once the server has its key (agentbase.ts)
+//   POST   /agents/hosts/<id>/approvals { key, name }  that app's approval key, passed on to the server
+//   POST   /agents/<id>/approval            { answer, signature } or { writer, signature }: its answer, or whom it lets write no more
+//                                           (each of these carries DESKTOP_APP)
+//   GET    /agents/hosts/<id>/watch         a WebSocket that hears {"t":"changed"} each time one of its sessions' state
+//                                           changes (agentbase.ts): the shell's alto.agents.watch reads the sessions then
+//   GET    /agents/assistant, /agents/hosts/<id>/assistant   the person's chat app reading their agents (assistant-line.ts)
+//   POST   /agents { host, provider?, folder?, prompt?, model?, effort?, name?, open?, id?, signature?, confirmation? }   a new session whose agent the
+//                                           host starts (online only). id: the session's, made by who asks, so that
+//                                           what they sign (signature, device-key.ts) or allow on the computer names it.
+//                                           open { app, lw, role? }: an app's start (alto.agents.start, through the
+//                                           shell): that file opens in it first (role at most the person's), its
+//                                           channel is that file's, and the session is the file's (startedBy)
+//   GET    /agents/<id>/trace?after=<seq>   { rows, more }: its agent's log, the chunks after `after`, to fold here
+//   POST   /agents/<id>/end                 also stops its agent on its host
+//   POST   /agents/<id>/messages { text }   the person's words to its agent: session.message, which its channel carries
+//   PATCH  /agents/<id> { channel }         what its agent's channel carries: open files' aliases (or one), or null for every file's
+// A session on a host starts with agents opening files off. Starting one, every change to one (ending it, messages,
+// files, grants) and removing a host take the person's browser session: a CLI's device login (/cli/agents), which any
+// agent on any of their machines can use, only reads them.
+import { randomId } from "../../b64";
+import { fail, json } from "../../answers";
+import { jsonBody } from "../../runtime/requests";
+import { log } from "../../platform/log";
+import { formatSecret } from "../../identity/oauth/oauth";
+import { DESKTOP_APP } from "../../../../packages/protocol/src/cloud-headers";
+import { cleanText } from "../../../dashboard/src/lib/shown-name";
+import { MESSAGE_MAX, MAX_FILES, SESSION_APP, SESSION_ID, filesBeside, pairOf, sessionPath, startAsSent, appsOn } from "./protocol";
+import { fileToOpen, type FileAsk } from "./open-file";
+import { askBeside } from "./agent-session";
+import { lineRoute } from "./assistant-line";
+import { APPROVER_KEY, type Approvals, COMMAND_MAX, HOST_ID, WATCH_OWNER, WATCH_URL, deleteSession, errorKind, deviceOf, hostStartOf, hostViews, keepSession, liveSessions, mayAddHost, proofOf, registerHost, removeHost, trashSession } from "./agentbase";
+
+/** What a file's or connection's PATCH may carry. */
+const SWITCHES = new Set(["readOnly", "off", "was", "refresh"]);
+
+/** A command's name, made by the page that signed it. */
+const COMMAND_ID = /^[A-Za-z0-9_-]{10,64}$/;
+
+/** The default name of a session: "Session, Dec 15". */
+const defaultName = () => `Session, ${new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Los_Angeles" })}`;
+
+export async function agentsRoute(request: Request, path: string, user: string, cli: boolean, deps: { origin: string; exports: any; env: { ALTO_HOST_OWNERS?: string; ALTO_ASSISTANT_HOSTS?: string }; signedOut: () => Promise<boolean> }): Promise<Response> {
+  const { exports, origin } = deps;
+  const ws = exports.Workspace.getByName(user);
+  const session = (id: string) => exports.AgentSession.getByName(id);
+  /** The person's handle, which a file they open names as who opened it (session.file.opened); none when they have none. */
+  const handle = async (): Promise<string | undefined> => ((await exports.Directory.getByName("all").handleOf(user)) as string | null) ?? undefined;
+  const line = cli ? undefined : await lineRoute(request, path, user, deps);
+  if (line) return line;
+  if (path === "/agents/beside" && request.method === "GET") {
+    if (cli) return browserOnly();
+    const q = new URL(request.url).searchParams;
+    const file = await fileToOpen({ app: q.get("app"), lw: q.get("lw") }, user, origin, exports);
+    if (!file) return fail("not-found", "Nothing there, or it isn't shared with you.", 404);
+    try {
+      return json({ files: await filesBeside(file.lw, (message, signal) => askBeside(exports, file, user, message, signal)) });
+    } catch {
+      return fail("no-answer", `${file.name} didn't say which files belong with it. Try again.`, 502);
+    }
+  }
+  if (path === "/agents/hosts" && request.method === "GET") return json({ hosts: await hostViews(exports, user), mayAdd: mayAddHost(deps.env, user) });
+  if (path === "/agents/hosts" && request.method === "POST") {
+    if (cli) return browserOnly();
+    // What comes back is the host's token, which outlives the person's sign-in: a page, even Alto's own, never gets one.
+    if (request.headers.get(DESKTOP_APP) !== "1") return fail("app-only", "Alto's app on the Mac adds it.", 403);
+    const body = (await jsonBody(request)) as { name?: unknown; platform?: unknown; account?: unknown } | null;
+    // The person said yes to an account by its email, in the app's own dialog; the window may be signed in to another by now.
+    if (body?.account !== user) return fail("other-account", "Another account is signed in to Alto now. Try again.", 409);
+    return registerHost(deps.env, user, exports, body);
+  }
+  if (path === "/agents/devices" && request.method === "POST") {
+    if (cli) return browserOnly();
+    const device = deviceOf((await jsonBody(request)) as Record<string, unknown> | null);
+    if (!device) return fail("bad-request", "key is this browser's, and passkey the one it confirms with.", 400);
+    const told = await Promise.all((await hostViews(exports, user)).map((h) => exports.AgentbaseHost.getByName(h.id).device(user, device)));
+    return json({ told: told.filter(Boolean).length });
+  }
+  const watch = /^\/agents\/hosts\/([^/]+)\/watch$/.exec(path);
+  if (watch && request.method === "GET") {
+    if (cli) return browserOnly();
+    if (!HOST_ID.test(watch[1]!)) return fail("no-host", "No such host.", 404);
+    return exports.AgentbaseHost.getByName(watch[1]).fetch(new Request(WATCH_URL, { headers: { upgrade: request.headers.get("upgrade") ?? "", [WATCH_OWNER]: user } }));
+  }
+  const approvals = /^\/agents\/hosts\/([^/]+)\/approvals$/.exec(path);
+  if (approvals) {
+    if (cli) return browserOnly();
+    if (request.headers.get(DESKTOP_APP) !== "1") return fail("app-only", "Alto's app on the Mac approves starts.", 403);
+    if (!HOST_ID.test(approvals[1]!)) return fail("no-host", "No such host.", 404);
+    const stub = exports.AgentbaseHost.getByName(approvals[1]);
+    if (request.method === "GET") {
+      const now: Approvals | null = await stub.approvals(user);
+      return now ? json(now) : fail("no-host", "No such host.", 404);
+    }
+    if (request.method !== "POST") return fail("method", "GET or POST.", 405);
+    const body = (await jsonBody(request)) as { key?: unknown; name?: unknown } | null;
+    if (typeof body?.key !== "string" || !APPROVER_KEY.test(body.key)) return fail("bad-request", "Send { key, name }.", 400);
+    return (await stub.offerApprover(user, { key: body.key, name: cleanText(body.name, 60) ?? "A Mac" })) ? json({ sent: true }) : fail("no-host", "No such host.", 404);
+  }
+  const host = /^\/agents\/hosts\/([^/]+)$/.exec(path);
+  if (host && request.method === "DELETE" && cli) return browserOnly();
+  if (host && request.method === "DELETE") return (await removeHost(exports, user, host[1]!)) ? json({ removed: true }) : fail("no-host", "No such host.", 404);
+  if (path === "/agents") {
+    if (request.method === "GET") {
+      const { sessions, unread } = await liveSessions(exports, user);
+      // `agents: []` on an unread one, whose agents aren't known: a CLI from before Dec 24, 2026 and an Agents page opened
+      // before it read the field of every session. Nothing newer goes by it (`unread` says so). Remove that on Jan 24, 2027.
+      return json({ sessions: sessions.map((s) => ("unread" in s ? { ...s, agents: [] } : s)), ...(unread.length ? { unread } : {}) });
+    }
+    if (request.method === "POST") {
+      const body = (await jsonBody(request)) as Record<string, unknown> | null;
+      const name = cleanText(body?.name, 80) ?? defaultName();
+      // On one of their Agentbase hosts: checked, and the host online, before the session is made.
+      const placed = body?.host === undefined ? undefined : hostStartOf(body);
+      if (typeof placed === "string") return fail("bad-request", placed, 400);
+      const opens = body?.open !== undefined;
+      if ((placed || opens) && cli) return browserOnly();
+      const asked = (typeof body?.open === "object" && body.open ? body.open : {}) as FileAsk;
+      const open = opens ? await fileToOpen({ app: asked.app, lw: asked.lw, name: asked.name, role: asked.role }, user, origin, exports) : undefined;
+      if (opens && !open) return fail("not-found", "Nothing there, or it isn't shared with you.", 404);
+      const onHost = placed && exports.AgentbaseHost.getByName(placed.host);
+      if (placed) {
+        const v: { online: boolean; name: string; hello?: { confirms?: true; asksNew?: true; asks?: "terminal" | "agentbase" } } | null = await onHost.view(user);
+        if (!v) return fail("no-host", "No such host.", 404);
+        if (!v.online) return fail("host-offline", `${v.name} is offline: open ${appsOn(v)} on it.`, 409);
+      }
+      const id = placed?.id ?? `as_${randomId(16)}`;
+      // Full: ended ones still noted give their places back, else the person ends one. (Undefined from a Workspace on the build before the refusal: noted.)
+      if ((await ws.noteSession(id)) === false) {
+        const { sessions, unread } = await liveSessions(exports, user);
+        const live = sessions.length + unread.length;
+        if ((await ws.noteSession(id)) === false) return fail("too-many", `You have ${live} agent sessions open, as many as Alto keeps. End one you no longer need in Alto's Settings, under Agents, then start a new one.`, 409);
+      }
+      const created: boolean = await session(id).create({ id, owner: user, name, origin, url: `${origin}${sessionPath(id)}`, ...(placed ? { agentsOpen: false } : {}), ...(open ? { startedBy: { app: open.app, lw: open.lw } } : {}) });
+      // The page's id is a session already (the same start sent twice): that one stays as it is.
+      if (!created) return fail("exists", "This start was sent already.", 409);
+      /** It never started: nothing of it is anyone's to keep. What couldn't be deleted now is logged, and stays among theirs or is tried again. */
+      const unstarted = () => deleteSession(exports, user, id).catch((e: unknown) => log("session-delete-failed", { error: errorKind(e) }));
+      // The file it starts from is open, and its agent hears that file, before the agent starts.
+      if (open) {
+        const opened: { file: { alias: string } } | { error: string; message: string; status: number } = await session(id).openFile(user, open, await handle());
+        const heard: boolean | { error: string; message: string; status: number } = "error" in opened ? opened : await session(id).setChannel(user, opened.file.alias);
+        if (typeof heard === "object") {
+          await unstarted();
+          return fail(heard.error, heard.message, heard.status);
+        }
+      }
+      if (placed) {
+        await exports.AgentTrace.getByName(id).place({ owner: user, host: placed.host, provider: placed.provider, ...(placed.folder ? { folder: placed.folder } : {}) });
+        const started: { ok: true } | { error: string; message: string; status: number } = await onHost.start(user, { id, ...startAsSent(placed), ...proofOf(placed) });
+        if ("error" in started) {
+          await unstarted();
+          return fail(started.error, started.message, started.status);
+        }
+        log("agentbase-session-start", { provider: placed.provider });
+      }
+      const made = await session(id).view(user);
+      await keepSession(exports, user, made);
+      return json({ session: made }, 201);
+    }
+    return fail("method", "GET or POST.", 405);
+  }
+  const m = /^\/agents\/([^/]+)(\/.*)?$/.exec(path);
+  if (!m || !SESSION_ID.test(m[1]!)) return fail("no-session", "No such session.", 404);
+  const id = m[1]!;
+  const rest = m[2] ?? "";
+  const stub = session(id);
+  /** What a change answers: the session after it, kept so for when it can't be read (an app that just had its file opened there finds it in the list). */
+  const changed = async () => {
+    const v = await stub.view(user);
+    if (v) await keepSession(exports, user, v);
+    return json({ session: v });
+  };
+  // A session on a host, from the CLI: read only.
+  if (cli && request.method !== "GET" && (await exports.AgentTrace.getByName(id).placement(user))) return browserOnly();
+  if (rest === "" && request.method === "GET") {
+    // `trace`: it has its agent's log here (/trace), though it may run on no host now.
+    const [v, placed]: [object | null, object | null] = await Promise.all([stub.view(user), exports.AgentTrace.getByName(id).placement(user)]);
+    return v ? json({ session: { ...v, ...(placed ? { trace: true } : {}) } }) : fail("no-session", "No such session.", 404);
+  }
+  if (rest === "" && request.method === "DELETE") {
+    if (cli) return fail("shell-only", "Only Alto itself deletes a session for good. Trash keeps it 30 days, then deletes it.", 403);
+    const deleted = new URL(request.url).searchParams.get("deleted");
+    const purged: boolean | "later" | "not-in-trash" | "trashed-again" = await stub.purge(user, { trashed: deleted === null ? undefined : Number(deleted) });
+    if (purged === "not-in-trash") return fail("not-in-trash", "This session isn't in Trash, so it wasn't deleted.", 409);
+    if (purged === "trashed-again") return fail("trashed-again", "This session went to Trash again since this page read it, so it wasn't deleted for good. Reload and try again.", 409);
+    if (purged === "later") return fail("try-again", "Alto couldn't delete all of it just now. It keeps trying by itself, which can take some hours.", 503);
+    return purged ? json({ purged: true }) : fail("no-session", "No such session in Trash.", 404);
+  }
+  if (rest === "/restore" && request.method === "POST") {
+    const restored: boolean | "full" = await stub.restore(user);
+    if (restored === "full") return fail("too-many", "You have as many agent sessions open as Alto keeps. End one in Alto's Settings, under Agents, then put this one back.", 409);
+    return restored ? await changed() : fail("no-session", "No such session in Trash.", 404);
+  }
+  if (rest === "" && request.method === "PATCH") {
+    const body = (await jsonBody(request)) as { name?: unknown; agentsOpen?: unknown; channel?: unknown; pinned?: unknown; pair?: unknown } | null;
+    if (body?.pair !== undefined) {
+      if (cli) return browserOnly();
+      const pair = pairOf(body.pair);
+      if (pair === undefined) return fail("bad-request", "pair is { host, id }, or null.", 400);
+      // The session object may run the build before pairs for a few minutes after a deploy.
+      const paired: boolean | undefined = await stub.setPair(user, pair).catch(() => undefined);
+      if (paired === undefined) return fail("try-again", "Alto is updating: try again in a minute.", 503);
+      return paired ? await changed() : fail("no-session", "No such session, or it ended.", 404);
+    }
+    const name = cleanText(body?.name, 80);
+    if (body?.channel !== undefined) {
+      const listed = Array.isArray(body.channel) && body.channel.length <= MAX_FILES && body.channel.every((a) => typeof a === "string");
+      if (body.channel !== null && typeof body.channel !== "string" && !listed) return fail("bad-request", "channel is a list of open files' aliases, or null.", 400);
+      // The session object may run the build before channels for a few minutes after a deploy.
+      const r: boolean | { error: string; message: string; status: number } | undefined = await stub.setChannel(user, body.channel as string[] | string | null).catch(() => undefined);
+      if (r === undefined) return fail("try-again", "Alto is updating: try again in a minute.", 503);
+      if (typeof r === "object") return fail(r.error, r.message, r.status);
+      if (!r) return fail("no-session", "No such session, or it ended.", 404);
+      if (!name && typeof body.agentsOpen !== "boolean" && typeof body.pinned !== "boolean") return await changed();
+    }
+    if (!name && typeof body?.agentsOpen !== "boolean" && typeof body?.pinned !== "boolean") return fail("bad-request", "Send { name }, { agentsOpen }, { pinned } or { channel }.", 400);
+    if (name && !(await stub.rename(user, name))) return fail("no-session", "No such session, or it ended.", 404);
+    if (typeof body?.agentsOpen === "boolean" && !(await stub.setAgentsOpen(user, body.agentsOpen))) return fail("no-session", "No such session, or it ended.", 404);
+    if (typeof body?.pinned === "boolean") {
+      // The session object may run the build before pins for a few minutes after a deploy.
+      const pinned: boolean | undefined = await stub.setPinned(user, body.pinned).catch(() => undefined);
+      if (pinned === undefined) return fail("try-again", "Alto is updating: try again in a minute.", 503);
+      if (!pinned) return fail("no-session", "No such session, or it ended.", 404);
+    }
+    return await changed();
+  }
+  if (rest === "/end" && request.method === "POST") {
+    const ended = await trashSession(exports, user, id).catch((e: unknown) => log("session-end-failed", { error: errorKind(e) }));
+    if (ended === undefined) return fail("try-again", "Alto is updating: try again in a minute.", 503);
+    if (!ended) return fail("no-session", "No such session.", 404);
+    return json({ ended: true });
+  }
+  // What a person sends an agent on a computer that takes it signed alone (agentbase.ts Hello.signs).
+  if (rest === "/commands") {
+    if (cli) return browserOnly();
+    const placed: { host: string } | null = await exports.AgentTrace.getByName(id).placement(user);
+    if (!placed) return fail("no-session", "This session's agent runs on no host of yours.", 404);
+    const host = exports.AgentbaseHost.getByName(placed.host);
+    if (request.method === "GET") {
+      const commands: unknown[] | null = await host.commandsFor(user, id);
+      return commands ? json({ commands }) : fail("no-session", "No such session, or it ended.", 404);
+    }
+    if (request.method !== "POST") return fail("method", "GET or POST.", 405);
+    const body = (await jsonBody(request)) as { command?: unknown; event?: unknown; data?: unknown; signature?: unknown } | null;
+    const { command, event, data, signature } = body ?? {};
+    if (typeof command !== "string" || !COMMAND_ID.test(command) || typeof event !== "string" || event.length > 40 || typeof signature !== "object" || !signature || JSON.stringify(body).length > COMMAND_MAX) return fail("bad-request", "Send { command, event, data, signature }.", 400);
+    const sent: boolean | "full" = await host.command(user, id, { command, event, data, signature });
+    if (sent === "full") return fail("too-many", "Too much waits for this host already. Send it again once it is connected.", 409);
+    return sent ? json({ sent: true }) : fail("no-session", "No such session, or it ended.", 404);
+  }
+  if (rest === "/approval" && request.method === "POST") {
+    if (cli) return browserOnly();
+    if (request.headers.get(DESKTOP_APP) !== "1") return fail("app-only", "Alto's app on the Mac approves starts.", 403);
+    const placed: { host: string } | null = await exports.AgentTrace.getByName(id).placement(user);
+    if (!placed) return fail("no-session", "This session's agent runs on no host of yours.", 404);
+    const body = (await jsonBody(request)) as { answer?: unknown; writer?: unknown; signature?: unknown } | null;
+    const { answer, writer, signature } = body ?? {};
+    const said = answer === "start" || answer === "no" ? { answer, signature } : typeof writer === "string" && APPROVER_KEY.test(writer) ? { writer, signature } : undefined;
+    if (!said || typeof signature !== "object" || !signature || JSON.stringify(signature).length > 4096) return fail("bad-request", "Send { answer, signature } or { writer, signature }.", 400);
+    const counted: boolean | undefined = await exports.AgentbaseHost.getByName(placed.host).approve(user, id, said);
+    if (counted === undefined) return fail("no-answer", "The server didn't answer. Look at the session's page.", 504);
+    return json({ counted });
+  }
+  if (rest === "/messages" && request.method === "POST") {
+    // Unsigned words reach no agent that takes signed ones alone, and none that no computer of theirs checks.
+    const placed: { host: string } | null = await exports.AgentTrace.getByName(id).placement(user);
+    const view: { hello?: { signs?: true } } | null = placed && (await exports.AgentbaseHost.getByName(placed.host).view(user));
+    if (!placed) return fail("no-computer", "Alto passes messages only to an agent on a host of yours.", 409);
+    if (view?.hello?.signs) return fail("unsigned", "This host takes only what your browser signs. Reload Alto, then send it again.", 409);
+    const body = (await jsonBody(request)) as { text?: unknown } | null;
+    const text = typeof body?.text === "string" ? body.text.trim() : "";
+    if (!text || text.length > MESSAGE_MAX) return fail("bad-request", `Send { text }: 1 to ${MESSAGE_MAX} characters.`, 400);
+    // The session object may run the build before messages for a few minutes after a deploy.
+    const sent: boolean | undefined = await stub.message(user, text).catch(() => undefined);
+    if (sent === undefined) return fail("try-again", "Alto is updating: try again in a minute.", 503);
+    return sent ? json({ sent: true }) : fail("no-session", "No such session, or it ended.", 404);
+  }
+  if (rest === "/trace" && request.method === "GET") {
+    const after = Number(new URL(request.url).searchParams.get("after") ?? 0);
+    const read = await exports.AgentTrace.getByName(id).read(user, Number.isSafeInteger(after) && after >= 0 ? after : 0);
+    return read ? json(read) : fail("no-trace", "This session runs on no host.", 404);
+  }
+  if (rest === "/grant" && request.method === "POST") {
+    if (!cli) return fail("cli-only", "Connect an agent with its own sign-in.", 403);
+    const body = (await jsonBody(request)) as { device?: unknown } | null;
+    const made: { grant: string; refresh: string } | null = await stub.cliGrant(user, cleanText(body?.device, 80));
+    if (!made) return fail("no-session", "No such session, or it ended.", 404);
+    log("session-cli-grant", {});
+    return json({ refresh_token: formatSecret({ kind: "rt", app: SESSION_APP, id, grant: made.grant, secret: made.refresh }), url: `${origin}${sessionPath(id)}` });
+  }
+  if (rest === "/files" && request.method === "POST") {
+    const body = (await jsonBody(request)) as (FileAsk & { hear?: unknown; with?: unknown }) | null;
+    if (cli && body?.with !== undefined) return browserOnly();
+    const input = await fileToOpen(body ?? {}, user, origin, exports);
+    if (!input) return fail("not-found", "Nothing there, or it isn't shared with you.", 404);
+    if (body?.hear === true) return attach(input);
+    const r: { file: unknown } | { error: string; message: string; status: number } = await stub.openFile(user, { ...input, ...(typeof body?.with === "string" ? { with: body.with } : {}) }, await handle());
+    if ("error" in r) return fail(r.error, r.message, r.status);
+    return await changed();
+  }
+  /**
+   * alto.agents.attach: the file open in the session (as it is, when it is already), and its agent's channel carrying
+   * it. A session object on the build before hear (for a few minutes after a deploy) answers try-again, and a file
+   * opened for it closes again.
+   */
+  async function attach(input: NonNullable<Awaited<ReturnType<typeof fileToOpen>>>): Promise<Response> {
+    const v: { files: { kind?: string; app: string; lw: string; alias: string }[] } | null = await stub.view(user);
+    if (!v) return fail("no-session", "No such session.", 404);
+    let alias = v.files.find((f) => !f.kind && f.app === input.app && f.lw === input.lw)?.alias;
+    const opening = !alias;
+    if (!alias) {
+      const r: { file: { alias: string } } | { error: string; message: string; status: number } = await stub.openFile(user, input, await handle());
+      if ("error" in r) return fail(r.error, r.message, r.status);
+      alias = r.file.alias;
+    }
+    const heard: boolean | { error: string; message: string; status: number } | undefined = await stub.hear(user, alias).catch(() => undefined);
+    if (typeof heard !== "boolean" || !heard) {
+      if (opening) await stub.closeFile(user, alias);
+      if (heard === undefined) return fail("try-again", "Alto is updating: try again in a minute.", 503);
+      return heard ? fail(heard.error, heard.message, heard.status) : fail("no-session", "No such session, or it ended.", 404);
+    }
+    return await changed();
+  }
+  if (rest === "/connections" && request.method === "POST") {
+    const body = (await jsonBody(request)) as { connection?: unknown; alias?: unknown } | null;
+    if (typeof body?.connection !== "string") return fail("bad-request", "Send { connection, alias? }.", 400);
+    const r: { file: unknown } | { error: string; message: string; status: number } = await stub.openConnection(user, { connection: body.connection, ...(typeof body.alias === "string" && body.alias ? { alias: body.alias } : {}) });
+    if ("error" in r) return fail(r.error, r.message, r.status);
+    return await changed();
+  }
+  if (rest === "/log" && request.method === "GET") {
+    const q = new URL(request.url).searchParams;
+    const before = Number(q.get("before")) || undefined;
+    const after = q.has("after") && Number.isSafeInteger(Number(q.get("after"))) ? Number(q.get("after")) : undefined;
+    const rows = await stub.log(user, before, after);
+    return rows ? json({ calls: rows }) : fail("no-session", "No such session.", 404);
+  }
+  const file = /^\/files\/([^/]+)$/.exec(rest);
+  if (file && request.method === "PATCH") {
+    const body = ((await jsonBody(request)) ?? {}) as Record<string, unknown>;
+    // One it doesn't know is refused, never answered as if it was done.
+    const unknown = Object.keys(body).find((k) => !SWITCHES.has(k));
+    if (unknown !== undefined) return fail("bad-request", `No switch "${unknown}".`, 400);
+    const r: boolean | { error: string; message: string; status: number } = await stub.setSwitches(user, decodeURIComponent(file[1]!), body);
+    if (typeof r === "object") return fail(r.error, r.message, r.status);
+    return r ? await changed() : fail("not-open", "Nothing is open under that alias.", 404);
+  }
+  if (file && request.method === "DELETE") return (await stub.closeFile(user, decodeURIComponent(file[1]!))) ? await changed() : fail("not-open", "No file is open under that alias.", 404);
+  const agent = /^\/agents\/([^/]+)$/.exec(rest);
+  if (agent && request.method === "DELETE") return (await stub.disconnect(user, agent[1]!)) ? await changed() : fail("no-agent", "No such agent.", 404);
+  return fail("not-found", "No such call.", 404);
+}
+
+const browserOnly = () => fail("browser-only", "Your hosts and their sessions are changed in a browser, in Alto's Settings, under Agents, not with a CLI's sign-in.", 403);

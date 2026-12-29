@@ -1,0 +1,11 @@
+{
+  "path": "bases/static",
+  "changed": {},
+  "unchanged": [
+    ".gitignore",
+    "index.html",
+    "main.js",
+    "style.css"
+  ],
+  "removed": []
+}

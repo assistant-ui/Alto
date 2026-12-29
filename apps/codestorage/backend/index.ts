@@ -1,35 +1,36 @@
-// CodeStorage's LiveWorker (appos.actors.Repo): each file is one git
+// Forge's LiveWorker (alto.actors.Repo): each file is one git
 // repository, held in this LiveWorker's own SQLite (sqlfs.ts), and this
 // class's fetch() is its git server.
 //
 //   /info/refs, /git-upload-pack, /git-receive-pack
 //       stock git: clone, fetch, pull, push (smart-http.ts). From the open web
 //       at the file's address plus .git (its owner opened the file:
-//       appos.requestOpenWeb()), with a token this repository gave out as the
+//       alto.requestOpenWeb()), with a token this repository gave out as the
 //       HTTP password; from a CLI at its CLI URL (…/[<name>.git/]info/refs)
 //       as its signed-in user. Owners and editors push; viewers fetch. At an
-//       address, appOS answers every refusal as it answers an address that
+//       address, Alto answers every refusal as it answers an address that
 //       names nothing, so a viewer's push is refused in git's own words.
 //   /api/…  the app's own calls, signed in only (the platform names the user):
 //       refs, log, trees, files, commits, branches, uploads (small files many
 //       to a request), bundles, the name
 //       and description, each row's last commit, activity, languages, and each
-//       member's git tokens.
+//       member's git tokens (the owner's view: everyone's, to revoke).
 //
 // Tokens are stored as SHA-256 hashes, shown once, work only in the file that
-// made them (a duplicate gets the rows, not the tokens), and stop working when
-// revoked or when their person loses access to the file.
+// made them (a duplicate gets the rows, not the tokens), and are gone when
+// revoked or when their person loses access to the file (onAccess): adding
+// them back brings none back.
 //
 // Heavy work (a push's pack, a fetch's, a bundle in or out, an upload made a
 // file) takes its turn at the isolate's gate (gate.ts), one at a time across
 // every repository the isolate runs; one whose turn doesn't come soon is told
 // the server is busy. Packed objects are read through the object store
 // (objects.ts), never a pack whole, and what a request reads is counted.
-import "../src/buffer";
+import "../shared/buffer";
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
-import { canWrite } from "appos-statewire/server";
-import { leanCommit, MovedError, OBJECT_MAX, OID, RefClash, Repo as GitRepo, StoreFull, type Author, type Changes } from "../src/git";
-import { unframeFiles } from "../src/batch";
+import { canWrite } from "@alto-os/sdk/statewire";
+import { leanCommit, MovedError, OBJECT_MAX, OID, RefClash, Repo as GitRepo, StoreFull, type Author, type Changes } from "../shared/git";
+import { unframeFiles } from "../shared/batch";
 import { sqlAnswers } from "./answers";
 import { BadGzip, BodyTooLarge, BodyTooSlow, GIT_PUSH_MAX, NoPlaceForBody, perSecond, readBody, readHead, type Deadline } from "./body";
 import { BUSY, HEAVY, heavy, inTurn, negotiations, NoTurn, pushes, sending, type Place } from "./gate";
@@ -43,8 +44,9 @@ import { FILES_MAX, SqlFs } from "./sqlfs";
 const PACK_AT = 10_000;
 const PACK_BATCH = 2_000;
 const PACK_BATCH_BYTES = 16 * 1024 * 1024;
+import { DraftRefused, Drafts, readChange, readFrame, readPart, readPath, readKnown } from "./drafts";
 import { PackIntake, UNFINISHED_MS } from "./intake";
-import { bundleHead, parseBundleHead } from "../src/bundle";
+import { bundleHead, parseBundleHead } from "../shared/bundle";
 
 type Role = "owner" | "editor" | "viewer";
 interface Caller {
@@ -55,13 +57,20 @@ interface Caller {
   via?: string;
   /** An agent of the person's, where the host names one. */
   agent?: string;
+  /** The file, or the role, or the session it came through; a signed address. */
+  from?: string;
+  serving?: unknown;
+  session?: unknown;
+  signed?: unknown;
 }
 interface Env {
-  appos: {
+  alto: {
     caller(): Caller | undefined;
     members(): Promise<{ owner: string; members: string[]; roles: Record<string, "editor" | "viewer"> }>;
     /** This LiveWorker: name is the file's own id, a new one for a duplicate. */
     readonly instance: { name: string };
+    /** Runs onSchedule later; a pending one with the same key is replaced. */
+    schedule(when: Date, data: unknown, options: { key: string }): Promise<unknown>;
   };
 }
 
@@ -233,6 +242,8 @@ export class Repo extends DurableObject<Env> {
   #objects: PackObjects;
   #reach: Reach;
   #repo?: Promise<GitRepo<SqlFs>>;
+  /** Each person's uncommitted changes, theirs alone (drafts.ts). */
+  #drafts: Drafts;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -249,6 +260,7 @@ export class Repo extends DurableObject<Env> {
       sql.exec(`ALTER TABLE tokens ADD COLUMN file TEXT`);
     }
     sql.exec(`CREATE TABLE IF NOT EXISTS uploads (id TEXT NOT NULL, n INTEGER NOT NULL, data BLOB NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (id, n))`);
+    this.#drafts = new Drafts(sql, (fn) => this.#transaction(fn));
   }
 
   #git(): Promise<GitRepo<SqlFs>> {
@@ -277,7 +289,7 @@ export class Repo extends DurableObject<Env> {
 
   /** This file's own id, which its tokens carry: a duplicate has another, so it takes none of the original's. */
   #file(): string {
-    return this.env.appos.instance.name;
+    return this.env.alto.instance.name;
   }
 
   /** The file's name, as Home, the picker and the Files app show it. */
@@ -302,9 +314,10 @@ export class Repo extends DurableObject<Env> {
     // A clone URL may end in <name>.git, so `git clone` names the folder.
     const path = url.pathname.replace(/^\/[^/]+\.git(?=\/|$)/, "") || "/";
     if (path === "/info/refs" || path === "/git-upload-pack" || path === "/git-receive-pack") return this.#gitRoute(request, url, path);
-    const caller = this.env.appos.caller();
+    const caller = this.env.alto.caller();
     // The open web reaches git, nothing else.
     if (!caller?.user) return error(404, "not-found", "Not found.");
+    if (path.startsWith("/api/draft/")) return this.#draftCall(request, path.slice("/api/draft/".length), caller as Caller & { user: string });
     if (path.startsWith("/api/")) {
       try {
         return await this.#api(request, url, path.slice(4), caller as Caller & { user: string });
@@ -326,19 +339,19 @@ export class Repo extends DurableObject<Env> {
 
   /** Who may use git here, and as whom: a signed-in caller as themselves, else a token's person while they still have a role. */
   async #gitAccess(request: Request, write: boolean): Promise<Response | { role: Role | undefined; user: string }> {
-    const caller = this.env.appos.caller();
+    const caller = this.env.alto.caller();
     let role: Role | undefined = caller?.user ? caller.roles[0] : undefined;
     let user = caller?.user ?? "";
     if (!caller?.user) {
       const token = basicPassword(request.headers.get("authorization"));
       const row = token?.startsWith(TOKEN_PREFIX) ? this.#rows(`SELECT id, user FROM tokens WHERE hash = ? AND file = ?`, await sha256(token), this.#file())[0] : undefined;
       if (!row) {
-        return new Response("Sign in with a git access token from CodeStorage (Clone → Git access tokens) as the password.\n", {
+        return new Response("Sign in with a git access token from Forge (Clone → Git access tokens) as the password.\n", {
           status: 401,
-          headers: { "www-authenticate": 'Basic realm="CodeStorage", charset="UTF-8"', "content-type": "text/plain" },
+          headers: { "www-authenticate": 'Basic realm="Forge", charset="UTF-8"', "content-type": "text/plain" },
         });
       }
-      const m = await this.env.appos.members();
+      const m = await this.env.alto.members();
       user = row.user as string;
       role = user === m.owner ? "owner" : m.roles[user];
       if (!role) return new Response("This token's person no longer has access to this repository.\n", { status: 403 });
@@ -372,7 +385,7 @@ export class Repo extends DurableObject<Env> {
     // Capped as it is read, gunzipped or not: a push at GIT_PUSH_MAX, its pack into storage as it comes (`sink`,
     // smart-http.ts PushBody), a fetch's negotiation far below it (past a few KB, only in a place for it); and never
     // slower than `deadline`. A push refused for its size is told so in git's words ("! [remote rejected] … (too big)"):
-    // the platform lets a little more than GIT_PUSH_MAX through (manifest.json, appos.openWeb.maxBody), so it's this
+    // the platform lets a little more than GIT_PUSH_MAX through (manifest.json, alto.openWeb.maxBody), so it's this
     // that refuses it, not the platform's cut, which reads to git as a wrong token.
     const read = async (sink?: (part: Uint8Array) => void): Promise<Uint8Array | Response> => {
       try {
@@ -424,6 +437,76 @@ export class Repo extends DurableObject<Env> {
     }
   }
 
+  // --- What a person hasn't committed yet
+
+  /**
+   * The person's own, on Forge's page alone: never through a command line, an agent, another file or a role, which act for
+   * them with less than all of what they may see. Whose it is, is the caller, and nothing a call says. Every path and text is
+   * in the body, and whatever goes wrong is said in fixed words: addresses and errors are logged.
+   */
+  async #draftCall(request: Request, call: string, caller: Caller & { user: string }): Promise<Response> {
+    const { user } = caller;
+    if (caller.web || caller.via || caller.agent || caller.from || caller.serving || caller.session || caller.signed) return error(403, "forbidden", "Uncommitted changes are for their person alone, on Forge's page.");
+    if (request.method !== "POST") return error(405, "method", "POST.");
+    try {
+      const body = await readBody(request, CALL_MAX);
+      // At a read too: a restore can bring back some that nobody saves again.
+      await this.#sweepLater();
+      // Each call says whose the page takes them for: another account may have signed in in the browser while it was on its
+      // way. It is only compared: whose they are is the caller.
+      if (readFrame(body).head.as !== user) return error(409, "another-person", "Somebody else is signed in now.");
+      // A restore took the repository back to before: what the page misses here isn't gone, and is to be sent again.
+      if (!this.#drafts.wasLast(user, readKnown(body))) return error(409, "taken-back", "This repository was restored to an earlier time.");
+      if (call === "read") return json(this.#drafts.read(user));
+      if (call === "file") {
+        const there = this.#drafts.file(user, readPath(body));
+        if (!there) return error(404, "not-found", "No such change.");
+        const res = bytes(there.bytes);
+        res.headers.set("x-draft-v", String(there.v));
+        return res;
+      }
+      // Somebody who may only read still sees, takes and drops what they had, but adds nothing here.
+      const change = call === "save" ? readChange(body) : undefined;
+      if (!canWrite(caller.roles) && (!change || change.put.length || change.message?.text)) return error(403, "forbidden", "Viewers can't change this repository.");
+      if (call === "part") {
+        const { id, n, data } = readPart(body);
+        this.#drafts.part(user, id, n, data);
+        return json({ ok: true });
+      }
+      if (change) {
+        const now = this.#drafts.save(user, change);
+        await this.#sweepLater();
+        return json(now);
+      }
+      return error(404, "not-found", "Not found.");
+    } catch (e) {
+      if (e instanceof DraftRefused) return error(e.code === "draft-full" ? 507 : e.code === "draft-file" ? 413 : e.code === "draft-late" ? 409 : 400, e.code, e.message);
+      if (e instanceof BodyTooLarge) return error(413, "too-big", "Send less at a time.");
+      // Its class alone: its words may quote a path or a text.
+      console.error("draft-failed", e instanceof Error ? e.name : typeof e);
+      return error(500, "draft-failed", "Forge couldn't do this with your uncommitted changes. Try again.");
+    }
+  }
+
+  /** Looks once a day who of those with uncommitted changes is still on the file, for as long as there are any (drafts.ts sweep). */
+  async #sweepLater() {
+    const at = this.#drafts.sweepDue();
+    if (at === undefined) return;
+    try {
+      // Once a day, so a call can wait for it. (Not every host has ctx.waitUntil.)
+      await this.env.alto.schedule(new Date(at), null, { key: "drafts" });
+    } catch {
+      this.#drafts.sweepOff();
+    }
+  }
+
+  async onSchedule(): Promise<void> {
+    const { owner, roles } = await this.env.alto.members();
+    this.#drafts.sweepOff();
+    this.#drafts.sweep(new Set([owner, ...Object.keys(roles)]));
+    await this.#sweepLater();
+  }
+
   // --- The app's calls
 
   async #api(request: Request, url: URL, path: string, caller: Caller & { user: string }): Promise<Response> {
@@ -440,7 +523,8 @@ export class Repo extends DurableObject<Env> {
     const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
 
     if (method === "GET" && path === "/refs") {
-      const branches: Record<string, string> = {};
+      // With no prototype: a branch may be named __proto__.
+      const branches: Record<string, string> = Object.create(null);
       for (const b of await repo.branches()) {
         const oid = await repo.head(b);
         if (oid) branches[b] = oid;
@@ -505,7 +589,8 @@ export class Repo extends DurableObject<Env> {
     if (parts[0] === "tokens") {
       // A git token acts with its person's whole role, for as long as they hold it: only they make one, on this page,
       // never an agent or a CLI acting for them (it would outlast its grant and its cap).
-      if (caller.via || caller.agent) return error(403, "forbidden", "Git access tokens are made on CodeStorage's page, by their person.");
+      if (caller.via || caller.agent) return error(403, "forbidden", "Git access tokens are made on Forge's page, by their person.");
+      if (parts[1] === "people") return this.#peoplesTokens(request, parts[2], caller);
       return this.#tokens(request, parts[1], caller.user);
     }
     if (method === "POST" && path === "/description") {
@@ -550,6 +635,11 @@ export class Repo extends DurableObject<Env> {
     }
     if (method === "DELETE" && parts[0] === "branch" && parts[1]) {
       if (parts[1] === (await repo.defaultBranch())) return error(409, "default", "Make another branch the default first.");
+      // As git branch -d: a deleted branch isn't made again by its id, so one whose commits may be on no other ref goes
+      // only when asked again.
+      if (q("force") !== "1" && (await this.#reach.mayLose(repo, `refs/heads/${parts[1]}`, turn))) {
+        return error(409, "unmerged", `${parts[1]} may have commits on no other branch or tag. Delete it with ?force=1 to delete them too.`);
+      }
       await repo.deleteBranch(parts[1]);
       return json({ ok: true });
     }
@@ -563,7 +653,7 @@ export class Repo extends DurableObject<Env> {
   }
 
   /**
-   * Uploads past the 1 MB a request through appOS carries: parts (`n` from 0, UPLOAD_MAX in all), then `blob` (a file
+   * Uploads past the 1 MB a request through Alto carries: parts (`n` from 0, UPLOAD_MAX in all), then `blob` (a file
    * to commit, at most OBJECT_MAX, else refused with nothing written) or `bundle` (fills an empty repository, as Move
    * to server and Import a git bundle do: its header read from its first parts, then its pack from the rest into
    * storage, a part at a time). A refused upload's parts go; so do those of uploads past UPLOADS_OPEN, UPLOAD_MAX in
@@ -655,6 +745,25 @@ export class Repo extends DurableObject<Env> {
   /** The bytes of an upload's parts so far. */
   #uploaded(id: string): number {
     return Number(this.#rows(`SELECT COALESCE(SUM(LENGTH(data)), 0) AS n FROM uploads WHERE id = ?`, id)[0]?.n ?? 0);
+  }
+
+  /** Someone lost access (removed, or left): their tokens go now, so adding them back later revives none. */
+  onAccess(event: { type: string; user: string }): void {
+    if (event.type === "revoked" || event.type === "left") this.#rows(`DELETE FROM tokens WHERE user = ?`, event.user);
+  }
+
+  /** The owner's view of everyone else's git tokens here: GET each person's count and last use, DELETE /<user> revokes all of theirs. */
+  #peoplesTokens(request: Request, user: string | undefined, caller: Caller & { user: string }): Response {
+    if (!caller.roles.includes("owner")) return error(403, "forbidden", "Only the owner sees everyone's tokens.");
+    if (request.method === "GET" && !user) {
+      const rows = this.#rows(`SELECT user, COUNT(*) AS n, MAX(used) AS used FROM tokens WHERE file = ? AND user != ? GROUP BY user ORDER BY user`, this.#file(), caller.user);
+      return json(rows.map((r) => ({ user: r.user, tokens: r.n, used: r.used ?? null })));
+    }
+    if (request.method === "DELETE" && user) {
+      this.#rows(`DELETE FROM tokens WHERE user = ? AND file = ?`, user, this.#file());
+      return json({ ok: true });
+    }
+    return error(405, "method", "Not allowed.");
   }
 
   /** The caller's own git tokens here: GET lists them, POST { name } makes one (shown once), DELETE /<id> revokes one. */

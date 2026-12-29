@@ -17,8 +17,8 @@
 // object and lists the packs), and asking SQLite each time made every call
 // cost as much as the repository has files.
 
-import { clean, fail, stats, utf8 } from "../src/fs";
-import { checkNewRef, GITDIR, StoreFull, TooManyRefs } from "../src/refs";
+import { clean, fail, stats, utf8 } from "../shared/fs";
+import { checkNewRef, GITDIR, StoreFull, TooManyRefs } from "../shared/refs";
 
 /** The slice of a Durable Object's SQLite this needs. */
 export interface Sql {

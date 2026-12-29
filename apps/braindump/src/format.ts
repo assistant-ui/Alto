@@ -1,13 +1,13 @@
-// Turns a dump into one of its three shapes with appOS's AI (appos.LanguageModel: the model the person set up, on
+// Turns a dump into one of its three shapes with Alto's AI (alto.LanguageModel: the model the person set up, on
 // their key). The answer is asked for as JSON, so the page draws it itself: nothing the model writes is shown as HTML.
-import { appos } from "@assistant-ui/appos";
+import { alto } from "@alto-os/sdk";
 import type { Kind } from "../backend/src/host";
-import { ask, evaluationItems, read, schema, system, tagged } from "./prompt";
+import { ask, evaluationItems, OPTION_SEP, read, schema, system, tagged } from "./prompt";
 
 /** `note`: something the person should know about how it was made (local development only). */
 export type Formatted = { title: string; items: string[]; note?: string };
 
-/** A stand-in for local development, where no appOS shell is around the page to reach a model: a plain split. */
+/** A stand-in for local development, where no Alto shell is around the page to reach a model: a plain split. */
 function rough(kind: Kind, text: string, note: string): Formatted {
   const sentences = text
     .split(/(?<=[.!?])\s+|\n+/)
@@ -29,8 +29,8 @@ function rough(kind: Kind, text: string, note: string): Formatted {
       title: idea.replace(/[.!?]+$/, "").slice(0, 60),
       items: evaluationItems({
         summary: "This is where the short version goes: what holds up, what doesn't, and where that leaves you.",
-        thoughts: sentences.slice(0, 5).map((thought) => ({ thought, take: "A take needs appOS's AI. In appOS this says whether the thought holds up, and why." })),
-        options: ["Option one — a note on it", "Option two", "Option three"],
+        thoughts: sentences.slice(0, 5).map((thought) => ({ thought, take: "A take needs Alto's AI. In Alto this says whether the thought holds up, and why." })),
+        options: [`Option one${OPTION_SEP}a note on it`, "Option two", "Option three"],
         questions: sentences.filter((t) => t.endsWith("?")).slice(0, 2).map((question) => ({ question, guess: "A best guess" })),
       }),
       note,
@@ -45,17 +45,17 @@ function rough(kind: Kind, text: string, note: string): Formatted {
 export async function format(kind: Kind, text: string): Promise<Formatted> {
   let available = false;
   try {
-    available = (await appos.LanguageModel.availability()) === "available";
+    available = (await alto.LanguageModel.availability()) === "available";
   } catch {
-    // Outside appOS.
+    // Outside Alto.
   }
   if (!available) {
-    if (import.meta.env.DEV) return rough(kind, text, "No AI outside appOS: this is a plain split of your text.");
-    throw new Error("AI isn't available. Turn it on for Brain Dump in appOS Settings.");
+    if (import.meta.env.DEV) return rough(kind, text, "No AI outside Alto: this is a plain split of your text.");
+    throw new Error("AI isn't available. Turn it on for Brain Dump in Alto Settings.");
   }
   // The stronger model for every shape: the small one misread dumps, and getting what they meant is the whole job.
   const model = "claude-sonnet-5-5";
-  const session = await appos.LanguageModel.create({ initialPrompts: [{ role: "system", content: system(kind) }], model });
+  const session = await alto.LanguageModel.create({ initialPrompts: [{ role: "system", content: system(kind) }], model });
   try {
     return read(kind, await session.prompt(ask(kind, text), { responseConstraint: schema(kind) }));
   } finally {

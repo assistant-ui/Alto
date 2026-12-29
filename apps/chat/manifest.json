@@ -1,0 +1,16 @@
+{
+  "name": "Chat",
+  "short_name": "Chat",
+  "description": "Ask anything, and it answers. Say what you want to make, and it makes the app.",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "alto": {
+    "apis": ["ai", "drafts", "files", "microphone"],
+    "did": "did:web:alto-os.com:apps:chat",
+    "update": "https://alto-os.com/apps/chat/feed.json",
+    "home": true,
+    "roles": ["assistant"],
+    "actors": { "Chat": { "main": "backend.js" } }
+  }
+}

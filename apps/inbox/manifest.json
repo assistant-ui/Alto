@@ -1,0 +1,30 @@
+{
+  "name": "Inbox",
+  "short_name": "Inbox",
+  "description": "Threads with the agents on your hosts. Start one, and an agent session answers it here.",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ],
+  "alto": {
+    "apis": [
+      "files",
+      "agents"
+    ],
+    "did": "did:web:alto-os.com:apps:inbox",
+    "update": "https://alto-os.com/apps/inbox/feed.json",
+    "home": true,
+    "actors": {
+      "Inbox": {
+        "main": "backend.js"
+      }
+    },
+    "mcp": true,
+    "mcpListing": "mcp.json"
+  }
+}

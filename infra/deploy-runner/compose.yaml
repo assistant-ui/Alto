@@ -1,20 +1,20 @@
-# appOS's deploy runner (README.md). From the repo's root:
+# Alto's deploy runner (README.md). From the repo's root:
 #   docker compose -f infra/deploy-runner/compose.yaml up -d --build
-# The secrets are files in the appos-deploy-runner-secrets volume, root's alone (install.sh fills it; a folder from
+# The secrets are files in the alto-deploy-runner-secrets volume, root's alone (install.sh fills it; a folder from
 # the Mac can't be: OrbStack lets every user in the container read a bind mount). Its logs are the
-# appos-deploy-runner-logs volume, for the same reason: on a bind mount builder could write them. The logs service
-# (mirror-logs.mjs) copies them to ~/.appos-deploy-runner/logs/runner, where nomOS's error sources read a failed deploy's line.
-name: appos-deploy-runner
+# alto-deploy-runner-logs volume, for the same reason: on a bind mount builder could write them. The logs service
+# (mirror-logs.mjs) copies them to ~/.alto-deploy-runner/logs/runner, where nomOS's error sources read a failed deploy's line.
+name: alto-deploy-runner
 services:
   runner:
     build: .
-    image: appos-deploy-runner
-    container_name: appos-deploy-runner
+    image: alto-deploy-runner
+    container_name: alto-deploy-runner
     restart: unless-stopped
     # An init as PID 1 reaps what's orphaned (each kept ssh master daemonizes): node there doesn't.
     init: true
     environment:
-      RELAY_URL: wss://appos-deploy-hook.assistant-ui.workers.dev/runner
+      RELAY_URL: wss://alto-deploy-hook.assistant-ui.workers.dev/runner
     ports:
       - "127.0.0.1:47870:8787"
     volumes:
@@ -22,11 +22,11 @@ services:
       - data:/data
       - logs:/logs
       - secrets:/run/secrets:ro
-      # The Mac's appOS clone, read-only: a commit pushed from this Mac (pre-push hook) is fetched from it.
-      - ${APPOS_GIT:-${HOME}/code/appos/.git}:/host/appos.git:ro
+      # The Mac's Alto clone, read-only: a commit pushed from this Mac (pre-push hook) is fetched from it.
+      - ${ALTO_GIT:-${HOME}/code/alto/.git}:/host/alto.git:ro
   logs:
-    image: appos-deploy-runner
-    container_name: appos-deploy-logs
+    image: alto-deploy-runner
+    container_name: alto-deploy-logs
     restart: unless-stopped
     init: true
     network_mode: none
@@ -34,11 +34,11 @@ services:
     depends_on: [runner]
     volumes:
       - logs:/src:ro
-      - ${HOME}/.appos-deploy-runner/logs/runner:/logs
+      - ${HOME}/.alto-deploy-runner/logs/runner:/logs
 volumes:
   logs:
-    name: appos-deploy-runner-logs
+    name: alto-deploy-runner-logs
   data:
-    name: appos-deploy-runner-data
+    name: alto-deploy-runner-data
   secrets:
-    name: appos-deploy-runner-secrets
+    name: alto-deploy-runner-secrets

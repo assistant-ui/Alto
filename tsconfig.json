@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "lib": ["ES2022", "DOM", "DOM.Iterable", "WebWorker"],
+    "lib": ["ES2023", "DOM", "DOM.Iterable", "WebWorker"],
     "module": "ESNext",
     "moduleResolution": "bundler",
     "jsx": "react-jsx",
@@ -13,11 +13,15 @@
     "allowImportingTsExtensions": true,
     "types": ["vite/client", "node"]
   },
+  "files": ["workers/cloud/cf.d.ts"],
   "include": [
     "workers",
     "packages/host-kit",
     "packages/*/src",
+    "packages/*/viewer",
     "apps/*/src",
+    "apps/*/shared",
+    "apps/shared",
     "apps/*/extensions",
     "apps/*/backend",
     "apps/*/vite.config.ts",
@@ -27,5 +31,5 @@
     "apps/code/extensions/runner/assets.mts",
     "scripts"
   ],
-  "exclude": ["apps/riff", "apps/examples", "packages/appos-cli"]
+  "exclude": ["apps/riff", "apps/examples", "packages/cli", "packages/altod"]
 }

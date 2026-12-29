@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
-import { appos, CloudError, type LanguageModel } from "@assistant-ui/appos";
+import { alto, CloudError, type LanguageModel } from "@alto-os/sdk";
 
-// appos.LanguageModel is the model the shell serves, here the host page's backend (host/api/ai.ts). The model id is a
+// alto.LanguageModel is the model the shell serves, here the site's backend (host/api/ai.ts). The model id is a
 // hint: the shell decides which model answers.
 function App() {
   const [answer, setAnswer] = useState("");
@@ -13,7 +13,7 @@ function App() {
     setError(undefined);
     let session: LanguageModel | undefined;
     try {
-      session = await appos.LanguageModel.create({ model: "claude-haiku-5-5" });
+      session = await alto.LanguageModel.create({ model: "claude-haiku-5-5" });
       for await (const text of session.promptStreaming(String(form.get("prompt")))) setAnswer((a) => a + text);
     } catch (e) {
       setError(e instanceof CloudError ? `${e.code}: ${e.message}` : e instanceof Error ? e.message : String(e));

@@ -1,4 +1,4 @@
-// A request's body for CodeStorage's LiveWorker, read with a cap. A Worker has 128 MB, and the platform's limit is on
+// A request's body for Forge's LiveWorker, read with a cap. A Worker has 128 MB, and the platform's limit is on
 // the bytes that arrive, not on what they gunzip to: a few kilobytes of gzip can stand for gigabytes. So the body is
 // read part by part, gunzipped as it streams, and refused as soon as it passes `max`, gunzipped or not. Nothing past
 // `max` is ever held, and nothing is set aside before its bytes arrive. A push's body isn't held at all: each part goes
@@ -20,8 +20,8 @@ import { Gunzip } from "fflate";
 /**
  * The most a push may bring. Its pack streams into storage as it comes and is indexed from there (smart-http.ts
  * PushBody, intake.ts), so memory doesn't bound it: the platform's limit on what one request may carry does (100 MB,
- * OPEN_WEB_MAX_BODY in workers/dashboard/src/lib/swbn/manifest.ts, the Workers runtime's own), less a megabyte. The app declares the
- * platform's limit for git, `appos.openWeb.maxBody` in apps/codestorage/manifest.json: so a push past this one is refused here, in git's words, before the platform cuts it off (at a file's
+ * OPEN_WEB_MAX_BODY in packages/app-bundle/src/swbn/manifest.ts, the Workers runtime's own), less a megabyte. The app declares the
+ * platform's limit for git, `alto.openWeb.maxBody` in apps/codestorage/manifest.json: so a push past this one is refused here, in git's words, before the platform cuts it off (at a file's
  * address it answers that with its 401).
  */
 export const GIT_PUSH_MAX = 99 * 1024 * 1024;

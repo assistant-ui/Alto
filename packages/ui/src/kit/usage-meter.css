@@ -1,0 +1,57 @@
+/* In the tokens Alto's shell has too, which draws it as well. */
+.usage-meter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  line-height: 18px;
+}
+.usage-meter > div:first-child:not(.usage-track) {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.usage-meter [data-slot="meter-label"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.usage-reading {
+  flex: none;
+  color: var(--kit-ink-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.usage-track {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--kit-press);
+}
+.usage-track > * {
+  min-width: 4px;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--kit-ink);
+  transition: width 500ms var(--kit-ease);
+}
+.usage-meter.is-low [data-slot="meter-value"] {
+  color: var(--kit-danger-ink);
+}
+.usage-meter.is-low > .usage-track > * {
+  background: var(--danger);
+}
+.usage-meter.is-compact {
+  gap: 4px;
+  font-size: 12px;
+  line-height: 16px;
+}
+.usage-meter.is-compact > .usage-track {
+  height: 4px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .usage-track > * {
+    transition: none;
+  }
+}

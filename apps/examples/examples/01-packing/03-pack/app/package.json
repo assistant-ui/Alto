@@ -1,12 +1,11 @@
 {
-  "name": "appos-example-pack-app",
+  "name": "hello",
   "private": true,
-  "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "build": "appos-pack site --out dist/app.wbn"
+    "build": "alto-sdk pack . --out dist/app.wbn"
   },
   "devDependencies": {
-    "@assistant-ui/appos": "workspace:*"
+    "@alto-os/sdk": "workspace:*"
   }
 }

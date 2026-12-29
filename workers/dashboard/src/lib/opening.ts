@@ -1,7 +1,22 @@
 import { useSyncExternalStore } from "react";
-import { isStartId } from "./tab-ids";
-import { markOpenStart } from "./sandbox";
-import { isAwake } from "./tabs";
+import { isBuiltinId } from "../shell/tabs/tab-ids";
+import { appUrl } from "../shell/tabs/navigation/location";
+import { isAwake } from "../shell/tabs/tabs";
+import { asked } from "../platform/telemetry/timing-watch";
+
+let openStart: number | undefined;
+
+/** Call when the user asks to open an app; the open is timed from here. */
+export function markOpenStart(startTime = performance.now()) {
+  openStart = startTime;
+  performance.mark("alto:open-start", { startTime });
+}
+
+export function takeOpenStart() {
+  const start = openStart ?? performance.now();
+  openStart = undefined;
+  return start;
+}
 
 // Opening an app (AUI-876). Its pane mounts behind what shows (AppHost), where its frame loads and paints out of
 // sight, and the open goes on (its tab, its route) once the app has painted: the click takes a moment instead of
@@ -13,10 +28,12 @@ import { isAwake } from "./tabs";
 
 /** How long an open waits for its app to paint before its tab shows with the loading state. */
 const SLOW_MS = 1000;
-/** How long a press's frame waits for its click. */
+/** How long a press's frame waits for its click. Canvas counts on it, and on AppView's LINGER_MS (apps/canvas/src/main.tsx useHere). */
 const DROP_MS = 2000;
 
 interface Opening {
+  /** The page of its app it opens at, for the frame it starts: gone with the opening, so a dropped one leaves nothing. */
+  path?: string;
   /** What the open does once the app is ready: navigates to its tab. Unset for a press no click has followed yet. */
   go?: () => void;
   /** The pane said the app painted, or can't open. */
@@ -45,7 +62,7 @@ export function useOpenings(): string[] {
 
 /** Whether opening `id` waits for its app: an app's file whose frame isn't awake yet. */
 function waits(id: string): boolean {
-  return !isStartId(id) && !isAwake(id);
+  return !isBuiltinId(id) && !isAwake(id);
 }
 
 function drop(id: string) {
@@ -57,11 +74,11 @@ function drop(id: string) {
   changed();
 }
 
-/** A press (pointerdown) on what opens file `id`: its frame starts loading, out of sight. */
-export function preload(id: string) {
+/** A press (pointerdown) on what opens file `id`: its frame starts loading, out of sight, at `path` of its app. */
+export function preload(id: string, path?: string) {
   if (!waits(id) || openings.has(id)) return;
   markOpenStart();
-  openings.set(id, { timer: setTimeout(() => drop(id), DROP_MS) });
+  openings.set(id, { path, timer: setTimeout(() => drop(id), DROP_MS) });
   changed();
 }
 
@@ -70,12 +87,28 @@ export function cancelPreload(id: string) {
   drop(id);
 }
 
+/** Keeps the frame a hover or a press started for `id` past its time, while something shows it (shell/tabs/tab-preview.tsx). Answers what to call once nothing does. */
+export function keepOpening(id: string): () => void {
+  const o = openings.get(id);
+  if (!o || o.go) return () => {};
+  clearTimeout(o.timer);
+  return () => {
+    if (openings.get(id) === o && !o.go) o.timer = setTimeout(() => drop(id), DROP_MS);
+  };
+}
+
+/** What an open goes to: a file, by its id, on whatever page it shows, or on its app's page `path`. */
+export type OpenAt = { id: string; path?: string };
+
 /**
- * Opens file `id`: `go` (the navigation to its tab) runs once its app is ready, or SLOW_MS from now. A file that
- * doesn't wait (its frame is already awake, a start page) goes at once. One open at a time: an earlier one
- * still waiting is dropped.
+ * Opens a file: `navigate` to its tab runs once its app is ready, or SLOW_MS from now. A file that doesn't wait (its
+ * frame is already awake, a built-in) goes at once. One open at a time: an earlier one still waiting is dropped.
+ * With `path`, at that page of its app: a frame that starts for the open starts there (openingPath), and the address
+ * names it for any other, which AppView sends there.
  */
-export function openWhenReady(id: string, go: () => void) {
+export function openAt({ id, path }: OpenAt, navigate: (to: string) => void) {
+  asked(id);
+  const go = () => navigate(path === undefined ? `/apps/${id}` : appUrl(id, path));
   for (const [other, o] of openings) if (other !== id && o.go) abandon(other);
   if (!waits(id)) {
     markOpenStart();
@@ -90,16 +123,29 @@ export function openWhenReady(id: string, go: () => void) {
   }
   clearTimeout(o.timer);
   o.go = go;
+  o.path = path;
   if (o.ready) return show(id);
   o.timer = setTimeout(() => show(id), SLOW_MS);
 }
 
-/** The pane of `id` has its app showing (painted) or an error to say: a waiting open goes on. */
-export function ready(id: string) {
+/** The page an open of `id` that is under way asked for: where the frame it starts goes first. */
+export const openingPath = (id: string): string | undefined => openings.get(id)?.path;
+
+/** The panes with something to see: their app has painted, or can't open, or it is a start page that stays one. */
+const showing = new Set<string>();
+/** Whether the pane of `id` has something to see: what an app file's drop waits for (DropToInstall). */
+export const useShowing = (id: string): boolean => useSyncExternalStore(subscribe, () => showing.has(id), () => false);
+
+/** The pane of `id` has its app showing (painted) or an error to say: a waiting open goes on. Answers what to call once it no longer has. */
+export function ready(id: string): () => void {
+  showing.add(id);
+  for (const l of listeners) l();
   const o = openings.get(id);
-  if (!o) return;
-  o.ready = true;
-  show(id);
+  if (o) {
+    o.ready = true;
+    show(id);
+  }
+  return () => void showing.delete(id);
 }
 
 function show(id: string) {

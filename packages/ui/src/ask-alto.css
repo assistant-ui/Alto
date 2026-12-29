@@ -1,0 +1,429 @@
+/* Ask Alto (ask-alto.tsx), after aiellie.apps' Decks: its bubble (the kit's AgentDots) in the window's lower right corner, and the card it opens
+   there. In a narrow window the card is as wide as the window. An app with a panel at the right moves both aside for it:
+   --chat-aside is the room that panel takes. */
+.chat-bubble {
+  position: absolute;
+  right: calc(var(--chat-aside, 0px) + 16px);
+  bottom: 16px;
+  z-index: 20;
+  transition: right 300ms var(--ease);
+}
+/* It has answered meanwhile: a dot. It is working: a spinner in the dot's place. */
+.chat-news {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--blue);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.chat-news:has(.spin) {
+  top: -3px;
+  right: -3px;
+  display: grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  background: var(--surface);
+}
+/* The kit's ring, small. */
+.chat-spin {
+  flex: none;
+  width: 10.5px;
+  height: 10.5px;
+  border-width: 1.5px;
+}
+
+/* A length, so that ask-alto.tsx reads it in pixels. */
+@property --chat-aside {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+.chat {
+  position: absolute;
+  right: calc(var(--chat-aside, 0px) + 16px);
+  bottom: 16px;
+  z-index: 20;
+  /* As it was dragged to, or the usual size, and never more than the page has. */
+  --w: min(var(--chat-width, 372px), 100% - 32px);
+  --h: min(var(--chat-height, min(520px, 100% - 68px)), 100% - 16px);
+  display: flex;
+  flex-direction: column;
+  width: var(--w);
+  height: var(--h);
+  border-radius: 28px;
+  font-size: 14px;
+  line-height: 22.75px;
+  animation: chat 200ms var(--ease);
+  transition: right 300ms var(--ease);
+}
+/* Dragged by its head, it is where it was let go, inside the page and beside a panel, however small the window is made. */
+.chat.is-moved {
+  right: clamp(calc(var(--chat-aside, 0px) + 8px), var(--chat-right), calc(100% - var(--w) - 8px));
+  bottom: clamp(8px, var(--chat-bottom), calc(100% - var(--h) - 8px));
+}
+.chat.is-moved:not(.is-tall):has(.chat-starts) {
+  bottom: clamp(8px, var(--chat-bottom), calc(100% - var(--chat-high) - 8px));
+}
+.chat[data-held] {
+  transition: none;
+}
+/* As a panel it stands where the kit's panels do, as high as they are and coming in as they do. */
+.chat.is-panel {
+  top: 53px;
+  right: 8px;
+  bottom: 8px;
+  width: var(--panel-width, 344px);
+  height: auto;
+  border-radius: 16px;
+  animation: chat-panel 300ms var(--ease);
+}
+@keyframes chat-panel {
+  from {
+    translate: calc(100% + 8px) 0;
+  }
+}
+@keyframes chat {
+  from {
+    translate: 0 8px;
+  }
+}
+/* What it is made of. It is faded in itself, and not the card: glass in what is see-through has nothing behind it. */
+.chat > .chat-ground {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+}
+.chat:not(.is-panel) > :is(.chat-head, .chat-scroll),
+.chat:not(.is-panel) > .chat-ground > .glass-pane {
+  animation: chat-fade 200ms var(--ease);
+}
+@keyframes chat-fade {
+  from {
+    opacity: 0;
+  }
+}
+@media (max-width: 720px) {
+  .chat,
+  .chat.is-moved {
+    right: 8px;
+    bottom: 8px;
+    width: calc(100% - 16px);
+    height: min(520px, 72dvh);
+  }
+}
+
+/* Its head, over what is said: its eyes and the chat's name, between the buttons. The card is dragged by it. */
+.chat-head {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  padding: 10px;
+}
+.chat-head:has(.chat-grip) {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.chat-head > div {
+  display: flex;
+}
+.chat-head > :last-child {
+  justify-content: flex-end;
+}
+.chat-head > .chat-who {
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+.chat-name {
+  max-width: 180px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 24px;
+}
+.tb.chat-name {
+  height: 24px;
+}
+.chat-name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-head:has(.chat-grip),
+.chat-grip {
+  cursor: grab;
+}
+.chat[data-held] > .chat-head,
+.chat[data-held] .chat-grip {
+  cursor: grabbing;
+}
+/* The sides and the corners it is sized by, half in it and half out. */
+.chat-edge {
+  position: absolute;
+  inset: -5px;
+  z-index: 2;
+  touch-action: none;
+}
+.chat-edge:is([data-edge="n"], [data-edge="s"]) {
+  inset-inline: 12px;
+  height: 10px;
+  cursor: ns-resize;
+}
+.chat-edge:is([data-edge="e"], [data-edge="w"]) {
+  inset-block: 12px;
+  width: 10px;
+  cursor: ew-resize;
+}
+.chat-edge:is([data-edge="ne"], [data-edge="se"], [data-edge="sw"], [data-edge="nw"]) {
+  width: 18px;
+  height: 18px;
+  cursor: nwse-resize;
+}
+.chat-edge:is([data-edge="ne"], [data-edge="sw"]) {
+  cursor: nesw-resize;
+}
+.chat-edge[data-edge^="n"] {
+  bottom: auto;
+}
+.chat-edge[data-edge^="s"] {
+  top: auto;
+}
+.chat-edge[data-edge$="e"] {
+  left: auto;
+}
+.chat-edge[data-edge$="w"] {
+  right: auto;
+}
+/* What is said, going away under the head and the field. */
+.chat-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 104px 12px calc(var(--chat-foot) + 26px);
+  scrollbar-width: none;
+  mask-image: linear-gradient(transparent 76px, #000 104px, #000 calc(100% - 44px), transparent calc(100% - 16px));
+}
+.chat-messages > .bubbles > li {
+  max-width: 86%;
+}
+.chat-messages > .bubbles > .is-plain {
+  max-width: 100%;
+}
+.chat-said {
+  white-space: pre-wrap;
+}
+/* With nothing said yet: what it is for, and a few things to ask, which go into the field. The card is only as high as
+   that, until there is something to read. */
+.chat:not(.is-tall):has(.chat-starts) {
+  height: auto;
+  max-height: calc(100% - 16px);
+}
+.chat-starts {
+  display: flex;
+  margin-top: 10px;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chat-start {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 18px;
+}
+.chat-start:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.chat .trace-step {
+  font-size: 13px;
+}
+.chat-quiet {
+  display: block;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+.chat-more {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.chat-more > button {
+  height: 30px;
+  font-size: 13px;
+}
+.chat .notice {
+  font-size: 13px;
+  line-height: 18px;
+}
+
+/* An answer's words, from Markdown. */
+.chat .prose {
+  overflow-wrap: anywhere;
+}
+.chat .prose > * {
+  margin-block: 0;
+}
+.chat .prose > * + * {
+  margin-top: 10px;
+}
+.chat .prose :is(strong, th, h1, h2, h3, h4, h5, h6) {
+  font-weight: 500;
+}
+.chat .prose :is(h1, h2, h3, h4, h5, h6) {
+  font-size: inherit;
+}
+.chat .prose a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.chat .prose ul,
+.chat .prose ol {
+  padding-left: 22px;
+  list-style: disc;
+}
+.chat .prose ol {
+  list-style: decimal;
+}
+.chat .prose li + li,
+.chat .prose li > :is(ul, ol) {
+  margin-top: 4px;
+}
+.chat .prose blockquote {
+  margin-inline: 0;
+  padding-left: 12px;
+  border-left: 2px solid var(--line-2);
+  color: var(--ink-2);
+}
+.chat .prose code {
+  padding: 1px 4px;
+  border-radius: 5px;
+  background: var(--press);
+  font: 12.5px var(--mono);
+}
+.chat .prose pre {
+  padding: 10px 12px;
+  overflow-x: auto;
+  border-radius: 10px;
+  background: var(--press);
+  line-height: 18px;
+}
+.chat .prose pre > code {
+  padding: 0;
+  background: none;
+}
+.chat .prose table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 18px;
+}
+.chat .prose :is(th, td) {
+  padding: 6px 16px 6px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: start;
+  vertical-align: top;
+}
+.chat .prose hr {
+  height: 1px;
+  border: 0;
+  background: var(--line);
+}
+
+/* What is attached, and under it the field with its buttons, on glass over what is said. */
+.chat-write {
+  --solid: #2563eb;
+  --on-solid: #ffffff;
+  position: absolute;
+  inset: auto 12px 12px;
+  z-index: 1;
+}
+.chat-glass {
+  display: grid;
+  gap: 8px;
+  padding: 6px;
+  border-radius: 20px;
+}
+/* So wide, it would swell out of the card. */
+.chat-glass.is-live:has(button:active) {
+  scale: 1.01;
+}
+.chat-glass > .composer-files {
+  max-height: 120px;
+  overflow-y: auto;
+  padding: 0;
+}
+.chat-problem {
+  padding: 0 8px;
+  color: var(--danger-ink);
+  font-size: 13px;
+  line-height: 18px;
+}
+.chat-field {
+  display: flex;
+  min-width: 0;
+  align-items: flex-end;
+  gap: 4px;
+}
+.chat-field > .ib {
+  color: var(--ink-2);
+}
+.chat-field > .ib + .ib {
+  margin-left: -4px;
+}
+.chat-field > .is-hearing {
+  color: var(--danger-ink);
+}
+.chat-field > textarea {
+  flex: 1;
+  min-width: 0;
+  margin: 3px 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  resize: none;
+}
+.chat-field > textarea::placeholder {
+  color: var(--ink-4);
+}
+/* It comes with the first words. */
+.chat-field > .send {
+  transition: opacity 150ms ease-out, scale 300ms cubic-bezier(0.3, 1.6, 0.5, 1), margin 200ms var(--ease), visibility 200ms;
+}
+.chat-field > .send[aria-disabled="true"] {
+  visibility: hidden;
+  margin-left: -32px;
+  opacity: 0;
+  scale: 0.5;
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-field > .send {
+    transition: none;
+  }
+}
+/* The models, each with its maker's mark and how capable it is. The tick has its place in every row, so the meters are under each other. */
+.chat-models > .mi {
+  gap: 10px;
+  min-height: 34px;
+}
+.chat-models > .mi:not(:has(> .mi-check)) {
+  padding-right: 34px;
+}
+.chat-models .stripes {
+  display: flex;
+}

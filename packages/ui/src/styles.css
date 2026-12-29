@@ -1,0 +1,387 @@
+/*
+ * Alto's look, as nomOS and the Board have it: Tailwind v4, the Geist type, and the tokens below (colors light and
+ * dark, type, layout, radii). An app imports this once from its own CSS (`@import "alto-ui/styles.css";`), and
+ * Tailwind finds the classes of this package's components (the @source below) and of the app's own files.
+ * Dark is plain prefers-color-scheme: inside Alto (or a site's embed) the shell sets it, by the frame's CSS
+ * color-scheme; outside one it is the system's.
+ */
+@import "tailwindcss";
+@import "./radix.css";
+@import "./fonts.css";
+@import "./reading.css";
+@source "./";
+
+@custom-variant dark (@media (prefers-color-scheme: dark));
+
+@theme inline {
+  /* The sizes between Tailwind's (xs 12px, sm 14px, base 16px), font size only; new code uses the type tokens below.
+     cn.ts tells cn they're sizes. */
+  --text-11: 11px;
+  --text-13: 13px;
+  /*
+   * The layout tokens: one set for every screen, so margins, bars, rows and type line up across them. Values live in
+   * :root below (some change on a phone or under a finger); these names make them utilities: px-gutter, h-bar,
+   * h-subbar, min-h-row, min-h-item, h-control, rounded-control, text-body and so on.
+   *   gutter       a screen's side margin: 12px on a phone, 16px on a desk
+   *   gutter-read  a reading pane's margin once the pane is 48rem wide (its content capped at 48rem)
+   *   bar          every top bar and pane header (48px; 44px on a touch phone)
+   *   subbar       a column's header, a search row, a section header (40px)
+   *   row          a single-line list row (40px; 44px under a finger)
+   *   item         a menu item, or a bare icon you tap on a phone (28px; 44px under a finger)
+   *   control      a button, chip or icon button (28px; 36px under a finger); control-lg a primary one (36 / 44)
+   * Every touch size is one of these under a finger (36 or 44), not a size of its own.
+   */
+  --spacing-gutter: var(--gutter);
+  --spacing-gutter-read: 1.5rem;
+  --spacing-bar: var(--bar-h);
+  --spacing-subbar: 2.5rem;
+  --spacing-row: var(--row-h);
+  --spacing-item: var(--item-h);
+  --spacing-control: var(--control-h);
+  --spacing-control-lg: var(--control-lg-h);
+  /* Radii by role: a control (button, input, menu item), a surface (card, menu, popover, dialog), a bubble (a message,
+     a composer). Pills and avatars stay rounded-full. */
+  --radius-control: 8px;
+  --radius-surface: 10px;
+  --radius-bubble: 18px;
+  /* The type scale, by role, with its line height. Body is 15px on a phone (a text box under 16px zooms there anyway). */
+  --text-caption: 11px;
+  --text-caption--line-height: 16px;
+  --text-meta: 12px;
+  --text-meta--line-height: 16px;
+  --text-body: var(--body-size);
+  --text-body--line-height: var(--body-leading);
+  /* Text read at length (a message, a document): body size, with room between lines (24px; 22px on a phone). */
+  --text-message: var(--body-size);
+  --text-message--line-height: var(--message-leading);
+  --text-title: 16px;
+  --text-title--line-height: 24px;
+  --text-title--font-weight: 600;
+  --text-heading: 20px;
+  --text-heading--line-height: 28px;
+  --text-heading--font-weight: 600;
+  --font-heading: var(--font-sans);
+  --font-sans: "Geist Variable", sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --color-brand: var(--brand);
+  --color-sidebar: var(--sidebar);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+/* The layout tokens' values (named in @theme above). */
+:root {
+  --gutter: 1rem;
+  --row-h: 2.5rem;
+  --item-h: 1.75rem;
+  --control-h: 1.75rem;
+  --control-lg-h: 2.25rem;
+  --bar-h: 3rem;
+  --body-size: 14px;
+  --body-leading: 20px;
+  --message-leading: 24px;
+}
+@media (width < 48rem) {
+  :root {
+    --gutter: 0.75rem;
+    --body-size: 15px;
+    --body-leading: 22px;
+    --message-leading: 22px;
+  }
+}
+/* A touch phone: every top bar is one 44px row, as an iOS app's, its buttons 44px targets filling it. */
+@media (pointer: coarse) and (width < 48rem) {
+  :root {
+    --bar-h: 2.75rem;
+  }
+}
+@media (pointer: coarse) {
+  :root {
+    --row-h: 2.75rem;
+    --item-h: 2.75rem;
+    --control-h: 2.25rem;
+    --control-lg-h: 2.75rem;
+  }
+}
+
+:root {
+  /* The violet of Alto's and nomOS's marks; used sparingly. */
+  --brand: oklch(0.51 0.23 279);
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
+  --radius: 0.625rem;
+  /* The canvas surfaces float over (they separate by tint, not lines). */
+  --sidebar: oklch(0.955 0.003 280);
+  /* A select's chevron (select.tsx), in --muted-foreground: an image can't take a color from the page. */
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23737373' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --brand: oklch(0.7 0.16 281);
+    --background: oklch(0.178 0.002 280);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.215 0.002 280);
+    --popover: oklch(0.225 0.002 280);
+    --popover-foreground: oklch(0.985 0 0);
+    --primary: oklch(0.922 0 0);
+    --primary-foreground: oklch(0.205 0 0);
+    --secondary: oklch(0.269 0 0);
+    --secondary-foreground: oklch(0.985 0 0);
+    --muted: oklch(0.269 0 0);
+    --muted-foreground: oklch(0.708 0 0);
+    --accent: oklch(0.269 0 0);
+    --accent-foreground: oklch(0.985 0 0);
+    --destructive: oklch(0.704 0.191 22.216);
+    --border: oklch(1 0 0 / 10%);
+    --input: oklch(1 0 0 / 15%);
+    --ring: oklch(0.556 0 0);
+    --sidebar: oklch(0.135 0.002 280);
+    --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a1a1a1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+    /* Thin, quiet scrollbars that take the theme's border color. */
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  html {
+    @apply font-sans;
+    /* The browser's own parts (scrollbars, form controls, the canvas) follow the scheme too. */
+    color-scheme: light dark;
+  }
+  /* Asked for less motion: every enter and exit (tw-animate-css's animate-in and animate-out: the popovers, menus,
+     dialogs and tooltips, and an app's own) ends at once, so nothing zooms, slides or fades. */
+  @media (prefers-reduced-motion: reduce) {
+    * {
+      --tw-animation-duration: 0s;
+    }
+  }
+}
+
+/* A surface on the canvas: lifted by tint and a soft shadow, no outline. */
+@utility surface {
+  background-color: var(--background);
+  box-shadow: 0 1px 2px oklch(0 0 0 / 4%), 0 2px 8px -2px oklch(0 0 0 / 5%);
+  @variant dark {
+    box-shadow: 0 1px 2px oklch(0 0 0 / 30%), 0 4px 16px -4px oklch(0 0 0 / 40%);
+  }
+}
+
+/* Inline code and a link in running text, wherever the text is (a document's own come from .prose below). */
+@utility inline-code {
+  @apply rounded bg-foreground/[0.07] px-1 py-px font-mono text-[0.9em];
+}
+@utility inline-link {
+  @apply underline decoration-foreground/30 underline-offset-2;
+}
+
+/*
+ * A Markdown document (Blueprints' blueprints, the Markdown app's files): body text with room between lines, and its
+ * headings, lists, quotes, code, rules, images and tables in one look. An app puts it on the element that holds the
+ * document's blocks; its own classes on an element inside still win.
+ */
+@layer components {
+  .prose {
+    @apply text-message break-words;
+  }
+  /* Every block but the first: the elements `* + *` matches, without the `+`. Chromium tests `* + *` against every
+     element on every page that imports this file, and then any element coming or going before a big one restyles all
+     of the big one: a link's preview card as the Board's conversation scrolled under the pointer restyled the whole
+     page, 17,600 elements and about 100 ms at 4x CPU (AUI-907, the Mac's PF-298). An nth-child past the first costs
+     nothing in Chromium or WebKit; :not(:first-child) would cost WebKit the same (AUI-785). */
+  :where(.prose > :nth-child(n + 2)) {
+    @apply mt-3;
+  }
+  :where(.prose) :where(h1, h2, h3, h4, h5, h6) {
+    @apply scroll-mt-4;
+  }
+  :where(.prose) :where(h1) {
+    @apply text-heading;
+  }
+  :where(.prose) :where(h2) {
+    @apply pt-4 text-title;
+  }
+  :where(.prose) :where(h3, h4, h5, h6) {
+    @apply pt-2 font-semibold;
+  }
+  :where(.prose) :where(ul, ol) {
+    @apply pl-5;
+  }
+  /* Between items, never with a :last-child test: one that every element is tested against makes WebKit restyle a
+     whole screen when an element is added at its end (AUI-785). */
+  :where(.prose) :where(li + li) {
+    @apply mt-1;
+  }
+  :where(.prose) :where(ul) {
+    @apply list-disc;
+  }
+  :where(.prose) :where(ol) {
+    @apply list-decimal;
+  }
+  :where(.prose) :where(li > ul, li > ol) {
+    @apply mt-1;
+  }
+  :where(.prose) :where(li:has(> input[type="checkbox"])) {
+    @apply -ml-5 list-none;
+  }
+  :where(.prose) :where(input[type="checkbox"]) {
+    @apply mr-1.5 align-[-1px] accent-foreground;
+  }
+  :where(.prose) :where(a) {
+    @apply inline-link;
+  }
+  :where(.prose) :where(strong) {
+    @apply font-semibold;
+  }
+  :where(.prose) :where(blockquote) {
+    @apply rounded-xl bg-muted/60 px-3.5 py-2 text-foreground/80;
+  }
+  :where(.prose) :where(hr) {
+    @apply my-6 h-px border-0 bg-foreground/[0.08];
+  }
+  :where(.prose) :where(img) {
+    @apply max-w-full rounded-surface;
+  }
+  :where(.prose) :where(code) {
+    @apply inline-code;
+  }
+  :where(.prose) :where(pre) {
+    @apply overflow-x-auto rounded-surface bg-muted px-3 py-2.5 font-mono text-meta;
+  }
+  :where(.prose) :where(pre code) {
+    @apply bg-transparent p-0 text-[length:inherit];
+  }
+  :where(.prose) :where(table) {
+    @apply w-full border-collapse text-body;
+  }
+  :where(.prose) :where(th, td) {
+    @apply border-b px-3 py-2 text-left align-top;
+  }
+  :where(.prose) :where(th) {
+    @apply bg-muted/60 font-medium;
+  }
+  :where(.prose) :where(tr:last-child td) {
+    @apply border-b-0;
+  }
+  :where(.prose) :where(th + th, td + td) {
+    @apply border-l;
+  }
+}
+
+/*
+ * The select (select.tsx): its chevron, and in a browser with customizable select (appearance: base-select) its list,
+ * drawn as DropdownMenuContent and its radio rows are, with the check at the end. Other browsers open their own list.
+ */
+@layer components {
+  [data-slot="select"] {
+    appearance: none;
+    background-image: var(--select-chevron);
+    background-repeat: no-repeat;
+    background-position: right 0.625rem center;
+    background-size: 0.875rem;
+  }
+  [data-slot="select"][data-size="sm"] {
+    background-position: right 0.375rem center;
+    background-size: 0.75rem;
+  }
+  @supports (appearance: base-select) {
+    [data-slot="select"],
+    [data-slot="select"]::picker(select) {
+      appearance: base-select;
+    }
+    [data-slot="select"] {
+      display: inline-flex;
+      align-items: center;
+    }
+    [data-slot="select"]::picker-icon {
+      display: none;
+    }
+    [data-slot="select"]::picker(select) {
+      @apply my-1 rounded-surface border-0 bg-popover p-1 text-popover-foreground;
+      box-shadow:
+        0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent),
+        0 4px 6px -1px rgb(0 0 0 / 0.1),
+        0 2px 4px -2px rgb(0 0 0 / 0.1);
+      opacity: 0;
+      scale: 0.95;
+      transition-property: opacity, scale, overlay, display;
+      transition-duration: 100ms;
+      transition-behavior: allow-discrete;
+    }
+    [data-slot="select"]:open::picker(select) {
+      opacity: 1;
+      scale: 1;
+    }
+    @starting-style {
+      [data-slot="select"]:open::picker(select) {
+        opacity: 0;
+        scale: 0.95;
+      }
+    }
+    [data-slot="select"] option {
+      @apply flex min-h-item cursor-default items-center gap-1.5 rounded-control px-1.5 py-1 text-sm outline-hidden select-none;
+    }
+    [data-slot="select"] option:hover,
+    [data-slot="select"] option:focus-visible {
+      @apply bg-accent text-accent-foreground;
+    }
+    [data-slot="select"] option:disabled {
+      @apply opacity-50;
+    }
+    [data-slot="select"] option::checkmark {
+      @apply order-1 ml-auto block size-4;
+      content: "";
+      background-color: currentColor;
+      mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      [data-slot="select"]::picker(select) {
+        transition: none;
+      }
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "name": "Pages",
+  "short_name": "Pages",
+  "description": "Pages to write on, one per file: headings, lists, to-dos, tables, callouts, math and code, with comments beside the words. Live for everyone on a page and for their agents.",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "alto": {
+    "apis": ["files", "ai", "microphone"],
+    "did": "did:web:alto-os.com:apps:pages",
+    "extension": "pages",
+    "templates": [
+      { "name": "Meet Alto", "path": "/?template=Meet%20Alto" },
+      { "name": "Guide to Pages", "path": "/?template=Guide%20to%20Pages" },
+      { "name": "App plan", "path": "/?template=App%20plan" },
+      { "name": "Launch week", "path": "/?template=Launch%20week" },
+      { "name": "Meeting notes", "path": "/?template=Meeting%20notes" },
+      { "name": "Decision", "path": "/?template=Decision" },
+      { "name": "Design system", "path": "/?template=Design%20system" },
+      { "name": "Components", "path": "/?template=Components" },
+      { "name": "Make an Alto app", "path": "/?template=Make%20an%20Alto%20app" }
+    ],
+    "update": "https://alto-os.com/apps/pages/feed.json",
+    "actors": { "Pages": { "main": "backend.js" } },
+    "mcp": true,
+    "mcpListing": "mcp.json"
+  }
+}

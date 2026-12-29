@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// appOS's deploy runner (README.md): deploys main on every push, from one warm machine.
+// Alto's deploy runner (README.md): deploys main on every push, from one warm machine.
 //
 // A push reaches it from the relay Worker (relay/worker.ts) over a WebSocket, or as a GitHub webhook POSTed straight
 // to /github; either way its signature is checked here. A push marks main dirty: when no deploy is running one starts,
@@ -10,62 +10,71 @@
 // the commit's own scripts/deploy.mjs build, sign and deploy. It deploys
 // newest-wins: main having moved meanwhile, or a newer commit being live, stops it. Every command has a time limit.
 //
-// A push from this Mac starts sooner: appOS's pre-push hook (scripts/pre-push.sh) POSTs the commit to /prepush as git
+// A push from this Mac starts sooner: Alto's pre-push hook (scripts/pre-push.sh) POSTs the commit to /prepush as git
 // starts sending it. Nothing of it is fetched until GitHub says main is that commit, by its push event or an ls-remote
-// every 300 ms, whichever comes first: then it's fetched from the Mac's appOS clone (its .git mounted read-only at
-// /host/appos.git: builder worktrees share its objects), checked out, installed, built, signed and deployed as any
+// every 300 ms, whichever comes first: then it's fetched from the Mac's Alto clone (its .git mounted read-only at
+// /host/alto.git: builder worktrees share its objects), checked out, installed, built, signed and deployed as any
 // push is, without the push event's ~1.5 s or a fetch from GitHub. A push GitHub refused, or main moving to another
 // commit, drops it within 20 s, none of it having run. A commit that isn't in that clone waits for its push event.
 //
-// Install and build run as builder (uid 1001), sign and deploy as node (uid 1000), each in a checkout of its own; every
+// Install and build run as builder (uid 1001), sign and deploy as node (uid 1000), each in a checkout of its own; a new CLI
+// release is signed only when checker (uid 1002), from a clean checkout and install, packs the same bytes; every
 // process of builder's is ended before the build's output is copied. This process runs as root only to read the
 // secrets, which stay root's alone in /run/secrets, to copy the build's output across, and to hand each step only the
 // one it needs:
-//   deploy_key             read-only SSH deploy key of assistant-ui/appOS
+//   deploy_key             read-only SSH deploy key of assistant-ui/alto
 //   webhook_secret         the GitHub webhook's secret (checked here, and handed to the relay on each connect, which
 //                          keeps it in its storage and checks it too)
-//   cloudflare_api_token   deploys appos, appos-cloud and appos-sandbox
-//   appos_cli_release_key  signs the CLI's release (only the sign step has it)
+//   cloudflare_api_token   deploys Alto's Workers (appos, alto, appos-cloud and alto-sandbox)
+//   built_files_r2_token   writes the site's built files to the bucket alto-built-files (scripts/built-files.mjs)
+//   alto_cli_release_key   signs the CLI's release (only the sign step has it)
 //   github_app_id, github_app_key  the assistant-ui-harvest GitHub App, which posts each deploy's check
 //
 // Each run is a line of logs/runs.jsonl (its phases' times) and a line of logs/runner.log; its whole output is
-// logs/runs/<sha>.log. A failed deploy's line says "deploy failed", which nomOS's error sources read from the Mac.
-// GET / is the runner's state and last runs; POST /kick deploys main now (even when deployed already, with the pre-push hook's header); GET /main is
+// logs/runs/<sha>.log, and a commit's later runs <sha>-2.log and on, so a failed run's stays. A failed
+// deploy's line says "deploy failed", and one that is live unchecked "deploy unchecked": nomOS's error sources read both from the Mac.
+// GET / is the runner's state and last runs, and which of its own files aren't main's (`outdated`); POST /kick deploys main now (even when deployed already, with the pre-push hook's header); GET /main is
 // main's head on GitHub (scripts/deploy.mjs asks it); POST /prepush with a sha is the pre-push hook's.
 import { spawn } from "node:child_process";
 import { createHash, createHmac, createSign, timingSafeEqual } from "node:crypto";
-import { chmodSync, chownSync, closeSync, constants, existsSync, fstatSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { chmodSync, chownSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
+import { checksOf } from "./checks.mjs";
 
 const DATA = process.env.DATA_DIR ?? "/data";
 const LOGS = process.env.LOG_DIR ?? "/logs";
 const SECRETS = process.env.SECRETS_DIR ?? "/run/secrets";
-const REPO = process.env.REPO_URL ?? "git@github.com:assistant-ui/appOS.git";
+const REPO = process.env.REPO_URL ?? "git@github.com:assistant-ui/alto.git";
 const BRANCH = process.env.BRANCH ?? "main";
 const RELAY = process.env.RELAY_URL; // wss://…/runner
 const PORT = Number(process.env.PORT ?? 8787);
 const ACCOUNT = process.env.CLOUDFLARE_ACCOUNT_ID ?? "5c52327048f352f85fb041947c406ab4";
-// Two users, so the build's code can't change what runs with a secret: builder (no secret) installs and builds in a
-// tree of its own; deployer (node) signs and deploys from a checkout of its own, with the build's output copied in.
+// Three users, so the build's code can't change what runs with a secret: builder (no secret) installs and builds in a
+// tree of its own; deployer (node) signs and deploys from a checkout of its own, with the build's output copied in; checker (no secret) packs a
+// new CLI release again, in a checkout and install made for it (checkRelease).
 const USERS = {
   builder: { uid: 1001, home: "/home/builder", cache: "/data/build-cache", tmp: "/data/build-tmp" },
   deployer: { uid: 1000, home: "/home/node", cache: "/data/deploy-cache", tmp: "/data/deploy-tmp" },
+  checker: { uid: 1002, home: "/data/check/home", cache: "/data/check/cache", tmp: "/data/check/tmp" },
 };
 const POLL_MS = 60_000;
+/** How long builder's checkout, store and caches stay warm before they are made anew. */
+const BUILDER_FRESH_MS = 24 * 3600_000;
 
 const MIRROR = join(DATA, "mirror.git"); // root's: the only place that holds the deploy key's fetches
-// Each user's warm checkout, node_modules, pnpm store and scripts/deploy.mjs folder. Neither can write the other's.
+// Each user's checkout, node_modules, pnpm store and scripts/deploy.mjs folder. None can write another's. Checker's are
+// made anew each time it runs; the others' stay warm.
+const CHECK = join(DATA, "check");
 const TREES = {
   builder: { tree: join(DATA, "build"), store: join(DATA, "build-store"), work: join(DATA, "build-work") },
   deployer: { tree: join(DATA, "deploy"), store: join(DATA, "deploy-store"), work: join(DATA, "deploy-work") },
+  checker: { tree: join(CHECK, "tree"), store: join(CHECK, "store"), work: join(CHECK, "work") },
 };
 // What the build makes that the deploy takes: copied, never run (deploy.mjs's own scripts are the deployer's checkout's).
 const ARTIFACTS = ["workers/dashboard/dist", "workers/sandbox/dist"];
-// Left by the runner before it had two users: the one tree both shared, removed at start.
-const OLD = ["appos", "pnpm-store", "work", "cache"].map((d) => join(DATA, d));
 const STATE_FILE = join(DATA, "state.json");
-const HOST_GIT = process.env.HOST_GIT ?? "/host/appos.git"; // the Mac's clone, read-only (compose.yaml)
+const HOST_GIT = process.env.HOST_GIT ?? "/host/alto.git"; // the Mac's clone, read-only (compose.yaml)
 const CONFIRM_MS = 20_000;
 const SSH_KEY = join(DATA, "ssh", "deploy_key");
 
@@ -91,31 +100,55 @@ const saveState = (s) => {
 };
 let state = readState();
 
+/**
+ * This folder as this runner was installed from it (install.sh, the Dockerfile's /app/installed): each file's git blob
+ * id. A file main has otherwise is one install.sh hasn't put live: GET / names it, and watch.mjs says so after an hour.
+ */
+const OWN = Object.fromEntries(
+  readdirSync("/app/installed", { withFileTypes: true })
+    .filter((f) => f.isFile() && f.name !== "README.md")
+    .map(({ name }) => {
+      const bytes = readFileSync(join("/app/installed", name));
+      return [name, createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex")];
+    }),
+);
+/** The files of this folder that differ from the last deployed main's, by name; none before a deploy has read main's. */
+const outdated = () => {
+  const main = state.runnerFiles;
+  return main ? [...new Set([...Object.keys(main), ...Object.keys(OWN)])].filter((name) => main[name] !== OWN[name]).sort() : [];
+};
+
 // logs-begin
 // The logs folder is a volume now, root's (compose.yaml; the logs service mirrors it to the Mac), so builder can't write
 // it. Still, as when it was a bind mount, which OrbStack lets every user in the container write: a symlink the build planted at a log's path would have root's appends land in any file it names (this
 // script, deployer's tree). So the folder is held open, and each log is opened by name inside it, as openat would
 // (/proc/self/fd/<fd>/<name>), with O_NOFOLLOW: a symlink, at the file or at runs/, is refused, never followed. And
-// O_NONBLOCK, then only a regular file is written: a FIFO or a device planted there would hold root's open or write.
+// O_NONBLOCK, then only a regular file is read or written: a FIFO or a device planted there could hold root's open.
 const { O_APPEND, O_CREAT, O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK, O_RDONLY, O_WRONLY } = constants;
 let logsFd;
-/** Appends `text` to the log at `rel` under LOGS ("runner.log", "runs/<sha>.log"); `fresh` empties it first. */
-function writeLog(rel, text, fresh = false) {
+function withLog(rel, flags, use) {
   logsFd ??= openSync(LOGS, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
   const at = rel.lastIndexOf("/");
   const folder = at < 0 ? undefined : openSync(`/proc/self/fd/${logsFd}/${rel.slice(0, at)}`, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
   try {
-    const fd = openSync(`/proc/self/fd/${folder ?? logsFd}/${rel.slice(at + 1)}`, O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_APPEND, 0o644);
+    const path = `/proc/self/fd/${folder ?? logsFd}/${rel.slice(at + 1)}`;
+    const fd = openSync(path, flags | O_NOFOLLOW | O_NONBLOCK, 0o644);
     try {
-      if (!fstatSync(fd).isFile()) throw Object.assign(new Error(`logs/${rel} isn't a file`), { code: "ENOTFILE" });
-      if (fresh) ftruncateSync(fd, 0);
-      writeSync(fd, text);
+      const stat = fstatSync(fd);
+      if (!stat.isFile())
+        throw Object.assign(new Error(`logs/${rel} isn't a file`), { code: "ENOTFILE" });
+      return use(fd, stat.size);
     } finally {
       closeSync(fd);
     }
   } finally {
     if (folder !== undefined) closeSync(folder);
   }
+}
+
+/** Appends `text` to the log at `rel` under LOGS ("runner.log", "runs/<sha>.log"). */
+function writeLog(rel, text) {
+  withLog(rel, O_WRONLY | O_CREAT | O_APPEND, (fd) => writeSync(fd, text));
 }
 // logs-end
 
@@ -216,18 +249,19 @@ async function rootGit(args, out) {
   return r.text;
 }
 
+/** A user's folders, its alone: no other can read its tree's .git, its store or its home either. */
+function makeFolders(as) {
+  const { uid, home, cache, tmp } = USERS[as];
+  for (const d of [...Object.values(TREES[as]), home, cache, tmp]) {
+    mkdirSync(d, { recursive: true });
+    chownSync(d, uid, uid);
+    chmodSync(d, 0o700);
+  }
+}
+
 function setup() {
   for (const d of [DATA, LOGS, join(LOGS, "runs"), join(DATA, "ssh")]) mkdirSync(d, { recursive: true });
-  for (const d of OLD) rmSync(d, { recursive: true, force: true });
-  for (const [as, { tree, store, work }] of Object.entries(TREES)) {
-    const { uid, home, cache, tmp } = USERS[as];
-    for (const d of [tree, store, work, home, cache, tmp]) {
-      mkdirSync(d, { recursive: true });
-      chownSync(d, uid, uid);
-      // Each user's alone: the other can't read its tree's .git, its store or its home either.
-      chmodSync(d, 0o700);
-    }
-  }
+  for (const as of ["builder", "deployer"]) makeFolders(as);
   const key = secret("deploy_key");
   if (!key) throw new Error(`no deploy_key in ${SECRETS}`);
   writeFileSync(SSH_KEY, `${key}\n`, { mode: 0o600 });
@@ -246,12 +280,51 @@ async function remoteHead() {
   return sha;
 }
 
+const RECENT_LIMIT = 20;
+
+/** A deploy can change the check of a run before a restart. Keep the same runs as deploy does, newest first. */
+function readRecent() {
+  let lines;
+  try {
+    lines = withLog("runs.jsonl", O_RDONLY, (fd, size) => {
+      // Read at most the last MiB. The first line may start before it and the last append may lack its newline.
+      const tail = Buffer.alloc(Math.min(size, 1 << 20));
+      const start = size - tail.length;
+      let n = 0;
+      while (n < tail.length) {
+        const got = readSync(fd, tail, n, tail.length - n, start + n);
+        if (!got) break;
+        n += got;
+      }
+      const rows = tail.toString("utf8", 0, n).split("\n");
+      return rows.slice(start ? 1 : 0, -1);
+    });
+  } catch (e) {
+    if (e.code !== "ENOENT") log(`logs/runs.jsonl not read: ${e.code ?? e.message}`);
+    return [];
+  }
+  const runs = [];
+  while (lines.length && runs.length < RECENT_LIMIT) {
+    const line = lines.pop();
+    if (!line) continue;
+    try {
+      const run = JSON.parse(line);
+      if (typeof run?.sha !== "string") continue;
+      const reasons = run.reasons ?? [];
+      if (Array.isArray(reasons) && reasons.every(Boolean)) runs.push(run);
+    } catch {
+      // An append after an interrupted write can leave a broken line further back, too.
+    }
+  }
+  return runs;
+}
+
 // ---- Coalescing: one deploy at a time, at most one more queued, always of the newest main.
 let running = false;
 let dirty = false;
 let pending = []; // what asked since the deploy that's running started
 let current;
-const recent = [];
+const recent = readRecent();
 
 function kick(reason) {
   pending.push({ ...reason, at: Date.now() });
@@ -319,11 +392,11 @@ function confirmation(sha) {
 }
 
 /**
- * Ends every process of builder's (any of its real, effective, saved or filesystem uids), so nothing the install or
+ * Ends every process of `as`, builder or checker (any of its real, effective, saved or filesystem uids), so nothing the install or
  * build started outlives it: such a process could swap a file for a link while it's copied. Fails when some remain.
  */
-async function stopBuilder() {
-  const uid = String(USERS.builder.uid);
+async function stopUser(as) {
+  const uid = String(USERS[as].uid);
   const left = () =>
     readdirSync("/proc").filter((pid) => {
       if (!/^\d+$/.test(pid)) return false;
@@ -346,7 +419,7 @@ async function stopBuilder() {
     }
     await new Promise((r) => setTimeout(r, 20));
   }
-  throw new Error(`builder's processes won't stop: ${left().slice(0, 5).join(", ")}`);
+  throw new Error(`${as}'s processes won't stop: ${left().slice(0, 5).join(", ")}`);
 }
 
 /**
@@ -370,6 +443,90 @@ async function copyArtifacts(out) {
     if (copied.trim()) throw new Error(`the copy has something that isn't a file or folder: ${copied.trim().split("\n")[0]}`);
   }
   chownSync(dirname(join(d.work, "run", "cli")), USERS.deployer.uid, USERS.deployer.uid);
+}
+
+/** `path`'s bytes, when it is a plain file (never through a link, never a FIFO that would hold root's open). */
+function plainFile(path) {
+  const fd = openSync(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error(`${path} isn't a file`);
+    return readFileSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * Before the release key signs: the CLI's releases that are new (site.mjs --unsigned, run as deployer: node's own code
+ * and the release's public key alone) are packed a second time, as checker, in a checkout, pnpm store and node_modules
+ * made for it from the commit and the lockfile, no install script run. Each must be byte for byte what the build
+ * packed: builder's tree and store stay from deploy to deploy, so what once ran there could change a later release.
+ * Answers how many were checked; throws when one differs, and nothing is signed.
+ */
+async function checkRelease({ checkout, step, out }) {
+  const cli = join(TREES.deployer.work, "run", "cli");
+  const said = await must("cli unsigned", "node", ["packages/cli/scripts/site.mjs", "--unsigned", cli], { as: "deployer", cwd: TREES.deployer.tree, out });
+  const names = /^unsigned:(.*)$/m.exec(said)?.[1].trim().split(" ").filter(Boolean);
+  if (!names) throw new Error("site.mjs didn't say which releases need a signature");
+  if (!names.length) return 0;
+  await stopUser("checker");
+  rmSync(CHECK, { recursive: true, force: true });
+  mkdirSync(CHECK, { recursive: true });
+  makeFolders("checker");
+  try {
+    const { tree, store, work } = TREES.checker;
+    await checkout("checker");
+    await must("pnpm install (checker)", "pnpm", ["install", "--frozen-lockfile", "--ignore-scripts", "--store-dir", store], { as: "checker", cwd: tree, out, limit: 600_000 });
+    await step("pack", "checker", {});
+    await stopUser("checker");
+    for (const name of names) {
+      for (const file of [`${name}.tgz`, `${name}.json`]) {
+        if (!plainFile(join(cli, file)).equals(plainFile(join(work, "run", "cli", file)))) throw new Error(`${file} isn't what a clean install packs from this commit: not signed`);
+      }
+    }
+  } finally {
+    await stopUser("checker").catch(() => {});
+    rmSync(CHECK, { recursive: true, force: true });
+  }
+  return names.length;
+}
+
+/**
+ * The live CLI releases, as JSON for site.mjs's ALTO_CLI_LIVE, the same for the build's pack and the checker's: what the
+ * site answers, or what this runner last put live (state.cli) when that is newer. Just after a deploy the site still
+ * answers with the release before for some seconds, and an unchanged CLI would be signed as a new release. The site's is
+ * the newer one when somebody deployed from elsewhere since. One that is in neither is left out.
+ */
+async function liveCli() {
+  const read = async (path) => {
+    try {
+      const res = await fetch(`${LIVE_URL}/${path}`, { cache: "no-store", signal: AbortSignal.timeout(5000) });
+      return res.ok ? await res.json() : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const newest = (name, site) => {
+    const kept = state.cli?.[name];
+    if (!kept || site?.build >= kept.build) return site;
+    log(`the site answers with ${name}'s release ${site?.build ?? "(none)"}, older than ${kept.build}, which this runner put live: compared with that one`);
+    return kept;
+  };
+  const [alto, appos] = await Promise.all([read("alto-cli.json?names=alto-cli"), read("appos-cli.json")]);
+  return JSON.stringify({ "alto-cli": newest("alto-cli", alto), "appos-cli": newest("appos-cli", appos) });
+}
+
+/** The CLI releases a deploy just put live, from what it deployed: the signed ones. */
+function deployedCli() {
+  const read = (name) => {
+    try {
+      const release = JSON.parse(plainFile(join(TREES.deployer.work, "run", "cli", `${name}.json`)).toString());
+      return release.signature && Number.isInteger(release.build) ? release : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  return { "alto-cli": read("alto-cli"), "appos-cli": read("appos-cli") };
 }
 
 async function deploy(reasons) {
@@ -410,14 +567,15 @@ async function deploy(reasons) {
   }
   // A commit that failed is tried again only when asked (its push, or POST /kick), not on every poll or reconnect.
   if (sha === state.failed && !reasons.some((r) => r.after === sha || r.force || r.prepush === sha)) return;
-  const out = `runs/${sha}.log`;
+  let out = `runs/${sha}.log`;
+  for (let n = 2; existsSync(join(LOGS, out)); n++) out = `runs/${sha}-${n}.log`;
   try {
-    writeLog(out, `${new Date().toISOString()} deploying ${sha} for ${JSON.stringify(reasons)}\n`, true);
+    writeLog(out, `${new Date().toISOString()} deploying ${sha} for ${JSON.stringify(reasons)}\n`);
   } catch (e) {
     log(`logs/${out} not written: ${e.code ?? e.message}`);
   }
   current = { sha, startedAt: new Date(t0).toISOString(), phase: "fetch", ...(prepush && { prepush: true }) };
-  const record = { sha, startedAt: new Date(t0).toISOString(), reasons, times, parts: {}, ...(prepush && { prepush: true }) };
+  const record = { sha, log: out, startedAt: new Date(t0).toISOString(), reasons, times, parts: {}, ...(prepush && { prepush: true }) };
   try {
     // Each user's own checkout of the commit: init (once), fetch, check out, clean (node_modules stay).
     const checkout = async (as) => {
@@ -458,11 +616,12 @@ async function deploy(reasons) {
       record.confirmedAt = new Date(c.at).toISOString();
     }
 
-    // 2-5. The commit's own scripts/deploy.mjs: build as builder, in its tree, with no secret; then sign (the release
-    // key alone) and deploy (the Cloudflare token alone) as deployer, from deployer's checkout, with the build's output
+    // 2-6. The commit's own scripts/deploy.mjs: build as builder, in its tree, with no secret; a new CLI release packed
+    // again as checker (checkRelease); then sign (the release
+    // key alone) and deploy (the two Cloudflare tokens alone) as deployer, from deployer's checkout, with the build's output
     // (ARTIFACTS and the CLI's release) copied in by root. The build's code can change its own tree, node_modules and
     // pnpm store, never deployer's: what runs with a secret is the commit's files and the lockfile's packages.
-    const base = { APPOS_DEPLOY_SHA: sha, CLOUDFLARE_ACCOUNT_ID: ACCOUNT };
+    const base = { ALTO_DEPLOY_SHA: sha, CLOUDFLARE_ACCOUNT_ID: ACCOUNT, ALTO_CLI_LIVE: await liveCli() };
     const step = async (name, as, env) => {
       current.phase = name;
       // Longer than deploy.mjs's own deadline (4 min), which kills its parts first.
@@ -475,6 +634,14 @@ async function deploy(reasons) {
       return summary;
     };
     current.phase = "checkout";
+    // Builder's folders start over once a day, so nothing a build left there lasts longer than that.
+    if (!(Date.now() - (state.builderFresh ?? 0) < BUILDER_FRESH_MS)) {
+      await stopUser("builder");
+      for (const d of [...Object.values(TREES.builder), USERS.builder.home, USERS.builder.cache, USERS.builder.tmp]) rmSync(d, { recursive: true, force: true });
+      makeFolders("builder");
+      state = { ...state, installed_builder: undefined, builderFresh: Date.now() };
+      saveState(state);
+    }
     const builder = (async () => {
       await checkout("builder");
       await install("builder");
@@ -497,15 +664,21 @@ async function deploy(reasons) {
       await step("build", "builder", {});
     }), deployer);
     current.phase = "copy";
-    await stopBuilder();
+    await stopUser("builder");
     await copyArtifacts(out);
     lap("copy");
-    const releaseKey = secret("appos_cli_release_key");
-    if (releaseKey) await step("sign", "deployer", { APPOS_CLI_RELEASE_KEY: releaseKey });
+    const releaseKey = secret("alto_cli_release_key");
+    if (releaseKey) {
+      current.phase = "check";
+      if (await checkRelease({ checkout, step, out })) lap("check");
+    }
+    if (releaseKey) await step("sign", "deployer", { ALTO_CLI_RELEASE_KEY: releaseKey });
     const token = secret("cloudflare_api_token");
     if (!token) throw new Error(`no cloudflare_api_token in ${SECRETS}`);
+    const builtFiles = secret("built_files_r2_token");
     // deploy.mjs asks this runner for main's head (GET /main) before deploying and again right before the promote.
-    const deployed = await step("deploy", "deployer", { CLOUDFLARE_API_TOKEN: token, APPOS_DEPLOY_MAIN_URL: `http://127.0.0.1:${PORT}/main` });
+    const main = `http://127.0.0.1:${PORT}/main`;
+    const deployed = await step("deploy", "deployer", { CLOUDFLARE_API_TOKEN: token, ALTO_DEPLOY_MAIN_URL: main, ...(builtFiles && { ALTO_BUILT_FILES_R2_TOKEN: builtFiles }) });
     if (deployed.olderUnder) {
       log(`${sha.slice(0, 8)}'s cloud or sandbox may be live under a newer dashboard (${(deployed.live ?? deployed.main)?.slice(0, 8)}): deploying main again`);
       record.superseded = deployed.live ?? deployed.main;
@@ -520,7 +693,9 @@ async function deploy(reasons) {
       return;
     }
 
-    state = { ...state, deployed: sha, failed: undefined };
+    const tree = await run("git", ["ls-tree", "HEAD", "infra/deploy-runner/"], { as: "deployer", cwd: TREES.deployer.tree, quiet: true });
+    const files = [...tree.text.matchAll(/^\d+ blob ([0-9a-f]{40})\tinfra\/deploy-runner\/(.+)$/gm)].filter(([, , name]) => name !== "README.md").map(([, id, name]) => [name, id]);
+    state = { ...state, deployed: sha, failed: undefined, cli: deployedCli(), ...(files.length && { runnerFiles: Object.fromEntries(files) }) };
     saveState(state);
     const liveAt = Date.now();
     // The push of this sha, when its event came: GitHub's pushed_at is whole seconds, so push to live is ±1 s.
@@ -530,15 +705,16 @@ async function deploy(reasons) {
     if (record.confirmedAt) record.confirmedToLive = liveAt - Date.parse(record.confirmedAt);
     const since = push ? ` (push to live ${secs(record.pushToLive)})` : record.confirmedAt ? ` (pre-push; on GitHub to live ${secs(record.confirmedToLive)}, seen by ${record.confirmedBy})` : "";
     log(`deployed ${sha.slice(0, 8)} in ${secs(record.total)}${since}: ${Object.entries(times).map(([k, v]) => `${k} ${secs(v)}`).join(", ")}; ${summarize(record.parts)}`);
+    if (deployed.unsure) log(`deploy unchecked: ${sha.slice(0, 8)} is live, but its check couldn't tell whether alto-os.com works: look at it yourself (${deployed.unsure.join("; ")}) (logs/${out})`);
   } catch (e) {
     if (current && e?.phase) current.phase = e.phase;
     lap(current?.phase ?? "fail");
     Object.assign(record, { ok: false, total: Date.now() - t0, error: e instanceof Error ? e.message : String(e) });
     state = { ...state, failed: sha };
     saveState(state);
-    log(`deploy failed: ${sha.slice(0, 8)} at ${current?.phase}: ${record.error} (logs/runs/${sha}.log)`);
+    log(`deploy failed: ${sha.slice(0, 8)} at ${current?.phase}: ${record.error} (logs/${out})`);
   } finally {
-    await stopBuilder().catch((e) => log(`after ${sha?.slice(0, 8)}: ${e.message}`));
+    for (const as of ["builder", "checker"]) await stopUser(as).catch((e) => log(`after ${sha?.slice(0, 8)}: ${e.message}`));
     confirmed?.stop();
     // A pre-push GitHub didn't confirm, dropped or failed (its fetch, say): what came with it is asked again.
     if (prepush && !record.confirmedAt) requeue(reasons);
@@ -549,7 +725,7 @@ async function deploy(reasons) {
       log(`logs/runs.jsonl not written: ${e.code ?? e.message}`);
     }
     recent.unshift(record);
-    recent.length = Math.min(recent.length, 20);
+    recent.length = Math.min(recent.length, RECENT_LIMIT);
   }
 }
 
@@ -557,9 +733,10 @@ const secs = (ms) => `${(ms / 1000).toFixed(1)}s`;
 
 // ---- GitHub: each deploy as a check run named "Deploy" on its commit, from GitHub having the push (its pushed_at, or
 // a pre-push's confirmation) to live. Posted as a GitHub App (github_app_id and
-// github_app_key in /run/secrets; the App needs Checks: write on appOS), with a token of checks: write alone.
-const GITHUB_REPO = "assistant-ui/appOS";
-const LIVE_URL = "https://appos.assistant-ui.workers.dev";
+// github_app_key in /run/secrets; the App needs Checks: write on Alto), with a token of checks: write alone.
+// By GitHub's id, which a rename (appOS to alto) keeps: the token, the installation and the checks never name the repo.
+const GITHUB_REPO_ID = 1459748389;
+const LIVE_URL = "https://alto-os.com";
 const appId = secret("github_app_id");
 const appKey = secret("github_app_key");
 let appToken; // { token, until }
@@ -567,7 +744,7 @@ let appToken; // { token, until }
 async function github(path, { method = "GET", body, token } = {}) {
   const res = await fetch(`https://api.github.com${path}`, {
     method,
-    headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "appos-deploy-runner", ...(body && { "content-type": "application/json" }) },
+    headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "alto-deploy-runner", ...(body && { "content-type": "application/json" }) },
     body: body && JSON.stringify(body),
     signal: AbortSignal.timeout(15_000),
   });
@@ -576,20 +753,20 @@ async function github(path, { method = "GET", body, token } = {}) {
   return answer;
 }
 
-/** An installation token for appOS that can write checks and nothing else, kept until 5 minutes before it ends. */
+/** An installation token for Alto that can write checks and nothing else, kept until 5 minutes before it ends. */
 async function checksToken() {
   if (appToken && appToken.until > Date.now()) return appToken.token;
   const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
   const now = Math.floor(Date.now() / 1000);
   const head = `${b64({ alg: "RS256", typ: "JWT" })}.${b64({ iat: now - 60, exp: now + 540, iss: appId })}`;
   const jwt = `${head}.${createSign("RSA-SHA256").update(head).sign(appKey).toString("base64url")}`;
-  const { id } = await github(`/repos/${GITHUB_REPO}/installation`, { token: jwt });
-  const t = await github(`/app/installations/${id}/access_tokens`, { method: "POST", token: jwt, body: { repositories: [GITHUB_REPO.split("/")[1]], permissions: { checks: "write" } } });
+  const { id } = await github(`/repositories/${GITHUB_REPO_ID}/installation`, { token: jwt });
+  const t = await github(`/app/installations/${id}/access_tokens`, { method: "POST", token: jwt, body: { repository_ids: [GITHUB_REPO_ID], permissions: { checks: "write" } } });
   appToken = { token: t.token, until: Date.parse(t.expires_at) - 5 * 60_000 };
   return appToken.token;
 }
 
-/** The run's check, and one for each push it took the place of: a skip, which passes. */
+/** The run's check, and one for each push it took the place of (checks.mjs). */
 async function report(record, reasons) {
   if (!appId || !appKey) return;
   const token = await checksToken();
@@ -599,7 +776,7 @@ async function report(record, reasons) {
     return times.length ? Math.min(...times) : Date.parse(record.startedAt);
   };
   const post = (sha, conclusion, title, summary, end = Date.now()) =>
-    github(`/repos/${GITHUB_REPO}/check-runs`, {
+    github(`/repositories/${GITHUB_REPO_ID}/check-runs`, {
       method: "POST",
       token,
       body: { name: "Deploy", head_sha: sha, status: "completed", conclusion, started_at: new Date(Math.min(at(sha), end)).toISOString(), completed_at: new Date(end).toISOString(), details_url: LIVE_URL, output: { title, summary } },
@@ -610,16 +787,9 @@ async function report(record, reasons) {
     ...Object.entries(record.times).map(([k, v]) => `| ${k} | ${secs(v)} |`),
     ...Object.entries(record.parts).map(([k, v]) => `| ${k} | ${v.skipped ? "unchanged, " : ""}${secs(v.ms)} |`),
   ].join("\n");
-  const short = record.sha.slice(0, 8);
-  if (record.ok) {
-    const end = Date.parse(record.liveAt);
-    await post(record.sha, "success", `Live in ${secs(end - at(record.sha))}`, `${short} is live on ${LIVE_URL}.\n\n${phases}`, end);
-  } else if (record.superseded) await post(record.sha, "success", "Skipped: nothing to deploy", `A newer commit (${String(record.superseded).slice(0, 8)}) deploys in its place.`);
-  else if (record.error) await post(record.sha, "failure", `Failed at ${Object.keys(record.times).at(-1) ?? "start"}`, `${record.error}\n\nThe runner's log: ~/.appos-deploy-runner/logs/runner/runs/${record.sha}.log on the Mac mini.\n\n${phases}`);
-  // A push deployed already (its pre-push did, say) has its check.
-  const others = new Set(reasons.map((r) => r.after).filter((x) => x && x !== record.sha && x !== state.deployed && !recent.some((r) => r.sha === x && r.ok)));
-  const instead = record.ok ? `${short}, newer, deployed in its place.` : `${short}, newer, took its place: its Deploy check has the result.`;
-  for (const sha of others) await post(sha, "success", "Skipped: nothing to deploy", instead);
+  const liveAt = record.ok ? Date.parse(record.liveAt) : undefined;
+  const checks = checksOf(record, reasons, { recent, state, times: { live: record.ok && secs(liveAt - at(record.sha)), phases } });
+  for (const { sha, conclusion, title, summary } of checks) await post(sha, conclusion, title, summary, sha === record.sha ? liveAt : undefined);
 }
 /** Each part's time, and whether it was unchanged and skipped (deploy-worker.mjs's own line). */
 const summarize = (parts) => Object.entries(parts).map(([k, v]) => `${k} ${v.skipped ? "unchanged " : ""}${secs(v.ms)}`).join(", ");
@@ -652,6 +822,7 @@ function connectRelay() {
   if (!RELAY || !webhookSecret) return;
   // The relay lets in a runner whose key hashes to the SHA-256 in its config: this HMAC of the webhook's secret, so
   // there's no second secret to keep (relay/wrangler.jsonc says how to get the hash).
+  // "appos-deploy-runner", not Alto: the relay holds this key's hash (RUNNER_KEY_SHA256), so the string stays.
   const key = createHmac("sha256", webhookSecret).update("appos-deploy-runner").digest("hex");
   let alive = Date.now();
   let pinger;
@@ -699,7 +870,7 @@ const server = createServer((req, res) => {
     res.writeHead(code, { "content-type": "application/json" });
     res.end(body === undefined ? "" : JSON.stringify(body, null, 2));
   };
-  if (req.method === "GET" && req.url === "/") return reply(200, { deployed: state.deployed, running: current ?? false, queued: dirty, relay: RELAY ?? null, recent });
+  if (req.method === "GET" && req.url === "/") return reply(200, { deployed: state.deployed, running: current ?? false, queued: dirty, relay: RELAY ?? null, outdated: outdated(), recent });
   if (req.method === "GET" && req.url === "/main") {
     remoteHead().then(
       (sha) => (res.writeHead(200, { "content-type": "text/plain" }), res.end(sha)),
@@ -709,7 +880,7 @@ const server = createServer((req, res) => {
   }
   // Both POSTs carry the hook's header, which a web page can't send without a CORS preflight this never answers.
   if (req.method === "POST" && req.url === "/kick") {
-    if (req.headers["x-appos-prepush"] !== "1") return reply(403);
+    if (req.headers["x-alto-prepush"] !== "1") return reply(403);
     kick({ why: "kick", force: true });
     return reply(202, { queued: true });
   }
@@ -717,7 +888,7 @@ const server = createServer((req, res) => {
     // A commit, from the Mac's pre-push hook (the port is bound to its loopback). It must carry the hook's header,
     // which a web page can't send without a CORS preflight this never answers. Its commit is only fetched until
     // GitHub's main is it.
-    if (req.headers["x-appos-prepush"] !== "1") return reply(403);
+    if (req.headers["x-alto-prepush"] !== "1") return reply(403);
     let body = "";
     req.on("data", (c) => (body += c).length > 100 && req.destroy());
     req.on("end", () => {

@@ -1,14 +1,14 @@
 // This shell's part in an app's sign-in, which is host-only (liveWorker.oauth: the tab goes to the file's host's
-// /dbcr/<DID>/start, workers/cloud/oauth-signin.ts; sign-in-start.ts is the only address it may go to). An app asks it
+// /dbcr/<DID>/start, workers/cloud/identity/oauth/sign-in.ts; sign-in-start.ts is the only address it may go to). An app asks it
 // to start a sign-in, and it adds where the tab comes back, which the host checks against the shells it knows
-// (workers/cloud/oauth-signin.ts, shellReturn). Back at /dbcr/callback (pages/DbcrCallback.tsx), the shell reopens the
+// (workers/cloud/identity/oauth/sign-in.ts, shellReturn). Back at /dbcr/callback (main.tsx), the shell reopens the
 // window the state names and passes on how it went. Nothing here is secret: the host never tells the shell the code.
 
 import { DBCR_CALLBACK } from "../../client-metadata";
 import { promptQueue } from "./prompt-queue";
-import { shownName } from "./shown-name";
+import { plainName, shownName } from "./shown-name";
 
-const KEY = "appos:dbcr:";
+const KEY = "alto:dbcr:";
 /** As long as the host keeps a sign-in in progress. */
 const KEEP_MS = 10 * 60_000;
 
@@ -21,7 +21,7 @@ export function addShellPart(url: URL, href: string) {
   try {
     sessionStorage.setItem(KEY + state, JSON.stringify({ href, at: Date.now() }));
   } catch {
-    // Without sessionStorage the callback opens appOS's home.
+    // Without sessionStorage the callback opens Alto's home.
   }
   url.searchParams.set("redirect_uri", `${location.origin}${DBCR_CALLBACK}`);
   url.searchParams.set("state", state);
@@ -60,10 +60,12 @@ export interface LeavePrompt {
   appName: string;
   icon?: string;
   appKey: string;
-  /** Who the app is by, as appOS checked it (publisher.ts authorLine). */
+  /** Who the app is by, as Alto checked it (publisher.ts authorLine). */
   publisher: string;
   /** The file the app runs, and its host: the sign-in is for it. */
   file?: { name: string; host: string };
+  /** The provider's host the tab goes to, as the file's host says; none from a host other than Alto's cloud. */
+  to?: string;
   /** Takes the tab there: run from Continue's own click. */
   go: () => void;
   answer: (went: boolean) => void;
@@ -75,9 +77,9 @@ export const onLeavePrompts = leavePrompts.on;
 /** The dialog's answer; called by PermissionPrompts. Dismissed is a no. */
 export const answerLeavePrompt = leavePrompts.answer;
 
-/** "Mail wants to sign you in with Google": asks before the tab leaves appOS for a sign-in; true once it went. */
-export async function askToLeave(prompt: Omit<LeavePrompt, "id" | "answer">): Promise<boolean> {
-  const file = prompt.file && { name: shownName(prompt.file.name), host: prompt.file.host };
-  const [went] = await leavePrompts.ask({ ...prompt, appName: shownName(prompt.appName), ...(file ? { file } : {}) });
+/** "Mail wants to sign you in with Google": asks before the tab leaves Alto for a sign-in; true once it went. */
+export async function askToLeave({ did, ...prompt }: Omit<LeavePrompt, "id" | "answer"> & { did: string }): Promise<boolean> {
+  const file = prompt.file && { name: plainName(prompt.file.name), host: prompt.file.host };
+  const [went] = await leavePrompts.ask({ ...prompt, appName: shownName(prompt.appName, did), ...(file ? { file } : {}) });
   return went;
 }

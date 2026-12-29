@@ -1,7 +1,11 @@
 # The built-in dialog
 
-The least a host writes to ask first: `permissions={{ ai: "prompt" }}` and no `onPermissionRequest`. `<AppOSApp>` then asks the visitor itself, in a small dialog over the app's frame, the first time the app uses AI.
+Use the permission dialog that comes with `<AltoApp>`. [This site](host/src/host.tsx) supplies a free echo service, sets `permissions={{ ai: "prompt" }}` and leaves out `onPermissionRequest`.
 
-- "Allow" lets the call through; "Don't allow" fails it with the code `denied`, which the app shows. The answer holds until the page reloads.
-- The dialog is plain on purpose. To ask in your own UI, pass `onPermissionRequest` (Asking for permission).
-- The app is [a copy of the one from "AI in an app"](app/main.tsx), unchanged.
+## Try it
+
+1. Press **Ask** in the app. The dialog appears over the frame.
+2. Choose **Don’t allow**. You should see `denied`. The next attempt in this embed fails without another prompt.
+3. Reload, press **Ask** and choose **Allow**. The app repeats your words.
+
+The decision belongs to this running embed. It doesn’t grant a permission in Alto or in another visitor’s browser. If you manage the iframe directly with `embedApp`, [supply your own prompt](#/permissions).

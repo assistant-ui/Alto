@@ -1,0 +1,145 @@
+/* The part of a picture to keep. What is left out fades into the page, by the box's own shadow. */
+.crop {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+.crop[data-disabled] {
+  opacity: 0.5;
+}
+.crop-view {
+  width: 100%;
+  aspect-ratio: var(--image-cropper-aspect-ratio, 3 / 2);
+  padding: 12px;
+  border-radius: 16px;
+  background: var(--track);
+  touch-action: none;
+}
+.crop-view[data-mode="frame"] {
+  aspect-ratio: 4 / 3;
+  cursor: grab;
+}
+.crop-view[data-mode="frame"][data-dragging] {
+  cursor: grabbing;
+}
+.crop-image {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
+}
+.crop-box {
+  border: 1.5px solid #ffffff;
+  box-shadow: 0 0 0 1px #0000001f, 0 0 0 9999px color-mix(in srgb, var(--ground) 70%, transparent);
+  cursor: move;
+}
+.crop-box[data-mode="frame"] {
+  cursor: inherit;
+}
+.crop-box[data-shape="circle"] {
+  border-radius: 50%;
+}
+.crop-grid {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background:
+    linear-gradient(90deg, transparent calc(33.33% - 0.5px), #ffffffb3 0 calc(33.33% + 0.5px), transparent 0 calc(66.66% - 0.5px), #ffffffb3 0 calc(66.66% + 0.5px), transparent 0),
+    linear-gradient(transparent calc(33.33% - 0.5px), #ffffffb3 0 calc(33.33% + 0.5px), transparent 0 calc(66.66% - 0.5px), #ffffffb3 0 calc(66.66% + 0.5px), transparent 0);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms var(--ease);
+}
+.crop-grid[data-dragging],
+.crop-box:focus-visible > .crop-grid {
+  opacity: 1;
+}
+.crop-grip {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px #0000001f, 0 1px 3px #00000033;
+  touch-action: none;
+  translate: -50% -50%;
+  transition: scale 150ms var(--ease);
+}
+.crop-grip::before {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+.crop-grip:is(:hover, :focus-visible, [data-dragging]) {
+  scale: 1.25;
+}
+.crop-grip:is([data-position="nw"], [data-position="se"]) {
+  cursor: nwse-resize;
+}
+.crop-grip:is([data-position="ne"], [data-position="sw"]) {
+  cursor: nesw-resize;
+}
+.crop-grip:is([data-position="n"], [data-position="s"]) {
+  cursor: ns-resize;
+}
+.crop-grip:is([data-position="e"], [data-position="w"]) {
+  cursor: ew-resize;
+}
+.crop-error {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--ink-2);
+}
+.crop-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.crop-zoom {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  margin: 0 8px 0 0;
+  background: none;
+  appearance: none;
+  cursor: pointer;
+}
+.crop-zoom::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--press);
+}
+.crop-zoom::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--press);
+}
+.crop-zoom::-webkit-slider-thumb {
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px #0000001f, 0 1px 3px #00000033;
+  appearance: none;
+  transition: scale 150ms var(--ease);
+}
+.crop-zoom::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px #0000001f, 0 1px 3px #00000033;
+}
+.crop-zoom:is(:hover, :focus-visible)::-webkit-slider-thumb {
+  scale: 1.15;
+}
+@media (prefers-reduced-motion: reduce) {
+  .crop-grip,
+  .crop-zoom::-webkit-slider-thumb {
+    transition: none;
+  }
+}

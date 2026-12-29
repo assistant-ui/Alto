@@ -3,11 +3,11 @@
 // this device (main.tsx adopt()). The v1 path, and this with it, goes Jan 12,
 // 2027: a v1 repository moves itself to the server when it is opened until
 // then (main.tsx start()).
-import type { RepoFs } from "./fs";
-import type { Repo } from "./git";
+import type { RepoFs } from "../shared/fs";
+import type { Repo } from "../shared/git";
 import type { ServerRepo } from "./server";
 
-/** Which step of a move failed: a fixed word, so it can go to appOS (appos.reportError) with nothing people wrote. */
+/** Which step of a move failed: a fixed word, so it can go to Alto (alto.reportError) with nothing people wrote. */
 export type MoveStep = "send" | "read-back" | "mismatch-branch-count" | "mismatch-commit" | "mismatch-default-branch";
 
 export class MoveFailed extends Error {

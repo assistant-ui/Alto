@@ -1,14 +1,15 @@
-// DBAT's broker and its routes on this host (the spec's Section 4; workers/cloud/dbat.ts keeps the record and signs).
+// DBAT's broker and its routes on this host (the spec's Section 4; workers/cloud/identity/auth/dbat.ts keeps the record and signs).
 // Apps and shells get short tokens from the host here without the shell ever holding one of an app's:
 //
 //   GET  /.well-known/openid-configuration   issuer, jwks_uri, dbat_frame_endpoint, dbat_signin_endpoint
 //   GET  /.well-known/jwks.json              the key DBAT tokens are signed with
 //   GET  /dbat/frame                         the broker: the one frame of this host a shell embeds (name "dbat"). It
-//                                            sends dbat:ready to its parent; a requester sends { type: "dbat:token",
-//                                            did, chain } (an app) or { type: "dbat:token", client_id } (the shell, its
+//                                            sends dbat:ready to its parent and the frames beside it; a requester
+//                                            sends { type: "dbat:token", did, chain } (an app) or { type: "dbat:token", client_id } (the shell, its
 //                                            parent, first) to this origin exactly, and the broker answers that window
 //                                            only, on the origin the browser named: { type: "dbat:token", token,
 //                                            expires_in } or { type: "dbat:error", error }
+//                                            Its own host's shell only names itself, and hears nothing back
 //   POST /dbat/token                         the broker's own request: a token from the refresh cookie, which it replaces
 //   POST /dbat/refresh                       the same from the broker cookie, which needs storage access: starts a
 //                                            refresh cookie
@@ -18,17 +19,19 @@
 // Errors a requester sees: wrong_origin (its origin isn't what it says), interaction_required (a tap on the broker's
 // own button, then dbat:ready, then ask again), login_required (sign in at dbat_signin_endpoint), consent_required
 // (the same page asks), temporarily_unavailable.
-import { fetchCimd } from "./src/lib/cimd";
-import { CLICK_ARMING_SCRIPT } from "./src/lib/click-arming";
-import { isChain, parseDid, provesOrigin } from "./src/lib/swbn/identity";
-import { loopback, webOrigin } from "./src/lib/web-origin";
-import { BROKER_RENEW_MS, parseBrokerCookie, parseRefreshCookie, sidTag, type MintResult, type Requester } from "../cloud/dbat-record";
+import { cookieOf } from "../cloud/identity/auth/cookies";
+import { fetchCimd } from "./cimd";
+import { cleanText, shownName } from "./src/lib/shown-name";
+import { CLICK_ARMING_SCRIPT } from "./src/platform/browser/click-arming";
+import { isChain, parseDid, provesOrigin } from "../../packages/app-bundle/src/swbn/identity";
+import { isGuestApp } from "./src/lib/guest";
+import { loopback, webOrigin } from "../../packages/protocol/src/web-origin";
+import { guestCookie, type GuestCloud } from "./guest";
+import { BROKER_RENEW_MS, parseBrokerCookie, parseRefreshCookie, sidTag, type MintResult, type Requester } from "../cloud/identity/auth/dbat-record";
 
 export const BROKER_COOKIE = "__Host-dbat_session";
 export const REFRESH_COOKIE = "__Host-dbat_refresh";
 const CONSENT_COOKIE = "__Host-dbat_consent";
-/** The broker's frame name in a shell (the spec's `<iframe name="dbat">`). */
-export const BROKER_NAME = "dbat";
 const BROKER_COOKIE_S = 14 * 24 * 3600;
 const REFRESH_COOKIE_S = 24 * 3600;
 
@@ -37,6 +40,8 @@ export interface DbatCloud {
   dbatJwks(): Promise<{ keys: JsonWebKey[] }>;
   dbatOpen(accessToken: string, sid: string, members?: string): Promise<string | undefined>;
   dbatClose(value: string): Promise<void>;
+  /** Somebody signed out with this access token: it opens no broker any more. */
+  dbatSignOut?(accessToken: string): Promise<void>;
   dbatApprove(accessToken: string, origin: string, members?: string): Promise<boolean>;
   dbatApproved(accessToken: string, origin: string, members?: string): Promise<boolean>;
   /** The sign-in `sid` whose access token this is proved live now (a top-level visit): the cloud's DBAT_SEEN_MS. */
@@ -59,15 +64,20 @@ export interface DbatDeps {
    * not for certain (the request has a sign-in that couldn't be renewed: accounts unreachable, say), so nothing ends.
    */
   session(): Promise<{ session: DbatSession | null; setCookies: string[]; refusal?: Response | null; unsure?: boolean }>;
+  /** Someone without an account whose browser has drafts (guest.ts), in this host's own shell alone. A host without them has none. */
+  guest?: {
+    value: string | undefined;
+    mint(guest: string, requester: Requester, issuer: string): ReturnType<NonNullable<GuestCloud["guestMint"]>>;
+  };
   /** The web shims apps run on, `{key}` for the label. */
   sandboxes: string[];
-  /** Members-only's extra members, for the cloud's own check of a sign-in (workers/cloud/auth.ts MEMBERS_ONLY). */
+  /** Members-only's extra members, for the cloud's own check of a sign-in (workers/cloud/identity/auth/auth.ts MEMBERS_ONLY). */
   members?: string;
   /** What fetches a shell's CIMD (a test's stub). */
   fetch?: typeof fetch;
-  /** This host's name as its pages show it to the person (the broker's button, the sign-in's question): "appOS" by default. */
+  /** This host's name as its pages show it to the person (the broker's button, the sign-in's question): "Alto" by default. */
   hostName?: string;
-  /** Where this host signs a person in, back to `back` (a path here) after: appOS's /api/auth/login by default. */
+  /** Where this host signs a person in, back to `back` (a path here) after: Alto's /api/auth/login by default. */
   loginUrl?: (back: string) => string;
 }
 
@@ -75,14 +85,6 @@ export const isDbatPath = (p: string) =>
   p === "/dbat/frame" || p === "/dbat/token" || p === "/dbat/refresh" || p === "/dbat/signin" || p === "/.well-known/openid-configuration" || p === "/.well-known/jwks.json";
 
 // ---- Cookies
-
-function cookieOf(request: Request, name: string): string | undefined {
-  for (const part of (request.headers.get("cookie") ?? "").split(";")) {
-    const i = part.indexOf("=");
-    if (i > 0 && part.slice(0, i).replace(/^[ \t]+|[ \t]+$/g, "") === name) return part.slice(i + 1).trim();
-  }
-  return undefined;
-}
 
 const brokerCookie = (v: string, maxAge = BROKER_COOKIE_S) => `${BROKER_COOKIE}=${v}; Path=/; Secure; HttpOnly; SameSite=None; Max-Age=${maxAge}`;
 const refreshCookie = (v: string, maxAge = REFRESH_COOKIE_S) => `${REFRESH_COOKIE}=${v}; Path=/; Secure; HttpOnly; SameSite=None; Partitioned; Max-Age=${maxAge}`;
@@ -99,7 +101,7 @@ export async function syncBrokerCookie(request: Request, session: DbatSession | 
   const site = request.headers.get("sec-fetch-site");
   const pageLoad = request.method === "GET" && request.headers.get("sec-fetch-dest") === "document" && request.headers.get("sec-fetch-mode") === "navigate";
   if (site !== null && site !== "same-origin" && site !== "none" && !pageLoad) return [];
-  const value = cookieOf(request, BROKER_COOKIE);
+  const value = cookieOf(request.headers.get("cookie"), BROKER_COOKIE);
   const held = parseBrokerCookie(value);
   if (!session) {
     if (!value) return [];
@@ -107,7 +109,7 @@ export async function syncBrokerCookie(request: Request, session: DbatSession | 
     return [brokerCookie("", 0)];
   }
   if (held && held.tag === (await sidTag(session.sid)) && Date.now() - held.iat * 1000 < BROKER_RENEW_MS) {
-    // The sign-in proved live by this visit: brokers in other sites' shells go on (workers/cloud/dbat-sessions.ts).
+    // The sign-in proved live by this visit: brokers in other sites' shells go on (workers/cloud/identity/auth/dbat-sessions.ts).
     await cloud.dbatSeen?.(session.accessToken, session.sid, members).catch(() => {});
     return [];
   }
@@ -117,7 +119,7 @@ export async function syncBrokerCookie(request: Request, session: DbatSession | 
 
 /** Sign-out (aui-auth's /api/auth/logout answered): the broker cookie's sign-in ends, its refresh cookies with it. */
 export async function endBrokerCookie(request: Request, cloud: DbatCloud): Promise<string[]> {
-  const value = cookieOf(request, BROKER_COOKIE);
+  const value = cookieOf(request.headers.get("cookie"), BROKER_COOKIE);
   if (!value) return [];
   await cloud.dbatClose(value).catch(() => {});
   return [brokerCookie("", 0)];
@@ -193,7 +195,7 @@ async function mint(request: Request, deps: DbatDeps, via: "refresh" | "broker")
   const body = await request.json().catch(() => null);
   const who = await requesterOf(body, host, deps);
   if (typeof who === "string") return json({ error: who }, STATUS[who]);
-  const cookie = cookieOf(request, via === "refresh" ? REFRESH_COOKIE : BROKER_COOKIE);
+  const cookie = cookieOf(request.headers.get("cookie"), via === "refresh" ? REFRESH_COOKIE : BROKER_COOKIE);
   const parsed = via === "refresh" ? parseRefreshCookie(cookie) : parseBrokerCookie(cookie);
   const set: string[] = [];
   // In this host's own shell (the only page whose broker requests carry the SameSite=Lax sign-in), each token checks
@@ -203,6 +205,15 @@ async function mint(request: Request, deps: DbatDeps, via: "refresh" | "broker")
   const signedIn = who.ownShell ? await deps.session().catch(() => undefined) : undefined;
   if (who.ownShell && (!signedIn || signedIn.unsure)) return json({ error: "temporarily_unavailable" }, 503, signedIn?.setCookies ?? []);
   if (signedIn) set.push(...signedIn.setCookies);
+  // A guest's drafts: by their own cookie, with no broker or refresh cookie, while nobody is signed in.
+  const guest = who.ownShell && !signedIn?.session ? deps.guest?.value : undefined;
+  if (guest) {
+    const g = await deps.guest!.mint(guest, who.requester, host.origin).catch(() => undefined);
+    if (!g) return json({ error: "temporarily_unavailable" }, 503, set);
+    // One whose drafts are gone, in a page that was on one: that page isn't asked to sign in for it, as the shell says what happened.
+    if (!g.ok && "did" in who.requester && isGuestApp(who.requester.did)) return json({ error: "temporarily_unavailable" }, 503, set);
+    return g.ok ? json({ token: g.token, expires_in: g.expires_in }, 200, [...set, ...(g.set ? [guestCookie(g.set)] : [])]) : json({ error: g.error }, STATUS[g.error] ?? 401, set);
+  }
   const current = signedIn ? (signedIn.session?.sid ?? null) : undefined;
   const once = async (c: string): Promise<MintResult | undefined> =>
     deps.cloud.dbatMint({ via, cookie: c, requester: who.requester, issuer: host.origin, ownShell: who.ownShell, ...(current !== undefined ? { current } : {}) }).catch(() => undefined);
@@ -217,6 +228,9 @@ async function mint(request: Request, deps: DbatDeps, via: "refresh" | "broker")
       r = (await once(next)) ?? r;
     }
   }
+  // The same for a refresh cookie of a sign-in that ended, with somebody signed in here since: the broker goes on to its
+  // broker cookie in the same ask, where that sign-in is checked, rather than tell the app that nobody is.
+  if (!r.ok && r.error === "login_required" && via === "refresh" && signedIn?.session) r = { ok: false, error: "no_refresh" };
   if (!r.ok) {
     // A refresh cookie that will never work again goes; a refusal of the shell keeps it (consent may come).
     const drop = via === "refresh" && (r.error === "no_refresh" || r.error === "login_required") ? [refreshCookie("", 0)] : [];
@@ -228,8 +242,6 @@ async function mint(request: Request, deps: DbatDeps, via: "refresh" | "broker")
 // ---- Pages
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-/** A name from a CIMD, as shown: printable, one line, at most 60 characters. */
-const shownName = (v: unknown) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g, "").replace(/\s+/g, " ").trim().slice(0, 60) : "");
 
 function page(
   title: string,
@@ -242,7 +254,7 @@ function page(
 @media (prefers-color-scheme:dark){:root{--fg:#eee;--muted:#999;--bg:#111;--line:#333;--accent:#eee;--on-accent:#111}}
 body{margin:0;font:15px/1.5 system-ui,sans-serif;color:var(--fg);background:var(--bg)}
 main{max-width:30rem;margin:12vh auto;padding:0 16px}h1{font-size:1.25rem;line-height:1.35;margin:0 0 .75rem}
-p{margin:.5rem 0}.muted{color:var(--muted);font-size:13px}code{font-size:12px;word-break:break-all}
+p{margin:.5rem 0;overflow:hidden;overflow-wrap:anywhere}.site{font-size:1.25rem;line-height:1.35;font-weight:600;margin:0 0 .75rem}.muted{color:var(--muted);font-size:13px}
 button,.button{font:inherit;font-weight:600;padding:.55rem 1rem;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:var(--on-accent);cursor:pointer;text-decoration:none;display:inline-block}
 .secondary{background:transparent;color:var(--fg);border-color:var(--line)}button:disabled{opacity:.5;cursor:default}
 .row{display:flex;gap:.5rem;align-items:center;margin-top:1.25rem;flex-wrap:wrap}
@@ -265,18 +277,22 @@ body.frame main{margin:0;padding:6px 8px;max-width:none}body.frame .row{margin:0
 /**
  * The broker's script. Requests go one at a time (across this shell's tabs too, with a Web Lock): each use of the
  * refresh cookie replaces it, and the old one used again would end it. The refresh cookie first, without a tap; only
- * when there is none, storage access and the broker cookie. Where storage access needs a tap, the button: clicks count
+ * when there is none, storage access and the broker cookie. A token is an app's, not a file's: the frames of one app that
+ * wait for their turn get it from one request. Where storage access needs a tap, the button: clicks count
  * only once the frame has been fully in view a while (click-arming.ts).
  */
 const BROKER_SCRIPT = `${CLICK_ARMING_SCRIPT}
 const button = document.getElementById("go"), status = document.getElementById("status"), ui = document.getElementById("ui");
 const say = (t) => (status.textContent = t);
-let shell, shellError, shellWaiters = [], access = false, busy = Promise.resolve();
+let shell, shellError, shellAsk, shellWaiters = [], access = false, busy = Promise.resolve();
 const pending = new Map();
+// The asks that haven't gone out yet, by who asks: an ask is never answered from one that went out before it.
+const waiting = new Map();
 const post = (w, m, o) => { try { w.postMessage(m, o); } catch {} };
-function call(path, requester) {
+function call(path, requester, goes) {
   const run = async () => {
     let r;
+    if (goes) goes();
     try { r = await fetch(path, { method: "POST", credentials: "include", headers: { "content-type": "application/json", "x-dbat": "1" }, body: JSON.stringify(requester) }); } catch {}
     const body = r ? await r.json().catch(() => ({})) : {};
     return r && r.ok && body.token ? body : { error: body.error || "temporarily_unavailable" };
@@ -295,8 +311,9 @@ function call(path, requester) {
   };
   return (busy = busy.then(locked, locked));
 }
-async function mint(requester) {
-  const r = await call("/dbat/token", requester);
+// Every ask goes through shared (below), so that those that wait together make one request.
+async function mint(requester, goes) {
+  const r = await call("/dbat/token", requester, goes);
   if (r.token || r.error !== "no_refresh") return r;
   if (!access) {
     try { access = document.hasStorageAccess ? await document.hasStorageAccess() : true; } catch { access = false; }
@@ -306,9 +323,22 @@ async function mint(requester) {
   if (!access) return { error: "interaction_required" };
   return call("/dbat/refresh", requester);
 }
+function shared(requester) {
+  const who = JSON.stringify(requester);
+  if (!waiting.has(who)) waiting.set(who, mint(requester, () => waiting.delete(who)));
+  return waiting.get(who);
+}
 const shellKnown = () => (shell || shellError ? Promise.resolve(shell) : new Promise((done) => { shellWaiters.push(done); setTimeout(() => done(undefined), 15000); }));
+// Apps are served only in a shell that named itself and that the host let use the account. A refusal is this answer's
+// alone: the next app's ask asks again, so a sign-in that came back (or a broker cookie the host renewed) serves it.
+async function askForShell() {
+  const r = await shared(shellAsk);
+  if (r.token || r.error === "interaction_required") { shell = shellAsk.origin; shellError = undefined; }
+  else if (r.error === "login_required" || r.error === "consent_required") shellError = r.error;
+  return r;
+}
 async function serve(source, origin, requester) {
-  const r = await mint(requester);
+  const r = await shared(requester);
   if (r.token) return post(source, { type: "dbat:token", token: r.token, expires_in: r.expires_in }, origin);
   if (r.error === "interaction_required") {
     pending.set(source, origin);
@@ -323,17 +353,19 @@ addEventListener("message", async (e) => {
   // The browser names the sender's origin: that, never words in the message, is whom the answer goes to.
   const origin = e.origin;
   if (e.source === parent && typeof d.client_id === "string") {
-    const r = await mint({ client_id: d.client_id, origin });
-    // Apps are served only in a shell that named itself and that the host let use the account.
-    if (r.token || r.error === "interaction_required") shell = origin;
-    else if (r.error === "login_required" || r.error === "consent_required") shellError = r.error;
+    // This host's own shell needs no yes, and each app's token checks the sign-in itself: no request of its own.
+    if (origin === location.origin) return (shell = origin), shellWaiters.splice(0).forEach((f) => f(shell));
+    shellAsk = { client_id: d.client_id, origin };
+    const r = await askForShell();
     shellWaiters.splice(0).forEach((f) => f(shell));
     if (r.token) return post(parent, { type: "dbat:token", token: r.token, expires_in: r.expires_in }, origin);
     if (r.error === "interaction_required") { pending.set(parent, origin); show(); }
     return post(parent, { type: "dbat:error", error: r.error }, origin);
   }
   if (typeof d.did !== "string" || typeof d.chain !== "string") return;
-  const s = await shellKnown();
+  // A shell refused before (signed out, or a sign-in since replaced) is asked about again: the host may say yes now.
+  let s = await shellKnown();
+  if (!s && shellError && shellAsk) s = (await askForShell(), shell);
   if (!s) return post(e.source, { type: "dbat:error", error: shellError || "temporarily_unavailable" }, origin);
   serve(e.source, origin, { did: d.did, chain: d.chain, origin, shell: s });
 });
@@ -345,7 +377,7 @@ button.addEventListener("click", async (e) => {
   if (!e.isTrusted || button.disabled) return;
   button.disabled = true;
   try { await document.requestStorageAccess(); access = true; } catch {
-    say("Your browser didn't allow it. Tap again and allow it.");
+    say("Your browser blocked it. Tap Allow, then allow it in the browser's prompt.");
     arm();
     return;
   }
@@ -356,16 +388,17 @@ button.addEventListener("click", async (e) => {
   for (const [w, o] of pending) post(w, { type: "dbat:ready" }, o);
   pending.clear();
 });
-if (parent !== window) parent.postMessage({ type: "dbat:ready" }, "*");
+// The shell names itself now, and an app that asked before this page listened asks again.
+if (parent !== window) for (const w of [parent, ...Array.from({ length: parent.length }, (_, i) => parent[i])]) if (w !== window) w.postMessage({ type: "dbat:ready" }, "*");
 `;
 
-/** The name a host's pages show: its own (DbatDeps.hostName), cut to a line, or "appOS". */
-const hostNameOf = (deps: DbatDeps) => (deps.hostName?.replace(/[\u0000-\u001f]/g, "").trim().slice(0, 40) || "appOS");
+/** The name a host's pages show: its own (DbatDeps.hostName), cut to a line, or "Alto". */
+const hostNameOf = (deps: DbatDeps) => (deps.hostName?.replace(/[\u0000-\u001f]/g, "").trim().slice(0, 40) || "Alto");
 
 function brokerPage(host: URL, setCookies: string[], name: string): Response {
   return page(
     name,
-    `<div id="ui" class="row" hidden><button id="go" disabled>Allow</button><span class="muted wide">${esc(name)} at ${esc(host.host)}</span><span class="muted" id="status" role="status"></span></div>`,
+    `<div id="ui" class="row" hidden><button id="go" disabled>Allow</button><span class="muted wide">Use your ${esc(name)} sign-in here (${esc(host.host)})</span><span class="muted" id="status" role="status"></span></div>`,
     { frame: true, script: BROKER_SCRIPT, setCookies },
   );
 }
@@ -383,6 +416,9 @@ function backTo(raw: string | null, id: URL, doc: Cimd | undefined, host: URL): 
   if (id.origin === host.origin) return u;
   return Array.isArray(doc?.redirect_uris) && doc.redirect_uris.includes(raw) ? u : undefined;
 }
+
+/** Where Alto's own shell runs, now and before it moved (app-moves.ts): only there is a site that names itself Alto Alto. */
+const ALTO_SITES = ["https://alto-os.com", "https://appos.assistant-ui.workers.dev"];
 
 const refused = (message: string, status = 400) => page("Can't continue", `<h1>Can't continue</h1><p>${esc(message)}</p>`, { status });
 
@@ -417,13 +453,12 @@ async function signin(request: Request, deps: DbatDeps): Promise<Response> {
     return new Response(null, { status: 303, headers: h });
   };
   if (own || (await deps.cloud.dbatApproved(session.accessToken, id.origin, deps.members).catch(() => false))) return go(back);
-  const name = shownName(doc?.client_name) || id.host;
   if (form) {
     // Allow, from the page below only: same-origin by fetch metadata, and its form token, which a cross-site page
     // neither sends (SameSite=Strict) nor reads.
     const site = request.headers.get("sec-fetch-site");
-    const token = cookieOf(request, CONSENT_COOKIE);
-    if ((site !== null && site !== "same-origin") || !token || token !== form.get("go")) return refused(`Allow from ${hn}'s own page.`, 403);
+    const token = cookieOf(request.headers.get("cookie"), CONSENT_COOKIE);
+    if ((site !== null && site !== "same-origin") || !token || token !== form.get("go")) return refused(`This page expired. Start again from ${id.host}.`, 403);
     if (!(await deps.cloud.dbatApprove(session.accessToken, id.origin, deps.members).catch(() => false))) return refused(`${hn} couldn't save that. Try again.`, 503);
     cookies.push(`${CONSENT_COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0`);
     return go(back);
@@ -435,10 +470,17 @@ async function signin(request: Request, deps: DbatDeps): Promise<Response> {
   const fields = Object.entries({ client_id: id.href, redirect_uri: back.href, go: token })
     .map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`)
     .join("");
+  // Only the address says who asks, so it stands alone and large. The name is the site's own words: quoted, and isolated
+  // (bdi, and p hides overflow), so its letters can't turn around, draw over or read on into Alto's.
+  const said = cleanText(doc?.client_name, 60);
+  const shown = said && (ALTO_SITES.includes(id.origin) ? said : shownName(said, id.href));
+  // "(not by Alto)" is Alto's to say: after the quote, not in it.
+  const [, name, note = ""] = /^(.*?)( \(not by Alto\))?$/.exec(shown ?? "")!;
   return page(
-    `Use ${hn} in ${name}`,
-    `<h1><span id="name">${esc(name)}</span> wants to open your apps with your ${esc(hn)} account</h1>
-<p>It runs at <code id="origin">${esc(id.origin)}</code>. Each app you open there gets a short token for itself only; ${esc(name)} never sees an app's token or your sign-in.</p>
+    `Allow ${id.host}?`,
+    `<h1>Let this site open your apps?</h1>
+<p class="site" id="origin">${esc(id.origin)}</p>
+<p>${name ? `It calls itself “<b id="name"><bdi>${esc(name)}</bdi></b>”${note} and wants` : "It wants"} to open your apps with your ${esc(hn)} account. Each app you open there gets a short token for itself only: the site never sees an app's token or your sign-in.</p>
 <form method="post" action="/dbat/signin">${fields}<div class="row"><button id="allow" type="submit">Allow</button><a class="button secondary" id="cancel" href="${esc(cancel.href)}">Cancel</a></div></form>`,
     // Allow's answer is a redirect to the shell: browsers check form-action against it too.
     { setCookies: cookies, formTo: back.origin },

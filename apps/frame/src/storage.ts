@@ -1,101 +1,131 @@
-// One design = one appOS live file. A local file's document is one JSON record in this origin's IndexedDB, keyed by the
+// One design = one Alto live file. A local file's document is one JSON record in this origin's IndexedDB, keyed by the
 // live file's id; every file of the app shares the origin, so the id keeps them apart (as Markdown's store does). A
-// cloud file's document is its LiveWorker's (SharedFile.tsx), and only its viewport is kept here, beside it.
-import { appos, CloudError, type LiveFile } from "@assistant-ui/appos";
+// cloud file's document is its LiveWorker's (shared-file.tsx), and only its viewport is kept here, beside it.
+import { alto, CloudError, type LiveFile } from "@alto-os/sdk";
+import { deviceDb } from "alto-ui/device-db";
+import { Leaving } from "alto-ui/leaving";
 
-const DB = "frame";
-const STORE = "docs";
 
 interface DocRecord {
   id: string;
   json: string;
+  /** When it was written (alto-ui/leaving). */
+  at?: number;
 }
 
 /** Where the page reads and writes its document. */
 export interface Storage {
   load(): Promise<string | undefined>;
-  save(json: string): Promise<void>;
-  /** Sets only these fields of the saved JSON, leaving the rest as it is there (another tab's edits); `json` when there is none. */
-  patch?(fields: Record<string, unknown>, json: string): Promise<void>;
+  /**
+   * Refused (Gone) once the document this page had here is gone: it moved into its file, or was deleted, and written again
+   * it would be offered to the account once more. `leaving`: the page is going, and has no time to look.
+   */
+  save(json: string, leaving?: boolean): Promise<void>;
+  /** Sets only these fields of the saved JSON, leaving the rest as it is there (another tab's edits). Nothing when there is none: it moved into its file, or was deleted. */
+  patch?(fields: Record<string, unknown>): Promise<void>;
 }
 
-let dbPromise: Promise<IDBDatabase> | undefined;
-/** The database once open, so a write can start in the same task (a closing frame runs no later one). */
-let opened: IDBDatabase | undefined;
-function db() {
-  dbPromise ??= new Promise((resolve, reject) => {
-    const open = indexedDB.open(DB, 1);
-    open.onupgradeneeded = () => open.result.createObjectStore(STORE, { keyPath: "id" });
-    open.onsuccess = () => resolve((opened = open.result));
-    open.onerror = () => reject(open.error);
-  });
-  return dbPromise;
-}
+/** Why a save was refused: what was kept here isn't any more. */
+export class Gone extends Error {}
 
-/** Settles once the transaction has committed (or failed): a write that succeeded but didn't commit isn't saved. */
-function run<T>(d: IDBDatabase, mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T> | void): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const t = d.transaction(STORE, mode);
-    const r = fn(t.objectStore(STORE));
-    t.oncomplete = () => resolve(r?.result as T);
-    t.onabort = () => reject(t.error ?? new DOMException("The save was aborted.", "AbortError"));
-    // Commit now, not when the task ends: the frame may be gone by then (a tab closed right after an edit).
-    if (r) t.commit?.();
-  });
-}
+/** Says to this origin's other tabs that a design left this browser, so one that is closed knows it at once. */
+const left = new BroadcastChannel("frame-left");
 
-function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T> | void): Promise<T> {
-  return opened ? run(opened, mode, fn) : db().then((d) => run(d, mode, fn));
-}
+/** This origin's records. */
+const tx = deviceDb("frame", "docs");
+
+/** What a page leaves of its design as it goes. */
+const leftBehind = new Leaving<DocRecord>("frame:parting:", (d) => d.json);
 
 /** The document of live file `id`, in this origin's IndexedDB. */
 export function fileStorage(id: string): Storage {
+  /** Whether this page had it here, and that it is gone since: for good, whatever is kept under its id later. */
+  let seen = false;
+  let gone = false;
+  left.addEventListener("message", ({ data }) => (gone ||= seen && data === id));
   return {
-    load: async () => (await tx<DocRecord | undefined>("readonly", (s) => s.get(id)))?.json,
-    save: async (json) => void (await tx("readwrite", (s) => s.put({ id, json } satisfies DocRecord))),
-    patch: (fields, json) =>
+    async load() {
+      const json = (await leftBehind.load(id, (change) => tx<void>("readwrite", change)))?.json;
+      seen ||= json !== undefined;
+      return json;
+    },
+    async save(json, leaving) {
+      const rec = leftBehind.timed({ id, json });
+      if (!gone && leaving) leftBehind.leave(rec);
+      const there = leftBehind.there(id);
+      if (!gone && (leaving || !seen)) await tx("readwrite", (s) => s.put(rec));
+      else if (!gone)
+        await tx<void>("readwrite", (s) => {
+          const r = s.getKey(id);
+          r.onsuccess = () => (r.result === undefined ? (gone = true) : s.put(rec));
+        });
+      if (gone) throw new Gone("This design isn't in this browser any more.");
+      seen = true;
+      leftBehind.saved(id, there);
+    },
+    patch: (fields) =>
       tx<void>("readwrite", (s) => {
         const r = s.get(id);
         r.onsuccess = () => {
-          const rec = r.result as DocRecord | undefined;
-          let doc: Record<string, unknown> | undefined;
+          const rec = r.result && leftBehind.now(id, r.result as DocRecord);
+          let doc: Record<string, unknown>;
           try {
-            doc = rec && (JSON.parse(rec.json) as Record<string, unknown>);
+            if (!rec) return;
+            doc = JSON.parse(rec.json) as Record<string, unknown>;
           } catch {
             /* unreadable: left as it is */
             return;
           }
-          s.put({ id, json: doc ? JSON.stringify({ ...doc, ...fields }) : json } satisfies DocRecord);
+          // Not a newer design by that: it keeps its time.
+          s.put({ ...rec, json: JSON.stringify({ ...doc, ...fields }), at: rec.at ?? Date.now() } satisfies DocRecord);
         };
       }),
   };
 }
 
-/** Deletes the document this device kept for file `id` (it moved into the file's LiveWorker). */
-export const forgetDesign = (id: string) => tx("readwrite", (s) => s.delete(id));
+/** Deletes the document this device kept for file `id` (it moved into the file's LiveWorker), if it is still `json`; whether it was. */
+export async function forgetDesign(id: string, json: string): Promise<boolean> {
+  let same = true;
+  await tx<void>("readwrite", (s) => {
+    const r = s.get(id);
+    r.onsuccess = () => {
+      // As load answers it: it may not have had the room to write the copy in.
+      const now = leftBehind.now(id, r.result as DocRecord | undefined);
+      same = !now || now.json === json;
+      if (same) s.delete(id);
+    };
+  });
+  if (same) {
+    leftBehind.clear(id);
+    left.postMessage(id);
+  }
+  return same;
+}
 
 /** Keeps a copy of a document the page couldn't read, beside the file's own record, so starting fresh loses nothing. */
 export const keepUnreadable = (id: string, json: string) => fileStorage(`${id}:unreadable:${Date.now()}`).save(json);
 
-/** Deletes the designs the person deleted in appOS, with the unreadable copies kept beside them. */
-appos.onLiveFileRemoved(async (ids) => {
+/** Deletes the designs the person deleted in Alto, with the unreadable copies kept beside them. */
+alto.onLiveFileRemoved(async (ids) => {
   for (const id of ids) {
+    // A cloud file's viewport too (main.tsx).
+    for (const key of [id, `${id}:viewport`]) leftBehind.clear(key);
     await tx("readwrite", (s) => s.delete(id)).catch(() => {});
     await tx("readwrite", (s) => s.delete(IDBKeyRange.bound(`${id}:`, `${id}:\uffff`))).catch(() => {});
   }
 });
 
 /**
- * This frame's file: its live file id in appOS ("dev" outside appOS, in vite dev), and for a cloud file its
+ * This frame's file: its live file id in Alto ("dev" outside Alto, in vite dev), and for a cloud file its
  * LiveWorker, which holds the design instead of this origin's IndexedDB.
  */
 export async function currentFile(): Promise<{ id: string; actor?: string; local?: true }> {
   const of = (file: LiveFile | undefined) => ({ id: file?.id ?? "primary", ...(file?.actor && { actor: file.actor }), ...(file?.kind === "local" && { local: true as const }) });
   try {
-    return of(await appos.liveFile());
+    return of(await alto.liveFile());
   } catch (e) {
     if (e instanceof CloudError && e.code === "no-shell") return { id: "dev" };
-    // A lookup that failed inside appOS is asked again; another failure shows, never another file's design.
-    return of(await appos.liveFile());
+    // A lookup that failed inside Alto is asked again; another failure shows, never another file's design.
+    return of(await alto.liveFile());
   }
 }

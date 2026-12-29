@@ -1,0 +1,68 @@
+.stickies-widget {
+  display: grid;
+  width: 200px;
+  height: 200px;
+  margin: 12px 20px;
+}
+.stickies-widget > div {
+  --paper: light-dark(#fdf0a6, #5a4f14);
+  z-index: calc(20 - var(--under));
+  display: flex;
+  flex-direction: column;
+  grid-area: 1 / 1;
+  padding: 16px 16px 8px;
+  border-radius: 6px 6px 18px 6px;
+  background: var(--paper);
+  box-shadow: 0 1px 2px #00000014, 0 10px 20px -8px #00000033;
+  rotate: var(--lean);
+  transition: rotate 450ms var(--spring);
+}
+.stickies-widget > [data-color="pink"] {
+  --paper: light-dark(#fbd3df, #5c2a3a);
+}
+.stickies-widget > [data-color="blue"] {
+  --paper: light-dark(#cde2fb, #1e3f60);
+}
+.stickies-widget > [data-color="green"] {
+  --paper: light-dark(#cfeccf, #23492b);
+}
+.stickies-widget > [data-color="purple"] {
+  --paper: light-dark(#e0d7fb, #3c3066);
+}
+.stickies-widget > [data-color="gray"] {
+  --paper: light-dark(#ebebeb, #3a3a3a);
+}
+.stickies-widget textarea {
+  flex: 1;
+  width: 100%;
+  resize: none;
+  font-size: 18px;
+  letter-spacing: -0.2px;
+  line-height: 24px;
+  scrollbar-width: none;
+}
+.stickies-widget textarea::placeholder {
+  color: light-dark(#00000059, #ffffff73);
+}
+.stickies-widget footer {
+  display: flex;
+  justify-content: space-between;
+  margin-inline: -8px;
+}
+.stickies-widget button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  opacity: 0.6;
+}
+.stickies-widget button:is(:hover, :focus-visible) {
+  background: light-dark(#0000000f, #ffffff1f);
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .stickies-widget > div {
+    transition: none;
+  }
+}

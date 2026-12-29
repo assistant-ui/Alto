@@ -1,0 +1,116 @@
+import { useEffect, useRef, useState } from "react";
+import { NothingHere } from "../components/nothing-here";
+import { SkeletonWait } from "../components/skeleton-reveal";
+import { useLocation, useNavigate } from "react-router";
+import { appToken, useAccount } from "../account/session";
+import { CloudError } from "../platform/cloud/request";
+import { committedMoves } from "../apps/updates/identities";
+import { noteOpened, startAsLast } from "../lib/last-opened";
+import { signIn } from "../account/sign-in/sign-in";
+import { handleAt, isAddress } from "../shell/shell-paths";
+import { splitAddress, tabAt } from "../shell/tabs/navigation/addresses";
+import { cleanAppPath, withParam } from "../shell/tabs/navigation/location";
+import { AppRoute } from "./app-view";
+import { Person } from "./person";
+import { pageWait, shareOpen } from "../components/looks";
+import { useCloudSignIn } from "../account/identity/host-accounts";
+import { CLOUD_NAME } from "../lib/live-workers/model";
+import { resolvePath } from "../files/listing/cloud-tree";
+
+/** `path` with each segment decoded once; undefined when one isn't valid percent-encoding. */
+function decodedOnce(path: string): string | undefined {
+  try {
+    return path.split("/").map(decodeURIComponent).join("/");
+  } catch {
+    return undefined;
+  }
+}
+
+// A file's address: /<owner's handle>/<folders>/<name>[.<extension>].
+//
+// The host resolves it for the signed-in person: only someone the file is shared with (or its owner) gets an
+// answer; anyone else gets the same "nothing here" as for a path that names nothing. The file then opens like
+// a share link without a key (/a/<DID>/<id>?h=<build>): ShareOpen gets the app if this device lacks it, makes
+// the live file and opens it in a tab. The path is only an address: rename or move the file and it changes.
+// A handle alone is the person's page (person.tsx).
+export function PathOpen() {
+  const { pathname, search, hash } = useLocation();
+  const navigate = useNavigate();
+  const account = useAccount();
+  const { named, signInLabel } = useCloudSignIn();
+  const [error, setError] = useState<string | null>(null);
+  // An open cloud file's own address (src/shell/tabs/navigation/addresses.ts): its tab.
+  const tab = tabAt(pathname)?.id;
+  const address = !tab && isAddress(pathname);
+
+  // ShareOpen reads this public list next where the app isn't here: the browser has it by then.
+  useEffect(() => {
+    if (address) void committedMoves().catch(() => {});
+  }, [address]);
+  const { address: at, page } = splitAddress(pathname);
+  // The app's page, its query (but the shell's side) and hash: the file opens on it (ShareOpen).
+  const rest = withParam(search, "side", undefined);
+  const startPage = page || rest || hash ? cleanAppPath(`${page ?? "/"}${rest}${hash}`) : undefined;
+  // The file it was the last time starts meanwhile.
+  const again = useRef<ReturnType<typeof startAsLast>>(undefined);
+  useEffect(() => {
+    if (!address) return;
+    const start = (again.current = startAsLast(at, startPage));
+    return () => start.stop();
+  }, [address, at, startPage]);
+  useEffect(() => {
+    if (!address || account.status !== "signed-in") return;
+    let dead = false;
+    // An address encoded twice (the shell's own URLs were, for a while): the address it was meant to be.
+    const once = /%25[0-9a-f]{2}/i.test(at) ? decodedOnce(at) : undefined;
+    resolvePath(at)
+      .catch((e: unknown) => (once && e instanceof CloudError && e.code === "not-found" ? resolvePath(once) : Promise.reject(e)))
+      .then(
+        (f) => {
+          if (dead) return;
+          noteOpened(at, { did: f.app, actor: f.id });
+          again.current?.opens(f.id);
+          // The file is theirs to open, and every call to it goes with the app's token: asked for while the app is got.
+          void appToken(f.app).catch(() => {});
+          navigate(`/a/${encodeURIComponent(f.app)}/${encodeURIComponent(f.id)}${f.hash ? `?h=${f.hash}` : ""}`, { replace: true, state: { address: true, page: startPage, asked: { app: f.app, id: f.id, at: Date.now() } } });
+        },
+        (e: unknown) => {
+          if (dead) return;
+          again.current?.stop();
+          if (e instanceof CloudError && e.code === "not-found") noteOpened(at, undefined);
+          setError(e instanceof CloudError && e.code === "not-found" ? "Nothing is at this address, or it isn't shared with you." : e instanceof Error ? e.message : String(e));
+        },
+      );
+    return () => {
+      dead = true;
+    };
+  }, [address, account.status, at, startPage, navigate]);
+
+  if (tab) return <AppRoute tab={tab} />;
+  const person = handleAt(pathname);
+  if (person) return <Person handle={person} />;
+  // A wrong address: a page Alto doesn't have.
+  if (!address) return <NothingHere>Alto has no page at this address.</NothingHere>;
+  if (account.status === "signed-out") {
+    return (
+      <div className={shareOpen} role="alert">
+        <h2>Sign in to open this file</h2>
+        <p>{named && `It's on ${CLOUD_NAME}. `}Files open for the people they're shared with.</p>
+        <button type="button" onClick={() => signIn()}>
+          {signInLabel}
+        </button>
+      </div>
+    );
+  }
+  if (account.status === "unavailable" || error) {
+    return (
+      <div className={shareOpen} role="alert">
+        <h2>Can't open this file</h2>
+        <p>{error ?? (account.status === "unavailable" && account.unreachable ? "Alto can't reach the cloud right now. Try again in a moment." : "The Alto cloud is not available here.")}</p>
+      </div>
+    );
+  }
+  return (
+    <SkeletonWait label="Opening the file" className={pageWait} />
+  );
+}

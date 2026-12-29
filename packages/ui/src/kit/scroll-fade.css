@@ -1,0 +1,22 @@
+/* ScrollFade (scroll-fade.tsx): what scrolls fades out at an edge while there is more past it. */
+
+/* --before and --after are how much of an edge fades: nothing at the end of what scrolls. */
+.scroll-fade {
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--before, 0px), #000 calc(100% - var(--after, 0px)), transparent);
+}
+.scroll-fade.is-x {
+  min-width: 0;
+  overflow: auto hidden;
+  mask-image: linear-gradient(to right, transparent, #000 var(--before, 0px), #000 calc(100% - var(--after, 0px)), transparent);
+}
+.scroll-fade.is-x:dir(rtl) {
+  mask-image: linear-gradient(to left, transparent, #000 var(--before, 0px), #000 calc(100% - var(--after, 0px)), transparent);
+}
+.scroll-fade.is-x > div {
+  display: flex;
+  width: max-content;
+}

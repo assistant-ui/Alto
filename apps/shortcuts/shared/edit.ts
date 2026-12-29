@@ -1,0 +1,90 @@
+import { z } from "zod";
+import { MAX_SHORTCUTS, readShortcuts, shortcut, type Library, type Shortcut } from "./model.ts";
+
+const fields = shortcut.omit({ id: true }).partial();
+const edit = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("add"), shortcut }),
+  z.strictObject({ kind: z.literal("change"), id: shortcut.shape.id, before: fields, after: fields }),
+  z.strictObject({ kind: z.literal("remove"), before: shortcut }),
+  z.strictObject({ kind: z.literal("moveIn"), shortcuts: z.array(shortcut).max(MAX_SHORTCUTS) }),
+]);
+export type Edit = z.infer<typeof edit>;
+export type Commands = { edit(change: Edit): { rev: number } };
+
+// Zod may reorder object fields. Only the order of the steps and shortcuts matters.
+export function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && same(Reflect.get(a, key), Reflect.get(b, key)));
+}
+
+type Field = keyof Omit<Shortcut, "id">;
+
+/** Send only the fields being changed and what the editor saw in them. */
+export function change(s: Shortcut, values: Partial<Omit<Shortcut, "id">>): Edit {
+  const keys = (Object.keys(values) as Field[]).filter((key) => !same(s[key], values[key]));
+  const pick = (from: typeof values) => Object.fromEntries(keys.map((key) => [key, from[key]]).filter(([, value]) => value !== undefined));
+  return { kind: "change", id: s.id, before: pick(s), after: pick(values) };
+}
+
+/** Apply just the changed fields so typing in a note doesn't broadcast the whole library. */
+export function applyEdit(draft: Library, edit: Edit) {
+  switch (edit.kind) {
+    case "add":
+      if (!draft.shortcuts.some((s) => s.id === edit.shortcut.id)) draft.shortcuts.push(edit.shortcut);
+      break;
+    case "change": {
+      const item = draft.shortcuts.find((s) => s.id === edit.id);
+      if (item) Object.assign(item, edit.after);
+      break;
+    }
+    case "remove":
+      draft.shortcuts = draft.shortcuts.filter((s) => s.id !== edit.before.id);
+      break;
+    case "moveIn":
+      if (draft.rev === 0) draft.shortcuts = edit.shortcuts;
+      break;
+  }
+}
+
+/** Pages, agents and device files use the same conflict and size checks. */
+export function edited(library: Library, raw: Edit): Library {
+  const parsed = edit.safeParse(raw);
+  if (!parsed.success) throw new Error("Invalid shortcut edit. Check the fields and their lengths.");
+  const input = parsed.data;
+  const { rev, shortcuts } = library;
+  const conflict = new Error("This shortcut changed elsewhere. Check the latest version before editing it again.");
+
+  switch (input.kind) {
+    case "moveIn":
+      if (rev !== 0) throw conflict;
+      break;
+    case "add": {
+      const found = shortcuts.find((s) => s.id === input.shortcut.id);
+      if (found) {
+        if (same(found, input.shortcut)) return library;
+        throw conflict;
+      }
+      if (shortcuts.length >= MAX_SHORTCUTS) throw new Error("This file holds 50 shortcuts. Remove one before adding another.");
+      break;
+    }
+    case "remove": {
+      const found = shortcuts.find((s) => s.id === input.before.id);
+      if (!found) return library;
+      if (!same(found, input.before)) throw conflict;
+      break;
+    }
+    case "change": {
+      const found = shortcuts.find((s) => s.id === input.id);
+      if (!found) throw conflict;
+      const keys = Object.keys(input.after) as Field[];
+      if (keys.every((key) => same(found[key], input.after[key]))) return library;
+      if (keys.some((key) => !same(found[key], input.before[key]) && !same(found[key], input.after[key]))) throw conflict;
+      break;
+    }
+  }
+  const next = { rev, shortcuts: shortcuts.map((s) => ({ ...s })) };
+  applyEdit(next, input);
+  return { rev: rev + 1, shortcuts: readShortcuts(next.shortcuts) };
+}

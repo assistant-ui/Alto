@@ -1,0 +1,616 @@
+/* Kit's own parts: the page that shows things. The things are the kit's (alto-ui/kit.css). */
+@import "alto-ui/kit.css";
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+code {
+  font: 12px/18px var(--mono);
+}
+
+/* What scrolls under the bar fades out before it reaches the pills, so no words show between them. */
+.page {
+  height: 100%;
+  overflow-y: auto;
+  padding: 72px 16px 96px;
+  -webkit-mask-image: linear-gradient(transparent 16px, #000 60px);
+  mask-image: linear-gradient(transparent 16px, #000 60px);
+}
+/* The whole kit: its grid goes from edge to edge, on the ground, under the bar. */
+.page.is-kit {
+  padding: 56px 0 0;
+}
+.page.is-kit.is-only {
+  padding: 0;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.is-only > .grid {
+  border-top: 0;
+}
+.is-kit > .column {
+  padding: 16px 16px 96px;
+}
+.about.lead {
+  margin: 0;
+  padding: 16px;
+}
+.column {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 40px;
+  max-width: 720px;
+  margin: 0 auto;
+}
+.piece h2 {
+  font: 500 14px/20px var(--font);
+}
+.about {
+  margin-top: 2px;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+/* The app's icon: at the start of the bar, and before a piece's name. */
+.mark {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.kit-mark {
+  justify-content: center;
+  width: 32px;
+}
+/* The pages: a pill that gives way to the theme across from it, and scrolls. The open one is gray, as in a sidebar. */
+.bar-side:has(> .kit-pages) {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-right: 6px;
+}
+.kit-pages {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.kit-pages > .scroll-fade {
+  border-radius: 999px;
+}
+.kit-pages > .scroll-fade > div {
+  gap: 2px;
+}
+.kit-pages a:not(:hover, :focus-visible, [aria-current]) {
+  color: var(--ink-2);
+}
+.kit-pages [aria-current] {
+  background: var(--hover);
+}
+
+/*
+ * A page's parts as a grid: cells split by hairlines, each with its name at its top and what it shows in the rest of it.
+ * The cells of a row share its width, so a row is full however many it holds. The last one's line is cut off: the
+ * window's own edge is there.
+ */
+.grid {
+  display: flex;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+  clip-path: inset(0 1px 0 0);
+}
+/* For rows of words, which need more room than a piece does. */
+.grid.is-roomy {
+  --cell: 400px;
+}
+.cell {
+  display: flex;
+  flex: 1 1 var(--cell, 300px);
+  flex-direction: column;
+  min-width: 0;
+  min-height: 200px;
+  border: solid var(--line);
+  border-width: 0 1px 1px 0;
+}
+.cell.is-wide {
+  flex-basis: 100%;
+}
+/* About a hundred pieces, all live: one out of sight isn't laid out or drawn until it comes near. */
+.is-pieces > .cell {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 380px;
+}
+.cell-head,
+.cell > :is(h2, h3) {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  height: 44px;
+  padding: 0 8px 0 16px;
+  color: var(--ink-2);
+  font: inherit;
+}
+.cell-head > h2 {
+  min-width: 0;
+  overflow: hidden;
+  font: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* A name that opens its piece. */
+.cell-name {
+  max-width: 100%;
+  overflow: hidden;
+  font: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color 80ms ease-out;
+}
+.cell-name:is(:hover, :focus-visible) {
+  color: var(--ink);
+}
+/* A piece's tabs are always there. Its other buttons show while the pointer is on its cell or its
+   code is open, and always on a touch screen. */
+.cell-end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+.cell-end > .ib {
+  transition: opacity 120ms ease-out;
+}
+@media (hover: hover) {
+  .cell:not(:hover, :focus-within, .is-code) > .cell-head > .cell-end > .ib:not([data-open]) {
+    opacity: 0;
+  }
+}
+/* Each tab has a width of its own, so the one in bold moves nothing. */
+:is(.cell-end, .shown-head, .bar-side) > .seg {
+  flex: none;
+  grid-auto-columns: 68px;
+  width: auto;
+  margin-left: 4px;
+}
+:is(.cell-end, .shown-head, .bar-side) > .seg > button {
+  padding: 0;
+}
+/* It floats over the code, at its corner. */
+.views > .source-copy {
+  z-index: 1;
+  place-self: start end;
+  margin: 8px;
+}
+/* The piece and its code, one over the other: a tab changes which is seen, and nothing around them moves much. */
+.views {
+  position: relative;
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+}
+.stage[inert] {
+  visibility: hidden;
+}
+.views > * {
+  grid-area: 1 / 1;
+}
+.cell .stage {
+  background: none;
+}
+.cell .stage.is-layout {
+  border-top: 1px solid var(--line);
+}
+/* In a cell the code scrolls, in the room the piece had or a little more. */
+.cell.is-code > .views {
+  min-height: 316px;
+}
+.cell .source {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+}
+.cell .source pre {
+  max-height: none;
+}
+/* A piece's notes (pieces.ts), in their popover. A new line there is one here. */
+.note {
+  width: 260px;
+  max-width: 100%;
+  padding: 12px 14px;
+  white-space: pre-line;
+  text-wrap: pretty;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.cell > .about {
+  margin: 0;
+  padding: 0 16px 8px;
+}
+.cell > .rows {
+  padding: 0 6px 8px;
+}
+.cell > .tiles {
+  padding: 12px 16px 20px;
+}
+
+/* A piece in a file of its own: its tabs, over the thing itself or its code. */
+.shown {
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+.stage {
+  --under: var(--ground);
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  place-content: center;
+  align-items: center;
+  gap: 8px;
+  min-height: 144px;
+  padding: 32px 16px;
+  overflow: hidden;
+  background: var(--ground);
+}
+.stage.is-bar {
+  min-height: 160px;
+}
+.stage.is-layout {
+  align-content: stretch;
+  height: 400px;
+  padding: 0;
+}
+.stage.is-page {
+  min-height: 336px;
+}
+.shown-head {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  padding: 6px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-2);
+}
+
+/* More room, as it is what the page is. */
+.about + .shown {
+  margin-top: 12px;
+}
+:root:not([data-shown]) .column > section:only-child > .shown .stage:not(.is-layout) {
+  min-height: min(40vh, 320px);
+}
+/* Shown inside another page (main.tsx): the piece alone, over all of it. */
+:root[data-shown] :is(.page + .bar, .column > section > .about, .shown-head, .source, .source-copy) {
+  display: none;
+}
+:root[data-shown] .page {
+  padding: 0;
+  overflow: hidden;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+:root[data-shown] :is(.column, .column > section, .shown, .views, .stage) {
+  height: 100%;
+  max-width: none;
+  margin: 0;
+  border-radius: 0;
+}
+/* Whatever shows takes the window, the page and its skeleton alike. */
+#root > .skeleton-reveal {
+  height: 100%;
+  grid-template-rows: minmax(0, 1fr);
+}
+#root > .skeleton-reveal > * {
+  height: 100%;
+}
+.page .skeleton + .skeleton {
+  margin-top: 12px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 4px 4px 10px;
+  border-radius: 10px;
+}
+.row > code {
+  flex: 1;
+  min-width: 0;
+}
+.row-end {
+  padding-right: 6px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.row > .ib {
+  color: var(--ink-3);
+}
+.token {
+  display: block;
+  flex: none;
+  padding: 4px;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.token > span {
+  display: block;
+  width: 24px;
+  height: 16px;
+  border-radius: 4px;
+}
+/* Every bar in a slot as wide as the widest, so the words line up. */
+.gap {
+  flex: none;
+  width: 32px;
+}
+.gap > span {
+  display: block;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--navy);
+}
+.row:has(> .gap) {
+  gap: 12px;
+}
+.track {
+  flex: none;
+  width: 64px;
+  height: 16px;
+  margin-right: 4px;
+  border-radius: 999px;
+  background: var(--track);
+}
+.track > span {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--solid);
+  transition: translate var(--ease);
+}
+.is-motion:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.is-motion:is(:hover, :focus-visible) .track > span {
+  translate: 48px 0;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 20px 12px;
+}
+.tiles > li {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  text-align: center;
+}
+.tiles small {
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.tile {
+  width: 72px;
+  height: 56px;
+  margin-bottom: 8px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+
+/* A rule's cell: right beside wrong, under the rule. */
+.pairs > .cell {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-content: start;
+  gap: 0 12px;
+  padding: 0 16px 16px;
+}
+.pairs > .cell > h3 {
+  grid-column: 1 / -1;
+  padding: 0;
+}
+.pair {
+  min-width: 0;
+}
+.pair-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 112px;
+  padding: 0 12px;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+.pair > p {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.pair.is-no > p {
+  color: var(--danger);
+}
+.mock {
+  display: grid;
+  gap: 4px;
+  width: 136px;
+}
+.mock > b {
+  font-weight: 500;
+}
+.mock > span {
+  color: var(--ink-2);
+}
+.mock > span:is(.picked, [style]) {
+  padding: 5px 8px;
+  border-radius: 8px;
+}
+.mock > .picked {
+  background: var(--pick);
+  color: var(--ink);
+}
+.mock > .picked + span {
+  padding-left: 8px;
+}
+.mock.is-boxed,
+.mock.is-boxed > * {
+  padding: 6px 8px;
+  border: 1px solid var(--ink-4);
+  border-radius: 6px;
+}
+
+/* The icons: a field to find one, how many there are, then all of them in a grid of the page's hairlines. */
+.find-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 16px;
+}
+.field.find {
+  flex: 0 1 480px;
+  gap: 8px;
+  min-width: 0;
+  height: 44px;
+  padding: 0 16px;
+  border-radius: 999px;
+}
+.find > svg {
+  flex: none;
+  color: var(--ink-3);
+}
+.find-bar + .about {
+  margin: 12px 16px;
+}
+.icons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+  border-top: 1px solid var(--line);
+  clip-path: inset(0 1px 0 0);
+}
+.icons > li {
+  aspect-ratio: 1;
+  border: solid var(--line);
+  border-width: 0 1px 1px 0;
+}
+.icons button {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+}
+.icons button:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.icons-wait {
+  display: grid;
+  place-items: center;
+  height: 160px;
+}
+
+/* A page of the skill, for reading. */
+.doc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.doc {
+  margin-top: 12px;
+  font-size: 14px;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+.doc :is(p, ul, ol, pre, table) {
+  margin: 0 0 12px;
+}
+.doc :is(h2, h3) {
+  margin: 32px 0 8px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.doc :is(strong, th) {
+  font-weight: 500;
+}
+.doc ul {
+  padding-left: 18px;
+  list-style: disc;
+}
+.doc li {
+  margin-bottom: 4px;
+}
+.doc li:has(> input) {
+  margin-left: -18px;
+  list-style: none;
+}
+.doc li > input {
+  margin-right: 6px;
+}
+.doc a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.doc :not(pre) > code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--track);
+}
+.doc table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 18px;
+}
+.doc :is(th, td) {
+  padding: 8px 12px 8px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+@media (max-width: 720px) {
+  .row > code + .row-end {
+    display: none;
+  }
+  .doc :is(th, td):first-child {
+    min-width: 128px;
+  }
+  /* A sample of type keeps the row, its size goes under it. */
+  .row.is-type {
+    flex-wrap: wrap;
+    row-gap: 0;
+    padding-block: 6px;
+  }
+  .row.is-type > .row-end {
+    flex-basis: 100%;
+    padding-right: 0;
+    font-size: 12px;
+    line-height: 16px;
+  }
+  /* On a phone the sides are sheets, so the main part needs less room. */
+  .stage.is-layout {
+    height: 280px;
+  }
+}
+
+.highlight {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  font-size: 15px;
+  line-height: 24px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.highlight mark {
+  background: var(--select);
+  color: inherit;
+}
+.highlight > .row-end {
+  font-size: 12px;
+  line-height: 16px;
+}

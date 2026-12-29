@@ -1,0 +1,50 @@
+/* A button that stays pressed. */
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: none;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  color: var(--ink-2);
+}
+.toggle.is-icon {
+  width: 32px;
+  padding: 0;
+}
+.toggle:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.toggle[data-pressed] {
+  color: var(--ink);
+}
+.toggle[data-pressed]:not(.is-filling) {
+  background: var(--press);
+}
+.toggle:disabled {
+  opacity: 0.5;
+}
+.toggle > [data-slot="toggle-icon"] {
+  display: inline-flex;
+  transition: scale 150ms var(--ease);
+}
+.toggle.is-filling:active > [data-slot="toggle-icon"] {
+  scale: 0.86;
+}
+.toggle.is-filling[data-pressed] path {
+  fill: currentColor;
+}
+.toggle.is-popping.is-filling[data-pressed] svg {
+  animation: like-pop 400ms cubic-bezier(0.34, 1.36, 0.64, 1);
+}
+.toggle-group {
+  display: inline-flex;
+  gap: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .toggle svg {
+    animation: none !important;
+  }
+}

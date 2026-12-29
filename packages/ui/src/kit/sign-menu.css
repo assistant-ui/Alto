@@ -1,0 +1,150 @@
+/* The menu of a field that keeps the focus (sign-menu.tsx), after Base's DocSlashMenu, in its sizes: sections under their names with a hairline between two, and
+   in each row its icon, its name, and at the row's end a few words on what it is. */
+.menu.floats.slash {
+  width: 320px;
+  max-width: calc(100vw - 16px);
+  max-height: 352px;
+  overflow: hidden;
+  padding: 4px;
+  font-size: 13px;
+  line-height: 18px;
+}
+/* With tabs: a row of them, which stays while what is under it scrolls. */
+.menu.floats.slash.is-tagging {
+  width: 360px;
+  max-height: 400px;
+  padding: 6px;
+}
+.slash-tabs {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 4px 4px 8px;
+}
+.slash-tabs button {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 13px;
+  color: var(--ink-3);
+}
+.slash-tabs button:hover {
+  color: var(--ink);
+}
+.slash-tabs button[aria-selected="true"] {
+  background: var(--hover);
+  color: var(--ink);
+}
+.slash-note {
+  margin: 0;
+  padding: 7px 8px;
+  color: var(--ink-3);
+}
+.slash-group {
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: 28px;
+  padding: 0 8px;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 16px;
+}
+.slash-line {
+  flex: none;
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--line);
+}
+.slash-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: 12px;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.slash-item[aria-selected="true"] {
+  background: var(--hover);
+}
+.slash-item > svg {
+  flex: none;
+  color: var(--ink-2);
+}
+.slash-item > span {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.is-tagging .slash-item > span:not(.slash-face) {
+  flex: 0 1 auto;
+}
+.slash-item > .slash-face {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+}
+.slash-face > img {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+}
+.slash-item > small {
+  min-width: 0;
+  margin-left: auto;
+  padding-left: 12px;
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* In a menu with no tabs they stand beside its name, and what to type is at its end. */
+.slash:not(.is-tagging) .slash-item > small {
+  margin-left: 0;
+  padding-left: 0;
+}
+.slash-item > kbd {
+  margin-left: auto;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--ink-3);
+  font: 400 11px/18px var(--mono);
+}
+.slash-item[aria-selected="true"] > kbd {
+  background: var(--press);
+}
+
+/* What floats over the page, placed from where the caret is. */
+.floats {
+  position: fixed;
+  z-index: 20;
+  animation: floats-in 150ms var(--ease);
+}
+@keyframes floats-in {
+  from {
+    opacity: 0;
+    scale: 0.97;
+  }
+}
+/* Around each, while it shows and for the moment it takes to go (Float). */
+.float {
+  display: contents;
+}
+.float[data-leaving] > * {
+  opacity: 0;
+  scale: 0.97;
+  animation: none;
+  pointer-events: none;
+  transition:
+    opacity 80ms ease-out,
+    scale 80ms var(--ease);
+}

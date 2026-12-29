@@ -1,12 +1,12 @@
-// Light or dark: the one style hint a shell (appOS's dashboard, or a site
-// embedding an app with @assistant-ui/appos-host) passes to the apps it frames.
+// Light or dark: the one style hint a shell (Alto's dashboard, or a site
+// embedding an app with @alto-os/shell) passes to the apps it frames.
 //
 // One channel: CSS `color-scheme` on the iframe element, set by the shell
 // for each frame. The browser makes it the framed document's
 // `prefers-color-scheme` (WebKit, and Chrome from 159), from its first paint
 // and live as it changes. Apps style with plain `@media
 // (prefers-color-scheme: dark)` or `light-dark()`, and read it with
-// matchMedia; nothing of appOS's runs for it in the app's page.
+// matchMedia; nothing of Alto's runs for it in the app's page.
 
 export type ColorScheme = "light" | "dark";
 /** What a shell asks for: a scheme, or "system" to follow its own page. */

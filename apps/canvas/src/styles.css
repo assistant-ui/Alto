@@ -1,0 +1,573 @@
+/* The look is the kit's (alto-ui/kit.css, .claude/skills/alto-app/design.md). Below is only Canvas' own: the board,
+   what is on it, and the few controls the kit has no piece for (a swatch, a handle). */
+@import "alto-ui/kit.css";
+
+/* The board's inks: what people draw and fill with, the one color on the page that is their own. Each is --c, its soft
+   sheet --s, and --on, the ink that reads over it. Each has a dark value of its own, not the light one dimmed. `ink`
+   is the page's: dark on a light board, light on a dark one. --serif is for people's words, never a control's. */
+:root {
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --c-ink: var(--ink);
+  --c-gray: #8d8d8d;
+  --c-red: #e5484d;
+  --c-orange: #f76b15;
+  --c-yellow: #f2b100;
+  --c-green: #30a46c;
+  --c-teal: #12a594;
+  --c-blue: #0090ff;
+  --c-purple: #8e4ec6;
+  --c-pink: #e93d82;
+  --s-ink: #d9d9d9;
+  --s-gray: #ebebeb;
+  --s-red: #fbd5d5;
+  --s-orange: #ffdcc3;
+  --s-yellow: #fdf0a6;
+  --s-green: #cfeccf;
+  --s-teal: #c7ebe5;
+  --s-blue: #cde2fb;
+  --s-purple: #e0d7fb;
+  --s-pink: #fbd3df;
+  --on-ink: var(--ground);
+  --on-gray: #ffffff;
+  --on-red: #ffffff;
+  --on-orange: #ffffff;
+  --on-yellow: #2b2100;
+  --on-green: #ffffff;
+  --on-teal: #ffffff;
+  --on-blue: #ffffff;
+  --on-purple: #ffffff;
+  --on-pink: #ffffff;
+  /* The ground's dots and rules. */
+  --mark: #00000024;
+  --rule: #0000000f;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --c-gray: #9a9a9a;
+    --c-red: #f2555a;
+    --c-orange: #ff8b3e;
+    --c-yellow: #ffd60a;
+    --c-green: #46c17f;
+    --c-teal: #2cc5b0;
+    --c-blue: #3b9eff;
+    --c-purple: #b279e8;
+    --c-pink: #f76a9f;
+    --s-ink: #4a4a4a;
+    --s-gray: #3a3a3a;
+    --s-red: #5c2a2c;
+    --s-orange: #5c3a1e;
+    --s-yellow: #5a4f14;
+    --s-green: #23492b;
+    --s-teal: #1b4a44;
+    --s-blue: #1e3f60;
+    --s-purple: #3c3066;
+    --s-pink: #5c2a3a;
+    --on-gray: #171717;
+    --on-red: #171717;
+    --on-orange: #171717;
+    --on-yellow: #171717;
+    --on-green: #171717;
+    --on-teal: #171717;
+    --on-blue: #171717;
+    --on-purple: #171717;
+    --on-pink: #171717;
+    --mark: #ffffff2e;
+    --rule: #ffffff12;
+  }
+}
+
+/* The board: the whole window, under everything else. Its ground's pattern is placed and sized by board.tsx, so it
+   pans and zooms with what is on it. */
+.cv {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  outline: none;
+  background-color: var(--ground);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.cv[data-bg="dots"] {
+  background-image: radial-gradient(circle at 1px 1px, var(--mark) 1px, transparent 1.5px);
+}
+.cv[data-bg="grid"] {
+  background-image: linear-gradient(to right, var(--rule) 1px, transparent 1px), linear-gradient(to bottom, var(--rule) 1px, transparent 1px);
+}
+.cv[data-bg="lines"] {
+  background-image: linear-gradient(to bottom, var(--rule) 1px, transparent 1px);
+}
+.cv[data-pointer="hand"] {
+  cursor: grab;
+}
+.cv[data-pointer="hand"][data-held] {
+  cursor: grabbing;
+}
+.cv:is([data-pointer="cross"], [data-pointer="eraser"]) {
+  cursor: crosshair;
+}
+/* With none on it, what goes here; the board under it still takes every press. */
+.cv-blank {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* The world: every item, each where it is, under one transform that pans and zooms them all. */
+.cv-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+}
+.cv-item {
+  position: absolute;
+}
+.cv-item[data-faint] {
+  opacity: 0.25;
+}
+.cv-svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  overflow: visible;
+}
+/* A shape, a stroke and a line are pressed where they are drawn, not anywhere in their box: a shape on its outline
+   and all inside it, the other two along a path wider than they are. */
+.cv-item:is([data-kind="shape"], [data-kind="pen"], [data-kind="line"]) {
+  pointer-events: none;
+}
+.cv-item[data-kind="shape"] path {
+  pointer-events: all;
+}
+.cv-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-linecap: round;
+  pointer-events: stroke;
+}
+
+/* An item's words: as they were typed, wrapped at its width. While they are written they are the caret's. */
+.cv-words {
+  position: relative;
+  width: 100%;
+  min-height: 1.4em;
+  outline: none;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cv-item[data-editing] > .cv-words {
+  cursor: text;
+  pointer-events: auto;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.cv-item[data-kind="shape"] {
+  display: grid;
+  place-items: center;
+}
+.cv-item[data-kind="shape"] > .cv-words {
+  padding: 8px 12px;
+}
+/* A sticky note: a sheet of its paper, 16px of margin around its words (items.tsx measures them with it). */
+.cv-item[data-kind="note"] {
+  padding: 16px;
+  border-radius: 12px;
+  box-shadow: var(--shadow-card);
+}
+/* Text: 4px over and under its words (items.tsx). */
+.cv-item[data-kind="text"] {
+  padding: 4px 6px;
+}
+.cv-item[data-kind="image"] > .skeleton-reveal,
+.cv-item[data-kind="image"] .skeleton-reveal-now {
+  width: 100%;
+  height: 100%;
+}
+.cv-item[data-kind="image"] img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 4px;
+}
+.cv-missing {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--hover);
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 16px;
+  text-align: center;
+}
+
+/* Over the board, in the window's own pixels (overlay.tsx): what is picked has a navy line, as thick on the screen
+   whatever the zoom, and a handle at each corner. */
+.cv-over {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.cv-sel {
+  position: absolute;
+  border: 1.5px solid var(--navy);
+}
+.cv-sel.is-part {
+  border-width: 1px;
+  opacity: 0.5;
+}
+.cv-sel.is-locked {
+  border-style: dashed;
+}
+/* What a line's end would be joined to. */
+.cv-sel.is-join {
+  border-width: 2px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--navy) 8%, transparent);
+}
+.cv-handle {
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  translate: -50% -50%;
+  pointer-events: auto;
+}
+.cv-handle::after {
+  content: "";
+  position: absolute;
+  inset: 6.5px;
+  border: 1.5px solid var(--navy);
+  border-radius: 999px;
+  background: var(--surface);
+}
+.cv-handle:is([data-handle="nw"], [data-handle="n"], [data-handle="ne"]) {
+  top: 0;
+}
+.cv-handle:is([data-handle="sw"], [data-handle="s"], [data-handle="se"]) {
+  top: 100%;
+}
+.cv-handle:is([data-handle="w"], [data-handle="e"]) {
+  top: 50%;
+}
+.cv-handle:is([data-handle="nw"], [data-handle="w"], [data-handle="sw"]) {
+  left: 0;
+}
+.cv-handle:is([data-handle="ne"], [data-handle="e"], [data-handle="se"]) {
+  left: 100%;
+}
+.cv-handle:is([data-handle="n"], [data-handle="s"]) {
+  left: 50%;
+}
+.cv-handle:is([data-handle="nw"], [data-handle="se"]) {
+  cursor: nwse-resize;
+}
+.cv-handle:is([data-handle="ne"], [data-handle="sw"]) {
+  cursor: nesw-resize;
+}
+.cv-handle:is([data-handle="n"], [data-handle="s"]) {
+  cursor: ns-resize;
+}
+.cv-handle:is([data-handle="w"], [data-handle="e"]) {
+  cursor: ew-resize;
+}
+.cv-handle:is([data-handle="a"], [data-handle="b"]) {
+  cursor: move;
+}
+/* A side is in hand along all of it, between its corners, and shows nothing. */
+.cv-side::after {
+  display: none;
+}
+.cv-side:is([data-handle="n"], [data-handle="s"]) {
+  width: calc(100% - 22px);
+  height: 12px;
+}
+.cv-side:is([data-handle="w"], [data-handle="e"]) {
+  width: 12px;
+  height: calc(100% - 22px);
+}
+/* The handle that turns it: under its middle, clear of what is over the selection. */
+.cv-rotate {
+  top: calc(100% + 26px);
+  left: 50%;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--shadow-pill);
+  color: var(--ink-2);
+  cursor: grab;
+}
+.cv-rotate::after {
+  display: none;
+}
+.cv-band {
+  position: absolute;
+  border: 1px solid var(--navy);
+  background: color-mix(in srgb, var(--navy) 10%, transparent);
+}
+.cv-guide {
+  position: absolute;
+  background: var(--navy);
+}
+
+/* The tools: one pill at the foot of the board, in the middle. */
+.cv-tools {
+  position: absolute;
+  right: 0;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  left: 0;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.cv-tools > * {
+  pointer-events: auto;
+}
+/* What is over the selection (style-bar.tsx): it comes in as a popup does. On a phone it sits over the tools, and
+   scrolls sideways when it has more than fits. */
+.cv-style {
+  position: absolute;
+  animation: cv-in 150ms var(--ease);
+}
+@keyframes cv-in {
+  from {
+    opacity: 0;
+  }
+}
+.cv-style.is-narrow {
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 40px);
+  left: 50%;
+  max-width: calc(100vw - 16px);
+  overflow-x: auto;
+  translate: -50% 0;
+  scrollbar-width: none;
+}
+/* The zoom, as a number that changes: it keeps its width. */
+.cv-zoom {
+  justify-content: center;
+  min-width: 52px;
+  padding: 0 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A color as a dot in a button: what is filled with, or as a ring what is drawn with. With none, a stroke across. */
+.cv-dot > span {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.cv-dot.is-ring > span {
+  border: 3px solid currentColor;
+  box-shadow: none;
+}
+[data-none] {
+  background: linear-gradient(to top right, transparent calc(50% - 0.75px), var(--ink-3) calc(50% - 0.75px), var(--ink-3) calc(50% + 0.75px), transparent calc(50% + 0.75px));
+}
+.cv-dot.is-ring > [data-none] {
+  border: 0;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+
+/* What a popup of looks holds: its parts 12px apart. */
+.cv-pop {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  width: 262px;
+  padding: 12px;
+}
+.cv-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+/* Two switches side by side in a popup: a pill's spacing with none of its surface. */
+.cv-flat {
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+/* Colors to choose from: eleven to a row, so an ink is under its soft sheet. The one in use has a navy ring. */
+.cv-swatches {
+  display: grid;
+  grid-template-columns: repeat(11, 18px);
+  gap: 4px;
+}
+.cv-swatches > button {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+}
+.cv-swatches > button > span {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  transition: scale 80ms var(--ease);
+}
+.cv-swatches > button:is(:hover, :focus-visible) > span {
+  scale: 1.14;
+}
+.cv-swatches > button[aria-checked="true"] > span {
+  outline: 1.5px solid var(--navy);
+  outline-offset: 1.5px;
+}
+/* A finger needs more to press: six to a row. */
+@media (pointer: coarse) {
+  .cv-swatches {
+    grid-template-columns: repeat(6, 32px);
+    gap: 8px;
+    justify-content: space-between;
+  }
+  .cv-swatches > button,
+  .cv-swatches > button > span {
+    width: 32px;
+    height: 32px;
+  }
+}
+
+/* Before the board is here: its shape, in the middle. */
+.cv-opening {
+  display: grid;
+  place-content: center;
+  height: 100%;
+}
+.cv-opening-items {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  gap: 32px;
+}
+.cv-opening-items > :last-child {
+  grid-column: 1 / -1;
+}
+/* With no tool that draws in hand, the dot that opens its look waits. */
+.cv-dot[aria-disabled="true"] > span,
+.cv-dot:disabled > span {
+  opacity: 0.3;
+}
+
+/* Shown inside another page (main.tsx): the board alone. Its bars, its tools and what an empty board says to do are for
+   the board opened in its own tab. */
+:root[data-shown] :is(.bar, .cv-tools, .cv-blank) {
+  display: none;
+}
+
+.cv-gen {
+  display: grid;
+  gap: 10px;
+}
+.cv-gen-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cv-gen-chip {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-family: var(--font);
+  font-size: 12px;
+  line-height: 16px;
+  cursor: pointer;
+  transition: background-color 80ms var(--ease), color 80ms var(--ease);
+}
+.cv-gen-chip:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.cv-gen-chip:focus-visible {
+  background: var(--hover);
+  color: var(--ink);
+  outline: 1.5px solid var(--navy);
+  outline-offset: 1px;
+}
+/* Live peer presence: colored selection frame, name tag, smooth cursor, and bar dots. */
+.cv-peer-sel {
+  position: absolute;
+  box-sizing: border-box;
+  outline: 2px solid var(--peer);
+  outline-offset: 2px;
+  border-radius: 5px;
+  pointer-events: none;
+  transform-origin: center;
+}
+.cv-peer-sel > .cv-peer-tag {
+  position: absolute;
+  left: -4px;
+  bottom: calc(100% + 6px);
+}
+.cv-peer-cursor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: flex-start;
+  pointer-events: none;
+  will-change: transform;
+}
+.cv-peer-cursor > svg {
+  flex: none;
+  margin-left: -2px;
+  margin-top: -1px;
+}
+.cv-peer-cursor > .cv-peer-tag {
+  margin-top: 12px;
+  margin-left: 2px;
+}
+.cv-peer-tag {
+  display: inline-block;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--peer);
+  color: #fff;
+  font-family: var(--font);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 14px;
+}
+.cv-peer-tag.is-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 240px;
+  padding-left: 5px;
+}
+.cv-peer-tag.is-agent > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cv-peer-tag.is-agent > :is(svg, small) {
+  flex: none;
+  font-size: inherit;
+}
+.cv-peers-dots {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 4px;
+}
+.cv-peer-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  box-shadow: 0 0 0 1.5px var(--surface);
+}
+.cv-peer-dot + .cv-peer-dot {
+  margin-left: -3px;
+}

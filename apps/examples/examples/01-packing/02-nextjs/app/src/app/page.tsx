@@ -1,14 +1,15 @@
-import { Greeting } from "./greeting";
+"use client";
 
-// Prerendered at build time: a file in the bundle.
+import { useState } from "react";
+
 export default function Page() {
+  const [count, setCount] = useState(0);
   return (
-    <main className="mx-auto flex max-w-xl flex-col gap-4 px-5 py-6">
-      <h1 className="text-xl font-semibold">A Next.js app</h1>
-      <p className="text-neutral-500 dark:text-neutral-400">
-        An unchanged Next.js app, built into an appOS app. This page was prerendered; the button calls a route handler.
-      </p>
-      <Greeting />
+    <main>
+      <h1>Hello</h1>
+      <button onClick={() => setCount((c) => c + 1)}>
+        Clicked {count} {count === 1 ? "time" : "times"}
+      </button>
     </main>
   );
 }

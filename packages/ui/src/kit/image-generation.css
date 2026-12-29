@@ -1,0 +1,91 @@
+/* A picture that is being made. */
+.image-made {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  width: 100%;
+  margin: 0;
+}
+.image-made > div {
+  position: relative;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--track);
+}
+.image-made[aria-busy="true"] > div::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 35%, var(--surface) 50%, transparent 65%) 120% 0 / 250% 100%;
+  animation: image-light 2.2s ease-in-out infinite;
+}
+@keyframes image-light {
+  to {
+    background-position: -40% 0;
+  }
+}
+.image-made img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  animation: image-focus 900ms var(--ease);
+}
+@keyframes image-focus {
+  from {
+    opacity: 0;
+    scale: 1.04;
+    filter: blur(20px);
+  }
+}
+.image-made small {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--glass);
+  color: var(--ink-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+}
+.image-made [data-slot="progress"] {
+  position: absolute;
+  inset: auto 12px 12px;
+}
+.image-made [data-slot="progress-track"] {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--press);
+}
+.image-made [data-slot="progress-indicator"] {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ink);
+  transition: width 400ms var(--ease);
+}
+.image-made figcaption {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding-left: 4px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.image-made figcaption > span:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  .image-made > div::before,
+  .image-made img {
+    animation: none !important;
+  }
+}

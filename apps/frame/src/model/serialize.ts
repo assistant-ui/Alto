@@ -12,12 +12,17 @@ const stroke = z.object({ color, opacity: unit, width: size });
 const vec = z.object({ x: finite, y: finite });
 // newId()'s ids only: nodes are keys of a plain object, where an id like "__proto__" would replace its prototype.
 const nodeId = z.string().regex(/^[0-9a-z]{16}$/);
+// Caps far past anything drawn by hand, so one node stays small. The file's total is the backend's (host.ts MAX_SIZE).
+export const MAX_TEXT = 100_000;
+const MAX_POINTS = 10_000;
+const MAX_PAINTS = 100;
+const MAX_LABEL = 1000;
 
 const base = {
   id: nodeId,
   parentId: nodeId.nullable(),
-  index: z.string().min(1),
-  name: z.string(),
+  index: z.string().min(1).max(MAX_LABEL),
+  name: z.string().max(MAX_LABEL),
   x: finite,
   y: finite,
   width: size,
@@ -27,7 +32,7 @@ const base = {
   visible: z.boolean(),
   locked: z.boolean(),
 };
-const painted = { ...base, fills: z.array(fill), strokes: z.array(stroke) };
+const painted = { ...base, fills: z.array(fill).max(MAX_PAINTS), strokes: z.array(stroke).max(MAX_PAINTS) };
 
 const frameProps = {
   cornerRadius: size,
@@ -36,9 +41,9 @@ const frameProps = {
   layoutPadding: size,
   clipsContent: z.boolean(),
 };
-const pathProps = { points: z.array(z.object({ x: finite, y: finite, in: vec.optional(), out: vec.optional() })), closed: z.boolean() };
+const pathProps = { points: z.array(z.object({ x: finite, y: finite, in: vec.optional(), out: vec.optional() })).max(MAX_POINTS), closed: z.boolean() };
 const textProps = {
-  content: z.string(),
+  content: z.string().max(MAX_TEXT),
   fontFamily: z.enum(["sans", "serif", "mono"]),
   fontSize: z.number().positive(),
   fontWeight: z.number().int().min(100).max(900),
@@ -62,9 +67,9 @@ const nodeSchema = z.discriminatedUnion("type", [
 const propsSchema = z.strictObject({ ...painted, ...frameProps, ...pathProps, ...textProps }).omit({ id: true }).partial();
 
 const opSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("create"), node: nodeSchema }),
-  z.object({ type: z.literal("delete"), id: nodeId }),
-  z.object({ type: z.literal("set"), id: nodeId, props: propsSchema }),
+  z.object({ type: z.literal("create"), node: nodeSchema, was: z.string().max(MAX_TEXT).optional(), keep: z.literal(true).optional() }),
+  z.object({ type: z.literal("delete"), id: nodeId, saw: z.string().max(100).optional(), was: z.string().max(MAX_TEXT).optional() }),
+  z.object({ type: z.literal("set"), id: nodeId, props: propsSchema, was: z.string().max(MAX_TEXT).optional() }),
 ]);
 
 const viewportSchema = z.object({ x: finite, y: finite, zoom: z.number().positive() });
@@ -96,17 +101,18 @@ function isValidIndex(key: string): boolean {
 
 /** Structural problems zod can't see: ids, parents and order keys. Answers the first, or undefined for a sound tree. */
 export function treeError(nodes: Record<string, SceneNode>): string | undefined {
-  for (const [key, node] of Object.entries(nodes)) {
+  const entries = Object.entries(nodes);
+  for (const [key, node] of entries) {
     if (node.id !== key) return `node ${key} has id ${node.id}`;
     if (!isValidIndex(node.index)) return `node ${key} has an invalid order key`;
     if (node.parentId === null) continue;
     const parent = nodes[node.parentId];
     if (!parent) return `node ${key} points to a missing parent`;
     if (parent.type !== "frame" && parent.type !== "group") return `node ${key} is inside a ${parent.type}`;
-    const seen = new Set([key]);
+    // A sound tree has fewer ancestors than nodes: a walk longer than that, or back to the node, runs in a loop.
+    let depth = 0;
     for (let p: SceneNode | undefined = parent; p; p = p.parentId === null ? undefined : nodes[p.parentId]) {
-      if (seen.has(p.id)) return `node ${key} is inside itself`;
-      seen.add(p.id);
+      if (p.id === key || ++depth > entries.length) return `node ${key} is inside itself`;
     }
   }
   return undefined;

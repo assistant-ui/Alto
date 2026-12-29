@@ -1,0 +1,295 @@
+// cloudTransport's WebSocket, under Statewire's HTTP transport (statewire.ts): the fetch it hands StatewireHttp answers
+// the stream and its frames from a socket to the file's /sw/ws where the file's host takes one, and over HTTP where it
+// doesn't. What the page shows and keeps (refusals and their grace, commands sent again under their own numbers) is so
+// one code, StatewireHttp's, on both.
+//
+// Which one: a socket first, unless this host carries none (backend.connect says "unsupported"). One that is refused or
+// doesn't open in OPEN_MS says nothing of why (a browser tells a page no status), so the same attach goes over HTTP at
+// once: it is let in there, or its answer says why not, with the SDK's sheets. One failure says little (a slow start, a
+// host restarting), so a page on HTTP tries a socket beside its stream, first after RETRY_MS[0], then ever less often,
+// and moves to it once one is answered: a host or a network that takes none, or lets nothing through, costs it a dial
+// now and then. A person whose access changed (4403), or who was refused, is asked for over HTTP until it answers, since
+// only its answer says their role now (alto.onAccess).
+import { backend, CloudError, type LiveWorker } from "./index.ts";
+
+/** How long a socket may take to open before its attach goes over HTTP: half of what Statewire gives a dial. */
+const OPEN_MS = 3_000;
+/** How long a page stays on HTTP before it tries a socket again, by how many failed in a row. */
+const RETRY_MS = [5_000, 40_000, 150_000, 600_000];
+/** Quiet this long, the socket is pinged; a host that hibernates or runs no timers answers it. */
+const PING_MS = 10_000;
+/** A ping unanswered this long: the socket is dropped, and Statewire dials again. */
+const PONG_MS = 20_000;
+/** A visible page's timer this late means the device slept, and what the socket holds may be from before. */
+const SLEPT_MS = 5_000;
+/** The platform's close when the person's access to the file changed (workers/cloud/runtime.ts __altoCloseUser). */
+const ACCESS_CHANGED = 4403;
+
+const SUBPROTOCOL = "statewire.v1";
+const LEASE = "Statewire-Lease";
+const CLIENT_ID = "Statewire-Client-Id";
+/** The attach's headers that are HTTP's own; the rest go in the socket's first frame. */
+const HTTP_ONLY = new Set(["content-type", "accept", CLIENT_ID.toLowerCase()]);
+
+/** What this page found of a file's host. */
+interface Door {
+  /** The host carries no sockets: HTTP for as long as the page lives. */
+  http: boolean;
+  /** An attach on a socket that had opened got no answer: none goes over one until a socket beside the stream was answered. */
+  silent: boolean;
+  /** The person's access is to be read, which only an answer over HTTP says: no socket until one came. */
+  access: boolean;
+  /** Sockets that failed in a row. */
+  failed: number;
+  /** No socket before this time (epoch ms). */
+  retryAt: number;
+}
+const doors = new Map<string, Door>();
+/** The open sockets, by the lease their stream answered with. */
+const open = new Map<string, WebSocket>();
+
+type Send = (sub: string, init: RequestInit) => Promise<Response>;
+
+/** A refusal the SDK made before anything went out (no host to ask, the host wants the person first), as a stream's answer: its own words, and the stream keeps trying. */
+const refusedHere = (e: CloudError) => Response.json({ fin: { reason: "reconnect", message: e.message, code: e.code } }, { status: 503 });
+
+/** A socket failed: HTTP for now. */
+function later(door: Door) {
+  door.retryAt = Date.now() + RETRY_MS[Math.min(door.failed, RETRY_MS.length - 1)]!;
+  door.failed++;
+}
+
+/** StatewireHttp's fetch for `liveWorker`, `sub` under it: "/sw/stream" or "/sw/frames". */
+export function statewireFetch(liveWorker: LiveWorker): Send {
+  let door = doors.get(liveWorker.path);
+  if (!door) doors.set(liveWorker.path, (door = { http: false, silent: false, access: false, failed: 0, retryAt: 0 }));
+  const at = door;
+  return async (sub, init) => {
+    if (!sub.startsWith("/sw/stream")) {
+      const lease = new Headers(init.headers).get(LEASE) ?? "";
+      return lease.startsWith("socket-") ? sendFrame(lease, init) : liveWorker.fetch(sub, init);
+    }
+    try {
+      if (!at.http && !at.silent && !at.access && Date.now() >= at.retryAt) {
+        const answer = await attach(liveWorker, at, init);
+        if (answer) return answer;
+        // Aborted meanwhile: Statewire dials again.
+        init.signal?.throwIfAborted();
+      }
+      const res = await liveWorker.fetch(sub, init);
+      // Let in, the answer said their role. Refused, the next one over HTTP says when they are let in again.
+      if (res.ok) at.access = false;
+      else if (res.status === 401 || res.status === 403) at.access = true;
+      return res.ok && res.body && !at.http ? untilSocket(liveWorker, at, res) : res;
+    } catch (e) {
+      // Statewire reads anything a fetch throws as "network". A stream the SDK refused is no network trouble.
+      if (!(e instanceof CloudError)) throw e;
+      return refusedHere(e);
+    }
+  };
+}
+
+/** One frame over its stream's socket; what the host says to it (a refusal, a result) comes on the stream. */
+function sendFrame(lease: string, init: RequestInit): Response {
+  const ws = open.get(lease);
+  // As the host answers a frame of a stream that ended: Statewire attaches again and sends it there.
+  if (ws?.readyState !== 1) return Response.json({ error: "stale-lease" }, { status: 423 });
+  ws.send(init.body as string);
+  return Response.json({});
+}
+
+/** A socket to the file's Statewire host, not open yet; undefined on a host that carries none. */
+async function dial(liveWorker: LiveWorker, door: Door, client: string): Promise<WebSocket | undefined> {
+  try {
+    return await backend.connect(`${liveWorker.path}/sw/ws?client=${encodeURIComponent(client)}`, [SUBPROTOCOL]);
+  } catch (e) {
+    if (!(e instanceof CloudError && e.code === "unsupported")) throw e;
+    door.http = true;
+    return undefined;
+  }
+}
+
+/**
+ * The attach over a socket, answered as the event stream StatewireHttp reads. Undefined when it is to go over HTTP: no
+ * socket opened, or the host refused the person on it. Nothing of the attach ran then, so none of its commands runs
+ * twice. Once the frame is out and the socket ends unanswered, it throws: Statewire sends what it holds by its rules.
+ */
+async function attach(liveWorker: LiveWorker, door: Door, init: RequestInit): Promise<Response | undefined> {
+  const headers = new Headers(init.headers);
+  const { signal } = init;
+  // Thrown on: the host wants the person first, or there is none to ask. HTTP would only ask them the same again.
+  const ws = await dial(liveWorker, door, headers.get(CLIENT_ID) ?? "");
+  if (!ws) return undefined;
+  const drop = () => ws.close();
+  if (signal?.aborted) return drop(), undefined;
+  signal?.addEventListener("abort", drop, { once: true });
+
+  if (!(await opens(ws, signal))) {
+    drop();
+    // Cancelled by Statewire (the page left, or dials anew): no word on the host.
+    if (!signal?.aborted) later(door);
+    return undefined;
+  }
+  const own = Object.fromEntries([...headers].filter(([k]) => !HTTP_ONLY.has(k)));
+  ws.send(JSON.stringify({ headers: own, ...(init.body ? (JSON.parse(init.body as string) as object) : {}) }));
+
+  const sentAt = Date.now();
+  const first = await new Promise<string | undefined>((answer) => {
+    ws.onmessage = (e) => e.data !== "{}" && answer(typeof e.data === "string" ? e.data : undefined);
+    ws.onclose = (e) => {
+      if (e.code === ACCESS_CHANGED) door.access = true;
+      answer(undefined);
+    };
+    // Not left to onclose: a socket whose other side is silent closes only when the browser gives up on it (Chromium: 60 s).
+    signal?.addEventListener("abort", () => answer(undefined), { once: true });
+  });
+  if (first === undefined) {
+    drop();
+    // Ended by the other side (a host restarting, say), or given up by Statewire, unanswered: a line that dropped, or a
+    // network that lets a socket open and nothing through it. One cancelled soon after its frame says nothing.
+    const silent = !!signal?.aborted && Date.now() - sentAt > OPEN_MS;
+    if (silent) {
+      door.silent = true;
+      // Statewire dialed again for it, and says so again if this stream ends within 30 s: the first try waits longer.
+      door.failed = Math.max(1, door.failed);
+    }
+    if (silent || !signal?.aborted) later(door);
+    throw new Error("network");
+  }
+  if (refusesPerson(first)) {
+    drop();
+    door.access = true;
+    return undefined;
+  }
+  door.failed = 0;
+  const lease = `socket-${crypto.randomUUID()}`;
+  return new Response(streamOf(ws, first, lease, door), { headers: { "content-type": "text/event-stream", [LEASE]: lease } });
+}
+
+/**
+ * The stream over HTTP, until a socket beside it opens and is answered: it ends then, and Statewire attaches again, over
+ * a socket, with what it still holds.
+ */
+function untilSocket(liveWorker: LiveWorker, door: Door, res: Response): Response {
+  const reader = res.body!.getReader();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let ended = false;
+  const stop = () => {
+    ended = true;
+    clearTimeout(timer);
+  };
+  const body = new ReadableStream<Uint8Array>({
+    start(stream) {
+      const look = async () => {
+        const ws = await dial(liveWorker, door, crypto.randomUUID()).catch(() => undefined);
+        const yes = !!ws && (await opens(ws)) && (await answers(ws));
+        ws?.close();
+        if (ended || door.http) return;
+        if (!yes) return later(door), wait();
+        door.retryAt = 0;
+        door.silent = false;
+        stop();
+        stream.close();
+        reader.cancel().catch(() => {});
+      };
+      const wait = () => {
+        timer = setTimeout(() => void look(), Math.max(RETRY_MS[0]!, door.retryAt - Date.now()));
+      };
+      wait();
+    },
+    async pull(stream) {
+      const { done, value } = await reader.read().catch((e: unknown) => {
+        stop();
+        throw e;
+      });
+      if (ended) return;
+      if (!done) return stream.enqueue(value);
+      stop();
+      stream.close();
+    },
+    cancel(reason) {
+      stop();
+      return reader.cancel(reason);
+    },
+  });
+  return new Response(body, { status: res.status, headers: res.headers });
+}
+
+/** Whether `ws` opens, in OPEN_MS and before `signal` aborts. */
+function opens(ws: WebSocket, signal?: AbortSignal | null): Promise<boolean> {
+  if (ws.readyState === 1) return Promise.resolve(true);
+  return new Promise((answer) => {
+    const timer = setTimeout(() => answer(false), OPEN_MS);
+    const settle = (yes: boolean) => (clearTimeout(timer), answer(yes));
+    ws.onopen = () => settle(true);
+    ws.onclose = () => settle(false);
+    signal?.addEventListener("abort", () => settle(false), { once: true });
+  });
+}
+
+/** Whether anything comes back on `ws`, in OPEN_MS. An empty frame names nobody: Statewire's host refuses it, attaching no one. */
+function answers(ws: WebSocket): Promise<boolean> {
+  return new Promise((answer) => {
+    const timer = setTimeout(() => answer(false), OPEN_MS);
+    const settle = (yes: boolean) => (clearTimeout(timer), answer(yes));
+    ws.onmessage = () => settle(true);
+    ws.onclose = () => settle(false);
+    ws.send("{}");
+  });
+}
+
+/** Whether the host's first word is that this person isn't let in: said before any command of the attach runs. */
+function refusesPerson(message: string): boolean {
+  const { fin } = JSON.parse(message) as { fin?: { status?: number } };
+  return fin?.status === 401 || fin?.status === 403;
+}
+
+/** The socket's messages as server-sent events, from its first; pinged while it is quiet, ended once it no longer answers. */
+function streamOf(ws: WebSocket, first: string, lease: string, door: Door): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let ended = false;
+  open.set(lease, ws);
+  const end = () => {
+    ended = true;
+    clearTimeout(timer);
+    open.delete(lease);
+    ws.close();
+  };
+  return new ReadableStream<Uint8Array>({
+    start(stream) {
+      const say = (text: string) => stream.enqueue(encoder.encode(text));
+      const finish = () => {
+        if (ended) return;
+        end();
+        stream.close();
+      };
+      // One timer, set anew by every message: a hidden page's repeating one may run once a minute.
+      const heard = () => {
+        clearTimeout(timer);
+        const due = Date.now() + PING_MS;
+        timer = setTimeout(() => {
+          if (Date.now() - due > SLEPT_MS && globalThis.document?.visibilityState === "visible") return finish();
+          ws.send("{}");
+          // For StatewireHttp, which drops a stream that is silent for 30 s: whether this one is, is decided here.
+          say(": ping\n\n");
+          timer = setTimeout(finish, PONG_MS);
+        }, PING_MS);
+      };
+      const message = (data: unknown) => {
+        if (ended) return;
+        if (typeof data !== "string") return finish();
+        heard();
+        say(data === "{}" ? ": ping\n\n" : `data: ${data}\n\n`);
+      };
+      ws.onmessage = (e) => message(e.data);
+      ws.onclose = (e) => {
+        if (e.code === ACCESS_CHANGED) door.access = true;
+        finish();
+      };
+      message(first);
+      if (ws.readyState > 1) finish();
+    },
+    cancel: end,
+  });
+}

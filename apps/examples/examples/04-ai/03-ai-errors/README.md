@@ -1,7 +1,11 @@
-# Failing an AI call
+# Handle an AI error
 
-A host's `AiService` fails a call by throwing `new AiError(code, message)`. The app's call rejects with that `code` and `message`, so it can say something useful: wait and retry on `rate-limited`, explain on `unavailable`.
+Help people decide whether to retry when an AI request fails. [The site](host/src/host.tsx) can replace the echo model with a service that throws `new AiError(code, message)`. The app catches a `CloudError` with the corresponding code.
 
-- The codes are a fixed list (`AiErrorCode`): `rate-limited`, `unavailable`, `denied`, `over-limit`, `bad-request`, `too-large`, `provider`, `not-configured`. An error without a string `code` reaches the app as `provider`.
-- Services can change while the app runs: pick a failure above and ask again, no reload.
-- The app is [a copy of the one from "AI in an app"](app/main.tsx), unchanged.
+## Try it
+
+1. Choose **rate-limited** above the app and press **Ask**. Look for `rate-limited` and the suggested delay.
+2. Choose **unavailable** and press **Ask** again. This time the service reports maintenance.
+3. Choose **answer** and try again. The echo comes back without reloading the page. You don’t need a key.
+
+Base your UI on the code. A real service might change its message. Save the person’s draft, explain what happened and let them decide when to retry. Repeating a paid call can cost money. [More about AI errors](#/ai-and-permissions).

@@ -1,9 +1,9 @@
-// appos-deploy-hook: GitHub's push webhook, relayed to the deploy runner (worker.ts). Not part of Deploy; by hand:
+// alto-deploy-hook: GitHub's push webhook, relayed to the deploy runner (worker.ts). Not part of Deploy; by hand:
 //   pnpm exec wrangler deploy -c infra/deploy-runner/relay/wrangler.jsonc
 // Its config holds no secret (the webhook's is in its storage: worker.ts). RUNNER_KEY_SHA256 is the SHA-256 (hex) of the runner's key, the HMAC-SHA256 of
 // "appos-deploy-runner" under the webhook's secret (runner.mjs): a hash, safe to publish.
 {
-  "name": "appos-deploy-hook",
+  "name": "alto-deploy-hook",
   "main": "worker.ts",
   "compatibility_date": "2026-10-01",
   "account_id": "5c52327048f352f85fb041947c406ab4",

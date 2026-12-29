@@ -1,0 +1,39 @@
+/* A page of another app (app.tsx): a window onto it, which scrolls by itself. The block is only its room. */
+:root {
+  --app-frame: min(720px, 100vh - 160px);
+}
+.blk[data-kind="app"],
+.doc > .blk[data-kind="app"]:first-child {
+  box-sizing: border-box;
+  height: var(--app-frame);
+  margin: 12px 0;
+  padding: 0;
+  border: 1px solid var(--line);
+}
+.drawn-app {
+  position: absolute;
+  z-index: 1;
+  height: var(--app-frame);
+  border: 1px solid transparent;
+  box-sizing: border-box;
+}
+.drawn-app[hidden] {
+  display: none;
+}
+/* What is under the page's bar, or a menu, is cut off (app.tsx), at once: with less motion the kit gives everything a
+   moment's transition, and Alto would place the frame by where this was. */
+.app-cut,
+.app-slot {
+  transition: none;
+}
+.app-cut {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.app-slot {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: calc(var(--app-frame) - 2px);
+}

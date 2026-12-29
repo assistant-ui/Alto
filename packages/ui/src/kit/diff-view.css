@@ -1,0 +1,75 @@
+/* What changed in a file. */
+.diff {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+.diff figcaption {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px 12px;
+  line-height: 18px;
+}
+.diff figcaption > p {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+.diff figcaption > p > span:not(.diff-file) {
+  color: var(--ink-3);
+}
+.diff-file {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.diff :is(ins, del) {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+}
+.diff ins {
+  color: var(--good-ink);
+}
+.diff del {
+  color: var(--danger-ink);
+}
+.diff-lines {
+  overflow: auto;
+  max-height: 420px;
+  padding-bottom: 10px;
+}
+.diff table {
+  min-width: 100%;
+  border-collapse: collapse;
+  font: 400 12px/20px var(--mono);
+}
+.diff td {
+  padding: 0;
+}
+.diff td:first-child {
+  width: 48px;
+  padding-inline: 16px 12px;
+  color: var(--ink-3);
+  text-align: end;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.diff td:last-child {
+  padding-inline-end: 16px;
+  white-space: pre;
+}
+.diff code {
+  font: inherit;
+}
+.diff .is-cut {
+  background: var(--danger-soft);
+}
+.diff .is-new {
+  background: var(--good-soft);
+}

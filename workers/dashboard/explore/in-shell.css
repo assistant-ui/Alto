@@ -1,0 +1,54 @@
+/*
+ * Where Explore's page is a page of Alto's shell (../src/pages/explore.tsx): the shell's own looks for bare elements
+ * (src/tailwind.css: every box's sizing, a button, a field, a heading's spacing) stop at this page, which is drawn as
+ * the landing page is, from the browser's own. As weak as a rule can be and before the page's styles, so each of those
+ * still wins. The shell's rules outside a layer leave the page out themselves (:not(.explore-page *) there).
+ */
+@scope (.explore-page) {
+  :where(*) {
+    box-sizing: revert;
+  }
+  :where(button, input, textarea, h1, h2) {
+    all: revert;
+  }
+  :where(input, textarea)::placeholder {
+    color: revert;
+    opacity: revert;
+  }
+}
+
+/* The window has this page's ground too (--ground in ds/tokens.css and dark.css), so it goes on behind a panel beside the page. */
+.shell:has(.main > .explore-page) {
+  background: #fcfcfc;
+}
+.shell:has(.main > .explore-page[data-theme="dark"]) {
+  background: #111111;
+}
+
+/* On a phone the account and assistant occupy the bottom corners. Every page here ends above them,
+   so its last lines and its footer stay usable at every scroll position. */
+@media (max-width: 900px) {
+  .shell .main:has(> .explore-page) {
+    margin-bottom: calc(var(--corner-room) + var(--safe-bottom));
+    border-bottom: 1px solid var(--border);
+  }
+}
+/* The docs' lists beside an article end above them too. They hold under .main's own room for the header, so that counts again. */
+.explore-page {
+  --reading-top: 0px;
+  --reader-end: calc(var(--header-h) + var(--corner-room) + var(--safe-bottom));
+}
+/* Keep text scrolled past the reading row out from behind the translucent shell controls. */
+.explore-page .ex-reading::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--header-h)) 0 0;
+  background: var(--ground);
+  pointer-events: none;
+}
+/* Wider, only the page's end leaves them room. */
+@media (width > 900px) {
+  .explore-page .hs-footer {
+    margin-bottom: var(--corner-room);
+  }
+}

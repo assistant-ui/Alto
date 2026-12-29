@@ -1,0 +1,28 @@
+{
+  "@context": [
+    "https://www.w3.org/ns/did/v1",
+    "https://w3id.org/security/multikey/v1"
+  ],
+  "id": "did:web:alto-os.com:apps:indexical",
+  "alsoKnownAs": [
+    "did:key:z6Mkpf32SCiwGcm3jps55iAJf6Ta7yrNLcPX8ZUvDe39gYmG"
+  ],
+  "verificationMethod": [
+    {
+      "id": "did:web:alto-os.com:apps:indexical#mint",
+      "type": "Multikey",
+      "controller": "did:web:alto-os.com:apps:indexical",
+      "publicKeyMultibase": "z82LktCytDzwwr9Aow5mQhVdkYEdyvb1uLkaA3tAnNbBSNmAgt2VvQwzRfrN1uh9vhiq8GG"
+    }
+  ],
+  "assertionMethod": [
+    "did:web:alto-os.com:apps:indexical#mint"
+  ],
+  "service": [
+    {
+      "id": "did:web:alto-os.com:apps:indexical#updates",
+      "type": "AltoUpdates",
+      "serviceEndpoint": "https://alto-os.com/apps/indexical/feed.json"
+    }
+  ]
+}

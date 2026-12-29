@@ -1,0 +1,102 @@
+/* A calendar: seven columns of round days. A run of days is one pill in each week, dark at its two ends. */
+.calendar {
+  display: grid;
+  gap: 8px;
+  width: 232px;
+  font-size: 13px;
+  line-height: 18px;
+}
+.calendar-pop {
+  width: max-content;
+  padding: 12px;
+}
+.calendar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.calendar-head > h2 {
+  font-size: 13px;
+  font-weight: 500;
+}
+.calendar-head > .ib {
+  color: var(--ink-2);
+}
+.calendar-head > .ib[data-disabled]:not(:focus-visible) {
+  background: none;
+}
+.calendar-head > .ib[data-disabled] {
+  color: var(--ink-4);
+}
+.calendar table {
+  width: 100%;
+  margin: -2px 0;
+  border-collapse: separate;
+  border-spacing: 0 2px;
+  table-layout: fixed;
+  font-variant-numeric: tabular-nums;
+}
+.calendar th {
+  height: 24px;
+  padding: 0;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 400;
+}
+.calendar td {
+  padding: 0;
+  text-align: center;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.calendar td > span {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 32px;
+  width: 32px;
+  margin: 0 auto;
+  border-radius: 999px;
+  transition: background-color 80ms var(--ease);
+}
+.calendar td:is(:hover, :focus-visible):not([data-disabled]) > span {
+  background: var(--hover);
+}
+.calendar td[data-outside] {
+  color: var(--ink-3);
+}
+.calendar td:is([data-disabled], [data-unavailable]) {
+  color: var(--ink-4);
+  cursor: default;
+}
+.calendar td[data-today] > span {
+  font-weight: 500;
+}
+.calendar td[data-today] > span::after {
+  content: "";
+  position: absolute;
+  bottom: 4px;
+  width: 3px;
+  height: 3px;
+  border-radius: 999px;
+  background: currentColor;
+}
+.calendar td:is([data-range-start], [data-range-middle], [data-range-end]) {
+  background: var(--track);
+}
+.calendar td:is([data-range-start], [data-range-middle]:first-child, [data-range-end]:first-child) {
+  border-start-start-radius: 999px;
+  border-end-start-radius: 999px;
+}
+.calendar td:is([data-range-end], [data-range-middle]:last-child, [data-range-start]:last-child) {
+  border-start-end-radius: 999px;
+  border-end-end-radius: 999px;
+}
+.calendar td:is([data-selected]:not([data-range-middle]), [data-range-start], [data-range-end]) > span {
+  background: var(--solid);
+  color: var(--on-solid);
+}
+.calendar td:is([data-selected]:not([data-range-middle]), [data-range-start], [data-range-end]):is(:hover, :focus-visible):not([data-disabled]) > span {
+  background: color-mix(in srgb, var(--solid) 70%, var(--surface));
+}

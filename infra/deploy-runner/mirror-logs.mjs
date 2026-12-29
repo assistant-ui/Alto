@@ -1,7 +1,7 @@
 // The deploy runner's logs, mirrored to the Mac (compose.yaml, service logs). The runner writes them in the
-// appos-deploy-runner-logs volume, whose files keep their owners and modes (root's, 0644): builder (uid 1001) can
+// alto-deploy-runner-logs volume, whose files keep their owners and modes (root's, 0644): builder (uid 1001) can
 // neither write a line nor plant a link there. OrbStack's bind mount of a Mac folder ignores both, so only this
-// container, which runs no build, has the Mac's ~/.appos-deploy-runner/logs/runner, where nomOS's error sources read
+// container, which runs no build, has the Mac's ~/.alto-deploy-runner/logs/runner, where nomOS's error sources read
 // runner.log.
 //
 // Each second, what each log that changed gained is appended to its copy, which nothing else writes: the copy's size is how far it

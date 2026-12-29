@@ -3,8 +3,8 @@
 //
 //   claude mcp add --transport http harvest https://appos.assistant-ui.workers.dev/<handle>/<folders>/<name>/mcp
 //
-// The manifest declares it (appos.mcp) and the platform serves it: the agent signs in to this one file through
-// appOS's OAuth, as any MCP client does, the platform checks its token, caps the body and hands the
+// The manifest declares it (alto.mcp) and the platform serves it: the agent signs in to this one file through
+// Alto's OAuth, as any MCP client does, the platform checks its token, caps the body and hands the
 // request to the LiveWorker's onMcp() with who calls, and this code never sees a token. A call acts as the person
 // the agent acts for, with their role here.
 //
@@ -28,9 +28,9 @@
 //   State   { head }  when the file last changed (ms; one more than before when two changes share a millisecond): it
 //                     moves with every change, and the page reads again over REST when it does (main.tsx)
 //
-// One statewire host serves both (appos-statewire's statewireFile, as the baseline app's): one instance, the file,
+// One statewire host serves both (@alto-os/sdk/statewire's statewireFile, as the baseline app's): one instance, the file,
 // whose commands post and mark as the caller. The items live in the file's SQLite (items.ts).
-// Events live there too (appos-statewire's fileEvents), so a cursor resumes after the LiveWorker restarts or
+// Events live there too (@alto-os/sdk/statewire's fileEvents), so a cursor resumes after the LiveWorker restarts or
 // upgrades. A post or a mark names its caller (`by`), so the MCP session that made it doesn't hear it back.
 // A change made while this server isn't built (it is built on the file's first request to /sw or /mcp, and a restart
 // or an upgrade starts the file without it), a migration's too, goes into the file's SQLite as the server keeps its
@@ -40,15 +40,15 @@
 // react-shim, so a hook inside the resource below runs as tap's.
 import { resource } from "@assistant-ui/tap";
 import { useEffect } from "react";
-import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "appos-statewire/server";
+import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "@alto-os/sdk/statewire";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
-import { IN_PROGRESS_MS, MAX_BYTES, PREVIEW_CHARS, SEVERITIES, SOURCES, STATES, isKey, isSource, originOf, parseFacts, parseMark, type Facts, type From, type Items, type Mark, type Source } from "./items";
+import { IN_PROGRESS_MS, MAX_BYTES, MAX_TEXT_BYTES, PREVIEW_CHARS, SEVERITIES, SOURCES, STATES, isKey, isSource, originOf, parseFacts, parseMark, type Facts, type From, type Items, type Mark, type Source } from "./items";
 
 /** The file as the MCP server reads and writes it. Harvest (index.ts) gives it. */
 export interface HarvestFile {
   items: Items;
-  /** The file's events, `posted` and `marked` (appos-statewire's fileEvents): every change through any door raises one. */
+  /** The file's events, `posted` and `marked` (@alto-os/sdk/statewire's fileEvents): every change through any door raises one. */
   events: FileEvents;
   /**
    * Adds an item and raises `posted` with `by`; with a key, updates the item of that source and key instead, if there
@@ -110,7 +110,7 @@ const ITEM = {
     id: { type: "string" },
     created: { type: "string", description: "When it arrived (ISO 8601)." },
     status: { type: "string", enum: STATES },
-    source: { type: "string", enum: SOURCES, description: "Where it came from: review (a review's finding, and every item from before sources), error (an error case) or perf (a slow-frame group)." },
+    source: { type: "string", enum: SOURCES, description: "Where it came from: review (a review's finding, and older items with no source), error (an error case) or perf (a slow-frame group)." },
     key: { type: "string", description: "An error or perf item's case (ER-12, PF-3): one item per source and key." },
     facts: { type: "object", description: "An error or perf item's case: severity, count, firstSeen, lastSeen, route, app, show (the command that shows it whole), p95 (ms)." },
     cameBack: { type: "object", description: "How often it came back (put back in New from fixed, park, kill or invalid), and when last (ISO 8601).", properties: { times: { type: "integer" }, last: { type: "string" } } },
@@ -135,7 +135,7 @@ const HarvestHost = resource((file: HarvestFile) => {
     payload: ITEM,
   });
   const marked = useMcpEvent({
-    description: `An item's status was set, on the page or with mark, or Harvest put it back to New (in-progress an hour with no mark, or a snooze over: changedBy "harvest"): the item as list shows it (its status, changed and changedBy, its note and links), with its text's first ${PREVIEW_CHARS} characters, and from, the status before.`,
+    description: `An item's status was set, on the page or with mark, or Harvest put it back to New (in-progress an hour with no mark, or a snooze or park that ended: changedBy "harvest"): the item as list shows it (its status, changed and changedBy, its note and links), with its text's first ${PREVIEW_CHARS} characters, and from, the status before.`,
     payload: { ...ITEM, properties: { ...ITEM.properties, from: { type: "string", enum: [...STATES, "keep"], description: "Its status before (keep: an item kept before Keep went away, back in New)." } }, required: [...ITEM.required, "from"] },
   });
   const { emit: emitPosted } = posted;
@@ -149,6 +149,7 @@ const HarvestHost = resource((file: HarvestFile) => {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors post here.", { code: "forbidden" });
       if (typeof text !== "string" || !text.trim()) throw new StatewireReject("Send some text.", { code: "empty" });
       if (new TextEncoder().encode(text).byteLength > MAX_BYTES) throw new StatewireReject("An item is at most 1 MB.", { code: "too-big" });
+      if (file.items.full()) throw new StatewireReject(`This Harvest is full: it keeps up to ${MAX_TEXT_BYTES / MAX_BYTES} MB of items.`, { code: "full" });
       // SQLite's text ends at a NUL, so an item would read back cut there: refused whole instead.
       if (text.includes("\0")) throw new StatewireReject("An item is text: it has a NUL character (a -z log?), which Harvest can't keep. Send it with newlines instead.", { code: "nul" });
       const key = typeof card === "string" ? card.trim() : card;
@@ -183,7 +184,7 @@ const HarvestHost = resource((file: HarvestFile) => {
   const mcp = useMcpServer({
     name: "harvest",
     instructions:
-      "Harvest: friction, ideas and things worth deleting that coding agents post while they work, review findings, and error cases and slow-frame groups, and their triage. Each item has a source: review (a finding; every item from before sources too), error or perf. post adds one: say it plainly, with the card it came up in and where you are (repo, commit, run: your session); an error or perf case is posted with its source, its key (ER-12) and its facts, and posting that key again updates its item in place. list reads them newest first, each with its whole text; filter by status, source, key, card, since or changedSince (status changes), and pass next as before for the next page. mark triages one: in-progress when you start on it (mark it again within the hour, or it goes back to New), snoozed until a time when it should wait (it comes back to New then), park (optionally until a time, when it comes back), kill, fixed (with a link to the PR, commit or card), invalid or needs-owner, with a note saying why (every status but in-progress needs one). wait_for_events waits for posted, a new item, and marked, a status set on the page, by an agent, or by Harvest itself (back to New).",
+      "Harvest: friction, ideas and things worth deleting that coding agents post while they work, review findings, and error cases and slow-frame groups, and their triage. Each item has a source: review (a finding, and older items with no source), error or perf. post adds one: say it plainly, with the card it came up in and where you are (repo, commit, run: your session); an error or perf case is posted with its source, its key (ER-12) and its facts, and posting that key again updates its item in place. list reads them newest first, each with its whole text; filter by status, source, key, card, since or changedSince (status changes), and pass next as before for the next page. mark triages one: in-progress when you start on it (mark it again within the hour, or it goes back to New), snoozed until a time when it should wait (it comes back to New then), park (optionally until a time, when it comes back), kill, fixed (with a link to the PR, commit or card), invalid or needs-owner, with a note saying why (every status but in-progress needs one). wait_for_events waits for posted, a new item, and marked, a status set on the page, by an agent, or by Harvest itself (back to New).",
     tools: {
       post: tool({
         description: "Posts an item: friction, an idea, or something worth deleting, in plain words, and where it came from: the repository, the commit and your session, as the harvest CLI records them. An error case or slow-frame group comes with its source, key and facts: a key already there updates that item's text and facts, never a second item, and leaves its status as it is. Answers its id, and created (false: an update).",
@@ -192,7 +193,7 @@ const HarvestHost = resource((file: HarvestFile) => {
           properties: {
             text: { type: "string", description: "What happened or what you'd change, up to 1 MB as sent (in JSON, a quote, backslash or newline takes two bytes); no NUL characters." },
             card: { type: "string", description: "The card it came up in, by its key (AUI-420)." },
-            repo: { type: "string", description: "The repository you're working in: owner/name for GitHub (assistant-ui/appOS)." },
+            repo: { type: "string", description: "The repository you're working in: owner/name for GitHub (assistant-ui/alto)." },
             commit: { type: "string", description: "The commit you're on (git rev-parse HEAD)." },
             run: { type: "string", description: "Your session's id (Claude Code's CLAUDE_CODE_SESSION_ID, Codex's CODEX_THREAD_ID)." },
             cwd: { type: "string", description: "The folder you're working in." },
@@ -231,7 +232,7 @@ const HarvestHost = resource((file: HarvestFile) => {
             id: { type: "string", description: "Only this item (h_…): harvest show. It comes with its history: every post, update, mark and return to New." },
             from: { type: "integer", description: "With id: the item's text from this character on (0-based), to read the rest of an item that came cut." },
             status: { type: "string", enum: STATES, description: "Only items in this status." },
-            source: { type: "string", enum: SOURCES, description: "Only items of this source (review includes every item from before sources)." },
+            source: { type: "string", enum: SOURCES, description: "Only items of this source (review includes older items with no source)." },
             key: { type: "string", description: "Only the item of this case (ER-12)." },
             card: { type: "string", description: "Only items posted with this card." },
             since: { type: "string", description: "Only items that arrived since: 30m, 2h, 3d, 1w, or a date or time (2026-11-20)." },
@@ -286,7 +287,7 @@ const HarvestHost = resource((file: HarvestFile) => {
 });
 
 /**
- * The file's Statewire host as one fetch handler (appos-statewire's statewireFile): its state for the page at /sw, and
+ * The file's Statewire host as one fetch handler (@alto-os/sdk/statewire's statewireFile): its state for the page at /sw, and
  * its MCP server for onMcp's request. Built once per LiveWorker, on its first request; `env` is the LiveWorker's.
  */
 export const harvestHost = (file: HarvestFile, env: unknown, sql: FileSql): ((request: Request) => Promise<Response>) => statewireFile(() => HarvestHost(file), env, sql);

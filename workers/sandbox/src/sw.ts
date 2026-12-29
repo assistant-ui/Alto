@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-import { ASSETS_PREFIX, BOOT_PATH, COMPANION_PARAM, COMPANION_PATH, COMPANION_RELAY, FONTS_PREFIX, OPEN_PATH, PROOF_PATH, RESERVED_PREFIX, companionApp, companionOrigin, movedFrom, originLabel } from "./config";
+import { ASSETS_PREFIX, BOOT_PATH, COMPANION_PARAM, COMPANION_PATH, COMPANION_RELAY, FONTS_PREFIX, HANDED_PREFIX, OPEN_PATH, PROOF_PATH, RESERVED_PREFIX, companionApp, companionOrigin, originLabel } from "./config";
 import { agentSource, companionRelayScript, withAgent } from "./inject.ts";
 import {
   bundleDigests,
@@ -7,12 +7,14 @@ import {
   forgetRangeHash,
   lookup,
   matchesBundle,
+  noteStreamEnded,
   openStore,
   parseBundle,
-  moveDue,
   raiseFloor,
   readOriginMeta,
+  readRangeBefore,
   readBundleBytes,
+  takeStreamEnded,
   toResponse,
   writeIdentity,
   type CompanionBundle,
@@ -21,20 +23,22 @@ import {
   type RemoteMeta,
   type StoredResponse,
 } from "./store";
-import { verifyStoredHead } from "../../dashboard/src/lib/swbn/verify";
-import { formatKey } from "../../dashboard/src/lib/swbn/keys";
-import { CHUNK_SIZE } from "../../dashboard/src/lib/swbn/chunks";
-import { BundleRangeError, HttpRangeSource, KeptSource, NULL_BODY, parseHead, parseRangeHeader, RangeBundle, rangeHash, rangeManifest, seedParts, type FileEntry, type RangeSource, type WaitUntil } from "../../dashboard/src/lib/swbn/range";
-import { hex, sha256Hex, sha512Hex } from "../../dashboard/src/lib/swbn/digest";
+import { verifyStoredHead } from "../../../packages/app-bundle/src/swbn/verify";
+import { formatKey } from "../../../packages/app-bundle/src/swbn/keys";
+import { BundleRangeError, HttpRangeSource, keptParts, NULL_BODY, outage, parseHead, RangeBundle, rangeHash, rangeManifest, type FileEntry, type RangeSource, type WaitUntil } from "../../../packages/app-bundle/src/swbn/range";
+import { hex, sha256Hex, sha512Hex } from "../../../packages/app-bundle/src/swbn/digest";
+import { platformFields } from "../../../packages/app-bundle/src/swbn/platform-key.ts";
 import { bundleBatch, cachedScript, cacheStorageBytes, checkedBundleUrl, isScript, keepOnly, migrateRangeCache } from "./range";
-import { canOpenCached, checkIdentity, IdentityError, KEYS_RECHECK_MS, labelIn, labelInChain } from "../../dashboard/src/lib/swbn/identity";
+import { canOpenCached, checkIdentity, IdentityError, KEYS_RECHECK_MS, labelIn, labelOnChain } from "../../../packages/app-bundle/src/swbn/identity";
 import { fetchOnAppServer } from "../../dashboard/src/lib/remote";
-import { findManifestAsync, findWbnManifest, type ManifestJson } from "../../dashboard/src/lib/swbn/boot-manifest";
-import { parseCompanion, parseServer } from "../../dashboard/src/lib/swbn/manifest";
-import { compile } from "../../../packages/appos-client/src/next/routes";
+import { findManifestAsync, findWbnManifest, type ManifestJson } from "../../../packages/app-bundle/src/swbn/boot-manifest";
+import { parseCompanion, parseServer } from "../../../packages/app-bundle/src/swbn/manifest";
+import { compile } from "../../../packages/sdk/src/next/routes";
 import { appPath } from "./app-path";
+import { dispositionName, type SavedFile } from "./downloads";
 import { keepFloor } from "./floor";
-import { AI_GATEWAY_HOST } from "../../dashboard/src/lib/ai-gateway";
+import type { EmptyMessage, EmptyReason } from "../../dashboard/src/lib/empty-reason";
+import { AI_GATEWAY_HOST } from "../../../packages/protocol/src/ai-gateway";
 
 declare const self: ServiceWorkerGlobalScope;
 
@@ -97,7 +101,7 @@ async function originProof(): Promise<Response> {
   const none = () => new Response("Not a salted origin.", { status: 404, headers: { "cache-control": "no-store" } });
   try {
     const meta = await readOriginMeta(await getDb());
-    if (!LABEL || !meta.bound || !meta.chain || LABEL !== (await labelInChain(meta.bound, meta.chain).catch(() => ""))) return none();
+    if (!LABEL || !meta.bound || !meta.chain || !(await labelOnChain(LABEL, meta.bound, meta.chain))) return none();
     return new Response(JSON.stringify({ did: meta.bound, chain: meta.chain }), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
   } catch {
     return none();
@@ -142,7 +146,7 @@ let pinned: string | undefined;
 let verifying: { bundleHash: string; result: Promise<Verified> } | undefined;
 /**
  * The stored bundle that isn't a signed one's range record (rangeApp serves those), if it checks out. On the app's
- * origin: an unsigned bundle from a URL (boot.ts, appos:load-url), which must be from a URL this origin is for
+ * origin: an unsigned bundle from a URL (boot.ts, alto:load-url), which must be from a URL this origin is for
  * (labelFor) and still match its SHA-512. On a companion origin only the bytes count: they must hash to the pin, or
  * they are dropped and companion.ts gets the bundle from the app again; a range-loaded app's pinned head is then what
  * every file read from its URL is checked against. Checked once per bundle and worker, so nothing unverified is ever
@@ -160,7 +164,7 @@ async function verifiedBundle(database: IDBDatabase, meta: OriginMeta): Promise<
           const range = meta.range;
           if (!range || (await rangeHash(range.block)) !== hash) throw new Error("The stored bundle head isn't the one the app sent.");
           const head = parseHead(range.block);
-          await migrateRangeCache(head).catch(() => {});
+          await migrateRangeCache().catch(() => {});
           const url = checkedBundleUrl(range.url);
           const bundle = new RangeBundle(sourceFor(url, range.hash), head, cacheStorageBytes(), bundleBatch(url));
           void keepOnly(head).catch(() => {});
@@ -192,7 +196,7 @@ async function verifiedBundle(database: IDBDatabase, meta: OriginMeta): Promise<
     verifying = { bundleHash, result };
     // A check that failed is tried again on the next request.
     result.catch((error) => {
-      console.error("[appos] stored app failed verification", error);
+      console.error("[alto] stored app failed verification", error);
       if (verifying?.result === result) verifying = undefined;
     });
   }
@@ -211,7 +215,7 @@ function repin(): Promise<string | undefined> {
         const { port1, port2 } = new MessageChannel();
         port1.onmessage = (e) => resolve(e.data);
         setTimeout(() => resolve(undefined), 3000);
-        client.postMessage({ type: "appos:companion-pin" }, [port2]);
+        client.postMessage({ type: "alto:companion-pin" }, [port2]);
       });
       if (typeof hash === "string" && PIN.test(hash)) return (pinned ??= hash);
     }
@@ -220,21 +224,21 @@ function repin(): Promise<string | undefined> {
   return repinning;
 }
 
-/** A companionPin: a bundle's SHA-512, hex, or "range:" and a head's SHA-256, hex. */
+/** A companionPin: an unsigned bundle's SHA-512, hex, or "range:" and a head's SHA-256, hex. */
 const PIN = /^(?:[0-9a-f]{128}|range:[0-9a-f]{64})$/;
 
-/** appos.companion from an unsigned .wbn's manifest. */
+/** alto.companion from an unsigned .wbn's manifest. */
 function wbnCompanionPages(wbn: Uint8Array): string[] {
   return companionOf(findWbnManifest(wbn));
 }
 
-/** appos.companion from a range-loaded bundle's manifest. */
+/** alto.companion from a range-loaded bundle's manifest. */
 async function rangeCompanionPages(bundle: RangeBundle): Promise<string[]> {
   return companionOf(await rangeManifest(bundle));
 }
 
 function companionOf(m: ManifestJson | undefined): string[] {
-  return parseCompanion((m?.appos as { companion?: unknown } | undefined)?.companion) ?? [];
+  return parseCompanion(platformFields(m)?.companion) ?? [];
 }
 
 /**
@@ -262,7 +266,7 @@ async function verifiedLookup(database: IDBDatabase, meta: OriginMeta, path: str
     if (keep) rangedCopy = { verified, path, record };
     return record;
   }
-  console.error(`[appos] ${record.path} doesn't match the app's verified bundle; dropping the stored bundle`);
+  console.error(`[alto] ${record.path} doesn't match the app's verified bundle; dropping the stored bundle`);
   await clearBundle(database);
   verifying = undefined;
   rangedCopy = undefined;
@@ -284,10 +288,10 @@ async function remoteApp(meta: OriginMeta): Promise<RemoteMeta | undefined> {
   return remote.app;
 }
 
-// --- Range-loaded bundles (workers/dashboard/src/lib/swbn/range.ts): a signed .swbn at a URL,
+// --- Range-loaded bundles (packages/app-bundle/src/swbn/range.ts): a signed bundle at a URL,
 // read a file at a time. The host is never trusted: the head was verified
 // like an install (boot.ts), its signatures are checked again here, and every
-// byte is checked against the signed list before the page gets it.
+// byte is checked against the signed head before the page gets it.
 
 /**
  * One reader per bundle URL and head, so a host without Range support is read whole once. The reader must not
@@ -302,14 +306,14 @@ function sourceFor(url: string, hash: string): HttpRangeSource {
 
 /**
  * A bundle's reads, telling this origin's pages (inject.ts, then the shell) when its host no longer has the build: the
- * shell moves the app to its feed's newest (workers/dashboard/src/lib/sandbox.ts), as an open session two builds behind needs.
+ * shell moves the app to its feed's newest (workers/dashboard/src/runtime/sandbox/sandbox.ts), as an open session two builds behind needs.
  */
 function tellingGone(source: RangeSource): RangeSource {
   return {
     read: (start, end) =>
       source.read(start, end).catch(async (error: unknown) => {
         if (error instanceof BundleRangeError && error.code === "gone") {
-          for (const client of await self.clients.matchAll({ type: "window" })) client.postMessage({ type: "appos:gone" });
+          for (const client of await self.clients.matchAll({ type: "window" })) client.postMessage({ type: "alto:gone" });
         }
         throw error;
       }),
@@ -317,11 +321,13 @@ function tellingGone(source: RangeSource): RangeSource {
 }
 
 /**
- * RangeSource for signed bundles installed whole (url === "") with a signed list: every file is in ByteCache. A miss
- * (the app cleared its caches) makes the next open ask the parent for the bundle again (forgetRangeHash).
+ * RangeSource for signed bundles installed whole (url === ""): every file is in ByteCache. A miss
+ * (the app cleared its caches, or the browser stopped keeping them: range.ts keeping) makes the next open ask the parent
+ * for the bundle again (forgetRangeHash), and read it from the cache as it is then.
  */
 const localOnlySource = (hash: string): RangeSource => ({
   read: async () => {
+    if (ranged?.hash === hash) ranged = undefined;
     await forgetRangeHash(await getDb(), hash).catch(() => {});
     throw new BundleRangeError("This app's cached files are missing. Open it again to reinstall.", "missing");
   },
@@ -338,7 +344,7 @@ function maybeRecheck(checked: RangeMeta, waitUntil: (p: Promise<unknown>) => vo
   if (rechecking || identity.method === "key" || !self.navigator.onLine) return;
   const age = Date.now() - identity.verifiedAt;
   if (age >= 0 && age < KEYS_RECHECK_MS) return;
-  // The build it serves: rangeApp has just set `ranged` to this record's. One without appos.build is build 0.
+  // The build it serves: rangeApp has just set `ranged` to this record's. One without alto.build is build 0.
   const build = ranged?.hash === checked.hash ? (ranged.bundle.head.list.build ?? 0) : undefined;
   const job = (async () => {
     const database = await getDb();
@@ -353,7 +359,7 @@ function maybeRecheck(checked: RangeMeta, waitUntil: (p: Promise<unknown>) => vo
     try {
       const next = await checkIdentity(identity.id, identity.signers);
       // A floor the DID document raised (identity.ts buildFloorFromDidDocument), kept in the copy's own record as the
-      // boot page keeps it (boot.ts keepFloor): a running build below it stops until the app updates.
+      // boot page keeps it (floor.ts keepFloor): a running build below it stops until the app updates.
       await keepFloor((f) => raiseFloor(database, f), next, build === undefined ? undefined : { build });
       await writeIdentity(database, checked, next);
     } catch (error) {
@@ -391,99 +397,114 @@ async function rangeApp(
   // The deadline gates opens. A page already running can still read its verified files after this worker restarts.
   if (navigate && !canOpenCached(meta.identity.id, meta.identity)) return undefined;
   // The same build opened from another address (or installed whole since) reads from where it is now.
-  if (ranged?.hash === meta.hash && ranged.url === meta.url && ranged.bundle.head.signed.webBundleId === meta.identity.id) {
+  if (ranged?.hash === meta.hash && ranged.url === meta.url && ranged.bundle.head.signed.did === meta.identity.id) {
     if (navigate && waitUntil) maybeRecheck(meta, waitUntil);
     return ranged.bundle;
   }
   try {
-    // A bundle signed without a file list is kept whole: its list and its files come from that.
-    const swbn = meta.url ? undefined : await readBundleBytes(database, meta.bundleHash);
     if (!(await labelFor(meta.identity.id, origin))) throw new Error(`${meta.identity.id} does not run on this origin.`);
-    const head = await verifyStoredHead(meta.block, meta.identity, swbn);
-    const source = meta.url
-      ? tellingGone(sourceFor(checkedBundleUrl(meta.url), meta.hash))
-      : swbn
-        ? new KeptSource(undefined, [{ start: 0, bytes: swbn }])
-        : localOnlySource(meta.hash);
-    // Before it is served: a build installed whole has its files only in the cache (localOnlySource).
-    await migrateRangeCache(head).catch(() => {});
+    const head = await verifyStoredHead(meta.block, meta.identity);
+    const source = meta.url ? tellingGone(sourceFor(checkedBundleUrl(meta.url), meta.hash)) : localOnlySource(meta.hash);
+    await migrateRangeCache().catch(() => {});
     const bundle = new RangeBundle(source, head, cacheStorageBytes(), meta.url ? bundleBatch(checkedBundleUrl(meta.url)) : undefined);
     ranged = { hash: meta.hash, url: meta.url, bundle };
     void keepOnly(head).catch(() => {});
     if (navigate && waitUntil) maybeRecheck(meta, waitUntil);
   } catch (error) {
-    console.error("[appos] stored range head failed verification", error);
+    console.error("[alto] stored range head failed verification", error);
     ranged = null;
   }
   return ranged?.bundle;
 }
 
-/** Serves a file of a range-loaded bundle. HTML documents are checked whole, then get the log/location agent. */
+let before: { hash: string; bundle: RangeBundle } | undefined;
+/**
+ * The build this origin served before its current one, for a page still on it: the shell moves that page once nothing
+ * in it waits (workers/dashboard/src/apps/updates/build-moves.ts), and till then it loads the scripts it hasn't yet from its own
+ * build. Its head is checked as rangeApp checks the current one's.
+ */
+async function beforeApp(database: IDBDatabase): Promise<RangeBundle | undefined> {
+  const meta = await readRangeBefore(database);
+  if (!meta || !LABEL) return undefined;
+  if (before?.hash === meta.hash) return before.bundle;
+  if (!(await labelFor(meta.identity.id, await servedMeta(database, false)))) return undefined;
+  const bundle = new RangeBundle(sourceFor(checkedBundleUrl(meta.url), meta.hash), await verifyStoredHead(meta.block, meta.identity));
+  before = { hash: meta.hash, bundle };
+  return bundle;
+}
+
+/** Who asks for a file: a fetch event, or a page that saves one (saveFile). */
+type Asker = Pick<FetchEvent, "request" | "clientId" | "resultingClientId" | "waitUntil">;
+
+/** Serves a file of a range-loaded bundle. HTML documents are checked whole, then get the log/location agent, unless `save`d. */
 async function serveRange(
   bundle: RangeBundle,
   request: Request,
   url: URL,
   parent: string | null,
   waitUntil?: WaitUntil,
+  save = false,
 ): Promise<Response> {
   const navigate = request.mode === "navigate";
   const entry: FileEntry | undefined = bundle.find(url.pathname, navigate);
-  if (!entry) return text(404, "Not found in bundle");
-  const type = Object.entries(entry.headers).find(([k]) => k.toLowerCase() === "content-type")?.[1] ?? "";
+  if (!entry) {
+    // What an element or an import loads or a link saves, never a page's own fetch, which may only ask whether a file is there.
+    const old = !navigate && (save || request.destination) ? await getDb().then(beforeApp).catch(() => undefined) : undefined;
+    const kept = old?.find(url.pathname, false);
+    if (!old || !kept) return text(404, "Not found in bundle");
+    try {
+      return old.respond(kept, request.headers.get("range"), await old.file(kept, waitUntil));
+    } catch {
+      return text(404, "Not found in bundle");
+    }
+  }
   try {
-    if (isDocument(type)) {
+    // A file says its status and headers once read: it is read whole first, a big one too (once: range.ts #big), so
+    // a file that can't be read now fails here, with a status and a reason, not as a broken stream.
+    const read = await bundle.file(entry, waitUntil, save);
+    const type = Object.entries(entry.headers).find(([k]) => k.toLowerCase() === "content-type")?.[1] ?? "";
+    if (!save && isDocument(type)) {
       if (waitUntil) waitUntil(bundle.warmCachedStartup().catch(() => {}));
-      return await serve({ path: entry.path, status: entry.status, headers: entry.headers, body: await bundle.file(entry, waitUntil) }, null, parent);
+      return await serve({ path: entry.path, status: entry.status, headers: entry.headers, body: read }, null, parent);
     }
-    // The first bytes it needs, read (or found in the cache) before the answer starts: a file that can't be read now
-    // fails here, with a status and a reason, not as a broken stream.
     const rangeHeader = request.headers.get("range");
-    const range = entry.status === 200 ? parseRangeHeader(rangeHeader, entry.length) : undefined;
-    const start = range && range !== "unsatisfiable" ? range.start : 0;
-    if (entry.table) {
-      if (entry.length === 0) return bundle.respond(entry, rangeHeader);
-      // The table and the first chunk go into the answer as checked here: each is read and hashed once.
-      const table = await bundle.table(entry, waitUntil);
-      const index = Math.floor(start / CHUNK_SIZE);
-      return bundle.respond(entry, rangeHeader, undefined, { table, index, bytes: await bundle.chunk(entry, table, index, waitUntil) }, waitUntil);
-    }
     // A script the boot page put in as this origin's own response (range.ts primeScripts): that entry, its bytes checked,
     // so the browser's compiled code for it is used again.
     if (!rangeHeader && isScript(entry)) {
-      const hit = await cachedScript(request.url, entry).catch(() => undefined);
+      const hit = await cachedScript(request.url, entry, read).catch(() => undefined);
       if (hit) return hit;
     }
-    const bytes = entry.length > 0 ? await bundle.file(entry, waitUntil) : new Uint8Array(0);
-    return bundle.respond(entry, rangeHeader, bytes, undefined, waitUntil);
+    return bundle.respond(entry, rangeHeader, read);
   } catch (error) {
-    // A page whose files went from the cache (localOnlySource): the server's "no app here" page, so appOS boots it the
-    // long way and sends the bundle again.
-    if (navigate && error instanceof BundleRangeError && error.code === "missing") return fetch(request);
+    // A page whose files went from the cache (localOnlySource): Alto boots it the long way and sends the bundle again. On a
+    // companion origin the server's page answers: there companion.ts gets it from the app.
+    if (navigate && error instanceof BundleRangeError && error.code === "missing") return APP_ORIGIN ? fetch(request) : emptyPage("missing");
     // A file this device hasn't read yet, with the bundle's host out of reach: offline, say that plainly.
-    if (!(error instanceof BundleRangeError) && !self.navigator.onLine) {
-      return text(503, `You're offline. This app reads its files from where it is published, and this part of ${entry.path} hasn't been read on this device yet.`);
+    if (outage(error) && !self.navigator.onLine) {
+      return text(503, `You're offline, and ${entry.path} isn't on this device yet. Reconnect and try again.`);
     }
-    return text(502, `appOS: ${error instanceof Error ? error.message : String(error)}`);
+    return text(502, `Alto: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
 /**
  * Serves a path of an app from a URL: the same path on its server, read straight from it (fetchOnAppServer: CORS, so
- * the server must send Access-Control-Allow-Origin: *; AUI-889, no proxy). HTML documents get the log/location agent.
+ * the server must send Access-Control-Allow-Origin: *; AUI-889, no proxy). HTML documents get the log/location agent,
+ * unless `save`d.
  */
-async function serveRemote(app: RemoteMeta, url: URL, parent: string | null): Promise<Response> {
+async function serveRemote(app: RemoteMeta, url: URL, parent: string | null, save = false): Promise<Response> {
   const upstream = new URL(url.pathname + url.search, app.base);
   let res: Response;
   try {
     res = await fetchOnAppServer(app.base, upstream);
   } catch (error) {
-    return text(502, `appOS: ${error instanceof Error ? error.message : String(error)}`);
+    return text(502, `Alto: ${error instanceof Error ? error.message : String(error)}`);
   }
   const status = res.status;
   const type = res.headers.get("content-type") ?? "application/octet-stream";
   const headers = { "content-type": type, "x-content-type-options": "nosniff" };
   if (NULL_BODY.has(status)) return new Response(null, { status, headers });
-  if (isDocument(type)) {
+  if (!save && isDocument(type)) {
     const page = withAgent(await res.text(), type, headers, { source: agent(parent) });
     return new Response(page.html, { status, headers: page.headers });
   }
@@ -521,12 +542,12 @@ function text(status: number, body: string) {
   });
 }
 
-// --- appos.server: requests for the app's server go to its page
+// --- alto.server: requests for the app's server go to its page
 
 
 let serverRoutes: { hash: string; match: ((path: string) => unknown)[] } | undefined;
 let pendingRoutes: { hash: string; promise: Promise<((path: string) => unknown)[]> } | undefined;
-/** The verified bundle's appos.server routes, as matchers ([] without a server). */
+/** The verified bundle's alto.server routes, as matchers ([] without a server). */
 async function routesOf(database: IDBDatabase): Promise<((path: string) => unknown)[]> {
   const meta = await servedMeta(database, false);
   const bundle = await rangeApp(database, false, meta);
@@ -568,9 +589,9 @@ async function routesOf(database: IDBDatabase): Promise<((path: string) => unkno
   return promise;
 }
 
-/** appos.server's routes, as matchers ([] without a server). */
+/** alto.server's routes, as matchers ([] without a server). */
 function serverMatchers(m: ManifestJson | undefined): ((path: string) => unknown)[] {
-  const server = parseServer((m?.appos as { server?: unknown } | undefined)?.server);
+  const server = parseServer(platformFields(m)?.server);
   return "error" in server ? [] : server.routes.map(compile);
 }
 
@@ -604,15 +625,15 @@ async function inBundle(path: string): Promise<boolean> {
 }
 
 /**
- * Hands a request to the page that made it (packages/appos-client/src/next/page.ts):
+ * Hands a request to the page that made it (packages/sdk/src/next/page.ts):
  * it sends route handler requests to the app's server Worker through the backend
  * handle, or runs the server module itself, and model calls to the shell's AI.
  * The response streams back over a MessagePort.
  */
-async function relayToPage(event: FetchEvent): Promise<Response> {
+async function relayToPage(event: Asker): Promise<Response> {
   const request = event.request;
   const client = event.clientId ? await self.clients.get(event.clientId) : undefined;
-  if (!client || client.type !== "window") return text(503, "appOS: only the app's page can reach its server.");
+  if (!client || client.type !== "window") return text(503, "Alto: only the app's page can reach its server.");
   const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.arrayBuffer();
   const { port1, port2 } = new MessageChannel();
   return new Promise<Response>((resolve) => {
@@ -625,7 +646,7 @@ async function relayToPage(event: FetchEvent): Promise<Response> {
         port1.close();
       },
     });
-    const timer = setTimeout(() => finish(text(504, "appOS: the app's page did not answer.")), 60_000);
+    const timer = setTimeout(() => finish(text(504, "Alto: the app's page did not answer.")), 60_000);
     const finish = (res: Response) => {
       clearTimeout(timer);
       if (!settled) resolve(res);
@@ -643,20 +664,20 @@ async function relayToPage(event: FetchEvent): Promise<Response> {
         port1.close();
       } else if (m.op === "error") {
         if (settled) controller?.error(new Error(m.message));
-        else finish(text(502, `appOS: ${m.message}`));
+        else finish(text(502, `Alto: ${m.message}`));
         port1.close();
       }
     };
     client.postMessage(
-      { type: "appos:server-fetch", url: request.url, method: request.method, headers: [...request.headers], body },
+      { type: "alto:server-fetch", url: request.url, method: request.method, headers: [...request.headers], body },
       body ? [port2, body] : [port2],
     );
   });
 }
 
-// The boot page (self-contained: its script and style are inline) and appos-ui's fonts are served cache-first, then
+// The boot page (self-contained: its script and style are inline) and alto-ui's fonts are served cache-first, then
 // the page is refreshed in the background, so opening an app never waits on the network for them.
-const BOOT_CACHE = "appos-boot";
+const BOOT_CACHE = "appos-boot"; // stored under its name from before the Alto rename, so it stays
 
 /** Fetches boot.html and drops anything else the cache holds but the fonts. */
 async function refreshBoot(): Promise<void> {
@@ -666,14 +687,14 @@ async function refreshBoot(): Promise<void> {
   await cache.put(BOOT_PATH, page);
   for (const request of await cache.keys()) {
     const path = new URL(request.url).pathname;
-    // appos-ui's fonts (workers/sandbox/vite.config.ts) stay once a page has needed them: they never change under one name.
+    // alto-ui's fonts (workers/sandbox/vite.config.ts) stay once a page has needed them: they never change under one name.
     if (path !== BOOT_PATH && !path.startsWith(FONTS_PREFIX)) await cache.delete(request);
   }
 }
 
-declare const __APPOS_BOOT_DIGESTS__: Record<string, string> | undefined;
+declare const __ALTO_BOOT_DIGESTS__: Record<string, string> | undefined;
 /** Each boot file's SHA-256, from this sandbox build (vite.sw.config.ts); none when built without it. */
-const BOOT_DIGESTS: Record<string, string> = typeof __APPOS_BOOT_DIGESTS__ === "undefined" ? {} : __APPOS_BOOT_DIGESTS__;
+const BOOT_DIGESTS: Record<string, string> = typeof __ALTO_BOOT_DIGESTS__ === "undefined" ? {} : __ALTO_BOOT_DIGESTS__;
 
 /**
  * A cached boot file, if it is still what this build shipped: the cache is this origin's own storage, which a page of
@@ -719,7 +740,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   const same = url.origin === self.location.origin;
   const isGet = request.method === "GET" || request.method === "HEAD";
-  // An app with appos.server: its route handlers (any method) and its model calls go to its page.
+  // An app with alto.server: its route handlers (any method) and its model calls go to its page.
   const maybeServer = request.mode !== "navigate" && (same ? !url.pathname.startsWith(RESERVED_PREFIX) : url.hostname === AI_GATEWAY_HOST);
   if (maybeServer && (!isGet || !same)) {
     event.respondWith(forServer(url).then((yes) => (yes ? relayToPage(event) : fetch(request))));
@@ -738,6 +759,10 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(originProof());
     return;
   }
+  if (url.pathname.startsWith(HANDED_PREFIX)) {
+    event.respondWith(giveHanded(url.pathname.slice(HANDED_PREFIX.length)));
+    return;
+  }
   if (url.pathname.startsWith(RESERVED_PREFIX)) {
     // Only the boot page and the fonts go through the boot cache; every other sandbox path (the service worker's
     // script, the "no app here" page's scripts, the erase page, the old cloud path the server refuses) goes to the
@@ -748,26 +773,98 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       serveBootFile(event, url.pathname)
         .catch(() => fetch(event.request))
-        .catch(() => text(503, "appOS couldn't load this sandbox page. Try again.")),
+        .catch(() => text(503, "Alto couldn't load this sandbox page. Try again.")),
     );
     return;
   }
 
-  // A GET goes to the app's server only when the app has server routes and the bundle has no file at its path.
-  // Static bundle files always win over server routes, so an in-memory range bundle match bypasses routesOf() immediately.
-  const toServer = async () => {
-    if (served && ranged?.bundle?.find(url.pathname, false)) return false;
-    return (await forServer(url)) && !(await inBundle(url.pathname));
-  };
-  event.respondWith(maybeServer ? toServer().then((yes) => (yes ? relayToPage(event) : serveApp(event, url))) : serveApp(event, url));
+  const answer = maybeServer ? toServer(url).then((yes) => (yes ? relayToPage(event) : serveApp(event, url))) : serveApp(event, url).then(asFile);
+  if (event.clientId) {
+    reading.set(event.clientId, (reading.get(event.clientId) ?? 0) + 1);
+    const read = () => {
+      const left = reading.get(event.clientId)! - 1;
+      if (left) reading.set(event.clientId, left);
+      else reading.delete(event.clientId);
+    };
+    answer.then(read, read);
+  }
+  event.respondWith(answer);
 });
 
+/** How many files are being read for each page: one that threw asks (alto:loading), and says it is empty only once none is (blank.ts). */
+const reading = new Map<string, number>();
+
 /**
- * A parent's quick open (workers/dashboard/src/lib/sandbox.ts), with no boot page: OPEN_PATH?bundle=<the build the
+ * A navigation to a file of no known type (application/octet-stream): every browser saves one, but WebKit takes that
+ * type for HTML when it comes from here, and shows the file as text in the app's place. A type it has no name for it saves.
+ */
+function asFile(res: Response): Response {
+  if (!/^application\/octet-stream\b/i.test(res.headers.get("content-type") ?? "")) return res;
+  const headers = new Headers(res.headers);
+  headers.set("content-type", "application/x-download");
+  return new Response(res.body, { status: res.status, headers });
+}
+
+/**
+ * A GET goes to the app's server only when the app has server routes and the bundle has no file at its path. Static
+ * bundle files always win over server routes, so an in-memory range bundle match bypasses routesOf() immediately.
+ */
+async function toServer(url: URL): Promise<boolean> {
+  if (served && ranged?.bundle?.find(url.pathname, false)) return false;
+  return (await forServer(url)) && !(await inBundle(url.pathname));
+}
+
+/** The files pages of this origin save, each for its one navigation here (downloads.ts give). */
+const handed = new Map<string, { blob: Blob; name: string; given?: () => void }>();
+
+/** A handed file, once, always as an attachment: never a page. Nothing where it's gone, so the app's page stays. */
+function giveHanded(id: string): Response {
+  const file = handed.get(id);
+  handed.delete(id);
+  if (!file) return new Response(null, { status: 204 });
+  file.given?.();
+  const name = encodeURIComponent(new TextDecoder().decode(new TextEncoder().encode(file.name))).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
+  // A named file goes without its type: WebKit would put that type's ending on the name. One with no name goes with it, for
+  // the browser to choose both (asFile says why never as application/octet-stream).
+  const type = name || /^(application\/octet-stream\b.*)?$/i.test(file.blob.type) ? "application/x-download" : file.blob.type;
+  return new Response(file.blob, { headers: { "content-type": type, "content-disposition": name ? `attachment; filename*=UTF-8''${name}` : "attachment", "x-content-type-options": "nosniff" } });
+}
+
+/** How many redirects of the app's server a download follows. */
+const SAVE_REDIRECTS = 5;
+
+/**
+ * The file a page's link with `download` names (downloads.ts), as fetch would answer it, but whole and as the app has it:
+ * no agent. A redirect of the app's server is followed as fetch follows one, here through this worker again; one to another origin is read as
+ * the page itself could, by that origin's CORS and with no cookies.
+ */
+async function saveFile(event: ExtendableMessageEvent, clientId: string, href: string): Promise<SavedFile> {
+  let url = URL.parse(href);
+  if (url?.origin !== self.location.origin) return { error: "it isn't one of the app's files" };
+  for (let step = 0; step <= SAVE_REDIRECTS; step++) {
+    const own = url.origin === self.location.origin;
+    if (own && url.pathname.startsWith(RESERVED_PREFIX)) return { error: "it isn't one of the app's files" };
+    const asker: Asker = { request: new Request(url), clientId, resultingClientId: "", waitUntil: (p) => event.waitUntil(p) };
+    const res: Response = own ? await ((await toServer(url)) ? relayToPage(asker) : serveApp(asker, url, true)) : await fetch(url, { credentials: "omit", referrerPolicy: "no-referrer" });
+    const to: string | null = own && [301, 302, 303, 307, 308].includes(res.status) ? res.headers.get("location") : null;
+    if (to === null) {
+      if (!res.ok) return { error: `${res.status} ${(await res.text()).slice(0, 200)}` };
+      return { blob: await res.blob(), name: dispositionName(res.headers.get("content-disposition")) };
+    }
+    void res.body?.cancel().catch(() => {});
+    const next: URL | null = URL.parse(to, url);
+    if (!next || !/^https?:$/.test(next.protocol)) return { error: "it redirects to no web address" };
+    url = next;
+  }
+  return { error: "it redirects too many times" };
+}
+
+/**
+ * A parent's quick open (workers/dashboard/src/runtime/sandbox/sandbox.ts), with no boot page: OPEN_PATH?bundle=<the build the
  * boot page last told it this origin serves>&path=<a page>. The page opens only if this origin serves that build, as
- * its signed list says (or an unsigned bundle's bytes, or an app from a URL's address), never as a stored record says:
+ * its signed head says (or an unsigned bundle's bytes, or an app from a URL's address), never as a stored record says:
  * the app writes those, and could keep the build it is running when the parent has moved on, or another app's. Else
- * answer appos:empty here, even offline, so the parent boots the app with its own records (boot.ts).
+ * answer alto:empty here, even offline, so the parent boots the app with its own records (boot.ts).
  */
 /**
  * The META snapshots quick opens checked, by navigation (resultingClientId, which a same-origin redirect keeps), for the
@@ -778,21 +875,19 @@ const quickOpened = new Map<string, { targetPath: string; at: number; meta: Orig
 const QUICK_OPEN_MS = 1500;
 
 /** The snapshot quickOpen checked for this navigation, once, if it is that quick open's redirect target. */
-function takeQuickOpen(event: FetchEvent, url: URL): OriginMeta | undefined {
+function takeQuickOpen(event: Asker, url: URL): OriginMeta | undefined {
   const handed = event.resultingClientId ? quickOpened.get(event.resultingClientId) : undefined;
   if (handed) quickOpened.delete(event.resultingClientId);
   return handed && handed.targetPath === url.pathname && Date.now() - handed.at < QUICK_OPEN_MS ? handed.meta : undefined;
 }
 
 async function quickOpen(event: FetchEvent, url: URL): Promise<Response> {
+  let reason: EmptyReason;
   const path = appPath(url.searchParams.get("path"));
   const want = url.searchParams.get("bundle");
   try {
     if (path && want) {
       const database = await getDb();
-      // The old origin's data hasn't come over yet and a try is due (move.ts): the long way, whose boot page tries it and
-      // records a failure, so its own open of the app here goes through. Offline it wouldn't try.
-      if (movedFrom(self.location.origin) && navigator.onLine && (await moveDue(database))) throw new Error("move due");
       const meta = await readOriginMeta(database);
       if (want === (await servedBuild(database, meta, url.searchParams.getAll("key")))) {
         const target = new URL(path, self.location.origin);
@@ -802,18 +897,27 @@ async function quickOpen(event: FetchEvent, url: URL): Promise<Response> {
         served = meta;
         const waitUntil: WaitUntil = (p) => event.waitUntil(p);
         const entry = ranged?.bundle.find(target.pathname, true);
-        if (entry && !entry.table) waitUntil(ranged!.bundle.file(entry, waitUntil).catch(() => {}));
+        if (entry) waitUntil(ranged!.bundle.file(entry, waitUntil).catch(() => {}));
         if (ranged) waitUntil(ranged.bundle.warmCachedStartup().catch(() => {}));
         waitUntil(routesOf(database).catch(() => {}));
         return Response.redirect(target.href, 302);
       }
-    }
+      if ((await remoteApp(meta)) || (await rangeApp(database, true, meta)) || (await verifiedBundle(database, meta))) reason = "other-build";
+      else reason = meta.range || meta.urlBundle ? "unverified" : "none";
+    } else reason = "unreadable";
   } catch {
-    // Unreadable: the long way.
+    reason = "unreadable";
   }
-  return new Response('<!doctype html><script>if(parent!==window)parent.postMessage({type:"appos:empty"},"*")</script>', {
-    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" },
-  });
+  return emptyPage(reason);
+}
+
+/** The page that tells a parent to boot the app the long way, and why (empty-reason.ts); opened by itself, it says what index.html does. */
+function emptyPage(reason: EmptyReason): Response {
+  const message = JSON.stringify({ type: "alto:empty", reason } satisfies EmptyMessage);
+  return new Response(
+    `<!doctype html><title>Alto sandbox</title><body><script>if(parent!==window)parent.postMessage(${message},"*");else document.body.textContent="No app is loaded in this sandbox. Open one from Alto."</script>`,
+    { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } },
+  );
 }
 
 /**
@@ -825,12 +929,12 @@ async function servedBuild(database: IDBDatabase, meta: OriginMeta, keys: string
   const app = await remoteApp(meta);
   if (app) return `remote:${app.base}`;
   const bundle = await rangeApp(database, true, meta);
-  if (bundle) return bundle.head.signed.signatures.some((sig) => keys.includes(formatKey(sig.key))) ? hex(bundle.head.list.wbn) : undefined;
+  if (bundle) return bundle.head.signed.signatures.some((sig) => keys.includes(formatKey(sig.key))) ? hex(bundle.head.list.hash) : undefined;
   return (await verifiedBundle(database, meta))?.bundleHash;
 }
 
-/** An app file: the bundle's, or its remote server's. */
-async function serveApp(event: FetchEvent, url: URL): Promise<Response> {
+/** An app file: the bundle's, or its remote server's. `save`: for a download (saveFile), without the agent. */
+async function serveApp(event: Asker, url: URL, save = false): Promise<Response> {
     try {
       const database = await getDb();
       const navigate = event.request.mode === "navigate";
@@ -839,9 +943,9 @@ async function serveApp(event: FetchEvent, url: URL): Promise<Response> {
       const parent = meta.parent ?? null;
       // A companion origin's storage is open to the code it runs: it serves only the bundle the app sent (verifiedBundle).
       const app = APP_ORIGIN ? undefined : await remoteApp(meta);
-      if (app) return await serveRemote(app, url, parent);
-      // Keeping the worker alive must never fail a read: past the event's end waitUntil throws (a stream's body takes its
-      // own while the event is live, RangeBundle.stream), and the work runs on regardless.
+      if (app) return await serveRemote(app, url, parent, save);
+      // Keeping the worker alive must never fail a read: past the event's end waitUntil throws, and the work runs on
+      // regardless.
       const waitUntil: WaitUntil = (p) => {
         try {
           event.waitUntil(p);
@@ -849,20 +953,22 @@ async function serveApp(event: FetchEvent, url: URL): Promise<Response> {
       };
       const bundle = APP_ORIGIN ? (await verifiedBundle(database, meta))?.range : await rangeApp(database, navigate, meta, waitUntil);
       if (navigate && !APP_ORIGIN) waitUntil(routesOf(database).catch(() => {}));
-      if (bundle) return await serveRange(bundle, event.request, url, parent, waitUntil);
+      if (bundle) return await serveRange(bundle, event.request, url, parent, waitUntil, save);
       // A companion's navigation is a page of the bundle by its own path, never the app's page in its place.
       const range = navigate ? null : event.request.headers.get("range");
       const record = await verifiedLookup(database, meta, url.pathname, navigate && !APP_ORIGIN, range !== null);
-      if (record && record !== "tampered") return await serve(record, range, parent);
+      if (record && record !== "tampered") return save ? toResponse(record) : await serve(record, range, parent);
+      // Stored, but not to be served (rangeApp), or a page that was changed.
+      if (navigate && !APP_ORIGIN && (meta.range || record === "tampered")) return emptyPage("unverified");
       // Nothing stored for this origin, or a page that was changed and is now
       // dropped with the rest: let the server's "no app here" page answer,
-      // which tells appOS to boot the app the long way (on a companion
+      // which tells Alto to boot the app the long way (on a companion
       // origin, companion.ts gets the bundle from the app again).
       if (navigate && (!APP_ORIGIN || record === "tampered")) return fetch(event.request);
-      if (record === "tampered") return text(500, `appOS refused ${url.pathname}: it doesn't match the app's signed bundle. Open the app again to reinstall it.`);
+      if (record === "tampered") return text(500, `Alto refused ${url.pathname}: it doesn't match the app's signed bundle. Open the app again to reinstall it.`);
       return text(404, "Not found in bundle");
     } catch (error) {
-      return text(500, `appOS sandbox error: ${error}`);
+      return text(500, `Alto sandbox error: ${error}`);
     }
 }
 
@@ -877,36 +983,36 @@ async function serveApp(event: FetchEvent, url: URL): Promise<Response> {
 async function companionBundle(url: URL): Promise<Response> {
   try {
     const database = await getDb();
-    const none = () => text(404, "appOS: this app opens no page on its companion origin (appos.companion).");
-    // A range-loaded app hands over its checked head (the integrity block) as the bytes, and the companion reads the
+    const none = () => text(404, "Alto: this app opens no page on its companion origin (alto.companion).");
+    // A range-loaded app hands over its checked head as the bytes, and the companion reads the
     // files from the bundle's URL as this origin does.
     const meta = await servedMeta(database, false);
     const range = meta.range;
     const ranged = range && (await rangeApp(database, false, meta));
     if (range && ranged) {
       if (!(await rangeCompanionPages(ranged)).length) return none();
-      if (!range.url) return text(404, "appOS: companion pages require a URL-served bundle.");
+      if (!range.url) return text(404, "Alto: companion pages require a URL-served bundle.");
       const { block, ...meta } = range;
       const record: CompanionBundle = { kind: "range", meta };
-      const headers = { "x-appos-companion": encodeURIComponent(JSON.stringify(record)), "cache-control": "no-store" };
+      const headers = { "x-alto-companion": encodeURIComponent(JSON.stringify(record)), "cache-control": "no-store" };
       if (url.searchParams.get("have") === range.hash || url.searchParams.has("record")) return new Response(null, { status: 204, headers });
       return new Response(block as BodyInit, { headers: { ...headers, "content-type": "application/octet-stream" } });
     }
     const verified = await verifiedBundle(database, meta);
-    if (!verified) return text(404, "appOS: this app has no verified bundle to share.");
+    if (!verified) return text(404, "Alto: this app has no verified bundle to share.");
     // An app that names no companion page hands its bundle to nobody: nothing runs on its companion origin.
     if (!verified.companion.length) return none();
-    const headers = { "x-appos-companion": encodeURIComponent(JSON.stringify(verified.record)), "cache-control": "no-store" };
+    const headers = { "x-alto-companion": encodeURIComponent(JSON.stringify(verified.record)), "cache-control": "no-store" };
     if (url.searchParams.get("have") === verified.bundleHash || url.searchParams.has("record")) return new Response(null, { status: 204, headers });
     const bytes = await readBundleBytes(database, verified.bundleHash);
-    if (!bytes) return text(404, "appOS: this app has no verified bundle to share.");
+    if (!bytes) return text(404, "Alto: this app has no verified bundle to share.");
     return new Response(bytes as BodyInit, { headers: { ...headers, "content-type": "application/octet-stream" } });
   } catch (error) {
-    return text(500, `appOS sandbox error: ${error}`);
+    return text(500, `Alto sandbox error: ${error}`);
   }
 }
 
-const COMPANION_CACHE = "appos-companion";
+const COMPANION_CACHE = "appos-companion"; // stored under its name from before the Alto rename, so it stays
 /** The sandbox's page (the server's "no app here" page, which runs companion.ts on a companion origin). */
 const COMPANION_PAGE = "/index.html";
 
@@ -953,14 +1059,84 @@ async function keepCompanionPages(): Promise<void> {
 const allowed = new Map<string, string>();
 
 self.addEventListener("message", (event) => {
-  const data = event.data as { type?: unknown; nonce?: unknown; bundleHash?: unknown; hash?: unknown; parts?: unknown } | null;
-  if (!APP_ORIGIN && data?.type === "appos:warm-range" && typeof data.hash === "string") {
+  const data = event.data as {
+    type?: unknown;
+    nonce?: unknown;
+    bundleHash?: unknown;
+    hash?: unknown;
+    url?: unknown;
+    id?: unknown;
+    blob?: unknown;
+    name?: unknown;
+    parts?: unknown;
+    fetch?: unknown;
+  } | null;
+  // The carry page (carry.ts): how many other pages of this origin are open, the app's own or a boot page about to run
+  // it. While any is, the app could write what a carry would leave behind.
+  if (!APP_ORIGIN && data?.type === "alto:open-pages") {
+    const port = event.ports[0];
+    const asker = event.source && "id" in event.source ? event.source.id : undefined;
+    event.waitUntil(
+      self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(
+        (list) => port?.postMessage(list.filter((c) => c.id !== asker).length),
+        () => port?.postMessage(-1),
+      ),
+    );
+    return;
+  }
+  if (!APP_ORIGIN && data?.type === "alto:save-file" && typeof data.url === "string") {
     if (!(event.source && "type" in event.source && event.source.type === "window")) return;
-    const hash = data.hash;
-    const parts = seedParts(data.parts);
+    const port = event.ports[0];
+    event.waitUntil(
+      saveFile(event, event.source.id, data.url).then(
+        (file) => port?.postMessage(file),
+        (error) => port?.postMessage({ error: String(error) } satisfies SavedFile),
+      ),
+    );
+    return;
+  }
+  if (!APP_ORIGIN && data?.type === "alto:hand-over" && data.blob instanceof Blob && typeof data.name === "string") {
+    if (!(event.source && "type" in event.source && event.source.type === "window")) return;
+    const id = crypto.randomUUID();
+    handed.set(id, { blob: data.blob, name: data.name });
+    // One whose page never came for it.
+    setTimeout(() => {
+      handed.get(id)?.given?.();
+      handed.delete(id);
+    }, 10_000);
+    event.ports[0]?.postMessage({ id });
+    return;
+  }
+  if (!APP_ORIGIN && data?.type === "alto:handed" && typeof data.id === "string") {
+    const port = event.ports[0];
+    const file = handed.get(data.id);
+    if (file) file.given = () => port?.postMessage({});
+    else port?.postMessage({});
+    return;
+  }
+  if (data?.type === "alto:loading") event.ports[0]?.postMessage(event.source instanceof Client && reading.has(event.source.id));
+  // An app page asks whether this build's cold open streamed short (inject.ts), on load and when told: the count, taken
+  // so no other page reports it again; 0 when it didn't.
+  if (!APP_ORIGIN && data?.type === "alto:stream-report") {
     const port = event.ports[0];
     event.waitUntil(
       (async () => {
+        const database = await getDb();
+        const hash = (await servedMeta(database, false)).range?.hash;
+        port?.postMessage(hash ? await takeStreamEnded(database, hash) : 0);
+      })().catch(() => port?.postMessage(0)),
+    );
+    return;
+  }
+  if (!APP_ORIGIN && data?.type === "alto:stream-range" && typeof data.hash === "string") {
+    if (!(event.source && "type" in event.source && event.source.type === "window")) return;
+    const hash = data.hash;
+    const parts = keptParts(data.parts);
+    const fetchStream = data.fetch === true;
+    const port = event.ports[0];
+    event.waitUntil(
+      (async () => {
+        let streaming: Promise<number> | undefined;
         try {
           const database = await getDb();
           const meta = await servedMeta(database, true);
@@ -969,15 +1145,24 @@ self.addEventListener("message", (event) => {
             return;
           }
           // A new build the boot page just stored: read again, so the scripts it puts in are this build's (primeScripts).
-          const bundle = await rangeApp(database, ranged?.hash !== hash, meta);
+          const bundle = await rangeApp(database, true, meta);
           if (!bundle || ranged?.hash !== hash) {
             port?.postMessage(false);
             return;
           }
           const persist = await bundle.warmFromParts(parts);
+          // A cold open: this worker GETs the whole bundle and streams it to its end, keeping every file it checks (the
+          // boot page's own GET is its document's, which its navigation to the app ends).
+          if (fetchStream && meta.range?.url) streaming = bundle.streamInBackground({ url: checkedBundleUrl(meta.range.url) });
           void routesOf(database).catch(() => {});
           port?.postMessage(true);
-          await persist();
+          const [, unreached] = await Promise.all([persist(), streaming]);
+          // Not to its end: the rest is read file by file, and the app doesn't open offline yet. Kept for the first app
+          // page of this build to take and report (alto:stream-report), once per open; the ones open now are told to ask.
+          if (unreached) {
+            await noteStreamEnded(database, hash, unreached);
+            for (const client of await self.clients.matchAll({ type: "window" })) client.postMessage({ type: "alto:stream-ended" });
+          }
         } catch {
           port?.postMessage(false);
         }
@@ -985,7 +1170,7 @@ self.addEventListener("message", (event) => {
     );
     return;
   }
-  if (!APP_ORIGIN || data?.type !== "appos:companion-allow" || typeof data.nonce !== "string" || typeof data.bundleHash !== "string" || !PIN.test(data.bundleHash)) return;
+  if (!APP_ORIGIN || data?.type !== "alto:companion-allow" || typeof data.nonce !== "string" || typeof data.bundleHash !== "string" || !PIN.test(data.bundleHash)) return;
   if (!(event.source && "type" in event.source && event.source.type === "window")) return;
   allowed.set(data.nonce, data.bundleHash);
   event.ports[0]?.postMessage(true);
@@ -996,7 +1181,7 @@ self.addEventListener("message", (event) => {
  * or the app's (its workbench hands its extension host the app's URLs), from
  * this origin's pages and their workers. A navigation is served only when
  * companion.ts let it through, which it does in a frame of the app, and only
- * to a page the app's manifest names (appos.companion); it pins the bundle
+ * to a page the app's manifest names (alto.companion); it pins the bundle
  * hash the app sent. Any other navigation gets companion.ts, from the
  * network, or offline from a copy that still hashes to this build's
  * (companionPage). The sandbox's other paths go to the network, except this
@@ -1027,7 +1212,7 @@ function companionFetch(event: FetchEvent, app: string): void {
       const verified = await verifiedBundle(database, await servedMeta(database, true));
       // Not the app's bundle (now dropped): companion.ts gets it again.
       if (!verified) return fetch(request);
-      if (!verified.companion.includes(url.pathname)) return text(403, `appOS: ${url.pathname} isn't a page this app opens on its companion origin (appos.companion).`);
+      if (!verified.companion.includes(url.pathname)) return text(403, `Alto: ${url.pathname} isn't a page this app opens on its companion origin (alto.companion).`);
       return serveApp(event, url);
     })(),
   );

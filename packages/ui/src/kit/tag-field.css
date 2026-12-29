@@ -1,0 +1,18 @@
+/* A field with tags in it (tag-field.tsx). It takes its place's sizes and type. */
+.tag-field {
+  min-width: 0;
+  overflow-y: auto;
+  outline: none;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.tag-field[data-label]::before {
+  content: attr(data-label);
+  float: left;
+  height: 0;
+  color: var(--ink-3);
+  pointer-events: none;
+}

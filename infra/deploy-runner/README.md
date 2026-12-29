@@ -1,55 +1,66 @@
 # Deploy runner
 
-Deploys appOS's main on every push from one warm machine, in seconds, without a runner to start, a cold install or a
+Deploys Alto's main on every push from one warm machine, in seconds, without a runner to start, a cold install or a
 cold build. Each deploy is a check run named "Deploy" on its commit (push to live, its phases), posted as the
 assistant-ui-harvest GitHub App. There's no workflow behind it: `watch.mjs`, every 2 minutes beside the container, says
-in `logs/watch.log` (so in nomOS's errors) when the runner is down or main isn't live 5 minutes after its push. To deploy
+in `logs/watch.log` (so in nomOS's errors) when the runner is down, main isn't live 5 minutes after its push, or
+the running runner hasn't been main's for an hour (closed by itself after `install.sh`). To deploy
 from elsewhere while the Mac is down: `node scripts/deploy.mjs build|sign|deploy <dir>` with the secrets below.
 
 - `runner.mjs`: the runner: events, the warm checkout, the install (only when the lockfile, a package.json or pnpm
   moved) and the secrets. One deploy at a time, at most one more queued, of the newest main. The deploy's steps are
   the commit's own `scripts/deploy.mjs` (build, sign, deploy), so a changed step ships with its commit; it deploys newest-wins. Every command has a time limit.
-- Two users, so build code can't reach a secret: `builder` (uid 1001) installs and builds, with no secret, in a tree,
+  After the promote, `scripts/verify-live.mjs` loads alto-os.com signed out (by fetch, and in the image's Chromium);
+  when it fails, the deploy puts the versions live before it back (`deploy.mjs` says which) and fails, its `deploy
+  failed` line saying `rolled back`.
+- Users, so build code can't reach a secret: `builder` (uid 1001) installs and builds, with no secret, in a tree,
   pnpm store and home of its own; `node` signs and deploys from its own checkout of the same commit, with its own
   install, and only the build's output (the dashboard's and sandbox's `dist`, the packed CLI) copied in by root, plain
-  files only (`ARTIFACTS` in `runner.mjs`). Neither can read or write the other's, and every process of builder's is ended before the copy, so
-  nothing the build starts outlives it: the build can't change what runs with a secret, nor read it.
-- The pre-push path, for a push from this Mac: appOS's pre-push hook (`scripts/pre-push.sh`, shared by every
+  files only (`copyArtifacts` in `runner.mjs`). Neither can read or write the other's, and every process of builder's is ended before the copy, so
+  nothing the build starts outlives it: the build can't change what runs with a secret, nor read it. Builder's folders
+  are made anew once a day, so nothing a build left in them reaches later deploys for longer; that deploy installs cold.
+- A new CLI release is packed twice: by the build, and by `checker` (uid 1002) from a checkout, pnpm store and
+  node_modules made for it and deleted after, with no install script run. Only when both are the same bytes does the
+  release key sign (`checkRelease` in `runner.mjs`), both compared with the same live release: the site's, or the one this runner last put live when the site still answers with an older one (`liveCli`); a deploy that leaves the CLI as it is skips this. It adds the time of a
+  clean install to a deploy that changes the CLI. What it can't tell: a package that is bad in the lockfile itself
+  (`minimumReleaseAge` in `pnpm-workspace.yaml` is against that).
+- The pre-push path, for a push from this Mac: Alto's pre-push hook (`scripts/pre-push.sh`, shared by every
   worktree of the clone) POSTs the commit to `/prepush` as the push starts. Nothing of it is fetched until GitHub's main is
   that commit (its push event, or an ls-remote every 300 ms): then the runner fetches it from the Mac's clone (mounted
-  read-only at `/host/appos.git`) and deploys it as for any push, without waiting for the event. Refused, or
+  read-only at `/host/alto.git`) and deploys it as for any push, without waiting for the event. Refused, or
   main moving elsewhere, and it's dropped within 20 s. A commit not in that clone, or a push from elsewhere, takes the
   webhook path.
-- `relay/`: `appos-deploy-hook`, the Worker GitHub's push webhook calls, which hands each delivery to the runner over
+- `relay/`: `alto-deploy-hook`, the Worker GitHub's push webhook calls, which hands each delivery to the runner over
   the WebSocket the runner keeps open to it, so the runner needs no public address. It refuses a delivery that isn't
   signed with the webhook's secret, which the runner hands it on each connect; the runner checks it again. Deployed by hand (`relay/wrangler.jsonc` says how).
-- `Dockerfile`, `compose.yaml`: the container. Its volumes: `appos-deploy-runner-data` (the checkout, node_modules,
-  pnpm's store) and `appos-deploy-runner-secrets`; the Mac's appOS clone's `.git` (`~/code/appos/.git`, or
-  `APPOS_GIT`), read-only at `/host/appos.git`. Its logs are a folder on the host.
+- `Dockerfile`, `compose.yaml`: the container. Its volumes: `alto-deploy-runner-data` (the checkout, node_modules,
+  pnpm's store), `alto-deploy-runner-secrets` and `alto-deploy-runner-logs`; the Mac's Alto clone's `.git` (`~/code/alto/.git`, or
+  `ALTO_GIT`), read-only at `/host/alto.git`. A second container, `alto-deploy-logs`, copies the logs to a folder on the host.
 - `install.sh`: on Simon's Mac mini, builds and (re)starts it with its secrets from nomOS's store, and installs the
-  launchd job `com.yonom.appos-deploy-runner`, which starts OrbStack and the container at login.
+  launchd job `com.yonom.alto-deploy-runner`, which starts OrbStack and the container at login.
 
 ## Secrets (files in `/run/secrets`, root's alone)
 
 | file                    | nomOS secret                         | what                                               |
 | ----------------------- | ------------------------------------ | -------------------------------------------------- |
-| `deploy_key`            | `APPOS_DEPLOY_RUNNER_DEPLOY_KEY`     | read-only SSH deploy key of assistant-ui/appOS     |
-| `webhook_secret`        | `APPOS_DEPLOY_RUNNER_WEBHOOK_SECRET` | the push webhook's secret                          |
-| `cloudflare_api_token`  | `APPOS_DEPLOY_CLOUDFLARE_TOKEN`      | deploys appOS's Workers                            |
-| `appos_cli_release_key` | `APPOS_CLI_RELEASE_KEY`              | signs the CLI's release                            |
+| `deploy_key`            | `ALTO_DEPLOY_RUNNER_DEPLOY_KEY`      | read-only SSH deploy key of assistant-ui/alto     |
+| `webhook_secret`        | `ALTO_DEPLOY_RUNNER_WEBHOOK_SECRET`  | the push webhook's secret                          |
+| `cloudflare_api_token`  | `ALTO_DEPLOY_CLOUDFLARE_TOKEN`       | deploys Alto's Workers                            |
+| `built_files_r2_token`  | `ALTO_BUILT_FILES_R2_TOKEN`          | writes the bucket alto-built-files, and only it    |
+| `alto_cli_release_key`  | `ALTO_CLI_RELEASE_KEY`               | signs the CLI's release                            |
 | `github_app_id`         | `HARVEST_APP_ID`                     | the assistant-ui-harvest GitHub App's id           |
 | `github_app_key`        | `HARVEST_APP_PRIVATE_KEY`            | its private key: posts each deploy's check run     |
 
-Elsewhere: put the six files in a volume mounted at `/run/secrets` (mode 0600, owner root) and run the image. The
-pre-push path needs the pushing clone's `.git` mounted at `/host/appos.git`; without it, every push takes the webhook.
+Elsewhere: put the seven files in a volume mounted at `/run/secrets` (mode 0600, owner root) and run the image. The
+pre-push path needs the pushing clone's `.git` mounted at `/host/alto.git`; without it, every push takes the webhook.
 
 ## Running it
 
 - State, the running deploy and the last runs: `curl -s localhost:47870`
-- Deploy main now (a commit that failed is tried again only this way or by its push): `curl -X POST -H 'x-appos-prepush: 1' localhost:47870/kick`
-- Logs are written in the `appos-deploy-runner-logs` volume (builder can't write them) and copied each second to
-  `~/.appos-deploy-runner/logs/runner` by the `appos-deploy-logs` container (`mirror-logs.mjs`). The watchdog's are
-  `~/.appos-deploy-runner/logs/watch.log`.
-- Each run: `~/.appos-deploy-runner/logs/runner/runs.jsonl` (phase times, push to live), `runner.log` (a line each; a failure
-  says `deploy failed`), `runs/<sha>.log` (all its output).
-- Restart: `docker restart appos-deploy-runner`. After changing the runner or a secret: `sh infra/deploy-runner/install.sh`.
+- Deploy main now (a commit that failed is tried again only this way or by its push): `curl -X POST -H 'x-alto-prepush: 1' localhost:47870/kick`
+- Logs are written in the `alto-deploy-runner-logs` volume (builder can't write them) and copied each second to
+  `~/.alto-deploy-runner/logs/runner` by the `alto-deploy-logs` container (`mirror-logs.mjs`). The watchdog's are
+  `~/.alto-deploy-runner/logs/watch.log`.
+- Each run: `~/.alto-deploy-runner/logs/runner/runs.jsonl` (phase times, push to live), `runner.log` (a line each; a failure
+  says `deploy failed`, and a deploy that is live but whose check couldn't tell has a second line, `deploy unchecked`), `runs/<sha>.log` (all its output; a commit's second run is `<sha>-2.log`, and so on).
+- Restart: `docker restart alto-deploy-runner`. After changing the runner or a secret: `sh infra/deploy-runner/install.sh`.

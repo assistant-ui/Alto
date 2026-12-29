@@ -2,7 +2,7 @@
   "name": "harvest-cli",
   "version": "0.1.1",
   "private": true,
-  "description": "harvest: post ideas and feedback to a Harvest file (appOS) from a coding agent, and triage them, signed in, over its MCP tools",
+  "description": "harvest: post ideas and feedback to a Harvest file (Alto) from a coding agent, and triage them, signed in, over its MCP tools",
   "type": "module",
   "bin": { "harvest": "./dist/harvest.mjs" },
   "files": ["dist/harvest.mjs"],

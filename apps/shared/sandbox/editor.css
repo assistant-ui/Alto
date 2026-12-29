@@ -1,0 +1,164 @@
+/* The files' tree: rows 28px high with 16px a level, a folder's chevron and then its picture and name, a file's kind in
+   its color, the open file on a sunken ground. A file's menu shows under the pointer. */
+.tree {
+  box-sizing: border-box;
+  height: 100%;
+  overflow-y: auto;
+  padding: 6px;
+}
+.tree-item {
+  position: relative;
+  display: flex;
+}
+.tree-row {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px 0 4px;
+  border-radius: 10px;
+  color: var(--ink-2);
+  font: 400 13px/18px var(--font);
+  text-align: start;
+}
+.tree-row > svg {
+  flex: none;
+}
+button.tree-row:is(:hover, :focus-visible),
+.tree-item:has(> .tree-more[data-open]) > .tree-row {
+  background: var(--hover);
+}
+.tree-row[aria-selected="true"],
+.tree-row[aria-selected="true"]:is(:hover, :focus-visible) {
+  background: var(--press);
+  color: var(--ink);
+}
+.tree-chevron {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+  color: var(--ink-3);
+  transition: rotate 120ms ease-out;
+}
+.tree-row[aria-expanded="true"] > .tree-chevron {
+  rotate: 90deg;
+}
+.tree-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tree-add {
+  color: var(--ink-3);
+}
+.tree-more {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  color: var(--ink-3);
+  opacity: 0;
+  transition: opacity 80ms ease-out;
+}
+.tree-item:is(:hover, :focus-within) > .tree-more,
+.tree-more[data-open] {
+  opacity: 1;
+}
+.tree-more:is(:hover, :focus-visible, [data-open]) {
+  background: var(--press);
+  color: var(--ink);
+}
+/* Room for the menu's button at the end of a file's name. */
+.tree-item:has(> .tree-more):is(:hover, :focus-within) > .tree-row,
+.tree-item:has(> .tree-more[data-open]) > .tree-row {
+  padding-right: 28px;
+}
+.tree-row.is-field {
+  background: var(--hover);
+}
+.tree-row.is-field > input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* The open file (code-field.tsx): its lines' numbers, which stay at its left edge, and its text, in the letters code is
+   in. It scrolls both ways; the text itself is as high and as wide as it is long. */
+.sandbox-file {
+  display: flex;
+  align-items: flex-start;
+  height: 100%;
+  overflow: auto;
+  font: 400 12.5px/20px var(--mono);
+  tab-size: 2;
+}
+.sandbox-lines {
+  position: sticky;
+  z-index: 1;
+  left: 0;
+  flex: none;
+  min-width: 20px;
+  padding: 12px 10px 12px 12px;
+  background: var(--surface);
+  color: var(--ink-4);
+  text-align: end;
+  white-space: pre;
+}
+/* The colored letters and the field over them, whose own letters are clear: in one place, so they are the same size. */
+.sandbox-typed {
+  display: grid;
+  flex: 1 0 auto;
+  min-height: 100%;
+}
+.sandbox-typed > * {
+  grid-area: 1 / 1;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 12px 16px 12px 2px;
+  font: inherit;
+  letter-spacing: 0;
+  tab-size: inherit;
+  white-space: pre;
+}
+.sandbox-typed > pre {
+  color: var(--ink);
+}
+.sandbox-text {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  overflow: hidden;
+  background: none;
+  color: transparent;
+  caret-color: var(--ink);
+  resize: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+@media (pointer: coarse) {
+  .tree-more {
+    opacity: 1;
+  }
+  .tree-item:has(> .tree-more) > .tree-row {
+    padding-right: 28px;
+  }
+}

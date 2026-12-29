@@ -1,9 +1,9 @@
 // A TraceHub host: one file of the TraceHub app is one host, and its address is the host URL the tracehub CLI asks
 // for in `tracehub setup`. The CLI uploads, retracts and reads there with the hosted API's own routes; the platform
-// signs it in (appOS's sign-in for files) and stamps who it is. Traces are kept in the file's SQLite and stored,
+// signs it in (Alto's sign-in for files) and stamps who it is. Traces are kept in the file's SQLite and stored,
 // redacted and built into documents by TraceHub's own code (upstream/, `pnpm tracehub:sync`).
 //
-// Who sees what is backend/access.ts's one decision, per repository: write access to it on GitHub, asked through appOS
+// Who sees what is backend/access.ts's one decision, per repository: write access to it on GitHub, asked through Alto
 // as the caller, on top of a role in this file. A viewer of the file reads; only its owner and editors upload, retract
 // and link. Only who uploaded a session replaces or retracts it, as on the web. There is no GitHub App here: no
 // pull requests, checks or translations.
@@ -12,8 +12,8 @@
 // they see every repository with what its traces take, those they can't read on GitHub too, and delete any trace,
 // whoever uploaded it (#remove).
 import { DurableObject } from "cloudflare:workers";
-import type { Agent } from "../upstream/src/protocol/sessionRef";
-import { AGENTS, parseSessionName } from "../upstream/src/protocol/sessionRef";
+import type { Agent } from "../upstream/src/protocol/session-ref";
+import { AGENTS, parseSessionName } from "../upstream/src/protocol/session-ref";
 import { parseTraceUpload } from "../upstream/src/protocol/trace";
 import { isTraceId } from "../upstream/src/protocol/trailers";
 import type { CommitTraces, TraceDocument, Uploader } from "../upstream/src/protocol/pages";
@@ -27,12 +27,12 @@ import {
   RetractionError,
   putTrace,
 } from "../upstream/tracehub/src/storage/traces";
-import { gunzip, gzip } from "../src/gzip";
+import { gunzip, gzip } from "../shared/gzip";
 import type { HiddenTrace, HostSummary, RepoSummary, TraceSummary } from "../src/api";
 
 import { type Github, mayAccess, NoGithub, refusal } from "./access";
 
-/** Who the platform says is calling: an appOS user with a role in this file. */
+/** Who the platform says is calling: an Alto user with a role in this file. */
 type Caller = { user: string; roles: readonly string[] };
 /** The roles that change what the file holds: a viewer only reads. */
 const WRITERS = ["owner", "editor"];
@@ -40,7 +40,7 @@ const WRITERS = ["owner", "editor"];
 const MAY_MS = 60_000;
 
 interface Env {
-  appos: {
+  alto: {
     caller(): { user?: string; roles?: readonly string[] } | undefined;
     profiles(): Promise<{ id: string; name?: string; image?: string }[]>;
     github?: Github;
@@ -152,8 +152,8 @@ export class Host extends DurableObject<Env> {
 
   async fetch(request: Request): Promise<Response> {
     this.#setup();
-    const caller = this.env.appos.caller();
-    if (!caller?.user) return error(401, "Sign in to appOS with a role in this TraceHub host.");
+    const caller = this.env.alto.caller();
+    if (!caller?.user) return error(401, "Sign in to Alto with a role in this TraceHub host.");
     const roles = caller.roles ?? [];
     if (!roles.length) return error(403, "Only people with a role in this TraceHub host read or upload here.");
     const url = new URL(request.url);
@@ -178,7 +178,7 @@ export class Host extends DurableObject<Env> {
       const scope = repoScope({ owner: seg[1]!, repo: seg[2]! });
       if (!scope) return error(400, "owner and repository must be GitHub names");
       if (method !== "GET" && !caller.roles.some((r) => WRITERS.includes(r)))
-        return error(403, "A viewer of this TraceHub host reads its traces: its owner or an editor uploads, retracts and links them.");
+        return error(403, "You can only read this TraceHub host. Ask its owner for edit access to upload, retract or link traces.");
       if (!(await this.#may(scope, caller))) return error(403, refusal(scope));
       if (seg[3] === "traces" && seg[5] === "sessions" && seg.length === 7 && method === "PUT") return this.#upload(request, scope, seg[4]!, seg[6]!, caller);
       if (seg[3] === "traces" && seg.length === 5 && method === "DELETE") return this.#retract(scope, seg[4]!, caller);
@@ -230,8 +230,8 @@ export class Host extends DurableObject<Env> {
   }
 
   async #uploader(user: string): Promise<Uploader> {
-    const me = (await this.env.appos.profiles().catch(() => [])).find((p) => p.id === user);
-    // `login` names the person on GitHub on the hosted pages; here it is their appOS id, and the page shows their name.
+    const me = (await this.env.alto.profiles().catch(() => [])).find((p) => p.id === user);
+    // `login` names the person on GitHub on the hosted pages; here it is their Alto id, and the page shows their name.
     return { id: user, login: user, name: me?.name ?? "Someone" };
   }
 
@@ -245,7 +245,7 @@ export class Host extends DurableObject<Env> {
     const kept = this.#answers.get(key);
     if (kept && now - kept.at < MAY_MS) return kept.may;
     for (const [k, a] of this.#answers) if (now - a.at >= MAY_MS) this.#answers.delete(k);
-    const may = mayAccess(this.env.appos.github, scope);
+    const may = mayAccess(this.env.alto.github, scope);
     this.#answers.set(key, { at: now, may });
     // A refusal to ask (no GitHub, a sign-in to redo) isn't kept: the next request asks again.
     may.catch(() => this.#answers.get(key)?.may === may && this.#answers.delete(key));
@@ -261,7 +261,7 @@ export class Host extends DurableObject<Env> {
     const raw = new Uint8Array(await request.arrayBuffer());
     // The CLI gzips what it sends an app host, which takes 1 MB a request.
     const text = (request.headers.get("content-type") ?? "").startsWith("application/gzip") ? await gunzip(raw, MAX_TRACE_BYTES) : new TextDecoder().decode(raw);
-    if (text === undefined || text.length > MAX_TRACE_BYTES) return error(413, `trace is larger than ${MAX_TRACE_BYTES} bytes`);
+    if (text === undefined || text.length > MAX_TRACE_BYTES) return error(413, `A trace can be at most ${MAX_TRACE_BYTES / 1024 / 1024} MB.`);
     const upload = parseTraceUpload(JSON.parse(text));
     if (!upload || upload.agent !== ref.agent) return error(400, "body must be a trace: agent, committedAt, turns, sourcemap, title? and model?");
     try {
@@ -277,7 +277,7 @@ export class Host extends DurableObject<Env> {
   async #retract(scope: RepoScope, traceId: string, caller: Caller): Promise<Response> {
     if (!isTraceId(traceId)) return error(400, "id must be a 16-hex trace id");
     const retracted = await retractTrace(this.#bucket, scope, traceId, await this.#uploader(caller.user), new Date());
-    if (retracted === undefined) return error(404, "no session of this trace was uploaded by you");
+    if (retracted === undefined) return error(404, "You uploaded no session of this trace.");
     return json({ retracted });
   }
 
@@ -286,7 +286,7 @@ export class Host extends DurableObject<Env> {
     if (!SHA.test(sha)) return error(400, "sha must be a 40-hex commit");
     if (!isTraceId(traceId)) return error(400, "id must be a 16-hex trace id");
     const mine = this.#sql(`SELECT 1 FROM sessions WHERE owner = ? AND repo = ? AND trace = ? AND uploader = ? LIMIT 1`, scope.owner, scope.repo, traceId, caller.user);
-    if (!mine.length) return error(404, "no session of this trace was uploaded by you");
+    if (!mine.length) return error(404, "You uploaded no session of this trace.");
     this.#sql(`INSERT OR IGNORE INTO commits (owner, repo, sha, trace, at) VALUES (?, ?, ?, ?, ?)`, scope.owner, scope.repo, sha, traceId, new Date().toISOString());
     return json({ sha, traceId, pulls: [] });
   }
@@ -314,7 +314,7 @@ export class Host extends DurableObject<Env> {
           FROM sessions WHERE retracted = 0 GROUP BY owner, repo) ORDER BY at DESC`,
       );
       const may = await Promise.all(repos.map((r) => this.#may(r, caller)));
-      const people = (await this.env.appos.profiles().catch(() => [])).map(({ id, name, image }) => ({ id, name, image }));
+      const people = (await this.env.alto.profiles().catch(() => [])).map(({ id, name, image }) => ({ id, name, image }));
       // What each repository's sessions take of the file, gzipped, tombstones too.
       const bytes = new Map(
         this.#sql<{ owner: string; repo: string; bytes: number }>(
@@ -341,7 +341,7 @@ export class Host extends DurableObject<Env> {
       return json({ names });
     }
     if (seg.length === 7 && seg[3] === "traces" && seg[5] === "sessions" && isTraceId(seg[4]!)) {
-      // One session as the pages show it, gzipped: the page's requests through appOS carry at most 1 MB.
+      // One session as the pages show it, gzipped: the page's requests through Alto carry at most 1 MB.
       const record = await readTrace(this.#bucket, scope, seg[4]!, seg[6]!);
       if (!record) return error(404, "no such session");
       return new Response((await gzip(JSON.stringify(record))) as Uint8Array<ArrayBuffer>, { headers: { "content-type": "application/gzip", "cache-control": "no-store" } });

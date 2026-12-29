@@ -3,7 +3,7 @@
 // picked folder's own name when it is the project itself. So is anything git
 // would refuse or that isn't the project: .git/, __MACOSX/, .DS_Store.
 import { unzipSync } from "fflate";
-import { cleanPath } from "./git";
+import { cleanPath } from "../shared/git";
 
 /** What one import may unpack. */
 const MAX_IMPORT_BYTES = 100 * 1024 * 1024;

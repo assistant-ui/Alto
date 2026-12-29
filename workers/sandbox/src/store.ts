@@ -1,8 +1,8 @@
-import type { VerifiedIdentity } from "../../dashboard/src/lib/swbn/identity";
-import { bundlePaths, rangeAnswer } from "../../dashboard/src/lib/swbn/range";
-import { sha256Hex } from "../../dashboard/src/lib/swbn/digest";
-import { asRanBuilds, withFloor, type RanBuilds } from "../../dashboard/src/lib/swbn/release";
-import { primaryPath, readWbn } from "../../dashboard/src/lib/swbn/wbn";
+import type { VerifiedIdentity } from "../../../packages/app-bundle/src/swbn/identity";
+import { bundlePaths, rangeAnswer } from "../../../packages/app-bundle/src/swbn/range";
+import { sha256Hex } from "../../../packages/app-bundle/src/swbn/digest";
+import { asRanBuilds, withFloor, type RanBuilds } from "../../../packages/app-bundle/src/swbn/release";
+import { primaryPath, readWbn } from "../../../packages/app-bundle/src/swbn/wbn";
 
 /** One HTTP response from an unsigned bundle, keyed by its URL path. */
 export interface StoredResponse {
@@ -18,7 +18,7 @@ interface ParsedBundle {
 }
 
 /** The sandbox's own records on an app's origin, beside the app's databases. */
-export const DB_NAME = "appos-sandbox";
+export const DB_NAME = "appos-sandbox"; // stored under its name from before the Alto rename, so it stays
 const RESPONSES = "responses";
 const META = "meta";
 /** Stored unsigned .wbn bytes keyed by their SHA-512. */
@@ -30,19 +30,21 @@ const HIGHEST_KEY = "highest";
 /** An app from a URL: { base } (workers/dashboard/src/lib/remote.ts). Never alongside a bundle. */
 const REMOTE_KEY = "remote";
 
-/** An unsigned bundle from the parent's own URL (appos:load-url). Never alongside a signed one. */
+/** An unsigned bundle from the parent's own URL (alto:load-url). Never alongside a signed one. */
 const URL_BUNDLE_KEY = "url-bundle";
-/** A signed bundle read by ranges from its URL (appos:load-range, swbn/range.ts). Never alongside another kind. */
+/** A signed bundle read by ranges from its URL (alto:load-range, swbn/range.ts). Never alongside another kind. */
 const RANGE_KEY = "range";
+/** The signed bundle this origin served before that one (RangeMeta): a page still on it loads the files it hasn't yet (sw.ts beforeApp). */
+const BEFORE_KEY = "range-before";
 
 export interface RangeMeta {
-  /** The .swbn's URL. Any host: every byte read from it is checked against the signed list. */
+  /** The bundle's URL. Any host: every byte read from it is checked against the signed head. */
   url: string;
-  /** The integrity block: signatures and the signed file list. */
+  /** The bundle's head (range.ts RangeHead.block): its hashes, signatures, primary page and manifest. */
   block: Uint8Array;
   /** "range:" + SHA-256 of the block, hex: the parent's cache key. */
   hash: string;
-  /** SHA-512 of the .wbn, hex, from the signed list. */
+  /** The build hash, hex. */
   bundleHash: string;
   primaryPath: string;
   identity: VerifiedIdentity;
@@ -56,7 +58,7 @@ export async function readRange(db: IDBDatabase): Promise<RangeMeta | undefined>
 export interface OriginBinding {
   parent?: string;
   bound?: string;
-  /** On a salted origin (labelInChain, identity.ts), the chain `bound` runs on: what the app shows to prove it (sw.ts PROOF_PATH). */
+  /** On a salted origin (labelInChain, identity.ts), the chain `bound` runs on: what the app shows to prove it (config.ts PROOF_PATH). */
   chain?: string;
 }
 
@@ -67,8 +69,8 @@ function putBinding(metaStore: IDBObjectStore, binding?: OriginBinding) {
 }
 
 /**
- * Makes this origin a range-loaded bundle: whatever it held goes, a whole bundle kept for one signed without a file
- * list included (installed before those were refused; the read of one still stored stays). `ran`: the builds the copy ran, this one included (release.ts ranAfter), kept in the same write.
+ * Makes this origin a range-loaded bundle: whatever it held goes. `ran`: the builds the copy ran, this one included
+ * (release.ts ranAfter), kept in the same write.
  */
 export async function writeRange(
   db: IDBDatabase,
@@ -83,9 +85,16 @@ export async function writeRange(
   metaStore.delete(URL_BUNDLE_KEY);
   metaStore.delete(REMOTE_KEY);
   if (ran) metaStore.put(ran, HIGHEST_KEY);
+  const last = (await req(metaStore.get(RANGE_KEY))) as RangeMeta | undefined;
+  if (last?.url && last.bundleHash !== meta.bundleHash && last.identity.id === meta.identity.id) metaStore.put(last, BEFORE_KEY);
   metaStore.put(meta, RANGE_KEY);
   putBinding(metaStore, binding);
   return commit(db, tx);
+}
+
+/** The signed bundle served before the current one (BEFORE_KEY). */
+export async function readRangeBefore(db: IDBDatabase): Promise<RangeMeta | undefined> {
+  return (await req(db.transaction(META).objectStore(META).get(BEFORE_KEY))) as RangeMeta | undefined;
 }
 
 interface UrlBundleMeta {
@@ -131,12 +140,12 @@ export async function writeUrlBundle(
  */
 export type CompanionBundle =
   | { kind: "url"; meta: UrlBundleMeta }
-  // A signed bundle (RangeMeta): its integrity block travels as the message's bytes, not in the record.
+  // A signed bundle (RangeMeta): its head travels as the message's bytes, not in the record.
   | { kind: "range"; meta: Omit<RangeMeta, "block"> };
 
 /**
  * What the app vouches for when it hands its companion origin a bundle: an unsigned bundle's SHA-512, or for a signed
- * one its RangeMeta hash ("range:" + SHA-256 of the integrity block). The block is the head the files are checked
+ * one its RangeMeta hash ("range:" + SHA-256 of the head). The block is the head the files are checked
  * against, so pinning it pins every byte the companion serves.
  */
 export const companionPin = ({ kind, meta }: CompanionBundle): string => (kind === "range" ? meta.hash : meta.bundleHash);
@@ -146,11 +155,6 @@ export interface RemoteMeta {
   base: string;
   /** Where it opens, a path on its server. */
   start: string;
-}
-
-export async function readRemote(db: IDBDatabase): Promise<RemoteMeta | undefined> {
-  const r = (await req(db.transaction(META).objectStore(META).get(REMOTE_KEY))) as RemoteMeta | undefined;
-  return r && typeof r.base === "string" && typeof r.start === "string" ? r : undefined;
 }
 
 /** Makes this origin an app from a URL. Bundle records are dropped. */
@@ -221,7 +225,7 @@ function done(tx: IDBTransaction): Promise<void> {
 }
 
 /**
- * This origin's store: RESPONSES (an unsigned bundle's files), BUNDLES (an unsigned .wbn, or a signed .swbn kept whole)
+ * This origin's store: RESPONSES (an unsigned bundle's files), BUNDLES (an unsigned .wbn)
  * and META (the bundle, URL bundle or app from a URL it holds, the parent, the bound app, the builds it ran and, on the
  * keep origin, kept salts). Version 2: no origin in use holds a version 1 one (AUI-856 made every label new).
  */
@@ -246,11 +250,12 @@ export async function openStore(): Promise<IDBDatabase> {
  *
  * It is this origin's own storage, which the app's code can write as it can IndexedDB, and every reader of META treats
  * it as the app's to write already (boot.ts checks a stored head against the parent's Trust; sw.ts against the build the
- * parent names): the copy changes no check. An unsigned bundle's record stays out, as its files are only in IndexedDB.
+ * parent names): the copy changes no check. An unsigned bundle's record stays out, as its files are only in IndexedDB, and so does the build before (BEFORE_KEY),
+ * which only pages open now need.
  * Erasing the origin takes it with the rest (erase.ts).
  */
-const META_COPY = "appos-meta";
-const metaCopyUrl = () => `${location.origin}/__appos/meta-copy`;
+const META_COPY = "appos-meta"; // stored under its name from before the Alto rename, so it stays
+const metaCopyUrl = () => `${location.origin}/__alto/meta-copy`;
 
 const BYTES = "$bytes";
 function encodeMeta(entries: [string, unknown][]): string {
@@ -281,7 +286,7 @@ async function copyMeta(db: IDBDatabase): Promise<void> {
   if (typeof caches === "undefined") return;
   const store = db.transaction(META).objectStore(META);
   const [keys, values] = await Promise.all([req(store.getAllKeys()), req(store.getAll())]);
-  const entries = keys.flatMap((k, i): [string, unknown][] => (typeof k === "string" && k !== URL_BUNDLE_KEY ? [[k, values[i]]] : []));
+  const entries = keys.flatMap((k, i): [string, unknown][] => (typeof k === "string" && k !== URL_BUNDLE_KEY && k !== BEFORE_KEY ? [[k, values[i]]] : []));
   await (await caches.open(META_COPY)).put(metaCopyUrl(), new Response(encodeMeta(entries), { headers: { "content-type": "application/json" } }));
 }
 
@@ -305,7 +310,7 @@ async function restoreMeta(db: IDBDatabase): Promise<void> {
   await done(tx);
 }
 
-/** The stored unsigned .wbn for the current URL bundle, or the .swbn of a signed one kept whole (writeRange). */
+/** The stored unsigned .wbn for the current URL bundle. */
 export async function readBundleBytes(db: IDBDatabase, bundleHash: string): Promise<Uint8Array | undefined> {
   const value = await req(db.transaction(BUNDLES).objectStore(BUNDLES).get(bundleHash));
   return value instanceof Uint8Array ? value : undefined;
@@ -382,53 +387,6 @@ export async function writeBinding(db: IDBDatabase, binding: OriginBinding): Pro
 }
 
 /**
- * move.ts: true once this origin's data has moved, in (on a copy's new origin) or out (on its old one). On a new origin
- * whose move failed, `{ tries, at }`: how many boots tried it, and when the last did (moveDue).
- */
-const MOVED_KEY = "moved";
-
-interface MoveTries {
-  tries: number;
-  at: number;
-}
-
-export async function readMoved(db: IDBDatabase): Promise<boolean> {
-  return (await req(db.transaction(META).objectStore(META).get(MOVED_KEY))) === true;
-}
-
-/** The wait after a copy's first failed move (x4 after each), and the longest: it keeps trying daily. */
-const MOVE_WAIT_MS = 60_000;
-const MOVE_WAIT_MAX_MS = 24 * 60 * 60_000;
-
-/**
- * Whether a boot should try this origin's move (again): not settled, and its last failure long enough ago (1 minute,
- * then 4, 16… up to a day, for as long as it fails: the old origin keeps the data until a move settles). Until then the
- * app opens as it is, and the service worker takes quick opens.
- */
-export async function moveDue(db: IDBDatabase, now = Date.now()): Promise<boolean> {
-  const v = (await req(db.transaction(META).objectStore(META).get(MOVED_KEY))) as true | Partial<MoveTries> | undefined;
-  if (v === true) return false;
-  if (!v || typeof v !== "object" || typeof v.tries !== "number" || typeof v.at !== "number") return true;
-  return now - v.at >= Math.min(MOVE_WAIT_MS * 4 ** Math.min(v.tries - 1, 10), MOVE_WAIT_MAX_MS) || now < v.at;
-}
-
-/** Records a boot's failed move (moveDue). */
-export async function writeMoveFailed(db: IDBDatabase, now = Date.now()): Promise<void> {
-  const v = (await req(db.transaction(META).objectStore(META).get(MOVED_KEY))) as true | Partial<MoveTries> | undefined;
-  if (v === true) return;
-  const tries = (v && typeof v === "object" && typeof v.tries === "number" ? v.tries : 0) + 1;
-  const tx = db.transaction(META, "readwrite");
-  tx.objectStore(META).put({ tries, at: now } satisfies MoveTries, MOVED_KEY);
-  return commit(db, tx);
-}
-
-export async function writeMoved(db: IDBDatabase): Promise<void> {
-  const tx = db.transaction(META, "readwrite");
-  tx.objectStore(META).put(true, MOVED_KEY);
-  return commit(db, tx);
-}
-
-/**
  * On the keep origin (KEEP_LABEL in config.ts): a salt for each page that keeps one there, by that page's origin, in
  * case it loses its own copy.
  */
@@ -444,6 +402,29 @@ export async function writeKeptSalt(db: IDBDatabase, owner: string, salt: string
   const tx = db.transaction(META, "readwrite");
   tx.objectStore(META).put(salt, saltKey(owner));
   return commit(db, tx);
+}
+
+/**
+ * A cold open whose stream ended before the bundle's end (sw.ts): how many files it didn't reach, under its build's
+ * hash, until the first app page of that build takes it to report it (inject.ts): once per open, whatever pages are
+ * open or opened later, and kept across a restart of the worker.
+ */
+const STREAM_ENDED_KEY = "stream-ended";
+
+export async function noteStreamEnded(db: IDBDatabase, hash: string, unreached: number): Promise<void> {
+  const tx = db.transaction(META, "readwrite");
+  tx.objectStore(META).put({ hash, unreached }, STREAM_ENDED_KEY);
+  await done(tx);
+}
+
+/** The noted count for build `hash`, taken (cleared) in one transaction, so two pages asking at once get it once; 0 when none. */
+export async function takeStreamEnded(db: IDBDatabase, hash: string): Promise<number> {
+  const tx = db.transaction(META, "readwrite");
+  const store = tx.objectStore(META);
+  const noted = (await req(store.get(STREAM_ENDED_KEY))) as { hash?: unknown; unreached?: unknown } | undefined;
+  if (noted) store.delete(STREAM_ENDED_KEY);
+  await done(tx);
+  return noted?.hash === hash && typeof noted.unreached === "number" ? noted.unreached : 0;
 }
 
 /** A slow publisher's answer must not replace a newer read or apply to a different build. */
@@ -475,8 +456,8 @@ export async function raiseFloor(db: IDBDatabase, floor: number | undefined): Pr
 }
 
 /**
- * Makes the stored signed bundle `hash` match no open (appos:open), so the next one asks the parent for the bundle
- * again (appos:need-bundle): for one installed whole whose files went from Cache Storage. The bundle sent again is
+ * Makes the stored signed bundle `hash` match no open (alto:open), so the next one asks the parent for the bundle
+ * again (alto:need-bundle): for one installed whole whose files went from Cache Storage. The bundle sent again is
  * checked against the parent's records (boot.ts `trust`).
  */
 export async function forgetRangeHash(db: IDBDatabase, hash: string): Promise<void> {
@@ -498,6 +479,7 @@ export async function clearBundle(db: IDBDatabase, checked?: RangeMeta): Promise
   tx.objectStore(META).delete(REMOTE_KEY);
   tx.objectStore(META).delete(URL_BUNDLE_KEY);
   tx.objectStore(META).delete(RANGE_KEY);
+  tx.objectStore(META).delete(BEFORE_KEY);
   tx.objectStore(BUNDLES).clear();
   await commit(db, tx);
   return true;

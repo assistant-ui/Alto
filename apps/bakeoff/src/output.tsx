@@ -1,200 +1,130 @@
-// A run's output as a conversation: the agent's reply, drawn with assistant-ui. The log (store.ts's entries) becomes one
-// assistant message: what the agent said is Markdown, each tool call is a card with its result folded inside, and the
-// runner's notes before and after are the reply's header (the agent and model) and footer (turns and time).
-import { AssistantRuntimeProvider, MessagePrimitive, ThreadPrimitive, useExternalStoreRuntime, type ThreadMessageLike, type ToolCallMessagePartProps } from "@assistant-ui/react";
-import { MarkdownTextPrimitive, type SyntaxHighlighterProps } from "@assistant-ui/react-markdown";
-import { cn } from "appos-ui";
-import { highlightFence } from "appos-ui/highlight";
-import { Bot, ChevronRight, CircleCheck, CircleX, FilePenLine, FilePlus2, FileText, FolderSearch, Globe, ListChecks, LoaderCircle, Search, SquareTerminal, Wrench, type LucideIcon } from "lucide-react";
-import { useEffect, useMemo, useState, type ComponentProps } from "react";
-import { fold } from "cmdfold";
-import remarkGfm from "remark-gfm";
-import type { Entry, Run } from "../backend/src/store";
+// A run's output, drawn with @assistant-ui/trajectory's transcript as Tracelake draws a session: the agent's own trace
+// (the run's Detail.trace), read as a trajectory by the converter for its agent, or for a run without one (a craft run,
+// or one from before build 10) its log (store.ts's entries) made into one here. While the run runs, the page follows the
+// newest step, unless you scrolled up.
+import type { Action, TrajectoryDocument, Step } from "@assistant-ui/trajectory";
+import { converters, traceFiles } from "@assistant-ui/trajectory/convert";
+import { TrajectoryTranscript } from "@assistant-ui/trajectory/react";
+import { Boundary } from "alto-ui/boundary";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { AGENTS, TRACE_CONVERTER, type Entry, type Run, type TraceChunk } from "../shared/runs";
 
-type Part = Exclude<ThreadMessageLike["content"], string>[number];
-type Call = { type: "tool-call"; toolCallId: string; toolName: string; argsText: string; args: { title?: string }; result?: string; isError?: boolean };
-
-/** The log as the reply: its leading notes, its parts, and its trailing notes. */
-function replyOf(log: Entry[]): { head: Entry[]; parts: Part[]; tail: Entry[] } {
-  const first = log.findIndex((e) => e.kind !== "note");
-  if (first < 0) return { head: log, parts: [], tail: [] };
-  let last = log.length - 1;
-  while (log[last]!.kind === "note") last--;
-  const parts: Part[] = [];
-  const calls = new Map<string, Call>();
-  let previous: Call | undefined;
-  for (const [i, e] of log.slice(first, last + 1).entries()) {
-    if (e.kind === "text") parts.push({ type: "text", text: e.text });
-    else if (e.kind === "note") parts.push({ type: "data-note", data: e.text });
-    else if (e.kind === "result") {
-      const call = e.call === undefined ? undefined : calls.get(e.call);
-      if (call) Object.assign(call, { result: e.text, isError: e.error === true });
-    } else if (e.text.startsWith("  ✗ ")) {
-      // Before build 3 the runner kept only a failed result, as a tool entry after its call.
-      if (previous) Object.assign(previous, { result: e.text.slice(4), isError: true });
-    } else {
-      const space = e.text.indexOf(" ");
-      const call: Call = { type: "tool-call", toolCallId: e.call ?? `entry-${first + i}`, toolName: space < 0 ? e.text : e.text.slice(0, space), argsText: space < 0 ? "" : e.text.slice(space + 1), args: e.title ? { title: e.title } : {} };
-      calls.set(call.toolCallId, call);
-      previous = call;
-      parts.push(call);
-    }
+/** The trace as a trajectory, or why it can't be read. */
+function traceDocument(agent: Run["agent"], trace: TraceChunk[]): { document: TrajectoryDocument; problem?: undefined } | { document?: undefined; problem: string } {
+  try {
+    const converter = converters[TRACE_CONVERTER[agent]];
+    if (!converter) throw new Error(`Bakeoff can't read ${agent}'s trace.`);
+    return { document: converter.convert(traceFiles(trace)) };
+  } catch (e) {
+    return { problem: e instanceof Error ? e.message : String(e) };
   }
-  return { head: log.slice(0, first), parts, tail: log.slice(last + 1) };
 }
 
-export function Output({ log, status }: { log: Entry[]; status: Run["status"] }) {
-  const running = status === "running";
-  const { head, parts, tail } = useMemo(() => replyOf(log), [log]);
-  const messages = useMemo<ThreadMessageLike[]>(() => [{ id: "reply", role: "assistant", content: parts, status: running ? { type: "running" } : { type: "complete", reason: "stop" } }], [parts, running]);
-  const runtime = useExternalStoreRuntime({ messages, convertMessage: (m: ThreadMessageLike) => m, isRunning: running, isDisabled: true, onNew: async () => {} });
-  if (!log.length) return <p className="py-10 text-center text-muted-foreground">{running ? "The agent is starting." : status === "queued" ? "The run waits for a runner." : "No output."}</p>;
+/**
+ * The argument a log's tool entry kept (runner.ts's toolText: the first of command, file_path, path, pattern, url or
+ * description, or of Antigravity's CommandLine, AbsolutePath, TargetFile and the rest, else the whole input as JSON),
+ * by the name the agent's tool takes it under; an Antigravity file's path as the transcript reads one (path).
+ */
+const KEPT: Record<string, string> = { Bash: "command", Read: "file_path", Write: "file_path", Edit: "file_path", MultiEdit: "file_path", NotebookEdit: "notebook_path", Glob: "pattern", Grep: "pattern", LS: "path", WebFetch: "url", Task: "description", Agent: "description", run_command: "CommandLine" };
+
+function argumentsOf(name: string, text: string, title: string | undefined): Record<string, unknown> {
+  if (text.startsWith("{")) {
+    try {
+      return JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      // Cut short (an entry keeps 8000 characters): the text as the argument below.
+    }
+  }
+  return { [KEPT[name] ?? (text.startsWith("/") ? "path" : "input")]: text, ...(title && { description: title }) };
+}
+
+const iso = (at: number) => new Date(at).toISOString();
+
+/** A run's log as a trajectory: the prompt, then the agent's words and calls with what came back, the runner's notes between. */
+function logDocument(run: Run, log: Entry[]): TrajectoryDocument {
+  const steps: Step[] = [{ step_id: 0, source: "user", start_time: iso(run.started ?? run.created), content: [{ type: "text", text: run.prompt }] }];
+  let agent: Step | undefined;
+  const calls = new Map<string, Action>();
+  let previous: Action | undefined;
+  for (const [i, e] of log.entries()) {
+    if (e.kind === "note") {
+      agent = undefined;
+      steps.push({ step_id: steps.length, source: "system", start_time: iso(e.at), content: [{ type: "text", text: e.text }] });
+      continue;
+    }
+    if (e.kind === "result" || e.text.startsWith("  ✗ ")) {
+      // Before build 3 the runner kept only a failed result, as a tool entry after its call.
+      const call = e.kind === "result" ? (e.call === undefined ? undefined : calls.get(e.call)) : previous;
+      if (!call) continue;
+      const failed = e.kind !== "result" || e.error === true;
+      Object.assign(call, { output: [{ type: "text", text: e.kind === "result" ? e.text : e.text.slice(4) }], end_time: iso(e.at), ...(failed && { errored: true }) });
+      continue;
+    }
+    if (!agent) {
+      agent = { step_id: steps.length, source: "agent", start_time: iso(e.at), content: [], actions: [] };
+      steps.push(agent);
+    }
+    if (e.kind === "text") {
+      agent.content!.push({ type: "text", text: e.text });
+      continue;
+    }
+    const space = e.text.indexOf(" ");
+    const name = space < 0 ? e.text : e.text.slice(0, space);
+    const action: Action = { action_id: e.call ?? `entry-${i}`, type: "tool", name, arguments: argumentsOf(name, space < 0 ? "" : e.text.slice(space + 1), e.title), start_time: iso(e.at) };
+    calls.set(action.action_id, action);
+    previous = action;
+    agent.actions!.push(action);
+    agent.content!.push({ type: "action", action_id: action.action_id });
+  }
+  const status = run.status === "running" ? "running" : run.status === "failed" ? "failed" : "completed";
+  return {
+    meta: { schema_version: "trajectory-v1", document_type: "trajectories" },
+    trajectories: [
+      {
+        type: "trajectory",
+        trajectory_id: `run-${run.id}`,
+        trajectory: {
+          status,
+          ...(run.started !== undefined && { start_time: iso(run.started) }),
+          ...(run.finished !== undefined && { end_time: iso(run.finished) }),
+          ...(run.model && { agent: { name: AGENTS[run.agent], model: { name: run.model, ...(run.effort && { reasoning_effort: run.effort }) } } }),
+          environments: [{ cwd: "/work" }],
+        },
+        steps,
+      },
+    ],
+  };
+}
+
+export function Output({ run, log, trace }: { run: Run; log: Entry[]; trace: TraceChunk[] }) {
+  const live = run.status === "running";
+  const parsed = useMemo(() => (trace.length ? traceDocument(run.agent, trace) : undefined), [run.agent, trace]);
+  const document = useMemo(() => parsed?.document ?? (log.length ? logDocument(run, log) : undefined), [parsed, run, log]);
+
+  // Follow the newest step while the run runs, until the person scrolls up; back at the bottom, follow again.
+  const follow = useRef(true);
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!live) return;
+    let last = scrollY;
+    const onScroll = () => {
+      const bottom = innerHeight + scrollY >= globalThis.document.documentElement.scrollHeight - 48;
+      if (bottom) follow.current = true;
+      else if (scrollY < last - 1) follow.current = false;
+      last = scrollY;
+    };
+    addEventListener("scroll", onScroll, { passive: true });
+    return () => removeEventListener("scroll", onScroll);
+  }, [live]);
+  useLayoutEffect(() => {
+    if (live && follow.current) end.current?.scrollIntoView({ block: "nearest" });
+  }, [document, live]);
+
   return (
-    <article aria-label="Output" className="flex max-w-3xl flex-col gap-4 py-5">
-      <header className="flex items-center gap-2.5">
-        <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-foreground/[0.06] text-muted-foreground">
-          <Bot aria-hidden className="size-4" />
-        </span>
-        <span className="min-w-0 text-meta text-muted-foreground">{head.map((e) => e.text).join(" · ") || "The agent"}</span>
-      </header>
-      <AssistantRuntimeProvider runtime={runtime}>
-        <ThreadPrimitive.Messages>
-          {() => (
-            <MessagePrimitive.Root className="flex flex-col gap-3 [&>[data-tool]+[data-tool]]:-mt-1.5">
-              <MessagePrimitive.Parts components={{ Text: Markdown, tools: { Fallback: ToolCard }, data: { by_name: { note: Note } } }} />
-            </MessagePrimitive.Root>
-          )}
-        </ThreadPrimitive.Messages>
-      </AssistantRuntimeProvider>
-      {(tail.length > 0 || running) && (
-        <footer className="flex items-start gap-2 border-t pt-3 text-meta text-muted-foreground">
-          {running ? (
-            <LoaderCircle aria-hidden className="mt-0.5 size-3.5 shrink-0 animate-spin" />
-          ) : status === "failed" ? (
-            <CircleX aria-hidden className="mt-0.5 size-3.5 shrink-0 text-destructive" />
-          ) : (
-            <CircleCheck aria-hidden className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-          )}
-          <span className="flex min-w-0 flex-col gap-0.5 [overflow-wrap:anywhere] whitespace-pre-wrap">{running && !tail.length ? "Working…" : tail.map((e, i) => <span key={i}>{e.text}</span>)}</span>
-        </footer>
-      )}
+    <article aria-label="Output" className="flex min-w-0 flex-col pb-5">
+      {parsed?.problem && <p className="pt-5 text-center text-meta text-destructive">{`The trace couldn't be read: ${parsed.problem}`}</p>}
+      {document ? <Boundary of={document}><TrajectoryTranscript document={document} /></Boundary> : <p className="py-10 text-center text-muted-foreground">{live ? "The agent is starting." : run.status === "queued" ? "The run waits for a runner." : "No output."}</p>}
+      <div ref={end} />
     </article>
   );
 }
-
-// --- The parts.
-
-const Link = ({ node: _, ...props }: ComponentProps<"a"> & { node?: unknown }) => <a {...props} target="_blank" rel="noreferrer" />;
-
-/** `code` in color as HTML, once appos-ui/highlight has it; undefined until then, or for a language it doesn't know. */
-function useHighlighted(code: string, language: string): string | undefined {
-  const [html, setHtml] = useState<{ code: string; html?: string }>();
-  useEffect(() => {
-    let live = true;
-    void highlightFence(code, language).then((h) => live && setHtml({ code, html: h }), () => {});
-    return () => {
-      live = false;
-    };
-  }, [code, language]);
-  return html?.code === code ? html.html : undefined;
-}
-
-/** A fenced code block in color, when appos-ui/highlight knows its language. */
-function Code({ components: { Pre, Code }, language, code }: SyntaxHighlighterProps) {
-  const html = useHighlighted(code, language);
-  return <Pre>{html === undefined ? <Code>{code}</Code> : <Code dangerouslySetInnerHTML={{ __html: html }} />}</Pre>;
-}
-
-/** What the agent said, as Markdown in appos-ui's document look (.prose). Raw HTML in it shows as text. */
-const Markdown = () => <MarkdownTextPrimitive className="prose" smooth={false} remarkPlugins={[remarkGfm]} components={{ a: Link, SyntaxHighlighter: Code }} />;
-
-/** A note of the runner's in the middle of the output. */
-const Note = ({ data }: { data: unknown }) => <p className="text-meta whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{String(data)}</p>;
-
-const ICONS: Record<string, LucideIcon> = {
-  Bash: SquareTerminal,
-  Write: FilePlus2,
-  Edit: FilePenLine,
-  MultiEdit: FilePenLine,
-  NotebookEdit: FilePenLine,
-  Read: FileText,
-  Glob: FolderSearch,
-  Grep: Search,
-  WebFetch: Globe,
-  WebSearch: Globe,
-  TodoWrite: ListChecks,
-  Task: Bot,
-  Agent: Bot,
-};
-
-/** The agent's repository is /work in its container: a path in it shows from there. */
-const local = (arg: string) => (arg.startsWith("/work/") ? arg.slice("/work/".length) : arg);
-
-/**
- * A tool call: its icon, its name and its own title when it gives one (with the main argument under it), else the main
- * argument; folded inside, the argument whole (a shell command laid out one command per line) and what the tool
- * answered.
- */
-function ToolCard({ toolName, args, argsText, result, isError, status }: ToolCallMessagePartProps) {
-  const [open, setOpen] = useState(false);
-  const Icon = ICONS[toolName] ?? Wrench;
-  const title = typeof args.title === "string" ? args.title : undefined;
-  const arg = local(argsText);
-  const line = arg.split("\n", 1)[0]!;
-  const answer = typeof result === "string" ? result : undefined;
-  const more = answer !== undefined || (!!arg && (!!title || line !== arg || line.length > 40));
-  const running = status.type === "running";
-  const head = (
-    <>
-      <Icon aria-hidden className={cn("mt-0.5 size-3.5 shrink-0", isError ? "text-destructive" : "text-muted-foreground")} />
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex min-w-0 items-baseline gap-2">
-          <span className="shrink-0 font-medium">{toolName}</span>
-          {title ? <span className="min-w-0 truncate">{title}</span> : <span className="min-w-0 truncate font-mono text-muted-foreground">{line}</span>}
-        </span>
-        {title && line && <span className="min-w-0 truncate font-mono text-caption text-muted-foreground">{line}</span>}
-      </span>
-      {running && <LoaderCircle aria-label="Running" className="mt-0.5 size-3.5 shrink-0 animate-spin text-muted-foreground" />}
-      {isError && <span className="shrink-0 text-destructive">Failed</span>}
-    </>
-  );
-  return (
-    <div data-tool className="overflow-hidden rounded-lg border bg-foreground/[0.02] text-meta">
-      {more ? (
-        <button type="button" aria-expanded={open} className="flex w-full items-start gap-2 px-3 py-2 text-left outline-none hover:bg-foreground/[0.03] focus-visible:bg-foreground/[0.05]" onClick={() => setOpen((o) => !o)}>
-          {head}
-          <ChevronRight aria-hidden className={cn("mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
-        </button>
-      ) : (
-        <div className="flex items-start gap-2 px-3 py-2">{head}</div>
-      )}
-      {open && (
-        <div className="flex flex-col gap-2 border-t px-3 py-2.5">
-          {arg && (toolName === "Bash" ? <Command command={arg} /> : <Pre>{arg}</Pre>)}
-          {answer !== undefined ? <Pre error={isError}>{answer || "(no output)"}</Pre> : !running && <p className="text-muted-foreground">Its result wasn't kept.</p>}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** A shell command laid out one command per line (cmdfold) and in color, with the command as written a click away. */
-function Command({ command }: { command: string }) {
-  const [raw, setRaw] = useState(false);
-  const shown = raw ? command : fold(command);
-  const html = useHighlighted(shown, "bash");
-  return (
-    <div className="relative">
-      <pre className={cn("max-h-96 overflow-auto rounded-md bg-foreground/[0.04] py-2 pr-16 pl-2.5 font-mono text-caption leading-relaxed", raw ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "whitespace-pre")}>
-        {html === undefined ? <code>{shown}</code> : <code dangerouslySetInnerHTML={{ __html: html }} />}
-      </pre>
-      <button type="button" aria-pressed={raw} className="absolute top-1.5 right-1.5 rounded-control px-1.5 py-0.5 text-caption text-muted-foreground outline-none hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50" onClick={() => setRaw((r) => !r)}>
-        {raw ? "Laid out" : "As written"}
-      </button>
-    </div>
-  );
-}
-
-const Pre = ({ children, error }: { children: string; error?: boolean | undefined }) => (
-  <pre className={cn("max-h-80 overflow-auto rounded-md bg-foreground/[0.04] px-2.5 py-2 font-mono text-caption leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]", error && "text-destructive")}>{children}</pre>
-);

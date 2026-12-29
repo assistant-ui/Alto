@@ -78,7 +78,7 @@ index 3c3c5863..0f737fb4 100644
  	const parentOriginParam = searchParams.get('parentOrigin');
  	const parentOrigin = parentOriginParam || window.origin;
  	const salt = searchParams.get('salt');
-+	// appOS: on an app's companion origin (webWorkerExtensionHostOrigin), the app's origin, the one parent whose
++	// Alto: on an app's companion origin (webWorkerExtensionHostOrigin), the app's origin, the one parent whose
 +	// extensions it runs. The Code app's build puts the sandbox's rule here (apps/code/vite.config.ts); unbuilt,
 +	// there is none, and the page takes only its own origin as its parent.
 +	const companionOf = undefined/*appos:companion-app*/;

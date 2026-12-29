@@ -1,6 +1,6 @@
 // pnpm host:kit: packages/host-kit/kit.ts as one ES module for Node, every dependency
-// inlined (dist-host/appos-host-kit.js); packages/host-kit/build.mjs puts its types
-// (packages/host-kit/appos-host-kit.d.ts) beside it.
+// inlined (dist-host/alto-host-kit.js); packages/host-kit/build.mjs puts its types
+// (packages/host-kit/alto-host-kit.d.ts) beside it.
 import { defineConfig } from "vite";
 
 export default defineConfig({
@@ -12,7 +12,8 @@ export default defineConfig({
     target: "node22",
     minify: false,
     sourcemap: false,
-    rolldownOptions: { output: { entryFileNames: "appos-host-kit.js", format: "es" } },
+    // One file a host vendors: the MCP SDK the custom connections' sign-in imports when it runs goes in it too.
+    rolldownOptions: { output: { entryFileNames: "alto-host-kit.js", format: "es", codeSplitting: false } },
   },
   ssr: { noExternal: true, target: "node" },
 });

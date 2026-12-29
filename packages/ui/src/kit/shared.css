@@ -1,0 +1,100 @@
+@import "../reading.css";
+/*
+ * The kit's tokens Alto's shell draws with too (its header's bars and menus, Home's picked apps and their toolbar, and
+ * the kit's toasts: toasts.css; the tips' light bulb, lit), under --kit-* so they never clash with the shell's own names. kit.css takes its
+ * --surface, --glass, --icon, --hover, --press, --shadow-pill, --shadow-menu, --shadow-float, --ink, --ink-2, --ink-3, --track, --blue, --tint,
+ * --tint-2, --on-tint, --solid, --on-solid, --danger-soft, --danger-ink and --ease from here: one value of each,
+ * wherever it shows. Dark follows the device (an app) or the shell's choice (data-theme on its <html>).
+ */
+:root {
+  --kit-surface: #ffffff;
+  /* A menu lets a little of what is under it through. */
+  --kit-glass: #ffffffe6;
+  --kit-icon: #4f4f4f;
+  --kit-hover: #f3f3f3;
+  --kit-press: #ebebeb;
+  --kit-shadow-pill: 0 0 0 1px #0000000d, 0 4px 16px #0000000d;
+  --kit-shadow-menu: 0 8px 12px #00000014, 0 0 0 0.5px #00000012;
+  /* What floats well over the page: a picture card. */
+  --kit-shadow-float: 0 14px 26px -5px #0000002e, 0 3px 6px -1px #00000017, 0 0 0 0.5px #00000012;
+  /* The light at the edge of glass, and its shadow. */
+  --kit-shadow-glass: inset 1px 1px 1px -0.5px #ffffffe6, inset -1px -1px 1px -0.5px #ffffffb3, inset 0 0 8px #ffffff59, 0 0 0 0.5px #0000001a, 0 8px 24px #0000001f;
+  /* A menu's corners, and what its glass does to what is under it. */
+  --kit-menu-radius: 18px;
+  --kit-menu-blur: blur(24px) saturate(1.4);
+  /* A toast's (toasts.css): its ink (a spinner's) and quiet ink, what went wrong, its ground, and how it comes in. */
+  --kit-ink: #171717;
+  --kit-ink-2: #666666;
+  --kit-ink-3: #8f8f8f;
+  --kit-ink-4: #c7c7c7;
+  --kit-line: #ededed;
+  /* A hairline in a toolbar, and the blue of what is picked: Home's apps (the shell) as an app's own. */
+  --kit-track: #f4f4f4;
+  --kit-blue: #3b66bf;
+  /* A control that is on: its ground, that under the pointer, and its ink. */
+  --kit-tint: #eaf0f9;
+  --kit-tint-2: #dce1ed;
+  --kit-on-tint: #123f86;
+  /* A badge's word on that ground (the sidebar's Beta). */
+  --kit-tint-ink: #2b67c5;
+  --kit-danger-soft: #e5484d0f;
+  --kit-danger-ink: #701315;
+  --kit-solid: #171717;
+  --kit-on-solid: #ffffff;
+  --kit-problem-ground: #f9eff0;
+  --kit-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --kit-surface: #262626;
+    --kit-glass: #282828f2;
+    --kit-icon: #c4c4c4;
+    --kit-hover: #ffffff14;
+    --kit-press: #ffffff21;
+    --kit-shadow-pill: 0 0 0 1px #ffffff12, 0 4px 16px #00000047;
+    --kit-shadow-menu: 0 8px 20px #00000066, 0 0 0 0.5px #ffffff2b;
+    --kit-shadow-float: 0 14px 30px -5px #00000080, 0 3px 8px -1px #0000004d, 0 0 0 0.5px #ffffff2b;
+    --kit-shadow-glass: inset 1px 1px 1px -0.5px #ffffff73, inset -1px -1px 1px -0.5px #ffffff40, inset 0 0 8px #ffffff14, 0 0 0 0.5px #00000066, 0 8px 24px #00000066;
+    --kit-ink: #f3f3f3;
+    --kit-ink-2: #b0b0b0;
+    --kit-ink-4: #6a6a6a;
+    --kit-line: #ffffff17;
+    --kit-track: #ffffff12;
+    --kit-blue: #4a79d8;
+    --kit-tint: #2a3a56;
+    --kit-tint-2: #33466a;
+    --kit-on-tint: #b9d2ff;
+    --kit-tint-ink: #9dc0ff;
+    --kit-danger-soft: #ff636912;
+    --kit-danger-ink: #ffb4ab;
+    --kit-solid: #f3f3f3;
+    --kit-on-solid: #171717;
+    --kit-problem-ground: #281d1e;
+  }
+}
+:root[data-theme="dark"] {
+  --kit-surface: #262626;
+  --kit-glass: #282828f2;
+  --kit-icon: #c4c4c4;
+  --kit-hover: #ffffff14;
+  --kit-press: #ffffff21;
+  --kit-shadow-pill: 0 0 0 1px #ffffff12, 0 4px 16px #00000047;
+  --kit-shadow-menu: 0 8px 20px #00000066, 0 0 0 0.5px #ffffff2b;
+  --kit-shadow-float: 0 14px 30px -5px #00000080, 0 3px 8px -1px #0000004d, 0 0 0 0.5px #ffffff2b;
+  --kit-shadow-glass: inset 1px 1px 1px -0.5px #ffffff73, inset -1px -1px 1px -0.5px #ffffff40, inset 0 0 8px #ffffff14, 0 0 0 0.5px #00000066, 0 8px 24px #00000066;
+  --kit-ink: #f3f3f3;
+  --kit-ink-2: #b0b0b0;
+  --kit-ink-4: #6a6a6a;
+  --kit-line: #ffffff17;
+  --kit-track: #ffffff12;
+  --kit-blue: #4a79d8;
+  --kit-tint: #2a3a56;
+  --kit-tint-2: #33466a;
+  --kit-on-tint: #b9d2ff;
+  --kit-tint-ink: #9dc0ff;
+  --kit-danger-soft: #ff636912;
+  --kit-danger-ink: #ffb4ab;
+  --kit-solid: #f3f3f3;
+  --kit-on-solid: #171717;
+  --kit-problem-ground: #281d1e;
+}

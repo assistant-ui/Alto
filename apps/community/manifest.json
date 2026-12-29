@@ -1,0 +1,31 @@
+{
+  "name": "Community",
+  "short_name": "Community",
+  "description": "A community in one file: channels, messages and the people in it, like Discord. Share it, fork it, take it with you.",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ],
+  "alto": {
+    "apis": [
+      "files",
+      "agents"
+    ],
+    "did": "did:web:alto-os.com:apps:community",
+    "extension": "community",
+    "update": "https://alto-os.com/apps/community/feed.json",
+    "home": true,
+    "actors": {
+      "Community": {
+        "main": "backend.js"
+      }
+    },
+    "mcp": true,
+    "mcpListing": "mcp.json"
+  }
+}

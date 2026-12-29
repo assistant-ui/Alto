@@ -1,4 +1,4 @@
-// The theme: light or dark as appOS is (scheme.ts) at the start; with `window.autoDetectColorScheme` (settings.ts) the
+// The theme: light or dark as Alto is (scheme.ts) at the start; with `window.autoDetectColorScheme` (settings.ts) the
 // workbench follows the page's prefers-color-scheme itself as it changes.
 import type { OptionModule } from "../options";
 import { scheme } from "../scheme";

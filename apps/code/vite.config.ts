@@ -1,4 +1,4 @@
-// Code: Code-OSS's web workbench as an appOS app (did:web:appos.assistant-ui.workers.dev:apps:code). The
+// Code: Code-OSS's web workbench as an Alto app (did:web:alto-os.com:apps:code). The
 // workbench is built from source by `node apps/code/workbench/build.ts` into public/vscode/; this config
 // builds the page that starts it and its built-in extensions (extensions/, collected by builtins.ts), each into
 // <name>/ next to the page: extension.ts as extension.js, CommonJS, which is how the extension host loads a web
@@ -11,10 +11,13 @@ import { dirname, join, resolve } from "node:path";
 import { build, type InlineConfig, type Plugin } from "vite";
 import { linux } from "./linux/vite.ts";
 import { staticApp } from "../static-app.vite.ts";
+import { afterBuild } from "../../scripts/build/after-build.ts";
 import { type BuiltinAssets, collectBuiltins, type LocalBuiltin, workbenchBuiltins } from "./builtins.ts";
 import { EXTENSION_HOST_PAGE, extensionHostPage } from "./workbench/extension-host-page.ts";
 
-const config = staticApp(import.meta.dirname, 10063);
+// Code-OSS's own pages run blob: and eval'd scripts (extension-host-own-origin.patch's script-src) and its tree-sitter
+// WebAssembly, and the workbench hasn't been run under the shared script-src, so it stays off here.
+const config = staticApp(import.meta.dirname, 10063, { csp: { "script-src": undefined } });
 const dist = config.build?.outDir ?? resolve(import.meta.dirname, "dist");
 const builtins = collectBuiltins(resolve(import.meta.dirname, "extensions"));
 
@@ -47,24 +50,20 @@ function builtinList(): Plugin {
 }
 
 function builtinExtensions(): Plugin {
-  return {
-    name: "code-builtin-extensions",
-    apply: "build",
-    async closeBundle() {
-      for (const builtin of builtins) {
-        const out = resolve(dist, builtin.name);
-        for (const file of builtin.files) {
-          await mkdir(dirname(join(out, file)), { recursive: true });
-          await copyFile(join(builtin.dir, file), join(out, file));
-        }
-        await build(extension(builtin, true));
-        for (const [file, make] of Object.entries(await assetsOf(builtin))) await writeFile(join(out, file), make());
+  return afterBuild("code-builtin-extensions", async () => {
+    for (const builtin of builtins) {
+      const out = resolve(dist, builtin.name);
+      for (const file of builtin.files) {
+        await mkdir(dirname(join(out, file)), { recursive: true });
+        await copyFile(join(builtin.dir, file), join(out, file));
       }
-      // APPOS_CODE_LOCAL=1: a bundle for a local sandbox (README, "Code").
-      const page = resolve(dist, EXTENSION_HOST_PAGE);
-      writeFileSync(page, extensionHostPage(readFileSync(page, "utf8"), { local: process.env.APPOS_CODE_LOCAL === "1" }));
-    },
-  };
+      await build(extension(builtin, true));
+      for (const [file, make] of Object.entries(await assetsOf(builtin))) await writeFile(join(out, file), make());
+    }
+    // ALTO_CODE_LOCAL=1: a bundle for a local sandbox (README, "Code").
+    const page = resolve(dist, EXTENSION_HOST_PAGE);
+    writeFileSync(page, extensionHostPage(readFileSync(page, "utf8"), { local: process.env.ALTO_CODE_LOCAL === "1" }));
+  });
 }
 
 /** `pnpm app dev code` serves each extension's folder, building its extension.js and making its assets on each request. */

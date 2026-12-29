@@ -1,13 +1,14 @@
-// Web push (RFC 8030) for the notices apps send people (env.appos.notify): the Inbox (worker.ts) sends each notice of
+// Web push (RFC 8030) for the notices apps send people (env.alto.notify): the Inbox (files/sharing/inbox.ts) sends each notice of
 // an app the person allowed to every device they turned notifications on for (workers/dashboard/src/lib/push.ts), and
 // the shell's service worker shows it (workers/dashboard/src/sw.js). The payload is encrypted to its device (RFC 8291,
-// in RFC 8188's aes128gcm), so a push service carries only ciphertext, and appOS signs for it with its VAPID key
+// in RFC 8188's aes128gcm), so a push service carries only ciphertext, and Alto signs for it with its VAPID key
 // (RFC 8292). WebCrypto only: no library sends aes128gcm with a salt and sender keys a test can fix.
 //
-// APPOS_VAPID_KEY, a cloud secret, is that key: a P-256 private key as a JWK. `node scripts/vapid-key.mjs` makes one
+// ALTO_VAPID_KEY, a cloud secret, is that key: a P-256 private key as a JWK. `node scripts/vapid-key.mjs` makes one
 // and says how to set it. Without it the cloud keeps notices and pushes none. A new key ends every device's
 // subscription: each gets nothing until its person turns notifications on there again.
-import { fromBase64, toBase64Url } from "../dashboard/src/lib/swbn/keys.ts";
+import { decide, stricterGrant, type By, type Ledger } from "./decided";
+import { fromBase64, toBase64Url } from "../../packages/app-bundle/src/swbn/keys.ts";
 
 /** The most plaintext one push carries: 4096 bytes, less aes128gcm's header (86), its tag (16) and its delimiter (RFC 8291 §4). */
 export const PUSH_MAX_BYTES = 3993;
@@ -35,6 +36,17 @@ export interface PushDevice {
   p256dh: string;
   auth: string;
   at: number;
+  /** What the device is (deviceLabel); none for one turned on before labels, or whose browser it doesn't know. */
+  label?: string;
+}
+
+/** A device as Settings lists it (GET /push/devices): never its endpoint or keys, which only the account sends to. */
+export interface PushDeviceSummary {
+  /** pushDeviceId: what DELETE /push/devices/<id> takes. */
+  id: string;
+  /** When it was turned on. */
+  at: number;
+  label?: string;
 }
 
 /** An app's notifications grant, in the account: with the app's name as the person saw it, every push's title. */
@@ -63,30 +75,31 @@ export function parsePushPolicy(v: unknown): PushPolicy | null | undefined {
 export interface PushGrants {
   apps: Record<string, PushPolicy>;
   decided: Record<string, number>;
+  /** Which device decided it (decided.ts). */
+  by?: Record<string, By>;
 }
 
 /**
- * Takes each app's decision (null: forget it, so the app is asked again) made at `at`, only where it is later than the
- * decision held: a device that was offline can't undo a newer choice made elsewhere. A grant from before decision
- * times counts as the earliest. Answers each app's decision as it stands after.
+ * Takes each app's decision (null: forget it, so the app is asked again) made at `at` on the device `by`, only where it
+ * stands over the decision held (decided.ts): a device that was offline can't undo a newer choice made elsewhere. A
+ * grant from before decision times counts as the earliest. Answers each app's decision as it stands after.
  */
-export function decidePush(held: PushGrants, patch: Record<string, PushPolicy | null>, at: number): { next: PushGrants; stands: Record<string, PushPolicy | null> } {
+export function decidePush(held: PushGrants, patch: Record<string, PushPolicy | null>, at: number, by?: By): { next: PushGrants; stands: Record<string, PushPolicy | null> } {
   const apps = { ...held.apps };
-  const decided = { ...held.decided };
+  const ledger: Ledger = { at: { ...held.decided }, by: { ...held.by } };
   const stands: Record<string, PushPolicy | null> = {};
   for (const [did, p] of Object.entries(patch)) {
-    if (at > (decided[did] ?? 0)) {
+    if (decide(ledger, did, { at, by }, stricterGrant(p, apps[did]))) {
       if (p) apps[did] = p;
       else delete apps[did];
-      decided[did] = at;
     }
     stands[did] = apps[did] ?? null;
   }
-  return { next: { apps, decided }, stands };
+  return { next: { apps, decided: ledger.at, by: ledger.by }, stands };
 }
 
 /**
- * Whom a file's notice (env.appos.notify) is for: `user`, else the owner. Only the file's owner or a member: an app
+ * Whom a file's notice (env.alto.notify) is for: `user`, else the owner. Only the file's owner or a member: an app
  * can't reach, or push to, anyone else's Inbox through a file.
  */
 export function noticeRecipient(file: { owner: string; members: Record<string, unknown> }, user: unknown, call = "notify"): string {
@@ -95,12 +108,21 @@ export function noticeRecipient(file: { owner: string; members: Record<string, u
   return who;
 }
 
+/**
+ * A notice's words as plain text: no control characters and none that turn the text's direction around, so what an app
+ * sends stays in its own line. `lines`: line breaks stay (a body's).
+ */
+export function noticeText(text: string, lines = false): string {
+  const plain = text.replace(/\r\n?/g, "\n").replace(/[\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, "");
+  return plain.replace(/\p{Cc}|[\u2028\u2029]/gu, (c) => (lines && c === "\n" ? c : " ")).trim();
+}
+
 /** An app's key for a notice, as notify() and removeNotification() take it: 1 to 64 printable ASCII characters. */
 const NOTICE_KEY = /^[\x20-\x7e]{1,64}$/;
 
 /**
  * A notify() notice's key in the Inbox (and its push's tag): the app's key, under the app and the file, so an app
- * replaces or removes only its own notices from that file, never another app's or appOS's own (storage-warning.ts).
+ * replaces or removes only its own notices from that file, never another app's or Alto's own (storage-warning.ts).
  * Throws for a key that isn't 1 to 64 printable ASCII characters; undefined for none.
  */
 export function appNoticeKey(app: string, file: string, key: unknown, call: string): string | undefined {
@@ -125,9 +147,12 @@ export function pushEndpoint(v: unknown): string | undefined {
   return PUSH_HOSTS.some((h) => url.hostname === h || url.hostname.endsWith(`.${h}`)) ? url.href : undefined;
 }
 
-/** A subscription as the shell sends it (PushSubscription.toJSON()), checked; undefined for anything else. */
+/**
+ * A subscription as the shell sends it (PushSubscription.toJSON(), with its browser's userAgent for deviceLabel),
+ * checked; undefined for anything else.
+ */
 export function parseDevice(v: unknown, at: number): PushDevice | undefined {
-  const s = v as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } } | null;
+  const s = v as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown }; userAgent?: unknown } | null;
   const endpoint = pushEndpoint(s?.endpoint);
   const p256dh = s?.keys?.p256dh;
   const auth = s?.keys?.auth;
@@ -138,7 +163,50 @@ export function parseDevice(v: unknown, at: number): PushDevice | undefined {
   } catch {
     return undefined;
   }
-  return { endpoint, p256dh, auth, at };
+  const label = deviceLabel(s?.userAgent);
+  return { endpoint, p256dh, auth, at, ...(label ? { label } : {}) };
+}
+
+/** The systems and browsers a device's label names, the first that matches: Android's before Linux, Edge's before Chrome. */
+const SYSTEMS: [RegExp, string][] = [
+  [/iPhone/, "iPhone"],
+  [/iPad/, "iPad"],
+  [/Android/, "Android"],
+  [/CrOS/, "ChromeOS"],
+  [/Windows/, "Windows"],
+  [/Macintosh/, "Mac"],
+  [/Linux/, "Linux"],
+];
+const BROWSERS: [RegExp, string][] = [
+  [/Edg(e|A|iOS)?\//, "Edge"],
+  [/Firefox\/|FxiOS\//, "Firefox"],
+  [/Chrome\/|CriOS\//, "Chrome"],
+  [/Version\/[\d.]+.*Safari\//, "Safari"],
+];
+
+/**
+ * A device's short label from its browser's user agent, "Chrome on Mac": made of SYSTEMS' and BROWSERS' names only, so
+ * the account keeps nothing else the user agent says. Undefined when it names neither. An iPhone's Home Screen app
+ * names no browser: "iPhone".
+ */
+export function deviceLabel(ua: unknown): string | undefined {
+  if (typeof ua !== "string") return undefined;
+  const os = SYSTEMS.find(([re]) => re.test(ua))?.[1];
+  const browser = BROWSERS.find(([re]) => re.test(ua))?.[1];
+  return browser && os ? `${browser} on ${os}` : (os ?? browser);
+}
+
+/**
+ * A device's id in the account's list: its endpoint's SHA-256, as 16 base64url characters. The page names a device by
+ * it without holding its endpoint, and a device's own page finds itself by the endpoint it holds.
+ */
+export async function pushDeviceId(endpoint: string): Promise<string> {
+  return toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(endpoint)))).slice(0, 16);
+}
+
+/** A device as the page sees it: its id, when it was turned on, and what it is. */
+export async function deviceSummary(d: PushDevice): Promise<PushDeviceSummary> {
+  return { id: await pushDeviceId(d.endpoint), at: d.at, ...(d.label ? { label: d.label } : {}) };
 }
 
 const enc = new TextEncoder();
@@ -197,13 +265,26 @@ export interface VapidKey {
 
 let vapid: { secret: string; key: Promise<VapidKey> } | undefined;
 
-/** appOS's VAPID key from APPOS_VAPID_KEY; undefined when it isn't set. Rejects when it isn't a P-256 private JWK. */
-export function vapidKey(secret: string | undefined): Promise<VapidKey> | undefined {
+/** vapidKey's refusal of two different keys, which callers log apart from a malformed one. */
+export class VapidKeyMismatch extends Error {}
+
+/** The code a refused VAPID key is logged under. */
+export const vapidErrorCode = (e: unknown) => (e instanceof VapidKeyMismatch ? "vapid-key-mismatch" : "bad-vapid-key");
+
+/**
+ * Alto's VAPID key from ALTO_VAPID_KEY, else APPOS_VAPID_KEY (its name before the Alto rename); undefined when neither
+ * is set. Rejects when it isn't a P-256 private JWK, and when both are set to different keys: devices subscribed under
+ * the old one, so a push signed with another would reach none of them.
+ */
+export function vapidKey(env: { ALTO_VAPID_KEY?: string; APPOS_VAPID_KEY?: string }): Promise<VapidKey> | undefined {
+  const { ALTO_VAPID_KEY: now, APPOS_VAPID_KEY: old } = env;
+  if (now && old && now !== old) return Promise.reject(new VapidKeyMismatch("ALTO_VAPID_KEY and APPOS_VAPID_KEY differ: set ALTO_VAPID_KEY to the same value"));
+  const secret = now || old;
   if (!secret) return undefined;
   if (vapid?.secret !== secret) {
     const key = (async () => {
       const jwk = JSON.parse(secret) as JsonWebKey;
-      if (jwk.kty !== "EC" || jwk.crv !== "P-256" || !jwk.d || !jwk.x || !jwk.y) throw new Error("APPOS_VAPID_KEY is not a P-256 private key as a JWK (node scripts/vapid-key.mjs).");
+      if (jwk.kty !== "EC" || jwk.crv !== "P-256" || !jwk.d || !jwk.x || !jwk.y) throw new Error("ALTO_VAPID_KEY is not a P-256 private key as a JWK (node scripts/vapid-key.mjs).");
       const privateKey = await crypto.subtle.importKey("jwk", { kty: "EC", crv: "P-256", d: jwk.d, x: jwk.x, y: jwk.y }, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
       return { privateKey, publicKey: toBase64Url(concat(new Uint8Array([4]), fromBase64(jwk.x), fromBase64(jwk.y))) };
     })();
@@ -212,7 +293,7 @@ export function vapidKey(secret: string | undefined): Promise<VapidKey> | undefi
   return vapid.key;
 }
 
-/** The Authorization header for one push service (RFC 8292 §3): a JWT for its origin, signed with appOS's key. */
+/** The Authorization header for one push service (RFC 8292 §3): a JWT for its origin, signed with Alto's key. */
 async function vapidAuthorization(endpoint: string, key: VapidKey, contact: string, now: number): Promise<string> {
   const part = (o: unknown) => toBase64Url(enc.encode(JSON.stringify(o)));
   const unsigned = `${part({ typ: "JWT", alg: "ES256" })}.${part({ aud: new URL(endpoint).origin, exp: Math.floor(now / 1000) + 12 * 3600, sub: contact })}`;
@@ -240,7 +321,7 @@ export async function pushRequest(device: PushDevice, plaintext: Uint8Array, key
 
 /**
  * Sends one push; answers the push service's status (pushGone reads it). `contact` is the VAPID subject, the push
- * service's way to reach appOS: the shell's origin.
+ * service's way to reach Alto: the shell's origin.
  */
 export async function sendPush(device: PushDevice, plaintext: Uint8Array, key: VapidKey, contact: string): Promise<{ status: number }> {
   const res = await fetch(await pushRequest(device, plaintext, key, contact), { signal: AbortSignal.timeout(SEND_MS) });
@@ -250,7 +331,7 @@ export async function sendPush(device: PushDevice, plaintext: Uint8Array, key: V
 
 /** A notice as a push carries it: what the shell's service worker reads (workers/dashboard/src/sw.js). */
 export interface PushPayload {
-  /** The app's name, as the person allowed it: the notification's title, so no app shows as appOS or another app. */
+  /** The app's name, as the person allowed it: the notification's title, so no app shows as Alto or another app. */
   name: string;
   title: string;
   body?: string;

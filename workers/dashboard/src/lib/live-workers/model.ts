@@ -1,4 +1,4 @@
-// LiveWorkers (docs: apps/examples/gallery/docs/01-spec/08-live-workers.md): ids and roles.
+// LiveWorkers: ids and roles.
 // Pure; the cloud worker and the shell share it.
 //
 // A LiveWorker id names its host, its class and its key:
@@ -19,8 +19,10 @@ export type GrantRole = Exclude<Role, "owner">;
 export const isRole = (r: unknown): r is Role => typeof r === "string" && (ROLES as readonly string[]).includes(r);
 export const isGrantRole = (r: unknown): r is GrantRole => r === "editor" || r === "viewer";
 
-/** The appOS cloud's host name in LiveWorker ids. */
+/** The Alto cloud's host name in LiveWorker ids. */
 export const CLOUD = "cloud";
+/** The Alto cloud's name as people read it. */
+export const CLOUD_NAME = "Alto Cloud";
 /** "cloud", or a host's name: a lowercase DNS name, maybe with a port. */
 export const HOST_RE = /^(?=.{1,259}$)[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$/;
 export const CLASS_RE = /^[A-Z][A-Za-z0-9_]{0,63}$/;
@@ -49,6 +51,9 @@ export function parseLiveWorkerId(id: unknown): LiveWorkerRef | undefined {
   const ref = { host: m[1], name: m[2], key: m[3] };
   return HOST_RE.test(ref.host) && CLASS_RE.test(ref.name) && KEY_RE.test(ref.key) ? ref : undefined;
 }
+
+/** What a host answers (401) to a sign-in of this shell's that it no longer takes, or that isn't there: signing in to it again mends that. Any other 401 is of the one request (a proof whose clock is off). */
+export const SIGN_IN_ENDED = "invalid_token";
 
 /** An id on a host's own wire, without the host: "Board-<key>". */
 export function hostLiveWorkerId({ name, key }: Omit<LiveWorkerRef, "host">): string {
@@ -82,7 +87,6 @@ export function rolesOf(g: Grants, user: string): Role[] {
   return r ? [r] : [];
 }
 
-// Plain fields, no parameter properties: Node runs this file as it is (workers/cloud/oauth-signin.test.ts).
 export class GrantError extends Error {
   readonly code: string;
   readonly status: number;
@@ -106,13 +110,13 @@ export function applyGrant(g: Grants, by: string, user: unknown, role: unknown, 
   if (role === null) delete grants[who];
   else if (!isGrantRole(role)) throw new GrantError("bad-role", 'role is "editor" or "viewer".');
   else {
-    if (!(who in grants) && Object.keys(grants).length >= max) throw new GrantError("quota", "This live file is full.", 429);
+    if (!(who in grants) && Object.keys(grants).length >= max) throw new GrantError("quota", `This file has reached its limit of ${max} people.`, 507);
     grants[who] = role;
   }
   return { owner: g.owner, grants };
 }
 
-// --- Trash (apps/examples/gallery/docs/01-spec/08-live-workers.md, "Delete"): a deleted cloud LiveWorker waits 30 days, then goes for good.
+// --- Trash: a deleted cloud LiveWorker waits 30 days, then goes for good.
 
 export const TRASH_DAYS = 30;
 const DAY = 86400_000;
@@ -122,6 +126,3 @@ export const purgeAt = (deleted: number) => deleted + TRASH_DAYS * DAY;
 
 /** Whether a LiveWorker deleted at `deleted` is due to go for good at `now`. */
 export const trashExpired = (deleted: number, now: number) => now >= purgeAt(deleted);
-
-/** Whole days until it goes, at least 0 ("1" on its last day). */
-export const daysLeft = (deleted: number, now: number) => Math.max(0, Math.ceil((purgeAt(deleted) - now) / DAY));

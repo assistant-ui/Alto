@@ -1,4 +1,4 @@
-/* appOS — generated from tokens.json */
+/* Alto — generated from tokens.json */
 :root, [data-theme="light"] {
   --ground: #fcfcfc; /* The window and sidebar. Everything that is not the working panel sits on it. */
   --surface: #ffffff; /* The working panel, the composer, menus, popovers and cards. The only pure white. */

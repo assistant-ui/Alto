@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { appos, type VoiceEvent } from "@assistant-ui/appos";
+import { alto, type VoiceEvent } from "@alto-os/sdk";
 import type { Utterance } from "@shared/protocol";
 
 export type TranscriptionStatus = "idle" | "connecting" | "listening" | "error";
 
 /**
- * Live transcription through appOS (appos.voice): the shell holds the mic and the provider the user picked in
+ * Live transcription through Alto (alto.voice): the shell holds the mic and the provider the user picked in
  * Settings (on this device, or ElevenLabs with their key), and hands back text. Finalized lines go to `onSegments`,
  * the words still being spoken to `onPartial` (null once committed). Stopping pauses the session clock; starting again
  * resumes it, so segment times keep counting up.
@@ -18,7 +18,7 @@ export function useTranscription(
 ) {
   const [status, setStatus] = useState<TranscriptionStatus>("idle");
   const [error, setError] = useState<string | null>(null);
-  /** The error asks the user to set something up in appOS Settings. */
+  /** The error asks the user to set something up in Alto Settings. */
   const [needsSettings, setNeedsSettings] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   /** Wall-clock time the session clock reads zero at, shifted forward past any paused time. */
@@ -85,7 +85,7 @@ export function useTranscription(
           break;
       }
     };
-    sessionRef.current = appos.voice.transcribe({ language: navigator.language || "en-US", keyterms: [...vocabularyRef.current] }, onEvent);
+    sessionRef.current = alto.voice.transcribe({ language: navigator.language || "en-US", keyterms: [...vocabularyRef.current] }, onEvent);
   }, []);
 
   const stop = useCallback(() => {

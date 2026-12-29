@@ -1,10 +1,13 @@
 import type { ReactNode } from "react";
-import "./globals.css";
+
+export const metadata = { title: "Hello" };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className="scheme-light dark:scheme-dark">
-      <body className="bg-white text-[15px]/normal text-neutral-950 dark:bg-neutral-950 dark:text-neutral-200">{children}</body>
+    <html lang="en">
+      <body style={{ margin: 0, display: "grid", placeItems: "center", minHeight: "100vh", fontFamily: "system-ui, sans-serif", colorScheme: "light dark" }}>
+        {children}
+      </body>
     </html>
   );
 }

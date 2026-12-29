@@ -1,15 +1,16 @@
 {
   "name": "Calendar",
   "short_name": "Calendar",
-  "description": "Your Google Calendar, read-only. Today's and upcoming events. You sign in to Google once in Calendar; your events go from Google to your file and nowhere else.",
+  "description": "Your primary Google Calendar, read-only. Today's and upcoming events. You sign in to Google once in Calendar; your events go from Google to your file and nowhere else. For people only: no agent access.",
   "start_url": "/",
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
-  "appos": {
+  "alto": {
     "apis": ["files", "sign-in"],
-    "did": "did:web:appos.assistant-ui.workers.dev:apps:calendar",
-    "update": "https://appos.assistant-ui.workers.dev/apps/calendar/updates.json",
+    "did": "did:web:alto-os.com:apps:calendar",
+    "update": "https://alto-os.com/apps/calendar/feed.json",
     "home": true,
+    "embeddableFiles": true,
     "actors": { "Calendar": { "main": "backend.js" } },
     "network": ["oauth2.googleapis.com", "www.googleapis.com"]
   }

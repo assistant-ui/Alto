@@ -1,7 +1,11 @@
 # Your own frame
 
-`<AppOSApp>` has a plain loading line and error message of its own. A site that shows many apps wraps it once, in its own look: `AppFrame` takes every `<AppOSApp>` prop (`AppOSAppProps`) and adds a header with the app's name and icon.
+Give every app on your site a header with its name and icon. [The AppFrame component](host/src/host.tsx) accepts the same props as `<AltoApp>`, uses `onVerified` for the header and translates `onError` codes into messages a visitor can act on.
 
-- `onVerified` gives the `EmbeddedApp` once its bundle checks out: `name`, `icon`, `id`, `signed` and the `origin` it runs on.
-- `onError` gives an `EmbedError` with a stable `code`, such as `fetch-failed`, `not-a-bundle`, `bad-signature` or `no-sandbox`. Pick "A page, not a bundle" to see one.
-- The app is [a copy of Sunrise, from "Look before running"](app/main.tsx).
+## Try it
+
+1. Start with **Sunrise**. Look for the name in the header and inside the app.
+2. Choose **A page, not a bundle**. The site now asks for `/index.html`. Look for **That file isn’t an app.** The error code is `not-a-bundle`.
+3. Switch back to **Sunrise** to recover.
+
+`key={src}` gives the next app a fresh frame. Otherwise the previous app’s name could still be visible while its replacement loads. See [handling startup failures](#/embed-options/see-what-loaded).

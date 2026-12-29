@@ -3,31 +3,39 @@
 // (readRemoteManifest), which must send CORS; the app record has no bundle:
 // its sandbox origin's service worker serves the URL's server.
 //
-// A URL that ends in .swbn is a signed bundle on a static host instead
-// (src/lib/swbn/range.ts): streamed by one GET when cold, then read by
+// A URL that ends in .wbn is a signed bundle on a static host instead
+// (packages/app-bundle/src/swbn/range.ts): streamed by one GET when cold, then read by
 // range for the gaps, never kept whole, and trusted for its signature, not
 // its host.
-import { addApp, appWithBundleId, notifyAppsChanged, type InstalledApp } from "./apps";
-import { req, store } from "./db";
-import { createLiveFile, liveFilesOf, type LiveFile } from "./live-files";
+import { addApp, getApp, notifyAppsChanged } from "../apps/records/store";
+import type { InstalledApp } from "../apps/records/model";
+import { committed, store } from "./db";
+import { removalLock } from "./remove-app";
+import { createLiveFile } from "../files/livefile/create";
+import { liveFilesOf, type LiveFile } from "../files/livefile/records";
 import { fetchOnAppServer, normalizeAppUrl, onAppServer } from "./remote";
-import { checkUpdateUrl, devUpdateOrigins } from "./swbn/updates";
-import { labelForUrl, labelIn } from "./swbn/identity";
-import { readHosted, saveHosted } from "./hosted";
+import { openingTags } from "../../../../packages/app-bundle/src/swbn/boot-manifest";
+import { checkUpdateUrl } from "../../../../packages/app-bundle/src/swbn/updates";
+import { labelForUrl, labelIn } from "../../../../packages/app-bundle/src/swbn/identity";
+import { saveHosted } from "../apps/install/install-hosted";
 import { MAX_ICON_BYTES, iconDataUrl } from "./bundle-meta";
-import { readCapped } from "./swbn/did-fetch";
+import { cleanText } from "./shown-name";
+import { readCapped } from "../../../../packages/app-bundle/src/swbn/did-fetch";
+import { DEV_ORIGINS } from "../apps/updates/dev-origins";
+import { appToInstallOver } from "../apps/install/install-bundle";
+import { readHosted } from "../apps/bundles/hosted";
 
-/** A URL whose path ends in .swbn: a signed bundle to read by ranges, not a server. */
+/** A URL whose path ends in .wbn: a signed bundle to read by ranges, not a server. */
 function isBundleUrl(raw: string): boolean {
   try {
-    return /\.swbn$/i.test(new URL(raw.trim().includes("://") ? raw.trim() : `https://${raw.trim()}`).pathname);
+    return /\.wbn$/i.test(new URL(raw.trim().includes("://") ? raw.trim() : `https://${raw.trim()}`).pathname);
   } catch {
     return false;
   }
 }
 
 /**
- * Opens the signed bundle at `raw` without downloading it (src/lib/hosted.ts): its head, primary document, manifest
+ * Opens the signed bundle at `raw` without downloading it (src/apps/bundles/hosted.ts): its head, primary document, manifest
  * and icon are streamed by one GET (by range for what it skips) and checked against its signed file list. The sandbox checks it all again, as
  * for an install, before anything runs. It follows the URL: each launch reads what the URL serves now. Returns the
  * live file.
@@ -41,14 +49,6 @@ async function openBundleUrl(raw: string): Promise<LiveFile> {
 }
 
 /**
- * Local feeds and servers the dev server also takes apps, bundles and updates from, besides public https hosts
- * (VITE_APPOS_DEV_UPDATE_ORIGINS; none when unset). A production build has none.
- */
-export const DEV_ORIGINS: readonly string[] = import.meta.env?.DEV
-  ? devUpdateOrigins(import.meta.env.VITE_APPOS_DEV_UPDATE_ORIGINS as string | undefined)
-  : [];
-
-/**
  * Opens the app at `raw`: its record (made or refreshed from its manifest)
  * and its most recent file, or a new one in Recent. Returns the live file.
  */
@@ -57,8 +57,8 @@ export async function openRemoteApp(raw: string): Promise<LiveFile> {
   const base = normalizeAppUrl(raw, DEV_ORIGINS);
   if (typeof base !== "string") throw new Error(base.error);
   const label = await labelForUrl(base);
-  const prev = await appWithBundleId(base);
-  // It runs on its origin for this appOS (AUI-856), where bootTarget (src/lib/origins.ts) places one opened before the cut.
+  const prev = await appToInstallOver(base);
+  // It runs on its origin for this Alto (AUI-856), where bootTarget (src/lib/origins.ts) places one opened before the cut.
   const runsOn = await labelIn(base, location.origin);
   const info = await readRemoteManifest(base);
   const record = (kept: Partial<InstalledApp> & Pick<InstalledApp, "id" | "addedAt" | "bundle" | "size">): InstalledApp => ({
@@ -72,13 +72,17 @@ export async function openRemoteApp(raw: string): Promise<LiveFile> {
     hash: `remote:${base}`,
     remote: { url: base, start: info.start },
   });
-  let app = record(prev ?? { id: crypto.randomUUID(), addedAt: Date.now(), bundle: new ArrayBuffer(0), size: 0 });
+  let app = record(prev ?? { id: crypto.randomUUID(), addedAt: Date.now(), install: crypto.randomUUID(), bundle: new ArrayBuffer(0), size: 0 });
   // Another open of this URL (another tab) may have added it since prev was read: addApp checks and writes in one
   // transaction, and a loser refreshes the app that won instead of adding a second one.
   const same = prev ? undefined : await addApp(app);
   if (prev || same) {
     if (same) app = record(same);
-    await req((await store("readwrite")).put(app));
+    await removalLock(app.id, async () => {
+      // Removed since it was read: added afresh.
+      if (!(await getApp(app.id))) app = { ...app, id: crypto.randomUUID(), addedAt: Date.now(), install: crypto.randomUUID() };
+      await committed((await store("readwrite")).put(app));
+    });
     notifyAppsChanged();
   }
   return (await liveFilesOf(app.id))[0] ?? (await createLiveFile(app, { from: "link" }));
@@ -86,7 +90,7 @@ export async function openRemoteApp(raw: string): Promise<LiveFile> {
 
 /** The first `<link rel="manifest" href>` of an HTML page. */
 function manifestHref(html: string): string | undefined {
-  for (const tag of html.match(/<link\b[^>]*>/gi) ?? []) {
+  for (const { text: tag } of openingTags(html, "link")) {
     const rel = /\brel\s*=\s*["']?([^"'>]+)/i.exec(tag)?.[1] ?? "";
     const href = /\bhref\s*=\s*["']?([^"'\s>]+)/i.exec(tag)?.[1];
     if (href && rel.toLowerCase().split(/\s+/).includes("manifest")) return href.replace(/&amp;/g, "&");
@@ -129,8 +133,7 @@ async function readRemoteManifest(base: string): Promise<{ name: string; start: 
   const m = await fetchOnAppServer(base, manifestUrl, "application/manifest+json, application/json");
   const manifest = (await m.json().catch(() => undefined)) as Record<string, unknown> | undefined;
   if (!m.ok || !manifest || typeof manifest !== "object" || Array.isArray(manifest)) throw new Error("The manifest is not JSON.");
-  const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 80) : undefined);
-  const name = text(manifest.name) ?? text(manifest.short_name);
+  const name = cleanText(manifest.name, 80) ?? cleanText(manifest.short_name, 80);
   if (!name) throw new Error("The manifest has no name.");
   let start = new URL(base).pathname;
   try {

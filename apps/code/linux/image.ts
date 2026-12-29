@@ -18,7 +18,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { checkUnkernel, type LinuxConfig, packageList, readConfig, UNKERNEL_COMMIT } from "./source.ts";
 
-const cache = join(homedir(), ".cache/appos", `unkernel-${UNKERNEL_COMMIT}`);
+const cache = join(homedir(), ".cache/alto", `unkernel-${UNKERNEL_COMMIT}`);
 const run = (cmd: string, args: string[], options: ExecFileSyncOptions = {}) => execFileSync(cmd, args, { stdio: "inherit", ...options });
 const sha256 = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
 

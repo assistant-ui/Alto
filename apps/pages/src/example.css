@@ -1,0 +1,143 @@
+/* An example (example.tsx): a card as high as the component it shows. The block is only the room it takes, which the
+   card drawn over it says. */
+.blk[data-kind="example"],
+.doc > .blk[data-kind="example"]:first-child {
+  margin: 8px 0 12px;
+  padding: 0;
+  border-radius: 12px;
+}
+.drawn-example {
+  position: absolute;
+  z-index: 1;
+  cursor: default;
+}
+.drawn-example[hidden] {
+  display: none;
+}
+.example {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.example-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 40px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--line);
+}
+.example-stage {
+  display: grid;
+  place-items: center;
+}
+.example-frame {
+  display: block;
+  width: 100%;
+  max-width: var(--preview, none);
+  height: 100%;
+  border: 0;
+}
+.example[data-view="code"] > .example-stage {
+  display: none;
+}
+.example .sandbox-file {
+  height: auto;
+  min-height: 88px;
+  max-height: 420px;
+}
+.example .sandbox-text::placeholder {
+  color: var(--ink-4);
+}
+
+/* A sandbox page: a browser's window as wide as its place, right under the bar, and its writing a column in the middle.
+   Its head stays as the page scrolls. */
+.page:has(> .is-project) {
+  padding-top: 56px;
+  padding-bottom: 0;
+}
+.page:has(> .is-project):not([data-panel]) {
+  padding-right: 0;
+}
+.page:has(> .is-project):not([data-left]) {
+  padding-left: 0;
+}
+.sheet.is-project {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(40px, 1fr) minmax(0, 720px) minmax(40px, 1fr);
+  align-content: start;
+  box-sizing: border-box;
+  max-width: none;
+  min-height: 100%;
+  padding: 0 0 40vh;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+.page[data-wide] .sheet.is-project {
+  grid-template-columns: 40px minmax(0, 1fr) 40px;
+}
+.sheet.is-project > * {
+  grid-column: 2;
+  min-width: 0;
+}
+.sheet.is-project > :is(.sandbox-head, .project-code) {
+  grid-column: 1 / -1;
+}
+.sheet.is-project > .sandbox-head {
+  position: sticky;
+  z-index: 3;
+  top: 0;
+  margin-bottom: 32px;
+  background: var(--surface);
+}
+/* What is gone to stops under the head. */
+.sheet.is-project .doc > .blk {
+  scroll-margin-top: 144px;
+}
+/* What scrolls under the head ends there: over it is the page's ground, up to the window's top. */
+.sheet.is-project > .sandbox-head::before {
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  left: 0;
+  height: 56px;
+  border-bottom: 1px solid var(--line);
+  box-sizing: border-box;
+  background: var(--ground);
+  content: "";
+}
+.sheet.is-project[data-view="code"] {
+  padding-bottom: 0;
+}
+.sheet.is-project[data-view="code"] > .sandbox-head {
+  margin-bottom: 0;
+}
+.sheet.is-project[data-view="code"] > :not(.sandbox-head, .project-code) {
+  display: none;
+}
+.project-code {
+  height: calc(100vh - 145px);
+  overflow: hidden;
+  cursor: default;
+}
+/* Annotate: over the writing, to pick the block a comment is about. */
+.annotate {
+  position: absolute;
+  z-index: 2;
+  inset: 88px 0 0;
+  cursor: crosshair;
+}
+.annotate > span {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid var(--on-tint);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--on-tint) 8%, transparent);
+  pointer-events: none;
+}
+@media (max-width: 720px) {
+  .sheet.is-project {
+    grid-template-columns: 16px minmax(0, 1fr) 16px;
+  }
+}

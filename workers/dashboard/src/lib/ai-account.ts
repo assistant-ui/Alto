@@ -1,43 +1,51 @@
-// The user's AI in their appOS account (workers/cloud/ai-account.ts), when signed
+// The user's AI in their Alto account (workers/cloud/ai/account.ts), when signed
 // in: one AI key, saved in Settings and synced there encrypted, and each
 // app's grant and spend limit. Signed in, the shell's own AI calls go
 // through the cloud too (cloudModel), so both paths spend one key against
 // one limit per app; signed out, the shell calls the provider with the key
 // on this device and meters locally (src/lib/ai-budget.ts).
-import { loadAccount } from "./cloud";
-import { accountResource } from "./account-resource";
-import { moveSignedOutGrants } from "./permissions";
-import { flush } from "./grant-outbox";
-import { CapabilityError } from "./capabilities/errors";
-import type { ShellModel } from "./capabilities/ai";
+import { loadAccount } from "../account/session";
+import { RefusalError, answeredBody } from "../platform/cloud/refusal";
+import { accountResource, decisionPut, type Clicked } from "../account/account-resource";
+import { moveSignedOutGrants } from "../runtime/permissions/permissions";
+import { flush } from "../runtime/permissions/grant-outbox";
+import { CapabilityError, OtherProviderError } from "../runtime/capabilities/errors";
+import { forgetAnthropicKey, loadAiSettings } from "../runtime/capabilities/settings";
+import { keyId } from "./key-id";
+import type { ShellModel } from "../runtime/capabilities/ai";
 
-export type { AppPolicy as CloudPolicy, AiSummary as CloudAi } from "./ai-spend";
-import type { AppPolicy as CloudPolicy, AiSummary as CloudAi } from "./ai-spend";
+export type { AppPolicy as CloudPolicy, AiSummary as CloudAi } from "../../../../packages/ai/src/limits";
+import { DEFAULT_LIMIT, type AiDecision, type AppPolicy as CloudPolicy, type AiSummary as CloudAi, type SpendLimit } from "../../../../packages/ai/src/limits";
+import type { OtherProvider } from "../../../../packages/ai/src/providers";
 
 const ai = accountResource<CloudAi>("ai");
-const call = ai.call;
-
-async function failure(res: Response): Promise<{ code: string; message: string }> {
-  const body = (await res.json().catch(() => null)) as { error?: string | { code?: string; type?: string; message?: string }; message?: string } | null;
-  // The gateway's errors name a code where appOS refuses the call, else only the gateway's type (workers/cloud/ai.ts).
-  if (typeof body?.error === "object") return { code: body.error.code ?? body.error.type ?? "provider", message: body.error.message ?? `The cloud answered ${res.status}.` };
-  return { code: body?.error ?? "unavailable", message: body?.message ?? `The cloud answered ${res.status}.` };
-}
 
 export const onCloudAiChanged = ai.onChanged;
 /** The account's AI: key saved?, policies and spend today. Null signed out. */
 export const loadCloudAi = ai.load;
 
-/** Saves the key in the account (encrypted there). Throws the cloud's refusal. */
-export async function saveCloudKey(key: string): Promise<void> {
-  const res = await call("/key", { method: "PUT", body: JSON.stringify({ key }) });
-  if (!res.ok) throw new Error((await failure(res)).message);
-  await loadCloudAi(true);
+/**
+ * Takes this device's copy of the account's key away: until Dec 27, 2026, a key saved signed in was written here too, as
+ * it was typed, and whoever had the device could go on using it signed out. Only that very key (keyId): another one was
+ * saved signed out and is nowhere else.
+ */
+export async function dropKeyCopy(): Promise<void> {
+  const { anthropicKey } = await loadAiSettings();
+  if (!anthropicKey) return;
+  const [account, cloud] = await Promise.all([loadAccount(), loadCloudAi()]);
+  if (account.status !== "signed-in" || !cloud?.key.is) return;
+  if ((await keyId(account.user.id, anthropicKey)) === cloud.key.is) await forgetAnthropicKey(anthropicKey);
 }
 
+/** Saves the key in the account (encrypted there), and nowhere on this device. Throws the cloud's refusal. */
+export async function saveCloudKey(key: string): Promise<void> {
+  await ai.call("repeatable", "/key", { method: "PUT", body: JSON.stringify({ key }) }).finally(() => loadCloudAi(true));
+  await dropKeyCopy().catch(() => {});
+}
+
+/** Takes the key out of the account. Throws the cloud's refusal. */
 export async function removeCloudKey(): Promise<void> {
-  await call("/key", { method: "DELETE" });
-  await loadCloudAi(true);
+  await ai.call("repeatable", "/key", { method: "DELETE" }).finally(() => loadCloudAi(true));
 }
 
 /**
@@ -46,15 +54,9 @@ export async function removeCloudKey(): Promise<void> {
  * account takes it only if no later decision stands there. Resolves with the decision that stands after (this one,
  * or the later one), which the kept answer takes before this resolves. Throws the account's refusal, with its code.
  */
-export async function putAiPolicy(did: string, policy: CloudPolicy | null | undefined, as?: string, at?: number): Promise<CloudPolicy | null> {
-  const query = new URLSearchParams({ ...(as ? { as } : {}), ...(at ? { at: String(at), now: String(Date.now()) } : {}) }).toString();
-  const res = await call(`/apps${query ? `?${query}` : ""}`, { method: "PUT", body: JSON.stringify({ [did]: policy ?? null }) });
-  if (!res.ok) {
-    const f = await failure(res);
-    throw Object.assign(new Error(f.message), { code: f.code });
-  }
-  const stands = standing<CloudPolicy>(await res.json().catch(() => null), did, policy ?? null);
-  takeAiPolicy(did, stands);
+export async function putAiPolicy(did: string, policy: AiDecision | { limit: SpendLimit } | null, as: string, clicked: Clicked): Promise<CloudPolicy | null> {
+  const stands = standing<CloudPolicy>(await ai.call("repeatable", ...decisionPut("/apps", { [did]: policy }, as, clicked)), did, policy && "allowed" in policy ? { limit: DEFAULT_LIMIT, ...policy } : null);
+  takeAiPolicy(as, did, stands);
   void loadCloudAi(true);
   return stands;
 }
@@ -69,15 +71,15 @@ export function standing<P>(body: unknown, did: string, sent: P | null): P | nul
 }
 
 /** The kept answer takes a policy the account took (here, or in another tab: grant-outbox.ts). */
-export function takeAiPolicy(did: string, policy: CloudPolicy | null): void {
-  ai.patch((s) => {
+export function takeAiPolicy(as: string, did: string, policy: CloudPolicy | null): void {
+  ai.patch(as, (s) => {
     s.apps[did] = { spent: s.apps[did]?.spent ?? 0, policy };
   });
 }
 
 /**
- * Signed in, once per page: this device's signed-out grants move into the outbox (src/lib/permissions.ts
- * moveSignedOutGrants), and the outbox sends what waits (src/lib/grant-outbox.ts). The key on this device never goes
+ * Signed in, once per page: a copy of the account's key goes from this device (dropKeyCopy), this device's signed-out grants move into the outbox (src/runtime/permissions/permissions.ts
+ * moveSignedOutGrants), and the outbox sends what waits (src/runtime/permissions/grant-outbox.ts). The key on this device never goes
  * to the account unasked: only Settings saves it.
  */
 let synced: Promise<void> | undefined;
@@ -85,10 +87,19 @@ export function syncAi(): Promise<void> {
   synced ??= (async () => {
     const account = await loadAccount();
     if (account.status !== "signed-in") return;
+    void dropKeyCopy().catch(() => {});
     await moveSignedOutGrants(account.user.id);
     await flush();
   })().catch(() => {});
   return synced;
+}
+
+/** What to ask before another provider answers the app, and what the person said to it before; null: nothing to ask. */
+export const loadInstead = (did: string): Promise<{ question: OtherProvider; answer?: boolean } | null> => ai.call("repeatable", `/instead?app=${encodeURIComponent(did)}`);
+
+/** Lets the provider `use` answer the app where its own has no key, or not. Throws the cloud's refusal. */
+export async function putInstead(did: string, { use, name }: Pick<OtherProvider, "use" | "name">, ok: boolean): Promise<void> {
+  await ai.call("repeatable", "/instead", { method: "PUT", body: JSON.stringify({ app: did, use, name, ok }) }).finally(() => loadCloudAi(true));
 }
 
 const CODES: Record<string, CapabilityError["code"]> = {
@@ -101,6 +112,7 @@ const CODES: Record<string, CapabilityError["code"]> = {
   "over-limit": "over-limit",
   "bad-request": "bad-request",
   rate_limit_exceeded: "rate-limited",
+  unavailable: "unavailable",
   invalid_request_error: "bad-request",
 };
 
@@ -135,14 +147,11 @@ export function cloudModel(did: string, hint: string | undefined): ShellModel {
   return {
     async doStream(options) {
       const { abortSignal, ...rest } = options as { abortSignal?: AbortSignal };
-      const send = () =>
-        call("/call", { method: "POST", body: JSON.stringify({ app: did, model: hint, options: rest }), signal: abortSignal });
-      const res = await send();
-      if (!res.ok) {
-        const err = await failure(res);
-        throw new CapabilityError(CODES[err.code] ?? "provider", err.message);
-      }
-      return { stream: parseSse(res.body!) };
+      const res = await ai.open("repeatable", "/call", { method: "POST", body: JSON.stringify({ app: did, model: hint, options: rest }), signal: abortSignal }).catch((e: unknown) => {
+        if (e instanceof RefusalError && e.code === "other-provider") throw new OtherProviderError(e.message);
+        throw e instanceof RefusalError ? new CapabilityError(CODES[e.code] ?? "provider", e.message) : e;
+      });
+      return { stream: parseSse(answeredBody("repeatable", res)) };
     },
   };
 }

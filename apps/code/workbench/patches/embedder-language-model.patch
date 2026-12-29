@@ -283,7 +283,7 @@ index 00000000..f2e6a70e
 +	private async checkAccess(embedder: IEmbedderLanguageModelProvider, from: ExtensionIdentifier): Promise<void> {
 +		const key = `embedderLanguageModel.access.${embedder.vendor}`;
 +		const allowed: string[] = JSON.parse(this.storageService.get(key, StorageScope.APPLICATION, '[]'));
-+		if (allowed.includes(from.value) || ExtensionIdentifier.equals(from, embedder.extensionId)) {
++		if (allowed.includes(from.value)) {
 +			return;
 +		}
 +		const description = await this.extensionService.getExtension(from.value);

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { build, defineConfig, type Connect, type Plugin } from "vite";
-import { apposUiFonts } from "appos-ui/vite";
+import { altoUiFonts } from "alto-ui/vite";
 import { handleApi } from "./api.ts";
 
 // The sandbox origin. In dev it is served by `vite preview` on port 10032,
@@ -9,13 +9,13 @@ import { handleApi } from "./api.ts";
 // gives each app its own origin locally.
 const root = import.meta.dirname;
 
-/** Serves the worker's /__appos/ API (workers/sandbox/api.ts) locally too. */
+/** Serves the worker's /__alto/ API (workers/sandbox/api.ts) locally too. */
 function sandboxApi(): Plugin {
   const middleware: Connect.NextHandleFunction = (req, res, next) => {
     const request = new Request(new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`), {
       method: req.method,
       headers: Object.fromEntries(
-        (["origin", "sec-fetch-site", "accept"] as const).flatMap((h) => {
+        (["origin", "sec-fetch-site", "sec-fetch-mode", "accept"] as const).flatMap((h) => {
           const v = req.headers[h];
           return typeof v === "string" ? [[h, v]] : [];
         }),
@@ -35,20 +35,20 @@ function sandboxApi(): Plugin {
     );
   };
   return {
-    name: "appos-sandbox-api",
+    name: "alto-sandbox-api",
     configurePreviewServer: (server) => void server.middlewares.use(middleware),
   };
 }
 
 /**
- * Builds `__appos/boot.html` as its own single-entry bundle with its module script
+ * Builds `__alto/boot.html` as its own single-entry bundle with its module script
  * inlined so a cold sandbox origin takes one round trip instead of two, and writes
- * the script's CSP `'sha256-...'` hash to `__appos/boot-hash.txt` for `worker.ts`.
+ * the script's CSP `'sha256-...'` hash to `__alto/boot-hash.txt` for `worker.ts`.
  */
 function inlineBootPage(): Plugin {
   let outDir = "";
   return {
-    name: "appos-sandbox-inline-boot",
+    name: "alto-sandbox-inline-boot",
     apply: "build",
     configResolved: (config) => void (outDir = config.build.outDir),
     async closeBundle() {
@@ -58,12 +58,12 @@ function inlineBootPage(): Plugin {
         logLevel: "warn",
         plugins: [
           {
-            name: "appos-sandbox-inline-boot-script",
+            name: "alto-sandbox-inline-boot-script",
             enforce: "post",
             generateBundle(_, bundle) {
-              const page = bundle["__appos/boot.html"];
+              const page = bundle["__alto/boot.html"];
               if (!page || page.type !== "asset" || typeof page.source !== "string") {
-                throw new Error("Expected __appos/boot.html in boot build.");
+                throw new Error("Expected __alto/boot.html in boot build.");
               }
               let hash: string | undefined;
               page.source = page.source.replace(
@@ -72,7 +72,7 @@ function inlineBootPage(): Plugin {
                   const chunk = bundle[assetPath];
                   if (!chunk || chunk.type !== "chunk") return tag;
                   if (chunk.imports.length > 0 || chunk.dynamicImports.length > 0) {
-                    throw new Error(`Cannot inline ${assetPath} into __appos/boot.html: it imports other chunks (${[...chunk.imports, ...chunk.dynamicImports].join(", ")}).`);
+                    throw new Error(`Cannot inline ${assetPath} into __alto/boot.html: it imports other chunks (${[...chunk.imports, ...chunk.dynamicImports].join(", ")}).`);
                   }
                   const code = chunk.code.replace(/<\/(script)/gi, "<\\/$1");
                   hash = `'sha256-${createHash("sha256").update(code, "utf8").digest("base64")}'`;
@@ -80,8 +80,8 @@ function inlineBootPage(): Plugin {
                   return `<script type="module">${code}</script>`;
                 },
               );
-              if (!hash) throw new Error("Could not find module script to inline in __appos/boot.html.");
-              this.emitFile({ type: "asset", fileName: "__appos/boot-hash.txt", source: hash });
+              if (!hash) throw new Error("Could not find module script to inline in __alto/boot.html.");
+              this.emitFile({ type: "asset", fileName: "__alto/boot-hash.txt", source: hash });
             },
           },
         ],
@@ -90,11 +90,11 @@ function inlineBootPage(): Plugin {
           emptyOutDir: false,
           modulePreload: false,
           rolldownOptions: {
-            input: { boot: resolve(root, "__appos/boot.html") },
+            input: { boot: resolve(root, "__alto/boot.html") },
             output: {
-              entryFileNames: "__appos/assets/[name]-[hash].js",
-              chunkFileNames: "__appos/assets/[name]-[hash].js",
-              assetFileNames: "__appos/assets/[name]-[hash][extname]",
+              entryFileNames: "__alto/assets/[name]-[hash].js",
+              chunkFileNames: "__alto/assets/[name]-[hash].js",
+              assetFileNames: "__alto/assets/[name]-[hash][extname]",
             },
           },
         },
@@ -105,10 +105,10 @@ function inlineBootPage(): Plugin {
 
 export default defineConfig({
   root,
-  // appos-ui's fonts at /__appos/fonts/ on every app's origin (packages/appos-ui/vite.js).
-  plugins: [sandboxApi(), apposUiFonts(), inlineBootPage()],
+  // alto-ui's fonts at /__alto/fonts/ on every app's origin (packages/ui/vite.js).
+  plugins: [sandboxApi(), altoUiFonts(), inlineBootPage()],
   // Unknown paths get index.html, the "no app here" page, which tells
-  // appOS to boot the app when the service worker has nothing to serve.
+  // Alto to boot the app when the service worker has nothing to serve.
   appType: "spa",
   build: {
     outDir: resolve(root, "dist"),
@@ -116,26 +116,25 @@ export default defineConfig({
     rolldownOptions: {
       input: {
         index: resolve(root, "index.html"),
-        // appOS's auth proxy, served on its own origin only (worker.ts, src/config.ts AUTH_LABEL).
-        auth: resolve(root, "__appos/auth.html"),
-        // A copy's old origin handing its data to the new one (src/move.ts, src/config.ts MOVE_PATH).
-        move: resolve(root, "__appos/move.html"),
+        // A copy on an app's old DID's origin handing its data to the new DID's copy (src/carry.ts, src/config.ts CARRY_PATH).
+        carry: resolve(root, "__alto/carry.html"),
         // Erasing a copy without its boot page (src/erase-page.ts, src/config.ts ERASE_PATH).
-        erase: resolve(root, "__appos/erase.html"),
+        erase: resolve(root, "__alto/erase.html"),
       },
       output: {
-        entryFileNames: "__appos/assets/[name]-[hash].js",
-        chunkFileNames: "__appos/assets/[name]-[hash].js",
-        assetFileNames: "__appos/assets/[name]-[hash][extname]",
+        entryFileNames: "__alto/assets/[name]-[hash].js",
+        chunkFileNames: "__alto/assets/[name]-[hash].js",
+        assetFileNames: "__alto/assets/[name]-[hash][extname]",
       },
     },
   },
   preview: {
-    host: "0.0.0.0",
+    // This machine only. ALTO_DEV_HOST=0.0.0.0 opens it to the network it is on.
+    host: process.env.ALTO_DEV_HOST ?? "127.0.0.1",
     port: 10032,
     strictPort: true,
     allowedHosts: [".localhost"],
-    // sw.js lives under /__appos/ but controls the whole origin.
+    // sw.js lives under /__alto/ but controls the whole origin.
     headers: { "Service-Worker-Allowed": "/" },
   },
 });

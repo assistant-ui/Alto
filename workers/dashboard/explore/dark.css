@@ -2,6 +2,7 @@
    the same roles as ds/tokens.css, turned over. Set by <html data-theme> (strings.ts setTheme). */
 [data-theme="dark"] {
   color-scheme: dark;
+  --selection: color-mix(in oklab, oklch(70.7% 0.165 254.624) 25%, transparent);
   --ground: #111111;
   --surface: #1a1a1a;
   --surface-sunken: #141414;
@@ -50,5 +51,9 @@
 @media (prefers-color-scheme: dark) {
   html:not([data-theme]) body {
     background: #111111;
+  }
+  /* The privacy policy and the terms are read without the script too (legal.ts). */
+  html:not([data-theme]) .ex-legal {
+    color: #ededed;
   }
 }

@@ -1,4 +1,4 @@
-// appOS's own questions, one at a time per kind (PermissionPrompts shows the first of each): a permission, an install,
+// Alto's own questions, one at a time per kind (PermissionPrompts shows the first of each): a permission, an install,
 // a file owner's question, a connection, an install from a URL. Each kind keeps its queue here.
 
 /** A question waiting for its answer: `answer` gets what the dialog says (dismissed is the kind's no). */

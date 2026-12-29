@@ -1,0 +1,77 @@
+/* A carousel: as many at a time as `--show`, 8px apart, between its two buttons. */
+.carousel {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+.carousel > .ib[data-disabled]:not(:focus-visible) {
+  background: none;
+}
+.carousel > .ib[data-disabled] {
+  color: var(--ink-4);
+}
+.carousel-view {
+  flex: 1;
+  min-width: 0;
+  border-radius: 16px;
+  scrollbar-width: none;
+}
+.carousel-view::-webkit-scrollbar {
+  display: none;
+}
+.carousel-row {
+  display: flex;
+  gap: 8px;
+}
+.carousel-item {
+  flex: 0 0 calc((100% - 8px * (var(--show) - 1)) / var(--show));
+  min-width: 0;
+}
+/* Large cards, one to the column, and the buttons on the column's edges, each there only while it leads somewhere.
+   `--edge` is how far the row runs past the column at each side, as on a phone, where it goes to the screen's own edges and the cards beside this one show there. */
+.carousel.is-large {
+  position: relative;
+  width: calc(100% + 2 * var(--edge, 0px));
+  margin-inline: calc(-1 * var(--edge, 0px));
+}
+.is-large > .carousel-view {
+  padding-inline: var(--edge, 0px);
+  scroll-padding-inline: var(--edge, 0px);
+  border-radius: var(--view-radius, 28px);
+}
+.is-large > .carousel-view > .carousel-row {
+  gap: 16px;
+}
+/* The room after the last card, which a scroller's own padding leaves out: with it that card comes to the column too. */
+.is-large > .carousel-view > .carousel-row::after {
+  content: "";
+  flex: 0 0 var(--edge, 0px);
+  margin-left: -16px;
+}
+.is-large > .carousel-view > .carousel-row > .carousel-item {
+  flex-basis: 100%;
+}
+.is-large > .glass-btn {
+  position: absolute;
+  top: calc(50% - 22px);
+  left: calc(var(--edge, 0px) - 20px);
+  z-index: 1;
+  transition: opacity 150ms ease-out, scale 400ms cubic-bezier(0.3, 1.6, 0.5, 1), visibility 150ms;
+}
+.is-large > .glass-btn:last-child {
+  right: calc(var(--edge, 0px) - 20px);
+  left: auto;
+}
+/* Not while the keyboard is on it: hidden, it would lose the focus. */
+.is-large > .glass-btn:has(> [data-disabled]:not(:focus-visible)) {
+  visibility: hidden;
+  opacity: 0;
+}
+/* A finger swipes. */
+@media (hover: none) {
+  .is-large > .glass-btn {
+    display: none;
+  }
+}

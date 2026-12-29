@@ -1,24 +1,26 @@
-// appOS as an installed app: the dashboard's service worker (workers/dashboard/src/sw.js,
+// Alto as an installed app: the dashboard's service worker (workers/dashboard/src/sw.js,
 // production builds only), its updates (applied once every tab agrees: at once when nothing is in use or running,
-// else when the page is hidden and its work done),
-// and the install affordances (beforeinstallprompt on Chromium, a Share-sheet hint on iOS Safari).
+// else when the page is hidden and its work done). Alto doesn't offer to be installed so: it offers Alto for Mac
+// (mac-app.ts), and what a browser offers by itself is the browser's.
 import { useSyncExternalStore } from "react";
-import { appsInUse } from "./tabs";
+import { serviceWorkers } from "../../../sandbox/src/service-worker";
+import { fileShellError } from "./error-filing";
+import { reportMessage } from "../platform/telemetry/error-reports";
+import { appsInUse } from "../shell/tabs/tabs";
 import { onActivity, workInFlight } from "./work";
-
-interface BeforeInstallPromptEvent extends Event {
-  prompt(): Promise<void>;
-  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
-}
 
 interface PwaState {
   /** A new version is installed and waiting for a reload. */
   updateReady: boolean;
-  /** Chromium's install prompt, saved for the "Install appOS" button. */
-  canInstall: boolean;
+  /** The person put its toast away (apps/updates/update.tsx): until a newer one. Alto Desktop's own update has the same apart, until the page loads again: it says that a copy is ready, not which. */
+  updateDismissed: boolean;
+  desktopDismissed: boolean;
+  /** They saw it among their notifications (shell/notices): it is new there until then, or a newer one (Alto Desktop's: until the page loads again). */
+  updateSeen: boolean;
+  desktopSeen: boolean;
 }
 
-let state: PwaState = { updateReady: false, canInstall: false };
+let state: PwaState = { updateReady: false, updateDismissed: false, desktopDismissed: false, updateSeen: false, desktopSeen: false };
 const listeners = new Set<() => void>();
 function set(patch: Partial<PwaState>) {
   state = { ...state, ...patch };
@@ -32,29 +34,23 @@ export function usePwa(): PwaState {
 }
 
 let waiting: ServiceWorker | null = null;
-let installEvent: BeforeInstallPromptEvent | null = null;
 
-/** Registers the service worker (production only) and listens for installs. */
+/** Registers the service worker (production only). */
 export function startPwa() {
   for (const type of ["pointerdown", "keydown"]) {
     window.addEventListener(type, () => ((lastInput = Date.now()), withdraw()), { capture: true, passive: true });
   }
-  window.addEventListener("beforeinstallprompt", (e) => {
-    e.preventDefault();
-    installEvent = e as BeforeInstallPromptEvent;
-    set({ canInstall: true });
-  });
-  window.addEventListener("appinstalled", () => {
-    installEvent = null;
-    set({ canInstall: false });
-  });
-  if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
+  if (!import.meta.env.PROD || !serviceWorkers()) return;
   holdShell();
-  // Wait for first paint before registering. The worker schedules the lazy downloads separately.
+  // Wait for first paint before registering, and for an app that is opening: the worker fetches the whole shell as it
+  // installs, in Safari once more over the network, beside what the person waits for. A first visit to Home opens one by
+  // itself, Welcome's, a moment after the page. It schedules the lazy downloads separately.
   const schedule = () => {
     const idle = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback;
-    if (idle) idle(() => void register(), { timeout: 2000 });
-    else setTimeout(() => void register(), 1000);
+    const start = () => (opening ? (afterOpening = () => void register()) : void register());
+    if (location.pathname === "/" && !navigator.serviceWorker.controller) return void setTimeout(start, FIRST_APP_MS);
+    if (idle) idle(start, { timeout: 2000 });
+    else setTimeout(start, 1000);
   };
   if (document.readyState === "complete") schedule();
   else window.addEventListener("load", schedule, { once: true });
@@ -62,6 +58,10 @@ export function startPwa() {
 
 let registration: ServiceWorkerRegistration | undefined;
 let opening: { did: string; timer: ReturnType<typeof setTimeout> } | undefined;
+/** How long after a first visit's page has loaded the app it opens by itself has begun to. */
+const FIRST_APP_MS = 2_000;
+/** The registration that waits for the opening's end. */
+let afterOpening: (() => void) | undefined;
 
 function signalOpening() {
   const type = opening ? "APP_OPENING" : "APP_VISIBLE";
@@ -87,10 +87,17 @@ export function appVisible(did: string) {
   clearTimeout(opening.timer);
   opening = undefined;
   signalOpening();
+  afterOpening?.();
+  afterOpening = undefined;
 }
 
 async function register() {
-  const reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+  // Refused where the browser blocks workers, and failed when sw.js didn't load: Alto runs without it, and the next
+  // load tries again.
+  const reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch((e: unknown) => {
+    if (navigator.onLine) fileShellError("service-worker", reportMessage(e));
+  });
+  if (!reg) return;
   registration = reg;
   const fill = () => reg.active?.postMessage({ type: "CACHE_LAZY" });
   void navigator.serviceWorker.ready.then(() => {
@@ -117,8 +124,8 @@ async function register() {
       if (sw !== watched || sw.state !== "installed") return;
       if (runs) return current(sw);
       pending(sw);
-      // A tab left open keeps no old appOS: the update applies at once when nothing is in use, else when the page is
-      // next hidden, with "Update available · Reload" meanwhile. Open apps come back (tabs are kept) and relaunch.
+      // A tab left open keeps no old Alto: the update applies at once when nothing is in use, else when the page is
+      // next hidden, with its toast (apps/updates/update.tsx) meanwhile. Open apps come back (tabs are kept) and relaunch.
       applyWhenQuiet();
     };
     void check();
@@ -132,7 +139,7 @@ async function register() {
   watch(reg.waiting);
   watch(reg.installing);
   reg.addEventListener("updatefound", () => watch(reg.installing));
-  // Check for a new deploy when appOS comes back to the front, and hourly.
+  // Check for a new deploy when Alto comes back to the front, and hourly.
   const update = () => void reg.update().catch(() => {});
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") update();
@@ -180,7 +187,7 @@ let moved = false;
 /**
  * The new version took over this page. A tab that agrees now (decided from its state at this moment) reloads into it.
  * One in use, whether it activated the update, took its agreement back, or never saw the update arrive, stays as it
- * is with "Update available · Reload", and reloads on Reload or once it is hidden and its work done (agree).
+ * is with the update's toast, and reloads on Update or once it is hidden and its work done (agree).
  */
 async function claimed(sw: ServiceWorker) {
   const reload = (agreed || activating) && !inUseNow();
@@ -191,7 +198,7 @@ async function claimed(sw: ServiceWorker) {
   // Already its version (the first install, or a page loaded after the deploy): nothing to move to.
   if (await runsThisPage(sw)) return pending(null);
   moved = true;
-  // Decided again after the worker answered: an app opened or work started meanwhile keeps the page, with the banner.
+  // Decided again after the worker answered: an app opened or work started meanwhile keeps the page, with Update.
   if (reload && !inUseNow()) return location.reload();
   pending(sw);
   watchQuiet();
@@ -210,7 +217,7 @@ function whenIdle() {
 // back would wait behind it: it only takes it whole if no one holds it now (ifAvailable), checks it still agrees, and
 // then posts SKIP_WAITING; else it tries again in a second. Each agreeing tab then reloads into the new version.
 // Without Web Locks, a tab agrees for itself alone.
-const SHELL_LOCK = "appos-shell";
+const SHELL_LOCK = "appos-shell"; // cross-tab: tabs on the previous build hold it, so its "appos" stays
 let shellHeld = false;
 let releaseShell = () => {};
 /** Resolves once this tab's shared hold has gone. */
@@ -255,10 +262,10 @@ function tryActivate() {
 }
 let releaseActivation = () => {};
 
-/** Reload on the banner, for the pending version: asked for here, so this tab's own use doesn't hold it back. */
+/** Update pressed, for the pending version: asked for here, so this tab's own use doesn't hold it back. */
 let asked = false;
 let askedAt = 0;
-/** How long Reload waits for its update to activate before reloading anyway, into the newest page from the network. */
+/** How long Update waits for its update to activate before reloading anyway, into the newest page from the network. */
 const RELOAD_WAIT_MS = 1000;
 /** Still agreeing at the moment of activation: hidden, or visible and quiet; with no work in flight either way. */
 const inUseNow = () => !asked && (working() || (document.visibilityState === "visible" && inUse()));
@@ -310,7 +317,7 @@ function current(sw: ServiceWorker) {
 }
 
 /**
- * The version this page would move to, and the banner with it: set together, always here. A change of version drops
+ * The version this page would move to, and its toast with it: set together, always here. A change of version drops
  * any agreement or activation aimed at the one before (a worker a newer one replaced, or none now) and lets its lock
  * go; for a new version, this page holds it back again until it agrees.
  */
@@ -318,12 +325,13 @@ function pending(sw: ServiceWorker | null) {
   if (sw !== waiting) {
     agreed = false;
     activating = false;
-    // A Reload clicked in the last second means "update me": it carries over to this newer version. One clicked
+    // An Update pressed in the last second means "update me": it carries over to this newer version. One pressed
     // before that was for the old version only.
     asked = Date.now() - askedAt < RELOAD_WAIT_MS;
     clearTimeout(retry);
     releaseActivation();
     if (sw) holdShell();
+    set({ updateDismissed: false, updateSeen: false });
   }
   waiting = sw;
   set({ updateReady: !!sw });
@@ -334,7 +342,7 @@ function activate() {
 }
 
 /**
- * "Update available · Reload": this tab agrees, and if another tab still runs the old version and keeps the new one
+ * Update, or Reload to update among the notifications: this tab agrees, and if another tab still runs the old version and keeps the new one
  * waiting, this one reloads anyway, into the newest page from the network, still under the old worker.
  */
 export function applyUpdate() {
@@ -345,22 +353,15 @@ export function applyUpdate() {
   setTimeout(() => activating || location.reload(), RELOAD_WAIT_MS);
 }
 
-/** Shows Chromium's install dialog. */
-export async function promptInstall() {
-  const e = installEvent;
-  if (!e) return;
-  await e.prompt();
-  const { outcome } = await e.userChoice;
-  if (outcome === "accepted") {
-    installEvent = null;
-    set({ canInstall: false });
-  }
-}
+/** Puts the update's toast away until a newer version (Alto Desktop's: until the page loads again). This one still applies as it would: hidden, or at the next load. */
+export const dismissUpdate = (desktop: boolean) => set(desktop ? { desktopDismissed: true } : { updateDismissed: true });
+/** They look at it among their notifications: its toast goes too. */
+export const sawUpdate = (desktop: boolean) => set(desktop ? { desktopDismissed: true, desktopSeen: true } : { updateDismissed: true, updateSeen: true });
 
 /** Running as an installed app (Home Screen on iOS, or a desktop window). */
 export function isStandalone(): boolean {
   return (
-    matchMedia("(display-mode: standalone)").matches ||
+    matchMedia("(display-mode: standalone), (display-mode: window-controls-overlay)").matches ||
     (navigator as Navigator & { standalone?: boolean }).standalone === true
   );
 }
@@ -371,45 +372,18 @@ export function isIos(): boolean {
   return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 }
 
-/** Safari on iPhone or iPad, the only iOS browser with Add to Home Screen
- * for web apps (others put it elsewhere, or not at all). */
-export function isIosSafari(): boolean {
-  const ua = navigator.userAgent;
-  return isIos() && /Safari\//.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS|GSA\//.test(ua);
-}
-
-const IOS_HINT_KEY = "appos:ios-install-hint";
-
-/** The iOS Add to Home Screen hint shows once, in Safari, when not installed. */
-export function shouldShowIosHint(): boolean {
-  if (!isIosSafari() || isStandalone()) return false;
-  try {
-    return localStorage.getItem(IOS_HINT_KEY) === null;
-  } catch {
-    return false;
-  }
-}
-
-export function dismissIosHint() {
-  try {
-    localStorage.setItem(IOS_HINT_KEY, "seen");
-  } catch {
-    // Private mode: it shows again next time, which is fine.
-  }
-}
-
 interface LaunchParams {
   files: { getFile(): Promise<File> }[];
 }
 
-/** Bundle files opened with appOS (file_handlers in the manifest, Chromium
- * installed apps): hands them to `install`, the drop-to-install path. */
-export function consumeLaunchQueue(install: (files: File[]) => void) {
+/** Bundle files opened with Alto (file_handlers in the manifest, Chromium
+ * installed apps): hands them to `open`. */
+export function consumeLaunchQueue(open: (files: File[]) => void) {
   const queue = (window as Window & {
     launchQueue?: { setConsumer(consumer: (params: LaunchParams) => void): void };
   }).launchQueue;
   queue?.setConsumer(async (params) => {
     if (!params.files?.length) return;
-    install(await Promise.all(params.files.map((h) => h.getFile())));
+    open(await Promise.all(params.files.map((h) => h.getFile())));
   });
 }

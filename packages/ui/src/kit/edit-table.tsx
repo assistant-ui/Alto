@@ -1,0 +1,198 @@
+// A table to type in: small, and written by hand. From Pages.
+import { Add01Icon, ArrowDown02Icon, ArrowLeft02Icon, ArrowRight02Icon, ArrowUp02Icon, Delete02Icon, InsertColumnLeftIcon, InsertColumnRightIcon, InsertRowDownIcon, InsertRowUpIcon, MoreHorizontalIcon, MoreVerticalIcon } from "@hugeicons/core-free-icons";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { TABLE } from "../file-rules";
+import { commitFirst, composing } from "../keys";
+import { carried, lay } from "../lay";
+import { movedCell } from "../lay-blocks";
+import { cx } from "./cx";
+import { Icon } from "./icons";
+import { Item, Line, Menu } from "./overlays/menu";
+import { Tip } from "./overlays/tip";
+import "./edit-table.css";
+
+type At = { r: number; c: number };
+
+/** `rows`: its cells, as many in each, the first row its headings. Without `onChange` it is only read. The row and the column the keyboard is in have a grip, whose menu inserts, moves and deletes, and Tab past the last cell makes a row. `focus`: the keyboard starts in its first cell. `onChange` answers false for rows it doesn't take. Someone else may change `rows` while the keyboard is in a cell: the caret stays in its words, also when their cell is somewhere else by then. */
+export function EditTable({ label, rows, focus, onChange }: { label: string; rows: string[][]; focus?: boolean; onChange?: (rows: string[][]) => void | boolean }) {
+  const node = useRef<HTMLDivElement>(null);
+  /** The cell the keyboard goes to once the rows are drawn again. */
+  const next = useRef<At | undefined>(undefined);
+  const cell = ({ r, c }: At) => node.current?.querySelector<HTMLTextAreaElement>(`[data-cell="${r}:${c}"]`);
+  /** What the cell the keyboard is in shows, and where the caret is in it. */
+  const shown = useRef({ words: "", from: 0, to: 0 });
+  /** The cell a word is being composed in (Japanese, an accent), and what it shows until that is done. */
+  const [composed, setComposed] = useState<At & { words: string }>();
+  const look = (field: HTMLTextAreaElement) => void (shown.current = { words: field.value, from: field.selectionStart, to: field.selectionEnd });
+  /** The cell the keyboard is in, also as its field goes from the page with a row that somebody else took out. */
+  const held = useRef<At | undefined>(undefined);
+  /** The rows as last drawn. */
+  const drawn = useRef(rows);
+  useLayoutEffect(() => {
+    const was = drawn.current;
+    drawn.current = rows;
+    if (next.current || rows === was) return;
+    // Someone else put in, took out or moved a row or a column: the keyboard goes along with the cell it is in.
+    if (!held.current) return;
+    const to = movedCell(was, rows, held.current);
+    // Taken out itself: the cell in its place is another one, and nothing is typed into that unasked.
+    if (!to) return void cell(held.current)?.blur();
+    const there = cell(to);
+    if (!there || there === document.activeElement) return;
+    const { words, from, to: till } = shown.current;
+    there.focus({ preventScroll: true });
+    there.setSelectionRange(carried(words, there.value, from), carried(words, there.value, till));
+    look(there);
+    setComposed(undefined);
+  });
+  useLayoutEffect(() => {
+    const field = document.activeElement;
+    if (!(field instanceof HTMLTextAreaElement) || !node.current?.contains(field) || field.value === shown.current.words) return;
+    const { words, from, to } = shown.current;
+    field.setSelectionRange(carried(words, field.value, from), carried(words, field.value, to));
+    look(field);
+  });
+  /** The cell the keyboard is in, whose row and column show their grips. */
+  const [at, setAt] = useState<At>();
+  useLayoutEffect(() => {
+    if (focus) cell({ r: 0, c: 0 })?.focus({ preventScroll: true });
+  }, [focus]);
+  useLayoutEffect(() => {
+    const to = next.current && cell(next.current);
+    if (!to) return;
+    next.current = undefined;
+    to.focus({ preventScroll: true });
+    to.setSelectionRange(to.value.length, to.value.length);
+  });
+  const wide = rows[0]!.length;
+  /** `to`: where the keyboard goes then. */
+  const change = (made: string[][], to?: At) => {
+    if (onChange?.(made) !== false) next.current = to;
+  };
+  const type = (r: number, c: number, field: HTMLTextAreaElement) => {
+    // While a word is composed the cell may show less than it has by now.
+    const words = lay(shown.current.words, field.value, rows[r]![c]!, true).text;
+    if (composed) setComposed({ r, c, words: field.value });
+    look(field);
+    change(rows.map((row, i) => (i === r ? row.map((was, j) => (j === c ? words : was)) : row)));
+  };
+  const moved = <T,>(list: T[], from: number, to: number) => {
+    const out = [...list];
+    out.splice(to, 0, ...out.splice(from, 1));
+    return out;
+  };
+  const addRow = (r: number) => rows.length < TABLE.rows && change([...rows.slice(0, r), Array.from({ length: wide }, () => ""), ...rows.slice(r)], { r, c: at?.c ?? 0 });
+  const addColumn = (c: number) => wide < TABLE.columns && change(rows.map((row) => [...row.slice(0, c), "", ...row.slice(c)]), { r: at?.r ?? 0, c });
+  const moveRow = (r: number, to: number) => change(moved(rows, r, to), { r: to, c: at?.c ?? 0 });
+  const moveColumn = (c: number, to: number) => change(rows.map((row) => moved(row, c, to)), { r: at?.r ?? 0, c: to });
+  const deleteRow = (r: number) => change(rows.filter((_, i) => i !== r), { r: Math.min(r, rows.length - 2), c: at?.c ?? 0 });
+  const deleteColumn = (c: number) => change(rows.map((row) => row.filter((_, j) => j !== c)), { r: at?.r ?? 0, c: Math.min(c, wide - 2) });
+
+  function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>, r: number, c: number) {
+    if (composing(e) || (e.key === "Tab" && commitFirst(e))) return;
+    const field = e.currentTarget;
+    const go = (to: At) => {
+      e.preventDefault();
+      const there = cell(to);
+      there?.focus();
+      there?.setSelectionRange(there.value.length, there.value.length);
+    };
+    // Tab goes from cell to cell, a row after another; past the last cell it makes a row. Up and down leave a cell at its first and last line.
+    if (e.key === "Tab" && !e.altKey && !e.metaKey && !e.ctrlKey) {
+      const i = r * wide + c + (e.shiftKey ? -1 : 1);
+      if (i < 0) return;
+      if (i >= rows.length * wide) return onChange && (e.preventDefault(), void addRow(rows.length));
+      go({ r: Math.floor(i / wide), c: i % wide });
+    } else if (e.key === "ArrowUp" && r > 0 && !field.value.slice(0, field.selectionStart).includes("\n") && field.selectionStart === field.selectionEnd) go({ r: r - 1, c });
+    else if (e.key === "ArrowDown" && r < rows.length - 1 && !field.value.slice(field.selectionEnd).includes("\n") && field.selectionStart === field.selectionEnd) go({ r: r + 1, c });
+  }
+
+  const grip = (kind: "column" | "row", i: number) => {
+    const column = kind === "column";
+    const count = column ? wide : rows.length;
+    const most = column ? TABLE.columns : TABLE.rows;
+    return (
+      <span className={cx("cells-handle", `cells-handle-${kind}`, (column ? at?.c : at?.r) === i && "is-shown")}>
+        <Menu
+          label={column ? "Column menu" : "Row menu"}
+          width={196}
+          trigger={
+            <button type="button" className="cells-grip" aria-label={`${column ? "Column" : "Row"} ${i + 1} menu`}>
+              <Icon name={column ? MoreHorizontalIcon : MoreVerticalIcon} size={12} />
+            </button>
+          }
+        >
+          <Item icon={column ? InsertColumnLeftIcon : InsertRowUpIcon} disabled={count >= most} onSelect={() => void (column ? addColumn(i) : addRow(i))}>
+            {column ? "Insert column left" : "Insert row above"}
+          </Item>
+          <Item icon={column ? InsertColumnRightIcon : InsertRowDownIcon} disabled={count >= most} onSelect={() => void (column ? addColumn(i + 1) : addRow(i + 1))}>
+            {column ? "Insert column right" : "Insert row below"}
+          </Item>
+          <Item icon={column ? ArrowLeft02Icon : ArrowUp02Icon} disabled={i === 0} onSelect={() => (column ? moveColumn(i, i - 1) : moveRow(i, i - 1))}>
+            {column ? "Move column left" : "Move row up"}
+          </Item>
+          <Item icon={column ? ArrowRight02Icon : ArrowDown02Icon} disabled={i === count - 1} onSelect={() => (column ? moveColumn(i, i + 1) : moveRow(i, i + 1))}>
+            {column ? "Move column right" : "Move row down"}
+          </Item>
+          <Line />
+          <Item icon={Delete02Icon} danger disabled={count === 1} onSelect={() => (column ? deleteColumn(i) : deleteRow(i))}>
+            {column ? "Delete column" : "Delete row"}
+          </Item>
+        </Menu>
+      </span>
+    );
+  };
+
+  return (
+    <div
+      ref={node}
+      className="cells"
+      role="group"
+      aria-label={label}
+      // The grips go when the keyboard leaves the table, but not while it is in one of their menus.
+      onBlur={(e) => {
+        const to = e.relatedTarget as Element | null;
+        if (!to || !(e.currentTarget.contains(to) || to.closest(".menu"))) setAt(undefined);
+      }}
+    >
+      <div className="cells-scroll">
+        {/* Every column keeps 96px at least: a table too wide for its page scrolls sideways. */}
+        <table className="cells-grid" style={{ minWidth: wide * 96 }}>
+          <tbody>
+            {rows.map((row, r) => (
+              <tr key={r} className="cells-row">
+                {row.map((words, c) => {
+                  const Cell = r ? "td" : "th";
+                  return (
+                    <Cell key={c} scope={r ? undefined : "col"} className={cx("cells-cell", !r && "is-header")}>
+                      {onChange && !r && grip("column", c)}
+                      {onChange && !c && grip("row", r)}
+                      {/* The field is as high as its words: they are written again under it, unseen, and it takes the room they do. */}
+                      <div className="cells-text" data-words={`${words}\u200b`}>
+                        <textarea rows={1} data-cell={`${r}:${c}`} aria-label={`Row ${r + 1}, column ${c + 1}`} value={composed?.r === r && composed.c === c ? composed.words : words} readOnly={!onChange} spellCheck onFocus={(e) => (look(e.currentTarget), setAt((held.current = { r, c })))} onSelect={(e) => look(e.currentTarget)} onCompositionStart={(e) => setComposed({ r, c, words: e.currentTarget.value })} onCompositionEnd={() => setComposed(undefined)} onBlur={() => (setComposed(undefined), (held.current = undefined))} onChange={(e) => type(r, c, e.currentTarget)} onKeyDown={(e) => onKeyDown(e, r, c)} />
+                      </div>
+                    </Cell>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {onChange && (
+          <Tip label="Add a column" side="top">
+            <button type="button" className="cells-add cells-add-column" aria-label="Add a column" aria-disabled={wide >= TABLE.columns || undefined} onClick={() => void addColumn(wide)}>
+              <Icon name={Add01Icon} size={12} />
+            </button>
+          </Tip>
+        )}
+      </div>
+      {onChange && (
+        <Tip label="Add a row">
+          <button type="button" className="cells-add cells-add-row" aria-label="Add a row" aria-disabled={rows.length >= TABLE.rows || undefined} onClick={() => void addRow(rows.length)}>
+            <Icon name={Add01Icon} size={12} />
+          </button>
+        </Tip>
+      )}
+    </div>
+  );
+}

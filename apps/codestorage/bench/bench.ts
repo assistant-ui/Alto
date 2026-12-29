@@ -1,4 +1,4 @@
-// CodeStorage's server side against a real repository, timed: a push (the
+// Forge's server side against a real repository, timed: a push (the
 // pack stored and indexed), an upload of its files the way the app sends a
 // picked folder, and the pages a person opens (home, a folder, a file, the
 // history, insights). The LiveWorker's SQLite is node:sqlite here, counted
@@ -10,17 +10,17 @@
 //
 // The history goes up in --pushes parts (a push brings at most GIT_PUSH_MAX,
 // backend/body.ts), then its tags, as `git push --tags` sends them.
-import "../src/buffer";
+import "../shared/buffer";
 import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
-import { durableSql } from "../../../scripts/durable-sql";
+import { durableSql } from "../../../packages/host-kit/durable-sql";
 import { GIT_PUSH_MAX } from "../backend/body";
 import { FLUSH, PushBody, advertise, concat, pkt, receivePack } from "../backend/smart-http";
 import { SqlFs, type Sql } from "../backend/sqlfs";
 import { sqlAnswers } from "../backend/answers";
 import { PackObjects } from "../backend/objects";
-import { runs } from "../src/batch";
-import { leanCommit, Repo, ZERO_OID } from "../src/git";
+import { runs } from "../shared/batch";
+import { leanCommit, Repo, ZERO_OID } from "../shared/git";
 
 const MB = 1024 * 1024;
 const OPEN_WEB_MAX = 100 * MB;
@@ -35,7 +35,7 @@ interface Counts {
 const counts: Counts = { statements: 0, rowsRead: 0, rowsWritten: 0, bytesWritten: 0, ms: 0 };
 const zero = () => Object.assign(counts, { statements: 0, rowsRead: 0, rowsWritten: 0, bytesWritten: 0, ms: 0 });
 
-/** A Durable Object's SQLite (scripts/durable-sql.ts), counting what each statement does. */
+/** A Durable Object's SQLite (packages/host-kit/durable-sql.ts), counting what each statement does. */
 function sqlite(): { sql: Sql; transaction<T>(fn: () => T): T } {
   const db = new DatabaseSync(":memory:");
   const durable = durableSql(db, { cache: true });
@@ -44,8 +44,8 @@ function sqlite(): { sql: Sql; transaction<T>(fn: () => T): T } {
       const t = performance.now();
       const cursor = durable.exec(query, ...bindings);
       counts.rowsRead += cursor.rowsRead;
+      counts.rowsWritten += cursor.rowsWritten;
       if (/^\s*(INSERT|UPDATE|REPLACE)/i.test(query)) {
-        counts.rowsWritten += cursor.rowsWritten;
         for (const b of bindings) if (b instanceof Uint8Array) counts.bytesWritten += b.byteLength;
       }
       counts.statements++;
@@ -122,7 +122,7 @@ async function main(argv: string[]) {
     })
     .filter((f) => f.type === "blob");
   const treeBytes = files.reduce((n, f) => n + f.size, 0);
-  console.log(`# CodeStorage bench: ${src.split("/").pop()} at ${tip.slice(0, 7)}`);
+  console.log(`# Forge bench: ${src.split("/").pop()} at ${tip.slice(0, 7)}`);
   console.log(`${fmt(commits)} commits, ${fmt(files.length)} files (${mb(treeBytes)}) at HEAD\n`);
 
   // --- Push: the history in `pushes` parts (one push of all of it is over the push limit).
@@ -213,7 +213,7 @@ async function main(argv: string[]) {
       blobs.set(picked[i].path, new Uint8Array(all.subarray(nl + 1, nl + 1 + size)));
       at = nl + 1 + size + 1;
     }
-    // As the app sends them: small files many to a request (src/batch.ts).
+    // As the app sends them: small files many to a request (shared/batch.ts).
     const requests = runs([...blobs.values()], 900 * 1024).length;
     const oids = new Map<string, string>();
     await timed(`upload: ${fmt(picked.length)} files (${mb(bytes)}) in ${fmt(requests)} requests`, async () => {
@@ -224,7 +224,7 @@ async function main(argv: string[]) {
     );
   }
 
-  console.log("| step | ms | SQL statements | rows read | rows written | MB written | answer |");
+  console.log("| step | ms | SQL statements | rows returned | SQLite rows changed | MB written | answer |");
   console.log("|---|---:|---:|---:|---:|---:|---|");
   for (const r of rows) console.log(`| ${r.step} | ${fmt(r.ms)} | ${fmt(r.statements)} | ${fmt(r.rowsRead)} | ${fmt(r.rowsWritten)} | ${r.mbWritten} | ${r.out ?? ""} |`);
 }

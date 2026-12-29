@@ -15,7 +15,8 @@ export default (({ folder, folderUri }): WorkspaceOptions => ({
   workspaceProvider: {
     workspace: folder === undefined ? undefined : { folderUri },
     trusted: true,
-    // Another folder of this device's, picked in File > Open Recent: this page again, on that folder.
+    // Another folder of this device's, from File > Open Recent or an extension's vscode.openFolder, which the workbench
+    // has the person confirm first (open-folder-confirm.patch): this page again, on that folder.
     async open(workspace) {
       if (!workspace.folderUri || workspace.folderUri.scheme !== SCHEME) return false;
       const url = new URL(location.href);

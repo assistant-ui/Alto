@@ -44,15 +44,24 @@ export function onLogs(fn: (appId: string) => void): () => void {
   return () => events.removeEventListener("log", listener);
 }
 
-// Apps with a live frame in this tab, counted (an app can be framed twice).
+// Apps with a live frame in this tab, counted (an app can be framed twice), and a draft open here that couldn't be built.
 const running = new Map<string, number>();
 
+/** The Web Lock each tab with a live frame of the app holds, shared: how many tabs run it (release-app-tabs.ts). */
+export const framesLock = (appId: string) => `alto:frames:${appId}`;
+/** What lets this tab's go, by app. */
+const locks = new Map<string, () => void>();
+
 export function markRunning(appId: string): () => void {
+  if (!running.has(appId) && typeof navigator !== "undefined" && navigator.locks)
+    void navigator.locks.request(framesLock(appId), { mode: "shared" }, () => new Promise<void>((resolve) => (running.has(appId) && !locks.has(appId) ? locks.set(appId, resolve) : resolve()))).catch(() => {});
   running.set(appId, (running.get(appId) ?? 0) + 1);
   return () => {
     const n = (running.get(appId) ?? 1) - 1;
-    if (n <= 0) running.delete(appId);
-    else running.set(appId, n);
+    if (n > 0) return void running.set(appId, n);
+    running.delete(appId);
+    locks.get(appId)?.();
+    locks.delete(appId);
   };
 }
 
@@ -60,9 +69,12 @@ export function runningApps(): string[] {
   return [...running.keys()];
 }
 
+/** How many live frames an app has in this tab. */
+export const framesOf = (appId: string): number => running.get(appId) ?? 0;
+
 const LEVELS = new Set(["log", "info", "warn", "error", "debug"]);
 
-/** Validates an `appos:log` message from the sandbox. */
+/** Validates an `alto:log` message from the sandbox. */
 export function logFromMessage(data: {
   level?: unknown;
   text?: unknown;

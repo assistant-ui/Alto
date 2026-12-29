@@ -1,17 +1,24 @@
-// PR Summaries' LiveWorker (appos.actors.Summaries): the person's summaries (newest first, at most MAX), each under a
-// key of its own in the file's storage, and the GitHub token they pasted, if any (the fallback while appOS has no
+// PR Summaries' LiveWorker (alto.actors.Summaries): the person's summaries (newest first, at most MAX), each under a
+// key of its own in the file's storage, and the GitHub token they pasted, if any (the fallback while Alto has no
 // GitHub), sealed with the file's vault (apps/shared/google/vault.ts): never readable at rest, and only its owner reads it.
+// The page writes each summary (it reads the PR and runs Claude); agents read them at the file's address + /mcp, which
+// the manifest declares (alto.mcp) and the platform hands to onMcp() (apps/shared/mcp.ts):
+//
+//   Tools   list_summaries {}    anyone on the file: every summary, newest first, without its Markdown
+//           get_summary { ref }  anyone on the file: one PR's summary, whole (owner/repo#123 or its link)
 import { DurableObject } from "cloudflare:workers";
+import { tool } from "statewire/mcp";
+import { mcpTools } from "../../shared/mcp.ts";
 import { Vault } from "../../shared/google/vault.ts";
-import { sameRef, type Saved } from "../src/saved.ts";
+import { parsePrRef } from "../vendor/src/github.ts";
+import { MAX, newer, sameRef, type Saved } from "../shared/saved.ts";
 
-const MAX = 100;
 const ORDER = "order";
 const TOKEN = "token";
 const at = (key: string) => `summary:${key}`;
 
 type Env = {
-  appos: {
+  alto: {
     identity: { roles: readonly string[] };
     instance: { name: string };
     sealKey?: () => Promise<string | undefined>;
@@ -27,14 +34,14 @@ const isSaved = (s: unknown): s is Saved => {
 };
 
 export class Summaries extends DurableObject<Env> {
-  #vault = Vault.kept(() => Vault.forApp(undefined, this.env.appos, this.env.appos.instance.name, "appos-prsummary-vault-v1"));
+  #vault = Vault.kept(() => Vault.forApp(undefined, this.env.alto, this.env.alto.instance.name, "appos-prsummary-vault-v1" /* a salt from before the Alto rename: it stays */));
 
   #order(): string[] {
     return this.ctx.storage.kv.get<string[]>(ORDER) ?? [];
   }
 
   #writer() {
-    const roles = this.env.appos.identity.roles;
+    const roles = this.env.alto.identity.roles;
     if (!roles.includes("owner") && !roles.includes("editor")) throw new Error("Only the file's owner and editors change its summaries.");
   }
 
@@ -52,9 +59,7 @@ export class Summaries extends DurableObject<Env> {
     this.#writer();
     if (!isSaved(entry)) throw new Error("Not a summary.");
     const list = this.list();
-    const read = entry.read ?? entry.at;
-    const newer = (p: Saved) => sameRef(p.ref, entry.ref) && (p.read ?? p.at) > read && !(replacing && p.key === replacing.key && p.at === replacing.at);
-    if (list.some(newer)) return list;
+    if (list.some(newer(entry, replacing))) return list;
     const next = [entry, ...list.filter((p) => !sameRef(p.ref, entry.ref) && p.key !== entry.key)].slice(0, MAX);
     for (const p of list) if (!next.some((n) => n.key === p.key)) this.ctx.storage.kv.delete(at(p.key));
     this.ctx.storage.kv.put(at(entry.key), entry);
@@ -72,7 +77,7 @@ export class Summaries extends DurableObject<Env> {
   }
 
   #owner() {
-    if (!this.env.appos.identity.roles.includes("owner")) throw new Error("Only the file's owner has its GitHub token.");
+    if (!this.env.alto.identity.roles.includes("owner")) throw new Error("Only the file's owner has its GitHub token.");
   }
 
   /** The owner's pasted GitHub token, "" when none. */
@@ -89,12 +94,46 @@ export class Summaries extends DurableObject<Env> {
     if (typeof token !== "string" || token.length > 1000) throw new Error("A GitHub token is a short string.");
     if (!token) return void this.ctx.storage.kv.delete(TOKEN);
     const vault = await this.#vault();
-    if (!vault) throw new Error("This host can't keep a token sealed, so PR Summaries won't keep it.");
+    if (!vault) throw new Error("This host can't keep a token sealed, so this app won't keep it.");
     this.ctx.storage.kv.put(TOKEN, await vault.seal(TOKEN, token));
   }
 
   /** The file's name. */
   title(): string {
     return "PR Summaries";
+  }
+
+  #mcp?: (request: Request) => Promise<Response>;
+
+  /** The file's MCP server: the platform's /mcp, with who calls. */
+  onMcp(request: Request): Promise<Response> {
+    this.#mcp ??= mcpTools(
+      {
+        name: "prsummary",
+        instructions: "One-page summaries of GitHub pull requests, written on this app's page. list_summaries lists them; get_summary reads one PR's, whole.",
+        tools: {
+          list_summaries: tool({
+            description: "Every summary, newest first: ref (owner/repo#123), title, url, headSha (the commit it read) and at (when written, ms). get_summary has its Markdown.",
+            parameters: { type: "object", properties: {} },
+            annotations: { readOnlyHint: true },
+            execute: () => ({ summaries: this.list().map(({ markdown: _, ...rest }) => rest) }),
+          }),
+          get_summary: tool({
+            description: "One PR's summary: its ref, title, url, headSha, at, and markdown, the page as written. Refused when the PR has none yet.",
+            parameters: { type: "object", properties: { ref: { type: "string", description: "owner/repo#123, or the PR's link." } }, required: ["ref"] },
+            annotations: { readOnlyHint: true },
+            execute: ({ ref }) => {
+              const { owner, repo, pr } = parsePrRef(ref.trim());
+              const found = this.list().find((s) => sameRef(s.ref, `${owner}/${repo}#${pr}`));
+              if (!found) throw new Error(`No summary of ${owner}/${repo}#${pr} yet. Summarize it on this app's page first.`);
+              return found;
+            },
+          }),
+        },
+      },
+      this.env,
+      this.ctx.storage.sql,
+    );
+    return this.#mcp(request);
   }
 }

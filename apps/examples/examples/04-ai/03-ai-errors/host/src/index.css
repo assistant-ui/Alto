@@ -1,4 +1,4 @@
-/* The host page: the app fills it, light or dark as the visitor's system is. */
+/* The site's page: the app fills it, light or dark as the visitor's system is. */
 :root {
   color-scheme: light dark;
   --bg: #ffffff;

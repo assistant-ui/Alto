@@ -1,5 +1,5 @@
 // What the Code app leaves out of Code-OSS's web build (workbench/build.ts), so the signed bundle stays under the
-// 128 MiB that `appos push` takes (scripts/relay.ts) with TypeScript's language features still in. Two kinds:
+// 128 MiB that `alto push` takes (scripts/dev/relay.ts) with TypeScript's language features still in. Two kinds:
 //
 //   EXCLUDED_EXTENSIONS  built-in extensions the build never packages (patches/build-exclude-extensions.patch), so the workbench's inlined list
 //                        of built-ins doesn't name them either. Deleting their folders afterwards would leave the list
@@ -19,7 +19,7 @@ export const EXCLUDED_EXTENSIONS = [
 ];
 
 /** Paths dropped from the build, relative to its root: a folder ends in "/". */
-const DROPPED = [
+export const DROPPED = [
   // The Agents window, a separate entry point the workbench never loads.
   "out/vs/sessions/",
   // Chat's spoken voices and its remote agent host's crypto.
@@ -33,8 +33,6 @@ const DROPPED = [
   "node_modules/@vscode/tree-sitter-wasm/",
   // Language detection's model, with workbench.editor.languageDetection off.
   "node_modules/@vscode/vscode-languagedetection/",
-  // The codicon source package: the workbench uses its own copy of the font (out/media/codicon.ttf).
-  "node_modules/@vscode/codicons/",
   // KaTeX (only markdown-math and chat used it) and commander, its CLI's.
   "node_modules/katex/",
   "node_modules/commander/",

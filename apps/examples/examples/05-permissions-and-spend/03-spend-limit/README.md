@@ -1,8 +1,13 @@
-# Spend limit
+# Set an AI spend limit
 
-An embedded app gets a daily AI spend limit, as in appOS, and the host sets it: `spendLimit` in US dollars per UTC day (`5` when left out, `null` for none). It can change while the app runs.
+Use a free echo service to see what happens when a request would exceed an app’s budget. [The site](host/src/host.tsx) sets `spendLimit` in US dollars per UTC day. The default is $5. Here it starts at one cent.
 
-- The page meters each finished call: its token usage times the model's list price. [The stand-in model](host/src/echo-model.ts) reports usage like a real one; its id isn't in the price table, so it is priced like the dearest model. At $0.01 a few questions use it up, and the next call fails with `over-limit`.
-- What the app spent is kept per visitor, in `localStorage` by default. `spendStore` keeps it elsewhere; this host keeps it for the tab.
-- The limit stops a runaway app, not an attacker: budget your AI endpoint on the server too.
-- The app is [a copy of the one from "AI in an app"](app/main.tsx), unchanged.
+The site estimates a request before it begins. It reserves room for running calls and records an estimate from usage when they finish. This example uses `sessionStorage` for the current tab. The default store uses `localStorage`.
+
+## Try it
+
+1. Leave **$0.01** selected. Replace the prompt with **Postcards** and press **Ask**. A conservative estimate can trigger `over-limit` even on the first call. If a call fits, repeat until you see the limit.
+2. Choose **$1** and retry. The echo should come through without a reload.
+3. Switch back to **$0.01**. Changing the limit doesn’t erase today’s usage.
+
+**none** passes `null`, which removes the browser limit. To block all spending, pass `0`. For paid models, [set a budget on the server](#/provide-ai/test-your-limits) as well.

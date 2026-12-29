@@ -1,6 +1,8 @@
-/* PR Summaries' look is appOS's (packages/appos-ui): its tokens, Geist and base layer. Kept here: the canvas the page
+/* PR Summaries' look is Alto's (packages/ui): its tokens, Geist and base layer. Kept here: the canvas the page
    sits on, the code colors pr-summary's review blocks draw with, and the .md rules of its vendored Markdown. */
-@import "appos-ui/styles.css";
+@import "alto-ui/styles.css";
+@import "alto-ui/kit/shared.css";
+@import "alto-ui/kit/toasts.css";
 
 @theme inline {
   --color-code-keyword: var(--code-keyword);

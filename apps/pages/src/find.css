@@ -1,0 +1,66 @@
+/* Find in page (find.tsx): a round button in the bar that opens out to the kit's search, a pill as the bar's others are,
+   and under it, over the page, the line of what it found. */
+.bar-find {
+  flex: 0 1 auto;
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  pointer-events: auto;
+  transition: width 220ms var(--ease);
+}
+.bar-find[data-open] {
+  width: 340px;
+}
+/* Where there is less room than that, it takes what there is. */
+.bar-side:has(> .bar-find) {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bar-find {
+    transition: none;
+  }
+}
+.bar-find .field {
+  box-shadow: var(--shadow-card);
+}
+/* With nothing asked there is nothing to go to. */
+.bar-find .field:has(> input:placeholder-shown) > .ib[aria-disabled] {
+  display: none;
+}
+.bar-find :is(p, .talk-find-rail) {
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+.bar-find p {
+  overflow-wrap: anywhere;
+}
+[data-glass] .bar-find :is(.field, p) {
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+/* A narrow bar has only its button: the search opens under the bar, as wide as the window. */
+@media (max-width: 720px) {
+  .bar-find {
+    position: absolute;
+    inset: 40px 0 auto;
+    width: auto;
+  }
+}
+
+/* The words found, stronger for the one it is at. The colors are written out, as the comments' are (comments.css). */
+::highlight(pages-found) {
+  background-color: rgb(60 130 246 / 0.18);
+}
+::highlight(pages-found-on) {
+  background-color: rgb(60 130 246 / 0.42);
+}
+@media (prefers-color-scheme: dark) {
+  ::highlight(pages-found) {
+    background-color: rgb(96 165 250 / 0.26);
+  }
+  ::highlight(pages-found-on) {
+    background-color: rgb(96 165 250 / 0.55);
+  }
+}

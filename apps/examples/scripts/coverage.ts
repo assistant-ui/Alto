@@ -1,11 +1,11 @@
-// Which public exports of appOS's two packages the examples use: @assistant-ui/appos (what an app imports, and the
-// build tools that make it a bundle) and @assistant-ui/appos-host (what a site that embeds apps imports).
+// Which public exports of Alto's two packages the examples use: @alto-os/sdk (what an app imports, and the
+// build tools that make it a bundle) and @alto-os/shell (what a site that embeds apps imports).
 //
-// The exports are the packages' own in this repo (packages/appos-client, packages/appos-host), as main has them: each
-// entry of its public-exports.json (".", "./server", …), named by its module specifier: "@assistant-ui/appos-host/react".
-// An example uses a name when a file under examples/ imports it (`import { AppOSApp }`, `import type { … }`, a default
+// The exports are the packages' own in this repo (packages/sdk, packages/shell), as main has them: each
+// entry of its public-exports.json (".", "./server", …), named by its module specifier: "@alto-os/shell/react".
+// An example uses a name when a file under examples/ imports it (`import { AltoApp }`, `import type { … }`, a default
 // import) or names the entry itself as a string, as a Next.js config does for the adapter
-// (`import.meta.resolve("@assistant-ui/appos/next")` uses its default export).
+// (`import.meta.resolve("@alto-os/sdk/next")` uses its default export).
 //
 // coverage.json holds the names the examples covered when it was last updated. The check fails when the examples
 // cover a different set: fewer (an example stopped using a name) or more (the baseline is stale, so a later drop would
@@ -17,14 +17,15 @@ import { existsSync, readFileSync, readdirSync, realpathSync, writeFileSync } fr
 import { join, relative, resolve } from "node:path";
 import { parseSync } from "vite";
 
-export const PACKAGES = ["@assistant-ui/appos", "@assistant-ui/appos-host"];
+export const PACKAGES = ["@alto-os/sdk", "@alto-os/shell"];
 
-/** Per entry ("@assistant-ui/appos", "@assistant-ui/appos-host/server", …), sorted names. */
+/** Per entry ("@alto-os/sdk", "@alto-os/shell/server", …), sorted names. */
 export type Names = Record<string, string[]>;
 
-type Node = { type: string; [key: string]: unknown };
+export type Node = { type: string; [key: string]: unknown };
 
-function parse(file: string, text: string): Node[] {
+/** A TypeScript file's top-level statements, as Vite's parser reads them. */
+export function parse(file: string, text: string): Node[] {
   const lang = file.endsWith(".d.ts") ? "dts" : file.endsWith(".tsx") ? "tsx" : "ts";
   const { program, errors } = parseSync(file, text, { lang, sourceType: "module" });
   if (errors.length) throw new Error(`${file} doesn't parse: ${errors[0].message}`);
@@ -38,7 +39,7 @@ const nameOf = (n: unknown) => {
 
 /**
  * Each entry of a package in this repo, by its specifier, and the names it exports: its public-exports.json, the names
- * npm gets, which appOS's pre-push check (scripts/check-exports.mjs) holds equal to what the entries export, approved
+ * npm gets, which Alto's pre-push check (scripts/check-exports.mjs) holds equal to what the entries export, approved
  * names and those pending a decision.
  */
 export function packageExports(packageDir: string): { name: string; version: string; exports: Names } {
@@ -53,12 +54,13 @@ export function packageExports(packageDir: string): { name: string; version: str
   return { name, version, exports };
 }
 
-/** The entry a module specifier names, when it is one of PACKAGES' ("@assistant-ui/appos-host/server"). */
+/** The entry a module specifier names, when it is one of PACKAGES' ("@alto-os/shell/server"). */
 function entryOf(specifier: string): string | undefined {
   return PACKAGES.some((p) => specifier === p || specifier.startsWith(`${p}/`)) ? specifier : undefined;
 }
 
-function walk(node: unknown, visit: (n: Node) => void) {
+/** Calls `visit` on every node under `node`, depth first. */
+export function walk(node: unknown, visit: (n: Node) => void) {
   if (Array.isArray(node)) for (const n of node) walk(n, visit);
   else if (node && typeof node === "object") {
     if (typeof (node as Node).type === "string") visit(node as Node);
@@ -112,7 +114,7 @@ export interface Report {
   /** Per entry: exported names the examples use, and those they don't. */
   covered: Names;
   missing: Names;
-  /** Names an example imports that the packages don't export: "@assistant-ui/appos-host/server AiThing (examples/x.ts)". */
+  /** Names an example imports that the packages don't export: "@alto-os/shell/server AiThing (examples/x.ts)". */
   unknown: string[];
   count: { covered: number; total: number };
 }

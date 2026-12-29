@@ -1,4 +1,4 @@
-// appOS cloud: runs app backends that signed bundles carry, one supervised
+// Alto cloud: runs app backends that signed bundles carry, one supervised
 // instance per LiveWorker, each with its own SQLite.
 //
 // The worker has no public route. Two callers reach it over service bindings:
@@ -7,6 +7,7 @@
 //               origin has a path to it.
 //   ShellEntry  the dashboard worker, for the rest of /api/cloud/* (token minting, bundle upload, notifications,
 //               the drive, relays, Mint), with the person's assistant-ui access token when signed in.
+//   TownEntry   alto.town's Worker (workers/town), for what people published there: public, and it only reads (town.ts).
 //
 // Durable Objects (wrangler.jsonc's migrations):
 //   AppRunner       the supervisor of one instance; the app's class runs inside it as a facet (Worker Loader +
@@ -14,947 +15,100 @@
 //   AppStore        one per app DID: verified bundles by hash, LiveWorker quotas
 //   KeyStore        one: the platform key that signs app tokens
 //   Inbox           one per user: notifications apps sent them, the apps they have files of, their profile
-//   Drive           one per user: their folders, and the name and folder of each file they own (drive.ts)
-//   Directory       one: handles, each person's unique name here (handles.ts)
-//   Workspace       one per user: their webhook relays' count, which files they let an agent into, and which app
-//                   holds each of their OS roles (roles.ts)
-//   AiAccount       one per user: their AI key (encrypted) and each app's spend limit (ai-account.ts)
-//   GithubAccount   one per user: their connections (ConnectionsAccount, connections-account.ts)
+//   Drive           one per user: their folders, and the name and folder of each file they own (drive/tree.ts)
+//   Directory       one: handles, each person's unique name here, and their latest sign-in's membership, email
+//                   included, for members-only checks (handles.ts); the Discord gate's links (discord.ts); what admins
+//                   changed for others (admin-changes.ts)
+//   Workspace       one per user: their webhook relays' count, which files they let an agent into, their agent
+//                   sessions and Agentbase hosts, and which app holds each of their OS roles (roles.ts)
+//   AiAccount       one per user: their AI key (encrypted) and each app's spend limit (ai/account.ts)
+//   GithubAccount   one per user: their connections (ConnectionsAccount, connections/account.ts)
 //   LiveFile        one per live file: no owner, the link is the key; text + live sync (livefile.ts)
-//   FileQuota       one per client IP: how many live files it made lately (livefile.ts)
+//   FileQuota       one per client IP and kind: how many live files, or drafts without an account, it made lately (livefile.ts)
+//   Guest           one per browser with drafts and no account: which they are, and their end (guest.ts)
+//   GuestCount      one: how many of those drafts there are (guest.ts)
 //   HookRelay       one per webhook relay: deliveries waiting for a personal host (relay.ts)
-//   SignInRenewals  one: sign-in renewals in flight (renewals.ts)
-//   OAuthClients    one: registered OAuth clients and their rate limits (oauth-clients.ts)
+//   SignInRenewals  one: sign-in renewals in flight, and installed apps' sign-in hand-offs (renewals.ts)
+//   OAuthClients    one: registered OAuth clients and their rate limits (oauth/clients.ts)
 //   MintStore       one per Mint store (mint.ts)
-import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
-import { type Membership } from "./auth";
-import { fetchDidDocument, readCapped } from "../dashboard/src/lib/swbn/did-fetch";
-import { isStorePath } from "../dashboard/store";
-import { MANIFEST_MAX_BYTES, checkUpdateUrl, parseUpdateManifest, type UpdateEntry } from "../dashboard/src/lib/swbn/updates";
-import { BUNDLES_ORIGIN, BUNDLE_BY_HASH, bundleObject } from "../dashboard/src/lib/bundle-url";
-import { type InstanceTarget } from "./routing";
-import { checkEgress, type Network } from "./egress";
-import { type GrantRole, type Role } from "../dashboard/src/lib/live-workers/model";
-import { OAuthClients } from "./oauth-clients";
-import { FileQuota, LiveFile } from "./livefile";
-import { HookRelay } from "./relay";
-import { RELAY_LIMITS } from "./relay-client";
-import { SignInRenewals } from "./renewals";
-import { invocationLine, logText, readerGone, routeOf, type TracedInvocation } from "./invocation-log";
-import { readJson } from "./bodies";
-import { gatewayResponse, isApposGatewayCall, refusalResponse, type CallBudget, type Refusal } from "./ai";
-import { declares, notDeclared, type Api } from "../dashboard/src/lib/swbn/manifest";
-import { AiAccount } from "./ai-account";
-import { aiByRole } from "./roles";
-import { listedHolders, type RoleName, type RolesState } from "../dashboard/src/lib/roles";
-import { MintStore, mintOrigin, mintPublic } from "./mint";
-import { parseMintPath } from "./mint-core";
-import { ConnectionsAccount } from "./connections-account";
-import { NO_KEY_MESSAGE, overLimitMessage } from "../dashboard/src/lib/ai-spend";
-import { DriveError, ROOT, Tree, type DriveFile, type Folder } from "./drive";
-import { Directory as HandleDirectory } from "./handles";
-import { HandleError } from "../dashboard/src/lib/handles";
-import { importUrlKey } from "./signed-url";
-import { generatePlatformKey, importSigningKey, importVerifyingKey, type SigningKey, type VerifyingKey } from "./token";
-import { fail } from "./answers";
-import { unnamedStorageNotice } from "./storage-warning";
-import { MAX_DEVICES, decidePush, pushGone, pushPayload, sendPush, vapidKey, type PushDevice, type PushPolicy } from "./push";
+//   AgentSession    one per agent session: its agents' grants, its open files and its lane (agent-session.ts)
+//   AgentbaseHost   one per Agentbase host, a person's machine that runs agents for them: its socket and its
+//                   sessions' state (agentbase.ts)
+//   AgentTrace      one per agent session on an Agentbase host: its agent's log as raw chunks (agentbase.ts)
 
-export interface Env {
-  LOADER: WorkerLoader;
-  /**
-   * An R2 bucket: blob storage for LiveWorkers (env.appos.blobs), and the bundles sent in parts while they are checked (AppStore.putParts).
-   */
-  BLOBS: R2BucketLike;
-  /**
-   * An R2 bucket of every bundle an AppStore keeps, by hash, served publicly from its custom domain (BUNDLES_ORIGIN).
-   * Only AppStore writes it, and only a bundle it verified.
-   */
-  BUNDLES: R2BucketLike;
-  /** The accounts origin whose access tokens the shell presents. */
-  AUI_ISSUER: string;
-  /** The dashboards' resources (space-separated): each one's origin client id. */
-  AUI_AUDIENCE: string;
-  /** The cloud's own client at accounts, which asks it about people again (accounts-membership.ts). */
-  ACCOUNTS_CLIENT_ID?: string;
-  /** Secret: that client's Ed25519 key, which the worker-key job registers and writes. Unset: refreshes read kept sign-ins only. */
-  AUI_CLIENT_KEY?: string;
-  /** The shell origins (space-separated) whose page may use app backends. */
-  APPOS_SHELL_ORIGINS: string;
-  /**
-   * Secret: 32 random bytes (base64) that seal users' AI keys and their connections' credentials
-   * (workers/cloud/ai-keys.ts). Replacing it makes both unreadable.
-   */
-  APPOS_AI_KEYS_SECRET?: string;
-  /** appOS's GitHub App (workers/cloud/github.ts): client id and secret, Worker secrets. Without them GitHub is off. */
-  GITHUB_CLIENT_ID?: string;
-  GITHUB_CLIENT_SECRET?: string;
-  /** appOS's GitHub App's slug, for Settings' install link: a Worker secret, so a deploy's vars block leaves it. */
-  GITHUB_APP_SLUG?: string;
-  /**
-   * The hosted dashboard's origins, space separated (appos, and app-os, whose folders builds still name). Their
-   * store-only app folders (workers/dashboard/store.ts) answer 401 to the public, so feeds and bundles there, and the builds
-   * those feeds list by hash, are read through STORE_FILES, the dashboard's StoreFiles entrypoint.
-   */
-  APPOS_STORE_ORIGIN?: string;
-  STORE_FILES: { fetch(request: Request): Promise<Response> };
-  /** "delete": the scheduled cleanup deletes what it finds; anything else, unset included, is a dry run that only counts. */
-  OAUTH_RETENTION?: string;
-  /** Mint: the Mint app's DID, the one app whose LiveWorkers may call env.appos.host.call("mint", …). */
-  MINT_APP?: string;
-  /**
-   * Secret: appOS's VAPID key, a P-256 private key as a JWK, which signs every web push (workers/cloud/push.ts).
-   * `node scripts/vapid-key.mjs` makes one. Unset: notices stay in the Inbox and nothing is pushed.
-   */
-  APPOS_VAPID_KEY?: string;
-}
+import { OAuthClients } from "./identity/oauth/clients";
+import { FileQuota, LiveFile } from "./files/live/livefile";
+import { liveSessions } from "./agents/sessions/agentbase";
+import { HookRelay } from "./agents/relay/relay";
+import { SignInRenewals } from "./integrations/renewals";
+import { AiAccount } from "./ai/account";
+import { MintStore } from "./apps/publishing/mint";
+import { ConnectionsAccount } from "./integrations/connections/account";
+import { settleAdminChanges } from "./identity/accounts/admin-changes";
+import { AllStorage, amount } from "./files/storage/person-storage";
+import { log } from "./platform/log";
+import type { Env } from "./platform/config";
 
-/** The little of R2 the blob store and the bundles sent in parts use. */
-export interface R2BucketLike {
-  put(key: string, value: ArrayBuffer | Uint8Array | ReadableStream, options?: { httpMetadata?: Record<string, string> }): Promise<unknown>;
-  get(key: string, options?: { range: { offset: number; length?: number } }): Promise<{ size: number; body: ReadableStream<Uint8Array>; arrayBuffer(): Promise<ArrayBuffer> } | null>;
-  head(key: string): Promise<{ size: number } | null>;
-  delete(keys: string | string[]): Promise<void>;
-  createMultipartUpload(key: string): Promise<R2UploadLike>;
-  resumeMultipartUpload(key: string, uploadId: string): R2UploadLike;
-}
-interface R2UploadLike {
-  uploadId: string;
-  uploadPart(partNumber: number, value: Uint8Array): Promise<{ etag: string }>;
-  complete(parts: { partNumber: number; etag: string }[]): Promise<{ size: number }>;
-  abort(): Promise<void>;
-}
-
-/**
- * Where a bundle sent in parts is kept in the bucket. LiveWorkers' blobs sit under 64-hex prefixes (r2Objects), so
- * nothing of theirs is under "bundles/".
- */
-export const bundleKey = (did: string, hash: string) => `bundles/${did}/${hash}`;
-
-/**
- * How a bundle is kept in BUNDLES (bundleObject), so its custom domain serves it as the cloud always has. The zone adds
- * what R2 can't keep: Content-Security-Policy and X-Content-Type-Options.
- */
-export const BUNDLE_HTTP = { contentType: "application/octet-stream", contentDisposition: "attachment", cacheControl: "public, max-age=31536000, immutable" };
-
-export const shellOrigins = (env: Env) => (env.APPOS_SHELL_ORIGINS ?? "").split(/\s+/).filter(Boolean);
-export const storeOrigins = (env: Env) => (env.APPOS_STORE_ORIGIN ?? "").split(/\s+/).filter(Boolean);
-
-// --- Limits
-// One AppStore instance reserved for the Store's derived index. App instances are named by DID.
-export const STORE_CATALOG = "store-catalog";
-export const LIMITS = {
-  /** Request bodies from app frames. */
-  requestBytes: 1024 * 1024,
-  /** LiveWorkers one user may own per app. */
-  liveWorkersPerUser: 50,
-  /** Bundles the cloud keeps per app; a new one past it prunes builds no LiveWorker runs, no App Store feed lists and Mint's production isn't (AppStore.#makeRoom). */
-  bundlesPerApp: 50,
-  /** Apps ShellEntry GET /actors lists one user's LiveWorkers of (the most recent). */
-  appsPerUser: 200,
-  /** A facet's SQLite; above it, writes that grow it are refused (runtime.ts sealCtx). */
-  storageBytes: 256 * 1024 * 1024,
-  /** Per invocation of app code. */
-  cpuMs: 5000,
-  /** Per request of an app's server. A LiveWorker's facet has FACET_BUDGET (workers/cloud/facet-budget.ts). */
-  subRequests: 50,
-  /** Notifications per instance per hour. */
-  notifyPerHour: 30,
-  /** Invites one person sends per hour, across their files: a flood can't push real ones out of an Inbox. */
-  invitesPerHour: 30,
-  /** Invites one person may have waiting in another's Invited at once: one sender can't fill it. */
-  invitesPendingFromOne: 5,
-  membersPerLiveWorker: 100,
-  /** Access events waiting for an app that doesn't take them (oldest dropped). */
-  accessQueue: 200,
-  /** Webhook deliveries per LiveWorker per minute. */
-  webhooksPerMinute: 120,
-  /** Requests from the open web to one LiveWorker its owner opened. */
-  openWebPerMinute: 600,
-  /**
-   * The most room for blobs the cloud gives one LiveWorker when its owner allows it; every one has BLOB_LIMITS.totalBytes (1 GB) without asking.
-   */
-  blobRoomBytes: 20 * 1024 ** 3,
-  /** Members whose profile a LiveWorker has never seen are looked up at most this often. */
-  profileLookupMs: 10 * 60_000,
-  // AI has no call caps here: every call runs on the user's own key, under
-  // each app's daily spend limit (workers/cloud/ai-account.ts), at most
-  // MAX_OUTPUT_TOKENS a call, DEFAULT_OUTPUT_TOKENS unless it asks (workers/cloud/ai.ts).
-} as const;
-
-/** What every request without the platform's sign-in gets, unless it reaches a file its owner opened to the web. */
-export const signedOut = () => fail("signed-out", "Sign in to appOS to use this app's cloud.", 401);
-
-/** Set by the runner on its own refusal of an agent's token (the edge answers it as nothing at the address). */
-export const AGENT_REFUSED = "x-appos-agent-refused";
-
-export function log(event: string, fields: Record<string, unknown>) {
-  console.log(JSON.stringify({ src: "appos-cloud", event, ...fields }));
-}
-
-/**
- * The DID resolver the shared verification code uses (/__appos/did?id=…). Mint's own DID documents (workers/cloud/mint.ts)
- * are read from its store here, not over the internet: the same document the public route serves.
- */
-export function didFetcher(env: Env, exports: any) {
-  const origin = mintOrigin(env);
-  const fetcher = async (url: string, init?: RequestInit) => {
-    const u = new URL(url);
-    const m = u.origin === origin ? parseMintPath(u.pathname) : undefined;
-    if (!m || m.file !== "did.json") return fetch(url, init);
-    const doc = await mintPublic(exports, m.store, m.app, m.file);
-    return doc ? new Response(JSON.stringify(doc), { headers: { "content-type": "application/did+json" } }) : new Response("Not found", { status: 404 });
-  };
-  return (u: string) => fetchDidDocument(new URL(u, "https://cloud.invalid"), fetcher);
-}
-
-/**
- * A JSON body, capped at LIMITS.requestBytes as it arrives (a chunked request declares no Content-Length for AppEntry to
- * refuse): null when it is not JSON, undefined over the cap.
- */
-export const jsonBody = (request: Request): Promise<unknown> => readJson(request, LIMITS.requestBytes);
-
-/** A public file over the cap it was read with. */
-export class TooBig extends Error {}
-
-/** GETs a public https URL: no redirects, capped, timed out (TooBig past `max`). */
-export async function getPublic(env: Env, raw: string, max: number, timeoutMs: number): Promise<Uint8Array> {
-  return (await getPublicWith(env, raw, max, timeoutMs)).bytes;
-}
-
-/**
- * getPublic, with the answer's Cache-Control (an OAuth client's metadata document is kept as long as it says).
- * `internal`: the dashboard's store-only folders are read through its entrypoint; without it (a client's document),
- * every URL is fetched as anyone on the internet would.
- */
-export async function getPublicWith(env: Env, raw: string, max: number, timeoutMs: number, internal = true): Promise<{ bytes: Uint8Array; cacheControl: string | null }> {
-  const url = checkUpdateUrl(raw);
-  if (typeof url === "string") throw new Error(url);
-  const init: RequestInit = { redirect: "manual", signal: AbortSignal.timeout(timeoutMs) };
-  // A build the cloud keeps, at its address or the old one: from the bucket.
-  const kept = internal ? keptBundle(env, url) : undefined;
-  if (kept) return readKept(env, kept, url, max);
-  // The dashboard's store-only folders: through its internal entrypoint, never a public request.
-  const store = internal && storeOrigins(env).includes(url.origin) && isStorePath(url.pathname);
-  const res = store ? await env.STORE_FILES.fetch(new Request(url.href, init)) : await fetch(url.href, init);
-  if (res.status >= 300 && res.status < 400) {
-    // A store app's bundle (/apps/<app>/<app>.swbn) is its newest build's address.
-    const to = store ? keptBundle(env, new URL(res.headers.get("location") ?? "", url)) : undefined;
-    await res.body?.cancel();
-    if (to) return readKept(env, to, url, max);
-    throw new Error(`${url.href} redirects; redirects are not followed`);
-  }
-  if (!res.ok) throw new Error(`${url.host} answered ${res.status}`);
-  const bytes = await readCapped(res, max);
-  if (!bytes) throw new TooBig(`${url.href} is too big`);
-  return { bytes, cacheControl: res.headers.get("cache-control") };
-}
-
-/**
- * The BUNDLES object a URL names: a build's address (bundleUrl), or its old one on a store origin
- * (/api/cloud/bundles/<DID>/<hash>, which redirects there).
- */
-function keptBundle(env: Env, url: URL): string | undefined {
-  const m =
-    url.origin === BUNDLES_ORIGIN
-      ? /^\/([^/]+)\/([0-9a-f]{128})$/.exec(url.pathname)
-      : storeOrigins(env).includes(url.origin)
-        ? BUNDLE_BY_HASH.exec(url.pathname)
-        : null;
-  if (!m) return undefined;
-  try {
-    return bundleObject(decodeURIComponent(m[1]!), m[2]!);
-  } catch {
-    return undefined;
-  }
-}
-
-async function readKept(env: Env, key: string, url: URL, max: number): Promise<{ bytes: Uint8Array; cacheControl: string | null }> {
-  const o = await env.BUNDLES.get(key);
-  if (!o) throw new Error(`${url.host} answered 404`);
-  const bytes = await readCapped(new Response(o.body, { headers: { "content-length": String(o.size) } }), max);
-  if (!bytes) throw new TooBig(`${url.href} is too big`);
-  return { bytes, cacheControl: BUNDLE_HTTP.cacheControl };
-}
-
-// --- Following the feeds
-
-export async function readFeed(env: Env, feed: string): Promise<UpdateEntry[]> {
-  return parseUpdateManifest(JSON.parse(new TextDecoder().decode(await getPublic(env, feed, MANIFEST_MAX_BYTES, 10_000))), feed);
-}
-
-/** One feed entry: its build, version and bundle. */
-export const listedKey = (e: UpdateEntry) => `${e.build ?? ""}:${e.version}:${e.hash ?? e.src}`;
-
-// --- Platform key
-
-// The platform's keys and the signed-URL key are kept once read, as keys, never as a shared promise: a promise one
-// request starts and others await can't settle once that request ends (an aborted call ends it), and the runtime then
-// fails every request on the isolate that awaits it ("This promise was created by a request that has since ended",
-// AUI-706). A request that finds none kept reads them itself.
-let keyCache: { signing: SigningKey; verifying: VerifyingKey } | undefined;
-
-export class KeyStore extends DurableObject<Env> {
-  async key(): Promise<{ kid: string; privateJwk: JsonWebKey; publicJwk: JsonWebKey }> {
-    const kv = this.ctx.storage.kv;
-    let k = kv.get<{ kid: string; privateJwk: JsonWebKey; publicJwk: JsonWebKey }>("key");
-    if (!k) {
-      k = await generatePlatformKey();
-      kv.put("key", k);
-      log("platform-key", { kid: k.kid });
-    }
-    return k;
-  }
-
-  /** The deployment's secret for signed URLs (workers/cloud/signed-url.ts): 32 random bytes, made on first use, never sent. */
-  async urlSecret(): Promise<Uint8Array> {
-    const kv = this.ctx.storage.kv;
-    let secret = kv.get<Uint8Array>("url-secret");
-    if (!secret) {
-      secret = crypto.getRandomValues(new Uint8Array(32));
-      kv.put("url-secret", secret);
-      log("url-secret", {});
-    }
-    return secret;
-  }
-}
-
-let urlKeyCache: CryptoKey | undefined;
-/** The HMAC key signed URLs are made and checked with. */
-export async function urlKey(exports: any): Promise<CryptoKey> {
-  if (urlKeyCache) return urlKeyCache;
-  return (urlKeyCache = await importUrlKey(new Uint8Array(await exports.KeyStore.getByName("platform").urlSecret())));
-}
-
-export async function platformKeys(exports: any): Promise<{ signing: SigningKey; verifying: VerifyingKey }> {
-  if (keyCache) return keyCache;
-  const k = await exports.KeyStore.getByName("platform").key();
-  return (keyCache = { signing: await importSigningKey(k.kid, k.privateJwk), verifying: await importVerifyingKey(k.kid, k.publicJwk) });
-}
-
-// --- Inbox: notifications for one user (Web Push is a follow-up)
-
-export interface Notice {
-  app: string;
-  title: string;
-  body?: string;
-  at: number;
-  /** One notice per key: a newer one takes its place (a file's storage notice, storage-warning.ts; an app's notify(), push.ts appNoticeKey). */
-  key?: string;
-  /**
-   * Where a tap opens it, in the shell: a file's address (/<handle>/<folders>/<name>) for a storage notice, the file
-   * as /a/<app>/<id> for an app's notify().
-   */
-  path?: string;
-}
-
-/**
- * A share waiting on its person (#membersCall): the file, who shared it, as what, and until when. It gives no access
- * until they accept it in Home; declined, withdrawn or past INVITE_MS, it is gone for both sides.
- */
-export interface Invite {
-  app: string;
-  id: string;
-  role: GrantRole;
-  by: string;
-  /** The sender's handle: their verified account, never a name they chose. */
-  byHandle?: string;
-  title?: string;
-  at: number;
-  expiresAt: number;
-}
-
-export class Inbox extends DurableObject<Env> {
-  /**
-   * Puts an invite in, in place of one for the same file: false, and nothing put, when its sender already has
-   * LIMITS.invitesPendingFromOne others waiting here.
-   */
-  addInvite(i: Invite): boolean {
-    const rest = this.invites().filter((x) => !(x.app === i.app && x.id === i.id));
-    if (rest.filter((x) => x.by === i.by).length >= LIMITS.invitesPendingFromOne) return false;
-    this.ctx.storage.kv.put("invites", [i, ...rest].slice(0, 200));
-    return true;
-  }
-  /** The open invites `by` sent here. */
-  invitesFrom(by: string): Invite[] {
-    return this.invites().filter((x) => x.by === by);
-  }
-  removeInvite(app: string, id: string) {
-    const all = this.ctx.storage.kv.get<Invite[]>("invites") ?? [];
-    const rest = all.filter((x) => !(x.app === app && x.id === id));
-    if (rest.length !== all.length) this.ctx.storage.kv.put("invites", rest);
-  }
-  /** Counts one invite this person sends: false once they sent LIMITS.invitesPerHour in this hour. */
-  sendInvite(): boolean {
-    const hour = Math.floor(Date.now() / 3600_000);
-    const sent = this.ctx.storage.kv.get<{ hour: number; n: number }>("invites-sent");
-    const n = sent?.hour === hour ? sent.n + 1 : 1;
-    if (n > LIMITS.invitesPerHour) return false;
-    this.ctx.storage.kv.put("invites-sent", { hour, n });
-    return true;
-  }
-  /** The invites still open, newest first. */
-  invites(): Invite[] {
-    const now = Date.now();
-    return (this.ctx.storage.kv.get<Invite[]>("invites") ?? []).filter((x) => x.expiresAt > now);
-  }
-  /**
-   * Keeps a notice, in place of one with its key. `push` (an app's notify()): also sends it to the person's devices,
-   * if they allowed the app notifications, under the name they allowed it as. The Inbox keeps it either way.
-   */
-  add(n: Notice, push = false) {
-    const rest = (this.ctx.storage.kv.get<Notice[]>("list") ?? []).filter((x) => n.key === undefined || x.key !== n.key);
-    this.ctx.storage.kv.put("list", [n, ...rest].slice(0, 100));
-    const policy = push ? this.pushApps()[n.app] : undefined;
-    if (policy?.allowed && policy.name) this.ctx.waitUntil(this.#push(n, policy.name));
-  }
-  /** Takes out the notice with this key, once what it told of is over. */
-  remove(key: string) {
-    const all = this.ctx.storage.kv.get<Notice[]>("list") ?? [];
-    const rest = all.filter((x) => x.key !== key);
-    if (rest.length !== all.length) this.ctx.storage.kv.put("list", rest);
-  }
-  list(): Notice[] {
-    return (this.ctx.storage.kv.get<Notice[]>("list") ?? []).filter((n) => !unnamedStorageNotice(n));
-  }
-
-  // Web push (workers/cloud/push.ts): each app's notifications grant, and the devices the person turned notifications on for.
-  pushApps(): Record<string, PushPolicy> {
-    return this.ctx.storage.kv.get<Record<string, PushPolicy>>("push-apps") ?? {};
-  }
-  /** Sets (or with null, forgets) each app's grant as the person decided it at `at`, over an earlier decision only (decidePush). */
-  setPushApps(patch: Record<string, PushPolicy | null>, at: number): Record<string, PushPolicy | null> {
-    const held = { apps: this.pushApps(), decided: this.ctx.storage.kv.get<Record<string, number>>("push-decided") ?? {} };
-    const { next, stands } = decidePush(held, patch, at);
-    this.ctx.storage.kv.put("push-apps", next.apps);
-    this.ctx.storage.kv.put("push-decided", next.decided);
-    return stands;
-  }
-  #devices(): PushDevice[] {
-    return this.ctx.storage.kv.get<PushDevice[]>("push-devices") ?? [];
-  }
-  /** A device turned on, in place of its subscription before; past MAX_DEVICES the oldest goes. */
-  addDevice(d: PushDevice) {
-    this.ctx.storage.kv.put("push-devices", [d, ...this.#devices().filter((x) => x.endpoint !== d.endpoint)].slice(0, MAX_DEVICES));
-  }
-  /** A device turned off or signed out of, or one its push service says is gone. */
-  removeDevices(endpoints: string[]) {
-    const all = this.#devices();
-    const rest = all.filter((x) => !endpoints.includes(x.endpoint));
-    if (rest.length !== all.length) this.ctx.storage.kv.put("push-devices", rest);
-  }
-  async #push(n: Notice, name: string) {
-    const devices = this.#devices();
-    if (!devices.length) return;
-    let key;
-    try {
-      key = await vapidKey(this.env.APPOS_VAPID_KEY);
-    } catch {
-      log("push-error", { app: n.app, code: "bad-vapid-key" });
-      return;
-    }
-    if (!key) return;
-    const payload = pushPayload(n, name);
-    const contact = shellOrigins(this.env)[0]!;
-    const sent = await Promise.allSettled(devices.map((d) => sendPush(d, payload, key, contact)));
-    const statuses = sent.map((r) => (r.status === "fulfilled" ? r.value.status : 0));
-    const now = Date.now();
-    const gone = devices.filter((d, i) => pushGone(statuses[i]!, d, now)).map((d) => d.endpoint);
-    if (gone.length) this.removeDevices(gone);
-    const failed = statuses.filter((s) => s < 200 || (s >= 300 && s !== 404 && s !== 410));
-    log("push", { app: n.app, devices: devices.length, sent: statuses.filter((s) => s >= 200 && s < 300).length, gone: gone.length, ...(failed.length ? { failed } : {}) });
-  }
-  /** The apps the user has LiveWorkers of here (ShellEntry GET /actors reads them): noted when they list or make one. */
-  noteApp(did: string) {
-    const apps = this.apps();
-    if (!apps.includes(did)) this.ctx.storage.kv.put("apps", [...apps, did].slice(-LIMITS.appsPerUser));
-  }
-  apps(): string[] {
-    return this.ctx.storage.kv.get<string[]>("apps") ?? [];
-  }
-  /** The person's name and avatar as accounts last gave them (ShellEntry, on each app token). No email is kept. */
-  setProfile(p: Profile) {
-    const prev = this.ctx.storage.kv.get<Profile>("profile");
-    if (prev?.name !== p.name || prev?.image !== p.image) this.ctx.storage.kv.put("profile", p);
-  }
-  profile(): Profile | null {
-    return this.ctx.storage.kv.get<Profile>("profile") ?? null;
-  }
-}
-
-// --- Drive: one person's file tree here (drive.ts). The AppStores stay the truth for which files exist.
-
-export class Drive extends DurableObject<Env> {
-  #tree = new Tree(this.ctx.storage.sql);
-  list() {
-    return this.#tree.list();
-  }
-  /** A file they just made: named after its app (or what its maker asked for), the first free name at the top. */
-  add(app: string, id: string, base: string, folder: string = ROOT): DriveFile {
-    return this.#tree.add(app, id, base, Date.now(), folder);
-  }
-  /** Files' names and paths (folders' names, then the file's), for someone they're shared with. */
-  names(ids: { app: string; id: string }[]): ((DriveFile & { path?: string[] }) | null)[] {
-    return ids.map((f) => {
-      const d = this.#tree.get(f.app, f.id);
-      const path = this.#tree.pathOf(f.app, f.id);
-      return d ? { ...d, ...(path ? { path } : {}) } : null;
-    });
-  }
-  resolve(segments: string[]) {
-    return this.#tree.resolve(segments) ?? null;
-  }
-  /** The file a URL path reaches and the path inside it (drive.ts locate): a resource an agent names (workers/cloud/oauth.ts). */
-  locate(segments: string[]) {
-    return this.#tree.locate(segments) ?? null;
-  }
-  trash(app: string, id: string) {
-    this.#tree.trash(app, id, Date.now());
-  }
-  restore(app: string, id: string) {
-    return this.#tree.restore(app, id) ?? null;
-  }
-  forget(app: string, id: string) {
-    this.#tree.forget(app, id);
-  }
-  /** One change a person (or their app) asked for; a DriveError comes back as { error } so it crosses RPC whole. */
-  change(op: DriveOp): { file?: DriveFile; folder?: Folder; error?: { code: string; message: string; status: number } } {
-    try {
-      const t = this.#tree;
-      switch (op.op) {
-        case "rename":
-          return { file: t.rename(op.app, op.id, op.name, { auto: op.auto === true, from: op.from }) };
-        case "move":
-          return { file: t.move(op.app, op.id, op.folder, op.from) };
-        case "mkdir":
-          return { folder: t.mkdir(op.name, op.parent, Date.now()) };
-        case "folder":
-          return { folder: t.updateFolder(op.id, { name: op.name, parent: op.parent }) };
-        case "rmdir":
-          t.rmdir(op.id);
-          return {};
-      }
-    } catch (e) {
-      if (e instanceof DriveError) return { error: { code: e.code, message: e.message, status: e.status } };
-      throw e;
-    }
-  }
-}
-
-export type DriveOp =
-  | { op: "rename"; app: string; id: string; name: unknown; auto?: boolean; from?: string }
-  | { op: "move"; app: string; id: string; folder: string; from?: string }
-  | { op: "mkdir"; name: unknown; parent: string }
-  | { op: "folder"; id: string; name?: unknown; parent?: string }
-  | { op: "rmdir"; id: string };
-
-// --- Directory: handles (handles.ts). One for the host ("all").
-
-export class Directory extends DurableObject<Env> {
-  #dir = new HandleDirectory(this.ctx.storage.sql);
-  claim(user: string, suggested: string | undefined): string {
-    return this.#dir.claim(user, suggested, Date.now());
-  }
-  handleOf(user: string): string | null {
-    return this.#dir.handleOf(user);
-  }
-  userOf(handle: string): string | null {
-    return this.#dir.userOf(handle);
-  }
-  noteMembership(user: string, m: Membership): void {
-    this.#dir.noteMembership(user, m, Date.now());
-  }
-  memberNow(user: string, extraMembers: string): boolean | undefined {
-    return this.#dir.memberNow(user, extraMembers);
-  }
-  membershipAt(user: string): number | null {
-    return this.#dir.membershipAt(user);
-  }
-  sameOrg(a: string, b: string): boolean {
-    return this.#dir.sameOrg(a, b);
-  }
-  /** The handles of those of `users` who have one: the Share sheet shows each person's. */
-  handlesOf(users: string[]): Record<string, string> {
-    const out: Record<string, string> = {};
-    for (const u of users.slice(0, 500)) {
-      const h = this.#dir.handleOf(u);
-      if (h) out[u] = h;
-    }
-    return out;
-  }
-  set(user: string, handle: unknown): { handle?: string; error?: { code: string; message: string; status: number } } {
-    try {
-      return { handle: this.#dir.set(user, handle, Date.now()) };
-    } catch (e) {
-      if (e instanceof HandleError) return { error: { code: e.code, message: e.message, status: e.status } };
-      throw e;
-    }
-  }
-}
-
-// --- Workspace: one person's own bookkeeping
-
-/** The files with an agent of theirs a person's Workspace keeps pointers to, for the Accounts page. */
-const FILE_AGENTS = 200;
-
-/** One person's own bookkeeping: their webhook relays' count, and pointers to the files they let an agent into. */
-export class Workspace extends DurableObject<Env> {
-  /**
-   * The webhook relays this person made (relay.ts), by id: false, and none noted, when they have RELAY_LIMITS.perAccount
-   * already. A relay that expires or is removed drops itself (relayGone).
-   */
-  async relayMade(id: string): Promise<boolean> {
-    const kv = this.ctx.storage.kv;
-    const counted = () => [...kv.list<number>({ prefix: "relay:" })].map(([k, at]) => ({ id: k.slice("relay:".length), at }));
-    if (counted().length >= RELAY_LIMITS.perAccount) {
-      // Full: only live relays count. One whose relayGone never came (its cleanup failed) gives its place back here. A
-      // place taken in the last minute is a relay still being made (relayRoute takes it before create()): it stays.
-      for (const { id: old, at } of counted()) {
-        if (Date.now() - at < 60_000) continue;
-        const live = await (this.ctx.exports.HookRelay.getByName(old) as unknown as { live(): Promise<boolean> }).live().catch(() => true);
-        if (!live) kv.delete(`relay:${old}`);
-      }
-      if (counted().length >= RELAY_LIMITS.perAccount) return false;
-    }
-    kv.put(`relay:${id}`, Date.now());
-    return true;
-  }
-  relayGone(id: string): void {
-    this.ctx.storage.kv.delete(`relay:${id}`);
-  }
-
-  /**
-   * The files this person let an agent into (the consent page's or the device page's Allow, ShellEntry decide): which
-   * file and which grant, so the Accounts page can list their agents there and end them. Only a pointer: each file
-   * keeps its grant and answers for it (AppRunner platformAgentOf). At most FILE_AGENTS, the oldest go.
-   */
-  noteFileAgent(n: { app: string; lw: string; grant: string }) {
-    const kv = this.ctx.storage.kv;
-    kv.put(`fileagent:${n.app}\n${n.lw}\n${n.grant}`, { ...n, at: Date.now() });
-    const all = [...kv.list<{ at: number }>({ prefix: "fileagent:" })].sort((a, b) => a[1].at - b[1].at);
-    for (const [k] of all.slice(0, Math.max(0, all.length - FILE_AGENTS))) kv.delete(k);
-  }
-  fileAgents(): { app: string; lw: string; grant: string }[] {
-    return [...this.ctx.storage.kv.list<{ app: string; lw: string; grant: string }>({ prefix: "fileagent:" })].map(([, n]) => ({ app: n.app, lw: n.lw, grant: n.grant }));
-  }
-  forgetFileAgent(n: { app: string; lw: string; grant: string }) {
-    this.ctx.storage.kv.delete(`fileagent:${n.app}\n${n.lw}\n${n.grant}`);
-  }
-
-  /**
-   * Which app holds each of this person's OS roles (none: the built-in one; roles.ts). A holder appOS doesn't list,
-   * picked while it had a developer mode, reads as none; its row and the old "roles-dev" flag stay as they are.
-   */
-  roles(): RolesState {
-    return { holders: listedHolders(this.ctx.storage.kv.get("roles")) };
-  }
-  /** Gives `role` to `app`, or with null back to the built-in one. The checks are pickHolder's (roles.ts). */
-  setRole(role: RoleName, app: string | null): RolesState {
-    const holders = this.roles().holders;
-    if (app) holders[role] = app;
-    else delete holders[role];
-    this.ctx.storage.kv.put("roles", holders);
-    return this.roles();
-  }
-}
-
-/** What appOS knows of a person besides their id: a display name and an avatar URL. Never an email. */
-export interface Profile {
-  name?: string;
-  image?: string;
-}
-
-// --- AI: each user's own key and per-app spend limits (ai-account.ts)
-
-const REFUSALS: Record<string, (limit?: number | null) => Refusal> = {
-  ask: () => ({ status: 403, type: "invalid_request_error", code: "ask", message: "The user hasn't allowed AI for this app yet. appOS is asking them." }),
-  denied: () => ({ status: 403, type: "invalid_request_error", code: "denied", message: "AI is turned off for this app. The user can turn it on in appOS Settings." }),
-  "no-key": () => ({ status: 403, type: "invalid_request_error", code: "no-key", message: NO_KEY_MESSAGE }),
-  "over-limit": (limit) => ({ status: 429, type: "rate_limit_exceeded", code: "over-limit", message: overLimitMessage(limit ?? null) }),
-};
-
-/** The person's AI grant for `app` alone, for a call their AI gateway app serves (roles.ts aiByRole): its refusal, if any. */
-export function aiGrant(exports: any, user: string, app: string): () => Promise<Refusal | undefined> {
-  return async () => {
-    const r: { refused: string } | { ok: true } = await exports.AiAccount.getByName(user).grant(app);
-    return "refused" in r ? REFUSALS[r.refused]!() : undefined;
-  };
-}
-
-/**
- * One user's call for one app: their policy and key, its hold while it runs, and its spend after. `waitUntil` is the
- * request's: a call the client walked away from ends after its response is gone, and is still charged.
- */
-export function aiBudget(exports: any, user: string, app: string, waitUntil: (p: Promise<unknown>) => void): CallBudget {
-  const account = exports.AiAccount.getByName(user);
-  let hold = 0;
-  return {
-    async authorize(cost) {
-      const r: { apiKey: string; maxOutputTokens: number; held: number } | { refused: string; limit?: number | null } = await account.begin(app, cost);
-      if (!("apiKey" in r)) return REFUSALS[r.refused](r.limit);
-      hold = r.held;
-      return { apiKey: r.apiKey, maxOutputTokens: r.maxOutputTokens };
-    },
-    async end(micros) {
-      const ended: Promise<void> = account.end(app, hold, micros);
-      waitUntil(ended);
-      await ended;
-    },
-  };
-}
-
-// --- What app code may reach
-
-/**
- * globalOutbound for app code: https to the hosts its appos.network lists, or to any public host ("public").
- * An app server's (props.user, the signed-in caller) also reaches appOS's AI gateway: requests to
- * the Vercel AI Gateway host with appOS's key (workers/cloud/ai.ts), unless its build's appos.apis (props.apis) leaves
- * out "ai": a ceiling the shell keeps for the page too, refused here before any grant or role is read.
- */
-export class Gateway extends WorkerEntrypoint<Env> {
-  async fetch(request: Request): Promise<Response> {
-    const { allow, app, user, apis } = this.ctx.props as { allow: Network; app: string; user?: string; apis?: Api[] };
-    const url = new URL(request.url);
-    if (user && isApposGatewayCall(request)) {
-      if (!declares(apis, "ai")) {
-        log("ai", { app, status: 403, refused: "not-declared" });
-        return refusalResponse({ status: 403, type: "invalid_request_error", code: "not-declared", message: notDeclared("ai") });
-      }
-      // The person's AI gateway app, when one holds the role, with this server's app as the caller.
-      const byRole = /^\/v\d+\/ai\/language-model$/.test(url.pathname) && request.method === "POST"
-        ? await aiByRole(
-            this.ctx.exports,
-            user,
-            app,
-            { modelId: request.headers.get("ai-language-model-id"), streaming: request.headers.get("ai-language-model-streaming") === "true", body: request, signal: request.signal },
-            aiGrant(this.ctx.exports, user, app),
-          )
-        : undefined;
-      if (byRole) return byRole;
-      const res = await gatewayResponse(request, aiBudget(this.ctx.exports, user, app, (p) => this.ctx.waitUntil(p)));
-      log("ai", { app, status: res.status, model: request.headers.get("ai-language-model-id") });
-      return res;
-    }
-    // The rules (workers/cloud/egress.ts): a listed host, or any for "public"; never the platform, a private name, or a
-    // name that resolves to a private address. Backends reach appOS services only through env.appos (bindings).
-    const verdict = await checkEgress(url, allow);
-    if (!verdict.ok) {
-      log("egress-blocked", { app, host: url.hostname, why: verdict.reason });
-      return new Response(verdict.message, { status: verdict.status });
-    }
-    // Redirects come back to the app, whose next fetch passes here again, so each hop is checked. Only the checked URL,
-    // the method, headers and body go out: never the request's cf options (resolveOverride, cache keys), which would
-    // send it somewhere or keep it in a way the check never saw.
-    const headers = new Headers(request.headers);
-    for (const name of [...headers.keys()]) if (name.startsWith("cf-")) headers.delete(name);
-    const body = request.method === "GET" || request.method === "HEAD" ? undefined : request.body;
-    return fetch(url, { method: request.method, headers, body, redirect: "manual" });
-  }
-}
-
-/**
- * Collects app code's console output into Workers Logs, and an `app-invocation` line for each invocation that hit a
- * limit, threw or came near the CPU limit (workers/cloud/invocation-log.ts).
- */
-export class Tail extends WorkerEntrypoint<Env> {
-  async tail(events: ({ logs?: { level: string; message: unknown }[]; exceptions?: { message: string }[] } & TracedInvocation)[]) {
-    const { app } = this.ctx.props as { app: string };
-    for (const e of events) {
-      const route = routeOf(e.event);
-      for (const l of e.logs ?? []) {
-        // An app's console.error is an `app-error` line, with its words and route, which error reports read. Its text is
-        // one string: Workers Logs takes a line's `level` and `message` fields as its own, and an array message read as none.
-        if (l.level === "error") log("app-error", { app, message: logText(l.message), ...(route && { route }) });
-        else log("app-log", { app, level: l.level, message: logText(l.message) });
-      }
-      // A stream that lost its connection (its client left, or the app's upstream dropped) is its own non-error line
-      // (invocation-log.ts readerGone), carrying its CPU too; invocationLine decides whether it also gets an app-invocation line.
-      if (readerGone(e)) log("app-stream-closed", { app, cpuMs: e.cpuTime, wallMs: e.wallTime, ...(route && { route }) });
-      else for (const x of e.exceptions ?? []) log("app-exception", { app, message: x.message, ...(route && { route }) });
-      const invocation = invocationLine(e, LIMITS.cpuMs);
-      if (invocation) log("app-invocation", { app, ...invocation });
-    }
-  }
-}
-
-/** env.appos's link back to its instance: props name the instance, so app code can't name another. */
-export class InstanceApi extends WorkerEntrypoint<Env> {
-  #runner() {
-    return this.ctx.exports.AppRunner.getByName((this.ctx.props as { name: string }).name);
-  }
-  schedule(at: number, data: unknown, options?: unknown) {
-    return this.#runner().platformSchedule(at, data, options);
-  }
-  cancelSchedule(id: string) {
-    return this.#runner().platformCancel(id);
-  }
-  notify(message: unknown) {
-    return this.#runner().platformNotify(message);
-  }
-  async removeNotification(message: unknown) {
-    try {
-      return await this.#runner().platformRemoveNotification(message);
-    } catch (e) {
-      // The file's runner still on the code before it, for a moment after a deploy.
-      if (e instanceof Error && e.message.includes('does not implement the method "platformRemoveNotification"')) throw new Error("removeNotification(): not available here yet; try again in a minute.");
-      throw e;
-    }
-  }
-  members() {
-    return this.#runner().platformMembers();
-  }
-  profiles() {
-    return this.#runner().platformProfiles();
-  }
-  people() {
-    return this.#runner().platformPeople();
-  }
-  webhookUrl() {
-    return this.#runner().platformWebhookUrl();
-  }
-  sealKey() {
-    return this.#runner().platformSealKey();
-  }
-  oauthClient(name: unknown) {
-    return this.#runner().platformOauthClient(name);
-  }
-  connections(ticket: unknown, op: unknown, input: unknown) {
-    return this.#runner().platformConnections(ticket, op, input);
-  }
-  hostCall(name: unknown, payload: unknown, ticket: unknown) {
-    return this.#runner().platformHostCall(name, payload, ticket);
-  }
-  signUrl(path: unknown, options: unknown) {
-    return this.#runner().platformSignUrl(path, options);
-  }
-  blobPut(key: unknown, bytes: unknown, options: unknown) {
-    return this.#runner().platformBlobPut(key, bytes, options);
-  }
-  blobHead(key: unknown) {
-    return this.#runner().platformBlobHead(key);
-  }
-  blobPart(key: unknown, n: unknown) {
-    return this.#runner().platformBlobPart(key, n);
-  }
-  blobDelete(key: unknown) {
-    return this.#runner().platformBlobDelete(key);
-  }
-  blobList(options: unknown) {
-    return this.#runner().platformBlobList(options);
-  }
-}
-
-// --- AppRunner: the supervisor of one instance
-
-/** What AppEntry tells the supervisor about a request it verified. */
-export interface Call {
-  app: string;
-  user: string;
-  /** Its call may also be "_create": AppEntry's, never a client path. */
-  target: InstanceTarget;
-  client: { version?: string; build?: number; hash?: string };
-  /** The caller's name and avatar, from their app token. */
-  profile?: Profile;
-  /** "cli": the token was minted for a CLI (no bundle of its own; the running build serves it). */
-  via?: "cli";
-  /**
-   * The shell's own call (SHELL_CALL_HEADER, workers/dashboard/src/lib/backend.ts actorCall), never an app frame's,
-   * which the shell strips of x-appos-* headers: only these change who a file is shared with or join a link.
-   */
-  shell?: true;
-  /** The app's own call from its origin, with its DBAT token (AppEntry): it never passed through a shell. */
-  direct?: true;
-  /** A request from the open web: no user, no token (AppEntry #atAddress). */
-  open?: true;
-  /**
-   * A GET or HEAD at a signed URL (AppEntry #atAddress): no user, no token; the
-   * signature the LiveWorker asked for lets it in. `exp` is its expiry (epoch seconds), when an event stream ends;
-   * `grant`, the open-web grant it was signed under (its `at`), which must still be the file's.
-   */
-  signed?: { exp: number; grant: number };
-  /**
-   * An agent's file token at the file's address (AppEntry #atAddress): the grant it came from, and its
-   * aud. `gitPush`: git's push at the repository (POST …/<name>.git/git-receive-pack), whose body may be as large as
-   * the build declares for git.
-   */
-  agent?: { grant: string; client: string; role: Role; resource: string; exp: number; gitPush?: true };
-  /**
-   * The host's own call to the person's holder of an OS role (roles.ts toHolder), for `app`, the caller the host vouches for: the home file sees it as
-   * env.appos.caller().serving. Never from a client.
-   */
-  serving?: { role: RoleName; app: string };
-}
-
-// --- AppEntry: requests an app made through its backend handle (through the dashboard worker)
-
-export const HASH = /^[0-9a-f]{128}$/;
-
-export function safeDecode(s: string): string {
-  try {
-    return decodeURIComponent(s);
-  } catch {
-    return s;
-  }
-}
-
-/**
- * A request's headers as app code may see them: no cookie, nothing the platform sets (x-appos-*), and no
- * Authorization unless `authorization` (the open web's own: a caller's credential for the app, not appOS's).
- */
-export function appHeaders(from: Headers, keep: { authorization?: boolean } = {}): Headers {
-  const headers = new Headers();
-  for (const [k, v] of from) {
-    const name = k.toLowerCase();
-    if (name === "cookie" || name.startsWith("x-appos-") || (name === "authorization" && !keep.authorization)) continue;
-    headers.set(k, v);
-  }
-  return headers;
-}
-
-/**
- * An app's answer without the platform's headers (x-appos-*). Its cookies go in AppEntry's withoutCookies (cookies.ts),
- * on every answer there.
- */
-export function withoutPlatformHeaders(res: Response): Response {
-  const out = new Response(res.body, res);
-  for (const k of [...out.headers.keys()]) if (k.toLowerCase().startsWith("x-appos-")) out.headers.delete(k);
-  return out;
-}
+export { Tail, InstanceApi, FacetAttach } from "./runtime/runner/entrypoints";
+export { Gateway } from "./runtime/network/gateway";
+export { Workspace } from "./identity/accounts/workspace";
+export { Directory } from "./identity/accounts/directory";
+export { Drive } from "./files/drive/owner";
+export { KeyStore } from "./identity/keys";
+export { Inbox } from "./files/sharing/inbox";
 
 // The person's connections. Bound under the name it began with: renaming a Durable Object class is a migration of
 // every person's account (wrangler's renamed_classes), which is Simon's to run.
 export { ConnectionsAccount as GithubAccount };
-export { AppRunner } from "./app-runner";
+export { AppRunner } from "./runtime/runner/app-runner";
 export { LiveFile, FileQuota, AiAccount, HookRelay, SignInRenewals, OAuthClients, MintStore };
-export { DbatStore } from "./dbat";
+export { DbatStore } from "./identity/auth/dbat";
+export { Guest, GuestCount } from "./files/guests/guest";
+export { AgentSession } from "./agents/sessions/agent-session";
+export { AgentbaseHost, AgentTrace } from "./agents/sessions/agentbase";
+export { DidMoves } from "./identity/did/did-moves";
+export { RecoveryLog } from "./identity/recovery/recovery-log";
+export { RestoreEntry } from "./identity/recovery/restore";
 
+/** People whose ended sessions one run of sweepSessions looks for. */
+const SWEEP_PEOPLE = 25;
 /**
- * `search` without the parameters `names` holds (by name as URLSearchParams reads it), the rest byte for byte and in
- * order: an app that reads its raw query or checks a signature over it gets what its page sent.
+ * Once over everyone, SWEEP_PEOPLE an hour: the agent sessions that ended before ending moved them to Trash (Dec 24,
+ * 2026) go there, for 30 days from then, instead of waiting for their person to open the Agents page. It deletes none.
+ * Remove it, and Directory sweep and swept, on Jan 12, 2027.
  */
-export function withoutParams(search: string, names: Set<string>): string {
-  if (!search || search === "?") return search;
-  const kept = search
-    .slice(1)
-    .split("&")
-    .filter((pair) => {
-      const raw = pair.split("=", 1)[0]!.replace(/\+/g, " ");
-      let name: string;
-      try {
-        name = decodeURIComponent(raw);
-      } catch {
-        name = raw;
-      }
-      return !names.has(name);
-    });
-  return kept.length ? `?${kept.join("&")}` : "";
+async function sweepSessions(exports: any): Promise<void> {
+  const dir = exports.Directory.getByName("all");
+  const people: string[] | null = await dir.sweep(SWEEP_PEOPLE);
+  if (!people) return;
+  let failed = 0;
+  for (const user of people) {
+    try {
+      const { sessions, unread } = await liveSessions(exports, user);
+      if (unread.length || sessions.some((s) => "unread" in s)) failed++;
+    } catch {
+      // The next person still gets their turn; what is left of this one's goes when their list is read.
+      failed++;
+    }
+  }
+  await dir.swept(people.at(-1) ?? null);
+  log(failed ? "session-sweep-failed" : "retention", { what: "agent-sessions", people: people.length, ...(failed ? { failed } : {}) });
 }
 
-export { AppStore } from "./app-store";
+/** Everyone's storage once an hour (person-storage.ts): a line, an error line when it grew fast, and a first count of whoever has none. */
+async function storageHour(exports: any): Promise<void> {
+  const dir = exports.Directory.getByName("all");
+  const { fast, ...now }: ReturnType<AllStorage["hour"]> = await dir.storageHour();
+  log("storage-total", now);
+  if (fast) console.error(JSON.stringify({ src: "alto-cloud", event: "storage-all-error", message: `Everyone's storage together grew unusually fast in 24 hours (${amount(now.grew)} more: ${amount(now.files)} of files and ${amount(now.builds)} of builds of ${now.people} people now)` }));
+  for (const user of (await dir.storageUncounted(200)) as string[]) await exports.Workspace.getByName(user).countStorage(user).catch(() => {});
+}
 
+export { AppStore } from "./apps/store/app-store";
 export { AppEntry } from "./app-entry";
-
 export { ShellEntry } from "./shell-entry";
+export { TownEntry } from "./town";
+export { Operator } from "./identity/accounts/operator";
 
 export default {
   fetch(): Response {
@@ -963,11 +117,17 @@ export default {
   },
   /**
    * The cloud's cleanup (wrangler.jsonc triggers): OAuth client registrations no consent page has used for 90 days
-   * go. A dry run (OAUTH_RETENTION anything but "delete") only counts them, in the log.
+   * go, what the Discord gate no longer needs, and the records of accounts deleted 6 months ago. And what an admin's change
+   * still needs, when it was cut off.
    */
-  async scheduled(_event: unknown, env: Env, ctx: { exports: any }): Promise<void> {
-    const dry = env.OAUTH_RETENTION !== "delete";
-    const r = await ctx.exports.OAuthClients.getByName("dcr").sweep(dry);
-    log("retention", { what: "oauth-registrations", dry, ...r });
+  async scheduled(_event: unknown, _env: Env, ctx: { exports: any }): Promise<void> {
+    const r = await ctx.exports.OAuthClients.getByName("dcr").sweep();
+    log("retention", { what: "oauth-registrations", ...r });
+    await ctx.exports.Directory.getByName("all").discordSweep();
+    await sweepSessions(ctx.exports);
+    await storageHour(ctx.exports);
+    log("retention", { what: "closings", ...(await ctx.exports.Directory.getByName("all").closingsForget()) });
+    // Last: a Directory from before it, for minutes after a deploy, throws, and the rest is done by then.
+    await settleAdminChanges(ctx.exports);
   },
 };

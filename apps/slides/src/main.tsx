@@ -1,25 +1,30 @@
 // Slides' page: the file's deck, live for everyone on the file. The deck and the commands are the file's Statewire
 // host's (backend/src/host.ts), over cloudTransport; a slide an agent adds shows the moment it is added. Three views:
 // the deck (every slide, small), Edit (the Markdown beside the slide the caret is in) and Present (one slide filling
-// the frame). Drawn with appos-ui, as the Baseline is: quiet, no spinners, nothing moves.
+// the frame). Drawn with alto-ui, as the Baseline is: quiet, no spinners, nothing moves.
 import "./styles.css";
-import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
-import { cloudTransport } from "appos-statewire/client";
-import { Button, cn } from "appos-ui";
-import { Markdown } from "appos-ui/markdown";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { alto, type LiveWorker } from "@alto-os/sdk";
+import { cloudTransport } from "@alto-os/sdk/statewire";
+import { AppName } from "alto-ui/app-name";
+import { Button, cn } from "alto-ui";
+import { errorText } from "alto-ui/error-text";
+import { onPageAway } from "alto-ui/on-page-away";
+import { lay } from "alto-ui/lay";
+import { kept } from "alto-ui/rebase";
+import { SentSaves } from "alto-ui/saves";
+import { Offline, useCanWrite, Waiting } from "alto-ui/live";
+import { Markdown } from "alto-ui/markdown";
+import { Unsaved } from "alto-ui/unsaved";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { StatewireSendError, useStatewire } from "statewire";
-import { isTitle, slideAt, split, titleOf } from "../backend/src/deck";
+import { isTitle, lf, slideAt, split, titleOf } from "../shared/deck";
 import type { Commands, State } from "../backend/src/host";
-import { conflicts, holds, kept, lineRanges, rebase, restore, shiftRanges, type Range } from "./merge";
+import { conflicts, lineRanges, rebase, restore, shiftRanges, slideAfter, type Range } from "./merge";
 
 const SAVE_MS = 400;
 
-/** The deck as the text box has it: a textarea reads every line break as \n, so its offsets count them so. */
-const lf = (text: string) => text.replace(/\r\n?/g, "\n");
-
-const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
 
 /** The LiveWorker refused a save over a revision that isn't the deck's any more (host.ts, `conflict`). */
 const isConflict = (e: unknown) => e instanceof StatewireSendError && "code" in e.failure && e.failure.code === "conflict";
@@ -32,12 +37,21 @@ function Slide({ text, onOverflow }: { text: string; onOverflow?: (overflows: bo
     const b = box.current;
     const content = body.current;
     if (!onOverflow || !b || !content) return;
-    const measure = () => onOverflow(content.scrollHeight > b.clientHeight + 1);
+    // A code block scrolls inside itself, so its long line never makes the slide wider.
+    const cutsCode = () => [...content.querySelectorAll("pre")].some((pre) => pre.scrollWidth > pre.clientWidth);
+    const measure = () =>
+      onOverflow(b.scrollWidth > b.clientWidth || content.scrollHeight > b.clientHeight + 1 || cutsCode());
     measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(b);
+    observer.observe(content);
     // An image that loads after the slide is drawn makes it longer with no render of its own.
     content.addEventListener("load", measure, true);
-    return () => content.removeEventListener("load", measure, true);
-  });
+    return () => {
+      observer.disconnect();
+      content.removeEventListener("load", measure, true);
+    };
+  }, [text, onOverflow]);
   return (
     <div ref={box} className={cn("slide", isTitle(text) && "slide-title")}>
       <div ref={body} className="slide-body">
@@ -68,11 +82,14 @@ function Thumbnail({ text, number, onOpen }: { text: string; number: number; onO
 
 /** The slides, one after another, filling the frame. Arrows, Space, Page Up and Down, Home, End; a tap on the left third goes back. */
 function Present({ slides, start, onExit }: { slides: string[]; start: number; onExit: (at: number) => void }) {
-  const [at, setAt] = useState(start);
+  const [{ slides: before, at }, setPosition] = useState({ slides, at: start });
   const stage = useRef<HTMLDivElement>(null);
   const last = slides.length - 1;
   const now = Math.min(at, last);
-  const go = (to: number) => setAt(Math.max(0, Math.min(to, last)));
+  const go = (to: number) => setPosition({ slides, at: Math.max(0, Math.min(to, last)) });
+
+  // Someone changed the deck: the slide shown stays, whatever its number is now.
+  if (slides !== before) go(slideAfter(before, slides, at));
 
   useEffect(() => stage.current?.focus(), []);
   // The screen stays on while presenting. The browser may say no (a low battery); presenting goes on without it. It
@@ -132,7 +149,7 @@ function Present({ slides, start, onExit }: { slides: string[]; start: number; o
   return (
     <div ref={stage} tabIndex={-1} onKeyDown={onKeyDown} className="fixed inset-0 z-50 flex items-center justify-center bg-black outline-none" role="region" aria-label="Presenting">
       <div className="present-box" onClick={onClick}>
-        <Slide text={slides[now] ?? ""} />
+        <Slide key={now} text={slides[now] ?? ""} />
       </div>
       <p className="sr-only" aria-live="polite">
         Slide {now + 1} of {slides.length}
@@ -150,11 +167,13 @@ function Present({ slides, start, onExit }: { slides: string[]; start: number; o
 
 function Deck({ worker }: { worker: LiveWorker }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
-  const { state, commands } = useStatewire<State | undefined, Commands>({ transport });
-  const canEdit = worker.roles.includes("owner") || worker.roles.includes("editor");
+  const { state, commands, connection } = useStatewire<State | undefined, Commands>({ transport });
+  const canEdit = useCanWrite(worker);
   const [editing, setEditing] = useState(false);
   const [presenting, setPresenting] = useState<number>();
   const [problem, setProblem] = useState<string>();
+  /** Why the file refused the draft, in its words, until a save goes through: only this page has it. */
+  const [refusal, setRefusal] = useState<string>();
   /** What the person typed and hasn't seen saved yet; undefined shows the file's text. */
   const [draft, setDraft] = useState<string>();
   const [caret, setCaret] = useState(0);
@@ -178,8 +197,8 @@ function Deck({ worker }: { worker: LiveWorker }) {
   const moveCaret = useRef<(offset: number) => number>(undefined);
   /** The newest deck the page heard, for a save that lands to merge it in. */
   const latest = useRef(state);
-  /** A save whose answer never came: the file may hold it, which the next deck heard tells (holds). */
-  const unsure = useRef<string>(undefined);
+  /** The saves over the base that weren't answered: whether the file took one, the next deck heard says (State's `saves`). */
+  const [saves] = useState(() => new SentSaves());
   /**
    * Others' lines the draft overrode (rebase's `lost`), or that Put yours back puts back over: the revisions that wrote
    * them, and where those lines are in the base. Its next save names just the lines it replaced there (conflicts), and
@@ -221,19 +240,16 @@ function Deck({ worker }: { worker: LiveWorker }) {
     const s = latest.current;
     if (!s || s.rev <= base.current.rev) return;
     const now = lf(s.text);
-    const sent = unsure.current;
-    unsure.current = undefined;
-    const was = sent !== undefined && holds(base.current.text, sent, now) ? sent : base.current.text;
+    const was = saves.heard(base.current.text, now, s.saves ? (s.saves[saves.page] ?? 0) : undefined);
     const over = base.current.rev;
     shiftRanges(replacing.current?.ranges ?? [], base.current.text, now);
     base.current = { text: now, rev: s.rev };
     if (mine.current === undefined) return;
     const merged = rebase(was, mine.current, now);
     if (merged.lost) {
-      // The typing wins over every line the revisions heard now changed: those are what it replaces, by whoever wrote them.
       const r = (replacing.current ??= { revs: [], ranges: [] });
       for (let v = over + 1; v <= s.rev; v++) if (!r.revs.includes(v)) r.revs.push(v);
-      r.ranges.push(...lineRanges(was, now));
+      r.ranges.push(...lineRanges(was, now, merged.text));
     }
     if (merged.text === mine.current) return;
     moveCaret.current = merged.move;
@@ -261,6 +277,8 @@ function Deck({ worker }: { worker: LiveWorker }) {
     if (value === undefined) return;
     if (sending.current !== undefined) {
       again.current = true;
+      // Stopped, the page tries no more by itself, and the save on its way waits for it.
+      if (connection.degraded && connection.status === "stopped") connection.reconnect();
       return;
     }
     again.current = false;
@@ -270,8 +288,9 @@ function Deck({ worker }: { worker: LiveWorker }) {
     const pending = replacing.current && { revs: [...replacing.current.revs], ranges: [...replacing.current.ranges] };
     const hunks = pending ? conflicts(over, value, pending.ranges) : [];
     let landed = false;
+    const n = saves.send(value);
     commands
-      .write(value, rev, hunks.length ? { revs: pending!.revs, hunks } : undefined)
+      .write(value, rev, hunks.length ? { revs: pending!.revs, hunks } : undefined, saves.page, n)
       .then(
         (saved) => {
           landed = true;
@@ -282,23 +301,29 @@ function Deck({ worker }: { worker: LiveWorker }) {
             if (!r.ranges.length) replacing.current = undefined;
           }
           wrote.current.add(saved.rev);
+          saves.landed(n);
           if (saved.rev > base.current.rev) {
             shiftRanges(replacing.current?.ranges ?? [], base.current.text, value);
             base.current = { text: value, rev: saved.rev };
           }
-          setProblem(undefined);
-          if (mine.current === value && !timer.current) edit(undefined);
+          // Drawn at once, as in finally: the next key is read from the text box, which has to show the new base by then.
+          flushSync(() => {
+            setProblem(undefined);
+            setRefusal(undefined);
+            if (mine.current === value && !timer.current) edit(undefined);
+          });
         },
         (e: unknown) => {
           if (isConflict(e)) again.current = true;
-          else setProblem(errorText(e));
           // Refused, it never landed; any other end (its answer lost, or expired after a restart) may have.
-          if (!(e instanceof StatewireSendError && e.failure.fate === "rejected")) unsure.current = value;
+          else if (e instanceof StatewireSendError && e.failure.fate === "rejected") setRefusal(errorText(e));
+          else setProblem(errorText(e));
+          if (e instanceof StatewireSendError && e.failure.fate === "rejected") saves.refused(n);
         },
       )
       .finally(() => {
         sending.current = undefined;
-        hear();
+        flushSync(hear);
         if (again.current && (landed || base.current.rev > rev)) save();
       });
   }
@@ -339,7 +364,8 @@ function Deck({ worker }: { worker: LiveWorker }) {
       t.scrollTop = fresh.scroll;
       if (fresh.focused) t.focus({ preventScroll: true });
     }
-    const range: [number, number] | undefined = move ? [move(start), move(end)] : kept(was, text, start, end);
+    const range: [number, number] | undefined =
+      move && start === end ? [move(start), move(end)] : kept(was, text, start, end);
     // The selected text changed under it: typing goes nowhere until the person picks again.
     const lostRange = !range;
     if (lostRange) setProblem("Someone else changed the text you had selected. Select it again.");
@@ -348,6 +374,7 @@ function Deck({ worker }: { worker: LiveWorker }) {
     // for Edit to put back.
     if (!t || document.activeElement !== t) {
       selection.current = [from, to];
+      setCaret(from);
       moved.current = true;
       return;
     }
@@ -377,17 +404,20 @@ function Deck({ worker }: { worker: LiveWorker }) {
     track();
   }
 
-  useEffect(() => {
-    addEventListener("pagehide", flush);
-    return () => removeEventListener("pagehide", flush);
-  });
+  useEffect(() => onPageAway(flush));
 
   // A deck emptied while it was shown (by someone else): nothing left to present.
   useEffect(() => {
     if (!slides.length) setPresenting(undefined);
   }, [slides.length]);
 
-  if (!state) return null;
+  if (!state) {
+    return (
+      <Bare>
+        <Waiting connection={connection} worker={worker} loading="Loading the deck…" failed="The deck didn't load." />
+      </Bare>
+    );
+  }
 
   // This person's edit, replaced by someone else's typing over the same lines at the same time: say so, and offer it back.
   // The replacing save names the revisions whose lines it replaced; one kept from before names where its typing began,
@@ -411,14 +441,14 @@ function Deck({ worker }: { worker: LiveWorker }) {
         const merged = back && mine.current !== undefined ? rebase(deck, mine.current, back.text) : undefined;
         if (!back || merged?.lost) {
           setYours(r.text);
-          setProblem("Those lines changed again since, so yours can't go back on their own: copy what you need from your version below.");
+          setProblem("Those lines changed again, so yours can't be put back automatically. Copy what you need from your version below.");
           return;
         }
         const pending = (replacing.current ??= { revs: [], ranges: [] });
         if (!pending.revs.includes(lost!.over)) pending.revs.push(lost!.over);
         pending.ranges.push(...back.ranges);
         if (merged) moveCaret.current = merged.move;
-        edit(merged?.text ?? back.text);
+        flushSync(() => edit(merged?.text ?? back.text));
         save();
         close();
       },
@@ -431,7 +461,7 @@ function Deck({ worker }: { worker: LiveWorker }) {
     );
   const notice = lost && (
     <div role="alert" className="mx-gutter mt-3 grid gap-2 rounded-lg border px-3 py-2.5 text-meta">
-      <p>Someone else changed the same lines while you edited, and their edit replaced yours. Yours is kept.</p>
+      <p>Someone else changed the same lines while you edited, and their edit replaced yours. Yours is here until you dismiss this.</p>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="secondary" onClick={() => (yours === undefined ? void show() : setYours(undefined))}>
           {yours === undefined ? "Show yours" : "Hide yours"}
@@ -446,6 +476,32 @@ function Deck({ worker }: { worker: LiveWorker }) {
         </Button>
       </div>
       {yours !== undefined && <textarea readOnly aria-label="Your version" value={yours} className="h-48 resize-y rounded-md border bg-transparent px-2 py-1.5 font-mono text-meta leading-5" />}
+    </div>
+  );
+  // Agents' changes, still the newest: the deck from before them goes back as this page's write.
+  const beforeAgents = state.beforeAgents;
+  const byAgent = canEdit && beforeAgents?.over === state.rev && heardOf !== beforeAgents.over ? beforeAgents : undefined;
+  const restoreDeck = () =>
+    commands.beforeAgents().then(
+      (r) => {
+        if (r.rev !== byAgent?.rev) return;
+        // Typing not saved yet stays, over the restored deck; in the lines that are restored, below it.
+        const merged = mine.current === undefined ? undefined : lay(base.current.text, mine.current, lf(r.text));
+        if (merged) moveCaret.current = merged.move;
+        flushSync(() => edit(merged?.text ?? lf(r.text)));
+        save();
+      },
+      (e: unknown) => setProblem(errorText(e)),
+    );
+  const agentNotice = byAgent && (
+    <div role="status" className="mx-gutter mt-3 flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2.5 text-meta">
+      <p className="flex-1">An agent changed the deck.</p>
+      <Button size="sm" variant="secondary" onClick={() => void restoreDeck()}>
+        Restore previous version
+      </Button>
+      <Button size="sm" variant="ghost" onClick={() => setHeardOf(byAgent.over)}>
+        Dismiss
+      </Button>
     </div>
   );
 
@@ -471,11 +527,12 @@ function Deck({ worker }: { worker: LiveWorker }) {
 
   const header = (
     <header className="sticky top-0 z-10 flex h-bar items-center gap-2 border-b bg-background px-gutter">
-      <h1 className="text-title">Slides</h1>
+      <h1 className="text-title"><AppName /></h1>
       <span className="min-w-0 flex-1 truncate text-meta text-muted-foreground tabular-nums">
         {editing && slides.length ? `Slide ${current + 1} of ${slides.length}` : slides.length === 1 ? "1 slide" : `${slides.length} slides`}
       </span>
-      {canEdit && (
+      {/* Done stays for someone whose role went to viewer while they edited, to get back to the deck. */}
+      {(canEdit || editing) && (
         <Button
           variant="secondary"
           onClick={() => {
@@ -492,16 +549,26 @@ function Deck({ worker }: { worker: LiveWorker }) {
     </header>
   );
 
+  // Not once the file has the draft after all, as another window or a save whose answer was lost left it.
+  const unsaved = refusal && draft !== undefined && draft !== known && (
+    <div className="px-gutter pt-3">
+      <Unsaved why={refusal} text={() => mine.current ?? text} name={`${titleOf(text) || "Deck"}.md`} next={canEdit} />
+    </div>
+  );
+
   if (editing) {
     return (
       <div className="flex h-dvh flex-col text-body">
         {header}
+        {unsaved}
+        <Offline connection={connection} unsaved={canEdit} className="px-gutter pt-2" />
         {problem && <p className="px-gutter pt-2 text-meta text-destructive">{problem}</p>}
         {notice}
+        {agentNotice}
         <main className="grid min-h-0 flex-1 grid-rows-[auto_1fr] gap-3 p-gutter md:grid-cols-2 md:grid-rows-1">
           <section aria-label={`Slide ${current + 1}`} className="md:order-2">
             <div className="overflow-hidden rounded-lg border">
-              <Slide text={slides[current] ?? ""} />
+              <Slide key={current} text={slides[current] ?? ""} />
             </div>
           </section>
           <textarea
@@ -528,8 +595,13 @@ function Deck({ worker }: { worker: LiveWorker }) {
   return (
     <div className="text-body">
       {header}
-      <div className="mx-auto max-w-6xl">{notice}</div>
-      <main className="mx-auto max-w-6xl px-gutter">
+      {unsaved}
+      <div className="mx-auto max-w-6xl">
+        {notice}
+        {agentNotice}
+      </div>
+      <main className="mx-auto max-w-6xl px-gutter pb-8">
+        <Offline connection={connection} unsaved={canEdit} className="pt-3" />
         {problem && <p className="pt-3 text-meta text-destructive">{problem}</p>}
         {slides.length ? (
           <ol className="grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-x-4 gap-y-5 py-4">
@@ -548,10 +620,19 @@ function Deck({ worker }: { worker: LiveWorker }) {
             )}
           </div>
         )}
-        <footer className={cn("pt-4 pb-8 text-meta text-muted-foreground", !slides.length && "text-center")}>
-          <p>Agents reach this deck with the appOS CLI: appos attach &lt;this file's link, from Share&gt;.</p>
-        </footer>
       </main>
+    </div>
+  );
+}
+
+/** The page with no deck to show: its bar, and what's said instead. */
+function Bare({ children }: { children: ReactNode }) {
+  return (
+    <div className="text-body">
+      <header className="sticky top-0 z-10 flex h-bar items-center border-b bg-background px-gutter">
+        <h1 className="text-title"><AppName /></h1>
+      </header>
+      <main className="mx-auto max-w-3xl px-gutter">{children}</main>
     </div>
   );
 }
@@ -559,28 +640,23 @@ function Deck({ worker }: { worker: LiveWorker }) {
 function Page({ worker, problem }: { worker?: LiveWorker; problem?: string }) {
   if (worker) return <Deck worker={worker} />;
   return (
-    <div className="text-body">
-      <header className="sticky top-0 z-10 flex h-bar items-center border-b bg-background px-gutter">
-        <h1 className="text-title">Slides</h1>
-      </header>
-      <main className="mx-auto max-w-3xl px-gutter">
-        <p className="py-6 text-center text-muted-foreground">{problem}</p>
-      </main>
-    </div>
+    <Bare>
+      <p className="py-6 text-center text-muted-foreground">{problem}</p>
+    </Bare>
   );
 }
 
-/** The file appOS opened the app on, or one the person picks. */
+/** The file Alto opened the app on, or one the person picks. */
 async function start(): Promise<{ worker?: LiveWorker; problem?: string }> {
   let id: string | undefined;
   try {
-    id = (await appos.liveFile())?.actor ?? (await appos.files.open({ kind: "Slides" }))?.ids[0];
+    id = (await alto.liveFile())?.actor ?? (await alto.files.open({ kind: "Slides" }))?.ids[0];
   } catch (e) {
-    return { problem: `Open Slides from appOS. (${errorText(e)})` };
+    return { problem: `Open Slides from Alto. (${errorText(e)})` };
   }
-  if (!id) return { problem: "Open a deck from appOS's Home, or make one with New file." };
+  if (!id) return { problem: "Open a deck from Alto's Home, or make one with New file." };
   try {
-    return { worker: await appos.liveWorkers.open(id) };
+    return { worker: await alto.liveWorkers.open(id) };
   } catch (e) {
     return { problem: errorText(e) };
   }

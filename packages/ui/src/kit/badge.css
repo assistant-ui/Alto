@@ -1,0 +1,41 @@
+/* A word or a number about what it is beside. */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex: none;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--press);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.badge.is-accent {
+  background: var(--tint);
+  color: var(--tint-ink);
+}
+.badge.is-danger {
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+}
+.badge.is-solid {
+  min-width: 20px;
+  padding: 0 6px;
+  background: var(--solid);
+  color: var(--on-solid);
+  font-variant-numeric: tabular-nums;
+}
+.badge.is-outline {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.badge.is-good {
+  background: var(--good-soft);
+  color: var(--good-ink);
+}

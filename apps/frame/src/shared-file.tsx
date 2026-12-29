@@ -1,0 +1,207 @@
+// A cloud file's page: the design is the file's LiveWorker's (backend/src/host.ts), live for everyone on the file over
+// Statewire, and only the viewport stays on this device. The editor is the local one with the sync hooked in (sync.ts):
+// its batches go out as `apply` commands, and the shared nodes, with its own unanswered batches on top, come back
+// through editor.receive. Where this person points and what they selected go out as `presence`.
+import { alto, type LiveWorker } from "@alto-os/sdk";
+import { errorText } from "alto-ui/error-text";
+import { cloudTransport } from "@alto-os/sdk/statewire";
+import { shownInside } from "alto-ui/here";
+import { Offline, Waiting } from "alto-ui/live";
+import { useMoveIn, useMoveSend } from "alto-ui/move-in";
+import { MoveNotes } from "alto-ui/move-notes";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useStatewire } from "statewire";
+import type { Commands, Presence, State } from "../backend/src/host";
+import { Opening, typing, Workspace, type Kept } from "./app";
+import { Peers } from "./canvas/peers";
+import { emptyDoc, parseViewport, type Op, type Vec, type Viewport } from "./model";
+import { Editor, useEditorState, VIEW_ONLY } from "./state/editor";
+import type { Storage } from "./storage";
+import { MOVE_WORDS, moveOf, type Kept as KeptDesign } from "./move";
+import { HEARTBEAT_MS, newest, optimistic, peers, PRESENCE_MS, STALE_MS, track, type Seen } from "./sync";
+import { pill } from "./ui/notice";
+
+/** A cloud file keeps only its viewport on this device: its nodes are the LiveWorker's. */
+const keepViewport: Kept = ({ viewport: { x, y, zoom } }) => ({ x, y, zoom });
+
+/** The viewport this device last had on the file: undefined while it loads, null when there is none. */
+function useSavedViewport(storage: Storage): Viewport | null | undefined {
+  const [viewport, setViewport] = useState<Viewport | null>();
+  useEffect(() => {
+    storage.load().then(
+      (json) => setViewport((json !== undefined && parseViewport(json)) || null),
+      (error: unknown) => {
+        console.error("[frame] couldn't read the saved viewport:", error);
+        setViewport(null);
+      },
+    );
+  }, [storage]);
+  return viewport;
+}
+
+/** The people on the file in their Alto names, fetched again when someone new shows up. */
+function useNames(worker: LiveWorker, users: readonly string[]): Readonly<Record<string, string>> {
+  const [names, setNames] = useState<Record<string, string>>({});
+  const unknown = users.filter((u) => !(u in names)).join(" ");
+  useEffect(() => {
+    if (!unknown) return;
+    worker.profiles().then(
+      (profiles) => setNames((was) => ({ ...was, ...Object.fromEntries(unknown.split(" ").map((u) => [u, profiles.find((p) => p.id === u)?.name ?? "Someone"])) })),
+      (error: unknown) => console.error("[frame] couldn't read who is on the file:", error),
+    );
+  }, [worker, unknown]);
+  return names;
+}
+
+/** The file's presence and this person's user id, read by the layer only, so a cursor moving redraws nothing else. */
+const PresenceContext = createContext<{ presence: Readonly<Record<string, Presence>>; me: string | undefined }>({ presence: {}, me: undefined });
+
+function PresenceLayer({ worker, onCursor }: { worker: LiveWorker; onCursor: (cursor: Vec | null) => void }) {
+  const { presence, me } = useContext(PresenceContext);
+  // Entries carry the server's clock, so this page times them by when it saw each one change.
+  const [seen, setSeen] = useState<Seen>(new Map());
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => setSeen((was) => track(was, presence, Date.now())), [presence]);
+  useEffect(() => {
+    const tick = setInterval(() => setNow(Date.now()), STALE_MS / 6);
+    return () => clearInterval(tick);
+  }, []);
+  const shown = peers(presence, seen, me, now);
+  const names = useNames(
+    worker,
+    shown.map((p) => p.user),
+  );
+  return <Peers peers={shown} names={names} onCursor={onCursor} />;
+}
+
+type Connection = ReturnType<typeof useStatewire<State | undefined, Commands>>["connection"];
+
+/** The file's connection, read by the notice only, like PresenceContext. */
+const ConnectionContext = createContext<Connection | undefined>(undefined);
+
+/** The connection while it is down: a writer's changes then wait in this tab. */
+function Down() {
+  const connection = useContext(ConnectionContext);
+  const readOnly = useEditorState((s) => s.readOnly);
+  return connection?.degraded ? <Offline connection={connection} unsaved={!readOnly} className={pill} /> : null;
+}
+
+export function SharedFile({ worker, viewport, kept }: { worker: LiveWorker; viewport: Storage; kept?: KeptDesign }) {
+  const [transport] = useState(() => cloudTransport<State, Commands>(worker));
+  const { state, getState, commands, invoke, outbox, connection } = useStatewire<State | undefined, Commands>({ transport, optimistic });
+  const saved = useSavedViewport(viewport);
+
+  const sendMove = useMoveSend({ invoke, outbox, connection });
+  // This device's design goes into the file (move.ts); the copy here goes once all of it is in.
+  const moved = useMoveIn(
+    state !== undefined && !!kept,
+    () => [moveOf(kept!, worker.id, () => getState()!.nodes, (ops) => sendMove("apply", ops), ({ x, y, zoom }) => viewport.save(JSON.stringify({ x, y, zoom })))],
+    MOVE_WORDS,
+  );
+  const [editor, setEditor] = useState<Editor>();
+  const [me, setMe] = useState<string>();
+  const [writer, setWriter] = useState<boolean>();
+
+  // A viewer's editor makes no changes and says why (the file would refuse them all).
+  useEffect(() => {
+    if (editor && writer !== undefined) editor.set({ readOnly: !writer, notice: writer ? null : VIEW_ONLY });
+  }, [editor, writer]);
+
+  // Changes on their way to the file: only this page has them.
+  const unsent = useRef(0);
+  useEffect(() => alto.onRestart(() => (unsent.current ? false : typing() ? undefined : true)), []);
+  const isReady = state !== undefined && saved !== undefined;
+  useEffect(() => {
+    if (!isReady || editor) return;
+    const send = (ops: readonly Op[]) => {
+      unsent.current++;
+      return commands
+        .apply([...ops])
+        .then(({ kept, gone = [] }) => {
+          if (kept?.length) made.set({ notice: kept.some((id) => getState()?.nodes[id]?.type === "text") ? "Someone has written in that since, so it stays." : "Someone has put something in that since, so it stays." });
+          return { gone };
+        })
+        .catch((error: unknown) => {
+          console.error("[frame] the file refused a change:", error);
+          made.refused(errorText(error));
+          return undefined;
+        })
+        .finally(() => unsent.current--);
+    };
+    const made = new Editor({ ...emptyDoc(), nodes: state.nodes, viewport: saved ?? emptyDoc().viewport }, send);
+    setEditor(made);
+  }, [isReady, editor, state, saved, commands, getState]);
+
+  useEffect(() => {
+    if (state) editor?.receive(state.nodes);
+  }, [editor, state]);
+
+  // Presence: the newest cursor and selection, and a beat every HEARTBEAT_MS so the others keep showing this person. A
+  // beat with nothing changed since the last send says only that: this person's other window, where they last did
+  // something, keeps its cursor and selection for the others.
+  const mine = useRef<{ cursor: Vec | null; selection: string[] }>({ cursor: null, selection: [] });
+  const tell = useMemo(() => {
+    let changed = true;
+    const send = newest(
+      (p: { cursor: Vec | null; selection: string[] }) => {
+        const beat = !changed;
+        changed = false;
+        return commands.presence({ ...p, beat }).then(
+          ({ user, writer }) => {
+            setMe(user);
+            setWriter(writer);
+          },
+          (error: unknown) => console.error("[frame] presence failed:", error),
+        );
+      },
+      PRESENCE_MS,
+    );
+    return (beat?: "beat") => {
+      // Only shown inside another page (a card in Library): nobody is at it.
+      if (shownInside()) return;
+      if (!beat) changed = true;
+      send({ ...mine.current });
+    };
+  }, [commands]);
+  useEffect(() => {
+    if (!editor) return;
+    // Nothing changes there.
+    if (shownInside()) return setWriter(false);
+    mine.current.selection = editor.getState().selection;
+    tell();
+    const unsubscribe = editor.subscribe(() => {
+      if (editor.getState().selection === mine.current.selection) return;
+      mine.current.selection = editor.getState().selection;
+      tell();
+    });
+    const heartbeat = setInterval(() => tell("beat"), HEARTBEAT_MS);
+    return () => {
+      unsubscribe();
+      clearInterval(heartbeat);
+    };
+  }, [editor, tell]);
+
+  // One element for the whole editor: new presence reaches PresenceLayer through the context and redraws only it.
+  const workspace = useMemo(() => {
+    if (!editor) return undefined;
+    const onCursor = (cursor: Vec | null) => {
+      mine.current.cursor = cursor;
+      tell();
+    };
+    return <Workspace editor={editor} storage={viewport} kept={keepViewport} layer={<PresenceLayer worker={worker} onCursor={onCursor} />} notices={<Down />} />;
+  }, [editor, viewport, worker, tell]);
+  const presence = useMemo(() => ({ presence: state?.presence ?? {}, me }), [state?.presence, me]);
+  if (!workspace) {
+    return (
+      <Opening>
+        <Waiting connection={connection} worker={worker} loading="Opening the design…" failed="The design didn't open." />
+      </Opening>
+    );
+  }
+  return (
+    <ConnectionContext.Provider value={connection}>
+      <PresenceContext.Provider value={presence}>{workspace}</PresenceContext.Provider>
+      <MoveNotes moved={moved} />
+    </ConnectionContext.Provider>
+  );
+}

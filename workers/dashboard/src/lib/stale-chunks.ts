@@ -1,121 +1,148 @@
-// A page loaded before a deploy can ask for a lazy chunk by a hash the new deploy no longer has. The deploy keeps old
-// chunks for a day (scripts/deploy-dashboard.mjs), so this is rare. When a chunk fails to load, the shell asks for it
-// once more: gone (404) means a newer appOS is live, and the page reloads onto it, the URL holding the person's place.
-// An error that names no chunk (WebKit's) asks the page instead: another build there means the same. Then the page
-// reloads; or, while an app is open (its unsaved work is the app's, not the shell's), a notice
-// offers the reload. A chunk that answers is a real error, filed as one; a request that fails is the network, and
-// nothing is filed or reloaded. A reload done in the last 10 minutes refuses another, so it can't loop.
+// A lazy import that failed every try (chunk-retry.ts). Each says which kind it is. Someone waits for it: LazyPart
+// (components/error-boundary.tsx) for a part of the page, waited() for what a click or an app loads, and the person is
+// offered a reload; or its caller shows the error where the person looks. Nobody waits for it: background(), or a catch
+// of its own, and it fails without a word. One that nobody caught is a caller that was missed, and is filed.
+// The page never reloads by itself here: someone may be typing or drawing in it. (A page that never drew loads itself
+// again: entry-retry.ts.)
+import { filesOf, isStaleChunk, onChunkFailed } from "./chunk-retry";
 
-const KEY = "appos:stale-chunk-reload";
-const WINDOW_MS = 10 * 60_000;
+/** What a person reads when a part of Alto they asked for didn't load. */
+export const CHUNK_FAILED = "Part of Alto didn't load. Reload to try again.";
+
+/** And when its file is gone, which no reload of the part can bring back. */
+export const CHUNK_GONE = "This tab runs an older version of Alto, and this part of it is gone.";
+export const OPEN_CURRENT = "Open the current version";
+/** The same page in a new tab, which is the current version: what is open in this one stays. */
+export const openCurrent = () => void window.open(location.href, "_blank", "noopener");
+
+/** What is shown now, by its key: each notice once, however often it is asked for, with the words and the button it was asked for with last. */
+const shown = new Map<string, { says: (words: string, action: { label: string; run: () => void }) => void; away: () => void }>();
+/** Takes the notice with this key away, if it is there: what it says is no longer so. */
+export const noticeAway = (key: string): void => shown.get(key)?.away();
+let stack: HTMLElement | undefined;
 
 /**
- * A failed dynamic import or module preload, in Chromium's, WebKit's or Firefox's words, or Vite's; or WebKit's for a
- * chunk answered with a page (a deploy from before the dashboard Worker answered 404).
+ * A notice of the shell's own at the bottom of the page: `words` and a button (Reload, unless `action` says another),
+ * until it is pressed; or, where it can be `dismissed`, Dismiss, which does nothing else. Several stand above each other. Styled only here, inline: it also shows when the stylesheet
+ * didn't load (shell-styles.ts). It looks like the shell's other notices. `key`: what it is about, where its words alone don't say.
  */
-export function isStaleChunk(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
-  return /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Unable to preload CSS|'text\/html' is not a valid JavaScript MIME type/i.test(
-    message,
-  );
-}
-
-let report: (message: string) => void = () => {};
-let noticed = false;
-
-/** Reloads unless the page reloaded for this in the last 10 minutes; true if it does. */
-function reloadOnce(): boolean {
-  try {
-    const last = Number(sessionStorage.getItem(KEY));
-    if (last && Date.now() - last < WINDOW_MS) return false;
-    sessionStorage.setItem(KEY, String(Date.now()));
-  } catch {
-    return false;
+export function notice(words = CHUNK_FAILED, action = { label: "Reload", run: () => location.reload() }, dismissed = false, key = words) {
+  const there = shown.get(key);
+  if (there) return there.says(words, action);
+  if (!stack?.isConnected) {
+    stack = document.createElement("div");
+    stack.style.cssText =
+      "position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:50;" +
+      "display:flex;flex-direction:column;align-items:center;gap:8px;width:max-content;max-width:calc(100vw - 32px)";
+    document.body.append(stack);
   }
-  location.reload();
-  return true;
-}
-
-/**
- * Reloads, or with an app open (its unsaved work is the app's) or a reload just done, shows the notice instead; true
- * if it reloads.
- */
-export function reloadOrNotice(): boolean {
-  if (!document.querySelector("iframe.app-frame") && reloadOnce()) return true;
-  showNotice();
-  return false;
-}
-
-/**
- * "appOS updated." with a Reload button, once, at the bottom of the page. Styled only here, inline: it also shows when
- * styles.css didn't load (shell-styles.ts). It looks like the shell's other notices (styles.css .ai-limit-notice).
- */
-function showNotice() {
-  if (noticed) return;
-  noticed = true;
   const box = document.createElement("div");
   box.style.cssText =
-    "position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:50;" +
-    "display:flex;align-items:center;gap:8px;width:max-content;max-width:calc(100vw - 32px);padding:8px 8px 8px 14px;" +
+    "display:flex;align-items:center;gap:8px;padding:8px 8px 8px 14px;" +
     "border:1px solid var(--border, GrayText);border-radius:10px;background:var(--bg, Canvas);color:var(--fg, CanvasText);" +
     "font:13px -apple-system, system-ui, sans-serif;box-shadow:0 4px 16px rgb(0 0 0 / 0.12)";
   box.setAttribute("role", "status");
   const text = document.createElement("span");
-  text.textContent = "appOS updated. Reload to get the new version.";
   const button = document.createElement("button");
   button.type = "button";
-  button.textContent = "Reload";
-  button.onclick = () => location.reload();
-  box.append(text, button);
-  document.body.append(box);
-}
-
-/** The build this page runs (the deployed commit in index.html, vite.config.ts), or "dev". */
-const BUILD_META = /<meta name="appos-build" content="([^"]*)"/;
-const thisBuild = () => document.querySelector<HTMLMetaElement>('meta[name="appos-build"]')?.content || "dev";
-
-/**
- * Whether the chunk an error names (a URL, or Vite's path) is gone from this origin: true, false (it answers), or
- * undefined (no answer). An error that names none: whether the page now serves another build.
- */
-async function chunkGone(error: unknown): Promise<boolean | undefined> {
-  const message = error instanceof Error ? error.message : String(error);
-  const named = /(?:https?:\/\/[^\s'"]+?|\/assets\/[^\s'"]+?)\.(?:js|css)\b/.exec(message)?.[0];
-  try {
-    if (!named) {
-      const page = await fetch("/", { cache: "no-store" });
-      if (!page.ok) return undefined;
-      const live = BUILD_META.exec(await page.text())?.[1];
-      return live === undefined ? undefined : live !== thisBuild();
-    }
-    const url = new URL(named, location.href);
-    if (url.origin !== location.origin) return undefined;
-    const res = await fetch(url, { method: "HEAD", cache: "no-store" });
-    if (res.status === 404) return true;
-    return res.ok ? false : undefined;
-  } catch {
-    return undefined;
+  const away = () => {
+    box.remove();
+    shown.delete(key);
+  };
+  const says = (words: string, { label, run }: typeof action) => {
+    text.textContent = words;
+    button.textContent = label;
+    button.onclick = () => (away(), run());
+  };
+  says(words, action);
+  shown.set(key, { says, away });
+  box.append(text);
+  if (dismissed) {
+    const dismiss = document.createElement("button");
+    dismiss.type = "button";
+    dismiss.style.cssText = "border-color:transparent;background:none;color:inherit;font-weight:inherit";
+    dismiss.textContent = "Dismiss";
+    dismiss.onclick = away;
+    box.append(dismiss);
   }
+  box.append(button);
+  stack.append(box);
+}
+
+/** Tells the person that something they asked for didn't load, and what helps. */
+export async function offerCurrent(error: unknown): Promise<void> {
+  if (await chunkGone(error)) notice(CHUNK_GONE, { label: OPEN_CURRENT, run: openCurrent });
+  else notice();
+}
+
+/** The failures waited() told the person of. */
+const said = new WeakSet<object>();
+
+/** An import a person waits for, or work that makes one, where nothing else tells them it failed. */
+export function waited<T>(load: Promise<T>): Promise<T> {
+  load.catch((error: unknown) => {
+    if (!isStaleChunk(error)) return;
+    if (error instanceof Error) said.add(error);
+    void offerCurrent(error);
+  });
+  return load;
+}
+
+/** Work of the shell's own that makes an import: one that doesn't load ends it, and it is done again another time. */
+export function background(work: Promise<unknown>): Promise<void> {
+  return work.then(
+    () => {},
+    (error: unknown) => {
+      if (!isStaleChunk(error)) throw error;
+    },
+  );
 }
 
 /**
- * Takes a chunk that failed to load: true when `error` is one (the caller then neither shows nor files it as its own);
- * what follows is decided once the chunk is asked for again.
+ * The address of a file a failed lazy import needed that is gone from this site (404), false (all of them answer), or
+ * undefined (no answer, or no file known). Built files stay 30 days after a deploy replaced them (scripts/built-files.mjs), so
+ * gone means a tab open longer than that, or a file taken away.
  */
-export function handleStaleChunk(error: unknown): boolean {
-  if (!isStaleChunk(error)) return false;
-  void chunkGone(error).then((gone) => {
-    if (gone === undefined) return;
-    if (!gone) return report(error instanceof Error ? `${error.name}: ${error.message}` : String(error));
-    reloadOrNotice();
-  });
-  return true;
+async function askGone(error: unknown): Promise<string | false | undefined> {
+  const named = /(?:https?:\/\/[^\s'"]+?|\/(?:explore\/)?assets\/[^\s'"]+?)\.(?:js|css)\b/.exec(error instanceof Error ? error.message : String(error))?.[0];
+  const urls = [...new Set([...(named ? [named] : []), ...filesOf(error)].map((file) => new URL(file, location.href).href))].filter((url) => new URL(url).origin === location.origin);
+  if (!urls.length) return undefined;
+  const found = await Promise.all(
+    urls.map((url) =>
+      fetch(url, { method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(5000) }).then(
+        (res) => (res.status === 404 ? url : res.ok ? false : undefined),
+        () => undefined,
+      ),
+    ),
+  );
+  return found.find((gone) => gone) || (found.includes(undefined) ? undefined : false);
 }
 
-/** A dynamic import's rejection that nothing caught; `fileError` files a chunk that is there but failed anyway. */
-export function watchStaleChunks(fileError: (message: string) => void): void {
-  report = fileError;
+const asked = new WeakMap<object, ReturnType<typeof askGone>>();
+/** askGone, once for each failure. */
+export function chunkGone(error: unknown): ReturnType<typeof askGone> {
+  if (!(error instanceof Error)) return askGone(error);
+  let answer = asked.get(error);
+  if (!answer) asked.set(error, (answer = askGone(error)));
+  return answer;
+}
+
+/** The built file a failed import names, for a report: its name alone, never the error's own words. */
+const fileOf = (error: unknown) => /\/assets\/([\w.-]+\.(?:js|css))\b/.exec([error instanceof Error ? error.message : String(error), ...filesOf(error)].join(" "))?.[1] ?? "a file the browser doesn't name";
+
+/**
+ * Files a lazy import that failed every try though its file is there ("chunk"), one whose file is gone ("chunk-gone"),
+ * and any whose failure nobody caught. One without an answer is the network's, and isn't filed.
+ */
+export function watchStaleChunks(fileError: (code: "chunk" | "chunk-gone", message: string) => void): void {
+  onChunkFailed(async (error) => {
+    const gone = await chunkGone(error);
+    if (gone) fileError("chunk-gone", `A built file is gone: ${fileOf(gone)}`);
+    if (gone === false) fileError("chunk", `A lazy import failed though its file is there: ${fileOf(error)}`);
+  });
   window.addEventListener("unhandledrejection", (e) => {
-    if (handleStaleChunk(e.reason)) e.preventDefault();
+    if (!isStaleChunk(e.reason)) return;
+    e.preventDefault();
+    if (!said.has(e.reason)) fileError("chunk", `A lazy import failed and its caller neither says so nor marks it background: ${fileOf(e.reason)}`);
   });
 }

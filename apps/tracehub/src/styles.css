@@ -1,4 +1,4 @@
-/* The look is appOS's (packages/appos-ui): nomOS's and the Board's tokens, type and components. */
-@import "appos-ui/styles.css";
-/* atif-ui: a trace's sessions (main.tsx). */
-@import "atif-ui/styles.css";
+/* The look is Alto's (packages/ui): nomOS's and the Board's tokens, type and components. */
+@import "alto-ui/styles.css";
+/* @assistant-ui/trajectory's transcript, a trace's sessions (main.tsx): Tailwind classes in its build. */
+@source "../../../node_modules/@assistant-ui/trajectory/dist";

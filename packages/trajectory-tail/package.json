@@ -1,0 +1,28 @@
+{
+  "name": "trajectory-tail",
+  "private": true,
+  "version": "0.0.1",
+  "description": "A coding agent's live session as a transcript: a tailer sends its log's new bytes, a local host folds them into a trajectory (@assistant-ui/trajectory's LogFold: Claude Code's, Antigravity's and Codex's), converts each step to the transcript tree and streams it over Statewire as statepatch, and a page draws it.",
+  "type": "module",
+  "bin": {
+    "trajectory-tail": "./src/cli.ts"
+  },
+  "scripts": {
+    "viewer:build": "vite build -c viewer/vite.config.ts"
+  },
+  "dependencies": {
+    "@assistant-ui/tap": "0.9.29",
+    "@assistant-ui/trajectory": "0.1.4",
+    "alto-ui": "workspace:*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "statewire": "0.38.4",
+    "unist-util-statepatch": "0.1.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@vitejs/plugin-react": "6.3.1",
+    "tailwindcss": "4.3.5",
+    "vite": "8.4.5"
+  }
+}

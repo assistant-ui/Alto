@@ -1,0 +1,101 @@
+// A command that takes something away names what the person saw of it: it can arrive long after it was pressed (the
+// connection stopped meanwhile), when somebody else has changed the thing, or added to it. What nobody saw stays. A
+// page from before this names nothing, and it goes as it is. An agent reads, thinks, and changes what may be another thing
+// by then: its tools take the `rev` it read of whatever has words to lose, and refuse without it (mayGo).
+//
+// The page reads `saw` as it sends, from getState(), with its own changes that are still on their way: it foresees every
+// command that changes the thing (`optimistic`), with the function the backend has for it. Without that, what the person
+// did a moment ago counts as somebody else's. And once a command is foreseen, the ones pressed after it name what they
+// saw as well: when the backend refuses it, they were meant for a thing that isn't there.
+//
+// What a page sent itself and got no answer for counts as seen: it may have arrived, and the page can't name what it made.
+// The backend finds that by the id the press carried (once-host's made).
+//
+// A command whose `saw` only the backend can say (the stamp of a picture that is on its way) waits for that answer. Where
+// the one before it wasn't carried out, it goes on with what the page showed at the press. It isn't sent when the one
+// before was refused as "changed", or when it may still be carried out, or was, and nobody knows.
+
+/**
+ * Whether a thing may go for somebody who saw it as `saw`: its text, its revision, how much was in it. `now` is the same
+ * of the thing as it is. If not, the backend refuses with code "changed" and says in a sentence that it stays.
+ */
+export const asSeen = (now: string | number, saw: unknown): boolean => typeof saw !== typeof now || now === saw;
+
+/** Of things that are there each for itself (a board's strokes), the ones that may go for somebody who saw those with the ids `saw`. */
+export function thoseSeen<T extends { id: string | number }>(all: readonly T[], saw: unknown): T[] {
+  if (!Array.isArray(saw)) return [...all];
+  const ids = new Set(saw);
+  return all.filter(({ id }) => ids.has(id));
+}
+
+/** What is left of them then: for the backend, and for the page, which shows it at once. */
+export function leftOf<T extends { id: string | number }>(all: readonly T[], saw: unknown): T[] {
+  const gone = new Set(thoseSeen(all, saw));
+  return all.filter((one) => !gone.has(one));
+}
+
+/** A short mark of a value: 53 bits, enough to tell one text from its next version (cyrb53). */
+export function markOf(what: unknown): string {
+  const text = JSON.stringify(what) ?? "";
+  let a = 0xdeadbeef;
+  let b = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 2654435761);
+    b = Math.imul(b ^ c, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+}
+
+/**
+ * Whether an agent's change of a thing may go: nothing can be lost there (no `text`, nor `more` than that), or `rev` is the
+ * one it has, so it was read as it is. Or its words are there already: its own call, sent again after its answer was lost.
+ * `kept`: those words as the app would keep them, not as they were sent (it may trim them).
+ */
+export const mayGo = (there: { text: string; rev: string; more?: boolean }, rev: unknown, kept?: string): boolean => (!there.text && !there.more) || there.text === kept || there.rev === rev;
+
+// A rev is a receipt for having read: it goes out only with all that it covers, in what a tool reads, in the answer to a
+// change and in a refusal. An agent that has it may replace or delete the thing, whatever it was shown.
+
+/** One thing an agent's call would have changed unread. */
+export type Unread = {
+  what: string;
+  /** The rev the call named for it. */
+  named: unknown;
+  /** The one it has now: only where `text` is all that this covers. Left out, the agent is told to read. */
+  now?: string | number;
+  /** What the app calls it. */
+  by?: "rev" | "version";
+  /** What there is now, whole: here it is shown, or left out, but never cut. */
+  text: string;
+  /** Somebody has deleted it since: the call would bring it back. */
+  gone?: boolean;
+  /** Why, where the app knows more of it. */
+  why?: string;
+};
+/** The most characters of words one refusal shows, and the most things it shows with theirs. */
+export const SHOWN = 8000;
+const FEW = 5;
+/**
+ * Why an agent's call was refused: none of it is done. With what is there now, so it can go on without another read. Its
+ * new rev goes only with all of its words: with that alone, or with half of them, the same call sent again would write over
+ * what the agent never saw. The rest it is told to read.
+ */
+export function notDone(...all: readonly Unread[]): string {
+  let room = SHOWN;
+  const said = all.slice(0, FEW).map((one) => {
+    const { what, named, now, by = "rev", text, gone } = one;
+    if (gone) return `${what} isn't there any more: somebody has deleted it since you read it. If it is still wanted, put it there as a new one, without a ${by}.`;
+    const why = one.why ?? (named === undefined ? `${what} may have changed since you read it, and this call has no ${by}.` : `${what} isn't as you read it: somebody has changed it since.`);
+    if (!text) return `${why} Read it again first.`;
+    if (text.length > room) return `${why} Read it again first: it is too long to show here.`;
+    room -= text.length;
+    return now === undefined ? `${why} Read it again first. It says now:\n\n${text}` : `${why} It has ${by} ${now} now, and says:\n\n${text}`;
+  });
+  const rest = all.slice(FEW, FEW + 50).map((one) => one.what);
+  const uncounted = all.length - said.length - rest.length;
+  if (rest.length) said.push(`The same goes for ${rest.join(", ")}${uncounted ? ` and ${uncounted} more` : ""}: read them again first.`);
+  return `Nothing was done. ${said.join("\n\n")}`;
+}

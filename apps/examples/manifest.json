@@ -1,0 +1,6 @@
+{
+  "name": "Alto examples",
+  "start_url": "/",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "alto": { "apis": ["ai"] }
+}

@@ -1,0 +1,21 @@
+// <name>.alto.town: the pages of what people published, their apps' DID documents and feeds. alto.town: a redirect.
+// Deployed by hand: pnpm town:deploy, after the cloud, whose TownEntry it reads. Its DNS records are in alto.town.zone.
+{
+  "name": "alto-town",
+  "main": "worker.ts",
+  "compatibility_date": "2026-12-01",
+  "account_id": "5c52327048f352f85fb041947c406ab4",
+  "workers_dev": false,
+  "preview_urls": false,
+  // Custom domains: Cloudflare keeps their DNS records and certificates.
+  "routes": [
+    { "pattern": "alto.town", "custom_domain": true },
+    { "pattern": "www.alto.town", "custom_domain": true },
+    { "pattern": "*.alto.town/*", "zone_name": "alto.town" }
+  ],
+  // The one thing it can reach: what is public already (workers/cloud/town.ts). No secret, no store, no sign-in.
+  "services": [{ "binding": "TOWN", "service": "appos-cloud", "entrypoint": "TownEntry" }],
+  // Reads that miss the cache, per client address.
+  "ratelimits": [{ "name": "READ_LIMIT", "namespace_id": "4170204", "simple": { "limit": 300, "period": 60 } }],
+  "observability": { "enabled": true }
+}

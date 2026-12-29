@@ -1,9 +1,9 @@
 // A commit's changed file as its open box shows it (main.tsx's FileDiff): its two texts read and diffed, or a sentence
 // saying why they aren't.
-import { CloudError } from "@assistant-ui/appos";
-import { lineDiff, type DiffLine } from "appos-ui/diff";
-import { asText } from "./content";
-import { isSubmodule, type FileChange } from "./git";
+import { CloudError } from "@alto-os/sdk";
+import { lineDiff, type DiffLine } from "alto-ui/diff";
+import { asText } from "../shared/content";
+import { isSubmodule, type FileChange } from "../shared/git";
 
 /**
  * A file's change in a commit: its lines (lineDiff), or why it shows none. `read` fetches a blob. A file changesIn

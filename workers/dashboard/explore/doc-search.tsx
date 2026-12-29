@@ -1,0 +1,125 @@
+// Local search across titles, headings and the text under each heading. Keep the best passage per page.
+import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type Ref } from "react";
+import { commitFirst, composing, escapes } from "alto-ui/keys";
+import { destination, openSearch, results } from "./doc-matches";
+import { docIcon, plainPress } from "./doc-list";
+import { Button, Icon, IconButton, Kbd, SearchField } from "./ds";
+
+type Match = ReturnType<typeof results>[number];
+
+/** Split by a pattern in one group, every second piece is a match. */
+const highlight = (text: string, mark?: RegExp) => (mark ? text.split(new RegExp(`(${mark.source})`, mark.flags)).map((piece, i) => (i % 2 ? <mark key={i}>{piece}</mark> : piece)) : text);
+
+/** `open`: opens it from elsewhere on the page. */
+export function DocSearch({ go, open }: { go: (path: string) => void; open?: Ref<() => void> }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const list = useId();
+  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState<Match>();
+  const [index, setIndex] = useState<Awaited<ReturnType<typeof openSearch>>>();
+  const items = useMemo(() => results(query, index), [query, index]);
+  // The full text can change the order after someone has already used the arrow keys.
+  const active = Math.max(0, items.findIndex((item) => item.doc === selected?.doc));
+  function clearQuery() {
+    setQuery("");
+    setSelected(undefined);
+    dialog.current?.querySelector("input")?.focus();
+  }
+  function search() {
+    setIndex((current) => current?.partial ? undefined : current);
+    void openSearch().then(setIndex);
+  }
+  function show() {
+    search();
+    dialog.current?.showModal();
+    clearQuery();
+  }
+  useImperativeHandle(open, () => show);
+  function choose(item: Match) {
+    dialog.current?.close();
+    go(destination(item));
+  }
+  function key(e: ReactKeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Escape" && !escapes(e)) e.preventDefault();
+    if (composing(e) || (e.key === "Enter" && commitFirst(e))) return;
+    if (escapes(e)) {
+      e.preventDefault();
+      e.stopPropagation();
+      dialog.current?.close();
+      return;
+    }
+    if (!items.length) return;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      choose(items[active]);
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const next = (active + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+      setSelected(items[next]);
+      document.getElementById(list + next)?.scrollIntoView({ block: "nearest" });
+    }
+  }
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || composing(event)) return;
+      // In the shell, Cmd/Ctrl+K belongs to Alto. The standalone docs use it for their own search.
+      const inShell = dialog.current?.closest(".explore-page");
+      const modified = event.metaKey || event.ctrlKey;
+      if (modified ? inShell || event.key.toLowerCase() !== "k" : event.key !== "/") return;
+      if ((event.target as Element)?.closest?.("input, textarea, select, [contenteditable], [role=dialog], dialog")) return;
+      if (!dialog.current?.parentElement?.getClientRects().length || document.querySelector("dialog[open], [aria-modal=true]")) return;
+      event.preventDefault();
+      show();
+    };
+    document.addEventListener("keydown", shortcut);
+    return () => document.removeEventListener("keydown", shortcut);
+  }, []);
+
+  return (
+    <>
+      <button className="ex-find-docs" type="button" onClick={show} aria-haspopup="dialog" aria-keyshortcuts="/">
+        <Icon name="search-01" size={17} />
+        <span>Search docs</span>
+        <Kbd>/</Kbd>
+      </button>
+      <dialog className="ex-doc-search" ref={dialog} aria-label="Search Alto docs" onClick={(e) => {
+        if (e.target === e.currentTarget) e.currentTarget.close();
+      }}>
+        <div>
+          <div className="ex-search-head">
+            <SearchField size="lg" placeholder="Search docs" type="text" maxLength={160} aria-label="Search docs" role="combobox" autoComplete="off" autoCapitalize="none"
+              aria-controls={list} aria-expanded aria-autocomplete="list" aria-activedescendant={items.length ? list + active : undefined}
+              value={query} onChange={(e) => { setQuery(e.target.value); setSelected(undefined); }} onKeyDown={key} />
+            {query && <IconButton icon="cancel-01" label="Clear search" onClick={clearQuery} />}
+            <Button variant="ghost" aria-label="Close search" onClick={() => dialog.current?.close()}>Close</Button>
+          </div>
+          <div className="ex-search-hint" role="status">
+            {!query.trim() ? "Quick links" : !index ? "Searching article text…" : index.partial ? (
+              <>
+                Some articles didn’t load.
+                <div className="ex-doc-retry">
+                  <Button size="sm" variant="outline" onClick={() => { search(); dialog.current?.querySelector("input")?.focus(); }}>Retry</Button>
+                  <a href="/docs" target="_blank" rel="noopener">Open docs in a new tab</a>
+                </div>
+              </>
+            ) : items.length ? "Search results" : "No results. Try a shorter search or a different word."}
+          </div>
+          <div role="listbox" aria-label="Search results" id={list} key={query}>
+            {items.map((item, i) => (
+              <a key={item.doc.slug} id={list + i} role="option" href={destination(item)} tabIndex={-1} aria-selected={active === i}
+                onMouseMove={() => setSelected(item)} onClick={(e) => { if (plainPress(e)) { e.preventDefault(); choose(item); } }}>
+                <Icon name={docIcon(item.doc)} size={19} />
+                <span>
+                  {highlight(item.heading?.title ?? item.doc.title, item.mark)}
+                  <small>{highlight(item.heading ? item.doc.title : item.doc.group, item.mark)}</small>
+                  {item.excerpt && <span className="ex-excerpt">{highlight(item.excerpt, item.mark)}</span>}
+                </span>
+                <Icon name="arrow-right-02" size={16} />
+              </a>
+            ))}
+          </div>
+        </div>
+      </dialog>
+    </>
+  );
+}

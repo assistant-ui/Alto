@@ -1,0 +1,2044 @@
+/* The look is the kit's (alto-ui/kit.css, .claude/skills/alto-app/design.md). Below is only Pages' own: the page of writing, which is the person's and has its own sizes, and what floats over it. */
+@import "alto-ui/kit.css";
+
+/* The glass look, for a person who turns it on in Settings (main.tsx says so on the document): what floats over the page
+   is see-through, with the page blurred under it. The kit's menus are so already (its --glass); with the look on they
+   are lighter still, and the bar's pills, the panels, dialogs, popovers and notices are of the same glass. A notice of
+   a problem keeps its own red ground. */
+:root[data-glass] {
+  --glass: color-mix(in srgb, var(--surface) 62%, transparent);
+  --glass-blur: blur(24px) saturate(1.6);
+}
+[data-glass] :is(.pill, .agent-dots.is-pill, .panel, .dialog, .confirm, .pop, .toast:not(.is-problem)) {
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+/* The kit's own hover ground is more specific than the rule above. */
+[data-glass] button.agent-dots.is-pill:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  background: var(--glass);
+}
+[data-glass] :is(.menu, .outline-names) {
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+
+/* One column on the ground, clear of the bar; what scrolls fades out under it. Under the last block there is room to press, and to keep the line being written off the window's edge. */
+.page {
+  height: 100%;
+  overflow-y: auto;
+  padding: 80px 16px 40vh;
+  cursor: text;
+  -webkit-mask-image: linear-gradient(transparent 16px, #000 60px);
+  mask-image: linear-gradient(transparent 16px, #000 60px);
+}
+/* With the glass look, what scrolls goes on under the bar, to show through it, and fades out only at the window's very edge. */
+[data-glass] .page {
+  -webkit-mask-image: linear-gradient(transparent 0, #000 10px);
+  mask-image: linear-gradient(transparent 0, #000 10px);
+}
+/* Beside the column there is room for a block's grip. */
+.sheet {
+  max-width: 800px;
+  margin: 0 auto;
+  padding: 0 40px;
+}
+
+/* The page's own pill: its icon, or the one every page starts with, and its title, cut short when long. */
+.page-name {
+  max-width: 280px;
+}
+/* In a bar with little room the name is cut short, then gone, and then the arrow: the icon is what stays. */
+.page-name > span:first-child {
+  flex: none;
+  font-size: 15px;
+  line-height: 18px;
+}
+@media (max-width: 340px) {
+  .page-name > svg:last-child {
+    display: none;
+  }
+}
+.page-name > svg:last-child {
+  margin: 0 -4px 0 -2px;
+  color: var(--ink-3);
+}
+
+/* The pin, the kit's LikeButton, as round as the bar's other buttons. */
+.pill > .like {
+  justify-content: center;
+  width: 28px;
+  padding: 0;
+}
+
+/* Ask Alto (alto-ui/ask-alto.css) steps aside for the panel at the page's right. How wide each side's is, is on the document (main.tsx). */
+@media (min-width: 721px) {
+  .page[data-panel] ~ :is(.chat, .chat-bubble) {
+    --chat-aside: calc(var(--side-width) + 8px);
+  }
+  /* While a panel's edge is dragged, what makes room for it keeps up, with no easing between. */
+  :root:has(.panel-size:active) :is(.page, .app-btn, .chat, .chat-bubble) {
+    transition: none;
+  }
+}
+
+/* The app's icon, a button of its own in the window's lower left corner, as the assistant's is in the right one
+   (alto-ui/ask-alto.css). It steps aside for the panel at the page's left. */
+.app-btn {
+  position: absolute;
+  bottom: 16px;
+  left: 16px;
+  z-index: 20;
+  justify-content: center;
+  width: 32px;
+  padding: 0;
+  transition: left 300ms var(--ease);
+}
+@media (min-width: 721px) {
+  .page[data-left] ~ .app-btn {
+    left: calc(var(--left-width) + 24px);
+  }
+  /* The panel at the right brings the assistant's button here too. The app's own panel has its Close. */
+  .page[data-left="about"][data-panel] ~ .app-btn {
+    display: none;
+  }
+}
+.app-btn > img {
+  width: 20px;
+  height: 20px;
+}
+/* The app's info, in its panel: the app at its head, then a part to each heading, with a hairline over it. A fact has
+   its name small over it; what the app may use, and what it offers agents, are rows of a name and a line about it. */
+.about {
+  display: grid;
+  gap: 20px;
+  container-type: inline-size;
+  user-select: text;
+  -webkit-user-select: text;
+}
+/* With the room a wide panel gives, a fact's name stands at its left, as Alto's App info has them. */
+@container (min-width: 380px) {
+  .about dl {
+    grid-template-columns: 112px minmax(0, 1fr);
+    gap: 8px 12px;
+  }
+  .about dd {
+    margin: 0;
+  }
+  .about dt {
+    font-size: 13px;
+    line-height: 20px;
+  }
+}
+.about p {
+  margin: 0;
+  color: var(--ink-2);
+}
+.about-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.about-head > img {
+  flex: none;
+  width: 48px;
+  height: 48px;
+}
+.about-head > div {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.about-head h3 {
+  margin: 0;
+  font: 500 16px/22px var(--font);
+}
+.about-head p {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 18px;
+}
+.about-head p > svg {
+  flex: none;
+  color: var(--blue);
+}
+.about > section {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+/* A part's name folds it: the whole line is the button, and its chevron turns down while the part is open, as the kit's
+   sidebar label does. */
+.about h4 {
+  margin: 0;
+  font: 500 13px/18px var(--font);
+}
+.about h4 > button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+}
+.about h4 > button > svg {
+  color: var(--ink-3);
+  transition: rotate 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.about h4 > [aria-expanded="true"] > svg {
+  rotate: 90deg;
+}
+.about-part {
+  display: grid;
+  gap: 10px;
+  padding-top: 10px;
+}
+/* The kit leaves room under a panel's last field for what opens from it. This one is read, and ends where its words do. */
+.panel-body:has(.about) {
+  padding-bottom: 16px;
+}
+.about dl {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+.about dt {
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 16px;
+}
+.about dd {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+.about dd:last-child {
+  margin-bottom: 0;
+}
+.about-yes {
+  color: var(--ink);
+}
+.about-code {
+  font: 400 12px/18px var(--mono);
+}
+.about-link {
+  color: var(--blue);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.about-link:is(:hover, :focus-visible) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.about ul {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.about li {
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+}
+.about li > small {
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 17px;
+}
+.about li > code {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--hover);
+  font: 400 12px/18px var(--mono);
+}
+/* The DID's document as it is at its address, in the letters of code, scrolling in its own box. */
+.about-json {
+  max-height: 180px;
+  margin: 0;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--hover);
+  font: 400 11px/16px var(--mono);
+  white-space: pre;
+}
+
+/* The page waits behind its own shape, which fades into it (the kit's SkeletonReveal): both fill the window. */
+.load,
+.load > .skeleton-reveal {
+  height: 100%;
+}
+.load > .skeleton-reveal {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.wait {
+  overflow: hidden;
+  cursor: default;
+}
+/* The skeleton is the page's own elements with bars for words, so each is where it will be: the icon's room and the
+   title's line as high as theirs, and a line of a block as high as a line of its words. */
+.wait-icon {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  margin: 0 0 4px -6px;
+}
+.wait-title {
+  display: flex;
+  align-items: center;
+  height: 40px;
+  margin-bottom: 8px;
+}
+.wait-title > .skeleton {
+  max-width: 100%;
+}
+.wait-line {
+  display: flex;
+  align-items: center;
+  height: 1lh;
+}
+/* What marks a row is quiet with it: a to-do's box and a quote's line in the bars' tone, no dots or numbers. */
+.wait .blk:is([data-kind="bullet"], [data-kind="number"])::before {
+  content: none;
+}
+.wait .blk[data-kind="todo"]::before {
+  background: var(--press);
+  box-shadow: none;
+}
+.wait .blk[data-kind="quote"] {
+  border-left-color: var(--press);
+}
+
+/* Over the title: the cover, a card as wide as the column; the icon; and the buttons that add either, which wait until
+   the pointer or the keyboard is there, and are always there for a finger. */
+.cover {
+  position: relative;
+  height: 180px;
+  margin-bottom: 16px;
+  overflow: hidden;
+  border-radius: 16px;
+}
+.cover > [aria-hidden] {
+  position: absolute;
+  inset: 0;
+}
+.cover > .pill {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+}
+.page-icon {
+  display: block;
+  width: 64px;
+  height: 64px;
+  margin: 0 0 4px -6px;
+  border-radius: 12px;
+  font-size: 48px;
+  line-height: 64px;
+  text-align: center;
+  transition: background-color 80ms ease-out;
+}
+/* A glyph for an icon is drawn in the page's ink, in the middle of where an emoji would stand. */
+.page-icon > span:has(> svg) {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--ink);
+}
+/* And under the pointer its lighter lines are blue, as they are where it is picked (icon-picker.css). */
+.page-icon svg :is([opacity], [data-accent]) {
+  transition:
+    stroke 120ms ease-out,
+    opacity 120ms ease-out;
+}
+button.page-icon:is(:hover, :focus-visible, [data-open]) svg :is([opacity], [data-accent]) {
+  stroke: var(--blue);
+  opacity: 1;
+}
+button.page-icon:is(:hover, :focus-visible, [data-open]) {
+  background: var(--hover);
+}
+.adds {
+  display: flex;
+  gap: 2px;
+  height: 28px;
+  margin: 0 0 4px -10px;
+}
+.adds > .tb {
+  color: var(--ink-3);
+}
+.adds,
+.cover > .pill {
+  opacity: 0;
+  transition: opacity 80ms ease-out;
+}
+.head:is(:hover, :focus-within) .adds,
+.sheet:has(> .title:focus) .adds,
+.adds:has([data-open]),
+.cover:is(:hover, :focus-within) > .pill,
+.cover > .pill:has([data-open]) {
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  .adds,
+  .cover > .pill {
+    opacity: 1;
+  }
+}
+/* Each of the three is in a fold, which cuts off what reaches past it: the folds reach as far as their buttons do. */
+.head > .fold {
+  margin-inline: -12px;
+}
+.head > .fold > div {
+  padding-inline: 12px;
+}
+/* What says a page is a skill, under its title: its mark, the name agents call it by, and what it does and when to use it. */
+.skill {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  margin: 4px 0 14px;
+  /* Room for the button that takes it away. */
+  padding-right: 28px;
+}
+.skill > p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+}
+.skill code {
+  overflow: hidden;
+  color: var(--ink-3);
+  font: 400 12px/20px var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.skill > textarea {
+  width: 100%;
+  field-sizing: content;
+  resize: none;
+  color: var(--ink-2);
+  font: 400 14px/22px var(--font);
+}
+.skill > textarea::placeholder {
+  color: var(--ink-4);
+}
+.tag > svg {
+  flex: none;
+  margin-right: 4px;
+}
+/* A page's details, under its title where it shows them: who made it and when on one quiet line, after Base's
+   byline (a small face, the name, then the time, quieter), and under it its tags, each a pill after Base's Badge. What
+   changes them stays out of the way until the pointer or the keyboard is on the details: a tag's cross, the field
+   that adds a tag (always there while the page has none), and the button that hides the details. */
+.details {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  margin: 4px 0 14px;
+  /* Room for the button that hides them. */
+  padding-right: 28px;
+  color: var(--ink-3);
+  font: 400 13px/20px var(--font);
+}
+.byline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+}
+.byline-who {
+  overflow: hidden;
+  color: var(--ink-2);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.byline > time {
+  flex: none;
+}
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.tags:empty {
+  display: none;
+}
+.tag {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  max-width: 100%;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--track);
+  color: var(--ink-2);
+  font: 500 12px/16px var(--font);
+}
+.tag > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The cross lies over the end of the tag's name, which fades out under it. */
+.tag > button {
+  position: absolute;
+  inset: 0 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  border-radius: 999px;
+  color: var(--ink-3);
+  opacity: 0;
+  transition: opacity 80ms ease-out;
+}
+.tag > button:is(:hover, :focus-visible) {
+  color: var(--ink);
+}
+.tag:is(:hover, :focus-within) > button {
+  opacity: 1;
+}
+@media (hover: hover) {
+  .tag:has(> button):is(:hover, :focus-within) > span {
+    -webkit-mask-image: linear-gradient(to left, transparent 12px, #000 20px);
+    mask-image: linear-gradient(to left, transparent 12px, #000 20px);
+  }
+}
+.tag-add {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  gap: 3px;
+  min-width: 88px;
+  height: 20px;
+  color: var(--ink-3);
+  font: 500 12px/16px var(--font);
+  cursor: text;
+  transition: opacity 80ms ease-out;
+}
+.tag-add > input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+}
+.tag-add > input::placeholder {
+  color: var(--ink-3);
+}
+.tag ~ .tag-add {
+  opacity: 0;
+}
+.details:is(:hover, :focus-within) .tag-add {
+  opacity: 1;
+}
+.details-hide {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  color: var(--ink-3);
+  opacity: 0;
+  transition: opacity 80ms ease-out;
+}
+:is(.details, .skill):is(:hover, :focus-within) > .details-hide {
+  opacity: 1;
+}
+/* Where nothing is under a pointer, they are always there, and a tag keeps room for its cross. */
+@media (pointer: coarse) {
+  .details-hide,
+  .tag ~ .tag-add,
+  .tag > button {
+    opacity: 1;
+  }
+  .tag:has(> button) {
+    padding-right: 22px;
+  }
+}
+/* Over a subpage's title: the pages it is inside, outermost first with a stroke after each, small and quiet. Each
+   is a way back to that page, on the tone of what is under the pointer. */
+.crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  min-height: 24px;
+  margin-left: -6px;
+  padding-bottom: 4px;
+  color: var(--ink-3);
+  font: 400 13px/20px var(--font);
+}
+.crumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 220px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 6px;
+  color: inherit;
+}
+.crumb > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.crumb:is(:hover, :focus-visible) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.crumbs > span[aria-hidden] {
+  color: var(--ink-4);
+}
+/* An icon that takes another's place comes in softly, here and in the bar's pill. */
+.page-icon > span,
+.page-name > span:first-child {
+  display: block;
+  animation: page-mark 160ms ease-out;
+}
+@keyframes page-mark {
+  from {
+    opacity: 0;
+  }
+}
+
+/* What an icon is picked from. */
+.icons {
+  display: grid;
+  grid-template-columns: repeat(8, 32px);
+  gap: 2px;
+  padding: 8px;
+}
+.icons > button {
+  height: 32px;
+  border-radius: 10px;
+  font-size: 20px;
+  line-height: 32px;
+  text-align: center;
+  transition: background-color 80ms ease-out;
+}
+.icons > button:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.icons > button[aria-pressed="true"] {
+  background: var(--pick);
+}
+.pick-foot {
+  display: flex;
+  padding: 0 6px 6px;
+}
+/* Under the pictures, the cover's one setting, a hairline over it. */
+.covers-motion {
+  height: 36px;
+  margin: 0 10px 2px;
+  border-top: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+/* The headings at the page's right edge, level with its middle: a dash each. With the pointer on them, or the keyboard
+   in them, their names come beside the dashes, as the kit's menu looks: its corner, its 6px of room, and a row's corner
+   that much smaller, so the two curves run together. It stands in the room the column keeps at its side, which a
+   narrow page doesn't have: none is drawn there. */
+.outline {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  z-index: 15;
+  translate: 0 -50%;
+}
+/* A dash's row is all of the rail's width and as high as from one dash to the next, so a press never falls between
+   two. The dashes end together at the window's side. */
+.outline-dashes {
+  display: flex;
+  flex-direction: column;
+  padding: 12px 0;
+}
+.outline-dashes > span {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  width: 54px;
+  height: 10px;
+  padding: 0 14px;
+  cursor: pointer;
+}
+.outline-dashes > span::after {
+  content: "";
+  width: var(--w);
+  height: 2px;
+  border-radius: 1px;
+  background: var(--ink-4);
+  transition: background-color 150ms ease-out;
+}
+.outline-dashes > span[data-over]::after {
+  background: var(--ink-2);
+}
+.outline-dashes > span[data-on]::after {
+  background: var(--ink);
+}
+.outline-names {
+  position: absolute;
+  top: 50%;
+  /* Beside the dashes: the rail's own room at its side is between the two, so the pointer crosses nothing else. */
+  right: calc(100% - 4px);
+  display: flex;
+  flex-direction: column;
+  width: 232px;
+  max-height: min(480px, 100vh - 120px);
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: var(--kit-menu-radius);
+  background: var(--glass);
+  box-shadow: var(--shadow-menu);
+  -webkit-backdrop-filter: var(--kit-menu-blur);
+  backdrop-filter: var(--kit-menu-blur);
+  scrollbar-width: none;
+  translate: 4px -50%;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 150ms ease-out,
+    translate 150ms var(--ease),
+    visibility 0s 150ms;
+}
+.outline:is(:hover, :focus-within) > .outline-names {
+  translate: 0 -50%;
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+.outline-names > button {
+  flex: none;
+  overflow: hidden;
+  min-height: 28.57px;
+  padding: 0 8px 0 calc(8px + (var(--level) - 1) * 12px);
+  border-radius: calc(var(--kit-menu-radius) - 6px);
+  color: var(--ink-3);
+  font: 400 13px/18px var(--font);
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  --level: 1;
+}
+.outline-names > button[data-level="2"] {
+  --level: 2;
+}
+.outline-names > button[data-level="3"] {
+  --level: 3;
+}
+.outline-names > button:is([data-over], :focus-visible) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.outline-names > button[aria-current] {
+  background: var(--hover);
+  color: var(--ink);
+}
+/* One row has the ground at a time: the one being read, until the pointer is on another. */
+.outline-names:has([data-over]) > button[aria-current]:not([data-over]) {
+  background: none;
+}
+@media (max-width: 720px) {
+  .outline {
+    display: none;
+  }
+}
+/* A heading the rail goes to stops under the bar, not behind it. */
+.blk:is([data-kind="h1"], [data-kind="h2"], [data-kind="h3"]) {
+  scroll-margin-top: 72px;
+}
+/* The commands: groups of rows, a command's name with what is typed for it and its keys at the row's end. */
+.commands {
+  display: grid;
+  gap: 16px;
+  max-height: min(60vh, 520px);
+  margin-right: -8px;
+  padding-right: 8px;
+  overflow-y: auto;
+}
+.commands h3 {
+  margin: 0 0 2px;
+  color: var(--ink-3);
+  font: 500 12px/18px var(--font);
+}
+.command {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+}
+.command + .command {
+  border-top: 1px solid var(--line);
+}
+.command > span {
+  flex: 1;
+}
+.command > code {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--hover);
+  color: var(--ink-2);
+  font: 400 12px/18px var(--mono);
+  white-space: pre;
+}
+.command > kbd {
+  min-width: 44px;
+  color: var(--ink-3);
+  font: 400 13px/18px var(--font);
+  text-align: right;
+}
+
+/* A person's face, with a dot at its foot in their color while they are here: the same dot in the bar and in the panel. */
+.face {
+  position: relative;
+  display: block;
+  flex: none;
+  border-radius: 999px;
+}
+.face::after {
+  content: "";
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: max(7px, 30%);
+  aspect-ratio: 1;
+  border-radius: 999px;
+  background: var(--color);
+  box-shadow: 0 0 0 1.5px var(--surface);
+}
+/* The page's people and Share, in one pill at the bar's end: each a button of its own inside it. The faces overlap, each
+   on a ring of the pill's own ground, the first on top, so that every one's dot shows. */
+.pill.share {
+  gap: 0;
+  padding: 0 3px;
+}
+.faces,
+.share-word {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.faces {
+  padding: 0 4px 0 2px;
+}
+.share-word {
+  padding: 0 10px 0 7px;
+}
+.share-word:has(> svg) {
+  padding: 0 6px;
+}
+:is(.faces, .share-word):is(:hover, :focus-visible),
+.faces[aria-pressed="true"] {
+  background: var(--hover);
+}
+.faces > .face {
+  z-index: 1;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+/* Who hasn't the page open is paler, and has no dot. */
+.face[data-away]::after {
+  content: none;
+}
+.face[data-away] {
+  background: var(--surface);
+}
+.face[data-away] > .avatar {
+  opacity: 0.45;
+}
+.faces > .face:first-child {
+  z-index: 3;
+}
+.faces > .face:nth-child(2) {
+  z-index: 2;
+}
+.faces > .face + .face {
+  margin-left: -5px;
+}
+.faces > small {
+  margin-left: 5px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+/* And in the panel: a row each, the face, the name, and what they can do. */
+.here-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.here-list > li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+}
+.here-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.here-list small {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+/* The settings' foot: its buttons, side by side and as wide as each other. */
+.panel-foot > .outline-btn {
+  flex: 1;
+  min-width: 0;
+}
+/* What there is to say about the page: a name and its value, a line each. */
+.facts {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.facts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.facts dt {
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.facts dd {
+  margin: 0;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.outline-btn[aria-disabled] {
+  color: var(--ink-4);
+  cursor: default;
+}
+.outline-btn[aria-disabled]:is(:hover, :focus-visible) {
+  background: none;
+}
+.outline-btn.is-danger {
+  color: var(--danger);
+}
+.outline-btn.is-danger:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--danger-soft) 50%, transparent);
+}
+
+/* Beside a panel the page keeps to the room that is left, so the panel covers none of it: the settings' or who is
+   here at its right, the person's pages at its left, or both. Under a sheet (a narrow window) it stays as it is. */
+@media (min-width: 721px) {
+  .page {
+    transition:
+      padding-right 300ms var(--ease),
+      padding-left 300ms var(--ease);
+  }
+  .page[data-panel] {
+    padding-right: calc(var(--side-width, 296px) + 16px);
+  }
+  .page[data-left] {
+    padding-left: calc(var(--left-width, 296px) + 16px);
+  }
+}
+/* How this person likes pages: the size of their words, and how wide the column is. */
+.page[data-size="small"] {
+  --doc-size: 14px;
+  --doc-line: 22px;
+}
+.page[data-size="large"] {
+  --doc-size: 17px;
+  --doc-line: 28px;
+}
+.page[data-width="narrow"] .sheet {
+  max-width: 640px;
+}
+.page[data-width="wide"] .sheet {
+  max-width: 1080px;
+}
+.page[data-width="full"] .sheet {
+  max-width: none;
+}
+/* And how the page is set, for everyone on it (shared/doc.ts PageLook): its letters, the room between its lines and
+   its blocks, the color it stands on, what is in the middle, and its headings' numbers. */
+.page[data-font="serif"] {
+  --doc-font: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+}
+.page[data-font="mono"] {
+  --doc-font: var(--mono);
+}
+.page[data-spacing="tight"] {
+  --doc-more: -3px;
+  --doc-gap: 1px;
+}
+.page[data-spacing="loose"] {
+  --doc-more: 4px;
+  --doc-gap: 7px;
+}
+[data-paper="gray"] {
+  --ground: color-mix(in srgb, var(--bg-gray) 36%, var(--surface));
+}
+[data-paper="brown"] {
+  --ground: color-mix(in srgb, var(--bg-brown) 36%, var(--surface));
+}
+[data-paper="orange"] {
+  --ground: color-mix(in srgb, var(--bg-orange) 36%, var(--surface));
+}
+[data-paper="yellow"] {
+  --ground: color-mix(in srgb, var(--bg-yellow) 36%, var(--surface));
+}
+[data-paper="green"] {
+  --ground: color-mix(in srgb, var(--bg-green) 36%, var(--surface));
+}
+[data-paper="blue"] {
+  --ground: color-mix(in srgb, var(--bg-blue) 36%, var(--surface));
+}
+[data-paper="purple"] {
+  --ground: color-mix(in srgb, var(--bg-purple) 36%, var(--surface));
+}
+[data-paper="pink"] {
+  --ground: color-mix(in srgb, var(--bg-pink) 36%, var(--surface));
+}
+[data-paper="red"] {
+  --ground: color-mix(in srgb, var(--bg-red) 36%, var(--surface));
+}
+/* What is sunken is a shade of that color, not a gray of its own. */
+[data-paper] .page {
+  --track: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+.page[data-center] :is(.title, .details, .skill) {
+  text-align: center;
+}
+.page[data-center] :is(.page-icon, .wait-icon) {
+  margin-inline: auto;
+}
+.page[data-center] :is(.adds, .crumbs, .byline, .tags, .skill > p, .wait-title) {
+  justify-content: center;
+}
+.page[data-center] .adds {
+  margin-left: 0;
+}
+.page[data-center] :is(.details, .skill) {
+  padding-left: 28px;
+}
+.page[data-center] .tag-add {
+  flex: none;
+}
+.page[data-center] .tag-add > input {
+  field-sizing: content;
+  text-align: start;
+}
+.page[data-numbers] .doc {
+  counter-reset: h1 h2 h3;
+}
+.page[data-numbers] .blk[data-kind="h1"]:not([data-empty]) {
+  counter-increment: h1;
+  counter-reset: h2 h3;
+}
+.page[data-numbers] .blk[data-kind="h2"]:not([data-empty]) {
+  counter-increment: h2;
+  counter-reset: h3;
+}
+.page[data-numbers] .blk[data-kind="h3"]:not([data-empty]) {
+  counter-increment: h3;
+}
+/* A number starts at the page's highest heading, whichever that is. */
+.page[data-numbers] .blk:is([data-kind="h1"], [data-kind="h2"], [data-kind="h3"]):not([data-empty]) > :first-child::before {
+  margin-right: 0.5em;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.page[data-numbers] .blk[data-kind="h1"] > :first-child::before {
+  content: counter(h1);
+}
+.page[data-numbers="1"] .blk[data-kind="h2"] > :first-child::before {
+  content: counter(h1) "." counter(h2);
+}
+.page[data-numbers="1"] .blk[data-kind="h3"] > :first-child::before {
+  content: counter(h1) "." counter(h2) "." counter(h3);
+}
+.page[data-numbers="2"] .blk[data-kind="h2"] > :first-child::before {
+  content: counter(h2);
+}
+.page[data-numbers="2"] .blk[data-kind="h3"] > :first-child::before {
+  content: counter(h2) "." counter(h3);
+}
+.page[data-numbers="3"] .blk[data-kind="h3"] > :first-child::before {
+  content: counter(h3);
+}
+
+/* An empty page's way in, in the look of Alto's Home when empty: two quiet outline buttons side by side, in the middle
+   of the column and well under the first line (which says "Type / for commands"), coming in softly. */
+.blank {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 18vh;
+  color: var(--ink-2);
+  cursor: default;
+  animation: blank-in 400ms cubic-bezier(0.215, 0.61, 0.355, 1) both;
+}
+.blank > .outline-btn {
+  color: inherit;
+}
+@keyframes blank-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .blank {
+    animation: none;
+  }
+}
+
+/* The templates: cards as many across as fit, each its page small, its name and a line on what it is for. */
+.templates {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(264px, 100%), 1fr));
+  gap: 8px;
+  margin: 0 -8px;
+}
+.template {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  padding: 8px 8px 12px;
+  border-radius: 16px;
+  text-align: start;
+}
+.template:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.template > :is(.template-name, .template-about) {
+  padding: 0 4px;
+}
+/* The picture of its page: the page itself at 0.6 of its size, cut off where the card ends and fading out there. */
+.template-look {
+  display: block;
+  height: 256px;
+  margin-bottom: 8px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+  pointer-events: none;
+}
+.template-sheet {
+  display: block;
+  width: calc(100% / 0.6);
+  height: calc(100% / 0.6);
+  padding: 28px 32px 0;
+  overflow: hidden;
+  transform: scale(0.6);
+  transform-origin: 0 0;
+  -webkit-mask-image: linear-gradient(#000 80%, transparent);
+  mask-image: linear-gradient(#000 80%, transparent);
+}
+.template-mark {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 40px;
+  line-height: 48px;
+}
+.template-title {
+  display: block;
+  margin-bottom: 8px;
+  font: 500 32px/40px var(--doc-font, var(--font));
+}
+.template-sheet > .tag {
+  margin-bottom: 10px;
+}
+.template-sheet > .doc,
+.template-sheet .blk {
+  display: block;
+}
+.template-name {
+  font-weight: 500;
+}
+.template-about {
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 17px;
+}
+/* The person's pages, in the app's panel: the kit's sidebar rows under its folding labels, a step in for each level a
+   page is under another. A page's icon is its emoji, or the plain page's. */
+.page-rows {
+  display: grid;
+  gap: 2px;
+}
+.page-row-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 16px;
+}
+/* While the list is on its way: rows as high as the ones to come. */
+.page-wait {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+}
+.page-list-none {
+  height: 144px;
+}
+
+.title {
+  display: block;
+  width: 100%;
+  field-sizing: content;
+  margin-bottom: 8px;
+  overflow: hidden;
+  resize: none;
+  font: 500 32px/40px var(--doc-font, var(--font));
+  letter-spacing: -0.02em;
+}
+.title::placeholder {
+  color: var(--ink-4);
+}
+
+/* The blocks. The space between two is inside them, so the pointer is always on one. */
+.doc {
+  min-height: 30px;
+  font: 400 var(--doc-size, 15px)/calc(var(--doc-line, 24px) + var(--doc-more, 0px)) var(--doc-font, var(--font));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.blk {
+  position: relative;
+  padding: var(--doc-gap, 3px) 0;
+  scroll-margin: 96px 0 64px;
+}
+.blk[data-kind="h1"] {
+  padding-top: 28px;
+  font: 500 26px/32px var(--doc-font, var(--font));
+  letter-spacing: -0.015em;
+}
+.blk[data-kind="h2"] {
+  padding-top: 22px;
+  font: 500 21px/28px var(--doc-font, var(--font));
+  letter-spacing: -0.01em;
+}
+.blk[data-kind="h3"] {
+  padding-top: 14px;
+  font: 500 17px/24px var(--doc-font, var(--font));
+}
+.doc > .blk:first-child {
+  padding-top: var(--doc-gap, 3px);
+}
+
+/* A list's row: what marks it is drawn in the room before its words, a step further in for each step it is set in. */
+.blk[data-indent="1"] {
+  --in: 24px;
+}
+.blk[data-indent="2"] {
+  --in: 48px;
+}
+.blk[data-indent="3"] {
+  --in: 72px;
+}
+.blk[data-indent="4"] {
+  --in: 96px;
+}
+.blk:is([data-kind="bullet"], [data-kind="number"], [data-kind="todo"]) {
+  padding-left: calc(28px + var(--in, 0px));
+}
+.blk:is([data-kind="bullet"], [data-kind="number"])::before {
+  position: absolute;
+  left: var(--in, 0px);
+  width: 22px;
+  color: var(--ink-2);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.blk[data-kind="bullet"]::before {
+  content: "•";
+  width: 17px;
+}
+.blk[data-kind="number"]::before {
+  content: attr(data-n) ".";
+}
+/* A to-do's box is Base's checkbox, drawn on the row itself (its words are the editor's, so it can hold no button):
+   16px with a 5px corner in a 24px line, its ground and edge turning ink over 150ms, and a little smaller while it is
+   pressed. A press on it is the editor's (editor.ts). */
+.blk[data-kind="todo"]::before {
+  content: "";
+  position: absolute;
+  top: calc(var(--doc-gap, 3px) + (1lh - 16px) / 2);
+  left: calc(var(--in, 0px) + 4px);
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1.5px var(--ink-3);
+  cursor: pointer;
+  transition:
+    background-color 150ms ease-in-out,
+    box-shadow 150ms ease-in-out,
+    scale 150ms cubic-bezier(0.215, 0.61, 0.355, 1);
+}
+.blk[data-kind="todo"][data-pressing]::before {
+  scale: 0.94;
+}
+.doc[contenteditable="false"] .blk[data-kind="todo"]::before {
+  cursor: default;
+}
+.blk[data-kind="todo"][data-checked]::before {
+  background: var(--solid);
+  box-shadow: inset 0 0 0 1.5px var(--solid);
+}
+/* Its tick is Base's too: the same stroke, drawn from its start over 250ms once the box has begun to fill (80ms), and
+   taken back faster. A stroke can't be drawn on a row's own layer, so it is uncovered from the left instead. An empty
+   row's second layer is what says "To-do" (below) until it is ticked. */
+.doc .blk[data-kind="todo"]:is(:not([data-empty]), [data-checked])::after {
+  content: "";
+  position: absolute;
+  top: calc(var(--doc-gap, 3px) + (1lh - 12px) / 2);
+  bottom: auto;
+  left: calc(var(--in, 0px) + 6px);
+  width: 12px;
+  height: 12px;
+  max-width: none;
+  background: var(--on-solid);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.6 6.3 5 8.6l4.5-5.1' fill='none' stroke='%23000' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.6 6.3 5 8.6l4.5-5.1' fill='none' stroke='%23000' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  clip-path: inset(0 100% 0 0);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    clip-path 150ms ease-in-out,
+    opacity 80ms ease-in-out;
+}
+.doc .blk[data-kind="todo"][data-checked]::after {
+  clip-path: inset(0);
+  opacity: 1;
+  transition:
+    clip-path 250ms cubic-bezier(0.22, 1, 0.36, 1) 80ms,
+    opacity 0s linear 80ms;
+}
+.blk[data-kind="todo"][data-checked] {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+
+/* Its line is a border, not a shadow: a block picked whole has a shadow of its own (.is-chosen), and keeps its line. */
+.blk[data-kind="quote"] {
+  padding-left: 14px;
+  border-left: 2px solid var(--ink);
+}
+/* A callout, after Base's: a note on a sunken ground, with the mark of a note (Hugeicons' information circle) before
+   its words. Picked whole it keeps its corners. */
+.blk[data-kind="callout"],
+.doc > .blk[data-kind="callout"]:first-child {
+  margin: 6px 0;
+  padding: 12px 16px 12px 46px;
+  border-radius: 16px;
+  background: var(--callout, var(--track));
+}
+/* A callout of a color stands on that color's ground, with its mark in the color itself. */
+.blk[data-color="gray"] {
+  --callout: var(--bg-gray);
+  --callout-mark: var(--tx-gray);
+}
+.blk[data-color="brown"] {
+  --callout: var(--bg-brown);
+  --callout-mark: var(--tx-brown);
+}
+.blk[data-color="orange"] {
+  --callout: var(--bg-orange);
+  --callout-mark: var(--tx-orange);
+}
+.blk[data-color="yellow"] {
+  --callout: var(--bg-yellow);
+  --callout-mark: var(--tx-yellow);
+}
+.blk[data-color="green"] {
+  --callout: var(--bg-green);
+  --callout-mark: var(--tx-green);
+}
+.blk[data-color="blue"] {
+  --callout: var(--bg-blue);
+  --callout-mark: var(--tx-blue);
+}
+.blk[data-color="purple"] {
+  --callout: var(--bg-purple);
+  --callout-mark: var(--tx-purple);
+}
+.blk[data-color="pink"] {
+  --callout: var(--bg-pink);
+  --callout-mark: var(--tx-pink);
+}
+.blk[data-color="red"] {
+  --callout: var(--bg-red);
+  --callout-mark: var(--tx-red);
+}
+/* And its words, with its mark, are in the color it has for them, whatever its ground. */
+.blk[data-ink="gray"] {
+  --callout-mark: var(--tx-gray);
+  color: var(--tx-gray);
+}
+.blk[data-ink="brown"] {
+  --callout-mark: var(--tx-brown);
+  color: var(--tx-brown);
+}
+.blk[data-ink="orange"] {
+  --callout-mark: var(--tx-orange);
+  color: var(--tx-orange);
+}
+.blk[data-ink="yellow"] {
+  --callout-mark: var(--tx-yellow);
+  color: var(--tx-yellow);
+}
+.blk[data-ink="green"] {
+  --callout-mark: var(--tx-green);
+  color: var(--tx-green);
+}
+.blk[data-ink="blue"] {
+  --callout-mark: var(--tx-blue);
+  color: var(--tx-blue);
+}
+.blk[data-ink="purple"] {
+  --callout-mark: var(--tx-purple);
+  color: var(--tx-purple);
+}
+.blk[data-ink="pink"] {
+  --callout-mark: var(--tx-pink);
+  color: var(--tx-pink);
+}
+.blk[data-ink="red"] {
+  --callout-mark: var(--tx-red);
+  color: var(--tx-red);
+}
+/* And in the menus that pick them: a dot of each ground, and of each color for the words, the plain one first. */
+.callout-swatch {
+  background: var(--c, var(--track));
+}
+.callout-swatch.is-ink {
+  background: var(--c, var(--ink));
+}
+.blk[data-kind="callout"]::before {
+  content: "";
+  position: absolute;
+  top: calc(12px + (1lh - 18px) / 2);
+  left: 16px;
+  width: 18px;
+  height: 18px;
+  background: var(--callout-mark, var(--ink-3));
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M12 16V12'/%3E%3Cpath d='M12.125 8.25H12M12.25 8.25C12.25 8.11193 12.1381 8 12 8C11.8619 8 11.75 8.11193 11.75 8.25C11.75 8.38807 11.8619 8.5 12 8.5C12.1381 8.5 12.25 8.38807 12.25 8.25Z'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M12 16V12'/%3E%3Cpath d='M12.125 8.25H12M12.25 8.25C12.25 8.11193 12.1381 8 12 8C11.8619 8 11.75 8.11193 11.75 8.25C11.75 8.38807 11.8619 8.5 12 8.5C12.1381 8.5 12.25 8.38807 12.25 8.25Z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+/* On the page itself a callout's icon is drawn over where that mark stands (main.tsx's CalloutMark), in the block's
+   letters so it sits on the first line as the mark does: its own icon, or the same mark. The mark above is for a
+   callout's picture, in a template and while a page is read. */
+.doc[role="textbox"] .blk[data-kind="callout"]::before {
+  content: none;
+}
+.drawn-mark {
+  position: absolute;
+  z-index: 1;
+  height: 0;
+  color: var(--ink-3);
+  font: 400 var(--doc-size, 15px)/calc(var(--doc-line, 24px) + var(--doc-more, 0px)) var(--doc-font, var(--font));
+}
+.drawn-mark[hidden] {
+  display: none;
+}
+.callout-icon {
+  position: absolute;
+  top: calc(12px + (1lh - 26px) / 2);
+  left: 12px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  color: inherit;
+  font-size: 17px;
+  line-height: 1;
+  transition: background-color 80ms ease-out;
+}
+button.callout-icon:is(:hover, :focus-visible, [data-open]) {
+  background: var(--press);
+}
+.callout-icon svg :is([opacity], [data-accent]) {
+  transition:
+    stroke 120ms ease-out,
+    opacity 120ms ease-out;
+}
+button.callout-icon:is(:hover, :focus-visible, [data-open]) svg :is([opacity], [data-accent]) {
+  stroke: var(--blue);
+  opacity: 1;
+}
+.blk[data-kind="callout"].is-chosen {
+  border-radius: 16px;
+  box-shadow: none;
+}
+/* The colors words are written in (--tx) and stand on (--bg), by their names (shared/doc.ts's COLORS), light and dark:
+   the editor puts them on its text as these variables, so a page follows the theme it is read in. clip.ts's HUES
+   has the light ones again, for HTML that leaves the page. */
+:root {
+  --tx-gray: #787774;
+  --tx-brown: #976d57;
+  --tx-orange: #cc772f;
+  --tx-yellow: #b8860b;
+  --tx-green: #448361;
+  --tx-blue: #337ea9;
+  --tx-purple: #9065b0;
+  --tx-pink: #c14c8a;
+  --tx-red: #d44c47;
+  --bg-gray: #e3e2e0;
+  --bg-brown: #eee0da;
+  --bg-orange: #fadec9;
+  --bg-yellow: #fdecc8;
+  --bg-green: #dbeddb;
+  --bg-blue: #d3e5ef;
+  --bg-purple: #e8deee;
+  --bg-pink: #f5e0e9;
+  --bg-red: #ffe2dd;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --tx-gray: #9b9b9b;
+    --tx-brown: #ba856f;
+    --tx-orange: #c77d48;
+    --tx-yellow: #ca9849;
+    --tx-green: #529e72;
+    --tx-blue: #5e87c9;
+    --tx-purple: #9d68d3;
+    --tx-pink: #d15796;
+    --tx-red: #df5452;
+    --bg-gray: #373737;
+    --bg-brown: #603b2c;
+    --bg-orange: #854c1d;
+    --bg-yellow: #89632a;
+    --bg-green: #2b593f;
+    --bg-blue: #28456c;
+    --bg-purple: #492f64;
+    --bg-pink: #69314c;
+    --bg-red: #6e3630;
+  }
+}
+/* Words on a color have it a little past their ends, with its corners rounded, on every line they take. */
+.doc span[style*="background-color"] {
+  border-radius: 3px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+/* The colors to pick from (main.tsx's Colors): a row to write in, each a letter in its color, and a row to stand on,
+   each the color itself. The one that is on has a line around it in the ink; none has a focus ring. */
+.color-pick {
+  display: grid;
+  gap: 2px;
+  padding: 2px 4px 6px;
+}
+.color-pick > .menu-label {
+  margin: 0;
+  padding: 6px 2px 4px;
+}
+.colors {
+  display: flex;
+  gap: 4px;
+}
+.color {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  color: var(--c, var(--ink));
+  font: 500 13px/1 var(--font);
+}
+.color[data-which="bg"] {
+  background: var(--c, transparent);
+}
+.color:is(:hover, :focus-visible) {
+  box-shadow: inset 0 0 0 1px var(--ink-4);
+}
+.color[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+/* What is highlighted, as under a marker's stroke: Lexical's own element for it. */
+.doc mark {
+  border-radius: 3px;
+  background: color-mix(in srgb, #ffd43b 45%, transparent);
+  color: inherit;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+/* Code stands on a card, as the kit's does. */
+.blk[data-kind="code"] {
+  margin: 6px 0;
+  padding: 12px 16px;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  font: 400 12.5px/20px var(--mono);
+  tab-size: 2;
+}
+/* A math block: its equation is drawn over its top (main.tsx's MathBlock), in the room the block keeps for it
+   (--drawn, which the equation says), and under that is its LaTeX. With the caret in it (data-view="code") it is a
+   card of code with the equation over a hairline; else it is only as high as the equation, its LaTeX clipped away. */
+.blk[data-kind="math"],
+.doc > .blk[data-kind="math"]:first-child {
+  margin: 6px 0;
+  padding: calc(var(--drawn, 48px) + 12px) 16px 12px;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  font: 400 12.5px/20px var(--mono);
+  tab-size: 2;
+}
+.blk[data-kind="math"][data-view="preview"],
+.doc > .blk[data-kind="math"][data-view="preview"]:first-child {
+  box-sizing: border-box;
+  height: var(--drawn, 48px);
+  padding-top: var(--drawn, 48px);
+  padding-bottom: 0;
+  overflow: hidden;
+  background: none;
+  box-shadow: none;
+}
+.blk[data-kind="math"][data-view="preview"]::after {
+  content: none;
+}
+.blk[data-kind="math"].is-chosen {
+  border-radius: 16px;
+}
+.math {
+  position: absolute;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-height: 48px;
+  padding: 10px 16px;
+  overflow-x: auto;
+  border-radius: 12px;
+  font: 400 var(--doc-size, 15px)/calc(var(--doc-line, 24px) + var(--doc-more, 0px)) var(--doc-font, var(--font));
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.math[hidden] {
+  display: none;
+}
+.math[data-view="code"] {
+  border-bottom: 1px solid var(--line);
+  border-radius: 16px 16px 0 0;
+}
+/* Who can change it presses the equation to write it: it is on the tone of what is under the pointer. */
+.math[data-edits] {
+  cursor: text;
+}
+.math[data-edits][data-view="preview"]:hover {
+  background: var(--hover);
+}
+.math-empty {
+  color: var(--ink-4);
+}
+/* Where what is drawn over blocks is placed from (main.tsx's Drawn): the top of the page's blocks, taking no room
+   of its own. */
+.drawn {
+  position: relative;
+  height: 0;
+}
+/* A table's block is only the room its table takes, which is drawn over it (table.tsx) in the page's own letters. */
+.blk[data-kind="table"],
+.doc > .blk[data-kind="table"]:first-child {
+  margin: 6px 0;
+  padding: 0;
+}
+.blk[data-kind="table"].is-chosen {
+  border-radius: 10px;
+}
+.drawn-table {
+  position: absolute;
+  z-index: 1;
+  font: 400 var(--doc-size, 15px)/calc(var(--doc-line, 24px) + var(--doc-more, 0px)) var(--doc-font, var(--font));
+  cursor: default;
+}
+.drawn-table[hidden] {
+  display: none;
+}
+/* And in a template's picture: rows of cells with a hairline between them, the first row sunken. */
+.template-table {
+  display: table;
+  width: 100%;
+  border-collapse: collapse;
+}
+.template-table > span {
+  display: table-row;
+}
+.template-table > span > span {
+  display: table-cell;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+}
+.template-table > span:first-child > span {
+  background: var(--track);
+  font-weight: 500;
+}
+/* A rule is Lexical's `hr` itself: a hairline across the middle of its own height, so the pointer finds it. Picked
+   whole, its line is the navy of what is selected. */
+hr.blk {
+  height: 23px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: linear-gradient(var(--line-2), var(--line-2)) center / 100% 1px no-repeat;
+  cursor: default;
+}
+hr.blk.is-chosen {
+  background:
+    linear-gradient(var(--navy), var(--navy)) center / 100% 1px no-repeat,
+    var(--pick);
+}
+/* Lexical's own elements, without what a browser gives them: a quote's margins, and code as a block. */
+.doc blockquote {
+  margin: 0;
+}
+code.blk {
+  display: block;
+}
+/* Underline and strike are classes Lexical puts on its text. */
+.doc .u {
+  text-decoration: underline;
+}
+.doc .s {
+  text-decoration: line-through;
+}
+.doc .u.s {
+  text-decoration: underline line-through;
+}
+/* A heading the rail went to, for a moment: the ground of what is selected around its words, a little past them at
+   either side, holding and then fading. It is behind the words, and takes no press. */
+.blk[data-flash]::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: calc(var(--flash-top, 3px) - 3px) -6px 0;
+  border-radius: 6px;
+  background: var(--pick);
+  pointer-events: none;
+  animation: flash 1500ms ease-out both;
+}
+@keyframes flash {
+  0% {
+    opacity: 0;
+  }
+  10%,
+  55% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* A block picked whole, by the band: on the ground of what is selected, a little past its words at either side. */
+.blk.is-chosen {
+  border-radius: 4px;
+  background: var(--pick);
+  box-shadow:
+    -6px 0 0 var(--pick),
+    6px 0 0 var(--pick);
+}
+/* A quote picked whole keeps square corners: round ones would bend its line. */
+.blk[data-kind="quote"].is-chosen {
+  border-radius: 0;
+}
+/* Code picked whole keeps its card: its corners and its shadow. */
+.blk[data-kind="code"].is-chosen {
+  border-radius: 16px;
+  box-shadow: var(--shadow-card);
+}
+/* The band a drag from the ground draws, as Browse's and Home's is. */
+.marquee {
+  position: fixed;
+  z-index: 5;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--blue) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 55%, transparent);
+  pointer-events: none;
+}
+
+/* The marks on words. Bold is the heavier of the kit's two weights. */
+.blk :is(strong, b) {
+  font-weight: 500;
+}
+.blk[data-kind^="h"] :is(strong, b) {
+  font-weight: 600;
+}
+.blk code {
+  padding: 2px 5px;
+  border-radius: 6px;
+  background: var(--track);
+  font: 400 0.87em/1 var(--mono);
+}
+.blk a {
+  color: var(--blue);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--blue), transparent 60%);
+  text-underline-offset: 3px;
+}
+/* A link to another page, or to a file, an app or a conversation in Alto (inline.ts inAlto), is its name, in the ink, with a
+   mark of what it is before it (Hugeicons') and a quiet line under it. */
+.blk a:is([rel^="page:"], [rel^="alto:"]) {
+  --mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 7L16 7'/%3E%3Cpath d='M8 11L12 11'/%3E%3Cpath d='M13 21.5V21C13 18.1716 13 16.7574 13.8787 15.8787C14.7574 15 16.1716 15 19 15H19.5M20 13.3431V10C20 6.22876 20 4.34315 18.8284 3.17157C17.6569 2 15.7712 2 12 2C8.22877 2 6.34315 2 5.17157 3.17157C4 4.34314 4 6.22876 4 10L4 14.5442C4 17.7892 4 19.4117 4.88607 20.5107C5.06508 20.7327 5.26731 20.9349 5.48933 21.1139C6.58831 22 8.21082 22 11.4558 22C12.1614 22 12.5141 22 12.8372 21.886C12.9044 21.8623 12.9702 21.835 13.0345 21.8043C13.3436 21.6564 13.593 21.407 14.0919 20.9081L18.8284 16.1716C19.4065 15.5935 19.6955 15.3045 19.8478 14.9369C20 14.5694 20 14.1606 20 13.3431Z'/%3E%3C/svg%3E");
+  color: var(--ink);
+  font-weight: 500;
+  text-decoration-color: var(--ink-4);
+}
+.blk a[rel="alto:app"] {
+  --mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6.5C3 5.56936 3 5.10404 3.12236 4.72746C3.36965 3.96636 3.96636 3.36965 4.72746 3.12236C5.10404 3 5.56936 3 6.5 3C7.43064 3 7.89596 3 8.27254 3.12236C9.03364 3.36965 9.63035 3.96636 9.87764 4.72746C10 5.10404 10 5.56936 10 6.5C10 7.43064 10 7.89596 9.87764 8.27254C9.63035 9.03364 9.03364 9.63035 8.27254 9.87764C7.89596 10 7.43064 10 6.5 10C5.56936 10 5.10404 10 4.72746 9.87764C3.96636 9.63035 3.36965 9.03364 3.12236 8.27254C3 7.89596 3 7.43064 3 6.5Z'/%3E%3Cpath d='M14 6.5C14 5.56936 14 5.10404 14.1224 4.72746C14.3697 3.96636 14.9664 3.36965 15.7275 3.12236C16.104 3 16.5694 3 17.5 3C18.4306 3 18.896 3 19.2725 3.12236C20.0336 3.36965 20.6303 3.96636 20.8776 4.72746C21 5.10404 21 5.56936 21 6.5C21 7.43064 21 7.89596 20.8776 8.27254C20.6303 9.03364 20.0336 9.63035 19.2725 9.87764C18.896 10 18.4306 10 17.5 10C16.5694 10 16.104 10 15.7275 9.87764C14.9664 9.63035 14.3697 9.03364 14.1224 8.27254C14 7.89596 14 7.43064 14 6.5Z'/%3E%3Cpath d='M3 17.5C3 16.5694 3 16.104 3.12236 15.7275C3.36965 14.9664 3.96636 14.3697 4.72746 14.1224C5.10404 14 5.56936 14 6.5 14C7.43064 14 7.89596 14 8.27254 14.1224C9.03364 14.3697 9.63035 14.9664 9.87764 15.7275C10 16.104 10 16.5694 10 17.5C10 18.4306 10 18.896 9.87764 19.2725C9.63035 20.0336 9.03364 20.6303 8.27254 20.8776C7.89596 21 7.43064 21 6.5 21C5.56936 21 5.10404 21 4.72746 20.8776C3.96636 20.6303 3.36965 20.0336 3.12236 19.2725C3 18.896 3 18.4306 3 17.5Z'/%3E%3Cpath d='M14 17.5C14 16.5694 14 16.104 14.1224 15.7275C14.3697 14.9664 14.9664 14.3697 15.7275 14.1224C16.104 14 16.5694 14 17.5 14C18.4306 14 18.896 14 19.2725 14.1224C20.0336 14.3697 20.6303 14.9664 20.8776 15.7275C21 16.104 21 16.5694 21 17.5C21 18.4306 21 18.896 20.8776 19.2725C20.6303 20.0336 20.0336 20.6303 19.2725 20.8776C18.896 21 18.4306 21 17.5 21C16.5694 21 16.104 21 15.7275 20.8776C14.9664 20.6303 14.3697 20.0336 14.1224 19.2725C14 18.896 14 18.4306 14 17.5Z'/%3E%3C/svg%3E");
+}
+.blk a[rel="alto:chat"] {
+  --mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21.9598 12.9919C21.6856 17.2342 18.3536 20.6134 14.1706 20.8915C13.4574 20.9389 12.7285 21.001 12 21.001C10.4054 21.001 8.95127 20.8637 7.44544 20.2902C7.44544 20.2902 5.56108 21.7589 3.69962 21.4587C3.31009 21.3959 3.11532 21.3644 3.00091 21.1343C2.8865 20.9042 3.00788 20.6756 3.25063 20.2185C3.65964 19.4483 3.92248 18.6737 3.80076 17.8306C3.73703 17.3892 3.50433 16.9974 3.27644 16.6136L3.26529 16.5948C2.62637 15.5188 2.12462 14.2975 2.04024 12.9919C1.98659 12.1617 1.98659 11.3019 2.04024 10.4717C2.31441 6.22935 5.64639 2.85011 9.8294 2.57205C11.2536 2.47738 12.7435 2.47719 14.1706 2.57205C18.3536 2.85011 21.6856 6.22935 21.9598 10.4717C22.0134 11.3019 22.0134 12.1617 21.9598 12.9919Z'/%3E%3Cpath d='M8.75 14.501H15.25M8.75 9.50098H12.25'/%3E%3C/svg%3E");
+}
+.blk a:is([rel^="page:"], [rel^="alto:"])::before {
+  content: "";
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-right: 0.25em;
+  vertical-align: -0.14em;
+  background: var(--ink-3);
+  -webkit-mask: var(--mark) center / contain no-repeat;
+  mask: var(--mark) center / contain no-repeat;
+}
+/* Somebody tagged: their name on a quiet ground, not a link to anywhere. */
+.blk a[rel^="person:"] {
+  padding: 1px 4px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--blue), transparent 88%);
+  text-decoration: none;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+/* A day: quiet, and a press opens its calendar for who can change it. */
+.blk a[rel^="date:"] {
+  padding: 1px 4px;
+  border-radius: 6px;
+  background: var(--hover);
+  color: inherit;
+  text-decoration: none;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.doc[contenteditable="true"] a[rel^="date:"] {
+  cursor: pointer;
+}
+.doc[contenteditable="true"] a[rel^="date:"]:hover {
+  background: var(--press);
+}
+/* The person's pages to link to: under the link's field, the few that what is typed finds; in the dialog, all of
+   them, a subpage set in under its page. The one a link goes to already is marked. */
+.link-pages {
+  display: grid;
+  gap: 1px;
+  padding: 4px 4px 4px;
+}
+.link-pages.is-all {
+  max-height: min(360px, 50dvh);
+  padding: 0;
+  overflow-y: auto;
+}
+.link-page {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  text-align: start;
+}
+.link-page > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.link-page:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.link-page[aria-pressed="true"] {
+  background: var(--press);
+}
+.link-none {
+  margin: 0;
+  padding: 8px;
+  color: var(--ink-3);
+}
+.doc[contenteditable="false"] a:not([rel^="person:"], [rel^="date:"]) {
+  cursor: pointer;
+}
+.doc[contenteditable="false"] a:is([rel^="person:"], [rel^="date:"]) {
+  cursor: inherit;
+}
+
+/* What an empty block says it is for, on its one line: the page's first line, and each kind that isn't plain text. */
+.blk[data-empty]::after {
+  position: absolute;
+  bottom: 3px;
+  left: 0;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--ink-4);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.blk[data-empty]:is([data-kind="bullet"], [data-kind="number"], [data-kind="todo"])::after {
+  left: calc(28px + var(--in, 0px));
+}
+.blk[data-empty]:is([data-kind="quote"], [data-kind="code"], [data-kind="math"])::after {
+  left: 16px;
+}
+.blk[data-empty]:is([data-kind="code"], [data-kind="math"])::after {
+  bottom: 12px;
+}
+.doc[contenteditable="true"] > .blk[data-kind="text"][data-empty]:only-child::after {
+  content: "Type / for commands";
+}
+.doc[contenteditable="false"] > .blk[data-kind="text"][data-empty]:only-child::after {
+  content: "Nothing here yet.";
+}
+.doc[contenteditable="true"] .blk[data-kind="h1"][data-empty]::after {
+  content: "Heading 1";
+}
+.doc[contenteditable="true"] .blk[data-kind="h2"][data-empty]::after {
+  content: "Heading 2";
+}
+.doc[contenteditable="true"] .blk[data-kind="h3"][data-empty]::after {
+  content: "Heading 3";
+}
+.doc[contenteditable="true"] .blk:is([data-kind="bullet"], [data-kind="number"])[data-empty]::after {
+  content: "List";
+}
+.doc[contenteditable="true"] .blk[data-kind="todo"][data-empty]:not([data-checked])::after {
+  content: "To-do";
+}
+.doc[contenteditable="true"] .blk[data-kind="quote"][data-empty]::after {
+  content: "Quote";
+}
+.doc[contenteditable="true"] .blk[data-kind="code"][data-empty]::after {
+  content: "Code";
+}
+.doc[contenteditable="true"] .blk[data-kind="math"][data-empty]::after {
+  content: "LaTeX, such as E = mc^2";
+}
+.blk[data-empty][data-kind="callout"]::after {
+  bottom: 12px;
+  left: 46px;
+}
+.doc[contenteditable="true"] .blk[data-kind="callout"][data-empty]::after {
+  content: "Callout";
+}
+
+/* The marks' pill and a link's: centred on the selection, and never past the window's edge. `--w` is its own width. */
+.marks,
+.linked {
+  left: clamp(8px + var(--w, 0px) / 2, var(--x), 100vw - 8px - var(--w, 0px) / 2);
+  translate: -50% 0;
+}
+.linked > .tb {
+  max-width: 260px;
+}
+.linked > .tb > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.link-field {
+  width: min(300px, 100vw - 28px);
+  margin: 6px;
+  padding-right: 2px;
+}
+
+/* The grip beside the block under the pointer, and the line where a dragged block would land. */
+.grip {
+  position: fixed;
+  z-index: 10;
+  animation: floats-in 150ms var(--ease);
+}
+/* While its menu is open the row is picked, which says which block it is: the grip itself steps back. It stays where
+   it is, unseen, as what the menu hangs from. */
+.grip {
+  transition: opacity 80ms ease-out;
+}
+.grip[data-away] {
+  opacity: 0;
+}
+/* Its dots alone, with no ground of their own: under the pointer they are darker. */
+.grip > .ib,
+.grip > .ib:is(:hover, :focus-visible, [data-open]) {
+  background: none;
+  color: var(--ink-3);
+  cursor: grab;
+  transition: color 80ms ease-out;
+}
+.grip > .ib:is(:hover, :focus-visible) {
+  color: var(--ink);
+}
+.drop {
+  position: fixed;
+  z-index: 10;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--navy);
+  pointer-events: none;
+}
+
+@media (max-width: 720px) {
+  .page {
+    padding: 64px 16px 50vh;
+  }
+  .cover {
+    height: 132px;
+  }
+  .sheet {
+    padding: 0 4px;
+  }
+  .title {
+    font: 500 28px/34px var(--doc-font, var(--font));
+  }
+  .wait-title {
+    height: 34px;
+  }
+}

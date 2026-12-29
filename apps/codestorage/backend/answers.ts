@@ -5,7 +5,7 @@
 // out changes: its key's version goes up then (git.ts), and an answer under the
 // old key is never read again. The newest ANSWERS_KEPT
 // stay, at most ANSWER_MAX each: at most 13 MB of the file's 256 MB.
-import type { Answers } from "../src/git";
+import type { Answers } from "../shared/git";
 import type { Sql } from "./sqlfs";
 
 const ANSWERS_KEPT = 100;

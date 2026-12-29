@@ -1,15 +1,15 @@
 // A run's files, against its base (compare.ts): the run's files beside the snapshot they're compared with, as a tree
-// beside each file's change, PR style. Which boxes start open is appos-ui/diff-counts' rule (openAtFirst), as in
-// CodeStorage; a file's line diff is made when its box opens, in a task of its own, never for a closed one.
-import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, cn } from "appos-ui";
-import { DiffRows, LineCounts, lineDiff, type DiffLine } from "appos-ui/diff";
-import { collapsedBecause, isGenerated, LONG_LINES, openAtFirst, tooLargeToDiff, type Counted } from "appos-ui/diff-counts";
-import { highlight } from "appos-ui/highlight";
+// beside each file's change, PR style. Which boxes start open is alto-ui/diff-counts' rule (openAtFirst), as in
+// Forge; a file's line diff is made when its box opens, in a task of its own, never for a closed one.
+import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, cn } from "alto-ui";
+import { DiffRows, LineCounts, lineDiff, type DiffLine } from "alto-ui/diff";
+import { collapsedBecause, isGenerated, LONG_LINES, openAtFirst, tooLargeToDiff, type Counted } from "alto-ui/diff-counts";
+import { highlight } from "alto-ui/highlight";
 import { ChevronDown, ChevronRight, FileCode, Folder, GitCommitHorizontal, GitCompare, LoaderCircle } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { LIMITS, type Detail, type File, type Run } from "../backend/src/store";
-import { compare, isBinary, totals, type Base, type Change, type Compared } from "./compare";
+import { LIMITS, type Detail, type File, type Run } from "../shared/runs";
+import { compare, isBinary, seedOf, totals, type Base, type Change, type Compared } from "./compare";
 import { makerOf, size, titleOf, took } from "./words";
 
 /** The empty repository's files, one list for good (compare's memo keys on it). */
@@ -29,14 +29,14 @@ function diffed(c: Compared): [before: string, after: string] | undefined {
   return before === undefined || after === undefined ? undefined : [before, after];
 }
 
-/** A file's change as appos-ui/diff-counts' open rule sees it. */
+/** A file's change as alto-ui/diff-counts' open rule sees it. */
 const counted = (c: Compared): Counted => {
   const text = c.file.text ?? c.before?.text;
   const texts = diffed(c);
   return { path: c.path, add: c.add, del: c.del, generated: text !== undefined && isGenerated(text), tooLarge: !!texts && tooLargeToDiff(...texts) };
 };
 
-/** Why a file starts closed, shown on its box: it is unchanged, or appos-ui/diff-counts' reason. A box closed only by the cap has none. */
+/** Why a file starts closed, shown on its box: it is unchanged, or alto-ui/diff-counts' reason. A box closed only by the cap has none. */
 const reason = (c: Compared) => (c.change === "same" ? "unchanged" : collapsedBecause(counted(c)));
 
 /** A file's lines added and removed, in green and red; a binary file has none, and says it's binary. */
@@ -54,10 +54,10 @@ export function Files({ run, runs, detail, base, fallback, baseRun, baseFiles, o
   const [toggled, setToggled] = useState<Map<string, boolean>>(() => new Map());
   // Nothing to compare until the run has files: against a base, none would read as all of the base's removed. A done
   // run's files are its whole final tree, so a done run with none removed every file of its base.
-  const seeded = run.from !== undefined && base === run.from;
+  const seeded = seedOf(run) !== undefined && base === seedOf(run);
   const comparable = detail.files.length > 0 || run.status === "done";
   const compared = useMemo(() => (comparable && baseFiles ? compare(detail.files, baseFiles, seeded) : undefined), [comparable, detail.files, baseFiles, seeded]);
-  // The boxes in the page's order, and those that start open: changed files only, by appos-ui/diff-counts' rule.
+  // The boxes in the page's order, and those that start open: changed files only, by alto-ui/diff-counts' rule.
   const tree = useMemo(() => (compared ? treeOf(compared) : undefined), [compared]);
   const ordered = useMemo(() => (tree ? inOrder(tree) : []), [tree]);
   const opened = useMemo(() => openAtFirst(ordered.filter((c) => c.change !== "same").map(counted)), [ordered]);
@@ -135,7 +135,7 @@ const CHANGE_WORDS: Record<Change, string> = { added: "added", changed: "changed
  */
 function BaseBar({ run, runs, base, fallback, baseRun, compared, onBase }: { run: Run; runs: Run[]; base: Base; fallback: Base; baseRun?: Run; compared?: Compared[]; onBase: (base: Base) => void }) {
   const others = runs.filter((r) => r.id !== run.id && r.status !== "queued");
-  const why = base !== fallback ? undefined : base === "empty" ? "where every run starts" : run.from !== undefined ? "where this run started" : "the last run of this prompt";
+  const why = base !== fallback ? undefined : base === "empty" ? (run.base ? "its base's files count as added" : "where every run starts") : base === seedOf(run) ? "where this run started" : "the last run of this prompt";
   const t = compared && totals(compared);
   const differs = (a: unknown, b: unknown) => (a !== b ? "text-foreground" : undefined);
   return (

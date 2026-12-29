@@ -1,0 +1,259 @@
+/* Comments (comments.tsx), after Agentbase's Space: the words a thread is about are marked on the page, a face stands
+   in the margin beside them, and the thread opens in a card at the words. 13px words on 18px lines throughout. */
+
+/* The marked words: a warm ground under the editor's own text, stronger for the thread that is open. The colors are
+   written out: a highlight of this kind takes no variables in every browser. */
+::highlight(pages-comment) {
+  background-color: rgb(236 150 80 / 0.22);
+}
+::highlight(pages-comment-on) {
+  background-color: rgb(236 150 80 / 0.44);
+}
+@media (prefers-color-scheme: dark) {
+  ::highlight(pages-comment) {
+    background-color: rgb(240 160 90 / 0.24);
+  }
+  ::highlight(pages-comment-on) {
+    background-color: rgb(240 160 90 / 0.46);
+  }
+}
+
+/* What the comments put over the page: nothing high, so it takes no room, in the block's letters so a face sits on
+   its line as the words do. */
+.comment-marks {
+  position: relative;
+  z-index: 2;
+  height: 0;
+  font: 400 var(--doc-size, 15px)/calc(var(--doc-line, 24px) + var(--doc-more, 0px)) var(--doc-font, var(--font));
+}
+/* A thread's face, in the page's right margin on the line of its words. Several threads on one line: how many. */
+.comment-marker {
+  position: absolute;
+  left: calc(100% + 8px);
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 1lh;
+  border-radius: 999px;
+  color: var(--ink-2);
+  font: 500 12px/16px var(--font);
+  transition: scale 120ms ease-out;
+}
+.comment-marker > .avatar {
+  box-shadow: 0 0 0 2px var(--ground, var(--surface));
+}
+.comment-marker:is(:hover, :focus-visible, [aria-pressed="true"]) {
+  scale: 1.1;
+}
+/* Where the card is: beside the words, its right edge at the faces' own, or under their line. On a narrow page it is
+   as wide as the writing. */
+.comment-place {
+  position: absolute;
+  left: calc(100% - 280px);
+  width: 320px;
+  padding-bottom: 16px;
+  scroll-margin: 64px 0 16px;
+}
+@media (max-width: 720px) {
+  .comment-place {
+    left: 0;
+    width: 100%;
+  }
+}
+
+/* The card: 12px around and between its comments, 20px corners. */
+.comment-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 12px;
+  border-radius: 20px;
+  box-shadow: var(--shadow-float);
+  font: 400 13px/18px var(--font);
+  animation: comment-card 150ms var(--ease);
+}
+@keyframes comment-card {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
+/* The thread in it is the kit's (alto-ui/kit/comments), with these of its own. */
+.comment-card > .talk {
+  padding: 0;
+}
+.comment-card .talk-note > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.comment-card .talk-note time {
+  color: var(--ink-2);
+}
+/* What a comment was answered with: this person's own has the blue edge. */
+.comment-card .talk-given {
+  margin-top: 4px;
+}
+.comment-card .talk-given > button {
+  gap: 3px;
+  height: 22px;
+  padding: 0 7px 0 5px;
+}
+.comment-card .talk-given > button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--blue) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 55%, transparent);
+  color: var(--ink);
+}
+.comment-card .talk-given > button:not(:disabled):is(:hover, :focus-visible) {
+  background: var(--press);
+}
+.pop .talk-reacts > button {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  line-height: 1;
+}
+
+/* The Comments panel: the threads, a row each with 8px around it and 10px corners. */
+.panel-body:has(.comments) {
+  padding-bottom: 16px;
+}
+.comments {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--ink);
+  font: 400 13px/18px var(--font);
+}
+.comments-search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  color: var(--ink-3);
+  cursor: text;
+}
+.comments-search > input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.comments-search > input::-webkit-search-cancel-button {
+  display: none;
+}
+.comments-list {
+  display: grid;
+  margin: 0 -8px;
+  padding: 0;
+  list-style: none;
+}
+.comments-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px;
+  border-radius: 10px;
+  text-align: start;
+}
+.comments-row:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.comments-row[data-settled] {
+  color: var(--ink-2);
+}
+.comments-row > .avatar {
+  flex: none;
+}
+.comments-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+/* Beside a 24px face, its writer's name sits at the face's middle: the name, and when. */
+.comment-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 24px;
+}
+.comment-name {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.comment-head > time {
+  flex: none;
+  color: var(--ink-2);
+}
+/* The words a thread is about: one line of them, behind a rule of the color they are marked in on the page. */
+.comments-quote {
+  overflow: hidden;
+  padding-left: 6px;
+  border-left: 2px solid rgb(236 150 80 / 0.7);
+  color: var(--ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.comments-text {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+}
+.comments-meta,
+.comments-none {
+  color: var(--ink-2);
+}
+.comments-none {
+  margin: 0;
+}
+/* The threads that are settled, under the open ones: a line that shows them. */
+.comments-settled {
+  align-self: flex-start;
+  height: 28px;
+  margin-left: -8px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: var(--ink-2);
+}
+.comments-settled:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+
+/* The bar's Comments button with threads open: a blue dot at its corner. */
+.ib.has-some {
+  position: relative;
+}
+.ib.has-some::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--blue);
+}

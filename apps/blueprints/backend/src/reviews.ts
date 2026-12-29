@@ -241,6 +241,67 @@ export function lineOf(name: string, principles: string[]): string | undefined {
   return opened.length === 1 ? opened[0] : undefined;
 }
 
+/** A review as file() takes it, as JSON Schema: MCP's file_review parameters (mcp.ts). file() checks the rest. */
+export const REVIEW_SCHEMA = {
+  subject: {
+    type: "object",
+    description: "The change reviewed: a pull request (number) or commits (range).",
+    properties: {
+      kind: { type: "string", enum: ["pr", "commits"] },
+      repo: { type: "string", description: "owner/name on GitHub." },
+      number: { type: "integer" },
+      range: { type: "string", description: "A commit's sha, or a..b." },
+      title: { type: "string" },
+      url: { type: "string", description: "The change's https link." },
+      author: { type: "string" },
+      agent: { type: "boolean", description: "An agent made it." },
+      state: { type: "string", enum: STATES },
+      additions: { type: "integer" },
+      deletions: { type: "integer" },
+      files: { type: "integer" },
+      head: { type: "string", description: "Its head commit's sha: evidence links open files there." },
+    },
+    required: ["kind", "repo", "title", "url"],
+  },
+  philosophy: {
+    type: "object",
+    description: "The philosophy blueprint it was judged against: the version read, or the pending proposal (and its revision).",
+    properties: { blueprint: { type: "string" }, version: { type: "integer" }, proposal: { type: "integer" }, revision: { type: "integer" } },
+    required: ["blueprint"],
+  },
+  summary: { type: "string", description: "A few lines." },
+  needsSimon: { type: "array", items: { type: "string" }, description: "What stays the owner's to decide (a public API, an npm version, a breaking change), a line each." },
+  hunches: {
+    type: "array",
+    description: `In order of importance; at most ${MAX_HUNCHES}, few and sharp.`,
+    items: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "h1, h2 and so on." },
+        principle: { type: "string", description: `The opening words of one line of the philosophy as it is now, exactly; or "${UNWRITTEN}" when no line covers it.` },
+        restsOn: { type: "string", description: `Only with "${UNWRITTEN}": the principle it rests on, in a few words (Correctness).` },
+        hunch: { type: "string", description: "The suspicion, in one line, as written before checking it." },
+        found: { type: "string", description: "The hunch it came up while checking (its id)." },
+        verdict: { type: "string", enum: VERDICTS, description: "fine (the hunch was wrong), problem, or exception (the code is right, and departs from the philosophy)." },
+        why: { type: "string" },
+        fix: { type: "string", description: "A problem's fix." },
+        philosophy: { type: "string", description: "An exception's line: what the philosophy should say." },
+        underTheHood: { type: "string", description: "Why an agent made the mistake, and what would stop it next time." },
+        evidence: {
+          type: "array",
+          description: `At most ${MAX_EVIDENCE}.`,
+          items: {
+            type: "object",
+            properties: { path: { type: "string", description: "A file from the repo's root." }, line: { type: "integer" }, changed: { type: "boolean", description: "The change adds or edits the line." }, text: { type: "string" } },
+            required: ["text"],
+          },
+        },
+      },
+      required: ["id", "principle", "hunch", "verdict", "why"],
+    },
+  },
+} as const;
+
 function subjectOf(v: unknown): Subject {
   const s = object(v, "subject");
   const kind = s.kind === "pr" || s.kind === "commits" ? s.kind : refuse("bad-review", "subject.kind is pr or commits.");
@@ -407,6 +468,8 @@ export class Reviews {
       at INTEGER NOT NULL,
       PRIMARY KEY (review, n)
     )`);
+    // The misses taken back: their ids are never given again, so the change feed's misses stay apart.
+    sql(`CREATE TABLE IF NOT EXISTS review_misses_taken (review INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (review, n))`);
   }
 
   // Reads.
@@ -588,6 +651,7 @@ export class Reviews {
     const json = JSON.stringify(body);
     if (json.length > MAX_BODY) throw new Refusal(413, "too-big", `A review is at most ${MAX_BODY.toLocaleString("en-US")} characters, and a good one is far shorter.`);
     const ref = subject.kind === "pr" ? `${subject.repo}#${subject.number}` : `${subject.repo}@${subject.range}`;
+    this.#store.room("reviews");
     const who = by;
     const [row] = this.#sql(`INSERT INTO reviews (ref, blueprint, body, by, via, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *`, ref, body.philosophy.blueprint, json, who, via, now, now);
     const review = reviewOf(row!);
@@ -650,13 +714,25 @@ export class Reviews {
     const review = this.get(id) ?? fail404();
     const line = text(o.text, "The hunch", 300, { line: true })!;
     const principle = text(o.principle, "Its principle", 160, { optional: true, line: true })?.replace(/\.$/, "");
-    const n = Number(this.#sql(`SELECT coalesce(max(n), 0) AS n FROM review_misses WHERE review = ?`, id)[0]?.n ?? 0) + 1;
-    if (n > MAX_MISSES) throw new Refusal(429, "too-many", `A review keeps at most ${MAX_MISSES} missed hunches.`);
+    if (this.misses(id).length >= MAX_MISSES) throw new Refusal(429, "too-many", `A review keeps at most ${MAX_MISSES} missed hunches.`);
+    const n = Number(this.#sql(`SELECT coalesce(max(n), 0) AS n FROM (SELECT n FROM review_misses WHERE review = ? UNION ALL SELECT n FROM review_misses_taken WHERE review = ?)`, id, id)[0]?.n ?? 0) + 1;
     this.#sql(`INSERT INTO review_misses (review, n, text, principle, by, at) VALUES (?, ?, ?, ?, ?, ?)`, id, n, line, principle ?? null, o.by, now);
     this.#sql(`UPDATE reviews SET updated = ? WHERE id = ?`, now, id);
     const miss: Miss = { id: `m${n}`, text: line, ...(principle && { principle }), by: o.by, at: now };
     const answered = this.answers(id).filter((a) => review.hunches.some((h) => h.id === a.hunch)).length;
     this.#store.record("missed", review.philosophy.blueprint, 0, { review: id, ref: review.ref, title: review.subject.title, miss: miss.id, text: line, ...(principle && { principle }), complete: answered === review.hunches.length, answered, hunches: review.hunches.length }, now);
+    return miss;
+  }
+
+  /** The owner takes a miss back (a slip, the wrong principle): it stops counting against trust, and the feed says so. */
+  unmiss(id: number, miss: string, by: string): string {
+    const now = Date.now();
+    const review = this.get(id) ?? fail404();
+    const [gone] = this.#sql(`DELETE FROM review_misses WHERE review = ? AND n = ? RETURNING n`, id, Number(miss.slice(1)));
+    if (!gone) throw new Refusal(404, "not-found", "No such miss.");
+    this.#sql(`INSERT INTO review_misses_taken (review, n) VALUES (?, ?)`, id, gone.n);
+    this.#sql(`UPDATE reviews SET updated = ? WHERE id = ?`, now, id);
+    this.#store.record("missed", review.philosophy.blueprint, 0, { review: id, ref: review.ref, title: review.subject.title, miss, removed: true, by }, now);
     return miss;
   }
 }

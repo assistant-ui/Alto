@@ -1,0 +1,372 @@
+// Two people's changes to a document of blocks (Pages, Docs), in one document: an edit made where a block was `from` is
+// laid over the block as it is now. What each of them wrote stays. Where both changed the same words, both versions
+// stand, one below the other: what becomes of those is decided here alone (layBlocks' `beside`). The file and every page
+// on it run the same edits through this, so they come to the same document.
+import { beganTwice, carried, standsAt } from "./lay";
+import { hunksOf } from "./line-hunks";
+import { rebase, stretch } from "./rebase";
+
+/** What a document says of its blocks. */
+export interface Blocks<B extends { id: string }> {
+  /** A block's words, which can be cut in two and joined to another's. Undefined for one that is no words (a table, a rule). */
+  words(b: B): string | undefined;
+  /** `b` with other words. */
+  reworded(b: B, words: string): B;
+  /** What a block says in `mine` and in `now`, each changed from `from`, as one block with both. Undefined where both changed the same. */
+  both(from: B, mine: B, now: B): B | undefined;
+  /** What a block says, as text: "" where it says nothing. */
+  says(b: B): string;
+  same(a: B, b: B): boolean;
+  /** The most characters a block's words come to. */
+  max: number;
+  /** The most blocks a document holds. */
+  most: number;
+}
+export type BlocksEdit<B> = { put?: B[]; place?: { id: string; after: string | null }[]; remove?: string[]; from?: B[] };
+
+/** How much two lines of cells (rows, or columns) say the same: their cells with words, and a little for empty ones. -1 for two that are two different ones. */
+function alike(a: string[], b: string[]): number {
+  const rest = [...b];
+  const both = a.filter((cell) => rest.includes(cell) && rest.splice(rest.indexOf(cell), 1));
+  const words = both.filter(Boolean).length;
+  // One cell of it may be written in right now: it starts or ends as it did.
+  const near = a.some((cell, i) => cell && b[i] && cell !== b[i] && (b[i]!.includes(cell) || cell.includes(b[i]!)));
+  if (!words && !near && a.some(Boolean) && b.some(Boolean)) return -1;
+  return words + (near ? 0.5 : 0) + (both.length - words) / 100;
+}
+/**
+ * Where each line of a table's cells (its rows, or its columns) is once somebody else put lines in, took some out or moved
+ * one, and maybe typed in others: where they say the most of what they said. -1 for one that is gone.
+ */
+function moved(before: string[][], after: string[][]): (line: number) => number {
+  const changed = stretch(before.map((l) => JSON.stringify(l)), after.map((l) => JSON.stringify(l)));
+  const asTheyWere = before.length === after.length ? before.map((_, i) => i) : undefined;
+  if (asTheyWere && changed.to - changed.from < 2) return (i) => i;
+  const worth = (to: number[]) => to.reduce((sum, t, i) => sum + (t < 0 ? 0 : alike(before[i]!, after[t]!)), 0);
+  // Put in and taken out, in any places: the best way to pair the lines in their order.
+  const [m, n] = [changed.to - changed.from, changed.toB - changed.from];
+  const best = Array.from({ length: m + 1 }, () => new Float64Array(n + 1));
+  const pair = (i: number, j: number) => alike(before[changed.from + i]!, after[changed.from + j]!);
+  for (let i = m - 1; i >= 0; i--)
+    for (let j = n - 1; j >= 0; j--) {
+      const p = pair(i, j);
+      best[i]![j] = Math.max(best[i + 1]![j]!, best[i]![j + 1]!, p < 0 ? 0 : p + best[i + 1]![j + 1]!);
+    }
+  const inOrder = before.map((_, i) => (i < changed.from ? i : i >= changed.to ? i + after.length - before.length : -1));
+  for (let i = 0, j = 0; i < m && j < n; ) {
+    const p = pair(i, j);
+    if (p >= 0 && best[i]![j]! <= p + best[i + 1]![j + 1]! + 1e-9) inOrder[changed.from + i++] = changed.from + j++;
+    else if (best[i + 1]![j]! >= best[i]![j + 1]!) i++;
+    else j++;
+  }
+  const ways = asTheyWere ? [asTheyWere, inOrder] : [inOrder];
+  // One line moved: the ones between where it was and where it is went up or down by one.
+  if (asTheyWere)
+    for (const down of [true, false])
+      ways.push(asTheyWere.map((i) => (i < changed.from || i >= changed.to ? i : down ? (i === changed.from ? changed.to - 1 : i - 1) : i === changed.to - 1 ? changed.from : i + 1)));
+  const to = ways.reduce((a, b) => (worth(b) > worth(a) + 1e-9 ? b : a));
+  return (i) => (to[i]! >= 0 && alike(before[i]!, after[to[i]!]!) >= 0 ? to[i]! : -1);
+}
+const turned = (rows: string[][]) => (rows[0] ?? []).map((_, c) => rows.map((row) => row[c] ?? ""));
+/** Where a table's cell is once somebody else made its rows `now`. Undefined where it is gone. */
+export function movedCell(was: string[][], now: string[][], { r, c }: { r: number; c: number }): { r: number; c: number } | undefined {
+  const to = { r: moved(was, now)(r), c: moved(turned(was), turned(now))(c) };
+  return to.r < 0 || to.c < 0 ? undefined : to;
+}
+
+/** A table's cells, changed twice from `was`: cell by cell, also where one of the two put in, took out or moved rows or columns. Undefined where both changed the same words, or both its shape. */
+export function bothCells(was: string[][], a: string[][], b: string[][]): string[][] | undefined {
+  const wide = (rows: string[][]) => rows[0]?.length ?? 0;
+  const inPlace = (rows: string[][]) => {
+    if (rows.length !== was.length || wide(rows) !== wide(was)) return false;
+    const [row, column] = [moved(was, rows), moved(turned(was), turned(rows))];
+    return was.every((_, i) => row(i) === i) && was[0]!.every((_, i) => column(i) === i);
+  };
+  const still = inPlace(a);
+  if (!still && !inPlace(b)) return undefined;
+  // `typed` has its cells where they were; `out` has every cell of `typed` that changed put where it is in it now.
+  const typed = still ? a : b;
+  const out = (still ? b : a).map((row) => [...row]);
+  const [row, column] = [moved(was, out), moved(turned(was), turned(out))];
+  for (const [r, words] of was.entries())
+    for (const [c, cell] of words.entries()) {
+      const mine = typed[r]?.[c] ?? "";
+      if (mine === cell) continue;
+      const line = out[row(r)];
+      const there = line?.[column(c)];
+      if (there === undefined) return undefined;
+      // Two who began in one empty cell wrote two things: a space keeps them apart, the one who writes now first, so the caret stays with its words. The spaces they typed stay: the next key is changed from the words as they are.
+      const begun = beganTwice(cell, mine, there, true);
+      if (begun) {
+        line![column(c)] = `${mine} ${there}`;
+        continue;
+      }
+      // Its words stand there whole, beside another's: which of two alike they are ("A A") makes no difference.
+      const at = mine === there ? -1 : standsAt(cell, there, true);
+      if (at >= 0) {
+        line![column(c)] = there.slice(0, at) + mine + there.slice(at + cell.length);
+        continue;
+      }
+      const laid = rebase(cell, mine, there);
+      if (laid.lost) return undefined;
+      line![column(c)] = laid.text;
+    }
+  return out;
+}
+
+/** `mine`, changed from `from`, over `now`: each thing besides the words (a kind, a tick) as `mine` has it where it was changed there, else as it is now. */
+export function eitherWay<B extends object>(from: B, mine: B, now: B): B {
+  const out = { ...now } as Record<string, unknown>;
+  const [was, my] = [from, mine] as Record<string, unknown>[] as [Record<string, unknown>, Record<string, unknown>];
+  for (const key of new Set([...Object.keys(was), ...Object.keys(my)])) {
+    if (JSON.stringify(was[key]) === JSON.stringify(my[key])) continue;
+    if (my[key] === undefined) delete out[key];
+    else out[key] = my[key];
+  }
+  return out as B;
+}
+
+/** What the id of every block put beside another starts with. Two dashes: an agent's "step-2" is no other version of its "step". */
+const besideOf = (which: string) => `${which.slice(0, 47)}--`;
+const hash = (text: string) => [...text].reduce((h, c) => (Math.imul(h, 31) + c.codePointAt(0)!) >>> 0, 7).toString(36);
+
+/** Where one block ends and the next begins, in the words of several looked at as one text: as they are, and where an edit cuts one. */
+const END = "\0";
+const CUT = "\x01";
+/** A text's words, and each thing between them. In scripts that put no spaces between words, every letter by itself. */
+const WORD = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]|[\p{L}\p{M}\p{N}]+|./gsu;
+const wordsOf = (text: string): string[] => text.match(WORD) ?? [];
+/**
+ * Whether `text` is `words` with more put in, nothing of them gone: between them, or in one place inside one ("ca-r-t").
+ * Letters that only happen to come in the same order ("cat" in "The chart is late") are other words.
+ */
+function putInto(words: string, text: string): boolean {
+  const [a, b] = [wordsOf(words), wordsOf(text)];
+  const hunks = hunksOf(a, b);
+  // Where every letter is a word, a few of them are found in many a text: apart in more places than anybody writes in.
+  if (hunks.filter((h) => h.from > 0 && h.from < a.length).length > 1 + words.length / 4) return false;
+  return hunks.every((h) => {
+    const d = stretch(a.slice(h.from, h.to).join(""), b.slice(h.fromB, h.toB).join(""));
+    return d.from === d.to;
+  });
+}
+/**
+ * Whether a block's `words` were cut into the first of `pieces` and the last, with others between them or not (Enter, a
+ * paste): together they are what it said, or the last one ends with all that the first gave up. A letter or two at the end,
+ * and an end the first one still has, can be another block's by chance ("Buy milk." and "Call Bob."). With words selected,
+ * what was between the first one and the last is gone (cutOver).
+ */
+function isCut(words: string, pieces: string[]): boolean {
+  if (pieces.length < 2) return false;
+  if (pieces.join("") === words || cutOver(words, pieces)) return true;
+  const gone = words.slice(stretch(words, pieces[0]!).from);
+  return gone.length > 2 && pieces.at(-1)!.endsWith(gone) && !pieces[0]!.endsWith(gone);
+}
+/** Whether `pieces` are `words` cut in two where some of them were selected: how they began, and all of how they ended. */
+const cutOver = (words: string, pieces: string[]): boolean => {
+  const [first, last] = [pieces[0]!, pieces.at(-1)!];
+  return !!last.trim() && first.length + last.length < words.length && words.startsWith(first) && words.endsWith(last);
+};
+/**
+ * The blocks the words of `was` are in now that somebody else changed it: the one put beside it, which has them all; it
+ * and the ones after it, where it was cut into those; or the one it was made part of. Undefined where they are in none.
+ */
+function went<B extends { id: string }>(was: B, order: readonly string[], blocks: Readonly<Record<string, B>>, of: Blocks<B>): B[] | undefined {
+  const now = blocks[was.id];
+  const says = of.says(was);
+  if (!says || (now && of.says(now) === says)) return undefined;
+  const words = of.words(was);
+  if (!now) {
+    // A letter or two can end another block by chance.
+    const into = words && words.length > 2 ? order.filter((id) => of.words(blocks[id]!)?.endsWith(words)) : [];
+    return into.length === 1 ? [blocks[into[0]!]!] : undefined;
+  }
+  const at = order.indexOf(was.id);
+  // Another version of it has its id in its own, and isn't always right below: more versions can be, or blocks put in there since.
+  const versions = order.flatMap((id) => (id.startsWith(besideOf(was.id)) ? blocks[id]! : []));
+  // Whether a block has all of its words still, whatever somebody wrote in between.
+  const has = (b: B) => {
+    const theirs = of.words(b);
+    return !!words && words.length > 2 && theirs !== undefined && theirs.length < 2 * words.length + 40 && putInto(words, theirs);
+  };
+  const beside = versions.find((b) => of.says(b) === says) ?? (versions.length && !has(now) ? versions.find(has) : undefined);
+  if (beside) return [beside];
+  if (words === undefined || of.words(now) === undefined) return undefined;
+  // Cut by an Enter or more, and maybe written on where it was cut: all its words are still there, in order.
+  const cut = [now];
+  for (let i = at + 1; i < at + 8; i++) {
+    const b = blocks[order[i] ?? ""];
+    // Another version of it is no piece of it, however alike they end ("ten." and "eleven.").
+    if (b?.id.startsWith(besideOf(was.id))) continue;
+    if (!b || of.words(b) === undefined) return undefined;
+    cut.push(b);
+    const all = cut.map((piece) => of.words(piece)!);
+    const d = stretch(words, all.join(END));
+    if (all.join("") === words || (d.to === d.from && isCut(words, all))) return cut;
+    // Or cut with some of them selected. Only into it and the next one: a line further down can end as it did by chance.
+    if (cut.length === 2 && all[1]!.trim().length > 2 && cutOver(words, all)) return cut;
+    // Or written in at a few places besides, by a third one: nothing of it is gone, and it ends as it did, but no more in the first.
+    if (words.length > 8 && all.at(-1)!.endsWith(words.slice(-3)) && !all[0]!.endsWith(words.slice(-3))) {
+      const hunks = hunksOf(words.split(""), all.join(END).split(""));
+      if (hunks.length < 5 && hunks.every((h) => h.from === h.to)) return cut;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Where a caret goes as the blocks `was` in a page become `now`: with the words it is in, moved by what changed before it.
+ * `shown`: a block's words as the caret counts them, where that isn't as they are kept. Undefined where they are gone.
+ */
+export function carryCaret<B extends { id: string }>(at: { id: string; at: number }, was: B | undefined, now: readonly B[], of: Blocks<B>, shown: (b: B) => string = (b) => of.words(b) ?? ""): { id: string; at: number } | undefined {
+  const there = now.find((b) => b.id === at.id);
+  if (!was || (there && of.says(there) === of.says(was))) return was && there && at;
+  const pieces = went(was, now.map((b) => b.id), Object.fromEntries(now.map((b) => [b.id, b])), of) ?? (there && [there]);
+  if (!pieces) return undefined;
+  let left = carried(shown(was), pieces.map(shown).join(END), at.at);
+  for (const b of pieces) {
+    if (left <= shown(b).length) return { id: b.id, at: left };
+    left -= shown(b).length + END.length;
+  }
+  return undefined;
+}
+/**
+ * Whether `edit` leaves more than `most` characters (`size` is a block's) in `doc`, and more than it has now: a version
+ * kept beside another counts too. One that makes it shorter never does, so a document already too long can be trimmed.
+ */
+export function overfills<B extends { id: string }>(doc: { blocks: Record<string, B>; order: string[] }, edit: BlocksEdit<B>, of: Blocks<B>, size: (b: B) => number, most: number): boolean {
+  const all = (blocks: Record<string, B>) => Object.values(blocks).reduce((sum, b) => sum + size(b), 0);
+  const now = all(doc.blocks);
+  // At the most what it puts comes on top of all there is. Far from full that says enough, at every key.
+  if (now + (edit.put ?? []).reduce((sum, b) => sum + size(b), 0) <= most) return false;
+  const then = { blocks: { ...doc.blocks }, order: [...doc.order] };
+  layBlocks(then, edit, of);
+  const after = all(then.blocks);
+  return after > most && after > now;
+}
+/**
+ * Makes the edit's changes to blocks in `doc`, in place, and answers the ids of the blocks it changed or took away, which
+ * are more than it names where words were laid together with somebody else's. A block the edit has no `from` for is
+ * put or removed as it says.
+ */
+export function layBlocks<B extends { id: string }>(doc: { blocks: Record<string, B>; order: string[] }, edit: BlocksEdit<B>, of: Blocks<B>): Set<string> {
+  const touched = new Set<string>();
+  // The order is made here and set once: a file's state keeps and sends each set of it whole.
+  const was = doc.order;
+  let order = [...was];
+  const from = new Map(edit.from?.map((b) => [b.id, b]));
+  const set = (b: B) => {
+    const now = doc.blocks[b.id];
+    if (!now) order.push(b.id);
+    if (!now || !of.same(now, b)) doc.blocks[b.id] = b;
+    touched.add(b.id);
+  };
+  const puts = new Map(edit.put?.map((b) => [b.id, b]));
+  const place = edit.place?.map((p) => ({ ...p })) ?? [];
+  const joined = new Set<string>();
+  // First the words that went somewhere else, a block cut in two (Enter), and two made one (Backspace), while somebody else wrote in them.
+  for (const b of edit.put ?? []) {
+    const [then, now] = [from.get(b.id), doc.blocks[b.id]];
+    if (!then || of.same(then, b)) continue;
+    const at = place.find((p) => p.after === b.id);
+    const pieces = went(then, order, doc.blocks, of);
+    if (pieces && pieces[0]!.id !== b.id) {
+      const { id } = pieces[0]!;
+      puts.delete(b.id);
+      puts.set(id, { ...b, id });
+      from.set(id, { ...then, id });
+      if (at) at.after = id;
+      continue;
+    }
+    const [mine, base, theirs] = [of.words(b), of.words(then), now && of.words(now)];
+    if (!now || mine === undefined || base === undefined || theirs === undefined) continue;
+    /** The block's words are settled: what is left to lay together is its kind and the like. */
+    const settle = (words: string) => {
+      puts.set(b.id, of.reworded(b, words));
+      from.set(b.id, of.reworded(then, theirs));
+    };
+    const last = edit.remove?.find((id) => {
+      const [end, now] = [from.get(id), doc.blocks[id]];
+      return end && now && of.words(now) !== undefined && base + of.words(end) === mine;
+    });
+    if (last !== undefined) {
+      const [end, their] = [of.words(from.get(last)!)!, of.words(doc.blocks[last]!)!];
+      const laid = rebase(base + END + end, mine, theirs + END + their);
+      if (laid.lost || laid.text.includes(END) || laid.text.length > of.max) continue;
+      settle(laid.text);
+      joined.add(last);
+      continue;
+    }
+    if (theirs === base) continue;
+    // The new blocks right after it.
+    const made: { block: B; put: { id: string; after: string | null } }[] = [];
+    for (let put = at; put; ) {
+      const block = puts.get(put.id);
+      if (!block || doc.blocks[block.id] || of.words(block) === undefined || made.length > place.length) break;
+      made.push({ block, put });
+      put = place.find((p) => p.after === block.id);
+    }
+    const cut = isCut(base, [mine, ...made.map((m) => of.words(m.block)!)]);
+    if (!cut && !pieces) continue;
+    const all = pieces ?? [now];
+    const laid = rebase(base, cut ? [mine, ...made.map((m) => of.words(m.block))].join(CUT) : mine, all.map((piece) => of.words(piece)).join(END));
+    if (laid.lost) continue;
+    const texts = laid.text.split(END);
+    if (texts.length !== all.length) continue;
+    // The next one may be another block that ends alike (went, cutOver): words may come into it, none of its own go.
+    if (all.length === 2 && cutOver(base, all.map((piece) => of.words(piece)!))) {
+      const d = stretch(of.words(all[1]!)!, texts[1]!.replaceAll(CUT, ""));
+      if (d.to > d.from) continue;
+    }
+    for (const [i, piece] of all.entries()) {
+      const [head, ...parts] = texts[i]!.split(CUT);
+      if (piece.id === b.id) settle(head!);
+      else if (head !== of.words(piece)) puts.set(piece.id, of.reworded(piece, head!));
+      for (const [k, words] of parts.entries()) {
+        const { block, put } = made.shift()!;
+        puts.set(block.id, of.reworded(block, words));
+        if (!k) put.after = piece.id;
+      }
+    }
+  }
+  for (const b of puts.values()) {
+    const [now, then] = [doc.blocks[b.id], from.get(b.id)];
+    // Two who began in one empty line wrote two texts, not one: each has a block of its own, as where both changed the same words.
+    const begun = !!now && !!then && beganTwice(of.says(then), of.words(b) ?? "", of.words(now) ?? "", true);
+    // A table that is `b` already may have a letter in one of its cells that is two people's.
+    const alike = !!now && of.same(now, b);
+    const both = !now || !then || of.same(now, then) || (alike && of.words(b) !== undefined && !begun) ? b : begun ? undefined : (of.both(then, b, now) ?? (alike ? b : undefined));
+    // Copied before `b` takes its place, a table's rows too: in a file's state `now` and all in it is that place, whatever it holds.
+    const beside = now && (JSON.parse(JSON.stringify(now)) as B);
+    set(both ?? b);
+    if (both || !beside || !of.says(beside).trim()) continue;
+    // Both changed the same words. `b` stands, as whoever writes it is in it, and the block as it was goes right below,
+    // under the same id on the page and in its file, so the page shows it before the file answers.
+    // A full document has no room for it: it goes below in the same block then.
+    const [mine, theirs] = [of.words(b), of.words(beside)];
+    if (order.length >= of.most && mine !== undefined && theirs !== undefined && mine.length + theirs.length < of.max) {
+      set(of.reworded(b, `${mine}\n${theirs}`));
+      continue;
+    }
+    let id = besideOf(b.id) + hash(of.says(beside));
+    while (doc.blocks[id] && of.says(doc.blocks[id]!) !== of.says(beside) && id.length < 64) id += "x";
+    if (doc.blocks[id]) continue;
+    set({ ...beside, id });
+    order.splice(order.indexOf(b.id) + 1, 0, order.pop()!);
+  }
+  for (const { id, after } of place) {
+    if (!doc.blocks[id] || id === after || (after !== null && !doc.blocks[after])) continue;
+    order = order.filter((o) => o !== id);
+    order.splice(after === null ? 0 : order.indexOf(after) + 1, 0, id);
+  }
+  for (const id of edit.remove ?? []) {
+    const [now, then] = [doc.blocks[id], from.get(id)];
+    // One somebody else has written in since stays.
+    if (!now || (then && of.says(now) !== of.says(then) && of.says(now).trim() && !joined.has(id))) continue;
+    delete doc.blocks[id];
+    touched.add(id);
+    order = order.filter((o) => o !== id);
+  }
+  if (order.length !== was.length || order.some((o, i) => o !== was[i])) doc.order = order;
+  return touched;
+}

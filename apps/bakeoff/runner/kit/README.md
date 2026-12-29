@@ -1,39 +1,59 @@
-# appOS, for an agent making an app
+# Alto, for an agent making an app
 
-This folder is a read-only copy of what you need from appOS to make an app: its docs, its SDK with its guide, and two example apps.
-appOS itself can't be reached from here; the npm registry can. Copy what you use into your repository.
+An Alto app is one bundle: a static page and its web app manifest, and, when the app keeps state on a server, a
+backend that runs in Alto's cloud as a **LiveWorker** (a Durable Object class, one instance per file of the app).
+There is no other server. Its page runs in a sandboxed frame that can fetch only its own files; it reaches its
+LiveWorker through the SDK.
 
-## What an appOS app is
+## Making one: a manifest, then a build
 
-One signed file, a `.swbn` web bundle: a static web page (`index.html` and its assets) and its web app manifest, and,
-when the app keeps state on a server, a backend that runs in appOS's cloud as a **LiveWorker** (a Durable Object
-class, one instance per file of the app). There is no other server.
+The SDK is `@alto-os/sdk` on npm: its build tools are in it, and so is Statewire for Alto
+(`@alto-os/sdk/statewire`, with `statewire` installed beside it). Nothing needs copying from here.
 
-- The page runs in a sandboxed frame on an origin of its own. It can fetch only its own files: no fetch, WebSocket or
-  EventSource to another host. It reaches its LiveWorker through `appos-client` (`appos.liveWorkers`, its `fetch()`,
-  `websocket()` and `call()`), which appOS relays with the person's sign-in.
-- The manifest is the page's web app manifest (`<link rel="manifest" href="/manifest.json">`) with an `appos` object:
-  `actors` names the LiveWorker classes and their module, `network` the hosts the backend may fetch. `examples/draw/manifest.json`
-  and `examples/baseline/manifest.json` are two (the build adds the version and build number).
-- The LiveWorker's module is one bundled ES module (`backend.js`) that may import only `cloudflare:workers` and
-  `node:*`. It keeps its data in its own SQLite (`this.ctx.storage.sql`). Read `docs/01-spec/04-cloud.md` and
-  `docs/01-spec/08-live-workers.md`; `examples/draw/backend/` is one.
-- Statewire is how appOS apps sync state between the page and the LiveWorker: `appos-statewire/server`'s
-  `statewireFile` serves a Statewire host from the LiveWorker, and `appos-statewire/client`'s `cloudTransport` is the
-  page's transport to it.
+```sh
+npm install @alto-os/sdk statewire@0.38.4 @modelcontextprotocol/server react react-dom
+npm install -D vite @vitejs/plugin-react
+```
 
-## What is here
+`vite.config.ts`:
+
+```ts
+import react from "@vitejs/plugin-react";
+import { alto } from "@alto-os/sdk/vite";
+import { defineConfig } from "vite";
+
+export default defineConfig({ plugins: [react(), alto()] });
+```
+
+`public/manifest.json`, with each LiveWorker's source (leave out `alto` for an app with no backend):
+
+```json
+{
+  "name": "Tic-tac-toe",
+  "start_url": "/",
+  "display": "standalone",
+  "alto": { "actors": { "Game": { "main": "backend/index.ts" } }, "mcp": true }
+}
+```
+
+Then `npx vite build`: it builds the page, bundles each LiveWorker's source into one module and names it in the
+manifest, and packs it all into `dist/app.wbn`. `"mcp": true` makes each file an MCP server (the LiveWorker's
+`onMcp`).
+
+## The backend and the page
+
+- The LiveWorker module exports its class (`export class Game extends DurableObject`, from `cloudflare:workers`) and
+  keeps its data in its own SQLite (`this.ctx.storage.sql`).
+- With Statewire: the LiveWorker serves a Statewire host with `statewireFile` from `@alto-os/sdk/statewire`, and
+  the page connects with `useStatewire` from `statewire` over `cloudTransport` from `@alto-os/sdk/statewire`.
+  `examples/baseline/` is a whole app this way: `backend/src/index.ts` and `host.ts`, and `src/main.tsx`.
+- The page talks to Alto with `alto` from `@alto-os/sdk`; [App SDK](docs/api/03-app-sdk/01-app-sdk.md) is its guide.
+
+## What else is here
 
 | | |
 |---|---|
-| `docs/` | appOS's docs for app authors: `01-spec/` (app files, signing, updates, cloud backends, LiveWorkers, AI, connections, hosting, agents) and the guides beside it (`01-what-is-appos.md`, `03-embed-an-app.md`) |
-| `packages/appos-client/` | the SDK the page uses (`appos`, `LiveWorker`, `backend`), TypeScript source; `README.md` says how an app uses it. Its build tools are left out: skip its README's "Making the bundle" and the package's `./vite`, `./next` and `./pack` exports, and pack with `scripts/appos.mjs` below |
-| `packages/appos-statewire/` | Statewire for appOS: `./server` (`statewireFile`, `fileEvents`) and `./client` (`cloudTransport`), TypeScript source |
-| `examples/baseline/` | an appOS app built in appOS's own repository: a Statewire host on a LiveWorker (`backend/src/`) and its page (`src/main.tsx`). Its build (`apps/static-app.vite.ts`) and its `workspace:` dependencies are that repository's |
-| `examples/draw/` | an appOS app whose LiveWorker is one entry file: `backend/index.ts`, bundled into `dist/backend.js` after the page by `apps/static-app.vite.ts` |
-| `apps/static-app.vite.ts` | how appOS's own apps build (React, Tailwind, the backend bundled after the page) |
-| `scripts/appos.mjs` | appOS's CLI: `node /appos/scripts/appos.mjs pack dist --no-build` packs a built folder into a `.wbn` and checks it |
-
-The packages' sources are TypeScript with `exports` pointing at `src/`. Vite compiles them as they are: copy them
-into your repository (for example `vendor/appos-client`) and depend on them with `file:` paths. `appos-statewire`
-expects `statewire` (npm) as a peer.
+| `docs/` | Start with [web apps as files](docs/02-web-apps-as-files.md). For a backend, see [live files](docs/07-app-development/03-live-files.md), [Statewire](docs/07-app-development/04-statewire.md) and [tools](docs/07-app-development/07-mcp.md). |
+| `docs/api/` | [App SDK](docs/api/03-app-sdk/01-app-sdk.md), file operations, build tools and platform reference. This kit includes the CLI’s developer commands only. |
+| `examples/baseline/`, `examples/draw/` | two Alto apps from Alto's own repository (their builds and `workspace:` dependencies are that repository's: read them, don't copy them) |
+| `packages/sdk/` | the SDK as npm has it, with its types, for reading: install `@alto-os/sdk` from npm |

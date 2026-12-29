@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Keeps in a published package's dist/types only the declarations an `exports` entry's types reach (publishConfig's
-// exports when it has them): `pnpm host:build` and `pnpm client:build` run it after tsc, which writes one for every
+// exports when it has them): `pnpm shell:build` and `pnpm client:build` run it after tsc, which writes one for every
 // file under src/ and everything those import.
 //
-//   node scripts/prune-types.mjs packages/appos-host
+//   node scripts/prune-types.mjs packages/shell
 //
 // The TypeScript checker lists the files each entry loads; every other .d.ts goes, so the package ships no declaration a consumer can't reach. Then the
 // declarations left are checked as a NodeNext consumer reads them, the strictest resolution: an import with no file

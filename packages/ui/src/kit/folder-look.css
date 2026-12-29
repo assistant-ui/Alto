@@ -1,0 +1,64 @@
+/* How a folder looks, chosen (folder-look.tsx), in the tokens the shell has too. */
+.look-named > span {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--kit-ink-2);
+  font-size: 12px;
+  line-height: 16px;
+}
+.look-picture {
+  justify-self: center;
+  margin: -6px 0 -4px;
+}
+.look-colors,
+.look-icons {
+  display: grid;
+  justify-content: space-between;
+}
+.look-colors > button,
+.look-icons > button {
+  padding: 0;
+  border: 0;
+  background: none;
+  outline: none;
+  cursor: pointer;
+}
+.look-colors {
+  grid-template-columns: repeat(9, 24px);
+}
+.look-colors > button {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+}
+.look-colors > button > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  transition: scale 80ms var(--kit-ease);
+}
+.look-colors > button:is(:hover, :focus-visible) > span {
+  scale: 1.1;
+}
+.look-colors > button[aria-checked="true"] > span {
+  outline: 1.5px solid var(--kit-on-tint);
+  outline-offset: 2px;
+}
+.look-icons {
+  grid-template-columns: repeat(8, minmax(0, 34px));
+  row-gap: 4px;
+}
+.look-icons > button {
+  display: grid;
+  place-items: center;
+  height: 34px;
+  border-radius: 10px;
+  color: var(--kit-ink-2);
+}
+.look-icons > button:is(:hover, :focus-visible) {
+  background: var(--kit-hover);
+}
+.look-icons > button[aria-checked="true"] {
+  background: var(--kit-tint);
+  color: var(--kit-on-tint);
+}

@@ -1,0 +1,95 @@
+/*
+ * The kit's Notice (notice.tsx): something to know, in the page beside what it is about. In the kit's tokens that a page
+ * without kit.css has too (shared.css --kit-*), so one in alto-ui's other look draws the same notice, with no tone or as a
+ * `problem`: its buttons are drawn here too (as the kit's .tb and .ib). The other tones' colors are kit.css's.
+ */
+.notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4px 10px;
+  width: 100%;
+  padding: 8px 8px 8px 14px;
+  border-radius: 14px;
+  background: var(--kit-track);
+  color: var(--kit-ink);
+  font-size: 13px;
+  text-align: start;
+}
+.notice.is-info {
+  background: var(--kit-tint);
+  color: var(--kit-on-tint);
+}
+.notice.is-good {
+  background: var(--good-soft);
+  color: var(--good-ink);
+}
+.notice.is-warning {
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+}
+.notice.is-problem {
+  background: var(--kit-danger-soft);
+  color: var(--kit-danger-ink);
+}
+.notice > svg {
+  flex: none;
+  margin-block: 6px;
+}
+.notice-words {
+  flex: 1 1 130px;
+  min-width: 0;
+  padding-block: 4px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.notice-words > p {
+  margin: 0;
+  font-weight: 500;
+}
+.notice-words > div {
+  opacity: 0.85;
+}
+/* With an action the words need room, and with two more of it: where there is too little, the actions go under them, together. */
+.notice:has(> .notice-acts) > .notice-words {
+  flex-basis: 220px;
+}
+.notice:has(.notice-act + .notice-act) > .notice-words {
+  flex-basis: 260px;
+}
+.notice-acts {
+  display: flex;
+  flex: none;
+}
+.notice-act,
+.notice-close {
+  flex: none;
+  height: 28px;
+  margin: 0;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 80ms ease-out;
+}
+.notice-act {
+  padding: 0 10px;
+  white-space: nowrap;
+}
+.notice-close {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  padding: 0;
+}
+.notice-words + :is(.notice-acts, .notice-close) {
+  margin-inline-start: auto;
+}
+:is(.notice-act, .notice-close):is(:hover, :focus-visible) {
+  outline: none;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}

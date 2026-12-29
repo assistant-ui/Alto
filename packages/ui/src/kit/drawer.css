@@ -1,0 +1,61 @@
+/* A drawer, off the page's side or its foot. The SDK moves it and dims the page. */
+.drawer-scrim {
+  position: fixed;
+  inset: 0;
+  background: #0000004d;
+}
+.drawer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(var(--width), 100vw - 48px);
+  height: 100dvh;
+  outline: 0;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-float);
+  overflow-wrap: anywhere;
+}
+.drawer[data-side="right"] {
+  border-radius: 20px 0 0 20px;
+}
+.drawer[data-side="left"] {
+  border-radius: 0 20px 20px 0;
+}
+.drawer[data-side="bottom"] {
+  width: min(100vw, 640px);
+  height: auto;
+  max-height: calc(100dvh - 48px);
+  margin-inline: auto;
+  padding-bottom: env(safe-area-inset-bottom);
+  border-radius: 20px 20px 0 0;
+}
+/* Pulled past where it stops, there is more of it. */
+.drawer::after {
+  content: "";
+  position: absolute;
+  background: inherit;
+}
+.drawer[data-side="right"]::after {
+  inset: 0 -100px 0 100%;
+}
+.drawer[data-side="left"]::after {
+  inset: 0 100% 0 -100px;
+}
+.drawer[data-side="bottom"]::after {
+  inset: 100% 0 -100px;
+}
+.drawer > .dialog-body {
+  flex: 1;
+}
+.drawer > .dialog-foot > :only-child {
+  flex: 1;
+}
+.drawer-grip {
+  flex: none;
+  width: 36px;
+  height: 4px;
+  margin: 8px auto -4px;
+  border-radius: 999px;
+  background: var(--line-2);
+}

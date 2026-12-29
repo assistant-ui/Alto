@@ -1,7 +1,7 @@
 {
   "name": "Mail",
   "short_name": "Mail",
-  "description": "Your Gmail, read-only. Inbox, threads, search and labels. You sign in to Google once in Mail; your mail goes from Google to your file and nowhere else.",
+  "description": "Your Gmail, read-only. Inbox, threads, search and labels. You sign in to Google once in Mail; your mail goes from Google to your file and this browser, nowhere else. For people only: no agent access.",
   "start_url": "/",
   "display": "standalone",
   "icons": [
@@ -11,13 +11,13 @@
       "type": "image/svg+xml"
     }
   ],
-  "appos": {
+  "alto": {
     "apis": [
       "files",
       "sign-in"
     ],
-    "did": "did:web:appos.assistant-ui.workers.dev:apps:mail",
-    "update": "https://appos.assistant-ui.workers.dev/apps/mail/updates.json",
+    "did": "did:web:alto-os.com:apps:mail",
+    "update": "https://alto-os.com/apps/mail/feed.json",
     "home": true,
     "actors": {
       "Mail": {

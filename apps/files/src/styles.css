@@ -1,2 +1,7 @@
-/* Files' look is appOS's (packages/appos-ui): nomOS's and the Board's tokens, type and components. */
-@import "appos-ui/styles.css";
+/* Files' look is Alto's (packages/ui): nomOS's and the Board's tokens, type and components. */
+@import "alto-ui/styles.css";
+
+#pane[data-layout="grid"] > [role="option"]:nth-child(n + 41) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 7rem;
+}

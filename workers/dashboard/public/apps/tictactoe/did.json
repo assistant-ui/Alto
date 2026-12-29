@@ -1,0 +1,25 @@
+{
+  "@context": [
+    "https://www.w3.org/ns/did/v1",
+    "https://w3id.org/security/multikey/v1"
+  ],
+  "id": "did:web:alto-os.com:apps:tictactoe",
+  "verificationMethod": [
+    {
+      "id": "did:web:alto-os.com:apps:tictactoe#mint",
+      "type": "Multikey",
+      "controller": "did:web:alto-os.com:apps:tictactoe",
+      "publicKeyMultibase": "z82Lm4PHDwZ48nV6cRdytr3SjydgcrZLpEaHJhBJkBTs8S2UAsh98sgrLMHuzSUic3VpTRo"
+    }
+  ],
+  "assertionMethod": [
+    "did:web:alto-os.com:apps:tictactoe#mint"
+  ],
+  "service": [
+    {
+      "id": "did:web:alto-os.com:apps:tictactoe#updates",
+      "type": "AltoUpdates",
+      "serviceEndpoint": "https://alto-os.com/apps/tictactoe/feed.json"
+    }
+  ]
+}

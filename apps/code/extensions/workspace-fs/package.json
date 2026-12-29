@@ -1,16 +1,16 @@
 {
   "name": "workspace-fs",
-  "displayName": "appOS",
-  "description": "Keeps the workspace's files in this browser's storage for the appOS app, names appOS's AI as a language model vendor, and gives the terminal a Linux shell.",
+  "displayName": "Alto",
+  "description": "Keeps the workspace's files in this browser's storage for the Alto app, names Alto's AI as a language model vendor, and gives the terminal a Linux shell.",
   "publisher": "appos",
   "version": "1.0.0",
-  "engines": { "vscode": "^1.148.0" },
+  "engines": { "vscode": "^1.151.0" },
   "extensionKind": ["web"],
   "browser": "./extension.js",
   "enabledApiProposals": ["fileSearchProvider2", "textSearchProvider2", "ipc"],
   "activationEvents": ["onFileSystem:appos-device", "onSearch:appos-device", "onCommand:workspaceFs.ready", "onTerminalProfile:appos.linux", "onCommand:workspaceFs.newLinuxTerminal"],
   "contributes": {
-    "languageModelChatProviders": [{ "vendor": "appos", "displayName": "appOS" }],
+    "languageModelChatProviders": [{ "vendor": "appos", "displayName": "Alto" }],
     "terminal": { "profiles": [{ "id": "appos.linux", "title": "Linux", "icon": "terminal-linux" }] },
     "commands": [{ "command": "workspaceFs.newLinuxTerminal", "title": "New Linux Terminal", "category": "Terminal", "icon": "$(terminal-linux)" }],
     "keybindings": [

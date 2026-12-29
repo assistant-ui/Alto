@@ -1,0 +1,125 @@
+# Shell API
+
+The **shell** is what shows and runs apps. Alto’s own window is one, and your website can be one with `@alto-os/shell`. This reference describes 0.0.11. For a complete project, [embed a counter](#/embed-an-app). For code inside the counter, see the [App SDK](../03-app-sdk/01-app-sdk.md).
+
+| Entry point | Use it for |
+| --- | --- |
+| `@alto-os/shell/react` | A frame with a loading state, an error state and permission prompts in React 19 |
+| `@alto-os/shell` | A frame you manage, [copies and updates](02-shell-loader.md) and [AI services](03-shell-services.md) |
+| `@alto-os/shell/loader` | [A custom shell](02-shell-loader.md#loadapp) that handles app requests itself |
+| `@alto-os/shell/server` | [AI responses and error reports](03-shell-services.md#airesponse) on your server |
+
+## AltoApp
+
+`AltoApp` takes `AltoAppProps`. Pass the options below, plus an optional `className` and `style` for the wrapper and `title` for the iframe. Give the wrapper a height. The title defaults to the app name once known.
+
+```jsx
+import { AltoApp } from "@alto-os/shell/react";
+
+export function Counter() {
+  return (
+    <AltoApp
+      src="/hello.wbn"
+      title="Guest counter"
+      style={{ height: 240 }}
+      permissions={{ ai: "denied", clipboard: "denied" }}
+    />
+  );
+}
+```
+
+Use a client component. Changes to `src`, `did`, `salt` or `sandbox` start a new embed. The component compares a URL by its text, a remote by its URL and start path, and bytes by object identity. Keep byte arrays stable across renders. To change either store, remount the component with a different React `key`.
+
+## embedApp
+
+`embedApp(iframe, options)` takes a mounted iframe and `EmbedOptions`. It returns an `Embed` immediately. Pass a [titled iframe on your page](#/embed-an-app/without-react). Look for the build in `onVerified` and wait for `onLoad` to show the frame.
+
+```js
+import { embedApp } from "@alto-os/shell";
+
+export function mountCounter(iframe, status) {
+  const live = {
+    onVerified(app) {
+      const build = app.release?.build;
+      status.textContent = build == null ? "Loading…" : "Loading build " + build + "…";
+    },
+    onLoad: app => { status.textContent = app.name + " is ready."; },
+    onError: error => { status.textContent = "Could not load. " + error.code; },
+  };
+  const handle = embedApp(iframe, { src: "/hello.wbn", ...live });
+
+  return {
+    theme: colorScheme => handle.update({ ...live, colorScheme }),
+    dispose: () => handle.destroy(),
+  };
+}
+```
+
+- With no `onPermissionRequest` callback, `embedApp` denies [permission requests](#/embed-options/handle-permissions) set to `"prompt"`.
+- `update(options)` **replaces** the current `LiveOptions`. Pass every live setting you still need. Omitted properties return to their defaults.
+- `await erase()` unloads the frame and asks the sandbox to clear this copy’s local data. Confirm with the person first. It can fail with `not-ready` before the app has been identified. It leaves hosted files and your site’s own stores alone.
+- `destroy()` releases listeners and pending work, flushes queued reports and blanks the iframe. Call it on unmount, including after an erase. It leaves the iframe element in the page.
+
+## Fixed options
+
+These six settings belong to one embed. To change them, destroy it and create another.
+
+| Option | Value |
+| --- | --- |
+| `src` (required) | A bundle URL as a string or `URL`, signed bytes as `ArrayBuffer` or `Uint8Array`, or a `RemoteSrc`. An unsigned bundle needs a URL on your page’s origin. |
+| `did` | The full ID from your [signed release](#/distribute), such as `did:web:example.com:apps:reader`. A different signing identity fails with `wrong-app`. Omit `did` for a remote website. |
+| `sandbox` | Sandbox origin template containing `{key}`. Most sites can omit it. |
+| `salt` | A stable private value for a signed copy. See [copy origins](02-shell-loader.md#copyorigin). |
+| `trustStore` | Where the site remembers app identity and update history. See [trust](02-shell-loader.md#trust). |
+| `spendStore` | Where the page keeps AI usage estimates. See [spending](03-shell-services.md#spending). |
+
+`RemoteSrc` is `{ remote, start? }`. Give `remote` the app’s web URL as a string or `URL` and `start` a path starting with `/`. Use public HTTPS on port 443. The site must link a web app manifest and serve the page, manifest, icons and assets with `Access-Control-Allow-Origin: *`. The sandbox fetches them without cookies. [Compare sources](#/embed-options/pick-a-source).
+
+## Live options
+
+| Option | What it controls |
+| --- | --- |
+| `colorScheme` | `ColorSchemePreference`, either `"system"` (default) or a `ColorScheme` of `"light"` or `"dark"` |
+| `services` | `Services`, currently an optional `ai` function. A website supplies its own service. |
+| `permissions` | How the page answers capability requests |
+| `spendLimit` | Estimated US dollars per app per UTC day. Defaults to $5. |
+| `onPermissionRequest` | A custom prompt. See below. |
+| `onVerified`, `onLoad`, `onError`, `onLog` | Load and diagnostic callbacks |
+| `forwardErrors` | A string or `URL` for batched [error reports](03-shell-services.md#error-reports). Off by default. |
+| `unstable_dbat` | Experimental [sign-in broker](02-shell-loader.md#experimental-sign-in). Omit for ordinary embeds. |
+
+## Permission prompts
+
+`Permissions` maps a `Capability` (`ai` or `clipboard`) to a `PermissionState` (`"prompt"`, `"granted"` or `"denied"`). Missing entries use `"prompt"`.
+
+`onPermissionRequest(request)` gets a `PermissionRequest` with `{ capability, app }`. Return `true` to allow or `false` to deny, directly or through a promise. A thrown error or rejected promise denies the request. Without this callback, React shows its own dialog and plain JavaScript denies the request.
+
+The page remembers the answer for the lifetime of this embed. Reloading the site or creating a new embed resets it. An explicit grant or denial takes precedence. Switching back to `"prompt"` can reuse an earlier answer.
+
+Requests for the same capability share an open prompt. Requests for different capabilities can overlap. The built-in dialog shows the latest one and denies the previous request. A custom handler should be prepared to answer both.
+
+AI needs `services.ai` as well as permission. Clipboard reads need `clipboard-read` in the app manifest and browser support. A new grant can require a restart. Removing one can reload the frame. When embedded inside another Alto app, AI requests go up to the outer shell. [Try a permission prompt](#/permissions).
+
+## Load and error callbacks
+
+- `onVerified(app)` runs once your page has identified the app. You can display its name and build while the frame loads.
+- `onLoad(app)` means the frame is ready to show. The app may still be fetching data.
+- `onLog({ level, text, time })` receives app logs. The level and text are strings. The time is a number in milliseconds. Treat the text as private, untrusted input.
+- `onError(error)` receives an `EmbedError` with a string `code` and a `message`. Include a fallback for other codes.
+
+Both load callbacks receive an `EmbeddedApp` with `id`, `signed`, `name` and sandbox `origin`. The `icon` and `release` fields are optional.
+
+For a bundle, `app.release?.version` is a string (`"0"` when omitted). Compare builds using `app.release?.build`, a **number** when supplied. A remote website has no `release`. Inside the app, [`alto.ready()`](../03-app-sdk/01-app-sdk.md#startup-and-version) reports the bundle’s version and build.
+
+| Code | First check |
+| --- | --- |
+| `fetch-failed` | Was the bundle URL reachable from this page? Did a cross-origin response allow the read? |
+| `not-a-bundle` | Did a redirect or rewrite return HTML? |
+| `unsigned` | Does this source require a signed bundle? Is the unsigned URL on this page’s origin? |
+| `wrong-app`, `wrong-build` | Compare the deployment with the expected identity and build. Keep the check in place. |
+| `bad-signature`, `bad-identity` | Use a known good release and inspect the publisher’s packaging step. |
+| `no-sandbox` | Check your page’s own address first. It has to be on HTTPS, or on `http://localhost` or `http://127.0.0.1`. Then check connectivity and whether your page’s frame policy permits the sandbox. |
+| `not-kept` | The browser window doesn’t keep the app’s files, as some private windows do. Try a normal window. |
+| `not-opened` | The app was started four times and didn’t come up. Reload the page. If it stays, check the bundle and its signature. |
+
+See [Configure an embedded app](#/embed-options) for a working status display and [debugging](#/debug-an-app) for app errors.

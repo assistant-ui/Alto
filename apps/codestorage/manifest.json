@@ -1,16 +1,17 @@
 {
-  "name": "CodeStorage",
-  "short_name": "CodeStorage",
+  "name": "Forge",
+  "short_name": "Forge",
   "description": "Git repositories, one per file. Clone and push with git.",
   "start_url": "/",
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
-  "appos": {
+  "alto": {
     "apis": ["files"],
-    "did": "did:web:appos.assistant-ui.workers.dev:apps:codestorage",
+    "did": "did:web:alto-os.com:apps:codestorage",
+    "movesIn": true,
     "extension": "repo",
     "placement": "server",
-    "update": "https://appos.assistant-ui.workers.dev/apps/codestorage/updates.json",
+    "update": "https://alto-os.com/apps/codestorage/feed.json",
     "actors": { "Repo": { "main": "backend.js" } },
     "openWeb": { "maxBody": 104857600 }
   }

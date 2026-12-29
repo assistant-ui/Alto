@@ -1,10 +1,14 @@
-// appOS's dashboard Worker: appOS's page and everything programs fetch, at appos.<subdomain>.workers.dev.
+// Alto's dashboard Worker at appos.<subdomain>.workers.dev: everything programs fetch there. alto-os.com is the same
+// build on the Worker alto (wrangler.alto.jsonc), whose bindings must match these (scripts/deploy-dashboard.mjs checks).
 // Build with the deployed sandbox origin, then deploy: node scripts/deploy-dashboard.mjs (Deploy runs its upload and promote).
 {
+  // The Worker keeps its name from before the Alto rename: its Durable Objects, data and workers.dev host are under it.
   "name": "appos",
   "main": "worker.ts",
   "compatibility_date": "2026-12-01",
   "account_id": "5c52327048f352f85fb041947c406ab4",
+  // Served at appos.assistant-ui.workers.dev only (forever: app DIDs, links and sign-ins name it). alto-os.com moved to
+  // the Worker alto on Dec 18, 2026, its own origin client bound to that Worker's id (wrangler.alto.jsonc).
   "workers_dev": true,
   "preview_urls": false,
   "assets": {
@@ -15,10 +19,18 @@
     // Client-side routes (/dev, /settings, ...) get index.html.
     "not_found_handling": "single-page-application"
   },
-  // APPOS_MEMBERS_ONLY: the page, its code and the signed-in cloud routes are for members (workers/dashboard/members-only.ts),
-  // and so is a CLI's sign-in: a verified @assistant-ui.com email, accounts staff, or a verified email the
-  // STORE_EXTRA_MEMBERS secret lists (`wrangler secret put STORE_EXTRA_MEMBERS -c workers/dashboard/wrangler.jsonc --env=""`).
-  "vars": { "AUI_ENV": "production", "APPOS_MEMBERS_ONLY": "1" },
+  // ALTO_MEMBERS_ONLY: signing in and the signed-in cloud routes are for members (workers/dashboard/members-only.ts; signed out,
+  // Home is a guest's), and so is a CLI's sign-in: a verified @assistant-ui.com email, accounts staff, or a verified email the
+  // STORE_EXTRA_MEMBERS secret lists, set on both Workers (`wrangler secret put STORE_EXTRA_MEMBERS -c <each config> --env=""`).
+  // ALTO_MOVED_TO: the shell lives at alto-os.com; this origin's page loads go there (worker.ts movedTo), and it keeps
+  // serving what programs reach by its address (APIs, sign-in callbacks, DID documents, feeds, bundles, the CLI).
+  // ALTO_DISCORD_GATE: "1" has everyone who signs in join Alto's Discord, once (discord-gate.ts, workers/cloud/integrations/discord.ts,
+  // which needs the cloud's ALTO_DISCORD_CLIENT_ID and its two secrets).
+  // Open sign-up is ALTO_MEMBERS_ONLY "0" with ALTO_DISCORD_GATE "1": anyone may sign up, joining the Discord is the way
+  // in, and signed out Alto works on the device. "1" and "0" is members only again. "0" is off for both.
+  "vars": { "AUI_ENV": "production", "ALTO_MEMBERS_ONLY": "0", "ALTO_DISCORD_GATE": "1", "ALTO_MOVED_TO": "https://alto-os.com", "ALTO_APPS_MOVED": "1" },
+  // Which version answers: a 404 for a built file says so (worker.ts).
+  "version_metadata": { "binding": "VERSION" },
   // CLOUD_APP: /api/cloud/app/*, what apps send through their backend handle.
   "services": [
     { "binding": "CLOUD", "service": "appos-cloud", "entrypoint": "ShellEntry" },
@@ -26,6 +38,21 @@
   ],
   // OAuth dynamic client registration and device authorization (POST /oauth/register, /oauth/device_authorization), one
   // count per client IP: before the cloud's own per-hour count.
-  "ratelimits": [{ "name": "REGISTER_LIMIT", "namespace_id": "4170201", "simple": { "limit": 20, "period": 60 } }],
+  // DOWNLOADS: the Mac apps' downloads (worker.ts DOWNLOADS).
+  // BUILT_FILES: every deploy's hashed files, which a version serves when it lacks one (worker.ts keptFile). The deploy
+  // puts them there (scripts/built-files.mjs), and stops without its token.
+  "r2_buckets": [
+    { "binding": "DOWNLOADS", "bucket_name": "alto-downloads" },
+    { "binding": "BUILT_FILES", "bucket_name": "alto-built-files" }
+  ],
+  "ratelimits": [
+    { "name": "REGISTER_LIMIT", "namespace_id": "4170201", "simple": { "limit": 20, "period": 60 } },
+    // The token and revocation endpoints, per address (worker.ts oauth).
+    { "name": "TOKEN_LIMIT", "namespace_id": "4170203", "simple": { "limit": 300, "period": 60 } },
+    // A signed-out visitor's error reports (worker.ts guestErrorReports), per address.
+    { "name": "GUEST_REPORT_LIMIT", "namespace_id": "4170202", "simple": { "limit": 10, "period": 60 } }
+  ],
+  // Sign-in proves this Worker's origin to accounts with its Cloudflare OIDC token (worker.ts): no key to rotate.
+  "oidc_tokens": [{ "binding": "ACCOUNTS_OIDC", "audience": "https://accounts.assistant-ui.com" }],
   "observability": { "enabled": true }
 }

@@ -1,0 +1,58 @@
+/* An assistant's eyes. */
+.agent-dots {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--size);
+  height: var(--size);
+  border-radius: 999px;
+  background: var(--kit-press);
+  color: var(--kit-ink);
+}
+button.agent-dots:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--kit-press), var(--kit-ink) 7%);
+}
+/* Over the page: as a pill is (controls.css, which has its look under the pointer too). */
+.agent-dots.is-pill {
+  background: var(--kit-surface);
+  box-shadow: var(--kit-shadow-pill);
+}
+/* On glass, which has the ground and the light (glass.css). */
+button.agent-dots.is-clear {
+  display: grid;
+  background: none;
+}
+.agent-dots > .agent-eyes {
+  display: flex;
+  gap: calc(var(--size) * 0.11);
+  transition: translate 300ms var(--kit-ease);
+}
+.agent-dots i {
+  width: calc(var(--size) * 0.17);
+  height: calc(var(--size) * 0.17);
+  border-radius: 999px;
+  background: currentColor;
+}
+.agent-dots.is-speaking i {
+  animation: agent-speak 900ms ease-in-out infinite;
+}
+.agent-dots.is-speaking i + i {
+  animation-delay: 220ms;
+}
+@keyframes agent-speak {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  40% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-dots i {
+    animation: none !important;
+  }
+  .agent-dots > .agent-eyes {
+    transition: none;
+  }
+}

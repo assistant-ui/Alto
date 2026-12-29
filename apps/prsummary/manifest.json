@@ -5,11 +5,14 @@
   "start_url": "/",
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
-  "appos": {
-    "apis": ["ai"],
-    "did": "did:key:z6MkphCSiNbuFPvgykkCGAQa2tnw7MqWx3P9y7Y2h7dWER6E",
-    "update": "https://appos.assistant-ui.workers.dev/apps/prsummary/updates.json",
+  "alto": {
+    "apis": ["ai", "files"],
+    "did": "did:web:alto-os.com:apps:prsummary",
+    "movesIn": true,
+    "update": "https://alto-os.com/apps/prsummary/feed.json",
     "connections": { "github": { "scopes": ["read"] } },
-    "actors": { "Summaries": { "main": "backend.js" } }
+    "actors": { "Summaries": { "main": "backend.js" } },
+    "mcp": true,
+    "mcpListing": "mcp.json"
   }
 }

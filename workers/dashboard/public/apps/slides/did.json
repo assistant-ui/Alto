@@ -6,7 +6,7 @@
   "id": "did:web:appos.assistant-ui.workers.dev:apps:slides",
   "verificationMethod": [
     {
-      "id": "did:web:appos.assistant-ui.workers.dev:apps:slides#appos",
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:slides#alto",
       "type": "Multikey",
       "controller": "did:web:appos.assistant-ui.workers.dev:apps:slides",
       "publicKeyMultibase": "z6MkjFFTUi8ouL3a6JHGQoLPGcpKuCAtB3qr1tNpTegVXZGL"
@@ -16,16 +16,23 @@
       "type": "Multikey",
       "controller": "did:web:appos.assistant-ui.workers.dev:apps:slides",
       "publicKeyMultibase": "z6MkkNLbasyvC79RnasvTrH7qMTdzyBeB64iZdVvwZMJD8E8"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:slides#mint",
+      "type": "Multikey",
+      "controller": "did:web:appos.assistant-ui.workers.dev:apps:slides",
+      "publicKeyMultibase": "z6MkgZx3PsFspkJh5RkMxLo4RVS75SrJDDUGXLjWNMAHeM5s"
     }
   ],
   "assertionMethod": [
-    "did:web:appos.assistant-ui.workers.dev:apps:slides#appos",
-    "did:web:appos.assistant-ui.workers.dev:apps:slides#release"
+    "did:web:appos.assistant-ui.workers.dev:apps:slides#alto",
+    "did:web:appos.assistant-ui.workers.dev:apps:slides#release",
+    "did:web:appos.assistant-ui.workers.dev:apps:slides#mint"
   ],
   "service": [
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:slides#updates",
-      "type": "AppOSUpdates",
+      "type": "AltoUpdates",
       "serviceEndpoint": "https://appos.assistant-ui.workers.dev/apps/slides/updates.json"
     }
   ]

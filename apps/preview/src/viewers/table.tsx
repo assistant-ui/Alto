@@ -1,0 +1,171 @@
+// Tables (CSV, TSV): the first row names the columns, and a press on a name sorts by it. Only the rows in sight are
+// drawn, so a long table scrolls as a short one does. A cell that is cut short is whole at the foot once it is pressed.
+import { ArrowDown01Icon, ArrowUp01Icon } from "@hugeicons/core-free-icons";
+import { Icon, IconButton } from "alto-ui/kit";
+import { CopyButton } from "alto-ui/kit/copy-button";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { extensionOf } from "alto-ui/file-kinds";
+import { Tools, useWhole, type ViewerProps } from "../viewer";
+
+const ROW = 32;
+const MOST = 100 * 1024 * 1024;
+
+/** The rows of a table's text. Quoted cells may hold the separator, line breaks and doubled quotes. */
+export function parse(text: string, by: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let i = text.charCodeAt(0) === 0xfeff ? 1 : 0;
+  while (i < text.length) {
+    let cell = "";
+    if (text[i] === '"') {
+      for (i++; i < text.length; ) {
+        const end = text.indexOf('"', i);
+        if (end < 0) {
+          cell += text.slice(i);
+          i = text.length;
+        } else if (text[end + 1] === '"') {
+          cell += text.slice(i, end + 1);
+          i = end + 2;
+        } else {
+          cell += text.slice(i, end);
+          i = end + 1;
+          break;
+        }
+      }
+    }
+    const start = i;
+    while (i < text.length && text[i] !== by && text[i] !== "\n" && text[i] !== "\r") i++;
+    row.push(cell + text.slice(start, i));
+    if (text[i] === by) {
+      // A separator at the very end has one more, empty, cell after it.
+      if (++i === text.length) row.push("");
+      continue;
+    }
+    if (text[i] === "\r" && text[i + 1] === "\n") i++;
+    i++;
+    if (row.length > 1 || row[0]) rows.push(row);
+    row = [];
+  }
+  if (row.length) rows.push(row);
+  return rows;
+}
+
+/** Which mark parts the cells: the one the first line has most of. */
+function separatorOf(text: string): string {
+  const line = text.slice(0, text.search(/[\r\n]|$/));
+  return [",", ";", "\t", "|"].map((by) => ({ by, n: line.split(by).length })).sort((a, b) => b.n - a.n)[0]!.by;
+}
+
+const numberOf = (cell: string) => (/^\s*[-+]?[$€£]?[\d,]*\.?\d+(e[-+]?\d+)?\s*%?\s*$/i.test(cell) ? Number(cell.replace(/[$€£,%\s]/g, "")) : undefined);
+const words = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+/** Numbers by value and before words, and empty cells last whichever way it runs. */
+function order(a: string, b: string, down: boolean): number {
+  if (!a || !b) return a === b ? 0 : a ? -1 : 1;
+  const x = numberOf(a);
+  const y = numberOf(b);
+  const by = x !== undefined && y !== undefined ? x - y : x !== undefined ? -1 : y !== undefined ? 1 : words.compare(a, b);
+  return down ? -by : by;
+}
+
+export default function Table(props: ViewerProps) {
+  const { name, onReady, onFail } = props;
+  const blob = useWhole(props, { bytes: MOST, why: "This table is too long to show here." });
+  const tsv = extensionOf(name) === "tsv";
+  const [rows, setRows] = useState<string[][]>();
+  const [sort, setSort] = useState<{ column: number; down: boolean }>();
+  const [picked, setPicked] = useState<{ row: string[]; column: number }>();
+  const scroller = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState({ top: 0, height: 800 });
+  const tell = useRef({ onReady, onFail });
+  tell.current = { onReady, onFail };
+
+  useEffect(() => {
+    if (!blob) return;
+    let here = true;
+    void blob.text().then((text) => {
+      if (!here) return;
+      const all = parse(text, tsv ? "\t" : separatorOf(text));
+      if (!all.length) return tell.current.onFail("This table is empty.");
+      setRows(all);
+      tell.current.onReady();
+    });
+    return () => void (here = false);
+  }, [blob, tsv]);
+
+  useLayoutEffect(() => {
+    const self = scroller.current!;
+    const measure = () => setView({ top: self.scrollTop, height: self.clientHeight });
+    measure();
+    self.addEventListener("scroll", measure, { passive: true });
+    const sizes = new ResizeObserver(measure);
+    sizes.observe(self);
+    return () => {
+      self.removeEventListener("scroll", measure);
+      sizes.disconnect();
+    };
+  }, []);
+
+  const columns = useMemo(() => {
+    if (!rows) return [];
+    const sample = rows.slice(1, 201);
+    return Array.from({ length: sample.reduce((most, r) => Math.max(most, r.length), rows[0]!.length) }, (_, i) => {
+      const cells = sample.map((r) => r[i] ?? "");
+      const longest = Math.max((rows[0]![i] ?? "").length + 3, ...cells.map((c) => c.length));
+      return { name: rows[0]![i] ?? "", width: Math.min(320, Math.max(72, Math.round(longest * 7.2) + 24)), number: cells.some(Boolean) && cells.every((c) => !c || numberOf(c) !== undefined) };
+    });
+  }, [rows]);
+  const body = useMemo(() => {
+    const all = rows?.slice(1) ?? [];
+    return sort ? all.sort((a, b) => order(a[sort.column] ?? "", b[sort.column] ?? "", sort.down)) : all;
+  }, [rows, sort]);
+
+  const from = Math.max(0, Math.floor(view.top / ROW) - 10);
+  const to = Math.min(body.length, Math.ceil((view.top + view.height) / ROW) + 10);
+  const grid = { gridTemplateColumns: columns.map((c) => `${c.width}px`).join(" ") };
+  const value = picked && (picked.row[picked.column] ?? "");
+  return (
+    <div className="table">
+      <div ref={scroller} className="table-scroll" tabIndex={0} role="table" aria-label={name} aria-rowcount={body.length + 1} aria-colcount={columns.length}>
+        <div className="table-head" role="row" style={grid}>
+          {columns.map((c, i) => {
+            const on = sort?.column === i ? sort : undefined;
+            return (
+              <div key={i} role="columnheader" aria-sort={on ? (on.down ? "descending" : "ascending") : "none"}>
+                <button type="button" className={c.number ? "is-number" : undefined} onClick={() => setSort(on?.down ? undefined : { column: i, down: !!on })}>
+                  <span>{c.name || `Column ${i + 1}`}</span>
+                  {on && <Icon name={on.down ? ArrowDown01Icon : ArrowUp01Icon} size={14} />}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+        <div role="rowgroup" style={{ height: body.length * ROW, paddingTop: from * ROW }}>
+          {body.slice(from, to).map((row, i) => (
+            <div key={from + i} className="table-row" role="row" aria-rowindex={from + i + 2} style={grid}>
+              {columns.map((c, n) => (
+                <div key={n} role="cell" className={c.number ? "is-number" : undefined} data-picked={(picked?.row === row && picked.column === n) || undefined} onClick={() => setPicked({ row, column: n })}>
+                  {row[n]}
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      </div>
+      {value ? (
+        <div className="cell card">
+          <p>{value}</p>
+          <CopyButton text={value} />
+          <IconButton icon="close" label="Close" onClick={() => setPicked(undefined)} />
+        </div>
+      ) : (
+        rows && (
+          <Tools label="Table">
+            <span className="fact">
+              {body.length.toLocaleString()} {body.length === 1 ? "row" : "rows"}, {columns.length} {columns.length === 1 ? "column" : "columns"}
+            </span>
+          </Tools>
+        )
+      )}
+    </div>
+  );
+}

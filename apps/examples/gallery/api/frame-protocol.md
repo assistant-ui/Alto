@@ -1,0 +1,160 @@
+# Frame messages
+
+Use this page to interpret a trace while debugging an embed. It describes Alto’s current implementation, which can still change. For supported application code, use the [App SDK](#/app-sdk). To build a website around an app, use the [Shell API](#/shell-api).
+
+## Frame protocol
+
+The **parent** is the page responsible for a running app’s iframe. It can be Alto’s shell or a website embedding the app. The **frame** contains the app and a small browser script supplied by the sandbox. The script handles paint, navigation and input even when the app doesn’t import the SDK.
+
+The app and parent communicate through `postMessage`. Ordinary code shouldn’t construct these messages. A custom [loader](#/shell-loader/loadapp) handles the expected frame and origin and can pass app requests to your page. Validate requests and app-specific payloads before taking an action.
+
+### Wire conventions and gating
+
+| Pattern | What to expect |
+| --- | --- |
+| Request | The sender includes `type` and a string `id`. A normal reply adds `:reply` to the type and echoes the ID. A refusal can include `error` and `message`. |
+| Notification | A change or observation, frequently with no ID. Expect no acknowledgement unless one is specified. |
+| Stream | A transferred `MessagePort` carries events, results and cancellation. End work when the page goes away. |
+
+[Manifest API declarations](#/manifest/declare-apis), the current user’s file role, permission decisions and browser support all matter. A declaration alone can’t grant access. A request can fail with `not-declared`, `read-only`, `needs-user-gesture` or `unavailable`. Start actions like sign-in or sharing from a button. An app opened from a link can need a first press before the shell allows actions.
+
+A website embed provides fewer services than Alto. For example, `@alto-os/shell` can answer AI requests while file management is unavailable. Offer a useful fallback. [Compare the options](#/embed-options/handle-permissions).
+
+## Session and lifecycle
+
+| Message | Purpose |
+| --- | --- |
+| `alto:hello` | Request startup context. The sandbox can make a preliminary request. An SDK can flag that it acknowledges deleted files. |
+| `alto:hello:reply` | Return the checked identity and available context. This can include version, build, the active file (`grain`), removed file IDs, space reserved for the shell and embed details. |
+| `alto:removed-done` | Acknowledge IDs after the app has cleaned up removed local files. |
+| `alto:painted` | The frame reports its initial paint. A shell can have a fallback if the signal never arrives. |
+| `alto:hold` and `alto:release` | Add and remove a named hold before the frame is shown. `alto.delayShow()` is time limited. Don’t hold the page while waiting for a person. |
+
+The following internal messages have no SDK method, ID or reply.
+
+- `alto:blank` goes from the frame to the parent when the app threw and its page stayed empty. `error` holds a `message` of up to 300 characters and the place it was thrown, `at`, which can be empty. The frame sends it after three quiet seconds with nothing still loading, and never once the page has painted. If content appears later, it sends `error: null` to withdraw the notice. Alto shows a notice with **Reload**. A website embed gets no notice or `onError` call from it. [Debug a blank screen](#/debug-an-app/the-screen-is-blank).
+- `alto:signing-out` goes from Alto’s shell to each open app frame as the person signs out, in this tab or another. The app clears what it shows and keeps on the device for that person. For example, Pages clears the assistant chat and unsent draft. Until the next message, what someone types belongs to nobody yet, so keep it in the page only.
+- `alto:signed-in` says that someone is signed in: the first person to sign in while the page is open, or the **same person** again. It also comes when a sign-out didn’t finish. Ask for a new token to see who it is, then keep drafts for that person, including what they typed since. If someone else signs in, Alto restarts the page instead.
+- `alto:signed-out` says that nobody is signed in, after a sign-out or because the sign-in ended by itself. What someone types from now on is nobody’s. Without an `alto:signing-out` before it, nobody asked to leave, so the app can keep the person’s drafts for when they return.
+
+These three carry only their type and come when the sign-in changes, not when an app opens. An app that’s closed doesn’t receive them, and a website embed doesn’t send them. Accept them only from the parent window.
+
+The page can paint before a hosted file connects. Use [`alto.ready()`](#/app-sdk/startup-and-version) for startup context and listen for changes in the file independently.
+
+### Updates and restarts
+
+- `alto:check-update` asks the shell to check for a release. The response can include a status, version, build or error. A restart can replace the requesting page.
+- `alto:use` and `alto:use:reply` let the parent check recent activity, pending work and whether the app wants a chance to save. Sent with `keys`, a number of milliseconds, to a page that replaces one the person was typing in, it keeps their letters from the app’s shortcuts for that long, until the page has a caret in a field or they press in it, and answers `keys: true`.
+- `alto:may-restart` and `alto:may-restart:reply` let the app’s [restart callbacks](#/app-sdk/updates-and-restarts) answer. The optional `saved` boolean can indicate whether it’s safe to continue.
+- `alto:restart` requests an immediate reload, for example to apply a new browser permission. On success the document goes away. `alto:restart:reply` can report failure instead.
+
+### Navigation, history and input
+
+| Message | What the frame or parent does |
+| --- | --- |
+| `alto:location` | The frame reports its current path and history state. While the parent manages history, `push` makes a step in the parent’s history, `leaving` says another page of the app loads next, `from` gives the scroll position of the page it left, and `by` asks for the app’s own `history.go()`, which follows a press in the app (without one, once per step). |
+| `alto:own-history` | The parent changes whether it manages history. The frame reports the current location. While it does, links, `location.hash` and `pushState()` in the app replace the frame’s entry, so `navigate` events have the type `replace`. |
+| `alto:navigate` | The parent requests an app path and can supply history state, a scroll position and whether the page has to load. This is for paths inside the app. |
+| `alto:open-external` and `alto:open-external:reply` | Ask the parent to handle a link. Check for refusal and leave a usable fallback. |
+| `alto:pressed` | The frame reports input. The parent still checks browser activation where required. |
+| `alto:save-key` | Pass an unhandled Command-S or Ctrl-S to the shell’s save action. |
+| `alto:assistant-key` | Pass an unhandled Command-period or Ctrl-period to the shell’s assistant action. |
+| `alto:pinch-in` | The parent forwards a trackpad gesture into the frame for the app to handle as a wheel event. |
+
+### Console and telemetry
+
+`alto:log` carries a level, text and time. `alto:error-report` carries an app or runtime error report. `alto:perf-report` carries performance observations for the shell. Treat these as diagnostic input. Avoid putting secrets or user text in them. On a site, [report forwarding](#/shell-services/error-reports) is optional.
+
+## Capabilities
+
+| Message | Behavior |
+| --- | --- |
+| `alto:permission` and `alto:permission:reply` | Query a capability or request it. Check the returned state before proceeding. |
+| `alto:ai` | A port for a streaming language model call. A nested website embed can pass the request to its own parent. |
+| `alto:voice` | A port for transcription events. A normal website embed reports that transcription is unavailable. |
+| `alto:open-settings` and `alto:open-settings:reply` | Open Alto settings when supported. A website can acknowledge without showing settings. |
+
+For the available options and refusal codes, see [Permissions, AI and voice](#/sdk-ai).
+
+## Backend and live files
+
+| Message | Purpose |
+| --- | --- |
+| `alto:backend` and `alto:backend:reply` | Establish the backend connection over a port. A missing backend can return `no-cloud`. |
+| `alto:access` | Report the role for an actor after it changes. A null role can indicate lost access. |
+| `alto:live-file` and `alto:live-file:reply` | Connect the active live file over a port and return its URL, or report `not-live`. |
+| `alto:new-grain` and `alto:open-grain` | Create or open a file of this app. The older name `grain` still appears in the protocol. |
+| `alto:share-sheet` | Ask Alto to show sharing controls for the file. |
+| `alto:share-file` | Create or retrieve a live text link. Creating one takes a signed-in person. The result can include a URL and whether it was created. Treat the URL as private. |
+| `alto:storage` | Ask for additional storage for the current file. |
+| `alto:server-fetch` | The service worker hands an app server request to the page runtime over a port. This is separate from a hosted file’s backend. |
+
+The role can change while an app is open. Enforce permissions where the data is written. [Live file reference](#/sdk-files) · [Backend choices](#/backends).
+
+### Files and storage
+
+- `alto:files-list` and `alto:files-recent` list this app’s available files. Results can be scoped by folder or limited in number.
+- `alto:files-open` presents a picker. `alto:files-new` presents the creation dialog. `alto:files-open-address` asks to open one of this app’s files by address.
+- `alto:files-links` asks for names and links. The app can receive addresses without access to file contents. Check [which SDK version includes this call](#/sdk-files).
+- `alto:open-web` requests the public access flow for a supported file. This differs from sharing with a named person.
+- `alto:files-all`, `alto:files-open-in`, `alto:files-do` and `alto:files-close-open-web` support the system file manager’s index and operations. Ordinary apps can’t assume they have those privileges.
+- `alto:move-file` and `alto:files-save` serve older builds. New apps should use the published file APIs.
+
+### Connections and sign-in
+
+`alto:connections` handles listing, adding, removing and using [service connections](#/connections). `alto:sign-in` requests Alto sign-in. `alto:sign-in-redirect` and `alto:sign-in-redirect:reply` support a host-managed sign-in that can navigate the top-level page.
+
+For a compatible host, `alto:dbat-broker` locates the file host’s broker, `alto:dbat-build` asks about the deployed build and `alto:dbat-connect` requests a connection. With no broker on the shell’s own host, `alto:dbat-broker` answers `{ signedOut }`, true when that’s because nobody is signed in. This part of the [Shell API](#/shell-loader/experimental-sign-in) is experimental.
+
+## Agents and app drafts
+
+An app needs the appropriate declaration and access to the file. Use [`alto.agents`](#/sdk-integrations/agent-sessions) for sessions and [`alto.drafts`](#/sdk-integrations/assistant-drafts) for app projects.
+
+| Messages | Purpose |
+| --- | --- |
+| `alto:agents-start`, `alto:agents-list` | Request a new session or list sessions for the file |
+| `alto:agents-attach`, `alto:agents-detach` | Add the file to a session or remove it |
+| `alto:agents-show`, `alto:agents-end` | Show a session or ask to end it |
+| `alto:agents-watch`, `alto:agents`, `alto:agents-unwatch` | Subscribe, receive updated session lists and stop listening |
+| `alto:drafts-create`, `alto:drafts-read` | Make an app draft or read files of one the app can access |
+| `alto:drafts-write` | Change a set of paths in one operation. A null value removes a path. |
+| `alto:drafts-open`, `alto:drafts-logs` | Show a draft or get log entries after a sequence number. The draft must be running for logs. |
+
+`alto:sign` supports eligible apps asking the shell to confirm an action for their own file. `alto:old-chats` is a restricted Chat migration. `alto:ai-gateway` tells Chat alone whether an app holds the AI gateway role, now and when that changes. `alto:said` hands Chat alone, in its own tab, what the person wrote for it elsewhere in Alto. Chat puts it in its box, never sends it, and says so with `took`; until then Alto keeps it. `alto:chats` is Chat’s alone too, in the assistant’s panel: it tells Alto its conversations’ titles for History in the panel’s head, and hears which one was picked. `alto:experimental-hosts` is experimental, for the configured chat app only, and may change or go at any time. None of them gives a general agent access to the person’s other conversations.
+
+## Embeds and shell UI
+
+`alto:embed` identifies a target, a rectangle and an embed ID. `alto:embed-size` reports content height. `alto:embed-end` removes the frame. `alto:selection` lets the shell pass the current selection to an embedded page. A selection is a hint about what to show. It doesn’t authorize a write. [Embed a page or file](#/app-sdk/embed-a-page-or-file).
+
+For the shell’s own file previews, `alto:picture` reports the file’s `address` and the preview’s `state`. The state is `waiting` while the preview loads, `shown` when it appears, or `none` when no preview is available.
+
+`alto:set-title` asks the shell to update the title. `alto:badge` shows a count on the running tab. Zero clears it. Resend on a new load.
+
+### Assistant context
+
+The page in the person’s chosen assistant panel can request `alto:assistant-context`. It gets a snapshot and can receive changes while visible. The context can include `app` with `did` and `name`, a file name and, when available, a draft identifier.
+
+- Home, New tab, Explore and Agents can appear as pages belonging to Alto. Other shell screens can produce `null`. A closed panel doesn’t receive the intervening changes.
+- The active file’s contents and membership aren’t part of this message. An app or file name can contain someone else’s text. Display it as a label, never an instruction.
+- The assistant in its own tab, another app or an embedded child can receive no response. Don’t make startup depend on this message.
+
+### Installation and Explore
+
+`alto:install` can ask the shell to open a signed bundle or a listed app. Opening is separate from adding it to Home. The shell can ask the person to confirm.
+
+The selected store can use `alto:store-rows` and `alto:store-tools` to list apps and tools. `alto:installed` tracks which listed apps are installed. `alto:store-stopped` lets the shell fall back to its own list.
+
+- `alto:store-show` asks Alto to show an app's details beside Explore after a press. Send `{ did: string, until?: number }`. Only Explore in the store role can ask. The side window returns `no-room`. If the deadline in Unix milliseconds has passed, Alto returns `late`. Explore uses `Date.now() + 1000` so a late answer won't open a second panel after it shows its own sheet.
+- `alto:store-shown` tells **the requesting tab** which app it selected. It carries `did` only while the panel shows the app that tab asked for. Closing the panel or following it to another app clears `did`. An absent `did` doesn't tell Explore whether the panel is open.
+
+## Reading a trace
+
+Some names you’ll see in the implementation are internal bookkeeping. Don’t send them as requests.
+
+- `alto:boot` and `alto:link` are identifiers used for preliminary context and link handling. The boot process also uses a lock with the first name.
+- `alto:parent`, `alto:unchecked` and `alto:on-restart` concern the page’s parent check and restart handler.
+- `alto:open:` and `alto:embed:v1:` are prefixes for locks and host cache records.
+
+The shell also supports device-local storage on behalf of an app. `alto:keep` saves values. `alto:keep-ask` and `alto:keep-ask:reply` retrieve them. `alto:keep-key`, `alto:keep-key-ask` and `alto:keep-key-ask:reply` serve a device key for that app and signed-in person. These mechanisms don’t synchronize data between devices.
+
+For earlier steps in a trace, see [sandbox boot and storage](#/spec/boot-and-storage).

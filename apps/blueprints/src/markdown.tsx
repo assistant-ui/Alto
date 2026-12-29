@@ -5,8 +5,8 @@ import type { ReactNode } from "react";
 const INLINE = /(```[^\n]+?```|``[^\n]+?``|`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\s][^*\n]*\*)|(\b_[^_\s][^_\n]*_\b)|(\[[^\]\n]+\]\(https?:\/\/(?:[^()\s]|\([^()\s]*\))+\))|(https?:\/\/[^\s)<>]+[^\s)<>.,;:!?'"])/g;
 
 /**
- * A line's inline Markdown: code, bold, italic, links (https only, opened outside). Drawn with appos-ui's inline-code
- * and inline-link, so it looks the same in a blueprint (appos-ui's prose) and anywhere else on the page.
+ * A line's inline Markdown: code, bold, italic, links (https only, opened outside). Drawn with alto-ui's inline-code
+ * and inline-link, so it looks the same in a blueprint (alto-ui's prose) and anywhere else on the page.
  */
 export function inline(text: string): ReactNode[] {
   const out: ReactNode[] = [];

@@ -1,13 +1,13 @@
 // TraceHub's page: one host's repositories, each repository's traces, and a trace: each of its sessions turned into
-// ATIF (packages/atif) and drawn with atif-ui, as Tracelake draws one. The host is the file's LiveWorker (backend/index.ts); the tracehub CLI uploads to the file's address.
-// The app serves that CLI (manifest appos.cli, cli/vite.config.ts), and the page shows the line that installs it.
-// Drawn with appos-ui, as nomOS and the Board are. Addresses: #/<owner>/<repo> and #/<owner>/<repo>/<trace id>.
+// a trajectory and drawn with its transcript (@assistant-ui/trajectory), as Tracelake draws one. The host is the file's LiveWorker (backend/index.ts); the tracehub CLI uploads to the file's address.
+// The app serves that CLI (manifest alto.cli, cli/vite.config.ts), and the page shows the line that installs it.
+// Drawn with alto-ui, as nomOS and the Board are. Addresses: #/<owner>/<repo> and #/<owner>/<repo>/<trace id>.
+import { AppName } from "alto-ui/app-name";
 import "./styles.css";
-import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
-import { fromTracehub } from "atif";
-import { AtifTrace } from "atif-ui/trace";
-import { AtifTraceHeader } from "atif-ui/trace-header";
-import { AtifWaterfall } from "atif-ui/waterfall";
+import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
+import { fromTracehub } from "@assistant-ui/trajectory/convert";
+import { TrajectoryTranscript } from "@assistant-ui/trajectory/react";
+import { Boundary } from "alto-ui/boundary";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -20,14 +20,13 @@ import {
   Button,
   CommandLine,
   PANEL,
-} from "appos-ui";
-import { Markdown } from "appos-ui/markdown";
+} from "alto-ui";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import type { TraceDocument, TraceSession } from "../upstream/src/protocol/pages";
 import { traceDocument, type StoredTrace } from "../upstream/tracehub/src/storage/traces";
 import type { HostSummary, Person, TraceListItem } from "./api";
-import { gunzip } from "./gzip";
+import { gunzip } from "../shared/gzip";
 
 const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
 const MUTED = "text-muted-foreground";
@@ -37,7 +36,7 @@ const place = (): Place => {
   const [owner, repo, trace] = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
   return { ...(owner && repo ? { owner, repo } : {}), ...(owner && repo && trace ? { trace } : {}) };
 };
-// appOS's shell moves the page with pushState and a popstate, a link with a hashchange: either is a new place.
+// Alto's shell moves the page with pushState and a popstate, a link with a hashchange: either is a new place.
 const usePlace = () =>
   useSyncExternalStore(
     (f) => (addEventListener("hashchange", f), addEventListener("popstate", f), () => (removeEventListener("hashchange", f), removeEventListener("popstate", f))),
@@ -54,11 +53,11 @@ async function read<T>(worker: LiveWorker, path: string, init?: RequestInit): Pr
 let githubAsked: Promise<unknown> | undefined;
 /**
  * The host, once this person's GitHub can be asked: it shows a repository's traces to people with write access to it
- * there (backend/access.ts). One GitHub call from the page first has appOS offer Connect GitHub when none is connected,
+ * there (backend/access.ts). One GitHub call from the page first has Alto offer Connect GitHub when none is connected,
  * and ask whether TraceHub may use it, an answer the host and the CLI follow from then on.
  */
 async function hostOf(worker: LiveWorker): Promise<HostSummary> {
-  await (githubAsked ??= appos.github.fetch("/user").catch((e: unknown) => {
+  await (githubAsked ??= alto.github.fetch("/user").catch((e: unknown) => {
     githubAsked = undefined;
     throw e;
   }));
@@ -76,17 +75,17 @@ function Connect({ line }: { line?: string | null }) {
       <p className="mb-2 font-medium text-body">Upload traces here from the tracehub CLI</p>
       {line ? (
         <>
-          <p className="mb-2">In a terminal (Node 22 or newer), run</p>
+          <p className="mb-2">In a terminal (Node 22.13 or newer), run</p>
           <CommandLine line={line} />
           <p className="mt-2">
-            It installs tracehub in ~/.local/bin and sets it up for this file: sign in to GitHub, allow the CLI in the browser, and keep its Git hooks. Your next push uploads the traces of its commits here.{" "}
+            It installs tracehub in ~/.local/bin and sets it up for this file: sign in to GitHub, allow the CLI in the browser, and install its Git hooks. Your next push uploads the traces of its commits here.{" "}
             <code className="font-mono">tracehub upgrade</code> updates it from this app.
           </p>
         </>
       ) : (
         <p className={MUTED}>This file has no address yet, so the command can't name it.</p>
       )}
-      <p className={`mt-2 ${MUTED}`}>Of the people this file is shared with, those with write access to a repository on GitHub read and upload its traces.</p>
+      <p className={`mt-2 ${MUTED}`}>People this file is shared with can read a repository's traces if they have write access to it on GitHub. Uploading also needs edit access to this file.</p>
     </div>
   );
 }
@@ -182,9 +181,13 @@ function Traces({ worker, host, owner, repo }: { worker: LiveWorker; host: HostS
       <AlertDialog open={asked !== undefined} onOpenChange={(open) => !open && setAsked(undefined)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{asked === "all" ? `Delete all ${traces.length} traces of ${owner}/${repo}?` : "Delete this trace?"}</AlertDialogTitle>
+            <AlertDialogTitle>
+              {asked !== "all" ? "Delete this trace?" : traces.length === 1 ? `Delete the only trace of ${owner}/${repo}?` : `Delete all ${traces.length} traces of ${owner}/${repo}?`}
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              {asked === "all" ? "Every session of them" : "Every session of it"} goes for everyone, whoever uploaded it, and its room in this file is free again. You can't undo this. An uploader can upload a trace again.
+              {asked === "all" && traces.length > 1
+                ? "This deletes every session of these traces, whoever uploaded them, and frees their space. You can't undo this, but uploaders can upload them again."
+                : "This deletes every session of this trace, whoever uploaded it, and frees its space. You can't undo this, but uploaders can upload it again."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -199,25 +202,34 @@ function Traces({ worker, host, owner, repo }: { worker: LiveWorker; host: HostS
   );
 }
 
-/** A trace's document, built here from its sessions (each read on its own: a request through appOS carries 1 MB). */
-async function traceOf(worker: LiveWorker, owner: string, repo: string, traceId: string): Promise<TraceDocument> {
+/** A trace's document, built here from its sessions (each read on its own: a request through Alto carries 1 MB). */
+async function traceOf(worker: LiveWorker, owner: string, repo: string, traceId: string): Promise<{ doc: TraceDocument; unread: string[] }> {
   const { names } = await read<{ names: string[] }>(worker, `/repos/${owner}/${repo}/traces/${traceId}`);
-  const sessions = await Promise.all(
+  // No rows at all: never uploaded, or its owner deleted it. A retraction keeps tombstones, so it has names.
+  if (!names.length) throw new Error("This trace isn't here. It may have been deleted.");
+  const reads = await Promise.allSettled(
     names.map(async (name) => {
       const res = await worker.fetch(`api/repos/${owner}/${repo}/traces/${traceId}/sessions/${encodeURIComponent(name)}`);
       if (!res.ok) throw new Error(`The host answered ${res.status} for ${name}.`);
       return JSON.parse((await gunzip(new Uint8Array(await res.arrayBuffer())))!) as StoredTrace;
     }),
   );
+  // One that can't be read leaves the others on the page.
+  const sessions = reads.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+  const failed = reads.find((r) => r.status === "rejected");
+  if (failed && !sessions.length) throw failed.reason;
   const latest = sessions.map((s) => ("retractedAt" in s ? (s.retractedAt as string) : s.uploadedAt)).sort().at(-1) ?? new Date().toISOString();
-  return traceDocument({ owner, repo }, traceId, sessions, new Date(latest));
+  return { doc: traceDocument({ owner, repo }, traceId, sessions, new Date(latest)), unread: names.filter((_, i) => reads[i]!.status === "rejected") };
 }
 
-const markdown = (text: string) => <Markdown text={text} />;
-
-/** One session of a trace: who uploaded it (an appOS person) and when, then its ATIF document. */
-function SessionView({ session, people }: { session: TraceSession; people: Person[] }) {
+/** A session's transcript, made and drawn here so that a Boundary round it has both. */
+function Transcript({ session }: { session: TraceSession }) {
   const document = useMemo(() => fromTracehub(session), [session]);
+  return <TrajectoryTranscript document={document} />;
+}
+
+/** One session of a trace: who uploaded it (an Alto person) and when, then its trajectory as a chat. */
+function SessionView({ session, people }: { session: TraceSession; people: Person[] }) {
   const person = people.find((p) => p.id === session.uploader.id);
   return (
     <section aria-label={session.title ?? session.name} className="flex min-w-0 flex-col gap-6 pb-8">
@@ -227,23 +239,23 @@ function SessionView({ session, people }: { session: TraceSession; people: Perso
           {person?.name ?? session.uploader.name} · uploaded {when(session.uploadedAt)}
         </span>
       </p>
-      <AtifTraceHeader document={document} />
-      <AtifWaterfall document={document} />
-      <AtifTrace document={document} renderText={markdown} />
+      <Boundary of={session}>
+        <Transcript session={session} />
+      </Boundary>
     </section>
   );
 }
 
 function Trace({ worker, host, owner, repo, trace }: { worker: LiveWorker; host: HostSummary; owner: string; repo: string; trace: string }) {
-  const [doc, setDoc] = useState<TraceDocument>();
+  const [found, setFound] = useState<{ doc: TraceDocument; unread: string[] }>();
   const [problem, setProblem] = useState<string>();
   useEffect(() => {
     // A read for a trace the page has since left is dropped: only the current one's answer shows.
     let live = true;
-    setDoc(undefined);
+    setFound(undefined);
     setProblem(undefined);
     traceOf(worker, owner, repo, trace).then(
-      (d) => live && (d.sessions.length ? setDoc(d) : setProblem("Its author retracted this trace.")),
+      (r) => live && (r.doc.sessions.length || r.unread.length ? setFound(r) : setProblem("Its author retracted this trace.")),
       (e) => live && setProblem(errorText(e)),
     );
     return () => {
@@ -251,11 +263,18 @@ function Trace({ worker, host, owner, repo, trace }: { worker: LiveWorker; host:
     };
   }, [worker, owner, repo, trace]);
   if (problem) return <p className="mx-auto max-w-3xl px-gutter py-6 text-destructive">{problem}</p>;
-  if (!doc) return <p className={`py-10 text-center ${MUTED}`}>Reading the trace…</p>;
+  if (!found) return <p className={`py-10 text-center ${MUTED}`}>Reading the trace…</p>;
   return (
     <div className="mx-auto flex max-w-4xl min-w-0 flex-col px-gutter pt-5">
-      {doc.sessions.map((s) => (
-        <SessionView key={s.id} session={s} people={host.people} />
+      {found.doc.sessions.map((s) => (
+        <Boundary key={s.id} of={s}>
+          <SessionView session={s} people={host.people} />
+        </Boundary>
+      ))}
+      {found.unread.map((name) => (
+        <p key={name} className={`pb-8 text-meta ${MUTED}`}>
+          The session {name} couldn't be read. Reload to try again.
+        </p>
       ))}
     </div>
   );
@@ -269,7 +288,7 @@ function Trace({ worker, host, owner, repo, trace }: { worker: LiveWorker; host:
 async function setupLine(worker: LiveWorker): Promise<string | null> {
   const address = (await worker.info().catch(() => undefined))?.address;
   if (!address) return null;
-  return (await appos.cliLine("tracehub", ["setup", "--host", address])) ?? `tracehub setup --host ${address}`;
+  return (await alto.cliLine("tracehub", ["setup", "--host", address])) ?? `tracehub setup --host ${address}`;
 }
 
 function Host({ worker }: { worker: LiveWorker }) {
@@ -298,7 +317,7 @@ function Host({ worker }: { worker: LiveWorker }) {
     <div className="flex h-dvh flex-col text-body">
       <header className="flex h-bar shrink-0 items-center gap-2 border-b bg-background px-gutter">
         <button className="text-title" onClick={() => go()}>
-          TraceHub
+          <AppName />
         </button>
         {owner && repo && (
           <>
@@ -337,26 +356,26 @@ function Host({ worker }: { worker: LiveWorker }) {
 function Start({ problem }: { problem: string }) {
   return (
     <div className="mx-auto max-w-3xl px-gutter py-10 text-body">
-      <h1 className="text-title">TraceHub</h1>
+      <h1 className="text-title"><AppName /></h1>
       <p className={`py-3 ${MUTED}`}>{problem}</p>
-      <Button variant="secondary" onClick={() => void appos.newLiveFile()}>
+      <Button variant="secondary" onClick={() => void alto.newLiveFile()}>
         New TraceHub host
       </Button>
     </div>
   );
 }
 
-/** The file appOS opened the app on, or one the person picks. */
+/** The file Alto opened the app on, or one the person picks. */
 async function start(): Promise<{ worker?: LiveWorker; problem?: string }> {
   let id: string | undefined;
   try {
-    id = (await appos.liveFile())?.actor ?? (await appos.files.open({ kind: "Host" }))?.ids[0];
+    id = (await alto.liveFile())?.actor ?? (await alto.files.open({ kind: "Host" }))?.ids[0];
   } catch (e) {
-    return { problem: `Open TraceHub from appOS. (${errorText(e)})` };
+    return { problem: `Open TraceHub from Alto. (${errorText(e)})` };
   }
-  if (!id) return { problem: "Each TraceHub host is a file in appOS, on a server: make one, or open one shared with you." };
+  if (!id) return { problem: "Each TraceHub host is a file in Alto, on a server: make one, or open one shared with you." };
   try {
-    return { worker: await appos.liveWorkers.open(id) };
+    return { worker: await alto.liveWorkers.open(id) };
   } catch (e) {
     return { problem: errorText(e) };
   }

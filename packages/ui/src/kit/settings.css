@@ -1,0 +1,76 @@
+/* Settings, read down as a table is: a line between them and nothing behind them. */
+.settings {
+  display: grid;
+  gap: 32px;
+  width: 100%;
+}
+.settings > header > h2 {
+  font-size: 22px;
+  font-weight: 400;
+  letter-spacing: -0.3px;
+  line-height: 30px;
+}
+.settings > header > p {
+  margin-top: 2px;
+  color: var(--ink-2);
+}
+.settings-section > h3 {
+  margin: 0;
+  padding-bottom: 12px;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
+}
+.settings-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 48px;
+  padding: 8px 0;
+}
+.settings-section > h3 + div:has(> .settings-row),
+.settings-row + .settings-row,
+.settings-row + .fold + .settings-row {
+  border-top: 1px solid var(--line);
+}
+.settings-row:has(p) {
+  padding: 12px 0;
+}
+.settings-row > div:first-child {
+  flex: 1;
+  min-width: 0;
+  max-width: 560px;
+  line-height: 20px;
+}
+.settings-row p {
+  margin: 2px 0 0;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 18px;
+}
+.settings-row p a {
+  color: var(--tint-ink);
+}
+.settings-row > div:last-child {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  max-width: 60%;
+  margin-inline-start: auto;
+}
+.settings-row button.field {
+  width: auto;
+  font-size: inherit;
+  max-width: 100%;
+  padding-inline: 12px 10px;
+}
+.settings-row code {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

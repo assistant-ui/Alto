@@ -1,0 +1,460 @@
+/* The wide cards at Explore's top (featured.tsx), in the kit's tokens. Of the kit's page styles, which .explore-top has as if it were a page, it is only a row here. */
+.ex-explore > .explore-top {
+  /* The column's own width, as the rows under it: a card's edges are theirs. */
+  --view-radius: 20px;
+  height: auto;
+  overflow: visible;
+  background: none;
+}
+.story {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  box-sizing: border-box;
+  height: 340px;
+  overflow: hidden;
+  border-radius: 20px;
+  color: #fff;
+}
+/* All of the card but what is pressed in its picture. */
+.story > .story-open {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  outline: none;
+  cursor: pointer;
+}
+.story-words {
+  display: flex;
+  flex: 0 0 29%;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-width: 232px;
+  padding: 32px 24px 24px;
+  background: rgb(0 0 0 / 0.24);
+  transition: background-color 150ms ease-out;
+}
+.story-open:is(:hover, :focus-visible) + .story-words {
+  background: rgb(0 0 0 / 0.12);
+}
+.story-words > span {
+  color: rgb(255 255 255 / 0.72);
+  font-size: 13px;
+  line-height: 20px;
+}
+.story-words > h2 {
+  margin: 4px 0 0;
+  font-size: 25px;
+  font-weight: 500;
+  letter-spacing: -0.6px;
+  line-height: 30px;
+  text-wrap: balance;
+}
+.story-words > p {
+  margin: auto 0 0;
+  padding-top: 12px;
+  font-size: 14px;
+  line-height: 20px;
+  text-wrap: pretty;
+}
+.story-art {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 100%;
+  place-items: center start;
+  position: relative;
+  z-index: 2;
+  container-type: size;
+  min-width: 0;
+  overflow: hidden;
+  /* A press goes to the card under it, but on an app. */
+  pointer-events: none;
+}
+/* Where it is too narrow for the whole stage, these are seen from their middle, and the others from where they start. */
+.story-art:has(.art-wall, .art-file) {
+  justify-items: center;
+}
+/* The video keeps its own shape, so none of it is cut off, and the words have the rest. */
+.story-film > .story-words {
+  flex: 1 1 0;
+}
+.story-video {
+  position: relative;
+  flex: 0 1 auto;
+  aspect-ratio: 16 / 9;
+  min-width: 0;
+}
+.story-video > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.story-length {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  padding: 0 8px;
+  border-radius: 99px;
+  background: var(--kit-surface);
+  color: var(--kit-ink);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 20px;
+}
+/* The stage covers the picture's place, whatever that one's shape. */
+.story-art > div {
+  position: relative;
+  width: 42em;
+  height: 22em;
+  color: #171717;
+  font-size: max(100cqw / 42, 100cqh / 22);
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+}
+.story-art p {
+  margin: 0;
+}
+.story-art img {
+  display: block;
+  max-width: none;
+}
+.story-art svg {
+  flex: none;
+  width: 1.25em;
+  height: 1.25em;
+}
+:is(.art-said, .art-answer, .art-window, .art-log, .art-note, .art-file, .art-mac, .art-pointer, .art-people) {
+  position: absolute;
+  box-sizing: border-box;
+}
+/* What stands on the wallpaper: white sheets, lit from above. */
+:is(.art-said, .art-answer, .art-window, .art-file, .art-mac) {
+  background: #fff;
+  box-shadow: 0 1.2em 3em rgb(0 0 0 / 0.28), 0 0.2em 0.6em rgb(0 0 0 / 0.12);
+}
+.art-said {
+  padding: 0.9em 1.2em;
+  border-radius: 1.5em 1.5em 0.4em 1.5em;
+  font-size: 1em;
+}
+.art-answer {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  padding: 0.5em 1.1em 0.5em 0.5em;
+  border-radius: 99em;
+  white-space: nowrap;
+}
+.story-art .art-face {
+  width: 1.9em;
+  height: 1.9em;
+}
+.art-window {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7em;
+  min-height: 24em;
+  padding: 1.5em 1.6em;
+  border-radius: 1.4em;
+}
+.art-window > strong {
+  font-size: 1.45em;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+.art-row {
+  display: flex;
+  align-items: center;
+  gap: 0.8em;
+}
+.art-row > i {
+  display: grid;
+  place-items: center;
+  width: 2.8em;
+  height: 2.8em;
+  border-radius: 0.9em;
+}
+.art-row > i > svg {
+  width: 1.6em;
+  height: 1.6em;
+}
+.art-row > span {
+  display: grid;
+  flex: 1;
+}
+.art-row small {
+  color: #666;
+  font-size: 0.8em;
+}
+.art-row > b {
+  display: grid;
+  place-items: center;
+  width: 2.2em;
+  height: 2.2em;
+  border-radius: 50%;
+  background: #f3f3f3;
+  color: #8f8f8f;
+}
+.art-row > b[data-on] {
+  background: #3b66bf;
+  color: #fff;
+}
+/* A wall of apps, each in a place cut into it. It runs past the picture at every side. */
+.art-wall {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  grid-template-columns: repeat(5, 8.6em);
+  gap: 1.3em;
+  translate: -50% -50%;
+}
+.art-wall > button {
+  display: grid;
+  place-items: center;
+  height: 8.6em;
+  pointer-events: auto;
+  border-radius: 2.4em;
+  background: rgb(0 0 0 / 0.24);
+  box-shadow: inset 0 0.3em 0.9em rgb(0 0 0 / 0.4), 0 1px 0 rgb(255 255 255 / 0.2);
+  outline: none;
+  cursor: pointer;
+  transition: background-color 150ms ease-out;
+}
+.art-wall > button:is(:hover, :focus-visible) {
+  background: rgb(255 255 255 / 0.12);
+}
+.art-wall img {
+  width: 5.4em;
+  height: 5.4em;
+  transition: scale 200ms ease-out;
+}
+.art-wall > button:is(:hover, :focus-visible) > img {
+  scale: 1.06;
+}
+.art-text {
+  color: #666;
+}
+.art-todo {
+  display: flex;
+  align-items: center;
+  gap: 0.7em;
+}
+.art-todo > i {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 1.3em;
+  height: 1.3em;
+  border: 0.1em solid #c7c7c7;
+  border-radius: 0.4em;
+}
+.art-todo[data-done] > i {
+  border: 0;
+  background: #3b66bf;
+  color: #fff;
+}
+.art-todo > i > svg {
+  width: 1em;
+  height: 1em;
+}
+.art-todo[data-done] > span {
+  color: #8f8f8f;
+  text-decoration: line-through;
+}
+/* Where the agent writes. */
+.art-caret {
+  position: relative;
+  display: inline-block;
+  width: 0.14em;
+  height: 1.3em;
+  margin-left: 0.1em;
+  background: #0b7285;
+  vertical-align: text-bottom;
+}
+:is(.art-caret, .art-pointer) > b {
+  position: absolute;
+  padding: 0.2em 0.7em;
+  border-radius: 0.8em;
+  color: #fff;
+  font-size: 0.8em;
+  font-style: normal;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.art-caret > b {
+  top: 100%;
+  left: 0;
+  border-top-left-radius: 0;
+  background: #0b7285;
+}
+.art-log {
+  display: grid;
+  gap: 0.8em;
+  padding: 1.1em 1.2em;
+  border-radius: 1.3em;
+  background: rgb(12 30 38 / 0.82);
+  box-shadow: 0 1.2em 3em rgb(0 0 0 / 0.3), inset 0 0 0 1px rgb(255 255 255 / 0.12);
+  color: #fff;
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
+}
+.art-log > p {
+  display: flex;
+  align-items: center;
+  gap: 0.7em;
+  white-space: nowrap;
+}
+.art-board {
+  background-image: radial-gradient(circle at 1px 1px, #00000024 1px, transparent 1.5px);
+  background-size: 1.5em 1.5em;
+}
+.art-people {
+  top: 1.2em;
+  right: 1.4em;
+  display: flex;
+  align-items: center;
+}
+.art-people > i {
+  display: grid;
+  place-items: center;
+  width: 2em;
+  height: 2em;
+  margin-left: -0.4em;
+  border-radius: 50%;
+  box-shadow: 0 0 0 0.14em #fff;
+  color: #fff;
+  font-size: 0.9em;
+  font-style: normal;
+}
+.art-people > b {
+  margin-left: 0.7em;
+  padding: 0.35em 1em;
+  border-radius: 99em;
+  background: #171717;
+  color: #fff;
+  font-size: 0.9em;
+  font-weight: 400;
+}
+.art-note {
+  height: 8.4em;
+  padding: 1em;
+  border-radius: 0.8em;
+  box-shadow: 0 0.3em 1em rgb(0 0 0 / 0.08);
+}
+.art-pointer > svg {
+  display: block;
+}
+.art-pointer > b {
+  top: 1.2em;
+  left: 1.1em;
+  background: var(--who);
+}
+.art-file {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.6em;
+  height: 15.6em;
+  border-radius: 1.2em;
+}
+.art-file > img {
+  width: 6.4em;
+  height: 6.4em;
+}
+.art-mac {
+  display: flex;
+  height: 22em;
+  overflow: hidden;
+  border-radius: 1em;
+}
+.art-side {
+  display: grid;
+  flex: 0 0 9em;
+  align-content: start;
+  gap: 0.2em;
+  padding: 0.8em 0.6em;
+  background: #fbfbfb;
+  box-shadow: 1px 0 #ededed;
+}
+.art-side > p {
+  padding: 0.35em 0.7em;
+  border-radius: 0.6em;
+  font-size: 0.9em;
+}
+.art-side > p[data-on] {
+  background: #f0f0f0;
+}
+.art-side > .art-lights {
+  display: flex;
+  gap: 0.45em;
+  padding: 0 0.4em 0.8em;
+}
+.art-lights > i {
+  width: 0.8em;
+  height: 0.8em;
+  border-radius: 50%;
+}
+.art-home {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 1.6em 0;
+  align-content: start;
+  padding: 2.6em 1.4em;
+  background: linear-gradient(120deg, #f7f8fa, #dfe2e8 45%, #f1f2f5 75%, #d9dde4);
+}
+.art-home > span {
+  display: grid;
+  gap: 0.4em;
+  justify-items: center;
+}
+.art-home img {
+  width: 4em;
+  height: 4em;
+}
+.art-home small {
+  font-size: 0.85em;
+}
+/* Not wide enough for the words beside a whole video: while it plays it has the card. */
+@container (640px < width < 836px) {
+  .story-film:has(video) > .story-words {
+    display: none;
+  }
+  .story-film > .story-video:has(video) {
+    flex: 1;
+    aspect-ratio: auto;
+  }
+}
+/* Narrow: the picture over the words. */
+@container (max-width: 640px) {
+  /* Here the column is the screen but for its margins, so a swipe goes to the screen's edges. */
+  .ex-explore > .explore-top {
+    --edge: var(--ex-pad);
+    --view-radius: 0px;
+  }
+  .story {
+    flex-direction: column-reverse;
+    height: 432px;
+  }
+  .story-words {
+    flex: 0 0 168px;
+    padding: 18px 20px;
+  }
+  .story-film > .story-words {
+    flex: 1;
+  }
+  /* Under the face, not on it. */
+  .film-round {
+    width: 44px;
+    height: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .art-wall img {
+    transition: none;
+  }
+}

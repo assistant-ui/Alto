@@ -1,0 +1,140 @@
+.favorite-apps {
+  position: relative;
+  width: 352px;
+  height: 184px;
+  padding: 18px 14px;
+}
+.favorite-apps-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px 0;
+}
+.favorite-apps-row > button {
+  --near: 0;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.favorite-apps-row :is(img, i) {
+  width: 48px;
+  height: 48px;
+  transform-origin: 50% 80%;
+  transform: scale(calc(1 + var(--near) * 0.26));
+  filter: drop-shadow(0 calc(var(--near) * 6px) calc(var(--near) * 8px) #00000026);
+  transition: transform 180ms ease-out, filter 180ms ease-out;
+}
+.favorite-apps-row > button:active > :is(img, i) {
+  transform: scale(0.88);
+}
+.favorite-apps-row > [data-opened] > img {
+  animation: favorite-apps-hop 700ms var(--ease);
+}
+.favorite-apps-row > button > span {
+  overflow: hidden;
+  max-width: 100%;
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.favorite-apps-row i {
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  background: light-dark(#e6effd, #24364f);
+  color: light-dark(#2f73e0, #8fbcff);
+}
+/* Under the pointer or the keyboard, so that eight icons are only eight icons. */
+.favorite-apps-edit {
+  position: absolute;
+  top: 6px;
+  right: 10px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: light-dark(#2f73e0, #8fbcff);
+  opacity: 0;
+  transition: opacity 150ms ease-out;
+}
+.favorite-apps:is(:hover, :focus-within) > .favorite-apps-edit {
+  opacity: 1;
+}
+.favorite-apps > header {
+  display: flex;
+  justify-content: space-between;
+  margin: -4px 6px 12px;
+}
+.favorite-apps > header > button {
+  color: light-dark(#2f73e0, #8fbcff);
+  font-weight: 500;
+}
+.favorite-apps-all {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(42px, 1fr));
+  gap: 14px 0;
+  max-height: 118px;
+  overflow-y: auto;
+  padding-top: 4px;
+  scrollbar-width: none;
+}
+.favorite-apps-all > button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  transition: opacity 200ms ease-out, scale 300ms var(--spring);
+}
+.favorite-apps-all > button:is(:hover, :focus-visible) {
+  scale: 1.1;
+}
+.favorite-apps-all > [aria-checked="false"] {
+  opacity: 0.55;
+}
+.favorite-apps-all > [aria-checked="false"]:is(:hover, :focus-visible) {
+  opacity: 1;
+}
+.favorite-apps-all > button:disabled {
+  opacity: 0.25;
+  scale: 1;
+  cursor: default;
+}
+.favorite-apps-all i {
+  position: absolute;
+  top: -4px;
+  left: calc(50% + 8px);
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #2f73e0;
+  color: #ffffff;
+  scale: 0;
+  transition: scale 300ms var(--spring);
+}
+.favorite-apps-all > [aria-checked="true"] > i {
+  scale: 1;
+}
+@keyframes favorite-apps-hop {
+  30% {
+    transform: translateY(-16px) scale(0.98, 1.05);
+  }
+  60% {
+    transform: scale(1.08, 0.92);
+  }
+  78% {
+    transform: translateY(-5px);
+  }
+}
+/* A finger can't hover. */
+@media (hover: none) {
+  .favorite-apps-edit {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .favorite-apps-row :is(img, i) {
+    transform: none !important;
+    animation: none !important;
+  }
+}

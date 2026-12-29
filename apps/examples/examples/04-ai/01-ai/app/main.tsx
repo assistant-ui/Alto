@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
-import { appos, CloudError, type LanguageModel } from "@assistant-ui/appos";
+import { alto, CloudError, type LanguageModel } from "@alto-os/sdk";
 
-// The app asks for AI by capability, never by provider: whoever runs it (appOS, or a site embedding it) answers the
+// The app asks for AI by capability, never by provider: whoever runs it (Alto, or a site embedding it) answers the
 // call with its own model and keys. The app never sees a key.
 function App() {
   const [answer, setAnswer] = useState("");
@@ -14,7 +14,7 @@ function App() {
     // A session is a conversation, in the browser's Prompt API shape; each Ask here starts a new one.
     let session: LanguageModel | undefined;
     try {
-      session = await appos.LanguageModel.create();
+      session = await alto.LanguageModel.create();
       for await (const text of session.promptStreaming(String(form.get("prompt")))) setAnswer((a) => a + text);
     } catch (e) {
       // A failed call has a stable code: "denied", "rate-limited", "over-limit", "unavailable", …

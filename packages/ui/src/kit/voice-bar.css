@@ -1,0 +1,42 @@
+/* A spoken conversation, over the page: pills of glass, larger than a bar's, as they are pressed without looking. */
+.voice-bar {
+  display: flex;
+  gap: 8px;
+  width: max-content;
+}
+.voice-part {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 40px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--glass);
+  box-shadow: var(--shadow-menu);
+  -webkit-backdrop-filter: var(--kit-menu-blur);
+  backdrop-filter: var(--kit-menu-blur);
+}
+.voice-part > .ib {
+  width: 32px;
+  height: 32px;
+}
+.voice-orb {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+}
+.voice-orb > * {
+  scale: calc(1 + var(--level) * 0.16);
+  transition: scale 120ms ease-out;
+}
+button.voice-orb:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-orb > * {
+    transition: none;
+  }
+}

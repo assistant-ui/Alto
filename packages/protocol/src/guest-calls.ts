@@ -1,0 +1,61 @@
+// The shell's calls for drafts made without an account, as the shell sends them and the cloud reads them (ShellEntry's
+// /guest routes, workers/cloud/files/guests/guest.ts): one type for both, so that neither changes alone.
+
+/** POST /api/cloud/guest/drafts: a new draft. `once`: the same create sent again finds the first's. */
+export interface GuestMake {
+  app: string;
+  class: string;
+  /** The build it runs, which the cloud has. */
+  hash: string;
+  /** The page's key, which the answer's app token is bound to. */
+  jkt: string;
+  once: string;
+  /** Only from a check run against the live cloud (ALTO_GUEST_TEST_KEY): lets it in while drafts are off. `address`: as if from there, one of 192.0.2.0/24. */
+  test?: { key: string; address?: string };
+}
+export interface GuestMade {
+  id: string;
+  guest: string;
+  token: string;
+  user: string;
+  app: string;
+  exp: number;
+  expiresAt: number;
+  lifetime: number;
+}
+
+/** GET /api/cloud/guest: null without a guest. */
+export type GuestDrafts = { guest: string; drafts: { app: string; id: string; opened: number }[] } | null;
+
+/** POST /api/cloud/guest/claim: these drafts, by id, become the account's that is signed in. `tz`: an IANA zone, for a date in a name. */
+export interface GuestClaim {
+  ids: string[];
+  tz?: string;
+}
+export interface GuestClaimed {
+  /** Those of `ids` that are the account's now. */
+  moved: string[];
+  /** How many of them aren't yet: ask again. */
+  left: number;
+}
+
+/** POST /api/cloud/guest/delete: these drafts go for good. */
+export interface GuestDelete {
+  ids: string[];
+}
+export interface GuestDeleted {
+  deleted: string[];
+}
+
+/** Why no draft was made, or a draft doesn't answer, by its `error`. */
+export interface GuestRefusal {
+  error: string;
+  message: string;
+  /** When it may be asked again (ms), wherever the cloud knows. */
+  until?: number;
+  /** The build the cloud lacks. */
+  hash?: string;
+}
+
+/** All a day gives to people without an account is given: a draft is read-only, then shut, until there is more or the day is over. */
+export const DAY_OVER = "Alto has given all it can today to people without an account. Sign in to keep your work and go on.";

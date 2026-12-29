@@ -1,6 +1,6 @@
 {
   "name": "Sunrise",
-  "description": "A small app with an icon, to show what a host can read from a bundle before running it.",
+  "description": "A small app with an icon, to show what a site can read from a bundle before running it.",
   "version": "1.2.0",
   "start_url": "/",
   "display": "standalone",

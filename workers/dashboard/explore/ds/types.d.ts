@@ -70,8 +70,8 @@ export declare function MenuSeparator(): React.ReactElement;
 export declare function MenuLabel(props: { children?: React.ReactNode }): React.ReactElement;
 
 export interface CommandItem { id?: string; label: React.ReactNode; icon?: IconName; media?: React.ReactNode; hint?: string; shortcut?: string; /** Extra words SearchDialog matches on. */ keywords?: string[]; href?: string }
-export interface CommandPaletteProps { placeholder?: string; label?: string; groups: { label?: string; items: CommandItem[] }[]; activeId?: string; onSelect?: (item: CommandItem) => void; query?: string; defaultQuery?: string; onQueryChange?: (query: string) => void; filters?: string[]; filter?: string; defaultFilter?: string; onFilterChange?: (filter: string) => void; /** Shown when every group is empty. */ empty?: React.ReactNode; className?: string }
-export interface SearchDialogProps { open: boolean; onClose: () => void; groups: { label?: string; items: CommandItem[] }[]; onSelect?: (item: CommandItem) => void; placeholder?: string; label?: string; /** false: show the groups as given, you filter them. */ filter?: boolean; filters?: string[]; filterTab?: string; onFilterChange?: (filter: string) => void; emptyLabel?: React.ReactNode; className?: string }
+export interface CommandPaletteProps { placeholder?: string; label?: string; groups: { label?: string; items: CommandItem[] }[]; activeId?: string; onSelect?: (item: CommandItem) => void; query?: string; defaultQuery?: string; onQueryChange?: (query: string) => void; filters?: string[]; filter?: string; defaultFilter?: string; onFilterChange?: (filter: string) => void; /** Shown when every group is empty. */ empty?: React.ReactNode; /** A glyph before the field. */ icon?: IconName; /** Beside the list: what the active item is. null keeps the side, empty. */ preview?: React.ReactNode; className?: string }
+export interface SearchDialogProps { open: boolean; onClose: () => void; groups: { label?: string; items: CommandItem[] }[]; onSelect?: (item: CommandItem) => void; placeholder?: string; label?: string; /** false: show the groups as given, you filter them. */ filter?: boolean; filters?: string[]; filterTab?: string; onFilterChange?: (filter: string) => void; emptyLabel?: React.ReactNode; /** Splits the dialog in two: the list, and this for the active item. */ preview?: (item: CommandItem) => React.ReactNode; className?: string }
 /** The CommandPalette as a dialog over scrim: filters as you type, ArrowUp/ArrowDown and Enter pick, Escape or a click outside closes, focus returns where it was. */
 export declare function SearchDialog(props: SearchDialogProps): React.ReactElement | null;
 /** Search and commands in one dialog. */
@@ -115,7 +115,7 @@ export interface FileCardProps extends React.ButtonHTMLAttributes<HTMLButtonElem
 /** A file in a grid. */
 export declare function FileCard(props: FileCardProps): React.ReactElement;
 
-export interface ListRowProps { title: string; description?: React.ReactNode; icon?: IconName; media?: React.ReactNode; action?: 'add' | 'more' | React.ReactNode; onAction?: () => void; className?: string }
+export interface ListRowProps { title: React.ReactNode; description?: React.ReactNode; icon?: IconName; media?: React.ReactNode; action?: 'add' | 'more' | React.ReactNode; onAction?: () => void; className?: string }
 /** A catalogue entry. */
 export declare function ListRow(props: ListRowProps): React.ReactElement;
 
@@ -291,7 +291,7 @@ export declare function Footer(props: FooterProps): React.ReactElement;
 
 declare global {
   interface Window {
-    appOS: {
+    Alto: {
       Icon: typeof Icon; Button: typeof Button; IconButton: typeof IconButton; SegmentedControl: typeof SegmentedControl; Tabs: typeof Tabs; TabStrip: typeof TabStrip;
       NavItem: typeof NavItem; SidebarSection: typeof SidebarSection; ThreadItem: typeof ThreadItem; AppShell: typeof AppShell;
       Composer: typeof Composer; SearchField: typeof SearchField; ResultList: typeof ResultList; Kbd: typeof Kbd;

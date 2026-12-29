@@ -1,3 +1,7 @@
+import type { Vec, Viewport } from "../../../shared/viewport";
+
+export type { Rect, Vec, Viewport } from "../../../shared/viewport";
+
 export type NodeType = "frame" | "rect" | "ellipse" | "line" | "path" | "text" | "group";
 
 export interface Fill {
@@ -11,11 +15,6 @@ export interface Stroke {
   color: string;
   opacity: number;
   width: number;
-}
-
-export interface Vec {
-  x: number;
-  y: number;
 }
 
 /** A path anchor in node-local coordinates. Handles are absolute local positions; absent means a corner. */
@@ -103,13 +102,6 @@ type WithoutIdentity<N> = N extends SceneNode ? Omit<N, "id" | "type"> : never;
 /** Every settable property across node types. A `set` op carries a subset. */
 export type NodeProps = Partial<UnionToIntersection<WithoutIdentity<SceneNode>>>;
 
-export interface Viewport {
-  /** Screen offset of the world origin, in CSS px. */
-  x: number;
-  y: number;
-  zoom: number;
-}
-
 export interface Doc {
   version: 1;
   nodes: Record<string, SceneNode>;
@@ -117,13 +109,17 @@ export interface Doc {
 }
 
 export type Op =
-  | { type: "create"; node: SceneNode }
-  | { type: "delete"; id: string }
-  | { type: "set"; id: string; props: NodeProps };
-
-export interface Rect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
+  /**
+   * `was`: it brings back a layer that was deleted. One that is there still stays as it is (what someone else did to it
+   * since kept it); a text gets its words back, changed from `was`, beside what is in it now. `keep`: one that is there
+   * already stays as it is, whole.
+   */
+  | { type: "create"; node: SceneNode; was?: string; keep?: true }
+  /**
+   * `saw`: what its person saw in it (sawIn): a text someone else has written in since stays, and so does a frame or group
+   * with something in it that the batch doesn't delete. `was`: the words of a text that was emptied, and so goes: words
+   * someone else wrote in it since stay, alone.
+   */
+  | { type: "delete"; id: string; saw?: string; was?: string }
+  /** `was`: the words a text's new `content` was changed from, so what someone else wrote in it since stays (alto-ui/lay). */
+  | { type: "set"; id: string; props: NodeProps; was?: string };

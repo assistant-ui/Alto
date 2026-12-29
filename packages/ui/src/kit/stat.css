@@ -1,0 +1,30 @@
+/* One figure. */
+.stat {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.stat > span {
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 16px;
+}
+.stat > p {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 22px;
+  letter-spacing: -0.4px;
+  line-height: 30px;
+  font-variant-numeric: tabular-nums;
+}
+.stat small {
+  font-size: 12px;
+  letter-spacing: 0;
+}
+.stat .is-good {
+  color: var(--good-ink);
+}
+.stat .is-bad {
+  color: var(--danger-ink);
+}

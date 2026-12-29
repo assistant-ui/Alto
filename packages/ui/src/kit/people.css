@@ -1,0 +1,125 @@
+/* The other people in a file (people.tsx), each in their color: --who. */
+.who-caret,
+.who-box,
+.who-pointer {
+  /* Dark enough for the white name on it. */
+  --who-ground: color-mix(in oklab, var(--who) 80%, #000);
+}
+.who-caret {
+  position: relative;
+  z-index: 2;
+  display: inline-block;
+  width: 2px;
+  height: 1.35em;
+  margin-inline: -1px;
+  border-radius: 1px;
+  background: var(--who-ground);
+  vertical-align: text-bottom;
+}
+/* A little wider than it looks, so the pointer finds it. */
+.who-caret::before {
+  content: "";
+  position: absolute;
+  inset: -2px -4px;
+}
+.who-flag {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: max-content;
+  max-width: 180px;
+  padding: 2px 8px 2px 2px;
+  border-radius: 10px 10px 10px 0;
+  background: var(--who-ground);
+  color: #fff;
+  font: 400 11px/16px var(--font);
+  letter-spacing: 0;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transform-origin: 0 100%;
+  animation: who-flag 2400ms ease-out;
+}
+.who-flag[data-turned] {
+  right: 0;
+  left: auto;
+  border-radius: 10px 10px 0 10px;
+  transform-origin: 100% 100%;
+}
+.who-flag > .avatar {
+  flex: none;
+}
+.who-flag > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.is-open > .who-flag,
+.who-corner > .who-flag,
+.who-caret:hover > .who-flag {
+  opacity: 1;
+  animation: none;
+}
+@keyframes who-flag {
+  0%,
+  80% {
+    opacity: 1;
+  }
+}
+.who-selection {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--who) 22%, transparent);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.who-box {
+  position: relative;
+  border-radius: 10px;
+  box-shadow: 0 0 0 2px var(--who-ground);
+}
+.who-corner {
+  position: absolute;
+  top: 6px;
+  left: -2px;
+}
+.who-pointer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  pointer-events: none;
+  transition: translate 700ms cubic-bezier(0.3, 0.7, 0.2, 1);
+}
+.who-pointer > svg {
+  display: block;
+  overflow: visible;
+  filter: drop-shadow(0 1px 2px #00000033);
+}
+.who-pointer > svg > path {
+  fill: var(--who-ground);
+  stroke: #fff;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.who-name {
+  display: block;
+  width: max-content;
+  max-width: 160px;
+  margin: -2px 0 0 13px;
+  padding: 2px 8px;
+  overflow: hidden;
+  border-radius: 3px 10px 10px 10px;
+  background: var(--who-ground);
+  color: #fff;
+  font: 400 11px/16px var(--font);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Past kit.css's rule that cuts every animation short: the flag still has its moment, with no fade. */
+@media (prefers-reduced-motion: reduce) {
+  .who-flag {
+    animation: who-flag 2400ms step-end !important;
+  }
+}

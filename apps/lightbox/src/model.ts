@@ -1,7 +1,7 @@
 // Lightbox's model, no DOM: the scene source's registry (lightbox.json), the
 // frames each scene gets, the canvas layout (a section per surface), the
 // camera (pan and zoom around the pointer), which frames are on screen, and
-// the pins. Ported from nomOS's first Lightbox (life-hub docs/specs/lightbox.md).
+// the pins. Ported from nomOS's first Lightbox (nomos docs/specs/lightbox.md).
 
 type Device = "desktop" | "phone";
 export type Scheme = "light" | "dark";
@@ -39,8 +39,20 @@ const str = (v: unknown, max: number) => (typeof v === "string" && v.length > 0 
 const subset = <T extends string>(v: unknown, all: T[]): T[] | undefined =>
   Array.isArray(v) ? (v.filter((x): x is T => all.includes(x as T)) as T[]) : undefined;
 
-/** A registry as the source sent it, checked: scenes without an id, surface, title or page are dropped, ids once. */
-export function parseRegistry(raw: unknown): Registry {
+/**
+ * A registry as the source at `base` sent it, checked: scenes without an id, surface, title or page are dropped, ids
+ * once. A page, `feedback` or `pins` that resolves off the source's origin goes too: a `javascript:` page would run
+ * on Lightbox's origin, and another host would get the person's local network access and pins.
+ */
+export function parseRegistry(raw: unknown, base: string): Registry {
+  const origin = new URL(base).origin;
+  const onSource = (path: string | undefined) => {
+    try {
+      return path !== undefined && new URL(path, base).origin === origin ? path : undefined;
+    } catch {
+      return undefined;
+    }
+  };
   const r = (raw ?? {}) as Record<string, unknown>;
   if (!Array.isArray(r.scenes)) throw new Error("That source has no scenes (lightbox.json needs a scenes list).");
   const seen = new Set<string>();
@@ -49,8 +61,8 @@ export function parseRegistry(raw: unknown): Registry {
     const id = str(s?.id, 200);
     const surface = str(s?.surface, 100);
     const title = str(s?.title, 200);
-    const page = str(s?.page, 2000);
-    if (!id || !surface || !title || !page || seen.has(id) || /^[a-z][a-z0-9+.-]*:|^\/\//i.test(page)) continue;
+    const page = onSource(str(s?.page, 2000));
+    if (!id || !surface || !title || !page || seen.has(id)) continue;
     seen.add(id);
     const devices = subset(s.devices, ALL_DEVICES);
     const schemes = subset(s.schemes, ALL_SCHEMES);
@@ -58,14 +70,19 @@ export function parseRegistry(raw: unknown): Registry {
     const note = str(s.note, 500);
     scenes.push({ id, surface, title, page, ...(phoneQuery && { phoneQuery }), ...(devices?.length && { devices }), ...(schemes?.length && { schemes }), ...(note && { note }) });
   }
-  const feedback = str(r.feedback, 500);
-  const pins = str(r.pins, 500);
+  const feedback = onSource(str(r.feedback, 500));
+  const pins = onSource(str(r.pins, 500));
   return { name: str(r.name, 100) ?? "Scenes", scenes, ...(feedback && { feedback }), ...(pins && { pins }) };
 }
 
-/** A frame's page: the scene's page on the source, with the phone's query and the scheme. */
-export function frameSrc(source: string, scene: Scene, device: Device, scheme: Scheme): string {
-  const url = new URL(scene.page, source);
+/** A frame's page: the scene's page on the source, with the phone's query and the scheme. None for a page off the source's origin. */
+export function frameSrc(source: string, scene: Scene, device: Device, scheme: Scheme): string | undefined {
+  // The parsed URL is checked, not the page as written: the parser drops spaces, tabs and newlines, so " javascript:…"
+  // parses as javascript:, which a frame runs as Lightbox. http(s) too, since a blob: URL has its maker's origin.
+  const base = new URL(source);
+  if (!URL.canParse(scene.page, base)) return undefined;
+  const url = new URL(scene.page, base);
+  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.origin !== base.origin) return undefined;
   const extra = [device === "phone" ? scene.phoneQuery : undefined, `scheme=${scheme}`].filter(Boolean).join("&");
   url.search = url.search ? `${url.search}&${extra}` : `?${extra}`;
   return url.href;
@@ -295,14 +312,4 @@ export function normalizeUrl(raw: string): string | undefined {
   if (url.pathname.endsWith("/lightbox.json")) url.pathname = url.pathname.slice(0, -"lightbox.json".length);
   if (!url.pathname.endsWith("/")) url.pathname += "/";
   return url.href;
-}
-
-/** A file link's data: the source URL, base64url. */
-export function decodeLaunch(data: string | undefined): string | undefined {
-  if (!data) return undefined;
-  try {
-    return normalizeUrl(new TextDecoder().decode(Uint8Array.from(atob(data.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0))));
-  } catch {
-    return undefined;
-  }
 }

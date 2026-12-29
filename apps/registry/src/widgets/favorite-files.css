@@ -1,0 +1,145 @@
+/* A folder, with no card around it. */
+.favorite-files {
+  position: relative;
+  isolation: isolate;
+  width: 304px;
+  height: 226px;
+}
+.favorite-files-back {
+  position: absolute;
+  inset: 46px 6px 0;
+  border-radius: 6px 20px 24px 24px;
+  background: light-dark(#e9ebee, #333537);
+  box-shadow: 0 10px 24px -10px light-dark(#0000002e, #00000080);
+}
+.favorite-files-back::before {
+  content: "";
+  position: absolute;
+  bottom: calc(100% - 8px);
+  left: 0;
+  width: 112px;
+  height: 24px;
+  border-radius: 14px 18px 0 0;
+  background: light-dark(#e9ebee, #333537);
+}
+.favorite-files-in > button {
+  position: absolute;
+  top: 24px;
+  left: calc(50% - 47px + var(--from) * min(16%, 48px));
+  width: 94px;
+  height: 122px;
+  overflow: hidden;
+  border-radius: 9px;
+  background: light-dark(#ffffff, #f4f4f4);
+  color: #171717;
+  box-shadow: 0 0 0 0.5px #0000001f, 0 4px 12px #0000002e;
+  transform: translateY(calc(var(--from) * var(--from) * 3px)) rotate(calc(var(--from) * 5deg));
+  transform-origin: 50% 130%;
+  transition: transform 450ms var(--spring);
+}
+.favorite-files-in > [data-up] {
+  transform: translateY(-22px) rotate(calc(var(--from) * 2deg)) scale(1.05);
+}
+.favorite-files-in > button > * {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.favorite-files-in img {
+  object-fit: cover;
+}
+.favorite-files-in b {
+  padding: 10px;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.2px;
+  line-height: 15px;
+}
+.favorite-files-in [data-page] {
+  padding: 11px 10px;
+}
+.favorite-files-in em {
+  display: block;
+  margin-bottom: 7px;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 500;
+  line-height: 13px;
+}
+.favorite-files-in [data-page] > i {
+  display: block;
+  height: 4px;
+  margin-bottom: 5px;
+  border-radius: 4px;
+  background: #e3e3e3;
+}
+.favorite-files-in [data-page] > i:nth-of-type(2n) {
+  width: 70%;
+}
+.favorite-files-in [data-board] {
+  position: relative;
+  background: radial-gradient(#d5d5d5 0.8px, transparent 1px) 0 0 / 9px 9px, #ffffff;
+}
+.favorite-files-in [data-board] > i {
+  position: absolute;
+  top: 12px;
+  left: 11px;
+  width: 32px;
+  height: 32px;
+  border-radius: 4px 4px 8px 4px;
+  background: #f7e7a6;
+  rotate: -4deg;
+}
+.favorite-files-in [data-board] > i:nth-child(2) {
+  top: 20px;
+  left: 50px;
+  background: #ececec;
+  rotate: 5deg;
+}
+.favorite-files-in [data-board] > i:nth-child(3) {
+  top: 54px;
+  left: 26px;
+  background: #dfe6ee;
+}
+/* The front is glass: they show through it, out of focus. */
+.favorite-files-front {
+  position: absolute;
+  inset: 108px 0 0;
+  display: flex;
+  align-items: flex-end;
+  padding: 0 20px 16px;
+  border-radius: 18px 18px 24px 24px;
+  background: linear-gradient(light-dark(#ffffff80, #2626268c), light-dark(#ffffffeb, #262626eb) 62%);
+  box-shadow: inset 0 1px 0.5px light-dark(#ffffff, #ffffff59), 0 0 0 0.5px light-dark(#0000001a, #ffffff1f), 0 -2px 10px #0000000f;
+  backdrop-filter: blur(7px) saturate(1.6);
+  pointer-events: none;
+}
+.favorite-files-front > p {
+  display: grid;
+  min-width: 0;
+  animation: favorite-files-in 260ms var(--ease);
+}
+.favorite-files-front > p > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.favorite-files-front span {
+  color: var(--ink-2);
+}
+.favorite-files-front strong {
+  font-size: 16px;
+  line-height: 21px;
+}
+@keyframes favorite-files-in {
+  from {
+    opacity: 0;
+    translate: 0 5px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .favorite-files * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

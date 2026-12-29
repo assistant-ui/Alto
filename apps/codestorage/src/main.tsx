@@ -1,5 +1,5 @@
-// CodeStorage on appOS: each file is one git repository. On the server (a
-// file in the appOS cloud), the file's LiveWorker holds it and is its git
+// Forge on Alto: each file is one git repository. On the server (a
+// file in the Alto cloud), the file's LiveWorker holds it and is its git
 // server (backend/); this page reads and writes it there (server.ts). A file
 // from before, on this device, keeps its repository here (git.ts over
 // IndexedDB) until it is opened signed in, when it moves to the server in place.
@@ -9,16 +9,16 @@
 // the side), its folders and files; Commits lists history by day and shows a
 // commit's diff; Branches makes, switches and deletes branches; Insights
 // shows commits over time, the people and the languages; Clone gives the git
-// address and tokens; Repositories lists your repositories and the ones you opened lately (appos.files.list(),
+// address and tokens; Repositories lists your repositories and the ones you opened lately (alto.files.list(),
 // recent()).
 // Edits, new files, uploads and deletes collect as changes until Commit
 // writes them as one commit.
-// Drawn with appos-ui, as nomOS and the Board are. A page is made from what it
+// Drawn with alto-ui, as nomOS and the Board are. A page is made from what it
 // reads, then shown whole (render()); its slower parts (the last commit on each
 // file, counts) fill in as they come.
-import "./buffer";
+import "../shared/buffer";
 import "./styles.css";
-import { appos, type AppFile, type LiveWorker } from "@assistant-ui/appos";
+import { alto, CloudError, type AppFile, type LiveWorker } from "@alto-os/sdk";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -31,6 +31,8 @@ import {
   copyText,
   Button,
   cn,
+  ConfirmButton,
+  confirm,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -44,7 +46,7 @@ import {
   SEGMENT_ON,
   SEGMENTS,
   Textarea,
-} from "appos-ui";
+} from "alto-ui";
 import {
   BookMarked,
   BookOpen,
@@ -66,8 +68,10 @@ import {
   History,
   KeyRound,
   Laptop,
+  LoaderCircle,
   Pencil,
   Plus,
+  RotateCcw,
   Terminal,
   Trash2,
   Upload,
@@ -75,37 +79,46 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { asText, formatSize, imageType } from "./content";
-import { DiffRows, LineCounts } from "appos-ui/diff";
-import { composing } from "appos-ui/keys";
-import { openAtFirst } from "appos-ui/diff-counts";
+import { asText, formatSize, imageType, imageUrl } from "../shared/content";
+import { onPageAway } from "alto-ui/on-page-away";
+import { DiffRows, LineCounts } from "alto-ui/diff";
+import { commitFirst, composing, escapes } from "alto-ui/keys";
+import { openAtFirst } from "alto-ui/diff-counts";
 import { fileDiff } from "./file-diff";
-import type { RepoFs } from "./fs";
-import { cleanPath, DEFAULT_BRANCH, isSubmodule, Repo, type Activity, type Author, type Commit, type Entry, type FileChange, type LanguageBytes } from "./git";
-import { highlight } from "appos-ui/highlight";
-import { keep, kept } from "appos-ui/kept";
+import type { RepoFs } from "../shared/fs";
+import { cleanPath, DEFAULT_BRANCH, isSubmodule, madeBy, OBJECT_MAX, Repo, type Activity, type Author, type Commit, type Entry, type FileChange, type LanguageBytes } from "../shared/git";
+import { highlight } from "alto-ui/highlight";
+import { ownKept, type Own } from "alto-ui/own-kept";
 import { filesFromPick, filesFromZip, nameFrom } from "./importer";
 import { CommitsChart, ContributorsList, LanguageBar } from "./insights";
-import { renderMarkdown, scrollToSection } from "./markdown";
+import { pageOf, scrollToSection } from "./markdown";
+import { htmlOf, TooMuch } from "./markdown-html";
 import { bringIn, MoveFailed } from "./move";
 import { ServerRepo, type GitToken } from "./server";
-import { channel, deleteRepo, getMeta, hasRepo, loadDraft, loadFiles, openFs, putMeta, saveDraft, type RepoMeta } from "./store";
-import { ago } from "appos-ui/ago";
-import { Avatar, fullDate, plural, When } from "./ui";
+import { channel, deleteRepo, getMeta, hasRepo, loadFiles, openFs, putMeta, type RepoMeta } from "./store";
+import { together, tooBig } from "./there";
+import { blobId, claim, DOUBT, isNothing, movedOut, nothing, notTheirs, pageLock, part, since, unclaimed, write, type Kept, type Staged } from "./staged";
+import { beside, same } from "../shared/versions";
+import { ago } from "alto-ui/ago";
+import { Boundary } from "alto-ui/boundary";
+import { hasMarks, MARKS_NOTE, showMarks } from "alto-ui/hidden-marks";
+import { isQuick, tooMuch, unkerned } from "alto-ui/markdown-limits";
+import { withoutPictures } from "alto-ui/markdown-pictures";
+import { within } from "alto-ui/within";
+import { Avatar, dayOf, fullDate, isTime, plural, When, whoOf } from "./ui";
 
 type View = "code" | "history" | "branches" | "insights" | "clone" | "repos";
 /** Changes not committed yet: a path's new bytes, or null for deleted. */
-type Staged = Map<string, Uint8Array | null>;
 type Status = "added" | "modified" | "deleted";
 
 const NEW_NAME = "New repository";
-/** The name a file was given in New, if it was: not the shell's own default (the app's name, maybe numbered). */
+/** The name a file was given in New, if it was: not the shell's own default (the app's name, now or before Dec 22, 2026, maybe numbered). */
 const typedName = (title?: string) => {
   const name = title?.replace(/\s+/g, " ").trim().slice(0, 80);
-  return name && !/^CodeStorage( \d+)?$/.test(name) ? name : undefined;
+  return name && !/^(Forge|CodeStorage)( \d+)?$/.test(name) ? name : undefined;
 };
 const AUTHOR_KEY = "codestorage:author";
 const SHOW_MAX = 2 * 1024 * 1024;
@@ -123,9 +136,9 @@ let local: Repo<RepoFs> | undefined;
 /** A repository on the server: its LiveWorker holds it. */
 let server: ServerRepo | undefined;
 let worker: LiveWorker | undefined;
-/** Open to git from the web (appos.requestOpenWeb()), and its address once it has one. */
+/** Open to git from the web (alto.requestOpenWeb()), and its address once it has one. */
 let openWeb: { url?: string; since: number } | null = null;
-/** On a host other than the appOS cloud, which has no addresses yet. */
+/** On a host other than the Alto cloud, which has no addresses yet. */
 let otherHost = false;
 /** A token just made: shown once. */
 let freshToken: string | undefined;
@@ -138,6 +151,8 @@ let head: string | undefined;
 let canWrite = true;
 let view: View = "code";
 let changes: Staged = new Map();
+/** What each changed path was (its blob id, or null: none) on the head it was first changed on: put() notes it. */
+let bases = new Map<string, string | null>();
 let message = "";
 /** Where Code is: a folder ("" is the top), or a file. */
 let path = "";
@@ -151,6 +166,10 @@ let source = false;
 let naming = false;
 let editingAuthor = false;
 let editingDescription = false;
+/** Changes that no person's name is on are here (staged.ts): "ask" whether they are theirs, "no" once they said they aren't. */
+let someones: "ask" | "no" | undefined;
+/** Which ones that question, and their answer, is about. */
+let asked: string[] = [];
 /** The commit Commits shows, if one. */
 let shownCommit: string | undefined;
 /** The file or folder Commits lists the history of. */
@@ -168,11 +187,13 @@ let draftTimer: ReturnType<typeof setTimeout> | undefined;
 let page: { place: string; node: ReactNode } = { place: "", node: null };
 let bar: { n: number; items: { path: string; status: Status }[] } | undefined;
 let started = false;
+/** Why the repository didn't open: shown with Try again in place of the page. */
+let openFailed: string | undefined;
 /** An upload waits on this question: it would replace files with changes not committed yet. */
 let asking: { paths: string[]; answer: (a: Answer) => void } | undefined;
 type Answer = "replace" | "both" | "cancel";
 
-const snapshot = () => ({ status, naming, view, page, bar, started, asking, name: meta?.name ?? "", branches: branchNames.length, moved: !!meta?.movedTo });
+const snapshot = () => ({ status, naming, view, page, bar, started, openFailed, asking, someones, name: meta?.name ?? "", branches: branchNames.length, moved: !!meta?.movedTo });
 let shown = snapshot();
 const redraws = new Set<() => void>();
 function redraw() {
@@ -181,26 +202,35 @@ function redraw() {
 }
 
 function say(text: string, ms = 2400) {
-  status = text;
+  status = showMarks(text);
   redraw();
   clearTimeout(statusTimer);
   if (ms) statusTimer = setTimeout(() => ((status = ""), redraw()), ms);
 }
-const fail = (e: unknown) => say(e instanceof Error ? e.message : String(e), 6000);
+/** An error stays until the next note: the server's words say what to do, and take more than a glance. */
+const fail = (e: unknown) => say(e instanceof Error ? e.message : String(e), 0);
 
 // --- The committed tree, by folder, for the head being shown
+
+const treeAt = (commit: string | undefined, dir: string): Promise<Map<string, Entry>> =>
+  commit ? repo.list(commit, dir).then((es) => new Map(es.map((e) => [e.name, e]))) : Promise.resolve(new Map());
 
 let folders = new Map<string, Promise<Map<string, Entry>>>();
 function committed(dir: string): Promise<Map<string, Entry>> {
   let got = folders.get(dir);
   if (!got) {
-    got = head ? repo.list(head, dir).then((es) => new Map(es.map((e) => [e.name, e]))) : Promise.resolve(new Map());
+    got = treeAt(head, dir);
+    const mine = got;
     folders.set(dir, got);
+    // One that couldn't be read is asked for again the next time.
+    got.catch(() => folders.get(dir) === mine && folders.delete(dir));
   }
   return got;
 }
 const parentDir = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf("/")));
 const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+/** What the head shown has at `p`: its id, or null. */
+const oidAt = async (p: string) => (await committed(parentDir(p))).get(baseName(p))?.oid ?? null;
 
 async function isCommitted(p: string) {
   return (await committed(parentDir(p))).get(baseName(p))?.type === "blob";
@@ -300,16 +330,228 @@ async function switchBranch(next: string) {
 
 // --- Changes
 
-/** A save of the draft is due: until it's done, another window's draft doesn't replace this one's. */
-let draftDue = false;
-function draftSoon() {
+/** Whose changes the page has (own.who). None: it isn't known, or nobody is signed in. A repository on this device has the device's. */
+let whose: string | undefined;
+const THIS_PAGE = crypto.randomUUID();
+void navigator.locks?.request(pageLock(THIS_PAGE), () => new Promise(() => {}));
+/** Where they are kept (staged.ts). */
+const slot = () => (local ? id : `${id}\n${whose ?? DOUBT + THIS_PAGE}`);
+/** They are as they were kept here last, by this window or another: what differs is still to be kept. */
+let kept: { at: Kept } = { at: nothing() };
+/** Counts whose they are: what a save for the one before answers isn't for this page any more. */
+let era = 0;
+let saves: Promise<unknown> = Promise.resolve();
+
+/** Keeps them after what goes on now; `ms` later for a message being typed, as each save writes all of them. */
+function draftSoon(ms = 0) {
   clearTimeout(draftTimer);
-  draftDue = true;
-  draftTimer = setTimeout(() => {
-    draftDue = false;
-    void saveDraft({ id, changes: [...changes], message }).catch(fail);
-  }, 300);
+  draftTimer = setTimeout(() => void saveStaged().then((others) => (others ? render() : undefined)).catch(fail), ms);
 }
+// Back from the browser's back/forward cache: what was put down as it went is taken in before it is changed again.
+addEventListener("pageshow", (e: PageTransitionEvent) => e.persisted && started && void saveStaged().catch(fail));
+// Nothing staged waits for a page that goes.
+const saveNow = () => void (started && !isNothing(since(kept.at, { changes, bases, message })) && saveStaged().catch(() => {}));
+onPageAway(saveNow, () => started && part(slot(), THIS_PAGE, since(kept.at, { changes, bases, message })));
+
+/** The commit message's box while an input method composes in it. One that was drawn anew since isn't on the page. */
+let composingIn: HTMLInputElement | undefined;
+/** The box has one line. */
+const oneLine = (text: string) => text.replaceAll("\n", " ");
+/**
+ * Another window's or device's words come into the commit message, at once also in its box: a letter typed next is typed with
+ * them there, and the box keeps the focus, which one drawn anew wouldn't. False where no box is on the page.
+ */
+function takeMessage(next: string): boolean {
+  const mine = message;
+  message = next;
+  const box = document.querySelector<HTMLInputElement>("[data-commit-message]");
+  if (!box) return false;
+  const { selectionStart, selectionEnd } = box;
+  box.value = oneLine(next);
+  if (box !== document.activeElement) return true;
+  // Where the person's own line is now.
+  const by = Math.max(0, `\n${next}\n`.lastIndexOf(`\n${mine}\n`));
+  box.setSelectionRange((selectionStart ?? mine.length) + by, (selectionEnd ?? mine.length) + by);
+  return true;
+}
+
+/** Keeps what the page changed, and takes what another window did meanwhile: whether there was any. `committed`: as staged.ts has it. */
+function saveStaged(committed?: ReadonlyMap<string, string | null>): Promise<boolean> {
+  clearTimeout(draftTimer);
+  const at = slot();
+  const of = era;
+  const now = () => ({ changes: new Map(changes), bases: new Map(bases), message });
+  let was = now();
+  // Theirs whose changes these are, also once the page is somebody else's.
+  const mine = kept;
+  const run = saves.then(async () => {
+    // Against what the save before this one left: what was taken back while that was on its way goes, too.
+    if (of === era) was = now();
+    const change = { ...since(mine.at, was), committed };
+    const there = await write(id, at, change);
+    if (!isNothing(change)) {
+      channel.postMessage({ type: "draft", id, at });
+      // A message a moment after its last word, a file at once.
+      if (of === era) togetherSoon(change.put.length || change.drop.length || committed ? 0 : 1000);
+    }
+    // What the page has seen by now: with the turn over, only what it wrote itself.
+    mine.at = of === era ? there : was;
+    if (of !== era) return false;
+    const next = new Map(changes);
+    let others = false;
+    for (const p of new Set([...was.changes.keys(), ...there.changes.keys()])) {
+      // Changed again since: the next save's, over what the page had. Another's text there it hasn't seen.
+      if (changes.has(p) !== was.changes.has(p) || changes.get(p) !== was.changes.get(p)) {
+        if (was.changes.has(p)) there.changes.set(p, was.changes.get(p)!);
+        else there.changes.delete(p);
+        continue;
+      }
+      if (!there.changes.has(p)) others = next.delete(p) || others;
+      else if (next.has(p) && same(next.get(p), there.changes.get(p)) && (!there.bases.has(p) || there.bases.get(p) === bases.get(p))) there.changes.set(p, next.get(p)!);
+      else {
+        next.set(p, there.changes.get(p)!);
+        if (there.bases.has(p)) bases.set(p, there.bases.get(p)!);
+        others = true;
+      }
+    }
+    if (others) changes = next;
+    // While an input method composes, too: the next save brings the other's words.
+    if (message !== was.message || composingIn?.isConnected) there.message = was.message;
+    else if (message !== there.message && !takeMessage(there.message)) others = true;
+    // One kept before bases were: its changes count as made on the head shown now. Where that can't be read it stays without
+    // one, which a commit asks about (movedUnder): thrown here, the repository wouldn't open.
+    for (const p of [...changes.keys()]) {
+      if (bases.has(p)) continue;
+      const was = await oidAt(p).catch(() => undefined);
+      if (was !== undefined && !bases.has(p)) bases.set(p, was);
+    }
+    return others;
+  });
+  saves = run.catch(() => {});
+  return run;
+}
+
+/** Where the person's changes are besides this browser: on the server too, or why not. */
+let there: "saved" | "saving" | "slow" | "offline" | "full" = "saved";
+let thereTimer: ReturnType<typeof setTimeout> | undefined;
+let thereRun: Promise<void> | undefined;
+const sayThere = (next: typeof there) => {
+  if (there !== next) ((there = next), redraw());
+};
+/** Brings this device's and the server's together (there.ts), `ms` from now. A repository of this device has no other place. */
+function togetherSoon(ms = 0) {
+  if (!server || !whose || whose === "nobody") return;
+  clearTimeout(thereTimer);
+  thereTimer = setTimeout(() => void bringTogether(), ms);
+}
+async function bringTogether() {
+  // One at a time: what changed meanwhile goes with the next.
+  if (thereRun) return void thereRun.finally(() => togetherSoon());
+  const of = era;
+  const at = slot();
+  if (!server || !whose) return;
+  if (there === "saved") there = "saving";
+  const slow = setTimeout(() => of === era && there === "saving" && sayThere("slow"), 2000);
+  // Whose it is and where it is kept go together, whoever is there once it is its turn.
+  const as = whose.slice(whose.indexOf(" ") + 1);
+  const run = async () => (of === era ? together(server!, id, at, as, canWrite) : undefined);
+  thereRun = (async () => {
+    try {
+      // Two windows of theirs would each send the same.
+      await (navigator.locks ? navigator.locks.request(`codestorage:there:${at}`, run) : run());
+      channel.postMessage({ type: "draft", id, at });
+      if (of !== era) return;
+      sayThere("saved");
+      if (await saveStaged()) await render();
+    } catch (e) {
+      if (of !== era) return;
+      const code = e instanceof CloudError ? e.code : "";
+      if (code === "draft-full" || code === "draft-file") return sayThere("full");
+      // Somebody else is signed in: Alto starts the page again.
+      if (code === "another-person") return;
+      if (code === "forbidden" && canWrite) {
+        // Made a viewer while this was open.
+        canWrite = (await server!.refs(true).catch(() => undefined))?.role !== "viewer";
+        if (!canWrite) return (togetherSoon(1000), await render());
+      }
+      sayThere("offline");
+      togetherSoon(code === "access-changed" ? 1000 : 30_000);
+    } finally {
+      clearTimeout(slow);
+    }
+  })();
+  await thereRun.finally(() => (thereRun = undefined));
+}
+addEventListener("online", () => started && togetherSoon());
+
+/** It moved here from this device as they opened it, so its changes are theirs. */
+let adopted = false;
+/** The page has the changes of who it is now: what it has from before that was known goes along, never to somebody else. */
+async function followStaged() {
+  const now = own.who();
+  // Nobody's are the page's alone: whoever isn't signed in next may be somebody else.
+  if (local || now === undefined || now === "nobody" || now === whose) return;
+  const before = slot();
+  const theirs = whose === undefined;
+  if (!theirs) await saveStaged().catch(() => {});
+  if (own.who() !== now) return;
+  era++;
+  whose = now;
+  kept = { at: nothing() };
+  const along = { changes: new Map(changes), bases, message };
+  if (!theirs) ((changes = new Map()), (bases = new Map()), (message = ""));
+  const of = era;
+  if (adopted) await claim(id, now);
+  await saveStaged();
+  // Kept under their name by now. What else is there stays, and is asked about.
+  if (theirs) await movedOut(id, before, along);
+  if (of !== era) return;
+  togetherSoon();
+  await askWhose(now);
+}
+async function askWhose(who: string) {
+  const ids = canWrite ? await unclaimed(id, who) : [];
+  if (who !== whose) return;
+  asked = ids;
+  someones = ids.length ? "ask" : undefined;
+}
+/** They said whether those are theirs. */
+async function answerWhose(mine: boolean | "undo") {
+  const who = whose;
+  // As they are at the press.
+  const ids = asked;
+  if (!who) return;
+  if (mine === true) {
+    await saveStaged();
+    await claim(id, who, ids);
+    channel.postMessage({ type: "draft", id, at: slot() });
+    await saveStaged();
+    await askWhose(who);
+  } else {
+    await notTheirs(id, who, ids, mine === false);
+    if (who === whose) someones = mine === false ? "no" : "ask";
+  }
+  await render();
+}
+
+/** Changes `p` to `data`; `was`, what the head shown has there (oidAt), is its base if this is its first change. */
+function put(p: string, data: Uint8Array | null, was: string | null) {
+  if (!changes.has(p)) bases.set(p, was);
+  changes.set(p, data);
+}
+
+/** Changed paths that `tip` has other than as they were when first changed: each one's id there now (or null). */
+async function movedUnder(tip: string | undefined): Promise<Map<string, string | null>> {
+  const trees = new Map<string, Promise<Map<string, Entry>>>();
+  const tree = (dir: string) => {
+    if (!trees.has(dir)) trees.set(dir, tip === head ? committed(dir) : treeAt(tip, dir));
+    return trees.get(dir)!;
+  };
+  const now = await Promise.all([...changes.keys()].map(async (p) => [p, (await tree(parentDir(p))).get(baseName(p))?.oid ?? null] as const));
+  return new Map(now.filter(([p, oid]) => oid !== bases.get(p)));
+}
+
+const named = (paths: string[]) => showMarks(paths.length > 3 ? `${paths.slice(0, 3).join(", ")} and ${paths.length - 3} more` : paths.join(", "));
 
 /** Counts edits kept, undone or dropped: one finishing after a later one (a slow ⌘S, then another) stages nothing. */
 let edits = 0;
@@ -317,7 +559,7 @@ let edits = 0;
 async function stage(p: string, data: Uint8Array | null) {
   const committedFile = await isCommitted(p);
   if (data === null && !committedFile) changes.delete(p);
-  else changes.set(p, data);
+  else put(p, data, await oidAt(p));
   draftSoon();
 }
 
@@ -332,9 +574,10 @@ async function stageText(p: string, text: string, from: Uint8Array): Promise<boo
   const bom = from[0] === 0xef && from[1] === 0xbb && from[2] === 0xbf;
   const bytes = enc((bom ? "\uFEFF" : "") + (crlf ? text.replace(/\r?\n/g, "\r\n") : text));
   const base = head && (await isCommitted(p)) ? await repo.read(head, p) : undefined;
+  const baseOid = await oidAt(p);
   if (mine !== edits) return false;
   if (base && base.byteLength === bytes.byteLength && base.every((b, i) => b === bytes[i])) changes.delete(p);
-  else changes.set(p, bytes);
+  else put(p, bytes, baseOid);
   draftSoon();
   return true;
 }
@@ -346,14 +589,18 @@ async function undo(p: string) {
   if (path === p) {
     editing = false;
     // An added file is gone with its change: show its folder.
-    if (isFile && !(await isCommitted(p))) return openPath(parentDir(p), false);
+    if (isFile && !(await isCommitted(p).catch(() => false))) return openPath(parentDir(p), false);
   }
   await render();
 }
 
+/** What Discard drops: the changes, and what is typed in those files and not done. An edit in any other file stays. */
+const dropped = () => ({ files: [...changes.keys()], typed: listOf(own.kept<KeptEdits>(editKey())).filter((k) => k.branch === branch && changes.has(k.path)) });
+
 function discard() {
   edits++;
-  keepEdit(undefined);
+  const { typed } = dropped();
+  changeEdits((all) => all.filter((k) => !typed.some((d) => isOf(d.branch, d.path)(k))));
   changes = new Map();
   message = "";
   editing = false;
@@ -361,21 +608,16 @@ function discard() {
   void render();
 }
 
-function readAuthor(): Author | undefined {
-  try {
-    const a = JSON.parse(localStorage.getItem(AUTHOR_KEY) ?? "null") as Author | null;
-    return a?.name && a.email ? a : undefined;
-  } catch {
-    return undefined;
-  }
+function askDiscard() {
+  const { files, typed } = dropped();
+  const also = typed.length ? `, and what you typed in ${named([...new Set(typed.map((k) => k.path))])} and didn't finish` : "";
+  void confirm({ title: `Discard ${plural(files.length, "change")}?`, text: `Your changes and commit message are dropped${also}. This can't be undone.`, action: "Discard" }).then((yes) => yes && discard());
 }
 
-function writeAuthor(a: Author) {
-  try {
-    localStorage.setItem(AUTHOR_KEY, JSON.stringify(a));
-  } catch {
-    /* storage blocked: asked again next time */
-  }
+/** Who commits: the person's alone, as the next one would commit in their name. */
+function readAuthor(): Author | undefined {
+  const a = own.kept<Author>(AUTHOR_KEY);
+  return a?.name && a.email ? a : undefined;
 }
 
 let committing = false;
@@ -392,14 +634,31 @@ async function commit(typed?: { name: HTMLInputElement; email: HTMLInputElement 
     return say("Write a commit message.");
   }
   committing = true;
+  say(`Committing ${plural(changes.size, "change")}…`, 0);
   try {
-    const oid = await repo.commit({ branch, message, author, changes });
-    writeAuthor(author);
+    // The changes go on `tip` only (expect): a path a commit since changed under them stops the commit, once. It then
+    // counts as changed on `tip`, so committing again puts this version over theirs.
+    const tip = await repo.head(branch);
+    const moved = await movedUnder(tip);
+    if (moved.size) {
+      for (const [p, oid] of moved) bases.set(p, oid);
+      draftSoon();
+      moveTo(tip);
+      say(`${named([...moved.keys()])} changed on ${branch} since your edit. Commit again to keep your version.`, 0);
+      return void (await render());
+    }
+    const [staged, said] = [new Map(changes), message];
+    const oid = await repo.commit({ branch, message: said, author, changes: staged, expect: tip ?? null });
+    own.keep(AUTHOR_KEY, author);
     editingAuthor = false;
-    changes = new Map();
-    message = "";
+    // What was staged or written meanwhile, here or in another window, isn't in it.
+    changes = new Map([...changes].filter(([p, data]) => !staged.has(p) || !same(staged.get(p), data)));
+    if (message === said) message = "";
     editing = false;
-    await saveDraft({ id, changes: [], message: "" });
+    // One of them changed again, here or there, was changed on this commit: at the next, nobody else has changed it since.
+    const blobs = new Map(await Promise.all([...staged].map(async ([p, data]) => [p, data && (await blobId(data))] as const)));
+    for (const [p, blob] of blobs) if (changes.has(p)) bases.set(p, blob);
+    await saveStaged(blobs);
     moveTo(oid);
     say(`Committed ${oid.slice(0, 7)} to ${branch}.`);
     await render();
@@ -407,6 +666,7 @@ async function commit(typed?: { name: HTMLInputElement; email: HTMLInputElement 
     fail(e);
   } finally {
     committing = false;
+    redraw();
   }
 }
 
@@ -427,8 +687,8 @@ function pick({ accept = "", multiple = false, folder: dir = false } = {}): Prom
   });
 }
 
-function download(name: string, bytes: Uint8Array, type = "application/octet-stream") {
-  const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type }));
+function download(name: string, bytes: Uint8Array) {
+  const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: "application/octet-stream" }));
   Object.assign(document.createElement("a"), { href: url, download: name }).click();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
@@ -486,7 +746,9 @@ async function stageFiles(files: Map<string, Uint8Array>, into: string, label: s
         at.set(await copyPath(p, at), data);
       }
   }
-  for (const [p, data] of at) changes.set(p, data);
+  // All of them or none: a folder that can't be read throws before the first is staged.
+  const was = new Map(await Promise.all([...at.keys()].map(async (p) => [p, await oidAt(p)] as const)));
+  for (const [p, data] of at) put(p, data, was.get(p) ?? null);
   if (!message) message = label;
   draftSoon();
   say(`${files.size} ${files.size === 1 ? "file" : "files"} ready to commit.`);
@@ -539,6 +801,7 @@ const imports = {
   async bundle() {
     const [file] = await pick({ accept: ".bundle,.git" });
     if (!file) return;
+    say(`Importing ${file.name}…`, 0);
     try {
       await repo.importBundle(new Uint8Array(await file.arrayBuffer()));
       branch = await repo.defaultBranch();
@@ -579,7 +842,7 @@ async function copy(text: string, what: string) {
 function nameFile(): Promise<void> {
   document.title = meta.name;
   redraw();
-  return appos.setTitle(meta.name).catch(() => {});
+  return alto.setTitle(meta.name).catch(() => {});
 }
 
 /** The clone address again: renaming or moving the file changes it. */
@@ -588,7 +851,7 @@ async function readOpenWeb() {
   if (info) openWeb = info.openWeb ?? null;
   if (openWeb && !openWeb.url) {
     // Open but no address yet (no handle until Home claims one): asking again claims the caller's, with no prompt.
-    const again = await appos.requestOpenWeb().catch(() => null);
+    const again = await alto.requestOpenWeb().catch(() => null);
     if (again?.url) openWeb = { ...openWeb, url: again.url };
   }
 }
@@ -643,7 +906,7 @@ const STATUS_BADGE: Record<Status, string> = {
 };
 const BADGE = "rounded-full bg-foreground/[0.06] px-2 py-px text-caption font-medium text-muted-foreground";
 
-const summary = (c: Commit) => c.commit.message.trim().split("\n")[0] || "(no message)";
+const summary = (c: Commit) => showMarks(c.commit.message.trim().split("\n")[0]!) || "(no message)";
 const Grow = () => <span className="flex-1" />;
 const Dot = () => <span aria-hidden>·</span>;
 
@@ -670,6 +933,34 @@ const Box = ({ head, children, label, className }: { head?: ReactNode; children?
   </section>
 );
 
+/** How many rows of a list are drawn at first, and with each press for more: a repository may hold any number of files. */
+const ROWS = 1000;
+/** Calls `row` where a Boundary round it is in time: one that throws in the list's own drawing takes the list with it. */
+const Drawn = ({ row }: { row: () => ReactNode }) => row();
+/** `of` as `row` draws each, ROWS at a time; one that can't be drawn says so in its own place. */
+function Rows<T>({ of, name, row, more }: { of: readonly T[]; name: (one: T) => string; row: (one: T) => ReactNode; more: (button: ReactNode) => ReactNode }) {
+  const [n, setN] = useState(ROWS);
+  const left = of.length - n;
+  return (
+    <>
+      {of.slice(0, n).map((one) => (
+        <Boundary key={name(one)} of={one}>
+          <Drawn row={() => row(one)} />
+        </Boundary>
+      ))}
+      {left > 0 &&
+        more(
+          <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => setN(n + ROWS)}>
+            {left > ROWS ? `Show ${ROWS.toLocaleString("en")} more (${left.toLocaleString("en")} left)` : `Show the last ${left.toLocaleString("en")}`}
+          </Button>,
+        )}
+    </>
+  );
+}
+
+/** Above a text that has hidden direction marks. */
+const Marks = ({ children = MARKS_NOTE }: { children?: string }) => <p className={cn(NOTE, "border-b border-foreground/[0.06] px-4 py-2")}>{children}</p>;
+
 /** A box that says there's nothing here. */
 const Empty = ({ children }: { children: ReactNode }) => <div className={EMPTY}>{children}</div>;
 
@@ -695,7 +986,7 @@ function BranchPicker() {
       <PopoverTrigger asChild>
         <Button variant="outline" size="sm" title="Switch branches" className="max-w-56">
           <GitBranch />
-          <span className="truncate font-mono">{branch}</span>
+          <span className="truncate font-mono">{showMarks(branch)}</span>
           <ChevronDown className="text-muted-foreground" />
         </Button>
       </PopoverTrigger>
@@ -710,14 +1001,14 @@ function BranchPicker() {
             value={q}
             className="h-control"
             onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && !composing(e) && list[0] && choose(list[0])}
+            onKeyDown={(e) => e.key === "Enter" && !composing(e) && !commitFirst(e) && list[0] && choose(list[0])}
           />
         </div>
         <div className="max-h-72 overflow-y-auto">
           {list.map((b) => (
             <button key={b} type="button" className={POP_ITEM} onClick={() => choose(b)}>
               {b === branch ? <Check /> : <span className="size-4 shrink-0" />}
-              <span className="truncate font-mono">{b}</span>
+              <span className="truncate font-mono">{showMarks(b)}</span>
               {b === defaultBranch && <span className={cn(BADGE, "ml-auto")}>default</span>}
             </button>
           ))}
@@ -739,7 +1030,7 @@ function Crumbs({ p, file, tail }: { p: string; file: boolean; tail?: ReactNode 
   return (
     <nav aria-label="Path" className="flex min-w-0 flex-wrap items-center gap-1 text-body">
       <button type="button" className={cn(LINK, "font-semibold text-brand")} onClick={() => openPath("", false)}>
-        {meta.name}
+        {showMarks(meta.name)}
       </button>
       {segs.map((s, i) => {
         const last = i === segs.length - 1 && !tail;
@@ -747,10 +1038,10 @@ function Crumbs({ p, file, tail }: { p: string; file: boolean; tail?: ReactNode 
           <span key={i} className="contents">
             {slash}
             {last ? (
-              <strong className={cn("font-semibold", file && "break-all")}>{s}</strong>
+              <strong className={cn("font-semibold", file && "break-all")}>{showMarks(s)}</strong>
             ) : (
               <button type="button" className={cn(LINK, "text-brand")} onClick={() => openPath(segs.slice(0, i + 1).join("/"), false)}>
-                {s}
+                {showMarks(s)}
               </button>
             )}
           </span>
@@ -778,7 +1069,7 @@ function LatestLine({ target, file = false }: { target: string; file?: boolean }
   }, [at, target]);
   if (!at) return <span className="text-muted-foreground">No commits yet</span>;
   const history = (
-    <Button variant="ghost" size="sm" className="ml-auto" title={target ? `Commits that changed ${target}` : "Every commit on this branch"} onClick={() => openHistory(target, file)}>
+    <Button variant="ghost" size="sm" className="ml-auto" title={target ? `Commits that changed ${showMarks(target)}` : "Every commit on this branch"} onClick={() => openHistory(target, file)}>
       <History />
       {target ? (
         "History"
@@ -793,12 +1084,12 @@ function LatestLine({ target, file = false }: { target: string; file?: boolean }
     </Button>
   );
   if (!last) return history;
-  const a = last.commit.author;
+  const a = madeBy(last);
   return (
     <span className="flex min-w-0 flex-1 items-center gap-2">
       <Avatar name={a.name} email={a.email} />
-      <span className="shrink-0 font-medium">{a.name}</span>
-      <button type="button" className={cn(LINK, "min-w-0 truncate text-muted-foreground hover:text-foreground")} title={last.commit.message.trim()} onClick={() => openCommit(last.oid)}>
+      <span className="shrink-0 font-medium">{whoOf(a)}</span>
+      <button type="button" className={cn(LINK, "min-w-0 truncate text-muted-foreground hover:text-foreground")} title={showMarks(last.commit.message.trim())} onClick={() => openCommit(last.oid)}>
         {summary(last)}
       </button>
       <Grow />
@@ -807,7 +1098,7 @@ function LatestLine({ target, file = false }: { target: string; file?: boolean }
           {last.oid.slice(0, 7)}
         </button>
         <Dot />
-        <When ms={a.timestamp * 1000} />
+        <When ms={a.time} />
       </span>
       {history}
     </span>
@@ -846,7 +1137,7 @@ async function listing(dir: string): Promise<Row[]> {
 
 function AddMenu({ dir }: { dir: string }) {
   if (!canWrite) return null;
-  const into = dir ? ` into ${dir}/` : "";
+  const into = dir ? ` into ${showMarks(dir)}/` : "";
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -897,8 +1188,8 @@ function cloneCommand(url: string) {
 
 /** Why there is no clone URL, when the repository is on the server. */
 function noCloneUrl(): string {
-  if (otherHost) return "Git reaches repositories in the appOS cloud by their address. This one is on another host, which has no addresses yet.";
-  if (openWeb) return "It gets its address when its owner next opens appOS Home.";
+  if (otherHost) return "Git reaches repositories in the Alto cloud by their address. This one is on another host, which has no addresses yet.";
+  if (openWeb) return "It gets its address when its owner next opens Alto Home.";
   return "Not open to git from the web yet.";
 }
 
@@ -960,18 +1251,17 @@ function useLastCommits(dir: string) {
 
 function Files({ dir, rows }: { dir: string; rows: Row[] }) {
   const last = useLastCommits(dir);
-  const row = (key: string, name: ReactNode, open: () => void, msg: ReactNode, time: ReactNode, st?: Status) => (
-    <li key={key} className={cn("grid min-h-row grid-cols-[minmax(0,14rem)_minmax(0,1fr)_auto] items-center gap-4 px-4 py-1.5 max-sm:grid-cols-[minmax(0,1fr)_auto]", ITEM_CLICK)} onClick={(e) => !(e.target as Element).closest("button") && open()}>
+  const row = (name: ReactNode, open: () => void, msg: ReactNode, time: ReactNode, st?: Status) => (
+    <li className={cn("grid min-h-row grid-cols-[minmax(0,14rem)_minmax(0,1fr)_auto] items-center gap-4 px-4 py-1.5 max-sm:grid-cols-[minmax(0,1fr)_auto]", ITEM_CLICK)} onClick={(e) => !(e.target as Element).closest("button") && open()}>
       {name}
       <span className={cn("min-w-0 truncate", NOTE, "max-sm:hidden")}>{msg}</span>
       <span className={cn(NOTE, "text-right", st && "sm:hidden")}>{time}</span>
     </li>
   );
   return (
-    <ul aria-label={dir ? `Files in ${dir}` : "Files"} className={LIST}>
+    <ul aria-label={dir ? `Files in ${showMarks(dir)}` : "Files"} className={LIST}>
       {dir &&
         row(
-          "..",
           <span className="flex items-center gap-2.5">
             <Folder className="size-4 shrink-0 fill-brand/15 text-brand" />
             <button type="button" aria-label="Up to the parent folder" className={LINK} onClick={() => openPath(parentDir(dir), false)}>
@@ -982,33 +1272,41 @@ function Files({ dir, rows }: { dir: string; rows: Row[] }) {
           "",
           "",
         )}
-      {rows.map((r) => {
-        const info = r.status ? undefined : last[r.name];
-        const Icon = r.folder ? Folder : FileIcon;
-        return row(
-          r.name,
-          <span className="flex min-w-0 items-center gap-2.5">
-            <Icon className={cn("size-4 shrink-0", r.folder ? "fill-brand/15 text-brand" : "text-muted-foreground")} />
-            <button type="button" title={r.path} className={cn(LINK, "truncate", r.status && STATUS_TEXT[r.status], r.status === "deleted" && "line-through")} onClick={() => openPath(r.path, !r.folder)}>
-              {r.name}
-            </button>
-          </span>,
-          () => openPath(r.path, !r.folder),
-          r.status ? (
-            <>
-              <StatusWord status={r.status} />, not committed
-            </>
-          ) : info ? (
-            <button type="button" title={info.subject} className={cn(LINK, "hover:text-foreground")} onClick={() => openCommit(info.oid)}>
-              {info.subject || "(no message)"}
-            </button>
-          ) : (
-            ""
-          ),
-          info ? <When ms={info.time} /> : r.status ? <StatusWord status={r.status} /> : "",
-          r.status,
-        );
-      })}
+      <Rows
+        of={rows}
+        name={(r) => r.name}
+        more={(button) => <li className="px-2 py-1.5">{button}</li>}
+        row={(r) => {
+          // A file may be named "constructor", which every object has.
+          const info = r.status || !Object.hasOwn(last, r.name) ? undefined : last[r.name];
+          const Icon = r.folder ? Folder : FileIcon;
+          // A folder made by hand can have a file named "a/b" in one piece. Its path is that of b in the folder a: opened or deleted, that would be the one.
+          const odd = r.name.includes("/");
+          const open = () => !odd && openPath(r.path, !r.folder);
+          return row(
+            <span className="flex min-w-0 items-center gap-2.5">
+              <Icon className={cn("size-4 shrink-0", r.folder ? "fill-brand/15 text-brand" : "text-muted-foreground")} />
+              <button type="button" title={odd ? "Forge can't open a file with this name" : showMarks(r.path)} className={cn(LINK, "truncate", r.status && STATUS_TEXT[r.status], r.status === "deleted" && "line-through")} disabled={odd} onClick={open}>
+                {showMarks(r.name)}
+              </button>
+            </span>,
+            open,
+            r.status ? (
+              <>
+                <StatusWord status={r.status} />, not committed
+              </>
+            ) : info ? (
+              <button type="button" title={showMarks(info.subject)} className={cn(LINK, "hover:text-foreground")} onClick={() => openCommit(info.oid)}>
+                {showMarks(info.subject) || "(no message)"}
+              </button>
+            ) : (
+              ""
+            ),
+            info ? <When ms={info.time} /> : r.status ? <StatusWord status={r.status} /> : "",
+            r.status,
+          );
+        }}
+      />
     </ul>
   );
 }
@@ -1046,10 +1344,18 @@ async function folderView(dir: string): Promise<ReactNode> {
         <AddMenu dir={dir} />
         {root && <CloneMenu />}
       </div>
-      <Box head={<LatestLine target={dir} />}>
-        <Files dir={dir} rows={rows} />
+      <Box
+        head={
+          <Boundary of={head} instead={<span className={NOTE}>This couldn't be shown.</span>}>
+            <LatestLine target={dir} />
+          </Boundary>
+        }
+      >
+        <Boundary of={rows}>
+          <Files dir={dir} rows={rows} />
+        </Boundary>
       </Box>
-      {readme ? await readmeBox(readme.path) : root && canWrite && <AddReadme />}
+      {readme ? await readmeBox(readme.path).catch(() => <Box label="README" head={<span className="font-medium">README</span>}>{hint("This couldn't be read.")}</Box>) : root && canWrite && <AddReadme />}
     </div>
   );
   if (!root) return <div className={PAGE}>{content}</div>;
@@ -1057,7 +1363,9 @@ async function folderView(dir: string): Promise<ReactNode> {
     <div className={PAGE}>
       <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_18rem]">
         {content}
-        <About readmePath={readme?.path} />
+        <Boundary of={head}>
+          <About readmePath={readme?.path} />
+        </Boundary>
       </div>
     </div>
   );
@@ -1065,7 +1373,7 @@ async function folderView(dir: string): Promise<ReactNode> {
 
 const NotHere = ({ p }: { p: string }) => (
   <Empty>
-    <p>{`There is no ${p} on ${branch}.`}</p>
+    <p>{showMarks(`There is no ${p} on ${branch}.`)}</p>
     <Button variant="link" onClick={() => openPath("", false)}>
       Go to the top of the repository
     </Button>
@@ -1083,27 +1391,70 @@ function markdownHooks(dir: string) {
     dir,
     open: (p: string, section?: string) => void openLinked(p, section),
     async image(p: string) {
-      const type = imageType(p);
-      const data = type ? await bytesOf(p).catch(() => undefined) : undefined;
-      return data && type ? URL.createObjectURL(new Blob([data as Uint8Array<ArrayBuffer>], { type })) : undefined;
+      const data = imageType(p) ? await bytesOf(p).catch(() => undefined) : undefined;
+      return data ? imageUrl(p, data) : undefined;
     },
   };
 }
 
-/** A Markdown file, in appos-ui's prose (markdown.ts renders and sanitizes it, with its links and images). */
+/** A text file as it is written, wrapped; `soon`, while it is being read as a page. */
+const Plain = ({ text, soon }: { text: string; soon?: boolean }) => <pre className={cn(soon && "shown-late", "px-6 py-5 font-mono text-meta [overflow-wrap:anywhere] whitespace-pre-wrap")}>{showMarks(text)}</pre>;
+
+const TOO_LARGE = "This file is too much to show as a page. This is its text.";
+const readMarkdown = () => new Worker(new URL("./markdown-worker.ts", import.meta.url), { type: "module" });
+
+/** A Markdown file, in alto-ui's prose (markdown.ts sanitizes it, with its links and images); its text while a long one is read, and, with why, where it can't be a page. */
 function Markdown({ text, p }: { text: string; p: string }) {
   const ref = useRef<HTMLDivElement>(null);
+  const [why, setWhy] = useState<string>();
+  const [reading, setReading] = useState(false);
+  const look = useMemo(() => unkerned(withoutPictures(text).text), [text]);
+  /** Another number each time it is drawn. */
+  const [drawn, setDrawn] = useState(0);
   useEffect(() => {
     const doc = ref.current;
     if (!doc) return;
-    doc.replaceChildren(renderMarkdown(text, markdownHooks(parentDir(p))));
-    const linked = linkedSection;
-    if (linked && (linked.path === p || linked.path === parentDir(p))) {
-      linkedSection = undefined;
-      scrollToSection(doc, linked.section);
-    }
+    const show = (make: () => string | undefined) => {
+      setReading(false);
+      try {
+        const html = make();
+        if (html === undefined) throw new TooMuch();
+        doc.replaceChildren(pageOf(html, markdownHooks(parentDir(p))));
+        setWhy(undefined);
+        setDrawn((n) => n + 1);
+      } catch (e) {
+        doc.replaceChildren();
+        setWhy(e instanceof TooMuch ? TOO_LARGE : "This file couldn't be shown as a page. This is its text.");
+      }
+    };
+    if (tooMuch(text)) return show(() => undefined);
+    const { text: words, back } = withoutPictures(text);
+    if (isQuick(words)) return show(() => back(htmlOf(words)));
+    doc.replaceChildren();
+    setWhy(undefined);
+    setReading(true);
+    return within<string>(readMarkdown, words, (html) => show(() => (html === undefined ? undefined : back(html))));
   }, [text, p]);
-  return <div ref={ref} className="markdown prose max-w-none px-6 pt-5 pb-7 max-sm:px-4" />;
+  // Once it is on the page, and its text no longer above it.
+  useEffect(() => {
+    const linked = linkedSection;
+    if (!drawn || !ref.current || !linked || (linked.path !== p && linked.path !== parentDir(p))) return;
+    linkedSection = undefined;
+    scrollToSection(ref.current, linked.section);
+  }, [drawn]);
+  return (
+    <>
+      {hasMarks(text) && <Marks>{why === undefined ? "This has hidden characters that change the order it reads in. In its code they are shown as [U+202E] and the like." : MARKS_NOTE}</Marks>}
+      {why !== undefined && (
+        <>
+          <p className={cn(NOTE, "border-b border-foreground/[0.06] px-6 py-2 max-sm:px-4")}>{why}</p>
+          <Plain text={text} />
+        </>
+      )}
+      {reading && <Plain text={text} soon />}
+      <div ref={ref} hidden={reading || why !== undefined} className={cn("markdown prose max-w-none px-6 pt-5 pb-7 max-sm:px-4", look)} />
+    </>
+  );
 }
 
 async function readmeBox(p: string): Promise<ReactNode> {
@@ -1120,17 +1471,28 @@ async function readmeBox(p: string): Promise<ReactNode> {
             README
           </span>
           <Grow />
-          {canWrite && <IconButton icon={Pencil} label={`Edit ${baseName(p)}`} onClick={() => void go(() => ((path = p), (isFile = true), (editing = true)))} />}
+          {canWrite && <IconButton icon={Pencil} label={showMarks(`Edit ${baseName(p)}`)} onClick={() => void go(() => ((path = p), (isFile = true), (editing = true)))} />}
         </>
       }
     >
-      {isMarkdown(p) ? <Markdown text={text} p={p} /> : <pre className="px-6 py-5 font-mono text-meta whitespace-pre-wrap">{text}</pre>}
+      {data!.length > SHOW_MAX ? (
+        hint("Too large to show here.")
+      ) : isMarkdown(p) ? (
+        <Boundary of={text}>
+          <Markdown text={text} p={p} />
+        </Boundary>
+      ) : (
+        <>
+          {hasMarks(text) && <Marks />}
+          <Plain text={text} />
+        </>
+      )}
     </Box>
   );
 }
 
-function startWithReadme() {
-  changes.set("README.md", enc(`# ${meta.name}\n`));
+async function startWithReadme() {
+  put("README.md", enc(`# ${meta.name}\n`), await oidAt("README.md"));
   draftSoon();
   void go(() => {
     path = "README.md";
@@ -1142,7 +1504,7 @@ function startWithReadme() {
 const AddReadme = () => (
   <Box className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 text-muted-foreground">
     <p>Add a README to say what this repository is for and how to use it.</p>
-    <Button variant="outline" size="sm" onClick={startWithReadme}>
+    <Button variant="outline" size="sm" onClick={() => void startWithReadme()}>
       Add a README
     </Button>
   </Box>
@@ -1200,10 +1562,10 @@ function About({ readmePath }: { readmePath?: string }) {
               defaultValue={desc}
               onKeyDown={(e) => {
                 if (composing(e)) return;
-                if (e.key === "Enter" && !e.shiftKey) {
+                if (e.key === "Enter" && !e.shiftKey && !commitFirst(e)) {
                   e.preventDefault();
                   e.currentTarget.form?.requestSubmit();
-                } else if (e.key === "Escape") void go(() => (editingDescription = false));
+                } else if (escapes(e)) void go(() => (editingDescription = false));
               }}
             />
             <span className="flex justify-end gap-1.5">
@@ -1216,7 +1578,7 @@ function About({ readmePath }: { readmePath?: string }) {
             </span>
           </form>
         ) : (
-          <p className="text-message">{desc || <span className="text-muted-foreground">{desc === undefined ? "" : canWrite ? "No description yet." : "No description."}</span>}</p>
+          <p className="text-message">{(desc && showMarks(desc)) || <span className="text-muted-foreground">{desc === undefined ? "" : canWrite ? "No description yet." : "No description."}</span>}</p>
         )}
         <ul className="grid gap-1.5">
           {readmePath && (
@@ -1247,13 +1609,13 @@ function About({ readmePath }: { readmePath?: string }) {
           </li>
           <li className={fact}>
             {server ? <Cloud /> : <Laptop />}
-            {server ? "On the server: git clones and pushes it" : "On this device only"}
+            {server ? (cloneUrl() ? "On the server: git clones and pushes it" : "On the server") : "On this device only"}
           </li>
         </ul>
       </section>
       <section className="grid gap-3 border-t border-foreground/[0.06] pt-5">
         <h2 className="text-title">Languages</h2>
-        {counting(langs, langs && <LanguageBar langs={langs} />)}
+        <Boundary of={langs}>{counting(langs, langs && <LanguageBar langs={langs} />)}</Boundary>
       </section>
       <section className="grid gap-3 border-t border-foreground/[0.06] pt-5">
         <h2 className="flex items-center gap-2 text-title">
@@ -1282,14 +1644,15 @@ function About({ readmePath }: { readmePath?: string }) {
 
 const codeLines = (text: string) => (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n");
 
-function CodeBlock({ text, html }: { text: string; html?: string }) {
+function CodeBlock({ text: written, html }: { text: string; html?: string }) {
+  const text = showMarks(written);
   const lines = codeLines(text);
   return (
     <div className="flex overflow-x-auto font-mono text-meta leading-5">
       <pre aria-hidden className="sticky left-0 shrink-0 bg-background py-3 pr-3 pl-4 text-right text-muted-foreground/70 select-none dark:bg-[color-mix(in_oklch,var(--background),var(--foreground)_2%)]">
         {lines.map((_, i) => i + 1).join("\n")}
       </pre>
-      {html !== undefined ? <pre className="flex-1 py-3 pr-4" dangerouslySetInnerHTML={{ __html: `<code>${html}</code>` }} /> : <pre className="flex-1 py-3 pr-4"><code>{text}</code></pre>}
+      {html !== undefined ? <pre className="flex-1 py-3 pr-4" dangerouslySetInnerHTML={{ __html: `<code>${showMarks(html)}</code>` }} /> : <pre className="flex-1 py-3 pr-4"><code>{text}</code></pre>}
     </div>
   );
 }
@@ -1351,7 +1714,15 @@ async function fileView(p: string): Promise<ReactNode> {
         <NotHere p={p} />
       ) : (
         <>
-          {st !== "added" && <Box head={<LatestLine target={p} file />} />}
+          {st !== "added" && (
+            <Box
+              head={
+                <Boundary of={head} instead={<span className={NOTE}>This couldn't be shown.</span>}>
+                  <LatestLine target={p} file />
+                </Boundary>
+              }
+            />
+          )}
           {await fileBox(p, data, st)}
         </>
       )}
@@ -1359,13 +1730,83 @@ async function fileView(p: string): Promise<ReactNode> {
   );
 }
 
-/** The file being edited and its text, kept (appos-ui/kept) until Done or Cancel: one per repository. */
+/** The files being edited and their text, kept for the person alone (alto-ui/own-kept) until Done or Cancel: a repository's together, the last one typed in first. */
+try {
+  // Before Dec 28, 2026 the author was kept for whoever came next.
+  localStorage.removeItem(AUTHOR_KEY);
+} catch {
+  // Storage blocked: none was kept.
+}
+const own: Own = ownKept({
+  left() {
+    if (!started) return;
+    edits++;
+    if (!local) {
+      // Kept for them, and gone from the page.
+      void saveStaged().catch(() => {});
+      era++;
+      clearTimeout(thereTimer);
+      there = "saved";
+      whose = undefined;
+      kept = { at: nothing() };
+      // Nor a page that says what they staged.
+      if (changes.has(path)) {
+        path = "";
+        isFile = false;
+        page = { place: "", node: null };
+      }
+      creating = undefined;
+      changes = new Map();
+      bases = new Map();
+      message = "";
+      someones = undefined;
+      asked = [];
+    }
+    // At once: until the page is made again, a key could still go into theirs.
+    if (editing) page = { place: "", node: null };
+    editing = false;
+    redraw();
+    void render();
+  },
+  // One left open before: its editor again, unless they have gone to another file.
+  known(before, now) {
+    // The commit bar knows its author, and the changes are theirs.
+    if (started) void followStaged().then(render, fail);
+    if (now.has(editKey())) return own.keep(editKey(), [...listOf(now.get(editKey()) as KeptEdits), ...listOf(before<KeptEdits>(editKey()))]);
+    if (started) void reopen().then((there) => (there ? render() : undefined));
+  },
+});
 type KeptEdit = { branch: string; path: string; was: string; text: string };
 const editKey = () => `codestorage:edit:${id}`;
-const keepEdit = (edit: KeptEdit | undefined) => keep(editKey(), edit);
-function keptEdit(p?: string): KeptEdit | undefined {
-  const k = kept<KeptEdit>(editKey());
-  return k && k.branch === branch && (p === undefined || k.path === p) ? k : undefined;
+/** One alone is from before there were several (Dec 28, 2026). None is left after January 28, 2027 (alto-ui/kept KEEP_DAYS). */
+type KeptEdits = KeptEdit | KeptEdit[];
+const listOf = (kept: KeptEdits | undefined) => [kept ?? []].flat();
+const isOf = (on: string, p: string) => (k: KeptEdit) => k.branch === on && k.path === p;
+const changeEdits = (to: (all: KeptEdit[]) => KeptEdit[]) =>
+  own.change<KeptEdits>(editKey(), (kept) => {
+    const all = to(listOf(kept));
+    return all.length ? all : undefined;
+  });
+const keptEdit = (p: string) => listOf(own.kept<KeptEdits>(editKey())).find(isOf(branch, p));
+/** Of the file `p` on the branch `on`; none: it is done with. */
+const keepEdit = (on: string, p: string, edit?: Omit<KeptEdit, "branch" | "path">) =>
+  changeEdits((all) => {
+    const was = all.find(isOf(on, p));
+    return [...(edit ? [{ branch: on, path: p, ...edit }] : []), ...all.filter((k) => k !== was)];
+  });
+/** Goes to the file last typed in, unless they have gone to another one. An edit of a file that isn't there now waits for it. */
+async function reopen(): Promise<boolean> {
+  const at = path;
+  for (const left of listOf(own.kept<KeptEdits>(editKey()))) {
+    if (left.branch !== branch || (path && left.path !== path)) continue;
+    const data = await bytesOf(left.path).catch(() => undefined);
+    if (path !== at) return false;
+    if (!data) continue;
+    path = left.path;
+    isFile = true;
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -1380,7 +1821,7 @@ async function fileBox(p: string, data: Uint8Array | null, st: Status | undefine
   if (data === null)
     return (
       <Box
-        label={p}
+        label={showMarks(p)}
         head={
           <>
             <span className={cn(BADGE, STATUS_BADGE.deleted)}>deleted</span>
@@ -1395,7 +1836,9 @@ async function fileBox(p: string, data: Uint8Array | null, st: Status | undefine
       </Box>
     );
   const text = asText(data);
-  // An edit left open when appOS put the tab to sleep (or the page went): its editor again, with what was typed.
+  /** The branch this editor is of: another may be picked while it is still there. */
+  const on = branch;
+  // An edit left open when Alto put the tab to sleep (or the page went): its editor again, with what was typed.
   const left = keptEdit(p);
   if (text !== undefined && left && canWrite) editing = true;
   if (text !== undefined && editing) {
@@ -1405,42 +1848,49 @@ async function fileBox(p: string, data: Uint8Array | null, st: Status | undefine
       // Back at the text it began from (a text box reads CRLF as LF): nothing to stage, and a save still finishing
       // stages nothing either, as with Cancel; a draft another window kept meanwhile stands. A later edit came first: it stands.
       if (value === from()) edits++;
-      else if (!(await stageText(p, value, data))) return;
-      keepEdit(undefined);
+      else {
+        // Theirs from another window or device, come in while this was typed: it stays, beside this one.
+        const other = changes.get(p);
+        const its = other && new TextDecoder().decode(other).replace(/\r\n?/g, "\n");
+        if (other && its !== from() && its !== value) put(beside(p, "other device", changes), other, null);
+        if (!(await stageText(p, value, data))) return;
+      }
+      keepEdit(on, p);
       editing = false;
       await render();
     };
     return (
       <Box
-        label={p}
+        label={showMarks(p)}
         head={
           <>
             <Editing>
               <Pencil />
               <span>
-                Editing <strong className="text-foreground">{baseName(p)}</strong>
+                Editing <strong className="text-foreground">{showMarks(baseName(p))}</strong>
               </span>
             </Editing>
             <Grow />
             {left && left.was !== text.replace(/\r\n?/g, "\n") && <span className={NOTE}>The file changed since you began this edit.</span>}
-            <Button variant="ghost" size="sm" onClick={() => (edits++, keepEdit(undefined), (editing = false), void render())}>
+            <Button variant="ghost" size="sm" onClick={() => (edits++, keepEdit(on, p), (editing = false), void render())}>
               Cancel
             </Button>
-            <Button size="sm" title="Keep this edit with your changes (⌘S)" onClick={() => void done(area?.value ?? text)}>
+            <Button size="sm" title="Keep this edit with your changes (Ctrl/Cmd+S)" onClick={() => void done(area?.value ?? text).catch(fail)}>
               Done
             </Button>
           </>
         }
       >
+        {hasMarks(left?.text ?? text) && <Marks>{"This has hidden characters that change the order it reads in. They can't be shown while you edit it."}</Marks>}
         <Editor
           ref={(e) => {
             area = e;
             if (e && began.get(e)?.path !== p) began.set(e, { path: p, text: left?.was ?? text.replace(/\r\n?/g, "\n") });
           }}
           text={left?.text ?? text}
-          label={`Edit ${p}`}
-          onDone={done}
-          onInput={(value) => keepEdit({ branch, path: p, was: from(), text: value })}
+          label={showMarks(`Edit ${p}`)}
+          onDone={(value) => done(value).catch(fail)}
+          onInput={(value) => keepEdit(on, p, { was: from(), text: value })}
         />
       </Box>
     );
@@ -1457,21 +1907,21 @@ async function fileBox(p: string, data: Uint8Array | null, st: Status | undefine
   let body: ReactNode;
   if (show && !text) body = <p className={cn(BOX_BODY, "text-muted-foreground")}>This file is empty.</p>;
   else if (md && !source) body = <Markdown text={text!} p={p} />;
-  else if (show && raw) body = <pre className="overflow-x-auto px-4 py-3 font-mono text-meta leading-5">{text}</pre>;
+  else if (show && raw) body = <pre className="overflow-x-auto px-4 py-3 font-mono text-meta leading-5">{showMarks(text!)}</pre>;
   else if (show) {
     const html = data.length <= HIGHLIGHT_MAX ? await highlight(text!, p).catch(() => undefined) : undefined;
     body = <CodeBlock text={text!} html={html} />;
   } else if (imageType(p)) {
-    const url = URL.createObjectURL(new Blob([data as Uint8Array<ArrayBuffer>], { type: imageType(p) }));
+    const url = imageUrl(p, data)!;
     body = (
       <div className="grid place-items-center bg-[repeating-conic-gradient(var(--muted)_0_25%,transparent_0_50%)] bg-[length:16px_16px] p-6">
-        <img className="max-h-[70vh] max-w-full" src={url} alt={p} onLoad={() => URL.revokeObjectURL(url)} />
+        <img className="max-h-[70vh] max-w-full" src={url} alt={showMarks(p)} onLoad={() => URL.revokeObjectURL(url)} onError={() => URL.revokeObjectURL(url)} />
       </div>
     );
   } else body = <p className={cn(BOX_BODY, "text-muted-foreground")}>{text === undefined ? "A binary file." : "Too large to show here."}</p>;
   return (
     <Box
-      label={p}
+      label={showMarks(p)}
       head={
         <>
           {md && (
@@ -1506,14 +1956,15 @@ async function fileBox(p: string, data: Uint8Array | null, st: Status | undefine
               </Button>
             )}
             {show && <IconButton icon={Copy} label="Copy the file" onClick={() => void copy(text!, "file")} />}
-            <IconButton icon={Download} label="Download" onClick={() => download(baseName(p), data, imageType(p) ?? "application/octet-stream")} />
+            <IconButton icon={Download} label="Download" onClick={() => download(baseName(p), data)} />
             {canWrite && show && <IconButton icon={Pencil} label="Edit this file" onClick={() => ((editing = true), void render())} />}
-            {canWrite && <IconButton icon={Trash2} label="Delete this file" className="hover:text-destructive" onClick={() => void remove()} />}
+            {canWrite && <IconButton icon={Trash2} label="Delete this file" className="hover:text-destructive" onClick={() => void remove().catch(fail)} />}
           </span>
         </>
       }
     >
-      {body}
+      {show && hasMarks(text!) && (!md || source) && <Marks />}
+      <Boundary of={body}>{body}</Boundary>
     </Box>
   );
 }
@@ -1522,14 +1973,16 @@ function NewFile({ dir }: { dir: string }) {
   const name = useRef<HTMLInputElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const create = async (text: string) => {
-    const p = cleanPath(dir ? `${dir}/${name.current!.value}` : name.current!.value);
+    // The folder keeps its name, which may be one cleanPath would change (`a\b`).
+    const typed = cleanPath(name.current!.value);
+    const p = typed && dir ? `${dir}/${typed}` : typed;
     if (!p) {
       name.current!.focus();
       return say("Name the file (no .. or .git in the path).");
     }
     // Anything committed there counts, a folder or a submodule (not shown) as much as a file.
     if ((changes.has(p) && changes.get(p) !== null) || (await committed(parentDir(p))).has(baseName(p))) return say(`${p} is there already.`);
-    changes.set(p, enc(text));
+    put(p, enc(text), null);
     draftSoon();
     await go(() => {
       creating = undefined;
@@ -1552,7 +2005,7 @@ function NewFile({ dir }: { dir: string }) {
               spellCheck={false}
               className="h-control w-64 font-mono text-meta"
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !composing(e)) {
+                if (e.key === "Enter" && !composing(e) && !commitFirst(e)) {
                   e.preventDefault();
                   area.current?.focus();
                 }
@@ -1567,23 +2020,29 @@ function NewFile({ dir }: { dir: string }) {
           <>
             <Editing>
               <FileIcon />
-              {`New file${dir ? ` in ${dir}/` : ""}`}
+              {`New file${dir ? ` in ${showMarks(dir)}/` : ""}`}
             </Editing>
             <Grow />
             <Button variant="ghost" size="sm" onClick={() => void go(() => (creating = undefined))}>
               Cancel
             </Button>
-            <Button size="sm" title="Keep it with your changes (⌘S)" onClick={() => void create(area.current?.value ?? "")}>
+            <Button size="sm" title="Keep it with your changes (Ctrl/Cmd+S)" onClick={() => void create(area.current?.value ?? "").catch(fail)}>
               Done
             </Button>
           </>
         }
       >
-        <Editor ref={area} autoFocus={false} text="" label="New file contents" placeholder="What goes in it" onDone={create} />
+        <Editor ref={area} autoFocus={false} text="" label="New file contents" placeholder="What goes in it" onDone={(text) => create(text).catch(fail)} />
       </Box>
     </div>
   );
 }
+
+/** A branch as a word of a shell's line: git allows `;`, `$` and a quote in its name, and one that begins with a dash would be an option. */
+const shellWord = (name: string) => {
+  const ref = name.startsWith("-") ? `refs/heads/${name}` : name;
+  return /^[\w./-]+$/.test(ref) ? ref : `'${ref.replaceAll("'", "'\\''")}'`;
+};
 
 function Start() {
   const [empty, setEmpty] = useState(false);
@@ -1591,11 +2050,11 @@ function Start() {
   const url = cloneUrl();
   return (
     <section className="mx-auto grid w-full max-w-2xl content-start gap-4 px-gutter pt-12 pb-10">
-      <h2 className={PAGE_TITLE}>{`${meta.name} is empty`}</h2>
-      <p className="text-muted-foreground">{head === undefined && branch !== DEFAULT_BRANCH ? `${branch} has no commits yet.` : "Start it with files. They're ready to commit once you add them."}</p>
+      <h2 className={PAGE_TITLE}>{showMarks(`${meta.name} is empty`)}</h2>
+      <p className="text-muted-foreground">{head === undefined && branch !== DEFAULT_BRANCH ? showMarks(`${branch} has no commits yet.`) : "Start it with files. They're ready to commit once you add them."}</p>
       {canWrite && (
         <div className="flex flex-wrap gap-2">
-          <Button onClick={startWithReadme}>Start with a README</Button>
+          <Button onClick={() => void startWithReadme()}>Start with a README</Button>
           <Button variant="outline" onClick={() => void imports.zip()}>
             Import a .zip
           </Button>
@@ -1614,7 +2073,7 @@ function Start() {
       </p>
       {url && (
         <Box head={<strong className="font-medium">Or push a repository you have</strong>}>
-          <pre className="overflow-x-auto px-4 pt-3 font-mono text-meta">{`git remote add origin ${url}\ngit push -u origin ${branch}`}</pre>
+          <pre className="overflow-x-auto px-4 pt-3 font-mono text-meta">{showMarks(`git remote add origin ${url}\ngit push -u origin ${shellWord(branch)}`)}</pre>
           <p className={cn(NOTE, "px-4 pt-2 pb-3")}>Git asks for a password: use a git access token from Clone.</p>
         </Box>
       )}
@@ -1668,10 +2127,14 @@ function FileBox({ f, oid, startOpen }: { f: FileChange; oid: string; startOpen:
             </>
           )
         )}
-        <span className="min-w-0 flex-1 truncate font-mono text-meta font-medium">{f.path}</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-meta font-medium">{showMarks(f.path)}</span>
         <Mark st={f.status} />
       </summary>
-      {open && <FileDiff f={f} oid={oid} />}
+      {open && (
+        <Boundary of={f}>
+          <FileDiff f={f} oid={oid} />
+        </Boundary>
+      )}
     </details>
   );
 }
@@ -1694,13 +2157,28 @@ function FileDiff({ f, oid }: { f: FileChange; oid: string }) {
   return body ?? hint("Loading…");
 }
 
+/** Who made a commit, and when. */
+function By({ c }: { c: Commit }) {
+  const a = madeBy(c);
+  return (
+    <>
+      <Avatar name={a.name} email={a.email} />
+      <span className="font-medium text-foreground" title={showMarks(a.email)}>
+        {whoOf(a)}
+      </span>
+      <span>
+        committed <When ms={a.time} />
+      </span>
+    </>
+  );
+}
+
 async function commitView(oid: string): Promise<ReactNode> {
   const c = await repo.readCommit(oid);
   const files = await repo.changesIn(oid);
   const open = openAtFirst(files);
   const [subject, ...rest] = c.commit.message.trim().split("\n");
   const body = rest.join("\n").trim();
-  const a = c.commit.author;
   const parents = c.commit.parent;
   return (
     <section aria-label="Commit" className={PAGE}>
@@ -1712,17 +2190,13 @@ async function commitView(oid: string): Promise<ReactNode> {
       </div>
       <Box>
         <div className="grid gap-2 px-4 py-4">
-          <h2 className="text-title">{subject || "(no message)"}</h2>
-          {body && <pre className="font-sans text-body whitespace-pre-wrap text-muted-foreground">{body}</pre>}
+          <h2 className="text-title [overflow-wrap:anywhere]">{showMarks(subject!) || "(no message)"}</h2>
+          {body && <pre className="font-sans text-body [overflow-wrap:anywhere] whitespace-pre-wrap text-muted-foreground">{showMarks(body)}</pre>}
         </div>
         <div className={cn(META, "border-t border-foreground/[0.06] bg-foreground/[0.02] px-4 py-2.5")}>
-          <Avatar name={a.name} email={a.email} />
-          <span className="font-medium text-foreground" title={a.email}>
-            {a.name}
-          </span>
-          <span>
-            committed <When ms={a.timestamp * 1000} />
-          </span>
+          <Boundary of={c} instead={<span>Its author couldn't be shown.</span>}>
+            <By c={c} />
+          </Boundary>
           <Grow />
           <span className="flex items-center gap-1">
             {parents.length ? `${plural(parents.length, "parent")} ` : "No parent"}
@@ -1753,14 +2227,41 @@ async function commitView(oid: string): Promise<ReactNode> {
           </>
         )}
       </p>
-      {files.map((f) => (
-        <FileBox key={`${oid}:${f.path}`} f={f} oid={oid} startOpen={open.has(f.path)} />
-      ))}
+      <Rows key={oid} of={files} name={(f) => f.path} more={(button) => <div>{button}</div>} row={(f) => <FileBox f={f} oid={oid} startOpen={open.has(f.path)} />} />
     </section>
   );
 }
 
-const dayOf = (ms: number) => new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+function CommitRow({ c }: { c: Commit }) {
+  const a = madeBy(c);
+  const body = c.commit.message.trim().split("\n").slice(1).join("\n").trim();
+  return (
+    <li className={cn(ITEM, ITEM_CLICK)} onClick={(e) => !(e.target as Element).closest("button") && openCommit(c.oid)}>
+      <span className="grid min-w-0 flex-1 gap-1">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <button type="button" className={cn(LINK, "truncate font-medium")} title={showMarks(body) || summary(c)} onClick={() => openCommit(c.oid)}>
+            {summary(c)}
+          </button>
+          {body && (
+            <span title={showMarks(body)} className={cn(BADGE, "px-1.5")}>
+              …
+            </span>
+          )}
+        </span>
+        <span className={META}>
+          <Avatar name={a.name} email={a.email} size={16} />
+          <strong className="font-medium text-foreground">{whoOf(a)}</strong> committed <When ms={a.time} />
+        </span>
+      </span>
+      <span className="flex items-center gap-0.5">
+        <Button variant="outline" size="sm" className={SHA} title="Open this commit" onClick={() => openCommit(c.oid)}>
+          {c.oid.slice(0, 7)}
+        </Button>
+        <IconButton icon={Copy} label="Copy the full commit id" onClick={() => void copy(c.oid, "commit id")} />
+      </span>
+    </li>
+  );
+}
 
 async function historyView(): Promise<ReactNode> {
   if (shownCommit) return commitView(shownCommit);
@@ -1784,13 +2285,13 @@ async function historyView(): Promise<ReactNode> {
       <div className={PAGE}>
         {top}
         <Empty>
-          <p>{historyPath ? `No commits on ${branch} changed ${historyPath}.` : `No commits on ${branch} yet.`}</p>
+          <p>{historyPath ? showMarks(`No commits on ${branch} changed ${historyPath}.`) : showMarks(`No commits on ${branch} yet.`)}</p>
         </Empty>
       </div>
     );
   const days: { day: string; commits: Commit[] }[] = [];
   for (const c of log) {
-    const day = dayOf(c.commit.author.timestamp * 1000);
+    const day = dayOf(madeBy(c).time);
     if (days.at(-1)?.day !== day) days.push({ day, commits: [] });
     days.at(-1)!.commits.push(c);
   }
@@ -1804,36 +2305,11 @@ async function historyView(): Promise<ReactNode> {
             {`Commits on ${day}`}
           </h3>
           <ol aria-label={`Commits on ${day}`} className={cn(BOX, LIST)}>
-            {commits.map((c) => {
-              const a = c.commit.author;
-              const body = c.commit.message.trim().split("\n").slice(1).join("\n").trim();
-              return (
-                <li key={c.oid} className={cn(ITEM, ITEM_CLICK)} onClick={(e) => !(e.target as Element).closest("button") && openCommit(c.oid)}>
-                  <span className="grid min-w-0 flex-1 gap-1">
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <button type="button" className={cn(LINK, "truncate font-medium")} title={body || summary(c)} onClick={() => openCommit(c.oid)}>
-                        {summary(c)}
-                      </button>
-                      {body && (
-                        <span title={body} className={cn(BADGE, "px-1.5")}>
-                          …
-                        </span>
-                      )}
-                    </span>
-                    <span className={META}>
-                      <Avatar name={a.name} email={a.email} size={16} />
-                      <strong className="font-medium text-foreground">{a.name}</strong> committed <When ms={a.timestamp * 1000} />
-                    </span>
-                  </span>
-                  <span className="flex items-center gap-0.5">
-                    <Button variant="outline" size="sm" className={SHA} title="Open this commit" onClick={() => openCommit(c.oid)}>
-                      {c.oid.slice(0, 7)}
-                    </Button>
-                    <IconButton icon={Copy} label="Copy the full commit id" onClick={() => void copy(c.oid, "commit id")} />
-                  </span>
-                </li>
-              );
-            })}
+            {commits.map((c) => (
+              <Boundary key={c.oid} of={c}>
+                <CommitRow c={c} />
+              </Boundary>
+            ))}
           </ol>
         </div>
       ))}
@@ -1844,34 +2320,19 @@ async function historyView(): Promise<ReactNode> {
 
 // --- Branches
 
-/** A button that asks once more before it runs. */
-function ConfirmButton({ label, ask, run }: { label: string; ask: string; run: () => Promise<void> }) {
-  const [armed, setArmed] = useState(false);
-  useEffect(() => {
-    if (!armed) return;
-    const t = setTimeout(() => setArmed(false), 3000);
-    return () => clearTimeout(t);
-  }, [armed]);
-  return (
-    <Button variant="ghost" size="sm" className="text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={() => (armed ? void run().catch(fail) : setArmed(true))}>
-      {armed ? ask : label}
-    </Button>
-  );
-}
-
 async function branchesView(): Promise<ReactNode> {
   const def = await repo.defaultBranch();
   const names = await repo.branches();
   const row = async (b: string) => {
     const [top] = await repo.log(b, 1);
-    const a = top?.commit.author;
+    const a = top && madeBy(top);
     return (
       <li key={b} className={ITEM}>
         <span className="grid min-w-0 flex-1 gap-1">
           <span className="flex items-center gap-2">
             <button
               type="button"
-              title={`Show ${b}`}
+              title={showMarks(`Show ${b}`)}
               className="max-w-full truncate rounded-md bg-brand/10 px-1.5 py-0.5 font-mono text-meta text-brand outline-none hover:bg-brand/15 focus-visible:ring-2 focus-visible:ring-ring/50"
               onClick={async () => {
                 setBranch(b);
@@ -1879,14 +2340,14 @@ async function branchesView(): Promise<ReactNode> {
                 await go(() => ((view = "code"), (path = ""), (isFile = false)));
               }}
             >
-              {b}
+              {showMarks(b)}
             </button>
             {b === branch && <span className={BADGE}>showing</span>}
           </span>
           {top && a ? (
             <span className={META}>
               <Avatar name={a.name} email={a.email} size={16} />
-              Updated <When ms={a.timestamp * 1000} /> {`by ${a.name}`}
+              Updated <When ms={a.time} /> {`by ${whoOf(a)}`}
               <Dot />
               <span className="min-w-0 truncate">{summary(top)}</span>
             </span>
@@ -1912,18 +2373,28 @@ async function branchesView(): Promise<ReactNode> {
               Make default
             </Button>
             <ConfirmButton
-              label="Delete"
               ask="Delete?"
-              run={async () => {
-                await repo.deleteBranch(b);
-                if (branch === b) {
-                  setBranch(def);
-                  moveTo(await repo.head(def));
-                }
-                say(`Deleted ${b}.`);
-                await render();
-              }}
-            />
+              onConfirm={() =>
+                void (async () => {
+                  try {
+                    await repo.deleteBranch(b);
+                  } catch (e) {
+                    // As git branch -d: commits no other branch or tag has would go with it, and nothing brings them back.
+                    if (!(e instanceof CloudError && e.code === "unmerged")) throw e;
+                    if (!(await confirm({ title: showMarks(`Delete ${b}?`), text: "Some of its commits may be on no other branch or tag. Those can't be brought back.", action: "Delete" }))) return;
+                    await server!.deleteBranch(b, true);
+                  }
+                  if (branch === b) {
+                    setBranch(def);
+                    moveTo(await repo.head(def));
+                  }
+                  say(`Deleted ${b}.`);
+                  await render();
+                })().catch(fail)
+              }
+            >
+              Delete
+            </ConfirmButton>
           </span>
         )}
       </li>
@@ -1965,7 +2436,7 @@ async function branchesView(): Promise<ReactNode> {
             <Input name="name" placeholder="new-branch" aria-label="New branch name" spellCheck={false} className="h-control w-44 font-mono text-meta" />
             <Button type="submit" size="sm" disabled={!head}>
               <GitBranch />
-              {`New branch from ${branch}`}
+              {showMarks(`New branch from ${branch}`)}
             </Button>
           </form>
         )}
@@ -1996,13 +2467,13 @@ async function insightsView(): Promise<ReactNode> {
       <div className={PAGE}>
         {top}
         <Empty>
-          <p>{`Insights start with the first commit on ${branch}.`}</p>
+          <p>{showMarks(`Insights start with the first commit on ${branch}.`)}</p>
         </Empty>
       </div>
     );
   const [act, langs] = await Promise.all([repo.activity(head), repo.languages(head)]);
-  const first = act.contributors.reduce((m, p) => Math.min(m, p.first), Infinity);
-  const last = act.contributors.reduce((m, p) => Math.max(m, p.last), 0);
+  const first = act.contributors.reduce((m, p) => Math.min(m, p.first ?? Infinity), Infinity);
+  const last = act.contributors.reduce((m, p) => Math.max(m, p.last ?? 0), 0);
   const tile = (label: string, value: string, note?: ReactNode) => (
     <div className={cn(PANEL, "grid gap-0.5")}>
       <span className="text-meta font-medium text-muted-foreground">{label}</span>
@@ -2014,14 +2485,16 @@ async function insightsView(): Promise<ReactNode> {
     <div className={PAGE}>
       {top}
       <div className="grid grid-cols-4 gap-3 max-md:grid-cols-2">
-        {tile("Commits", `${act.commits.toLocaleString("en")}${act.more ? "+" : ""}`, `on ${branch}`)}
+        {tile("Commits", `${act.commits.toLocaleString("en")}${act.more ? "+" : ""}`, showMarks(`on ${branch}`))}
         {tile("Contributors", act.contributors.length.toLocaleString("en"), "by email")}
-        {tile("First commit", Number.isFinite(first) ? dayOf(first) : "–", Number.isFinite(first) ? ago(first) : "")}
-        {tile("Latest commit", last ? ago(last) : "–", last ? fullDate(last) : "")}
+        {tile("First commit", Number.isFinite(first) ? dayOf(first) : "–", isTime(first) ? ago(first) : "")}
+        {tile("Latest commit", isTime(last) && last ? ago(last) : "–", last ? fullDate(last) : "")}
       </div>
       <Box head={<strong className="font-medium">Commits over time</strong>}>
         <div className={BOX_BODY}>
-          <CommitsChart activity={act} />
+          <Boundary of={act}>
+            <CommitsChart activity={act} />
+          </Boundary>
         </div>
       </Box>
       <Box
@@ -2033,7 +2506,9 @@ async function insightsView(): Promise<ReactNode> {
           </>
         }
       >
-        <ContributorsList people={act.contributors} total={act.commits} limit={50} detailed />
+        <Boundary of={act}>
+          <ContributorsList people={act.contributors} total={act.commits} limit={50} detailed />
+        </Boundary>
       </Box>
       <Box
         head={
@@ -2054,23 +2529,27 @@ async function insightsView(): Promise<ReactNode> {
 
 // --- Repositories
 
+/** What to say when Alto refused: its own words, or `outside` when the page isn't in Alto. */
+const refused = (e: unknown, outside: string) => (e instanceof CloudError && e.code !== "no-shell" ? e.message : outside);
+
 async function newRepo() {
   try {
-    await appos.newLiveFile();
-  } catch {
-    say("Open CodeStorage from appOS to make new repositories.");
+    await alto.newLiveFile();
+  } catch (e) {
+    say(refused(e, "Open Forge from Alto to make new repositories."));
   }
 }
 
-/** One repository in the lists: its name and where it is; a click opens it in its own tab, through appOS. */
+/** One repository in the lists: its name and where it is; a click opens it in its own tab, through Alto. */
 function RepoRow({ f, kind }: { f: AppFile; kind: "changed" | "opened" }) {
   const at = kind === "changed" ? f.updatedAt : f.openedAt;
   const open = async () => {
     try {
-      await appos.files.open(f.address);
-    } catch {
-      say(`${f.name} isn't there any more, or isn't shared with you now.`, 4000);
-      await render();
+      await alto.files.open(f.address);
+    } catch (e) {
+      const gone = e instanceof CloudError && e.code === "no-file";
+      say(gone ? `${f.name} isn't there any more, or isn't shared with you now.` : refused(e, "Open Forge from Alto to open it."), 4000);
+      if (gone) await render();
     }
   };
   return (
@@ -2079,7 +2558,7 @@ function RepoRow({ f, kind }: { f: AppFile; kind: "changed" | "opened" }) {
         <span className="flex min-w-0 items-center gap-2">
           <BookMarked className="size-4 shrink-0 text-muted-foreground" />
           <button type="button" className={cn(LINK, "truncate font-medium")} onClick={(e) => (e.stopPropagation(), void open())}>
-            {f.name}
+            {showMarks(f.name)}
           </button>
           {f.shared && <span className={BADGE}>Shared</span>}
         </span>
@@ -2113,13 +2592,19 @@ async function reposView(): Promise<ReactNode> {
   let all: AppFile[];
   let recent: AppFile[];
   try {
-    [all, recent] = await Promise.all([appos.files.list(), appos.files.recent({ limit: 5 })]);
-  } catch {
+    [all, recent] = await Promise.all([alto.files.list(), alto.files.recent({ limit: 5 })]);
+  } catch (e) {
+    const outside = e instanceof CloudError && e.code === "no-shell";
     return (
       <section className={NARROW}>
         {top}
         <Empty>
-          <p>Open CodeStorage from appOS to see your repositories.</p>
+          <p>{refused(e, "Open Forge from Alto to see your repositories.")}</p>
+          {!outside && (
+            <Button size="sm" variant="secondary" onClick={() => void render()}>
+              Try again
+            </Button>
+          )}
         </Empty>
       </section>
     );
@@ -2154,7 +2639,7 @@ async function reposView(): Promise<ReactNode> {
           </Button>
         </Empty>
       )}
-      <p className={NOTE}>Each repository is a file in appOS. Rename, move, share or delete one in Files.</p>
+      <p className={NOTE}>Each repository is a file in Alto. Rename, move, share or delete one in Files.</p>
     </section>
   );
 }
@@ -2164,8 +2649,22 @@ async function reposView(): Promise<ReactNode> {
 async function readBar() {
   if (!changes.size) return void (bar = undefined);
   const paths = [...changes.keys()].sort().slice(0, 50);
-  bar = { n: (bar?.n ?? 0) + 1, items: await Promise.all(paths.map(async (p) => ({ path: p, status: (await statusOf(p))! }))) };
+  // Whatever can't be read, the bar is there: to commit them, or to drop them.
+  const items = await Promise.all(paths.map(async (p) => ({ path: p, status: (await statusOf(p).catch(() => "modified" as const))! })));
+  bar = { n: (bar?.n ?? 0) + 1, items };
 }
+
+/** What the bar says of where they are. Nothing while they are on the server too. */
+function whereNow(): string | undefined {
+  if (there in WHERE) return WHERE[there as keyof typeof WHERE];
+  const big = server && canWrite ? [...changes].filter(([, data]) => tooBig(data)).map(([p]) => p) : [];
+  return big.length ? `Saved only in this browser: ${named(big)} (over ${OBJECT_MAX / 1024 / 1024} MB)` : undefined;
+}
+const WHERE = {
+  slow: "Saving…",
+  offline: "Saved only in this browser. Forge keeps trying.",
+  full: "Saved only in this browser: commit or discard something.",
+};
 
 function CommitBar({ items }: { items: { path: string; status: Status }[] }) {
   const name = useRef<HTMLInputElement>(null);
@@ -2175,12 +2674,13 @@ function CommitBar({ items }: { items: { path: string; status: Status }[] }) {
   const run = () => void commit(asking ? { name: name.current!, email: email.current! } : undefined);
   const enter = (e: React.KeyboardEvent) => {
     // Enter while an input method composes is its own.
-    if (e.key === "Enter" && !composing(e)) {
+    if (e.key === "Enter" && !composing(e) && !commitFirst(e)) {
       e.preventDefault();
       run();
     }
   };
   const more = changes.size - items.length;
+  const where = whereNow();
   return (
     <section aria-label="Changes" className="shrink-0 border-t bg-background pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_16px_-8px_oklch(0_0_0/0.12)]">
       <div className="mx-auto grid max-w-7xl gap-2 px-gutter py-2.5">
@@ -2188,56 +2688,95 @@ function CommitBar({ items }: { items: { path: string; status: Status }[] }) {
           <summary className="flex cursor-pointer list-none items-center gap-1.5 text-meta font-medium text-muted-foreground [&::-webkit-details-marker]:hidden">
             <ChevronRight className="size-3.5 transition-transform group-open:rotate-90" />
             {`${changes.size} ${changes.size === 1 ? "change" : "changes"} not committed`}
+            {where && <span role="status" className="font-normal">{`· ${where}`}</span>}
           </summary>
-          <ul className="mt-1.5 max-h-48 overflow-y-auto">
-            {items.map((c) => (
-              <li key={c.path} className="flex min-h-item items-center gap-2">
-                <Mark st={c.status} />
-                <button type="button" className={cn(LINK, "min-w-0 flex-1 truncate font-mono text-meta")} onClick={() => openPath(c.path, true)}>
-                  {c.path}
-                </button>
-                <Button variant="ghost" size="xs" title="Undo this change" className="text-muted-foreground" onClick={() => void undo(c.path)}>
-                  Undo
-                </Button>
-              </li>
-            ))}
-          </ul>
+          <Boundary>
+            <ul className="mt-1.5 max-h-48 overflow-y-auto">
+              {items.map((c) => (
+                <li key={c.path} className="flex min-h-item items-center gap-2">
+                  <Mark st={c.status} />
+                  <button type="button" className={cn(LINK, "min-w-0 flex-1 truncate font-mono text-meta")} onClick={() => openPath(c.path, true)}>
+                    {showMarks(c.path)}
+                  </button>
+                  {canWrite ? (
+                    <Button variant="ghost" size="xs" title="Undo this change" className="text-muted-foreground" onClick={() => void undo(c.path)}>
+                      Undo
+                    </Button>
+                  ) : (
+                    changes.get(c.path) && (
+                      <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => download(baseName(c.path), changes.get(c.path)!)}>
+                        Download
+                      </Button>
+                    )
+                  )}
+                </li>
+              ))}
+            </ul>
+          </Boundary>
           {more > 0 && <p className={NOTE}>{`and ${more} more`}</p>}
         </details>
-        <div className="flex flex-wrap items-center gap-2">
-          <Input
-            data-commit-message
-            defaultValue={message}
-            placeholder="Commit message"
-            aria-label="Commit message"
-            className="h-control-lg min-w-48 flex-1"
-            onChange={(e) => {
-              message = e.target.value;
-              draftSoon();
-            }}
-            onKeyDown={enter}
-          />
-          {asking ? (
-            <span className="flex flex-wrap gap-2">
-              <Input ref={name} placeholder="Your name" aria-label="Author name" defaultValue={author?.name ?? ""} autoComplete="name" className="h-control-lg w-40" onKeyDown={enter} />
-              <Input ref={email} type="email" placeholder="Email" aria-label="Author email" defaultValue={author?.email ?? ""} autoComplete="email" className="h-control-lg w-48" onKeyDown={enter} />
-            </span>
-          ) : (
-            <span className={META}>
-              <Avatar name={author.name} email={author.email} />
-              {`as ${author.name}`}
-              <Button variant="link" size="xs" className="px-1" onClick={() => ((editingAuthor = true), void readBar().then(redraw))}>
-                Change
+        {canWrite ? (
+          <div className={cn("flex flex-wrap gap-2", asking ? "items-start" : "items-center")}>
+            <Input
+              data-commit-message
+              defaultValue={oneLine(message)}
+              placeholder="Commit message"
+              aria-label="Commit message"
+              className="h-control-lg min-w-48 flex-1"
+              onChange={(e) => {
+                message = e.target.value;
+                draftSoon(300);
+              }}
+              onCompositionStart={(e) => (composingIn = e.currentTarget)}
+              onCompositionEnd={() => {
+                composingIn = undefined;
+                draftSoon(300);
+              }}
+              onKeyDown={enter}
+            />
+            {asking ? (
+              <div className="grid gap-1">
+                <span className="flex flex-wrap gap-2">
+                  <Input ref={name} placeholder="Your name" aria-label="Author name" defaultValue={author?.name ?? ""} autoComplete="name" className="h-control-lg w-40" onKeyDown={enter} />
+                  <Input ref={email} type="email" placeholder="Email" aria-label="Author email" defaultValue={author?.email ?? ""} autoComplete="email" aria-describedby="email-seen" className="h-control-lg w-48" onKeyDown={enter} />
+                </span>
+                <span id="email-seen" className={NOTE}>
+                  {openWeb ? "This repository is open to the web, so anyone can see it." : "Everyone who can open this repository sees it."}
+                </span>
+              </div>
+            ) : (
+              <span className={META}>
+                <Avatar name={author.name} email={author.email} />
+                {`as ${author.name}`}
+                <Button variant="link" size="xs" className="px-1" onClick={() => ((editingAuthor = true), void readBar().then(redraw))}>
+                  Change
+                </Button>
+              </span>
+            )}
+            <span className="flex gap-2 max-sm:w-full">
+              <Button
+                variant="outline"
+                size="lg"
+                title="Drop every change"
+                className="max-sm:flex-1"
+                onClick={() =>
+                  askDiscard()
+                }
+              >
+                Discard
               </Button>
+              <Button size="lg" className="max-sm:flex-1" disabled={committing} onClick={run}>{showMarks(`Commit to ${branch}`)}</Button>
             </span>
-          )}
-          <span className="flex gap-2 max-sm:w-full">
-            <Button variant="outline" size="lg" title="Drop every change" className="max-sm:flex-1" onClick={discard}>
+          </div>
+        ) : (
+          // They were an editor: what they had is theirs still, to take along or drop.
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className={NOTE}>You can only view this repository now, so you can't commit these. Download what you want to keep.</p>
+            <Button variant="outline" size="lg" title="Drop every change" onClick={askDiscard}>
               Discard
             </Button>
-            <Button size="lg" className="max-sm:flex-1" onClick={run}>{`Commit to ${branch}`}</Button>
-          </span>
-        </div>
+          </div>
+        )}
       </div>
     </section>
   );
@@ -2248,6 +2787,8 @@ function CommitBar({ items }: { items: { path: string; status: Status }[] }) {
 let renderSeq = 0;
 /** Makes the page for where it is, then shows it, unless a newer render started meanwhile. */
 async function render() {
+  // Until it opens, there's no page to make: a Code tab clicked meanwhile would offer to start a repository with history.
+  if (!started) return;
   const mine = ++renderSeq;
   if (meta.movedTo) {
     bar = undefined;
@@ -2269,14 +2810,7 @@ async function render() {
               ? cloneView()
               : reposView());
   } catch (e) {
-    node = (
-      <div className={PAGE}>
-        <Empty>
-          <p>This page couldn't be shown.</p>
-          <p className={NOTE}>{e instanceof Error ? e.message : String(e)}</p>
-        </Empty>
-      </div>
-    );
+    node = <Broken why={e instanceof Error ? e.message : String(e)} />;
   }
   if (mine === renderSeq) {
     page = { place: JSON.stringify([view, branch, path, isFile, creating, editing, shownCommit, historyPath, historyIsFile]), node };
@@ -2296,7 +2830,7 @@ async function readHeader() {
 /**
  * This file, just moved to the server and empty there, takes in the repository this device kept for it: its history,
  * name and description (its draft stays this file's). The copy here is deleted only once the server's reads back whole
- * (bringIn); if anything fails, it stays as it was, the next open tries again, and appOS hears of it.
+ * (bringIn); if anything fails, it stays as it was, the next open tries again, and Alto hears of it.
  */
 async function adopt() {
   const was = await getMeta(id);
@@ -2305,24 +2839,23 @@ async function adopt() {
     await bringIn(await Repo.open(await openFs(id)), server!);
     if (named) await server!.setName(named);
   } catch (e) {
-    // Only which step failed goes to appOS: an error's words can name a branch.
-    appos.reportError("move-to-server-failed", e instanceof MoveFailed ? e.step : "finish");
+    // Only which step failed goes to Alto: an error's words can name a branch.
+    alto.reportError("move-to-server-failed", e instanceof MoveFailed ? e.step : "finish");
     return say(`Couldn't move ${named ?? "the repository"} to the server: it stays on this device. ${e instanceof Error ? e.message : String(e)}`, 0);
   }
   // Nothing of it stays on this device; its file says where it went (moved in place: it is this file).
-  const draft = await loadDraft(id);
-  await deleteRepo(id);
-  if (draft) await saveDraft(draft);
+  await deleteRepo(id, true);
+  adopted = true;
   say(`Moved ${named ?? "the repository"} to the server.`, 4000);
   if (named) await rename(named);
 }
 
 const Moved = () => (
   <section className="mx-auto grid w-full max-w-2xl content-start gap-4 px-gutter pt-12 pb-10">
-    <h2 className={PAGE_TITLE}>{`${meta.name} moved to the server`}</h2>
-    <p className="text-muted-foreground">Its history and branches are in a repository on the server now. Nothing of it is left in this file: delete it from Home.</p>
+    <h2 className={PAGE_TITLE}>{showMarks(`${meta.name} moved to the server`)}</h2>
+    <p className="text-muted-foreground">Its history and branches are in a repository on the server now. Nothing of it is left in this file: delete it in Files.</p>
     <div>
-      <Button onClick={() => void appos.openLiveFile(meta.movedTo!).catch(() => say("Open it from Home."))}>Open it</Button>
+      <Button onClick={() => void alto.openLiveFile(meta.movedTo!).catch(() => say("Open it from Home."))}>Open it</Button>
     </div>
   </section>
 );
@@ -2331,7 +2864,7 @@ const Moved = () => (
 
 async function makeClonable() {
   try {
-    const answer = await appos.requestOpenWeb();
+    const answer = await alto.requestOpenWeb();
     if (!answer.open) return say("It stays closed to git from the web.");
     openWeb = { ...(answer.url ? { url: answer.url } : {}), since: Date.now() };
     await render();
@@ -2368,7 +2901,7 @@ async function cloneView(): Promise<ReactNode> {
       <section aria-label="Clone" className={NARROW}>
         {title}
         <Box className={cn(BOX_BODY, "grid gap-3")}>
-          <p>This repository is only on this device. Open it signed in to appOS and it moves to the server, where git clones and pushes it from any computer.</p>
+          <p>This repository is only on this device. Open it signed in to Alto and it moves to the server, where you can make it clonable with git.</p>
           <p className={NOTE}>
             Or download it as a git bundle (Code → Clone → Download bundle) and <Code_>git clone</Code_> the file.
           </p>
@@ -2376,6 +2909,10 @@ async function cloneView(): Promise<ReactNode> {
       </section>
     );
   const [refs, tokens] = await Promise.all([server.refs(), server.tokens().catch(() => [] as GitToken[]), readOpenWeb()]);
+  // The owner also sees everyone else's tokens, by name, to revoke a person's all at once.
+  const isOwner = refs.role === "owner";
+  const [people, profiles] = await Promise.all([isOwner ? server.peoplesTokens().catch(() => []) : [], isOwner && worker ? worker.profiles().catch(() => []) : []]);
+  const nameOf = (user: string) => profiles.find((p) => p.id === user)?.name ?? "Someone";
   const url = cloneUrl();
   return (
     <section aria-label="Clone" className={NARROW}>
@@ -2394,7 +2931,7 @@ async function cloneView(): Promise<ReactNode> {
         ) : openWeb ? (
           <p>{noCloneUrl()}</p>
         ) : (
-          <p>Only you and the people you share it with in appOS reach this repository. To clone and push it with git from any computer, open it to the web.</p>
+          <p>Only you and the people you share it with in Alto reach this repository. To clone and push it with git from any computer, open it to the web.</p>
         )}
         {url && (
           <p className={NOTE}>
@@ -2463,19 +3000,48 @@ async function cloneView(): Promise<ReactNode> {
                 <span className={META}>{`Made ${ago(t.created)} · ${t.used ? `used ${ago(t.used)}` : "not used yet"}`}</span>
               </span>
               <ConfirmButton
-                label="Revoke"
                 ask="Revoke?"
-                run={async () => {
-                  await server!.revokeToken(t.id);
-                  if (freshToken) freshToken = undefined;
-                  await render();
-                }}
-              />
+                onConfirm={() =>
+                  void (async () => {
+                    await server!.revokeToken(t.id);
+                    if (freshToken) freshToken = undefined;
+                    await render();
+                  })().catch(fail)
+                }
+              >
+                Revoke
+              </ConfirmButton>
             </li>
           ))}
         </ul>
       ) : (
         <p className={NOTE}>No tokens yet.</p>
+      )}
+      {people.length > 0 && (
+        <>
+          <h3 className="mt-2 text-title">Other people's tokens</h3>
+          <ul aria-label="Other people's tokens" className={cn(BOX, LIST)}>
+            {people.map((p) => (
+              <li key={p.user} className={ITEM}>
+                <span className="grid min-w-0 flex-1 gap-1">
+                  <span className="font-medium break-all">{nameOf(p.user)}</span>
+                  <span className={META}>{`${p.tokens} ${p.tokens === 1 ? "token" : "tokens"} · ${p.used ? `used ${ago(p.used)}` : "not used yet"}`}</span>
+                </span>
+                <ConfirmButton
+                  ask="Revoke all?"
+                  onConfirm={() =>
+                    void (async () => {
+                      await server!.revokeTokensOf(p.user);
+                      await render();
+                    })().catch(fail)
+                  }
+                >
+                  Revoke all
+                </ConfirmButton>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </section>
   );
@@ -2513,8 +3079,8 @@ function Header({ v }: { v: typeof shown }) {
                 className="h-control w-64 text-title"
                 onFocus={(e) => e.target.select()}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && !composing(e)) e.currentTarget.blur();
-                  else if (e.key === "Escape") setNaming(false);
+                  if (e.key === "Enter" && !composing(e) && !commitFirst(e)) e.currentTarget.blur();
+                  else if (escapes(e)) setNaming(false);
                 }}
                 onBlur={(e) => {
                   if (!naming) return;
@@ -2524,7 +3090,7 @@ function Header({ v }: { v: typeof shown }) {
               />
             ) : (
               <button type="button" title="Rename this repository" className={cn(LINK, "block max-w-full truncate")} onClick={() => setNaming(true)}>
-                {v.name}
+                {showMarks(v.name)}
               </button>
             )}
           </h1>
@@ -2535,7 +3101,7 @@ function Header({ v }: { v: typeof shown }) {
             {server ? "On the server" : "On this device"}
           </span>
         )}
-        <span role="status" aria-live="polite" className="ml-auto min-w-0 truncate text-meta text-muted-foreground max-sm:basis-full">
+        <span role="status" aria-live="polite" className="ml-auto min-w-0 text-meta break-words text-muted-foreground max-sm:basis-full">
           {v.status}
         </span>
       </div>
@@ -2563,7 +3129,34 @@ const Notice = () => (
   <div role="note" className="shrink-0 border-b bg-sidebar">
     <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-3 gap-y-2 px-gutter py-2.5 text-muted-foreground">
       <Laptop className="size-4 shrink-0" />
-      <span className="min-w-0 flex-1">This repository is only on this device. Sign in to appOS and open it again: it moves to the server, where git clones and pushes it, and your other devices open it.</span>
+      <span className="min-w-0 flex-1">This repository is only on this device. Sign in to Alto and open it again: it moves to the server, where your other devices open it and you can make it clonable.</span>
+    </div>
+  </div>
+);
+
+/** Changes are here from before Forge noted whose they are: nothing of them shows until the person says that they are theirs. */
+const Someones = ({ said }: { said: "ask" | "no" }) => (
+  <div role="note" className="shrink-0 border-b bg-sidebar">
+    <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-3 gap-y-2 px-gutter py-2.5">
+      <span className="min-w-0 flex-1 basis-72">
+        {said === "ask" ? "This browser has changes to this repository that weren't committed, and Forge doesn't know whose they are. Are they yours?" : "They won't show in your account. Nothing was deleted."}
+      </span>
+      <span className="flex gap-2">
+        {said === "ask" ? (
+          <>
+            <Button variant="outline" size="sm" onClick={() => void answerWhose(true).catch(fail)}>
+              They're mine
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => void answerWhose(false).catch(fail)}>
+              Not mine
+            </Button>
+          </>
+        ) : (
+          <Button variant="outline" size="sm" onClick={() => void answerWhose("undo").catch(fail)}>
+            Undo
+          </Button>
+        )}
+      </span>
     </div>
   </div>
 );
@@ -2575,7 +3168,7 @@ function UploadAsk({ paths, answer }: { paths: string[]; answer: (a: Answer) => 
     <AlertDialog open onOpenChange={(open) => !open && answer("cancel")}>
       <AlertDialogContent className="sm:max-w-md">
         <AlertDialogHeader>
-          <AlertDialogTitle>{one ? `Replace your changes to ${baseName(paths[0]!)}?` : `Replace your changes to ${paths.length} files?`}</AlertDialogTitle>
+          <AlertDialogTitle>{one ? showMarks(`Replace your changes to ${baseName(paths[0]!)}?`) : `Replace your changes to ${paths.length} files?`}</AlertDialogTitle>
           <AlertDialogDescription asChild>
             <div className="grid gap-2">
               <p>{one ? "This file has changes you haven't committed. The upload would replace them." : "These files have changes you haven't committed. The upload would replace them."}</p>
@@ -2583,7 +3176,7 @@ function UploadAsk({ paths, answer }: { paths: string[]; answer: (a: Answer) => 
                 <ul className="max-h-40 overflow-y-auto font-mono text-meta">
                   {paths.map((p) => (
                     <li key={p} className="truncate">
-                      {p}
+                      {showMarks(p)}
                     </li>
                   ))}
                 </ul>
@@ -2608,19 +3201,42 @@ function UploadAsk({ paths, answer }: { paths: string[]; answer: (a: Answer) => 
 
 const subscribe = (r: () => void) => (redraws.add(r), () => void redraws.delete(r));
 
-function CodeStorage() {
+/** In place of a page that couldn't be drawn. The header, and the changes not committed yet, are outside it. */
+const Broken = ({ why }: { why?: string }) => (
+  <div className={PAGE}>
+    <Empty>
+      <p>This page couldn't be shown.</p>
+      {why && <p className={NOTE}>{showMarks(why)}</p>}
+    </Empty>
+  </div>
+);
+
+function Forge() {
   const v = useSyncExternalStore(subscribe, () => shown);
   return (
     <div className="flex h-dvh flex-col text-body">
-      <Header v={v} />
+      <Boundary of={v}>
+        <Header v={v} />
+      </Boundary>
       {v.started && local && !v.moved && <Notice />}
+      {v.someones && <Someones said={v.someones} />}
       <main ref={(e) => void (scroller = e)} className="min-h-0 flex-1 overflow-y-auto">
         {/* Each place is a page of its own: nothing typed on one stays on the next. */}
-        <div key={v.page.place} className="contents">
-          {v.page.node}
-        </div>
+        {v.page.node ? (
+          <div key={v.page.place} className="contents">
+            <Boundary of={v.page.node} instead={<Broken />}>
+              {v.page.node}
+            </Boundary>
+          </div>
+        ) : (
+          <Opening failed={v.openFailed} />
+        )}
       </main>
-      {v.bar && <CommitBar key={v.bar.n} items={v.bar.items} />}
+      {v.bar && (
+        <Boundary key={v.bar.n}>
+          <CommitBar items={v.bar.items} />
+        </Boundary>
+      )}
       {v.asking && <UploadAsk paths={v.asking.paths} answer={v.asking.answer} />}
     </div>
   );
@@ -2628,24 +3244,52 @@ function CodeStorage() {
 
 // --- Start
 
-appos.onLiveFileRemoved(async (ids) => {
+/** Before the first page: a line while the repository opens, or why it didn't and Try again. */
+function Opening({ failed }: { failed?: string }) {
+  if (failed === undefined) {
+    return (
+      <p className="flex items-center justify-center gap-2 py-10 text-muted-foreground">
+        <LoaderCircle aria-hidden className="size-4 animate-spin" />
+        Opening the repository…
+      </p>
+    );
+  }
+  return (
+    <div role="alert" className="flex flex-col items-center gap-2 px-gutter py-10 text-center">
+      <p>The repository didn't open.</p>
+      <p className={cn(NOTE, "break-words")}>{failed}</p>
+      <Button className="mt-1" variant="outline" size="sm" onClick={openRepository}>
+        <RotateCcw />
+        Try again
+      </Button>
+    </div>
+  );
+}
+
+function openRepository() {
+  openFailed = undefined;
+  redraw();
+  start().catch((e: unknown) => {
+    openFailed = e instanceof Error ? e.message : String(e);
+    redraw();
+  });
+}
+
+alto.onLiveFileRemoved(async (ids) => {
   for (const gone of ids) await deleteRepo(gone).catch(() => {});
 });
 
 // Another tab of this origin saved: this repository (reload it), or named one (the list).
-channel.addEventListener("message", async (e: MessageEvent<{ type: string; id: string }>) => {
+channel.addEventListener("message", async (e: MessageEvent<{ type: string; id: string; at?: string }>) => {
   if (!repo) return;
   if (e.data?.id === id && e.data.type === "saved" && local) {
     local.fs.load(await loadFiles(id));
     local.reset();
     moveTo(await local.head(branch));
     await render();
-  } else if (e.data?.id === id && e.data.type === "draft" && !draftDue) {
-    // Another window kept or committed this repository's changes: take them, so a save here doesn't put back an older draft.
-    const draft = await loadDraft(id);
-    changes = new Map(draft?.changes ?? []);
-    message = draft?.message ?? "";
-    await render();
+  } else if (e.data?.type === "draft" && started && e.data.at === slot()) {
+    // Another window kept or committed this person's changes: they come here, beside what this one hasn't kept yet.
+    if (await saveStaged()) await render();
   } else if (e.data?.id === id && e.data.type === "meta") {
     meta = (await getMeta(id)) ?? meta;
     void nameFile();
@@ -2658,27 +3302,30 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && view === "repos") return void render();
   if (document.visibilityState !== "visible" || !server) return;
   server.reset();
+  togetherSoon();
   void (async () => {
     moveTo(await server!.head(branch));
+    const moved = await movedUnder(head);
+    if (moved.size) say(`${named([...moved.keys()])} changed on ${branch} since your edit.`, 0);
     await render();
   })().catch(() => {});
 });
 
 async function start() {
-  let file: Awaited<ReturnType<typeof appos.liveFile>>;
+  let file: Awaited<ReturnType<typeof alto.liveFile>>;
   try {
-    file = await appos.liveFile();
+    file = await alto.liveFile();
     id = file?.id ?? "primary";
   } catch {
     id = "dev";
   }
   const had = await getMeta(id);
   meta = had ?? { id, name: NEW_NAME };
-  // appOS moves a file on this device to the person's host as soon as one takes it (signed in), keeping its id: the
+  // Alto moves a file on this device to the person's host as soon as one takes it (signed in), keeping its id: the
   // repository this origin kept for it moves into it below. Signed out, it stays here.
-  // A file in the appOS cloud: its LiveWorker holds the repository. Anything else keeps it on this device.
+  // A file in the Alto cloud: its LiveWorker holds the repository. Anything else keeps it on this device.
   if (file?.kind === "cloud" && file.actor) {
-    worker = await appos.liveWorkers.open(file.actor);
+    worker = await alto.liveWorkers.open(file.actor);
     server = new ServerRepo(worker);
     repo = server;
     otherHost = !file.actor.startsWith("cloud-");
@@ -2715,20 +3362,14 @@ async function start() {
   }
   branch = remembered && names.includes(remembered) ? remembered : await repo.defaultBranch();
   moveTo(await repo.head(branch));
-  const draft = await loadDraft(id);
-  if (draft) {
-    changes = new Map(draft.changes);
-    message = draft.message;
-  }
+  // A person's once it is known who it is (followStaged).
+  await saveStaged();
   void nameFile();
   started = true;
-  const left = keptEdit();
-  if (left) {
-    path = left.path;
-    isFile = true;
-  }
+  await followStaged();
+  await reopen();
   await render();
 }
 
-createRoot(document.getElementById("root")!).render(<CodeStorage />);
-void start().catch(fail);
+createRoot(document.getElementById("root")!).render(<Forge />);
+openRepository();

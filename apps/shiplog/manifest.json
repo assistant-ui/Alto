@@ -1,13 +1,13 @@
 {
   "name": "Shiplog",
   "short_name": "Shiplog",
-  "description": "A repository's commits, newest or oldest first, everyone's or one person's.",
+  "description": "assistant-ui/alto's commits, newest or oldest first, everyone's or one person's.",
   "start_url": "/",
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
-  "appos": {
-    "did": "did:web:appos.assistant-ui.workers.dev:apps:shiplog",
-    "update": "https://appos.assistant-ui.workers.dev/apps/shiplog/updates.json",
+  "alto": {
+    "did": "did:web:alto-os.com:apps:shiplog",
+    "update": "https://alto-os.com/apps/shiplog/feed.json",
     "apis": ["files"],
     "home": true,
     "connections": { "github": { "scopes": ["read"] } },

@@ -1,1 +1,1 @@
-export { cn } from "appos-ui";
+export { cn } from "alto-ui";

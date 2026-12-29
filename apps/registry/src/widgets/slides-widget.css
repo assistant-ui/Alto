@@ -1,0 +1,171 @@
+.slides-widget {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  width: 352px;
+  height: 236px;
+  container-type: inline-size;
+}
+/* How far the talk is, in Slides' own red. */
+.slides-widget::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: #ee5b45;
+  transform: scaleX(var(--part));
+  transform-origin: 0 50%;
+  transition: transform 600ms var(--ease);
+}
+.slides-widget-slide {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  padding: 24px 28px 60px;
+}
+.slides-widget-next > span > *,
+.slides-widget-slide > * {
+  font-size: 16px;
+  line-height: 24px;
+}
+.slides-widget-slide > * {
+  animation: slides-widget-in 500ms var(--ease) backwards;
+}
+.slides-widget-slide > :nth-child(2) {
+  animation-delay: 70ms;
+}
+.slides-widget-slide > :nth-child(3) {
+  animation-delay: 140ms;
+}
+.slides-widget-slide > :nth-child(n + 4) {
+  animation-delay: 210ms;
+}
+.slides-widget [data-as="title"] {
+  font-size: 33px;
+  font-weight: 500;
+  letter-spacing: -1.1px;
+  line-height: 37px;
+  text-wrap: balance;
+}
+.slides-widget [data-as="head"] {
+  font-size: 27px;
+  font-weight: 500;
+  letter-spacing: -0.7px;
+  line-height: 34px;
+}
+.slides-widget [data-as="point"] {
+  padding-inline-start: 18px;
+  background: radial-gradient(circle, #ee5b45 2.5px, transparent 3px) 0 50% / 8px 8px no-repeat;
+}
+/* The next slide, small: press it to go there. */
+.slides-widget-next {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  overflow: hidden;
+  width: 88px;
+  height: 56px;
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 0 0 0.5px light-dark(#0000001f, #ffffff33), 0 6px 16px -6px light-dark(#00000033, #000000a6);
+  animation: slides-widget-next 500ms var(--spring);
+  transition: scale 300ms var(--spring);
+}
+.slides-widget-next:is(:hover, :focus-visible) {
+  scale: 1.06;
+}
+.slides-widget-next > span {
+  position: absolute;
+  inset: 0 auto auto 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 352px;
+  padding: 26px 28px;
+  transform: scale(0.25);
+  transform-origin: 0 0;
+}
+@container (max-width: 300px) {
+  .slides-widget-next {
+    width: 54px;
+    height: 34px;
+    border-radius: 7px;
+  }
+  .slides-widget-next > span {
+    transform: scale(0.153);
+  }
+}
+@container (max-width: 262px) {
+  .slides-widget-next {
+    display: none;
+  }
+}
+@keyframes slides-widget-next {
+  from {
+    opacity: 0;
+    translate: 24px 0;
+  }
+}
+.slides-widget > .glass {
+  position: absolute;
+  bottom: 14px;
+  left: 14px;
+  display: flex;
+  align-items: center;
+  height: 34px;
+  padding: 0 4px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.slides-widget > .glass > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 28px;
+  height: 26px;
+  border-radius: 999px;
+}
+.slides-widget > .glass > span {
+  min-width: 42px;
+  text-align: center;
+}
+.slides-widget > .glass > i {
+  width: 1px;
+  height: 14px;
+  margin-inline: 4px;
+  background: light-dark(#00000024, #ffffff33);
+}
+.slides-widget > .glass > [data-clock] {
+  min-width: 58px;
+  padding: 0 8px;
+}
+.slides-widget > .glass > button:not(:disabled):is(:hover, :focus-visible) {
+  background: light-dark(#00000014, #ffffff29);
+}
+.slides-widget > .glass > button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.slides-widget-slide > :not([data-as]),
+.slides-widget-next > span > :not([data-as]) {
+  color: var(--ink-2);
+}
+@keyframes slides-widget-in {
+  from {
+    opacity: 0;
+    filter: blur(5px);
+    translate: 0 12px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .slides-widget *,
+  .slides-widget::before {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -1,0 +1,68 @@
+/* Words found in a conversation. */
+.talk-find {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+.talk-find > div:first-child {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+}
+.talk-find .field {
+  gap: 2px;
+  padding-right: 2px;
+}
+.talk-find .field > svg {
+  flex: none;
+  margin-right: 6px;
+  color: var(--ink-3);
+}
+.talk-find-count {
+  flex: none;
+  padding: 0 6px;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.talk-find p {
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: var(--track);
+  color: var(--ink-2);
+  line-height: 20px;
+  animation: panel-of 160ms ease-out;
+}
+.talk-find mark {
+  padding: 1px 3px;
+  border-radius: 5px;
+  background: var(--tint-2);
+  color: var(--on-tint);
+}
+.talk-find-rail {
+  position: relative;
+  flex: none;
+  width: 6px;
+  border-radius: 999px;
+  background: var(--track);
+}
+.talk-find-rail > i {
+  position: absolute;
+  top: calc(var(--at) * (100% - 4px));
+  width: 6px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--ink-4);
+  transition: background-color 150ms ease-out, scale 200ms var(--ease);
+}
+.talk-find-rail > i.is-on {
+  scale: 1.35 1;
+  background: var(--blue);
+}
+@media (prefers-reduced-motion: reduce) {
+  .talk-find p {
+    animation: none !important;
+  }
+}

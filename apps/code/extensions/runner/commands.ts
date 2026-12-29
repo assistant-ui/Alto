@@ -1,6 +1,7 @@
 // The commands between the runner (extension.ts, in the extension host) and the page (src/devhost.ts): the page
 // registers the dev host's with the workbench (src/options/dev-host.ts), and runs the runner's for what happens in the dev host.
 
+// VS Code command ids: their "appos" is from before the Alto rename and stays, as VS Code ids do.
 /** Opens the Extension Development Host on an extension folder (a URI), or reloads it. */
 export const DEV_HOST_OPEN = "appos.devHost.open";
 export const DEV_HOST_CLOSE = "appos.devHost.close";

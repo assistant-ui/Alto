@@ -1,0 +1,18 @@
+{
+  "name": "Preview",
+  "short_name": "Preview",
+  "description": "One file, in a viewer made for its kind: PDFs, video, audio, pictures, tables and code.",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "alto": {
+    "apis": ["files"],
+    "did": "did:web:alto-os.com:apps:preview",
+    "extension": "preview",
+    "update": "https://alto-os.com/apps/preview/feed.json",
+    "embeddableFiles": true,
+    "actors": { "Preview": { "main": "backend.js" } },
+    "mcp": true,
+    "mcpListing": "mcp.json"
+  }
+}

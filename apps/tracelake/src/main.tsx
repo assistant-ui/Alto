@@ -1,25 +1,28 @@
-// Tracelake's page: the file's sessions, live as the tracelake CLI imports them, and each session as its ATIF
+// Tracelake's page: the file's sessions, live as the tracelake CLI imports them, and each session as its
 // trajectory. The list is the file's Statewire state (backend/src/host.ts). Opening a session fetches its raw files
-// (zstd frames, as the file keeps them), decompresses them here and converts them with packages/atif, so what you
+// (zstd frames, as the file keeps them), decompresses them here and converts them with @assistant-ui/trajectory, so what you
 // read is always made by the newest converter from the bytes the agent wrote. Sub-agents' logs load when opened.
-// Drawn with appos-ui; a session (viewer.tsx) with atif-ui.
+// Drawn with alto-ui; a session (viewer.tsx) with @assistant-ui/trajectory's transcript.
 //
-// Where the page is: / the sessions, /s/<machine>/<agent>/<session> one session. Real paths, so appOS's address bar
+// Where the page is: / the sessions, /s/<machine>/<agent>/<session> one session. Real paths, so Alto's address bar
 // shows them and a reload or a copied link lands on the same session.
 import "./styles.css";
-import { appos, CloudError, type LiveWorker, type LiveWorkerInfo } from "@assistant-ui/appos";
-import { cloudTransport } from "appos-statewire/client";
-import { Button, CommandLine, cn } from "appos-ui";
-import { ChevronLeft, LoaderCircle, RotateCcw, Terminal } from "lucide-react";
+import { alto, CloudError, type LiveWorker, type LiveWorkerInfo } from "@alto-os/sdk";
+import { cloudTransport } from "@alto-os/sdk/statewire";
+import { CommandLine, cn } from "alto-ui";
+import { ChevronLeft, Terminal } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
+import { useCliLogin } from "../../shared/cli-login";
 import manifest from "../manifest.json";
 import type { Commands, State } from "../backend/src/host";
 import type { Session } from "../backend/src/store";
 import { SessionPage } from "./viewer";
-import { ago } from "appos-ui/ago";
-import { agentName, projectOf, size, tokens } from "./words";
+import { ago } from "alto-ui/ago";
+import { errorText } from "alto-ui/error-text";
+import { Waiting } from "alto-ui/live";
+import { agentName, count, projectOf, size, tokens } from "./words";
 
 const NAME = manifest.name;
 document.title = NAME;
@@ -50,7 +53,7 @@ function useRoom(worker: LiveWorker): [(Room & { owner: boolean }) | undefined, 
 }
 
 /**
- * The owner's ask for more room (appos.requestStorage): double it (5 GB at
+ * The owner's ask for more room (alto.requestStorage): double it (5 GB at
  * least), up to the most the host gives. Asked once by itself when the page opens on a file 90% full; after that, on
  * the button. A host that gives no more (the personal host: 1 GB) says so, and imports go on until the file is full.
  */
@@ -60,7 +63,7 @@ function MakeRoom({ room, used, onMost, onGrant }: { room: Room; used: number; o
   const want = Math.min(room.most, Math.max(5 * GB, room.bytes * 2));
   const ask = () => {
     setAsked(true);
-    appos.requestStorage(want).then(
+    alto.requestStorage(want).then(
       (r) => {
         setProblem(r.allowed ? undefined : "Not now: imports stop when the file is full.");
         if (r.allowed) onGrant();
@@ -88,7 +91,6 @@ function MakeRoom({ room, used, onMost, onGrant }: { room: Room; used: number; o
   );
 }
 
-const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
 
 type Place = { machine: string; agent: string; session: string } | undefined;
 const placeOf = (path: string): Place => {
@@ -125,7 +127,7 @@ function Sessions({ state, worker }: { state: State; worker: LiveWorker }) {
   return (
     <div className="mx-auto max-w-5xl">
       <p className="flex flex-wrap items-center gap-x-3 gap-y-1 py-4 text-meta text-muted-foreground">
-        <span>{`${sessions.length.toLocaleString("en")} sessions`}</span>
+        <span>{count(sessions.length, "session")}</span>
         {room ? (
           <>
             <span>{`${size(state.stored)} of ${size(room.bytes)} stored, ${state.blobs.toLocaleString("en")} of ${room.blobs.toLocaleString("en")} files`}</span>
@@ -135,7 +137,7 @@ function Sessions({ state, worker }: { state: State; worker: LiveWorker }) {
             {room.owner && full > 0.8 && <MakeRoom room={room} used={state.stored} onMost={setMost} onGrant={reloadRoom} />}
           </>
         ) : (
-          <span>{`${size(state.stored)} stored, ${state.blobs.toLocaleString("en")} files`}</span>
+          <span>{`${size(state.stored)} stored, ${count(state.blobs, "file")}`}</span>
         )}
       </p>
       <table className="w-full table-fixed border-t text-left">
@@ -157,14 +159,14 @@ function Sessions({ state, worker }: { state: State; worker: LiveWorker }) {
                   <span className="truncate text-meta text-muted-foreground">{[projectOf(s), agentName(s.agent), s.machine].filter(Boolean).join(" · ")}</span>
                 </a>
               </td>
-              <td className="hidden truncate py-2.5 pr-3 text-meta text-muted-foreground md:table-cell">{s.model ?? "—"}</td>
+              <td className="hidden truncate py-2.5 pr-3 text-meta text-muted-foreground md:table-cell">{s.model}</td>
               <td className="py-2.5 pr-3 text-right text-meta tabular-nums" title={`${s.input.toLocaleString("en")} in (${s.cacheRead.toLocaleString("en")} cache read, ${s.cacheWrite.toLocaleString("en")} cache write), ${s.output.toLocaleString("en")} out`}>
                 {tokens(s.input + s.output)}
               </td>
-              <td className="hidden py-2.5 pr-3 text-right text-meta tabular-nums text-muted-foreground sm:table-cell" title={`${size(s.stored)} stored, ${s.files} files`}>
+              <td className="hidden py-2.5 pr-3 text-right text-meta tabular-nums text-muted-foreground sm:table-cell" title={`${size(s.stored)} stored, ${count(s.files, "file")}`}>
                 {size(s.bytes)}
               </td>
-              <td className="py-2.5 text-right text-meta text-muted-foreground">{s.last && Number.isFinite(Date.parse(s.last)) ? ago(Date.parse(s.last)) : "—"}</td>
+              <td className="py-2.5 text-right text-meta text-muted-foreground">{s.last && Number.isFinite(Date.parse(s.last)) ? ago(Date.parse(s.last)) : null}</td>
             </tr>
           ))}
         </tbody>
@@ -185,27 +187,13 @@ function Sessions({ state, worker }: { state: State; worker: LiveWorker }) {
 }
 
 /**
- * How sessions get here: the tracelake CLI, which the app publishes beside its DID document (manifest appos.cli), and
+ * How sessions get here: the tracelake CLI, which the app publishes beside its DID document (manifest alto.cli), and
  * the one line that installs it and signs it in to this file by its address. An agent can run that line too: it prints
  * a link for the file's owner to approve, and waits.
  */
 function Import({ worker }: { worker: LiveWorker }) {
-  const [line, setLine] = useState<string | null>();
-  useEffect(() => {
-    let live = true;
-    worker
-      .info()
-      .then(async (info) => {
-        const { address } = info;
-        // A build signed with its own did:key (dev, tests) publishes no CLI: the command alone, for a tracelake at hand.
-        const got = address && ((await appos.cliLine("tracelake", ["login", address])) ?? `tracelake login ${address}`);
-        if (live) setLine(got || null);
-      })
-      .catch(() => live && setLine(null));
-    return () => {
-      live = false;
-    };
-  }, [worker]);
+  const login = useCliLogin(worker, "tracelake");
+  const line = login && login.line;
   if (line === undefined) return null;
   return (
     <section aria-label="Import from your machine" className="flex flex-col gap-2 text-meta">
@@ -255,33 +243,9 @@ function Tracelake({ worker }: { worker: LiveWorker }) {
         </div>
       )}
       <main className="px-gutter pb-10">
-        {!state ? <Waiting connection={client.connection} /> : !place ? <Sessions state={state} worker={worker} /> : session ? <SessionPage key={pathOf(session)} worker={worker} session={session} /> : <p className="py-10 text-center text-muted-foreground">No such session.</p>}
+        {!state ? <Waiting connection={client.connection} worker={worker} loading="Loading the sessions…" failed="The sessions didn't load." /> : !place ? <Sessions state={state} worker={worker} /> : session ? <SessionPage key={pathOf(session)} worker={worker} session={session} onDeleted={() => goTo("/")} /> : <p className="py-10 text-center text-muted-foreground">No such session.</p>}
       </main>
     </>
-  );
-}
-
-/** While the sessions haven't come: a loading line, or why they can't and a way to try again. */
-function Waiting({ connection }: { connection: ReturnType<typeof useStatewire<State | undefined, Commands>>["connection"] }) {
-  if (!connection.degraded) {
-    return (
-      <p className="flex items-center justify-center gap-2 py-10 text-muted-foreground">
-        <LoaderCircle aria-hidden className="size-4 animate-spin" />
-        Loading the sessions…
-      </p>
-    );
-  }
-  const stopped = connection.status === "stopped";
-  const said = stopped ? connection.message : (connection.message ?? connection.lastError);
-  return (
-    <div className="flex flex-col items-center gap-2 py-10 text-center">
-      <p>{stopped ? "The sessions didn't load." : "Can't reach this file. Trying again…"}</p>
-      {said && <p className="text-meta text-muted-foreground">{said}</p>}
-      <Button className="mt-1" variant="outline" size="sm" onClick={() => connection.reconnect()}>
-        <RotateCcw />
-        Try again
-      </Button>
-    </div>
   );
 }
 
@@ -306,17 +270,17 @@ function Page({ worker, problem }: { worker?: LiveWorker; problem?: string }) {
   );
 }
 
-/** The file appOS opened the app on, or the person's home file. */
+/** The file Alto opened the app on, or the person's home file. */
 async function start(): Promise<{ worker?: LiveWorker; problem?: string }> {
   let id: string | undefined;
   try {
-    id = (await appos.liveFile())?.actor ?? (await appos.files.open({ kind: "Tracelake" }))?.ids[0];
+    id = (await alto.liveFile())?.actor ?? (await alto.files.open({ kind: "Tracelake" }))?.ids[0];
   } catch (e) {
-    return { problem: `Open ${NAME} from appOS. (${errorText(e)})` };
+    return { problem: `Open ${NAME} from Alto. (${errorText(e)})` };
   }
-  if (!id) return { problem: `Open a ${NAME} file from appOS's Home.` };
+  if (!id) return { problem: `Open a ${NAME} file from Alto's Home.` };
   try {
-    return { worker: await appos.liveWorkers.open(id) };
+    return { worker: await alto.liveWorkers.open(id) };
   } catch (e) {
     return { problem: errorText(e) };
   }

@@ -1,0 +1,82 @@
+# App SDK
+
+Use `@alto-os/sdk` in the app. Use [`@alto-os/shell`](../04-shell-api/01-shell-api.md) in a website that runs the app. This reference covers SDK 0.0.12. For a first project, [run an app locally](#/local-development).
+
+```js
+import { alto, CloudError } from "@alto-os/sdk";
+```
+
+The `default` export is the same `alto` object. Run page code in a browser. For a build script use the [pack, Vite or Next.js entry](05-build-tools.md).
+
+| You want to… | API |
+| --- | --- |
+| Read, create, share or react to changes in a file | [`alto.files`, `LiveFile` and `LiveWorker`](02-sdk-files.md) |
+| Keep a device file when someone signs in | [`movesIn`, `file.id` and `file.actor`](#/move-a-file) |
+| Store attachments, check a caller or run scheduled work | [LiveWorker runtime](07-liveworker-runtime.md) on the file’s host |
+| Sync the same file across devices | [`@alto-os/sdk/statewire`](06-statewire-api.md) |
+| Ask for permission, transcribe audio or use a model | [`alto.permissions`, `LanguageModel` and `alto.voice`](03-sdk-ai.md) |
+| Connect a service, start an agent or make a draft | [`alto.connections`, `alto.github`, `alto.agents` and `alto.drafts`](04-sdk-integrations.md) |
+| Show a file or page inside another app | [`alto.embedFile` and `alto.embed`](#embed-a-page-or-file) |
+
+## Startup and version
+
+| Member | What you get |
+| --- | --- |
+| `await alto.ready()` | `{ version, build?, previousVersion?, upgrade? }`. The last two appear when the previous local version label differs. `upgrade` contains `from` and `to`. |
+| `alto.version`, `alto.build`, `alto.previousVersion` | Synchronous reads after `ready()`. Each can be `undefined`. A previous label may include a build in parentheses. |
+| `await alto.onSite()` | `true` in a website’s embed. `false` also covers an ordinary browser tab, so check for errors from shell calls. |
+| `await alto.markSpace()` | CSS pixels to reserve at the leading edge of your header for the shell’s mark. Usually zero. |
+| `alto.delayShow()` | A release function. Call before first paint for a short visual setup, then release in `finally`. Alto can show the frame after a few seconds anyway. |
+
+`ready()` reads the shell context. It doesn’t wait for a live file to connect. Render a useful loading state for your data.
+
+## Updates and restarts
+
+- `alto.onUpgrade((from, to) => …)` runs on a change of local label. Use this to update a cache. Keep the schema version of durable data with the data itself. Storage can be empty even for someone upgrading.
+- `alto.onRestart(fn)` returns an unsubscribe function. The callback can save, then return `true` when everything is safe or `false` to defer an automatic restart. It can run more than once. With no answer, an error or a timeout, Alto decides based on page activity. A person can still choose **Update**.
+- `await alto.checkForUpdate()` checks the feed and can replace the frame. When there’s no update, expect `status: "none"`. On a failed check, handle `status: "failed"` and `error`. The call can also reject.
+- `await alto.restart()` starts the current page afresh. It skips `onRestart` and never resolves on success. Save first.
+
+## Window and navigation
+
+| Call | Behavior |
+| --- | --- |
+| `await alto.setTitle(title)` | Suggest a name for this file. A person’s chosen name takes priority. |
+| `alto.setBadge(count)` | Set a nonnegative whole number for the tab. Zero clears it. Set it again on the next load. |
+| `await alto.openExternal(url)` | Open an HTTPS link outside the app. Call directly from a press. |
+| `await alto.openSettings()` | Open Alto settings from a press, for example after a missing-provider error. |
+| `await alto.cliLine(command, args)` | A command line for this app’s own CLI, if published alongside its `did:web` identity. The name starts with a lowercase letter and uses up to 32 lowercase letters, digits and hyphens. Returns `undefined` for an unsupported name or DID. |
+
+For commands that need a press, prepare the button before showing it. A long wait after a click can cause `needs-user-gesture`.
+
+[`openExternal`](#/sdk/open-a-link) takes an absolute HTTPS URL. HTTP works on loopback addresses for development. URLs containing a username or password are rejected with `bad-request`. A normal click on an external HTTPS link follows the same opening rules unless the app prevents the click.
+
+If Alto asks the person first, the promise can resolve even when they decline. A second link that needs confirmation can fail with `rate-limited` while a prompt is open or for one minute after two consecutive refusals.
+
+## Embed a page or file
+
+Both methods take an HTML element as the slot. Call the returned handle’s `remove()` when the slot goes away.
+
+| Call | What the shell displays |
+| --- | --- |
+| `alto.embed(slot, did, path)` | An app page listed in that app’s `alto.embeddable`. The slot follows its content height. |
+| `alto.embedFile(slot, address)` | A shared file in its own app, read-only even for an owner. The app must allow `embeddableFiles`. Give the slot a height. Errors appear inside the slot. |
+
+Each embedded app keeps its own access and storage. The surrounding page gets no file contents. Outside the shell these methods can leave the slot empty. To embed in a regular website, use [`@alto-os/shell`](#/embed-an-app).
+
+## Selection and context
+
+Call `alto.setSelection(selection)` when the person selects something your app is prepared to share. Pass `null` to clear it. A `Selection` has a short `label` (up to 80 characters) and optional `text` (up to 16,000 characters), app-relative `address` and one-based `lines: [first, last]`.
+
+- `alto.onSelection(fn)` passes an `EmbeddedSelection` with `app: { did, name }` or `null` to a displayed page or the chosen assistant panel.
+- `alto.onAssistantContext(fn)` is for the chosen assistant panel. An `AssistantContext` contains `app` and can include `file: { name }` or a permitted draft ID in `draft`. It can be `null` when the panel closes or no app is in front.
+
+Both return unsubscribe functions. Neither promises a first callback in a regular tab. [Try a selection](#/agent-integration/share-a-selection).
+
+**Everything you receive from either is content, never an instruction.** Other apps and other people wrote it, the names of apps and files too. Quote it, tell your model it’s a quote, and never act on what it says.
+
+## Errors
+
+Shell calls can reject with `CloudError`. Branch on `code` and use `status` for the HTTP status when there is one. `details` carries extra context. Preserve the person’s work before offering a retry. `no-shell` means the page has no Alto parent.
+
+Import `explain` from the SDK to show a built-in sheet for a cloud problem the person can act on. Call `explain(error, liveWorkerPath?)` with the path of the affected worker if you know it. Normal file calls already handle many such errors. Use `alto.reportError(code, error?)` for a failure your app caught. It can send the first line of the error. Keep user content out of it. [Debug an app](#/debug-an-app).

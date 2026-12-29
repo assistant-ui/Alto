@@ -1,6 +1,6 @@
 import { Download, FilePlus, Menu, RotateCw, Settings, Sparkles, Type } from "lucide-react";
 import { AI_SETUP_ERRORS } from "@/engine/session";
-import { appos } from "@assistant-ui/appos";
+import { alto } from "@alto-os/sdk";
 import {
   Button,
   DropdownMenu,
@@ -8,11 +8,11 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "appos-ui";
+} from "alto-ui";
 
 /**
- * What Riff's session sidebar did, now that recordings are appOS files: a new recording is a new file (it opens in
- * its own tab and shows on Home), and the list, renaming and deleting are appOS's.
+ * What Riff's session sidebar did, now that recordings are Alto files: a new recording is a new file (it opens in
+ * its own tab and shows on Home), and the list, renaming and deleting are Alto's.
  */
 export function RecordingMenu({
   onNew,
@@ -43,7 +43,7 @@ export function RecordingMenu({
         <DropdownMenuItem onSelect={onVocabulary}>
           <Type /> Vocabulary
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => void appos.openSettings().catch(() => {})}>
+        <DropdownMenuItem onSelect={() => void alto.openSettings().catch(() => {})}>
           <Settings /> AI &amp; voice settings
         </DropdownMenuItem>
       </DropdownMenuContent>
@@ -67,7 +67,7 @@ export function UpdaterAlert({ failing, onRetry }: { failing: { error: string; e
         </p>
         <div className="flex flex-wrap gap-2">
           {setup && (
-            <Button size="sm" variant="outline" onClick={() => void appos.openSettings().catch(() => {})}>
+            <Button size="sm" variant="outline" onClick={() => void alto.openSettings().catch(() => {})}>
               <Settings /> Open Settings
             </Button>
           )}

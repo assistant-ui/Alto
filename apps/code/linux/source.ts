@@ -7,8 +7,8 @@
 //       downloads and checks each file into <app>/linux-source/<unkernel version>/ (Docker reads the distro image's
 //       packages' APKBUILDs)
 //
-// The pins follow the unkernel the repo installs: its kernel/build.sh (LINUX_BASE, Linux v7.3.4) and
-// guest/base/pins.sh (busybox-static-1.37.0-r31 from Alpine 3.24) at the commit in its version. Bumping unkernel
+// The pins follow the unkernel the repo installs: its kernel/build.sh (LINUX_BASE, Linux v7.3.8) and
+// guest/base/pins.sh (busybox-static-1.37.0-r32 from Alpine 3.24) at the commit in its version. Bumping unkernel
 // fails the build until they're updated here.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -17,9 +17,9 @@ import { createRequire } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
 
 /** The unkernel this source is for: the version in package.json, whose suffix is its commit. */
-const UNKERNEL_VERSION = "0.3.0-261130-3ef745b";
-export const UNKERNEL_COMMIT = "3ef745b6d1bbe3c0af1f96cb0ed5591bf7ea2d56";
-const APORTS_COMMIT = "c3ef5d10e6ef6528852c51f0564963e2f8c1be19";
+const UNKERNEL_VERSION = "0.3.0-261211-8c60aa6";
+export const UNKERNEL_COMMIT = "8c60aa603a3e57e385b2abc7217702faf9a6cf81";
+const APORTS_COMMIT = "b52cea3aa8201f39769a614bd1a3d422eafc8a1c";
 
 /**
  * An app's Linux, from its linux.json: `name` names its distro image (<name>.erofs) and data disk, `packages` are what
@@ -45,10 +45,10 @@ export const packageList = ({ dir }: Pick<LinuxConfig, "dir">) => join(dir, "lin
 /** Each file of the source: where it comes from, its SHA-256 where upstream publishes one, and what it is. */
 const FILES: { name: string; url: string; sha256?: string; what: string }[] = [
   {
-    name: "linux-7.3.4.tar.xz",
-    url: "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.4.tar.xz",
-    sha256: "b11b6df8295e8e991ff040b71aaa4994a8b55caa23b6b092907f195b5840fd1f",
-    what: "Linux 7.3.4 from kernel.org, the tree unkernel's patches apply to",
+    name: "linux-7.3.8.tar.xz",
+    url: "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.8.tar.xz",
+    sha256: "92e118f37ec9971bb20f91144cc5907fac4af7899f60109681ce2462e0e22eec",
+    what: "Linux 7.3.8 from kernel.org, the tree unkernel's patches apply to",
   },
   {
     name: `unkernel-${UNKERNEL_COMMIT}.tar.gz`,
@@ -64,7 +64,7 @@ const FILES: { name: string; url: string; sha256?: string; what: string }[] = [
   {
     name: `aports-busybox-${APORTS_COMMIT}.tar.gz`,
     url: `https://gitlab.alpinelinux.org/api/v4/projects/alpine%2Faports/repository/archive.tar.gz?sha=${APORTS_COMMIT}&path=main/busybox`,
-    what: "Alpine's build of busybox-static 1.37.0-r31, the binary in the base system: its APKBUILD, patches and configuration",
+    what: "Alpine's build of busybox-static 1.37.0-r32, the binary in the base system: its APKBUILD, patches and configuration",
   },
 ];
 
@@ -98,7 +98,7 @@ export function checkUnkernel(): string {
 /** linux/SOURCE.md: where the source is, and the written offer. */
 export const sourceOffer = (config: LinuxConfig): string => `# Source for this app's Linux
 
-This app runs unkernel ${UNKERNEL_VERSION}: Linux 7.3.4 compiled to WebAssembly, with BusyBox 1.37.0 in its base
+This app runs unkernel ${UNKERNEL_VERSION}: Linux 7.3.8 compiled to WebAssembly, with BusyBox 1.37.0 in its base
 system. Both are under the GNU General Public License, version 2 (LICENSE, beside this file).
 
 The complete corresponding source is these files, which the written offer below gets you:

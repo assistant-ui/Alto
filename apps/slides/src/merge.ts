@@ -1,74 +1,44 @@
-// How the page lays one person's typing and others' changes together (main.tsx): the caret and selection through someone
-// else's change (kept), typing over a deck that moved (rebase, holds), and, where the typing won over someone's lines,
-// just those lines (lineRanges, conflicts) and putting them back (restore).
-import { beginAt, findAgain } from "appos-ui/find-again";
-import { lineHunks } from "appos-ui/line-hunks";
-
-/** Where `b` differs from `a`, as one stretch: from `from` in both, to `to` in `a` and `toB` in `b`. */
-export function stretch(a: string, b: string) {
-  const n = Math.min(a.length, b.length);
-  let from = 0;
-  while (from < n && a[from] === b[from]) from++;
-  let end = 0;
-  while (end < n - from && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
-  return { from, to: a.length - end, toB: b.length - end };
-}
+// How the page lays one person's typing and others' changes together (main.tsx): typing over a deck that moved (rebase),
+// and, where the typing won over someone's lines, just those lines (lineRanges, conflicts) and putting them back (restore).
+import { hunksOf, lineHunks } from "alto-ui/line-hunks";
+import { mergeLines } from "alto-ui/merge-lines";
+import { rebase as rebaseText } from "alto-ui/rebase";
 
 /**
- * Where a selection in `was` is in `now`, which someone else changed: outside what changed, with the text around it;
- * inside, found again by the text it had and around it (findAgain). Not found once, a caret closes up where the change
- * ends, and a selection is undefined: put anywhere, typing over it would replace the wrong text or none.
+ * Merge separate runs of lines so a change between two edits stays and a shared change goes in once. On the same
+ * line two people may still have changed different words. Where even those clash, the typing wins on that line.
  */
-export function kept(was: string, now: string, start: number, end: number): [number, number] | undefined {
-  const changed = stretch(was, now);
-  // Text put in right at a selection's start (or after a start it shares: "- Limes" before a selected "- Beans") goes
-  // before it, not into it; a caret stays before such text.
-  const d = start < end && start < changed.from ? beginAt(was, now, changed, start) : changed;
-  const before = start < end && d.to === d.from && start === d.from;
-  const outside = (i: number) => (i <= d.from && !(before && i === start) ? i : i >= d.to ? i + d.toB - d.to : undefined);
-  const [from, to] = [outside(start), outside(end)];
-  // A change within the selection (one save putting lines on both sides of it) would stretch it over that change:
-  // the selected text found again, untouched, is where it went.
-  const found = from === undefined || to === undefined || (d.from < end && d.to > start) ? findAgain(was, now, start, end) : undefined;
-  if (found !== undefined) return [found, found + end - start];
-  if (from !== undefined && to !== undefined) return [from, to];
-  if (start < end) return undefined;
-  const at = Math.min(start, d.toB);
-  return [at, at];
+export function rebase(was: string, mine: string, now: string) {
+  const { text, clash } = mergeLines(was, mine, now);
+  if (clash) {
+    const typed = rebaseText(was, mine, now);
+    if (!typed.lost) return typed;
+  }
+  // The selection through a change of whole lines goes by `kept` (alto-ui/rebase).
+  return { text, lost: clash, move: undefined };
 }
 
-/**
- * The person's typing (`mine`, over `base`) laid over the file as it is now (`theirs`, which someone else changed since
- * `base`): both changes, when they touch different parts of the deck, on one side of the typing or both. Where they
- * overlap, the person's typing wins, as it is what they see (`lost`: their change isn't in it; the save says so, and the
- * deck keeps their version). `move` takes an offset in `mine` to the merged deck, for the caret: exactly within the
- * typing, else by the stretch that changed.
- */
-export function rebase(base: string, mine: string, theirs: string): { text: string; move: (offset: number) => number; lost?: boolean } {
-  const m = stretch(base, mine);
-  const merged = (text: string, at = m.from) => {
-    const d = stretch(mine, text);
-    return { text, move: (i: number) => (i >= m.from && i <= m.toB ? at + i - m.from : i >= d.to ? i + d.toB - d.to : Math.min(i, d.toB)) };
-  };
-  if (theirs === base || mine === base) return merged(theirs === base ? mine : theirs);
-  const t = stretch(base, theirs);
-  if (m.to <= t.from) return merged(mine.slice(0, m.toB) + base.slice(m.to, t.from) + theirs.slice(t.from));
-  if (t.to <= m.from) return merged(theirs.slice(0, t.toB) + base.slice(t.to, m.from) + mine.slice(m.from), t.toB + m.from - t.to);
-  // Their changes on both sides of the typing: find what the person changed, with the text around it, once in theirs.
-  const at = findAgain(base, theirs, m.from, m.to);
-  if (at !== undefined) return merged(theirs.slice(0, at) + mine.slice(m.from, m.toB) + theirs.slice(at + m.to - m.from), at);
-  return { ...merged(mine), lost: true };
-}
+/** The words of a slide, each once, to tell which slide it became. */
+const words = (slide: string) => new Set(slide.match(/[\p{L}\p{M}\p{N}]+/gu));
 
 /**
- * Whether `now`, a newer deck, holds a save of `sent` (typed over `was`) whose answer never came (lost with a restart):
- * it does when what changed from `sent` to `now` keeps clear of the typing, and it doesn't when what changed from `was`
- * does. When neither tells, it does: typing kept once is safer than typing laid in twice.
+ * The index in `now` of the slide that was at `at` in `was`, the deck's slides before and after someone else's change. By
+ * its place among the slides that stayed, so two with the same text aren't mixed up. One that changed itself is the one of
+ * those in its place that has the most of its words, and one that was taken out, the slide after it.
  */
-export function holds(was: string, sent: string, now: string): boolean {
-  const m = stretch(was, sent);
-  const apart = (d: { from: number; to: number }, from: number, to: number) => d.to <= from || d.from >= to;
-  return apart(stretch(sent, now), m.from, m.toB) || !apart(stretch(was, now), m.from, m.to);
+export function slideAfter(was: string[], now: string[], at: number): number {
+  let shift = 0;
+  for (const h of hunksOf(was, now)) {
+    if (h.from > at) break;
+    if (h.to > at) {
+      const had = words(was[at]!);
+      const shared = now.slice(h.fromB, h.toB).map((slide) => [...words(slide)].filter((word) => had.has(word)).length);
+      const most = Math.max(0, ...shared);
+      return most ? h.fromB + shared.indexOf(most) : Math.min(h.fromB + at - h.from, Math.max(h.fromB, h.toB - 1));
+    }
+    shift += h.toB - h.fromB - (h.to - h.from);
+  }
+  return at + shift;
 }
 
 /** A stretch of the deck the page's base has (start to end), kept up to date as the base moves (shiftRanges). */
@@ -76,8 +46,13 @@ export type Range = { from: number; to: number };
 /** Whether a hunk's stretch from `from` to `to` meets a range: overlaps it, or, either empty, touches it. */
 const meets = (from: number, to: number, r: Range) => (from < r.to && r.from < to) || ((from === to || r.from === r.to) && from <= r.to && r.from <= to);
 
-/** The lines of `now` that changed from `was` (someone else's, which the person's typing replaced), as ranges in `now`. */
-export const lineRanges = (was: string, now: string): Range[] => lineHunks(was, now).map((h) => ({ from: h.fromB, to: h.toB }));
+/** Just the lines that changed from `was` to `now` and the merge replaced, before the person types any more. */
+export function lineRanges(was: string, now: string, merged: string): Range[] {
+  const replaced = lineHunks(now, merged);
+  return lineHunks(was, now)
+    .map((h) => ({ from: h.fromB, to: h.toB }))
+    .filter((r) => replaced.some((h) => meets(h.from, h.to, r)));
+}
 
 /**
  * `ranges`, in `was`, moved to where their text is in `now`: past a change before them, and stretched over one that

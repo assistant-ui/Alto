@@ -1,12 +1,12 @@
 /**
  * A CLI signed in to one file: the device grant (RFC 8628) at the host's OAuth
- * server, for a resource at the file's address (or under it, `…/<name>/api`), as appOS's own CLI client (`appos-cli`).
- * The person approves on appOS's page, from any device, and nothing else of theirs is reached: no other file, and in
+ * server, for a resource at the file's address (or under it, `…/<name>/api`), as Alto's own CLI client (`appos-cli`).
+ * The person approves on Alto's page, from any device, and nothing else of theirs is reached: no other file, and in
  * this file only what is under the resource, with at most their role there. So an agent with no terminal and no
  * browser can ask: it prints the link, its owner approves it, and it goes on.
  *
  * - `fileHost(url)`: whether the host of a URL signs CLIs in this way (its RFC 8414 metadata names a device
- *   authorization endpoint, every endpoint on its own origin). The appOS cloud does; a personal host doesn't yet.
+ *   authorization endpoint, every endpoint on its own origin). The Alto cloud does; a personal host doesn't yet.
  * - `signInToFile(resource, …)`: the device grant, start to end. `say` gets the line to show the person:
  *   "Open <link> and confirm the code <code>. Waiting…".
  * - `fileFetch(resource)`: a fetch for paths under the resource, with its token, renewed when due. A 401 on a token
@@ -17,17 +17,17 @@
  * renewing runs under a lock (`<file>.lock`, an exclusive create holding the pid) and reads the file again inside it:
  * two imports at once renew once.
  *
- * Tracelake's CLI is its one user, so it lives beside it (the appOS CLI doesn't ship it). The git credential helper in
- * appos git-credential (packages/appos-cli/dev/commands.mjs) keeps its own tokens the same way, for git.
+ * Tracelake's CLI is its one user, so it lives beside it (the Alto CLI doesn't ship it). The git credential helper in
+ * alto git-credential (packages/cli/dev/commands.mjs) keeps its own tokens the same way, for git.
  */
 import { createHash } from "node:crypto";
 import { mkdirSync, openSync, closeSync, readFileSync, rmSync, statSync, writeSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { unstoppable } from "../../../packages/appos-cli/src/auth.ts";
-import { configDir, readJson, writeJson } from "../../../packages/appos-cli/src/config.ts";
+import { unstoppable } from "../../../packages/cli/src/auth.ts";
+import { configDir, readJson, writeJson } from "../../../packages/cli/src/config.ts";
 
-/** appOS's own client for CLIs (workers/cloud/oauth.ts APPOS_CLIENTS). */
+/** Alto's own client for CLIs (workers/cloud/identity/oauth/oauth.ts ALTO_CLIENTS). */
 const CLI_CLIENT = "appos-cli";
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 const RENEW_BEFORE_MS = 5 * 60_000;
@@ -81,7 +81,7 @@ const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 /**
  * The device grant for `resource`, start to end: asks the host, tells the person (`say`) where to approve, and waits
  * until they do (or deny, or the code expires: an Error saying so). `name` is the program, shown with this machine's
- * name as the CLI's own words on appOS's page ("tracelake on mac-mini").
+ * name as the CLI's own words on Alto's page ("tracelake on mac-mini").
  */
 export async function signInToFile(
   resource: string,

@@ -1,8 +1,10 @@
-// A board from before appOS moved its file to a host. Draw used to make a board for a file on this device itself and
+// A board from before Alto moved its file to a host. Draw used to make a board for a file on this device itself and
 // keep its id in localStorage; now the file is a board of its own (its LiveWorker), empty at first. The strokes of the
 // board kept here go into the file's, then the id leaves here. localStorage is only a cache (Safari wipes it at every
 // quit): once it is gone, the old board is still among the person's files.
-import type { Stroke } from "./board";
+import { alto, CloudError } from "@alto-os/sdk";
+import type { MoveIn, MoveWords } from "alto-ui/move-in";
+import type { Stroke } from "../shared/board";
 
 /** About the most bytes one request carries: a file takes at most 1 MB in one. */
 const BATCH_BYTES = 256 * 1024;
@@ -26,25 +28,55 @@ export function batches(strokes: readonly Stroke[]): Stroke[][] {
   return all;
 }
 
+/** The board kept for this file, by its id and the localStorage key that has it. */
+export type OldBoard = { key: string; id: string };
+
 /**
- * Moves the kept board's strokes into the file's board: those it doesn't have yet, a batch at a time. A move cut short
- * finishes on the next open: the file then holds only strokes of the kept board, and the rest go in. A file with any
- * other stroke (drawn on since) is left as it is. True once the file holds every kept stroke, so the id here can go.
+ * How it moves into the file `to` (alto-ui/move-in): the strokes the file doesn't have yet, a batch at a time. Once the
+ * file holds every one, or the kept board is gone, its id here can go.
  */
-export async function moveBoard(
-  page: (from: number) => Promise<{ strokes: Stroke[]; next?: number }>,
-  has: readonly Stroke[],
-  takeIn: (strokes: Stroke[]) => Promise<unknown>,
-): Promise<boolean> {
-  const kept: Stroke[] = [];
-  for (let from: number | undefined = 0; from !== undefined; ) {
-    const got = await page(from);
-    kept.push(...got.strokes);
-    from = got.next;
-  }
-  const ids = new Set(kept.map((s) => s.id));
-  if (has.some((s) => !ids.has(s.id))) return false;
-  const there = new Set(has.map((s) => s.id));
-  for (const batch of batches(kept.filter((s) => !there.has(s.id)))) await takeIn(batch);
-  return true;
+export function moveOf({ key, id }: OldBoard, to: string, board: () => readonly Stroke[], takeIn: (strokes: Stroke[]) => Promise<unknown>): MoveIn {
+  let strokes: Promise<Stroke[] | undefined> | undefined;
+  const all = async () => {
+    try {
+      const old = await alto.liveWorkers.open(id);
+      const found: Stroke[] = [];
+      for (let from: number | undefined = 0; from !== undefined; ) {
+        const got: { strokes: Stroke[]; next?: number } = await old.call("strokes", from);
+        found.push(...got.strokes);
+        from = got.next;
+      }
+      return found;
+    } catch (e) {
+      if (!(e instanceof CloudError) || !["no-actor", "not-member"].includes(e.code)) throw e;
+      localStorage.removeItem(key);
+    }
+  };
+  return {
+    key,
+    to,
+    async read() {
+      const found = await (strokes ??= all());
+      return found && { parts: found.map((s) => ({ id: s.id, what: s })) };
+    },
+    empty: () => !board().length,
+    there: (stroke) => board().find((s) => s.id === stroke),
+    whole: true,
+    next: (left) => left.slice(0, batches(left.map((p) => p.what as Stroke))[0]!.length),
+    add: (parts) => takeIn(parts.map((p) => p.what as Stroke)),
+    drop: () => localStorage.removeItem(key),
+  };
 }
+
+const strokesIn = (n: number) => `${n} ${n === 1 ? "stroke" : "strokes"}`;
+export const MOVE_WORDS: MoveWords = {
+  moving: "Moving this file's older board in…",
+  parts: strokesIn,
+  older: {
+    stay: (n) => `${strokesIn(n)} of this file's older board ${n === 1 ? "isn't" : "aren't"} in it yet`,
+    may: (n) => (n ? `${strokesIn(n)} may still be only in this file's older board` : "This file's older board may not all be in it yet"),
+    safe: "The older board keeps them.",
+  },
+  file: "this board",
+  elsewhere: { text: "Part of this file's older board went into another board", detail: "To finish, open that one in this browser." },
+};

@@ -1,5 +1,5 @@
-// "Mail's update wants to reach: api.example.com": a newer build whose appos.network lists hosts the installed one
-// doesn't waits for this answer (updates.ts askHeld). appOS's own dialog (PermissionPrompts' NetworkUpdateDialog).
+// "Mail's update wants to reach: api.example.com": a newer build whose alto.network lists hosts the installed one
+// doesn't waits for this answer (updates.ts askHeld). Alto's own dialog (PermissionPrompts' NetworkUpdateDialog).
 
 import { promptQueue } from "./prompt-queue.ts";
 
@@ -8,7 +8,7 @@ export interface NetworkUpdatePrompt {
   appName: string;
   icon?: string;
   appKey: string;
-  /** Who the app is by, as appOS checked it (publisher.ts authorLine). */
+  /** Who the app is by, as Alto checked it (publisher.ts authorLine). */
   publisher: string;
   /** The installed release and the held one, as App info says them. */
   from: string;

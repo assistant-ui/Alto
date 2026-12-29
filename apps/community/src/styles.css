@@ -1,0 +1,951 @@
+/* The look is the kit's (alto-ui/kit.css, .claude/skills/alto-app/design.md). Below is only Community's own: it has no
+   color of its own, as Inbox has none; people's words and pictures bring theirs. */
+@import "alto-ui/kit.css";
+
+/* The left header: the community's name, a pill with its menu. */
+.community-name {
+  min-width: 0;
+  max-width: 100%;
+  font-weight: 500;
+}
+
+/* The main header holds the bar: the channel and its topic, and Members and Share across from them. */
+.community-bar {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+.channel-pill {
+  max-width: 220px;
+  font-weight: 500;
+}
+/* It gives way before the channel's name does. */
+.bar-side > .pill.topic {
+  flex-shrink: 9999;
+  color: var(--ink-2);
+}
+.hash {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+
+/* The sidebar's rows: unread in ink and 500, the rest in second ink. */
+.channel-row + .channel-row {
+  margin-top: 2px;
+}
+.channel-name {
+  display: inline-flex;
+  gap: 4px;
+  align-items: baseline;
+  color: var(--ink-2);
+}
+.channel-row[data-unread] .channel-name,
+.channel-row .sidebar-item > [aria-current] .channel-name {
+  color: var(--ink);
+}
+.channel-row[data-unread] .channel-name {
+  font-weight: 500;
+}
+.channel-name > small {
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 400;
+}
+.mention-count {
+  color: var(--ink);
+  font-weight: 500;
+}
+/* Where a dragged channel goes: above the row it is over. */
+.channel-row[data-over] {
+  box-shadow: inset 0 2px 0 var(--navy);
+  border-radius: 2px;
+}
+.channel-top:not(:empty) {
+  margin-bottom: 16px;
+}
+.sidebar-empty {
+  margin: 0;
+  padding: 6px 10px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+/* A channel: the ground, its messages in one column 72px from the top that scrolls and fades out under the glass
+   header, and the composer floating at its foot. */
+.stream {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--ground);
+}
+.stream-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 72px 16px 128px;
+  -webkit-mask-image: linear-gradient(transparent 40px, #000 72px);
+  mask-image: linear-gradient(transparent 40px, #000 72px);
+}
+/* Beside the channel, a thread starts right under its own header. */
+:is(.panels-side, .panels-sheet) .stream-scroll {
+  padding-top: 8px;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.stream-column {
+  max-width: 720px;
+  margin: 0 auto;
+}
+.stream-more {
+  height: 1px;
+}
+.stream-empty {
+  margin: 8px 0 0;
+}
+.quiet {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+/* The start of a channel's history. */
+.channel-start {
+  padding: 24px 0 16px;
+}
+.channel-start > h2 {
+  margin: 0;
+  font: 500 14px/20px var(--font);
+}
+.channel-start > p {
+  margin: 4px 0 0;
+  color: var(--ink-2);
+}
+.channel-start > .post-tags {
+  margin-top: 8px;
+}
+:is(.panels-side, .panels-sheet) .channel-start {
+  padding: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.messages {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A message: its author's picture at the side, their name and time over the words. One in a run under the same name
+   keeps only its words, its time showing at the side under the pointer. */
+.message {
+  position: relative;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  column-gap: 12px;
+  margin-top: 16px;
+  padding: 4px 8px;
+  margin-inline: -8px;
+  border-radius: 12px;
+  outline: none;
+  transition: background-color 80ms var(--ease);
+}
+.message.is-run {
+  margin-top: 0;
+  padding-block: 1px;
+}
+.message:is(:hover, :focus-within) {
+  background: color-mix(in srgb, var(--hover) 60%, transparent);
+}
+.message:is(.is-mention, .is-flash) {
+  background: var(--pick);
+}
+.message.is-mention.is-flash {
+  box-shadow: inset 0 0 0 1px var(--navy);
+}
+.mention {
+  font-weight: 500;
+}
+.message-side {
+  grid-column: 1;
+  padding-top: 2px;
+}
+.message-time-short {
+  display: block;
+  padding-top: 2px;
+  color: var(--ink-3);
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  opacity: 0;
+}
+.message:is(:hover, :focus-within) .message-time-short {
+  opacity: 1;
+}
+.message-main {
+  grid-column: 2;
+  min-width: 0;
+}
+.message-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.message-head > b {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.message-head > :is(time, small, .tag) {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.message-text {
+  color: var(--ink);
+  font: 400 14px/20px var(--font);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.message-text .edited {
+  color: var(--ink-3);
+  font-size: 11px;
+}
+.message-gone {
+  margin: 0;
+  color: var(--ink-3);
+  font-style: italic;
+}
+.message.is-sending .message-text {
+  color: var(--ink-3);
+}
+.message.is-failed .message-text {
+  color: var(--ink-2);
+}
+.retry {
+  margin-top: 2px;
+  color: var(--danger-ink);
+  font-size: 12px;
+}
+.retry:is(:hover, :focus-visible) {
+  text-decoration: underline;
+}
+.invite {
+  margin-top: 12px;
+}
+
+/* Under the newest message, while one of the person's own agents is answering. */
+.answering {
+  margin: 0;
+  padding: 12px 0 0 44px;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+/* What a message says, as Markdown: one size, its blocks close together; code in mono on the track. */
+.message-text .prose > * {
+  margin: 0;
+}
+.message-text .prose > * + * {
+  margin-top: 6px;
+}
+.message-text .prose :is(h1, h2, h3, h4, h5, h6) {
+  margin: 0;
+  font: 500 14px/20px var(--font);
+}
+.message-text .prose :is(ul, ol) {
+  padding-inline-start: 20px;
+}
+.message-text .prose ul {
+  list-style: disc;
+}
+.message-text .prose ol {
+  list-style: decimal;
+}
+.message-text .prose a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--ink-3);
+  text-underline-offset: 2px;
+}
+.message-text .prose code {
+  padding: 1px 4px;
+  border-radius: 6px;
+  background: var(--track);
+  font: 400 12px/18px var(--mono);
+}
+.message-text .prose pre {
+  overflow-x: auto;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--track);
+}
+.message-text .prose pre code {
+  padding: 0;
+  background: none;
+}
+.message-text .prose blockquote {
+  margin-inline: 0;
+  padding-inline-start: 10px;
+  box-shadow: inset 2px 0 0 var(--line-2);
+  color: var(--ink-2);
+}
+.message-text .prose img {
+  max-width: 100%;
+  border-radius: 10px;
+}
+
+/* A message's files: its pictures side by side, each in the room its size takes, then the rest as rows. */
+.files {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 6px;
+  margin-top: 4px;
+}
+.pictures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 100%;
+}
+.picture {
+  display: grid;
+  place-items: center;
+  min-width: 28px;
+  max-width: 100%;
+  min-height: 28px;
+  /* BOX.h (files.tsx), for a picture so thin that its least width would make it taller. */
+  max-height: 280px;
+  border-radius: 10px;
+  background: var(--track);
+  color: var(--ink-2);
+  font-size: 12px;
+  overflow: hidden;
+}
+.picture > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  /* A picture as white as the page still has an edge. */
+  outline: 1px solid var(--line);
+  outline-offset: -1px;
+  border-radius: inherit;
+}
+.picture:is(:hover, :focus-visible) > img {
+  opacity: 0.88;
+}
+.picture-large {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: calc(100dvh - 180px);
+  margin: 0 auto;
+  border-radius: 10px;
+  object-fit: contain;
+}
+.file,
+.upload {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 12px;
+}
+.file {
+  width: 280px;
+  max-width: 100%;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  text-align: start;
+}
+.file:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.file > :is(svg, .spin) {
+  flex: none;
+  color: var(--ink-3);
+}
+.file-words {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.file-words > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-words > small {
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.file-words > .retry {
+  margin: 0;
+  line-height: 16px;
+  text-align: start;
+}
+
+/* A reply's quote, over its message: the bend, who it answers and their first words. A press shows that message. */
+.quote {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-bottom: 2px;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 16px;
+  text-align: start;
+}
+.quote > b {
+  flex: none;
+  font-weight: 500;
+}
+.quote > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.quote:is(:hover, :focus-visible) > span:last-child {
+  color: var(--ink);
+}
+.quote-bend {
+  flex: none;
+  width: 22px;
+  height: 8px;
+  margin: 6px 0 0 -26px;
+  border: 2px solid var(--line-2);
+  border-right: 0;
+  border-bottom: 0;
+  border-top-left-radius: 6px;
+}
+
+/* A message's tools, a pill at its top right under the pointer, or once it has the focus (a tap on a phone). */
+.message-tools {
+  position: absolute;
+  top: -14px;
+  right: 8px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 80ms var(--ease);
+}
+.message:is(:hover, :focus-within) > .message-tools,
+.message-tools:has([aria-expanded="true"]) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Editing a message in its place. */
+.edit {
+  display: grid;
+  gap: 4px;
+  margin-top: 2px;
+}
+.edit textarea {
+  min-height: 44px;
+}
+.link {
+  color: var(--ink);
+}
+.link:is(:hover, :focus-visible) {
+  text-decoration: underline;
+}
+
+/* Where the person had read to, and who joined or left: quiet lines across the column. */
+.new-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 16px 0 -8px;
+  color: var(--danger-ink);
+  font-size: 11px;
+  line-height: 16px;
+}
+.new-line::before {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--danger-soft);
+}
+.system-line {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  margin-top: 12px;
+  padding-inline-start: 44px;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 16px;
+}
+.system-line > time {
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The composer: a field that floats over the channel's foot, as tall as what is typed, its Send at its end, and the
+   reply it sends above it. */
+.composer {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  left: 16px;
+  max-width: 720px;
+  margin: 0 auto;
+}
+/* The people to mention, over the composer; in a dialog, under the field. */
+.mention-list {
+  width: 240px;
+  max-width: 100%;
+}
+.composer > .mention-list {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+}
+.composer-field {
+  align-items: flex-end;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line-2), var(--shadow-float);
+}
+.composer-field > textarea {
+  flex: 1;
+  min-height: 44px;
+  max-height: 240px;
+  padding: 12px 14px;
+}
+.composer-field > .send {
+  margin: 0 8px 8px 0;
+}
+.composer-field > .attach {
+  margin: 0 -8px 8px 8px;
+}
+.composer-field[data-dropping] {
+  box-shadow: inset 0 0 0 2px var(--navy), var(--shadow-float);
+}
+/* The files the next message takes, in one row that scrolls. */
+.uploads {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 6px;
+  padding: 2px;
+  overflow-x: auto;
+  list-style: none;
+}
+.upload {
+  flex: none;
+  width: 220px;
+  background: var(--surface);
+  box-shadow: var(--shadow-pill);
+}
+.upload > img {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  object-fit: cover;
+}
+.composer-reply {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 8px 6px;
+  padding: 2px 2px 2px 12px;
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--shadow-pill);
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.composer-reply b {
+  color: var(--ink);
+  font-weight: 500;
+}
+.composer-note {
+  position: absolute;
+  right: 16px;
+  bottom: 24px;
+  left: 16px;
+  max-width: 720px;
+  margin: 0 auto;
+  color: var(--ink-3);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* The right header with a thread open: the way back to the members, its title and its menu. */
+.thread-head {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin-inline-start: -8px;
+}
+.thread-head > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The way into the thread that started from a message. */
+.thread-link {
+  max-width: 100%;
+  margin: 4px 0 2px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.thread-link[data-unread] {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+/* A finger's room around the small things in a message. */
+@media (pointer: coarse) {
+  .thread-link,
+  .quote,
+  .reaction {
+    position: relative;
+  }
+  :is(.thread-link, .quote, .reaction)::after {
+    content: "";
+    position: absolute;
+    inset: -6px 0;
+  }
+  .reaction::after {
+    inset-block: -2px;
+  }
+}
+
+/* A forum: how its posts are sorted and which tags they have, then the posts as rows in a card. */
+.forum-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.forum-sort {
+  width: 88px;
+}
+.forum-bar > .post-tags {
+  flex: 1;
+}
+.forum-bar > .solid-btn {
+  margin-inline-start: auto;
+}
+/* On a phone the tags have a line of their own. */
+@media (max-width: 640px) {
+  .forum-bar > .post-tags {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
+.forum-note {
+  margin-bottom: 12px;
+}
+.posts {
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+}
+.posts > li > button {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 10px;
+  border-radius: 10px;
+  text-align: start;
+}
+.posts > li > button:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.posts > li > button[aria-current] {
+  background: var(--pick);
+}
+.post-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-2);
+  font: 400 14px/20px var(--font);
+}
+.post-title > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.post-title > svg {
+  flex: none;
+}
+.posts [data-unread] .post-title {
+  color: var(--ink);
+  font-weight: 500;
+}
+.post-about {
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.post-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+.tag {
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--track);
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+button.tag {
+  padding: 4px 10px;
+}
+button.tag:is(:hover, :focus-visible) {
+  background: var(--press);
+}
+button.tag[aria-pressed="true"] {
+  background: var(--tint);
+  color: var(--on-tint);
+}
+.tag.is-solved {
+  background: var(--good-soft);
+  color: var(--good-ink);
+}
+
+/* The right panel: who is here, by group. */
+.members {
+  display: grid;
+  gap: 20px;
+  padding: 4px 8px 16px;
+}
+.member-group > h3 {
+  margin: 0 0 4px;
+  padding: 0 8px;
+  color: var(--ink-3);
+  font: 400 12px/16px var(--font);
+}
+.member-group > ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.member {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0 4px 0 8px;
+  border-radius: 12px;
+}
+.member:hover {
+  background: color-mix(in srgb, var(--hover) 70%, transparent);
+}
+.member-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.member-name > small {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+/* Under an agent's name: whose it is, and what it hears. */
+.member.is-agent {
+  padding-block: 4px;
+}
+.is-agent > .member-name > small {
+  display: block;
+  overflow: hidden;
+  line-height: 16px;
+  text-overflow: ellipsis;
+}
+@media (hover: hover) {
+  .member:not(:hover) > :last-child:not(.member-name, :focus-within, :has([aria-expanded="true"])) {
+    opacity: 0;
+  }
+}
+
+/* A dialog's fields, one under another. */
+.form {
+  display: grid;
+  gap: 14px;
+}
+.form .panel-named > small {
+  display: block;
+  margin-top: 4px;
+}
+.field-hash {
+  color: var(--ink-3);
+}
+
+/* Who has the community open now: a dot on their picture. */
+.member-face {
+  position: relative;
+}
+.member-face[data-here]::after {
+  content: "";
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 8px;
+  height: 8px;
+  border: 2px solid var(--ground);
+  border-radius: 50%;
+  background: var(--good-ink);
+  box-sizing: content-box;
+}
+.removed > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 32px;
+}
+.removed > li > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A message's reactions: a pill for each emoji, tinted where the person's is in it. */
+.reactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0 2px;
+}
+.reaction {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--track);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.reaction[aria-pressed="true"] {
+  background: var(--tint);
+  color: var(--on-tint);
+}
+.reaction:not([aria-disabled="true"]):is(:hover, :focus-visible) {
+  background: var(--press);
+}
+.reaction[aria-pressed="true"]:not([aria-disabled="true"]):is(:hover, :focus-visible) {
+  background: var(--tint-2);
+}
+.emoji {
+  display: grid;
+  gap: 8px;
+  width: 256px;
+  padding: 8px;
+}
+.emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  justify-items: center;
+  gap: 2px;
+}
+.emoji-grid > .ib {
+  font-size: 16px;
+}
+
+/* The pinned list, from the bar. */
+.pinned {
+  display: grid;
+  gap: 2px;
+  width: min(320px, calc(100vw - 16px));
+  max-height: min(420px, 70vh);
+  overflow-y: auto;
+  padding: 6px;
+}
+.pinned > h3 {
+  padding: 6px 8px 4px;
+  color: var(--ink-3);
+  font: 400 12px/16px var(--font);
+}
+.pinned > :is(.quiet, .spin) {
+  margin: 4px 8px 8px;
+}
+.pinned > button {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  text-align: start;
+}
+.pinned > button:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.pinned > button > span:last-child {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--ink-2);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.pinned b {
+  font-weight: 500;
+}
+.pinned time {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+/* What somebody who was removed had written: each as they wrote it, with Copy at its end. */
+.unsent {
+  display: grid;
+  gap: 8px;
+  width: min(480px, 100%);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  text-align: start;
+}
+.unsent > li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px;
+  color: var(--ink);
+}
+.unsent p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

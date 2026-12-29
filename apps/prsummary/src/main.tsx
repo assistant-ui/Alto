@@ -1,13 +1,19 @@
 // PR Summaries' page: a PR link in, pr-summary's one-page summary out, drawn with its review blocks. GitHub comes
-// through appOS's GitHub service (src/github.ts), or a pasted token while appOS has none connected; summaries and the
-// token are kept in the person's file on their host (src/store.ts); Claude runs through appOS (src/agent.ts).
+// through Alto's GitHub service (src/github.ts), or a pasted token while Alto has none connected; summaries and the
+// token are kept in the person's file on their host (src/store.ts); Claude runs through Alto (src/agent.ts).
+import { AppName, useAppName } from "alto-ui/app-name";
 import "./styles.css";
-import { appos } from "@assistant-ui/appos";
+import { alto } from "@alto-os/sdk";
+import { isRetryable } from "alto-ui/retry";
+import { confirm } from "alto-ui";
+import { useCanWrite } from "alto-ui/live";
+import { useMoveIn } from "alto-ui/move-in";
+import { MoveNotes } from "alto-ui/move-notes";
 import { ArrowUpRight, GitPullRequest, KeyRound, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { APPOS_TOKEN, isUnavailable, routeGithubThroughAppos } from "./github";
-import { openStore, sameRef, type Saved, type Store } from "./store";
+import { ALTO_TOKEN, isUnavailable, routeGithubThroughAlto } from "./github";
+import { MOVE_WORDS, moveOf, openStore, sameRef, type Saved, type Store } from "./store";
 import { fetchPr, parsePrRef, type PrRef } from "../vendor/src/github";
 import { Markdown } from "../vendor/web/src/markdown";
 
@@ -16,25 +22,19 @@ const TOKEN_URL = "https://github.com/settings/personal-access-tokens/new";
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const label = (r: PrRef) => `${r.owner}/${r.repo}#${r.pr}`;
 
-/** GitHub's errors, said as what to do. `viaAppos`: the call went through appOS's GitHub service. */
-function githubProblem(e: unknown, ref: PrRef, viaAppos: boolean): string {
+/** GitHub's errors, said as what to do. `viaAlto`: the call went through Alto's GitHub service. */
+function githubProblem(e: unknown, ref: PrRef, viaAlto: boolean): string {
   const m = message(e);
-  if (viaAppos && /^GitHub 40[34]/.test(m))
-    return `GitHub didn't show ${label(ref)} to you through appOS. If it's private, install appOS's GitHub App on ${ref.owner} (appOS Settings → GitHub), or check the link.`;
+  if (viaAlto && /^GitHub 40[34]/.test(m))
+    return `GitHub didn't show ${label(ref)} to you through Alto. If it's private, install Alto's GitHub App on ${ref.owner} (Alto Settings → Connections), or check the link.`;
   if (/^GitHub 401/.test(m)) return "GitHub refused the token. Paste a new one under GitHub token.";
   if (/^GitHub 40[34]/.test(m)) return `GitHub didn't show ${label(ref)} to your token. Give the token read access to ${ref.owner}/${ref.repo} (Contents and Pull requests), or check the link.`;
-  return m;
+  if (/^GitHub rate limit/.test(m)) return "GitHub's rate limit was reached. Try again in a few minutes.";
+  const status = /^GitHub (\d{3}) for /.exec(m)?.[1];
+  return status ? `GitHub answered ${status}. Try again.` : m;
 }
 
-routeGithubThroughAppos();
-
-// Links leave the app as new pages: a sandboxed frame's popups can't open sites that send COOP (appos.openExternal).
-document.addEventListener("click", (e) => {
-  const a = (e.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
-  if (!a || !/^https:\/\//.test(a.href)) return;
-  e.preventDefault();
-  void appos.openExternal(a.href).catch(() => window.open(a.href, "_blank", "noopener,noreferrer"));
-});
+routeGithubThroughAlto();
 
 const BUTTON = "h-9 shrink-0 rounded-md bg-foreground px-4 text-[13.5px] font-medium text-background hover:opacity-90 disabled:opacity-40";
 const QUIET = "h-9 shrink-0 rounded-md border border-border px-3 text-[13.5px] font-medium hover:bg-muted";
@@ -68,12 +68,12 @@ function TokenForm({ store, onSaved, onCancel, why }: { store: Store; onSaved: (
       </h2>
       {why && <p className="mt-1.5 text-[13.5px] leading-relaxed">{why}</p>}
       <p className="mt-1.5 text-[13.5px] leading-relaxed text-muted-foreground">
-        PR Summaries reads pull requests through appOS once you connect GitHub in appOS Settings → GitHub. Until then, it can use your own GitHub token: make a{" "}
+        Until you connect GitHub in Alto, use your own GitHub token: a{" "}
         <a href={TOKEN_URL} className="text-brand underline underline-offset-2">
           fine-grained token
         </a>{" "}
-        with read access to Contents and Pull requests on your repos, or paste the output of <code className="font-mono">gh auth token</code>. It is kept sealed in
-        your PR Summaries file, and signed out only until you close the app.
+        with read access to Contents and Pull requests on your repos, or the output of <code className="font-mono">gh auth token</code>. It's kept encrypted in
+        this app's file. Signed out, it's kept only until you close the app.
       </p>
       <div className="mt-4 flex gap-2">
         <input type="password" autoComplete="off" aria-label="Token" placeholder="github_pat_…" value={value} onChange={(e) => setValue(e.target.value)} className={INPUT} />
@@ -91,7 +91,11 @@ function TokenForm({ store, onSaved, onCancel, why }: { store: Store; onSaved: (
   );
 }
 
-function SummaryView({ s, onAgain, busy }: { s: Saved; onAgain: () => void; busy: boolean }) {
+/** A summary the file didn't take: why, and a way to save it again when that may work. */
+type Unsaved = { entry: Saved; replacing?: Saved; why: string; retry: boolean };
+
+/** `onAgain`: none for a viewer, who can't keep a new one. */
+function SummaryView({ s, onAgain, busy, unsaved, onSave }: { s: Saved; onAgain?: () => void; busy: boolean; unsaved?: Unsaved; onSave: () => void }) {
   return (
     <article className="mx-auto mt-8 max-w-3xl overflow-hidden rounded-xl border border-border bg-card" data-summary>
       <header className="border-b border-border px-5 py-4 sm:px-6">
@@ -108,39 +112,74 @@ function SummaryView({ s, onAgain, busy }: { s: Saved; onAgain: () => void; busy
         <p className="mt-1 text-[15px] leading-snug font-medium">{s.title}</p>
       </header>
       <div className="px-5 py-5 sm:px-6">
-        <Markdown text={s.markdown} />
+        <Markdown key={s.key} text={s.markdown} />
       </div>
       <footer className="flex items-center gap-3 border-t border-border px-5 py-3 text-[12.5px] text-muted-foreground sm:px-6">
-        <span>Written {new Date(s.at).toLocaleString()}</span>
-        <button type="button" onClick={onAgain} disabled={busy} className="ml-auto hover:text-foreground disabled:opacity-40">
-          Summarize again
-        </button>
+        {unsaved ? (
+          <span className="text-rose-600 dark:text-rose-400">
+            Not saved: {unsaved.why.replace(/\.$/, "")}.{" "}
+            {unsaved.retry && (
+              <button type="button" onClick={onSave} className="underline underline-offset-2 hover:text-foreground">
+                Save again
+              </button>
+            )}
+          </span>
+        ) : (
+          <span>Written {new Date(s.at).toLocaleString()}</span>
+        )}
+        {onAgain && (
+          <button type="button" onClick={onAgain} disabled={busy} className="ml-auto hover:text-foreground disabled:opacity-40">
+            Summarize again
+          </button>
+        )}
       </footer>
     </article>
   );
 }
 
 function App({ store }: { store: Store }) {
-  // A pasted token, the fallback; used only while appOS has no GitHub for this app (`needToken` says why).
+  // Whether this person may keep and remove summaries: on a host, as their role says while the page is open.
+  const canWrite = useCanWrite(store.worker);
+  // A pasted token, the fallback; used only while Alto has no GitHub for this app (`needToken` says why).
   const [token, setToken] = useState("");
   const [needToken, setNeedToken] = useState<string>();
   const [editingToken, setEditingToken] = useState(false);
   const [saved, setSaved] = useState<Saved[]>([]);
+  const [read, setRead] = useState(false);
+  // What this browser kept from before the file moved to a host goes into it, into the person's own file only.
+  const { worker } = store;
+  const moved = useMoveIn(read && !!worker?.roles.includes("owner"), () => [moveOf(store, worker!, saved, setSaved)], MOVE_WORDS);
   const [input, setInput] = useState("");
   const [shown, setShown] = useState<string>();
   const [log, setLog] = useState<string[]>([]);
   const [busy, setBusy] = useState<string>();
   const [problem, setProblem] = useState<string>();
+  const [unsaved, setUnsaved] = useState<Unsaved>();
   const abort = useRef<AbortController>(undefined);
 
   useEffect(() => {
-    void store.summaries().then(setSaved, (e: unknown) => setProblem(`Couldn't read your summaries: ${message(e)}`));
+    void store.summaries().then((list) => (setSaved(list), setRead(true)), (e: unknown) => setProblem(`Couldn't read your summaries: ${message(e)}`));
     void store.token().then(setToken, () => {});
     return store.watch(setSaved);
   }, [store]);
+  const name = useAppName();
   useEffect(() => {
-    void appos.setTitle(saved.find((s) => s.key === shown)?.ref ?? "PR Summaries").catch(() => {});
-  }, [shown, saved]);
+    const title = saved.find((s) => s.key === shown)?.ref ?? name;
+    if (title) void alto.setTitle(title).catch(() => {});
+  }, [shown, saved, name]);
+
+  // A summary the file refused or never got is still shown, so the run isn't lost; one that may save later can be sent again.
+  async function save(entry: Saved, replacing?: Saved) {
+    try {
+      const list = await store.put(entry, replacing);
+      setUnsaved(undefined);
+      setSaved(list);
+      setShown(list.find((p) => sameRef(p.ref, entry.ref))?.key);
+    } catch (e) {
+      setUnsaved({ entry, replacing, why: message(e), retry: isRetryable(e) });
+      setShown(entry.key);
+    }
+  }
 
   async function run(ref: PrRef, again = false) {
     const name = label(ref);
@@ -158,20 +197,20 @@ function App({ store }: { store: Store }) {
     setLog([]);
     const { signal } = controller;
     const log = (line: string) => setLog((prev) => [...prev, line]);
-    // appOS's GitHub first; a pasted token only when appOS has none to offer (it then shows Connect GitHub itself).
-    let viaAppos = !needToken || !token;
+    // Alto's GitHub first; a pasted token only when Alto has none to offer (it then shows Connect GitHub itself).
+    let viaAlto = !needToken || !token;
     const read = async () => {
       try {
-        return await fetchPr(ref, viaAppos ? APPOS_TOKEN : token, signal);
+        return await fetchPr(ref, viaAlto ? ALTO_TOKEN : token, signal);
       } catch (e) {
         signal.throwIfAborted();
-        if (!viaAppos || !isUnavailable(e)) throw e;
-        viaAppos = false;
+        if (!viaAlto || !isUnavailable(e)) throw e;
+        viaAlto = false;
         if (!token) {
-          setNeedToken("appOS has no GitHub connected for PR Summaries. Connect it in appOS Settings → GitHub, then summarize again.");
+          setNeedToken("Alto has no GitHub connected for this app. Connect it in Alto Settings → Connections, then summarize again.");
           return;
         }
-        setNeedToken("appOS has no GitHub connected for PR Summaries, so it uses your pasted token.");
+        setNeedToken("Alto has no GitHub connected for this app, so it uses your pasted token.");
         return fetchPr(ref, token, signal);
       }
     };
@@ -180,7 +219,7 @@ function App({ store }: { store: Store }) {
       log(`Reading ${name} from GitHub…`);
       const shell = import("just-bash");
       // A missing interpreter would turn every command into another failed tool result for the model.
-      void shell.catch(() => controller.abort(new Error("Couldn't load the PR shell. Reconnect and try again.")));
+      void shell.catch(() => controller.abort(new Error("Couldn't finish loading. Check your connection and try again.")));
       const [pr, { runAgent }] = await Promise.all([read(), import("./agent")]);
       signal.throwIfAborted();
       if (!pr) return;
@@ -191,11 +230,9 @@ function App({ store }: { store: Store }) {
       const entry: Saved = { key: `${name}@${pr.meta.headSha}`, ref: name, ...pr.meta, markdown, at: Date.now(), read: pr.read };
       // A summary of this PR from a read that started later (another window's) is newer than this one: it stays. The
       // one there before this run began never is, whatever the clock said then (store.put).
-      const list = await store.put(entry, existing);
-      setSaved(list);
-      setShown(list.find((p) => sameRef(p.ref, name))?.key);
+      await save(entry, existing);
     } catch (e) {
-      if (!signal.aborted) setProblem(githubProblem(e, ref, viaAppos));
+      if (!signal.aborted) setProblem(githubProblem(e, ref, viaAlto));
       else if (signal.reason?.name !== "AbortError") setProblem(message(signal.reason));
     } finally {
       controller.abort();
@@ -215,10 +252,10 @@ function App({ store }: { store: Store }) {
     void run(ref);
   }
 
-  const current = saved.find((s) => s.key === shown);
+  const current = unsaved && unsaved.entry.key === shown ? unsaved.entry : saved.find((s) => s.key === shown);
 
   let body: ReactNode;
-  // The token form only when appOS has no GitHub for this app and no token is pasted yet, or to change the token.
+  // The token form only when Alto has no GitHub for this app and no token is pasted yet, or to change the token.
   if ((needToken && !token) || editingToken)
     body = (
       <TokenForm
@@ -234,12 +271,16 @@ function App({ store }: { store: Store }) {
   else
     body = (
       <>
-        <form onSubmit={submit} className="mx-auto flex max-w-3xl gap-2" aria-label="Summarize a pull request">
-          <input aria-label="Pull request" placeholder="https://github.com/owner/repo/pull/123" value={input} onChange={(e) => setInput(e.target.value)} className={INPUT} />
-          <button type="submit" disabled={!!busy || !input.trim()} className={BUTTON}>
-            Summarize
-          </button>
-        </form>
+        {canWrite ? (
+          <form onSubmit={submit} className="mx-auto flex max-w-3xl gap-2" aria-label="Summarize a pull request">
+            <input aria-label="Pull request" placeholder="https://github.com/owner/repo/pull/123" value={input} onChange={(e) => setInput(e.target.value)} className={INPUT} />
+            <button type="submit" disabled={!!busy || !input.trim()} className={BUTTON}>
+              Summarize
+            </button>
+          </form>
+        ) : (
+          <p className="mx-auto max-w-3xl text-[13.5px] text-muted-foreground">View only</p>
+        )}
         {problem && <p className="mx-auto mt-4 max-w-3xl rounded-md border border-rose-500/20 bg-rose-500/5 px-3 py-2 text-[13px] text-rose-700 dark:text-rose-300">{problem}</p>}
         {busy && (
           <section className="mx-auto mt-6 max-w-3xl rounded-lg border border-border bg-card px-4 py-3" aria-label="Progress">
@@ -255,7 +296,15 @@ function App({ store }: { store: Store }) {
             <pre className="mt-2 max-h-48 overflow-auto font-mono text-[12px] leading-relaxed text-muted-foreground">{log.slice(-12).join("\n")}</pre>
           </section>
         )}
-        {current && <SummaryView s={current} busy={!!busy} onAgain={() => void run(parsePrRef(current.ref), true)} />}
+        {current && (
+          <SummaryView
+            s={current}
+            busy={!!busy}
+            onAgain={canWrite ? () => void run(parsePrRef(current.ref), true) : undefined}
+            unsaved={current === unsaved?.entry ? unsaved : undefined}
+            onSave={() => unsaved && void save(unsaved.entry, unsaved.replacing)}
+          />
+        )}
         {!busy && !current && saved.length > 0 && (
           <section className="mx-auto mt-8 max-w-3xl" aria-label="Summaries">
             <h2 className="mb-2 text-[12.5px] font-medium text-muted-foreground">Summaries</h2>
@@ -266,9 +315,19 @@ function App({ store }: { store: Store }) {
                     <span className="block truncate text-[13.5px] font-medium">{s.markdown.match(/^# (.+)$/m)?.[1] ?? s.title}</span>
                     <span className="block truncate font-mono text-[12px] text-muted-foreground">{s.ref}</span>
                   </button>
-                  <button type="button" aria-label={`Remove ${s.ref}`} onClick={() => void store.remove(s.key).then(setSaved, (e: unknown) => setProblem(message(e)))} className="text-muted-foreground hover:text-foreground">
-                    <Trash2 className="size-3.5" />
-                  </button>
+                  {canWrite && (
+                    <button
+                      type="button"
+                      aria-label={`Remove ${s.ref}`}
+                      onClick={async () =>
+                        (await confirm({ title: `Remove the summary of ${s.ref}?`, text: "A new one means summarizing it again.", action: "Remove" })) &&
+                        void store.remove(s.key).then(setSaved, (e: unknown) => setProblem(message(e)))
+                      }
+                      className="-mr-2 grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      <Trash2 className="size-4" />
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
@@ -276,8 +335,9 @@ function App({ store }: { store: Store }) {
         )}
         {!busy && !current && saved.length === 0 && (
           <p className="mx-auto mt-6 max-w-3xl text-[13.5px] leading-relaxed text-muted-foreground">
-            Paste a pull request. Claude reads it (the diff, the files after it and linked issues) and writes one page: what changed, how, and the API
-            changes. It runs on your Anthropic key from appOS Settings → AI & voice.
+            {canWrite
+              ? "Paste a pull request. Claude reads it (the diff, the files after it and linked issues) and writes one page: what changed, how, and the API changes. It runs on your Anthropic key from Alto Settings → AI & voice."
+              : "No summaries yet."}
           </p>
         )}
       </>
@@ -285,11 +345,12 @@ function App({ store }: { store: Store }) {
 
   return (
     <div className="min-h-dvh">
+      <MoveNotes moved={moved} />
       <header className="sticky top-0 z-10 border-b border-border bg-background/80 backdrop-blur">
         <div className="mx-auto flex h-12 max-w-3xl items-center gap-3 px-4">
           <button type="button" onClick={() => setShown(undefined)} className="flex items-center gap-2 text-[14px] font-semibold tracking-tight">
             <GitPullRequest className="size-4" aria-hidden />
-            PR Summaries
+            <AppName />
           </button>
           {needToken && token && !editingToken && (
             <button type="button" onClick={() => setEditingToken(true)} className="ml-auto flex items-center gap-1.5 text-[12.5px] text-muted-foreground hover:text-foreground">

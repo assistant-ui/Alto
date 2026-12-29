@@ -54,9 +54,33 @@
         flex: 1;
         border: 0;
       }
+      /* Until the workbench is in the page (hidden by the :has() rule below), or why it didn't start (src/main.ts). */
+      #loading {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        box-sizing: border-box;
+        height: 100%;
+        margin: 0;
+        padding: 0 16px;
+        text-align: center;
+        font: 13px system-ui, sans-serif;
+        color: GrayText;
+      }
+      #loading button {
+        font: inherit;
+        padding: 4px 12px;
+      }
+      /* The workbench is in the page (create() puts it there seconds after it starts). */
+      body:has(> .monaco-workbench) > #loading {
+        display: none;
+      }
     </style>
   </head>
   <body>
+    <p id="loading" role="status">Loading Code…</p>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

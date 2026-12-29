@@ -1,7 +1,7 @@
-// The Google OAuth clients apps sign in with (appOS host-owned sign-in), each the page's (liveWorker.oauth(client)) and
-// the backend's (env.appos.oauth(client).token()) alike. No id or secret here: clientId and clientSecret name the
+// The Google OAuth clients apps sign in with (Alto host-owned sign-in), each the page's (liveWorker.oauth(client)) and
+// the backend's (env.alto.oauth(client).token()) alike. No id or secret here: clientId and clientSecret name the
 // config values that hold them (the publisher's secrets, else the client the file's owner gives the host).
-import type { OAuthClient } from "@assistant-ui/appos";
+import type { OAuthClient } from "@alto-os/sdk";
 
 const GOOGLE = {
   authorize: "https://accounts.google.com/o/oauth2/v2/auth",

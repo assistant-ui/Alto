@@ -1,0 +1,105 @@
+import { randomId } from "../../b64";
+import { GUEST_COST } from "./guest-id";
+import { GUEST_SPARE_ROWS } from "../../runtime";
+
+/** What a guest's draft cost on a day (UTC), and has left of what it was given (GUEST_COST). "reading": nobody writes to it now; "closed": nor reads it. */
+export interface GuestAccount {
+  day: number;
+  state: "open" | "reading" | "closed";
+  spent: number;
+  left: number;
+  /** `spent` as it was last given more. */
+  asked: number;
+  /** The rows it ever changed: no fewer than there are things on its board. */
+  items: number;
+  /** The rows of the day as Cloudflare bills them, to hold against its own numbers (guest-rest). */
+  rows?: number;
+  /** One command needed more than that: what it holds for the next, today. */
+  more?: number;
+  /** How often its facet ended today with a page connected and nobody said why. */
+  lost?: number;
+  /** How often today it ended with its runner's isolate, and no deploy says why. */
+  restarted?: number;
+  /** When it was last told there is nothing more for it: what reading it may cost is counted since the first time. */
+  no?: number;
+  /** Until when its time awake is paid for (epoch ms). */
+  paid?: number;
+  /** The facet that is counted, and what it had counted when last heard. None: the runner ended the last one itself. */
+  facet?: GuestFacet;
+}
+/** All of it is kept: the runner sleeps while a page is open, and forgets what it only remembered. */
+interface GuestFacet {
+  nth: number;
+  at: number;
+  writes: number;
+  heard: number;
+  billed: number;
+  /** The sockets pages have open on it, as it says (runtime.ts #tellOpen). */
+  sockets: number;
+  /** A call into it failed as if it had ended itself ("cut"), or with another error: it may have gone with it. */
+  gone?: "cut" | "failed";
+  /** The runner's isolate then: another one means a deploy or Cloudflare ended them both. */
+  isolate: string;
+  /** The cloud's version then, by Cloudflare's own id: another one means a deploy did. */
+  version?: string;
+}
+/** This isolate's name, given at its first use: none can be made as a Worker starts. */
+let isolateName: string | undefined;
+const isolate = () => (isolateName ??= randomId(6));
+
+/** The rows pages write as they come to read a draft (one each, once a day), and a viewer's refused commands. */
+export const GUEST_READING_ROWS = 500;
+/** With what is left to spare past every limit (runtime.ts). */
+export const GUEST_READ_MOST = GUEST_READING_ROWS + GUEST_SPARE_ROWS;
+/** A facet found gone sooner than this after its start didn't go for being idle: Cloudflare ends those after some 15 s. */
+const GUEST_YOUNG_MS = 10_000;
+
+const guestNeed = (a: GuestAccount) => Math.max(GUEST_COST.command, Math.min(a.items, GUEST_COST.items) * GUEST_COST.perItem + 100, a.more ?? 0);
+export function guestBudget(a: GuestAccount) {
+  const need = guestNeed(a);
+  const least = Math.max(0, need - a.left) + GUEST_COST.batch;
+  const mine = GUEST_COST.draft - a.spent - Math.max(0, a.left);
+  return { need, hold: need + GUEST_COST.hold, least, mine, over: mine < least };
+}
+
+export function guestRequest(a: GuestAccount, start: number, extra: number) {
+  const { hold, least, mine, over } = guestBudget(a);
+  const want = Math.ceil(Math.max(GUEST_COST.batch, hold - a.left + extra + Math.min(20_000, 2 * (a.spent - a.asked)) + GUEST_COST.batch));
+  return { want: start + Math.min(want, mine), least: over ? Infinity : start + least };
+}
+
+/** Total rows allowed since the facet started, and how many must remain to begin a command. */
+export function guestRows(a: GuestAccount | undefined): [number, number] {
+  const billed = a?.facet?.billed ?? 0;
+  if (!a || a.state !== "open") return [billed + (a?.state === "reading" ? GUEST_READING_ROWS : 0), 1];
+  return [billed + Math.max(0, Math.floor(a.left / GUEST_COST.row) - GUEST_SPARE_ROWS), Math.ceil(guestNeed(a) / GUEST_COST.row)];
+}
+
+export function guestFacet(nth: number, version: string | undefined): GuestFacet {
+  return { nth, at: Date.now(), writes: 0, heard: 0, billed: 0, sockets: 0, isolate: isolate(), ...(version ? { version } : {}) };
+}
+
+/** Before a new build's code arrives, only a previous facet lost in this isolate could have written. */
+export function guestUnheard(was: GuestFacet | undefined): boolean {
+  return !!was && (!!was.gone || was.sockets > 0) && was.isolate === isolate();
+}
+
+type Exit = { kind: "large"; rows?: number } | { kind: "restarted"; deploy: boolean } | { kind: "unreported" };
+
+/**
+ * `version`: the cloud's now. What is known comes first: a facet that ended itself did it for a command that needed more,
+ * whatever restarted since. A deploy ends every draft's facet, which is nobody's doing, however many a day has: free.
+ */
+export function guestExit(a: GuestAccount, was: GuestFacet | undefined, overran: number | undefined, version: string | undefined): Exit | undefined {
+  if (overran !== undefined) return { kind: "large", rows: Math.max(0, overran - (was?.billed ?? 0)) };
+  if (!was) return;
+  if (was.gone === "cut") return { kind: "large" };
+  const restarted = was.isolate !== isolate();
+  if (restarted) {
+    if (version && was.version && was.version !== version) return { kind: "restarted", deploy: true };
+    a.restarted = (a.restarted ?? 0) + 1;
+    if (a.restarted <= GUEST_COST.losses) return { kind: "restarted", deploy: false };
+  }
+  if (Date.now() - was.at < GUEST_YOUNG_MS) return { kind: "large" };
+  if (restarted || guestUnheard(was)) return { kind: "unreported" };
+}

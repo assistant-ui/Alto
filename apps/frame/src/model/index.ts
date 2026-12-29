@@ -12,4 +12,4 @@ export * from "./text";
 export * from "./transact";
 export * from "./tree";
 export * from "./types";
-export * from "./viewport";
+export * from "../../../shared/viewport";

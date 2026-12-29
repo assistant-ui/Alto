@@ -1,0 +1,16 @@
+/*
+ * ShimmerText (shimmer-text.tsx): tw-shimmer's text shimmer, our own Tailwind plugin, put in one class as CSS, so an app
+ * with no utilities of its own has it too.
+ */
+@import "tw-shimmer";
+
+.shimmer-text {
+  @apply shimmer;
+  display: inline-block;
+  color: var(--kit-ink-2);
+  /* The band is ink, not white, which would wipe the letters off a light page as it passes. */
+  --shimmer-color: var(--kit-ink);
+  /* As narrow as one short word ("Writing"), so the light passes through it; a wider band lights it whole. */
+  --shimmer-spread: 48px;
+  --shimmer-angle: 0deg;
+}

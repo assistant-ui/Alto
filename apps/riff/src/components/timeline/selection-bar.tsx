@@ -1,5 +1,5 @@
 import { Check, Copy, ImageDown, X } from "lucide-react";
-import { Button } from "appos-ui";
+import { Button } from "alto-ui";
 
 /** Shown in the header while points are selected: copy them as Markdown (also Ctrl/Cmd+C), export them as an image, or clear the selection. */
 export function SelectionBar({
@@ -23,7 +23,7 @@ export function SelectionBar({
       {/* A phone's header has room for just the count. */}
       <span
         className="text-sm font-medium whitespace-nowrap tabular-nums"
-        title="⌘-click or ⌘-drag to add or take away points; ⌥-click a point for its whole subject, ⌥-drag to keep to one lane"
+        title="⌘/Ctrl-click or ⌘/Ctrl-drag to add or take away points; ⌥/Alt-click a point for its whole subject, ⌥/Alt-drag to keep to one lane"
       >
         {count}
         <span className="max-sm:sr-only"> point{count === 1 ? "" : "s"} selected</span>

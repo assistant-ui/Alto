@@ -1,6 +1,6 @@
-// appOS's AI as the workbench's language model (../language-model.ts): from this page, or for the runner's
-// Extension Development Host from the page around it (appos-bridge.ts).
-import { bridgeCall } from "../appos-bridge";
+// Alto's AI as the workbench's language model (../language-model.ts): from this page, or for the runner's
+// Extension Development Host from the page around it (alto-bridge.ts).
+import { bridgeCall } from "../alto-bridge";
 import { languageModelProvider, shellCall } from "../language-model";
 import type { OptionModule } from "../options";
 

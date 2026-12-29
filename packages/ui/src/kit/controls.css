@@ -1,0 +1,190 @@
+/*
+ * The kit's bars and what they hold: pills, icon buttons with their tooltips, and Segments. In the kit's tokens that
+ * Alto's shell has too (shared.css --kit-*), so the shell draws the same without the rest of kit.css.
+ */
+/* Pills: what the bars are made of. A 32px pill holds 28px round buttons, 2px apart. */
+.pill {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  height: 32px;
+  padding: 0 2px;
+  border-radius: 999px;
+  background: var(--kit-surface);
+  box-shadow: var(--kit-shadow-pill);
+}
+button.pill:is(:hover, :focus-visible, [data-open]),
+button.agent-dots.is-pill:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  background: light-dark(#f3f3f3, #333333);
+}
+button.pill[aria-disabled="true"] {
+  background: var(--kit-surface);
+  color: var(--kit-ink-4);
+}
+.pill-line {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  margin: 0 1px;
+  background: var(--kit-line);
+}
+.ib {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  color: inherit;
+  transition: background-color 80ms ease-out;
+}
+.ib:is(:hover, :focus-visible, [data-open]) {
+  background: var(--kit-hover);
+}
+.ib:active {
+  background: var(--kit-press);
+}
+.ib[aria-pressed="true"],
+.ib.is-on {
+  background: var(--kit-tint);
+  color: var(--kit-on-tint);
+}
+.ib:is([aria-pressed="true"], .is-on):is(:hover, :focus-visible) {
+  background: var(--kit-tint-2);
+}
+/* A dot over its corner, with the icon cut away around it. */
+.ib.is-fresh {
+  position: relative;
+}
+.ib.is-fresh::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.ib.is-fresh > svg {
+  mask: radial-gradient(circle at 15px 1px, transparent 5.5px, #000 6px);
+}
+.ib:disabled,
+.ib[aria-disabled="true"] {
+  background: none;
+  color: var(--kit-ink-4);
+}
+/* The keyboard goes to a disabled one too, for its tooltip. */
+:is(.ib, .pill)[aria-disabled="true"]:focus-visible {
+  background: var(--kit-hover);
+}
+/* What an icon button does, in the browser's top layer. */
+.tip {
+  margin: 0;
+  border: 0;
+  text-align: start;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+  transform-origin: var(--transform-origin);
+  transition: opacity 150ms ease-out, scale 150ms var(--kit-ease);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 280px;
+  min-height: 24px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #171717;
+  color: #ffffff;
+  font: 400 12px/18px var(--font, var(--font-sans));
+  letter-spacing: -0.15px;
+  box-shadow: inset 0 0 0 1px #ffffff0d, 0 8px 18px #0f172a30;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.tip:is([data-starting-style], [data-ending-style]) {
+  opacity: 0;
+  scale: 0.97;
+}
+.tip[data-ending-style] {
+  transition-duration: 80ms;
+}
+.tip[data-instant] {
+  transition: none;
+}
+/* Its shortcut, in a pill at its end. */
+.tip:has(> .tip-keys) {
+  gap: 7px;
+  padding-right: 4px;
+}
+.tip-keys {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #ffffff29;
+  line-height: 17px;
+}
+/* A round track, its parts all as wide as the widest, and a thumb under the picked one that slides to the next. */
+.seg {
+  --thumb: light-dark(#ffffff, #3a3a3a);
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  width: 100%;
+  height: 32px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--kit-track);
+}
+.seg-thumb {
+  position: absolute;
+  z-index: -1;
+  top: var(--segmented-control-indicator-top);
+  left: var(--segmented-control-indicator-left);
+  width: var(--segmented-control-indicator-width);
+  height: var(--segmented-control-indicator-height);
+  border-radius: 999px;
+  background: var(--thumb);
+  transition: left 200ms var(--kit-ease), width 200ms var(--kit-ease);
+}
+.seg-thumb[data-activation-direction="none"] {
+  transition: none;
+}
+.seg > button {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  border-radius: 999px;
+  color: var(--kit-ink-2);
+  font-weight: 400;
+  white-space: nowrap;
+  transition: color 80ms var(--kit-ease), background-color 80ms var(--kit-ease);
+}
+.seg.is-words > button {
+  padding: 0 12px;
+}
+.seg > button[aria-checked="true"] {
+  color: var(--kit-ink);
+  font-weight: 500;
+}
+.seg > button:focus-visible,
+.seg > button:hover:not([aria-checked="true"]) {
+  background: var(--kit-press);
+}
+/* A pill with words in it. A long name is cut short before it meets what is across from it. */
+.pill.is-words {
+  gap: 8px;
+  min-width: 0;
+  padding: 0 14px 0 12px;
+  white-space: nowrap;
+}
+.is-words > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pill.is-words > svg {
+  flex: none;
+}

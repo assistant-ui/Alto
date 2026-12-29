@@ -1,0 +1,36 @@
+.cover {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  overflow: hidden;
+}
+.cover > * {
+  grid-area: 1 / 1;
+}
+.cover > .critter,
+.cover > svg {
+  z-index: 1;
+  transform-origin: 50% 88%;
+}
+.cover[data-beat] > svg {
+  animation: cover-nod calc(var(--beat) * 2) ease-in-out infinite;
+}
+@keyframes cover-nod {
+  0%,
+  50%,
+  100% {
+    transform: scale(1.06, 0.92);
+  }
+  25% {
+    transform: translateY(-4%) rotate(-5deg) scale(0.98, 1.04);
+  }
+  75% {
+    transform: translateY(-4%) rotate(5deg) scale(0.98, 1.04);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cover > svg {
+    animation: none !important;
+  }
+}

@@ -1,0 +1,42 @@
+/* The icon picker (icon-picker.tsx): its two tabs, the place its two grids share, and a glyph's cell. The grids and
+   their cells are .icons, and the foot .pick-foot, both in styles.css. */
+
+/* The tabs: the kit's track, across the popover and 8px from its edges as the grid under it is, in the sizes of the
+   sandbox's tabs (styles.css). */
+.icon-tabs {
+  padding: 8px 8px 0;
+}
+.icon-tabs > .seg {
+  height: 28px;
+}
+
+/* The grid whose tab is closed takes no room: the popover is as high as the rows that show, with nothing empty under
+   the shorter of the two. */
+.icon-kinds > .icons[inert] {
+  display: none;
+}
+
+/* A glyph's cell: the drawing in its middle, in the second ink, and in the first under the pointer or the keyboard and
+   when it is the page's. */
+.icons.icon-glyphs > button {
+  display: grid;
+  place-items: center;
+  color: var(--ink-2);
+  transition:
+    background-color 80ms ease-out,
+    color 80ms ease-out;
+}
+.icons.icon-glyphs > button:is(:hover, :focus-visible, [aria-pressed="true"]) {
+  color: var(--ink);
+}
+/* Under the pointer or the keyboard a glyph's lighter lines are blue and whole, as Assistant UI's glyphs are; one with
+   none has a part marked to take it (glyphs.tsx). */
+.icons.icon-glyphs svg :is([opacity], [data-accent]) {
+  transition:
+    stroke 120ms ease-out,
+    opacity 120ms ease-out;
+}
+.icons.icon-glyphs > button:is(:hover, :focus-visible) svg :is([opacity], [data-accent]) {
+  stroke: var(--blue);
+  opacity: 1;
+}

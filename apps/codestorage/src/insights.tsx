@@ -1,12 +1,13 @@
 // What a repository's history adds up to, drawn: commits over time as
 // columns, the languages as one bar split into parts, and the people who
 // made it. Every number a mark shows is also in text or a table.
-import { cn } from "appos-ui";
+import { cn } from "alto-ui";
 import { useRef, useState } from "react";
-import { formatSize } from "./content";
-import type { Activity, Contributor, LanguageBytes } from "./git";
-import { languageColor } from "./languages";
-import { Avatar, plural, When } from "./ui";
+import { showMarks } from "alto-ui/hidden-marks";
+import { formatSize } from "../shared/content";
+import type { Activity, Contributor, LanguageBytes } from "../shared/git";
+import { languageColor } from "../shared/languages";
+import { Avatar, plural, When, whoOf } from "./ui";
 
 const DAY = 86_400_000;
 const NOTE = "text-meta text-muted-foreground";
@@ -65,9 +66,13 @@ type Unit = "day" | "week" | "month" | "year";
 
 const fmt = (ms: number, o: Intl.DateTimeFormatOptions) => new Date(ms).toLocaleDateString("en", { timeZone: "UTC", ...o });
 
+/** How far back the columns begin: a commit's author may have written any date, and one thousands of years ago would make as many columns. */
+const FARTHEST = 100 * 365;
+
 /** Commits per day, week, month or year, whichever gives a readable number of columns from the first commit to now. */
-function bucketize(days: [number, number][]): { unit: Unit; buckets: Bucket[] } {
+function bucketize(all: [number, number][]): { unit: Unit; buckets: Bucket[]; cut: boolean } {
   const today = Math.floor(Date.now() / DAY);
+  const days = all.filter(([d]) => d >= today - FARTHEST);
   const first = Math.min(days[0]?.[0] ?? today, today);
   const span = today - first + 1;
   const unit: Unit = span <= 31 ? "day" : span <= 7 * 53 ? "week" : span <= 31 * 120 ? "month" : "year";
@@ -101,7 +106,7 @@ function bucketize(days: [number, number][]): { unit: Unit; buckets: Bucket[] } 
     const short = unit === "year" ? fmt(ms, { year: "numeric" }) : unit === "month" ? fmt(ms, { month: "short", year: "2-digit" }) : fmt(ms, { month: "short", day: "numeric" });
     buckets.push({ start: ms, commits: counts.get(k) ?? 0, short, long });
   }
-  return { unit, buckets };
+  return { unit, buckets, cut: days.length < all.length };
 }
 
 /** Clean ticks from 0 past `max`: steps of 1, 2 or 5 times a power of ten. */
@@ -117,7 +122,7 @@ function ticks(max: number): number[] {
 
 /** Columns of commits per period, with a tooltip on each and a table under it. */
 export function CommitsChart({ activity }: { activity: Activity }) {
-  const { unit, buckets } = bucketize(activity.days);
+  const { unit, buckets, cut } = bucketize(activity.days);
   const max = Math.max(0, ...buckets.map((b) => b.commits));
   const ts = ticks(max);
   const top = ts[ts.length - 1]!;
@@ -135,7 +140,7 @@ export function CommitsChart({ activity }: { activity: Activity }) {
   const shown = tip && buckets[tip.i];
   return (
     <div>
-      <p className={cn(NOTE, "mb-3")}>{`Commits per ${unit}, from the first commit to now`}</p>
+      <p className={cn(NOTE, "mb-3")}>{`Commits per ${unit}, ${cut ? "in the last 100 years" : "from the first commit to now"}`}</p>
       <div ref={chart} role="group" aria-label={`Commits per ${unit}`} className="relative">
         <div className="relative ml-8 h-44">
           <div aria-hidden className="absolute inset-0">
@@ -214,8 +219,8 @@ export function ContributorsList({ people, total, limit = Infinity, detailed = f
           {detailed && <span className="w-7 text-meta text-muted-foreground tabular-nums">{`#${i + 1}`}</span>}
           <Avatar name={p.name} email={p.email} size={detailed ? 32 : 24} />
           <span className="grid min-w-0 flex-1">
-            <span className="truncate font-medium">{p.name}</span>
-            {detailed && <span className="truncate text-meta text-muted-foreground">{p.email}</span>}
+            <span className="truncate font-medium">{whoOf(p)}</span>
+            {detailed && <span className="truncate text-meta text-muted-foreground">{showMarks(p.email)}</span>}
           </span>
           {detailed && (
             <span aria-hidden className="h-1.5 w-28 overflow-hidden rounded-full bg-foreground/[0.06] max-sm:hidden">

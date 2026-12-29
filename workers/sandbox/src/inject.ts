@@ -2,37 +2,42 @@ import { COMPANION_PATH, FRAME_TOKEN_KEY, RESERVED_PREFIX } from "./config.ts";
 import { checkAppPath, type appPath } from "./app-path.ts";
 import { watchSlowSpots } from "./slow-spots.ts";
 import { watchPageReports } from "./page-reports.ts";
+import { watchUse } from "./in-use.ts";
+import { watchBlank } from "./blank.ts";
+import { downloadsScript } from "./downloads.ts";
+import { atLinkClick } from "./link-click.ts";
+import type { EmptyMessage } from "../../dashboard/src/lib/empty-reason.ts";
 
 // A small script the service worker puts at the top of every HTML document
-// it serves. It forwards the app's console output and errors to the appOS
+// it serves. It forwards the app's console output and errors to the Alto
 // parent (for the log panel and get_app_logs) and the errors as reports for
-// the shell to file (appos:error-report), reports the current path,
+// the shell to file (alto:error-report), reports the current path,
 // so a dev reload can come back to the same page, moves the page to a
-// route the shell names (appos:navigate), and says when the page first paints content
-// (appos:painted). Light or dark isn't its: the frame's CSS
+// route the shell names (alto:navigate), and says when the page first paints content
+// (alto:painted), and what the page still holds when the shell has a newer build for it (alto:use, in-use.ts). Light or dark isn't its: the frame's CSS
 // color-scheme is the page's prefers-color-scheme (workers/dashboard/src/lib/color-scheme.ts).
 // A second one hands the app's companion origin its bundle
 // (companionResponder).
 
 /**
  * Runs inside the app's page. Kept free of imports; it is stringified, with app-path.ts's appPath passed in as
- * `cleanPath` (its checkAppPath, as source, with the reserved prefix). The page runs in a frame only where appOS put it, before the app's own scripts:
+ * `cleanPath` (its checkAppPath, as source, with the reserved prefix). The page runs in a frame only where Alto put it, before the app's own scripts:
  *   - a frame the boot page named (boot.ts markFrame) with this origin's token, kept in its sessionStorage, and the
  *     parent the boot page checked (frame-policy.ts), which must be the one this origin recorded (`parent`);
  *   - or a frame the page this origin was opened for (`parent`, the boot page's record, store.ts readOriginMeta) opened
  *     right at the app's page (a shell's quick open, without the boot page): the browser names that page as the
  *     frame's parent in location.ancestorOrigins (Chromium, WebKit). Never document.referrer, which the page's
  *     referrer policy empties (shells frame apps with no-referrer). Firefox has no ancestorOrigins: there a quick open
- *     says appos:empty, and the shell boots the long way.
+ *     says alto:empty, and the shell boots the long way.
  * Anything else (an app framing another app's page, on its own origin or on a copy made for another parent) stops,
- * and says only appos:empty, so a shell that meant it boots the app the long way. It never reads the ancestors.
+ * and says only alto:empty, so a shell that meant it boots the app the long way. It never reads the ancestors.
  *
  * One more frame runs: one a page of this very origin made (a plain <iframe> of the app's own page; frame-policy.md,
  * "An app's own frames"). The browser says so: window.parent's origin is readable only from the same origin, and reads
  * as this one. That parent is this app's own running page, never a shell, so the agent does nothing there: no logs,
- * no path, no keys, nothing from above. Only the app's top page talks to appOS.
+ * no path, no keys, nothing from above. Only the app's top page talks to Alto.
  */
-function apposAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: string, slowSpots: typeof watchSlowSpots, pageReports: typeof watchPageReports) {
+function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: string, slowSpots: typeof watchSlowSpots, pageReports: typeof watchPageReports, use: typeof watchUse, blank: typeof watchBlank, linkClick: typeof atLinkClick) {
   if (window.parent === window) return;
   try {
     // Throws for a parent on any other origin. Checked before the frame's name, which the parent chooses.
@@ -40,10 +45,17 @@ function apposAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: 
   } catch {
     // Another origin's frame: the checks below.
   }
+  // Null already, as a page of another origin is above. But WebKit logs an error at each read, and a library in many
+  // apps (@ui-sdk/core) reads it for every style it adds: said once here, nobody asks the browser.
+  try {
+    Object.defineProperty(window, "frameElement", { value: null, configurable: true });
+  } catch {
+    // It stays the browser's.
+  }
   let target: string | undefined;
   try {
     const token = sessionStorage.getItem(tokenKey);
-    const named = /^appos-frame:(\S+) (\S+)$/.exec(window.name);
+    const named = /^alto-frame:(\S+) (\S+)$/.exec(window.name);
     // The name says which parent the boot page checked; only the one this origin recorded counts. A page the frame was
     // sent to can read the name and frame this origin's page under it, so the name alone never names the parent.
     if (token && named && named[1] === token && parent && named[2] === parent) target = named[2];
@@ -62,22 +74,22 @@ function apposAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: 
       try {
         let token = sessionStorage.getItem(tokenKey);
         if (!token) sessionStorage.setItem(tokenKey, (token = crypto.randomUUID()));
-        window.name = `appos-frame:${token} ${target}`;
+        window.name = `alto-frame:${token} ${target}`;
       } catch {
         // Storage blocked: this page still runs; the next one asks the shell to boot the long way.
       }
     }
   }
   if (!target) {
-    window.parent.postMessage({ type: "appos:empty" }, "*");
+    window.parent.postMessage({ type: "alto:empty", reason: "parent" } satisfies EmptyMessage, "*");
     window.stop();
     document.documentElement.replaceChildren();
-    throw new Error("appOS: this app's page runs only where appOS opened it.");
+    throw new Error("Alto: this app's page runs only where Alto opened it.");
   }
 
-  // The parent checked here, for the app's SDK (@assistant-ui/appos), which talks only to it.
+  // The parent checked here, for the app's SDK (@alto-os/sdk), which talks only to it.
   try {
-    Object.defineProperty(window, "appos:parent", { value: target });
+    Object.defineProperty(window, "alto:parent", { value: target });
   } catch {
     // Defined already.
   }
@@ -89,9 +101,9 @@ function apposAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: 
       // Unclonable or detached; nothing to do.
     }
   };
-  // Preflight appos:hello while stylesheets and module scripts load, without draining removed files for older SDKs.
+  // Preflight alto:hello while stylesheets and module scripts load, without draining removed files for older SDKs.
   try {
-    const bootHelloId = "appos:boot";
+    const bootHelloId = "alto:boot";
     const bootHello = new Promise<unknown>((resolve) => {
       const timer = setTimeout(() => {
         window.removeEventListener("message", onHello);
@@ -100,15 +112,15 @@ function apposAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: 
       const onHello = (e: MessageEvent) => {
         if (e.source !== window.parent || e.origin !== target) return;
         const d = e.data as { type?: unknown; id?: unknown } | null;
-        if (d?.type !== "appos:hello:reply" || d.id !== bootHelloId) return;
+        if (d?.type !== "alto:hello:reply" || d.id !== bootHelloId) return;
         clearTimeout(timer);
         window.removeEventListener("message", onHello);
         resolve(d);
       };
       window.addEventListener("message", onHello);
     });
-    Object.defineProperty(window, "appos:hello", { value: bootHello, configurable: true });
-    post({ type: "appos:hello", id: bootHelloId, preflight: true });
+    Object.defineProperty(window, "alto:hello", { value: bootHello, configurable: true });
+    post({ type: "alto:hello", id: bootHelloId, preflight: true });
   } catch {
     // Defined already.
   }
@@ -128,14 +140,14 @@ function apposAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: 
   };
   const send = (level: string, args: unknown[]) =>
     post({
-      type: "appos:log",
+      type: "alto:log",
       level,
       text: args.map(fmt).join(" ").slice(0, 4000),
       time: Date.now(),
       path: location.pathname,
     });
-  // Each uncaught error, rejection, console.error and .warn, Content-Security-Policy violation and resource that
-  // failed to load is also an appos:error-report for the shell to file (workers/dashboard/src/lib/error-reports.ts): a
+  // Each uncaught error, rejection, console.error, Content-Security-Policy violation and resource that
+  // failed to load is also an alto:error-report for the shell to file (workers/dashboard/src/platform/telemetry/error-reports.ts): a
   // code, the error's first line clipped, the page's path. Once per code and message per page, and 50 at most: a loop
   // can't flood. The shell names the app (the frame it came from), never this page. Another site's script's errors and
   // a browser extension's are noise: not reported.
@@ -145,7 +157,7 @@ function apposAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: 
     const key = `${code} ${message}`;
     if (reported.has(key) || reported.size >= 50) return;
     reported.add(key);
-    post({ type: "appos:error-report", report: { code, message, route: location.pathname } });
+    post({ type: "alto:error-report", report: { code, message, route: location.pathname } });
   };
   // The console for the log panel and get_app_logs, every level.
   const c = console as unknown as Record<string, (...a: unknown[]) => void>;
@@ -172,17 +184,36 @@ function apposAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: 
     true,
   );
   window.addEventListener("unhandledrejection", (e) => send("error", ["Unhandled rejection:", e.reason]));
-  // The reports, by the rule the shell's own follow too (page-reports.ts).
-  pageReports(report);
-  // An app this page embeds (appos-host's embedApp, <AppOSApp>) that failed to load: its boot page, on an app origin
-  // beside this one, says appos:error to this page. Filed as "embed-load-failed" with the boot page's own code (a fixed
+  // The reports, by the rule the shell's own follow too (page-reports.ts), but an app's console.warn: its own log
+  // panel's line (above), never a case (a dev tool's warning in an app, ER-3799, is the app's business).
+  // An app that threw and shows nothing (blank.ts): the shell says so over its frame (alto:blank).
+  const threw = blank(
+    (error) => post({ type: "alto:blank", error }),
+    () => paintSent,
+    async () => inUse().loading || (await filesLoading()),
+  );
+  /** Whether the service worker still reads a file for this page (sw.ts alto:loading): its scripts and what they import. */
+  const filesLoading = () =>
+    new Promise<boolean>((resolve) => {
+      const worker = navigator.serviceWorker?.controller;
+      if (!worker) return resolve(false);
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = (m) => (port1.close(), resolve(m.data !== false));
+      worker.postMessage({ type: "alto:loading" }, [port2]);
+    });
+  pageReports((code, message, at) => {
+    if (code !== "console-warn") report(code, message);
+    if (code === "uncaught" || code === "rejection") threw({ message: message.split("\n", 1)[0].slice(0, 300), at: at ?? "" });
+  });
+  // An app this page embeds (@alto-os/shell's embedApp, <AltoApp>) that failed to load: its boot page, on an app origin
+  // beside this one, says alto:error to this page. Filed as "embed-load-failed" with the boot page's own code (a fixed
   // word: "wrong-origin", "not-yours"...), never its message, which names URLs; each failure counts, 50 at most a page.
-  // Here, not in appos-host, so a page built with any version of it reports. The page's onError still shows it.
+  // Here, not in @alto-os/shell, so a page built with any version of it reports. The page's onError still shows it.
   let embedFailures = 0;
   const appHost = location.hostname.slice(location.hostname.indexOf(".") + 1);
   window.addEventListener("message", (e) => {
     const d = e.data as { type?: unknown; code?: unknown } | null;
-    if (!d || d.type !== "appos:error" || !e.source || e.source === window.parent || embedFailures >= 50) return;
+    if (!d || d.type !== "alto:error" || !e.source || e.source === window.parent || embedFailures >= 50) return;
     let host = "";
     try {
       host = new URL(e.origin).hostname;
@@ -192,24 +223,156 @@ function apposAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: 
     if (host.slice(host.indexOf(".") + 1) !== appHost) return;
     embedFailures++;
     const code = typeof d.code === "string" && /^[a-z0-9-]{1,40}$/.test(d.code) ? d.code : "unknown";
-    post({ type: "appos:error-report", report: { code: "embed-load-failed", message: `An embedded app failed to load (${code}).`, route: location.pathname } });
+    post({ type: "alto:error-report", report: { code: "embed-load-failed", message: `An embedded app failed to load (${code}).`, route: location.pathname } });
   });
 
-  // Slow spots (slow-spots.ts), as appos:perf-report for the shell to file (workers/dashboard/src/lib/perf-reports.ts).
-  slowSpots((report) => post({ type: "appos:perf-report", report }));
-  // A shell that shows this page in its address bar owns the page's history (appos:own-history): the app's
-  // pushState is a step of the shell's (appos:location with push and the state), and the frame keeps one entry. Back
-  // and Forward then reach the app's pages after the shell removes the frame (a hibernated tab): the shell opens it
-  // again on the step's page. `owned` in each report lets the shell say so to a page that just loaded.
+  // Slow spots (slow-spots.ts), as alto:perf-report for the shell to file (workers/dashboard/src/platform/telemetry/perf-reports.ts).
+  slowSpots((report) => post({ type: "alto:perf-report", report }));
+  // Each press of the person's in this page, for the shell (first-open.ts framePresses): sent with includeUserActivation,
+  // so the browser itself says that it was here. A finger's press counts as it lifts. Not of every key while they type, nor
+  // of Ctrl, Cmd or Escape going down: no browser counts that alone, and the key after it, which counts, wouldn't be told.
+  let keyTold = -Infinity;
+  const postPressed = (type: string) => {
+    try {
+      window.parent.postMessage({ type }, { targetOrigin: target, includeUserActivation: true } as WindowPostMessageOptions);
+    } catch {
+      // Detached; nothing to do.
+    }
+  };
+  // The person's caret was in the page before this one (alto:use's `keys`, for so many ms): their next letters are no
+  // shortcuts, and go nowhere until this page has its own caret in a field, or they press in it.
+  let wordsTill = 0;
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      const at = e.composedPath()[0];
+      if (performance.now() >= wordsTill || e.metaKey || e.ctrlKey || (at instanceof HTMLElement && (at.isContentEditable || at.matches("input, textarea")))) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    },
+    { capture: true },
+  );
+  window.addEventListener("pointerdown", () => (wordsTill = 0), { capture: true, passive: true });
+  const pressed = (e: Event) => {
+    if (!e.isTrusted) return;
+    if (e.type === "keydown") {
+      if (/^(Control|Meta|Shift|Alt|AltGraph|Escape)$/.test((e as KeyboardEvent).key)) return;
+      if (e.timeStamp - keyTold < 1000) return;
+      keyTold = e.timeStamp;
+    }
+    postPressed("alto:pressed");
+  };
+  for (const type of ["pointerdown", "pointerup", "click", "keydown"]) window.addEventListener(type, pressed, { capture: true, passive: true });
+  // ⌘S or Ctrl+S that the app does nothing with is the shell's (alto:save-key): it never opens the browser's own "Save
+  // page", which would save the shell's page. So is ⌘. or Ctrl+. (alto:assistant-key), which opens the person's assistant,
+  // and does what the browser does with it where the shell has none. The last word goes to a listener added while the key is on its way, after every one of the app's own: they see
+  // the key as it came.
+  const saveKey = (e: KeyboardEvent) => (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key?.toLowerCase() === "s";
+  // Shift may be down: some keyboards have the period there.
+  const assistantKey = (e: KeyboardEvent) => (e.metaKey || e.ctrlKey) && !e.altKey && e.key === ".";
+  const shellKey = (e: KeyboardEvent) => saveKey(e) || assistantKey(e);
+  // The assistant's panel takes the focus, and the browser forgets the field that had it here. As the focus comes back to
+  // this page, so does the field's, unless the person pressed somewhere themselves. The panel may load first, so it is
+  // given a few seconds to take it.
+  const comeBack = () => {
+    const field = document.activeElement;
+    if (!(field instanceof HTMLElement) || field === document.body) return;
+    const left = () => {
+      let pressed = false;
+      const press = () => (pressed = true);
+      window.addEventListener("pointerdown", press, true);
+      window.addEventListener("focus", () => setTimeout(() => {
+        window.removeEventListener("pointerdown", press, true);
+        if (!pressed && field.isConnected && document.activeElement === document.body) field.focus({ preventScroll: true });
+      }), { once: true });
+    };
+    window.addEventListener("blur", left, { once: true });
+    setTimeout(() => window.removeEventListener("blur", left), 5000);
+  };
+  const toShell = (e: KeyboardEvent) => {
+    if (!shellKey(e) || e.defaultPrevented) return;
+    if (saveKey(e)) e.preventDefault();
+    if (e.repeat) return;
+    if (assistantKey(e)) comeBack();
+    postPressed(saveKey(e) ? "alto:save-key" : "alto:assistant-key");
+  };
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      if (!shellKey(e)) return;
+      window.removeEventListener("keydown", toShell);
+      window.addEventListener("keydown", toShell, { once: true });
+    },
+    true,
+  );
+  // A link to another site would take this frame there, which the shell's page refuses, and the app would be gone. The
+  // person's click on one opens it as alto.openExternal(url) does instead, by the shell's rules, and the app stays. Never a
+  // script's click. A link with a target of its own the browser opens in a tab itself, and so one clicked with ⌘, Ctrl,
+  // Shift or the middle button, but in WebKit: it checks those against the shell's page too, and opens nothing.
+  // A link to Alto itself, in Alto, goes to the shell whatever its target and however it is clicked: people write them for
+  // each other, and only the shell knows which of its pages a link may open. Another site that shows the app keeps
+  // its own links as they are. One with a name or password in it (https://alto-os.com@evil.example) reads like another
+  // site's and opens nowhere. Alto's shell hears of it, refuses it and says so (external-link.ts externalUrl); another
+  // site doesn't, as it may open what it is asked to (@alto-os/host up to 0.0.7 does).
+  // The app has the last word, as with the keys above (link-click.ts). One that gets past it takes the frame there as before.
+  const LINK = "alto:link";
+  const inAlto = ["https://alto-os.com", "https://appos.assistant-ui.workers.dev", "http://localhost:10031"].includes(target);
+  const isNamed = (url: URL) => /^https?:$/.test(url.protocol) && !!(url.username || url.password);
+  const hrefOf = (el: Element) => el.getAttribute("href") ?? el.getAttributeNS("http://www.w3.org/1999/xlink", "href");
+  const webkit = "GestureEvent" in window;
+  const clicked = (e: MouseEvent) => {
+    if (!e.isTrusted) return;
+    const tab = !webkit && (e.button === 1 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey);
+    linkClick(e, (link) => {
+      // _top and _parent do nothing in this frame.
+      const name = link.getAttribute("target") ?? document.querySelector("base[target]")?.getAttribute("target") ?? "";
+      const url = URL.parse(hrefOf(link) ?? "", link.baseURI);
+      if (!url || (!isNamed(url) && !(inAlto && url.origin === target) && (tab || !/^(_self|_top|_parent)?$/i.test(name)))) return;
+      // Mail and calls: Chromium refuses this frame them as it does another site. In a new tab the browser hands them to
+      // the person's own program, by its own rules. Chrome leaves no empty tab behind; whether Safari does isn't known.
+      const program = /^(mailto|tel):$/.test(url.protocol);
+      if (!program && (!/^https?:$/.test(url.protocol) || url.origin === location.origin)) return;
+      e.preventDefault();
+      if (program) window.open(url.href, "_blank", "noopener,noreferrer");
+      else if (isNamed(url) && !inAlto) send("warn", ["A link wasn't opened: its address has a name or password in front of the host."]);
+      else post({ type: "alto:open-external", id: LINK, url: url.href });
+    });
+  };
+  for (const type of ["click", "auxclick"] as const) window.addEventListener(type, clicked, true);
+  // One the shell didn't open says why in the app's log.
+  window.addEventListener("message", (e) => {
+    if (e.source !== window.parent || e.origin !== target) return;
+    const d = e.data as { type?: unknown; id?: unknown; error?: unknown; message?: unknown } | null;
+    if (d?.type === "alto:open-external:reply" && d.id === LINK && d.error) send("warn", [`A link wasn't opened: ${d.message}`]);
+  });
+  // A shell that shows this page in a tab or beside it owns the page's history (alto:own-history): each step of the app's
+  // (pushState, a # link, location.hash, a link to another of its pages) is a step of the shell's (alto:location with
+  // push and the state), and the frame keeps one entry. Back and Forward then reach the app's pages after the shell
+  // removes the frame (a hibernated tab, a reload, another site): the shell opens it again on the step's page. An entry
+  // of the frame's own would be lost with it: Back then does nothing, or in WebKit empties the new frame. `owned` in
+  // each report lets the shell say so to a page that just loaded. `from`: how far the page left was scrolled.
   let shellHistory = false;
-  const where = (push?: boolean) =>
+  let shellPages = false;
+  /** Where the page goes for a step of the shell's: its first report from there is that step. */
+  let stepping: string | undefined;
+  let from: [number, number] | undefined;
+  const leave = () => (from = [scrollX, scrollY]);
+  /** Off to another page of the app's, which says where it is as it loads. */
+  const off = (to: URL) => post({ type: "alto:location", path: to.pathname + to.search + to.hash, owned: true, leaving: true, from });
+  const where = (push = false) => {
+    push ||= location.href === stepping;
+    if (push) stepping = undefined;
+    const left = from;
+    from = undefined;
     post({
-      type: "appos:location",
+      type: "alto:location",
       path: location.pathname + location.search + location.hash,
       owned: shellHistory,
       ...(shellHistory ? { state: history.state as unknown } : {}),
       ...(push ? { push: true } : {}),
+      ...(left ? { from: left } : {}),
     });
+  };
   where();
   const pushState = history.pushState;
   const replaceState = history.replaceState;
@@ -217,6 +380,7 @@ function apposAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: 
     const original = history[name];
     history[name] = function (this: History, ...args: Parameters<History["pushState"]>) {
       const push = name === "pushState" && shellHistory;
+      if (push) leave();
       const result = (push ? replaceState : original).apply(this, args);
       where(push);
       return result;
@@ -224,17 +388,91 @@ function apposAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: 
   }
   window.addEventListener("popstate", () => where());
   window.addEventListener("hashchange", () => where());
+  // Every other step goes in place of the page's entry too, and the app sees it as one that replaces. A form's post and
+  // a download stay the browser's, as does every step in a browser without the Navigation API (Safari before 26.2).
+  const nav = (window as { navigation?: Navigation }).navigation;
+  let steps: number[] = [];
+  /** Whether going to `to` is a step the shell takes: then it is told, and the page goes there in place. */
+  const taken = (to: string, sameDocument: boolean) => {
+    const url = URL.parse(to, document.baseURI);
+    if (!shellHistory || url?.origin !== location.origin || cleanPath(url.pathname + url.search + url.hash) === undefined) return false;
+    const inPage = url.hash !== "" && url.href.split("#")[0] === location.href.split("#")[0];
+    if (!inPage && (sameDocument || !shellPages)) return false;
+    // WebKit drops a step taken in place, without a word, after 100 in 10 seconds: this many stay the browser's.
+    const from = performance.now() - 10_000;
+    steps = steps.filter((at) => at > from);
+    if (steps.length >= 60) return false;
+    steps.push(performance.now());
+    leave();
+    stepping = url.href;
+    if (!inPage) off(url);
+    return true;
+  };
+  if (nav) {
+    const navigate = nav.navigate;
+    nav.navigate = function (this: Navigation, url: string | URL, options?: NavigationNavigateOptions) {
+      const step = options?.history !== "replace" && URL.parse(String(url), document.baseURI)?.href !== location.href && taken(String(url), false);
+      return navigate.call(this, url, step ? { ...options, history: "replace" } : options);
+    };
+    nav.addEventListener("navigate", (e) => {
+      // The app loads its page again: the browser puts its scroll back.
+      if (e.navigationType === "reload" && shellHistory) restores.set.call(history, restoration);
+      if (e.navigationType !== "push" || !e.cancelable || e.formData || e.downloadRequest !== null || !taken(e.destination.url, e.destination.sameDocument)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      navigate.call(nav, e.destination.url, { history: "replace", state: e.destination.getState(), info: e.info });
+    });
+    // The step is there: a #, or a page the app shows itself (intercept()).
+    nav.addEventListener("currententrychange", () => {
+      if (location.href === stepping) where();
+    });
+  }
+  // The app's own Back: Chromium lets no sandboxed frame move the page around it, whose steps these are.
+  const go = history.go;
+  const by = (n: number) => (shellHistory && shellPages && n ? post({ type: "alto:location", path: location.pathname + location.search + location.hash, owned: true, by: n }) : go.call(history, n));
+  history.go = (n) => by(Math.trunc(Number(n)) || 0);
+  history.back = () => by(-1);
+  history.forward = () => by(1);
+  // The browser's own scroll on Back is by the frame's entries, so it is off while the steps are the shell's
+  // (scrollBack). The app reads and sets its own word for it.
+  const restores = Object.getOwnPropertyDescriptor(History.prototype, "scrollRestoration") as { get(): ScrollRestoration; set(to: ScrollRestoration): void };
+  let restoration: ScrollRestoration = "auto";
+  Object.defineProperty(history, "scrollRestoration", {
+    configurable: true,
+    enumerable: true,
+    get: () => restoration,
+    set: (to: unknown) => {
+      if (to !== "auto" && to !== "manual") return;
+      restoration = to;
+      if (!shellHistory) restores.set.call(history, to);
+    },
+  });
+  const owns = (own: boolean) => {
+    shellHistory = own;
+    restores.set.call(history, own ? "manual" : restoration);
+  };
+  /** Scrolls where the page was when the person left it, as the browser's own Back does, unless the app does that itself. */
+  const scrollBack = (to: unknown) => {
+    if (!Array.isArray(to) || !to.every(Number.isFinite) || restoration === "manual") return;
+    const [left, top] = to as [number, number];
+    const put = () => window.scrollTo({ left, top, behavior: "instant" });
+    put();
+    if (document.readyState !== "complete") window.addEventListener("load", put, { once: true });
+    else requestAnimationFrame(put);
+  };
   window.addEventListener("message", (e) => {
     if (e.source !== window.parent || e.origin !== target) return;
-    const d = e.data as { type?: unknown; own?: unknown } | null;
-    if (d && d.type === "appos:own-history" && typeof d.own === "boolean" && d.own !== shellHistory) {
-      shellHistory = d.own;
-      where();
-    }
+    const d = e.data as { type?: unknown; own?: unknown; pages?: unknown; scroll?: unknown; ask?: unknown } | null;
+    if (!d || d.type !== "alto:own-history" || typeof d.own !== "boolean") return;
+    shellPages = d.pages === true;
+    if (d.own === shellHistory && d.ask !== true) return;
+    owns(d.own);
+    where();
+    scrollBack(d.scroll);
   });
   // The page's first contentful paint: the shell shows the frame then rather than waiting on slow subresources at
-  // window.load. Sent only once DOMContentLoaded has run so startup module scripts calling appos.delayShow() queue
-  // their appos:hold message first (workers/dashboard/src/lib/sandbox.ts launch).
+  // window.load. Sent only once DOMContentLoaded has run so startup module scripts calling alto.delayShow() queue
+  // their alto:hold message first (workers/dashboard/src/runtime/sandbox/sandbox.ts launch).
   const afterDomReady = (fn: () => void) => {
     if (document.readyState === "loading") window.addEventListener("DOMContentLoaded", fn, { once: true });
     else fn();
@@ -243,7 +481,7 @@ function apposAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: 
   const painted = () => {
     if (paintSent) return;
     paintSent = true;
-    post({ type: "appos:painted" });
+    post({ type: "alto:painted" });
   };
   if (globalThis.PerformanceObserver?.supportedEntryTypes?.includes("paint")) {
     try {
@@ -301,24 +539,43 @@ function apposAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: 
     });
   }
   // The service worker found this build gone from its host (sw.ts tellingGone): the shell moves the app to its newest.
+  // Whether this build's cold open streamed short (sw.ts keeps it till a page takes it): asked on load, and when the
+  // worker says it just did. The page that takes it reports it, with a fixed code and words, so the count is how many
+  // opens it happened in; the others get 0.
+  const streamReport = () =>
+    void navigator.serviceWorker?.ready.then((reg) => {
+      if (!reg.active) return;
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = (m) => {
+        port1.close();
+        if (typeof m.data === "number" && m.data > 0)
+          post({ type: "alto:error-report", report: { code: "bundle-stream-incomplete", message: "The app's bundle stopped streaming before its end; the rest is read file by file.", route: location.pathname } });
+      };
+      reg.active.postMessage({ type: "alto:stream-report" }, [port2]);
+    });
+  streamReport();
   navigator.serviceWorker?.addEventListener("message", (e) => {
-    if ((e.data as { type?: unknown } | null)?.type === "appos:gone") post({ type: "appos:gone" });
+    const type = (e.data as { type?: unknown } | null)?.type;
+    if (type === "alto:gone") post({ type: "alto:gone" });
+    if (type === "alto:stream-ended") streamReport();
   });
 
-  // The shell takes the app to a route after boot: { type: "appos:navigate",
+  // The shell takes the app to a route after boot: { type: "alto:navigate",
   // path }, from any parent that may open the app (embedders too). A step in
   // history, then a popstate as back and forward give, so the app's router
   // follows. A shell that owns the history (above) took the step itself: the
   // page's one entry moves there, with the step's `state`. The popstate is the
   // one location report (the unwrapped pushState says nothing). Only a path on this origin, "/a?b#c", as
   // app-path.ts checks it: never "//host" or "/\host", a URL, or the
-  // sandbox's own /__appos/. Nothing when the page is already
+  // sandbox's own /__alto/. Nothing when the page is already
   // there, so an app that handles the message itself with the same meaning
-  // moves once.
+  // moves once. `load`: the step is on another page of the app's than this one, which is loaded.
   window.addEventListener("message", (e) => {
     if (e.source !== window.parent || e.origin !== target) return;
-    const d = e.data as { type?: unknown; path?: unknown; state?: unknown } | null;
-    if (!d || d.type !== "appos:navigate") return;
+    const d = e.data as { type?: unknown; path?: unknown; state?: unknown; load?: unknown; scroll?: unknown; own?: unknown } | null;
+    if (!d || d.type !== "alto:navigate") return;
+    // A page the browser itself put back for the step may not have heard yet.
+    if (d.own === true) owns(true);
     const path = cleanPath(d.path);
     if (path === undefined) return;
     const url = new URL(path, location.href);
@@ -326,6 +583,16 @@ function apposAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: 
     if (!shellHistory && url.pathname + url.search === location.pathname + location.search && (!url.hash || url.hash === location.hash)) return;
     const state = shellHistory ? (d.state ?? null) : null;
     const was = location.href;
+    if (shellHistory) leave();
+    if (d.load === true) {
+      off(url);
+      // To the same page but for its #, replace() would only scroll.
+      if (url.href.split("#")[0] === was.split("#")[0]) {
+        replaceState.call(history, state, "", url.href);
+        location.reload();
+      } else location.replace(url.href);
+      return;
+    }
     try {
       (shellHistory ? replaceState : pushState).call(history, state, "", url.pathname + url.search + url.hash);
     } catch {
@@ -334,14 +601,46 @@ function apposAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: 
     window.dispatchEvent(new PopStateEvent("popstate", { state }));
     // As the browser's own Back between two entries a hash apart.
     if (new URL(was).hash !== location.hash) window.dispatchEvent(new HashChangeEvent("hashchange", { oldURL: was, newURL: location.href }));
+    if (!shellHistory) return;
+    if (d.scroll) return scrollBack(d.scroll);
+    // Not known (left before a reload): a step within one page goes to its #, or the top.
+    if (was.split("#")[0] !== location.href.split("#")[0]) return;
+    let to: Element | null = null;
+    try {
+      to = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    } catch {
+      // Not a name.
+    }
+    if (!to) return scrollBack(location.hash ? undefined : [0, 0]);
+    if (restoration !== "manual") to.scrollIntoView({ behavior: "instant" });
   });
 
-  // A pinch over this frame that the browser gave the shell instead (workers/dashboard/src/lib/frame-pinch.ts):
+  // The shell has a newer build for this frame: what the page still holds (in-use.ts), and whether the app wants a say
+  // (`asks`: alto.onRestart, which leaves its answer at "alto:on-restart"). Then, once nothing else waits, its word:
+  // `saved` true or false, or none when it threw or left it to Alto.
+  const inUse = use(() => paintSent);
+  const onRestart = () => (window as unknown as Record<string, unknown>)["alto:on-restart"];
+  window.addEventListener("message", (e) => {
+    if (e.source !== window.parent || e.origin !== target) return;
+    const d = e.data as { type?: unknown; id?: unknown; keys?: unknown } | null;
+    const holds = d?.type === "alto:use" && typeof d.keys === "number";
+    if (holds) wordsTill = performance.now() + Math.min(d.keys as number, 10_000);
+    if (d && d.type === "alto:use" && typeof d.id === "string") post({ type: "alto:use:reply", id: d.id, ...inUse(), ...(holds && { keys: true }), loading: undefined, asks: typeof onRestart() === "function" });
+    if (d && d.type === "alto:may-restart" && typeof d.id === "string") {
+      const { id } = d;
+      const answer = (saved?: unknown) => post({ type: "alto:may-restart:reply", id, ...(typeof saved === "boolean" && { saved }) });
+      void Promise.resolve()
+        .then(() => (onRestart() as () => unknown)())
+        .then(answer, () => answer());
+    }
+  });
+
+  // A pinch over this frame that the browser gave the shell instead (workers/dashboard/src/runtime/sandbox/frame-pinch.ts):
   // the app gets it as the ctrl+wheel it would have had, at the same point.
   window.addEventListener("message", (e) => {
     if (e.source !== window.parent || e.origin !== target) return;
     const d = e.data as { type?: unknown; x?: unknown; y?: unknown; deltaY?: unknown; deltaMode?: unknown } | null;
-    if (d && d.type === "appos:pinch-in") {
+    if (d && d.type === "alto:pinch-in") {
       const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
       const x = n(d.x);
       const y = n(d.y);
@@ -373,18 +672,18 @@ function apposAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: 
 function companionResponder(companion: string, path: string) {
   window.addEventListener("message", async (e) => {
     const d = e.data as { type?: unknown; have?: unknown; record?: unknown } | null;
-    if (e.origin !== companion || !e.source || !d || d.type !== "appos:companion-hello") return;
+    if (e.origin !== companion || !e.source || !d || d.type !== "alto:companion-hello") return;
     const source = e.source as Window;
     // A direct child frame of this page: never a companion frame someone else placed elsewhere in the tab.
     if (source.parent !== window) return;
     try {
       const res = await fetch(`${path}?have=${encodeURIComponent(String(d.have ?? ""))}${d.record === true ? "&record=1" : ""}`, { cache: "no-store" });
       if (!res.ok) throw new Error(await res.text());
-      const companionBundle = JSON.parse(decodeURIComponent(res.headers.get("x-appos-companion") ?? ""));
+      const companionBundle = JSON.parse(decodeURIComponent(res.headers.get("x-alto-companion") ?? ""));
       const bundle = res.status === 204 ? undefined : await res.arrayBuffer();
-      source.postMessage({ type: "appos:companion-bundle", companion: companionBundle, bundle }, companion, bundle ? [bundle] : []);
+      source.postMessage({ type: "alto:companion-bundle", companion: companionBundle, bundle }, companion, bundle ? [bundle] : []);
     } catch (error) {
-      source.postMessage({ type: "appos:companion-bundle", error: error instanceof Error ? error.message : String(error) }, companion);
+      source.postMessage({ type: "alto:companion-bundle", error: error instanceof Error ? error.message : String(error) }, companion);
     }
   });
 }
@@ -397,15 +696,15 @@ function companionResponder(companion: string, path: string) {
 function companionRelay(app: string) {
   navigator.serviceWorker.addEventListener("message", (e) => {
     const port = e.ports[0];
-    if ((e.data as { type?: unknown } | null)?.type !== "appos:companion-pin" || !port) return;
+    if ((e.data as { type?: unknown } | null)?.type !== "alto:companion-pin" || !port) return;
     const onReply = (m: MessageEvent) => {
-      if (m.source !== window.parent || m.origin !== app || m.data?.type !== "appos:companion-bundle") return;
+      if (m.source !== window.parent || m.origin !== app || m.data?.type !== "alto:companion-bundle") return;
       window.removeEventListener("message", onReply);
       const record = m.data.companion;
       port.postMessage(record?.kind === "range" ? record.meta?.hash : record?.meta?.bundleHash);
     };
     window.addEventListener("message", onReply);
-    window.parent.postMessage({ type: "appos:companion-hello", record: true }, app);
+    window.parent.postMessage({ type: "alto:companion-hello", record: true }, app);
   });
   navigator.serviceWorker.startMessages();
 }
@@ -415,21 +714,21 @@ export const companionRelayScript = (app: string) => `(${companionRelay.toString
 
 /**
  * The agent, for an origin opened for `parent` (none recorded: null), and with `companion` (the app's companion origin)
- * the companionResponder, as one script's source.
+ * the companionResponder, as one script's source. The links to the app's files (downloads.ts) come with it.
  */
 export function agentSource(parent: string | null, companion?: string): string {
-  const agent = `(${apposAgent.toString()})(${JSON.stringify(parent)}, (raw) => (${checkAppPath.toString()})(raw, ${JSON.stringify(RESERVED_PREFIX)}), ${JSON.stringify(FRAME_TOKEN_KEY)}, ${watchSlowSpots.toString()}, ${watchPageReports.toString()});`;
+  const agent = `(${altoAgent.toString()})(${JSON.stringify(parent)}, (raw) => (${checkAppPath.toString()})(raw, ${JSON.stringify(RESERVED_PREFIX)}), ${JSON.stringify(FRAME_TOKEN_KEY)}, ${watchSlowSpots.toString()}, ${watchPageReports.toString()}, ${watchUse.toString()}, ${watchBlank.toString()}, ${atLinkClick.toString()});`;
   // After the agent, which throws on a page it stops: that page answers nobody.
   const responder = companion ? `(${companionResponder.toString()})(${JSON.stringify(companion)}, ${JSON.stringify(COMPANION_PATH)});` : "";
-  return agent + responder;
+  return agent + downloadsScript() + responder;
 }
 
 /**
  * The attribute on the agent's script element. The element stays in the page even when the browser refused to run it,
- * so the SDK (packages/appos-client/src/parent-origin.ts) knows appOS served the page and its agent should have
+ * so the SDK (packages/sdk/src/parent-origin.ts) knows Alto served the page and its agent should have
  * checked the parent: without the agent's word it trusts no parent.
  */
-export const AGENT_MARK = "data-appos-agent";
+export const AGENT_MARK = "data-alto-agent";
 
 /**
  * A page of the app as this origin serves it: `body` with the agent's script (`script`: its source inline, or on a

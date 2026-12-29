@@ -6,19 +6,26 @@
   "id": "did:web:appos.assistant-ui.workers.dev:apps:lightbox",
   "verificationMethod": [
     {
-      "id": "did:web:appos.assistant-ui.workers.dev:apps:lightbox#appos",
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:lightbox#alto",
       "type": "Multikey",
       "controller": "did:web:appos.assistant-ui.workers.dev:apps:lightbox",
       "publicKeyMultibase": "z6Mkp8NeE9LWK5EBg4LeyFWSqYqbzfh3znWkFswzGoyrD6Wk"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:lightbox#mint",
+      "type": "Multikey",
+      "controller": "did:web:appos.assistant-ui.workers.dev:apps:lightbox",
+      "publicKeyMultibase": "z6MkiXZSQQtAa857ZhYSNdeG3j2t2a7i9J7VhkMpcCBAkTyi"
     }
   ],
   "assertionMethod": [
-    "did:web:appos.assistant-ui.workers.dev:apps:lightbox#appos"
+    "did:web:appos.assistant-ui.workers.dev:apps:lightbox#alto",
+    "did:web:appos.assistant-ui.workers.dev:apps:lightbox#mint"
   ],
   "service": [
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:lightbox#updates",
-      "type": "AppOSUpdates",
+      "type": "AltoUpdates",
       "serviceEndpoint": "https://appos.assistant-ui.workers.dev/apps/lightbox/updates.json"
     }
   ]

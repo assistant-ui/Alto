@@ -1,0 +1,94 @@
+.tic-tac-toe-widget {
+  display: flex;
+  gap: 16px;
+  width: 352px;
+  padding: 14px;
+}
+.tic-tac-toe-widget-board {
+  display: grid;
+  flex: none;
+  grid-template: repeat(3, minmax(0, 1fr)) / repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  width: min(178px, 58%);
+  aspect-ratio: 1;
+}
+.tic-tac-toe-widget-board > button {
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  background: var(--track);
+  transition: background-color 150ms ease-out;
+}
+.tic-tac-toe-widget-board > button:disabled {
+  cursor: default;
+}
+.tic-tac-toe-widget-board > button:not(:disabled):is(:hover, :focus-visible) {
+  background: var(--press);
+}
+.tic-tac-toe-widget-board svg {
+  animation: tic-tac-toe-widget-in 350ms var(--spring);
+}
+.tic-tac-toe-widget-board [data-mark="O"] {
+  color: var(--ink-3);
+}
+.tic-tac-toe-widget-board [data-won] {
+  background: var(--ink);
+  color: light-dark(#ffffff, #171717);
+}
+.tic-tac-toe-widget-side {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  text-align: center;
+}
+.tic-tac-toe-widget-side > span {
+  transform-origin: 50% 90%;
+}
+.tic-tac-toe-widget-side > [data-mood="thinking"] {
+  animation: tic-tac-toe-widget-think 700ms ease-in-out infinite;
+}
+.tic-tac-toe-widget-side > [data-mood="won"] {
+  animation: tic-tac-toe-widget-hop 600ms ease-out 3;
+}
+.tic-tac-toe-widget-side > strong {
+  font-size: 14px;
+  line-height: 20px;
+}
+.tic-tac-toe-widget-side > small {
+  height: 28px;
+  padding-top: 2px;
+}
+.tic-tac-toe-widget-side > button {
+  height: 28px;
+  margin-top: 4px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--track);
+}
+.tic-tac-toe-widget-side > button:is(:hover, :focus-visible) {
+  background: var(--press);
+}
+@keyframes tic-tac-toe-widget-in {
+  from {
+    opacity: 0;
+    scale: 0.4;
+  }
+}
+@keyframes tic-tac-toe-widget-think {
+  50% {
+    transform: scale(1.04, 0.94);
+  }
+}
+@keyframes tic-tac-toe-widget-hop {
+  40% {
+    transform: translateY(-14px) scale(0.96, 1.05);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tic-tac-toe-widget * {
+    animation: none !important;
+  }
+}

@@ -1,0 +1,93 @@
+/* The look is the kit's (alto-ui/kit.css, .claude/skills/alto-app/design.md). Below is only IDE's own. */
+@import "alto-ui/kit.css";
+
+/* The main header: the open files' tabs, then "View only" (the kit's .view-only). With no file open, the words keep to the end. */
+.grow {
+  flex: 1;
+}
+
+/* The files of a folder stand in from its name. A file after a folder keeps the gap two files have. */
+.folder {
+  padding-left: 12px;
+}
+.sidebar-section + .sidebar-item {
+  margin-top: 2px;
+}
+
+/* Over the editor: someone else changed the lines typed here. */
+.over {
+  flex: none;
+  padding: 8px 12px 0;
+}
+
+/* The editor (editor.tsx): the numbers, then the text, in one scroller. Lines don't wrap, so the two stay level. */
+.editor {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  font: 400 13px/20px var(--mono);
+}
+.editor-rows {
+  display: flex;
+  width: max-content;
+  min-width: 100%;
+  min-height: 100%;
+}
+.editor-numbers {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  flex: none;
+  min-width: 44px;
+  padding: 12px 12px 12px 8px;
+  background: var(--surface);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: pre;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.editor-text {
+  position: relative;
+  flex: 1;
+}
+/* The colored copy and the textarea over it: one set of measures for both. */
+.editor-text > :is(pre, textarea) {
+  margin: 0;
+  padding: 12px 32px 12px 0;
+  border: 0;
+  border-radius: 0;
+  font: inherit;
+  font-variant-ligatures: none;
+  letter-spacing: 0;
+  tab-size: 2;
+  white-space: pre;
+}
+.editor-text > pre {
+  color: var(--ink);
+}
+.editor-text > pre [class^="hljs-"] {
+  font-style: normal;
+  font-weight: 400;
+}
+.editor-text > textarea {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  outline: none;
+  background: none;
+  color: transparent;
+  caret-color: var(--ink);
+  resize: none;
+}
+/* An iPhone zooms in on a field with smaller text. */
+@media (pointer: coarse) {
+  .editor {
+    font-size: 16px;
+    line-height: 24px;
+  }
+}

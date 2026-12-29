@@ -1,4 +1,4 @@
-// The tracelake CLI as one file, dist/tracelake.mjs, with the appOS CLI's sign-in and the converters' file roles in
+// The tracelake CLI as one file, dist/tracelake.mjs, with the Alto CLI's sign-in and the converters' file roles in
 // it, so it runs on its own (`pnpm exec vite build -c apps/tracelake/cli/vite.config.ts`; tracelake.ts says how). Node's own modules stay imports.
 import { defineConfig } from "vite";
 

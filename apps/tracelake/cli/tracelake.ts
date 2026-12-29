@@ -6,46 +6,49 @@
 //                                         every session's new bytes; prints what it sent
 //
 // It finds the agents' stores (Claude Code: $CLAUDE_CONFIG_DIR/projects or ~/.claude/projects; Antigravity CLI:
-// ~/.gemini/antigravity-cli), groups their files into sessions as packages/atif's converters do, newest activity first
+// ~/.gemini/antigravity-cli), groups their files into sessions as @assistant-ui/trajectory's converters do, newest activity first
 // (--since: only sessions active since then), and for each file asks what the Tracelake file holds of it. A file that
 // grew from what is held (the same last 4 KB at the held length) sends only the bytes past it; one that changed
 // otherwise is sent again whole. A file that isn't a log (a SQLite store, rewritten in place) is sent again whole
 // whenever its bytes aren't the ones this machine last sent (~/.cache/tracelake/sent.json). The bytes go as zstd frames of up to 8 MB, each one
-// request under appOS's 1 MB cap, cut at line ends where the file is a log (a line is cut only when it alone doesn't
+// request under Alto's 1 MB cap, cut at line ends where the file is a log (a line is cut only when it alone doesn't
 // fit in a frame), and only up to its last complete line, so a line the agent is still writing waits for the next run. The file refuses a frame at any offset but the end of
 // what it holds, so a run that stopped partway resumes where it stopped, and running it again sends nothing new: it
-// is safe to run on a schedule. It parses nothing: converting is the app's (packages/atif), so a converter fix needs
-// no reimport. Antigravity's files are skipped while the conversation is active (changed in the last 2 minutes).
+// is safe to run on a schedule; a session deleted on the page is skipped. It parses nothing: converting is the app's
+// (@assistant-ui/trajectory), so a converter fix needs no reimport. Antigravity's files are skipped while the conversation is
+// active (changed in the last 2 minutes).
 //
-// The sign-in is for this one file wherever its host offers that (the appOS cloud: file-grant.ts
-// and workers/cloud/oauth.ts): `tracelake login <address>` asks for the file's /api, prints the link and the
-// code to approve, and waits; the person approves on appOS's page from any device. Nothing else of theirs is reached:
+// The sign-in is for this one file wherever its host offers that (the Alto cloud: file-grant.ts
+// and workers/cloud/identity/oauth/oauth.ts): `tracelake login <address>` asks for the file's /api, prints the link and the
+// code to approve, and waits; the person approves on Alto's page from any device. Nothing else of theirs is reached:
 // no other file, and in this one only its /api. So an agent can sign in for its owner with no terminal and no browser.
-// It is kept in ~/.config/appos/files/, and the file is in ~/.config/tracelake/config.json ({ file, grant: "file" }:
-// the resource, `<address>/api`). On another host (a personal one), it is the appOS CLI's sign-in
-// (packages/appos-cli/src/auth.ts): a device login with the host for this app, and an app token for the file at its
+// It is kept in ~/.config/alto/files/, and the file is in ~/.config/tracelake/config.json ({ file, grant: "file" }:
+// the resource, `<address>/api`). On another host (a personal one), it is the Alto CLI's sign-in
+// (packages/cli/src/auth.ts): a device login with the host for this app, and an app token for the file at its
 // CLI URL ({ file }). Either way only `tracelake login` starts a sign-in; `tracelake import` never waits on a person.
 // The routes are the LiveWorker's (backend/src/index.ts).
 //
 // Built into one file with `pnpm exec vite build -c apps/tracelake/cli/vite.config.ts`: dist/tracelake.mjs, which runs from anywhere. The app
-// publishes it beside its DID document (manifest appos.cli, scripts/app-publish.mjs), and its page shows the one line
-// that installs it and signs in (appos.cliLine).
+// publishes it beside its DID document (manifest alto.cli, scripts/app-publish.mjs), and its page shows the one line
+// that installs it and signs in (alto.cliLine).
 import { createHash } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { constants, zstdCompressSync } from "node:zlib";
-import { agentFiles, type AgentFiles } from "../../../packages/atif/src/index.ts";
-import { SignedOut, auth, bearer, forgetToken, hostOf, signIn, signInAt, userName } from "../../../packages/appos-cli/src/auth.ts";
+import { agentFiles, type AgentFiles } from "@assistant-ui/trajectory/convert";
+import { SignedOut, auth, bearer, forgetToken, hostOf, signIn, signInAt, userName } from "../../../packages/cli/src/auth.ts";
 import { FileSignedOut, fileFetch, fileHost, signInToFile, signedInToFile } from "./file-grant.ts";
-import { lookupFile } from "../../../packages/appos-cli/src/surface.ts";
+import { lookupFile } from "../../../packages/cli/src/surface.ts";
 
 const USAGE = `usage:
-  tracelake login <link>        the Tracelake file to import into (its address: Tracelake's page shows the command)
-  tracelake import [--since <14d|2026-11-20>] [--agent claude-code|antigravity-cli] [--machine <name>]
-                                this machine's sessions' new bytes, newest first`;
+  tracelake login <address>   sign in to a Tracelake file (Tracelake's page shows the command)
+  tracelake import [options]  send this machine's new session data, newest first
+    --since <14d|12h|date>    only sessions active since then
+    --agent <name>            claude-code or antigravity-cli (default: both)
+    --machine <name>          import under this machine name (default: the hostname)`;
 
-/** The most raw bytes in one frame, and the most a frame may take compressed (appOS takes 1 MB a request). */
+/** The most raw bytes in one frame, and the most a frame may take compressed (Alto takes 1 MB a request). */
 const FRAME_RAW = 8 * 1024 * 1024;
 const FRAME_MAX = 1000 * 1024;
 const TAIL = 4096;
@@ -253,9 +256,12 @@ function nextFrame(file: LocalFile, start: number, limit: number): { raw: number
 
 /** What the importer asks of the Tracelake file: its routes (backend/src/index.ts). */
 interface Remote {
-  held(machine: string): Promise<{ files: { agent: string; path: string; size: number; tail: string }[]; stored: number; blobs: number }>;
-  /** Answers the size held after the frame, or { offset: size held } when the file refused the offset. */
-  append(machine: string, file: LocalFile, offset: number, frame: Buffer): Promise<{ size: number } | { offset: number }>;
+  held(machine: string): Promise<{ files: { agent: string; path: string; size: number; tail: string }[]; dropped?: { agent: string; session: string }[]; stored: number; blobs: number }>;
+  /**
+   * Answers the size held after the frame, { offset: size held } when the file refused the offset, or { dropped } when
+   * its session was deleted from the file.
+   */
+  append(machine: string, file: LocalFile, offset: number, frame: Buffer): Promise<{ size: number } | { offset: number } | { dropped: true }>;
 }
 
 class Full extends Error {}
@@ -284,11 +290,14 @@ function pendingRaw(files: LocalFile[], held: Map<string, { size: number }>, sin
  * Sends every file's new bytes, sessions newest first. Stops at the first refusal that says the Tracelake file is full
  * (Report.full); any other failure throws, and a rerun resumes.
  */
-async function importAll(remote: Remote, files: LocalFile[], options: { machine: string; since?: number; say?: (line: string) => void; wholes?: Wholes }): Promise<Report> {
+async function importAll(remote: Remote, local: LocalFile[], options: { machine: string; since?: number; say?: (line: string) => void; wholes?: Wholes }): Promise<Report> {
   const wholes = options.wholes ?? {};
   const say = options.say ?? (() => {});
   const now = Date.now();
-  const { files: heldList } = await remote.held(options.machine);
+  const { files: heldList, dropped = [] } = await remote.held(options.machine);
+  // Sessions deleted on the page: nothing of them is sent, nor counted as still to send.
+  const deleted = new Set(dropped.map((d) => `${d.agent}\n${d.session}`));
+  const files = local.filter((f) => !deleted.has(`${f.agent}\n${f.session}`));
   const held = new Map(heldList.map((h) => [`${h.agent}\n${h.path}`, h]));
   const report: Report = { sessions: 0, files: 0, changed: 0, raw: 0, sent: 0, frames: 0, skipped: 0 };
   for (const session of sessionsOf(files, options.since)) {
@@ -331,6 +340,11 @@ async function importAll(remote: Remote, files: LocalFile[], options: { machine:
           }
           throw error;
         }
+        if ("dropped" in answer) {
+          // Deleted on the page since this run read what the file holds: skipped, and not counted as changed.
+          report.changed--;
+          break;
+        }
         if ("offset" in answer) {
           // The file holds another length than asked after (another run, or a frame it lost): go from what it holds.
           if (answer.offset > limit) limit = limitOf(file, true);
@@ -367,7 +381,7 @@ async function heldTail(remote: Remote, machine: string, file: LocalFile): Promi
 const projectOf = (f: LocalFile) => (f.agent === "claude-code" ? f.path.split("/")[0]!.replace(/^-+/, "").split("-").slice(-2).join("-") : "antigravity");
 const mb = (n: number) => `${(n / 1e6).toFixed(n < 1e7 ? 2 : 0)} MB`;
 
-/** The Tracelake file at its CLI URL, signed in as the appOS CLI is: its routes over HTTP. */
+/** The Tracelake file at its CLI URL, signed in as the Alto CLI is: its routes over HTTP. */
 function remoteAt(url: string): Remote {
   const entry = { url, name: "tracelake" };
   return remoteOver(async (path, init = {}) => {
@@ -399,6 +413,7 @@ function remoteOver(call: (path: string, init?: RequestInit) => Promise<Response
       const q = new URLSearchParams({ machine, agent: file.agent, path: file.path, offset: String(offset) });
       const res = await call(`/api/append?${q}`, { method: "POST", headers: { "content-type": "application/zstd" }, body: new Uint8Array(frame) });
       if (res.status === 409) return { offset: Number(((await res.json()) as { size?: number }).size ?? 0) };
+      if (res.status === 410) return { dropped: true };
       if (res.status === 507) throw new Full(((await res.json().catch(() => ({}))) as { message?: string }).message ?? "The Tracelake file is full.");
       if (!res.ok) throw await fail(res);
       return (await res.json()) as { size: number };
@@ -443,13 +458,13 @@ function sinceOf(text: string): number {
   return t;
 }
 
-/** `tracelake login <link>`: the file at the link, signed in to as the appOS CLI signs in, saved as the one to import into. */
+/** `tracelake login <link>`: the file at the link, signed in to as the Alto CLI signs in, saved as the one to import into. */
 async function login(raw: string) {
   if (!URL.canParse(raw)) die("That isn't a link: tracelake login <the file's address> (Tracelake's page shows the whole command).", 2);
   const say = (line: string) => process.stdout.write(`${line}\n`);
   const url = new URL(raw);
-  // appOS's tab link (/apps/<id>) names the file only in that browser.
-  if (/^\/apps\/[^/]+\/?$/.test(url.pathname)) die("That is appOS's link to an open tab, which only your browser knows. Copy the command from Tracelake's page instead: it names the file by its address.", 2);
+  // Alto's tab link (/apps/<id>) names the file only in that browser.
+  if (/^\/apps\/[^/]+\/?$/.test(url.pathname)) die("That is Alto's link to an open tab, which only your browser knows. Copy the command from Tracelake's page instead: it names the file by its address.", 2);
   const address = addressIn(url);
   if (address && (await fileHost(address))) return loginToFile(address, say);
   const signingIn = async <T>(at: string, work: () => Promise<T>): Promise<T> => {
@@ -476,7 +491,7 @@ async function login(raw: string) {
 }
 
 /**
- * `tracelake login <address>` on a host that signs a CLI in to one file (the appOS cloud): the device grant for the
+ * `tracelake login <address>` on a host that signs a CLI in to one file (the Alto cloud): the device grant for the
  * file's /api (file-grant.ts), unless this machine holds one that still works; then the file is checked as a Tracelake
  * and kept as the one to import into.
  */
@@ -495,6 +510,9 @@ async function loginToFile(address: string, say: (line: string) => void) {
   saveConfig({ file: resource, grant: "file" });
   say(`Signed in to this file only: tracelake imports into ${address}. Run: tracelake import`);
 }
+
+/** `n` and its noun, singular for one (src/words.ts count, which the CLI can't import: it takes the backend's types along). */
+const count = (n: number, noun: string) => `${n} ${n === 1 ? noun : `${noun}s`}`;
 
 const machineName = () => hostname().split(".")[0]!.replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 64) || "machine";
 
@@ -529,12 +547,12 @@ async function run(flags: Record<string, string>) {
   keepWholes(place, wholes);
   const { stored, blobs } = await remote.held(machine);
   say(
-    `${report.sessions} sessions, ${report.files} files on ${machine}: ${report.changed} had new bytes, ${mb(report.raw)} raw sent as ${mb(report.sent)} in ${report.frames} frames, ${Math.round((Date.now() - started) / 1000)} s.` +
-      `${report.skipped ? ` ${report.skipped} files of active Antigravity conversations wait for the next run.` : ""} The Tracelake file holds ${mb(stored)} in ${blobs} files.`,
+    `${count(report.sessions, "session")}, ${count(report.files, "file")} on ${machine}: ${report.changed} had new bytes, ${mb(report.raw)} raw sent as ${mb(report.sent)} in ${count(report.frames, "frame")}, ${Math.round((Date.now() - started) / 1000)} s.` +
+      `${report.skipped ? ` ${count(report.skipped, "file")} of active Antigravity conversations wait for the next run.` : ""} The Tracelake file holds ${mb(stored)} in ${count(blobs, "file")}.`,
   );
   if (report.full) {
     const left = report.left ? ` About ${mb(report.left)} raw (roughly ${mb(report.left / 5)} stored) is still to send.` : "";
-    die(`Stopped: ${report.full}${left} It stays on this machine; the file's owner can give the file more room on its page in appOS (Make room), and the next run goes on from here.`);
+    die(`Stopped: ${report.full}${left} It stays on this machine; the file's owner can give the file more room on its page in Alto (Make room), and the next run goes on from here.`);
   }
 }
 

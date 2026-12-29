@@ -1,20 +1,21 @@
-// The sandbox's side of range-loaded bundles (workers/dashboard/src/lib/swbn/range.ts): where
+// The sandbox's side of range-loaded bundles (packages/app-bundle/src/swbn/range.ts): where
 // checked bytes are kept, and which bundle URLs the sandbox may read.
-import { checkUpdateUrl, devUpdateOrigins } from "../../dashboard/src/lib/swbn/updates";
-import { batchRead, cacheKeys, fileKey, type BatchRead, type ByteCache, type FileEntry, type RangeHead } from "../../dashboard/src/lib/swbn/range";
-import { equal, hex, sha256 } from "../../dashboard/src/lib/swbn/digest";
+import { checkUpdateUrl, devUpdateOrigins } from "../../../packages/app-bundle/src/swbn/updates";
+import { batchRead, cacheKeys, fileKey, type BatchRead, type ByteCache, type FileEntry, type RangeHead } from "../../../packages/app-bundle/src/swbn/range";
+import { equal, hex } from "../../../packages/app-bundle/src/swbn/digest";
 import { bundleFilesUrl } from "../../dashboard/src/lib/bundle-url";
-import { CHUNK_SIZE } from "../../dashboard/src/lib/swbn/chunks";
 
 /**
  * Checked bytes, one cache for the origin's app, keyed by their hash (range.ts fileKey): a new build reads only the
  * files this device hasn't kept from the builds before it.
  */
-const FILES_CACHE = "appos-files";
+const FILES_CACHE = "appos-files"; // stored under its name from before the Alto rename, so it stays
 /** Where keepOnly last left the cache: the build it kept. */
 const KEPT_KEY = "kept";
+/** Put in first, to see whether the cache keeps what it is given (cacheStorageBytes keeping). */
+const PROBE_KEY = "probe";
 
-const cacheUrl = (key: string) => `${location.origin}/__appos/range-cache/${key}`;
+const cacheUrl = (key: string) => `${location.origin}/__alto/range-cache/${key}`;
 
 /** Checked bytes in Cache Storage (FILES_CACHE). */
 export function cacheStorageBytes(): ByteCache {
@@ -22,6 +23,7 @@ export function cacheStorageBytes(): ByteCache {
   let opened: Promise<Cache> | undefined;
   // Only "it exists" is kept: the boot page or a reinstall can create the cache after a miss (AUI-900).
   let present: Promise<boolean> | true | undefined;
+  let keeps: Promise<void> | undefined;
   const open = () =>
     (opened ??= caches.open(name).then(
       (c) => {
@@ -33,6 +35,26 @@ export function cacheStorageBytes(): ByteCache {
         throw error;
       },
     ));
+  /**
+   * WebKit, where a window keeps its data in memory (a private one): once no page of this origin has been open for some
+   * seconds and its service worker has ended, a cache made before still opens, but is empty and drops what is put in it,
+   * with no error. One that doesn't give a first file back, and holds none, is made anew: that one keeps them.
+   */
+  const keeping = async () => {
+    const url = cacheUrl(PROBE_KEY);
+    const drops = async () => {
+      const cache = await open();
+      await cache.put(url, new Response(""));
+      return !(await cache.match(url));
+    };
+    if (!(await drops())) return;
+    // By its name again: the boot page and the service worker, or two frames, may do this at once, and one that was made
+    // anew meanwhile holds files.
+    opened = undefined;
+    if ((await (await open()).keys()).length) return;
+    await caches.delete(name);
+    opened = undefined;
+  };
   return {
     async get(key) {
       if (!opened && present !== true) {
@@ -53,6 +75,7 @@ export function cacheStorageBytes(): ByteCache {
       return hit ? new Uint8Array(await hit.arrayBuffer()) : undefined;
     },
     async put(key, bytes) {
+      await (keeps ??= keeping().catch(() => {}));
       await (await open()).put(cacheUrl(key), new Response(bytes as BodyInit));
     },
   };
@@ -60,41 +83,14 @@ export function cacheStorageBytes(): ByteCache {
 
 /**
  * Before Dec 13, 2026: one cache per build, "appos-range-" and the first 32 hex digits of its .wbn's SHA-512, its
- * files keyed by where they sit in it. migrateRangeCache moves the running build's into FILES_CACHE; remove this and
- * it after Feb 1, 2027 (a device that hasn't opened the app since reads its files again once).
+ * files keyed by where they sit in it. No build signed since can use them; remove this and migrateRangeCache after
+ * Feb 1, 2027.
  */
 const OLD_PREFIX = "appos-range-";
 
-/**
- * Moves the running build's files from its old cache (OLD_PREFIX) into FILES_CACHE, under their hashes, then drops
- * every old cache. Nothing is read or checked here: each file is checked against the signed list when it is read, as
- * any cached file is. A build installed whole has no other copy of its files, so this runs before it is served.
- */
-export async function migrateRangeCache(head: RangeHead): Promise<void> {
-  const names = (await caches.keys()).filter((n) => n.startsWith(OLD_PREFIX));
-  if (!names.length) return;
-  const key = hex(head.list.wbn).slice(0, 32);
-  if (names.includes(OLD_PREFIX + key)) {
-    const from = await caches.open(OLD_PREFIX + key);
-    const to = await caches.open(FILES_CACHE);
-    const move = async (oldKey: string, newKey: string) => {
-      const hit = await from.match(cacheUrl(oldKey));
-      if (hit && !(await to.match(cacheUrl(newKey)))) await to.put(cacheUrl(newKey), hit);
-    };
-    const seen = new Set<number>();
-    for (const e of head.list.files.values()) {
-      if (seen.has(e.offset)) continue;
-      seen.add(e.offset);
-      const sha = hex(e.sha256);
-      if (!e.table) {
-        await move(`${key}/f/${e.offset}`, `f/${sha}`);
-        continue;
-      }
-      await move(`${key}/t/${e.table.offset}`, `t/${hex(e.table.sha256)}`);
-      for (let i = 0; i * CHUNK_SIZE < e.length; i++) await move(`${key}/c/${e.offset}/${i}`, `c/${sha}/${i}`);
-    }
-  }
-  for (const name of names) await caches.delete(name);
+/** Drops every old cache (OLD_PREFIX): this origin's builds now keep their files in FILES_CACHE. */
+export async function migrateRangeCache(): Promise<void> {
+  for (const name of (await caches.keys()).filter((n) => n.startsWith(OLD_PREFIX))) await caches.delete(name);
 }
 
 /**
@@ -104,12 +100,13 @@ export async function migrateRangeCache(head: RangeHead): Promise<void> {
  * bytes it keeps, with no request out; the service worker then answers the script with that very entry (cachedScript),
  * once its bytes are checked again. A script a new build didn't change keeps its entry, and its compiled code.
  */
-const SCRIPTS_CACHE = "appos-scripts";
+const SCRIPTS_CACHE = "appos-scripts"; // stored under its name from before the Alto rename, so it stays
 
-/** A file the page runs as script: JavaScript, answered whole. */
+/** A file the page runs as script: JavaScript. Until it is read (its headers are in the file), by its name. */
 export function isScript(e: FileEntry): boolean {
   const type = Object.entries(e.headers).find(([k]) => k.toLowerCase() === "content-type")?.[1] ?? "";
-  return e.status === 200 && !e.table && /^\s*(?:text|application)\/(?:javascript|ecmascript)\b/i.test(type);
+  if (!type) return /\.[cm]?js$/i.test(e.path);
+  return e.status === 200 && /^\s*(?:text|application)\/(?:javascript|ecmascript)\b/i.test(type);
 }
 
 /**
@@ -127,21 +124,25 @@ export async function primeScripts(head: RangeHead): Promise<void> {
     seen.add(path);
     const url = new URL(path, location.origin).href;
     const hit = await scripts.match(url);
-    if (hit && equal(await sha256(new Uint8Array(await hit.arrayBuffer())), e.sha256)) continue;
+    // A file's hash covers its headers and body: its entry is checked when it is used (cachedScript).
+    if (hit) continue;
     if (await files.get(fileKey(e))) urls.push(url);
   }
   if (urls.length) await scripts.addAll(urls);
 }
 
-/** The SCRIPTS_CACHE entry for `url`, if its bytes are `e`'s: checked on a copy, so the entry itself is answered. */
-export async function cachedScript(url: string, e: FileEntry): Promise<Response | undefined> {
+/**
+ * The SCRIPTS_CACHE entry for `url`, if its bytes are `body`, `e`'s checked bytes: checked on a copy, so the entry
+ * itself is answered.
+ */
+export async function cachedScript(url: string, e: FileEntry, body?: Uint8Array): Promise<Response | undefined> {
   if (!(await caches.has(SCRIPTS_CACHE))) return undefined;
   const hit = await (await caches.open(SCRIPTS_CACHE)).match(url);
   if (!hit || hit.status !== 200 || hit.url !== url) return undefined;
   const type = Object.entries(e.headers).find(([k]) => k.toLowerCase() === "content-type")?.[1];
   if (hit.headers.get("content-type") !== type) return undefined;
   const bytes = new Uint8Array(await hit.clone().arrayBuffer());
-  return bytes.length === e.length && equal(await sha256(bytes), e.sha256) ? hit : undefined;
+  return body && equal(bytes, body) ? hit : undefined;
 }
 
 /** The store's BatchRead for a bundle at `url` (bundle-url.ts bundleFilesUrl), or a local feed's, at <url>/files. */
@@ -157,14 +158,14 @@ export function bundleBatch(url: string): BatchRead | undefined {
 export async function keepOnly(head: RangeHead): Promise<void> {
   if (!(await caches.has(FILES_CACHE))) return;
   const cache = await caches.open(FILES_CACHE);
-  const build = hex(head.list.wbn);
+  const build = hex(head.list.hash);
   const kept = await cache.match(cacheUrl(KEPT_KEY));
   if (kept && (await kept.text()) === build) return;
-  const { exact, prefixes } = cacheKeys(head);
+  const exact = cacheKeys(head);
   const root = cacheUrl("");
   for (const request of await cache.keys()) {
     const key = request.url.startsWith(root) ? request.url.slice(root.length) : "";
-    if (key === KEPT_KEY || exact.has(key) || [...prefixes].some((p) => key.startsWith(p))) continue;
+    if (key === KEPT_KEY || key === PROBE_KEY || exact.has(key)) continue;
     await cache.delete(request);
   }
   if (await caches.has(SCRIPTS_CACHE)) {
@@ -177,7 +178,7 @@ export async function keepOnly(head: RangeHead): Promise<void> {
 
 /** Local feeds and servers a bundle or an app from a URL may come from, on a local sandbox only (*.localhost). */
 export const DEV_ORIGINS: readonly string[] = self.location.hostname.endsWith(".localhost")
-  ? devUpdateOrigins(import.meta.env?.VITE_APPOS_DEV_UPDATE_ORIGINS as string | undefined)
+  ? devUpdateOrigins(import.meta.env?.VITE_ALTO_DEV_UPDATE_ORIGINS as string | undefined)
   : [];
 
 /**

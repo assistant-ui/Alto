@@ -1,0 +1,257 @@
+import type { FramePorts } from "./ports";
+import type { InstalledApp } from "../../../apps/records/model";
+import { CloudError } from "../../../platform/cloud/request";
+import { loadAccount } from "../../../account/session";
+import { cloudWord } from "../../live-workers/hosts";
+import type { LiveFile } from "../../../files/livefile/records";
+import { findOwnFile } from "../../../files/app-scope";
+import { modelAnswers } from "../../../apps/drafts/draft-writes";
+import { PROVIDER_REFUSALS } from "../../../../../cloud/integrations/connections/connections";
+import { UNREACHABLE } from "../../../lib/ai-budget";
+import { whose } from "../../permissions/grant-outbox";
+import { askToConnect, askToRaiseLimit, askToSetUpAi, grantsOf, isCapability, isProvider, mayAsk, PROVIDERS, requestPermission, type Capability } from "../../permissions/permissions";
+import { notDeclared, type Api } from "../../../../../../packages/app-bundle/src/swbn/manifest";
+import { CapabilityError } from "../../capabilities/errors";
+import { ADD_PAUSED, addCancelled, mayAdd } from "../../../shell/shell-actions";
+import { ConnectionError, connectionCall, connectionList, loadCloudProvider, removeConnection, requestConnection } from "../../../account/connections/connections-account";
+import { askInstead } from "../../../lib/ai-instead";
+import { serveAi } from "../../capabilities/ai";
+import type { FramePost } from "../sandbox-frame";
+import type { Press } from "../../../lib/first-open";
+import { mustDeclare } from "./sdk-requests";
+import { CHUNK_FAILED, waited } from "../../../lib/stale-chunks";
+import { told } from "./sdk-handler";
+
+export function frameCapabilities({ appId, liveFile, started, currentApp, seen, shownYet, showing, hold, canRestart, ports }: {
+  appId: string;
+  liveFile?: LiveFile;
+  started(): Promise<void>;
+  currentApp(): Promise<InstalledApp>;
+  seen: Promise<void>;
+  shownYet(): Promise<boolean>;
+  showing(act: () => void): Promise<void>;
+  hold?: () => () => void;
+  canRestart: boolean;
+  ports: FramePorts;
+}) {
+  // requestPermission, but a question waits till the person sees the frame (seen); an answer they gave doesn't.
+  const ask = async (a: InstalledApp, cap: Capability) => {
+    if (!(await grantsOf(a.bundleId))[cap] && !(await shownYet())) return false;
+    return requestPermission(a, cap);
+  };
+
+  async function ai(port: MessagePort | undefined) {
+    // A shell capability (src/runtime/capabilities): a port per call. The
+    // permission check, and its prompt, run on the first request.
+    if (!port) return;
+    return ports.connect(port, async () => {
+      await started();
+      return currentApp();
+    }, (a) => {
+      ports.capability((ended) => {
+        const answered = modelAnswers(a.bundleId);
+        const stop = serveAi(port, a.bundleId, {
+          allowed: async () => {
+            mustDeclare(a, "ai", (m) => new CapabilityError("not-declared", m));
+            // Out of sight, as a hover on its tab starts it, it waits also where it is allowed.
+            return (await shownYet()) && ask(a, "ai");
+          },
+          onNotConfigured: () => askToSetUpAi(a),
+          onOtherProvider: async () => (await shownYet()) && askInstead(a),
+          onOverLimit: () => askToRaiseLimit(a),
+          hold,
+          ended: () => {
+            answered();
+            ended();
+          },
+        });
+        return () => {
+          answered();
+          stop();
+        };
+      });
+    });
+  }
+
+  async function voice(port: MessagePort | undefined) {
+    if (!port) return;
+    return ports.connect(port, async () => {
+      await started();
+      return Promise.all([currentApp(), waited(import("../../capabilities/voice")).catch(() => undefined)]);
+    }, ([a, voice]) => {
+      if (!voice) {
+        port.postMessage({ event: "error", code: "unavailable", message: CHUNK_FAILED });
+        port.postMessage({ event: "end" });
+        port.close();
+        return;
+      }
+      ports.capability((ended) =>
+        voice.serveVoice(
+          port,
+          a.bundleId,
+          async () => {
+            mustDeclare(a, "microphone", (m) => new CapabilityError("not-declared", m));
+            return (await shownYet()) && ask(a, "microphone");
+          },
+          hold,
+          ended,
+        ),
+      );
+    });
+  }
+
+  // The person's assistant alone reads the agents on their computers (agents/assistant/hosts.ts). Open as long as this page
+  // is, as its backend's port: no call that an update of the app waits for.
+  let hostLines: { lines: Promise<ReturnType<typeof import("../../../agents/assistant/hosts").frameHosts>>; end(): void } | undefined;
+  function openHosts(post: FramePost) {
+    let over = false;
+    const lines = (async () => {
+      await started();
+      const [a, m] = await Promise.all([currentApp(), waited(import("../../../agents/assistant/hosts"))]);
+      const made = m.frameHosts(a, liveFile, post);
+      // The page went meanwhile: nothing it asked for is opened.
+      return over ? { ...made, hear: () => {} } : made;
+    })();
+    const own = { lines, end: () => ((over = true), void lines.then((l) => l.end(), () => {})) };
+    ports.data(() => (hostLines === own && (hostLines = undefined), own.end()));
+    return (hostLines = own);
+  }
+  async function hosts(data: Record<string, unknown>, post: FramePost, press: Promise<Press | undefined>) {
+    const own = hostLines ?? openHosts(post);
+    try {
+      (await own.lines).hear(data, press);
+    } catch {
+      // It didn't load, or the app never started: the next ask tries again.
+      if (hostLines === own) hostLines = undefined;
+      if (data.ask) post({ type: "alto:experimental-hosts", line: data.line, closed: { code: "unavailable", message: CHUNK_FAILED } });
+    }
+  }
+  /** A page starts in the frame: what the one before it had open ends, whether or not it could say so. */
+  function newPage() {
+    hostLines?.end();
+    hostLines = undefined;
+  }
+
+  async function connections(data: Record<string, unknown>, event: MessageEvent, post: FramePost) {
+    // Connections (apps/examples/gallery/api/frame-protocol.md, "Connections, sign-in & DBAT"): the cloud makes each call with the person's token or key, under
+    // what the app's signed manifest declares; the frame never sees one. { op, ... } in, the answer or
+    // { error } out:
+    //   fetch { id, request }   the connection's { answer }. For a provider ("github", "atproto") the permission
+    //                           prompt runs on the first call, and Connect when there is none.
+    //   list                    { connections }: what fetch takes now
+    //   add { url, label?, liveWorker? }   Alto's own dialog; { connection: { id } }, or "denied"
+    //   remove { id }           one this app added; { removed }
+    const msg = event.data as { id?: unknown; op?: unknown; connection?: unknown; request?: unknown; url?: unknown; label?: unknown; liveWorker?: unknown };
+    const reply = (body: Record<string, unknown>) => post({ type: `${data.type}:reply`, id: typeof msg.id === "string" ? msg.id : "", ...body });
+    await started();
+    const a = await currentApp();
+    const declared = a.remote ? undefined : a.connections;
+    const { op, connection: id } = msg;
+    const provider = op === "fetch" && isProvider(id) ? id : undefined;
+    const words = provider && PROVIDERS[provider];
+    const releaseHold = hold?.();
+    try {
+      if (provider ? !declared?.[provider] : !declared) {
+        throw new ConnectionError("not-declared", provider ? PROVIDER_REFUSALS[provider]["not-declared"] : "This app doesn't declare alto.connections in its manifest, so Alto keeps no connections for it.");
+      }
+      if ((await loadAccount()).status !== "signed-in") throw new ConnectionError("not-connected", words ? `Sign in to ${cloudWord()} and connect ${words.name} in Settings.` : `Sign in to ${cloudWord()} first.`);
+      if (op !== "list") await seen;
+      if (op === "list") {
+        reply({ connections: await connectionList(a.bundleId, declared) });
+      } else if (op === "add") {
+        if (!declared!.custom) throw new ConnectionError("not-declared", "This app doesn't declare alto.connections.custom in its manifest.");
+        // A dialog, and before it the cloud's probe of the address the app chose: counted as a shell action.
+        await showing(() => {}).catch((e: unknown) => {
+          throw e instanceof CloudError ? new ConnectionError("rate-limited", e.message) : e;
+        });
+        if (!mayAdd(appId)) throw new ConnectionError("rate-limited", ADD_PAUSED);
+        if (typeof msg.url !== "string") throw new ConnectionError("bad-request", "add({ url }): the server's https address.");
+        // For a file's LiveWorker to use it: the file this frame runs, or the one of this app's files the page names.
+        const liveWorker = typeof msg.liveWorker === "string" ? msg.liveWorker : liveFile?.actor;
+        const file = liveWorker ? await findOwnFile(a, (o) => o.file.liveWorker === liveWorker) : undefined;
+        if (liveWorker && !file) throw new ConnectionError("no-file", "That isn't one of this app's files you can open.");
+        const added = await requestConnection(a, { url: msg.url, ...(typeof msg.label === "string" ? { label: msg.label } : {}), ...(liveWorker ? { liveWorker } : {}) }, file?.title || a.name, () => mayAdd(appId));
+        if (added === null) throw new ConnectionError("rate-limited", ADD_PAUSED);
+        if (!added) {
+          addCancelled(appId);
+          throw new ConnectionError("denied", "The connection wasn't added.");
+        }
+        reply({ connection: added });
+      } else if (op === "remove") {
+        reply({ removed: typeof msg.connection === "string" && (await removeConnection(msg.connection, a.bundleId)) });
+      } else if (op === "fetch" && typeof id === "string") {
+        if (provider && words) {
+          // Nothing to allow until it is connected: Connect first, the app's prompt after.
+          let p = await loadCloudProvider(provider);
+          if (!p?.connected) p = await loadCloudProvider(provider, true);
+          if (!p && (await whose())) throw new ConnectionError("unavailable", UNREACHABLE);
+          if (p && !p.configured) throw new ConnectionError("not-configured", PROVIDER_REFUSALS[provider]["not-configured"]);
+          if (!p?.connected) throw new ConnectionError("not-connected", PROVIDER_REFUSALS[provider]["not-connected"]);
+          const denied = new ConnectionError("denied", PROVIDER_REFUSALS[provider].denied);
+          // A yes is for the scopes its prompt named (GitHub's write, the Atmosphere's kinds of records): an app
+          // that now declares more is asked again, with the prompt that names them.
+          // The answer is grantsOf's, which has a no that still waits to reach the account.
+          const grant = (await grantsOf(a.bundleId))[provider];
+          if (grant === "denied") throw denied;
+          if (grant === "unread") throw new ConnectionError("unavailable", UNREACHABLE);
+          if (!(await requestPermission(a, provider))) throw denied;
+        }
+        reply({ answer: await connectionCall(a.bundleId, declared, id, msg.request) });
+      } else {
+        throw new ConnectionError("bad-request", "Unknown connections request.");
+      }
+    } catch (e) {
+      const said = told(e);
+      const err = e instanceof ConnectionError ? e : new ConnectionError(said.error === "unreachable" ? said.error : "unavailable", said.message);
+      if (provider && (err.code === "not-connected" || err.code === "reconnect")) {
+        const signedOut = (await loadAccount()).status !== "signed-in";
+        void seen.then(() => askToConnect(a, provider, signedOut), () => {});
+      }
+      reply({ error: err.code, message: err.message });
+    } finally {
+      releaseHold?.();
+    }
+  }
+
+  async function permission(event: MessageEvent, post: FramePost) {
+    // { cap, request }: the grant now, or (request) after asking.
+    const msg = event.data as { id?: unknown; cap?: unknown; request?: unknown };
+    const reply = (body: Record<string, unknown>) =>
+      post({ type: "alto:permission:reply", id: typeof msg.id === "string" ? msg.id : "", ...body });
+    // Notifications are Alto's to ask about (as the app opens, or from its notice in Notifications), and agent
+    // sessions alto.agents' to, and names alto.files.links()'s (cloudRequest): the frame can neither ask for them here nor read them.
+    if (!isCapability(msg.cap) || msg.cap === "notifications" || msg.cap === "agents" || msg.cap === "names") {
+      reply({ error: "bad-request", message: "Unknown capability." });
+      return;
+    }
+    if (msg.request) await started();
+    const a = await currentApp();
+    // "ai" and "microphone" only for an app that lists them in alto.apis (or has none): a call to one it doesn't
+    // list fails, as the API itself does.
+    if (!mayAsk(a.apis, msg.cap)) {
+      reply({ error: "not-declared", message: notDeclared(msg.cap as Api) });
+      return;
+    }
+    // A provider only for an app whose signed manifest declares it, signed in to Alto.
+    const noProvider = isProvider(msg.cap) && (!a.connections?.[msg.cap] || a.remote || (await loadAccount()).status !== "signed-in");
+    // The clipboard only for an app whose manifest declares it, in a frame Alto can relaunch for it.
+    const noClipboard = msg.cap === "clipboard" && (!a.permissions?.includes("clipboard-read") || !canRestart);
+    // The local network only for an app whose manifest declares it, also asked about as it opens (AppView).
+    const noNetwork = msg.cap === "local-network" && (!a.permissions?.includes("local-network") || !canRestart);
+    const releaseHold = msg.request ? hold?.() : undefined;
+    try {
+      const state = noProvider || noClipboard || noNetwork
+        ? "denied"
+        : msg.request
+          ? (await ask(a, msg.cap)) ? "granted" : "denied"
+          : (await grantsOf(a.bundleId))[msg.cap];
+      // An app hears one of three states (alto.permissions.query): an answer that couldn't be read is "prompt" to it,
+      // and its request then answers without a question (requestPermission).
+      reply({ state: state === undefined || state === "unread" ? "prompt" : state });
+    } finally {
+      releaseHold?.();
+    }
+  }
+
+  return { ai, voice, hosts, newPage, connections, permission };
+}

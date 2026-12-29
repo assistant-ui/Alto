@@ -1,0 +1,17 @@
+{
+  "name": "IDE",
+  "short_name": "IDE",
+  "description": "A project's code in one file: its files in a sidebar, the open ones in tabs, an editor in color. Live for everyone on it and for their agents.",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "alto": {
+    "apis": ["files"],
+    "did": "did:web:alto-os.com:apps:ide",
+    "extension": "ide",
+    "update": "https://alto-os.com/apps/ide/feed.json",
+    "actors": { "IDE": { "main": "backend.js" } },
+    "mcp": true,
+    "mcpListing": "mcp.json"
+  }
+}

@@ -1,0 +1,266 @@
+// A block's words, two ways: the inline Markdown the file keeps (shared/doc.ts says which), and runs of text with
+// their marks, which the editor turns into Lexical's nodes and back (editor.ts). A place in a block is an offset in
+// its plain text, where a line break counts one.
+
+export const MARKS = ["bold", "italic", "underline", "strike", "code", "highlight"] as const;
+export type Mark = (typeof MARKS)[number];
+export const BIT: Record<Mark, number> = { bold: 1, italic: 2, underline: 4, strike: 8, code: 16, highlight: 32 };
+
+import { COLORS, linkEnd, MAX_LINK, type Color } from "../shared/doc";
+
+/** The colors words can be written in, and stand on: a name each (doc.ts), which the page draws in its own light and dark (styles.css). */
+export { COLORS, type Color };
+export const colorOf = (name: string | undefined): Color | undefined => COLORS.find((c) => c === name);
+
+/** Some text with the same marks all through (BIT, added up), its color and the color it stands on if it has them, and, in a link, where it goes. */
+export type Run = { text: string; marks: number; href?: string; color?: Color; bg?: Color };
+
+export const plain = (runs: Run[]): string => runs.map((r) => r.text).join("");
+export const length = (runs: Run[]): number => runs.reduce((n, r) => n + r.text.length, 0);
+
+/** The same runs with neighbours that are alike put together, and none empty. */
+export function tidy(runs: Run[]): Run[] {
+  const out: Run[] = [];
+  for (const run of runs) {
+    if (!run.text) continue;
+    const last = out.at(-1);
+    if (last && last.marks === run.marks && last.href === run.href && last.color === run.color && last.bg === run.bg) last.text += run.text;
+    else out.push({ ...run });
+  }
+  return out;
+}
+
+/** The runs from `from` to `to`. */
+export function slice(runs: Run[], from: number, to = Infinity): Run[] {
+  const out: Run[] = [];
+  let at = 0;
+  for (const run of runs) {
+    const a = Math.max(from - at, 0);
+    const b = Math.min(to - at, run.text.length);
+    if (a < b) out.push({ ...run, text: run.text.slice(a, b) });
+    at += run.text.length;
+  }
+  return out;
+}
+
+/** The link around `at`, if it is in one: where it starts and ends. */
+export function linkAt(runs: Run[], at: number): { from: number; to: number; href: string } | undefined {
+  let start = 0;
+  let found: { from: number; to: number; href: string } | undefined;
+  for (const run of runs) {
+    const end = start + run.text.length;
+    if (run.href && found?.href === run.href && found.to === start) found.to = end;
+    else if (found && at >= found.from && at <= found.to) return found;
+    else found = run.href ? { from: start, to: end, href: run.href } : undefined;
+    start = end;
+  }
+  return found && at >= found.from && at <= found.to ? found : undefined;
+}
+
+/** A link to another page: "page:" and that page's file, by its id. The page opens it in Alto (main.tsx). */
+const PAGE = /^page:[\w.:-]{1,128}$/;
+/** The page a link is to, by its file's id, if it is to one. */
+export const pageOf = (href: string | undefined): string | undefined => (href && PAGE.test(href) ? href.slice(5) : undefined);
+
+/** Somebody on the page, tagged in its words: "person:" and their id in this app. */
+const PERSON = /^person:[\w.:-]{1,128}$/;
+export const personOf = (href: string | undefined): string | undefined => (href && PERSON.test(href) ? href.slice(7) : undefined);
+
+/** A day in the words: "date:" and the day, as "date:2026-12-26". Its words say it as the one who wrote it writes days. */
+const DATE = /^date:(\d{4}-\d\d-\d\d)$/;
+export const dateOf = (href: string | undefined): string | undefined => {
+  const day = DATE.exec(href ?? "")?.[1];
+  return day && !Number.isNaN(Date.parse(day)) ? day : undefined;
+};
+/** Whether a link is a person or a day tagged in the words, which goes nowhere. */
+export const isTag = (href: string | undefined): boolean => !!(personOf(href) || dateOf(href));
+
+/** Where Alto is, and where it was before: a link anywhere else isn't Alto's, whatever its path. */
+const ALTO = ["https://alto-os.com", "https://appos.assistant-ui.workers.dev"];
+/** What of Alto's a web link goes to, if to one: a file of any app, an app, or a conversation in Chat (alto.files.links()). */
+export const inAlto = (href: string | undefined): "file" | "app" | "chat" | undefined => {
+  const url = href ? URL.parse(href) : null;
+  if (!url || !ALTO.includes(url.origin)) return undefined;
+  const [, did, id] = /^\/a\/(did%3A[^/]+)(\/.)?/i.exec(url.pathname) ?? [];
+  return did ? (id ? "file" : "app") : /^\/chat\/./.test(url.pathname) ? "chat" : undefined;
+};
+
+/** A link a page may hold: http, https or mailto, with https put before a bare address; or one to another page, a person or a day. Undefined for anything else. */
+export function linkOf(typed: string): string | undefined {
+  const text = typed.trim();
+  if (!text || /\s/.test(text)) return undefined;
+  if (PAGE.test(text) || isTag(text)) return text;
+  const href = /^[a-z][a-z0-9+.-]*:/i.test(text) ? text : `https://${text}`;
+  if (!/^(https?:\/\/|mailto:)[^\s]+$/i.test(href) || href.replace(/%2[89]/g, ")").length > MAX_LINK) return undefined;
+  // Every version of Pages ends a link at a plain ")", so none is written; nor a "(" that would take the ")" after the link.
+  return href.includes(")") || linkEnd(`${href}))`, 0) !== href.length ? href.replace(/[()]/g, (ch) => (ch === "(" ? "%28" : "%29")) : href;
+}
+
+// Markdown
+
+type Token = { t: "text"; s: string } | { t: "code"; s: string } | { t: "**"; open: boolean; close: boolean } | { t: "*"; open: boolean; close: boolean } | { t: "~~" } | { t: "==" } | { t: "color"; name?: Color } | { t: "bg"; name?: Color } | { t: "<u>" } | { t: "</u>" } | { t: "[" } | { t: "]("; href: string };
+
+const space = (ch: string | undefined) => ch === undefined || /\s/.test(ch);
+/** A color's tag at the start of what is given: its start, with one of the names, or its end. */
+const TAG = new RegExp(`^<(?:(/)(color|bg)|(?:(color|bg) (${COLORS.join("|")})))>`);
+
+function tokens(md: string): Token[] {
+  const out: Token[] = [];
+  const text = (s: string) => {
+    const last = out.at(-1);
+    if (last?.t === "text") last.s += s;
+    else out.push({ t: "text", s });
+  };
+  for (let i = 0; i < md.length; ) {
+    const ch = md[i]!;
+    if (ch === "\\" && i + 1 < md.length && "\\*~`[]<=".includes(md[i + 1]!)) {
+      text(md[i + 1]!);
+      i += 2;
+    } else if (ch === "`") {
+      // A code's words are plain, but for a backslash before a backtick or another backslash.
+      let s = "";
+      let j = i + 1;
+      for (; j < md.length && md[j] !== "`"; j++) {
+        if (md[j] === "\\" && (md[j + 1] === "`" || md[j + 1] === "\\")) j++;
+        s += md[j];
+      }
+      if (j < md.length && s) out.push({ t: "code", s });
+      else text(md.slice(i, j + 1));
+      i = j + 1;
+    } else if (ch === "*") {
+      const n = md[i + 1] === "*" ? 2 : 1;
+      // It opens before a word and closes after one: "2 * 3" is a star.
+      out.push({ t: n === 2 ? "**" : "*", open: !space(md[i + n]), close: !space(md[i - 1]) });
+      i += n;
+    } else if (md.startsWith("~~", i)) {
+      out.push({ t: "~~" });
+      i += 2;
+    } else if (md.startsWith("==", i)) {
+      out.push({ t: "==" });
+      i += 2;
+    } else if (ch === "<" && TAG.test(md.slice(i, i + 16))) {
+      // A color's start, <color red> or <bg red>, or its end, </color> or </bg>.
+      const [all, , ended, started, name] = TAG.exec(md.slice(i, i + 16))!;
+      out.push({ t: (ended ?? started) as "color" | "bg", ...(started && { name: colorOf(name) }) });
+      i += all.length;
+    } else if (md.startsWith("<u>", i)) {
+      out.push({ t: "<u>" });
+      i += 3;
+    } else if (md.startsWith("</u>", i)) {
+      out.push({ t: "</u>" });
+      i += 4;
+    } else if (ch === "[") {
+      out.push({ t: "[" });
+      i++;
+    } else if (md.startsWith("](", i)) {
+      const end = linkEnd(md, i + 2);
+      const href = end < 0 ? undefined : linkOf(md.slice(i + 2, end));
+      if (href) out.push({ t: "](", href });
+      else text(ch);
+      i = href ? end + 1 : i + 1;
+    } else {
+      text(ch);
+      i++;
+    }
+  }
+  return out;
+}
+
+/** A block's inline Markdown as runs. A mark with no end is the characters it was written with. */
+export function fromMarkdown(md: string): Run[] {
+  const all = tokens(md);
+  const runs: Run[] = [];
+  let marks = 0;
+  let href: string | undefined;
+  let color: Color | undefined;
+  let bg: Color | undefined;
+  const add = (text: string, more = 0) => runs.push({ text, marks: marks | more, ...(href && { href }), ...(color && { color }), ...(bg && { bg }) });
+  const later = (i: number, fits: (t: Token) => boolean) => all.slice(i + 1).some(fits);
+  all.forEach((token, i) => {
+    if (token.t === "text") add(token.s);
+    else if (token.t === "code") add(token.s, BIT.code);
+    else if (token.t === "**" || token.t === "*") {
+      const bit = token.t === "**" ? BIT.bold : BIT.italic;
+      if (marks & bit ? token.close : token.open && later(i, (t) => t.t === token.t && t.close)) marks ^= bit;
+      else add(token.t);
+    } else if (token.t === "~~") {
+      if (marks & BIT.strike || later(i, (t) => t.t === "~~")) marks ^= BIT.strike;
+      else add("~~");
+    } else if (token.t === "==") {
+      if (marks & BIT.highlight || later(i, (t) => t.t === "==")) marks ^= BIT.highlight;
+      else add("==");
+    } else if (token.t === "color" || token.t === "bg") {
+      // A color lasts to its end, or to the next one of its kind. One with no end is the characters it was written with.
+      const { t, name } = token;
+      if (name && !later(i, (o) => o.t === t && !o.name)) add(`<${t} ${name}>`);
+      else if (!name && !(t === "color" ? color : bg)) add(`</${t}>`);
+      else if (t === "color") color = name;
+      else bg = name;
+    } else if (token.t === "<u>") {
+      if (!(marks & BIT.underline) && later(i, (t) => t.t === "</u>")) marks |= BIT.underline;
+      else add("<u>");
+    } else if (token.t === "</u>") {
+      if (marks & BIT.underline) marks &= ~BIT.underline;
+      else add("</u>");
+    } else if (token.t === "[") {
+      // A link's words hold no other link: its end is the first one after it.
+      const end = all.slice(i + 1).find((t) => t.t === "[" || t.t === "](");
+      if (!href && end?.t === "](") href = end.href;
+      else add("[");
+    } else if (href) href = undefined;
+    else add(`](${token.href})`);
+  });
+  return tidy(runs);
+}
+
+// An equals sign is escaped only before another: two together are what marks a highlight. A "<" only where it would
+// start one of the tags.
+const escaped = (text: string) => text.replace(/[\\*~`[\]]|<(?=\/?u>|\/?(?:color|bg)[ >])|=(?==)/g, "\\$&");
+
+/** Runs as a block's inline Markdown. Bold and italic end at a word, so the space at either end of one is outside it. */
+export function toMarkdown(runs: Run[]): string {
+  const letters = tidy(runs).flatMap((run) => [...run.text].map((ch) => ({ ch, marks: run.marks, href: run.href, color: run.color, bg: run.bg })));
+  for (const bit of [BIT.bold, BIT.italic]) {
+    for (let i = 0; i < letters.length; ) {
+      if (!(letters[i]!.marks & bit) || letters[i]!.marks & BIT.code) {
+        i++;
+        continue;
+      }
+      let end = i;
+      while (end < letters.length && letters[end]!.marks & bit) end++;
+      let a = i;
+      let b = end;
+      while (a < b && space(letters[a]!.ch)) letters[a++]!.marks &= ~bit;
+      while (b > a && space(letters[b - 1]!.ch)) letters[--b]!.marks &= ~bit;
+      i = end;
+    }
+  }
+  let out = "";
+  let marks = 0;
+  let href: string | undefined;
+  let color: Color | undefined;
+  let bg: Color | undefined;
+  /** What ends and begins between two letters: the link's end, then the marks and the colors, then a link's start. */
+  const turn = (next: number, to: string | undefined, c?: Color, b?: Color) => {
+    const tint = (c !== color ? (color ? "</color>" : "") + (c ? `<color ${c}>` : "") : "") + (b !== bg ? (bg ? "</bg>" : "") + (b ? `<bg ${b}>` : "") : "");
+    color = c;
+    bg = b;
+    const changed = marks ^ next;
+    const close = (changed & marks & BIT.highlight ? "==" : "") + (changed & marks & BIT.strike ? "~~" : "") + (changed & marks & BIT.underline ? "</u>" : "") + (changed & marks & BIT.italic ? "*" : "") + (changed & marks & BIT.bold ? "**" : "");
+    const open = (changed & next & BIT.bold ? "**" : "") + (changed & next & BIT.italic ? "*" : "") + (changed & next & BIT.underline ? "<u>" : "") + (changed & next & BIT.strike ? "~~" : "") + (changed & next & BIT.highlight ? "==" : "");
+    out += (href && to !== href ? `](${href})` : "") + close + tint + open + (to && to !== href ? "[" : "");
+    marks = next;
+    href = to;
+  };
+  for (let i = 0; i < letters.length; ) {
+    const { marks: now, href: to, color: c, bg: b } = letters[i]!;
+    turn(now & ~BIT.code, to, c, b);
+    let end = i;
+    while (end < letters.length && letters[end]!.marks === now && letters[end]!.href === to && letters[end]!.color === c && letters[end]!.bg === b) end++;
+    const text = letters.slice(i, end).map((l) => l.ch).join("");
+    out += now & BIT.code ? `\`${text.replace(/[\\`]/g, "\\$&")}\`` : escaped(text);
+    i = end;
+  }
+  turn(0, undefined);
+  return out;
+}

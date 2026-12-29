@@ -1,0 +1,17 @@
+{
+  "name": "Docs",
+  "short_name": "Docs",
+  "description": "Documents in blocks, one per file: headings, lists, to-dos, tables and code. Live for everyone on it and for their agents.",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "alto": {
+    "apis": ["files"],
+    "did": "did:web:alto-os.com:apps:docs",
+    "extension": "docs",
+    "update": "https://alto-os.com/apps/docs/feed.json",
+    "actors": { "Docs": { "main": "backend.js" } },
+    "mcp": true,
+    "mcpListing": "mcp.json"
+  }
+}

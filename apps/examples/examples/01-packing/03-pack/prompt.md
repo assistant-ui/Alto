@@ -1,0 +1,1 @@
+Pack this site into a .wbn with Alto, without a bundler: alto-sdk pack from @alto-os/sdk, as the package's build script

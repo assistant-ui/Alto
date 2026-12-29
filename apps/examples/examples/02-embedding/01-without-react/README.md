@@ -1,9 +1,12 @@
 # Without React
 
-`embedApp(iframe, options)` is what `<AppOSApp>` is built on: it runs the app in an iframe you created and returns a handle, `update(options)` and `destroy()`. The app here doesn't use a framework either.
+Use `embedApp(iframe, options)` to run an Alto app in an iframe your own page creates. Both the site and the app in this project use plain TypeScript.
 
-- `onVerified` fires once the bundle's identity checks out (`app.name`, `app.signed`, `app.origin`), `onLoad` once the app's page has loaded, `onError` with a stable `code` if it can't run.
-- `update()` takes every live option, not only the ones that changed: keep your options and pass them again, changed. `src` and `sandbox` can't change; make a new embed for another app.
-- `destroy()` stops the app, aborts its open calls and blanks the frame. Call it when the iframe leaves the page.
-- The app hears light or dark as any page does: `prefers-color-scheme`, which the host's `colorScheme` sets, and its `change` event.
-- Nothing here installs React: `@assistant-ui/appos-host` loads none, and `<AppOSApp>` is its own entry, `@assistant-ui/appos-host/react`.
+[The site](host/src/host.ts) shows the name once `onVerified` fires. `onLoad` tells you the app’s page has loaded. If startup fails, `onError` provides a code and a message.
+
+## Try it
+
+1. Wait for **No framework**. The app prints its own address inside the frame. Compare it with the address in the browser bar.
+2. Press **Dark** on the site. In a browser that supports embedded color schemes, the message inside the app changes to **dark mode**. Press **Light** to switch back.
+
+`update()` replaces the live options. Keep the old options and spread them into the new object so you keep your callbacks. Call `destroy()` when removing the frame. See [embed options](#/embed-options) for the settings that need a new embed.

@@ -4,10 +4,13 @@ import {
   emptyHistory,
   keepingPlace,
   record,
+  recordText,
   redo,
+  settled,
   transact,
   treeError,
   undo,
+  wroteLast,
   type Doc,
   type Guide,
   type History,
@@ -29,6 +32,14 @@ interface TextEdit {
   node: TextNode;
   /** Not in the document yet: committing creates it, an empty commit drops it. */
   isNew: boolean;
+  /** Its words as the edit began. `node` has the ones last saved, while it is written (saveTextEdit). */
+  from: string;
+  /** Begun as a new layer, saved meanwhile or not. */
+  made: boolean;
+  /** All that was written in this edit, for a layer somebody else deletes as it goes to the file: kept once, whichever save hears of it. */
+  goes: { text: string; kept?: true };
+  /** Saved once in this edit: the next save is the same step for Undo. */
+  saved?: true;
   /**
    * Where the layer was on screen when the edit began, and its frames from the nearest out: a layer someone deletes
    * meanwhile comes back there, in the nearest of them still there (commitTextEdit).
@@ -48,7 +59,7 @@ export interface EditorState {
   /** The committed document. */
   doc: Doc;
   /** What a gesture in progress would produce; drawn instead of `doc` until committed or cancelled. */
-  preview: Doc | null;
+  preview: (Doc & { move?: { base: Doc; ids: readonly string[] } }) | null;
   history: History;
   selection: string[];
   tool: Tool;
@@ -72,7 +83,7 @@ export interface EditorState {
 type Listener = () => void;
 
 /** Where a shared file's editor sends each batch that changed its document (sync.ts). */
-type Send = (ops: readonly Op[]) => void;
+type Send = (ops: readonly Op[]) => void | Promise<{ gone: string[] } | undefined>;
 
 /**
  * Editor state outside React. Every document change of its own goes through `commit` or a history step, and each
@@ -81,6 +92,8 @@ type Send = (ops: readonly Op[]) => void;
 export class Editor {
   private state: EditorState;
   private listeners = new Set<Listener>();
+  /** Somebody else changed, since the last step began, what taking it back would set. */
+  private touched = false;
 
   constructor(
     doc: Doc,
@@ -118,13 +131,18 @@ export class Editor {
     return this.state.preview ?? this.state.doc;
   }
 
+  /** Whether its changes go to a file others may have open. */
+  get shared() {
+    return !!this.send;
+  }
+
   set(patch: Partial<EditorState>) {
     this.state = { ...this.state, ...patch };
     for (const listener of this.listeners) listener();
   }
 
-  /** Applies ops as one undoable step, then selects `selection` (kept to nodes that still exist). */
-  commit(ops: readonly Op[], selection: readonly string[] = this.state.selection) {
+  /** Applies ops as one undoable step (`text`: in the last step, for more words in that text layer), then selects `selection` (kept to nodes that still exist). In a shared file, answers which nodes weren't there any more. */
+  commit(ops: readonly Op[], selection: readonly string[] = this.state.selection, text?: string): ReturnType<Send> {
     const cleared = { preview: null, guides: [], dropTargetId: null };
     if (this.state.readOnly) {
       this.set({ ...cleared, notice: VIEW_ONLY });
@@ -142,9 +160,27 @@ export class Editor {
       this.set({ ...cleared, selection: existing(this.state.doc, selection) });
       return;
     }
+    if (!text) this.touched = false;
     const before = this.state.doc;
-    this.set({ ...cleared, doc: result.doc, history: record(this.state.history, keepingPlace(before, result.doc, result.inverse)), selection: existing(result.doc, selection) });
-    this.send?.(changesOnly(before, ops));
+    const inverse = keepingPlace(before, result.doc, result.inverse);
+    this.set({ ...cleared, doc: result.doc, history: text ? recordText(this.state.history, inverse, text, before, result.doc) : record(this.state.history, inverse), selection: existing(result.doc, selection) });
+    return this.send?.(changesOnly(before, ops));
+  }
+
+  /** A text written in several saves is left: its one step for Undo as it ended, or none where that is `asBegun`. */
+  settle(id: string, asBegun: boolean, from: string) {
+    const { doc, history } = this.state;
+    const now = doc.nodes[id];
+    // With no one else's words in it, and nothing else of it changed by them, the step is taken back whole: its box may have been sized by hand.
+    const back = asBegun && !this.touched && !this.state.readOnly && now && "content" in now && now.content === from && wroteLast(history, id) ? undo(doc, history) : undefined;
+    const then = back?.doc.nodes[id];
+    if (back && then && "content" in then && then.content === from && !treeError(back.doc.nodes)) {
+      this.set({ doc: back.doc, history: { undo: back.history.undo, redo: [] } });
+      const ops = changesOnly(doc, back.ops);
+      if (ops.length) this.send?.(ops);
+      return;
+    }
+    this.set({ history: settled(history, doc, id, asBegun) });
   }
 
   /**
@@ -154,11 +190,13 @@ export class Editor {
   receive(nodes: Record<string, SceneNode>) {
     const { doc, selection } = this.state;
     if (nodes === doc.nodes) return;
+    const of = (all: Record<string, SceneNode>, id: string) => all[id] as unknown as Record<string, unknown> | undefined;
+    if (this.state.history.undo.at(-1)?.some((op) => op.type === "set" && Object.keys(op.props).some((key) => !Object.is(of(doc.nodes, op.id)?.[key], of(nodes, op.id)?.[key])))) this.touched = true;
     this.set({ doc: { ...doc, nodes }, selection: existing({ ...doc, nodes }, selection) });
   }
 
   /** Shows `doc` in place of the committed document while a gesture runs. */
-  showPreview(doc: Doc | null, extra: Partial<Pick<EditorState, "guides" | "dropTargetId">> = {}) {
+  showPreview(doc: EditorState["preview"], extra: Partial<Pick<EditorState, "guides" | "dropTargetId">> = {}) {
     this.set({ preview: doc, guides: extra.guides ?? [], dropTargetId: extra.dropTargetId ?? null });
   }
 
@@ -177,6 +215,13 @@ export class Editor {
   private step(result: ReturnType<typeof undo>) {
     if (!result || this.state.readOnly) return;
     const { nodes } = result.doc;
+    // As a commit is refused (above): saved, a broken tree would keep the file from opening. The step goes, or it would stand in the way of those before it, and isn't there to do again.
+    if (treeError(nodes)) {
+      const { undo: taken, redo: made } = this.state.history;
+      const { undo, redo } = result.history;
+      this.set({ history: undo.length < taken.length ? { undo, redo: made } : { undo: taken, redo }, notice: "That step couldn't be made: it would leave a layer without its frame." });
+      return;
+    }
     const gone = (parentId: string | null) => parentId !== null && !nodes[parentId];
     // A pen path or a text being written whose frame the step removed ends here, with nothing made.
     const { pen, textEdit } = this.state;
@@ -193,7 +238,7 @@ export class Editor {
    * which holds its inverse, no longer matches what happened and goes too. Says why.
    */
   refused(message: string) {
-    this.set({ history: emptyHistory, notice: `That change wasn't kept: ${message}` });
+    this.set({ history: emptyHistory, notice: `That change wasn't kept. ${message}` });
   }
 
   select(ids: readonly string[]) {

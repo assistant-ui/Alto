@@ -4,7 +4,7 @@ import * as React from "react"
 import { cn } from "@/lib/utils"
 
 import { useIsMobile } from "@/hooks/use-mobile"
-import { Button } from "appos-ui";
+import { Button } from "alto-ui";
 import {
   Sheet,
   SheetContent,

@@ -1,19 +1,17 @@
-// The lines each example is about, highlighted in its Source tabs. Files are paths in the example's folder; lines are
-// named by their text, not their number, so an edit can't move a highlight onto another line unnoticed: `pnpm test`
-// fails when a named line is gone or appears twice (scripts/essentials.test.ts).
+// The lines each example is about, highlighted in its Code tabs. An example an agent made from a base (base.json,
+// scripts/base.ts) highlights exactly what it changed: changedLines. The others name theirs here: files are paths in
+// the example's folder; lines are named by their text, not their number, so an edit can't move a highlight onto
+// another line.
 //
 //   "*"            the whole file
 //   "text"         the one line that contains text
 //   ["from", "to"] the line containing from, through the first line at or after it containing to
 
+import { diffLines } from "diff";
+
 export type Essential = "*" | string | readonly [from: string, to: string];
 
 export const ESSENTIALS: Record<string, Record<string, readonly Essential[]>> = {
-  "01-packing/01-hello": {
-    "app/main.tsx": ["*"],
-    "app/vite.config.ts": ['import { appos } from "@assistant-ui/appos/vite";', "appos()"],
-    "app/package.json": ['"@assistant-ui/appos"'],
-  },
   "03-look-and-feel/01-color-scheme": {
     "host/src/host.tsx": ["useState<ColorSchemePreference>", "colorScheme={scheme}"],
     "app/use-match-media.ts": ["*"],
@@ -22,12 +20,12 @@ export const ESSENTIALS: Record<string, Record<string, readonly Essential[]>> = 
   },
   "04-ai/01-ai": {
     "host/src/host.tsx": ["services={{ ai: echoModel }}"],
-    "app/main.tsx": ["appos.LanguageModel.create()", "session.promptStreaming(", "e instanceof CloudError"],
+    "app/main.tsx": ["alto.LanguageModel.create()", "session.promptStreaming(", "e instanceof CloudError"],
   },
   "04-ai/02-ai-gateway": {
     "host/src/host.tsx": ['aiGateway({ url: "/api/ai" })', "services={{ ai }}"],
     "host/api/ai.ts": ["export async function POST", 'aiErrorResponse(503, "unavailable"', "return aiResponse("],
-    "app/main.tsx": ["appos.LanguageModel.create(", "session.promptStreaming("],
+    "app/main.tsx": ["alto.LanguageModel.create(", "session.promptStreaming("],
   },
   "05-permissions-and-spend/01-permissions": {
     "host/src/host.tsx": [
@@ -39,6 +37,11 @@ export const ESSENTIALS: Record<string, Record<string, readonly Essential[]>> = 
   "05-permissions-and-spend/02-permission-dialog": {
     "host/src/host.tsx": ['permissions={{ ai: "prompt" }}'],
   },
+  "06-assistant/01-assistant": {
+    "app/public/manifest.webmanifest": ['"roles": ["assistant"]', '"home": true', '"actors"'],
+    "app/backend/index.ts": ["export class Home {}"],
+    "app/main.tsx": ["alto.onAssistantContext(setFront)", "alto.onSelection(setSelection)", "session.promptStreaming("],
+  },
   "05-permissions-and-spend/03-spend-limit": {
     "host/src/host.tsx": [["const tabStore: SpendStore = {", "};"], "spendLimit={limit}", "spendStore={tabStore}"],
   },
@@ -48,28 +51,31 @@ export const ESSENTIALS: Record<string, Record<string, readonly Essential[]>> = 
   "02-embedding/03-error-reports": {
     "host/src/host.tsx": ["forwardErrors={REPORTS}", "onLog={"],
     "host/api/reports.ts": ["const reports = readErrorReports(body);", "if (!reports)"],
-    "app/main.tsx": ['appos.reportError("notes-didnt-load", error);'],
+    "app/main.tsx": ['alto.reportError("notes-didnt-load", error);'],
   },
   "02-embedding/01-without-react": {
     "host/src/host.ts": ["let options: LiveOptions = {", "const embed = embedApp(", "embed.update(options);", "embed.destroy();"],
     "app/main.ts": ['const dark = matchMedia("(prefers-color-scheme: dark)");', 'dark.addEventListener("change", show);'],
   },
   "02-embedding/02-inspect": {
-    "host/src/host.tsx": ["loadBundle(SRC, abort.signal)", "if (running) return <AppOSApp src={SRC}"],
+    "host/src/host.tsx": ["loadBundle(SRC, abort.signal)", "if (running) return <AltoApp src={SRC}"],
   },
   "03-look-and-feel/02-frame": {
     "host/src/host.tsx": [["function AppFrame(", "style={{ flex: 1, ...style }}"]],
   },
-  "01-packing/02-nextjs": {
-    "app/next.config.ts": ['import { withAppOS } from "@assistant-ui/appos/next";', "export default withAppOS({});"],
-    "app/package.json": ['"@assistant-ui/appos"'],
-    "app/src/app/api/hello/route.ts": ["*"],
-  },
-  "01-packing/03-pack": {
-    "app/package.json": ['"build": "appos-pack site --out dist/app.wbn"', '"@assistant-ui/appos"'],
-    "app/site/index.html": ['<link rel="manifest"'],
-  },
 };
+
+/** The 1-based numbers of the lines of `text` that aren't in `base`: those an agent added or changed. */
+export function changedLines(base: string, text: string): number[] {
+  const out: number[] = [];
+  let line = 1;
+  for (const part of diffLines(base, text)) {
+    if (part.removed) continue;
+    if (part.added) for (let i = 0; i < part.count; i++) out.push(line + i);
+    line += part.count;
+  }
+  return out;
+}
 
 /** The 1-based numbers of the lines `essentials` names in `text`; throws when one names no line, or two. */
 export function essentialLines(text: string, essentials: readonly Essential[]): number[] {

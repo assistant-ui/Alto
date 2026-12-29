@@ -1,0 +1,102 @@
+.mail-widget {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  width: 352px;
+  height: 178px;
+  padding: 18px 12px 10px 20px;
+}
+.mail-widget-letter {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: start;
+  column-gap: 14px;
+  padding-inline-end: 8px;
+  animation: mail-widget-in 400ms var(--ease);
+}
+.mail-widget-letter > span {
+  display: grid;
+  min-width: 0;
+}
+.mail-widget-letter small,
+.mail-widget-letter strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mail-widget-letter strong {
+  margin-top: 3px;
+  font-size: 19px;
+  font-weight: 400;
+  letter-spacing: -0.3px;
+  line-height: 25px;
+}
+.mail-widget-letter > p {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-top: 4px;
+  color: var(--ink-2);
+  text-wrap: pretty;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+/* The stamp, with its teeth. */
+.mail-widget-letter > i {
+  align-self: start;
+  grid-row: span 2;
+  filter: drop-shadow(0 0 0.5px #00000080) drop-shadow(0 2px 4px #00000024);
+  rotate: 4deg;
+  transition: rotate 400ms var(--spring), scale 400ms var(--spring);
+}
+.mail-widget-letter:is(:hover, :focus-visible) > i {
+  rotate: -3deg;
+  scale: 1.06;
+}
+.mail-widget-letter > i > span {
+  display: block;
+  padding: 4px;
+  background: #ffffff;
+  /* Holes only at its edge: what is in it is whole. */
+  mask: linear-gradient(#000 0 0) content-box, radial-gradient(circle at 50% 50%, transparent 1.7px, #000 2px) -3px -3px / 6px 6px;
+}
+.mail-widget-letter img {
+  display: block;
+  width: 46px;
+  height: 52px;
+  object-fit: cover;
+}
+.mail-widget > footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 32px;
+}
+.mail-widget > footer > button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+}
+.mail-widget > footer > button:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.mail-widget-none {
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-2);
+}
+@keyframes mail-widget-in {
+  from {
+    opacity: 0;
+    filter: blur(3px);
+    translate: 0 6px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mail-widget-letter {
+    animation: none;
+  }
+}

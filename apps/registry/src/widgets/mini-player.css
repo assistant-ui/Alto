@@ -1,0 +1,80 @@
+/* Only its bar has a ground. */
+.mini-player {
+  position: relative;
+  isolation: isolate;
+  width: 312px;
+  container-type: inline-size;
+}
+.mini-player > .glass {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 48px;
+  padding: 0 8px;
+}
+.mini-player-song {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  animation: mini-player-in 400ms var(--ease);
+}
+.mini-player-song > .cover {
+  border-radius: 999px;
+}
+.mini-player-song > p {
+  display: grid;
+  min-width: 0;
+}
+.mini-player-song > p > * {
+  overflow: hidden;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mini-player .wave {
+  width: 58px;
+  height: 24px;
+  margin-inline: 8px 4px;
+}
+@container (max-width: 300px) {
+  .mini-player .wave {
+    width: 42px;
+    margin-inline: 6px 2px;
+  }
+}
+@container (max-width: 240px) {
+  .mini-player .wave {
+    display: none;
+  }
+}
+.mini-player button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  transition: background-color 120ms ease-out, scale 300ms var(--spring);
+}
+.mini-player button:is(:hover, :focus-visible) {
+  background: light-dark(#00000012, #ffffff24);
+}
+.mini-player button:active {
+  scale: 0.88;
+}
+.mini-player button path {
+  fill: currentColor;
+}
+@keyframes mini-player-in {
+  from {
+    opacity: 0;
+    filter: blur(6px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mini-player * {
+    animation: none !important;
+  }
+}

@@ -75,4 +75,4 @@ export function readEmbedMessage(data: unknown): EmbeddedSession | "invalid" | n
 }
 
 /** The parent's origin, by the SDK's rule. */
-export { parentOrigin } from "../../../../packages/appos-client/src/parent-origin.ts";
+export { parentOrigin } from "../../../../packages/sdk/src/parent-origin.ts";

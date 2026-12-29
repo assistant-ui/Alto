@@ -1,0 +1,88 @@
+/*
+ * The kit's LikeButton (like-button.tsx), in the kit's tokens that Alto's shell has too (shared.css --kit-*), so the shell draws
+ * its pin with it without the rest of kit.css.
+ */
+.like {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  font: inherit;
+  color: var(--kit-ink-2);
+}
+.like:is(:hover, :focus-visible) {
+  background: var(--kit-hover);
+}
+.like.is-disc {
+  justify-content: center;
+  width: 28px;
+  padding: 0;
+  background: var(--kit-surface);
+}
+.like.is-disc:is(:hover, :focus-visible) {
+  color: var(--kit-ink);
+}
+.like[aria-pressed="true"] {
+  color: var(--kit-ink);
+}
+.like-icon.is-on path {
+  fill: currentColor;
+}
+.like-icon {
+  position: relative;
+  display: inline-flex;
+  transition: transform 150ms var(--kit-ease);
+}
+:is(.like, [role="menuitem"]):active .like-icon {
+  transform: scale(0.86);
+}
+.like-icon.is-popping > svg {
+  animation: like-pop 400ms cubic-bezier(0.34, 1.36, 0.64, 1) both;
+}
+@keyframes like-pop {
+  from {
+    transform: scale(0.4);
+  }
+}
+.like-burst {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.like-burst > i {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3px;
+  height: 3px;
+  margin: -1.5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0;
+  animation: like-ray 500ms var(--kit-ease) both;
+}
+@keyframes like-ray {
+  0% {
+    opacity: 0;
+    transform: rotate(var(--a)) translateY(-5px);
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: rotate(var(--a)) translateY(calc(var(--d) * -1 - 5px)) scale(0.3);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .like-icon.is-popping > svg {
+    animation: none;
+  }
+  .like-burst {
+    display: none;
+  }
+}

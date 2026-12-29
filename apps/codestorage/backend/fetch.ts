@@ -16,10 +16,11 @@
 // a few typed arrays a commit, some 50 bytes an object in all, at most FETCH_OBJECTS of them; every object the walk
 // reads or meets is counted against the request's budget (objects.ts) at what it costs.
 import { zlibSync } from "fflate";
-import type { Repo } from "../src/git";
-import { DEFLATE_COST, entryAt, entryHeader, OFS_DELTA, REF_DELTA } from "../src/pack";
+import type { Repo } from "../shared/git";
+import { parentsAt, targetOf, treeAt } from "../shared/links";
+import { DEFLATE_COST, entryAt, entryHeader, OFS_DELTA, REF_DELTA } from "../shared/pack";
 import { bytesOf, hexOf, ReadTooMuch, withBudget, budgetNow, type Made, type PackObjects } from "./objects";
-import { Sha1 } from "./sha1";
+import { Sha1 } from "../shared/sha1";
 import type { SqlFs } from "./sqlfs";
 
 /** How much of the pack is made at a time. */
@@ -181,9 +182,9 @@ export const ifThere = (repo: Repo<SqlFs>, store: PackObjects, oid: string) =>
   });
 
 const NL = 0x0a;
-/** Each byte's value as a hex digit (lower case, as git writes them), 255 for one that isn't. */
+/** Each byte's value as a hex digit (git writes small letters, and reads capitals too), 255 for one that isn't. */
 const DIGIT = new Uint8Array(256).fill(255);
-for (let i = 0; i < 16; i++) DIGIT["0123456789abcdef".charCodeAt(i)] = i;
+for (let i = 0; i < 16; i++) DIGIT["0123456789abcdef".charCodeAt(i)] = DIGIT["0123456789ABCDEF".charCodeAt(i)] = i;
 /** The 40 hex digits at `at` of `b` as their 20 bytes, into `out`; false if they aren't hex. */
 function hexBytes(b: Uint8Array, at: number, out: Uint8Array): boolean {
   for (let i = 0; i < 20; i++) {
@@ -195,28 +196,27 @@ function hexBytes(b: Uint8Array, at: number, out: Uint8Array): boolean {
   return true;
 }
 
-/** A commit's tree, parents (each added to `oids`) and time (its committer's), read from its header's lines. */
+/** A commit's tree, parents (each added to `oids`) and time (its committer's). */
 function commitOf(bytes: Uint8Array, oids: Oids): { tree: number; parents: number[]; time: number } {
   const id = new Uint8Array(20);
-  let tree = -1;
+  const add = (at: number | undefined) => (at !== undefined && hexBytes(bytes, at, id) ? oids.add(id) : -1);
+  const tree = add(treeAt(bytes));
+  const places = parentsAt(bytes);
+  const parents = places.map(add).filter((p) => p >= 0);
   let time = 0;
-  const parents: number[] = [];
-  for (let at = 0; at < bytes.byteLength; ) {
+  for (let at = (places.at(-1) ?? 5) + 41; at < bytes.byteLength; ) {
     let end = bytes.indexOf(NL, at);
     if (end < 0) end = bytes.byteLength;
     if (end === at) break;
-    const word = bytes[at];
-    if (word === 0x74 /* tree */ && end - at === 45 && hexBytes(bytes, at + 5, id)) tree = oids.add(id);
-    else if (word === 0x70 /* parent */ && end - at === 47 && hexBytes(bytes, at + 7, id)) parents.push(oids.add(id));
-    else if (word === 0x63 /* committer */ && bytes[at + 1] === 0x6f && bytes[at + 2] === 0x6d && bytes[at + 3] === 0x6d && bytes[at + 4] === 0x69) {
+    if (bytes[at] === 0x63 /* committer */ && bytes[at + 1] === 0x6f && bytes[at + 2] === 0x6d && bytes[at + 3] === 0x6d && bytes[at + 4] === 0x69) {
       // "committer Name <email> <time> <zone>": the time is the second word from the end.
       let zone = end - 1;
       while (zone > at && bytes[zone] !== 0x20) zone--;
       let from = zone - 1;
       while (from > at && bytes[from] !== 0x20) from--;
-      time = 0;
       for (let k = from + 1; k < zone; k++) time = time * 10 + (bytes[k] - 0x30);
       if (!Number.isFinite(time) || time < 0) time = 0;
+      break;
     }
     at = end + 1;
   }
@@ -312,7 +312,6 @@ export async function objectsToSend(repo: Repo<SqlFs>, store: PackObjects, wants
   const trees: number[] = [];
   const send = (i: number) => (flags()[i] |= SEND);
   // Tags among the wants are sent, and what they point at wanted in turn.
-  const id = new Uint8Array(20);
   const wanted: number[] = [];
   for (const w of wants) {
     let i = oids.addHex(w);
@@ -335,9 +334,9 @@ export async function objectsToSend(repo: Repo<SqlFs>, store: PackObjects, wants
         break;
       }
       send(i);
-      const at = new TextDecoder().decode(o.bytes.subarray(0, 48));
-      if (!/^object [0-9a-f]{40}/.test(at) || !hexBytes(o.bytes, 7, id)) break;
-      i = oids.add(id);
+      const of = targetOf(o.bytes);
+      if (!of) break;
+      i = oids.addHex(of);
     }
   }
   const had = haves.map((h) => oids.addHex(h));

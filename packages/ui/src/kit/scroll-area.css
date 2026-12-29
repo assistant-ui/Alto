@@ -1,0 +1,46 @@
+/* What scrolls in a place of its own: its bars look as every other does (kit.css). */
+.scroll-area {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.scroll-area-view {
+  --scroll-area-overflow-y-start: inherit;
+  --scroll-area-overflow-y-end: inherit;
+  --scroll-area-overflow-x-start: inherit;
+  --scroll-area-overflow-x-end: inherit;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  outline: none;
+  mask-image:
+    linear-gradient(to bottom, transparent, #000 min(24px, var(--scroll-area-overflow-y-start, 0px)), #000 calc(100% - min(24px, var(--scroll-area-overflow-y-end, 0px))), transparent),
+    linear-gradient(to right, transparent, #000 min(24px, var(--scroll-area-overflow-x-start, 0px)), #000 calc(100% - min(24px, var(--scroll-area-overflow-x-end, 0px))), transparent);
+  mask-composite: intersect;
+}
+.scroll-area-bar {
+  display: flex;
+  padding: 1px;
+  opacity: 0;
+  transition: opacity 150ms ease-out;
+}
+.scroll-area-bar[data-visible] {
+  opacity: 1;
+}
+.scroll-area-bar[data-orientation="vertical"] {
+  flex-direction: column;
+  width: 10px;
+}
+.scroll-area-bar[data-orientation="horizontal"] {
+  height: 10px;
+}
+.scroll-area-bar > * {
+  flex: none;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+}
+.scroll-area-bar > :is(:hover, [data-dragging]) {
+  background: color-mix(in srgb, var(--ink) 25%, transparent);
+}

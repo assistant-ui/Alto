@@ -1,0 +1,68 @@
+{
+  "name": "@alto-os/sdk",
+  "version": "0.0.12",
+  "description": "The Alto SDK for apps (capabilities, the backend handle, LiveWorkers, share links, versions) and the build tools that make an app a bundle: alto() for Vite (./vite), the Next.js adapter (./next), pack() (./pack), and Statewire for Alto apps (./statewire). Formerly @assistant-ui/appos.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/assistant-ui/alto.git",
+    "directory": "packages/sdk"
+  },
+  "type": "module",
+  "bin": {
+    "alto-sdk": "./src/cli.ts"
+  },
+  "files": ["dist", "CHANGELOG.md"],
+  "exports": {
+    ".": "./src/index.ts",
+    "./vite": "./src/vite.ts",
+    "./next": "./src/next/adapter.ts",
+    "./pack": "./src/pack.ts",
+    "./statewire": "./src/statewire.ts"
+  },
+  "publishConfig": {
+    "bin": {
+      "alto-sdk": "./dist/alto-sdk.js"
+    },
+    "exports": {
+      ".": {
+        "types": "./dist/types/packages/sdk/src/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./vite": {
+        "types": "./dist/types/packages/sdk/src/vite.d.ts",
+        "default": "./dist/vite.js"
+      },
+      "./next": {
+        "types": "./dist/types/packages/sdk/src/next/adapter.d.ts",
+        "default": "./dist/next.js"
+      },
+      "./pack": {
+        "types": "./dist/types/packages/sdk/src/pack.d.ts",
+        "default": "./dist/pack.js"
+      },
+      "./statewire": {
+        "types": "./dist/types/packages/sdk/src/statewire.d.ts",
+        "default": "./dist/statewire.js"
+      }
+    }
+  },
+  "dependencies": {
+    "esbuild-wasm": "0.28.2"
+  },
+  "peerDependencies": {
+    "vite": "^8.0.0",
+    "statewire": "^0.38.0"
+  },
+  "peerDependenciesMeta": {
+    "vite": {
+      "optional": true
+    },
+    "statewire": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "statewire": "0.38.4"
+  }
+}

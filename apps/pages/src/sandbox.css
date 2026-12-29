@@ -1,0 +1,173 @@
+/* A sandbox (sandbox.tsx): a card as high as its head, 88px, and what shows under it, which is as high
+   for the preview as for the code, so changing tabs moves nothing on the page. The block itself is only that card's
+   room and ground: the sandbox is drawn over it. Where nothing is drawn over it (a template's picture, a page while it
+   is read) it is the empty card. The first block of a page keeps that room as well. */
+.sheet {
+  --sandbox-frame: 320px;
+}
+.blk[data-kind="sandbox"],
+.doc > .blk[data-kind="sandbox"]:first-child {
+  box-sizing: border-box;
+  height: calc(88px + var(--sandbox-frame));
+  margin: 6px 0;
+  padding: 0;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+/* Picked whole it keeps its card: its corners and its shadow. */
+.blk[data-kind="sandbox"].is-chosen {
+  border-radius: 16px;
+  box-shadow: var(--shadow-card);
+}
+.sandbox {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  height: calc(88px + var(--sandbox-frame));
+  overflow: hidden;
+  border-radius: 16px;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.sandbox[hidden] {
+  display: none;
+}
+/* As a browser's: a strip of tabs, and under it a bar of pills. */
+.sandbox-head {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  box-sizing: border-box;
+  height: 88px;
+  container-type: inline-size;
+}
+.sandbox-strip,
+.sandbox-bar {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 43px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line);
+}
+.sandbox-bar {
+  gap: 6px;
+  height: 45px;
+}
+.sandbox-tabs {
+  display: flex;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+}
+.sandbox-tabs > button {
+  display: flex;
+  flex: 0 1 160px;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--ink-3);
+  font: 400 13px/18px var(--font);
+}
+.sandbox-tabs > button:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.sandbox-tabs > button[aria-checked="true"] {
+  background: var(--press);
+  color: var(--ink);
+}
+.sandbox-dots {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  margin-inline: 6px 14px;
+}
+.sandbox-dots > i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #ee6c5e;
+}
+.sandbox-dots > :nth-child(2) {
+  background: #f3bf49;
+}
+.sandbox-dots > :nth-child(3) {
+  background: #5dc753;
+}
+/* The tabs of a grid's cells: the kit's Segments, as wide as its two words. */
+.view-tabs {
+  flex: none;
+}
+.view-tabs > .seg {
+  width: auto;
+  height: 28px;
+}
+.sandbox-steps {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.sandbox-annotate {
+  gap: 6px;
+  padding: 0 12px 0 10px;
+  font: 400 13px/18px var(--font);
+}
+.sandbox-annotate[aria-pressed="true"],
+.sandbox-annotate[aria-pressed="true"]:is(:hover, :focus-visible) {
+  background: var(--tint);
+  color: var(--on-tint);
+}
+/* What is shown, in the middle as an address is. */
+.sandbox-address {
+  flex: 1;
+  justify-content: center;
+  min-width: 0;
+  padding: 0 12px;
+  color: var(--ink);
+  font: 400 13px/18px var(--font);
+}
+.sandbox-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sandbox-note {
+  flex: none;
+  padding: 0 6px;
+  color: var(--ink-3);
+  font: 400 12px/18px var(--font);
+}
+@container (max-width: 560px) {
+  .sandbox-annotate {
+    justify-content: center;
+    width: 32px;
+    padding: 0;
+  }
+  .sandbox-annotate > span,
+  .sandbox-note {
+    display: none;
+  }
+}
+.sandbox-frame {
+  flex: 1;
+  width: 100%;
+  max-width: var(--preview, none);
+  margin: 0 auto;
+  min-height: 0;
+  border: 0;
+}
+/* One of the two shows. The frame stays in the page under the code, so what runs goes on running. */
+.sandbox[data-view="code"] > .sandbox-frame,
+.sandbox[data-view="preview"] > .sandbox-code {
+  display: none;
+}
+.sandbox-code {
+  flex: 1;
+  min-height: 0;
+}

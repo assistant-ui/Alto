@@ -1,0 +1,384 @@
+/**
+ * Sign-in. A board lives on a host, and the board's URL names it: the CLI signs in with that host and nobody else.
+ * Every Alto host serves the same door for a CLI:
+ * - the device grant (`/api/auth/device/*`) on the host's own origin, so the person approves the code where the host
+ *   says (`aui-auth/cli` with the host's origin as client and app, and as audience, except on a personal host: `auth`);
+ * - the issuer whose userinfo names the person: the one the host's `/.well-known/oauth-protected-resource` lists
+ *   (RFC 9728, `authorization_servers`), else the host itself (a personal host is its own provider);
+ * - `POST <host>/api/cloud/cli/token`, which trades the device access token for an app token for one actor.
+ * Logins are kept in `~/.config/aui/credentials/` (0600), per issuer and host, and on a personal host per app (`auth`).
+ * A login with accounts is bound to a key made at login (DPoP, RFC 9449; its private half in `~/.config/aui/keys/`):
+ * each request carries a proof signed for it (`deviceHeaders`), and the cloud refuses that token without one, so a
+ * copied token alone is no sign-in. A personal host binds them the same way (its own provider: workers/cloud/identity/auth/auth.ts
+ * singleUserAuth, from host kit 28). A login kept from before keys stays unbound until the next `login`.
+ * app tokens last an hour, so one is cached per board and replaced five minutes before it expires. The device access
+ * token lasts ten minutes and is renewed with the refresh token, which rotates on every use; `guardRefresh` keeps a
+ * renewal from ending a login it shouldn't.
+ *
+ * A local development board (`board dev-server`) takes no sign-in: the entry names the member to act as.
+ *
+ * One module for every CLI that signs in with an Alto host: this one, the harvest CLI (apps/harvest/cli) and the Board
+ * CLI (assistant-ui/board packages/cli, whose copy its `pnpm sync:alto` makes from here). Change it here. It needs
+ * nothing of its CLI but config.ts's folder, its JSON files and a board's entry (`configDir`, `readJson`, `writeJson`,
+ * `BoardEntry`).
+ */
+import { existsSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { cli, defaultCredentialsFile } from "aui-auth/cli";
+import { configDir, readJson, writeJson, type BoardEntry } from "./config.ts";
+import { edition } from "./edition.ts";
+
+const REFRESH_BEFORE_MS = 5 * 60_000;
+const CLI_PATH = "/api/cloud/cli/";
+
+type Token = { token: string; expiresAt: number };
+const tokensFile = () => join(configDir(), "tokens.json");
+const cachedToken = (url: string): Token | undefined => readJson<Record<string, Token>>(tokensFile(), {})[url];
+export function saveToken(url: string, token: Token | undefined): void {
+  const all = readJson<Record<string, Token>>(tokensFile(), {});
+  if (token) all[url] = token;
+  else delete all[url];
+  writeJson(tokensFile(), all);
+}
+
+const hostsFile = () => join(configDir(), "hosts.json");
+export const hostIssuer = (host: string): string | undefined => readJson<Record<string, { issuer: string }>>(hostsFile(), {})[host]?.issuer;
+export function saveHostIssuer(host: string, issuer: string): void {
+  const all = readJson<Record<string, { issuer: string }>>(hostsFile(), {});
+  if (all[host]?.issuer === issuer) return;
+  all[host] = { issuer };
+  writeJson(hostsFile(), all);
+}
+
+export const isLoopback = (url: string) => {
+  const host = new URL(url).hostname;
+  return host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+};
+
+/** A host's origin from a board's URL, or from the host's own URL. */
+export const hostOf = (url: string) => new URL(url).origin;
+
+/** The Board's app in Alto. */
+export const BOARD_APP = "did:web:assistant-ui.com:apps:board";
+
+/** The app a URL names: an actor's CLI URL's (`…/api/cloud/cli/app/<DID>/…`) or a page's (`/a/<DID>/…`); else the Board. */
+function appIn(url: string): string {
+  const path = new URL(url).pathname;
+  const named = /\/api\/cloud\/cli\/app\/([^/]+)/.exec(path) ?? /^\/a\/([^/]+)\//.exec(path);
+  try {
+    const did = named ? decodeURIComponent(named[1]!) : "";
+    if (did.startsWith("did:")) return did;
+  } catch {
+    // Not a DID: the Board's.
+  }
+  return BOARD_APP;
+}
+
+/** Where a device access token becomes an app token: the CLI door beside the board's URL, else at the host's root. */
+export function tokenRoute(url: string): string {
+  const at = url.indexOf(CLI_PATH);
+  return `${at >= 0 ? url.slice(0, at) : hostOf(url)}${CLI_PATH}token`;
+}
+
+/** The issuer a host names (RFC 9728), or the host itself when it names none. Checked again at each sign-in. */
+export async function discoverIssuer(host: string, fetcher: typeof fetch = fetch): Promise<string> {
+  let issuer = host;
+  try {
+    const response = await fetcher(`${host}/.well-known/oauth-protected-resource`, { headers: { accept: "application/json" } });
+    if (response.ok && (response.headers.get("content-type") ?? "").includes("json")) {
+      const named = ((await response.json()) as { authorization_servers?: unknown }).authorization_servers;
+      const first = Array.isArray(named) && typeof named[0] === "string" ? new URL(named[0]) : undefined;
+      if (first && (first.protocol === "https:" || (first.protocol === "http:" && isLoopback(first.href)))) issuer = first.origin;
+    }
+  } catch {
+    // No answer, or not JSON: the host is its own provider.
+  }
+  saveHostIssuer(host, issuer);
+  return issuer;
+}
+
+/** How long a renewal that got no answer waits before its one retry. */
+const REFRESH_RETRY_MS = 1000;
+/** The token endpoint's answers that end a login: the refresh token itself was refused. */
+const REFUSALS = new Set(["invalid_grant", "invalid_token", "access_denied"]);
+const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+/** Hosts whose renewal was refused in this process, so the next message can say so. */
+const refusedHosts = new Set<string>();
+
+function isRefresh(init?: RequestInit) {
+  const body = init?.body;
+  return (typeof body === "string" || body instanceof URLSearchParams) && new URLSearchParams(body.toString()).get("grant_type") === "refresh_token";
+}
+
+/**
+ * The fetch a host's sign-in renews through. aui-auth forgets the stored login when a renewal is answered with any 4xx
+ * twice, and accounts revokes every one of the person's logins with this host when a spent refresh token comes back
+ * after its 60-second grace. So:
+ * - only an OAuth refusal (400 or 401 with `invalid_grant`, `invalid_token` or `access_denied`) reads as one; any other
+ *   4xx (a route lost in a deploy, a proxy's page, the host's own client refused) answers as a 503, which keeps the login;
+ * - a renewal that got no answer, or a 5xx, is tried once more a second later: inside the grace the same refresh token
+ *   gets the same answer, so an answer lost on the way costs nothing.
+ */
+export function guardRefresh(host: string, fetcher: typeof fetch = fetch, sleep: (ms: number) => Promise<void> = pause): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!isRefresh(init)) return fetcher(input, init);
+    const once = () => fetcher(input, init).catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))));
+    let response = await once();
+    if (response instanceof Error || response.status >= 500) {
+      await sleep(REFRESH_RETRY_MS);
+      response = await once();
+    }
+    if (response instanceof Error) throw response;
+    if (response.ok) refusedHosts.delete(host);
+    if (response.ok || response.status >= 500 || [408, 425, 429].includes(response.status)) return response;
+    const code = ((await response.clone().json().catch(() => null)) as { error?: unknown } | null)?.error;
+    if ((response.status === 400 || response.status === 401) && typeof code === "string" && REFUSALS.has(code)) {
+      refusedHosts.add(host);
+      return response;
+    }
+    return Response.json(
+      { error: "temporarily_unavailable", error_description: `${host} answered a renewal with ${response.status}${typeof code === "string" ? ` ${code}` : ""}.` },
+      { status: 503 },
+    );
+  }) as typeof fetch;
+}
+
+const DEVICE_CODE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
+/** The longest wait between two tries of a sign-in's poll that got no answer. */
+const POLL_RETRY_MAX_MS = 30_000;
+/** How long the profile read right after an approval keeps being tried: the approval is spent by then. */
+const PROFILE_RETRY_MS = 120_000;
+
+const isDevicePoll = (init?: RequestInit) => {
+  const body = init?.body;
+  return (typeof body === "string" || body instanceof URLSearchParams) && new URLSearchParams(body.toString()).get("grant_type") === DEVICE_CODE_GRANT;
+};
+const isProfileRead = (input: RequestInfo | URL, init?: RequestInit) =>
+  (init?.method ?? "GET").toUpperCase() === "GET" && new URL(input instanceof Request ? input.url : String(input)).pathname.endsWith("/oauth2/userinfo");
+
+/** Why a try got no answer, in a few words: the network's code (ECONNRESET, ETIMEDOUT…) or message, or the status. */
+function lostWhy(lost: Error | Response): string {
+  if (lost instanceof Response) return `it answered ${lost.status}`;
+  const cause = (lost as { cause?: { code?: unknown; message?: unknown } }).cause;
+  return String(cause?.code ?? cause?.message ?? (lost.name === "TimeoutError" ? "timed out" : lost.message));
+}
+
+/**
+ * Whether a token endpoint's answer to a poll got lost on the way: no answer at all (a reset, a TLS handshake cut, a
+ * timeout), a 5xx, 408 or 429, or a 4xx that isn't an OAuth answer (a proxy's page, a route lost in a deploy). Only an
+ * OAuth answer (pending, slow down, denied, expired, invalid) says where the sign-in stands.
+ */
+async function lostOnTheWay(response: Error | Response): Promise<boolean> {
+  if (response instanceof Error) return true;
+  if (response.ok) return false;
+  if (response.status >= 500 || [408, 425, 429].includes(response.status)) return true;
+  const code = ((await response.clone().json().catch(() => null)) as { error?: unknown } | null)?.error;
+  return typeof code !== "string";
+}
+
+/**
+ * The fetch a sign-in waits for its approval through. aui-auth's poll (authical's `wait`) ends at its first failed
+ * request, and the code shown with it ends there too: one TLS connect dropped on the way lost a code the person was
+ * about to approve. So a poll that got no answer (`lostOnTheWay`) says so in one line (`notice`), waits (1 s, doubling
+ * up to 30 s) and reads as `authorization_pending`: the poll goes on with the same code, a fresh proof each time, until
+ * the host answers for real (approved, denied, expired or invalid), the code's own time runs out, or the person stops it.
+ * The profile read right after an approval is tried again the same way, for up to two minutes: the approval is spent.
+ */
+export function guardSignIn(host: string, fetcher: typeof fetch = fetch, sleep: (ms: number) => Promise<void> = pause, notice: (line: string) => void = (line) => void process.stderr.write(`${line}\n`)): typeof fetch {
+  let wait = 1000;
+  const once = (input: RequestInfo | URL, init?: RequestInit) => fetcher(input, init).catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))));
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (isDevicePoll(init)) {
+      const response = await once(input, init);
+      if (!(await lostOnTheWay(response))) {
+        wait = 1000;
+        return response as Response;
+      }
+      if (response instanceof Response) await response.body?.cancel().catch(() => {});
+      notice(`No answer from ${host} while waiting for the approval (${lostWhy(response)}). Trying again in ${Math.round(wait / 1000)} s; the code stays good until it expires.`);
+      await sleep(wait);
+      wait = Math.min(wait * 2, POLL_RETRY_MAX_MS);
+      return Response.json({ error: "authorization_pending", error_description: "No answer: trying again." }, { status: 400 });
+    }
+    if (!isProfileRead(input, init)) return fetcher(input, init);
+    const end = Date.now() + PROFILE_RETRY_MS;
+    for (let pace = 1000; ; pace = Math.min(pace * 2, POLL_RETRY_MAX_MS)) {
+      // Each try gets its own time: the signal the caller passed may have run out on the last one.
+      const response = await once(input, { ...init, signal: AbortSignal.timeout(10_000) });
+      if (!(response instanceof Error) && !(response.status >= 500 || response.status === 429)) return response;
+      if (Date.now() + pace > end) {
+        if (response instanceof Error) throw response;
+        return response;
+      }
+      if (response instanceof Response) await response.body?.cancel().catch(() => {});
+      notice(`Approved. No answer from ${host} reading who signed in (${lostWhy(response)}). Trying again in ${Math.round(pace / 1000)} s.`);
+      await sleep(pace);
+    }
+  }) as typeof fetch;
+}
+
+/**
+ * The fetch every `aui-auth/cli` sign-in of this CLI goes through (`auth`, and host.ts's host sign-in): its renewals
+ * guarded (`guardRefresh`) and its wait for an approval kept going through lost connections (`guardSignIn`). A new
+ * `cli()` takes it too.
+ */
+export const signInFetch = (host: string, fetcher: typeof fetch = fetch, sleep?: (ms: number) => Promise<void>, notice?: (line: string) => void): typeof fetch =>
+  guardRefresh(host, guardSignIn(host, fetcher, sleep, notice), sleep);
+
+/**
+ * The sign-in (`aui-auth/cli`) for the host of a URL, and the app the URL names (`appIn`), the host's issuer as last
+ * discovered (or discovered now). In the cloud one sign-in serves every app on the host. A host that is its own provider
+ * (a personal host) signs a CLI in as an agent for one app, so there the CLI
+ * keeps one sign-in per app and names the app as the grant's resource, which the host's approve page shows. The one
+ * sign-in kept for such a host before still answers for an app that has none of its own, until it gets one (the host
+ * refuses it for any app but its own: `bearer`). Signing out ends the sign-in that answers for the app; for the host
+ * itself (the Board's), the one kept for the whole host before too, since `signIns` names both by the host.
+ */
+export async function auth(url: string, fetcher: typeof fetch = fetch, sleep?: (ms: number) => Promise<void>, notice?: (line: string) => void) {
+  const host = hostOf(url);
+  const issuer = hostIssuer(host) ?? (await discoverIssuer(host, fetcher));
+  const options = { issuer, clientId: host, app: host, fetch: signInFetch(host, fetcher, sleep, notice), ...(sleep && { sleep }) };
+  if (issuer !== host) return cli({ ...options, audience: host });
+  // A personal host: its own provider, one sign-in per app.
+  const hostWide = cli({ ...options, audience: host });
+  const app = appIn(url);
+  const file = defaultCredentialsFile(issuer, `${host} ${app}`);
+  const own = cli({ ...options, audience: app, file });
+  const current = () => (existsSync(file) ? own : hostWide);
+  return {
+    login: (...args: Parameters<typeof own.login>) => own.login(...args),
+    token: () => current().token(),
+    headers: (method: string, to: string | URL) => current().headers(method, to),
+    whoami: () => current().whoami(),
+    logout: async () => {
+      await current().logout();
+      if (app === BOARD_APP) await hostWide.logout();
+    },
+  };
+}
+
+export const userName = (user: unknown) => {
+  const u = (user ?? {}) as Record<string, unknown>;
+  return String(u.name ?? u.email ?? u.sub ?? "?");
+};
+
+/**
+ * Signs in with the host of a URL, for the app it names (`auth`): the host's issuer is looked up again, then the device
+ * grant runs on the host's origin, and `say` gets the link and the code to approve, a line for each poll that got no
+ * answer (`guardSignIn`: the same code is polled again until it expires), then who signed in. The board
+ * command's `board login` and the harvest CLI's `harvest login` (Alto apps/harvest/cli) both run this.
+ */
+export async function signIn(url: string, say: (line: string) => void): Promise<void> {
+  const host = hostOf(url);
+  await discoverIssuer(host);
+  const user = await (await auth(url, fetch, undefined, say)).login((authorization) => {
+    const a = authorization as unknown as Record<string, string | undefined>;
+    say(`Open ${a.verificationUriComplete ?? a.verification_uri_complete ?? a.verificationUri ?? a.verification_uri} and confirm the code ${a.userCode ?? a.user_code}. Waiting…`);
+  });
+  say(`Signed in to ${host}${user ? ` as ${userName(user)}` : ""}.`);
+}
+
+/**
+ * What to sign in at for a URL (`board login <it>`): its host, where one sign-in serves every app (a host that names
+ * another provider) or for the Board; else, on a personal host, the URL itself, whose app the sign-in is for.
+ */
+export function signInAt(url: string): string {
+  const host = hostOf(url);
+  return (hostIssuer(host) ?? host) !== host || appIn(url) === BOARD_APP ? host : url;
+}
+
+/**
+ * Every sign-in kept on this machine, as `signInAt` names it: each host this CLI has looked up (hosts.json) whose login
+ * is on disk, and on a personal host each app's (`auth`). A host sign-in for host actions (host.ts) is none of these.
+ */
+export function signIns(): string[] {
+  const found = new Set<string>();
+  for (const [host, { issuer }] of Object.entries(readJson<Record<string, { issuer: string }>>(hostsFile(), {}))) {
+    const file = defaultCredentialsFile(issuer, host);
+    if (existsSync(file)) found.add(host);
+    if (issuer !== host || !existsSync(dirname(file))) continue;
+    const own = `${host} ${host} `;
+    for (const name of readdirSync(dirname(file))) {
+      let key = "";
+      try {
+        key = decodeURIComponent(name);
+      } catch {
+        // Not a name aui-auth gives a login.
+      }
+      if (!key.startsWith(`${own}did:`) || !key.endsWith(".json")) continue;
+      const app = key.slice(own.length, -".json".length);
+      found.add(app === BOARD_APP ? host : `${host}${CLI_PATH}app/${encodeURIComponent(app)}`);
+    }
+  }
+  return [...found];
+}
+
+/**
+ * Runs a renewal to the end even if the process is asked to stop meanwhile: a refresh token spent at accounts but not
+ * yet saved here would come back later, after the grace, and end every login the person has with the host. The signal
+ * is delivered once the new tokens are on disk.
+ */
+export async function unstoppable<T>(work: () => Promise<T>): Promise<T> {
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  const caught: NodeJS.Signals[] = [];
+  const hold = (signal: NodeJS.Signals) => void caught.push(signal);
+  const alone = signals.filter((signal) => process.listenerCount(signal) === 0);
+  for (const signal of alone) process.on(signal, hold);
+  try {
+    return await work();
+  } finally {
+    for (const signal of alone) process.off(signal, hold);
+    if (caught[0]) process.kill(process.pid, caught[0]);
+  }
+}
+
+export class SignedOut extends Error {
+  constructor(host?: string, message = host ? `Not signed in to ${host}. Run: ${edition.cli} login ${host}` : `Not signed in. Run: ${edition.cli} login`) {
+    super(message);
+  }
+}
+
+/** Signed out because the host refused to renew the login just now. */
+const ended = (url: string) => new SignedOut(hostOf(url), `${hostOf(url)} ended this sign-in: it refused to renew it. Sign in again: ${edition.cli} login ${signInAt(url)}`);
+
+/**
+ * The headers that carry the device login (`auth`) on one request, `method` to `to`, renewed when due: `DPoP` and a
+ * proof signed for that request when the login is bound to a key, else `Bearer`. A proof is good once: ask for each.
+ */
+export async function deviceHeaders(url: string, method: string, to: string | URL, fetcher: typeof fetch = fetch, sleep?: (ms: number) => Promise<void>): Promise<Record<string, string>> {
+  const login = await auth(url, fetcher, sleep);
+  const headers = await unstoppable(() => login.headers(method, to));
+  if (!headers) throw refusedHosts.has(hostOf(url)) ? ended(url) : new SignedOut(signInAt(url));
+  return headers;
+}
+
+/** The Authorization header's value for a board. */
+export async function bearer(entry: BoardEntry, fetcher: typeof fetch = fetch, sleep?: (ms: number) => Promise<void>): Promise<string> {
+  if (entry.dev !== undefined) {
+    if (!isLoopback(entry.url)) throw new Error("A development sign-in only works for a board on this machine.");
+    return `dev:${entry.dev}`;
+  }
+  const cached = cachedToken(entry.url);
+  if (cached && cached.expiresAt - REFRESH_BEFORE_MS > Date.now()) return cached.token;
+  const host = hostOf(entry.url);
+  const route = tokenRoute(entry.url);
+  const response = await fetcher(route, {
+    method: "POST",
+    headers: { ...(await deviceHeaders(entry.url, "POST", route, fetcher, sleep)), "content-type": "application/json" },
+    body: JSON.stringify({ url: entry.url }),
+  });
+  if (response.status === 401) throw new SignedOut(host, `${host} refused your sign-in. Run: ${edition.cli} login ${signInAt(entry.url)}`);
+  // A personal host's sign-in is for one app: the one kept for the host before may be another app's.
+  if (response.status === 403 && ((await response.clone().json().catch(() => null)) as { error?: unknown } | null)?.error === "wrong-app") {
+    throw new SignedOut(host, `Not signed in to ${host} for this app. Run: ${edition.cli} login ${signInAt(entry.url)}`);
+  }
+  if (!response.ok) throw new Error(`${host} refused a token for this file (${response.status}): ${(await response.text()).slice(0, 200)}`);
+  const body = (await response.json()) as { token?: string; expiresAt?: number | string; expires_in?: number };
+  if (!body.token) throw new Error(`${host}'s token answer has no token.`);
+  const expiresAt = typeof body.expiresAt === "number" ? body.expiresAt : typeof body.expiresAt === "string" ? Date.parse(body.expiresAt) : Date.now() + (body.expires_in ?? 3600) * 1000;
+  saveToken(entry.url, { token: body.token, expiresAt });
+  return body.token;
+}
+
+/** Forget a cached token (after a 401, so the next call trades for a new one). */
+export const forgetToken = (entry: BoardEntry) => saveToken(entry.url, undefined);

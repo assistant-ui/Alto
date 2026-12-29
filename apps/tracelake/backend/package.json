@@ -5,13 +5,13 @@
   "description": "Tracelake's LiveWorker (src/), which apps/static-app.vite.ts bundles into the app's backend.js.",
   "type": "module",
   "dependencies": {
-    "@assistant-ui/tap": "0.9.27",
-    "@modelcontextprotocol/server": "2.5.0",
-    "appos-statewire": "workspace:*",
-    "atif": "workspace:*",
+    "@alto-os/sdk": "workspace:*",
+    "@assistant-ui/tap": "0.9.29",
+    "@assistant-ui/trajectory": "0.1.4",
+    "@modelcontextprotocol/server": "2.6.0",
     "fzstd": "0.1.1",
     "react": "19.3.1",
-    "statewire": "0.37.0"
+    "statewire": "0.38.4"
   },
   "peerDependencies": {
     "@cloudflare/workers-types": ">=4"
@@ -22,6 +22,6 @@
     }
   },
   "devDependencies": {
-    "@types/react": "19.3.3"
+    "@types/react": "19.3.4"
   }
 }
