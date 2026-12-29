@@ -1,5 +1,6 @@
 import type { DevApp } from "../../developer/dev-store";
 import type { EmbeddedSelection } from "../../runtime/sandbox/embeds";
+import type { AppOffer } from "../../agents/assistant/offers";
 import { useSyncExternalStore } from "react";
 import { deviceStore } from "../../platform/storage/device-store";
 import { LIBRARY_ID, STORE_ID, isBuiltinId, isPageId } from "./tab-ids";
@@ -518,23 +519,25 @@ export function useTabBadge(...ids: string[]): number {
   return useSyncExternalStore(subscribeBadges, sum, sum);
 }
 
-/** What each tab's app says is selected in it (alto.setSelection), while its frame shows that page. */
-const selections = new Map<string, EmbeddedSelection>();
-const selectionListeners = new Set<() => void>();
-
-export function setTabSelection(id: string, selection: EmbeddedSelection | null) {
-  if ((selections.get(id) ?? null) === selection) return;
-  if (selection) selections.set(id, selection);
-  else selections.delete(id);
-  for (const l of selectionListeners) l();
+/** Something each tab's app says of itself, while its frame shows that page. */
+function saidByTab<T>() {
+  const all = new Map<string, T>();
+  const listeners = new Set<() => void>();
+  const subscribe = (fn: () => void) => (listeners.add(fn), () => void listeners.delete(fn));
+  return {
+    set(id: string, now: T | null) {
+      if ((all.get(id) ?? null) === now) return;
+      if (now) all.set(id, now);
+      else all.delete(id);
+      for (const l of listeners) l();
+    },
+    use: (id: string): T | undefined => useSyncExternalStore(subscribe, () => all.get(id), () => all.get(id)),
+  };
 }
-
-function subscribeSelections(fn: () => void) {
-  selectionListeners.add(fn);
-  return () => selectionListeners.delete(fn);
-}
-
-export const useTabSelection = (id: string): EmbeddedSelection | undefined => useSyncExternalStore(subscribeSelections, () => selections.get(id), () => selections.get(id));
+/** What is selected in it (alto.setSelection). */
+export const { set: setTabSelection, use: useTabSelection } = saidByTab<EmbeddedSelection>();
+/** What the person's assistant may use there (alto.experimental.assistant.offer). */
+export const { set: setTabOffer, use: useTabOffer } = saidByTab<AppOffer>();
 
 /** Where a tab's next launch lands: a share link's, whose key no address may show (relaunchTab). Any other page is in the address (opening.ts openAt). */
 const startPaths = new Map<string, string>();

@@ -149,12 +149,13 @@ export function goesForGood(files: readonly ForGood[], all = false): { title: st
   const [only] = files.length === 1 ? files : [];
   const count = `${files.length} ${only ? "item" : "items"}`;
   const title = all ? "Empty Trash?" : `Delete ${only ? only.title : count} forever?`;
-  const lead = !all && (only?.session || only?.opens) ? "Its transcript and its log are deleted for good." : `${all ? `${count} ${only ? "is" : "are"}` : only ? "It's" : "They're"} deleted for good, for everyone who had access.`;
+  const lead = !all && (only?.session || only?.opens) ? "Its transcript and its log in Alto are deleted for good, and it leaves Chat. The agent's own log stays on its host." : `${all ? `${count} ${only ? "is" : "are"}` : only ? "It's" : "They're"} deleted for good, for everyone who had access.`;
   const action = all ? "Empty Trash" : "Delete forever";
   const theirs = files.filter((f) => f.othersWork);
   const more = theirs.length > NAMED + 1 ? theirs.length - NAMED : 0;
   const names = theirs.slice(0, more ? NAMED : undefined).map((f) => `“${f.title}”`);
   const which = files.length === 1 ? "this file" : new Intl.ListFormat("en").format([...names, ...(more ? [`${more} more files`] : [])]);
   const work = theirs.length ? `Other people have work in ${which} that only they can see. It will be deleted, too.` : "";
-  return { title, text: [lead, work, "This can't be undone."].filter(Boolean).join(" "), action: work ? "Delete for everyone" : action };
+  const agents = lead.startsWith("Its transcript") || !files.some((f) => f.session || f.opens) ? "" : "Agent sessions leave Chat, too; their agents' own logs stay on their hosts.";
+  return { title, text: [lead, agents, work, "This can't be undone."].filter(Boolean).join(" "), action: work ? "Delete for everyone" : action };
 }

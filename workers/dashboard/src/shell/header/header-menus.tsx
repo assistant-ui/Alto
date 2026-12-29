@@ -196,16 +196,9 @@ export function AltoMenu({ anchor, side, sideOffset, align = "end", onClose, hel
       <div className="menu-foot flex items-center justify-between gap-2 pl-2 pr-1">
         <span aria-hidden>Theme</span>
         {/* Menu items to the arrow keys, but a choice here keeps the menu open, so the change shows under it. */}
-        <MenuChoices
-          keepOpen
-          label="Theme"
-          value={shown}
-          options={THEMES}
-          size={14}
-          className="theme-toggle relative isolate flex gap-0.5 p-0.5 rounded-full bg-muted [view-transition-name:account-theme] before:absolute before:-z-1 before:pointer-events-none before:inset-y-0.5 before:left-0.5 before:w-7 before:rounded-full before:bg-popover before:[box-shadow:0_0_0_1px_var(--line),0_1px_2px_rgb(0_0_0_/_0.06)] has-[>:nth-child(2)[aria-checked=true]]:before:translate-x-7.5 has-[>:nth-child(3)[aria-checked=true]]:before:translate-x-15 motion-safe:not-has-focus-visible:before:[transition:translate_240ms_var(--kit-ease)]"
-          choice="w-7 h-6 rounded-full text-ink-subtle focus:bg-transparent focus:text-ink focus-visible:bg-hover aria-checked:text-ink"
-          onChange={setTheme}
-        />
+        <div className="theme-toggle [view-transition-name:account-theme]">
+          <MenuChoices keepOpen pill label="Theme" value={shown} options={THEMES} onChange={setTheme} />
+        </div>
       </div>
     </Menu>
   );

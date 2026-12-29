@@ -4,15 +4,22 @@ import { movePin } from "../../lib/pinned";
 import { type LiveFile, invalidateLiveFilesCache, notifyLiveFilesChanged, listLiveFiles, owned, putLiveFile, getLiveFile } from "./records";
 
 /** Keeps which of an app's files here is its home file on `host`, as the host just said (`home`: its LiveWorker; none there when undefined). */
-export async function rememberHome(did: string, host: string, home: string | undefined): Promise<void> {
-  const changed = (g: LiveFile) => g.did === did && !!g.actor && parseLiveWorkerId(g.actor)?.host === host && !!g.home !== (g.actor === home);
-  if (!(await listLiveFiles()).some(changed)) return;
+export const rememberHome = (did: string, host: string, home: string | undefined) => rememberHomes(host, new Map([[did, home]]));
+
+export async function rememberHomes(host: string, homes: ReadonlyMap<string, string | undefined>): Promise<void> {
+  const changed = (g: LiveFile) => homes.has(g.did) && !!g.actor && parseLiveWorkerId(g.actor)?.host === host && !!g.home !== (g.actor === homes.get(g.did));
+  const changes = (await listLiveFiles()).filter(changed);
+  if (!changes.length) return;
   const files = await store("readwrite", LIVE_FILES);
-  for (const g of ((await req(files.getAll())) as LiveFile[]).filter(changed)) {
-    const { home: _was, ...rest } = g;
-    files.put(g.actor === home ? { ...rest, home: true } : rest);
-  }
-  await done(files.transaction);
+  await Promise.all([
+    done(files.transaction),
+    ...changes.map(async (was) => {
+      const g = (await req(files.get(was.id))) as LiveFile | undefined;
+      if (!g || g.actor !== was.actor || g.did !== was.did || g.of !== was.of || !changed(g)) return;
+      const { home: _was, ...rest } = g;
+      files.put(g.actor === homes.get(g.did) ? { ...rest, home: true } : rest);
+    }),
+  ]);
   invalidateLiveFilesCache();
 }
 

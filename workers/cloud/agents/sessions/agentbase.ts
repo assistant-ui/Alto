@@ -65,11 +65,15 @@
 // never has a command in it (readOnly). Nothing of it is kept, and all end when the host's own socket does. What its agents
 // offer such an app is kept, as the host says it in its hello's `offers` and in offers { agents } when it changed (offers.ts).
 //
+// A conversation the person took out of Chat (hidden.ts): conversation.hide { id, conversation, signature } to a host whose
+// hello says `hides`, again on each hello until it answers conversation.hidden { id, why? }.
+//
 // The owner's pages may watch the host too (GET /agents/hosts/<id>/watch, sessions/routes.ts): a socket tagged
 // "watch" that only hears `{"t":"changed"}` each time a session's state here changes (an ended one once Alto ended it),
 // and the same ping answer. It says nothing else, and nothing it sends is read: the page reads the sessions again.
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { randomId } from "../../b64";
+import { answeredHidden, isConversation, stillHidden, withHidden, type HiddenAll } from "./hidden";
 import { offersOf } from "./offers";
 import type { HostAgent } from "../../../../packages/sdk/src/experimental-hosts";
 import { fail, json } from "../../answers";
@@ -82,14 +86,14 @@ import { platformKeys } from "../../identity/keys";
 import type { Env } from "../../platform/config";
 import { FILE_TOKEN_TYPE, signPlatformJwt } from "../../identity/auth/token";
 import { OAUTH } from "../../identity/oauth/oauth";
-import { HOSTS_CLOSED, LINE_CLOSED, PROVIDER_NAMES, SESSION_APP, appsOn, cantStart, WORDS_ID, isChoice, isProvider, startAsSent, type EndedWhy, type HostStart } from "./protocol";
+import { HOST_ID, HOSTS_CLOSED, LINE_CLOSED, PROVIDER_NAMES, SESSION_APP, appsOn, cantStart, WORDS_ID, isChoice, isProvider, startAsSent, type EndedWhy, type HostStart } from "./protocol";
 import { DISCORD_REQUIRED } from "../../integrations/discord";
 import { AGENTBASE_CLIENT, type SessionCore, type Turn } from "./session-core";
 import type { Role } from "../../../dashboard/src/lib/live-workers/model";
 import { UNCONFIRMED_OWNER } from "../../identity/auth/auth";
 import type { MembershipNow } from "../../identity/oauth/routes";
 
-export const HOST_ID = /^ah_[A-Za-z0-9_-]{22}$/;
+export { HOST_ID };
 /** A page's watch of a host: the tag of its socket, the URL only sessions/routes.ts asks for, and the header naming its owner. */
 const WATCH = "watch";
 export const WATCH_URL = "https://agentbase.internal/watch";
@@ -211,6 +215,12 @@ export interface NewDevice {
 const ASKS_AFTER_MS = 3_000;
 /** How many of them a host is told on each connect: the last ones. */
 const DEVICES_KEPT = 10;
+/** The sessions that ended whose conversation is still known: Trash keeps one for 30 days, and tries to delete it for some hours. */
+const ENDED_KEPT = 1000;
+const ENDED_KEPT_MS = 33 * 86_400_000;
+/** A computer notes that an agent ended a moment after it did; and what was brought back there may be taken out again after two minutes. */
+const NOT_ENDED_MS = 5_000;
+const TOO_SOON_MS = 125_000;
 /** A P-384 or P-256 public key as its raw point, in base64url; the host checks the rest. */
 export const deviceOf = (body: Record<string, unknown> | null): NewDevice | undefined => {
   const isKey = (key: unknown, chars: number): key is string => typeof key === "string" && key.length === chars && /^[A-Za-z0-9_-]+$/.test(key);
@@ -240,6 +250,8 @@ export interface Hello {
   assistant?: true;
   /** A person's words may bring an id of their own (HostStart's `promptId`, a message's `id`). */
   ids?: true;
+  /** It takes an ended conversation out of what a chat app reads, at its person's signed word (conversation.hide). */
+  hides?: true;
   /** It starts an agent on the model and effort asked for. One from before would leave them out unsaid, so it is never sent any. */
   choices?: true;
   /** The agents it starts, by provider; none: Claude Code alone. alto-launcher lists only what is installed, here and in `providers`. */
@@ -456,6 +468,91 @@ export class AgentbaseHost extends DurableObject<Env> {
     return true;
   }
 
+  #hidden = (): HiddenAll => stillHidden(this.#kv.get<HiddenAll>("hidden"));
+  /** Who waits for the computer's answer to a conversation.hide, by its conversation: a person who just pressed. */
+  #hides = new Map<string, Set<(why: string | undefined) => void>>();
+  /** Those asked about once more since the last hello: a computer that keeps saying the same isn't asked for ever. */
+  #hideAgain = new Set<string>();
+  /** Passes the person's word on, to a computer that knows it and said hello on this very connection: only then it knows its agents. Whether it was. */
+  #hide(conversation: string): boolean {
+    const all = this.#hidden();
+    const had = all[conversation];
+    const ws = this.#socket();
+    if (had?.signature === undefined || !ws || !(ws.deserializeAttachment() as { hello?: true } | null)?.hello || !this.#kv.get<Hello>("hello")?.hides) return false;
+    if (!had.sent) this.#kv.put("hidden", { ...all, [conversation]: { ...had, sent: true } });
+    this.#send(ws, { t: "conversation.hide", id: conversation, conversation, signature: had.signature });
+    return true;
+  }
+  #hiddenThere(conversation: string, why: string | undefined) {
+    const waits = this.#hides.get(conversation);
+    const now = answeredHidden(this.#hidden(), conversation, why, !!waits?.size);
+    if (!now) return;
+    this.#kv.put("hidden", now);
+    for (const hear of [...(waits ?? [])]) hear(why);
+    this.#changed();
+    const again = why === "not-ended" ? NOT_ENDED_MS : why === "too-soon" && !waits?.size ? TOO_SOON_MS : undefined;
+    if (again === undefined || this.#hideAgain.has(conversation)) return;
+    // One whose agent runs is asked about as that ends (#noteEnded): this is for the moment the computer takes to notice.
+    if (why === "not-ended" && Object.values(this.#sessions()).some((s) => s.conversation === conversation && s.state !== "ended")) return;
+    this.#hideAgain.add(conversation);
+    this.ctx.waitUntil(new Promise((done) => setTimeout(done, again)).then(() => void this.#hide(conversation)));
+  }
+  #leaveOut(conversation: string, signature: unknown): boolean {
+    this.#kv.put("hidden", withHidden(this.#hidden(), conversation, signature));
+    this.#hideAgain.delete(conversation);
+    const sent = this.#hide(conversation);
+    this.#changed();
+    return sent;
+  }
+  /**
+   * Leaves `conversation` out of what the person's chat app is given from now on, and tells the computer, if they signed
+   * that. Resolves with what became of it there: "waits" while it is away or didn't answer, "alto" where only Alto leaves
+   * it out, "taken", or why not (hidden.ts). Null: not theirs.
+   */
+  async hide(owner: string, conversation: string, signature?: unknown): Promise<string | null> {
+    if (this.#host()?.owner !== owner) return null;
+    let quiet = () => {};
+    const said = new Promise<string>((done) => {
+      const all = this.#hides.get(conversation) ?? new Set();
+      this.#hides.set(conversation, all.add(hear));
+      const timer = setTimeout(() => hear("waits"), ANSWERED_MS);
+      function hear(why: string | undefined) {
+        clearTimeout(timer);
+        all.delete(hear);
+        done(why ?? "taken");
+      }
+      quiet = () => hear("waits");
+    });
+    if (this.#leaveOut(conversation, signature)) return said;
+    quiet();
+    return signature === undefined || !this.#kv.get<Hello>("hello")?.hides ? "alto" : "waits";
+  }
+  /** The same by its session, as that is deleted for good: nobody waits for the computer's answer. */
+  hideSession(owner: string, id: string, signature?: unknown): void {
+    const conversation = this.conversationOf(owner, id)?.conversation;
+    if (isConversation(conversation)) this.#leaveOut(conversation, signature);
+  }
+  /** The conversations left out. */
+  hidden(owner: string): string[] {
+    return this.#host()?.owner === owner ? Object.keys(this.#hidden()) : [];
+  }
+  /** The conversation session `id` was in, also a while after it ended: its person may delete it then. */
+  conversationOf(owner: string, id: string): { conversation: string; hides: boolean } | null {
+    if (this.#host()?.owner !== owner) return null;
+    const conversation = this.#sessions()[id]?.conversation ?? this.#kv.get<Record<string, { conversation: string }>>("ended")?.[id]?.conversation;
+    return conversation ? { conversation, hides: this.#kv.get<Hello>("hello")?.hides === true } : null;
+  }
+  /** Notes the conversation of a session that goes from here. */
+  #noteEnded(s: HostSession | undefined) {
+    if (!isConversation(s?.conversation)) return;
+    const ended = this.#kv.get<Record<string, { conversation: string; at: number }>>("ended") ?? {};
+    const kept = Object.entries({ ...ended, [s!.id]: { conversation: s!.conversation!, at: Date.now() } }).filter(([, e]) => e.at > Date.now() - ENDED_KEPT_MS);
+    this.#kv.put("ended", Object.fromEntries(kept.slice(-ENDED_KEPT)));
+    // It was taken out of Chat while its agent ran.
+    this.#hideAgain.delete(s!.conversation!);
+    this.#hide(s!.conversation!);
+  }
+
   view(owner: string): HostView | null {
     const h = this.#host();
     if (!h || h.owner !== owner) return null;
@@ -583,6 +680,7 @@ export class AgentbaseHost extends DurableObject<Env> {
     const s = sessions[id];
     if (!h || h.owner !== owner || !s) return false;
     this.#kv.put("pending", this.#pending().filter((p) => !(p.t === "session.start" && p.id === id)));
+    this.#noteEnded(s);
     delete sessions[id];
     this.#kv.delete(`commands:${id}`);
     const { [id]: _, ...questions } = this.#questions();
@@ -691,7 +789,7 @@ export class AgentbaseHost extends DurableObject<Env> {
       const added = addedOf(m.added);
       const approvers = Array.isArray(m.approvers) ? m.approvers.slice(0, APPROVERS_KEPT).flatMap((a) => (typeof a === "string" ? [a.slice(0, 32)] : [])) : undefined;
       const runs = Array.isArray(m.runs) ? m.runs.slice(0, 8).filter(isProvider) : undefined;
-      const hello = { version: str(m.version, 32), platform: str(m.platform, 32), providers, folders, ...(m.confirms === true ? { confirms: true as const } : {}), ...(devices ? { devices } : {}), ...(added ? { added } : {}), ...(approvers ? { approvers } : {}), ...(m.asksNew === true ? { asksNew: true as const } : {}), ...(m.signs === true ? { signs: true as const } : {}), ...(m.assistant === true ? { assistant: true as const } : {}), ...(m.ids === true ? { ids: true as const } : {}), ...(m.choices === true ? { choices: true as const } : {}), ...(runs ? { runs } : {}), ...(m.asks === "terminal" || m.asks === "agentbase" ? { asks: m.asks } : {}) } satisfies Hello;
+      const hello = { version: str(m.version, 32), platform: str(m.platform, 32), providers, folders, ...(m.confirms === true ? { confirms: true as const } : {}), ...(devices ? { devices } : {}), ...(added ? { added } : {}), ...(approvers ? { approvers } : {}), ...(m.asksNew === true ? { asksNew: true as const } : {}), ...(m.signs === true ? { signs: true as const } : {}), ...(m.assistant === true ? { assistant: true as const } : {}), ...(m.ids === true ? { ids: true as const } : {}), ...(m.hides === true ? { hides: true as const } : {}), ...(m.choices === true ? { choices: true as const } : {}), ...(runs ? { runs } : {}), ...(m.asks === "terminal" || m.asks === "agentbase" ? { asks: m.asks } : {}) } satisfies Hello;
       const before = this.#kv.get<Hello>("hello");
       this.#kv.put("hello", hello);
       // One that lets no chat app read it any more offers it nothing either. One that just started doesn't know yet and says
@@ -713,9 +811,13 @@ export class AgentbaseHost extends DurableObject<Env> {
       }
       // One that waits is asked about again: it may have become too old meanwhile.
       for (const id of Object.keys(this.#sessions())) this.#commandAll(ws, id);
+      ws.serializeAttachment({ hello: true });
+      this.#hideAgain.clear();
+      for (const conversation of Object.keys(this.#hidden())) this.#hide(conversation);
       this.#changed();
       return;
     }
+    if (m.t === "conversation.hidden" && isConversation(m.id)) this.#hiddenThere(m.id, m.why === undefined ? undefined : (str(m.why, 32) ?? "refused"));
     if (m.t === "offers" && this.#kv.get<Hello>("hello")?.assistant && this.#offer(m.agents)) this.#changed();
     if (m.t === "session.state") {
       const before = this.#sessions()[String(m.id)]?.state;
@@ -859,6 +961,9 @@ export class AgentbaseHost extends DurableObject<Env> {
       if (owner) this.ctx.waitUntil((this.#turns.get(id) ?? Promise.resolve()).then(() => this.#end(id, owner, true, why)).then(() => this.#changed()));
     } else {
       const conversation = str(m.conversation, 64);
+      // It goes on, in a session begun since the person took it out: that is newer than their word.
+      const hidden = this.#hidden();
+      if (conversation && hidden[conversation] && hidden[conversation].at < s.at) this.#kv.put("hidden", Object.fromEntries(Object.entries(hidden).filter(([c]) => c !== conversation)));
       const error = str(m.error, 300);
       const waitsUntil = Date.parse(str(m.waitsUntil, 32) ?? "");
       const writer = str(m.writer, 200);
@@ -879,6 +984,7 @@ export class AgentbaseHost extends DurableObject<Env> {
     const sessions = this.#sessions();
     // Put back from Trash meanwhile, it runs on no host: only what ended here goes.
     if (sessions[id]?.state !== "ended") return;
+    this.#noteEnded(sessions[id]);
     this.#kv.delete(`commands:${id}`);
     delete sessions[id];
     this.#keepSessions(sessions);
@@ -1156,11 +1262,13 @@ export const mayAddHost = (env: { ALTO_HOST_OWNERS?: string }, user: string): bo
   return owners.includes("*") || owners.includes(user);
 };
 
-/** For whom the chat app they chose may read their computers (assistant-line.ts): accounts' ids with spaces between, "*" for everyone; nobody without it. */
-export const linesOn = (env: { ALTO_ASSISTANT_HOSTS?: string }, user: string): boolean => {
-  const on = (env.ALTO_ASSISTANT_HOSTS ?? "").split(/\s+/);
+/** Whether a switch in wrangler.jsonc is on for `user`: `list` has accounts' ids with spaces between, or "*" for everyone; nobody without it. */
+export const named = (list: string | undefined, user: string): boolean => {
+  const on = (list ?? "").split(/\s+/);
   return user !== "" && (on.includes("*") || on.includes(user));
 };
+/** For whom the chat app they chose may read their computers (assistant-line.ts). */
+export const linesOn = (env: { ALTO_ASSISTANT_HOSTS?: string }, user: string): boolean => named(env.ALTO_ASSISTANT_HOSTS, user);
 
 /** A new computer of `user`'s, from either way there is to add one: agentbase login, and Alto's app on it. A removed one that comes back is a new one. */
 export async function registerHost(env: { ALTO_HOST_OWNERS?: string }, user: string, exports: any, body: { name?: unknown; platform?: unknown } | null): Promise<Response> {
@@ -1213,9 +1321,9 @@ export const errorKind = (e: unknown) => (e instanceof Error ? e.name : typeof e
 type ListedSession = SessionView | (KeptSession & { unread: true });
 type SessionView = NonNullable<ReturnType<SessionCore["view"]>>;
 /** What a person's Workspace keeps of a session: its view without its agents, its log's count and its files' tools, which nothing may take from a copy. */
-export type KeptSession = Omit<SessionView, "agents" | "logCount" | "files"> & { files: Omit<SessionView["files"][number], "off" | "tools" | "readOnlyTools" | "events">[] };
+export type KeptSession = Omit<SessionView, "agents" | "logCount" | "files"> & { files: Omit<SessionView["files"][number], "off" | "selected" | "tools" | "readOnlyTools" | "events">[] };
 
-const keptOf = ({ agents: _a, logCount: _n, files, ...v }: SessionView): KeptSession => ({ ...v, files: files.map(({ off: _o, tools: _t, readOnlyTools: _r, events: _e, ...f }) => f) });
+const keptOf = ({ agents: _a, logCount: _n, files, ...v }: SessionView): KeptSession => ({ ...v, files: files.map(({ off: _o, selected: _s, tools: _t, readOnlyTools: _r, events: _e, ...f }) => f) });
 
 /**
  * Keeps a session as it was just read, in its person's Workspace: for the list to show when the session can't be read

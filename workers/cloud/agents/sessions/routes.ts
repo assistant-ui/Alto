@@ -7,13 +7,17 @@
 //   GET    /agents/<id>                     { session: view }
 //   POST   /agents/<id>/end                 ends it (again: its agent is told to stop again): it goes to Trash, and is deleted for good after 30 days
 //   POST   /agents/<id>/restore             back from Trash: { session: view }; its agents connect again
-//   DELETE /agents/<id>?deleted=<ms>        deletes one in Trash for good, now, if it is there since then, as the person
+//   GET    /agents/<id>/conversation        { host, conversation, hides }: what its agent's conversation is called there, also a
+//                                           while after it ended; {} when there is none
+//   POST   /agents/hosts/<id>/hide { conversation, signature? } { there }   leaves one out of the person's chat app
+//                                           (hidden.ts); there: "taken", "waits", "alto", or why its host didn't
+//   DELETE /agents/<id>?deleted=<ms> { hide? }  deletes one in Trash for good, now, if it is there since then, as the person
 //                                           saw it (the person, in Alto: never a CLI)
 //   PATCH  /agents/<id> { pair: { host, id, as? } | null }    the session on another server that goes with it (the person, in
 //                                           Alto: never a CLI)
 //   PATCH  /agents/<id> { name?, agentsOpen?, pinned? }  renames it; "Agents can open files" (files.open), on or off;
 //                                           pinned to Alto's top bar, or not
-//   POST   /agents/<id>/files { app, lw, name?, alias?, role? } | { path, alias?, role? }
+//   POST   /agents/<id>/files { app, lw, name?, alias?, role?, access? } | { path, alias?, role?, access? }
 //                                           opens one of their files in it (path: its address, for the CLI)
 //                                           hear: true (alto.agents.attach): open already is fine, and its agent's
 //                                           channel carries that file too
@@ -22,8 +26,10 @@
 //   GET    /agents/beside?app=&lw=          the files a file of theirs lists beside itself: { files: [{ id, name }] }, on
 //                                           whichever hosts, as it says: the page asks each one's own host about it
 //   DELETE /agents/<id>/files/<alias>       closes it (a file or a connection)
-//   PATCH  /agents/<id>/files/<alias> { readOnly?, off? with was, refresh? }   its switches: read-only tools only, tools off (was: off as the page had it); refresh reads its tools again
-//   POST   /agents/<id>/connections { connection, alias? }  opens one of their connections for agent sessions
+//   PATCH  /agents/<id>/files/<alias> { access, was } | { refresh: true } | { readOnly?, off? with was }
+//                                           access here and on open: "all", "readOnly" or the selected names. was is the
+//                                           page's { at, readOnly, off, selected? } (just off on older pages).
+//   POST   /agents/<id>/connections { connection, alias?, access? }  opens one of their connections for agent sessions
 //   GET    /agents/<id>/log[?before=|?after=]           the call log, newest first (only theirs: arguments may be private)
 //   DELETE /agents/<id>/agents/<grant>      Disconnect: revokes one agent's grant
 //   POST   /cli/agents/<id>/grant { device? }  the CLI only: a grant for appos-cli and its refresh token
@@ -67,10 +73,11 @@ import { MESSAGE_MAX, MAX_FILES, SESSION_APP, SESSION_ID, filesBeside, pairOf, s
 import { fileToOpen, type FileAsk } from "./open-file";
 import { askBeside } from "./agent-session";
 import { lineRoute } from "./assistant-line";
+import { isConversation, isSignature } from "./hidden";
 import { APPROVER_KEY, type Approvals, COMMAND_MAX, HOST_ID, WATCH_OWNER, WATCH_URL, deleteSession, errorKind, deviceOf, hostStartOf, hostViews, keepSession, liveSessions, mayAddHost, proofOf, registerHost, removeHost, trashSession } from "./agentbase";
 
 /** What a file's or connection's PATCH may carry. */
-const SWITCHES = new Set(["readOnly", "off", "was", "refresh"]);
+const SWITCHES = new Set(["access", "readOnly", "off", "was", "refresh"]);
 
 /** A command's name, made by the page that signed it. */
 const COMMAND_ID = /^[A-Za-z0-9_-]{10,64}$/;
@@ -119,6 +126,16 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     if (cli) return browserOnly();
     if (!HOST_ID.test(watch[1]!)) return fail("no-host", "No such host.", 404);
     return exports.AgentbaseHost.getByName(watch[1]).fetch(new Request(WATCH_URL, { headers: { upgrade: request.headers.get("upgrade") ?? "", [WATCH_OWNER]: user } }));
+  }
+  const hide = /^\/agents\/hosts\/([^/]+)\/hide$/.exec(path);
+  if (hide) {
+    if (cli) return browserOnly();
+    if (request.method !== "POST") return fail("method", "POST.", 405);
+    if (!HOST_ID.test(hide[1]!)) return fail("no-host", "No such host.", 404);
+    const body = (await jsonBody(request)) as { conversation?: unknown; signature?: unknown } | null;
+    if (!isConversation(body?.conversation) || (body.signature !== undefined && !isSignature(body.signature))) return fail("bad-request", "Send { conversation, signature? }.", 400);
+    const there: string | null = await exports.AgentbaseHost.getByName(hide[1]).hide(user, body.conversation, body.signature);
+    return there ? json({ there }) : fail("no-host", "No such host.", 404);
   }
   const approvals = /^\/agents\/hosts\/([^/]+)\/approvals$/.exec(path);
   if (approvals) {
@@ -216,10 +233,19 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     const [v, placed]: [object | null, object | null] = await Promise.all([stub.view(user), exports.AgentTrace.getByName(id).placement(user)]);
     return v ? json({ session: { ...v, ...(placed ? { trace: true } : {}) } }) : fail("no-session", "No such session.", 404);
   }
+  // What its conversation is called on which computer: what the person signs as they delete it.
+  if (rest === "/conversation" && request.method === "GET") {
+    if (cli) return browserOnly();
+    const placed: { host: string } | null = await exports.AgentTrace.getByName(id).placement(user);
+    const its: { conversation: string; hides: boolean } | null = placed && HOST_ID.test(placed.host) ? await exports.AgentbaseHost.getByName(placed.host).conversationOf(user, id) : null;
+    return json(placed && its ? { host: placed.host, ...its } : {});
+  }
   if (rest === "" && request.method === "DELETE") {
     if (cli) return fail("shell-only", "Only Alto itself deletes a session for good. Trash keeps it 30 days, then deletes it.", 403);
     const deleted = new URL(request.url).searchParams.get("deleted");
-    const purged: boolean | "later" | "not-in-trash" | "trashed-again" = await stub.purge(user, { trashed: deleted === null ? undefined : Number(deleted) });
+    const hides = ((await jsonBody(request)) as { hide?: unknown } | null)?.hide;
+    if (hides !== undefined && !isSignature(hides)) return fail("bad-request", "hide is the person's signature.", 400);
+    const purged: boolean | "later" | "not-in-trash" | "trashed-again" = await stub.purge(user, { trashed: deleted === null ? undefined : Number(deleted) }, hides);
     if (purged === "not-in-trash") return fail("not-in-trash", "This session isn't in Trash, so it wasn't deleted.", 409);
     if (purged === "trashed-again") return fail("trashed-again", "This session went to Trash again since this page read it, so it wasn't deleted for good. Reload and try again.", 409);
     if (purged === "later") return fail("try-again", "Alto couldn't delete all of it just now. It keeps trying by itself, which can take some hours.", 503);
@@ -327,13 +353,24 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     log("session-cli-grant", {});
     return json({ refresh_token: formatSecret({ kind: "rt", app: SESSION_APP, id, grant: made.grant, secret: made.refresh }), url: `${origin}${sessionPath(id)}` });
   }
+  // A session object still on the previous build would ignore access and open with every tool on.
+  async function checkAccessSupport() {
+    const v = await stub.view(user);
+    if (!v) return fail("no-session", "No such session.", 404);
+    if (!v.toolAccess) return fail("try-again", "Alto is updating. Try again in a minute.", 503);
+  }
   if (rest === "/files" && request.method === "POST") {
-    const body = (await jsonBody(request)) as (FileAsk & { hear?: unknown; with?: unknown }) | null;
+    const body = (await jsonBody(request)) as (FileAsk & { hear?: unknown; with?: unknown; access?: unknown }) | null;
     if (cli && body?.with !== undefined) return browserOnly();
     const input = await fileToOpen(body ?? {}, user, origin, exports);
     if (!input) return fail("not-found", "Nothing there, or it isn't shared with you.", 404);
-    if (body?.hear === true) return attach(input);
-    const r: { file: unknown } | { error: string; message: string; status: number } = await stub.openFile(user, { ...input, ...(typeof body?.with === "string" ? { with: body.with } : {}) }, await handle());
+    if (body?.hear === true) {
+      if (body.access !== undefined) return fail("bad-request", "Set tool access on the open file in the session.", 400);
+      return attach(input);
+    }
+    const unsupported = body?.access !== undefined && await checkAccessSupport();
+    if (unsupported) return unsupported;
+    const r: { file: unknown } | { error: string; message: string; status: number } = await stub.openFile(user, { ...input, access: body?.access, ...(typeof body?.with === "string" ? { with: body.with } : {}) }, await handle());
     if ("error" in r) return fail(r.error, r.message, r.status);
     return await changed();
   }
@@ -361,9 +398,11 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     return await changed();
   }
   if (rest === "/connections" && request.method === "POST") {
-    const body = (await jsonBody(request)) as { connection?: unknown; alias?: unknown } | null;
-    if (typeof body?.connection !== "string") return fail("bad-request", "Send { connection, alias? }.", 400);
-    const r: { file: unknown } | { error: string; message: string; status: number } = await stub.openConnection(user, { connection: body.connection, ...(typeof body.alias === "string" && body.alias ? { alias: body.alias } : {}) });
+    const body = (await jsonBody(request)) as { connection?: unknown; alias?: unknown; access?: unknown } | null;
+    if (typeof body?.connection !== "string") return fail("bad-request", "Send { connection, alias?, access? }.", 400);
+    const unsupported = body.access !== undefined && await checkAccessSupport();
+    if (unsupported) return unsupported;
+    const r: { file: unknown } | { error: string; message: string; status: number } = await stub.openConnection(user, { connection: body.connection, access: body.access, ...(typeof body.alias === "string" && body.alias ? { alias: body.alias } : {}) });
     if ("error" in r) return fail(r.error, r.message, r.status);
     return await changed();
   }
@@ -376,10 +415,13 @@ export async function agentsRoute(request: Request, path: string, user: string, 
   }
   const file = /^\/files\/([^/]+)$/.exec(rest);
   if (file && request.method === "PATCH") {
-    const body = ((await jsonBody(request)) ?? {}) as Record<string, unknown>;
+    const body = await jsonBody(request);
+    if (!body || typeof body !== "object" || Array.isArray(body)) return fail("bad-request", "Send the tool settings as an object.", 400);
     // One it doesn't know is refused, never answered as if it was done.
     const unknown = Object.keys(body).find((k) => !SWITCHES.has(k));
     if (unknown !== undefined) return fail("bad-request", `No switch "${unknown}".`, 400);
+    const unsupported = "access" in body && await checkAccessSupport();
+    if (unsupported) return unsupported;
     const r: boolean | { error: string; message: string; status: number } = await stub.setSwitches(user, decodeURIComponent(file[1]!), body);
     if (typeof r === "object") return fail(r.error, r.message, r.status);
     return r ? await changed() : fail("not-open", "Nothing is open under that alias.", 404);

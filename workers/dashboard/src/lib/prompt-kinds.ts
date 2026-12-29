@@ -14,6 +14,7 @@ import { answerConnectPrompt, currentConnectPrompt, onConnectPrompts } from "../
 import { answerNetworkPrompt, currentNetworkPrompt, onNetworkPrompts } from "./network-question";
 import { answerPressPrompt, currentPressPrompt, onPressPrompts } from "./press-question";
 import { answerAgentAttachPrompt, answerAgentStartPrompt, currentAgentAttachPrompt, currentAgentStartPrompt, onAgentAttachPrompts, onAgentStartPrompts } from "../agents/sessions/agent-start";
+import { answerFileQuestion, currentFileQuestion, onFileQuestions } from "../agents/assistant/file-access";
 import { answerStartSheet, currentStartSheet, onStartSheets } from "../agents/assistant/host-calls";
 
 /**
@@ -37,6 +38,7 @@ export const PROMPT_KINDS = [
   { kind: "agent-start", current: currentAgentStartPrompt, on: onAgentStartPrompts, no: (id: number) => answerAgentStartPrompt(id, null) },
   { kind: "agent-attach", current: currentAgentAttachPrompt, on: onAgentAttachPrompts, no: (id: number) => answerAgentAttachPrompt(id, null) },
   { kind: "assistant-start", current: currentStartSheet, on: onStartSheets, no: (id: number) => answerStartSheet(id, null) },
+  { kind: "assistant-file", current: currentFileQuestion, on: onFileQuestions, no: (id: number) => answerFileQuestion(id, undefined) },
 ] as const;
 
 export type PromptKind = (typeof PROMPT_KINDS)[number]["kind"];

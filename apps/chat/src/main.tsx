@@ -34,14 +34,15 @@ import type { Commands } from "../backend/src/host";
 import type { Place } from "./pick";
 import { markOf } from "alto-ui/as-seen";
 import { agents, askRefusedAgain, failed, useAgents, useHosts, useRemote, useRefused, type Host, type Remote } from "./agents";
-import { answer, isCut, type Progress } from "./assistant";
+import { answer, CHANGES, inFileName, isCut, workedInFiles, type InFile, type Progress } from "./assistant";
+import type { FrontOffer } from "../../../packages/sdk/src/experimental-assistant.ts";
 import { canDictate, dictate } from "alto-ui/dictate";
 import { ACCEPT, attach } from "alto-ui/attach";
 import { iconOf, joined, linked as linkedAs, LinkMenu, nameFor, tagOf, useLinks, type LinkRow, type Named } from "./linking";
 import { useHistory } from "./panel";
 import { onSaid } from "./said";
 import { BROWSER, MODES as AGENT_MODES, placesOf, providersOf, Silent, starIcon, Watch, type NewPlace, type Stars } from "./watch";
-import { Picker, settle, type Picked } from "./pick";
+import { Picker, settle, type Picked, type Provider } from "./pick";
 import { dropOld, hereOld, idOf, listOld, mayDrop, moveOld, originalHere, readOld, sayWhose, type Compared, type Here, type OldChat } from "./old";
 import { inAccount, keepOriginal, originalFile, originalHas, originalOf, placeFor, type Found } from "./original";
 
@@ -169,6 +170,9 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   const [left, setLeft] = useState<EmbeddedSelection | null>(null);
   useEffect(() => alto.onAssistantContext(setFront), []);
   useEffect(() => alto.onSelection(setSelection), []);
+  /** What the app in front lets the assistant use. */
+  const [offer, setOffer] = useState<FrontOffer | null>(null);
+  useEffect(() => alto.experimental.assistant.onOffer(setOffer), []);
   const [toasts, setToasts] = useState<(Toast & { busy?: true; /** That a message is back in its box. */ unsent?: true })[]>([]);
   /** No longer: it is sent, or was there. */
   const sentAfterAll = () => setToasts((all) => (all.some((t) => t.unsent) ? all.filter((t) => !t.unsent) : all));
@@ -189,8 +193,14 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   /** The same for what an answer still saves: that its conversation was deleted meanwhile is nothing to say. */
   const unlessDeleted = (e: unknown) => refusedAs(e) !== "gone" && problem(e);
   // As they are now, for what goes on after a render.
-  const now = useRef({ state, loading, runs, held, front, outbox });
-  now.current = { state, loading, runs, held, front, outbox };
+  const now = useRef({ state, loading, runs, held, front, offer, outbox });
+  now.current = { state, loading, runs, held, front, offer, outbox };
+  /** The file in front for one answer in `chat`, right at the person's press: whatever is in front by the time it is written, it works in this one. */
+  const inFile = (chat: string): InFile | undefined => {
+    const { offer, held } = now.current;
+    // The names come with the tools, of one tab: what else is known of the front may be a moment ahead or behind.
+    return offer?.tools.length ? { names: JSON.stringify({ app: offer.app, ...(offer.file !== undefined && { file: offer.file }) }), tools: offer.tools, call: offer.begin(chat, { worked: workedInFiles(held[chat]?.messages ?? []) }).call } : undefined;
+  };
 
   // The conversation the page starts on may be here before the list, which has the word on it once it comes.
   const [ahead, setAhead] = useState<Head>();
@@ -324,7 +334,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   };
 
   /** Asks the model about `messages`, and keeps what it answers under `id`, in the place of `again`, the answer that was there. */
-  async function run(chat: string, messages: Message[], id: string, about?: Head["made"], again?: Message) {
+  async function run(chat: string, messages: Message[], id: string, file?: InFile, about?: Head["made"], again?: Message) {
     if (now.current.runs[chat]) return;
     const stop = new AbortController();
     let progress: Progress = { parts: [] };
@@ -357,7 +367,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     let ended: Stop | undefined;
     try {
       await answer({
-        messages, model, work, front: inFront(now.current.front), signal: stop.signal,
+        chat, messages, model, work, file, front: inFront(now.current.front), signal: stop.signal,
         tell: (next) => {
           progress = next;
           show();
@@ -393,13 +403,13 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     // Until its answer began, or it can't be sent or answered: no page here says meanwhile that it wasn't, or answers it too.
     const sent = hold(id);
     try {
-      return await send(id, chat, box, !!again, text, own, quoted);
+      return await send(id, chat, box, !!again, inFile(chat), text, own, quoted);
     } finally {
       sent();
     }
   }
   /** The message `id` to `chat`; `again`: the account may have it. */
-  async function send(id: string, chat: string, box: string, again: boolean, text: string, own: Attached[], quoted: Attached[]): Promise<boolean> {
+  async function send(id: string, chat: string, box: string, again: boolean, file: InFile | undefined, text: string, own: Attached[], quoted: Attached[]): Promise<boolean> {
     const files = [...own, ...quoted];
     const before: Held = held[chat] ?? { messages: [], rev: 0 };
     const message: Message = { id, from: "person", text, ...(files.length && { files }) };
@@ -462,11 +472,19 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
       }
     // It was there, and the conversation went on from it.
     if (again && messages.at(-1)?.id !== message.id) return true;
-    void run(chat, messages, newId(), made);
+    // A conversation linked in it brings what that one read in files.
+    try {
+      for (const { link } of own) if (link?.kind === "chat") await alto.experimental.assistant.copied(link.to, chat, { worked: workedInFiles(await readAll(worker, link.to)) });
+    } catch (e) {
+      setToasts([{ id: Date.now(), text: `Kept, but not answered yet: Alto couldn't check what the linked conversation has read. ${errorText(e)}`, problem: true }]);
+      return true;
+    }
+    void run(chat, messages, newId(), file, made);
     return true;
   }
   /** The last answer again, in its place; or one where a page closed before there was any. */
   const retry = async () => {
+    const file = inFile(open!);
     const was = JSON.stringify(shown!.messages.at(-1));
     const all = (await read(open!, head?.rev ?? 0).catch(problem))?.messages;
     const last = all?.at(-1);
@@ -476,8 +494,8 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     if (!all || !last || JSON.stringify(last) !== was) return;
     const before = last.from === "assistant" ? all.slice(0, -1) : all;
     if (last.from === "assistant") setHeld((h) => ({ ...h, [open!]: { ...h[open!]!, messages: before } }));
-    if (last.from === "assistant") void run(open!, before, last.id, head?.made, last);
-    else void run(open!, before, newId(), head?.made);
+    if (last.from === "assistant") void run(open!, before, last.id, file, head?.made, last);
+    else void run(open!, before, newId(), file, head?.made);
   };
 
   async function remove(chat: Head) {
@@ -516,6 +534,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   async function fork(chat: Head) {
     const id = newId();
     try {
+      await alto.experimental.assistant.copied(chat.id, id, { worked: workedInFiles(await readAll(worker, chat.id)) });
       await commands.fork(chat.id, id);
       // Read again once it is in the list, which may come later than the answer.
       setHeld((all) => ({ ...all, [id]: { messages: all[chat.id]?.messages ?? [], rev: 0 } }));
@@ -634,8 +653,14 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   // Experimental (agents.ts): the person's computers, and the one whose agent is watched. None for everybody else.
   const hosts = useHosts();
   const refused = useRefused();
+  /** What a place has, as far as it is known here: this browser's models, and a host's agents as Alto keeps them. */
+  const offers = (at: string) => {
+    if (at === BROWSER.id) return ownModels(gateway);
+    const on = hosts.find((h) => h.id === at);
+    return on?.agents && providersOf(on.agents, on);
+  };
   /** The models the person starred, kept with their conversations, so they are the same wherever they sign in. */
-  const stars: Stars = { favorites: state.favorites, onFavor: canEdit ? (what, on) => void commands.favor(what, on).catch(problem) : undefined };
+  const stars: Stars = { favorites: state.favorites, onFavor: canEdit ? (what, on) => void commands.favor(what, on).catch(problem) : undefined, offers };
   /** A new conversation on `host`, or in this browser without one, with what stood in the box the person was at: nothing is sent. */
   const startOn = ({ host, words, pick: to }: NewPlace) => {
     // A starred model of this browser, pressed from an agent's conversation: the new one is asked with it.
@@ -652,6 +677,18 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   const [place, setPlace] = useState<string>();
   const placed = hosts.find((h) => h.id === place && h.online);
   const told = (text: string) => setToasts([{ id: Date.now(), text, problem: true }]);
+  /** Takes an agent's conversation that has ended out of Chat, on all devices. */
+  const hideFar = (host: Host, thread: string) =>
+    agents.hide(host.id, thread).then(
+      () => {
+        if (watched?.host === host.id && watched.thread === thread) setBeside(undefined);
+        setToasts([{ id: Date.now(), text: `Removed from Chat. It stays on ${host.name}.` }]);
+      },
+      (e: unknown) => {
+        const why = failed(e, host);
+        if (why) told(why);
+      },
+    );
   useEffect(() => void (open && setReading(undefined)), [open]);
   // What a page that closed was still sending is back in its box. The lock of one that is open is free once it is done.
   useEffect(() => {
@@ -827,7 +864,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
       <Panels
         glassHeader
         headers={{ left: <span className="chat-name"><AppName /></span>, main: watching ? <span>{watching.name}</span> : <Bar head={head} waiting={loading && !!open && !head} canEdit={canEdit} does={does} running={!!running} /> }}
-        left={inHead ? undefined : <List old={old && earlier ? { ...old, toMove: toMove.length, rest: toMove.every((c) => kind(c) !== "here"), kind, reading: reading?.chat.id, onShow: () => void oldAgain(true).catch(problem), onRead: readOne, onMove: () => void move(toMove), toDrop, onDrop: () => void drop(toDrop) } : undefined} chats={state.chats} loading={loading} open={watching ? undefined : open} hosts={hosts} watched={watched} onWatch={(id, thread) => (go(undefined), setWatched(id, thread))} running={{ ...others, ...runs }} onOpen={(id) => (setReading(undefined), go(id))} onNew={canEdit ? () => (setReading(undefined), go(undefined)) : undefined} does={canEdit ? does : undefined} />}
+        left={inHead ? undefined : <List old={old && earlier ? { ...old, toMove: toMove.length, rest: toMove.every((c) => kind(c) !== "here"), kind, reading: reading?.chat.id, onShow: () => void oldAgain(true).catch(problem), onRead: readOne, onMove: () => void move(toMove), toDrop, onDrop: () => void drop(toDrop) } : undefined} chats={state.chats} loading={loading} open={watching ? undefined : open} hosts={hosts} watched={watched} onWatch={(id, thread) => (go(undefined), setWatched(id, thread))} onHide={(host, thread) => void hideFar(host, thread)} running={{ ...others, ...runs }} onOpen={(id) => (setReading(undefined), go(id))} onNew={canEdit ? () => (setReading(undefined), go(undefined)) : undefined} does={canEdit ? does : undefined} />}
       >
         <section className="chat" aria-label={reading?.chat.title ?? head?.title ?? (fresh ? "New conversation" : "Conversation")}>
           {watching ? (
@@ -853,7 +890,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
               />
             </>
           ) : fresh ? (
-            <Hello composer={composer} writing={writing} canEdit={canEdit} on={placed?.name} onPick={(idea) => (isIdea(mine.kept<string>("text:new")?.trim() || idea.ask) ? fill(idea) : setReplacing(idea))}>
+            <Hello composer={composer} writing={writing} canEdit={canEdit} on={placed?.name} app={offer?.starters.length ? { name: offer.app, starters: offer.starters } : undefined} onPick={(idea) => (isIdea(mine.kept<string>("text:new")?.trim() || idea.ask) || offer?.starters.includes(mine.kept<string>("text:new")?.trim() ?? "") ? fill(idea) : setReplacing(idea))}>
               {unsure && canEdit ? (
                 <Notice icon={Clock01Icon} title="This browser has earlier chats from before Alto kept accounts apart. Are they yours?">
                   <p>If they are, you can read them here and move them to your account. Nobody else can see them here afterwards.</p>
@@ -1027,7 +1064,7 @@ const ListWait = ({ n }: { n: number }) =>
 type ListView = { group: "none" | "date"; sort: "recent" | "name"; only: "all" | "made" | "forks" | "archived"; off?: "pinned" | "recents" };
 const PLAIN: ListView = { group: "none", sort: "recent", only: "all" };
 
-function List({ old, chats, loading, open, hosts, watched, onWatch, running, onOpen, onNew, does }: { old?: OldList; chats: Head[]; loading: boolean; open?: string; /** The person's computers, whose agents can be watched (agents.ts), and the one that is. */ hosts: Host[]; watched?: { host: string; thread?: string }; onWatch: (host: string, thread?: string) => void; running: Record<string, unknown>; onOpen: (id: string) => void; onNew?: () => void; /** None where they are only read. */ does?: Does }) {
+function List({ old, chats, loading, open, hosts, watched, onWatch, onHide, running, onOpen, onNew, does }: { old?: OldList; chats: Head[]; loading: boolean; open?: string; /** The person's computers, whose agents can be watched (agents.ts), and the one that is. */ hosts: Host[]; watched?: { host: string; thread?: string }; onWatch: (host: string, thread?: string) => void; /** Takes one that has ended out of Chat. */ onHide?: (host: Host, thread: string) => void; running: Record<string, unknown>; onOpen: (id: string) => void; onNew?: () => void; /** None where they are only read. */ does?: Does }) {
   const { closeSheet } = usePanels();
   const [had] = useState(() => kept<number>("listed") ?? 3);
   useEffect(() => void (!loading && keep("listed", Math.min(chats.length, 12))), [loading, chats.length]);
@@ -1071,7 +1108,7 @@ function List({ old, chats, loading, open, hosts, watched, onWatch, running, onO
     // The newest of a computer is opened as that, and is the computer's one row.
     const one = newest ? undefined : thread.id;
     return (
-      <SidebarItem key={id} selected={watched?.host === host.id && watched.thread === one} note={thread.status === "running" ? "…" : thread.status === "waiting" && !thread.waitsUntil ? "Needs you" : host.name} onClick={() => (onWatch(host.id, one), closeSheet())}>
+      <SidebarItem key={id} selected={watched?.host === host.id && watched.thread === one} note={thread.status === "running" ? "…" : thread.status === "waiting" && !thread.waitsUntil ? "Needs you" : host.name} onClick={() => (onWatch(host.id, one), closeSheet())} end={thread.status === "ended" && onHide && !newest && <Menu label={thread.title || "Conversation"} align="end" width={200} trigger={<IconButton icon={MoreHorizontalIcon} label="More" />}><Item icon={Delete02Icon} onSelect={() => onHide(host, thread.id)}>Remove from Chat</Item></Menu>}>
         {thread.title || "Conversation"}
       </SidebarItem>
     );
@@ -1167,14 +1204,16 @@ function Bar({ head, waiting, canEdit, does, running }: { head?: Head; /** There
 }
 
 /** A new conversation: the assistant, which looks down at what is written, the box, and under it a few things to ask, or what it asks first (`children`). */
-function Hello({ composer, writing, canEdit, on, onPick, children }: { composer: ReactNode; writing: boolean; canEdit: boolean; /** The computer picked for it, whose agent it is for: the ideas are the assistant's in this browser. */ on?: string; onPick: (idea: Idea) => void; children?: ReactNode }) {
-  const ideas = useMemo(() => someIdeas(4), []);
+function Hello({ composer, writing, canEdit, on, app, onPick, children }: { /** The app in front, with what it says to ask first: its words. */ app?: { name: string; starters: string[] }; composer: ReactNode; writing: boolean; canEdit: boolean; /** The computer picked for it, whose agent it is for: the ideas are the assistant's in this browser. */ on?: string; onPick: (idea: Idea) => void; children?: ReactNode }) {
+  const some = useMemo(() => someIdeas(4), []);
+  const ideas = app ? app.starters.map((ask) => ({ label: ask, ask })) : some;
   return (
     <div className="chat-hello">
       <AgentDots size={52} looking={writing} />
       <h1>{on ? `What should an agent do on ${on}?` : "How can I help?"}</h1>
       {composer}
       {children}
+      {canEdit && !children && !on && app && <small>From {app.name}</small>}
       {canEdit && !children && !on && (
         <ul>
           {ideas.map((idea) => (
@@ -1321,9 +1360,12 @@ const TOOLS: Record<string, [icon: AnyIcon, doing: string, done: string, failed:
   skill: [BookOpen01Icon, "Reading how to do it", "Read how to do it", "Couldn't read how to do it"],
   plan: [LeftToRightListBulletIcon, "Planning", "Planned", "Couldn't plan"],
 };
-/** The tools that make an app or change it. */
-const CHANGES = new Set(["create_dev_app", "add_kit", "write_file", "delete_file"]);
-const tool = (name: string) => TOOLS[name] ?? [AiMagicIcon, "Working", "Did a step", "Couldn't do a step"];
+const tool = (name: string): (typeof TOOLS)[string] => {
+  const there = inFileName(name)?.replaceAll("_", " ").trim();
+  if (there) return [File01Icon, `In the file: ${there}`, `In the file: ${there}`, `Didn't work in the file: ${there}`];
+  return OWN_TOOLS(name);
+};
+const OWN_TOOLS = (name: string) => TOOLS[name] ?? [AiMagicIcon, "Working", "Did a step", "Couldn't do a step"];
 const what = ({ name, input }: Step) => {
   if (name === "create_dev_app") return String(input.name ?? "the app");
   if (name === "plan" && Array.isArray(input.steps)) return `${input.steps.length} ${input.steps.length === 1 ? "step" : "steps"}`;
@@ -1333,6 +1375,7 @@ const what = ({ name, input }: Step) => {
 /** What came back from a step, or what was sent where that says more. */
 function detail({ name, input, output }: Step): ReactNode {
   if (name === "plan" && Array.isArray(input.steps)) return <ol>{input.steps.map((s, i) => <li key={i}>{String(s)}</li>)}</ol>;
+  if (inFileName(name) !== undefined) return <pre tabIndex={0}>{[Object.keys(input).length > 0 && `Sent: ${JSON.stringify(input, null, 2)}`, output !== undefined && `Answer: ${typeof output === "string" ? output : JSON.stringify(output, null, 2)}`].filter(Boolean).join("\n\n")}</pre>;
   const text = name === "write_file" ? String(input.content ?? "") : typeof output === "string" ? output : JSON.stringify(output, null, 2);
   return text && <pre tabIndex={0}>{text}</pre>;
 }
@@ -1349,7 +1392,7 @@ function Did({ step: kept, whole }: { step: Step; /** The step as it was, where 
   );
   const [icon, , done, failed] = tool(step.name);
   const bad = step.error !== undefined;
-  return <TraceStep icon={icon} title={`${bad ? failed : done} ${what(step)}`.trim()} status={bad ? "failed" : undefined} defaultOpen={bad}>{((bad ? <p>{step.error}</p> : detail(step)) || more) && <>{bad ? <p>{step.error}</p> : detail(step)}{more}</>}</TraceStep>;
+  return <TraceStep icon={icon} title={`${bad ? failed : done} ${what(step)}`.trim()} status={bad ? "failed" : undefined} defaultOpen={bad}>{((bad ? <p>{step.error}</p> : detail(step)) || more) && <>{bad && <p>{step.error}</p>}{(!bad || inFileName(step.name) !== undefined) && detail(step)}{more}</>}</TraceStep>;
 }
 
 /** The app an answer made or changed, which a press opens beside the conversation. `rev`: the conversation's, as its icon may have changed since. */
@@ -1450,12 +1493,12 @@ function Why({ stop, onRetry }: { stop: Stop; onRetry?: () => void }) {
 /** Alto itself, whose own pages (Home, Explore) come as an app does (AssistantContext.app). */
 const ALTO = "did:web:alto-os.com";
 
+const namesOf = (front: AssistantContext) => JSON.stringify({ app: front.app.name, ...(front.file && { file: front.file.name }) });
 /** What is in front, for the model: other people's words, and said so. */
 function inFront(front: AssistantContext | null): string | undefined {
   if (!front || front.draft) return undefined;
   if (front.app.did === ALTO) return `In Alto the person has Alto's own page ${JSON.stringify(front.app.name)} open beside you. You can't see what is on it; if they ask about it, have them say or paste what they mean.`;
-  const names = JSON.stringify({ app: front.app.name, ...(front.file && { file: front.file.name }) });
-  return `In Alto the person has this open beside you, by the names others gave it: ${names}. You can't read it or change it; if they ask about it, have them select or paste what they mean.`;
+  return `In Alto the person has this open beside you, by the names others gave it: ${namesOf(front)}. You can't read it or change it; if they ask about it, have them select or paste what they mean.`;
 }
 
 /** What is attached in each box of this page and not sent yet, by its conversation, as its words are kept. */
@@ -1511,7 +1554,10 @@ function atEnd(box: TagBox) {
   return box;
 }
 
-function Composer({ known, chat, empty, onWriting, running, waiting, model, gateway, onModel, onSend, onStop, onProblem, mayRestart, quote, onQuoted, about, chats, read, places, onPlace, onElsewhere, host, onStarted, onTold, favorites, onFavor }: Stars & {
+/** What this browser has to pick from: Claude's models, and ChatGPT's while an app holds the AI gateway role (models.ts). */
+const ownModels = (gateway: boolean | undefined): Provider[] => [{ id: "claude", name: "Claude", icon: ClaudeLogo, models: CLAUDE_MODELS.map((m) => ({ ...m, about: m.description })) }, ...(gateway ? [{ id: "openai", name: "ChatGPT, with AI Gateway", icon: OpenaiLogo, models: GPT_MODELS.map((m) => ({ ...m, about: "With AI Gateway" })) }] : [])];
+
+function Composer({ known, chat, empty, onWriting, running, waiting, model, gateway, onModel, onSend, onStop, onProblem, mayRestart, quote, onQuoted, about, chats, read, places, onPlace, onElsewhere, host, onStarted, onTold, favorites, onFavor, offers }: Stars & {
   /** The computer a new conversation is to run on, in place of this browser: the same box starts an agent there, with the words in it alone. */
   host?: Host;
   onStarted: (thread: string) => void;
@@ -1739,7 +1785,7 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
             <Picker
               // For a person without a host of their own it has this browser alone: its models, and the starred ones over them.
               places={places ?? ONLY_HERE}
-              providers={host ? providers : [{ id: "claude", name: "Claude", icon: ClaudeLogo, models: CLAUDE_MODELS.map((m) => ({ ...m, about: m.description })) }, ...(gateway ? [{ id: "openai", name: "ChatGPT, with AI Gateway", icon: OpenaiLogo, models: GPT_MODELS.map((m) => ({ ...m, about: "With AI Gateway" })) }] : [])]}
+              providers={host ? providers : ownModels(gateway)}
               problem={host ? refusedWhy : undefined}
               value={host ? (hostPick?.place === host.id ? hostPick : { place: host.id }) : { place: BROWSER.id, provider: asked.gateway ? "openai" : "claude", model }}
               mode={host ? AGENT_MODES["acts on its own"] : undefined}
@@ -1747,6 +1793,7 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
               onOpen={askRefusedAgain}
               favorites={favorites}
               onFavor={onFavor}
+              offers={offers}
               iconOf={starIcon}
               // The same menu stays open as a place is picked: its models come beside it. A starred one of another place comes whole.
               onChange={(to) => (to.place === host?.id ? setHostPick(to) : to.place !== BROWSER.id ? (setHostPick(to), onPlace(to.place)) : (host && onPlace(undefined), (to.model || !host) && onModel(to.model ?? (to.provider === "openai" ? GPT_MODELS : CLAUDE_MODELS)[0]!.id)))}

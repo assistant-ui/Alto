@@ -7,6 +7,7 @@
   "sideEffects": [
     "**/*.css",
     "./src/storage/kept.ts",
+    "./src/kit/mark-space.ts",
     "./src/kit/theme.tsx"
   ],
   "exports": {
@@ -98,6 +99,7 @@
     "./kit/logos": "./src/kit/logos.ts",
     "./kit/orb": "./src/kit/orb.tsx",
     "./kit/panels": "./src/kit/panels.tsx",
+    "./kit/buttons.css": "./src/kit/buttons.css",
     "./kit/controls.css": "./src/kit/controls.css",
     "./kit/checkbox.css": "./src/kit/checkbox.css",
     "./kit/separator": "./src/kit/separator.tsx",

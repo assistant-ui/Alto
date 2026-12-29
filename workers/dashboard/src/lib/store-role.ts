@@ -19,13 +19,16 @@ export function giveUpStore() {
 /** How long the store's app has to open, and Explore to draw its list. Past it the shell's own page takes its place (giveUpStore), so nobody is left with an empty one. */
 export const STORE_WAIT_MS = 8000;
 
+const OWN_PAGE = { ...STORE, ours: true };
+
 /**
  * The store as the shell names it and shows it, wherever it is opened from: the app that holds the role, or the shell's own page.
  * `did`: that app's, whose one place is the store's: it has no icon or row of its own beside it. None for the page.
+ * `ours`: Explore, Alto's own, whose name is a word like any other; a picked app's is a name.
  */
-export function useStorePlace(): { name: string; icon: string | undefined; appKey: string; did?: string } {
+export function useStorePlace(): { name: string; icon: string | undefined; appKey: string; did?: string; ours: boolean } {
   const holder = storeRole.use();
-  if (!holder) return STORE;
+  if (!holder) return OWN_PAGE;
   // Explore isn't here before its first open: it has the same picture as the page's icon.
-  return { name: holder.name, did: holder.did, ...(holder.app && !holder.own ? { icon: holder.app.icon, appKey: holder.app.key } : { icon: STORE.icon, appKey: STORE.appKey }) };
+  return { name: holder.name, did: holder.did, ours: !!holder.own, ...(holder.app && !holder.own ? { icon: holder.app.icon, appKey: holder.app.key } : { icon: STORE.icon, appKey: STORE.appKey }) };
 }

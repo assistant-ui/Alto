@@ -21,7 +21,6 @@ import { CLOUD } from "../../lib/live-workers/model";
 import { lastPlace } from "../../files/picker/picker";
 import { DEVICE, hostInSentence, hostLabel } from "../../files/location";
 import { AppCover, CardPage } from "./cards";
-import { Name } from "../../components/file-name";
 
 /** `hosts`: where it can be kept, the likeliest first; this device alone for an app that keeps none elsewhere. */
 export function NewFilePanel({ app, hosts, folders, busy, onMake, onOpen, onClose }: { app: InstalledApp; hosts: string[]; folders: { id: string; path: string }[]; busy: boolean; /** `taken` hears that the name is. */ onMake: (at: NewFileAt, taken: (why: string) => void) => void; /** Opens files that are there already, on a host. */ onOpen?: () => void; onClose: () => void }) {
@@ -65,7 +64,7 @@ export function NewFilePanel({ app, hosts, folders, busy, onMake, onOpen, onClos
           </AppCover>
         }
         name="New file"
-        about={<>In <Name>{app.name}</Name></>}
+        about={`In ${app.name}`}
         onClose={onClose}
       />
       <div className={panelRows}>
@@ -78,7 +77,7 @@ export function NewFilePanel({ app, hosts, folders, busy, onMake, onOpen, onClos
               </span>
             </SettingsRow>
           )}
-          <SettingsRow label="Keep it on" about={drafts ? DRAFT_LASTS : app.placement === "server" && !isServerHost(host) ? <><Name>{app.name}</Name> works best on a server. Agents reach it only while {host === DEVICE ? "this device" : hostInSentence(host)} is awake.</> : undefined}>
+          <SettingsRow label="Keep it on" about={drafts ? DRAFT_LASTS : app.placement === "server" && !isServerHost(host) ? `${app.name} works best on a server. Agents reach it only while ${host === DEVICE ? "this device" : hostInSentence(host)} is awake.` : undefined}>
             {hosts.length > 1 ? (
               <RowChoice label="Keep it on" media={<HostIcon host={host} size={16} />} text={hostLabel(host)}>
                 {hosts.map((h) => (

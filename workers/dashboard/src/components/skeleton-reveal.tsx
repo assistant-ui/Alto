@@ -47,6 +47,13 @@ export function SkeletonReveal({ loading, skeleton, children }: { loading: boole
 }
 
 /**
+ * Said where a page shows what it has so far with no skeleton for the rest: more is loading. Nothing to see, and beside
+ * the words that say it, as a screen reader holds back what is in a busy element. No picture is kept of a page that has
+ * one (shell/tabs/page-pictures.tsx).
+ */
+export const Loads = () => <span aria-busy="true" hidden />;
+
+/**
  * A page that is coming, when what it holds isn't known yet (an app that is opening, a link being followed, a page's
  * code on its way): a title, two lines, a field, and three rows.
  */

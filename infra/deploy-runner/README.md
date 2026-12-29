@@ -4,7 +4,9 @@ Deploys Alto's main on every push from one warm machine, in seconds, without a r
 cold build. Each deploy is a check run named "Deploy" on its commit (push to live, its phases), posted as the
 assistant-ui-harvest GitHub App. There's no workflow behind it: `watch.mjs`, every 2 minutes beside the container, says
 in `logs/watch.log` (so in nomOS's errors) when the runner is down, main isn't live 5 minutes after its push, or
-the running runner hasn't been main's for an hour (closed by itself after `install.sh`). To deploy
+the running runner hasn't been main's for an hour (closed by itself after `install.sh`), and, where Alto's health check
+(`infra/health`) runs beside it, when that check hasn't finished a round for 30 minutes (`alto health: …`; closed by
+itself once it has, or once the check is off as its `compose.yaml` says). To deploy
 from elsewhere while the Mac is down: `node scripts/deploy.mjs build|sign|deploy <dir>` with the secrets below.
 
 - `runner.mjs`: the runner: events, the warm checkout, the install (only when the lockfile, a package.json or pnpm
@@ -58,7 +60,8 @@ pre-push path needs the pushing clone's `.git` mounted at `/host/alto.git`; with
 - Deploy main now (a commit that failed is tried again only this way or by its push): `curl -X POST -H 'x-alto-prepush: 1' localhost:47870/kick`
 - Logs are written in the `alto-deploy-runner-logs` volume (builder can't write them) and copied each second to
   `~/.alto-deploy-runner/logs/runner` by the `alto-deploy-logs` container (`mirror-logs.mjs`). The watchdog's are
-  `~/.alto-deploy-runner/logs/watch.log`.
+  `~/.alto-deploy-runner/logs/watch.log`, its line about the health check too; the check's own, about a page that
+  doesn't show, are `~/.alto-deploy-runner/logs/health/health.log`.
 - Each run: `~/.alto-deploy-runner/logs/runner/runs.jsonl` (phase times, push to live), `runner.log` (a line each; a failure
   says `deploy failed`; `deploy slow` once the median of the last ten passes the limit of the build, the deploy step or push to live, `LIMITS` in `runner.mjs`, and the same after `over: ` once it is kept again), `runs/<sha>.log` (all its output; a commit's second run is `<sha>-2.log`, and so on).
 - Going back, when a deploy broke alto-os.com, from a checkout on main: `nomos secret run ALTO_DEPLOY_CLOUDFLARE_TOKEN:CLOUDFLARE_API_TOKEN -- node scripts/back.mjs`

@@ -2,7 +2,6 @@ import { useState } from "react";
 import { FileInput as FileInputRoot, FileInputDropzone, FileInputTrigger, formatFileSize, type FileRejection } from "@ui-sdk/react/file-input";
 import { Button } from "./button";
 import { Icon } from "./icon";
-import { Name } from "./file-name";
 
 const NONE: File[] = [];
 
@@ -50,7 +49,7 @@ export function FileInput({ accept, maxSize, prompt, hint, action = "Choose a fi
         <ul className="file-input-rejected m-0 p-0 list-none text-danger text-caption leading-caption" role="alert">
           {rejected.map(({ file, reasons }) => (
             <li key={`${file.name}-${file.size}-${file.lastModified}`}>
-              <Name>{file.name}</Name>: {reasons.map(why).join(", ")}
+              {file.name}: {reasons.map(why).join(", ")}
             </li>
           ))}
         </ul>

@@ -19,28 +19,32 @@ import { useOpenApp } from "../../files/opening/use-open-app";
  * is here has a menu (explore-menu.tsx). Undefined for a guest, whose + goes to Home or to sign-in as on the landing page.
  * `add`: useAdding's, which the page shares with a guest's +. The page's own list is everyone's. What only the team sees is among it for whoever may read it, marked (apps/catalog/store-lists.ts).
  */
-export function useStore(add: ReturnType<typeof useAdding>["add"]): (NonNullable<InShell["store"]> & { /** The person's own copy of it. */ copy: (app: App) => AppSummary | undefined }) | undefined {
+export function useStore(add: ReturnType<typeof useAdding>["add"]): (NonNullable<InShell["store"]> & { /** The person's own copy of it. */ copy: (app: App) => AppSummary | undefined; /** The list, and what of it is here, are still being read. */ coming: boolean }) | undefined {
   const signedIn = useAccount().status === "signed-in";
   const { launch } = useOpenApp(failed);
   const [catalog, setCatalog] = useState<CatalogApp[]>();
   const [unpublished, setUnpublished] = useState<CatalogApp[]>([]);
   const [all, setMine] = useState<AppSummary[]>([]);
+  const [coming, setComing] = useState(true);
   const { removing } = useRemovals();
   const mine = useMemo(() => all.filter((a) => !removing.has(a.id)), [all, removing]);
   useEffect(() => {
     if (!signedIn) return;
     let stale = false;
     // Neither is told of here: a + that needs the catalog reads it again, and says why it can't.
-    void loadCatalog().then((list) => !stale && setCatalog(list), () => {});
-    void loadUnpublished().then((list) => !stale && setUnpublished(list), () => {});
-    const read = () => void listApps().then((list) => !stale && setMine(added(list)), () => {});
-    read();
+    const reads = [
+      loadCatalog().then((list) => !stale && setCatalog(list), () => {}),
+      loadUnpublished().then((list) => !stale && setUnpublished(list), () => {}),
+    ];
+    const read = () => listApps().then((list) => !stale && setMine(added(list)), () => {});
+    void Promise.all([...reads, read()]).then(() => !stale && setComing(false));
     const off = onAppsChanged(read);
     return () => {
       stale = true;
       off();
       setCatalog(undefined);
       setUnpublished([]);
+      setComing(true);
     };
   }, [signedIn]);
   const more = useMemo(() => rowsBeside(catalog ?? [], unpublished, mine), [catalog, unpublished, mine]);
@@ -53,6 +57,7 @@ export function useStore(add: ReturnType<typeof useAdding>["add"]): (NonNullable
     await addedByPerson((await storeApp(c)).id);
   };
   return {
+    coming,
     more,
     catalog: catalog && "/apps/catalog.json",
     copy: ({ did }) => copyOf(mine, did),

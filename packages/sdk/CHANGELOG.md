@@ -8,6 +8,11 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 ## Unreleased
 
+- `alto.experimental.assistant` (experimental: it may change or go at any time): `offer({ tools, starters })` says what the
+  person's assistant may use in the file the page shows, each tool with a name, a description, a JSON Schema and an
+  `execute` that runs in the page, as the person. `open()` opens the assistant's panel at a press. Alto asks the person
+  before a tool first runs in a file, and each time for one marked `outside: true` (it sends, publishes, or can't be taken
+  back). So far only what Alto's own apps offer reaches the assistant: in any other app it does nothing yet.
 - `"alto": { "templates": [{ "name", "path" }] }`: what a new file of the app can start from. Alto shows them in
   the Templates tab of the app's start page. A press makes a file and opens it at `path`, where the app fills it in.
 - `alto.files.folders.delete`: a folder that isn't empty is no longer refused. Alto asks the person which of its files go

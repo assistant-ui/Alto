@@ -8,7 +8,9 @@
 // a new browser, and only when it is again is it said, once, in health.log, which nomOS's error sources read:
 //   2026-12-29T16:00:00.000Z alto health: Home doesn't show for a visitor (nothing in 20 s; https://alto-os.com/)
 // and the same after "over: " once it shows again. While another host doesn't answer either, it's the network here, and
-// nothing is said. `node health.mjs --once` runs one round and says what it saw.
+// nothing is said. Each round that ran, that one too, writes health.json: when the check itself can't run (no Chromium, a
+// stopped container) the file gets old, and the deploy runner's watchdog on the Mac (infra/deploy-runner/watch.mjs) says so.
+// `node health.mjs --once` runs one round and says what it saw.
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
@@ -96,14 +98,18 @@ async function round() {
       delete said[name];
     }
   }
-  if (!once) writeFileSync(STATE, JSON.stringify(said));
 }
 
 if (once) await round();
 else
   for (;;) {
     const from = Date.now();
-    // Chromium not starting says nothing of the site.
-    await round().catch((e) => console.log(`${new Date().toISOString()} this round didn't run: ${e.message.split("\n")[0]}`));
+    try {
+      await round();
+      writeFileSync(STATE, JSON.stringify(said));
+    } catch (e) {
+      // Chromium not starting says nothing of the site: health.json stays as it was, and its age says it.
+      console.log(`${new Date().toISOString()} this round didn't run: ${e.message.split("\n")[0]}`);
+    }
     await wait(Math.max(0, from + EVERY_MS - Date.now()));
   }

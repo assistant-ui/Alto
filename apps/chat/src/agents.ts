@@ -96,6 +96,8 @@ export interface Source {
   send(host: string, thread: string, message: Sent): Promise<void>;
   /** Stops the turn that runs: the answer it cut says so. */
   interrupt(host: string, thread: string): Promise<void>;
+  /** Takes an ended conversation out of Chat, on all devices: it stays on the computer. A source without it can't. */
+  hide?(host: string, thread: string): Promise<void>;
   /** Another model or effort for a conversation that runs, from its next turn on. */
   set(host: string, thread: string, to: { model?: string; effort?: string }): Promise<void>;
 }
@@ -313,11 +315,12 @@ export function useRemote(hosts: Host[]): Remote[] {
     return () => void (gone = true);
   }, [online, again]);
   useEffect(() => () => (lines.forEach((end) => end()), lines.clear()), []);
-  return hosts.flatMap((host) => (all[host.id] ?? []).map((row) => ({ host, ...row })));
+  return hosts.flatMap((host) => (all[host.id] ?? []).filter(({ thread }) => !(thread.status === "ended" && host.hidden?.includes(thread.id))).map((row) => ({ host, ...row })));
 }
 
 /** The calls, each from the person's own press. */
-export const agents: Pick<Source, "start" | "send" | "interrupt" | "set"> = {
+export const agents: Pick<Source, "start" | "send" | "interrupt" | "set"> & Required<Pick<Source, "hide">> = {
+  hide: async (...how) => (await source!).hide!(...how),
   set: async (...how) => (await source!).set(...how),
   start: async (...how) => (await source!).start(...how),
   send: async (...how) => (await source!).send(...how),

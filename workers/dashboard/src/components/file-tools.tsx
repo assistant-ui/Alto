@@ -5,7 +5,6 @@ import { backendApp } from "../runtime/backend/app";
 import { mcpListing, mcpToolsChanged } from "../runtime/live-workers/mcp";
 import type { McpTool } from "../../../../packages/app-bundle/src/swbn/mcp-listing";
 import { errorLine } from "./looks";
-import { Name } from "./file-name";
 
 type Listing = McpTool[] | { error: string };
 
@@ -43,7 +42,7 @@ export function FileTools({ file }: { file: TabFile }) {
   }, [file]);
   return (
     <div className="text-ui leading-ui [&_p]:m-0 [&_p]:py-1.5 [&_p]:px-2">
-      <p className="text-muted-foreground">What agents can do in <Name>{file.name}</Name></p>
+      <p className="text-muted-foreground">What agents can do in {file.name}</p>
       {!tools ? (
         // The list's own lines, on their way.
         <SkeletonWait label="Reading the tools" className="py-1.5 px-2 [&_.reveal-skeleton]:flex [&_.reveal-skeleton]:flex-col [&_.reveal-skeleton]:gap-2">

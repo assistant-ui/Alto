@@ -86,7 +86,7 @@ const NO_FAVORITES: Favorite[] = [];
  * those of the picked place, none while they aren't known. `fixed`: the conversation has begun, so its place and provider
  * stay, and `still` says whether its model and effort can change. `mode`: how an agent runs there, said at the foot.
  */
-export function Picker({ places: given, providers, value, onChange, fixed, still = true, mode, problem, onElsewhere, onOpen, favorites = NO_FAVORITES, onFavor, iconOf }: { /** The models the person starred, of any place: a short list over the models, each picked whole with one press. `onFavor` stars one, or takes its star off; `iconOf`: its provider's mark. */ favorites?: Favorite[]; onFavor?: (what: Favorite, on: boolean) => void; iconOf?: (what: Favorite) => AnyIcon | undefined; places: Place[]; providers?: Provider[]; value: Picked; onChange: (to: Picked) => void; fixed?: boolean; still?: boolean; mode?: string; /** Why the picked place has nothing to pick from, in place of its models. */ problem?: string; /** The conversation has begun, so it stays where it is: another place starts a new one there, and this is told which, with what was picked of it where a starred one was pressed. */ onElsewhere?: (to: { place: string; pick?: Picked }) => void; onOpen?: () => void }) {
+export function Picker({ places: given, providers, value, onChange, fixed, still = true, mode, problem, onElsewhere, onOpen, favorites = NO_FAVORITES, onFavor, iconOf, offers }: { /** The models the person starred, of any place: a short list over the models, each picked whole with one press. `onFavor` stars one, or takes its star off; `iconOf`: its provider's mark; `offers`: what another place than the picked one has, where that is known. */ favorites?: Favorite[]; onFavor?: (what: Favorite, on: boolean) => void; iconOf?: (what: Favorite) => AnyIcon | undefined; offers?: (place: string) => Provider[] | undefined; places: Place[]; providers?: Provider[]; value: Picked; onChange: (to: Picked) => void; fixed?: boolean; still?: boolean; mode?: string; /** Why the picked place has nothing to pick from, in place of its models. */ problem?: string; /** The conversation has begun, so it stays where it is: another place starts a new one there, and this is told which, with what was picked of it where a starred one was pressed. */ onElsewhere?: (to: { place: string; pick?: Picked }) => void; onOpen?: () => void }) {
   // Those that can be picked first.
   const last = (p: Place) => !!(p.off || p.refuses);
   const places = [...given.filter((p) => !last(p)), ...given.filter(last)];
@@ -159,8 +159,17 @@ export function Picker({ places: given, providers, value, onChange, fixed, still
   };
   // The starred ones: all of them, also one whose place isn't there now, which is grey and keeps its star to take off. Once a conversation has begun here, not those of another provider in this place: it can't change to them.
   const stars = favorites.filter((f) => !(fixed && f.place === place.id && f.provider !== provider?.id));
+  /** Why a starred one can't be picked now, in a word or two: its place is away or isn't among the places any more, or what that place has is known and this isn't among it, so a press would start something else. It keeps its star to take off. */
+  const offOf = (f: Favorite) => {
+    const at = given.find((p) => p.id === f.place);
+    if (at?.off) return at.off;
+    const has = at && (f.place === place.id ? providers : offers?.(f.place));
+    const of = has?.find((p) => p.id === f.provider);
+    return !at || (has && !(of && !of.problem && of.models.some((m) => m.id === f.model))) ? "Not available" : undefined;
+  };
   /** Picks all of one with one press: here, or by going to its place, where what was remembered for it is picked. */
   const take = (f: Favorite, close: () => void) => {
+    if (offOf(f)) return;
     // One starred without an effort was starred at the level a model takes by itself: that level, not the one used last.
     const whole = { place: f.place, provider: f.provider, model: f.model, effort: f.effort ?? "" };
     remember(whole);
@@ -209,9 +218,7 @@ export function Picker({ places: given, providers, value, onChange, fixed, still
                   <>
                     <div className="menu-label">Favorites</div>
                     {stars.map((f) => {
-                      const at = given.find((p) => p.id === f.place);
-                      /** Why it can't be picked now, after its place's name: its place is away, or isn't among the places any more. */
-                      const off = at ? at.off : "Not available";
+                      const off = offOf(f);
                       const here = f.place === place.id && f.provider === provider?.id && f.model === model?.id && (f.effort ?? "") === (effort?.id ?? "");
                       // The model and its effort, with where it runs at the row's end; its provider is its mark.
                       return starred(`star ${f.place} ${f.provider} ${f.model}`, f, true, row("", [f.names.model, f.names.effort].filter(Boolean).join(" "), here, () => take(f, close), { icon: iconOf?.(f), end: off ? `${f.names.place}: ${off}` : given.length > 1 ? f.names.place : undefined, off: !!off || (f.place === place.id && !still) }));

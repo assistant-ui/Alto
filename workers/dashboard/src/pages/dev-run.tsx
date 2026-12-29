@@ -159,7 +159,7 @@ function DevFrame({ state }: { state: DevRunState }) {
     <div className={appStage}>
       {problem && (
         <div className={appMessage} role="alert">
-          <h2><Name>{app.name}</Name> can&apos;t open</h2>
+          <h2>{app.name} can&apos;t open</h2>
           <p>{problem}</p>
         </div>
       )}

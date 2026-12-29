@@ -9,7 +9,7 @@ import type { AppSummary } from "../../apps/records/model";
 import { addBrought, broughtFrom } from "../../lib/brought";
 import type { AppAgentSession } from "../../agents/sessions/agent-start";
 import { OPEN_AGENT_SESSION } from "../shell-actions";
-import { Name, Marked } from "../../components/file-name";
+import { Name } from "../../components/file-name";
 
 /** Where a session runs, under its name: "Claude Code on Mac mini". */
 const where = (s: AppAgentSession) => (s.provider && s.host ? `${s.provider} on ${s.host}` : undefined);
@@ -48,14 +48,14 @@ export function AgentItems({ file, agents, name }: { file: TabFile; agents: File
         {others.length > 0 && hosts.length > 0 && <MenuSeparator />}
         {hosts.map((h) => (
           <MenuItem key={h.id} icon="computer" onClick={() => run(startOn(file, h, name), `Couldn't start a session on ${h.name}`)}>
-            New session on <Name>{h.name}</Name>
+            New session on {h.name}
           </MenuItem>
         ))}
         {!others.length &&
           !hosts.length &&
           (offline.length ? (
             <MenuItem disabled description={`Turn ${offline.length > 1 ? "one" : "it"} on and open ${appsOn(...offline)} there, and it works again`}>
-              <Marked names={[offline[0]!.name]}>{offline.length > 1 ? "None of your hosts is online" : `${offline[0]!.name} is offline`}</Marked>
+              {offline.length > 1 ? "None of your hosts is online" : `${offline[0]!.name} is offline`}
             </MenuItem>
           ) : (
             <MenuItem disabled description={setUp}>

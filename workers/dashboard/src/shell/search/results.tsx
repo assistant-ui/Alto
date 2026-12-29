@@ -11,7 +11,7 @@ import type { AppSummary } from "../../apps/records/model";
 import { useAccount } from "../../account/session";
 import { mine } from "../../lib/brought";
 import { firstPartyDids } from "../../../app-moves";
-import { DRAW_ENTRY, isExploreApp } from "../../lib/public-apps";
+import { DRAW_ENTRY, isExploreApp, isOurPlace } from "../../lib/public-apps";
 import { useStorePlace } from "../../lib/store-role";
 import { WHATS_NEW_PATH } from "../../lib/whats-new";
 import { listDevApps, onDevAppsChanged, promotedApp, type DevAppSummary } from "../../developer/dev-store";
@@ -62,10 +62,10 @@ export type Where = { tab: string | OpenAt } | { path: string } | { settings: Se
 const tabOf = (tab: string | OpenAt | undefined): Where | undefined => (tab ? { tab } : undefined);
 
 /** Something found: its kind, its name, what it is (for a file, where), what Enter does in a word, what its preview is a picture of, when not its icon: a file, a guide, an app that has one (found-preview.tsx), and where it goes. */
-export type Hit = { key: string; group: string; name: string; /** What a name typed is matched to, when not its name alone. */ finds?: string; ext?: string; within?: string; meta: string; does: string; shows?: { app: string } | { file: HomeFile } | { page: DrawnAt }; icon: { name: string; icon?: string; appKey: string } | IconName; open: () => Promise<Where | undefined> };
+export type Hit = { key: string; group: string; name: string; /** One of Alto's own places that has an app's picture: Explore, Library. */ ours?: boolean; /** What a name typed is matched to, when not its name alone. */ finds?: string; ext?: string; within?: string; meta: string; does: string; shows?: { app: string } | { file: HomeFile } | { page: DrawnAt }; icon: { name: string; icon?: string; appKey: string } | IconName; open: () => Promise<Where | undefined> };
 
 /** Whether it is one of Alto's own places or guides, whose name is translated with the page. */
-export const isOurs = (h: Hit) => typeof h.icon === "string" && h.group !== "Agents";
+export const isOurs = (h: Hit) => h.ours || (typeof h.icon === "string" && h.group !== "Agents");
 
 /** An app's picture, which is its files' too; or for one of Alto's places its icon, in the room the picture would take. */
 export function HitIcon({ icon }: { icon: Hit["icon"] }) {
@@ -143,9 +143,9 @@ export function useFound(query: string | undefined, tree: ReturnType<typeof useF
   // By kind, in the order the list has them: files last, as there are the most of them.
   const kinds: Hit[][] = [
     [
-      ...(apps instanceof Error ? [] : apps).filter((a) => a.bundleId !== storePlace.did && !isExploreApp(a.bundleId)).map((a): Hit => ({ ...app, key: `app:${a.id}`, name: a.name, finds: searchName(a.name, a.bundleId), meta: a.description && a.description !== a.name ? a.description : "An app.", icon: { name: a.name, icon: a.icon, appKey: a.key }, ...(isOurApp(a.bundleId) && { shows: { app: a.name } }), open: async () => tabOf(await openApp(a.id)) })),
+      ...(apps instanceof Error ? [] : apps).filter((a) => a.bundleId !== storePlace.did && !isExploreApp(a.bundleId)).map((a): Hit => ({ ...app, key: `app:${a.id}`, name: a.name, ours: isOurPlace(a.bundleId), finds: searchName(a.name, a.bundleId), meta: a.description && a.description !== a.name ? a.description : "An app.", icon: { name: a.name, icon: a.icon, appKey: a.key }, ...(isOurApp(a.bundleId) && { shows: { app: a.name } }), open: async () => tabOf(await openApp(a.id)) })),
       // The store, by the names it had too.
-      { ...app, key: "app:store", name: storePlace.name, finds: `${storePlace.name} ${STORE.name} App Store`, meta: "Apps to add to Alto.", icon: storePlace, open: async () => ({ path: STORE_PATH }) },
+      { ...app, key: "app:store", name: storePlace.name, ours: storePlace.ours, finds: `${storePlace.name} ${STORE.name} App Store`, meta: "Apps to add to Alto.", icon: storePlace, open: async () => ({ path: STORE_PATH }) },
       { ...app, key: "app:apps", name: "Apps", meta: "Every app, yours and the ones you haven't added.", icon: "grid-view", open: async () => ({ path: APPS_PATH }) },
     ],
     typed ? others.map((o): Hit => ({ key: `other:${o.did}`, group: "Not added yet", name: o.name, finds: searchName(o.name, o.did), meta: o.description || "An app.", does: "Add and open", icon: { name: o.name, icon: o.icon, appKey: o.did }, shows: { app: o.name }, open: async () => tabOf(await o.open()) })) : [],

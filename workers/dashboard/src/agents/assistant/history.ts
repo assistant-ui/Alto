@@ -4,13 +4,16 @@
 import { MAX_CHATS, MAX_TITLE, type Listed } from "../../../../../apps/chat/shared/chat";
 import { fileName } from "../../lib/shown-name";
 
+/** What a conversation without a title is called: Alto's word, not a name. */
+export const UNTITLED = "Untitled";
+
 /** What the page said, as far as it is what it should be. */
 function read({ chats, open, earlier }: Record<string, unknown>): Listed {
   return {
     ...(Array.isArray(chats) && {
       chats: chats.slice(0, MAX_CHATS).flatMap((c: Partial<Record<"id" | "title" | "at" | "pinned" | "forked" | "running", unknown>> | null) =>
         typeof c?.id === "string" && typeof c.title === "string" && typeof c.at === "number"
-          ? [{ id: c.id, title: fileName(c.title.slice(0, MAX_TITLE)) ?? "Untitled", at: c.at, ...(c.pinned === true && { pinned: true as const }), ...(c.forked === true && { forked: true as const }), ...(c.running === true && { running: true as const }) }]
+          ? [{ id: c.id, title: fileName(c.title.slice(0, MAX_TITLE)) ?? UNTITLED, at: c.at, ...(c.pinned === true && { pinned: true as const }), ...(c.forked === true && { forked: true as const }), ...(c.running === true && { running: true as const }) }]
           : [],
       ),
     }),

@@ -9,7 +9,7 @@ import { MINI_APPS, miniAt, miniRoot, type MiniApp } from "../../workers/dashboa
 
 const PAGE = "app/index.html";
 /** What the page starts with, scripts and styles as they are sent (Brotli), in bytes. Lower it as the page gets lighter. */
-const BUDGET = Number(process.env.ALTO_MINI_BUDGET ?? 260_000);
+const BUDGET = 260_000;
 
 const named = (html: string, app: MiniApp) => html.replaceAll("__MINI_NAME__", app.name).replaceAll("__MINI_PATH__", app.path).replaceAll("__MINI_DESCRIPTION__", app.description);
 

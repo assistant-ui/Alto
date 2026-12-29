@@ -19,7 +19,6 @@ import { appFieldError, sheetLook } from "../components/looks";
 import { useCloudSignIn } from "../account/identity/host-accounts";
 import { CLOUD_NAME } from "../lib/live-workers/model";
 import { publishApp, publishing, unpublishApp } from "./publishing";
-import { Name, Marked } from "../components/file-name";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -218,20 +217,18 @@ export default function PublishDialog({ app, onClose }: { app: Pick<AppSummary, 
             </div>
             {problem || (
               <p id="publish-hint" className={hint}>
-                <Marked names={[`@${state.name}`, `@${wanted}`]}>
-                  {state.keptBack && !wanted
-                    ? `Your handle, @${state.name}, could be taken for a company, for Alto or for its team, so pick another name. It becomes your handle.`
-                    : wanted && wanted !== state.name
-                      ? `This changes your handle from @${state.name} to @${wanted}, in your files' addresses too. A handle changes at most once in 30 days.`
-                      : "It is your Alto handle, and on the page of every app you publish."}
-                </Marked>
+                {state.keptBack && !wanted
+                  ? `Your handle, @${state.name}, could be taken for a company, for Alto or for its team, so pick another name. It becomes your handle.`
+                  : wanted && wanted !== state.name
+                    ? `This changes your handle from @${state.name} to @${wanted}, in your files' addresses too. A handle changes at most once in 30 days.`
+                    : "It is your Alto handle, and on the page of every app you publish."}
               </p>
             )}
           </div>
         ) : (
           <>
             <p className="mt-4 mb-0 text-muted-foreground">
-              By <Name>{state.name}.{TOWN}</Name>
+              By {state.name}.{TOWN}
             </p>
             {problem}
           </>

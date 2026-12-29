@@ -104,7 +104,7 @@ export function GuestDraft({ id, app, liveFile, shown }: { id: string; app: Inst
           )}
         </div>
       )}
-      {asked && <ConfirmDialog names={[liveFileTitle(liveFile, app)]} title={`Sign in to keep ${liveFileTitle(liveFile, app)}`} text={DRAFT_GONE} action="Sign in" harmless onClose={() => setAsked(false)} onConfirm={keep} />}
+      {asked && <ConfirmDialog title={`Sign in to keep ${liveFileTitle(liveFile, app)}`} text={DRAFT_GONE} action="Sign in" harmless onClose={() => setAsked(false)} onConfirm={keep} />}
     </>
   );
 }

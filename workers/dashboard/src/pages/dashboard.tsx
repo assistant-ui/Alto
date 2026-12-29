@@ -1,7 +1,7 @@
 import { watchListing } from "../files/listing/partial-results";
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { shownExtension } from "alto-ui/file-kinds";
-import { extOf, type Question, Name } from "../components/file-name";
+import { extOf, FileName } from "../components/file-name";
 import { PageToast } from "../shell/panels/said";
 import { LazyPart } from "../components/error-boundary";
 import { useAddMenu } from "../apps/new-app";
@@ -37,7 +37,7 @@ import { forkRefusal } from "../apps/fork/fork";
 import { personHere } from "../lib/person-here";
 import { canPublish } from "../lib/publisher";
 import { awayEntry, catalogEntry, loadCatalog, openStoreApp, storeApp, storeAsked, useStoreAccess, type CatalogApp } from "../apps/catalog/catalog";
-import { BROWSE_ENTRY, CHAT_ENTRY, SLOTS, STARTERS, TUCKED, isExploreApp, mayListFiles, slotKeys, standInKeys } from "../lib/public-apps";
+import { BROWSE_ENTRY, CHAT_ENTRY, SLOTS, STARTERS, TUCKED, isExploreApp, isOurPlace, mayListFiles, slotKeys, standInKeys } from "../lib/public-apps";
 import { mine } from "../lib/brought";
 import { earlierHome, homeHere, shownPins, tellFull, toldEarlier } from "../shell/home/home-sync";
 import { browseAt, openBrowse } from "../files/browser/open-browse";
@@ -88,7 +88,7 @@ type HomeMenu = { kind: "add"; x: number; y: number } | { kind: "icon"; key: str
 type Sheet =
   | { kind: "info"; appId: string }
   | { kind: "publish"; app: AppSummary }
-  | { kind: "confirm" } & Question & { run: () => Promise<void> };
+  | { kind: "confirm"; title: string; text: string; action: string; run: () => Promise<void> };
 
 const sheetKeys = new WeakMap<object, number>();
 let sheetCount = 0;
@@ -485,6 +485,7 @@ export function Dashboard() {
     key: a.id,
     appId: a.id,
     name: a.name,
+    ours: isOurPlace(a.bundleId),
     icon: a.icon,
     appKey: a.key,
     update: a.updates?.available && releaseLabel(a.updates.available),
@@ -601,7 +602,7 @@ export function Dashboard() {
     const entry = (store ? catalog?.find((c) => standInKeys(c.id).includes(key)) : undefined) ?? (key === "browse" && !guest && !asGuest ? catalogEntry(BROWSE_ENTRY) : undefined);
     if (!entry) continue;
     notHere.set(key, entry);
-    icons.set(key, { key, name: entry.name, icon: entry.icon, appKey: entry.id, description: entry.description, open: () => openFromStore(entry) });
+    icons.set(key, { key, name: entry.name, ours: isOurPlace(entry.id), icon: entry.icon, appKey: entry.id, description: entry.description, open: () => openFromStore(entry) });
   }
   // The apps on the person's Home that only their other devices have (shell/home/home-sync.ts): each is added by its first open.
   const away = new Map((saved.away ?? []).filter(({ app }) => !copyOf(homeApps, app.did) && !leaving(app.did)).map((a) => [a.key, a]));
@@ -610,9 +611,9 @@ export function Dashboard() {
     if (key in SLOTS && icons.has(key)) continue;
     const entry = awayEntry(app, catalog);
     notHere.set(key, entry);
-    icons.set(key, { key, name: app.name, icon: entry.icon, appKey: app.did, description: app.description, open: () => openFromStore(entry) });
+    icons.set(key, { key, name: app.name, ours: isOurPlace(app.did), icon: entry.icon, appKey: app.did, description: app.description, open: () => openFromStore(entry) });
   }
-  if (store) icons.set(STORE_ID, { key: STORE_ID, name: storePlace.name, icon: storePlace.icon, appKey: storePlace.appKey, open: () => navigate(STORE_PATH) });
+  if (store) icons.set(STORE_ID, { key: STORE_ID, name: storePlace.name, ours: storePlace.ours, icon: storePlace.icon, appKey: storePlace.appKey, open: () => navigate(STORE_PATH) });
   const storeHidden = store && !!saved.hidden?.includes(STORE_ID);
   // Removed, and in the store to add again: in no view here.
   if (store) for (const key of [...icons.keys()]) if (standsIn(key) && saved.hidden?.includes(key)) icons.delete(key);
@@ -878,8 +879,8 @@ export function Dashboard() {
           <MenuItem icon="link-01" onClick={add.fromUrl}>Open by URL…</MenuItem>
           {/* What may be off Home: the store, always here, with the way back for its icon once that is removed. */}
           {store && <MenuSeparator />}
-          {store && <MenuItem icon="store-01" onClick={() => navigate(STORE_PATH)}><Name>{storePlace.name}</Name></MenuItem>}
-          {storeHidden && <MenuItem icon="home-01" onClick={() => putBack([STORE_ID])}>Show <Name>{storePlace.name}</Name> on Home</MenuItem>}
+          {store && <MenuItem icon="store-01" onClick={() => navigate(STORE_PATH)}><FileName name={storePlace.name} ours={storePlace.ours} /></MenuItem>}
+          {storeHidden && <MenuItem icon="home-01" onClick={() => putBack([STORE_ID])}>Show {storePlace.name} on Home</MenuItem>}
           {/* Then what a click on the ground can't say: every app picked, or none, and how Home looks (shell/panels/more-panel.tsx). */}
           <MenuSeparator />
           <MenuItem icon="cursor-02" disabled={!pickable.current.length} onClick={() => setPicked(pickable.current)}>Select all</MenuItem>
@@ -1012,7 +1013,6 @@ export function Dashboard() {
           // Each confirm is its own dialog: a closing one's late close event never closes the next.
           key={sheetKey(sheet)}
           title={sheet.title}
-          names={sheet.names}
           text={sheet.text}
           action={sheet.action}
           onClose={() => {

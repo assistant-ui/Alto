@@ -22,6 +22,16 @@ button.pill[aria-disabled="true"] {
   background: var(--kit-surface);
   color: var(--kit-ink-4);
 }
+/* The app's mark. */
+.pill-app {
+  justify-content: center;
+  width: 32px;
+  padding: 0;
+}
+.pill-app > img {
+  width: 20px;
+  height: 20px;
+}
 .pill-line {
   flex: none;
   width: 1px;

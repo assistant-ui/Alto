@@ -39,6 +39,7 @@ import {
 import { appNamed, committedMoves } from "../../apps/updates/identities";
 import { CHAT_ENTRY, EXPLORE_ENTRY } from "../../lib/public-apps";
 import { ROLES, canHoldRole, type RoleName, type RolesState } from "../../../../../packages/app-bundle/src/app-roles";
+import { forgetFileGrant, loadFileGrants, onFileGrantsChanged } from "../../agents/assistant/file-access";
 import { loadRoles, onRolesChanged, setRoleHolder } from "../../account/roles-account";
 import { shownName } from "../../lib/shown-name";
 import { NoticesHere } from "../notices/notices";
@@ -52,7 +53,7 @@ import { ghostButton } from "../../components/button";
 import { SignInAgain } from "../../account/sign-in/sign-in-again";
 import { SESSION_APP } from "../../agents/sessions/session-client";
 import { ConfirmDialog } from "../../components/home-sheets";
-import { findTokens, panelHandle, settingsDialog, settingsHead, settingsHint, settingsLead, settingsSaved } from "../../components/looks";
+import { findTokens, panelHandle, settingsAside, settingsDialog, settingsHead, settingsHint, settingsLead, settingsSaved } from "../../components/looks";
 import { useCloudSignIn } from "../../account/identity/host-accounts";
 import { Name } from "../../components/file-name";
 
@@ -408,7 +409,7 @@ function AiSection() {
     <section aria-labelledby="ai-voice">
       <header className={settingsHead}>
         <h2 id="ai-voice">AI &amp; voice</h2>
-        <p className={`${settingsLead} [&_a]:text-inherit`}>Apps call AI and transcription through Alto and never see your keys. {gateway ? <><Name>{gateway}</Name> counts their AI use. Alto's daily limits don't apply.</> : gateway === null && "Alto estimates what each app spends on AI and stops it at the daily limit you set for it. Your provider's bill can differ."} <a href={AI_BILLING_DOCS} target="_blank" rel="noopener">How AI billing works</a></p>
+        <p className={`${settingsLead} [&_a]:text-inherit`}>Apps call AI and transcription through Alto and never see your keys. {gateway ? `${gateway} counts their AI use. Alto's daily limits don't apply.` : gateway === null && "Alto estimates what each app spends on AI and stops it at the daily limit you set for it. Your provider's bill can differ."} <a href={AI_BILLING_DOCS} target="_blank" rel="noopener">How AI billing works</a></p>
       </header>
       {ai && (
         <>
@@ -543,9 +544,9 @@ const QUESTIONS = {
   store: ["It sees which of the apps it lists you have here. It can send that to its servers.", "It can ask you to add apps. Alto asks you each time."],
 };
 type Asked = keyof typeof QUESTIONS;
-function roleQuestion({ role, app }: { role: Asked; app: AppSummary }): { title: string; text: string[]; action: string; names: string[] } {
+function roleQuestion({ role, app }: { role: Asked; app: AppSummary }): { title: string; text: string[]; action: string } {
   const word = ROLES[role].title.toLowerCase();
-  return { names: [shownName(app.name, app.bundleId)], title: `Make ${shownName(app.name, app.bundleId)} your ${word}?`, text: QUESTIONS[role], action: `Make ${word}` };
+  return { title: `Make ${shownName(app.name, app.bundleId)} your ${word}?`, text: QUESTIONS[role], action: `Make ${word}` };
 }
 
 /**
@@ -598,7 +599,7 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
       <h3 id={id} data-setting={title}>{title}</h3>
       <p className={settingsHint}>{hint}</p>
       {!p ? null : !p.configured ? (
-        <p className={settingsHint}><Name>{title}</Name> isn't set up on this Alto yet.</p>
+        <p className={settingsHint}>{title} isn't set up on this Alto yet.</p>
       ) : p.connected ? (
         <div className={settingsRow}>
           <span className={settingsSaved}>
@@ -626,7 +627,7 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
         <div className={settingsRow}>
           <span>Not connected</span>
           <button type="button" disabled={busy} onClick={() => act(() => startConnect(id))}>
-            Connect <Name>{name}</Name>
+            Connect {name}
           </button>
         </div>
       )}
@@ -637,7 +638,7 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
       )}
       {unconfirmed && p && !p.connected && (
         <p className={settingsHint} role="status">
-          Disconnected. Alto may still be authorized at <Name>{name}</Name>.
+          Disconnected. Alto may still be authorized at {name}.
           {id === "github" && (
             <>
               {" "}
@@ -696,10 +697,10 @@ function ConnectionsSection() {
       {custom.map((c) => (
         <div key={c.id} className={settingsRow}>
           <span>
-            <Name>{c.label}</Name> <span className={settingsRowHint}>{new URL(c.url).hostname}, {how[c.auth]}, for {appName(c.app)}</span>
+            {c.label} <span className={settingsRowHint}>{new URL(c.url).hostname}, {how[c.auth]}, for {appName(c.app)}</span>
             {c.signedOut && (
               <span className={`${settingsRowHint} block`}>
-                {c.app === SESSION_APP ? <SignInAgain over connection={c.id} before={`You're signed out of ${c.label}.`} after="Signed in again." onDone={() => void loadCloudConnections(true)} /> : <>You're signed out of <Name>{c.label}</Name>. Add it again in <Name>{appName(c.app)}</Name>.</>}
+                {c.app === SESSION_APP ? <SignInAgain over connection={c.id} before={`You're signed out of ${c.label}.`} after="Signed in again." onDone={() => void loadCloudConnections(true)} /> : `You're signed out of ${c.label}. Add it again in ${appName(c.app)}.`}
               </span>
             )}
             {(c.uses || c.former) && <span className="settings-hint [.settings-head>&]:col-span-full [.settings_.settings-head_&]:max-w-[64ch] [.settings_.settings-head_&]:mt-0.5 [.settings_.settings-head_&]:mx-0 [.settings_.settings-head_&]:mb-0 [.settings_.settings-head_&]:text-pretty [.settings-pane_.settings-row+&]:-mt-2 [.settings-pane_.settings-row+&]:mx-0 [.settings-pane_.settings-row+&]:mb-3 [.settings-pane_.settings-key_&]:-mt-2 [.settings-pane_.settings-key_&]:mx-0 [.settings-pane_.settings-key_&]:mb-3 [.settings-pane_&]:block [.settings-pane_.settings-row>span>&]:mt-0.5 [.settings-pane_.settings-row>span>&]:mx-0 [.settings-pane_.settings-row>span>&]:mb-0 [.settings-pane_section_section>h3+&]:mt-0.5 [.settings-pane_section_section>h3+&]:mx-0 [.settings-pane_section_section>h3+&]:mb-3 text-muted-foreground text-body leading-body [.settings-key_&]:mt-0.5 [.grant-list_&]:m-0 [.accounts-empty_&]:mt-1 [.accounts-empty_&]:mx-0 [.accounts-empty_&]:mb-0 [.about_&]:text-muted-foreground [.about_&]:text-[length:inherit] [.about_&]:leading-[inherit] connection-uses block [&.connection-uses.connection-uses]:mt-0.5 [&.connection-uses.connection-uses]:mx-0 [&.connection-uses.connection-uses]:mb-0">Used through its file by {usesLine(c, me)}</span>}
@@ -713,7 +714,7 @@ function ConnectionsSection() {
       {shared.map((c) => (
         <div key={c.id} className={settingsRow}>
           <span>
-            <Name>{c.label}</Name> <span className={settingsRowHint}>{new URL(c.url).hostname}, for a file of {appName(c.app)}, added by an editor</span>
+            {c.label} <span className={settingsRowHint}>{new URL(c.url).hostname}, for a file of {appName(c.app)}, added by an editor</span>
           </span>
           <button type="button" className={ghostButton} onClick={() => remove(c.id)}>
             Remove
@@ -887,6 +888,45 @@ function KeyField({
 /** Alto's earlier chat asked for AI as an app does, under this DID: what the person answered then is still kept, and taken back here. */
 const EARLIER_CHAT = "did:web:appos.assistant-ui.workers.dev:shell:developer";
 
+/** Where the person let Alto's assistant work: each app and file, to take back. Nothing while there is none. */
+function AssistantFiles() {
+  const [grants, setGrants] = useState<Awaited<ReturnType<typeof loadFileGrants>>>(null);
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    let live = true;
+    const load = () => void loadRoles().then((roles) => (roles?.files ? loadFileGrants() : null)).then((g) => live && setGrants(g));
+    load();
+    const off = onFileGrantsChanged(load);
+    return () => ((live = false), off());
+  }, []);
+  if (!grants) return null;
+  const rows = [
+    ...Object.entries(grants.apps).map(([app, { name }]) => ({ id: app, name: `Always in ${name}`, about: "In files of your own", what: { app } })),
+    ...Object.entries(grants.files).sort((a, b) => b[1].at - a[1].at).map(([file, { name, appName }]) => ({ id: file, name, about: appName, what: { file } })),
+  ];
+  if (!rows.length) return null;
+  return (
+    <div className="settings-app [.settings-pane_.settings-app+&]:mt-6 [.settings-pane_&_h3]:mt-0 [.settings-pane_&_h3]:mx-0 [.settings-pane_&_h3]:mb-1 [.settings-pane_&_h3]:font-book">
+      <h3>Files Alto's assistant may work in</h3>
+      <p className={settingsHint}>What it read there stays in your conversations until you delete them.</p>
+      <ul className="m-0 p-0 list-none">
+        {rows.map((r) => (
+          <li key={r.id} className="flex items-center justify-between gap-3 min-h-12 py-3 border-t border-t-(color:--dialog-line) text-body">
+            <span className="min-w-0 wrap-anywhere" translate="no">{r.name}</span>
+            <span className={settingsSaved}>
+              <span className={settingsAside} translate="no">{r.about}</span>
+              <button type="button" className={ghostButton} onClick={() => (setError(undefined), forgetFileGrant(r.what).catch((e: unknown) => setError(`Not saved: ${e instanceof Error ? e.message : String(e)}`)))}>
+                Ask again
+              </button>
+            </span>
+          </li>
+        ))}
+      </ul>
+      {error && <p className={settingsHint} role="alert">{error}</p>}
+    </div>
+  );
+}
+
 function AppPermissions() {
   const { known: grants, unread } = useGrants();
   const [apps, setApps] = useState<AppSummary[]>([]);
@@ -928,6 +968,7 @@ function AppPermissions() {
           </div>
         ))
       )}
+      <AssistantFiles />
     </section>
   );
 }

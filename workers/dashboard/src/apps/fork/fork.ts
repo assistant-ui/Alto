@@ -21,12 +21,10 @@ import { installBundle } from "../install/install-bundle";
 import { filesUnread } from "../../files/listing/unread";
 import { uploadedBuild } from "../../runtime/backend/builds";
 import { listLiveWorkers } from "../../runtime/live-workers/listing";
-import { type Question } from "../../components/file-name";
 
 /** The one confirm before a fork, on every screen that offers it. */
-export function forkConfirm(app: Pick<InstalledApp, "name" | "bundleId">): Question {
+export function forkConfirm(app: Pick<InstalledApp, "name" | "bundleId">): { title: string; text: string; action: string } {
   return {
-    names: [shownName(app.name, app.bundleId)],
     title: `Fork ${shownName(app.name, app.bundleId)}?`,
     text: "It becomes your own app. Nobody checks or updates it, and it starts empty, without the original's sign-ins or permissions.",
     action: "Fork",
@@ -67,9 +65,8 @@ export async function forkApp(id: string): Promise<AppSummary> {
 }
 
 /** The confirm after an app fork, for the files of the original the person owns. */
-export function filesForkConfirm(count: number, fork: Pick<AppSummary, "name">): Question {
+export function filesForkConfirm(count: number, fork: Pick<AppSummary, "name">): { title: string; text: string; action: string } {
   return {
-    names: [fork.name],
     title: count === 1 ? "Also fork your 1 file?" : `Also fork your ${count} files?`,
     text: `${fork.name} gets a copy of ${count === 1 ? "it" : "each"} and will read everything in ${count === 1 ? "it" : "them"}. The ${count === 1 ? "original stays" : "originals stay"} as ${count === 1 ? "it is" : "they are"}.`,
     action: count === 1 ? "Fork file" : "Fork files",

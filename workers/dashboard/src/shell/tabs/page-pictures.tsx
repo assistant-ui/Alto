@@ -15,9 +15,10 @@ type Picture = { page: HTMLElement; view: View };
 const FIRST: DrawnAt[] = [`/apps/${NEW_TAB_ID}`, STORE_PATH, DOCS, "/trash"];
 /** Alto has started by then. */
 const START_MS = 4_000;
-/** A page is in once it has loaded what it shows and nothing in it changed for this long. One that still loads after the most has no picture. */
+/** A page is in once it has loaded what it shows and nothing in it changed for this long. One that still loads after the most has no picture: sooner while another waits for its turn. */
 const QUIET_MS = 500;
-const MOST_MS = 5_000;
+const MOST_MS = 30_000;
+const TURN_MS = 5_000;
 
 const pictures = new Map<DrawnAt, Picture>();
 /** What is to be drawn, the next first. */
@@ -126,8 +127,9 @@ export function PagePictures() {
     const view = viewNow();
     const wait = () => (clearTimeout(quiet), (quiet = setTimeout(() => loaded() && take(), QUIET_MS)));
     const watch = new MutationObserver(wait);
-    const most = setTimeout(take, MOST_MS);
-    const stop = () => (watch.disconnect(), clearTimeout(quiet), clearTimeout(most));
+    const began = performance.now();
+    const most = setInterval(() => performance.now() - began > (wanted.length > 1 ? TURN_MS : MOST_MS) && take(), 500);
+    const stop = () => (watch.disconnect(), clearTimeout(quiet), clearInterval(most));
     watch.observe(it, { childList: true, subtree: true, attributeFilter: ["aria-busy"] });
     wait();
     return () => (stop(), off());

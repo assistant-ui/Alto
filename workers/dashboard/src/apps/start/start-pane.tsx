@@ -1,7 +1,7 @@
 import { lazy, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { CloudError } from "../../platform/cloud/request";
 import { Link, useNavigate } from "react-router";
-import { FileName, extOf, Name, type Question } from "../../components/file-name";
+import { FileName, extOf, Name } from "../../components/file-name";
 import { AppIcon } from "../../components/app-icon";
 import { Button, IconButton, ghostButton } from "../../components/button";
 import { Tooltip } from "../../components/tooltip";
@@ -12,7 +12,7 @@ import { Wallpaper } from "../../shell/home/wallpaper";
 import { Menu, MenuItem, MenuLabel, MenuSeparator, MenuSub } from "../../components/menu";
 import { HostIcon } from "../../components/glyph";
 import { Icon } from "../../components/icon";
-import { Skeleton, SkeletonWait } from "../../components/skeleton-reveal";
+import { Loads, Skeleton, SkeletonWait } from "../../components/skeleton-reveal";
 import { FileWidgets, WIDGET_SLOT, type FileWidget, type WidgetState } from "../../files/browser/file-widgets";
 import { ago } from "alto-ui/ago";
 import { Strip } from "alto-ui/kit/strip";
@@ -265,10 +265,10 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
   const onHome = useOnHome();
   const home = app ? onHome(app) : null;
   /** Remove, as Home has it: its question first, then the app goes and its page with it. */
-  const [removing, setRemoving] = useState<(Question & { answer: (yes: boolean) => void }) | null>(null);
+  const [removing, setRemoving] = useState<{ title: string; text: string; action: string; answer: (yes: boolean) => void } | null>(null);
   const remove = async () => {
     let yes = false;
-    const ask = (question: Question) => new Promise<boolean>((answer) => setRemoving({ ...question, answer })).then((said) => (yes = said));
+    const ask = (question: { title: string; text: string; action: string }) => new Promise<boolean>((answer) => setRemoving({ ...question, answer })).then((said) => (yes = said));
     await removeListed(pin, ask).catch((e: unknown) => yes && setFailed(why(e)));
     if (!yes || onPick) return;
     closeTab(id);
@@ -592,7 +592,7 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
                   </button>
                 }
               >
-                About <Name>{app.name}</Name>
+                About {app.name}
               </Tooltip>
             </div>
             <div className="relative z-1 flex-none flex items-center gap-1.5 @max-[440px]:gap-1">
@@ -655,7 +655,6 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
           {removing && (
             <ConfirmDialog
               title={removing.title}
-              names={removing.names}
               text={removing.text}
               action={removing.action}
               onClose={() => (removing.answer(false), setRemoving(null))}
@@ -690,6 +689,7 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
             {own && waiting.length > 0 && (
               <p className="start-waiting mt-6 mx-0 mb-0 text-ui text-muted-foreground" role="status">
                 Loading files on {new Intl.ListFormat("en").format(waiting.map(hostInSentence))}…
+                <Loads />
               </p>
             )}
             {/* As the tabs of the app's panel, their tint clear, for a wallpaper under it. On a phone the open search takes their room. */}

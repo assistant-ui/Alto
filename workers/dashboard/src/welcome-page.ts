@@ -52,4 +52,5 @@ export function showWelcome(key: string, leavingMs: number): void {
   const video = page.querySelector<HTMLElement>("[data-video]")!;
   video.addEventListener("click", () => void (video.ariaBusy = "true"));
   page.showModal();
+  performance.mark("alto:welcome");
 }

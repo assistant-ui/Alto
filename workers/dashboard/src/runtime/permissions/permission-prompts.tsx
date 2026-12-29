@@ -42,6 +42,8 @@ import { answerConnectPrompt, type ConnectPrompt } from "../dbat/prompts";
 import type { DevicePush } from "../../lib/push";
 import { errorLine, noticeLine } from "../../components/looks";
 import { answerAgentAttachPrompt, answerAgentStartPrompt, lastPick, type AgentAttachPrompt, type AgentStartPrompt } from "../../agents/sessions/agent-start";
+import type { FileQuestion } from "../../agents/assistant/file-access";
+import { FileQuestionDialog } from "../../agents/assistant/file-question";
 import type { StartSheet } from "../../agents/assistant/host-calls";
 import { StartSheetDialog } from "../../agents/assistant/start-sheet";
 import { NotConfirmed } from "../../account/identity/device-key";
@@ -50,7 +52,7 @@ import { appOn, appsOn, cantStart, PROVIDER_NAMES } from "../../../../cloud/agen
 import { newFolderIn, readHosts, type AgentbaseHostView } from "../../agents/sessions/session-client";
 import { useCloudSignIn } from "../../account/identity/host-accounts";
 import { CLOUD_NAME } from "../../lib/live-workers/model";
-import { Name, Marked } from "../../components/file-name";
+import { Name } from "../../components/file-name";
 
 /** An address. As tall as the longest host (253 characters) needs on a small phone: its end, which says whose it is, is never below the fold. */
 const installAddress = "install-address block my-2 mx-0 py-2 px-2.5 border border-border rounded-sm not-italic font-normal text-caption leading-[1.5] font-mono wrap-anywhere whitespace-pre-wrap max-h-[18em] overflow-y-auto";
@@ -145,6 +147,10 @@ function ShownDialog({ kind, value }: { kind: PromptKind; value: object }) {
       const p = value as NetworkUpdatePrompt;
       return <NetworkUpdateDialog key={p.id} prompt={p} />;
     }
+    case "assistant-file": {
+      const q = value as FileQuestion;
+      return <FileQuestionDialog key={q.id} question={q} />;
+    }
     case "agent-start": {
       const p = value as AgentStartPrompt;
       return <AgentStartDialog key={p.id} prompt={p} />;
@@ -203,17 +209,16 @@ function ConnectionDialog({ prompt }: { prompt: ConnectionPrompt }) {
   return (
     <Dialog
       onClose={() => answer(undefined)}
-      names={[prompt.appName, prompt.host]}
       heading={`Connect ${prompt.appName} to ${prompt.host}?`}
       icon={<AppIcon name={prompt.appName} icon={prompt.icon} appKey={prompt.appKey} />}
       description={<p>{prompt.publisher}</p>}
     >
       <p className={noticeLine}>
-        Alto keeps the key or sign-in and sends it only to {prompt.host}. <Name>{prompt.appName}</Name> never sees it; it can send requests to {prompt.host} with it and read the answers.
+        Alto keeps the key or sign-in and sends it only to {prompt.host}. {prompt.appName} never sees it; it can send requests to {prompt.host} with it and read the answers.
       </p>
       {prompt.fileName && (
         <p className={noticeLine}>
-          It is for <Name>{prompt.fileName}</Name>: its owner and editors use this connection through <Name>{prompt.appName}</Name>.{" "}
+          It is for {prompt.fileName}: its owner and editors use this connection through {prompt.appName}.{" "}
           {/* A server without a sign-in may need no key either. */}
           {prompt.oauth ? "They use your key or sign-in, so any cost goes to your account." : "If you add a key, they use it, so any cost goes to your account."}
         </p>
@@ -270,7 +275,6 @@ function SetupDialog({ notice }: { notice: SetupNotice }) {
   return (
     <Dialog
       onClose={dismissSetupNotice}
-      names={[notice.appName]}
       heading={`${notice.appName} wants to ${provider ? provider.use : "use AI"}`}
       icon={<AppIcon name={notice.appName} icon={notice.icon} appKey={notice.appKey} />}
     >
@@ -307,24 +311,23 @@ function InsteadDialog({ prompt }: { prompt: InsteadPrompt }) {
   return (
     <Dialog
       onClose={() => answer(undefined)}
-      names={[name, appName]}
       heading={`Use ${name} for ${appName}?`}
       icon={<AppIcon name={appName} icon={prompt.icon} appKey={prompt.appKey} />}
       description={<p>{prompt.publisher}</p>}
     >
       <p className={noticeLine}>
-        <Name>{appName}</Name> asked for {asked}, but {gateway === null ? "Alto's built-in AI only has Claude" : <><Name>{gateway}</Name> {unknown ? "doesn't work with it" : `has no ${asked} key`}</>}. Use <Name>{name}</Name> instead?{" "}
-        {gateway === null ? "Anthropic" : <Name>{name}</Name>} gets what <Name>{appName}</Name> sends, and charges you for it.
+        {appName} asked for {asked}, but {gateway === null ? "Alto's built-in AI only has Claude" : `${gateway} ${unknown ? "doesn't work with it" : `has no ${asked} key`}`}. Use {name} instead?{" "}
+        {gateway === null ? "Anthropic" : name} gets what {appName} sends, and charges you for it.
       </p>
       <p className={noticeLine}>
-        {gateway === null ? `Claude Haiku 5.5 answers then. Your answer holds for every model that isn't Claude.` : <>Your answer holds for every provider <Name>{gateway}</Name> has no key for.</>} You can change it in Settings, under App permissions.
+        {gateway === null ? `Claude Haiku 5.5 answers then. Your answer holds for every model that isn't Claude.` : `Your answer holds for every provider ${gateway} has no key for.`} You can change it in Settings, under App permissions.
       </p>
       <div className={dialogActions}>
         <button type="button" className="ghost" autoFocus onClick={() => answer(false)}>
           Not now
         </button>
         <button type="button" disabled={!armed} onClick={() => answer(true)}>
-          Use <Name>{name}</Name>
+          Use {name}
         </button>
       </div>
     </Dialog>
@@ -383,7 +386,6 @@ function PromptDialog({ prompt }: { prompt: Prompt }) {
     <Dialog
       // Escape: no answer; a no, and not asked again in this page till the person decides (requestPermission).
       onClose={() => answer(undefined)}
-      names={[prompt.appName]}
       heading={`${prompt.appName} ${cap.ask}`}
       icon={<AppIcon name={prompt.appName} icon={prompt.icon} appKey={prompt.appKey} />}
       description={<p>{prompt.publisher}</p>}
@@ -432,19 +434,18 @@ function DeleteDialog({ prompt }: { prompt: DeletePrompt }) {
       role="alertdialog"
       className={confirm}
       onClose={() => answerDeletePrompt(prompt.id, false)}
-      names={prompt.names}
       heading={prompt.title}
       {...(prompt.appName !== undefined &&
         prompt.appKey !== undefined && {
           icon: <AppIcon name={prompt.appName} icon={prompt.icon} appKey={prompt.appKey} />,
           description: (
             <p>
-              <Name>{prompt.appName}</Name> asks. {prompt.publisher}
+              {prompt.appName} asks. {prompt.publisher}
             </p>
           ),
         })}
     >
-      <p className={noticeLine}><Marked names={prompt.names}>{prompt.text}</Marked></p>
+      <p className={noticeLine}>{prompt.text}</p>
       {prompt.by !== undefined && <SignedOutIn by={prompt.by} />}
       {files.length > 0 && (
         <fieldset className="m-0 mt-3 p-0 border-0 min-w-0">
@@ -527,7 +528,6 @@ function WithoutHostDialog({ prompt }: { prompt: Extract<HomePrompt, { question:
   return (
     <Dialog
       onClose={() => answerHomePrompt(prompt.id, undefined)}
-      names={[prompt.app.name]}
       heading={
         looking
           ? `Looking for your ${prompt.app.name} file`
@@ -540,10 +540,10 @@ function WithoutHostDialog({ prompt }: { prompt: Extract<HomePrompt, { question:
     >
       <p className={noticeLine}>
         {out ? (
-          <Marked names={[prompt.app.name]}>{`Your ${prompt.app.name} file may be ${one ? "there" : "on one of them"}. ${there ? `There is also one on ${there}, and you keep both.` : "If you start a new one now, you keep both."}`}</Marked>
+          `Your ${prompt.app.name} file may be ${one ? "there" : "on one of them"}. ${there ? `There is also one on ${there}, and you keep both.` : "If you start a new one now, you keep both."}`
         ) : (
           <>
-            <Marked names={[prompt.app.name]}>{looking ? `It may be on ${hostList(names, "disjunction")}. No answer yet.` : `Your ${prompt.app.name} file may be on ${one ? "it" : "one of them"}.`}</Marked> {there ? `There is also one on ${there}. ` : ""}Go on without {one ? names[0] : "them"}, and Alto tells you if {one ? "it has" : "they have"} one when {one ? "it's" : "they're"} back. You keep both.
+            {looking ? `It may be on ${hostList(names, "disjunction")}. No answer yet.` : `Your ${prompt.app.name} file may be on ${one ? "it" : "one of them"}.`} {there ? `There is also one on ${there}. ` : ""}Go on without {one ? names[0] : "them"}, and Alto tells you if {one ? "it has" : "they have"} one when {one ? "it's" : "they're"} back. You keep both.
           </>
         )}
       </p>
@@ -574,9 +574,9 @@ function WithoutHostDialog({ prompt }: { prompt: Extract<HomePrompt, { question:
 function OtherFileDialog({ prompt }: { prompt: Extract<HomePrompt, { opens: string }> }) {
   const { name } = prompt.app;
   return (
-    <Dialog onClose={() => answerHomePrompt(prompt.id, undefined)} names={[name]} heading={`${name} has two files`} icon={<AppIcon name={name} icon={prompt.app.icon} appKey={prompt.app.key} />}>
+    <Dialog onClose={() => answerHomePrompt(prompt.id, undefined)} heading={`${name} has two files`} icon={<AppIcon name={name} icon={prompt.app.icon} appKey={prompt.app.key} />}>
       <p className={noticeLine}>
-        <Name>{name}</Name> opens the one on {prompt.opens}. There is another on {prompt.other}. Both stay, and Library lists them.
+        {name} opens the one on {prompt.opens}. There is another on {prompt.other}. Both stay, and Library lists them.
       </p>
       <div className={dialogActions}>
         <button type="button" className="ghost" onClick={() => answerHomePrompt(prompt.id, "other")}>
@@ -611,7 +611,6 @@ function OwnerDialog({ prompt }: { prompt: OwnerPrompt }) {
   return (
     <Dialog
       onClose={() => answer(false)}
-      names={[prompt.fileName, prompt.appName]}
       heading={
         prompt.fork
           ? `Fork ${prompt.fileName} into your fork of ${prompt.appName}?`
@@ -624,19 +623,19 @@ function OwnerDialog({ prompt }: { prompt: OwnerPrompt }) {
     >
       {prompt.fork ? (
         <>
-          <p className={noticeLine}>You made this fork on this device. It will read everything in <Name>{prompt.fileName}</Name>.</p>
-          <p className={noticeLine}>It gets a copy. <Name>{prompt.fileName}</Name> stays as it is, and its sign-ins and the people it is shared with aren't copied.</p>
+          <p className={noticeLine}>You made this fork on this device. It will read everything in {prompt.fileName}.</p>
+          <p className={noticeLine}>It gets a copy. {prompt.fileName} stays as it is, and its sign-ins and the people it is shared with aren't copied.</p>
         </>
       ) : room ? (
         <>
           <p className={noticeLine}>It has room for {gb(room.has)} now.</p>
-          <p className={noticeLine}>You can take it back in App info. Nothing is deleted then: <Name>{prompt.appName}</Name> can't add more until it is back under the limit.</p>
+          <p className={noticeLine}>You can take it back in App info. Nothing is deleted then: {prompt.appName} can't add more until it is back under the limit.</p>
         </>
       ) : (
         <>
           <p className={noticeLine}>
-            Anyone on the internet can then send requests to this file, at its address or at links <Name>{prompt.appName}</Name> makes for it.{" "}
-            <Name>{prompt.appName}</Name> decides who gets in, for example with access tokens it gives out. Alto doesn't check them.
+            Anyone on the internet can then send requests to this file, at its address or at links {prompt.appName} makes for it.{" "}
+            {prompt.appName} decides who gets in, for example with access tokens it gives out. Alto doesn't check them.
           </p>
           <p className={noticeLine}>You can close it again in App info or Files.</p>
         </>
@@ -675,7 +674,7 @@ function UrlInstallDialog({ prompt }: { prompt: UrlInstallPrompt }) {
         onClose={() => answer(false)}
         heading="Alto didn't add this app"
       >
-        <p className={noticeLine}><Name>{who}</Name> asked Alto to add an app from this address:</p>
+        <p className={noticeLine}>{who} asked Alto to add an app from this address:</p>
         {/* An install's address (UrlInstallDialog): whole, as text, apart from the question's words. */}
         <code className={installAddress}>{shown}</code>
         <p className={noticeLine}>Alto adds apps only from https addresses, so it didn't ask you.</p>
@@ -692,7 +691,7 @@ function UrlInstallDialog({ prompt }: { prompt: UrlInstallPrompt }) {
       onClose={() => answer(false)}
       heading={`Add an app from ${prompt.url.host}?`}
     >
-      <p className={noticeLine}><Name>{who}</Name> asked Alto to add the app at this address:</p>
+      <p className={noticeLine}>{who} asked Alto to add the app at this address:</p>
       <code className={installAddress}>{prompt.url.href}</code>
       <p className={noticeLine}>Add apps only from people you trust. It runs in its own sandbox, apart from your other apps and their data.</p>
       <div className={dialogActions}>
@@ -725,13 +724,12 @@ function AddDialog({ prompt }: { prompt: AddPrompt }) {
   return (
     <Dialog
       onClose={() => answer(false)}
-      names={[name]}
       heading={update ? `Update ${name} to ${update.to}?` : have ? `You have ${name} already` : `Add ${name}?`}
       icon={<AppIcon name={name} icon={prompt.icon} appKey={prompt.did} />}
       description={<p>{prompt.by}</p>}
     >
-      {twin && <p className={`${noticeLine} text-foreground!`} role="alert"><Marked names={[name]}>{`This isn't the ${name} you know. That one is ${twin.charAt(0).toLowerCase()}${twin.slice(1)}.`}</Marked></p>}
-      {update ? <p className={noticeLine}><Marked names={[name]}>{`It replaces ${update.from} and keeps what ${name} has.`}</Marked></p> : !have && prompt.uses.map((line) => <p key={line} className={noticeLine}>{line}</p>)}
+      {twin && <p className={`${noticeLine} text-foreground!`} role="alert">{`This isn't the ${name} you know. That one is ${twin.charAt(0).toLowerCase()}${twin.slice(1)}.`}</p>}
+      {update ? <p className={noticeLine}>{`It replaces ${update.from} and keeps what ${name} has.`}</p> : !have && prompt.uses.map((line) => <p key={line} className={noticeLine}>{line}</p>)}
       <p className={noticeLine}>{prompt.asker ? `${prompt.asker} asked for this.` : "A link asked for this."}</p>
       <div className={dialogActions}>
         <button type="button" className="ghost" autoFocus onClick={() => answer(false)}>
@@ -756,7 +754,7 @@ function PressDialog({ prompt }: { prompt: PressPrompt }) {
     answerPressPrompt(prompt.id, yes);
   };
   return (
-    <Dialog onClose={() => answer(false)} names={[prompt.name]} heading={prompt.ask.heading} icon={<AppIcon name={prompt.name} icon={prompt.icon} appKey={prompt.appKey} />} description={<p>{prompt.by}</p>}>
+    <Dialog onClose={() => answer(false)} heading={prompt.ask.heading} icon={<AppIcon name={prompt.name} icon={prompt.icon} appKey={prompt.appKey} />} description={<p>{prompt.by}</p>}>
       <p className={noticeLine}>{prompt.ask.text}</p>
       {prompt.ask.address && <code className={installAddress}>{prompt.ask.address}</code>}
       {prompt.ask.list && (
@@ -796,14 +794,13 @@ function LeaveDialog({ prompt }: { prompt: LeavePrompt }) {
   return (
     <Dialog
       onClose={() => answer(false)}
-      names={[prompt.appName]}
       heading={`${prompt.appName} wants to sign you in`}
       icon={<AppIcon name={prompt.appName} icon={prompt.icon} appKey={prompt.appKey} />}
       description={<p>{prompt.publisher}</p>}
     >
       {prompt.file && (
         <p className={noticeLine} id="leave-file">
-          It is for <Name>{prompt.file.name}</Name> on {prompt.file.host}.
+          It is for {prompt.file.name} on {prompt.file.host}.
         </p>
       )}
       <p className={noticeLine} id="leave-to">
@@ -812,7 +809,7 @@ function LeaveDialog({ prompt }: { prompt: LeavePrompt }) {
             This tab goes to <strong className="wrap-anywhere">{prompt.to}</strong>, and comes back to Alto after. Sign in there only if you know it.
           </>
         ) : (
-          <>This tab goes to the sign-in page <Name>{prompt.appName}</Name> uses, and comes back to Alto after.</>
+          <>This tab goes to the sign-in page {prompt.appName} uses, and comes back to Alto after.</>
         )}
       </p>
       <div className={dialogActions}>
@@ -884,14 +881,13 @@ function NetworkUpdateDialog({ prompt }: { prompt: NetworkUpdatePrompt }) {
   return (
     <Dialog
       onClose={() => answer(false)}
-      names={[prompt.appName]}
       heading={`${prompt.appName}'s update wants to reach: ${prompt.hosts}`}
       icon={<AppIcon name={prompt.appName} icon={prompt.icon} appKey={prompt.appKey} />}
       description={<p>{prompt.publisher}</p>}
     >
       <p className={noticeLine}>
-        With {prompt.to}, <Name>{prompt.appName}</Name>'s backend could send your data there; {prompt.from} can't. Not now keeps {prompt.from}, and Alto asks again the
-        next time you open <Name>{prompt.appName}</Name>.
+        With {prompt.to}, {prompt.appName}'s backend could send your data there; {prompt.from} can't. Not now keeps {prompt.from}, and Alto asks again the
+        next time you open {prompt.appName}.
       </p>
       <div className={dialogActions}>
         <button type="button" className="ghost" autoFocus onClick={() => answer(false)}>
@@ -973,13 +969,12 @@ function AgentStartDialog({ prompt }: { prompt: AgentStartPrompt }) {
   return (
     <Dialog
       onClose={() => answer(prompt.id, null)}
-      names={[prompt.appName]}
       heading={`${prompt.appName} wants to start an agent`}
       icon={<AppIcon name={prompt.appName} icon={prompt.icon} appKey={prompt.appKey} />}
       description={<p>{prompt.publisher}</p>}
     >
       <p className={noticeLine}>
-        {PROVIDER_NAMES[provider] ?? provider} starts on the host you pick, in a session named “<Name>{prompt.name}</Name>” with <Name>{prompt.appName}</Name>’s file open. <Name>{prompt.appName}</Name> sees only that session and when the agent ends a turn, never your files or what the agent does on that host.
+        {PROVIDER_NAMES[provider] ?? provider} starts on the host you pick, in a session named “{prompt.name}” with {prompt.appName}’s file open. {prompt.appName} sees only that session and when the agent ends a turn, never your files or what the agent does on that host.
       </p>
       {prompt.brief && (
         <>
@@ -1045,7 +1040,7 @@ function AgentStartDialog({ prompt }: { prompt: AgentStartPrompt }) {
           {cant && <p className={noticeLine}>{cant}</p>}
           {picked && !cant && !chooses && (
             <p className={noticeLine}>
-              <Name>{picked.name}</Name> can’t take a model or effort yet{prompt.model || prompt.effort ? `, so ${[prompt.model, prompt.effort && `${prompt.effort} effort`].filter(Boolean).join(" and ")} from ${prompt.appName} ${prompt.model && prompt.effort ? "are" : "is"} left out` : ""}. Update {appOn(picked.hello)} on it to pick them.
+              {picked.name} can’t take a model or effort yet{prompt.model || prompt.effort ? `, so ${[prompt.model, prompt.effort && `${prompt.effort} effort`].filter(Boolean).join(" and ")} from ${prompt.appName} ${prompt.model && prompt.effort ? "are" : "is"} left out` : ""}. Update {appOn(picked.hello)} on it to pick them.
             </p>
           )}
           {error && (
@@ -1059,7 +1054,7 @@ function AgentStartDialog({ prompt }: { prompt: AgentStartPrompt }) {
             </button>
             {unconfirmed && picked && (
               <button type="button" className="ghost" disabled={busy} onClick={() => start(true)}>
-                Ask on <Name>{picked.name}</Name>
+                Ask on {picked.name}
               </button>
             )}
             <button type="submit" disabled={!armed || busy || !picked || !!cant}>
@@ -1122,17 +1117,14 @@ function AgentAttachDialog({ prompt }: { prompt: AgentAttachPrompt }) {
   return (
     <Dialog
       onClose={() => answer(prompt.id, null)}
-      names={[prompt.appName]}
       heading={`${prompt.appName} wants to join an agent session`}
       icon={<AppIcon name={prompt.appName} icon={prompt.icon} appKey={prompt.appKey} />}
       description={<p>{prompt.publisher}</p>}
     >
       <p className={noticeLine}>
-        <Marked names={[prompt.appName]}>
-          {none
-            ? "You have no live agent sessions. Start one in Settings, under Agents, then try again."
-            : `${prompt.appName}’s file opens in the session you pick, and its agent hears ${prompt.appName} too. ${prompt.appName} sees only that session, never your other ones.`}
-        </Marked>
+        {none
+          ? "You have no live agent sessions. Start one in Settings, under Agents, then try again."
+          : `${prompt.appName}’s file opens in the session you pick, and its agent hears ${prompt.appName} too. ${prompt.appName} sees only that session, never your other ones.`}
       </p>
       <form
         className="agent-attach mt-4 flex flex-col gap-3 [&_label]:flex [&_label]:items-center [&_label]:gap-2"

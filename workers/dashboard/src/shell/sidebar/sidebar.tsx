@@ -7,7 +7,7 @@ import { IconButton } from "../../components/button";
 import { floatBar } from "../../components/looks";
 import { glassParts, onThemeChanged } from "../../lib/theme";
 import { useKept } from "../../platform/storage/use-kept";
-import { TOGGLE_CHAT, askName, pickedApp, recheckAssistant, toggleChat, useAssistant } from "../../agents/assistant/assistant";
+import { TOGGLE_CHAT, askName, pickedApp, recheckAssistant, toggleChat, useAssistant, type ChatTo } from "../../agents/assistant/assistant";
 
 const AssistantPanel = lazy(() => import("../../agents/assistant/assistant-panel"));
 
@@ -45,7 +45,7 @@ export function useSidebar() {
     setPopup(true);
   };
   useEffect(() => {
-    const heard = (e: Event) => (open || !(e as CustomEvent<{ close: boolean }>).detail.close) && toggle();
+    const heard = (e: Event) => (e as CustomEvent<ChatTo>).detail !== (open ? "open" : "close") && toggle();
     window.addEventListener(TOGGLE_CHAT, heard);
     return () => window.removeEventListener(TOGGLE_CHAT, heard);
   });

@@ -31,6 +31,7 @@ import { cliInstallLine } from "./cli-line.ts";
 import { LanguageModel } from "./language-model.ts";
 import { appAnswer, bodiless, PLATFORM_HEADERS } from "./answer.ts";
 import { experimentalHosts, type AskHosts, type FromHosts } from "./experimental-hosts.ts";
+import { experimentalAssistant, type AssistantLine } from "./experimental-assistant.ts";
 import { NO_CHECKED_PARENT, parentOrigin } from "./parent-origin.ts";
 import { askBroker, callTarget, controlCall, backendUrlAt, DbatError, directFetch, directHeaders, directHost, directSocket, hostOrigin, withConnect, type BrokerInfo, type CallTarget, type DirectBackend } from "./dbat.ts";
 import { leaving } from "./leaving.ts";
@@ -1841,6 +1842,15 @@ const hostsLine: AskHosts = (hear) => {
   };
 };
 
+/** alto.experimental.assistant's messages, both ways. */
+const assistantLine: AssistantLine = {
+  say(m, press) {
+    if (window.parent === window || parentOrigin() === NO_CHECKED_PARENT) return;
+    window.parent.postMessage({ type: "alto:experimental-assistant", ...m }, { targetOrigin: parentOrigin() ?? "*", ...(press && { includeUserActivation: true }) } as WindowPostMessageOptions);
+  },
+  hear: (fn) => addEventListener("message", (e: MessageEvent) => void (fromShell(e) && e.data?.type === "alto:experimental-assistant" && fn(e.data))),
+};
+
 /** A port to the shell for one AI call or voice session. */
 function shellPort(type: string): MessagePort {
   if (window.parent === window) throw new CloudError("no-shell", "Open this app from Alto.");
@@ -2715,8 +2725,8 @@ export const alto = {
   drafts,
   /** The person's agent sessions for this file (the "agents" entry of alto.apis): start, attach, list, detach, end, watch, show. */
   agents,
-  /** @experimental Private: these may change or go at any time, without notice. No app but Alto's own gets an answer. */
-  experimental: { hosts: experimentalHosts(hostsLine, capError) },
+  /** @experimental These may change or go at any time, without notice. `hosts` is private: no app but Alto's own gets an answer. */
+  experimental: { hosts: experimentalHosts(hostsLine, capError), assistant: experimentalAssistant(assistantLine, capError) },
 };
 
 export default alto;

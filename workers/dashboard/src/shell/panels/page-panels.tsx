@@ -9,7 +9,7 @@ import { IconButton } from "../../components/button";
 import { Icon, type IconName } from "../../components/icon";
 import { UnderPanel, useIsMobile } from "../../components/panels";
 import { Strip } from "alto-ui/kit/strip";
-import { barFocus, flatBar, switchToggle } from "../../components/looks";
+import { barFocus, choicePill, flatBar, switchToggle } from "../../components/looks";
 
 /** How wide a panel is at first, so an app's tabs fit, and the least and the most a drag of its edge makes it. */
 const PANEL_WIDTH = 336;
@@ -193,9 +193,9 @@ export function Choice<T extends string>({ label, value, options, onChange }: { 
   return (
     <section className="@container flex flex-col gap-2" aria-labelledby={group}>
       <h3 id={group} className={sectionName}>{label}</h3>
-      <div className="flex gap-0.5 p-0.5 rounded-full bg-muted" role="radiogroup" aria-labelledby={group}>
+      <div className={choicePill} role="radiogroup" aria-labelledby={group}>
         {options.map((o) => (
-          <label key={o.value} className="relative flex-1 flex items-center justify-center gap-1.5 h-7 rounded-full text-ink-subtle text-ui leading-ui cursor-pointer [transition:color_150ms_var(--kit-ease)] hover:text-ink has-checked:text-ink has-checked:bg-popover has-checked:[box-shadow:0_0_0_1px_var(--line),0_1px_2px_rgb(0_0_0_/_0.06)] [&>svg]:flex-none [&>svg]:@max-[230px]:hidden">
+          <label key={o.value} className="relative flex-1 flex items-center justify-center gap-1.5 h-7 rounded-full text-ink-subtle text-ui leading-ui cursor-pointer [transition:color_150ms_var(--kit-ease)] hover:text-ink has-checked:text-ink has-checked:bg-(color:--choice-fill) has-checked:[box-shadow:var(--choice-edge)] [&>svg]:flex-none [&>svg]:@max-[230px]:hidden">
             <input type="radio" className="absolute opacity-0 pointer-events-none" name={group} checked={value === o.value} onChange={() => onChange(o.value)} />
             {o.icon && <Icon name={o.icon} size={14} />}
             {o.label}

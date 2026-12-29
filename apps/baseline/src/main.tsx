@@ -13,7 +13,7 @@ import { AskBar, Confirm, Skeleton, SkeletonReveal, Toasts, Waiting, type Toast 
 import { lay } from "alto-ui/lay";
 import { useCanWrite } from "alto-ui/live";
 import { useOnce } from "alto-ui/once";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
 import type { Commands, State } from "../backend/src/host";
@@ -22,6 +22,7 @@ import { place } from "../shared/order";
 import { NotesAssistant } from "./assistant";
 import { Bar } from "./bar";
 import { useMoves } from "./moves";
+import { offerNotes, type Desk } from "./offer";
 import { filesOf, NoteCard, PictureButton, small, type Note, type Pick } from "./note";
 
 /** What Ask Alto says it is for, over a few things to ask first: for who can write here, and for who only reads. */
@@ -48,6 +49,10 @@ function Notes({ worker }: { worker: LiveWorker }) {
   const me = people.find((person) => person.me)?.id;
   const [assistant] = useState(() => new NotesAssistant(worker.id));
   assistant.desk = { notes: state?.notes ?? [], commands: canEdit ? commands : undefined };
+  const desk = useRef<Desk>(assistant.desk);
+  desk.current = assistant.desk;
+  const here = !!state;
+  useEffect(() => (here ? offerNotes(() => desk.current, canEdit) : undefined), [here, canEdit]);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [removing, setRemoving] = useState<Note>();
 

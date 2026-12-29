@@ -154,7 +154,7 @@ async function checkBoxPages(
   } catch (e) {
     if (!(e instanceof WalTooBig)) throw e;
     throw boxRefused(
-      "is cut short, and its -wal is too big to check for the rest. Start altod with a higher --storage-mb, or stop it and restore the file's folders from a backup.",
+      "is cut short, and its -journal or -wal is too big to check for the rest. Start altod with a higher --storage-mb, or stop it and restore the file's folders from a backup.",
     );
   }
 }
@@ -179,6 +179,11 @@ function dataAt(path: string): string | undefined {
   // Each database must hold at least one page.
   if (basename(path) === SEAL_KEY ? s.size !== SEAL_KEY_BYTES : s.size < MIN_PAGE_BYTES) return;
   return `${s.dev}:${s.ino}`;
+}
+
+/** Even if the catalogue predates the first start, the host wrote its first page before the box could write its own. */
+function expectsHostDb(dataDir: string, { id, ran }: FileRow) {
+  return !!ran || !!dataAt(join(boxDir(dataDir, id), BOX_DATABASE));
 }
 
 /**
@@ -314,7 +319,22 @@ function settleBuild(
     restores.delete(row.id);
     return undefined;
   }
-  if (left || note?.build !== ran) note = noteData(db, store, ran);
+  // A legacy receipt has only the hash. An older altod may have copied it into a note
+  // with ("", 0). Neither tells us which builds are newer or where the next upgrade starts.
+  if (left || note?.build !== ran || (note.number === 0 && note.version === "")) {
+    // The README says when a file answers build-gone, and a change to one of these refusals goes there too: "Recovering an
+    // upgrade" for an update that was interrupted, "Attachment storage and backups" for this one and the last below.
+    if (store.build(ran)?.did !== row.did) {
+      const error = new FileError(
+        "build-gone",
+        "This file's data is from a build this host doesn't have. Open it from an Alto that runs that build to send it again.",
+        409,
+      );
+      restores.set(row.id, () => error);
+      throw error;
+    }
+    note = noteData(db, store, ran);
+  }
   if (row.ran !== ran || row.ranMark !== note.mark) {
     store.setRan(row.id, ran, note.mark);
     row.ran = ran;
@@ -392,12 +412,11 @@ export async function armSchedules(
   file: FileRow,
   timeoutMs?: number,
 ): Promise<void> {
-  const { id, ran } = file;
+  const { id } = file;
   const path = join(hostDir(o.dataDir, id), HOST_DATABASE);
   // As in checkData, don't let SQLite create a new database here.
   if (!dataAt(path)) {
-    // One that never ran has none yet.
-    if (!ran) return;
+    if (!expectsHostDb(o.dataDir, file)) return;
     throw new Error(
       `expected a regular database file of at least ${MIN_PAGE_BYTES} bytes at ${HOST_DATABASE}. Schedules wait until the file's data is restored.`,
     );
@@ -496,17 +515,19 @@ function logFailure(wake: WakeDetail | undefined, reason: string, log: () => voi
 /**
  * Refuses a file that has run and has lost a piece of its data (a backup without one of its folders, a disk that isn't
  * mounted): opened, it would get a new, empty one in its place, as if nothing were wrong. Every altod has made all
- * three before it recorded `ran`, so neither a crash nor a file from an older one brings this. One that hasn't run is
- * refused for its sealing key alone, where makeSealKey didn't dare make another. Refuses one whose databases aren't the
- * ones in `open` (by dataAt) as well: what it has open is no longer the file's.
+ * three before it recorded `ran`. With neither `ran` nor a box database, only the sealing key is required here,
+ * after makeSealKey had a chance to create it. A file whose databases differ from the ones in `open` must reopen.
  */
 export function checkData(
   o: Pick<FilesOptions, "dataDir" | "unarmed" | "onLog">,
-  { id, ran }: FileRow,
+  file: FileRow,
   open?: DatabaseIdentities,
 ) {
+  const { id, ran } = file;
   const own = hostDir(o.dataDir, id);
-  const dbPaths = ran ? [join(boxDir(o.dataDir, id), BOX_DATABASE), join(own, HOST_DATABASE)] : [];
+  const dbPaths = expectsHostDb(o.dataDir, file)
+    ? [join(boxDir(o.dataDir, id), BOX_DATABASE), join(own, HOST_DATABASE)]
+    : [];
   const identities = dbPaths.map(dataAt);
   const missing = dbPaths.filter((_, i) => !identities[i]);
   const [box, host] = identities;
@@ -530,6 +551,8 @@ type OpenOptions = Pick<FilesOptions, "dataDir" | "unarmed" | "onLog">;
 
 /** Only for a closed file. Reading a header here could drop SQLite's locks on an open database. */
 export function checkColdData(o: OpenOptions, file: FileRow) {
+  // A first start may still need openFile to make the sealing key.
+  if (!expectsHostDb(o.dataDir, file)) return;
   const [box, host] = checkData(o, file);
   if (host && shortWithoutRecovery(host)) throw openError(o, file.id, shortPageError(host));
   if (box && shortWithoutRecovery(box)) throw shortBoxPage();
@@ -660,9 +683,14 @@ function openFile(o: FilesOptions) {
         o.onLog?.(id, `Could not check for edits ${when}: ${messageOf(error)}`);
       }
     };
-    const schedules = schedulesIn(getDb, id, o, (_, { attempt, attempts, retryInMs, message }) => {
+    // run() makes the kit round later alarms up to the wake gap. Between wakes, use a separate
+    // instance on the same rows so wakes.ts can adjust the gap without losing the actual due time.
+    const pending = schedulesIn(getDb, id, o);
+    let schedules = pending;
+    let delivery: Schedules | undefined;
+    const logSchedule: ScheduleRuntime["log"] = (_, { attempt, attempts, retryInMs, message }) => {
       o.onScheduleError?.(id, retryInMs === undefined ? `onSchedule failed ${attempts} times, so this schedule is dropped: ${message}` : `onSchedule failed (try ${attempt}, the next in ${Number(retryInMs) / 1000} s): ${message}`);
-    });
+    };
     const arm = async () => {
       try {
         await schedules.arm();
@@ -757,7 +785,7 @@ function openFile(o: FilesOptions) {
       if (!record.backend?.classes.includes(row.className))
         throw new FileError("no-class", `This app's backend has no class ${row.className}.`, 404);
       const code = await readFile(codePath(o.dataDir, row.build), "utf8");
-      // A rollback journal can repair a short last page. The box opens SQLite before it accepts its first call.
+      // A rollback journal can repair a short database: check() reads whether this one does. The box opens SQLite before it accepts its first call.
       const recovering = !!row.ran && rollsBack(boxDb);
       if (recovering) boxDatabaseFile(boxDb);
       // An update may copy the whole file and more: refused, it would end half done and keep every call out, deletes included.
@@ -773,7 +801,7 @@ function openFile(o: FilesOptions) {
         : undefined;
       const firstTry = updating && !saved;
       const check = () => checkBoxPages(boxDb, o.storageBytes, updating ? "retry" : "start");
-      if (row.ran && !recovering && !firstTry) await check();
+      if (row.ran && (recovering || !firstTry)) await check();
       // Take the baseline before the box can write. If the read fails, retry it with the start.
       seenCommits ??= commitsOf(boxDb);
       const extra = firstTry
@@ -1054,9 +1082,12 @@ function openFile(o: FilesOptions) {
       try {
         // A box that can't start is the host's trouble, not a try of the app's: its schedules wait as they are.
         await withWorker(async () => {});
+        // Writes during delivery must see which schedule is running so a key can't replace it.
+        delivery ??= schedulesIn(getDb, id, o, logSchedule);
+        schedules = delivery;
         o.onWoke(id, o.now());
         // A build switch between deliveries can fail before the next handler is called.
-        const end = await schedules.run(
+        const end = await delivery.run(
           async (...due) => {
             let admitted = false;
             try {
@@ -1078,12 +1109,14 @@ function openFile(o: FilesOptions) {
         // This instance ended under a handler, and altod may go on without it: a wake that failed is tried again (wakes.ts).
         if (end === "waiting") throw boxStopped();
         if (end instanceof NotReached) throw end.why;
-        // Settling the file as its box started can have set the wake that run() takes as spent.
+        // Replace any wake set during startup or delivery, even if pending last saw the same time.
+        schedules = pending;
         schedules.forget();
         await schedules.arm();
         return new Response(null, { status: 204 });
       } catch (e) {
         // wakes.ts wakes the file again on its own: a schedule or a cancel until then sets the wake whatever it was.
+        schedules = pending;
         schedules.forget();
         return answer(e, "wake-failed", 500);
       } finally {

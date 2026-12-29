@@ -1,7 +1,6 @@
 import { useState, useEffect, useId, useRef, type ComponentPropsWithoutRef, type ReactNode, type RefObject } from "react";
 import { besideDialog } from "../lib/beside-dialog";
 import { focusFrame, letGo, openings } from "../runtime/sandbox/frame-focus";
-import { Marked, type Names } from "./file-name";
 
 /**
  * The shell's modal surface. A layout sets --dialog-width or its own padding. Every dialog opens the same way: it fades
@@ -19,8 +18,6 @@ type DialogProps = Omit<ComponentPropsWithoutRef<"dialog">, "open" | "onClose" |
   /** Start keyboard navigation at the top of a long dialog. */
   focusHeading?: boolean;
   heading?: ReactNode;
-  /** The names in a heading that is a string (file-name.tsx Marked). */
-  names?: Names;
   icon?: ReactNode;
   description?: ReactNode;
   /** A pinned row of buttons. A submit button here closes the dialog. */
@@ -35,7 +32,6 @@ export function Dialog({
   dismissOnBackdrop,
   focusHeading,
   heading,
-  names,
   icon,
   description,
   actions,
@@ -75,7 +71,7 @@ export function Dialog({
           {icon}
           <div>
             <h2 id={titleId} tabIndex={focusHeading ? -1 : undefined}>
-              {typeof heading === "string" ? <Marked names={names}>{heading}</Marked> : heading}
+              {heading}
             </h2>
             {description != null && <div id={descriptionId}>{description}</div>}
           </div>

@@ -28,7 +28,7 @@ import { NotReached, SCHEDULE_LIMITS, Schedules } from "../schedules/schedules";
 import { GUEST, GUEST_COST, GUEST_NO_MS, GUEST_SLICE_MS, askAgainAt, isGuest, nextDay } from "../../files/guests/guest-id";
 import { DAY_OVER } from "../../../../packages/protocol/src/guest-calls";
 import { refusedNotice, refusedNoticeKey, storageNotice, storageNoticeKey, storageWarning, type RefusedKind } from "../../files/storage/storage-warning";
-import { HAND_OVER, HOLDS_KEYS, NO_ASK, STILL, agentsNotice, declinedNotice, handedNotice, no, willingNotice, yoursNotice, type Declined, type HandOver, type HandOverLook, type Handed, type No } from "../../files/sharing/hand-over";
+import { HAND_OVER, HOLDS_KEYS, NO_ASK, NOT_ASKED, STILL, agentsNotice, declinedNotice, handedNotice, no, willingNotice, yoursNotice, type Declined, type HandOver, type HandOverLook, type Handed, type No } from "../../files/sharing/hand-over";
 import { appNoticeKey, noticeRecipient, noticeText } from "../../push";
 import { CHANGED_SINCE, withMade, type AdminLook, type AdminMade, type AdminRefusal, type AdminRole, type AdminSet } from "../../identity/accounts/admin-changes";
 import { FACET_BUDGET, FacetBudget } from "./facet-budget";
@@ -4235,7 +4235,8 @@ export class AppRunner extends DurableObject<Env> {
     const meta = this.#meta();
     const h = this.#kv.get<HandOver>("hand-over");
     if (!meta || h?.id !== id || user !== (how === "back" ? h.from : h.to)) {
-      return how === "back" && this.#kv.get("hand-last") === id ? no("handed", "They accepted it already.") : NO_ASK;
+      if (how === "decline") return NO_ASK;
+      return this.#kv.get("hand-last") === id ? no("handed", "They accepted it already.") : NOT_ASKED;
     }
     this.#dropHandOver(meta);
     if (how === "decline") {
@@ -5040,6 +5041,15 @@ export class AppRunner extends DurableObject<Env> {
   /** Who a notice's `user` is, the app's id for them: "" (nobody here) for one it isn't, none for none. */
   async #noticeFor(user: unknown): Promise<unknown> {
     return user === undefined || user === null ? user : ((await this.#userOf(user)) ?? "");
+  }
+
+  /** What `user` is here, and whether it is theirs alone: nobody else is in it, asked to it, or can open it by a link or its address (agents/assistant-files.ts). Null where they aren't in it. */
+  async platformAssistantLook(user: string): Promise<{ role: Role; alone: boolean } | null> {
+    await this.#notRestoring();
+    const role = this.#meta() && this.#roleNow(user);
+    if (!role) return null;
+    const alone = role === "owner" && !Object.keys(this.#grants().grants).length && !Object.keys(this.#invites()).length && !liveLinks(await this.#links(), Date.now()).length && this.#kv.get("open-web") === undefined;
+    return { role, alone };
   }
 
   async platformMembers() {

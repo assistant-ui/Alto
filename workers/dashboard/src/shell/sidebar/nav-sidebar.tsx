@@ -527,13 +527,22 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
   const assistant = holder === undefined ? CHAT_ENTRY.id : holder?.did;
   const store = useStorePlace().did;
   useEffect(() => {
+    let gone = false;
     const read = () =>
       void listApps().then(
-        (apps) => (setApps(apps), setInstalled(idsOf(apps))),
-        () => setInstalled(new Set()),
+        (apps) => {
+          if (gone) return;
+          setApps(apps);
+          setInstalled(idsOf(apps));
+        },
+        () => gone || setInstalled(new Set()),
       );
+    const off = onAppsChanged(read);
     read();
-    return onAppsChanged(read);
+    return () => {
+      gone = true;
+      off();
+    };
   }, []);
   const [view, setView] = useKept<RecentsView>("alto:recents", { hide: [], since: "any", group: "none", sort: "recent" });
   const [appsView, setAppsView] = useKept<AppsView>("alto:sidebar-apps", { which: "all", sort: "home", all: false });
@@ -980,7 +989,6 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
         <ConfirmDialog
           key={deleting.id}
           title={`Delete ${deleting.name}?`}
-          names={[deleting.name]}
           text={deleteDraftText(deleting)}
           action="Delete"
           onClose={() => setDeleting(undefined)}

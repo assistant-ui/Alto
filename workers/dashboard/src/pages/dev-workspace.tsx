@@ -139,7 +139,6 @@ export function useDraftMenu({ app, flush = NO_FLUSH, onStatus, onGone }: { app:
       {deleting && (
         <ConfirmDialog
           title={`Delete ${app.name}?`}
-          names={[app.name]}
           text={deleteDraftText(app)}
           action="Delete"
           onClose={() => setDeleting(false)}
@@ -653,7 +652,6 @@ export function DevCode({ app, flush, onApp, readOnly = false }: {
         <ConfirmDialog
           key={deleting}
           title={`Delete ${nameOf(deleting)}?`}
-          names={[nameOf(deleting)]}
           text="This permanently deletes the file."
           action="Delete"
           onClose={() => setDeleting(null)}

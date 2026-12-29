@@ -9,9 +9,8 @@ import { openApp, openMakesFile } from "../../files/opening/open-app";
 import { failed } from "../../lib/say";
 import { LazyPart } from "../../components/error-boundary";
 import { ConfirmDialog } from "../../components/home-sheets";
-import { type Question } from "../../components/file-name";
 
-type Ask = Question & { decline?: string; run: () => Promise<void>; n: number; cancel?: () => void };
+type Ask = { title: string; text: string; action: string; decline?: string; run: () => Promise<void>; n: number; cancel?: () => void };
 
 /**
  * `start(app, open)`: asks, then forks; it answers whether it was forked (false: the person cancelled), and rejects when
@@ -71,7 +70,6 @@ export function useForkFlow({ onError }: { onError: (e: unknown) => void }) {
     <LazyPart key={ask.n} name="fork" title="The question" onFail={closeAsk}>
       <ConfirmDialog
         title={ask.title}
-        names={ask.names}
         text={ask.text}
         action={ask.action}
         harmless

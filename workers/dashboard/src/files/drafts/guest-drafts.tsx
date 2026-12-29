@@ -9,7 +9,6 @@ import { ghostButton } from "../../components/button";
 import { Dialog } from "../../components/dialog";
 import { sheetLook } from "../../components/looks";
 import { claimDrafts, deleteDrafts, guestDrafts } from "./cloud-drafts";
-import { Name } from "../../components/file-name";
 
 /** After the drafts open in the tab of the sign-in have gone to the account (files/drafts/cloud-drafts.ts claimOpen). */
 const SETTLED_MS = 2_500;
@@ -96,8 +95,8 @@ export function GuestDrafts() {
           <ul className="mb-3 max-h-40 list-disc overflow-y-auto pl-5">
             {drafts.map((d) => (
               <li key={d.id} className="break-words">
-                <Name>{d.name}</Name>
-                {d.app && <> in <Name>{d.app}</Name></>}
+                {d.name}
+                {d.app && ` in ${d.app}`}
               </li>
             ))}
           </ul>

@@ -130,7 +130,8 @@ backend.connect = async (path: string, protocols: string | string[] = []) => {
 alto.liveFile = async () => (__ALTO_STUB_START__ && !opened && !localId ? undefined : file);
 alto.files.open = (async () => ({ ids: [file.actor ?? file.id] })) as typeof alto.files.open;
 alto.liveWorkers.open = async (id) => Object.assign(new LiveWorker(id), { roles: [shared ?? ("owner" as const)] });
-alto.markSpace = async () => 0;
+// ?mark=<px>: a shell that draws a mark of its own that wide over the start of the app's top row (an app open by itself).
+alto.markSpace = async () => Number(new URLSearchParams(location.search).get("mark")) || 0;
 // What there is to link to, which Alto asks the person about once: here the first call that may ask is their yes.
 let linksAllowed = false;
 alto.files.links = async ({ ask = true } = {}) => {

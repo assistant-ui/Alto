@@ -41,6 +41,10 @@ export const SIGNED_IN_COOKIE = "alto.signed-in";
  */
 export const PERSON_HEADER = "x-alto-person";
 
+/** DIDs without shared files in a complete listing. Only narrows the inbox searched for file members. */
+export const UNSHARED_APPS = "x-alto-unshared-apps";
+export const MAX_UNSHARED_BYTES = 4096;
+
 /**
  * Ends the sign-in as /api/auth/logout does, for a page that asks by fetch (POST): it answers `{ to }`, where the page goes to end
  * accounts' sign-in too. An address of its own, so that a server from before it answers 404 and has ended nothing.

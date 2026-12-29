@@ -86,8 +86,8 @@ export const Watch = ({ host, thread, ...rest }: { host: Host; /** One of its co
 type Elsewhere = { hosts?: Host[]; onElsewhere?: (to: NewPlace) => void } & Stars;
 /** A new conversation somewhere else: on `host`, or in this browser without one. `words`: what stands in the box the person is at, to take along. `pick`: what was pressed of the new place, where it was a starred model. Each by its name, so none is taken for another. */
 export type NewPlace = { host?: string; words?: string; pick?: Picked };
-/** The models the person starred, and what stars one or takes its star off. */
-export type Stars = { favorites?: Favorite[]; onFavor?: (what: Favorite, on: boolean) => void };
+/** The models the person starred, what stars one or takes its star off, and what a place has, where known: a starred one that isn't among it can't be picked. */
+export type Stars = { favorites?: Favorite[]; onFavor?: (what: Favorite, on: boolean) => void; offers?: (place: string) => Provider[] | undefined };
 /** The mark of a starred model's provider: the assistant's in this browser, an agent's on a computer. */
 export const starIcon = (f: Favorite): AnyIcon => (f.place === BROWSER.id ? (f.provider === "openai" ? OpenaiLogo : ClaudeLogo) : markOf(f.provider));
 
@@ -118,7 +118,7 @@ export const providersOf = (all: Agent[], host: Host): Provider[] =>
 export const MODES = { "acts on its own": "Full access", "asks first": "Asks first" };
 
 /** The box under an agent's conversation: the person's words to it, and Stop while its turn runs. Where it runs and its agent stay as it started; its model and effort change where the agent can. */
-function Box({ host, thread, hosts = [host], onElsewhere, favorites, onFavor, onProblem }: { host: Host; thread: Thread; onProblem: Told } & Elsewhere) {
+function Box({ host, thread, hosts = [host], onElsewhere, favorites, onFavor, offers, onProblem }: { host: Host; thread: Thread; onProblem: Told } & Elsewhere) {
   const [text, setText] = useState("");
   const { all } = useAgents(host);
   const refused = useRefused();
@@ -151,6 +151,7 @@ function Box({ host, thread, hosts = [host], onElsewhere, favorites, onFavor, on
           onOpen={askRefusedAgain}
           favorites={favorites}
           onFavor={onFavor}
+          offers={offers}
           iconOf={starIcon}
           providers={all && providersOf(all.filter((a) => a.harness === thread.harness), host)}
           value={{ place: host.id, provider: thread.harness, model: thread.model, effort: thread.effort }}

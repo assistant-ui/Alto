@@ -37,6 +37,7 @@ import {
   returnStartPath,
   setTabBadge,
   setTabInfo,
+  setTabOffer,
   setTabSelection,
   syncVisibleTabs,
   takeStartPath,
@@ -91,7 +92,7 @@ import { useCloudSignIn } from "../account/identity/host-accounts";
 import { sandboxOrigin } from "../runtime/sandbox/origin";
 import { launchLinks } from "../files/sharing/open-share";
 import { type Account, loadAccount, useAccount } from "../account/session";
-import { Name, Marked, type Question } from "../components/file-name";
+import { Name } from "../components/file-name";
 
 const LiveWorkerOpen = lazy(() => import("./live-worker-open").then((m) => ({ default: m.LiveWorkerOpen })));
 
@@ -765,6 +766,7 @@ function AppPane({ id, active, side, behind, reopens }: PaneProps) {
           );
         },
         onSelection: (selection) => setTabSelection(id, selection),
+        onOffer: (offer) => setTabOffer(id, offer),
         // The new frame's allow is read as it loads: the grants first, as they are now.
         // The build too, as it is now: its origin no longer opens the one before.
         onRestart: () =>
@@ -957,7 +959,7 @@ function AppPane({ id, active, side, behind, reopens }: PaneProps) {
         <NoLongerOpens app={app} detail={error} />
       ) : error ? (
         <div className={appMessage} role="alert">
-          <h2>{app?.name ? <Name>{app.name}</Name> : "This app"} can't open</h2>
+          <h2>{app?.name ?? "This app"} can't open</h2>
           {errorCode === "service-worker-unavailable" && isIos() && window.location.protocol === "https:" ? <OpenInSafari id={id} live={liveFile?.live} /> : <p>{error}</p>}
           {/* Its publisher can't be reached to check it: the person may make the build that is here their own. */}
           {errorCode === "publisher-unavailable" && app && <ForkButton app={app} />}
@@ -1012,7 +1014,7 @@ function AppPane({ id, active, side, behind, reopens }: PaneProps) {
       <div ref={slot} style={{ display: "contents" }} />
       {app && empty && !error && (
         <div className={frameNotice} role="status">
-          <span><Name>{app.name}</Name> shows nothing yet.</span>
+          <span>{app.name} shows nothing yet.</span>
           <StoreInstead onPress={instead} />
         </div>
       )}
@@ -1061,7 +1063,7 @@ function UnsavedNotice({ name, why, onClose }: { name: string; why: Unsaved; onC
   return (
     <div className={frameNotice} role="status" data-unsaved={why}>
       <span>
-        Something you {why === "app" ? "did" : "wrote"} in <Name>{name}</Name> isn't saved yet. {why === "text" ? "Copy it before you close this tab." : "Keep this tab open."}
+        Something you {why === "app" ? "did" : "wrote"} in {name} isn't saved yet. {why === "text" ? "Copy it before you close this tab." : "Keep this tab open."}
       </span>
       <CloseNotice onClose={onClose} />
     </div>
@@ -1076,7 +1078,7 @@ function UpdateNotice({ name, waits, onUpdate, onClose }: { name: string; waits:
   return (
     <div className={frameNotice} role="status" data-update-waits={waits}>
       <span>
-        <Name>{name}</Name> has an update.{isUnsaved(waits) ? " What you did here may not be saved yet." : ""}
+        {name} has an update.{isUnsaved(waits) ? " What you did here may not be saved yet." : ""}
       </span>
       <button type="button" className={ghostButton} onClick={onUpdate}>
         Update
@@ -1095,7 +1097,7 @@ function NoLongerOpens({ app, detail }: { app: InstalledApp; detail: string }) {
   const dev = app.id.startsWith("dev-");
   return (
     <div className={appMessage} role="status" data-no-longer-opens>
-      <h2><Name>{app.name}</Name> can no longer open</h2>
+      <h2>{app.name} can no longer open</h2>
       <p>This copy can't be verified anymore, so Alto won't run it. You can remove it from this device.</p>
       {dev && <p>{detail}</p>}
       <RemoveApp app={app} className="danger" />
@@ -1126,11 +1128,11 @@ function Gone({ app, onUpdated }: { app: InstalledApp; onUpdated: () => void }) 
   };
   return (
     <div className={appMessage} role="status" data-gone>
-      <h2>This version of <Name>{app.name}</Name> is no longer available</h2>
+      <h2>This version of {app.name} is no longer available</h2>
       <p>Update it to keep using it. Its data is kept.</p>
       {failed && <p role="alert">{failed}</p>}
       <button disabled={updating} aria-busy={updating} onClick={() => void update()}>
-        <Marked names={[app.name]}>{updating ? `Updating ${app.name}…` : "Update"}</Marked>
+        {updating ? `Updating ${app.name}…` : "Update"}
       </button>
       <RemoveApp app={app} className={ghostButton} />
     </div>
@@ -1140,7 +1142,7 @@ function Gone({ app, onUpdated }: { app: InstalledApp; onUpdated: () => void }) 
 /** Remove, asked first with its files counted (removeAppConfirm), for an app that can't open as it is. */
 function RemoveApp({ app, className }: { app: InstalledApp; className: string }) {
   const [failed, setFailed] = useState<string>();
-  const [asking, setAsking] = useState<Question & { local: string[] }>();
+  const [asking, setAsking] = useState<{ title: string; text: string; action: string; local: string[] }>();
   const ask = () => removeAppConfirm(app).then(setAsking, (e: unknown) => setFailed(shownError(e)));
   const navigate = useNavigate();
   // To Home, as its own Remove: the app is gone from there at once and erased behind it, and back there with why if that
@@ -1154,9 +1156,9 @@ function RemoveApp({ app, className }: { app: InstalledApp; className: string })
     <>
       {failed && <p role="alert">{failed}</p>}
       <button className={className} onClick={() => void ask()}>
-        Remove <Name>{app.name}</Name>
+        Remove {app.name}
       </button>
-      {asking && <ConfirmDialog title={asking.title} text={asking.text} names={asking.names} action={asking.action} onClose={() => setAsking(undefined)} onConfirm={remove} />}
+      {asking && <ConfirmDialog title={asking.title} text={asking.text} action={asking.action} onClose={() => setAsking(undefined)} onConfirm={remove} />}
     </>
   );
 }
@@ -1226,11 +1228,11 @@ function TooOld({ app, actor, detail, floor, onUpdated }: { app: InstalledApp; a
   };
   return (
     <div className={appMessage} role="status" data-too-old>
-      <h2><Marked names={[app.name]}>{title}</Marked></h2>
+      <h2>{title}</h2>
       <p>{floor ? "" : "Alto won't run it. "}Update it to keep using it.</p>
       {failed && <p role="alert">{failed}</p>}
       <button disabled={state !== "update"} aria-busy={state !== "update"} onClick={() => void update()}>
-        <Marked names={[app.name]}>{state === "checking" ? "Checking for updates…" : state === "updating" ? `Updating ${app.name}…` : "Update"}</Marked>
+        {state === "checking" ? "Checking for updates…" : state === "updating" ? `Updating ${app.name}…` : "Update"}
       </button>
       <ForkButton app={app} />
     </div>
@@ -1268,8 +1270,8 @@ function FileShut({ problem, app, account, onSignIn, onSwitch, onNew }: { proble
         : [`This ${app} file isn't here`, "It was deleted, or the link is incomplete. Ask the person who sent it to send it again. If the file is yours, look in Trash."];
   return (
     <div className={appMessage} role="status" data-access={problem}>
-      <h2><Marked names={[app]}>{title}</Marked></h2>
-      <p><Marked names={[whoIs(account)]}>{text}</Marked></p>
+      <h2>{title}</h2>
+      <p>{text}</p>
       {act && <Button onClick={act}>{action}</Button>}
       {problem === "guest-gone" && (
         <button type="button" className={ghostButton} onClick={onSignIn}>

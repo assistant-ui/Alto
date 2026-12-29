@@ -70,9 +70,13 @@ export async function loadFileTree(hosts = liveWorkerHosts(), keys?: readonly st
 /** What the hosts have said within a moment, `wait`. `parts`: with the files of the cloud's apps that are in, while others are asked. */
 export async function listedSoFar(parts = true, wait = SO_FAR_MS): Promise<{ listed: ReturnType<typeof together> } & Missing> {
   const apps = await listApps();
-  const { cloud, hosts, ...asked } = currentRound(apps);
+  const { cloud, hosts, ended, first, whole } = currentRound(apps);
   const all = [cloud, ...hosts];
-  if (asked.ended === undefined) await Promise.race([Promise.allSettled(all.map((p) => p.answer)), new Promise((done) => setTimeout(done, wait))]);
+  if (ended === undefined && wait > 0) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise<void>((done) => (timer = setTimeout(done, wait)));
+    await Promise.race(parts && first ? [whole, first, limit] : [whole, limit]).finally(() => clearTimeout(timer));
+  }
   const now = cloud.value ?? (parts ? cloud.now() : undefined);
   return { listed: together(apps, now, hosts.flatMap((h) => h.value ?? [])), ...missingOf(apps, all, now) };
 }

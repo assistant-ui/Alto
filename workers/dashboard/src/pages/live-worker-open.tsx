@@ -3,15 +3,11 @@ import { SkeletonWait } from "../components/skeleton-reveal";
 import { useLocation, useNavigate } from "react-router";
 import { listApps } from "../apps/records/store";
 import { openedHere } from "../apps/install/opened";
-import { CloudError } from "../platform/cloud/request";
-import { cloudFile } from "../files/listing/cloud-tree";
-import { loadAccount } from "../account/session";
 import { signIn } from "../account/sign-in/sign-in";
 import { liveFileForLiveWorker } from "../files/opening/open-file";
 import { listLiveFiles } from "../files/livefile/records";
-import type { HostFile } from "../runtime/live-workers/hosts";
-import { CLOUD, parseLiveWorkerId } from "../lib/live-workers/model";
-import { addHost, hostClient, loadHosts } from "../runtime/live-workers/saved-hosts";
+import { fileAtHost } from "../files/opening/host-file";
+import { addHost } from "../runtime/live-workers/saved-hosts";
 import { pageWait, shareOpen } from "../components/looks";
 import { useCloudSignIn } from "../account/identity/host-accounts";
 import { hostInSentence } from "../files/location";
@@ -40,7 +36,6 @@ export function LiveWorkerOpen({ id, page }: { id: string; page?: string }) {
   const [state, setState] = useState<State>({ kind: "opening" });
   // Try again after the host or the cloud couldn't be reached.
   const [attempt, setAttempt] = useState(0);
-  const ref = parseLiveWorkerId(id)!;
   const here = `/apps/${id}${page ?? ""}${search}${hash}`;
 
   useEffect(() => {
@@ -50,30 +45,16 @@ export function LiveWorkerOpen({ id, page }: { id: string; page?: string }) {
       // Opened here before: its live file.
       const had = (await listLiveFiles()).find((g) => g.actor === id && !g.actors);
       if (had) return go(had.id);
-      // Only the host's answer says a file isn't there: a lookup that failed (a network error, an outage) is tried again.
-      let file: HostFile | undefined;
-      if (ref.host === CLOUD) {
-        const account = await loadAccount(attempt > 0);
-        if (account.status === "unavailable") return account.unreachable ? { kind: "unreachable", host: CLOUD } : { kind: "error", message: "The Alto cloud is not available here." };
-        if (account.status !== "signed-in") return { kind: "sign-in" };
-        try {
-          file = await cloudFile(account.user.id, id);
-        } catch (e) {
-          if (e instanceof CloudError && e.code === "signed-out") return { kind: "sign-in" };
-          return { kind: "unreachable", host: CLOUD };
-        }
-      } else {
-        const saved = (await loadHosts()).hosts.find((h) => h.id === ref.host);
-        if (!saved) return { kind: "add-host", host: ref.host };
-        try {
-          file = (await hostClient(saved).files()).find((f) => f.id === id);
-        } catch (e) {
-          const status = (e as { status?: number }).status;
-          if (status === 401 || status === 403) return { kind: "error", host: ref.host, message: `${ref.host} no longer takes this device's sign-in.` };
-          return { kind: "unreachable", host: ref.host };
-        }
+      const at = await fileAtHost(id, attempt > 0);
+      if ("no" in at) {
+        if (at.no === "sign-in") return { kind: "sign-in" };
+        if (at.no === "add-host") return { kind: "add-host", host: at.host };
+        if (at.no === "unreachable") return { kind: "unreachable", host: at.host };
+        if (at.no === "unavailable") return { kind: "error", message: "The Alto cloud is not available here." };
+        if (at.no === "refused") return { kind: "error", host: at.host, message: `${at.host} no longer takes this device's sign-in.` };
+        return { kind: "error", message: `Nothing at this link on ${hostInSentence(at.host)}, or it isn't yours.` };
       }
-      if (!file) return { kind: "error", message: `Nothing at this link on ${hostInSentence(ref.host)}, or it isn't yours.` };
+      const { file } = at;
       const here = (await listApps()).find((a) => a.bundleId === file.app.did);
       if (here) await openedHere(here.id, "link");
       const app = here ?? (await installRef(file.app, "link"));

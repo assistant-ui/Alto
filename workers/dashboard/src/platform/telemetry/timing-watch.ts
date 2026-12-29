@@ -171,7 +171,7 @@ const MAX_INPUT_MS = 30_000;
 const EVERY_MS = 5 * 60_000;
 
 /** Starts the watching; `send` gets what was counted, when the page hides (then at once) and every few minutes while the browser is idle. */
-export function watchTimings(spots: { wasAway: typeof away; largestPaint: () => { ms: number; route: string } | undefined }, send: (requests: Timing[][]) => void): void {
+export function watchTimings(spots: { wasAway: typeof away; largestPaint: () => { ms: number; route: string; target?: string } | undefined }, send: (requests: Timing[][]) => void): void {
   // A browser that runs a test isn't anybody's.
   if (navigator.webdriver) return;
   away = spots.wasAway;
@@ -286,11 +286,14 @@ export function watchTimings(spots: { wasAway: typeof away; largestPaint: () => 
     loaded = true;
     const nav = performance.getEntriesByType("navigation")[0] as (PerformanceNavigationTiming & { activationStart?: number }) | undefined;
     const from = nav?.activationStart ?? 0;
+    const largest = spots.largestPaint();
+    const welcome = landed === "/" && performance.getEntriesByName("alto:welcome", "mark").length > 0;
+    const part = largest?.target === "img[data-slot=welcome-poster]" ? "welcome-poster" : "welcome";
     const add = (what: What, ms: number | undefined, path: string, start = from) => {
-      if (ms !== undefined && ms > 0 && ms < 60_000 && !away(0, ms)) rows.add(what, placeOf(path), undefined, Math.max(0, ms - start));
+      if (ms !== undefined && ms > 0 && ms < 60_000 && !away(0, ms)) rows.add(what, placeOf(path), welcome && path === "/" ? part : undefined, Math.max(0, ms - start));
     };
     const paint = performance.getEntriesByName("first-contentful-paint")[0]?.startTime;
-    const largest = spots.largestPaint();
+    if (landed === "/") add("home-handoff", performance.getEntriesByName("alto:home-handoff", "mark")[0]?.startTime, landed);
     add("first-byte", nav?.responseStart, landed);
     add("first-paint", paint, landed);
     if (largest) add("largest-paint", largest.ms, largest.route);

@@ -45,6 +45,7 @@ import { failed, say } from "../../lib/say";
 import { useNewTabLinks } from "./new-tab-links";
 import { NEW_TAB_ID } from "./tab-ids";
 import { closeTab, setTabInfo } from "./tabs";
+import { Loads } from "../../components/skeleton-reveal";
 import { useFiles } from "../../files/listing/use-files";
 import { useKept } from "../../platform/storage/use-kept";
 import { become } from "../../apps/start/become";
@@ -136,6 +137,9 @@ export function NewTabPane({ active, side }: { active: boolean; side?: boolean }
     const recents = files.flatMap((file) => (!file.at || file.home || (file.liveFile && isAppItself(file.app, file.liveFile, here)) || pins.includes(file.key) ? [] : [{ file, used: Math.max(file.at, file.updated ?? 0) }]));
     return { pinned, recents: recents.sort((a, b) => b.used - a.used).slice(0, RECENTS) };
   }, [files, folders, apps, pins]);
+
+  // Something pinned may still come: with what is kept here, and what was opened here, nothing else does.
+  const coming = !tree || !listed || (!(tree instanceof Error) && pinned.length < pins.length && [...tree.states.values()].includes("loading"));
 
   /**
    * This tab becomes what was picked, where it is. A file or an app takes its tab and the URL; a page of the
@@ -285,6 +289,7 @@ export function NewTabPane({ active, side }: { active: boolean; side?: boolean }
     // on the page scrolls under. Beside another tab it is over a wallpaper of its own.
     <div className={`${appPane} page-pane [&:not(.side)]:bg-transparent ${active ? " active [.app-host.active_&.app-pane]:visible" : ""}${side ? " side" : ""}`} data-app-id={NEW_TAB_ID} inert={!active}>
       {side && <Wallpaper still={!active} />}
+      {coming && <Loads />}
       <div className="absolute inset-0 overflow-y-auto [overscroll-behavior:contain] pt-[var(--header-h)] [scroll-padding-block:calc(var(--header-h)_+_8px)_16px]">
       <div className="w-full max-w-160 my-0 mx-auto pt-[min(14vh,120px)] px-4 pb-[calc(var(--corner-room)_+_var(--safe-bottom))] flex flex-col gap-8" role="region" aria-label="New tab">
         <div className="flex flex-col items-center gap-6">

@@ -66,7 +66,6 @@ import { filesUnread } from "./listing/unread";
 import { cloudPeople, peopleComing } from "./listing/cloud-tree";
 import { ownCloudFolders } from "./listing/own-cloud";
 import { driveChange, dropCloudTreeCache } from "./listing/cloud-cache";
-import { type Question } from "../components/file-name";
 
 /**
  * The first build of Browse that lists again while a host is still being asked. An older one shows the first answer as
@@ -374,7 +373,7 @@ async function keepFavorites(): Promise<void> {
 /** What Browse's Leave opens, before the file's key. `drop: "leave"` on a file in alto.files.all() says it can be left. */
 export const LEAVE = "leave:";
 /** Alto's own question before something goes, naming the app that asks (delete-question.ts). */
-type Ask = (question: Pick<DeletePrompt, keyof Question>) => Promise<boolean>;
+type Ask = (question: Pick<DeletePrompt, "title" | "text" | "action">) => Promise<boolean>;
 /** Leaves someone else's file, once the person says yes here: it is off their lists everywhere, and stays with its owner. */
 export async function leave(key: string, ask: Ask, erase: Eraser): Promise<void> {
   dropCloudTreeCache();

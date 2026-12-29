@@ -91,7 +91,9 @@ export interface HandOverLook {
 
 export const no = (error: string, message: string, status = 409): No => ({ error, message, status });
 export const HOLDS_KEYS = "This file can't be handed over: it may hold its owner's sign-in or keys.";
+/** For who is asked, whose Home then drops the ask; the owner's late "back" gets NOT_ASKED. */
 export const NO_ASK = no("no-ask", "Nobody is asking you to take this file over any more.", 404);
+export const NOT_ASKED = no("not-asked", "They aren't being asked any more.", 404);
 export const STILL = no("busy", "Something is still being done in this file. Try again in a moment.", 503);
 const OFF = "Files can't be handed over yet.";
 
@@ -152,7 +154,7 @@ export async function handOverRoute(request: Request, path: string, user: string
   const id = b!.id;
   if (typeof id !== "string" || !id || (op !== "back" && op !== "decline" && op !== "accept")) return fail("bad-request", "Send { op, app, file, id }.", 400);
   const r: { ok: true } | No = op === "accept" ? await runner.platformHandOverAccept(user, id, b!.keepOpen === true) : await runner.platformHandOverEnd(user, id, op);
-  // Who was asked, and it is over at the file: gone from their Home too. (A "back" is the owner's, and says nothing of what this person is asked.)
-  if (op !== "back" && "error" in r && r.error === "no-ask") await exports.Inbox.getByName(user).dropHandOver(kept, b!.file as string, id);
+  // Who was asked, and it is over at the file: gone from their Home too.
+  if ("error" in r && r.error === "no-ask") await exports.Inbox.getByName(user).dropHandOver(kept, b!.file as string, id);
   return answer(r);
 }

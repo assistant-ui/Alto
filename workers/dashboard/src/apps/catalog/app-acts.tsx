@@ -20,7 +20,6 @@ import { openHomeFile } from "../../files/opening/open-file";
 import { removeAppsConfirm } from "../../files/livefile/remove";
 import { removeSaid } from "../../lib/remove-app";
 import { ConfirmDialog } from "../../components/home-sheets";
-import { type Question } from "../../components/file-name";
 
 const AppInfo = lazy(() => import("../../components/app-info").then((m) => ({ default: m.AppInfo })));
 
@@ -44,7 +43,7 @@ export function useAppActs(apps: readonly AppSummary[], acts: Acts): { items: (a
   const [infoOf, setInfo] = useState<string>();
   const info = apps.find((a) => a.id === infoOf);
   const fork = (app: AppSummary) => void add.fork(app).catch(acts.fail);
-  const [ask, setAsk] = useState<Question & { run: () => void }>();
+  const [ask, setAsk] = useState<{ title: string; text: string; action: string; run: () => void }>();
   const remove = async (app: AppSummary) => {
     const { local, ...words } = await removeAppsConfirm([app]);
     setAsk({ ...words, run: () => void removeSaid([{ id: app.id, local: local[0]!, install: app.install }]) });
@@ -74,7 +73,7 @@ export function useAppActs(apps: readonly AppSummary[], acts: Acts): { items: (a
     info: (
       <>
         {info && <Info app={info} acts={acts} onClose={() => setInfo(undefined)} onFork={forkRefusal(info) ? undefined : () => fork(info)} />}
-        {ask && <ConfirmDialog title={ask.title} text={ask.text} names={ask.names} action={ask.action} onClose={() => setAsk(undefined)} onConfirm={() => (ask.run(), setAsk(undefined))} />}
+        {ask && <ConfirmDialog title={ask.title} text={ask.text} action={ask.action} onClose={() => setAsk(undefined)} onConfirm={() => (ask.run(), setAsk(undefined))} />}
       </>
     ),
   };

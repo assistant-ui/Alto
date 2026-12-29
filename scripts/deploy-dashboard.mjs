@@ -10,9 +10,8 @@
 // The site serves the release under the package's name before the Alto rename too, appos-cli.*: installed CLIs from
 // before 0.1.5 take only that one (workers/dashboard/worker.ts sends them there), newer ones alto-cli.*.
 //   node scripts/deploy-dashboard.mjs promote <dir>   puts the versions upload wrote in <dir> live: with
-//                                                       CLOUDFLARE_API_TOKEN, two API calls (the deployment and the
-//                                                       non-versioned settings, as wrangler versions deploy does), in
-//                                                       ~0.5 s where wrangler's takes ~2 s; else wrangler's
+//                                                       CLOUDFLARE_API_TOKEN over Cloudflare's API (deploy/promote.mjs,
+//                                                       as scripts/deploy.mjs does it itself); else wrangler's
 // The deploy (scripts/deploy.mjs) builds while the CLI packs, uploads with --cli while cloud and sandbox deploy, and promotes once
 // both have, since the dashboard calls them. A version upload doesn't apply workers_dev or routes: a change to those
 // goes out with a plain deploy, which carries the live site's CLI release over (the build has none: only the deploy
@@ -23,7 +22,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { promote, uploadedVersion } from "./deploy/promote.mjs";
+import { DASHBOARD_CONFIGS as CONFIGS, promoteDashboard, uploadedVersion, versionFile as versionFileIn } from "./deploy/promote.mjs";
 import { readJsonc } from "./deploy/jsonc.mjs";
 import { newestBuild } from "./release/app-store.mjs";
 import { builtFiles, builtFilesBucket, keepBuiltFiles } from "./built-files.mjs";
@@ -39,11 +38,9 @@ if (!["deploy", "upload", "promote"].includes(mode) || (mode !== "deploy" && !di
 const CLI_FILES = ["alto-cli.tgz", "alto-cli.json", "appos-cli.tgz", "appos-cli.json"];
 /** The live site, whose CLI release a plain deploy keeps. */
 const LIVE = "https://alto-os.com";
-/** The two Workers, the same build: appos (workers.dev) and alto (alto-os.com). */
-const CONFIGS = ["workers/dashboard/wrangler.jsonc", "workers/dashboard/wrangler.alto.jsonc"];
 const DIST = "workers/dashboard/dist";
 /** Where `wrangler versions upload` writes each Worker's version id, by its Worker name. */
-const versionFile = (config) => join(resolve(dirArg), `${readJsonc(readFileSync(config, "utf8"), config).name}.version.json`);
+const versionFile = (config) => versionFileIn(dirArg, config);
 const sha = process.env.ALTO_DEPLOY_SHA;
 const message = sha ? ["--message", sha] : [];
 // The version's tag is its commit's time (ALTO_DEPLOY_TIME, from scripts/deploy.mjs), which deploy.mjs reads back to
@@ -73,7 +70,7 @@ async function wranglerEach(args, env = () => ({})) {
 checkConfigsMatch();
 if (mode === "promote") {
   const token = process.env.CLOUDFLARE_API_TOKEN;
-  if (token) await Promise.all(CONFIGS.map((config) => promote(config, uploadedVersion(versionFile(config)), { token })));
+  if (token) await promoteDashboard(dirArg, { token });
   else for (const config of CONFIGS) run("wrangler", ["versions", "deploy", `${uploadedVersion(versionFile(config))}@100`, "-y", ...message, "-c", config, "--env="]);
 } else {
   // An upload puts nothing live, so it goes on meanwhile, and fails with it: what it uploaded is never promoted.

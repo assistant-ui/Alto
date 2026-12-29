@@ -6,7 +6,6 @@ import { listApps } from "../apps/records/store";
 import { fileName, shownName } from "../lib/shown-name";
 import { ConsentCard, consentActions, consentFacts, consentNote, consentPath, consentSecondary, consentWarning } from "../components/consent-card";
 import { useCloudSignIn } from "../account/identity/host-accounts";
-import { Name, Marked } from "../components/file-name";
 
 // Alto's consent page for agents: /oauth/authorize, where an MCP client, a CLI or git sends the
 // person to let it act as them in one file. The cloud checks the request (POST /api/cloud/oauth/request) and keeps
@@ -181,16 +180,16 @@ export function Authorize({ device = false }: { device?: boolean }) {
     const me = req.user.handle ? `@${req.user.handle}` : (req.user.name ?? "you");
     body = (
       <>
-        <h1>Allow {who === "An agent" ? "this agent" : <Name>{who}</Name>}?</h1>
+        <h1>Allow {who === "An agent" ? "this agent" : who}?</h1>
         <p className="consent-lede m-0 wrap-anywhere">
           {req.session ? (
             <>
-              <Name>{who}</Name> wants to connect to your agent session <strong><Name>{file}</Name></strong>: {req.file.agentsOpen ? "list and open any of your files in it, up to your own access to each, and use their tools and events." : "use the tools and receive the events of the files you open in it."}
+              {who} wants to connect to your agent session <strong>{file}</strong>: {req.file.agentsOpen ? "list and open any of your files in it, up to your own access to each, and use their tools and events." : "use the tools and receive the events of the files you open in it."}
             </>
           ) : (
             <>
-              <Name>{who}</Name> wants to act as you in <strong><Name>{file}</Name></strong>
-              <Marked names={[appName]}>{appName ? ` (${appName})` : ""}</Marked>: {WHAT[req.via]}.
+              {who} wants to act as you in <strong>{file}</strong>
+              {appName ? ` (${appName})` : ""}: {WHAT[req.via]}.
             </>
           )}
         </p>

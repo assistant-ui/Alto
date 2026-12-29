@@ -16,20 +16,20 @@ import own from "../../../own-apps.json" with { type: "json" };
 
 /**
  * What is timed. A load, from its navigation: `first-byte`, `first-paint` and `largest-paint` (the web vitals' rules).
- * Home also counts the final request to its first byte, and that byte to each paint, paired on the same navigation.
+ * Home also counts the final request to its first byte, that byte to each paint, and when the shell takes over from the first picture.
  * `press` and `key`: from the input to the paint after it. `scroll`: the longest slow frame (50 ms or more; else 0) while
  * the person scrolled once, where the browser tells of them (Chromium). Opens end at the paint after what was opened shows: `open`,
  * from the press to an app's page that had to load; `switch`, to one that was ready; `page`, to a page of the shell's own
  * (its lists may still load); `open-load`, from the navigation that landed on an app. `left`: an open the person left
  * before it showed, for as long as they waited; one left while its file was still looked up isn't known here.
  */
-export const WHATS = ["first-byte", "first-paint", "largest-paint", "request-byte", "byte-paint", "byte-largest", "press", "key", "scroll", "open", "switch", "page", "open-load", "left"] as const;
+export const WHATS = ["first-byte", "first-paint", "largest-paint", "request-byte", "byte-paint", "byte-largest", "home-handoff", "press", "key", "scroll", "open", "switch", "page", "open-load", "left"] as const;
 export type What = (typeof WHATS)[number];
 
 /** The shell's pages, by what the person sees; `link`: an address still being looked up; `app`: an app that isn't first-party. */
 export const PAGES = ["home", "new-tab", "start-page", "agents", "library", "apps", "trash", "whats-new", "explore", "docs", "chat", "dev", "settings", "consent", "link", "app"] as const;
-/** The part of the shell a press, key or scroll was in; `page`: none of the others. */
-export const PARTS = ["header", "menu", "dialog", "assistant", "sidebar", "page"] as const;
+/** The part of the shell an input was in, or Welcome on a Home load, with its poster when that was the largest paint. */
+export const PARTS = ["header", "menu", "dialog", "assistant", "sidebar", "page", "welcome", "welcome-poster"] as const;
 export type Part = (typeof PARTS)[number];
 
 /** One of PAGES, or `app:<folder>` for an app of ours, by the DID only we can give one. */
@@ -74,7 +74,7 @@ export const GUEST_TIMINGS = "/api/guest-timings";
 export const MAX_TIMINGS_BYTES = 8 * 1024;
 const MAX_ROWS = 100;
 /** The most of each that one page has in the few minutes a request tells of: more is nobody's page. A load is one. */
-const MOST: Record<What, number> = { "first-byte": 1, "first-paint": 1, "largest-paint": 1, "request-byte": 1, "byte-paint": 1, "byte-largest": 1, press: 1500, key: 5000, scroll: 1000, open: 300, switch: 300, page: 300, "open-load": 1, left: 300 };
+const MOST: Record<What, number> = { "first-byte": 1, "first-paint": 1, "largest-paint": 1, "request-byte": 1, "byte-paint": 1, "byte-largest": 1, "home-handoff": 1, press: 1500, key: 5000, scroll: 1000, open: 300, switch: 300, page: 300, "open-load": 1, left: 300 };
 /** And the most time a row's add up to: a page's few minutes, ten times over, as many keys can wait on one slow moment. */
 const MOST_MS = 50 * 60_000;
 /** A step's shortest time. */

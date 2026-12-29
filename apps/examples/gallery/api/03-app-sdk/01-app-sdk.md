@@ -25,7 +25,7 @@ The `default` export is the same `alto` object. Run page code in a browser. For 
 | `await alto.ready()` | `{ version, build?, previousVersion?, upgrade? }`. The last two appear when the previous local version label differs. `upgrade` contains `from` and `to`. |
 | `alto.version`, `alto.build`, `alto.previousVersion` | Synchronous reads after `ready()`. Each can be `undefined`. A previous label may include a build in parentheses. |
 | `await alto.onSite()` | `true` in a website’s embed. `false` also covers an ordinary browser tab, so check for errors from shell calls. |
-| `await alto.markSpace()` | CSS pixels to reserve at the leading edge of your header for the shell’s mark. Usually zero. |
+| `await alto.markSpace()` | CSS pixels to reserve at the leading edge of your header for the shell’s mark. Usually zero. The kit’s bar and `Panels` reserve it themselves. |
 | `alto.delayShow()` | A release function. Call before first paint for a short visual setup, then release in `finally`. Alto can show the frame after a few seconds anyway. |
 
 `ready()` reads the shell context. It doesn’t wait for a live file to connect. Render a useful loading state for your data.

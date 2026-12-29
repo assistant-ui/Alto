@@ -84,7 +84,13 @@
 //                                 app → { files: [{ ...entry, app: { did,
 //                                 name?, src } }] }: src is the app's .wbn or
 //                                 update feed, so a shell without the app can
-//                                 show the file and get the app
+//                                 show the file and get the app.
+//                                 Not GET /actors for every app at once: a host
+//                                 may name an app that moved by its new DID here
+//                                 while /actors still answers the old one, and
+//                                 may leave out files whose app it can't give
+//                                 (no src). So an app this names no file of may
+//                                 still have some: only GET /actors says it has none.
 //
 // Ids on this wire have no host part ("Board-<key>"); this client adds the
 // host's name for the app ("home.example.com-Board-<key>") and takes it off.
@@ -113,8 +119,8 @@
 // The host token stays in the shell. App frames never see it.
 //
 // Pure: no DOM, no IndexedDB. The shell's wiring is saved-hosts.ts.
-import { CLOUD, HOST_RE, SIGN_IN_ENDED, liveWorkerId, hostLiveWorkerId, parseHostLiveWorkerId, type LiveWorkerRef } from "../../lib/live-workers/model";
-import type { LiveWorkerEntry, LiveWorkerHost, LiveWorkerHostRequest, HostFile, HostedApp } from "./hosts";
+import { CLOUD, HOST_RE, SIGN_IN_ENDED, isRole, liveWorkerId, hostLiveWorkerId, parseHostLiveWorkerId, type LiveWorkerRef } from "../../lib/live-workers/model";
+import type { LiveWorkerEntry, LiveWorkerHost, LiveWorkerHostRequest, HostFile, HostListing, HostedApp } from "./hosts";
 import { bundleHash } from "../../../../../packages/app-bundle/src/swbn/verify";
 import type { ErrorReport } from "../../platform/telemetry/error-reports";
 import { ROLE_CAP_HEADER, isPlatformHeader } from "../../../../../packages/protocol/src/cloud-headers";
@@ -585,16 +591,33 @@ export class LiveWorkerHostClient implements LiveWorkerHost {
   }
 
   async files(signal?: AbortSignal): Promise<HostFile[]> {
-    const out: HostFile[] = [];
+    return (await this.fileListing(signal)).files;
+  }
+
+  async fileListing(signal?: AbortSignal): Promise<HostListing> {
+    const files: HostFile[] = [];
+    const byApp = new Map<string, LiveWorkerEntry[] | null>();
+    let complete = true;
     for (const e of (await this.#listing<{ files: HostFile[] }>(undefined, "/files", signal)).files) {
-      const id = this.#whole(e.id);
-      const src = webUrl(e.app?.src, this.#origin);
-      const bundle = webUrl(e.app?.bundle, this.#origin);
-      if (id && src && typeof e.app.did === "string") {
-        out.push({ ...e, id, app: { did: e.app.did, src, ...(bundle && { bundle }), ...(typeof e.app.name === "string" && { name: e.app.name }) } });
+      const did = e.app?.did;
+      if (typeof did !== "string" || !did) {
+        complete = false;
+        continue;
       }
+      const id = this.#whole(e.id);
+      if (!id || !isRole(e.role) || typeof e.name !== "string") {
+        byApp.set(did, null);
+      } else {
+        const { app: _, ...entry } = e;
+        const group = byApp.get(did);
+        if (group) group.push({ ...entry, id });
+        else if (group === undefined) byApp.set(did, [{ ...entry, id }]);
+      }
+      const src = webUrl(e.app.src, this.#origin);
+      const bundle = webUrl(e.app.bundle, this.#origin);
+      if (id && src) files.push({ ...e, id, app: { did, src, ...(bundle && { bundle }), ...(typeof e.app.name === "string" && { name: e.app.name }) } });
     }
-    return out;
+    return { files, byApp: complete ? byApp : undefined };
   }
 
   /**

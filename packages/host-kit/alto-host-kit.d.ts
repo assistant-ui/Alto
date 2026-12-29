@@ -1014,6 +1014,7 @@ export interface OpenFile {
   url?: string;
   readOnly?: true;
   off?: string[];
+  selected?: string[];
   alias: string;
   app: string;
   lw: string;
@@ -1041,6 +1042,8 @@ export interface FileToOpen {
 }
 /** Where a session runs: its storage, alarm, log, its owner's connections and, where it has them, Alto files. */
 export interface SessionPlace {
+  /** Kit 68. Set this only when the host forwards access on open and on PATCH. */
+  toolAccess?: true;
   kv: Kv;
   sql: SessionSql;
   alarm: { get(): Promise<number | null>; set(at: number): Promise<void> };
@@ -1082,8 +1085,13 @@ export interface CallRow {
 }
 type SessionRefusal = { error: string; message: string; status: number };
 type TokenAnswer = { user: string; role: Role; via: "mcp" | "cli" | "git"; resource: string; refresh: string } | { error: string; description: string };
-/** What SessionCore.setSwitches takes, unchecked: off never without was. */
-export type SwitchesInput = { readOnly?: unknown; refresh?: unknown } & ({ off: unknown; was: unknown } | { off?: undefined; was?: undefined });
+/** Kit 68. A list permits only the selected names. An empty list grants no tools. */
+export type ToolAccess = "all" | "readOnly" | string[];
+/** The unchecked body of a change to the switches on a file or connection. */
+export type SwitchesInput = { refresh?: unknown } & (
+  | { access: unknown; was: unknown; readOnly?: never; off?: never }
+  | ({ access?: never; readOnly?: unknown } & ({ off: unknown; was: unknown } | { off?: never; was?: never }))
+);
 /** One agent session, as Alto Cloud runs it: its methods are the Durable Object's, its MCP server is serve(). */
 export declare class SessionCore {
   constructor(place: SessionPlace);
@@ -1096,6 +1104,8 @@ export declare class SessionCore {
     url: string;
     ended?: number;
     agentsOpen: boolean;
+    /** Kit 68. The host supports choosing tools when opening a file or connection. */
+    toolAccess?: true;
     logCount: number;
     files: {
       alias: string;
@@ -1115,6 +1125,7 @@ export declare class SessionCore {
       readOnly: boolean;
       viewing?: true;
       off: string[];
+      selected?: string[];
       tools: string[];
       readOnlyTools: string[];
       events: string[];
@@ -1122,15 +1133,15 @@ export declare class SessionCore {
     agents: { id: string; name: string; kind: "cimd" | "dcr" | "appos"; device?: string; at: number; used: number | undefined; connected: boolean }[];
   } | null;
   /** handle: the person's, whom session.file.opened names as who opened it. Kit 53: `with`: a file of its app open here, by its id, which lists it: it closes with that one. Kit 52: `suggested`: nobody asked for this alias (aliasFrom made it), so the first free one of it opens: <alias>, <alias>-2, … */
-  openFile(user: string, input: FileToOpen & { suggested?: boolean; with?: string }, handle?: string): Promise<{ file: OpenFile } | SessionRefusal>;
-  openConnection(user: string, input: { alias?: string; connection: string }): Promise<{ file: OpenFile } | SessionRefusal>;
+  openFile(user: string, input: FileToOpen & { suggested?: boolean; with?: string; access?: ToolAccess }, handle?: string): Promise<{ file: OpenFile } | SessionRefusal>;
+  openConnection(user: string, input: { alias?: string; connection: string; access?: ToolAccess }): Promise<{ file: OpenFile } | SessionRefusal>;
   /** With it go the files opened with it. Kit 55: `unlessLimited`: "limited", and nothing closed, when any of them has switches set. */
   closeFile(user: string, alias: string): boolean;
   closeFile(user: string, alias: string, unlessLimited: boolean): boolean | "limited";
   /**
-   * refresh: its tools are read again first; a refusal when they can't be (it keeps the ones it had). off comes with
-   * was, off as the page had it: only the tools that differ change. off without was is refused (409 "old-page"), and
-   * nothing changes.
+   * Kit 68. Send access (ToolAccess) with was ({ at, readOnly, off, selected? } from view). Only names that changed
+   * in a selection change here. A stale mode change is refused (409 "old-page"). A refresh alone keeps the switches.
+   * Older pages can still send readOnly or off with was (the previous off list) outside selected mode.
    */
   setSwitches(user: string, alias: string, input: SwitchesInput): Promise<boolean | SessionRefusal>;
   rename(user: string, name: string): boolean;

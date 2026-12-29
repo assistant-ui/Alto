@@ -2,14 +2,16 @@
 // (host-client.ts, alto_agent_sessions): the person's agent sessions, the files open in each, and the agents connected
 // to each. And their Agentbase hosts (workers/cloud/agents/sessions/agentbase.ts): machines that run an agent for a session, whose
 // log comes back here (readTrace).
-import type { BesideFile } from "../../../../cloud/agents/sessions/protocol";
+import type { BesideFile, ToolAccess } from "../../../../cloud/agents/sessions/protocol";
 import type { SessionPair } from "../../../../cloud/agents/sessions/session-core";
 import { readRefusal } from "../../platform/cloud/refusal";
 import { CLOUD, SIGN_IN_ENDED, parseLiveWorkerId } from "../../lib/live-workers/model";
 import { limited, type Asked } from "../../lib/answer-limit";
 import { hostSessionCall } from "../../runtime/live-workers/saved-hosts";
 import { noteStart, sendCommand, shownNameOf, nameRefused, outcomeOf, refusedOpens, type Sent } from "./agent-commands";
-import { signStart, thisDevice, type ThisDevice } from "../../account/identity/device-key";
+import { HOST_ID } from "../../../../cloud/agents/sessions/protocol";
+import { isConversation } from "../../../../cloud/agents/sessions/hidden";
+import { signHide, signStart, thisDevice, type ThisDevice } from "../../account/identity/device-key";
 import type { AddedDevice } from "../../../../cloud/agents/sessions/agentbase";
 import { appOn, startAsSent, type EndedWhy, type HostStart } from "../../../../cloud/agents/sessions/protocol";
 import { ShellError } from "../../lib/shell-error";
@@ -19,7 +21,8 @@ export interface SessionFile {
   kind?: "connection";
   connection?: string;
   url?: string;
-  /** Its switches: only read-only tools, and tools off. */
+  /** Only the names selected, including none. Absent on older servers and in the other modes. */
+  selected?: string[];
   readOnly: boolean;
   /** Opened to view only: the session relays its reading tools alone, whatever the switches say. */
   viewing?: true;
@@ -80,6 +83,8 @@ export interface AgentSessionView {
   trace?: true;
   /** "Agents can open files": files.open, and files.list's available files. */
   agentsOpen: boolean;
+  /** Older servers would ignore access when opening a file or connection. */
+  toolAccess?: true;
   /** How many calls the session's log keeps. */
   logCount: number;
   /**
@@ -193,7 +198,7 @@ async function ask<T>(where: Where, path: string, init: Init, signal: AbortSigna
 export const channelOf = (s: Pick<AgentSessionView, "channel">): string[] | undefined => (s.channel === undefined ? undefined : Array.isArray(s.channel) ? s.channel : [s.channel]);
 
 /** What is known of a session wherever it is listed: not its agents, its log's count or its files' tools, which are unknown of an unread one. */
-export type SessionBrief = Omit<AgentSessionView, "agents" | "logCount" | "files"> & { files: Omit<SessionFile, "off" | "tools" | "readOnlyTools" | "events">[] };
+export type SessionBrief = Omit<AgentSessionView, "agents" | "logCount" | "files"> & { files: Omit<SessionFile, "off" | "selected" | "tools" | "readOnlyTools" | "events">[] };
 /** A session as listSessions has it, with where it runs. `unread`: the cloud couldn't read it just now, and it is as it was last read. */
 export type PlacedSession = ((AgentSessionView & { unread?: undefined }) | (SessionBrief & { unread: true })) & { where: Where };
 
@@ -216,7 +221,21 @@ export const endSession = async (where: Where, id: string, as?: string) => void 
 /** An ended session out of Trash: it goes on, with what was open in it. Its agents connect again. */
 export const restoreSession = async (id: string) => (await call<{ session: AgentSessionView }>(undefined, `/${id}/restore`, { method: "POST", body: {} })).session;
 /** Deletes a session in Trash for good. `trashed`: since when it was there as the person was asked; refused if it was put back since. */
-export const purgeSession = async (id: string, trashed?: number) => void (await call(undefined, `/${id}${trashed === undefined ? "" : `?deleted=${trashed}`}`, { method: "DELETE" }));
+export const purgeSession = async (id: string, trashed?: number, { pressed }: { pressed?: true } = {}) => {
+  // Its conversation leaves the person's chat app with it: on the computer too, where that takes their word for it. They
+  // sign it only as they press for it themselves (`pressed`). Without that, Alto alone leaves it out.
+  const its = pressed && (await call<{ host?: string; conversation?: string; hides?: boolean }>(undefined, `/${id}/conversation`).catch(() => undefined));
+  const hide = its && its.hides && its.host && HOST_ID.test(its.host) && isConversation(its.conversation) ? await signHide(its.host, its.conversation).catch(() => undefined) : undefined;
+  await call(undefined, `/${id}${trashed === undefined ? "" : `?deleted=${trashed}`}`, { method: "DELETE", ...(hide !== undefined && { body: { hide } }) });
+};
+/**
+ * Takes an ended conversation out of the person's chat app, at their press. "taken": the computer did too. "waits": it hears
+ * of it once it is there. "alto": Alto alone leaves it out. Else why the computer didn't (workers/cloud/agents/sessions/hidden.ts).
+ */
+export async function hideConversation(host: AgentbaseHostView, conversation: string): Promise<string> {
+  const signature = host.hello?.hides ? await signHide(host.id, conversation).catch(() => undefined) : undefined;
+  return (await call<{ there: string }>(undefined, `/hosts/${encodeURIComponent(host.id)}/hide`, { method: "POST", body: { conversation, ...(signature !== undefined && { signature }) } })).there;
+}
 /** The files one of the person's lists beside itself, as it says; none on a host from before it could be asked (it takes the path for a session's). Throws when it can't be read. */
 export const filesBeside = async (where: Where, f: { app: string; lw: string }): Promise<BesideFile[]> => {
   try {
@@ -227,17 +246,21 @@ export const filesBeside = async (where: Where, f: { app: string; lw: string }):
   }
 };
 /** Opens a file in the session: under `alias` when the person gave one, else the session picks one free from its name. */
-export const openInSession = async (where: Where, id: string, file: { app: string; lw: string; name: string; alias?: string; role?: string; with?: string }, as?: string) =>
+export const openInSession = async (where: Where, id: string, file: { app: string; lw: string; name: string; alias?: string; role?: string; with?: string; access?: ToolAccess }, as?: string) =>
   (await call<{ session: AgentSessionView }>(where, `/${id}/files`, { as, method: "POST", body: file })).session;
 /** alto.agents.attach (agent-start.ts): the file open in the session, as it is when it is already, and its agent hearing it. */
 export const attachInSession = async (id: string, file: { app: string; lw: string; name?: string; role: "editor" }) =>
   (await call<{ session: AgentSessionView }>(undefined, `/${id}/files`, { method: "POST", body: { ...file, hear: true } })).session;
 /** Closes a file on its own server alone: session-pair.ts's closeFile is the whole close, and the only caller. */
 export const closeInSession = async (where: Where, id: string, alias: string, as?: string) => (await call<{ session: AgentSessionView }>(where, `/${id}/files/${encodeURIComponent(alias)}`, { as, method: "DELETE", asked: "closing" })).session;
-export const openConnection = async (where: Where, id: string, connection: string, alias?: string) =>
-  (await call<{ session: AgentSessionView }>(where, `/${id}/connections`, { method: "POST", body: { connection, ...(alias ? { alias } : {}) } })).session;
-/** What a page changes of an open file's switches: `off` with `was`, `off` as the page had it, so two pages don't undo each other. */
-export type Switches = { readOnly?: boolean; refresh?: true } & ({ off: string[]; was: string[] } | { off?: undefined; was?: undefined });
+export const openConnection = async (where: Where, id: string, connection: string, alias?: string, access?: ToolAccess) =>
+  (await call<{ session: AgentSessionView }>(where, `/${id}/connections`, { method: "POST", body: { connection, access, ...(alias ? { alias } : {}) } })).session;
+/** Access comes with what the page saw, so two pages don't undo each other's choices. */
+export type Switches =
+  | { refresh: true }
+  | { access: ToolAccess; was: Pick<SessionFile, "at" | "readOnly" | "off" | "selected"> }
+  | { readOnly: boolean }
+  | { off: string[]; was: string[] };
 export const setSwitches = async (where: Where, id: string, alias: string, switches: Switches, as?: string) =>
   (await call<{ session: AgentSessionView }>(where, `/${id}/files/${encodeURIComponent(alias)}`, { as, method: "PATCH", body: switches })).session;
 /**
@@ -292,7 +315,7 @@ export interface AgentbaseHostView {
   platform: string;
   online: boolean;
   lastSeen?: number;
-  hello?: { version?: string; platform?: string; providers?: { kind: string; installed: boolean; version?: string }[]; folders?: string[]; confirms?: true; asks?: "terminal" | "agentbase"; devices?: string[]; added?: AddedDevice[]; approvers?: string[]; asksNew?: true; signs?: true; choices?: true; ids?: true; runs?: string[] };
+  hello?: { version?: string; platform?: string; providers?: { kind: string; installed: boolean; version?: string }[]; folders?: string[]; confirms?: true; asks?: "terminal" | "agentbase"; devices?: string[]; added?: AddedDevice[]; approvers?: string[]; asksNew?: true; signs?: true; choices?: true; ids?: true; /** It takes an ended conversation out of what a chat app reads (hidden.ts). */ hides?: true; runs?: string[] };
   sessions: HostSessionView[];
   at: number;
 }

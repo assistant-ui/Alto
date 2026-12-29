@@ -115,6 +115,8 @@ export function standInKeys(did: string): string[] {
 /** Whether the app with this DID, or another it has had, is the one of SLOTS `key` names. */
 const isSlot = (key: string, did: string | undefined): boolean => did !== undefined && firstPartyDids(SLOTS[key]!).includes(did);
 export const isBrowseApp = (did: string | undefined): boolean => isSlot("browse", did);
+/** Whether an app's name is one of Alto's own places, a word like any other that is translated with the page: Library, wherever its app is named (components/file-name.tsx `ours`). */
+export const isOurPlace = (did: string | undefined): boolean => isBrowseApp(did);
 /**
  * Whether the app with this DID may list every file (alto.files.all) and open one in its app: Files and Browse. It holds
  * none of them, so removing it touches none, which its removal says.

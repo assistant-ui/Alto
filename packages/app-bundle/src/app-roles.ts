@@ -42,6 +42,11 @@ export const ROLES = {
 /** Alto's own assistant, Chat, by its DID: it serves the role while no app holds it (public-apps.ts CHAT_ENTRY). */
 export const OWN_ASSISTANT = "did:web:alto-os.com:apps:chat";
 
+/** An app of Alto's own, by its DID. Mint's are under the same host, and none of them. */
+const ALTO_APP = /^did:web:(alto-os\.com|appos\.assistant-ui\.workers\.dev):apps:[a-z0-9-]+$/;
+/** Whether `did` is one: only in these does the person's assistant work in files so far (workers/cloud/agents/assistant-files.ts). */
+export const isAltoApp = (did: string): boolean => ALTO_APP.test(did);
+
 export type RoleName = keyof typeof ROLES;
 
 export const isRole = (v: unknown): v is RoleName => typeof v === "string" && Object.hasOwn(ROLES, v);
@@ -99,6 +104,8 @@ export interface RolesState {
   holders: Partial<Record<RoleName, string>>;
   /** Their assistant may read the agents on their computers: experimental, and only where it is switched on (workers/cloud/agents/sessions/assistant-line.ts). */
   hosts?: true;
+  /** Their assistant may work in the file in front: only where it is switched on (workers/cloud/shell-entry.ts rolesRoute). */
+  files?: true;
 }
 
 /**

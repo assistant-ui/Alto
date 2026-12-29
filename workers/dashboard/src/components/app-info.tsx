@@ -5,7 +5,7 @@
 // where it can run in one, and its code; and what is known of it, a fact a line. Then, where the app has them: what it
 // may use, where its builds come from, and what it offers agents.
 import { createContext, lazy, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { FileName, extOf, Name, Marked } from "./file-name";
+import { FileName, extOf, Name } from "./file-name";
 import { LazyPart } from "./error-boundary";
 import { AppIcon } from "./app-icon";
 import { Button, IconButton, ghostButton } from "./button";
@@ -23,6 +23,7 @@ import { PageSkeleton, Skeleton, SkeletonReveal } from "./skeleton-reveal";
 import { ago } from "alto-ui/ago";
 import { bundleless, movedFromOf, sourceLabel, type AppSummary, type InstalledApp } from "../apps/records/model";
 import { getApp, setPinned } from "../apps/records/store";
+import { isOurPlace } from "../lib/public-apps";
 import { publisherLabel } from "../lib/publisher";
 import { pinnableKey, pinOf } from "../apps/install/app-source";
 import { parseDid } from "../../../../packages/app-bundle/src/swbn/identity";
@@ -150,7 +151,7 @@ export function AppInfo({ app, onClose, onOpen, onFork, onPublish, files }: { ap
         <header className="app-head [--icon:56px] flex items-center gap-3.5 pt-5.5 pr-11 pb-3.5 pl-0 [&>div]:flex-1 [&>div]:min-w-0 [&_h2]:m-0 [&_h2]:text-[length:20px] [&_h2]:font-medium [&_h2]:leading-[26px] [&&.app-head]:[&_p]:m-0 [&_p]:overflow-hidden [&_p]:text-muted-foreground [&_p]:text-ellipsis [&_p]:whitespace-nowrap">
           <AppIcon name={app.name} icon={app.icon} appKey={app.key} />
           <div>
-            <h2 id={title} translate="no">{app.name}</h2>
+            <h2 id={title} translate={isOurPlace(app.bundleId) ? undefined : "no"}>{app.name}</h2>
             <p>{publisher.text}</p>
             {/* A fork's credit comes from its own manifest, so never give it a check mark. */}
             {heritage && <p data-heritage>{heritage}</p>}
@@ -193,7 +194,7 @@ export function AppInfo({ app, onClose, onOpen, onFork, onPublish, files }: { ap
           {takesUpdates(app) && <Updates app={app} />}
           {installed?.serves && <Tools app={app} full={installed.full} files={own} />}
           <p className="about-note text-ink-subtle text-[length:12.5px] leading-[18px] text-pretty">
-            <Name>{app.name}</Name> runs in its own sandbox, apart from the other apps and from Alto, and asks the first time it needs something of Alto.
+            {app.name} runs in its own sandbox, apart from the other apps and from Alto, and asks the first time it needs something of Alto.
             {publisher.unsigned && " It has no publisher signature: Alto signed it on this device so it can run there."}
           </p>
         </div>
@@ -521,7 +522,7 @@ function Sandbox({ app }: { app: InstalledApp }) {
                   </SkeletonReveal>
                 </div>
               </div>
-              <small>The files of the build <Name>{app.name}</Name> runs, as its publisher built them.</small>
+              <small>The files of the build {app.name} runs, as its publisher built them.</small>
             </>
           )
         )}
@@ -577,7 +578,7 @@ function Try({ app, seen }: { app: InstalledApp; seen: boolean }) {
           <iframe ref={frame} referrerPolicy="no-referrer" title={`${app.name}, in a sandbox`} />
         </SkeletonReveal>
       </div>
-      <small>A copy of <Name>{app.name}</Name> to try. What you do in it stays on this device, in none of your files.</small>
+      <small>A copy of {app.name} to try. What you do in it stays on this device, in none of your files.</small>
     </>
   );
 }
@@ -743,7 +744,7 @@ function AppPin({ app }: { app: AppSummary }) {
       className={ghostButton}
       onClick={() => void setPinned(app.id, !pin).then(() => (pin && takesUpdates(app) ? checkForUpdate(app.id) : undefined))}
     >
-      <Marked names={[who]}>{pin ? `Follow ${who}` : "Pin to this key"}</Marked>
+      {pin ? `Follow ${who}` : "Pin to this key"}
     </button>
   );
   if (alone) return <SettingsRow label="Signing key" about={says}>{change}</SettingsRow>;
@@ -762,7 +763,7 @@ function Permissions({ did, name, declared, network }: { did: string; name: stri
   const alone = useContext(InPanel);
   const grants = useGrants().known[did];
   const reaches = network === "public" || !!network?.length;
-  if (!grants && !declared?.length && !reaches) return alone ? <p className="text-kit-ink-2 text-pretty"><Name>{name}</Name> hasn't asked for anything. It asks the first time it needs something of Alto.</p> : null;
+  if (!grants && !declared?.length && !reaches) return alone ? <p className="text-kit-ink-2 text-pretty">{name} hasn't asked for anything. It asks the first time it needs something of Alto.</p> : null;
   return (
     <section>
       {!alone && <h4>Permissions</h4>}
@@ -1062,20 +1063,20 @@ function Tools({ app, full, files }: { app: AppSummary; full: InstalledApp; file
   const from = !answered ? null : live.length > 1 ? (
     <Pick label="From" value={file!.key} choices={live.map((f) => ({ value: f.key, label: f.title }))} onPick={pick} />
   ) : (
-    <small>From <Name>{file!.title}</Name></small>
+    <small>From {file!.title}</small>
   );
   return (
     <div ref={part} className={aboutLists}>
       {failed && (
         <p className={aboutProblem} role="alert">
-          Couldn't read <Name>{file!.title}</Name>'s tools: {listing.error}
-          <Marked names={[app.name]}>{built && ` What ${app.name}'s build lists:`}</Marked>
+          Couldn't read {file!.title}'s tools: {listing.error}
+          {built && ` What ${app.name}'s build lists:`}
         </p>
       )}
       {!file && built === null ? (
         <section>
           {!alone && <h4>Tools</h4>}
-          <p className={aboutRow}>Each of <Name>{app.name}</Name>'s files serves tools and events to agents. Make a file to see them.</p>
+          <p className={aboutRow}>Each of {app.name}'s files serves tools and events to agents. Make a file to see them.</p>
         </section>
       ) : (
         <SkeletonReveal

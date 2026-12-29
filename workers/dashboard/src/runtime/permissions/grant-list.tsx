@@ -10,7 +10,6 @@ import { BUILT_IN, type InsteadAnswers } from "../../../../../packages/ai/src/pr
 import { onAccount } from "../../account/session";
 import { onOutboxChanged, pendingOf, type AccountCap } from "./grant-outbox";
 import { CAPABILITIES, allGrants, isProvider, onPermissionsChanged, setGrant, type Capability, type Kept } from "./permissions";
-import { Name } from "../../components/file-name";
 
 const GRANT_LABEL = { granted: "Allowed", denied: "Not allowed" } as const;
 
@@ -73,7 +72,7 @@ export function GrantList({ did, appName, grants, away = false }: { did: string;
         {cap === "ai" && grants.ai === "granted" && !gateway && <AiSpendRow did={did} appName={appName} />}
         {cap === "ai" && grants.ai === "granted" && gateway && (
           <li>
-            <p className={settingsHint}><Name>{gateway}</Name> counts its AI use. Alto's daily limit doesn't apply.</p>
+            <p className={settingsHint}>{gateway} counts its AI use. Alto's daily limit doesn't apply.</p>
           </li>
         )}
         {cap === "ai" && grants.ai === "granted" && gateway !== undefined && <InsteadRows did={did} armed={armed} builtIn={gateway === null} />}
@@ -108,7 +107,7 @@ function InsteadRows({ did, armed, builtIn }: { did: string; armed: boolean; bui
     <>
       {Object.entries(answers).filter(([use]) => (use === BUILT_IN) === builtIn).map(([use, { ok, name }]) => (
         <li key={use}>
-          <span>{builtIn ? "Claude Haiku 5.5 for other models" : <><Name>{name}</Name> for providers without a key</>}</span>
+          <span>{builtIn ? "Claude Haiku 5.5 for other models" : `${name} for providers without a key`}</span>
           <span className={settingsSaved}>
             <span className={settingsAside}>{ok ? GRANT_LABEL.granted : GRANT_LABEL.denied}</span>
             <button

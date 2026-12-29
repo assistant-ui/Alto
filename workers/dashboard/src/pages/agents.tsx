@@ -6,8 +6,9 @@
 // Alto (harness-sdk's apps/alto-desktop) or Agentbase (apps/agentbase-desktop). GetMacApp offers Alto once it is out.
 import { openSettings } from "../shell/settings/open";
 import { ALTO_INSTALL } from "../../../../packages/cli/src/connect.ts";
-import { Suspense, lazy, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { Checkbox } from "alto-ui/kit";
 import { commitFirst, composing, escapes } from "alto-ui/keys";
 import { useCopy } from "alto-ui/use-copy";
 import { AppIcon } from "../components/app-icon";
@@ -32,7 +33,7 @@ import { signIn } from "../account/sign-in/sign-in";
 import { type HostFile } from "../runtime/live-workers/hosts";
 import type { HostLogin } from "../runtime/live-workers/host-client";
 import { hostLogins, signInAgain } from "../runtime/live-workers/saved-hosts";
-import { HOSTS_CLOSED, MAX_FILES, PROVIDER_NAMES, appOn, appsOn, cantStart, sessionIdIn } from "../../../cloud/agents/sessions/protocol";
+import { HOSTS_CLOSED, MAX_FILES, PROVIDER_NAMES, appOn, appsOn, cantStart, sessionIdIn, toolFilter, type ToolAccess } from "../../../cloud/agents/sessions/protocol";
 import { type SessionConnection, addWithKey, addWithSignIn, hostConnections, loadCloudConnections, probeConnection } from "../account/connections/connections-account";
 import {
   SESSION_APP,
@@ -87,7 +88,7 @@ import { pin } from "../agents/sessions/file-agents";
 import { iconTile, monogramTile, switchToggle, agentsError, agentsEmpty, homeLook, agentsHint, pageGrows } from "../components/looks";
 import { useCloudSignIn } from "../account/identity/host-accounts";
 import { ownCloudTree } from "../files/listing/own-cloud";
-import { Name, Marked } from "../components/file-name";
+import { Name } from "../components/file-name";
 
 const agentsOpenLook = "agents-open flex flex-wrap gap-2 items-center mt-3 [&_:is(input,_select)]:min-w-0 [&_:is(input,_select)]:[flex:1_1_160px] [&_:is(input,_select)]:py-1.5 [&_:is(input,_select)]:px-2.5 [&_:is(input,_select)]:border [&_:is(input,_select)]:border-input-line [&_:is(input,_select)]:rounded-sm [&_:is(input,_select)]:bg-transparent [&_:is(input,_select)]:text-inherit [&_:is(input,_select)]:[font-family:inherit] [&_:is(input,_select)]:text-[length:inherit] [&_:is(input,_select)]:[font-weight:inherit] [&_:is(input,_select)]:[font-style:inherit] [&_:is(input,_select)]:leading-[inherit]";
 
@@ -337,10 +338,10 @@ function DesktopAgents({ host }: { host: string | undefined }) {
   useEffect(() => {
     if (isOwn) navigate(THIS_MAC_PATH, { replace: true });
   }, [isOwn, navigate]);
-  const tab = (name: string, online: boolean) => (
+  const tab = (name: ReactNode, online: boolean) => (
     <span className="inline-flex items-center gap-2">
       <span className={online ? `${agentsDot} on [&.agents-dot]:bg-[#22a06b]` : agentsDot} aria-label={online ? "Online" : "Offline"} />
-      <Name>{name}</Name>
+      {name}
     </span>
   );
   return (
@@ -352,7 +353,7 @@ function DesktopAgents({ host }: { host: string | undefined }) {
         className="px-4 pb-2 border-b border-b-border"
         items={[
           { value: THIS_MAC, label: tab("This Mac", !!own?.online) },
-          ...others.map((h) => ({ value: h.id, label: tab(h.name, h.online) })),
+          ...others.map((h) => ({ value: h.id, label: tab(<Name>{h.name}</Name>, h.online) })),
           ...(some ? [{ value: NO_HOST, label: "On no host" }] : []),
         ]}
         value={at}
@@ -565,7 +566,7 @@ function HostPage({ id }: { id: string }) {
         </p>
       </AgentsHead>
       {error && <p className={agentsError} role="alert">{error}</p>}
-      {h.online ? <StartOnHost host={h} /> : <p className={agentsEmpty}>Open {appsOn(h)} on <Name>{h.name}</Name> to start an agent here.</p>}
+      {h.online ? <StartOnHost host={h} /> : <p className={agentsEmpty}>Open {appsOn(h)} on {h.name} to start an agent here.</p>}
       <h2 className={agentsSection}>Sessions</h2>
       {sessions && here.length === 0 && <p className={agentsEmpty}>None running.</p>}
       {here.length > 0 && (
@@ -782,7 +783,7 @@ function StartOnHost({ host }: { host: AgentbaseHostView }) {
           {unconfirmed && (
             <>
               <button type="button" disabled={busy || !prompt.trim()} className={linkButton} onClick={() => void start(true)}>
-                Ask on <Name>{host.name}</Name> instead
+                Ask on {host.name} instead
               </button>
               , or{" "}
               <button type="button" disabled={busy} className={linkButton} onClick={setUpAnew}>
@@ -832,9 +833,9 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
       .catch((e: Error) => setFileError(e.message));
   };
   /** The files ticked beside `lw`, each on its own server (session-pair.ts); then this session as it is with them. */
-  const openTicked = async (v: AgentSessionView, lw: string, beside: Beside[], offered: Beside[], joins?: string): Promise<AgentSessionView> => {
+  const openTicked = async (v: AgentSessionView, lw: string, beside: Beside[], offered: Beside[], joins?: string, access?: ToolAccess): Promise<AgentSessionView> => {
     if (!beside.length) return rememberBeside(user, lw, offered, []), v;
-    const { opened, failed } = await openBeside({ where, session: v }, lw, beside.map(({ file, role }) => ({ app: file.app.did, lw: file.id, name: nameOf(file), role })), joins);
+    const { opened, failed } = await openBeside({ where, session: v }, lw, beside.map(({ file, role }) => ({ app: file.app.did, lw: file.id, name: nameOf(file), role, access })), joins);
     rememberBeside(user, lw, offered, opened);
     if (failed.length) setFileError(failed.join(" "));
     again();
@@ -945,7 +946,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
   };
   const putBack = () => void act(async () => (await restoreSession(id), dropCloudTreeCache(), getSession(where, id)));
   const purge = () => {
-    if (confirm(`Delete "${s.name}" forever? Its transcript and its log are deleted for good. This can't be undone.`)) void act(async () => (await purgeSession(id, s.trashed), dropCloudTreeCache(), navigate("/agents")));
+    if (confirm(`Delete "${s.name}" forever? Its transcript and its log in Alto are deleted for good, and it leaves Chat. The agent's own log stays on its host. This can't be undone.`)) void act(async () => (await purgeSession(id, s.trashed, { pressed: true }), dropCloudTreeCache(), navigate("/agents")));
   };
   /** What is open in this session and the one that goes with it. */
   const inBoth = [...(mine ?? s).files, ...(other?.session.files ?? [])];
@@ -966,8 +967,8 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
             </div>
           )}
         </div>
-        {!ended && opensFiles && opening === "file" && <OpenFile where={where} logins={s.logins} onCancel={() => setOpening(false)} onOpen={(file, beside, offered, joins) => openWith(() => openInSession(where, id, file).then((v) => openTicked(v, file.lw, beside, offered, joins)), { [file.lw]: file.name, ...namesOf(beside) })} session={s} other={other} shut={otherError?.code === OTHER_ACCOUNT ? s.pair?.host : undefined} />}
-        {!ended && opening === "connection" && <OpenConnection where={where} onCancel={() => setOpening(false)} onOpen={(connection, alias, name) => openWith(() => openConnection(where, id, connection, alias), { [connection]: name })} />}
+        {!ended && opensFiles && opening === "file" && <OpenFile where={where} logins={s.logins} onCancel={() => setOpening(false)} onOpen={(file, beside, offered, joins) => openWith(() => openInSession(where, id, file).then((v) => openTicked(v, file.lw, beside, offered, joins, file.access)), { [file.lw]: file.name, ...namesOf(beside) })} session={s} other={other} shut={otherError?.code === OTHER_ACCOUNT ? s.pair?.host : undefined} />}
+        {!ended && opening === "connection" && <OpenConnection where={where} toolAccess={s.toolAccess} onCancel={() => setOpening(false)} onOpen={(connection, alias, name, access) => openWith(() => openConnection(where, id, connection, alias, access), { [connection]: name })} />}
         {s.files.length === 0 && !other?.session.files.length ? (
           <p className={agentsEmpty}>
             {ended
@@ -981,12 +982,12 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
         ) : (
           <ul className={agentsRows}>
             {(mine ?? s).files.map((f) => (
-              <OpenRow key={f.alias} session={s.id} f={f} app={apps.get(f.app)} ended={ended} everywhere={f.kind === "connection" ? where : undefined} conns={f.kind ? conns : undefined} onRenewed={() => (setConnsRead((n) => n + 1), void act(() => setSwitches(where, id, f.alias, { refresh: true })))} onClose={() => close({ where, session: mine ?? s }, f)} onSwitch={(sw) => act(() => setSwitches(where, id, f.alias, sw))} from={openedWith(f, inBoth, whole && !ended)} place={other ? inPlace(where) : undefined}>
-                {f.lists && !ended && <NotOpenBeside where={where} f={f} session={s} other={other} onOpen={(beside, offered, joins) => openWith(() => openTicked(s, f.lw, beside, offered, joins), namesOf(beside))} />}
+              <OpenRow key={f.alias} session={s} f={f} app={apps.get(f.app)} ended={ended} everywhere={f.kind === "connection" ? where : undefined} conns={f.kind ? conns : undefined} onRenewed={() => (setConnsRead((n) => n + 1), void act(() => setSwitches(where, id, f.alias, { refresh: true })))} onClose={() => close({ where, session: mine ?? s }, f)} onSwitch={(sw) => act(() => setSwitches(where, id, f.alias, sw))} from={openedWith(f, inBoth, whole && !ended)} place={other ? inPlace(where) : undefined}>
+                {f.lists && !ended && <NotOpenBeside where={where} f={f} session={s} other={other} onOpen={(beside, offered, joins, access) => openWith(() => openTicked(s, f.lw, beside, offered, joins, access), namesOf(beside))} />}
               </OpenRow>
             ))}
             {other?.session.files.map((f) => (
-              <OpenRow key={`${other.session.id} ${f.alias}`} session={other.session.id} f={f} app={apps.get(f.app)} ended={ended} everywhere={f.kind === "connection" ? other.where : undefined} onRenewed={again} onClose={() => close(other, f)} onSwitch={(sw) => act(async () => (await setSwitches(other.where, other.session.id, f.alias, sw, other.as), again()))} from={openedWith(f, inBoth, whole && !ended)} place={inPlace(other.where)} />
+              <OpenRow key={`${other.session.id} ${f.alias}`} session={other.session} f={f} app={apps.get(f.app)} ended={ended} everywhere={f.kind === "connection" ? other.where : undefined} onRenewed={again} onClose={() => close(other, f)} onSwitch={(sw) => act(async () => (await setSwitches(other.where, other.session.id, f.alias, sw, other.as), again()))} from={openedWith(f, inBoth, whole && !ended)} place={inPlace(other.where)} />
             ))}
           </ul>
         )}
@@ -1006,7 +1007,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
           <label className="agents-setting flex items-center justify-between gap-3 mt-2 mx-0 mb-0 pt-2.5 px-0 pb-0 border-t border-t-line text-body cursor-pointer">
             <span>
               Agents can open files
-              <span className="agents-setting-hint block text-muted-foreground text-ui">Any of yours, read-only unless they ask for more, never beyond your own access.<Marked names={[s.files.find((f) => f.lists)?.name]}>{s.files.some((f) => f.lists) && ` Also those ${s.files.find((f) => f.lists)!.name} lists, without asking you.`}</Marked></span>
+              <span className="agents-setting-hint block text-muted-foreground text-ui">Any of yours, read-only unless they ask for more, never beyond your own access.{s.files.some((f) => f.lists) && ` Also those ${s.files.find((f) => f.lists)!.name} lists, without asking you.`}</span>
             </span>
             <input type="checkbox" role="switch" className={switchToggle} checked={s.agentsOpen} onChange={(e) => act(() => setAgentsOpen(where, id, e.target.checked))} />
           </label>
@@ -1033,7 +1034,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
                         {c.file}.{c.tool}
                       </code>
                       <span className={agentsItemMeta}>
-                        {when(c.at)} · <Name>{c.by.name}</Name> · {c.ms} ms
+                        {when(c.at)} · {c.by.name} · {c.ms} ms
                       </span>
                     </div>
                     <pre translate="no" className="agents-log-detail mt-0 mr-0 mb-2 ml-4 py-1 px-2 rounded-sm bg-muted text-caption whitespace-pre-wrap wrap-anywhere">{c.detail}</pre>
@@ -1417,7 +1418,7 @@ function RefusedOpens({ on, host, files }: { on: { id: string; host: string }; h
     <div className={agentsError} role="alert">
       {refused.map((s) => (
         <p key={s.command} className="m-0">
-          <Marked names={[host.name]}>{nameRefused(s, host.name)}</Marked> The agent can use the file, but hears of it without its name.{" "}
+          {nameRefused(s, host.name)} The agent can use the file, but hears of it without its name.{" "}
           {s.answer?.state === "refused" && s.answer.why.code === "unlisted" && `First add this browser there: Transcript shows its code. `}
           <button
             type="button"
@@ -1605,7 +1606,7 @@ const labelOf = (f: HostFile) => nameOf(f) + (f.app.name ? ` (${f.app.name})` : 
  * Opens one of the person's files in the session: the cloud's in a cloud session, a host's own in that host's (`where`),
  * which says who can use it then (`logins`).
  */
-function OpenFile({ where, logins, onOpen, onCancel, session, other, shut }: { where: Where; logins?: SessionLogin[]; onOpen: (f: { app: string; lw: string; name: string; alias?: string; role?: string }, beside: Beside[], offered: Beside[], joins?: string) => void; onCancel: () => void; session: AgentSessionView; other?: Placed | null; shut?: string }) {
+function OpenFile({ where, logins, onOpen, onCancel, session, other, shut }: { where: Where; logins?: SessionLogin[]; onOpen: (f: { app: string; lw: string; name: string; alias?: string; role?: string; access?: ToolAccess }, beside: Beside[], offered: Beside[], joins?: string) => void; onCancel: () => void; session: AgentSessionView; other?: Placed | null; shut?: string }) {
   const taken = session.files.map((f) => f.alias);
   const [files, setFiles] = useState<HostFile[]>();
   const [unread, setUnread] = useState(false);
@@ -1617,6 +1618,7 @@ function OpenFile({ where, logins, onOpen, onCancel, session, other, shut }: { w
     else void ownCloudTree(WHOLE).then((t) => (t.unread ? setUnread(true) : setFiles(withoutTryFiles(t.files))));
   }, [where]);
   const chosen = files?.find((f) => f.id === pick);
+  const { access, choice } = useOpeningAccess(session.toolAccess, role === "viewer" && chosen?.role !== "viewer");
   const name = chosen ? (chosen.title ?? chosen.name) : "";
   const account = useAccount();
   const beside = useBeside(where, chosen && { app: chosen.app.did, lw: chosen.id }, files, false, account.status === "signed-in" ? account.user.id : "", !!other, shut);
@@ -1638,7 +1640,7 @@ function OpenFile({ where, logins, onOpen, onCancel, session, other, shut }: { w
       className={agentsOpenLook}
       onSubmit={(e) => {
         e.preventDefault();
-        if (chosen) onOpen({ app: chosen.app.did, lw: chosen.id, name, ...(alias ? { alias } : {}), ...(role === "viewer" ? { role: "viewer" } : ticks.offered ? { role: chosen.role } : {}) }, ticks.chosen, ticks.files, ticks.joins);
+        if (chosen) onOpen({ app: chosen.app.did, lw: chosen.id, name, access, ...(alias ? { alias } : {}), ...(role === "viewer" ? { role: "viewer" } : ticks.offered ? { role: chosen.role } : {}) }, ticks.chosen, ticks.files, ticks.joins);
       }}
     >
       <select aria-label="File" value={pick} onChange={(e) => setPick(e.target.value)} required>
@@ -1654,6 +1656,7 @@ function OpenFile({ where, logins, onOpen, onCancel, session, other, shut }: { w
         <option value="own">Can edit</option>
         <option value="viewer">Can view</option>
       </select>
+      {choice}
       {alias && taken.includes(alias) && <span className={agentsError}>Taken</span>}
       <Button type="submit" disabled={!chosen || !beside || ready !== pick || ticks.tooMany}>
         {ticks.chosen.length ? `Open ${ticks.chosen.length + 1} files` : "Open"}
@@ -1661,14 +1664,14 @@ function OpenFile({ where, logins, onOpen, onCancel, session, other, shut }: { w
       <button type="button" className={ghostButton} onClick={onCancel}>
         Cancel
       </button>
-      {chosen && !beside && <p className={`${agentsHint} basis-full`}>Reading which files belong with <Name>{name}</Name>…</p>}
-      {beside === "unread" && <p className={`${agentsHint} basis-full`}><Name>{name}</Name> didn't say which files belong with it. You can open them later.</p>}
+      {chosen && !beside && <p className={`${agentsHint} basis-full`}>Reading which files belong with {name}…</p>}
+      {beside === "unread" && <p className={`${agentsHint} basis-full`}>{name} didn't say which files belong with it. You can open them later.</p>}
       {beside && beside !== "unread" && ticks.offered && (
         <div className="basis-full">
-          <p className="m-0 text-ui"><Name>{name}</Name> lists these files. The agent gets the ones you tick.</p>
+          <p className="m-0 text-ui">{name} lists these files. The agent gets the ones you tick.</p>
           <BesideTicks read={beside} where={where} {...ticks} />
           {ticks.tooMany && <p className={agentsError}>A session holds {MAX_FILES} files and connections: untick some.</p>}
-          <p className={agentsHint}>Closing <Name>{name}</Name> closes what you open with it.{!where && session.agentsOpen && " Agents in this session stop opening files by themselves."}</p>
+          <p className={agentsHint}>Closing {name} closes what you open with it.{!where && session.agentsOpen && " Agents in this session stop opening files by themselves."}</p>
         </div>
       )}
       {where && (
@@ -1714,11 +1717,12 @@ function useTicks(read: ReturnType<typeof useBeside>, where: Where, session: Age
 }
 
 /** Files an open one lists that aren't open here: nothing opens by itself, the person ticks each (AgentSession.openFile). */
-function NotOpenBeside({ where, f, session, other, onOpen }: { where: Where; f: SessionFile; session: AgentSessionView; other?: Placed | null; onOpen: (beside: Beside[], offered: Beside[], joins?: string) => void }) {
+function NotOpenBeside({ where, f, session, other, onOpen }: { where: Where; f: SessionFile; session: AgentSessionView; other?: Placed | null; onOpen: (beside: Beside[], offered: Beside[], joins?: string, access?: ToolAccess) => void }) {
   const account = useAccount();
   const now = useBeside(where, f, undefined, true, account.status === "signed-in" ? account.user.id : "", !!other);
   /** The list as it was when the person chose to see it: a later read moves nothing under their finger. */
   const [seen, setSeen] = useState<typeof now>();
+  const { access, choice } = useOpeningAccess(session.toolAccess);
   const shown = seen !== undefined;
   const read = seen ?? now;
   const ticks = useTicks(read, where, session, other, 0);
@@ -1728,17 +1732,20 @@ function NotOpenBeside({ where, f, session, other, onOpen }: { where: Where; f: 
   return (
     <div className="ml-7 mb-2 text-ui">
       <span>
-        {n === 1 ? "1 file" : `${n} files`} <Name>{f.name}</Name> lists {n === 1 ? "isn't" : "aren't"} open here.
+        {n === 1 ? "1 file" : `${n} files`} {f.name} lists {n === 1 ? "isn't" : "aren't"} open here.
       </span>{" "}
       <button type="button" className={ghostButton} aria-expanded={shown} onClick={() => setSeen(shown ? undefined : now)}>
         {shown ? "Hide" : "Show"}
       </button>
       {shown && (
-        <form onSubmit={(e) => (e.preventDefault(), setSeen(undefined), onOpen(ticks.chosen, ticks.files, ticks.joins))}>
+        <form onSubmit={(e) => (e.preventDefault(), setSeen(undefined), onOpen(ticks.chosen, ticks.files, ticks.joins, access))}>
           <BesideTicks read={read} where={where} {...ticks} />
-          <Button type="submit" disabled={!ticks.chosen.length || ticks.tooMany}>
-            {ticks.chosen.length > 1 ? `Open ${ticks.chosen.length} files` : "Open"}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {choice}
+            <Button type="submit" disabled={!ticks.chosen.length || ticks.tooMany}>
+              {ticks.chosen.length > 1 ? `Open ${ticks.chosen.length} files` : "Open"}
+            </Button>
+          </div>
         </form>
       )}
     </div>
@@ -1762,10 +1769,60 @@ const hostOf = (u: string) => {
   }
 };
 
+/** A selection begins empty because the tools are listed as the file opens. */
+function useOpeningAccess(supported?: true, viewing = false, busy = false) {
+  const [access, setAccess] = useState<ToolAccess>("all");
+  const chosen = supported && viewing && access === "all" ? "readOnly" : access;
+  return {
+    access: chosen === "all" ? undefined : chosen,
+    choice: supported && <ToolChoice access={access} onChange={setAccess} viewing={viewing} disabled={busy} opening />,
+  };
+}
+
+function ToolChoice({ access, onChange, opening, exceptions, viewing, disabled }: { access: ToolAccess; onChange: (access: ToolAccess) => void; opening?: boolean; exceptions?: boolean; viewing?: boolean; disabled?: boolean }) {
+  const value = Array.isArray(access) ? "selected" : viewing ? "readOnly" : access;
+  const choose = (mode: string) => {
+    if (mode === "selected") onChange([]);
+    else if (mode === "all" || mode === "readOnly") onChange(mode);
+  };
+  return (
+    <>
+      <select aria-label="Tool access" disabled={disabled} value={exceptions ? "exceptions" : value} onChange={(e) => choose(e.target.value)}>
+        {exceptions && <option value="exceptions" disabled>{value === "readOnly" ? "Read-only with exceptions" : "Some tools off"}</option>}
+        <option value="all" disabled={viewing}>All tools</option>
+        <option value="readOnly">Read-only tools</option>
+        <option value="selected">Selected tools</option>
+      </select>
+      {opening && value === "selected" && <span className="basis-full text-ui text-muted-foreground">Tools start off. Choose which to allow after opening.</span>}
+    </>
+  );
+}
+
 /** An open file or connection: its app, role, who opened it, its tools (switches behind the chevron) and Close. */
 /** `everywhere`: the personal host a connection is on, where its limits are its own, in every session. */
-function OpenRow({ session, f, app, ended, everywhere, conns, onRenewed, onClose, onSwitch, from, place, children }: { session: string; f: SessionFile; app?: AppSummary; ended: boolean; everywhere?: string; conns?: SessionConnection[]; onRenewed: () => void; onClose: () => void; onSwitch: (sw: Switches) => void; from?: string; place?: string; children?: ReactNode }) {
-  const [tools, setTools] = useState(false);
+function OpenRow({ session, f, app, ended, everywhere, conns, onRenewed, onClose, onSwitch, from, place, children }: { session: AgentSessionView; f: SessionFile; app?: AppSummary; ended: boolean; everywhere?: string; conns?: SessionConnection[]; onRenewed: () => void; onClose: () => void; onSwitch: (sw: Switches) => Promise<void>; from?: string; place?: string; children?: ReactNode }) {
+  const [tools, setTools] = useState(f.selected?.length === 0);
+  const [saving, setSaving] = useState(false);
+  // Disabling a control while saving drops keyboard focus. Give it back unless the person moved on.
+  const focus = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (saving) return;
+    if (document.activeElement === document.body) focus.current?.focus({ preventScroll: true });
+    focus.current = null;
+  }, [saving]);
+  const change = async (sw: Switches) => {
+    const from = document.activeElement;
+    focus.current = from instanceof HTMLElement && from.matches(":focus-visible") ? from : null;
+    setSaving(true);
+    try {
+      await onSwitch(sw);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const { at, readOnly, off, selected } = f;
+  const choose = (access: ToolAccess) => void change({ access, was: { at, readOnly, off, selected } });
+  const exceptions = off.length > 0 && selected === undefined;
   const conn = conns?.find((c) => c.id === f.connection);
   /** The host's other connections to the same address: each has limits of its own. */
   const twins = everywhere && conns ? conns.filter((c) => c.id !== f.connection && c.url === f.url) : [];
@@ -1774,12 +1831,15 @@ function OpenRow({ session, f, app, ended, everywhere, conns, onRenewed, onClose
   const [known, setKnown] = useState<string>();
   useEffect(() => {
     let dead = false;
-    if (!f.kind) void (f.own ? sessionIdIn(f.app, session) : Promise.resolve(session)).then((id) => !dead && setKnown(id));
+    if (!f.kind) void (f.own ? sessionIdIn(f.app, session.id) : Promise.resolve(session.id)).then((id) => !dead && setKnown(id));
     return () => void (dead = true);
-  }, [f.kind, f.own, f.app, session]);
+  }, [f.kind, f.own, f.app, session.id]);
   // As the session relays them (workers/cloud/agents/sessions/session-core.ts visible).
   const reads = f.readOnly || f.viewing === true;
-  const on = f.tools.filter((t) => !f.off.includes(t) && (!reads || f.readOnlyTools.includes(t))).length;
+  const permits = toolFilter(f);
+  const allowed = (t: string) => permits(t, f.readOnlyTools.includes(t));
+  const on = f.tools.filter(allowed).length;
+  const missing = selected?.filter((t) => !f.tools.includes(t)) ?? [];
   const name = f.kind ? f.name : (app?.name ?? f.name);
   return (
     <li className={agentsItem}>
@@ -1798,7 +1858,7 @@ function OpenRow({ session, f, app, ended, everywhere, conns, onRenewed, onClose
           </span>
         ) : (
           <span className={agentsItemMeta}>
-            {f.kind ? hostOf(f.url ?? "") : from ?? <>opened by {f.by ? <Name>{f.by}</Name> : "you"}</>}{place && !signedOut ? ` · ${place}` : ""} · {on === f.tools.length ? `${on} tools` : `${on} of ${f.tools.length} tools`}
+            {f.kind ? hostOf(f.url ?? "") : from ?? `opened by ${f.by ?? "you"}`}{place && !signedOut ? ` · ${place}` : ""} · {on === f.tools.length && !selected ? `${on} tools` : `${on} of ${f.tools.length} tools`}
           </span>
         )}
         {!ended && (
@@ -1809,17 +1869,51 @@ function OpenRow({ session, f, app, ended, everywhere, conns, onRenewed, onClose
       </div>
       {children}
       {tools && !ended && (
-        <div className="agents-tools flex flex-col gap-1 mt-0 mr-0 mb-2.5 ml-7 text-ui [&_label]:flex [&_label]:items-center [&_label]:gap-1.5 [&_input]:m-0 [&_input]:accent-foreground">
-          <p className={agentsEmpty}>
-            Agents call these as <code>{f.alias}.&lt;tool&gt;</code>
-            {f.events.length ? `, and hear its ${f.events.length} ${f.events.length === 1 ? "event" : "events"}` : ""}.{" "}
-            <button className={ghostButton} onClick={() => onSwitch({ refresh: true })}>
+        <div className="agents-tools flex flex-col gap-1 mt-1 mr-0 mb-2.5 ml-7 text-ui wrap-anywhere" aria-busy={saving}>
+          <div className="flex flex-wrap items-center gap-2">
+            {session.toolAccess ? (
+              <ToolChoice access={selected ?? (readOnly ? "readOnly" : "all")} viewing={f.viewing} exceptions={exceptions} disabled={saving} onChange={choose} />
+            ) : (
+              <label className="flex items-center gap-2">
+                <Checkbox checked={reads} disabled={saving || f.viewing} onChange={(readOnly) => void change({ readOnly })} /> Read-only tools only
+              </label>
+            )}
+            <button className={ghostButton} disabled={saving} onClick={() => void change({ refresh: true })}>
               Read tools again
             </button>
+          </div>
+          {f.viewing && <p className={agentsEmpty}>Opened to view. Only read-only tools are available.</p>}
+          {selected && <p className={agentsEmpty}>Only checked tools are allowed. New tools stay off.</p>}
+          {session.toolAccess && exceptions && <p className={agentsEmpty}>Choosing a mode replaces your previous switches.</p>}
+          {!f.tools.length && <p className={agentsEmpty}>No tools listed.</p>}
+          <div>
+            {[...f.tools, ...missing].map((t) => {
+              const writes = !f.readOnlyTools.includes(t);
+              const unavailable = missing.includes(t) || (reads && writes && selected?.includes(t));
+              const locked = (session.toolAccess && !selected && !exceptions) || (reads && writes && !unavailable);
+              return (
+                <label key={t} className={`flex items-center gap-2 min-h-8 max-desk:min-h-11 ${locked ? "text-muted-foreground" : "cursor-pointer"}`}>
+                  <Checkbox
+                    checked={unavailable || allowed(t)}
+                    disabled={saving || locked}
+                    onChange={(on) => {
+                      if (selected) choose(on ? [...selected, t] : selected.filter((x) => x !== t));
+                      else void change({ off: on ? off.filter((x) => x !== t) : [...off, t], was: off });
+                    }}
+                  />
+                  <code className="wrap-anywhere">{t}</code>
+                  {(unavailable || writes) && <span className="text-muted-foreground text-caption">{unavailable ? "Unavailable" : "Writes"}</span>}
+                </label>
+              );
+            })}
+          </div>
+          <p className={agentsEmpty}>
+            Agents call these as <code>{f.alias}.&lt;tool&gt;</code>
+            {f.events.length ? `, and hear its ${f.events.length} ${f.events.length === 1 ? "event" : "events"}` : ""}.
           </p>
           {known && (
             <p className={agentsEmpty}>
-              <Name>{f.name}</Name> knows this session by an id that ends in <code>{known.slice(-6)}</code>.
+              {f.name} knows this session by an id that ends in <code>{known.slice(-6)}</code>.
             </p>
           )}
           {conn?.auth === "oauth" && !signedOut && (
@@ -1831,28 +1925,9 @@ function OpenRow({ session, f, app, ended, everywhere, conns, onRenewed, onClose
           {everywhere && (
             <p className={agentsEmpty}>
               Applies to this connection in every session.
-              <Marked names={[...twins.map((c) => c.label)]}>{twins.length > 0 && ` Not to ${twins.map((c) => `"${c.label}"`).join(", ")}, which ${twins.length === 1 ? "goes" : "go"} to the same address.`}</Marked>
+              {twins.length > 0 && ` Not to ${twins.map((c) => `"${c.label}"`).join(", ")}, which ${twins.length === 1 ? "goes" : "go"} to the same address.`}
             </p>
           )}
-          <label>
-            <input type="checkbox" checked={reads} disabled={f.viewing} onChange={(e) => onSwitch({ readOnly: e.target.checked })} /> Read-only tools only
-            {f.viewing && <span className="agents-tool-writes text-muted-foreground text-[length:11px]">opened to view</span>}
-          </label>
-          {f.tools.map((t) => {
-            const writes = !f.readOnlyTools.includes(t);
-            return (
-              <label key={t} className={reads && writes ? "agents-tool-hidden text-muted-foreground" : undefined}>
-                <input
-                  type="checkbox"
-                  checked={!f.off.includes(t) && !(f.viewing && writes)}
-                  disabled={reads && writes}
-                  onChange={(e) => onSwitch({ off: e.target.checked ? f.off.filter((x) => x !== t) : [...f.off, t], was: f.off })}
-                />{" "}
-                <code>{t}</code>
-                {writes ? <span className="agents-tool-writes text-muted-foreground text-[length:11px]">writes</span> : null}
-              </label>
-            );
-          })}
         </div>
       )}
     </li>
@@ -1877,7 +1952,7 @@ function SignedOutHost({ host }: { host: string }) {
  * Open a connection: one of the person's connections for their agent sessions (Settings lists them), or a new one, added
  * here with the server's own sign-in or a key, in Alto: neither ever passes through an agent.
  */
-function OpenConnection({ where, onOpen, onCancel }: { where: Where; onOpen: (connection: string, alias: string | undefined, name: string) => void; onCancel: () => void }) {
+function OpenConnection({ where, toolAccess, onOpen, onCancel }: { where: Where; toolAccess?: true; onOpen: (connection: string, alias: string | undefined, name: string, access?: ToolAccess) => void; onCancel: () => void }) {
   const [mine, setMine] = useState<SessionConnection[]>();
   const [pick, setPick] = useState("");
   const chosen = mine?.find((c) => c.id === pick);
@@ -1888,6 +1963,7 @@ function OpenConnection({ where, onOpen, onCancel }: { where: Where; onOpen: (co
   const [probe, setProbe] = useState<{ oauth: boolean; signIn?: string }>();
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
+  const { access, choice } = useOpeningAccess(toolAccess, false, busy);
   const [error, setError] = useState<string>();
   useEffect(() => {
     // A host session opens the host's own connections; a cloud session, the Alto account's for agent sessions.
@@ -1906,7 +1982,7 @@ function OpenConnection({ where, onOpen, onCancel }: { where: Where; onOpen: (co
       setBusy(false);
     }
   };
-  const added = (id: string) => onOpen(id, alias || undefined, label.trim() || hostOf(url));
+  const added = (id: string) => onOpen(id, alias || undefined, label.trim() || hostOf(url), access);
   if (adding) {
     return (
       <form
@@ -1922,6 +1998,7 @@ function OpenConnection({ where, onOpen, onCancel }: { where: Where; onOpen: (co
         <input aria-label="Server URL" placeholder="https://mcp.example.com/mcp" value={url} required disabled={!!probe} onChange={(e) => setUrl(e.target.value)} />
         <input aria-label="Name" placeholder="Name" value={label} maxLength={60} disabled={!!probe} onChange={(e) => setLabel(e.target.value)} />
         <input aria-label="Alias" placeholder={aliasFrom(label || hostOf(url) || "alias")} value={alias} onChange={(e) => setAlias(e.target.value)} />
+        {choice}
         {probe && !probe.oauth && <input aria-label="Key" type="password" placeholder="Key (optional)" value={key} onChange={(e) => setKey(e.target.value)} />}
         {probe?.oauth ? (
           <Button
@@ -1957,7 +2034,7 @@ function OpenConnection({ where, onOpen, onCancel }: { where: Where; onOpen: (co
       onSubmit={(e) => {
         e.preventDefault();
         const c = mine?.find((x) => x.id === pick);
-        if (c) onOpen(c.id, alias || undefined, c.label);
+        if (c) onOpen(c.id, alias || undefined, c.label, access);
       }}
     >
       <select aria-label="Connection" value={pick} onChange={(e) => (e.target.value === "+" ? setAdding(true) : setPick(e.target.value))} required>
@@ -1970,6 +2047,7 @@ function OpenConnection({ where, onOpen, onCancel }: { where: Where; onOpen: (co
         <option value="+">Add a connection…</option>
       </select>
       <input aria-label="Alias" placeholder="alias" value={alias} onChange={(e) => setAlias(e.target.value)} />
+      {choice}
       <Button type="submit" disabled={!pick}>
         Open
       </Button>

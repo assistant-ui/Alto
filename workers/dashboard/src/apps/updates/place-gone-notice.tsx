@@ -5,7 +5,6 @@ import { placeGoneText, whilePlaceGone } from "./place-gone";
 import { Icon } from "../../components/icon";
 import { ghostButton } from "../../components/button";
 import { frameNotice } from "../../components/looks";
-import { Marked } from "../../components/file-name";
 
 /** `name`: the app whose new page is shown. `said`: that page didn't put a caret in a field itself, so the person hears that theirs is gone. */
 type Gone = { name: string; said: boolean };
@@ -57,7 +56,7 @@ export function usePlaceGone(frame: () => HTMLIFrameElement | null | undefined, 
 /** Why the caret isn't where it was, over the frame. */
 export const PlaceGoneNotice = ({ name, onClose }: { name: string; onClose: () => void }) => (
   <div className={frameNotice} role="status" data-place-gone>
-    <span><Marked names={[name]}>{placeGoneText(name)}</Marked></span>
+    <span>{placeGoneText(name)}</span>
     <button type="button" className={ghostButton} aria-label="Close" onClick={onClose}>
       <Icon name="cancel-01" size={14} />
     </button>

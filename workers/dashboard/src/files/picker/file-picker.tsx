@@ -562,7 +562,7 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
             <Icon name="information-circle" />
             <div>
               <p>
-                <Name>{appName}</Name> works best on a server. Agents can only reach it while <span className="picker-nowrap whitespace-nowrap">{device}</span> is awake, and services like ChatGPT can't reach it at all.
+                {appName} works best on a server. Agents can only reach it while <span className="picker-nowrap whitespace-nowrap">{device}</span> is awake, and services like ChatGPT can't reach it at all.
               </p>
               {server && (
                 <button type="button" className={ghostButton} disabled={busy} onClick={() => void create()}>

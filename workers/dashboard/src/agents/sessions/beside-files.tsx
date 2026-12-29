@@ -12,7 +12,7 @@ import { fileName } from "../../lib/shown-name";
 import { ghostButton } from "../../components/button";
 import { agentsHint } from "../../components/looks";
 import { ownCloudTree } from "../../files/listing/own-cloud";
-import { Name, Marked } from "../../components/file-name";
+import { Name } from "../../components/file-name";
 
 /** A file another one lists (a workspace's board), as its own host names it to the person. Only what they tick is opened. */
 export interface Beside {
@@ -175,7 +175,7 @@ export function BesideTicks({ read, files, where, paired, ticked, onTick }: { re
       ))}
       {picked && at && !paired && (
         <p className={agentsHint}>
-          <Marked names={[read.joins?.name]}>{read.joins ? `Your session “${read.joins.name}” in Alto's cloud has ${other.length === 1 ? "it" : "one of them"} open already, so it joins this one.` : `For what is ${inPlace(at)}, Alto starts a session there that goes with this one.`}</Marked> You see both here as one.
+          {read.joins ? `Your session “${read.joins.name}” in Alto's cloud has ${other.length === 1 ? "it" : "one of them"} open already, so it joins this one.` : `For what is ${inPlace(at)}, Alto starts a session there that goes with this one.`} You see both here as one.
         </p>
       )}
       {read.barred > 0 && <p className={agentsHint}>{read.barred === 1 ? "1 more can't be opened: it isn't" : `${read.barred} more can't be opened: they aren't`} yours or shared with you.</p>}

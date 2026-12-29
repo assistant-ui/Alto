@@ -1,6 +1,8 @@
 # The health check of alto-os.com (health.mjs), on the Mac that has the deploy runner. From the repo's root, first and after a change:
 #   mkdir -p ~/.alto-deploy-runner/logs/health && docker compose -f infra/health/compose.yaml up -d --build
-# It has no secret, and writes only its own folder. Off: docker compose -f infra/health/compose.yaml down
+# It has no secret, and writes only its own folder. Off, both, or the deploy runner's watchdog (infra/deploy-runner/watch.mjs)
+# says after 30 minutes that the check doesn't run:
+#   docker compose -f infra/health/compose.yaml down && rm -rf ~/.alto-deploy-runner/logs/health
 name: alto-health
 services:
   health:

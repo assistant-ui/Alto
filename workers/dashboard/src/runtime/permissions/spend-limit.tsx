@@ -13,7 +13,6 @@ import { useAccount } from "../../account/session";
 import { dismissLimitNotice, type LimitNotice } from "./permissions";
 import { ghostButton } from "../../components/button";
 import { noticeLine, settingsAside, settingsHint, settingsSaved } from "../../components/looks";
-import { Marked } from "../../components/file-name";
 
 type Choice = number | "none" | "custom";
 
@@ -226,7 +225,7 @@ function LimitBar({ notice, onRaise }: { notice: LimitNotice; onRaise: () => voi
   if (usedUp === undefined) return null;
   return (
     <div className="ai-limit-notice fixed left-1/2 [transform:translateX(-50%)] z-50 flex items-center gap-2 w-max max-w-[calc(100vw_-_32px)] py-2 pr-2 pl-3.5 border border-border rounded-md bg-background text-foreground text-ui [box-shadow:0_4px_16px_rgb(0_0_0_/_0.12)] bottom-[calc(16px_+_var(--safe-bottom))] [&_span]:flex-1 [&_span]:min-w-0" role="status">
-      <span><Marked names={[notice.appName]}>{usedUp ? `${notice.appName} reached its AI spend limit for today.` : `A request could take ${notice.appName} over its AI spend limit.`}</Marked></span>
+      <span>{usedUp ? `${notice.appName} reached its AI spend limit for today.` : `A request could take ${notice.appName} over its AI spend limit.`}</span>
       <button type="button" className={ghostButton} onClick={dismissLimitNotice}>
         Dismiss
       </button>
@@ -246,7 +245,6 @@ function RaiseDialog({ notice, onClose }: { notice: LimitNotice; onClose: () => 
     <Dialog
       ref={ref}
       onClose={onClose}
-      names={[notice.appName]}
       heading={`${notice.appName}'s AI spend limit`}
       icon={<AppIcon name={notice.appName} icon={notice.icon} appKey={notice.appKey} />}
     >

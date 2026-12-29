@@ -37,7 +37,7 @@ import { holds } from "../apps/updates/release-app-tabs";
 import { startWork, workInFlight } from "../lib/work";
 import { failed } from "../lib/say";
 import { cleanAppPath } from "../shell/tabs/navigation/location";
-import { miniAt, ownPage, readAddress, writeAddress } from "./apps";
+import { miniAt, miniOf, ownPage, readAddress, writeAddress } from "./apps";
 import { keepLast, lastFile } from "./last";
 import { askServerNext, signInHere } from "./kept-page";
 import { chromeWanted, onChromeWanted, OPEN_HERE, wantMenu, watchWanted } from "./wanted";
@@ -82,11 +82,12 @@ function Mini({ first, whose, known }: { first?: Open; whose?: string; known?: P
     let gone = false;
     setProblem(undefined);
     void import("./find")
-      .then((m) => m.findFile(app, readAddress(app, location)))
+      .then((m) => m.findFile(app, readAddress(app, location), turn > 0))
       .then((found) => !gone && (found ? setOpen(found) : setNone(true)))
       .catch((e: unknown) => {
         if (gone) return;
-        fileShellError("open-failed", reportMessage(e));
+        // What find.ts says itself of a link (NotOpened) is no fault to file.
+        if (!(e as { said?: true }).said) fileShellError("open-failed", reportMessage(e));
         setProblem(e instanceof Error ? e.message : String(e));
       });
     return () => void (gone = true);
@@ -134,8 +135,11 @@ function Name({ title }: { title?: string }) {
   );
 }
 
-/** Alto's own window may do more about an app that is too old, gone, or no longer opens. */
-const openAlto = () => void window.open("/", "_blank", "noopener");
+/** Alto's own window may do more about an app that is too old, gone, or no longer opens, and about a file the address names that doesn't open here: there it opens in whatever app it is of. */
+const openAlto = () => {
+  const { file } = readAddress(app, location);
+  window.open(file ? `/apps/${encodeURIComponent(file)}` : "/", "_blank", "noopener");
+};
 
 /** Said in the app's place. */
 function Says({ title, text, act, onAct, other, onOther }: { title: string; text: string; act: string; onAct: () => void; other?: string; onOther?: () => void }) {
@@ -193,10 +197,13 @@ function Frame({ open, account, owner, known, onTitle, onGone, onOther }: { open
     void (async () => {
       const { liveFile, installed, grants: read } = await readPaneRecord(open.id);
       if (over) return;
-      if (!liveFile || !installed) return onGone();
+      // Only this app's own files open here, whatever the address or what was kept names: the name and icon on the window are this app's.
+      if (!liveFile || !installed || miniOf(installed.bundleId) !== app) return onGone();
       const base = liveFile.kind === "cloud" && liveFile.actor && !liveFile.actors ? await appForHostFile(installed, liveFile.actor) : installed;
       const ready = await appForOpen(liveFile.app, base);
       if (!ready || over) return;
+      // What starts is `ready`: it stays this app's whatever build that turned out to be.
+      if (miniOf(ready.bundleId) !== app) return onGone();
       const [grants, network] = await Promise.all([grantsToOpen(ready, base, read), fileOnLocalNetwork(liveFile.actor)]);
       if (!over) stop = run(ready, liveFile, withFileNetwork(frameAllowFor(ready.permissions, grants, ready.apis), network));
     })().catch((e: unknown) => {

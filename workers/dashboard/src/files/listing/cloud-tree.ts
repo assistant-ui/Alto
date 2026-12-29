@@ -5,7 +5,8 @@ import type { Role } from "../../lib/live-workers/model";
 import { signedInFetch, CloudError, cloudJson, cloudAnswer } from "../../platform/cloud/request";
 import { noteUploaded } from "../../apps/install/cloud-bundles";
 import { filesUnread } from "./unread";
-import { CLOUD_TREE_TTL_MS, cloudTreeDrops, cachedTree } from "./cloud-cache";
+import { CLOUD_TREE_TTL_MS, cloudTreeDrops, cachedTree, recentTree } from "./cloud-cache";
+import { MAX_UNSHARED_BYTES, UNSHARED_APPS } from "../../../../../packages/protocol/src/cloud-headers";
 
 /** A folder in the person's cloud files (workers/cloud/files/drive/tree.ts). `parent` is "" at the top. */
 export interface CloudFolder {
@@ -202,14 +203,23 @@ export interface FilePeople {
 export interface PeopleRead {
   user: string;
   drops: number;
+  listedAt?: number;
   began: number;
   ended?: number;
-  /** The last answer's until this one comes. */
   files: Record<string, FilePeople>;
 }
 let peopleRead: PeopleRead | undefined;
 /** After this long (the cloud answers in 2 s) the people aren't said to be on their way any more: the next listing has them. */
 const PEOPLE_WAIT_MS = 3_000;
+
+function unsharedApps(tree: CloudTreeSoFar | undefined): string | undefined {
+  if (!tree?.dids || tree.silent.size || tree.waiting.size) return;
+  const shared = new Set(tree.files.filter((f) => f.shared).map((f) => f.app.did));
+  const skip = [...tree.dids].flatMap(([did, app]) => (tree.apps.has(app) && !shared.has(app) ? [did] : []));
+  if (!skip.length) return;
+  const value = JSON.stringify(skip);
+  return value.length <= MAX_UNSHARED_BYTES && /^[ -~]+$/.test(value) ? value : undefined;
+}
 
 /**
  * Who is in the signed-in person's shared cloud files, as far as it is known now; asks when it isn't, or no longer is.
@@ -217,11 +227,14 @@ const PEOPLE_WAIT_MS = 3_000;
  */
 export function cloudPeople(user: string): PeopleRead {
   const drops = cloudTreeDrops();
+  const tree = recentTree(user);
   const had = peopleRead?.user === user ? peopleRead : undefined;
-  if (had && had.drops === drops && (had.ended === undefined || Date.now() - had.ended < CLOUD_TREE_TTL_MS)) return had;
-  const read: PeopleRead = { user, drops, began: Date.now(), files: had?.files ?? {} };
+  if (had && had.drops === drops && (had.listedAt === undefined || had.listedAt === tree?.at) && (had.ended === undefined || Date.now() - had.ended < CLOUD_TREE_TTL_MS)) return had;
+  const skip = tree?.at !== undefined && unsharedApps(tree.now);
+  const read: PeopleRead = { user, drops, listedAt: skip ? tree?.at : undefined, began: Date.now(), files: {} };
   void (async () => {
-    read.files = (await cloudAnswer<{ files: PeopleRead["files"] }>(await signedInFetch("/api/cloud/actors/people", { cache: "no-store" }))).files;
+    const headers = skip ? { [UNSHARED_APPS]: skip } : undefined;
+    read.files = (await cloudAnswer<{ files: PeopleRead["files"] }>(await signedInFetch("/api/cloud/actors/people", { cache: "no-store", headers }))).files;
   })()
     .catch(() => {})
     .finally(() => (read.ended = Date.now()));

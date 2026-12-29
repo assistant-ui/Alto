@@ -41,7 +41,6 @@ import { useCloudSignIn } from "../../account/identity/host-accounts";
 import { shareLink } from "./links";
 import { personByHandle } from "../../account/identity/profile";
 import type { FileApp } from "../../runtime/backend/app";
-import { Marked } from "../../components/file-name";
 
 const sharingStatus = "sharing-status flex-1 min-w-0 m-0 text-ui text-muted-foreground";
 
@@ -408,7 +407,6 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
       dismissOnBackdrop
       onClose={onClose}
       className={`sharing-sheet [--dialog-width:500px] open:flex open:flex-col open:gap-4.5 [&_h2]:min-w-0 [&_h2]:overflow-hidden [&_h2]:text-ellipsis [&_h2]:whitespace-nowrap [&_h3]:m-0 [&_h3]:text-ui [&_h3]:font-normal [&_h3]:text-muted-foreground [&_.avatar]:text-caption [&_.avatar]:font-book [&_.avatar]:tracking-[0.02em] [&_.avatar]:text-muted-foreground ${state?.isOwner ? " owner" : ""}`}
-      names={[title]}
       heading={title ? `Share ${title}` : "Share"}
       onCancel={(e) => {
         if (menu) (e.preventDefault(), setMenu(null));
@@ -605,7 +603,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
                   <span className={sharingName} translate="no">{a.name}</span>
                   <small>
                     {AGENT_VIA[a.via]} · {since(a.at)}
-                    <Marked names={[nameOf(a.user)]}>{a.user !== state.me ? ` · ${nameOf(a.user)}'s` : ""}</Marked>
+                    {a.user !== state.me ? ` · ${nameOf(a.user)}'s` : ""}
                     {a.kind === "dcr" ? " · unverified" : ""}
                   </small>
                 </span>

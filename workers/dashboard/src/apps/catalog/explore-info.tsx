@@ -9,7 +9,7 @@ import "alto-ui/app-info.css?scoped=app-info";
 import { ago } from "alto-ui/ago";
 import { AppInfo, AppInfoSkeleton, AppPicture, Fact, sentence, type Thing } from "alto-ui/app-info";
 import { answerWith, askFor, canSay, customLimitText, onSaid, readTools, type ListedApp } from "alto-ui/app-info/says";
-import { extOf, Marked, type Question } from "../../components/file-name";
+import { extOf } from "../../components/file-name";
 import { formatSize } from "alto-ui/files";
 import { SkeletonReveal } from "alto-ui/kit";
 import { useEffect, useMemo, useReducer, useRef, useState, type FormEvent } from "react";
@@ -151,7 +151,7 @@ function Live({ app }: { app: string }) {
   return (
     <>
       <div ref={box} hidden={!!problem} className="preview-live [&>iframe]:block [&>iframe]:size-full [&>iframe]:border-0 [&>iframe]:rounded-[8px]" />
-      {problem ? <p className="max-w-full wrap-anywhere">{problem}</p> : place.name && <p role="status"><Marked names={[place.name]}>{placeGoneText(place.name)}</Marked></p>}
+      {problem ? <p className="max-w-full wrap-anywhere">{problem}</p> : place.name && <p role="status">{placeGoneText(place.name)}</p>}
     </>
   );
 }
@@ -160,8 +160,6 @@ function Live({ app }: { app: string }) {
 const USES: Record<string, string> = { ai: "AI", microphone: "Microphone", files: "Your files", install: "Installing apps", "sign-in": "Your sign-in", notifications: "Notifications" };
 
 interface Asked {
-  /** The app it is about, by name. */
-  app: string;
   title: string;
   text: string;
   label: string;
@@ -183,7 +181,7 @@ function AskDialog({ ask, onClose }: { ask: Asked; onClose: () => void }) {
     ask.done(value.trim()).then(onClose, (why: unknown) => (setError(words(why)), setBusy(false)));
   };
   return (
-    <Dialog className={sheetLook} dismissOnBackdrop onClose={onClose} heading={ask.title} description={<Marked names={[ask.app]}>{ask.text}</Marked>}>
+    <Dialog className={sheetLook} dismissOnBackdrop onClose={onClose} heading={ask.title} description={ask.text}>
       <form className="mt-4" noValidate onSubmit={submit}>
         <label className={nameField} data-invalid={error ? "" : undefined}>
           <input type="text" autoFocus aria-label={ask.label} aria-invalid={!!error} placeholder={ask.like} inputMode={ask.dollars ? "decimal" : "url"} autoCapitalize="off" autoComplete="off" spellCheck={false} maxLength={2048} value={value} onChange={(e) => (setValue(e.target.value), setError(undefined))} onFocus={(e) => e.currentTarget.select()} />
@@ -214,7 +212,7 @@ export function ExploreInfo({ shown: { did, app: listed }, add, adding, onShow }
   const pinned = usePinned();
   const tree = useFiles();
   const [asked, setAsked] = useState<Asked>();
-  const [question, setQuestion] = useState<Question & { answer: (yes: boolean) => void }>();
+  const [question, setQuestion] = useState<{ title: string; text: string; action: string; answer: (yes: boolean) => void }>();
   // What was asked of it says more in the rows above: whether its publisher is checked, and whether it has a start page.
   const [, heard] = useReducer((n: number) => n + 1, 0);
   useEffect(() => onSaid(heard), []);
@@ -266,10 +264,10 @@ export function ExploreInfo({ shown: { did, app: listed }, add, adding, onShow }
               remove={app.drop && (() => void removeListed(app.key, (ask) => new Promise((answer) => setQuestion({ ...ask, answer }))).catch(failed))}
               onApp={(key) => void listedApp(key).then((to) => onShow({ did: to.bundleId }), failed)}
               askLimit={(value, done) =>
-                setAsked({ app: app.name, title: "Custom spend limit", text: customLimitText(app.name), label: "Dollars a day", like: "10", action: "Set limit", dollars: true, value, done: (dollars) => done(Number(dollars.replace(/[$,\s]/g, ""))) })
+                setAsked({ title: "Custom spend limit", text: customLimitText(app.name), label: "Dollars a day", like: "10", action: "Set limit", dollars: true, value, done: (dollars) => done(Number(dollars.replace(/[$,\s]/g, ""))) })
               }
               askFeed={(value, done) =>
-                setAsked({ app: app.name, title: "Custom feed URL", text: `${app.name} gets its updates from this feed instead. Alto still checks that they are signed by its publisher.`, label: "Address", like: "https://example.com/app/updates.json", action: "Use feed", value, done })
+                setAsked({ title: "Custom feed URL", text: `${app.name} gets its updates from this feed instead. Alto still checks that they are signed by its publisher.`, label: "Address", like: "https://example.com/app/updates.json", action: "Use feed", value, done })
               }
               onInstalled={read}
             />
@@ -280,7 +278,6 @@ export function ExploreInfo({ shown: { did, app: listed }, add, adding, onShow }
       {question && (
         <ConfirmDialog
           title={question.title}
-          names={question.names}
           text={question.text}
           action={question.action}
           onClose={() => (question.answer(false), setQuestion(undefined))}

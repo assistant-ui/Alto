@@ -28,6 +28,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readJsonc } from "./deploy/jsonc.mjs";
+import { promoteDashboard } from "./deploy/promote.mjs";
 
 const [step, dirArg] = process.argv.slice(2);
 if (!["build", "pack", "sign", "deploy"].includes(step) || !dirArg) {
@@ -114,13 +115,21 @@ async function liveVersionId(configPath) {
   const [deployment] = (await scriptApi(configPath)("deployments")).deployments;
   return deployment?.versions.length === 1 ? deployment.versions[0].version_id : undefined;
 }
-/** The live dashboard version's tag (its commit's time) and message (its commit), over Cloudflare's API. */
+/** Each dashboard version read so far, by id: a version's tag and message never change. */
+const read = new Map();
+/**
+ * The live dashboard version's tag (its commit's time) and message (its commit), over Cloudflare's API: which version
+ * is live, then that version, unless it was read before (the second look, right before the promote, is one call then).
+ */
 async function live() {
   const configPath = "workers/dashboard/wrangler.jsonc";
   const id = await liveVersionId(configPath);
   if (!id) return {};
-  const annotations = (await scriptApi(configPath)(`versions/${id}`)).annotations ?? {};
-  return { time: Number(annotations["workers/tag"]) || 0, sha: annotations["workers/message"] };
+  if (!read.has(id)) {
+    const annotations = (await scriptApi(configPath)(`versions/${id}`)).annotations ?? {};
+    read.set(id, { time: Number(annotations["workers/tag"]) || 0, sha: annotations["workers/message"] });
+  }
+  return read.get(id);
 }
 
 /** A commit newer than this one is live (a tag that isn't a time, from before tags, counts as older). */
@@ -232,6 +241,11 @@ async function promoteAll(uploaded) {
     console.log(`${newer}: this commit's dashboard isn't put live${changed.length ? `, but its ${changed.join(" and ")} deployed: main deploys again` : ""}.`);
     finish({ parts: all, superseded: true, live: after?.sha, main: movedSince, ...(changed.length && { errors: [`${changed.join(", ")} of an older commit may be live under a newer dashboard`] }) }, changed.length ? 3 : 0);
   }
-  const p = await parts([["dashboard promote", "node", ["scripts/deploy-dashboard.mjs", "promote", versions]]]);
-  finish({ parts: { ...all, ...p.parts }, ...(!p.ok && { errors: p.errors }) }, p.ok ? 0 : 1);
+  // Here, not as a part of its own: a process more, and a connection to Cloudflare's API more, are ~0.3 s.
+  const start = Date.now();
+  const error = await promoteDashboard(versions).then(() => undefined, (e) => e.message);
+  const ms = Date.now() - start;
+  const head = `dashboard promote: ${error ? `failed (${error})` : "done"} in ${(ms / 1000).toFixed(1)}s`;
+  console.log(gh && error ? `::error::${head}` : `--- ${head}`);
+  finish({ parts: { ...all, "dashboard promote": { ms, skipped: false } }, ...(error && { errors: [head] }) }, error ? 1 : 0);
 }

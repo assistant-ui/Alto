@@ -100,7 +100,7 @@ function Pin({ pin: { session, here }, file, app }: { pin: PinnedAgent; file: Ta
       {menu && (
         <Menu label={session.name} x={menu.x} y={menu.y} width={220} onClose={() => setMenu(null)}>
           <MenuItem media={<AgentDots />} description={where || undefined} onClick={() => showAgent(session.id)}>
-            Show <Name>{session.name}</Name>
+            Show {session.name}
           </MenuItem>
           {file && here && (
             <MenuItem icon="remove-circle" onClick={() => void run(removeFromSession(file, session.id), `Couldn't remove ${session.name} from ${app}`)}>

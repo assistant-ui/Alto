@@ -241,7 +241,7 @@ If you restore a file's folders after an interrupted update, the next call retri
 version. It uses the build that started the update, or the file's own if that is newer. If the host doesn't have the build
 that started it, the call answers `build-gone` (409) until the owner's Alto sends that build or a newer one: an older one never
 runs, as the interrupted update may have changed some of the data. An altod from before December 29, 2026 noted that build
-without its version. Nothing tells which builds are newer then, so the file opens only with that same build.
+without its version. Nothing tells which builds are newer then, so the file opens only once the host has that same build.
 
 ### Attachment storage and backups
 
@@ -271,9 +271,12 @@ the folder's place.** Each part holds what no other does:
   and runs at the next start if it is past due.
 - `builds/`: the apps' code. Without it, a file opens again once a shell sends its build, or a newer one.
 
-If the host's database (`altod.sqlite` or, on older hosts, `apposd.sqlite`) is shorter than one SQLite page,
-ends partway through a page or has fewer pages than its header counts, and neither its `-journal` nor its `-wal` holds
-what is missing, altod stops before setting up tables and leaves the files as they are. Restore the whole data folder.
+If an existing host's database (`altod.sqlite` or, on older hosts, `apposd.sqlite`) is shorter than 512 bytes,
+altod refuses to open it regardless of what its `-journal` or `-wal` holds. If the database is at least 512 bytes
+but ends partway through a page or has fewer pages than its header counts, altod opens it only if SQLite can
+recover what's missing from the `-journal` or `-wal`: altod reads them itself, before SQLite opens the database and
+rolls a `-journal` back. When altod refuses to open the database, it stops before
+setting up tables and leaves the files as they are. Restore the whole data folder.
 For a new host, use `init` with an empty folder.
 
 If a file has run, altod refuses to open it when `liveworker.sqlite`, `host.sqlite` or `seal-key` is missing or isn't a
@@ -290,13 +293,13 @@ file to check the link target or the link count just after the permissions. Keep
 `-journal`, `-wal` and `-shm` files together. `liveworker.sqlite` must be a regular file in the box's folder with a
 link count of one.
 
-When opening either database, altod lets SQLite roll an interrupted write back first. It accepts a short last page, or
-fewer pages than the database's header counts, only if the `-wal` beside the database holds what is missing. Otherwise
-the file stays closed, its schedules wait, and beyond that rollback nothing is changed on disk. A cut in `liveworker.sqlite` gives `box-start-failed` (503), and one in
+Either database, when it has a short last page or fewer pages than its header counts, opens only if the `-journal` or
+`-wal` beside it holds what is missing. altod reads them before SQLite rolls an interrupted write back, so a refusal
+changes nothing on disk: the file stays closed and its schedules wait. A cut in `liveworker.sqlite` gives `box-start-failed` (503), and one in
 `host.sqlite` gives `host-error` (500) with the path in the log. These length checks can't detect damage that leaves a
 file the same size or bring back data a previous restore lost.
 
-The app itself writes the `-wal` of `liveworker.sqlite`, so altod reads at most a tenth more of it than `--storage-mb`,
+The app itself writes the `-journal` and `-wal` of `liveworker.sqlite`, so altod reads at most a tenth more of each than `--storage-mb`,
 or than three times that during an update. If the main file is missing all or part of a page and altod can't verify
 recovery within that limit, the file stays closed. Restart altod with a higher `--storage-mb` to retry the check.
 If the main file is intact and the log exceeds the read limit, altod uses the size recorded at the last checkpoint
@@ -310,9 +313,11 @@ damage it.
 A file's two folders say which build of the app its data is from. With folders from before an update, the next call runs
 that update's `onUpgrade` on them again. With folders from a newer build than the file is on, altod moves the file to that
 build, or, where it doesn't have it, answers `build-gone` (409) until an Alto that runs that build sends it: an older build
-never runs on them. Folders copied from another altod work the same way. Take both folders from the same copy. After
-running an older altod on this data folder, start the new one once before you copy a file's folders: the older one doesn't
-note its updates in them.
+never runs on them. Folders that name their build without a version (an older altod wrote them so) open only once this
+host has that same build: until it is sent, the answer is `build-gone`, even to a newer build. After that, a newer build
+opens and updates the file as usual. Folders copied from another altod work the same way. Take both folders from the
+same copy. After running an older altod on this data folder, start the new one once before you copy a file's folders:
+the older one doesn't note its updates in them.
 
 A copy made by an altod from before December 25, 2026 doesn't say which build it is from. After you update such an
 altod, start the new one once, with the files' data in place, before you put folders from an older copy back. Until

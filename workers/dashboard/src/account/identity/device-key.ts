@@ -115,3 +115,7 @@ export async function signStart(host: string, start: HostStart, confirmed: boole
   const signature = await sign(await deviceKey(), { aud: `https://alto-os.com/agentbase/hosts/${host}`, event: "session.start", to: { host }, data });
   return { id, signature, ...(confirmed ? { confirmation: await confirmStart(signature.key, signedBytes(signature, data)) } : {}) };
 }
+
+/** The person's word that `conversation`, which has ended, leaves what a chat app reads on `host`: signed as they press for it. */
+export const signHide = async (host: string, conversation: string): Promise<unknown> =>
+  sign(await deviceKey(), { aud: `https://alto-os.com/agentbase/hosts/${host}`, event: "conversation.hide", to: { host, conversation }, data: {} });

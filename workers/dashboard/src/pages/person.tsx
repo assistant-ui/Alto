@@ -25,7 +25,7 @@ import { openSettings } from "../shell/settings/open";
 import { LIBRARY_PATH } from "../shell/tabs/tab-ids";
 import type { HomeFile } from "../files/listing/entries";
 import { personAt } from "../account/identity/profile";
-import { Handle } from "../components/file-name";
+import { Name } from "../components/file-name";
 
 /** The most files there are at first, and more with each press of Show more. */
 const FILES = 12;
@@ -36,7 +36,7 @@ export function Person({ handle }: { handle: string }) {
   if (account.status === "signed-out")
     return (
       <div className={shareOpen}>
-        <h2>Sign in to see <Handle of={handle} /></h2>
+        <h2>Sign in to see @{handle}</h2>
         <button type="button" onClick={() => signIn()}>
           {signInLabel}
         </button>
@@ -66,7 +66,7 @@ function Page({ handle, me }: { handle: string; me?: string }) {
     );
     return () => void (stale = true);
   }, [handle, me, again, navigate]);
-  if (person instanceof CloudError && person.code === "no-person") return <NothingHere>No one has the handle <Handle of={handle} />.</NothingHere>;
+  if (person instanceof CloudError && person.code === "no-person") return <NothingHere>No one has the handle @{handle}.</NothingHere>;
   if (person instanceof Error)
     return (
       <div className={shareOpen} role="alert">
@@ -87,7 +87,7 @@ function Page({ handle, me }: { handle: string; me?: string }) {
           <Avatar label={name} image={person?.image} text={initials(person?.name ?? handle)} />
           <div className="flex-1 min-w-40">
             <h1 className="m-0 text-title-lg leading-8 font-medium tracking-[-0.01em] wrap-anywhere" translate="no">{name}</h1>
-            {person?.name && <p className="m-0 text-muted-foreground wrap-anywhere"><Handle of={handle} /></p>}
+            {person?.name && <p className="m-0 text-muted-foreground wrap-anywhere"><Name>@{handle}</Name></p>}
           </div>
           <div className="flex gap-2">
             {mine && (
@@ -140,7 +140,7 @@ function Files({ handle, mine, known }: { handle: string; mine: boolean; known: 
         ) : (
           !lost && (
             <div className={alone}>
-              <p>{mine ? "Files you save in your account show up here." : <><Handle of={handle} /> hasn't shared a file with you.</>}</p>
+              <p>{mine ? "Files you save in your account show up here." : `@${handle} hasn't shared a file with you.`}</p>
             </div>
           )
         )}
