@@ -13,7 +13,7 @@ export function download(blob: Blob, filename: string) {
 }
 
 function safeName(name: string): string {
-  return name.replace(/[^\w\- ]+/g, "").trim() || "export";
+  return name.replace(/[^\p{L}\p{M}\p{N}_\- ]+/gu, "").trim() || "export";
 }
 
 async function svgToPng(svg: string, scale: number): Promise<Blob> {
