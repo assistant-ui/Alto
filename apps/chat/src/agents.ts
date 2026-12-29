@@ -86,10 +86,10 @@ export interface Source {
   hosts(tell: (hosts: Host[]) => void): () => void;
   /** `asking`: the agents there are being asked and none has answered yet, which takes some seconds the first time. */
   agents(host: string, tell: (now: Answer<{ agents: Agent[]; asking?: true }>) => void): () => void;
-  /** The conversations of the agents on `host`, the newest first. A source without it has one a computer, the newest. */
-  threads?(host: string, tell: (now: Answer<{ threads: ThreadHead[] }>) => void): () => void;
-  /** One of them; without `id`, the newest. */
-  thread(host: string, tell: (now: Watched) => void, id?: string): () => void;
+  /** The conversations of the agents on `host`, the newest first. */
+  threads(host: string, tell: (now: Answer<{ threads: ThreadHead[] }>) => void): () => void;
+  /** One of them. */
+  thread(host: string, id: string, tell: (now: Watched) => void): () => void;
   /** Alto asks the person in its own window, then the agent starts with their first message: the conversation's id. */
   start(host: string, how: { harness: string; model?: string; effort?: string; message: Sent }): Promise<{ thread: string }>;
   /** Done once the computer has it; the agent may read it only after its turn. */
@@ -162,12 +162,11 @@ interface Reading {
   again: () => void;
 }
 const reading = new Map<string, Reading>();
-function readThread(s: Source, host: string, id: string | undefined, hear: (now: Watched) => void): () => void {
-  // A source without a list has one conversation a computer, whatever it is asked for.
-  const key = `${host} ${s.threads ? (id ?? "") : ""}`;
+function readThread(s: Source, host: string, id: string, hear: (now: Watched) => void): () => void {
+  const key = `${host} ${id}`;
   let all = reading.get(key);
   if (!all) {
-    const ask = () => (made.end = s.thread(host, (now) => ((made.now = now), made.hear.forEach((h) => h(now))), id));
+    const ask = () => (made.end = s.thread(host, id, (now) => ((made.now = now), made.hear.forEach((h) => h(now)))));
     const made: Reading = { hear: new Set(), end: () => {}, again: () => (made.end(), (made.now = undefined), ask()) };
     reading.set(key, (all = made));
     ask();
@@ -241,26 +240,21 @@ export function askRefusedAgain() {
   });
 }
 
-/** A conversation on `host`, live: the newest without `id`. */
-export const useThread = (host: string, id?: string): Watched => useAnswer<Thread>((s, tell) => readThread(s, host, id, tell), `${host} ${id}`);
+/** A conversation on `host`, live. */
+export const useThread = (host: string, id: string): Watched => useAnswer<Thread>((s, tell) => readThread(s, host, id, tell), `${host} ${id}`);
 
-/**
- * A row for the list of all conversations: a conversation on a computer. `newest`: the source has no list, so this is
- * whichever conversation is the computer's newest, and is opened as that.
- */
+/** A row for the list of all conversations: a conversation on a computer. */
 export interface Remote {
   host: Host;
   thread: ThreadHead;
-  newest?: true;
 }
 /**
- * The conversations of the agents on the computers that are online, to stand among the person's own: all of them where
- * the source lists them, else the newest of each computer. The list has conversations alone: a computer without one,
- * or one that can't be read, whatever the reason, adds nothing. Each computer is read
- * on its own: one that comes or goes leaves the others' rows as they are.
+ * The conversations of the agents on the computers that are online, to stand among the person's own. The list has
+ * conversations alone: a computer without one, or one that can't be read, whatever the reason, adds nothing. Each
+ * computer is read on its own: one that comes or goes leaves the others' rows as they are.
  */
 export function useRemote(hosts: Host[]): Remote[] {
-  const [all, setAll] = useState<Record<string, Omit<Remote, "host">[]>>({});
+  const [all, setAll] = useState<Record<string, ThreadHead[]>>({});
   const lines = useRef(new Map<string, () => void>()).current;
   /** Those whose list ended for good: read again when the person looks again (askRefusedAgain), so one that can be read since comes back by itself. A single conversation's reader does that itself (readThread). */
   const ended = useRef(new Set<string>()).current;
@@ -292,28 +286,22 @@ export function useRemote(hosts: Host[]): Remote[] {
       }
       for (const id of ids) {
         if (lines.has(id)) continue;
-        const put = (rows: Omit<Remote, "host">[]) => setAll((now) => ({ ...now, [id]: rows }));
-        /** It ended for good. That is this conversation's, or this list's: whether the computer can start an agent is not said by it. */
-        const over = (now: Answer<unknown>) => now.status === "ended" && ended.add(id);
-        // While it is asked, again too, the rows stay as they were.
-        if (s.threads) lines.set(id, s.threads(id, (now) => now.status === "loading" || (over(now), put(now.data ? now.data.threads.map((thread) => ({ thread })) : []))));
-        else
-          lines.set(
-            id,
-            readThread(s, id, undefined, (now) => {
-              const { data } = now;
-              if (now.status === "loading") return;
-              if (!data?.id) return put([]);
-              // Its time is its newest message's, where the computer says one: never the moment this page saw it.
-              put([{ newest: true, thread: { id: data.id, title: data.title, harness: data.harness, status: data.status, at: data.messages.findLast((m) => m.at)?.at } }]);
-            }),
-          );
+        lines.set(
+          id,
+          s.threads(id, (now) => {
+            // While it is asked, again too, the rows stay as they were.
+            if (now.status === "loading") return;
+            // It ended for good. That is this list's: whether the computer can start an agent is not said by it.
+            if (now.status === "ended") ended.add(id);
+            setAll((all) => ({ ...all, [id]: now.data?.threads ?? [] }));
+          }),
+        );
       }
     });
     return () => void (gone = true);
   }, [online, again]);
   useEffect(() => () => (lines.forEach((end) => end()), lines.clear()), []);
-  return hosts.flatMap((host) => (all[host.id] ?? []).map((row) => ({ host, ...row })));
+  return hosts.flatMap((host) => (all[host.id] ?? []).map((thread) => ({ host, thread })));
 }
 
 /** The calls, each from the person's own press. */

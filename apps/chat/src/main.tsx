@@ -545,12 +545,12 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   const [unsure, setUnsure] = useState(false);
   /** What is shown in a conversation's place: one of Alto's earlier chat, or (experimental, agents.ts) the agent on a computer of the person's. One state, so whatever takes the person to a conversation leaves both. */
   type Reading = { chat: OldChat; messages?: Message[]; failed?: string };
-  const [beside, setBeside] = useState<Reading | { host: string; thread?: string }>();
+  const [beside, setBeside] = useState<Reading | { host: string; thread: string }>();
   const reading = beside && "chat" in beside ? beside : undefined;
   const watched = beside && "host" in beside ? beside : undefined;
   /** An answer that comes late changes the earlier chat it is for, and nothing while something else is shown. */
   const setReading = (to: Reading | undefined | ((now: Reading | undefined) => Reading | undefined)) => setBeside((now) => (typeof to !== "function" ? to : now && "chat" in now ? to(now) : now));
-  const setWatched = (host: string, thread?: string) => setBeside({ host, thread });
+  const setWatched = (host: string, thread: string) => setBeside({ host, thread });
   /** Which messages the open one's original has, once it is known. */
   const [covers, setCovers] = useState<{ of: string; messages: ReadonlySet<string> }>();
   const moved = head?.original !== undefined ? head.id : undefined;
@@ -836,8 +836,8 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
         left={inHead ? undefined : <List old={old && earlier ? { ...old, toMove: toMove.length, rest: toMove.every((c) => kind(c) !== "here"), kind, reading: reading?.chat.id, onShow: () => void oldAgain(true).catch(problem), onRead: readOne, onMove: () => void move(toMove), toDrop, onDrop: () => void drop(toDrop) } : undefined} chats={state.chats} loading={loading} open={watching ? undefined : open} hosts={hosts} watched={watched} onWatch={(id, thread) => (go(undefined), setWatched(id, thread))} running={{ ...others, ...runs }} onOpen={(id) => (setReading(undefined), go(id))} onNew={canEdit ? () => (setReading(undefined), go(undefined)) : undefined} does={canEdit ? does : undefined} />}
       >
         <section className="chat" aria-label={reading?.chat.title ?? head?.title ?? (fresh ? "New conversation" : "Conversation")}>
-          {watching ? (
-            <Watch key={`${watching.id} ${watched?.thread}`} host={watching} thread={watched?.thread} hosts={hosts.length > 0 ? hosts : undefined} onElsewhere={hosts.length > 0 ? startOn : undefined} onProblem={told} {...stars} />
+          {watching && watched ? (
+            <Watch key={`${watching.id} ${watched.thread}`} host={watching} thread={watched.thread} hosts={hosts.length > 0 ? hosts : undefined} onElsewhere={hosts.length > 0 ? startOn : undefined} onProblem={told} {...stars} />
           ) : reading ? (
             <>
               <Thread
@@ -1033,7 +1033,7 @@ const ListWait = ({ n }: { n: number }) =>
 type ListView = { group: "none" | "date"; sort: "recent" | "name"; only: "all" | "made" | "forks" | "archived"; off?: "pinned" | "recents" };
 const PLAIN: ListView = { group: "none", sort: "recent", only: "all" };
 
-function List({ old, chats, loading, open, hosts, watched, onWatch, running, onOpen, onNew, does }: { old?: OldList; chats: Head[]; loading: boolean; open?: string; /** The person's computers, whose agents can be watched (agents.ts), and the one that is. */ hosts: Host[]; watched?: { host: string; thread?: string }; onWatch: (host: string, thread?: string) => void; running: Record<string, unknown>; onOpen: (id: string) => void; onNew?: () => void; /** None where they are only read. */ does?: Does }) {
+function List({ old, chats, loading, open, hosts, watched, onWatch, running, onOpen, onNew, does }: { old?: OldList; chats: Head[]; loading: boolean; open?: string; /** The person's computers, whose agents can be watched (agents.ts), and the one that is. */ hosts: Host[]; watched?: { host: string; thread: string }; onWatch: (host: string, thread: string) => void; running: Record<string, unknown>; onOpen: (id: string) => void; onNew?: () => void; /** None where they are only read. */ does?: Does }) {
   const { closeSheet } = usePanels();
   const [had] = useState(() => kept<number>("listed") ?? 3);
   useEffect(() => void (!loading && keep("listed", Math.min(chats.length, 12))), [loading, chats.length]);
@@ -1073,15 +1073,11 @@ function List({ old, chats, loading, open, hosts, watched, onWatch, running, onO
   );
   const add = onNew && <IconButton icon={PencilEdit02Icon} label="New conversation" onClick={() => (onNew(), closeSheet())} />;
   /** One on a computer: what it does now where that matters, else where it is. */
-  const far = (id: string, { host, thread, newest }: Remote) => {
-    // The newest of a computer is opened as that, and is the computer's one row.
-    const one = newest ? undefined : thread.id;
-    return (
-      <SidebarItem key={id} selected={watched?.host === host.id && watched.thread === one} note={thread.status === "running" ? "…" : thread.status === "waiting" && !thread.waitsUntil ? "Needs you" : host.name} onClick={() => (onWatch(host.id, one), closeSheet())}>
-        {thread.title || "Conversation"}
-      </SidebarItem>
-    );
-  };
+  const far = (id: string, { host, thread }: Remote) => (
+    <SidebarItem key={id} selected={watched?.host === host.id && watched.thread === thread.id} note={thread.status === "running" ? "…" : thread.status === "waiting" && !thread.waitsUntil ? "Needs you" : host.name} onClick={() => (onWatch(host.id, thread.id), closeSheet())}>
+      {thread.title || "Conversation"}
+    </SidebarItem>
+  );
   const row = (c: Head) => away.has(c.id) ? far(c.id, away.get(c.id)!) : (
     <SidebarItem
       key={c.id}

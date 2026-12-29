@@ -21,7 +21,6 @@ const FIXED_MS = 10_000;
 /** An answer takes a second or two, and some more while a computer connects anew. */
 const SILENT_MS = 12_000;
 const READ_ONLY: Pick<Thread, "can" | "mode" | "queued"> = { can: { send: false, interrupt: false, answer: false, model: false }, mode: "acts on its own", queued: [] };
-const EMPTY: Thread = { id: "", title: "", harness: "", status: "idle", messages: [], ...READ_ONLY };
 
 /** The messages that are here, and beside them where some are missing. */
 function whole({ messages: all, ...about }: Told): Thread {
@@ -90,37 +89,21 @@ export const fromAlto: Source = {
   agents: (host, tell) =>
     ask<{ agents: Agent[]; asking?: true }>(host, "agents", (now) => tell(now.status === "ended" && now.reason === "unknown-query" ? { ...now, message: "Update Alto's program on that host to start agents there from here." } : now)),
   threads(host, tell) {
-    let newest: (() => void) | undefined;
     /** How many were missing as they were last asked for: a page that brought none isn't asked for again. */
     let asked: number | undefined;
-    const end = ask<{ threads: (ThreadHead | Gap)[] }>(host, "threads", (now) => {
-      // Its program is from before there was a list: the newest one, which it does tell.
-      if (now.status === "ended" && now.reason === "unknown-query")
-        newest ??= fromAlto.thread(host, ({ data, ...of }) => {
-          if (of.status === "loading") tell({ status: "loading" });
-          else if (of.status === "ended") tell(of);
-          else tell({ status: of.status, data: { threads: data!.id ? [{ id: data!.id, title: data!.title, harness: data!.harness, status: data!.status, waitsUntil: data!.waitsUntil, at: data!.messages.findLast((m) => m.at)?.at }] : [] } });
-        });
-      else if (!now.data) tell(now);
-      else {
-        // The list comes in pages, the newest first, and there are some hundred at most: all of them.
-        const threads: ThreadHead[] = [];
-        for (const t of now.data.threads) {
-          if (!("load" in t)) threads.push(t);
-          else if (!t.loading && t.count !== asked) (asked = t.count), t.load("start");
-        }
-        tell({ status: now.status, data: { threads } });
+    return ask<{ threads: (ThreadHead | Gap)[] }>(host, "threads", (now) => {
+      if (!now.data) return tell(now);
+      // The list comes in pages, the newest first, and there are some hundred at most: all of them.
+      const threads: ThreadHead[] = [];
+      for (const t of now.data.threads) {
+        if (!("load" in t)) threads.push(t);
+        else if (!t.loading && t.count !== asked) (asked = t.count), t.load("start");
       }
+      tell({ status: now.status, data: { threads } });
     });
-    return () => (end(), newest?.());
   },
-  thread: (host, tell, id) =>
-    ask<Told>(host, "thread", (now) => {
-      // Without an id it is the newest, which shows by itself once an agent there has one.
-      if (now.status === "ended" && now.reason === "no-conversation" && !id) tell({ status: "live", data: EMPTY });
-      else tell(now.data ? { status: now.status, data: whole(now.data) } : now);
-      // As trees, for transcript.tsx to draw: a host that makes none answers without `tree`.
-    }, { trees: true, ...(id && { id }) }),
+  // As trees, for transcript.tsx to draw: a host that makes none answers without `tree`.
+  thread: (host, id, tell) => ask<Told>(host, "thread", (now) => tell(now.data ? { status: now.status, data: whole(now.data) } : now), { trees: true, id }),
   start: hosts.start,
   send: hosts.send,
   interrupt: hosts.interrupt,

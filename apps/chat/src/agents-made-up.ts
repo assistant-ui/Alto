@@ -150,9 +150,6 @@ const online = (host: string) => {
 };
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-/** As a source that lists none and has the newest alone, with &list=no: the real one is so today. */
-const hasList = new URLSearchParams(location.search).get("list") !== "no";
-
 export const madeUp: Source = {
   hosts(tell) {
     // &mini=offline: the one that answers is away, to see what is kept of it grey.
@@ -174,7 +171,7 @@ export const madeUp: Source = {
     hear(listed());
     return () => void lists.delete(hear);
   },
-  thread(host, hear, id) {
+  thread(host, id, hear) {
     if (host !== "made-up-1") return (hear({ status: "loading" }), () => {});
     const old = earlier.find((t) => t.id === id);
     const tell = teller(hear);
@@ -243,4 +240,3 @@ export const madeUp: Source = {
     }, 500);
   },
 };
-if (!hasList) delete madeUp.threads;
