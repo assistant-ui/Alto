@@ -4,8 +4,18 @@ import type { Stamp } from "./subjects-file.ts";
 const STOP_WORDS = new Set(
   "the and but for not you your are was were has have had this that with from they them then than what when where which who will would could should just like yeah okay right also about into some there their it's i'm don't that's going think know really actually basically kind sort thing things".split(" "),
 );
+const WORDS = new Intl.Segmenter(undefined, { granularity: "word" });
+/** Scripts whose words are often two characters long. */
+const SHORT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const OTHER = /[^\P{L}a-z]/u;
 /** The words of a line or point that carry its meaning, for matching a point to the line it came from. */
-const contentWords = (text: string) => new Set((text.toLowerCase().match(/[a-z0-9']+/g) ?? []).filter((w) => w.length > 2 && !STOP_WORDS.has(w)));
+const contentWords = (text: string) => {
+  const words = new Set((text.toLowerCase().match(/[a-z0-9']+/g) ?? []).filter((w) => w.length > 2 && !STOP_WORDS.has(w)));
+  const lower = text.normalize("NFC").toLowerCase();
+  // Words in other letters, but not one counted above by its a-z part ("caf" of "café").
+  if (OTHER.test(lower)) for (const { segment: w } of WORDS.segment(lower)) if (OTHER.test(w) && !/[a-z0-9']{3}/.test(w) && w.length > (SHORT.test(w) ? 1 : 2)) words.add(w);
+  return words;
+};
 const shared = (a: Set<string>, b: Set<string>) => [...a].filter((w) => b.has(w)).length;
 /** "Uh...", "Yeah.", "Right, right." and the like: never the line a point or stretch is linked to. */
 const isFiller = (segment: Segment) => contentWords(segment.text).size < 2;
@@ -24,7 +34,7 @@ function linkPoints(file: SubjectsFile, segments: readonly Segment[], needsLink:
     let match: Segment | undefined;
     let score = 1;
     for (const s of segments) {
-      if (isFiller(s) || s.end < entry.at - LINK_WINDOW_SECONDS || s.start > entry.at + LINK_WINDOW_SECONDS) continue;
+      if (s.end < entry.at - LINK_WINDOW_SECONDS || s.start > entry.at + LINK_WINDOW_SECONDS || isFiller(s)) continue;
       const n = shared(target, contentWords(s.text));
       if (n > score) [match, score] = [s, n];
     }
