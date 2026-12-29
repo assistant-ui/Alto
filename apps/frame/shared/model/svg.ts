@@ -91,7 +91,7 @@ function matrixAttr(m: Matrix, node: SceneNode): string | undefined {
   const own = nodeTransform(node);
   const isIdentity = m[0] === 1 && m[1] === 0 && m[2] === 0 && m[3] === 1 && m[4] === 0 && m[5] === 0;
   if (isIdentity) return own;
-  return [`matrix(${m.map(round).join(" ")})`, own].filter(Boolean).join(" ");
+  return [`matrix(${m.join(" ")})`, own].filter(Boolean).join(" ");
 }
 
 /**
