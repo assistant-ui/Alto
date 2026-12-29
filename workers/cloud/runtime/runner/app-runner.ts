@@ -28,7 +28,7 @@ import { NotReached, SCHEDULE_LIMITS, Schedules } from "../schedules/schedules";
 import { GUEST, GUEST_COST, GUEST_NO_MS, GUEST_SLICE_MS, askAgainAt, isGuest, nextDay } from "../../files/guests/guest-id";
 import { DAY_OVER } from "../../../../packages/protocol/src/guest-calls";
 import { refusedNotice, refusedNoticeKey, storageNotice, storageNoticeKey, storageWarning, type RefusedKind } from "../../files/storage/storage-warning";
-import { HAND_OVER, HOLDS_KEYS, NO_ASK, STILL, agentsNotice, declinedNotice, handedNotice, no, willingNotice, yoursNotice, type Declined, type HandOver, type HandOverLook, type Handed, type No } from "../../files/sharing/hand-over";
+import { HAND_OVER, HOLDS_KEYS, NO_ASK, NOT_ASKED, STILL, agentsNotice, declinedNotice, handedNotice, no, willingNotice, yoursNotice, type Declined, type HandOver, type HandOverLook, type Handed, type No } from "../../files/sharing/hand-over";
 import { appNoticeKey, noticeRecipient, noticeText } from "../../push";
 import { CHANGED_SINCE, withMade, type AdminLook, type AdminMade, type AdminRefusal, type AdminRole, type AdminSet } from "../../identity/accounts/admin-changes";
 import { FACET_BUDGET, FacetBudget } from "./facet-budget";
@@ -4235,7 +4235,8 @@ export class AppRunner extends DurableObject<Env> {
     const meta = this.#meta();
     const h = this.#kv.get<HandOver>("hand-over");
     if (!meta || h?.id !== id || user !== (how === "back" ? h.from : h.to)) {
-      return how === "back" && this.#kv.get("hand-last") === id ? no("handed", "They accepted it already.") : NO_ASK;
+      if (how === "decline") return NO_ASK;
+      return this.#kv.get("hand-last") === id ? no("handed", "They accepted it already.") : NOT_ASKED;
     }
     this.#dropHandOver(meta);
     if (how === "decline") {
