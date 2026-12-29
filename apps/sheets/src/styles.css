@@ -1,17 +1,58 @@
-/* The look is appOS's (packages/appos-ui): nomOS's and the Board's tokens, type and components. */
-@import "appos-ui/styles.css";
+@import "alto-ui/kit.css";
 
-/*
- * The grid: a table of fixed-width columns and fixed-height rows, its column letters and row numbers sticky, with the
- * selection and the cell being edited drawn over it (absolutely placed, in the grid's own pixels). The selection takes
- * the one accent, appOS's violet.
- */
+.pill > img {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.sheet-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding-top: 46px;
+}
+.sheet-format {
+  justify-content: center;
+  width: 46px;
+  font: 12px/16px var(--mono);
+}
+.sheet-formula {
+  display: grid;
+  grid-template-columns: 106px minmax(0, 1fr);
+  gap: 6px;
+  padding: 0 8px 7px;
+  font: 13px/18px var(--mono);
+}
+.sheet-formula .field:is(:hover, :focus-within) {
+  background: var(--hover);
+}
+.sheet-status {
+  padding: 7px 12px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-2);
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  max-height: 25%;
+  overflow: auto;
+}
+.sheet-status code {
+  font-family: var(--mono);
+}
+.sheet-error,
+.sheet td.err {
+  color: var(--danger);
+}
+
+/* The selection and editor sit over the grid, in its own coordinates. */
 .sheet-scroll {
+  flex: 1;
+  min-height: 0;
+  border-top: 1px solid var(--line);
   position: relative;
   overflow: auto;
-  outline: none;
   overscroll-behavior: contain;
-  background: var(--background);
+  background: var(--surface);
 }
 .sheet {
   border-collapse: separate;
@@ -27,8 +68,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  border-right: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
   user-select: none;
 }
 .sheet td {
@@ -41,33 +82,29 @@
 .sheet td.mid {
   text-align: center;
 }
-.sheet td.bold {
-  font-weight: 600;
-}
-.sheet td.err {
-  color: var(--destructive);
+.sheet td.bold,
+.sheet-editor.bold {
+  font-weight: 500;
 }
 .sheet th {
   position: sticky;
   padding: 0 4px;
-  background: var(--background);
-  color: var(--muted-foreground);
-  font-family: var(--font-mono);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-family: var(--mono);
   font-size: 11px;
   font-weight: 400;
   text-align: center;
 }
 .sheet thead th {
   top: 0;
+  cursor: pointer;
   z-index: 3;
 }
 .sheet tbody th {
   left: 0;
   z-index: 2;
-  cursor: e-resize;
-}
-.sheet thead th {
-  cursor: s-resize;
+  cursor: pointer;
 }
 .sheet thead th:first-child {
   left: 0;
@@ -75,8 +112,8 @@
   cursor: default;
 }
 .sheet th.on {
-  background: color-mix(in srgb, var(--brand) 10%, var(--background));
-  color: var(--foreground);
+  background: var(--pick);
+  color: var(--ink);
 }
 .sheet-sel,
 .sheet-active {
@@ -85,29 +122,25 @@
   pointer-events: none;
 }
 .sheet-sel {
-  background: color-mix(in srgb, var(--brand) 8%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand) 55%, transparent);
+  background: color-mix(in srgb, var(--navy) 8%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--navy) 55%, transparent);
 }
 .sheet-active {
-  box-shadow: inset 0 0 0 2px var(--brand);
+  box-shadow: inset 0 0 0 2px var(--navy);
 }
 /* Away from the grid (in the formula bar, a menu, another window), the active cell stays marked, quieter. */
 .sheet-scroll:not(:focus-within) .sheet-active {
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--brand) 40%, transparent);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--navy) 40%, transparent);
 }
 .sheet-editor {
   position: absolute;
   z-index: 1;
   padding: 0 5px;
   border: 0;
-  outline: none;
-  background: var(--background);
-  color: var(--foreground);
+  background: var(--surface);
+  color: var(--ink);
   font: inherit;
-  font-size: 13px;
-  box-shadow:
-    inset 0 0 0 2px var(--brand),
-    0 2px 8px -2px oklch(0 0 0 / 20%);
+  box-shadow: inset 0 0 0 2px var(--navy);
 }
 .sheet-resize {
   position: absolute;
@@ -120,11 +153,18 @@
 }
 .sheet-resize:hover,
 .sheet-resize[data-on] {
-  background: linear-gradient(to right, transparent 3px, var(--brand) 3px, var(--brand) 5px, transparent 5px);
+  background: linear-gradient(to right, transparent 3px, var(--navy) 3px, var(--navy) 5px, transparent 5px);
 }
 /* Under a finger the handle is wider, so it can be caught. */
 @media (pointer: coarse) {
   .sheet-resize {
     width: 16px;
+  }
+}
+
+/* Keep the file menu beside the editing controls when its name would be cut down to one letter. */
+@media (max-width: 390px) {
+  .bar:has(.sheet-format) .pill-name > span {
+    display: none;
   }
 }

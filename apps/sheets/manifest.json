@@ -11,19 +11,19 @@
       "type": "image/svg+xml"
     }
   ],
-  "appos": {
+  "alto": {
     "apis": [
       "files"
     ],
     "did": "did:web:appos.assistant-ui.workers.dev:apps:sheets",
     "extension": "sheets",
     "update": "https://appos.assistant-ui.workers.dev/apps/sheets/updates.json",
-    "home": true,
     "actors": {
       "Sheets": {
         "main": "backend.js"
       }
     },
-    "mcp": true
+    "mcp": true,
+    "mcpListing": "mcp.json"
   }
 }

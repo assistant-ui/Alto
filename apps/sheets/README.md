@@ -1,67 +1,66 @@
 # Sheets
 
-`apps/sheets` (did:web:appos.assistant-ui.workers.dev:apps:sheets) is spreadsheets, one sheet per file, live for
-everyone on the file and for their agents. Columns A to Z, rows 1 to 1000. A cell holds what was typed into it; one
-that starts with `=` is a formula.
+**One spreadsheet per Alto file, shared live with other people and their agents.** A sheet has columns A to Z and rows 1 to 1000. Sheets is unlisted.
 
-- **The page** (`src/main.tsx`): the grid, edited with the mouse and keyboard (Enter or F2 edits, Tab and the arrows
-  move, Shift extends, Delete empties, Escape cancels, ⌘Z and ⌘⇧Z undo and redo your own changes, ⌘B bold). Copy and
-  paste whole ranges: from Google Sheets or Excel as tab-separated text, and within the sheet with formulas
-  moved along. A formula bar with the cell's address (type a range there to go to it); bold, three number formats,
-  column widths by dragging a header's edge, sort by a column, and CSV import and export. Viewers see the sheet and
-  export it, and change nothing.
-- **The file** (`backend/`): the cells in the LiveWorker's SQLite, one row a cell. `backend/src/sheet.ts` reads
-  addresses and formulas and computes the sheet, on the page and in the LiveWorker alike, so an agent reads what
-  people see. Agents use its MCP tools: `read` (a range, or every used cell: each one's input, computed value, the
-  text it shows and an error's reason), `write` (cells by address, each its input or `{ input, bold, format }`),
-  `clear` (a range), and `wait_for_events` for `changed`. `appos attach <the file's link>`, then `appos sheets <tool>`.
-  The owner and editors write; viewers and their agents read.
+## Try it locally
+
+Run `pnpm app:stub sheets`. Open the printed URL in a second tab with `?role=editor` or `?role=viewer`. The stub uses in-memory SQLite and forgets the sheet when it stops.
+
+Enter `3` in B2, `4` in C2 and `=B2*C2` in D2. Select D2 and choose **Number format** → **Currency**. The cell shows `$12.00`. Change B2 in the other tab to recalculate both views.
+
+Build with `pnpm exec vite build -c apps/sheets/vite.config.ts`. Run `node scripts/check-app-load.mjs sheets` to check the built page in a local shell frame and start its LiveWorker in workerd.
+
+## Edit a sheet
+
+- Type to replace the active cell. Enter or F2 edits it. Tab and the arrow keys move, Shift extends the selection, Delete clears inputs and Escape cancels an edit. Type a range in the address box to select it.
+- Use ⌘B for bold, the format menu for numbers, percentages or currency, and a column header's edge to resize it. Sort uses the selected rows, or all used rows below the first row when you select one cell.
+- Copy and paste ranges as tab-separated text. When the clipboard retains this page's copy marker, a paste within the sheet carries formatting and shifts relative formula references. A cut keeps the references as written. Plain text from elsewhere stays plain input.
+- Open the file menu to import CSV at the selection or export displayed values. A final quoted empty field (`""`) clears the input. A trailing newline adds no row. A missing closing quote reports the row where the field opened and imports nothing.
+- Owners and editors can write. Viewers can read and export. An unchanged edit leaves another person's update alone. If two people write the same field, the last write wins.
+- ⌘Z and ⌘⇧Z undo and redo your own changes while the page is open. Undo skips cells that have since changed. Redo only affects cells actually undone. If a newer edit arrives during either command, the worker refuses the stale change.
+
+## Agent tools
+
+The page and the worker use the same formula engine in `shared/sheet.ts`. Agents have the same access as the person they act for. With a hosted file, use `alto attach <file-link>` followed by `alto sheets <tool>`.
+
+| Tool | What it does |
+|---|---|
+| `read` | Returns the inputs and computed values of used cells, including display formatting and error reasons. An optional `range` narrows the result. Follow `next` for the rest after at most 2000 cells, in whole rows. |
+| `write` | Changes only the named cells and fields. For example, `{"cells":{"B2":3,"C2":4,"D2":{"input":"=B2*C2","format":"currency"}}}` makes D2 show `$12.00`. |
+| `clear` | Empties inputs and formatting in a range such as `{"range":"A2:D5"}`. |
+| `wait_for_events` | Waits for `changed`, which reports the bounds and count of changed cells. |
 
 ## Formulas
 
-`=` then an expression: numbers, `"text"` (`""` for a quote), `TRUE` and `FALSE`, cell references (`B3`, `$B$3`) and
-ranges (`A1:C9`, `A:C`, `2:5`); `+ - * / ^`, `&` to join text, `%` after a number, and `= <> < > <= >=`. Functions:
-`SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `IF`, `ROUND`, `CONCAT` (and `CONCATENATE`). An error shows in its cell and
-travels to the cells that read it; the footer, and `read`, say why:
+Start with `=`. Use numbers, `"text"`, `TRUE`, `FALSE`, references (`B3`, `$B$3`) and ranges (`A1:C9`, `A:C`, `2:5`). Use `+ - * / ^` for arithmetic, `&` to join text, `%` after a number and `= <> < > <= >=` to compare values.
+
+Functions include `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `IF`, `ROUND`, `CONCAT` and `CONCATENATE`. Only the selected branch of `IF` contributes dependencies. In B1, `=IF(FALSE,B1,42)` gives `42` and `=IF(TRUE,B1,42)` gives `#REF!`.
+
+The footer and `read` explain formula errors.
 
 | Error | When |
 |---|---|
-| `#REF!` | A reference off the sheet, or cells that read each other in a circle |
-| `#DIV/0!` | Division by zero, or `AVERAGE` of no numbers |
-| `#NAME?` | A function or name a formula doesn't know (text needs quotes) |
-| `#VALUE!` | Text where a number goes |
-| `#NUM!` | A result too large, or not a number |
-| `#N/A` | A function given the wrong number of arguments |
-| `#ERROR!` | A formula that doesn't parse |
+| `#REF!` | A reference outside the sheet or a circular reference |
+| `#DIV/0!` | Division by zero or an average with no numbers |
+| `#NAME?` | An unknown function or name |
+| `#VALUE!` | Text where a number goes or a text result over 5000 characters |
+| `#NUM!` | A calculation outside the finite numeric range |
+| `#N/A` | The wrong number of arguments |
+| `#ERROR!` | Invalid syntax or a formula nested more than 256 levels deep |
 
-## The format
+## File format and limits
 
-The file's sheet is two SQLite tables in its LiveWorker:
+The LiveWorker keeps two tables in SQLite.
 
 ```sql
 CREATE TABLE cells (cell TEXT PRIMARY KEY, input TEXT NOT NULL, bold INTEGER NOT NULL DEFAULT 0, format TEXT);
 CREATE TABLE columns (col TEXT PRIMARY KEY, width INTEGER NOT NULL);
 ```
 
-- `cell` is the address, column letter then row number, as `B3`. A cell with no input, no bold and no format has no
-  row.
-- `input` is what was typed, as typed. One that starts with `=` (and is more than `=`) is a formula. Otherwise it is a
-  number if it reads as one (`12`, `-1.5`, `1,234.5`, `1e3`, `12%` is 0.12, `$5`), `TRUE` or `FALSE` in any case, or
-  text; a leading `'` keeps it text (`'007`) and isn't shown.
-- `bold` is 1 or 0. `format` is `number` (1,234.50), `percent` (12.50%), `currency` ($1,234.50) or NULL, which shows
-  a typed number as it was typed and a formula's number with up to 10 significant digits.
-- `columns` holds a width in pixels, 32 to 800, for each column that isn't the default 100.
+- `cell` is an address such as `B3`. A cell with no input or formatting has no row. Formulas recalculate from their inputs.
+- `input` preserves what was typed. A leading `=` followed by an expression marks a formula. Other inputs are numbers (`12`, `-1.5`, `1,234.5`, `1e3`, `12%`, `$5`), booleans or text. A leading apostrophe keeps `'007` as the text `007`.
+- `bold` is 1 or 0. `format` is `number`, `percent`, `currency` or NULL. Two-decimal formats round ties away from zero, like `ROUND`. Currency displays `2.675` as `$2.68` and formulas still use `2.675`. Very large percentages use scientific notation.
+- `columns` holds widths in pixels from 32 to 800. A column starts at 100.
+- A cell input holds up to 5000 characters and a sheet up to 1,000,000 input characters. A write with an invalid address or an input over either limit is refused in full. CSV imports accept files up to 5 MB.
 
-What a formula computes isn't stored: it is read from the inputs each time.
-
-## Limits
-
-Each change is per cell: a write sets only the cells it names, and only the fields it names in each, so two people,
-or a person and an agent, changing different cells at once both keep theirs; the same cell changed at once ends as the
-last change left it. A cell holds at most 5000 characters and the sheet 1,000,000 in all; a write past either, or to
-an address off the sheet, is refused whole with every problem named. An agent's `read` answers at most 2000 cells, in
-whole rows, and says where to read on (`next`). Undo is the person's own, kept by the page while it is open, and skips
-a cell someone has changed since. No charts, pivots, tabs, scripts or comments.
-
-Not in the App Store yet. Release: `pnpm app publish sheets` (key `~/.config/appos/keys/appos-sheets.pem`), then add it
-to `workers/dashboard/public/apps/catalog.json`. See it with no shell: `pnpm app:stub sheets`.
+Sheets has no charts, pivots, additional tabs, scripts or comments.

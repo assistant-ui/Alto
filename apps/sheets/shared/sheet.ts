@@ -5,7 +5,7 @@
 //   A sheet    { "B3": cell, … }           by address, only the cells with something in them
 //   A change   { input?, bold?, format? }  what changes in one cell: the fields left out stay as they are
 //
-// Formulas: numbers, "text", TRUE and FALSE; references (B3, $B$3), ranges (A1:B9, A:A, A2:A); + - * / ^ (power),
+// Formulas: numbers, "text", TRUE and FALSE; references (B3, $B$3), ranges (A1:B9, A:A, A2:A, 2:5); + - * / ^ (power),
 // & (joins text), = <> < > <= >=, a % after a number; and SUM, AVERAGE, MIN, MAX, COUNT, IF, ROUND, CONCAT. Errors
 // show in the cell: #REF! (a reference off the sheet, or a circular one), #DIV/0!, #NAME? (an unknown function or
 // name), #VALUE! (text where a number goes), #NUM!, #N/A (the wrong number of arguments) and #ERROR! (a formula that
@@ -26,6 +26,7 @@ export const FORMATS = ["number", "percent", "currency"] as const;
 export type Format = (typeof FORMATS)[number];
 export type Cell = { input: string; bold?: true; format?: Format };
 export type Cells = Record<string, Cell>;
+export type Snapshot = Record<string, Cell | null>;
 export type Change = { input?: string; bold?: boolean; format?: Format | null };
 export type Changes = Record<string, Change>;
 
@@ -77,13 +78,13 @@ export const span = (a: { r: number; c: number }, b: { r: number; c: number }): 
  * isn't one, or reaches off the sheet.
  */
 export function parseRange(text: string): Range | undefined {
-  const t = text.trim().replaceAll("$", "");
-  const rows = /^(\d{1,7}):(\d{1,7})$/.exec(t);
+  const t = text.trim();
+  const rows = /^\$?(\d{1,7}):\$?(\d{1,7})$/.exec(t);
   if (rows) {
     const [a, b] = [Number(rows[1]) - 1, Number(rows[2]) - 1];
     return a >= 0 && b >= 0 && a < MAX_ROWS && b < MAX_ROWS ? { r1: Math.min(a, b), c1: 0, r2: Math.max(a, b), c2: MAX_COLS - 1 } : undefined;
   }
-  const cols = /^([A-Za-z]{1,3}):([A-Za-z]{1,3})$/.exec(t);
+  const cols = /^\$?([A-Za-z]{1,3}):\$?([A-Za-z]{1,3})$/.exec(t);
   if (cols) {
     const [a, b] = [colIndex(cols[1]!), colIndex(cols[2]!)];
     return a < MAX_COLS && b < MAX_COLS ? { r1: 0, c1: Math.min(a, b), r2: MAX_ROWS - 1, c2: Math.max(a, b) } : undefined;
@@ -134,9 +135,10 @@ export const asChange = (cell: Cell | undefined | null): Change => ({ input: cel
 /**
  * `raw` as changes, or every problem with it. A change is { input?, bold?, format? }; agents may write a cell as its
  * input alone: a string, a number, true or false, or null for none. Checked against `cells`, the sheet it goes on, for
- * the limit on all the inputs together.
+ * the limit on all the inputs together. Undo and redo also name the values they saw. A change in flight
+ * must not replace somebody else's work that the page hasn't seen yet.
  */
-export function checkChanges(cells: Cells, raw: unknown): { changes: Changes; problems: string[] } {
+export function checkChanges(cells: Cells, raw: unknown, expected?: Snapshot): { changes: Changes; problems: string[] } {
   const changes: Changes = {};
   const problems: string[] = [];
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
@@ -149,6 +151,10 @@ export function checkChanges(cells: Cells, raw: unknown): { changes: Changes; pr
       continue;
     }
     const at = addr(p.r, p.c);
+    if (expected !== undefined && (!expected || !Object.hasOwn(expected, at) || !sameCell(cells[at], expected[at]))) {
+      problems.push(`${at} changed while this edit was on its way. Check the sheet and try again.`);
+      continue;
+    }
     let change: Change;
     if (value === null) change = { input: "" };
     else if (typeof value === "string") change = { input: value };
@@ -263,18 +269,26 @@ export const isFormula = (input: string) => input.length > 1 && input.startsWith
 /** A number as a formula's result shows with no format: at most 10 significant digits, no trailing zeros. */
 export function general(n: number): string {
   if (Number.isInteger(n) && Math.abs(n) < 1e15) return String(n);
-  return String(Number(n.toPrecision(10)));
+  const text = n.toPrecision(10);
+  const rounded = Number(text);
+  return Number.isFinite(rounded) ? String(rounded) : text;
 }
 
 function grouped(n: number, digits: number): string {
-  const [whole, part] = Math.abs(n).toFixed(digits).split(".");
+  const [whole, part] = Math.abs(round(n, digits)).toFixed(digits).split(".");
   const text = `${whole!.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${part ? `.${part}` : ""}`;
   return n < 0 && /[1-9]/.test(text) ? `-${text}` : text;
 }
 
 /** A number in a format: 1,234.50 (number), 12.50% (percent), $1,234.50 (currency). */
 export function formatNumber(n: number, format: Format): string {
-  if (format === "percent") return `${grouped(n * 100, 2)}%`;
+  if (format === "percent") {
+    if (Number.isFinite(n) && Math.abs(n) > Number.MAX_VALUE / 100) {
+      const [mantissa, exponent] = general(n).split("e");
+      return `${mantissa}e+${Number(exponent) + 2}%`;
+    }
+    return `${grouped(n * 100, 2)}%`;
+  }
   if (format === "currency") {
     const text = grouped(n, 2);
     return text.startsWith("-") ? `-$${text.slice(1)}` : `$${text}`;
@@ -299,8 +313,8 @@ export function display(cell: Cell | undefined, value: Value): string {
 
 // --- Formulas: reading -------------------------------------------------------------------------------------------
 
-/** One end of a reference as written: its row or column may be left out (A:A, A2:A), and either may be fixed with $. */
-type End = { r?: number; c: number; ar: boolean; ac: boolean };
+/** One end of a reference as written: its row or column may be left out (A:A, A2:A, 2:5), and either may be fixed with $. */
+type End = { r?: number; c?: number; ar: boolean; ac: boolean };
 
 type Token =
   | { t: "num"; v: number; s: number; e: number }
@@ -314,6 +328,7 @@ class ReadError extends Error {}
 
 const CELL_REF = /^(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7})/;
 const COL_REF = /^(\$?)([A-Za-z]{1,3})(?![A-Za-z0-9_(.$])/;
+const ROW_RANGE = /^(\$?)(\d{1,7})\s*:\s*(\$?)(\d{1,7})(?![A-Za-z0-9_(.$])/;
 const OPS = ["<=", ">=", "<>", "+", "-", "*", "/", "^", "&", "=", "<", ">", "%", "(", ")", ","];
 
 function end(m: RegExpExecArray, withRow: boolean): End {
@@ -331,6 +346,14 @@ function tokenize(src: string): Token[] {
       continue;
     }
     const rest = src.slice(i);
+    const rows = ROW_RANGE.exec(rest);
+    if (rows) {
+      const a = { r: Number(rows[2]) - 1, ar: rows[1] === "$", ac: false };
+      const b = { r: Number(rows[4]) - 1, ar: rows[3] === "$", ac: false };
+      out.push({ t: "ref", a, b, s: i, e: i + rows[0].length });
+      i += rows[0].length;
+      continue;
+    }
     const num = /^(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?/.exec(rest);
     if (num) {
       out.push({ t: "num", v: Number(num[0]), s: i, e: i + num[0].length });
@@ -423,12 +446,14 @@ type Node =
 const BINARY: Record<string, number> = { "=": 1, "<>": 1, "<": 1, ">": 1, "<=": 1, ">=": 1, "&": 2, "+": 3, "-": 3, "*": 4, "/": 4, "^": 5 };
 const PREFIX = 6;
 const POSTFIX = 7;
+/** Parsing and evaluating one expression recurse. Chains between cells use their own stack. */
+const MAX_DEPTH = 256;
 
 function refNode(t: Extract<Token, { t: "ref" }>): Node {
-  if (!t.b) return { k: "ref", r: t.a.r!, c: t.a.c };
-  const r1 = t.a.r ?? 0;
-  const r2 = t.b.r ?? MAX_ROWS - 1;
-  return { k: "range", g: { r1: Math.min(r1, r2), c1: Math.min(t.a.c, t.b.c), r2: Math.max(r1, r2), c2: Math.max(t.a.c, t.b.c) } };
+  if (!t.b) return { k: "ref", r: t.a.r!, c: t.a.c! };
+  const a = { r: t.a.r ?? SHEET.r1, c: t.a.c ?? SHEET.c1 };
+  const b = { r: t.b.r ?? SHEET.r2, c: t.b.c ?? SHEET.c2 };
+  return { k: "range", g: span(a, b) };
 }
 
 function parse(src: string): Node {
@@ -438,8 +463,9 @@ function parse(src: string): Node {
   const isOp = (v: string) => toks[i]?.t === "op" && (toks[i] as { v: string }).v === v;
   const where = () => (toks[i] ? `at “${src.slice(toks[i]!.s, toks[i]!.e)}”` : "at its end");
 
-  function expr(min: number): Node {
-    let left = prefix();
+  function expr(min: number, depth = 0): Node {
+    if (depth > MAX_DEPTH) throw new ReadError("This formula is nested too deeply. Split it across cells.");
+    let left = prefix(depth);
     for (;;) {
       const t = peek();
       if (t?.t !== "op") break;
@@ -452,12 +478,12 @@ function parse(src: string): Node {
       const bp = BINARY[t.v];
       if (bp === undefined || bp < min) break;
       i++;
-      left = { k: "bin", op: t.v, a: left, b: expr(bp + 1) };
+      left = { k: "bin", op: t.v, a: left, b: expr(bp + 1, depth + 1) };
     }
     return left;
   }
 
-  function prefix(): Node {
+  function prefix(depth: number): Node {
     const t = toks[i++];
     if (!t) throw new ReadError("The formula ends too soon.");
     switch (t.t) {
@@ -476,7 +502,7 @@ function parse(src: string): Node {
           if (isOp(")")) i++;
           else {
             for (;;) {
-              args.push(expr(0));
+              args.push(expr(0, depth + 1));
               if (isOp(",")) {
                 i++;
                 continue;
@@ -494,10 +520,10 @@ function parse(src: string): Node {
         return word === "TRUE" ? { k: "bool", v: true } : word === "FALSE" ? { k: "bool", v: false } : { k: "name", v: t.v };
       }
       case "op":
-        if (t.v === "-") return { k: "neg", x: expr(PREFIX) };
-        if (t.v === "+") return expr(PREFIX);
+        if (t.v === "-") return { k: "neg", x: expr(PREFIX, depth + 1) };
+        if (t.v === "+") return expr(PREFIX, depth + 1);
         if (t.v === "(") {
-          const inner = expr(0);
+          const inner = expr(0, depth + 1);
           if (!isOp(")")) throw new ReadError(`A ( isn't closed: add a ) ${where()}.`);
           i++;
           return inner;
@@ -547,10 +573,13 @@ export function shift(input: string, dr: number, dc: number): string {
   let out = "";
   let at = 0;
   const move = (e: End): string | undefined => {
-    const c = e.ac ? e.c : e.c + dc;
-    const r = e.r === undefined ? undefined : e.ar ? e.r : e.r + dr;
-    if (c < 0 || c >= MAX_COLS || (r !== undefined && (r < 0 || r >= MAX_ROWS))) return undefined;
-    return `${e.ac ? "$" : ""}${colName(c)}${r === undefined ? "" : `${e.ar ? "$" : ""}${r + 1}`}`;
+    const c = e.c === undefined || e.ac ? e.c : e.c + dc;
+    const r = e.r === undefined || e.ar ? e.r : e.r + dr;
+    if (c !== undefined && (c < 0 || c >= MAX_COLS)) return undefined;
+    if (r !== undefined && (r < 0 || r >= MAX_ROWS)) return undefined;
+    const col = c === undefined ? "" : `${e.ac ? "$" : ""}${colName(c)}`;
+    const row = r === undefined ? "" : `${e.ar ? "$" : ""}${r + 1}`;
+    return col + row;
   };
   for (const t of toks) {
     if (t.t !== "ref") continue;
@@ -597,7 +626,8 @@ class Rows {
   }
 }
 
-const offSheet = (r: number, c: number) => new SheetError("#REF!", `${colName(c)}${r + 1} is off the sheet: it has rows 1 to ${MAX_ROWS} and columns A to ${colName(MAX_COLS - 1)}.`);
+const offSheet = (r: number, c: number) =>
+  new SheetError("#REF!", `${colName(c)}${r + 1} is off the sheet: it has rows 1 to ${MAX_ROWS} and columns A to ${colName(MAX_COLS - 1)}.`);
 
 /** Text read as a number for arithmetic (Excel's rule: "3" is 3), or #VALUE!. */
 function toNumber(v: Value): number | SheetError {
@@ -659,9 +689,8 @@ const ARITY: Record<string, [number, number]> = {
 export type Values = (key: string) => Value;
 
 /**
- * Computes every formula on the sheet, each once, each after the ones it reads (an order found first, so a long
- * chain of formulas needs no deep recursion). Formulas that read each other in a circle are #REF!, and so is
- * whatever reads them.
+ * Computes each formula after the ones it reads, without recursing down long chains. Formulas that read each
+ * other in a circle are #REF!, and so is whatever reads them.
  */
 export function evaluate(cells: Cells): Values {
   const formulas = Object.keys(cells).filter((k) => isFormula(cells[k]!.input));
@@ -681,37 +710,49 @@ export function evaluate(cells: Cells): Values {
     return v;
   };
 
-  /** The formulas `key`'s formula reads, for the order. */
-  const reads = (key: string): string[] => {
-    const node = read(cells[key]!.input);
-    if (node instanceof ReadError) return [];
-    const out = new Set<string>();
-    const walk = (n: Node) => {
+  /** Yield the formulas a condition reads before deciding which branch to follow. */
+  function* walk(node: Node | ReadError): Generator<string> {
+    if (node instanceof ReadError) return;
+    const pending = [node];
+    while (pending.length) {
+      const n = pending.pop()!;
       switch (n.k) {
         case "ref": {
           const k = n.r < MAX_ROWS && n.c < MAX_COLS && n.r >= 0 ? addr(n.r, n.c) : undefined;
-          if (k && cells[k] && isFormula(cells[k].input)) out.add(k);
-          return;
+          if (k && cells[k] && isFormula(cells[k].input)) yield k;
+          break;
         }
         case "range":
-          for (const [r, c] of withFormulas.in(n.g)) out.add(addr(r, c));
-          return;
+          for (const [r, c] of withFormulas.in(n.g)) yield addr(r, c);
+          break;
         case "neg":
         case "pct":
-          return walk(n.x);
+          pending.push(n.x);
+          break;
         case "bin":
-          walk(n.a);
-          return walk(n.b);
-        case "call":
-          return n.args.forEach(walk);
+          pending.push(n.b, n.a);
+          break;
+        case "call": {
+          if (n.name !== "IF") {
+            for (let i = n.args.length - 1; i >= 0; i--) pending.push(n.args[i]!);
+            break;
+          }
+          if (n.args.length < ARITY.IF[0] || n.args.length > ARITY.IF[1]) break;
+          // A dependency still without a value is in this circle. Neither branch can be chosen.
+          let circular = false;
+          for (const dep of walk(n.args[0]!)) {
+            yield dep;
+            if (!values.has(dep)) circular = true;
+          }
+          if (!circular) pending.push(ifBranch(n.args, valueAt, all));
+        }
       }
-    };
-    walk(node);
-    return [...out];
-  };
+    }
+  }
 
-  for (const group of circles(formulas, reads)) {
-    if (group.length > 1 || reads(group[0]!).includes(group[0]!)) {
+  const reads = (key: string) => walk(read(cells[key]!.input));
+  for (const { group, circular } of circles(formulas, reads)) {
+    if (circular) {
       const names = group.length > 1 ? `${group.slice(0, 4).join(", ")}${group.length > 4 ? "…" : ""} read each other` : `${group[0]} reads itself`;
       for (const key of group) values.set(key, new SheetError("#REF!", `Circular reference: ${names}.`));
       continue;
@@ -728,34 +769,33 @@ export function evaluate(cells: Cells): Values {
 }
 
 /**
- * The formulas in groups that read each other (Tarjan's strongly connected components, without recursion), each
- * group after every group it reads.
+ * Tarjan's strongly connected components, without recursion. Yield each group as it finishes so its values
+ * are available when the next IF condition needs them.
  */
-function circles(keys: string[], reads: (key: string) => string[]): string[][] {
+function* circles(keys: string[], reads: (key: string) => Iterator<string>) {
   const index = new Map<string, number>();
   const low = new Map<string, number>();
   const stack: string[] = [];
   const onStack = new Set<string>();
-  const out: string[][] = [];
   let next = 0;
   const visit = (v: string) => {
     index.set(v, next);
     low.set(v, next++);
     stack.push(v);
     onStack.add(v);
+    return { v, deps: reads(v), self: false };
   };
   for (const start of keys) {
     if (index.has(start)) continue;
-    visit(start);
-    const work: { v: string; deps: string[]; i: number }[] = [{ v: start, deps: reads(start), i: 0 }];
+    const work = [visit(start)];
     while (work.length) {
       const top = work[work.length - 1]!;
-      if (top.i < top.deps.length) {
-        const w = top.deps[top.i++]!;
-        if (!index.has(w)) {
-          visit(w);
-          work.push({ v: w, deps: reads(w), i: 0 });
-        } else if (onStack.has(w)) low.set(top.v, Math.min(low.get(top.v)!, index.get(w)!));
+      const dep = top.deps.next();
+      if (!dep.done) {
+        const w = dep.value;
+        if (w === top.v) top.self = true;
+        else if (!index.has(w)) work.push(visit(w));
+        else if (onStack.has(w)) low.set(top.v, Math.min(low.get(top.v)!, index.get(w)!));
         continue;
       }
       work.pop();
@@ -769,17 +809,21 @@ function circles(keys: string[], reads: (key: string) => string[]): string[][] {
           onStack.delete(w);
           group.push(w);
         } while (w !== top.v);
-        out.push(group.reverse());
+        yield { group: group.reverse(), circular: group.length > 1 || top.self };
       }
     }
   }
-  return out;
+}
+
+function checkedResult(v: Value): Value {
+  return typeof v === "number" && !Number.isFinite(v) ? new SheetError("#NUM!", "The result is too big, or not a number.") : v;
 }
 
 /** One value from a node: a range of one cell is that cell; a bigger one has no single value. */
 function scalar(n: Node, at: (r: number, c: number) => Value, rows: Rows): Value {
   switch (n.k) {
     case "num":
+      return checkedResult(n.v);
     case "str":
     case "bool":
       return n.v;
@@ -804,14 +848,19 @@ function scalar(n: Node, at: (r: number, c: number) => Value, rows: Rows): Value
     case "bin":
       return binary(n.op, scalar(n.a, at, rows), scalar(n.b, at, rows));
     case "call":
-      return call(n.name, n.args, at, rows);
+      return checkedResult(call(n.name, n.args, at, rows));
   }
+}
+
+function joinText(a: string, b: string): string | SheetError {
+  if (a.length + b.length > MAX_INPUT) return new SheetError("#VALUE!", `A text result can have at most ${MAX_INPUT} characters. Join fewer cells.`);
+  return a + b;
 }
 
 function binary(op: string, a: Value, b: Value): Value {
   if (a instanceof SheetError) return a;
   if (b instanceof SheetError) return b;
-  if (op === "&") return textOf(a) + textOf(b);
+  if (op === "&") return joinText(textOf(a), textOf(b));
   if (BINARY[op] === 1) {
     const d = compare(a, b);
     return op === "=" ? d === 0 : op === "<>" ? d !== 0 : op === "<" ? d < 0 : op === ">" ? d > 0 : op === "<=" ? d <= 0 : d >= 0;
@@ -823,7 +872,7 @@ function binary(op: string, a: Value, b: Value): Value {
   if (op === "/" && y === 0) return new SheetError("#DIV/0!", "Division by zero.");
   const v = op === "+" ? x + y : op === "-" ? x - y : op === "*" ? x * y : op === "/" ? x / y : x ** y;
   if (op === "^" && x === 0 && y < 0) return new SheetError("#DIV/0!", "0 to a negative power divides by zero.");
-  return Number.isFinite(v) ? v : new SheetError("#NUM!", "The result is too big, or not a number.");
+  return checkedResult(v);
 }
 
 /**
@@ -859,9 +908,21 @@ function numbers(args: Node[], at: (r: number, c: number) => Value, rows: Rows):
   return out;
 }
 
+function ifBranch(args: Node[], at: (r: number, c: number) => Value, rows: Rows): Node {
+  const test = toBool(scalar(args[0]!, at, rows));
+  if (test instanceof SheetError) return { k: "err", v: test };
+  return test ? args[1]! : (args[2] ?? { k: "bool", v: false });
+}
+
 function call(name: string, args: Node[], at: (r: number, c: number) => Value, rows: Rows): Value {
   const arity = ARITY[name];
-  if (!arity) return new SheetError("#NAME?", `There's no function ${name}. Sheets has ${Object.keys(ARITY).filter((f) => f !== "CONCATENATE").join(", ")}.`);
+  if (!arity)
+    return new SheetError(
+      "#NAME?",
+      `There's no function ${name}. Sheets has ${Object.keys(ARITY)
+        .filter((f) => f !== "CONCATENATE")
+        .join(", ")}.`,
+    );
   if (args.length < arity[0] || args.length > arity[1]) {
     const want = arity[0] === arity[1] ? `${arity[0]}` : arity[1] === 255 ? `at least ${arity[0]}` : `${arity[0]} or ${arity[1]}`;
     return new SheetError("#N/A", `${name} takes ${want} argument${want === "1" ? "" : "s"}, not ${args.length}.`);
@@ -876,7 +937,7 @@ function call(name: string, args: Node[], at: (r: number, c: number) => Value, r
       if (name === "SUM") return ns.reduce((s, n) => s + n, 0);
       if (name === "AVERAGE") return ns.length ? ns.reduce((s, n) => s + n, 0) / ns.length : new SheetError("#DIV/0!", "AVERAGE has no numbers to average.");
       if (!ns.length) return 0;
-      return name === "MIN" ? Math.min(...ns) : Math.max(...ns);
+      return ns.reduce((best, n) => (name === "MIN" ? Math.min(best, n) : Math.max(best, n)));
     }
     case "COUNT": {
       let count = 0;
@@ -885,12 +946,8 @@ function call(name: string, args: Node[], at: (r: number, c: number) => Value, r
       }
       return count;
     }
-    case "IF": {
-      const test = toBool(scalar(args[0]!, at, rows));
-      if (test instanceof SheetError) return test;
-      const branch = test ? args[1] : args[2];
-      return branch ? scalar(branch, at, rows) : false;
-    }
+    case "IF":
+      return scalar(ifBranch(args, at, rows), at, rows);
     case "ROUND": {
       const n = toNumber(scalar(args[0]!, at, rows));
       if (n instanceof SheetError) return n;
@@ -902,7 +959,9 @@ function call(name: string, args: Node[], at: (r: number, c: number) => Value, r
       let text = "";
       for (const { v } of argValues(args, at, rows)) {
         if (v instanceof SheetError) return v;
-        text += textOf(v);
+        const joined = joinText(text, textOf(v));
+        if (joined instanceof SheetError) return joined;
+        text = joined;
       }
       return text;
     }

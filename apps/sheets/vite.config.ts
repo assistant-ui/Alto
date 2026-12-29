@@ -3,4 +3,4 @@
 // package), signed into its feed by scripts/app-publish.mjs.
 import { staticApp } from "../static-app.vite.ts";
 
-export default staticApp(import.meta.dirname, 10052, { backend: "backend" });
+export default staticApp(import.meta.dirname, 10088, { backend: "backend" });

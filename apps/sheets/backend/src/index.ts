@@ -1,15 +1,15 @@
-// Sheets' LiveWorker (appos.actors.Sheets): one spreadsheet. Its cells live in the LiveWorker's own SQLite, a row a
+// Sheets' LiveWorker (alto.actors.Sheets): one spreadsheet. Its cells live in the LiveWorker's own SQLite, a row a
 // cell, and one Statewire host per file (host.ts) serves both doors:
 //
-//   Through appOS, signed in (the page): /sw/stream and /sw/frames, the file's state over Statewire, and its commands
-//   Through appOS, signed in, for agents: the file's address + /mcp, the host's MCP server, which the manifest declares
-//     (appos.mcp) and the platform hands to onMcp(). The appOS CLI reaches the same tools: `appos attach <link>`,
-//     then `appos sheets <tool>`.
+//   Through Alto, signed in (the page): /sw/stream and /sw/frames, the file's state over Statewire, and its commands
+//   Through Alto, signed in, for agents: the file's address + /mcp, the host's MCP server, which the manifest declares
+//     (alto.mcp) and the platform hands to onMcp(). The Alto CLI reaches the same tools: `alto attach <link>`,
+//     then `alto sheets <tool>`.
 //
-// Who calls is the person the platform verified, with their role on the file (appos-statewire's checks); nobody gets
+// Who calls is the person the platform verified, with their role on the file (@alto-os/sdk/statewire's checks); nobody gets
 // in without one.
 import { DurableObject } from "cloudflare:workers";
-import { fileEvents } from "appos-statewire/server";
+import { fileEvents } from "@alto-os/sdk/statewire";
 import { sheetsHost, Store } from "./host";
 
 export class Sheets extends DurableObject {
@@ -18,7 +18,7 @@ export class Sheets extends DurableObject {
   #events = fileEvents(this.ctx.storage.sql);
   #host: ((request: Request) => Promise<Response>) | undefined;
 
-  /** The file's Statewire host, built on its first request (env.appos is ready then). */
+  /** The file's Statewire host, built on its first request (env.alto is ready then). */
   #serve(request: Request): Promise<Response> {
     this.#host ??= sheetsHost({ sheet: this.#sheet, events: this.#events }, this.env, this.ctx.storage.sql);
     return this.#host(request);

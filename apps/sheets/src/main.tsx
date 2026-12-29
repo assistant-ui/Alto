@@ -1,31 +1,34 @@
 // Sheets' page: the file's sheet, live for everyone on the file. The cells and the commands are the file's Statewire
-// host's (backend/src/host.ts), over cloudTransport; what the formulas compute is backend/src/sheet.ts's, the same
+// host's (backend/src/host.ts), over cloudTransport; what the formulas compute is shared/sheet.ts's, the same
 // module the LiveWorker answers agents with. A change shows at once (the optimistic fold below runs the host's own
 // rule on the page's copy) and goes to the file a cell at a time, so people editing other cells keep theirs.
 //
 // The grid draws only the rows in view. Mouse and keys as in any spreadsheet: click, drag or Shift for a range;
 // arrows, Tab and Enter to move; type or Enter to edit; Delete empties; ⌘Z and ⌘⇧Z undo and redo this person's own
 // changes (a cell someone changed since is left as they left it). Copy and paste are tab-separated text, what Google
-// Sheets and Excel put on the clipboard; a copy from this page pastes its formulas, their references moved. Drawn with
-// appos-ui, as the Baseline is: quiet, no spinners, nothing moves.
+// Sheets and Excel put on the clipboard; a copy from this page pastes its formulas, their references moved.
 import "./styles.css";
-import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
-import { cloudTransport } from "appos-statewire/client";
+import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
+import { cloudTransport } from "@alto-os/sdk/statewire";
+import { Download01Icon, Redo02Icon, SortByDown02Icon, TextBoldIcon, Undo02Icon, Upload01Icon } from "@hugeicons/core-free-icons";
+import { errorText } from "alto-ui/error-text";
+import { FileBar } from "alto-ui/file-bar";
+import { useHere } from "alto-ui/here";
+import { composing } from "alto-ui/keys";
+import { cx, Icon, IconButton, Item, Menu, Toasts, Waiting } from "alto-ui/kit";
+import { useCanWrite } from "alto-ui/live";
 import {
-  Button,
-  cn,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "appos-ui";
-import { composing } from "appos-ui/keys";
-import { ArrowDownAZ, Bold, Ellipsis, Redo2, Undo2 } from "lucide-react";
-import { memo, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
 import type { Commands, State } from "../backend/src/host";
@@ -61,8 +64,9 @@ import {
   type Changes,
   type Format,
   type Range,
+  type Snapshot,
   type Values,
-} from "../backend/src/sheet";
+} from "../shared/sheet";
 import { formatRows, parseRows } from "./csv";
 
 /** A row's height, the column letters' row, and the row numbers' column, in CSS pixels. */
@@ -87,15 +91,14 @@ const FORMAT_NAMES: [Format | "auto", string, string][] = [
 
 type Pos = { r: number; c: number };
 /** One change of this person's, to undo: each cell it changed, as it was and as it left it (null: empty). */
-type Step = { before: Record<string, Cell | null>; after: Record<string, Cell | null> };
-/** The cell being edited: its address, the text so far, and whether arrows leave it (typed into) or move the caret. */
-type Editing = { key: string; text: string; arrows: boolean; from: "cell" | "bar" };
+type Step = { before: Snapshot; after: Snapshot };
+/** Compare against the input at focus time, since another editor can change the cell while it's open. */
+type Editing = { key: string; initial: string; text: string; arrows: boolean; from: "cell" | "bar" };
 /** What this page put on the clipboard last, to paste as cells (formulas, bold, format) rather than as text. */
-type Copied = { text: string; g: Range; cells: (Cell | undefined)[][]; cut: boolean };
+type Copied = { id: string; g: Range; cells: (Cell | undefined)[][]; cut: boolean };
 
-const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
-const sameText = (a: string, b: string) => a.replace(/\r\n?/g, "\n") === b.replace(/\r\n?/g, "\n");
+const COPY_ID = "application/x-alto-sheets-copy";
 
 function* each(g: Range): Generator<Pos> {
   for (let r = g.r1; r <= g.r2; r++) for (let c = g.c1; c <= g.c2; c++) yield { r, c };
@@ -115,7 +118,7 @@ function inUse(g: Range, cells: Cells): Range {
 /** The page's copy of a command's change, made the moment it's sent, by the host's own rules (sheet.ts). */
 function optimistic(draft: State, command: Statewire.Command<Commands>) {
   if (command.method === "write") {
-    const { changes, problems } = checkChanges(draft.cells, command.params[0]);
+    const { changes, problems } = checkChanges(draft.cells, ...command.params);
     if (!problems.length) applyChanges(draft.cells, changes);
   } else if (command.method === "clear") {
     const g = parseRange(String(command.params[0]));
@@ -131,7 +134,7 @@ function optimistic(draft: State, command: Statewire.Command<Commands>) {
 }
 
 /**
- * The rows in view: each cell's text as it shows, a number to the right, an error in red with why on hover; the row
+ * The rows in view: each cell's text as it shows, a number to the right, an error in red with why in the footer; the row
  * numbers of the selected rows (`on`, first and last) lit.
  */
 const Rows = memo(function Rows({ first, last, cells, values, on }: { first: number; last: number; cells: Cells; values: Values; on: [number, number] }) {
@@ -148,14 +151,18 @@ const Rows = memo(function Rows({ first, last, cells, values, on }: { first: num
       const v = values(key);
       const error = v instanceof SheetError;
       tds.push(
-        <td key={c} className={cn(typeof v === "number" && "num", (typeof v === "boolean" || error) && "mid", cell.bold && "bold", error && "err")} title={error ? v.message : undefined}>
+        <td
+          key={c}
+          className={cx(typeof v === "number" && "num", (typeof v === "boolean" || error) && "mid", cell.bold && "bold", error && "err")}
+          aria-description={error ? v.message : undefined}
+        >
           {display(cell, v)}
         </td>,
       );
     }
     rows.push(
       <tr key={r} data-r={r}>
-        <th scope="row" className={cn(r >= on[0] && r <= on[1] && "on")}>
+        <th scope="row" className={cx(r >= on[0] && r <= on[1] && "on")}>
           {r + 1}
         </th>
         {tds}
@@ -173,8 +180,9 @@ const Rows = memo(function Rows({ first, last, cells, values, on }: { first: num
 
 function Sheet({ worker }: { worker: LiveWorker }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
-  const { state, commands } = useStatewire<State | undefined, Commands>({ transport, optimistic });
-  const canEdit = worker.roles.includes("owner") || worker.roles.includes("editor");
+  const { state, commands, connection, outbox, setContext } = useStatewire<State | undefined, Commands>({ transport, optimistic });
+  const canEdit = useCanWrite(worker);
+  const people = useHere(worker, state?.here, setContext);
   const cells = state?.cells ?? NONE;
   const widths = state?.widths;
   const values = useMemo(() => evaluate(cells), [cells]);
@@ -204,6 +212,25 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   const follow = useRef<Pos>(undefined);
   const dragging = useRef(false);
   const pointer = useRef("mouse");
+
+  useEffect(
+    () =>
+      alto.onRestart(() => {
+        const edit = editingRef.current;
+        if (outbox.entries.length || (edit && edit.text !== edit.initial)) return false;
+      }),
+    [outbox],
+  );
+
+  async function run(work: () => Promise<unknown>) {
+    try {
+      await work();
+      return true;
+    } catch (e) {
+      if (!(e instanceof CloudError && e.code === "cancelled")) setProblem(errorText(e));
+      return false;
+    }
+  }
 
   const widthOf = (c: number) => (resizing?.c === c ? resizing.w : (widths?.[colName(c)] ?? DEFAULT_WIDTH));
   /** Each column's left edge in the grid, and (last) the grid's width. */
@@ -298,41 +325,71 @@ function Sheet({ worker }: { worker: LiveWorker }) {
 
   /** Undo (back) or redo a step: only the cells still as the step left them; someone else's change since stays. */
   function replay(back: boolean) {
+    if (!canEdit || !commit()) return;
     const [from, to] = back ? [undos, redos] : [redos, undos];
     const step = from.current.pop();
     redraw();
     if (!step) return;
     const [want, put] = back ? [step.after, step.before] : [step.before, step.after];
     const changes: Changes = {};
-    for (const key of Object.keys(want)) if (sameCell(cells[key], want[key])) changes[key] = asChange(put[key]);
+    const applied: Step = { before: {}, after: {} };
+    for (const key of Object.keys(want)) {
+      if (!sameCell(cells[key], want[key])) continue;
+      changes[key] = asChange(put[key]);
+      applied.before[key] = step.before[key];
+      applied.after[key] = step.after[key];
+    }
     if (!Object.keys(changes).length) {
       setProblem(`Someone changed those cells since, so there's nothing of yours to ${back ? "undo" : "redo"} there.`);
       return;
     }
-    to.current.push(step);
+    to.current.push(applied);
     selectRange(bounds(Object.keys(changes))!);
-    commands.write(changes).then(
+    commands.write(changes, back ? applied.after : applied.before).then(
       () => setProblem(undefined),
-      (e: unknown) => setProblem(errorText(e)),
+      (e: unknown) => {
+        setProblem(errorText(e));
+        const i = to.current.indexOf(applied);
+        if (i === -1) return;
+        to.current.splice(i, 1);
+        from.current.push(applied);
+        redraw();
+      },
     );
   }
 
+  function activeEdit(from: Editing["from"], text?: string, arrows = false): Editing {
+    const initial = cells[activeKey]?.input ?? "";
+    return { key: activeKey, initial, text: text ?? initial, arrows, from };
+  }
+
   function startEdit(text?: string, arrows = false) {
+    if (editingRef.current) return;
     if (!canEdit) return setProblem("You can view this sheet. Its owner and editors change it.");
     setCorner(active);
-    setEditing({ key: activeKey, text: text ?? cells[activeKey]?.input ?? "", arrows, from: "cell" });
+    setEditing(activeEdit("cell", text, arrows));
   }
 
   /** Ends the edit, saving its text if it changed the cell. */
   function commit() {
     const e = editingRef.current;
-    if (!e) return;
+    if (!e) return true;
+    if (e.text !== e.initial) {
+      const changes = { [e.key]: { input: e.text } };
+      const [problem] = checkChanges(cells, changes).problems;
+      if (problem || !canEdit) {
+        setProblem(`${problem ?? "You can no longer edit this sheet."} Keep a copy or press Escape to discard the edit.`);
+        return false;
+      }
+      perform(changes);
+    }
     setEditing(undefined);
-    if (e.text !== (cells[e.key]?.input ?? "")) perform({ [e.key]: { input: e.text } });
+    return true;
   }
 
   function cancel() {
     setEditing(undefined);
+    setProblem(undefined);
     focusGrid();
   }
 
@@ -364,6 +421,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   }
 
   function sort(descending: boolean) {
+    if (!commit()) return;
     const g = sortRange();
     if (!g || !canEdit) return;
     perform(sorting(cells, g, active.c, descending), () => commands.sort(rangeText(g), colName(active.c), descending));
@@ -382,9 +440,13 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       block.map((row, i) => row.map((cell, j) => (cell ? display(cell, values(addr(g.r1 + i, g.c1 + j))) : ""))),
       "\t",
     );
-    e.clipboardData?.setData("text/plain", text);
+    if (!e.clipboardData) return;
+    // A later plain-text copy can have the same displayed value as a formula.
+    const id = crypto.randomUUID();
+    e.clipboardData.setData("text/plain", text);
+    e.clipboardData.setData(COPY_ID, id);
     e.preventDefault();
-    copied.current = { text, g, cells: block, cut: cut && canEdit };
+    copied.current = { id, g, cells: block, cut: cut && canEdit };
     if (cut && canEdit) perform(clearing(cells, g));
   }
 
@@ -396,16 +458,18 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     if (!canEdit) return;
     const text = e.clipboardData?.getData("text/plain") ?? "";
     e.preventDefault();
-    if (!text) return;
-    const mine = copied.current && sameText(copied.current.text, text) ? copied.current : undefined;
+    const mine = copied.current && e.clipboardData?.getData(COPY_ID) === copied.current.id ? copied.current : undefined;
+    if (!text && !mine) return;
     const rows = mine ? undefined : parseRows(text, "\t");
     const h = mine ? mine.cells.length : rows!.length;
-    const w = mine ? (mine.cells[0]?.length ?? 0) : Math.max(...rows!.map((r) => r.length));
+    const w = mine ? (mine.cells[0]?.length ?? 0) : rows!.reduce((max, row) => Math.max(max, row.length), 0);
     if (!h || !w) return;
     const fill = h === 1 && w === 1 && (sel.r1 !== sel.r2 || sel.c1 !== sel.c2);
     const g = fill ? inUse(sel, cells) : { r1: sel.r1, c1: sel.c1, r2: sel.r1 + h - 1, c2: sel.c1 + w - 1 };
     if (g.r2 >= MAX_ROWS || g.c2 >= MAX_COLS) {
-      return setProblem(`That's ${h} row${h === 1 ? "" : "s"} by ${w} column${w === 1 ? "" : "s"}: from ${addr(sel.r1, sel.c1)} it runs past the sheet, which ends at row ${MAX_ROWS} and column ${colName(MAX_COLS - 1)}.`);
+      return setProblem(
+        `That's ${h} row${h === 1 ? "" : "s"} by ${w} column${w === 1 ? "" : "s"}: from ${addr(sel.r1, sel.c1)} it runs past the sheet, which ends at row ${MAX_ROWS} and column ${colName(MAX_COLS - 1)}.`,
+      );
     }
     const changes: Changes = {};
     for (const p of each(g)) {
@@ -423,19 +487,23 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   }
 
   async function importCsv(file: File) {
+    if (!canEdit || !commit()) return;
     if (file.size > MAX_FILE_BYTES) return setProblem(`That file is ${(file.size / 1e6).toFixed(1)} MB; a sheet takes a CSV of up to ${MAX_FILE_BYTES / 1e6} MB.`);
     const rows = parseRows(await file.text(), ",");
     const h = rows.length;
-    const w = Math.max(0, ...rows.map((r) => r.length));
+    const w = rows.reduce((max, row) => Math.max(max, row.length), 0);
     if (!h || !w) return setProblem("That file has no rows.");
     const at = { r: sel.r1, c: sel.c1 };
     if (at.r + h > MAX_ROWS || at.c + w > MAX_COLS) {
-      return setProblem(`That file has ${h} rows and ${w} columns: from ${addr(at.r, at.c)} it runs past the sheet, which ends at row ${MAX_ROWS} and column ${colName(MAX_COLS - 1)}.`);
+      return setProblem(
+        `That file has ${h} rows and ${w} columns: from ${addr(at.r, at.c)} it runs past the sheet, which ends at row ${MAX_ROWS} and column ${colName(MAX_COLS - 1)}.`,
+      );
     }
     const changes: Changes = {};
     rows.forEach((row, i) => {
       for (let j = 0; j < w; j++) changes[addr(at.r + i, at.c + j)] = { input: row[j] ?? "" };
     });
+    setProblem(undefined);
     perform(changes);
     selectRange({ r1: at.r, c1: at.c, r2: at.r + h - 1, c2: at.c + w - 1 });
   }
@@ -465,7 +533,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
 
   // Copy, cut and paste while the grid has the focus (an edit's text box does its own).
   useEffect(() => {
-    const inGrid = () => document.activeElement === scroller.current;
+    const inGrid = () => !editingRef.current && document.activeElement === scroller.current;
     const onCopy = (e: ClipboardEvent) => inGrid() && copyOut(e, false);
     const onCut = (e: ClipboardEvent) => inGrid() && copyOut(e, true);
     const onPaste = (e: ClipboardEvent) => inGrid() && pasteIn(e);
@@ -483,15 +551,21 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   useEffect(() => {
     const up = () => (dragging.current = false);
     addEventListener("pointerup", up);
+    addEventListener("pointercancel", up);
     addEventListener("pagehide", commit);
     return () => {
       removeEventListener("pointerup", up);
+      removeEventListener("pointercancel", up);
       removeEventListener("pagehide", commit);
     };
   });
 
   function onGridKey(e: KeyboardEvent<HTMLDivElement>) {
     if (e.target !== e.currentTarget || composing(e)) return;
+    if (editingRef.current) {
+      if (e.key === "Escape") cancel();
+      return;
+    }
     const mod = e.metaKey || e.ctrlKey;
     if (mod && !e.altKey) {
       const k = e.key.toLowerCase();
@@ -570,7 +644,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     }
     if (!to) return;
     e.preventDefault();
-    commit();
+    if (!commit()) return;
     move(...to);
     focusGrid();
   }
@@ -591,7 +665,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const p = cellAt(e.target);
     if (!p) return;
     e.preventDefault();
-    commit();
+    if (!commit()) return;
     select(p, e.shiftKey, false);
     dragging.current = true;
     focusGrid();
@@ -602,7 +676,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const p = cellAt(e.target);
     if (!p) return;
     if (p.r === active.r && p.c === active.c && !editingRef.current && canEdit) return startEdit();
-    commit();
+    if (!commit()) return;
     select(p, false, false);
     focusGrid();
   }
@@ -611,7 +685,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   function selectHeader(e: ReactPointerEvent, at: { r?: number; c?: number }) {
     if (e.button !== 0) return;
     e.preventDefault();
-    commit();
+    if (!commit()) return;
     const from = e.shiftKey ? active : at;
     if (at.c !== undefined) selectRange(span({ r: 0, c: from.c ?? at.c }, { r: MAX_ROWS - 1, c: at.c }), false);
     else if (at.r !== undefined) selectRange(span({ r: from.r ?? at.r, c: 0 }, { r: at.r, c: MAX_COLS - 1 }), false);
@@ -633,7 +707,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       handle.removeEventListener("pointerup", onUp);
       handle.removeEventListener("pointercancel", onUp);
       const w = widthAt(ev);
-      if (w !== from) commands.setWidth(colName(c), w).catch((err: unknown) => setProblem(errorText(err)));
+      if (ev.type === "pointerup" && w !== from) commands.setWidth(colName(c), w).catch((err: unknown) => setProblem(errorText(err)));
       setResizing(undefined);
     };
     handle.addEventListener("pointermove", onMove);
@@ -641,153 +715,137 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     handle.addEventListener("pointercancel", onUp);
   }
 
-  if (!state) {
-    return (
-      <div className="flex h-dvh flex-col text-body">
-        <header className="flex h-bar items-center border-b px-gutter">
-          <h1 className="text-title">Sheets</h1>
-        </header>
-        <p className="py-6 text-center text-muted-foreground">Opening the sheet…</p>
-      </div>
-    );
-  }
+  if (!state) return <Waiting connection={connection} worker={worker} what="sheet" />;
 
   const activeCell = cells[activeKey];
   const activeValue = values(activeKey);
   const activeError = activeValue instanceof SheetError ? activeValue : undefined;
   const activeFormat: Format | "auto" = activeCell?.format ?? "auto";
   const toSort = sortRange();
-  const menuDone = (e: Event) => {
-    e.preventDefault();
-    focusGrid();
-  };
   const editorWidth = Math.min(480, Math.max(widthOf(active.c), (editing?.text.length ?? 0) * 7.5 + 16));
 
   return (
-    <div className="flex h-dvh flex-col text-body">
-      <header className="flex h-bar shrink-0 items-center gap-0.5 border-b bg-background px-gutter">
-        <h1 className="mr-2 text-title">Sheets</h1>
-        {!canEdit && <span className="text-meta text-muted-foreground">View only</span>}
-        <div className="flex-1" />
-        {canEdit && (
-          <>
-            <Button variant="ghost" size="icon" aria-label="Undo" title="Undo (⌘Z)" disabled={!undos.current.length} onClick={() => (replay(true), focusGrid())}>
-              <Undo2 strokeWidth={1.5} />
-            </Button>
-            <Button variant="ghost" size="icon" aria-label="Redo" title="Redo (⌘⇧Z)" disabled={!redos.current.length} onClick={() => (replay(false), focusGrid())}>
-              <Redo2 strokeWidth={1.5} />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="Bold"
-              title="Bold (⌘B)"
-              aria-pressed={!!activeCell?.bold}
-              className={cn(activeCell?.bold && "bg-muted text-foreground")}
-              onClick={() => (format({ bold: !activeCell?.bold }), focusGrid())}
-            >
-              <Bold strokeWidth={1.5} />
-            </Button>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" aria-label="Number format" title="Number format" className="w-auto min-w-8 px-1.5 font-mono text-meta">
-                  {FORMAT_SHORT[activeFormat]}
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-auto min-w-52" onCloseAutoFocus={menuDone}>
-                <DropdownMenuRadioGroup value={activeFormat} onValueChange={(v) => format({ format: v === "auto" ? null : (v as Format) })}>
-                  {FORMAT_NAMES.map(([value, label, example]) => (
-                    <DropdownMenuRadioItem key={value} value={value}>
-                      {label}
-                      <span className="ml-auto pl-4 font-mono text-meta text-muted-foreground">{example}</span>
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" aria-label="Sort" title="Sort">
-                  <ArrowDownAZ strokeWidth={1.5} />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-auto min-w-52" onCloseAutoFocus={menuDone}>
-                <DropdownMenuLabel className="text-meta text-muted-foreground">
-                  {toSort ? `Rows ${toSort.r1 + 1}–${toSort.r2 + 1}, by column ${colName(active.c)}` : "Nothing to sort under row 1 yet"}
-                </DropdownMenuLabel>
-                <DropdownMenuItem disabled={!toSort} onSelect={() => sort(false)}>
+    <main className="sheet-page">
+      <FileBar
+        open={{
+          file: worker.id,
+          canEdit,
+          people,
+          run,
+          items: () => (
+            <>
+              {canEdit && (
+                <Item icon={Upload01Icon} onSelect={() => fileInput.current?.click()}>
+                  Import CSV at {addr(sel.r1, sel.c1)}…
+                </Item>
+              )}
+              <Item icon={Download01Icon} onSelect={exportCsv}>
+                Export CSV
+              </Item>
+            </>
+          ),
+        }}
+        left={
+          canEdit && (
+            <div className="pill">
+              <IconButton icon={Undo02Icon} label="Undo" shortcut="mod+z" disabled={!undos.current.length} onClick={() => (replay(true), focusGrid())} />
+              <IconButton icon={Redo02Icon} label="Redo" shortcut="mod+shift+z" disabled={!redos.current.length} onClick={() => (replay(false), focusGrid())} />
+            </div>
+          )
+        }
+        right={
+          canEdit && (
+            <div className="pill">
+              <IconButton icon={TextBoldIcon} label="Bold" shortcut="mod+b" on={!!activeCell?.bold} onClick={() => (format({ bold: !activeCell?.bold }), focusGrid())} />
+              <Menu
+                tip="Number format"
+                width={220}
+                align="end"
+                refocus={() => scroller.current}
+                trigger={
+                  <button type="button" className="tb sheet-format" aria-label="Number format">
+                    {FORMAT_SHORT[activeFormat]}
+                  </button>
+                }
+              >
+                {FORMAT_NAMES.map(([value, label, example]) => (
+                  <Item key={value} checked={activeFormat === value} end={example} onSelect={() => format({ format: value === "auto" ? null : value })}>
+                    {label}
+                  </Item>
+                ))}
+              </Menu>
+              <Menu
+                tip="Sort"
+                width={228}
+                align="end"
+                refocus={() => scroller.current}
+                trigger={
+                  <button type="button" className="ib" aria-label="Sort">
+                    <Icon name={SortByDown02Icon} />
+                  </button>
+                }
+              >
+                <div className="menu-label">{toSort ? `Rows ${toSort.r1 + 1}–${toSort.r2 + 1}, by column ${colName(active.c)}` : "Nothing to sort under row 1 yet"}</div>
+                <Item disabled={!toSort} onSelect={() => sort(false)}>
                   A to Z, smallest first
-                </DropdownMenuItem>
-                <DropdownMenuItem disabled={!toSort} onSelect={() => sort(true)}>
+                </Item>
+                <Item disabled={!toSort} onSelect={() => sort(true)}>
                   Z to A, largest first
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </>
-        )}
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" aria-label="More" title="More">
-              <Ellipsis strokeWidth={1.5} />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-auto min-w-52" onCloseAutoFocus={menuDone}>
-            {canEdit && (
-              <>
-                <DropdownMenuItem onSelect={() => fileInput.current?.click()}>Import CSV at {addr(sel.r1, sel.c1)}…</DropdownMenuItem>
-                <DropdownMenuSeparator />
-              </>
-            )}
-            <DropdownMenuItem onSelect={exportCsv}>Export CSV</DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <input
-          ref={fileInput}
-          type="file"
-          accept=".csv,text/csv"
-          hidden
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            e.target.value = "";
-            if (file) void importCsv(file).catch((err: unknown) => setProblem(errorText(err)));
-          }}
-        />
-      </header>
-
-      <div className="flex h-subbar shrink-0 items-center gap-2 border-b px-gutter">
-        <input
-          aria-label="Go to a cell or range"
-          spellCheck={false}
-          value={name ?? rangeText(sel)}
-          onChange={(e) => setName(e.target.value)}
-          onFocus={(e) => e.target.select()}
-          onBlur={() => setName(undefined)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              setName(undefined);
-              focusGrid();
-            } else if (e.key === "Enter") {
-              const g = parseRange(name ?? "");
-              if (!g) return setProblem(`Go to a cell (B3), a range (A1:C9), columns (A:C) or rows (2:5), up to ${addr(MAX_ROWS - 1, MAX_COLS - 1)}.`);
-              setName(undefined);
-              selectRange(g);
-              focusGrid();
-            }
-          }}
-          className="h-control w-24 shrink-0 rounded-control border bg-transparent px-2 font-mono text-meta outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-        />
-        <input
-          aria-label={`Contents of ${activeKey}`}
-          spellCheck={false}
-          readOnly={!canEdit}
-          value={editing ? editing.text : (activeCell?.input ?? "")}
-          placeholder={canEdit ? "A value, or a formula: =SUM(A1:A9)" : ""}
-          onFocus={() => canEdit && !editingRef.current && setEditing({ key: activeKey, text: activeCell?.input ?? "", arrows: false, from: "bar" })}
-          onChange={(e) => setEditing({ ...(editingRef.current ?? { key: activeKey, arrows: false, from: "bar" }), text: e.target.value })}
-          onKeyDown={onEditKey}
-          onBlur={() => editingRef.current?.from === "bar" && commit()}
-          className="h-control min-w-0 flex-1 rounded-control border bg-transparent px-2 font-mono text-meta outline-none placeholder:text-muted-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
-        />
+                </Item>
+              </Menu>
+            </div>
+          )
+        }
+      />
+      <input
+        ref={fileInput}
+        type="file"
+        accept=".csv,text/csv"
+        hidden
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) void importCsv(file).catch((err: unknown) => setProblem(errorText(err)));
+        }}
+      />
+      <div className="sheet-formula">
+        <div className="field">
+          <input
+            aria-label="Go to a cell or range"
+            spellCheck={false}
+            value={name ?? rangeText(sel)}
+            onChange={(e) => setName(e.target.value)}
+            onFocus={(e) => e.target.select()}
+            onBlur={() => setName(undefined)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setName(undefined);
+                focusGrid();
+              } else if (e.key === "Enter") {
+                if (!commit()) return;
+                const g = parseRange(e.currentTarget.value);
+                if (!g) return setProblem(`Go to a cell (B3), a range (A1:C9), columns (A:C) or rows (2:5), up to ${addr(MAX_ROWS - 1, MAX_COLS - 1)}.`);
+                setName(undefined);
+                setProblem(undefined);
+                selectRange(g);
+                focusGrid();
+              }
+            }}
+          />
+        </div>
+        <div className="field">
+          <input
+            aria-label={`Contents of ${activeKey}`}
+            spellCheck={false}
+            readOnly={!canEdit}
+            value={editing ? editing.text : (activeCell?.input ?? "")}
+            placeholder={canEdit ? "A value, or a formula: =SUM(A1:A9)" : ""}
+            onFocus={() => canEdit && !editingRef.current && setEditing(activeEdit("bar"))}
+            onChange={(e) => setEditing({ ...(editingRef.current ?? activeEdit("bar")), text: e.target.value })}
+            onKeyDown={onEditKey}
+            onBlur={() => editingRef.current?.from === "bar" && commit()}
+          />
+        </div>
       </div>
 
       <div
@@ -796,7 +854,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
         role="region"
         aria-label="Sheet"
         aria-describedby="sheet-at"
-        className="sheet-scroll min-h-0 flex-1"
+        className="sheet-scroll"
         onKeyDown={onGridKey}
         onPointerDown={onPointerDown}
         onPointerOver={(e) => {
@@ -809,7 +867,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
           if (p && pointer.current === "mouse") startEdit();
         }}
       >
-        <div className="relative" style={{ width: lefts[MAX_COLS], height: HEAD_H + MAX_ROWS * ROW_H }}>
+        <div style={{ position: "relative", width: lefts[MAX_COLS], height: HEAD_H + MAX_ROWS * ROW_H }}>
           <table className="sheet" style={{ width: lefts[MAX_COLS] }}>
             <colgroup>
               <col style={{ width: HEAD_W }} />
@@ -821,7 +879,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
               <tr>
                 <th aria-label="Select all" onPointerDown={(e) => selectHeader(e, {})} />
                 {Array.from({ length: MAX_COLS }, (_, c) => (
-                  <th key={c} scope="col" className={cn(c >= sel.c1 && c <= sel.c2 && "on")} onPointerDown={(e) => selectHeader(e, { c })}>
+                  <th key={c} scope="col" className={cx(c >= sel.c1 && c <= sel.c2 && "on")} onPointerDown={(e) => selectHeader(e, { c })}>
                     {colName(c)}
                     {canEdit && <span className="sheet-resize" aria-hidden data-on={resizing?.c === c || undefined} onPointerDown={(e) => startResize(e, c)} />}
                   </th>
@@ -838,7 +896,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
               autoFocus
               aria-label={`Edit ${editing.key}`}
               spellCheck={false}
-              className={cn("sheet-editor", activeCell?.bold && "font-semibold")}
+              className={cx("sheet-editor", activeCell?.bold && "bold")}
               style={{ ...rectOf({ r1: active.r, c1: active.c, r2: active.r, c2: active.c }), width: editorWidth }}
               value={editing.text}
               onFocus={(e) => e.target.setSelectionRange(e.target.value.length, e.target.value.length)}
@@ -850,51 +908,52 @@ function Sheet({ worker }: { worker: LiveWorker }) {
         </div>
       </div>
 
-      <footer className="flex h-subbar shrink-0 items-center border-t px-gutter text-meta">
+      <footer className="sheet-status">
         <p id="sheet-at" className="sr-only" aria-live="polite">
           {activeKey} {activeCell ? display(activeCell, activeValue) : "empty"}
         </p>
         {problem ? (
-          <p role="alert" className="truncate text-destructive">
+          <p role="alert" className="sheet-error">
             {problem}
           </p>
         ) : activeError ? (
-          <p className="truncate text-destructive">
+          <p className="sheet-error">
             {activeKey}: {activeError.message}
           </p>
         ) : (
-          <p className="truncate text-muted-foreground">Agents reach this sheet with the appOS CLI: appos attach &lt;this file's link, from Share&gt;.</p>
+          <p>
+            For agents, run <code>alto attach &lt;file link&gt;</code>.
+          </p>
         )}
       </footer>
-    </div>
+      <Toasts connection={connection} canEdit={canEdit} />
+    </main>
   );
 }
 
 function Page({ worker, problem }: { worker?: LiveWorker; problem?: string }) {
   if (worker) return <Sheet worker={worker} />;
   return (
-    <div className="text-body">
-      <header className="sticky top-0 z-10 flex h-bar items-center border-b bg-background px-gutter">
-        <h1 className="text-title">Sheets</h1>
-      </header>
-      <main className="mx-auto max-w-3xl px-gutter">
-        <p className="py-6 text-center text-muted-foreground">{problem}</p>
-      </main>
-    </div>
+    <>
+      <FileBar />
+      <div className="alone" role="alert">
+        <p>{problem}</p>
+      </div>
+    </>
   );
 }
 
-/** The file appOS opened the app on, or one the person picks. */
+/** The file Alto opened the app on, or one the person picks. */
 async function start(): Promise<{ worker?: LiveWorker; problem?: string }> {
   let id: string | undefined;
   try {
-    id = (await appos.liveFile())?.actor ?? (await appos.files.open({ kind: "Sheets" }))?.ids[0];
+    id = (await alto.liveFile())?.actor ?? (await alto.files.open({ kind: "Sheets" }))?.ids[0];
   } catch (e) {
-    return { problem: `Open Sheets from appOS. (${errorText(e)})` };
+    return { problem: `Open Sheets from Alto. (${errorText(e)})` };
   }
-  if (!id) return { problem: "Open a sheet from appOS's Home, or make one with New file." };
+  if (!id) return { problem: "Open a sheet from Alto's Home, or make one with New file." };
   try {
-    return { worker: await appos.liveWorkers.open(id) };
+    return { worker: await alto.liveWorkers.open(id) };
   } catch (e) {
     return { problem: errorText(e) };
   }

@@ -7,7 +7,8 @@ export function parseRows(text: string, separator: "," | "\t"): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";
-  let quoted = false;
+  // Remember the opening row until the field closes, even across line breaks.
+  let quoted: number | undefined;
   let i = 0;
   // A byte order mark (Excel's UTF-8 CSV starts with one) isn't text.
   if (text.startsWith("﻿")) i = 1;
@@ -18,10 +19,10 @@ export function parseRows(text: string, separator: "," | "\t"): string[][] {
       else if (text[i + 1] === '"') {
         field += '"';
         i++;
-      } else quoted = false;
+      } else quoted = undefined;
       continue;
     }
-    if (ch === '"' && field === "") quoted = true;
+    if (ch === '"' && field === "") quoted = rows.length + 1;
     else if (ch === separator) {
       row.push(field);
       field = "";
@@ -33,16 +34,18 @@ export function parseRows(text: string, separator: "," | "\t"): string[][] {
       field = "";
     } else field += ch;
   }
-  // The last line break ends the last row; it doesn't start an empty one.
-  if (field !== "" || row.length) {
+  // A closing quote can end an empty field. A final line break doesn't start another row.
+  if (field !== "" || row.length || (!quoted && text.endsWith('"'))) {
     row.push(field);
     rows.push(row);
   }
+  if (separator === "," && quoted) throw new Error(`CSV row ${quoted} is missing a closing quote.`);
   return rows;
 }
 
 /** `rows` as text, separated by `separator`, a line each, CSV's way: "\r\n" between lines. */
 export function formatRows(rows: string[][], separator: "," | "\t"): string {
-  const quote = (field: string) => (field.includes(separator) || /["\r\n]/.test(field) || (separator === "," && /^\s|\s$/.test(field)) ? `"${field.replaceAll('"', '""')}"` : field);
-  return rows.map((row) => row.map(quote).join(separator)).join(separator === "," ? "\r\n" : "\n");
+  const quote = (field: string) =>
+    field.includes(separator) || /["\r\n]/.test(field) || (separator === "," && /^\s|\s$/.test(field)) ? `"${field.replaceAll('"', '""')}"` : field;
+  return rows.map((row) => (row.length === 1 && row[0] === "" ? '""' : row.map(quote).join(separator))).join(separator === "," ? "\r\n" : "\n");
 }
