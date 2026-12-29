@@ -10,7 +10,18 @@
 import "./styles.css";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
-import { Download01Icon, Redo02Icon, SortByDown02Icon, TextBoldIcon, Undo02Icon, Upload01Icon } from "@hugeicons/core-free-icons";
+import {
+  DeleteRowIcon,
+  Download01Icon,
+  InsertRowDownIcon,
+  InsertRowUpIcon,
+  Redo02Icon,
+  RowInsertIcon,
+  SortByDown02Icon,
+  TextBoldIcon,
+  Undo02Icon,
+  Upload01Icon,
+} from "@hugeicons/core-free-icons";
 import { errorText } from "alto-ui/error-text";
 import { FileBar } from "alto-ui/file-bar";
 import { useHere } from "alto-ui/here";
@@ -49,6 +60,7 @@ import {
   MAX_WIDTH,
   merged,
   MIN_WIDTH,
+  movingRows,
   parseAddr,
   parseRange,
   rangeText,
@@ -139,6 +151,10 @@ function optimistic(draft: State, command: Statewire.Command<Commands>) {
     const [range, column, descending] = command.params;
     const g = parseRange(String(range));
     if (g) applyChanges(draft.cells, sorting(draft.cells, g, colIndex(String(column)), descending === true));
+  } else if (command.method === "insertRows" || command.method === "deleteRows") {
+    const [row, count = 1] = command.params;
+    const moved = movingRows(draft.cells, row - 1, command.method === "insertRows" ? count : -count);
+    if ("changes" in moved) applyChanges(draft.cells, moved.changes);
   } else if (command.method === "setWidth") {
     const [column, width] = command.params;
     if (Number.isFinite(width)) draft.widths[String(column).toUpperCase()] = Math.round(clamp(width, MIN_WIDTH, MAX_WIDTH));
@@ -441,6 +457,16 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const g = sortArea(cells, sel, active.c)?.g;
     if (!g || !canEdit) return;
     perform(sorting(cells, g, active.c, descending), () => commands.sort(rangeText(g), colName(active.c), descending));
+  }
+
+  /** Inserts `count` empty rows before row `at` (from 0), or with a negative `count`, deletes the rows from it: one step to undo. */
+  function moveRows(at: number, count: number) {
+    if (!canEdit || !commit()) return;
+    const moved = movingRows(cells, at, count);
+    if ("problem" in moved) return setProblem(moved.problem);
+    perform(moved.changes, () => (count > 0 ? commands.insertRows(at + 1, count) : commands.deleteRows(at + 1, -count)));
+    const r = Math.min(at, MAX_ROWS - 1);
+    selectRange({ r1: r, c1: active.c, r2: count > 0 ? at + count - 1 : r, c2: active.c });
   }
 
   /** The selection, as it shows, onto the clipboard; a cut empties it. */
@@ -770,6 +796,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   const activeError = activeValue instanceof SheetError ? activeValue : undefined;
   const activeFormat: Format | "auto" = activeCell?.format ?? "auto";
   const toSort = sortArea(cells, sel, active.c);
+  /** The rows selected, which the rows menu inserts as many of. */
+  const picked = sel.r2 - sel.r1 + 1;
   const editorWidth = Math.min(480, Math.max(widthOf(active.c), (editing?.text.length ?? 0) * 7.5 + 16));
 
   return (
@@ -821,6 +849,28 @@ function Sheet({ worker }: { worker: LiveWorker }) {
                     {label}
                   </Item>
                 ))}
+              </Menu>
+              <Menu
+                tip="Rows"
+                width={228}
+                align="end"
+                refocus={() => scroller.current}
+                trigger={
+                  <button type="button" className="ib" aria-label="Rows">
+                    <Icon name={RowInsertIcon} />
+                  </button>
+                }
+              >
+                <div className="menu-label">{rowsText(sel)}</div>
+                <Item icon={InsertRowUpIcon} disabled={picked === MAX_ROWS} onSelect={() => moveRows(sel.r1, picked)}>
+                  Insert {picked === 1 ? "a row" : `${picked} rows`} above
+                </Item>
+                <Item icon={InsertRowDownIcon} disabled={sel.r2 === MAX_ROWS - 1} onSelect={() => moveRows(sel.r2 + 1, picked)}>
+                  Insert {picked === 1 ? "a row" : `${picked} rows`} below
+                </Item>
+                <Item icon={DeleteRowIcon} onSelect={() => moveRows(sel.r1, -picked)}>
+                  Delete {picked === 1 ? "this row" : "these rows"}
+                </Item>
               </Menu>
               <Menu
                 tip="Sort"
@@ -985,6 +1035,9 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     </main>
   );
 }
+
+/** The rows the rows menu acts on: "Row 3", "Rows 3–5". */
+const rowsText = (g: Range) => (g.r1 === g.r2 ? `Row ${g.r1 + 1}` : `Rows ${g.r1 + 1}–${g.r2 + 1}`);
 
 /** What the sort menu says it moves: "A2:C5, by column B", and the totals it leaves ("; the total in row 6 stays"). */
 function sortLabel(g: Range, totals: number, col: number): string {

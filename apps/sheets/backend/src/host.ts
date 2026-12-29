@@ -7,12 +7,15 @@
 //   Tools   read { range? }          anyone on the file: each cell's input, its computed value and what it shows
 //           write { cells }          owner, editor: cells by address, each its input or { input, bold, format }
 //           clear { range }          owner, editor: empties the cells in a range, formatting too
+//           insert_rows { row, count? }   owner, editor: empty rows before `row`; the cells under it move down
+//           delete_rows { row, count? }   owner, editor: rows from `row`; the cells under them move up
 //           wait_for_events { names?, cursor? }   statewire's: waits for `changed`
 //   Events  changed   cells changed, on the page or by an agent: the range they're in, and how many
 //
 // Every change is per cell: a write sets only the cells it names, and only the fields it names in each, so two
 // people, or a person and an agent, changing different cells at once both keep their change. The same cell changed at
-// once ends as the last change left it. The page's other commands, sort and setWidth, go through here too. Its events
+// once ends as the last change left it. The page's other commands (sort, insertRows, deleteRows, setWidth) go
+// through here too; moving rows rewrites every cell under them and every formula that reads them. Its events
 // live in the file's SQLite (@alto-os/sdk/statewire's fileEvents), so a cursor resumes after the LiveWorker restarts or
 // upgrades. A command names its caller (`by`), so the MCP session that made a change doesn't hear it back. Hooks come
 // from "react", which this package's build (apps/static-app.vite.ts) and scripts/app-stub.mjs read as tap's
@@ -40,6 +43,7 @@ import {
   MAX_ROWS,
   MAX_WIDTH,
   MIN_WIDTH,
+  movingRows,
   parseAddr,
   parseRange,
   rangeText,
@@ -61,6 +65,10 @@ export type Commands = {
   clear(range: string): { cleared: number };
   /** Sorts the rows of `range` by `column` (its letter), smallest first or, `descending`, largest first. */
   sort(range: string, column: string, descending?: boolean): { changed: number };
+  /** Inserts `count` (default 1) empty rows before row `row` (from 1); the cells under it move down. */
+  insertRows(row: number, count?: number): { changed: number };
+  /** Deletes `count` (default 1) rows from row `row` (from 1); the cells under them move up. */
+  deleteRows(row: number, count?: number): { changed: number };
   setWidth(column: string, width: number): { width: number };
 };
 
@@ -126,6 +134,15 @@ function mustWrite(ctx: StatewireHost.Ctx) {
 }
 
 const RANGE_HELP = `a cell (B3), a range (A1:C9), columns (A:C) or rows (2:5), within A1:${addr(MAX_ROWS - 1, MAX_COLS - 1)}`;
+
+/** Row `row` (from 1) and `count` rows from it, as movingRows takes them: from 0, negative for a delete. Refused off the sheet. */
+function rowsOf(row: unknown, count: unknown, del: boolean): [number, number] {
+  const n = count ?? 1;
+  if (!Number.isInteger(row) || (row as number) < 1 || (row as number) > MAX_ROWS) reject(`\`row\` is a row number from 1 to ${MAX_ROWS}, not ${JSON.stringify(row)}.`, "invalid");
+  const most = del ? MAX_ROWS + 1 - (row as number) : MAX_ROWS - 1;
+  if (!Number.isInteger(n) || (n as number) < 1 || (n as number) > most) reject(`\`count\` is a number of rows from 1 to ${most}, not ${JSON.stringify(count)}.`, "invalid");
+  return [(row as number) - 1, del ? -(n as number) : (n as number)];
+}
 
 function rangeOf(text: unknown, name = "range"): Range {
   const g = typeof text === "string" ? parseRange(text) : undefined;
@@ -222,6 +239,18 @@ const SheetsHost = resource((file: SheetsFile) => {
       if (col < g.c1 || col > g.c2) reject(`\`column\` is a column of the range, ${colName(g.c1)} to ${colName(g.c2)}, not ${JSON.stringify(column)}.`, "invalid");
       return { changed: change(this, sorting(state.cells, g, col, descending === true)) };
     },
+    insertRows(row: number, count?: number) {
+      mustWrite(this);
+      const moved = movingRows(state.cells, ...rowsOf(row, count, false));
+      if ("problem" in moved) return reject(moved.problem, "invalid");
+      return { changed: change(this, moved.changes) };
+    },
+    deleteRows(row: number, count?: number) {
+      mustWrite(this);
+      const moved = movingRows(state.cells, ...rowsOf(row, count, true));
+      if ("problem" in moved) return reject(moved.problem, "invalid");
+      return { changed: change(this, moved.changes) };
+    },
     setWidth(column: string, width: number) {
       mustWrite(this);
       const col = typeof column === "string" && /^[A-Za-z]{1,3}$/.test(column) ? colIndex(column) : -1;
@@ -236,7 +265,7 @@ const SheetsHost = resource((file: SheetsFile) => {
 
   const mcp = useMcpServer({
     name: "sheets",
-    instructions: `A spreadsheet: rows 1 to ${MAX_ROWS}, columns A to ${colName(MAX_COLS - 1)}. A cell holds an input: a number (12, 1,234.5, 12%), text, TRUE or FALSE, or a formula starting with =. Formulas use references (B3, $B$3), ranges (A1:B9, A:A, 2:5), + - * / ^ & and = <> < > <= >=, and SUM, AVERAGE, MIN, MAX, COUNT, SUMIF, COUNTIF (criteria such as ">10", "<>done", "a*"), IF, AND, OR, NOT, ABS, ROUND and CONCAT. An error shows in its cell: #REF! (off the sheet, or circular), #DIV/0!, #NAME?, #VALUE!, #NUM!, #N/A, #ERROR!, #CALC! (the sheet's formulas read too many cells at once: use smaller ranges). read gives each cell's input and what it computes to, as people see it. write sets cells by address and leaves the others as they are, so people can edit other cells meanwhile; clear empties a range. A cell holds at most ${MAX_INPUT} characters, and the sheet ${MAX_CHARS} in all. wait_for_events waits for changed.`,
+    instructions: `A spreadsheet: rows 1 to ${MAX_ROWS}, columns A to ${colName(MAX_COLS - 1)}. A cell holds an input: a number (12, 1,234.5, 12%), text, TRUE or FALSE, or a formula starting with =. Formulas use references (B3, $B$3), ranges (A1:B9, A:A, 2:5), + - * / ^ & and = <> < > <= >=, and SUM, AVERAGE, MIN, MAX, COUNT, SUMIF, COUNTIF (criteria such as ">10", "<>done", "a*"), IF, AND, OR, NOT, ABS, ROUND and CONCAT. An error shows in its cell: #REF! (off the sheet, or circular), #DIV/0!, #NAME?, #VALUE!, #NUM!, #N/A, #ERROR!, #CALC! (the sheet's formulas read too many cells at once: use smaller ranges). read gives each cell's input and what it computes to, as people see it. write sets cells by address and leaves the others as they are, so people can edit other cells meanwhile; clear empties a range; insert_rows and delete_rows move the rows under them, and formulas' references follow. A cell holds at most ${MAX_INPUT} characters, and the sheet ${MAX_CHARS} in all. wait_for_events waits for changed.`,
     tools: {
       read: tool({
         description: `The cells in a range (${RANGE_HELP}; left out, every used cell): each one's input, its computed value, the text it shows where that differs, and an error's reason. At most ${READ_CELLS} cells a read, in whole rows: \`next\` is the rest. \`used\` is the range the sheet's cells are in.`,
@@ -260,6 +289,17 @@ const SheetsHost = resource((file: SheetsFile) => {
         parameters: { type: "object", properties: { range: { type: "string" } }, required: ["range"] },
         annotations: { destructiveHint: true, idempotentHint: true },
         execute: ({ range }, { caller }) => commands.as(caller).clear(range),
+      }),
+      insert_rows: tool({
+        description: `Inserts empty rows before row \`row\` (1 to ${MAX_ROWS}): \`count\` of them, 1 if left out. The cells from that row down move down, and every formula's references follow the cells they name, as in other spreadsheets. Refused if it would push cells past row ${MAX_ROWS}. Answers how many cells changed.`,
+        parameters: { type: "object", properties: { row: { type: "integer" }, count: { type: "integer" } }, required: ["row"] },
+        execute: ({ row, count }, { caller }) => commands.as(caller).insertRows(row, count),
+      }),
+      delete_rows: tool({
+        description: `Deletes \`count\` rows (1 if left out) from row \`row\`, their cells with them; the cells under them move up. A formula's reference to a deleted cell becomes #REF!, and a range loses the rows deleted. Answers how many cells changed.`,
+        parameters: { type: "object", properties: { row: { type: "integer" }, count: { type: "integer" } }, required: ["row"] },
+        annotations: { destructiveHint: true },
+        execute: ({ row, count }, { caller }) => commands.as(caller).deleteRows(row, count),
       }),
     },
     events: { changed },

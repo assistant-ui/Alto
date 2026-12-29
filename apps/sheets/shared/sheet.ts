@@ -592,6 +592,84 @@ export function shift(input: string, dr: number, dc: number): string {
   return `=${out}${src.slice(at)}`;
 }
 
+/**
+ * The formula `input` after `count` rows are inserted before row `at` (from 0), or with a negative `count`, the
+ * -count rows from `at` deleted: each reference follows the cells it names, $ or not, as in other spreadsheets. A
+ * range takes in rows inserted inside it and loses the deleted ones; a reference to a cell deleted, or a range
+ * deleted whole, becomes #REF!, and so does a cell pushed off the sheet (a range's end stops at its last row).
+ */
+export function rowsMoved(input: string, at: number, count: number): string {
+  if (!isFormula(input) || !count) return input;
+  let toks: Token[];
+  try {
+    toks = tokenize(input.slice(1));
+  } catch {
+    return input;
+  }
+  const src = input.slice(1);
+  const last = at - count - 1;
+  /** Where row `r` goes, or undefined for a deleted one; `edge` says which end of a range it is, which stays inside. */
+  const row = (r: number, edge?: "lo" | "hi"): number | undefined => {
+    if (r < at) return r;
+    if (count > 0) return r + count < MAX_ROWS ? r + count : edge === "hi" ? MAX_ROWS - 1 : undefined;
+    if (r > last) return r + count;
+    return edge === "lo" ? at : edge === "hi" ? at - 1 : undefined;
+  };
+  const text = (e: End, r: number | undefined) => `${e.c === undefined ? "" : `${e.ac ? "$" : ""}${colName(e.c)}`}${r === undefined ? "" : `${e.ar ? "$" : ""}${r + 1}`}`;
+  let out = "";
+  let from = 0;
+  for (const t of toks) {
+    if (t.t !== "ref") continue;
+    let moved: string;
+    if (!t.b) {
+      const r = row(t.a.r!);
+      moved = r === undefined ? "#REF!" : text(t.a, r);
+    } else if (t.a.r === undefined && t.b.r === undefined) {
+      // Whole columns (A:C) stay whole columns.
+      moved = src.slice(t.s, t.e);
+    } else {
+      // A range's ends as written may run either way (B5:B2); the top one is lo, an end with no row (A2:A) the sheet's.
+      const [ra, rb] = [t.a.r ?? MAX_ROWS - 1, t.b.r ?? MAX_ROWS - 1];
+      const [lo, hi] = [Math.min(ra, rb), Math.max(ra, rb)];
+      const [nlo, nhi] = [row(lo, "lo")!, row(hi, "hi")!];
+      const gone = count < 0 && lo >= at && hi <= last;
+      const top = (e: End, r: number) => (e.r === undefined ? undefined : r === lo ? nlo : nhi);
+      moved = gone || (count > 0 && lo + count >= MAX_ROWS) ? "#REF!" : `${text(t.a, top(t.a, ra))}:${text(t.b, top(t.b, rb))}`;
+    }
+    out += src.slice(from, t.s) + moved;
+    from = t.e;
+  }
+  return `=${out}${src.slice(from)}`;
+}
+
+/**
+ * The changes that insert `count` empty rows before row `at` (from 0), or with a negative `count`, delete the -count
+ * rows from `at`: the cells under them move, and every formula's references follow (rowsMoved). Or why it can't: an
+ * insert that would push cells off the sheet.
+ */
+export function movingRows(cells: Cells, at: number, count: number): { changes: Changes } | { problem: string } {
+  if (count > 0) {
+    let first = MAX_ROWS;
+    for (const key of Object.keys(cells)) {
+      const p = parseAddr(key);
+      if (p && p.r >= at && p.r + count >= MAX_ROWS) first = Math.min(first, p.r);
+    }
+    if (first < MAX_ROWS)
+      return {
+        problem: `Row ${first + 1} has cells, and ${count} more row${count === 1 ? "" : "s"} would push them past row ${MAX_ROWS}, where the sheet ends. Clear them first, or insert fewer rows.`,
+      };
+  }
+  const next: Cells = {};
+  for (const [key, cell] of Object.entries(cells)) {
+    const p = parseAddr(key);
+    if (!p || (count < 0 && p.r >= at && p.r < at - count)) continue;
+    next[addr(p.r >= at ? p.r + count : p.r, p.c)] = { ...cell, input: rowsMoved(cell.input, at, count) };
+  }
+  const changes: Changes = {};
+  for (const key of new Set([...Object.keys(cells), ...Object.keys(next)])) if (!sameCell(cells[key], next[key])) changes[key] = asChange(next[key]);
+  return { changes };
+}
+
 /** The cells a formula reads, as written: each reference a range (B3 is B3:B3). None for an input that isn't a formula, or can't be read. */
 export function references(input: string): Range[] {
   if (!isFormula(input)) return [];
@@ -1311,7 +1389,7 @@ export function sortArea(cells: Cells, sel: Range, col: number): { g: Range; tot
   let [c1, c2] = sel.c1 === 0 && sel.c2 === MAX_COLS - 1 ? [0, MAX_COLS - 1] : [Math.min(sel.c1, col), Math.max(sel.c2, col)];
   const r1 = picked ? sel.r1 : 1;
   let r2 = picked ? Math.min(sel.r2, lastRow(0, MAX_COLS - 1)) : lastRow(c1, c2);
-  for (let grew = true; grew; ) {
+  for (let grew = true; grew;) {
     const was = [c1, c2, r2];
     while (c1 > 0 && filled({ r1, c1: c1 - 1, r2, c2: c1 - 1 })) c1--;
     while (c2 < MAX_COLS - 1 && filled({ r1, c1: c2 + 1, r2, c2: c2 + 1 })) c2++;

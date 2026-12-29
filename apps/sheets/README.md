@@ -15,6 +15,7 @@ Build with `pnpm exec vite build -c apps/sheets/vite.config.ts`. Run `node scrip
 - Type to replace the active cell. Enter or F2 edits it. Tab and the arrow keys move, Shift extends the selection, Delete clears inputs and Escape cancels an edit. Type a range in the address box to select it.
 - While you type a formula, click a cell to put its address in after `=`, an operator, `(` or a comma, or drag for a range. Clicking again replaces that reference until you type. This works with a mouse; a tap on a touch screen ends the edit.
 - Use ⌘B for bold, the format menu for numbers, percentages or currency, and a column header's edge to resize it.
+- The rows menu inserts as many rows as are selected, above or below the selection, or deletes the selected rows. The cells below move, and formula references follow the cells they name, whether or not they use `$`. A range grows when rows are inserted inside it and shrinks when some of its rows are deleted. A reference to a deleted cell becomes `#REF!`. An insert that would push cells past row 1000 is refused. Undo restores the rows.
 - Sort moves whole rows of the table, so each row stays together. The table spans the columns next to the selection that have something in the sorted rows, up to an empty column on each side. Whole rows selected by their numbers use the full width. Sort uses the selected rows, or with one cell selected, the table's rows below row 1. In that case, rows at the end whose formulas add up the rows above, such as `=SUM(B2:B9)`, stay in place. The menu names the range that moves.
 - Copy and paste ranges as tab-separated text. When the clipboard retains this page's copy marker, a paste within the sheet carries formatting and shifts relative formula references. A cut keeps the references as written. Plain text from elsewhere stays plain input.
 - Open the file menu to import CSV at the selection or export displayed values. A final quoted empty field (`""`) clears the input. A trailing newline adds no row. A missing closing quote reports the row where the field opened and imports nothing. On export, text that starts with `=`, `+`, `-` or `@` gets a leading `'`, so Excel or Google Sheets keeps it as text rather than running it as a formula. Numbers such as `-5` are unchanged.
@@ -30,6 +31,8 @@ The page and the worker use the same formula engine in `shared/sheet.ts`. Agents
 | `read` | Returns the inputs and computed values of used cells, including display formatting and error reasons. An optional `range` narrows the result. Follow `next` for the rest after at most 2000 cells, in whole rows. |
 | `write` | Changes only the named cells and fields. For example, `{"cells":{"B2":3,"C2":4,"D2":{"input":"=B2*C2","format":"currency"}}}` makes D2 show `$12.00`. |
 | `clear` | Empties inputs and formatting in a range such as `{"range":"A2:D5"}`. |
+| `insert_rows` | Inserts `count` empty rows (default 1) before `row`, for example `{"row":3,"count":2}`. The cells below move down, and formula references follow them. |
+| `delete_rows` | Deletes `count` rows (default 1) from `row`, along with their cells. The cells below move up. A reference to a deleted cell becomes `#REF!`. |
 | `wait_for_events` | Waits for `changed`, which reports the bounds and count of changed cells. |
 
 ## Formulas
