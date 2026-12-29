@@ -60,6 +60,7 @@ export const docTerms: Record<string, string[]> = {
   "stickies": ["sticky notes", "stickies", "post it", "grocery list", "packing list"],
   "pages-comments": ["pages", "comment", "comments", "leave comments", "add comment", "checklist"],
   "slides-deck": ["slides", "slide show", "presentation"],
+  "sheets-budget": ["sheets", "spreadsheet", "formula", "budget", "csv"],
   "frame-export": ["frame", "export a picture"],
   "community": ["group chat", "channels", "private channel"],
   "community#who-can-post": ["announcements", "moderators", "make admin"],

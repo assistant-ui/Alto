@@ -170,7 +170,7 @@ export function mapPages<S, T extends { title: string }>(
 const SECTIONS = [
   ["use", "Start here", "what-is-alto", "first-board", "sign-in", "home"],
   ["use", "Files and sharing", "files-and-drafts", "project-folder", "sharing", "open-a-link", "upload", "copies-and-trash"],
-  ["use", "App guides", "apps", "send-an-app", "stickies", "canvas-board", "pages-comments", "frame-export", "slides-deck", "community"],
+  ["use", "App guides", "apps", "send-an-app", "stickies", "canvas-board", "pages-comments", "frame-export", "slides-deck", "sheets-budget", "community"],
   ["use", "AI and agents", "ask-alto", "make-an-app", "ai-and-voice", "connect-an-agent", "agents"],
   ["use", "Accounts and devices", "accounts", "devices", "app-permissions"],
   ["use", "Help and privacy", "developer-preview", "troubleshooting", "your-data"],
