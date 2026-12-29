@@ -10,7 +10,7 @@ import { type AnyIcon, Composer, Notice, ShimmerText, Skeleton, SkeletonReveal }
 import { AntigravityLogo, ClaudeCodeLogo, ClaudeLogo, CodexLogo, OpenaiLogo } from "alto-ui/kit/logos";
 import type { Favorite } from "../shared/chat";
 import { useFoot } from "alto-ui/use-foot";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { agents, askRefusedAgain, failed, useAgents, useRefused, useThread, type Agent, type Host, type Message, type Older, type Model, type Thread, type Watched as Now, type Refusal } from "./agents";
 import { Picker, type Picked, type Place, type Provider } from "./pick";
 
@@ -207,6 +207,13 @@ export function Watched({ host, now, onProblem, ...elsewhere }: { host: Host; no
   // What is at the top of the view stays there as earlier messages come in above it, wherever in the list they were missing.
   // A row's place is measured in the list: what offsetTop counts from changes as the loading animation ends.
   const places = useRef<{ el: HTMLElement; at: number }[]>([]);
+  const measure = (list: HTMLElement) => void (places.current = [...list.querySelectorAll<HTMLElement>(":scope > li:not(.chat-earlier)")].map((el) => ({ el, at: el.offsetTop - list.offsetTop })));
+  // Unfolding something in a row draws that row alone: the places are taken again, so the next draw corrects only for what it adds.
+  const sized = useCallback((list: HTMLOListElement) => {
+    const seen = new ResizeObserver(() => measure(list));
+    seen.observe(list);
+    return () => seen.disconnect();
+  }, []);
   useLayoutEffect(() => {
     const list = box.current?.querySelector<HTMLElement>("ol.chat-messages");
     if (!box.current || !list) return void (places.current = []);
@@ -215,7 +222,7 @@ export function Watched({ host, now, onProblem, ...elsewhere }: { host: Host; no
     const here = places.current.filter(({ el }) => el.parentElement === list);
     const held = here.findLast(({ at }) => at <= into) ?? here[0];
     if (held) box.current.scrollTop += held.el.offsetTop - list.offsetTop - held.at;
-    places.current = [...list.querySelectorAll<HTMLElement>(":scope > li:not(.chat-earlier)")].map((el) => ({ el, at: el.offsetTop - list.offsetTop }));
+    measure(list);
   });
   // Every hook is above: what follows leaves early, and may not be so on the next draw.
   if (status === "ended") return <div className="chat-scroll"><div className="chat-messages">{now.reason === "no-conversation" ? <Notice title="This conversation isn't there any more">{`${host.name} no longer has it.`}</Notice> : <Notice title={`Chat can't read the agents on ${host.name}`}>{now.message}</Notice>}</div></div>;
@@ -229,7 +236,7 @@ export function Watched({ host, now, onProblem, ...elsewhere }: { host: Host; no
       <SkeletonReveal loading={!there} skeleton={<Wait />}>
         {data && drawing && (
           <drawing.Transcript messages={data.messages} scroller={box.current}>
-          <ol className="chat-messages" aria-label={data.title}>
+          <ol ref={sized} className="chat-messages" aria-label={data.title}>
             {data.incomplete && !data.older && <li><Notice title="This isn't the beginning">{`What was said before is only on ${host.name}.`}</Notice></li>}
             {data.messages.flatMap((m) => [...(data.older ?? []).filter((o) => o.before === m.id).map((o) => <Earlier key={`before ${m.id}`} older={o} root={box} />), <Said key={m.id} message={m} drawing={drawing} />])}
             {data.queued.map((w) => <li key={w.id} className="chat-asked"><p>{w.text}</p>{data.status === "running" && <small>The agent reads it after this turn</small>}</li>)}
