@@ -13,9 +13,11 @@ Build with `pnpm exec vite build -c apps/sheets/vite.config.ts`. Run `node scrip
 ## Edit a sheet
 
 - Type to replace the active cell. Enter or F2 edits it. Tab and the arrow keys move, Shift extends the selection, Delete clears inputs and Escape cancels an edit. Type a range in the address box to select it.
-- Use ⌘B for bold, the format menu for numbers, percentages or currency, and a column header's edge to resize it. Sort uses the selected rows, or all used rows below the first row when you select one cell.
+- While you type a formula, click a cell to put its address in after `=`, an operator, `(` or a comma, or drag for a range. Clicking again replaces that reference until you type. This works with a mouse; a tap on a touch screen ends the edit.
+- Use ⌘B for bold, the format menu for numbers, percentages or currency, and a column header's edge to resize it.
+- Sort moves whole rows of the table, so each row stays together. The table spans the columns next to the selection that have something in the sorted rows, up to an empty column on each side. Whole rows selected by their numbers use the full width. Sort uses the selected rows, or with one cell selected, the table's rows below row 1. In that case, rows at the end whose formulas add up the rows above, such as `=SUM(B2:B9)`, stay in place. The menu names the range that moves.
 - Copy and paste ranges as tab-separated text. When the clipboard retains this page's copy marker, a paste within the sheet carries formatting and shifts relative formula references. A cut keeps the references as written. Plain text from elsewhere stays plain input.
-- Open the file menu to import CSV at the selection or export displayed values. A final quoted empty field (`""`) clears the input. A trailing newline adds no row. A missing closing quote reports the row where the field opened and imports nothing.
+- Open the file menu to import CSV at the selection or export displayed values. A final quoted empty field (`""`) clears the input. A trailing newline adds no row. A missing closing quote reports the row where the field opened and imports nothing. On export, text that starts with `=`, `+`, `-` or `@` gets a leading `'`, so Excel or Google Sheets keeps it as text rather than running it as a formula. Numbers such as `-5` are unchanged.
 - Owners and editors can write. Viewers can read and export. An unchanged edit leaves another person's update alone. If two people write the same field, the last write wins.
 - ⌘Z and ⌘⇧Z undo and redo your own changes while the page is open. Undo skips cells that have since changed. Redo only affects cells actually undone. If a newer edit arrives during either command, the worker refuses the stale change.
 
@@ -34,7 +36,11 @@ The page and the worker use the same formula engine in `shared/sheet.ts`. Agents
 
 Start with `=`. Use numbers, `"text"`, `TRUE`, `FALSE`, references (`B3`, `$B$3`) and ranges (`A1:C9`, `A:C`, `2:5`). Use `+ - * / ^` for arithmetic, `&` to join text, `%` after a number and `= <> < > <= >=` to compare values.
 
-Functions include `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `IF`, `ROUND`, `CONCAT` and `CONCATENATE`. Only the selected branch of `IF` contributes dependencies. In B1, `=IF(FALSE,B1,42)` gives `42` and `=IF(TRUE,B1,42)` gives `#REF!`.
+Functions include `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `SUMIF`, `COUNTIF`, `IF`, `AND`, `OR`, `NOT`, `ABS`, `ROUND`, `CONCAT` and `CONCATENATE`. Only the selected branch of `IF` contributes dependencies. In B1, `=IF(FALSE,B1,42)` gives `42` and `=IF(TRUE,B1,42)` gives `#REF!`.
+
+`SUMIF` and `COUNTIF` take a criterion of up to 255 characters. It is either a value (`5`, `"done"`, `TRUE`) or text that starts with `=`, `<>`, `<`, `>`, `<=` or `>=` (`">10"`, `"<>done"`). Text matches regardless of case. `*` matches any characters, `?` matches one, and `~*` and `~?` match the characters themselves. `""` matches empty cells and `"<>"` matches the rest. `=SUMIF(A2:A9,"Tea*",B2:B9)` adds the B values on rows whose A starts with Tea.
+
+One calculation does at most 2,000,000 steps: one for each cell a function reads in a range, and one for each formula found in a range. After that, the formulas not yet calculated show `#CALC!`. A function over the same range, such as `=SUM(A:F)` in many cells, is calculated once and costs its range only once.
 
 The footer and `read` explain formula errors.
 
@@ -47,6 +53,7 @@ The footer and `read` explain formula errors.
 | `#NUM!` | A calculation outside the finite numeric range |
 | `#N/A` | The wrong number of arguments |
 | `#ERROR!` | Invalid syntax or a formula nested more than 256 levels deep |
+| `#CALC!` | The sheet's formulas read more than 2,000,000 cells in one calculation; read smaller ranges |
 
 ## File format and limits
 

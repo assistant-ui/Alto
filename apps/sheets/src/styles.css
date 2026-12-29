@@ -36,9 +36,6 @@
   max-height: 25%;
   overflow: auto;
 }
-.sheet-status code {
-  font-family: var(--mono);
-}
 .sheet-error,
 .sheet td.err {
   color: var(--danger);
@@ -155,10 +152,22 @@
 .sheet-resize[data-on] {
   background: linear-gradient(to right, transparent 3px, var(--navy) 3px, var(--navy) 5px, transparent 5px);
 }
-/* Under a finger the handle is wider, so it can be caught. */
+/* The cells a click put into the formula being typed. */
+.sheet-point {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  outline: 1px dashed var(--navy);
+  outline-offset: -2px;
+  background: color-mix(in srgb, var(--navy) 6%, transparent);
+}
+/* Under a finger the handle is wider, so it can be caught. An iPhone enlarges the page around a text box with words under 16px. */
 @media (pointer: coarse) {
   .sheet-resize {
     width: 16px;
+  }
+  .sheet-editor {
+    font-size: 16px;
   }
 }
 

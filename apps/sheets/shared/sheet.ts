@@ -6,10 +6,11 @@
 //   A change   { input?, bold?, format? }  what changes in one cell: the fields left out stay as they are
 //
 // Formulas: numbers, "text", TRUE and FALSE; references (B3, $B$3), ranges (A1:B9, A:A, A2:A, 2:5); + - * / ^ (power),
-// & (joins text), = <> < > <= >=, a % after a number; and SUM, AVERAGE, MIN, MAX, COUNT, IF, ROUND, CONCAT. Errors
-// show in the cell: #REF! (a reference off the sheet, or a circular one), #DIV/0!, #NAME? (an unknown function or
-// name), #VALUE! (text where a number goes), #NUM!, #N/A (the wrong number of arguments) and #ERROR! (a formula that
-// can't be read). Each comes with a sentence saying why.
+// & (joins text), = <> < > <= >=, a % after a number; and SUM, AVERAGE, MIN, MAX, COUNT, SUMIF, COUNTIF, IF, AND,
+// OR, NOT, ABS, ROUND, CONCAT. Errors show in the cell: #REF! (a reference off the sheet, or a circular one), #DIV/0!,
+// #NAME? (an unknown function or name), #VALUE! (text where a number goes), #NUM!, #N/A (the wrong number of
+// arguments), #ERROR! (a formula that can't be read) and #CALC! (more calculation than one run does: MAX_WORK). Each
+// comes with a sentence saying why.
 
 /** The sheet's size: rows 1 to 1000, columns A to Z. */
 export const MAX_ROWS = 1000;
@@ -227,8 +228,8 @@ export function clearing(cells: Cells, g: Range): Changes {
 
 // --- Values ------------------------------------------------------------------------------------------------------
 
-export type ErrorCode = "#REF!" | "#DIV/0!" | "#NAME?" | "#VALUE!" | "#NUM!" | "#N/A" | "#ERROR!";
-const ERROR_CODES: readonly string[] = ["#REF!", "#DIV/0!", "#NAME?", "#VALUE!", "#NUM!", "#N/A", "#ERROR!"];
+export type ErrorCode = "#REF!" | "#DIV/0!" | "#NAME?" | "#VALUE!" | "#NUM!" | "#N/A" | "#ERROR!" | "#CALC!";
+const ERROR_CODES: readonly string[] = ["#REF!", "#DIV/0!", "#NAME?", "#VALUE!", "#NUM!", "#N/A", "#ERROR!", "#CALC!"];
 
 /** A cell's error: its code, as the cell shows it, and why. */
 export class SheetError {
@@ -591,38 +592,80 @@ export function shift(input: string, dr: number, dc: number): string {
   return `=${out}${src.slice(at)}`;
 }
 
+/** The cells a formula reads, as written: each reference a range (B3 is B3:B3). None for an input that isn't a formula, or can't be read. */
+export function references(input: string): Range[] {
+  if (!isFormula(input)) return [];
+  let toks: Token[];
+  try {
+    toks = tokenize(input.slice(1));
+  } catch {
+    return [];
+  }
+  const out: Range[] = [];
+  for (const t of toks) {
+    if (t.t !== "ref") continue;
+    const n = refNode(t);
+    out.push(n.k === "ref" ? { r1: n.r, c1: n.c, r2: n.r, c2: n.c } : (n as Extract<Node, { k: "range" }>).g);
+  }
+  return out;
+}
+
 // --- Formulas: computing -----------------------------------------------------------------------------------------
 
-/** Where the sheet's cells are, row by row: the rows in order, and each row's columns in order. */
-class Rows {
-  readonly rows: number[];
-  readonly cols = new Map<number, number[]>();
+/** Where the sheet's cells are, column by column: each column's rows in order. */
+class Columns {
+  readonly #rows = new Map<number, number[]>();
 
   constructor(keys: Iterable<string>) {
     for (const key of keys) {
       const p = parseAddr(key);
       if (!p) continue;
-      const row = this.cols.get(p.r);
-      if (row) row.push(p.c);
-      else this.cols.set(p.r, [p.c]);
+      const rows = this.#rows.get(p.c);
+      if (rows) rows.push(p.r);
+      else this.#rows.set(p.c, [p.r]);
     }
-    this.rows = [...this.cols.keys()].sort((a, b) => a - b);
-    for (const row of this.cols.values()) row.sort((a, b) => a - b);
+    for (const rows of this.#rows.values()) rows.sort((a, b) => a - b);
   }
 
-  /** The cells there are in `g`, row by row: a whole column costs only the cells it has. */
+  /**
+   * The cells there are in `g`, column by column. It costs the cells it gives and little else: a whole column costs
+   * only the cells it has, and cells beside the range cost nothing, so the work evaluate() counts is the work done.
+   */
   *in(g: Range): Generator<[number, number]> {
+    for (let c = Math.max(0, g.c1); c <= Math.min(g.c2, MAX_COLS - 1); c++) {
+      const rows = this.#rows.get(c);
+      if (!rows) continue;
+      for (let i = this.#first(rows, g.r1); i < rows.length && rows[i]! <= g.r2; i++) yield [rows[i]!, c];
+    }
+  }
+
+  /** Calls `see` with each cell there is in `g`, as in() gives them, until it answers something: that answer. */
+  each<T>(g: Range, see: (r: number, c: number) => T | void): T | void {
+    for (let c = Math.max(0, g.c1); c <= Math.min(g.c2, MAX_COLS - 1); c++) {
+      const rows = this.#rows.get(c);
+      if (!rows) continue;
+      for (let i = this.#first(rows, g.r1); i < rows.length && rows[i]! <= g.r2; i++) {
+        const out = see(rows[i]!, c);
+        if (out !== undefined) return out;
+      }
+    }
+  }
+
+  /** The first of `rows` at or after row `r`. */
+  #first(rows: number[], r: number): number {
     let lo = 0;
-    let hi = this.rows.length;
+    let hi = rows.length;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (this.rows[mid]! < g.r1) lo = mid + 1;
+      if (rows[mid]! < r) lo = mid + 1;
       else hi = mid;
     }
-    for (let i = lo; i < this.rows.length && this.rows[i]! <= g.r2; i++) {
-      const r = this.rows[i]!;
-      for (const c of this.cols.get(r)!) if (c >= g.c1 && c <= g.c2) yield [r, c];
-    }
+    return lo;
+  }
+
+  /** The same cells row by row, as text joins them. */
+  inRows(g: Range): [number, number][] {
+    return [...this.in(g)].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   }
 }
 
@@ -679,35 +722,91 @@ const ARITY: Record<string, [number, number]> = {
   MIN: [1, 255],
   MAX: [1, 255],
   COUNT: [1, 255],
+  SUMIF: [2, 3],
+  COUNTIF: [2, 2],
   IF: [2, 3],
+  AND: [1, 255],
+  OR: [1, 255],
+  NOT: [1, 1],
+  ABS: [1, 1],
   ROUND: [1, 2],
   CONCAT: [1, 255],
   CONCATENATE: [1, 255],
 };
+
+/**
+ * The work one evaluate() does at most: a step for each cell a function reads in a range, and for each formula a
+ * range holds when it works out what reads what. Past it, the formulas still to compute show #CALC!, so a sheet of
+ * many big ranges can't keep the page or the LiveWorker busy. The same function over the same range (=SUM(A:F) in
+ * every row) counts once: its result is kept for the rest of the run.
+ */
+export const MAX_WORK = 2_000_000;
+
+class Exhausted extends Error {}
+
+/** One evaluate(): each cell's value so far, where the cells are, the results kept, and the work done. */
+type Run = { at: (r: number, c: number) => Value; rows: Columns; kept: Map<string, Value>; work: number };
+
+function spend(run: Run, steps = 1) {
+  run.work += steps;
+  if (run.work > MAX_WORK) throw new Exhausted();
+}
+
+/** SUMIF's cells to add: as many as it looks in, from the top left of the ones it's given (as other spreadsheets do). */
+const sumArea = (looked: Range, given: Range): Range => ({
+  r1: given.r1,
+  c1: given.c1,
+  r2: given.r1 + looked.r2 - looked.r1,
+  c2: given.c1 + looked.c2 - looked.c1,
+});
+
+/** A reference argument as a range (a cell is a range of one); undefined for any other. */
+const areaOf = (n: Node): Range | undefined => (n.k === "range" ? n.g : n.k === "ref" ? { r1: n.r, c1: n.c, r2: n.r, c2: n.c } : undefined);
 
 /** A sheet's computed values: every cell's, by address (nothing for an empty one). */
 export type Values = (key: string) => Value;
 
 /**
  * Computes each formula after the ones it reads, without recursing down long chains. Formulas that read each
- * other in a circle are #REF!, and so is whatever reads them.
+ * other in a circle are #REF!, and so is whatever reads them. A range is a step of its own between a formula and
+ * the formulas in it, so a range many formulas read is gone through once. At MAX_WORK it stops: what's left is #CALC!.
  */
 export function evaluate(cells: Cells): Values {
   const formulas = Object.keys(cells).filter((k) => isFormula(cells[k]!.input));
-  const all = new Rows(Object.keys(cells));
-  const withFormulas = new Rows(formulas);
+  const withFormulas = new Columns(formulas);
   const values = new Map<string, Value>();
-  const literals = new Map<string, Value>();
+  /** Each cell's value by its place (row × MAX_COLS + column) once known, and the inputs that aren't formulas, read when first asked. */
+  const known: Value[] = Array.from({ length: MAX_ROWS * MAX_COLS });
+  const inputs: (string | undefined)[] = Array.from({ length: MAX_ROWS * MAX_COLS });
+  for (const [key, cell] of Object.entries(cells)) {
+    const p = parseAddr(key);
+    if (p && !isFormula(cell.input)) inputs[p.r * MAX_COLS + p.c] = cell.input;
+  }
+  const settle = (key: string, v: Value) => {
+    values.set(key, v);
+    const p = parseAddr(key)!;
+    known[p.r * MAX_COLS + p.c] = v;
+  };
+  /** The ranges formulas read, by their name among the cells (":r1,c1,r2,c2", which no cell's address is). */
+  const ranges = new Map<string, Range>();
+  /** The ranges whose formulas all have their values. */
+  const finished = new Set<string>();
 
   const valueAt = (r: number, c: number): Value => {
     if (r < 0 || r >= MAX_ROWS || c < 0 || c >= MAX_COLS) return offSheet(r, c);
-    const key = addr(r, c);
-    const cell = cells[key];
-    if (!cell) return null;
-    if (isFormula(cell.input)) return values.get(key) ?? null;
-    let v = literals.get(key);
-    if (v === undefined) literals.set(key, (v = literal(cell.input)));
-    return v;
+    const i = r * MAX_COLS + c;
+    const v = known[i];
+    if (v !== undefined) return v;
+    const input = inputs[i];
+    // A formula not computed yet reads as nothing; evaluate() computes the ones a formula reads before it.
+    return input === undefined ? null : (known[i] = literal(input));
+  };
+  const run: Run = { at: valueAt, rows: new Columns(Object.keys(cells)), kept: new Map(), work: 0 };
+
+  const rangeKey = (g: Range) => {
+    const key = `:${g.r1},${g.c1},${g.r2},${g.c2}`;
+    if (!ranges.has(key)) ranges.set(key, g);
+    return key;
   };
 
   /** Yield the formulas a condition reads before deciding which branch to follow. */
@@ -723,7 +822,7 @@ export function evaluate(cells: Cells): Values {
           break;
         }
         case "range":
-          for (const [r, c] of withFormulas.in(n.g)) yield addr(r, c);
+          yield rangeKey(n.g);
           break;
         case "neg":
         case "pct":
@@ -735,6 +834,9 @@ export function evaluate(cells: Cells): Values {
         case "call": {
           if (n.name !== "IF") {
             for (let i = n.args.length - 1; i >= 0; i--) pending.push(n.args[i]!);
+            // SUMIF adds up as many cells as it looks in, however few it's given.
+            const [looked, , given] = n.args.map(areaOf);
+            if (n.name === "SUMIF" && looked && given) yield rangeKey(sumArea(looked, given));
             break;
           }
           if (n.args.length < ARITY.IF[0] || n.args.length > ARITY.IF[1]) break;
@@ -742,25 +844,45 @@ export function evaluate(cells: Cells): Values {
           let circular = false;
           for (const dep of walk(n.args[0]!)) {
             yield dep;
-            if (!values.has(dep)) circular = true;
+            if (!values.has(dep) && !finished.has(dep)) circular = true;
           }
-          if (!circular) pending.push(ifBranch(n.args, valueAt, all));
+          if (!circular) pending.push(ifBranch(n.args, run));
         }
       }
     }
   }
 
-  const reads = (key: string) => walk(read(cells[key]!.input));
-  for (const { group, circular } of circles(formulas, reads)) {
-    if (circular) {
-      const names = group.length > 1 ? `${group.slice(0, 4).join(", ")}${group.length > 4 ? "…" : ""} read each other` : `${group[0]} reads itself`;
-      for (const key of group) values.set(key, new SheetError("#REF!", `Circular reference: ${names}.`));
-      continue;
+  function* reads(key: string): Generator<string> {
+    const g = ranges.get(key);
+    if (!g) return yield* walk(read(cells[key]!.input));
+    for (const [r, c] of withFormulas.in(g)) {
+      spend(run);
+      yield addr(r, c);
     }
-    const key = group[0]!;
-    const node = read(cells[key]!.input);
-    const v = node instanceof ReadError ? new SheetError("#ERROR!", node.message) : scalar(node, valueAt, all);
-    values.set(key, v === null ? 0 : v);
+  }
+
+  try {
+    for (const { group, circular } of circles(formulas, reads)) {
+      const own = group.filter((k) => !ranges.has(k));
+      for (const k of group) if (ranges.has(k)) finished.add(k);
+      if (!own.length) continue;
+      if (circular) {
+        const names = own.length > 1 ? `${own.slice(0, 4).join(", ")}${own.length > 4 ? "…" : ""} read each other` : `${own[0]} reads itself`;
+        for (const key of own) settle(key, new SheetError("#REF!", `Circular reference: ${names}.`));
+        continue;
+      }
+      const key = own[0]!;
+      const node = read(cells[key]!.input);
+      const v = node instanceof ReadError ? new SheetError("#ERROR!", node.message) : scalar(node, run);
+      settle(key, v === null ? 0 : v);
+    }
+  } catch (e) {
+    if (!(e instanceof Exhausted)) throw e;
+    const stopped = new SheetError(
+      "#CALC!",
+      `Sheets stopped calculating: this sheet's formulas read more than ${grouped(MAX_WORK, 0)} cells. Read smaller ranges (A2:A200, not A:A), or fewer.`,
+    );
+    for (const key of formulas) if (!values.has(key)) settle(key, stopped);
   }
   return (key: string) => {
     const p = parseAddr(key);
@@ -819,8 +941,32 @@ function checkedResult(v: Value): Value {
   return typeof v === "number" && !Number.isFinite(v) ? new SheetError("#NUM!", "The result is too big, or not a number.") : v;
 }
 
+/** What a function over a range reads, as text: the same SUM(A:F) anywhere reads the same. Null for any other call. */
+const keys = new WeakMap<Node, string | null>();
+function keyOf(n: Extract<Node, { k: "call" }>): string | null {
+  let key = keys.get(n);
+  if (key !== undefined) return key;
+  key = null;
+  if (n.args.some((a) => a.k === "range")) {
+    const parts = n.args.map((a) =>
+      a.k === "range"
+        ? `r${a.g.r1},${a.g.c1},${a.g.r2},${a.g.c2}`
+        : a.k === "ref"
+          ? `c${a.r},${a.c}`
+          : a.k === "num" || a.k === "bool"
+            ? `${a.k[0]}${a.v}`
+            : a.k === "str"
+              ? `s${JSON.stringify(a.v)}`
+              : undefined,
+    );
+    if (!parts.includes(undefined)) key = `${n.name}(${parts.join(";")})`;
+  }
+  keys.set(n, key);
+  return key;
+}
+
 /** One value from a node: a range of one cell is that cell; a bigger one has no single value. */
-function scalar(n: Node, at: (r: number, c: number) => Value, rows: Rows): Value {
+function scalar(n: Node, run: Run): Value {
   switch (n.k) {
     case "num":
       return checkedResult(n.v);
@@ -832,23 +978,29 @@ function scalar(n: Node, at: (r: number, c: number) => Value, rows: Rows): Value
     case "name":
       return new SheetError("#NAME?", `${n.v} isn't a function or a name a formula knows. Put text in quotes: "${n.v}".`);
     case "ref":
-      return at(n.r, n.c);
+      return run.at(n.r, n.c);
     case "range":
       if (n.g.r2 >= MAX_ROWS || n.g.c2 >= MAX_COLS || n.g.r1 < 0) return offSheet(Math.max(n.g.r1, n.g.r2), Math.max(n.g.c1, n.g.c2));
-      if (n.g.r1 === n.g.r2 && n.g.c1 === n.g.c2) return at(n.g.r1, n.g.c1);
+      if (n.g.r1 === n.g.r2 && n.g.c1 === n.g.c2) return run.at(n.g.r1, n.g.c1);
       return new SheetError("#VALUE!", `${rangeText(n.g)} is a range, where one value goes. Add it up with SUM(${rangeText(n.g)}), say.`);
     case "neg": {
-      const v = toNumber(scalar(n.x, at, rows));
+      const v = toNumber(scalar(n.x, run));
       return v instanceof SheetError ? v : -v;
     }
     case "pct": {
-      const v = toNumber(scalar(n.x, at, rows));
+      const v = toNumber(scalar(n.x, run));
       return v instanceof SheetError ? v : v / 100;
     }
     case "bin":
-      return binary(n.op, scalar(n.a, at, rows), scalar(n.b, at, rows));
-    case "call":
-      return checkedResult(call(n.name, n.args, at, rows));
+      return binary(n.op, scalar(n.a, run), scalar(n.b, run));
+    case "call": {
+      // Every cell it reads has its value by now (evaluate computes them first), so its result stands for the run.
+      const key = keyOf(n);
+      if (key !== null && run.kept.has(key)) return run.kept.get(key)!;
+      const v = checkedResult(call(n.name, n.args, run));
+      if (key !== null) run.kept.set(key, v);
+      return v;
+    }
   }
 }
 
@@ -876,16 +1028,28 @@ function binary(op: string, a: Value, b: Value): Value {
 }
 
 /**
- * The values of an aggregate's arguments: a reference's (a cell, a range) as they are, row by row, its empty cells
- * left out; any other argument's, as computed.
+ * Calls `see` with the values of an aggregate's arguments, until it answers an error: a reference's (a cell, a range)
+ * as they are (`ref`), its empty cells left out, column by column or (`byRow`, as text joins them) row by row; any
+ * other argument's, as computed. Answers the error that stopped it.
  */
-function* argValues(args: Node[], at: (r: number, c: number) => Value, rows: Rows): Generator<{ v: Value; ref: boolean }> {
+function eachArg(args: Node[], run: Run, see: (v: Value, ref: boolean) => SheetError | void, byRow = false): SheetError | void {
   for (const n of args) {
+    let out: SheetError | void = undefined;
     if (n.k === "range") {
-      if (n.g.r1 < 0 || n.g.r2 >= MAX_ROWS || n.g.c2 >= MAX_COLS) yield { v: offSheet(n.g.r1 < 0 ? n.g.r1 : n.g.r2, n.g.c2), ref: true };
-      else for (const [r, c] of rows.in(n.g)) yield { v: at(r, c), ref: true };
-    } else if (n.k === "ref") yield { v: at(n.r, n.c), ref: true };
-    else yield { v: scalar(n, at, rows), ref: false };
+      const g = n.g;
+      if (g.r1 < 0 || g.r2 >= MAX_ROWS || g.c2 >= MAX_COLS) out = see(offSheet(g.r1 < 0 ? g.r1 : g.r2, g.c2), true);
+      else if (!byRow)
+        out = run.rows.each(g, (r, c) => {
+          spend(run);
+          return see(run.at(r, c), true);
+        });
+      else
+        for (const [r, c] of run.rows.inRows(g)) {
+          spend(run);
+          if ((out = see(run.at(r, c), true))) break;
+        }
+    } else out = n.k === "ref" ? see(run.at(n.r, n.c), true) : see(scalar(n, run), false);
+    if (out) return out;
   }
 }
 
@@ -893,28 +1057,94 @@ function* argValues(args: Node[], at: (r: number, c: number) => Value, rows: Row
  * The numbers an aggregate (SUM, AVERAGE, MIN, MAX) takes: from a reference, only its numbers (its text and TRUE or
  * FALSE are left out); any other argument read as a number. The first error is the answer.
  */
-function numbers(args: Node[], at: (r: number, c: number) => Value, rows: Rows): number[] | SheetError {
+function numbers(args: Node[], run: Run): number[] | SheetError {
   const out: number[] = [];
-  for (const { v, ref } of argValues(args, at, rows)) {
+  const stopped = eachArg(args, run, (v, ref) => {
     if (v instanceof SheetError) return v;
     if (ref) {
       if (typeof v === "number") out.push(v);
-      continue;
+      return;
     }
     const n = toNumber(v);
     if (n instanceof SheetError) return n;
     out.push(n);
-  }
-  return out;
+  });
+  return stopped ?? out;
 }
 
-function ifBranch(args: Node[], at: (r: number, c: number) => Value, rows: Rows): Node {
-  const test = toBool(scalar(args[0]!, at, rows));
+function ifBranch(args: Node[], run: Run): Node {
+  const test = toBool(scalar(args[0]!, run));
   if (test instanceof SheetError) return { k: "err", v: test };
   return test ? args[1]! : (args[2] ?? { k: "bool", v: false });
 }
 
-function call(name: string, args: Node[], at: (r: number, c: number) => Value, rows: Rows): Value {
+/** The longest criterion SUMIF and COUNTIF take, in characters, as in other spreadsheets. */
+const MAX_CRITERION = 255;
+
+/**
+ * The cells a criterion picks, as SUMIF and COUNTIF read it: a value (5, "done", TRUE) picks the cells equal to it, and
+ * one in text may start with = <> < > <= or >= (">10", "<>done"). A number picks numbers; text picks text, case aside,
+ * with * for any characters and ? for one (~* and ~? for themselves); "" picks empty cells, and "<>" the others.
+ */
+function criterion(want: Exclude<Value, SheetError>, run: Run): ((v: Value) => boolean) | SheetError {
+  let op = "=";
+  let operand: Exclude<Value, SheetError> = want ?? 0;
+  if (typeof want === "string") {
+    if (want.length > MAX_CRITERION) return new SheetError("#VALUE!", `A criterion has at most ${MAX_CRITERION} characters; this one has ${want.length}.`);
+    const m = /^(<=|>=|<>|=|<|>)?([\s\S]*)$/.exec(want)!;
+    op = m[1] ?? "=";
+    const word = m[2]!.trim().toUpperCase();
+    operand = m[2] === "" ? "" : (parseNumber(m[2]!) ?? (word === "TRUE" ? true : word === "FALSE" ? false : m[2]!));
+  }
+  const holds = (d: number) => (op === "=" ? d === 0 : op === "<>" ? d !== 0 : op === "<" ? d < 0 : op === ">" ? d > 0 : op === "<=" ? d <= 0 : d >= 0);
+  if (typeof operand === "number" || typeof operand === "boolean") {
+    const kind = typeof operand;
+    const n = Number(operand);
+    return (v) => (typeof v === kind ? holds(Number(v) - n) : op === "<>");
+  }
+  const text = operand.toLowerCase();
+  if (op === "=" || op === "<>") {
+    if (text === "") return (v) => (v === null || v === "") === (op === "=");
+    const pattern = /[*?~]/.test(text) ? wildcards(text) : undefined;
+    const equal = (v: Value) => {
+      if (typeof v !== "string") return false;
+      if (!pattern) return v.toLowerCase() === text;
+      const [matched, steps] = matches(pattern, v.toLowerCase());
+      spend(run, Math.ceil(steps / 32));
+      return matched;
+    };
+    return op === "=" ? equal : (v) => !equal(v);
+  }
+  return (v) => typeof v === "string" && v !== "" && holds(compare(v, operand));
+}
+
+/** A criterion's text as characters to match: "*" any run of them, "?" any one, anything else itself. */
+function wildcards(text: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (ch === "~" && /[*?~]/.test(text[i + 1] ?? "")) out.push(`\\${text[++i]}`);
+    else out.push(ch);
+  }
+  return out;
+}
+
+/** Whether `text` matches the characters `pattern` (wildcards()), and the steps it took: a scan that goes back only to the last *. */
+function matches(pattern: string[], text: string): [boolean, number] {
+  const is = (p: string | undefined, ch: string) => p === "?" || p === ch || p === `\\${ch}`;
+  let [t, p, star, back, steps] = [0, 0, -1, 0, 0];
+  while (t < text.length) {
+    steps++;
+    if (p < pattern.length && pattern[p] !== "*" && is(pattern[p], text[t]!)) [t, p] = [t + 1, p + 1];
+    else if (pattern[p] === "*") [star, back, p] = [p, t, p + 1];
+    else if (star >= 0) [p, t, back] = [star + 1, back + 1, back + 1];
+    else return [false, steps];
+  }
+  while (pattern[p] === "*") p++;
+  return [p === pattern.length, steps];
+}
+
+function call(name: string, args: Node[], run: Run): Value {
   const arity = ARITY[name];
   if (!arity)
     return new SheetError(
@@ -932,7 +1162,7 @@ function call(name: string, args: Node[], at: (r: number, c: number) => Value, r
     case "AVERAGE":
     case "MIN":
     case "MAX": {
-      const ns = numbers(args, at, rows);
+      const ns = numbers(args, run);
       if (ns instanceof SheetError) return ns;
       if (name === "SUM") return ns.reduce((s, n) => s + n, 0);
       if (name === "AVERAGE") return ns.length ? ns.reduce((s, n) => s + n, 0) / ns.length : new SheetError("#DIV/0!", "AVERAGE has no numbers to average.");
@@ -941,29 +1171,90 @@ function call(name: string, args: Node[], at: (r: number, c: number) => Value, r
     }
     case "COUNT": {
       let count = 0;
-      for (const { v, ref } of argValues(args, at, rows)) {
+      eachArg(args, run, (v, ref) => {
         if (typeof v === "number" || (!ref && typeof v === "boolean") || (!ref && typeof v === "string" && parseNumber(v) !== undefined)) count++;
-      }
+      });
       return count;
     }
+    case "SUMIF":
+    case "COUNTIF": {
+      const looked = areaOf(args[0]!);
+      if (!looked) return new SheetError("#VALUE!", `${name} looks in a range, such as A2:A20: its first argument is one.`);
+      const given = args[2] && areaOf(args[2]);
+      if (args[2] && !given) return new SheetError("#VALUE!", "SUMIF adds up a range, such as B2:B20: its third argument is one.");
+      const added = given ? sumArea(looked, given) : looked;
+      for (const g of [looked, added]) if (g.r1 < 0 || g.r2 >= MAX_ROWS || g.c2 >= MAX_COLS) return offSheet(g.r1 < 0 ? g.r1 : g.r2, g.c2);
+      const want = scalar(args[1]!, run);
+      if (want instanceof SheetError) return want;
+      const picks = criterion(want, run);
+      if (picks instanceof SheetError) return picks;
+      if (name === "COUNTIF") {
+        let count = 0;
+        let filled = 0;
+        run.rows.each(looked, (r, c) => {
+          spend(run);
+          filled++;
+          if (picks(run.at(r, c))) count++;
+        });
+        const empty = (looked.r2 - looked.r1 + 1) * (looked.c2 - looked.c1 + 1) - filled;
+        return empty && picks(null) ? count + empty : count;
+      }
+      let sum = 0;
+      const stopped = run.rows.each(added, (r, c) => {
+        spend(run);
+        const v = run.at(r, c);
+        if ((typeof v !== "number" && !(v instanceof SheetError)) || !picks(given ? run.at(r - added.r1 + looked.r1, c - added.c1 + looked.c1) : v)) return;
+        if (v instanceof SheetError) return v;
+        sum += v;
+      });
+      return stopped ?? sum;
+    }
     case "IF":
-      return scalar(ifBranch(args, at, rows), at, rows);
+      return scalar(ifBranch(args, run), run);
+    case "AND":
+    case "OR": {
+      let [all, any, seen] = [true, false, false];
+      const stopped = eachArg(args, run, (v, ref) => {
+        if (v instanceof SheetError) return v;
+        // From a reference, as other spreadsheets do: its text and empty cells are left out.
+        if (ref && (v === null || typeof v === "string")) return;
+        const b = toBool(v);
+        if (b instanceof SheetError) return b;
+        [all, any, seen] = [all && b, any || b, true];
+      });
+      if (stopped) return stopped;
+      if (!seen) return new SheetError("#VALUE!", `${name} has no TRUE or FALSE to go by: its cells are empty, or text.`);
+      return name === "AND" ? all : any;
+    }
+    case "NOT": {
+      const b = toBool(scalar(args[0]!, run));
+      return b instanceof SheetError ? b : !b;
+    }
+    case "ABS": {
+      const n = toNumber(scalar(args[0]!, run));
+      return n instanceof SheetError ? n : Math.abs(n);
+    }
     case "ROUND": {
-      const n = toNumber(scalar(args[0]!, at, rows));
+      const n = toNumber(scalar(args[0]!, run));
       if (n instanceof SheetError) return n;
-      const d = args[1] ? toNumber(scalar(args[1], at, rows)) : 0;
+      const d = args[1] ? toNumber(scalar(args[1], run)) : 0;
       if (d instanceof SheetError) return d;
       return round(n, d);
     }
     default: {
       let text = "";
-      for (const { v } of argValues(args, at, rows)) {
-        if (v instanceof SheetError) return v;
-        const joined = joinText(text, textOf(v));
-        if (joined instanceof SheetError) return joined;
-        text = joined;
-      }
-      return text;
+      const stopped = eachArg(
+        args,
+        run,
+        (v) => {
+          if (v instanceof SheetError) return v;
+          const joined = joinText(text, textOf(v));
+          if (joined instanceof SheetError) return joined;
+          text = joined;
+        },
+        true,
+      );
+      return stopped ?? text;
     }
   }
 }
@@ -998,6 +1289,50 @@ export function sorting(cells: Cells, g: Range, col: number, descending = false)
     }
   });
   return changes;
+}
+
+/**
+ * What a sort by column `col` moves for the selection `sel`: whole rows of its table, so each row's cells stay
+ * together. The table is the columns beside the selection that have something in the rows sorted, out to an empty
+ * column on each side; whole rows selected are the whole width. A selection of more than one row sorts those rows.
+ * One cell, or whole columns, sorts the table's rows under row 1 (its header) but the last ones that add up the rows
+ * above them: a total, such as =SUM(B2:B9), stays where it is (`totals` says how many rows that keeps). Undefined for
+ * fewer than two rows.
+ */
+export function sortArea(cells: Cells, sel: Range, col: number): { g: Range; totals: number } | undefined {
+  const where = new Columns(Object.keys(cells));
+  const filled = (g: Range) => g.r2 >= g.r1 && where.each(g, () => true) === true;
+  const lastRow = (c1: number, c2: number) => {
+    let last = -1;
+    where.each({ r1: 0, c1, r2: MAX_ROWS - 1, c2 }, (r) => void (last = Math.max(last, r)));
+    return last;
+  };
+  const picked = sel.r2 > sel.r1 && !(sel.r1 === 0 && sel.r2 === MAX_ROWS - 1);
+  let [c1, c2] = sel.c1 === 0 && sel.c2 === MAX_COLS - 1 ? [0, MAX_COLS - 1] : [Math.min(sel.c1, col), Math.max(sel.c2, col)];
+  const r1 = picked ? sel.r1 : 1;
+  let r2 = picked ? Math.min(sel.r2, lastRow(0, MAX_COLS - 1)) : lastRow(c1, c2);
+  for (let grew = true; grew; ) {
+    const was = [c1, c2, r2];
+    while (c1 > 0 && filled({ r1, c1: c1 - 1, r2, c2: c1 - 1 })) c1--;
+    while (c2 < MAX_COLS - 1 && filled({ r1, c1: c2 + 1, r2, c2: c2 + 1 })) c2++;
+    if (!picked) r2 = lastRow(c1, c2);
+    grew = was[0] !== c1 || was[1] !== c2 || was[2] !== r2;
+  }
+  let totals = 0;
+  if (!picked) {
+    const formulas = new Map<number, string[]>();
+    for (const [key, cell] of Object.entries(cells)) {
+      const p = isFormula(cell.input) ? parseAddr(key) : undefined;
+      if (p && p.c >= c1 && p.c <= c2) formulas.set(p.r, [...(formulas.get(p.r) ?? []), cell.input]);
+    }
+    // A total reads a range that starts at the rows sorted (or above) and ends above its own row.
+    const total = (r: number) => (formulas.get(r) ?? []).some((input) => references(input).some((g) => g.r1 <= r1 && g.r2 > g.r1 && g.r2 < r));
+    while (r2 - 1 > r1 && total(r2)) {
+      r2--;
+      totals++;
+    }
+  }
+  return r2 > r1 ? { g: { r1, c1, r2, c2 }, totals } : undefined;
 }
 
 /** The rows and columns that hold something: from A1 to the last of each. Undefined for an empty sheet. */

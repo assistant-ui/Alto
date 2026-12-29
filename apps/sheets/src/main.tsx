@@ -55,6 +55,7 @@ import {
   sameCell,
   SheetError,
   shift,
+  sortArea,
   sorting,
   span,
   used,
@@ -67,7 +68,7 @@ import {
   type Snapshot,
   type Values,
 } from "../shared/sheet";
-import { formatRows, parseRows } from "./csv";
+import { asText, formatRows, parseRows } from "./csv";
 
 /** A row's height, the column letters' row, and the row numbers' column, in CSS pixels. */
 const ROW_H = 28;
@@ -92,8 +93,19 @@ const FORMAT_NAMES: [Format | "auto", string, string][] = [
 type Pos = { r: number; c: number };
 /** One change of this person's, to undo: each cell it changed, as it was and as it left it (null: empty). */
 type Step = { before: Snapshot; after: Snapshot };
-/** Compare against the input at focus time, since another editor can change the cell while it's open. */
-type Editing = { key: string; initial: string; text: string; arrows: boolean; from: "cell" | "bar" };
+/**
+ * Compare against the input at focus time, since another editor can change the cell while it's open. `pointing` is the
+ * reference a click put into a formula being typed (at `at`, `length` long, from `anchor` to the cells `g`): a drag
+ * or another click changes it; once something is typed, the next click adds another.
+ */
+type Editing = {
+  key: string;
+  initial: string;
+  text: string;
+  arrows: boolean;
+  from: "cell" | "bar";
+  pointing?: { at: number; length: number; anchor: Pos; g: Range };
+};
 /** What this page put on the clipboard last, to paste as cells (formulas, bold, format) rather than as text. */
 type Copied = { id: string; g: Range; cells: (Cell | undefined)[][]; cut: boolean };
 
@@ -212,6 +224,11 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   const follow = useRef<Pos>(undefined);
   const dragging = useRef(false);
   const pointer = useRef("mouse");
+  /** The text boxes an edit happens in, the caret to put in the one in use after a click adds a reference, and whether a drag is changing it. */
+  const editorInput = useRef<HTMLInputElement>(null);
+  const barInput = useRef<HTMLInputElement>(null);
+  const caret = useRef<number>(undefined);
+  const pointingDrag = useRef(false);
 
   useEffect(
     () =>
@@ -278,6 +295,13 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     if (left < s.scrollLeft) s.scrollLeft = left;
     else if (right > s.scrollLeft + s.clientWidth) s.scrollLeft = right - s.clientWidth;
   }, [active, corner, lefts]);
+
+  // A reference a click put in: the caret goes after it.
+  useLayoutEffect(() => {
+    const at = caret.current;
+    caret.current = undefined;
+    if (at !== undefined) (editing?.from === "bar" ? barInput : editorInput).current?.setSelectionRange(at, at);
+  }, [editing]);
 
   const focusGrid = () => scroller.current?.focus({ preventScroll: true });
 
@@ -412,17 +436,9 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     perform(changes);
   }
 
-  /** The rows a sort sorts: the selected ones, if more than one; else every used row under row 1, its header. */
-  function sortRange(): Range | undefined {
-    const allRows = sel.r1 === 0 && sel.r2 === MAX_ROWS - 1;
-    if (sel.r2 > sel.r1 && !allRows) return inUse(sel, cells);
-    const u = used(cells);
-    return u && u.r2 >= 2 ? { r1: 1, c1: 0, r2: u.r2, c2: Math.max(u.c2, active.c) } : undefined;
-  }
-
   function sort(descending: boolean) {
     if (!commit()) return;
-    const g = sortRange();
+    const g = sortArea(cells, sel, active.c)?.g;
     if (!g || !canEdit) return;
     perform(sorting(cells, g, active.c, descending), () => commands.sort(rangeText(g), colName(active.c), descending));
   }
@@ -517,7 +533,9 @@ function Sheet({ worker }: { worker: LiveWorker }) {
         const row: string[] = [];
         for (let c = 0; c <= u.c2; c++) {
           const key = addr(r, c);
-          row.push(cells[key] ? display(cells[key], values(key)) : "");
+          const v = values(key);
+          // Text that starts like a formula (=, +, -, @) stays text where the file is opened.
+          row.push(cells[key] ? (typeof v === "string" ? asText(display(cells[key], v)) : display(cells[key], v)) : "");
         }
         rows.push(row);
       }
@@ -549,7 +567,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
 
   // A drag that selects ends wherever the button comes up; an edit still open as the page goes is saved.
   useEffect(() => {
-    const up = () => (dragging.current = false);
+    const up = () => (dragging.current = pointingDrag.current = false);
     addEventListener("pointerup", up);
     addEventListener("pointercancel", up);
     addEventListener("pagehide", commit);
@@ -656,6 +674,28 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     return { r: Number(tr.dataset.r), c: (td as HTMLTableCellElement).cellIndex - 1 };
   }
 
+  /**
+   * Where a click puts a reference into the formula being typed: over the one the last click put, while the caret is
+   * still after it; else at the caret (over any text selected) when it follows =, an operator, ( or a comma. Undefined
+   * anywhere else, and the click ends the edit.
+   */
+  function referenceSpot(e: Editing): { at: number; length: number } | undefined {
+    const input = (e.from === "bar" ? barInput : editorInput).current;
+    if (!input || !e.text.startsWith("=")) return undefined;
+    const start = input.selectionStart ?? e.text.length;
+    const end = input.selectionEnd ?? start;
+    if (e.pointing && start === end && start === e.pointing.at + e.pointing.length) return e.pointing;
+    return /[=(,+\-*/^&<>:]\s*$/.test(e.text.slice(0, start)) ? { at: start, length: end - start } : undefined;
+  }
+
+  /** Puts the cells from `anchor` to `to` into the formula being typed, at `spot`, the caret after them. */
+  function point(e: Editing, spot: { at: number; length: number }, anchor: Pos, to: Pos) {
+    const g = span(anchor, to);
+    const ref = rangeText(g);
+    caret.current = spot.at + ref.length;
+    setEditing({ ...e, text: e.text.slice(0, spot.at) + ref + e.text.slice(spot.at + spot.length), pointing: { at: spot.at, length: ref.length, anchor, g } });
+  }
+
   function onPointerDown(e: ReactPointerEvent) {
     pointer.current = e.pointerType;
     const tr = (e.target as Element).closest?.("tbody th")?.parentElement;
@@ -664,7 +704,15 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     if (e.pointerType !== "mouse" || e.button !== 0) return;
     const p = cellAt(e.target);
     if (!p) return;
+    // Kept from taking the focus, so an edit stays open while a click points at cells for its formula.
     e.preventDefault();
+    const edit = editingRef.current;
+    const spot = edit && referenceSpot(edit);
+    if (edit && spot) {
+      point(edit, spot, e.shiftKey && edit.pointing ? edit.pointing.anchor : p, p);
+      pointingDrag.current = true;
+      return;
+    }
     if (!commit()) return;
     select(p, e.shiftKey, false);
     dragging.current = true;
@@ -721,7 +769,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   const activeValue = values(activeKey);
   const activeError = activeValue instanceof SheetError ? activeValue : undefined;
   const activeFormat: Format | "auto" = activeCell?.format ?? "auto";
-  const toSort = sortRange();
+  const toSort = sortArea(cells, sel, active.c);
   const editorWidth = Math.min(480, Math.max(widthOf(active.c), (editing?.text.length ?? 0) * 7.5 + 16));
 
   return (
@@ -785,7 +833,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
                   </button>
                 }
               >
-                <div className="menu-label">{toSort ? `Rows ${toSort.r1 + 1}–${toSort.r2 + 1}, by column ${colName(active.c)}` : "Nothing to sort under row 1 yet"}</div>
+                <div className="menu-label">{toSort ? sortLabel(toSort.g, toSort.totals, active.c) : "Nothing to sort under row 1 yet"}</div>
                 <Item disabled={!toSort} onSelect={() => sort(false)}>
                   A to Z, smallest first
                 </Item>
@@ -841,7 +889,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
             value={editing ? editing.text : (activeCell?.input ?? "")}
             placeholder={canEdit ? "A value, or a formula: =SUM(A1:A9)" : ""}
             onFocus={() => canEdit && !editingRef.current && setEditing(activeEdit("bar"))}
-            onChange={(e) => setEditing({ ...(editingRef.current ?? activeEdit("bar")), text: e.target.value })}
+            ref={barInput}
+            onChange={(e) => setEditing({ ...(editingRef.current ?? activeEdit("bar")), text: e.target.value, pointing: undefined })}
             onKeyDown={onEditKey}
             onBlur={() => editingRef.current?.from === "bar" && commit()}
           />
@@ -858,8 +907,12 @@ function Sheet({ worker }: { worker: LiveWorker }) {
         onKeyDown={onGridKey}
         onPointerDown={onPointerDown}
         onPointerOver={(e) => {
-          const p = dragging.current ? cellAt(e.target) : undefined;
-          if (p && (p.r !== corner.r || p.c !== corner.c)) setCorner(p);
+          const p = dragging.current || pointingDrag.current ? cellAt(e.target) : undefined;
+          if (!p) return;
+          const pointing = pointingDrag.current ? editingRef.current?.pointing : undefined;
+          if (pointing) {
+            if (rangeText(span(pointing.anchor, p)) !== rangeText(pointing.g)) point(editingRef.current!, pointing, pointing.anchor, p);
+          } else if (dragging.current && (p.r !== corner.r || p.c !== corner.c)) setCorner(p);
         }}
         onClick={onClick}
         onDoubleClick={(e) => {
@@ -890,6 +943,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
           </table>
           {(sel.r1 !== sel.r2 || sel.c1 !== sel.c2) && <div className="sheet-sel" style={rectOf(sel)} />}
           <div className="sheet-active" style={rectOf({ r1: active.r, c1: active.c, r2: active.r, c2: active.c })} />
+          {editing?.pointing && <div className="sheet-point" style={rectOf(editing.pointing.g)} />}
           {editing?.from === "cell" && (
             <input
               key={editing.key}
@@ -900,7 +954,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
               style={{ ...rectOf({ r1: active.r, c1: active.c, r2: active.r, c2: active.c }), width: editorWidth }}
               value={editing.text}
               onFocus={(e) => e.target.setSelectionRange(e.target.value.length, e.target.value.length)}
-              onChange={(e) => setEditing({ ...editingRef.current!, text: e.target.value })}
+              ref={editorInput}
+              onChange={(e) => setEditing({ ...editingRef.current!, text: e.target.value, pointing: undefined })}
               onKeyDown={onEditKey}
               onBlur={commit}
             />
@@ -908,27 +963,34 @@ function Sheet({ worker }: { worker: LiveWorker }) {
         </div>
       </div>
 
-      <footer className="sheet-status">
-        <p id="sheet-at" className="sr-only" aria-live="polite">
-          {activeKey} {activeCell ? display(activeCell, activeValue) : "empty"}
-        </p>
-        {problem ? (
+      <p id="sheet-at" className="sr-only" aria-live="polite">
+        {activeKey} {activeCell ? display(activeCell, activeValue) : "empty"}
+      </p>
+      {problem ? (
+        <footer className="sheet-status">
           <p role="alert" className="sheet-error">
             {problem}
           </p>
-        ) : activeError ? (
-          <p className="sheet-error">
-            {activeKey}: {activeError.message}
-          </p>
-        ) : (
-          <p>
-            For agents, run <code>alto attach &lt;file link&gt;</code>.
-          </p>
-        )}
-      </footer>
+        </footer>
+      ) : (
+        activeError && (
+          <footer className="sheet-status">
+            <p className="sheet-error">
+              {activeKey}: {activeError.message}
+            </p>
+          </footer>
+        )
+      )}
       <Toasts connection={connection} canEdit={canEdit} />
     </main>
   );
+}
+
+/** What the sort menu says it moves: "A2:C5, by column B", and the totals it leaves ("; the total in row 6 stays"). */
+function sortLabel(g: Range, totals: number, col: number): string {
+  const rows = `${rangeText(g)}, by column ${colName(col)}`;
+  if (!totals) return rows;
+  return totals === 1 ? `${rows}; the total in row ${g.r2 + 2} stays` : `${rows}; the totals in rows ${g.r2 + 2}–${g.r2 + 1 + totals} stay`;
 }
 
 function Page({ worker, problem }: { worker?: LiveWorker; problem?: string }) {
