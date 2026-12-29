@@ -1,4 +1,4 @@
-import { composing, escapes } from "alto-ui/keys";
+import { composing, escapes, shortcutKey } from "alto-ui/keys";
 import { Add01Icon, ArtboardIcon, CircleIcon, ComputerIcon, Cursor01Icon, Download01Icon, HandIcon, Image01Icon, Layers01Icon, MinusSignIcon, PlayIcon, Redo02Icon, SidebarRightIcon, SmartPhone01Icon, SourceCodeIcon, SquareIcon, Tablet01Icon, TextFontIcon, Undo02Icon } from "@hugeicons/core-free-icons";
 import type { LiveWorker } from "@alto-os/sdk";
 import { pictureOf } from "alto-ui/attach";
@@ -226,7 +226,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
     const key = (event: KeyboardEvent) => {
       if (event.defaultPrevented || composing(event) || modal || removing || (event.target as Element)?.closest?.("input,textarea,[contenteditable=true],[role=dialog],[role=menu]")) return;
       const mod = event.metaKey || event.ctrlKey;
-      const k = event.key.toLowerCase();
+      const k = shortcutKey(event);
       if (escapes(event)) { if (hand) pan(false); else pick(); return; }
       if (event.code === "Space" && !mod && !(event.target as Element)?.closest?.("button")) { event.preventDefault(); hold(true); return; }
       if (mod && k === "b") { event.preventDefault(); toggleLayers(); return; }

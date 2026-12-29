@@ -30,6 +30,14 @@ export function escapes(e: ImeKey): boolean {
   return n.key === "Escape" && !n.isComposing && !composing(e);
 }
 
+/**
+ * The key a shortcut goes by, in lowercase: `key`, or, for one letter of another script (Korean, Russian, Greek…), the
+ * letter in its place on a US keyboard. Latin letters (AZERTY, Dvorak), what Alt types (⌥P is π) and a key an input
+ * method takes (composing) stay as they are.
+ */
+export const shortcutKey = (e: Pick<KeyboardEvent, "key" | "code" | "keyCode" | "altKey">): string =>
+  ((!e.altKey && !composing(e) && /^(?!\p{Script=Latin})\p{L}$/u.test(e.key) && /^Key([A-Z])$/.exec(e.code)?.[1]) || e.key).toLowerCase();
+
 type CommitTarget = { addEventListener(type: "compositionend", fn: () => void, opts?: { once?: boolean }): void; removeEventListener(type: "compositionend", fn: () => void): void };
 
 /**

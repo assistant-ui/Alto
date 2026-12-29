@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { shortcutKey } from "alto-ui/keys";
 import { childrenOf } from "../../shared/model/tree";
 import type { TextNode } from "../../shared/model/types";
 import { ZOOM_STEP } from "../../../shared/viewport";
@@ -39,7 +40,7 @@ export function useKeyboard(editor: Editor) {
       // Focused controls keep the keys they use (Space and Enter on buttons, arrows in a select).
       if (CONTROL_KEYS.has(e.key) && (e.target as HTMLElement).closest?.("button, select, a, [role=radio], [role=menuitem]")) return;
       const mod = e.metaKey || e.ctrlKey;
-      const key = e.key.toLowerCase();
+      const key = shortcutKey(e);
       const state = editor.getState();
       const handled = () => e.preventDefault();
 

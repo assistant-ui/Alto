@@ -3,7 +3,7 @@
 // gesture becomes commands only when it is let go, as one step of undo. The bar, the tools, what is over the
 // selection and the settings are their own files, and get what they need from here.
 import { errorText } from "alto-ui/error-text";
-import { composing } from "alto-ui/keys";
+import { composing, shortcutKey } from "alto-ui/keys";
 import { Confirm, Toasts, useNarrow, type Connection, type Toast } from "alto-ui/kit";
 import { useTemplateAsked } from "alto-ui/templates";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -262,7 +262,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
     }
     if (elsewhere(e.target) || composing(e)) return;
     const mod = e.metaKey || e.ctrlKey;
-    const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    const key = e.key.length === 1 ? shortcutKey(e) : e.key;
     const done = () => e.preventDefault();
     if (e.shiftKey && !mod && e.code === "Digit1") return done(), fit(boxes(items));
     if (e.shiftKey && !mod && e.code === "Digit2") return done(), picked.length && fit(boxes(picked));
