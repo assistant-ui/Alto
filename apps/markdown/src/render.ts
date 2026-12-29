@@ -13,13 +13,14 @@ const escape = (s: string) =>
 const SAFE_LINK = /^(https?:|mailto:|#)/i;
 const DATA_IMAGE = /^data:image\/(png|gif|jpeg|webp);/i;
 
+/** A heading's id as GitHub gives it, so a contents list written for GitHub works: "Q & A" is q--a, "Node.js" nodejs. */
 const slug = (text: string) =>
   text
     .toLowerCase()
     .replace(/<[^>]+>/g, "")
     .replace(/&[a-z#0-9]+;/g, "")
-    .replace(/[^\p{L}\p{N}]+/gu, "-")
-    .replace(/^-+|-+$/g, "") || "section";
+    .replace(/[^\p{L}\p{M}\p{N}\s_-]+/gu, "")
+    .replace(/\s/g, "-") || "section";
 
 /** Undefined for a document that is too much to draw: the page shows its text. A long one is read in a worker. */
 export function render(source: string): string | undefined {
