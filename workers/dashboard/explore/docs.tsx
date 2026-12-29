@@ -408,7 +408,8 @@ function Waiting() {
     const timer = setTimeout(() => setLong(true), 1500);
     return () => clearTimeout(timer);
   }, []);
-  return <div className="ex-doc-wait" role="status">{long && "Still loading this article…"}</div>;
+  // The article that loads is beside the words, not around them: a screen reader holds back what is in a busy element.
+  return <div className="ex-doc-wait" role="status">{long && "Still loading this article…"}<span aria-busy="true" /></div>;
 }
 
 type Reading = { doc: Doc; chapter: ReturnType<typeof readChapter>; retry: () => void };
@@ -504,7 +505,7 @@ export default function Docs({ article, go, missing, focusOnOpen }: { article?: 
     go(href);
   }
   return (
-    <div ref={root} className="ex-docs" lang="en" data-deploy-check="docs" onClick={follow}>
+    <div ref={root} className="ex-docs" lang="en" onClick={follow}>
       {article ? <Article {...article} go={go} /> : <Index go={go} missing={missing} />}
     </div>
   );

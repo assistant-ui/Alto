@@ -12,6 +12,7 @@ import { newFolderIn } from "../sessions/session-client";
 import { keepPick, lastPick } from "../sessions/agent-start";
 import { answerStartSheet, type StartSheet } from "./host-calls";
 import { plainly } from "../../lib/plainly";
+import { Name, Marked } from "../../components/file-name";
 
 export function StartSheetDialog({ sheet }: { sheet: StartSheet }) {
   const { host, app } = sheet;
@@ -63,9 +64,9 @@ export function StartSheetDialog({ sheet }: { sheet: StartSheet }) {
   const long = lines > 6 || text.length > 300;
   const how = [sheet.model, sheet.effort && `${sheet.effort} effort`].filter(Boolean).join(", ");
   return (
-    <Dialog onClose={() => answer(null)} heading={`Start ${agent} on ${host.name}?`} icon={<AppIcon name={sheet.appName} icon={sheet.icon} appKey={sheet.appKey} />} description={<p>{app} asks. {sheet.publisher}</p>}>
+    <Dialog onClose={() => answer(null)} names={[agent, host.name]} heading={`Start ${agent} on ${host.name}?`} icon={<AppIcon name={sheet.appName} icon={sheet.icon} appKey={sheet.appKey} />} description={<p><Name>{app}</Name> asks. {sheet.publisher}</p>}>
       <p className={noticeLine}>
-        {agent} acts on its own: it runs commands and changes files on {host.name} without asking you first. {app} shows this conversation, and what you write to it there goes to the agent at once.
+        <Name>{agent}</Name> acts on its own: it runs commands and changes files on <Name>{host.name}</Name> without asking you first. <Name>{app}</Name> shows this conversation, and what you write to it there goes to the agent at once.
       </p>
       <p className={noticeLine}>Your first words{how && ` (${how})`}{long && `, ${sheet.text.length.toLocaleString("en-US")} characters in ${lines.toLocaleString("en-US")} ${lines === 1 ? "line" : "lines"}: scroll to read them all`}:</p>
       <blockquote className="m-0 mt-2 px-3 py-2 rounded-md bg-muted max-h-40 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]" tabIndex={0}>{text}</blockquote>
@@ -77,10 +78,10 @@ export function StartSheetDialog({ sheet }: { sheet: StartSheet }) {
         }}
       >
         <label className="flex flex-col gap-1.5">
-          <span className="text-muted-foreground">Folder on {host.name}</span>
+          <span className="text-muted-foreground">Folder on <Name>{host.name}</Name></span>
           <input type="text" className="w-full box-border" placeholder={newFolderIn(host)} autoComplete="off" spellCheck={false} value={folder} disabled={busy} onChange={(e) => setFolder(e.target.value)} />
         </label>
-        {busy && <p className={noticeLine} role="status">{waits ? `${host.name} asks too: say yes there.` : `Starting on ${host.name}…`}</p>}
+        {busy && <p className={noticeLine} role="status"><Marked names={[host.name]}>{waits ? `${host.name} asks too: say yes there.` : `Starting on ${host.name}…`}</Marked></p>}
         {error && <p className={errorLine} role="alert">{error}</p>}
         <div className={dialogActions}>
           <button type="button" className="ghost" autoFocus onClick={() => answer(null)}>
@@ -88,7 +89,7 @@ export function StartSheetDialog({ sheet }: { sheet: StartSheet }) {
           </button>
           {unconfirmed && (
             <button type="button" className="ghost" disabled={busy} onClick={() => start(true)}>
-              Ask on {host.name}
+              Ask on <Name>{host.name}</Name>
             </button>
           )}
           <button type="submit" disabled={!armed || busy}>

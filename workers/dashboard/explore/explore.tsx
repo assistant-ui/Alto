@@ -38,7 +38,8 @@ function Reader({ label, doc, missing, go, focusOnOpen }: { label: string; doc?:
     chapter: readChapter(chapterOf(doc)),
     retry: () => setTries(tries + 1),
   }, [doc, tries]);
-  if (!Docs) return <div className="ex-explore" role="status">{label}</div>;
+  // What loads is beside the words, not around them: a screen reader holds back what is in a busy element.
+  if (!Docs) return <div className="ex-explore" role="status">{label}<span aria-busy="true" /></div>;
   return <Docs article={article} missing={missing} go={go} focusOnOpen={focusOnOpen} />;
 }
 
@@ -279,7 +280,7 @@ export function Explore({ shell }: { shell?: InShell }) {
           </ErrorBoundary>
         ) : isLegal(page) ? (
           // In English in every language: the one text there is.
-          <article data-deploy-check="legal" className="ex-prose ex-legal" lang="en" dangerouslySetInnerHTML={{ __html: legal[page].html }} />
+          <article className="ex-prose ex-legal" lang="en" dangerouslySetInnerHTML={{ __html: legal[page].html }} />
         ) : page === "mac" ? (
           <AltoForMac dark={dark} />
         ) : null}

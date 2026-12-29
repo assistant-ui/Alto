@@ -16,6 +16,7 @@ import { activeAppId } from "../../shell/tabs/navigation/addresses";
 import { useTabInfo } from "../../shell/tabs/tabs";
 import { addToSession, inCloud, pin, removeFromSession, usePinnedAgents, useTabFile, type PinnedAgent, type TabFile } from "./file-agents";
 import { PinItem } from "../../components/pin-button";
+import { Name } from "../../components/file-name";
 
 /** What went wrong, said once the menu is gone (as the tab's menu says it). */
 const run = (work: Promise<unknown>, what: string) => work.catch((e: unknown) => window.alert(`${what}: ${e instanceof Error ? e.message : String(e)}`));
@@ -94,12 +95,12 @@ function Pin({ pin: { session, here }, file, app }: { pin: PinnedAgent; file: Ta
         onPointerLeave={() => clearTimeout(hold.current.timer)}
       >
         <AgentDots />
-        <span className={barWords}>{session.name}</span>
+        <span className={barWords}><Name>{session.name}</Name></span>
       </button>
       {menu && (
         <Menu label={session.name} x={menu.x} y={menu.y} width={220} onClose={() => setMenu(null)}>
           <MenuItem media={<AgentDots />} description={where || undefined} onClick={() => showAgent(session.id)}>
-            Show {session.name}
+            Show <Name>{session.name}</Name>
           </MenuItem>
           {file && here && (
             <MenuItem icon="remove-circle" onClick={() => void run(removeFromSession(file, session.id), `Couldn't remove ${session.name} from ${app}`)}>

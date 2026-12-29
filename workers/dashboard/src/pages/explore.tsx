@@ -117,7 +117,7 @@ export function Explore() {
       {store && <ExploreMenu app={menu && store.copy(menu.app)} anchor={menu?.button} onClose={() => setMenu(undefined)} showInfo={() => menu && show({ did: menu.app.did, app: menu.app })} />}
       {wanted && (
         // Out of the page above, whose own styles would restyle it.
-        <ConfirmDialog title={`Add ${wanted.name}`} text={named ? `Adding ${wanted.name} takes an ${CLOUD_NAME} account.` : `Adding ${wanted.name} takes an account. Sign in or create one.`} action={signInLabel} harmless onClose={() => setWanted(undefined)} onConfirm={() => signIn("/explore")} />
+        <ConfirmDialog names={[wanted.name]} title={`Add ${wanted.name}`} text={named ? `Adding ${wanted.name} takes an ${CLOUD_NAME} account.` : `Adding ${wanted.name} takes an account. Sign in or create one.`} action={signInLabel} harmless onClose={() => setWanted(undefined)} onConfirm={() => signIn("/explore")} />
       )}
     </>
   );

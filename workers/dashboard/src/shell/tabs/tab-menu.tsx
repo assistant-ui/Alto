@@ -9,6 +9,7 @@ import type { AppSummary } from "../../apps/records/model";
 import { addBrought, broughtFrom } from "../../lib/brought";
 import type { AppAgentSession } from "../../agents/sessions/agent-start";
 import { OPEN_AGENT_SESSION } from "../shell-actions";
+import { Name, Marked } from "../../components/file-name";
 
 /** Where a session runs, under its name: "Claude Code on Mac mini". */
 const where = (s: AppAgentSession) => (s.provider && s.host ? `${s.provider} on ${s.host}` : undefined);
@@ -41,20 +42,20 @@ export function AgentItems({ file, agents, name }: { file: TabFile; agents: File
       <MenuSub label="Add agent" icon="robot-01">
         {others.map((s) => (
           <MenuItem key={s.id} media={<AgentDots />} description={where(s)} onClick={() => run(addToSession(file, s.id), `Couldn't add ${s.name}`)}>
-            {s.name}
+            <Name>{s.name}</Name>
           </MenuItem>
         ))}
         {others.length > 0 && hosts.length > 0 && <MenuSeparator />}
         {hosts.map((h) => (
           <MenuItem key={h.id} icon="computer" onClick={() => run(startOn(file, h, name), `Couldn't start a session on ${h.name}`)}>
-            New session on {h.name}
+            New session on <Name>{h.name}</Name>
           </MenuItem>
         ))}
         {!others.length &&
           !hosts.length &&
           (offline.length ? (
             <MenuItem disabled description={`Turn ${offline.length > 1 ? "one" : "it"} on and open ${appsOn(...offline)} there, and it works again`}>
-              {offline.length > 1 ? "None of your hosts is online" : `${offline[0]!.name} is offline`}
+              <Marked names={[offline[0]!.name]}>{offline.length > 1 ? "None of your hosts is online" : `${offline[0]!.name} is offline`}</Marked>
             </MenuItem>
           ) : (
             <MenuItem disabled description={setUp}>
@@ -64,7 +65,7 @@ export function AgentItems({ file, agents, name }: { file: TabFile; agents: File
       </MenuSub>
       {attached.map((s) => (
         <MenuItem key={s.id} media={<AgentDots />} description={where(s)} onClick={() => showAgent(s.id)}>
-          {s.name}
+          <Name>{s.name}</Name>
         </MenuItem>
       ))}
       {attached.length === 1 && (
@@ -76,7 +77,7 @@ export function AgentItems({ file, agents, name }: { file: TabFile; agents: File
         <MenuSub label="Remove agent" icon="remove-circle">
           {attached.map((s) => (
             <MenuItem key={s.id} description={where(s)} onClick={() => run(removeFromSession(file, s.id), `Couldn't remove ${s.name}`)}>
-              {s.name}
+              <Name>{s.name}</Name>
             </MenuItem>
           ))}
         </MenuSub>

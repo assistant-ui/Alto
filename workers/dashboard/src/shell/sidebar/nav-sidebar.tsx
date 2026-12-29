@@ -21,6 +21,7 @@ import { useAddedApps } from "../../apps/catalog/added-apps";
 import { useOpenedApps } from "../../lib/opened-apps";
 import { useRemovals } from "../../lib/remove-app";
 import { isAppItself } from "../../files/livefile/names";
+import type { DrawnAt } from "../tabs/live-tab";
 import { PagePictures } from "../tabs/page-pictures";
 import { NEW_TAB_ID, startId } from "../tabs/tab-ids";
 import { isUnread } from "../../account/session";
@@ -307,7 +308,7 @@ function MenuFold({ label, end, children }: { label: string; end?: ReactNode; ch
 }
 
 // A row's picture, on the card beside the sidebar (row-picture.tsx).
-const pageOf = (at: string, icon: ReactNode): RowPreview => (on) => <PagePicture at={at} icon={icon} on={on} />;
+const pageOf = (at: "/" | DrawnAt, icon: ReactNode): RowPreview => (on) => <PagePicture at={at} icon={icon} on={on} />;
 const fileOf = (file: HomeFile): RowPreview => (on) => <FilePicture file={file} on={on} />;
 const appOf = (app: AppSummary, file?: HomeFile): RowPreview => (on) => <AppPicture app={app} file={file} on={on} />;
 const iconOf = (colors: string | undefined, icon: ReactNode): RowPreview => () => <IconPicture colors={colors}>{icon}</IconPicture>;
@@ -320,7 +321,7 @@ function Places({ onHome, onNew, onPage }: { onHome: boolean; onNew: () => void;
   const navigate = useNavigate();
   const pages = usePages();
   const { pathname } = useLocation();
-  const newTab = `/apps/${NEW_TAB_ID}`;
+  const newTab = `/apps/${NEW_TAB_ID}` as const;
   const onNewTab = pathname === newTab;
   // A link, so it opens in a new browser tab as one does.
   const to = (href: string, go: () => void = () => void navigate(href)) => ({
@@ -339,7 +340,7 @@ function Places({ onHome, onNew, onPage }: { onHome: boolean; onNew: () => void;
             New
           </SidebarItem>
           {pages.map((p) => (
-            <SidebarItem key={p.href} media={p.media} selected={p.selected} preview={pageOf(p.href, p.media)} {...to(p.href, () => onPage(p.href))}>
+            <SidebarItem key={p.href} media={p.media} selected={p.selected} preview={p.drawn ? pageOf(p.drawn, p.media) : iconOf(undefined, p.media)} {...to(p.href, () => onPage(p.href))}>
               {p.name}
             </SidebarItem>
           ))}
@@ -979,6 +980,7 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
         <ConfirmDialog
           key={deleting.id}
           title={`Delete ${deleting.name}?`}
+          names={[deleting.name]}
           text={deleteDraftText(deleting)}
           action="Delete"
           onClose={() => setDeleting(undefined)}

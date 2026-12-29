@@ -13,6 +13,7 @@ import { Button, ghostButton } from "../../components/button";
 import { Dialog } from "../../components/dialog";
 import { useArmed } from "../../components/use-armed";
 import { errorLine } from "../../components/looks";
+import { Name, Marked } from "../../components/file-name";
 
 const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** What a file takes of somebody's storage. */
@@ -62,8 +63,9 @@ export function HandOverDialog({ file, to: given, onClose, onAsked }: { file: Ow
       dismissOnBackdrop={!busy}
       onCancel={(e) => busy && e.preventDefault()}
       onClose={onClose}
+      names={[file.title]}
       heading={`Hand over ${file.title}?`}
-      description={person && !cant && <p>{who} has to accept. Then the file is theirs: it counts toward their storage, and they decide who is on it. You stay as an editor. You can take it back until they accept.</p>}
+      description={person && !cant && <p><Name>{who}</Name> has to accept. Then the file is theirs: it counts toward their storage, and they decide who is on it. You stay as an editor. You can take it back until they accept.</p>}
       actions={
         <>
           <button className={ghostButton} autoFocus disabled={busy}>
@@ -112,9 +114,9 @@ export function HandOverDialog({ file, to: given, onClose, onAsked }: { file: Ow
       )}
       {person && !cant && state && (
         <ul className={points}>
-          <li>{who} gets everything in it, also what only you could see. An app can keep things in it that Alto can't see, such as keys.</li>
+          <li><Name>{who}</Name> gets everything in it, also what only you could see. An app can keep things in it that Alto can't see, such as keys.</li>
           <li>Its address changes. People on it who open the old one get to the new one.</li>
-          {state.look.openWeb && <li>It closes to the web, unless {who} keeps it open.</li>}
+          {state.look.openWeb && <li>It closes to the web, unless <Name>{who}</Name> keeps it open.</li>}
           {state.look.invites > 0 && <li>Invites nobody answered end.</li>}
           {state.look.connections > 0 && <li>Connections you added come off.</li>}
           {state.look.agents > 0 && <li>Agents have to connect again.</li>}
@@ -185,7 +187,7 @@ export function SharedFilesOwned() {
               <span className={words}>
                 <span translate="no">{f.title}</span>
                 <small role={r && "error" in r ? "alert" : undefined}>
-                  {!r ? "…" : "error" in r ? r.error : ask ? `Waiting for ${called(r.people.find((p) => p.id === ask.to))} to accept, until ${day(ask.expiresAt)}` : r.look.cant ? r.look.cant : `${others} other ${others === 1 ? "person" : "people"}`}
+                  <Marked names={[ask && r && "people" in r && called(r.people.find((p) => p.id === ask.to))]}>{!r ? "…" : "error" in r ? r.error : ask ? `Waiting for ${called(r.people.find((p) => p.id === ask.to))} to accept, until ${day(ask.expiresAt)}` : r.look.cant ? r.look.cant : `${others} other ${others === 1 ? "person" : "people"}`}</Marked>
                 </small>
               </span>
               {r && "error" in r ? (
@@ -231,8 +233,9 @@ export function TakeOverDialog({ ask, onClose, onTaken, onDeclined }: { ask: Han
       dismissOnBackdrop={!busy}
       onCancel={(e) => busy && e.preventDefault()}
       onClose={onClose}
+      names={[ask.title]}
       heading={`Take over ${ask.title ?? "this file"}?`}
-      description={look && <p>You become its owner: it counts toward your Alto storage, and you decide who is on it. {from} stays as an editor.</p>}
+      description={look && <p>You become its owner: it counts toward your Alto storage, and you decide who is on it. <Name>{from}</Name> stays as an editor.</p>}
       actions={
         <>
           {/* First, so that Enter as this opens answers nothing. */}
@@ -252,7 +255,7 @@ export function TakeOverDialog({ ask, onClose, onTaken, onDeclined }: { ask: Han
       {look && (
         <ul className={points}>
           <li>
-            {app ? `A file of ${app}` : "A file of an app that isn't on this device"}, {size(look.bytes)}, with {look.people} people on it.
+            {app ? <>A file of <Name>{app}</Name></> : "A file of an app that isn't on this device"}, {size(look.bytes)}, with {look.people} people on it.
           </li>
           <li>An app can keep things in it that Alto can't see.</li>
           {look.path && (

@@ -34,7 +34,7 @@ export const APPS_PATH = "/apps";
 /** Home, as one of the shell's pages. */
 export const HOME_ID = "page-home";
 /**
- * The shell's own pages, named to the assistant and, but for Agents, pictured in the sidebar, each by its id, and its address. They
+ * The shell's own pages, named to the assistant and, but for Agents and Apps, pictured in the sidebar, each by its id, and its address. They
  * are the route's, and no tabs: the strip has what is open, and the sidebar where to go. Explore and Agents were tabs until
  * Dec 29, 2026, so theirs may still be kept (tabs.ts).
  */

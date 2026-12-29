@@ -24,7 +24,7 @@ import { Tooltip } from "./components/tooltip";
 import { TabMenu, showAgent } from "./shell/tabs/tab-menu";
 import { TabIcon, tabHref, useCloseTab } from "./shell/tabs/tab-parts";
 import { AllTabs, type AllTabsHandle } from "./shell/tabs/all-tabs";
-import { useLeftPages } from "./shell/tabs/live-tab";
+import { useLeftHome } from "./shell/tabs/live-tab";
 import { PEEK_OUT_MS, TabPreview, type Peek } from "./shell/tabs/tab-preview";
 import { AgentDots as AgentMark } from "./agents/sessions/agent-dots";
 import { PinnedAgents } from "./agents/sessions/pinned-agents";
@@ -59,7 +59,8 @@ import { accountNow, guestOf, useAccount } from "./account/session";
 import { useBrought } from "./lib/brought";
 import { isBrowseApp, isExploreApp } from "./lib/public-apps";
 import { storeRole } from "./lib/store-role";
-import { AppHost, markOpened } from "./pages/app-view";
+import { AppHost } from "./pages/app-view";
+import { markOpened } from "./files/opening/pane-record";
 import { activeAppId } from "./shell/tabs/navigation/addresses";
 import { withParam } from "./shell/tabs/navigation/location";
 import { abandonOpenings, cancelPreload, hover, openAt, preload, unhover } from "./lib/opening";
@@ -365,7 +366,7 @@ export function Layout() {
   const zoom = useRef<AllTabsHandle>(null);
   const staying = useRef(false);
   const main = useRef<HTMLElement>(null);
-  useLeftPages(main);
+  useLeftHome(main);
   const front = active ?? page ?? location.pathname;
   // Going to what is in front already counts too (a pick in Search); the URL put right in its place doesn't.
   const went = useRef(location.key);
@@ -465,7 +466,7 @@ export function Layout() {
   return (
     <AddMenu value={add.acts}>
     <NavOpen value={nav.open || nav.peek || nav.sheet}>
-    <div data-deploy-check="shell" style={{ "--bar-h": barH, "--header-h": barHides ? "0px" : barH, "--nav-room": navOnPage ? `${navRoom}px` : "0px", "--beside": `${onPane ? panePanels.taken : pageBeside.taken}px`, "--more": `${more.open && !sidebar.phone ? moreWidth + 16 : 0}px` } as CSSProperties} className={`shell fixed top-[var(--vv-top,0px)] left-0 right-0 h-[var(--vv-height,100dvh)] flex flex-col overflow-hidden bg-background [--bar-surface:var(--kit-surface)] [--bar-shadow:var(--kit-shadow-pill)] [--bar-icon:var(--kit-icon)] [--bar-hover:var(--kit-hover)] [--bar-press:var(--kit-press)] [&:has(.panel-edge[data-sizing])_iframe]:pointer-events-none ${barPeek === "in" ? "[&_iframe]:pointer-events-none" : ""} ${inApp ? " in-app" : ""}`}>
+    <div style={{ "--bar-h": barH, "--header-h": barHides ? "0px" : barH, "--nav-room": navOnPage ? `${navRoom}px` : "0px", "--beside": `${onPane ? panePanels.taken : pageBeside.taken}px`, "--more": `${more.open && !sidebar.phone ? moreWidth + 16 : 0}px` } as CSSProperties} className={`shell fixed top-[var(--vv-top,0px)] left-0 right-0 h-[var(--vv-height,100dvh)] flex flex-col overflow-hidden bg-background [--bar-surface:var(--kit-surface)] [--bar-shadow:var(--kit-shadow-pill)] [--bar-icon:var(--kit-icon)] [--bar-hover:var(--kit-hover)] [--bar-press:var(--kit-press)] [&:has(.panel-edge[data-sizing])_iframe]:pointer-events-none ${barPeek === "in" ? "[&_iframe]:pointer-events-none" : ""} ${inApp ? " in-app" : ""}`}>
         {/* The sidebar that goes places (nav-sidebar.tsx) is the window's start, from its top to its foot. The header is the top of what is beside it, over the page and the panels that open at its end, the assistant's last (sidebar.tsx). */}
         {/* Behind Home, a new tab's page and an app's start page, the whole window: the panels beside the page are over it too. */}
         {(onHome || (active && isPagePane(active) && !panePanels.frame)) && <Wallpaper />}

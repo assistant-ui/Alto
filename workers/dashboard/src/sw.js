@@ -7,6 +7,8 @@
 //   or the page is quiet. An upgrade keeps the old worker until both succeed.
 // - Navigations: network first (the navigation preload), the precached index.html when offline; sign-in, the
 //   cloud and the broker's pages only from the network.
+// - An app by itself (/app/<name>/, src/mini/main.tsx): the page kept here at once, once the server gave it to this browser; the
+//   server is asked beside it, and one that no longer gives it is asked first again. A reload asks it too.
 // - /assets/* (hashed, immutable): cache first.
 // - /__alto/* and other origins: never touched.
 // - Pushes: the notices apps send (src/lib/push.ts, workers/cloud/push.ts), shown under the app's name; a tap opens
@@ -25,6 +27,26 @@ const LAZY = self.__ALTO_LAZY__;
 const CACHE = `alto-shell-${VERSION}`;
 // Home's page: the shell. Not "/index.html": Workers static assets redirect it.
 const INDEX = "/";
+/** Which of the apps' own pages the server gave this browser. */
+const GIVEN = "alto-own-pages";
+const ownPage = (path) => /^\/app\/[a-z0-9-]+\//.exec(path)?.[0];
+
+/** The page of an app by itself: kept, with the server asked meanwhile, or undefined. */
+async function keptOwnPage(event, page) {
+  if (event.request.cache === "reload" || event.request.cache === "no-cache" || !LAZY.includes(page)) return undefined;
+  const given = await caches.open(GIVEN);
+  if (!(await given.match(page))) return undefined;
+  const kept = await caches.match(page, { cacheName: CACHE, ignoreVary: true });
+  if (!kept) return undefined;
+  event.waitUntil(Promise.resolve(event.preloadResponse).then((asked) => asked && noteOwnPage(page, asked), () => {}));
+  return kept;
+}
+async function noteOwnPage(page, res) {
+  const given = await caches.open(GIVEN);
+  if (res.ok) await given.put(page, new Response(""));
+  // Anywhere else, or refused. A server in trouble says nothing about it.
+  else if (res.status < 500) await given.delete(page);
+}
 
 // CPU idle can come while the Store is still loading. Give the first click
 // a head start, and pause between requests during an open (bounded if the tab closes).
@@ -114,12 +136,18 @@ self.addEventListener("fetch", (event) => {
   // Every navigation is answered here, with its navigation preload. One left to the browser goes to the network a
   // second time (Chrome sends the preload, then its own request), and a sign-in's callback would spend its code twice.
   if (request.mode === "navigate") {
+    const own = ownPage(url.pathname);
     event.respondWith(
       (async () => {
+        const kept = own && (await keptOwnPage(event, own));
+        if (kept) return kept;
         try {
-          return (await event.preloadResponse) ?? (await fetch(request));
+          const res = (await event.preloadResponse) ?? (await fetch(request));
+          if (own) event.waitUntil(noteOwnPage(own, res));
+          return res;
         } catch (error) {
-          const cached = !networkOnly && (await caches.match(INDEX, { cacheName: CACHE, ignoreVary: true }));
+          const given = own && (await (await caches.open(GIVEN)).match(own));
+          const cached = !networkOnly && (await caches.match(given ? own : INDEX, { cacheName: CACHE, ignoreVary: true }));
           if (cached) return cached;
           throw error;
         }

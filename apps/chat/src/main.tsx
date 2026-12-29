@@ -15,7 +15,7 @@ import { carriedOut, errorText, refusedAs } from "alto-ui/error-text";
 import { keep, kept } from "alto-ui/kept";
 import { ownKept, type Follow, type Own } from "alto-ui/own-kept";
 import { ownPicture } from "alto-ui/own-picture";
-import { AgentDots, AppName as TagName, type AnyIcon, byTags, Composer as ComposerBox, Confirm, Dialog, Icon, IconButton, Item, LikeIcon, Line, ListRow, Menu, Notice, ShimmerText, Sidebar, SidebarGroup, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Sub, TagField, type TagBox, Toasts, Trace, TraceStep, TrayButton, Waiting, type Toast } from "alto-ui/kit";
+import { AgentDots, AppName as TagName, type AnyIcon, byTags, Composer as ComposerBox, Confirm, Dialog, Icon, IconButton, Item, LikeIcon, Line, ListRow, Menu, Notice, ShimmerText, Sidebar, SidebarGroup, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Sub, TagField, type TagBox, Toasts, Trace, TraceStep, Waiting, type Toast } from "alto-ui/kit";
 import { CopyButton } from "alto-ui/kit/copy-button";
 import { ClaudeLogo, OpenaiLogo } from "alto-ui/kit/logos";
 import { Panels, usePanels } from "alto-ui/kit/panels";
@@ -40,7 +40,7 @@ import { ACCEPT, attach } from "alto-ui/attach";
 import { iconOf, joined, linked as linkedAs, LinkMenu, nameFor, tagOf, useLinks, type LinkRow, type Named } from "./linking";
 import { useHistory } from "./panel";
 import { onSaid } from "./said";
-import { BROWSER, MODES as AGENT_MODES, placesOf, providersOf, starIcon, Watch, type Stars } from "./watch";
+import { BROWSER, MODES as AGENT_MODES, placesOf, providersOf, Silent, starIcon, Watch, type NewPlace, type Stars } from "./watch";
 import { Picker, settle, type Picked } from "./pick";
 import { dropOld, hereOld, idOf, listOld, mayDrop, moveOld, originalHere, readOld, sayWhose, type Compared, type Here, type OldChat } from "./old";
 import { inAccount, keepOriginal, originalFile, originalHas, originalOf, placeFor, type Found } from "./original";
@@ -637,7 +637,9 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   /** The models the person starred, kept with their conversations, so they are the same wherever they sign in. */
   const stars: Stars = { favorites: state.favorites, onFavor: canEdit ? (what, on) => void commands.favor(what, on).catch(problem) : undefined };
   /** A new conversation on `host`, or in this browser without one, with what stood in the box the person was at: nothing is sent. */
-  const startOn = (host: string | undefined, words?: string) => {
+  const startOn = ({ host, words, pick: to }: NewPlace) => {
+    // A starred model of this browser, pressed from an agent's conversation: the new one is asked with it.
+    if (!host && to?.model) pick(to.model);
     if (words) mine.keep("text:new", [mine.kept<string>("text:new"), words].filter(Boolean).join("\n\n"), "now");
     else if (open && !fresh) boxGoes(open);
     setReading(undefined);
@@ -818,7 +820,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   }, [state.chats, loading, answering, open, earlier]);
   const inHead = useHistory(listed, (id) => (setReading(undefined), go(id)));
   const composer = canEdit && !reading && (
-    <Composer known={known} key={`${boxes} ${fresh ? "to-new" : `to-${open}`}`} chat={fresh ? "new" : open!} empty={fresh} onWriting={setWriting} running={running} waiting={!fresh && (!shown || (!head && shown.rev === 0))} model={model} gateway={gateway} onModel={pick} onSend={ask} onStop={() => running?.stop()} chats={state.chats} read={(chat) => readAll(worker, chat)} quote={selection !== left ? selection : null} onQuoted={(gone) => setLeft(gone ? selection : null)} about={fresh && front?.draft ? front.app.name : undefined} onProblem={problem} mayRestart={() => !Object.keys(now.current.runs).length} places={hosts.length > 0 ? placesOf(hosts, refused) : undefined} onPlace={fresh ? setPlace : startOn} host={fresh ? placed : undefined} onStarted={(thread) => (setPlace(undefined), placed && setWatched(placed.id, thread))} onTold={told} {...stars} />
+    <Composer known={known} key={`${boxes} ${fresh ? "to-new" : `to-${open}`}`} chat={fresh ? "new" : open!} empty={fresh} onWriting={setWriting} running={running} waiting={!fresh && (!shown || (!head && shown.rev === 0))} model={model} gateway={gateway} onModel={pick} onSend={ask} onStop={() => running?.stop()} chats={state.chats} read={(chat) => readAll(worker, chat)} quote={selection !== left ? selection : null} onQuoted={(gone) => setLeft(gone ? selection : null)} about={fresh && front?.draft ? front.app.name : undefined} onProblem={problem} mayRestart={() => !Object.keys(now.current.runs).length} places={hosts.length > 0 ? placesOf(hosts, refused) : undefined} onPlace={setPlace} onElsewhere={fresh ? undefined : startOn} host={fresh ? placed : undefined} onStarted={(thread) => (setPlace(undefined), placed && setWatched(placed.id, thread))} onTold={told} {...stars} />
   );
   return (
     <>
@@ -1509,7 +1511,7 @@ function atEnd(box: TagBox) {
   return box;
 }
 
-function Composer({ known, chat, empty, onWriting, running, waiting, model, gateway, onModel, onSend, onStop, onProblem, mayRestart, quote, onQuoted, about, chats, read, places, onPlace, host, onStarted, onTold, favorites, onFavor }: Stars & {
+function Composer({ known, chat, empty, onWriting, running, waiting, model, gateway, onModel, onSend, onStop, onProblem, mayRestart, quote, onQuoted, about, chats, read, places, onPlace, onElsewhere, host, onStarted, onTold, favorites, onFavor }: Stars & {
   /** The computer a new conversation is to run on, in place of this browser: the same box starts an agent there, with the words in it alone. */
   host?: Host;
   onStarted: (thread: string) => void;
@@ -1517,6 +1519,8 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
   /** Experimental (agents.ts), for a person with computers of their own: where a conversation can run, this browser first, and what picks another. The model's menu then lists them too. */
   places?: Place[];
   onPlace: (host: string | undefined) => void;
+  /** The conversation has begun: what starts a new one somewhere else, with what is in this box. */
+  onElsewhere?: (to: NewPlace) => void;
   /** Another one: what is kept of the box may be another. */
   known: number;
   chat: string;
@@ -1641,7 +1645,7 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
     atEnd(box.current!);
   }, [reading]);
   // An agent on a computer: what can start there, and what is picked of it.
-  const { all, refused: refusedWhy } = useAgents(host);
+  const { all, refused: refusedWhy, silent } = useAgents(host);
   const [hostPick, setHostPick] = useState<Picked>();
   const providers = host && all ? providersOf(all, host) : undefined;
   const on = host ? settle(providers ?? [], hostPick?.place === host.id ? hostPick : { place: host.id }) : undefined;
@@ -1732,30 +1736,26 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
         }
         tray={
           <>
-            {places ? (
-              <Picker
-                places={places}
-                providers={host ? providers : [{ id: "claude", name: "Claude", icon: ClaudeLogo, models: CLAUDE_MODELS }, ...(gateway ? [{ id: "openai", name: "ChatGPT, with AI Gateway", icon: OpenaiLogo, models: GPT_MODELS }] : [])]}
-                problem={host ? refusedWhy : undefined}
-                value={host ? (hostPick?.place === host.id ? hostPick : { place: host.id }) : { place: BROWSER.id, provider: asked.gateway ? "openai" : "claude", model }}
-                mode={host ? AGENT_MODES["acts on its own"] : undefined}
-                onElsewhere={empty ? undefined : onPlace}
-                onOpen={askRefusedAgain}
-                favorites={favorites}
-                onFavor={onFavor}
-                iconOf={starIcon}
-                // The same menu stays open as a place is picked: its models come beside it. A starred one of another place comes whole.
-                onChange={(to) => (to.place === host?.id ? setHostPick(to) : to.place !== BROWSER.id ? (setHostPick(to), onPlace(to.place)) : (host && onPlace(undefined), (to.model || !host) && onModel(to.model ?? (to.provider === "openai" ? GPT_MODELS : CLAUDE_MODELS)[0]!.id)))}
-              />
-            ) : <Menu label="Model" side="top" width={280} trigger={<TrayButton on icon={asked.gateway ? OpenaiLogo : ClaudeLogo} label={asked.name} />}>
-              {CLAUDE_MODELS.map((m) => <Item key={m.id} icon={ClaudeLogo} checked={m.id === model} end={m.description} onSelect={() => onModel(m.id)}>{m.name}</Item>)}
-              {gateway && <Line />}
-              {gateway && GPT_MODELS.map((m) => <Item key={m.id} icon={OpenaiLogo} checked={m.id === model} end="With AI Gateway" onSelect={() => onModel(m.id)}>{m.name}</Item>)}
-            </Menu>}
+            <Picker
+              // For a person without a host of their own it has this browser alone: its models, and the starred ones over them.
+              places={places ?? ONLY_HERE}
+              providers={host ? providers : [{ id: "claude", name: "Claude", icon: ClaudeLogo, models: CLAUDE_MODELS.map((m) => ({ ...m, about: m.description })) }, ...(gateway ? [{ id: "openai", name: "ChatGPT, with AI Gateway", icon: OpenaiLogo, models: GPT_MODELS.map((m) => ({ ...m, about: "With AI Gateway" })) }] : [])]}
+              problem={host ? refusedWhy : undefined}
+              value={host ? (hostPick?.place === host.id ? hostPick : { place: host.id }) : { place: BROWSER.id, provider: asked.gateway ? "openai" : "claude", model }}
+              mode={host ? AGENT_MODES["acts on its own"] : undefined}
+              onElsewhere={places && onElsewhere && (({ place, pick }) => onElsewhere({ host: place === BROWSER.id ? undefined : place, pick }))}
+              onOpen={askRefusedAgain}
+              favorites={favorites}
+              onFavor={onFavor}
+              iconOf={starIcon}
+              // The same menu stays open as a place is picked: its models come beside it. A starred one of another place comes whole.
+              onChange={(to) => (to.place === host?.id ? setHostPick(to) : to.place !== BROWSER.id ? (setHostPick(to), onPlace(to.place)) : (host && onPlace(undefined), (to.model || !host) && onModel(to.model ?? (to.provider === "openai" ? GPT_MODELS : CLAUDE_MODELS)[0]!.id)))}
+            />
           </>
         }
       />
       {host && files.length > 0 && <Notice title={`${files.length === 1 ? "The attached file stays" : `The ${files.length} attached files stay`} in this browser`}>An agent on a host gets your words alone for now. Pick This browser to send {files.length === 1 ? "it" : "them"}.</Notice>}
+      {host && silent && <Silent host={host} />}
       {host && refusedWhy !== undefined && <Notice tone="warning" title={`Chat can't start an agent on ${host.name}`}>{refusedWhy}</Notice>}
       {host && (starting ? <span role="status"><ShimmerText>Alto asks you before it starts</ShimmerText></span> : all && !agent && refusedWhy === undefined && <Notice tone="warning" title={`No agent can start on ${host.name} now`}>Sign in to one on that host, then start here.</Notice>)}
     </>
@@ -1763,6 +1763,7 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
 }
 
 const NO_TAGS: ReturnType<typeof tagOf>[] = [];
+const ONLY_HERE = [BROWSER];
 
 /** The person's conversations, their home file; signed out there is none. */
 async function start(): Promise<{ worker?: LiveWorker; first?: First; problem?: string }> {

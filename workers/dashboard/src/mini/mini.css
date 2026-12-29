@@ -1,0 +1,26 @@
+/* The bar of an app by itself, and what it says in the app's place. The shell's own sheet comes with its first menu or dialog (chrome.tsx). */
+:root { --mini-bar: 36px; --mini-line: #0000001a; --mini-quiet: #00000099; --mini-hover: #0000000d; }
+:root[data-theme="dark"] { --mini-line: #ffffff1f; --mini-quiet: #ffffff99; --mini-hover: #ffffff14; }
+.mini { position: fixed; inset: 0; display: flex; flex-direction: column; padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); font: 13px/18px system-ui, -apple-system, sans-serif; background: inherit; }
+.mini-bar { flex: none; height: var(--mini-bar); display: flex; align-items: center; padding: 0 6px; border-bottom: 1px solid var(--mini-line); box-sizing: border-box; }
+.mini-name { max-width: min(100%, 420px); height: 28px; display: flex; align-items: center; gap: 7px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; font-weight: 500; outline: none; }
+.mini-name:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--mini-hover); }
+.mini-name img { width: 18px; height: 18px; flex: none; }
+.mini-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mini-name svg { flex: none; opacity: 0.55; }
+.mini-page { position: relative; flex: 1; min-height: 0; }
+.mini-page iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; }
+/* Over the frame until it shows. It is covered, not hidden: one that isn't painted tells nobody that it has painted. */
+.mini-cover { position: absolute; inset: 0; z-index: 1; background: var(--mini-ground); }
+.mini-says { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; text-align: center; background: var(--mini-ground, Canvas); }
+.mini-says h1 { margin: 0; font-size: 17px; line-height: 24px; font-weight: 600; }
+.mini-says p { margin: 0; max-width: 380px; color: var(--mini-quiet); overflow-wrap: anywhere; }
+.mini-says button { margin-top: 4px; min-height: 32px; padding: 0 14px; border: 0; border-radius: 99px; background: CanvasText; color: Canvas; font: inherit; font-weight: 500; }
+.mini-says button + button { margin-top: 0; background: none; color: inherit; }
+:root { --mini-ground: #ffffff; }
+:root[data-theme="dark"] { --mini-ground: #0a0a0a; }
+/* Installed with the window's controls over the page: the bar is the title bar. */
+@media (display-mode: window-controls-overlay) {
+  .mini-bar { height: env(titlebar-area-height, var(--mini-bar)); padding-left: calc(env(titlebar-area-x, 0px) + 6px); -webkit-app-region: drag; }
+  .mini-bar > * { -webkit-app-region: no-drag; }
+}

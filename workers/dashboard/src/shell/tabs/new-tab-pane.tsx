@@ -474,7 +474,7 @@ export function NewTabPane({ active, side }: { active: boolean; side?: boolean }
                     <li key={h.key} className="min-w-0 grid">
                       <button type="button" className={`${card} min-w-0 h-11 flex items-center gap-2.5 px-3 rounded-[14px]`} onClick={() => pick(h.open)}>
                         <HitIcon icon={h.icon} />
-                        <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{h.name}</span>
+                        <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap"><FileName name={h.name} ours={isOurs(h)} /></span>
                       </button>
                     </li>
                   ))}

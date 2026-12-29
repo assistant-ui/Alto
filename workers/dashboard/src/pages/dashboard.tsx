@@ -1,7 +1,7 @@
 import { watchListing } from "../files/listing/partial-results";
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { shownExtension } from "alto-ui/file-kinds";
-import { extOf } from "../components/file-name";
+import { extOf, type Question, Name } from "../components/file-name";
 import { PageToast } from "../shell/panels/said";
 import { LazyPart } from "../components/error-boundary";
 import { useAddMenu } from "../apps/new-app";
@@ -88,7 +88,7 @@ type HomeMenu = { kind: "add"; x: number; y: number } | { kind: "icon"; key: str
 type Sheet =
   | { kind: "info"; appId: string }
   | { kind: "publish"; app: AppSummary }
-  | { kind: "confirm"; title: string; text: string; action: string; run: () => Promise<void> };
+  | { kind: "confirm" } & Question & { run: () => Promise<void> };
 
 const sheetKeys = new WeakMap<object, number>();
 let sheetCount = 0;
@@ -786,7 +786,6 @@ export function Dashboard() {
       // An icon's cell has 12px of the corner room under its name, so Home scrolls only once a row is as low as the corner buttons.
       className={`${homeLook} ${pageGrows} home-dashboard min-w-0 [&.home]:pt-14 [&.home]:pb-[calc(var(--corner-room)_-_12px)]`}
       data-size={view.size}
-      data-deploy-check="home"
       onContextMenu={(e) => {
         if (!onGround(e)) return;
         e.preventDefault();
@@ -879,8 +878,8 @@ export function Dashboard() {
           <MenuItem icon="link-01" onClick={add.fromUrl}>Open by URL…</MenuItem>
           {/* What may be off Home: the store, always here, with the way back for its icon once that is removed. */}
           {store && <MenuSeparator />}
-          {store && <MenuItem icon="store-01" onClick={() => navigate(STORE_PATH)}>{storePlace.name}</MenuItem>}
-          {storeHidden && <MenuItem icon="home-01" onClick={() => putBack([STORE_ID])}>Show {storePlace.name} on Home</MenuItem>}
+          {store && <MenuItem icon="store-01" onClick={() => navigate(STORE_PATH)}><Name>{storePlace.name}</Name></MenuItem>}
+          {storeHidden && <MenuItem icon="home-01" onClick={() => putBack([STORE_ID])}>Show <Name>{storePlace.name}</Name> on Home</MenuItem>}
           {/* Then what a click on the ground can't say: every app picked, or none, and how Home looks (shell/panels/more-panel.tsx). */}
           <MenuSeparator />
           <MenuItem icon="cursor-02" disabled={!pickable.current.length} onClick={() => setPicked(pickable.current)}>Select all</MenuItem>
@@ -1013,6 +1012,7 @@ export function Dashboard() {
           // Each confirm is its own dialog: a closing one's late close event never closes the next.
           key={sheetKey(sheet)}
           title={sheet.title}
+          names={sheet.names}
           text={sheet.text}
           action={sheet.action}
           onClose={() => {

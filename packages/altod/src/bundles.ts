@@ -325,12 +325,12 @@ export async function keepBundle(
 
   const current = kept ?? o.store.build(hash);
   const row = current ?? { hash, did, record, kept: o.now };
-  await keepFiles(o.dataDir, row, signed);
+  await keepFiles(o.dataDir, row, signed, current !== undefined);
   if (!current) o.store.keepBuild(row);
   return row;
 }
 
-async function keepFiles(dataDir: string, row: BuildRow, signed: Uint8Array) {
+async function keepFiles(dataDir: string, row: BuildRow, signed: Uint8Array, known: boolean) {
   // The first writer may have finished during verification, or published the .wbn before its module failed.
   const { hash, record } = row;
   const bundle = bundlePath(dataDir, hash);
@@ -349,10 +349,16 @@ async function keepFiles(dataDir: string, row: BuildRow, signed: Uint8Array) {
     );
   await mkdir(join(dataDir, "builds"), { recursive: true });
   // A partial restore can leave a damaged .wbn. Replace it before the module makes the build runnable.
-  if (!(await publishBundle(bundle, signed, record, file && stampOf(bundle, file))))
+  const unusable = file && stampOf(bundle, file);
+  const published = await publishBundle(bundle, signed, record, unusable).catch(writeError);
+  if (published === false)
     throw new Error(`The file at builds/${hash}.wbn changed during upload. Send the bundle again.`);
-  const module = codePath(dataDir, hash);
-  if (!(await moduleMatches(module, record))) await writeAtomic(module, code);
+  // A folder blocks downloads, but a build we already keep can still run the verified module.
+  if (published === true || (known && file?.isDirectory())) {
+    const module = codePath(dataDir, hash);
+    if (!(await moduleMatches(module, record))) await writeAtomic(module, code);
+  }
+  if (published !== true) throw published;
 }
 
 async function writeAtomic(path: string, data: Uint8Array) {

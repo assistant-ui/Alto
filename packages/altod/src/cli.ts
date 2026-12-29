@@ -10,7 +10,7 @@ import { listenFetch } from "@assistant-ui/pinboard/node";
 import { SandboxError } from "@assistant-ui/pinboard/sandbox";
 import { ALTOD, altodCommand } from "./commands.ts";
 import { MIN_PASSWORD, hashPassword } from "./password.ts";
-import { DEFAULT_STORAGE_MB, checkBoxes } from "./files.ts";
+import { DEFAULT_STORAGE_MB, checkBoxes, type BoxLimits } from "./files.ts";
 import { closeAfterFailure, createAltod, DEFAULT_LIMITS, printable } from "./server.ts";
 import { checkPlace, databaseExists, openStore, storePath, waitForCreation } from "./store.ts";
 import { cleanText } from "../../../workers/dashboard/src/lib/shown-name.ts";
@@ -234,31 +234,16 @@ async function main(argv: string[]): Promise<number> {
     const memoryMb = Number(values["box-memory-mb"] ?? DEFAULT_LIMITS.memoryMb);
     const maxBoxes = int(values["max-boxes"], "--max-boxes", 32);
     const storageMb = int(values["storage-mb"], "--storage-mb", DEFAULT_STORAGE_MB);
-    const limits = { memoryMb, callMs };
     const host = await createAltod({
       dataDir,
       origin,
       alwaysOn: values["always-on"] === true,
       localNetwork: values["local-network"] === true,
-      limits,
+      limits: { memoryMb, callMs },
+      checkBoxes: checkBoxesForStart,
       maxBoxes,
       storageBytes: storageMb * 1024 * 1024,
     });
-    try {
-      await checkBoxes(limits);
-    } catch (e) {
-      await closeAfterFailure(() => host.close());
-      // The check box's other options are fixed, so a refusal of its options is a refusal of the limits.
-      if (e instanceof SandboxError && e.code === "invalid-options")
-        throw new Usage(
-          `the box limits can't be used, so the host won't start (--box-memory-mb sets limits.memoryMb, --call-ms limits.callMs): ${e.message.replace(/^createSandbox: /, "")}`,
-        );
-      const linux = process.platform === "linux" ? `\nOn Linux, see README.md's "Run it on Linux" for bubblewrap and AppArmor.` : "";
-      throw new Error(
-        `an empty box couldn't run on this machine with --box-memory-mb ${memoryMb} and --call-ms ${callMs}, so the host won't start: ${e instanceof Error ? e.message : String(e)}${linux}`,
-        { cause: e },
-      );
-    }
     const server = await listenFetch(
       { fetch: host.fetch },
       { port, host: values.listen ?? "127.0.0.1", log: host.log },
@@ -289,6 +274,26 @@ async function main(argv: string[]): Promise<number> {
     process.on("SIGINT", close);
     process.on("SIGTERM", close);
     return await new Promise<number>(() => {});
+  }
+}
+
+async function checkBoxesForStart(limits: BoxLimits) {
+  try {
+    await checkBoxes(limits);
+  } catch (e) {
+    // The check box's other options are fixed, so a refusal of its options is a refusal of the limits.
+    if (e instanceof SandboxError && e.code === "invalid-options")
+      throw new Usage(
+        `the box limits can't be used, so the host won't start (--box-memory-mb sets limits.memoryMb, --call-ms limits.callMs): ${e.message.replace(/^createSandbox: /, "")}`,
+      );
+    const linux =
+      process.platform === "linux"
+        ? `\nOn Linux, see README.md's "Run it on Linux" for bubblewrap and AppArmor.`
+        : "";
+    throw new Error(
+      `an empty box couldn't run on this machine with --box-memory-mb ${limits.memoryMb} and --call-ms ${limits.callMs}, so the host won't start: ${e instanceof Error ? e.message : String(e)}${linux}`,
+      { cause: e },
+    );
   }
 }
 

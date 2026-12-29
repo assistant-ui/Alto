@@ -16,7 +16,7 @@ export function TabIcon({ info, name, id, size }: { info: ReturnType<typeof useT
 }
 
 /** Where a tab's link goes. */
-export const tabHref = (id: string) => `/apps/${id}`;
+export const tabHref = (id: string) => `/apps/${id}` as const;
 
 /** Closes tab `id`; the one shown gives way to the last one used, or Home. */
 export function useCloseTab() {

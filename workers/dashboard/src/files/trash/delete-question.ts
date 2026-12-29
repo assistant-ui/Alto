@@ -8,24 +8,26 @@ import { promptQueue } from "../../lib/prompt-queue";
 import { shownName } from "../../lib/shown-name";
 import { DEVICE } from "../location";
 import type { HomeFile } from "../listing/entries";
+import { type Question } from "../../components/file-name";
 
 /**
  * What Delete asks first, by what it does to each file: the Alto cloud keeps a Trash, anywhere else it is for good,
  * and someone else's file only leaves the person's own.
  */
-export function deleteAsk(files: readonly HomeFile[]): { title: string; text: string; action: string } {
+export function deleteAsk(files: readonly HomeFile[]): Question {
   const kinds = files.map(deleteKind);
   const one = files.length === 1;
   const what = one ? files[0]!.title : `${files.length} files`;
-  if (kinds.every((k) => k === "remove")) return { title: `Remove ${what}?`, text: one ? "It leaves your files and stays with its owner." : "They leave your files and stay with their owners.", action: "Remove" };
+  const names = files.map((f) => f.title);
+  if (kinds.every((k) => k === "remove")) return { names, title: `Remove ${what}?`, text: one ? "It leaves your files and stays with its owner." : "They leave your files and stay with their owners.", action: "Remove" };
   if (kinds.every((k) => k === "trash")) {
-    return { title: `Move ${what} to Trash?`, text: `${one ? "It's" : "They're"} deleted for good after 30 days. Until then ${one ? "it's" : "they're"} in Trash, and nobody can open ${one ? "it" : "them"}.`, action: "Move to Trash" };
+    return { names, title: `Move ${what} to Trash?`, text: `${one ? "It's" : "They're"} deleted for good after 30 days. Until then ${one ? "it's" : "they're"} in Trash, and nobody can open ${one ? "it" : "them"}.`, action: "Move to Trash" };
   }
   // Deleted for good, or a mix: a sentence for each kind there is, counted when they're mixed. A file on this device has
   // nobody else in it; one on a host does.
   // Nobody else has a draft made without an account either.
   const here = files.map((f) => f.host === DEVICE);
-  if (files.every((f) => f.liveFile?.guest)) return { title: `Delete ${what}?`, text: `${one ? "It's" : "They're"} deleted for good. This can't be undone.`, action: "Delete" };
+  if (files.every((f) => f.liveFile?.guest)) return { names, title: `Delete ${what}?`, text: `${one ? "It's" : "They're"} deleted for good. This can't be undone.`, action: "Delete" };
   const count = (k: string, device?: boolean) => kinds.filter((x, i) => x === k && (device === undefined || here[i] === device)).length;
   const [trash, gone, local, left] = [count("trash"), count("delete", false), count("delete", true), count("remove")];
   const who = (n: number) => (n === files.length ? (one ? "It" : "They") : String(n));
@@ -37,7 +39,7 @@ export function deleteAsk(files: readonly HomeFile[]): { title: string; text: st
     left && `${who(left)} ${verb(left, "leaves", "leave")} your files and ${verb(left, "stays", "stay")} with ${verb(left, "its", "their")} owner.`,
     (gone || local) && "This can't be undone.",
   ];
-  return { title: `Delete ${what}?`, text: text.filter(Boolean).join(" "), action: "Delete" };
+  return { names, title: `Delete ${what}?`, text: text.filter(Boolean).join(" "), action: "Delete" };
 }
 
 /** A file in a folder that is deleted, in the list of its question. `inside`: the folder in that one it is in. */
@@ -49,13 +51,14 @@ export interface InFolder {
 }
 
 /** What a folder's Delete asks first, when it isn't empty: with its files, each ticked to go with it (`files`), or with only empty folders in it. `to`: where the files that stay move. */
-export const folderAsk = (name: string, files: InFolder[], folders: number, to: string): Pick<DeletePrompt, "title" | "text" | "action" | "files"> =>
+export const folderAsk = (name: string, files: InFolder[], folders: number, to: string): Pick<DeletePrompt, keyof Question | "files"> =>
   files.length
-    ? { title: `Delete ${name}?`, text: `Ticked files go to Trash and are deleted for good after 30 days. The others move to ${to}.`, action: "Delete folder", files }
-    : { title: `Delete ${name}?`, text: `${folders === 1 ? "The empty folder in it goes" : `The ${folders} empty folders in it go`} too.`, action: "Delete folder" };
+    ? { names: [name], title: `Delete ${name}?`, text: `Ticked files go to Trash and are deleted for good after 30 days. The others move to ${to}.`, action: "Delete folder", files }
+    : { names: [name], title: `Delete ${name}?`, text: `${folders === 1 ? "The empty folder in it goes" : `The ${folders} empty folders in it go`} too.`, action: "Delete folder" };
 
 /** What Leave asks first, here and in the Share sheet (files/sharing/share-sheet.tsx). */
-export const leaveAsk = (title: string) => ({
+export const leaveAsk = (title: string): Question => ({
+  names: [title],
   title: title ? `Leave ${title}?` : "Leave this file?",
   text: "You lose access to it. To come back, the owner adds you again or sends you its link.",
   action: "Leave",
@@ -82,6 +85,7 @@ export interface DeletePrompt extends Partial<Asker> {
   id: number;
   title: string;
   text: string;
+  names?: Question["names"];
   action: string;
   /** When it is done without an answer (ms): the question counts down to it. */
   by?: number;
@@ -99,16 +103,16 @@ export const onDeletePrompts = prompts.on;
 export const answerDeletePrompt = prompts.answer;
 
 /** Asks the person before Alto itself does something they would lose by. */
-export const askSure = async (question: Pick<DeletePrompt, "title" | "text" | "action" | "by" | "goesOn">): Promise<boolean> => (await prompts.ask(question))[0];
+export const askSure = async (question: Pick<DeletePrompt, keyof Question | "by" | "goesOn">): Promise<boolean> => (await prompts.ask(question))[0];
 
 /** Asks the person `question` for the app `by`, and waits for their answer. */
-export async function askGone({ title, text, action }: Pick<DeletePrompt, "title" | "text" | "action">, { did, ...by }: Asker & { did: string }): Promise<boolean> {
-  const [yes] = await prompts.ask({ title, text, action, ...by, appName: shownName(by.appName, did) });
+export async function askGone({ title, text, names, action }: Pick<DeletePrompt, keyof Question>, { did, ...by }: Asker & { did: string }): Promise<boolean> {
+  const [yes] = await prompts.ask({ title, text, names, action, ...by, appName: shownName(by.appName, did) });
   return yes;
 }
 
 /** Asks folderAsk's question, for the app `by` or as Alto's own: the keys of the files that go with the folder, or undefined for a no. */
-export async function askFolderGone(question: Pick<DeletePrompt, "title" | "text" | "action" | "files">, by?: Asker & { did: string }): Promise<string[] | undefined> {
+export async function askFolderGone(question: Pick<DeletePrompt, keyof Question | "files">, by?: Asker & { did: string }): Promise<string[] | undefined> {
   const { did, ...asker } = by ?? {};
   const [yes, ticked = []] = await prompts.ask({ ...question, ...asker, ...(by && { appName: shownName(by.appName, did!) }) });
   return yes ? ticked : undefined;

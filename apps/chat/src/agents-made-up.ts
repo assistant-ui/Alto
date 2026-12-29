@@ -70,7 +70,7 @@ const now = (): Here => ended ?? { status: "live", data: thread ?? { id: "", tit
 const idle = (id: string, title: string, messages: Message[]): Thread => ({ id, title, harness: "claude-code", model: "sonnet", status: "idle", can: { send: false, interrupt: false, answer: false, model: false }, mode: "acts on its own", queued: [], messages });
 const earlier: Thread[] = then === "empty" ? [] : [
   idle("t0", "Tighten the API types", [said("o1", "user", [{ type: "text", text: "Make the API's answers typed end to end." }]), said("o2", "assistant", [call("o2b", "Bash", { command: "mkdir -p src/api && cat > src/api/health.ts <<'EOF'\nexport function health(app: App) {\n  app.get(\"/health\", (c) => {\n\n    return c.json({ ok: true });\n  });\n}\nEOF" }), { type: "text", text: "Every route has a typed answer now, and the client reads the same types. More on [typed routes](https://example.com/routes), on [the old page](http://example.com/old), or [by mail](mailto:api@example.com)." }]), { ...said("o3", "user", [{ type: "text", text: "Build 12 passed." }]), from: { name: "Simon", channel: "ci" } }]),
-  // A long one, to scroll through.
+  // A long one, to scroll through, with parts of it missing (inPart).
   idle("t-2", "Move the settings to one file", Array.from({ length: 100 }, (_, i) => [
     said(`l${i}u`, "user", [{ type: "text", text: `Now setting ${i + 1}, please.` }]),
     said(`l${i}a`, "assistant", [
@@ -82,6 +82,26 @@ const earlier: Thread[] = then === "empty" ? [] : [
   ]).flat()),
   idle("t-1", "Read the whole changelog", [said("p1", "user", [{ type: "text", text: "Read the changelog and say what changed this year." }]), { ...said("p2", "assistant", [{ type: "text", text: "This year's entries, the newest first:\n\n- The sign-in moved to codes.\n- The session keeps its own clock.", bytes: 48_200 }]), more: 3 }]),
 ];
+/** Of the long one, which are still on the computer: the oldest, and some in the middle, as after a while without a line. They come 40 at a time, from their end. */
+const missing = [{ from: 0, to: 90, loading: false }, { from: 150, to: 240, loading: false }];
+function inPart(t: Thread, change: () => void): Thread {
+  const holes = missing.filter((m) => m.from < m.to);
+  return {
+    ...t,
+    messages: t.messages.filter((_, i) => !holes.some((m) => i >= m.from && i < m.to)),
+    older: holes.map((m) => ({
+      before: t.messages[m.to]!.id,
+      count: m.to - m.from,
+      loading: m.loading,
+      load: () => {
+        if (m.loading) return;
+        m.loading = true;
+        change();
+        setTimeout(() => ((m.to = Math.max(m.from, m.to - 40)), (m.loading = false), change()), 700);
+      },
+    })),
+  };
+}
 const times = new Map<string, string>();
 const headOf = (t: Thread, i: number): ThreadHead => ({ id: t.id, title: t.title, harness: t.harness, status: t.status, at: times.get(t.id) ?? (times.set(t.id, new Date(Date.now() - i * 3_600_000).toISOString()), times.get(t.id)!) });
 const lists = new Set<(now: Answer<{ threads: ThreadHead[] }>) => void>();
@@ -135,7 +155,8 @@ const hasList = new URLSearchParams(location.search).get("list") !== "no";
 
 export const madeUp: Source = {
   hosts(tell) {
-    tell([{ id: "made-up-1", name: "Mac mini", online: true }, { id: "made-up-2", name: "MacBook Air", online: false }, { id: "made-up-3", name: "Old-MacBook-Pro-in-the-attic", online: true }]);
+    // &mini=offline: the one that answers is away, to see what is kept of it grey.
+    tell([{ id: "made-up-1", name: "Mac mini", online: new URLSearchParams(location.search).get("mini") !== "offline" }, { id: "made-up-2", name: "MacBook Air", online: false }, { id: "made-up-3", name: "Old-MacBook-Pro-in-the-attic", online: true }]);
     return () => {};
   },
   agents(host, tell) {
@@ -157,6 +178,12 @@ export const madeUp: Source = {
     if (host !== "made-up-1") return (hear({ status: "loading" }), () => {});
     const old = earlier.find((t) => t.id === id);
     const tell = teller(hear);
+    if (old?.id === "t-2") {
+      let gone = false;
+      const again = () => void (gone || tell({ status: "live", data: inPart(old, again) }));
+      again();
+      return () => void (gone = true);
+    }
     if (old) return (tell({ status: "live", data: old }), () => {});
     // Asked anew after reading ended, it can be read: as when the person put right what ended it.
     if (ended?.status === "ended" && hearing.size === 0) ended = undefined;

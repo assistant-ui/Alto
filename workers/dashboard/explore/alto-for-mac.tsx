@@ -12,7 +12,7 @@ const LINK = "https://alto-os.com/mac";
 export function AltoForMac({ dark }: { dark: boolean }) {
   return (
     // In English in every language, as the docs are.
-    <div className="mac" lang="en" data-deploy-check="mac">
+    <div className="mac" lang="en">
       <header className="mac-head">
         {/* The app's icon, as the Dock has it: Alto's face on white, in both themes. */}
         <svg className="mac-icon" viewBox="0 0 80 80" aria-hidden>

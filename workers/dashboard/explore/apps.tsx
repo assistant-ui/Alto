@@ -32,7 +32,7 @@ export function Apps({ apps, end, catalog, link, ...shows }: Shows & { apps: App
     { key: "other", label: t.catOther, apps: sorted.filter((app) => !Object.hasOwn(t.categories, app.category)) },
   ].filter((shelf) => shelf.apps.length > 0 || shelf.key === "help");
   return (
-    <div className="ex-explore" data-deploy-check="explore">
+    <div className="ex-explore">
       <header className="ex-explore-head">
         <div className="ex-explore-intro">
           <h1>{STORE_NAME}</h1>

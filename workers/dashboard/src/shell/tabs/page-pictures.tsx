@@ -1,34 +1,33 @@
 // The small pictures of the shell's own pages, on the card beside the sidebar's rows and under the new tab's
 // (shell/sidebar/row-picture.tsx PagePicture). A page is never drawn for one under the pointer, which would stand still
-// meanwhile: it is drawn out of sight while nobody does anything, once, and what of it is in the picture is kept,
-// as elements nothing runs in. A page the person was on is kept as they left it.
+// meanwhile: it is drawn out of sight while nobody does anything, first as Alto has started and again with each look, as what
+// it shows may have changed. What of it is in the picture is kept, as elements nothing runs in, and shows till the next.
 import { startTransition, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { DOCS } from "../../name";
 import { onPersonHere } from "../../lib/person-here";
 import { NEW_TAB_ID, STORE_PATH } from "./tab-ids";
-import { DrawnPage, leftPage, onLeft } from "./live-tab";
+import { DrawnPage, type DrawnAt } from "./live-tab";
 
 type View = { width: number; height: number };
-/** `left`: the page it was made of, where that is one the person left. */
-type Picture = { page: HTMLElement; view: View; left?: HTMLElement };
+type Picture = { page: HTMLElement; view: View };
 
 /** The rows' pages, drawn first. */
-const FIRST = [`/apps/${NEW_TAB_ID}`, STORE_PATH, DOCS, "/trash"];
+const FIRST: DrawnAt[] = [`/apps/${NEW_TAB_ID}`, STORE_PATH, DOCS, "/trash"];
 /** Alto has started by then. */
 const START_MS = 4_000;
 /** A page is in once it has loaded what it shows and nothing in it changed for this long. One that still loads after the most has no picture. */
 const QUIET_MS = 500;
 const MOST_MS = 5_000;
 
-const pictures = new Map<string, Picture>();
+const pictures = new Map<DrawnAt, Picture>();
 /** What is to be drawn, the next first. */
-let wanted: string[] = [];
+let wanted: DrawnAt[] = [];
 const listeners = new Set<() => void>();
 const tell = () => {
   for (const fn of listeners) fn();
 };
 const subscribe = (fn: () => void) => (listeners.add(fn), () => void listeners.delete(fn));
-const want = (at: string, first = false) => {
+const want = (at: DrawnAt, first = false) => {
   if (wanted[0] === at || (!first && wanted.includes(at))) return;
   // The one being drawn goes on.
   const [now, ...rest] = wanted.filter((w) => w !== at);
@@ -39,8 +38,6 @@ onPersonHere(() => {
   pictures.clear();
   tell();
 });
-// As it was left is newer than what is kept.
-onLeft((at) => pictures.has(at) && want(at));
 
 /** Nobody pressed, typed or moved the pointer for this long: a page drawn now stands in nobody's way. */
 const CALM_MS = 1_200;
@@ -65,12 +62,8 @@ const idle = (fn: () => void) => {
   };
 };
 
+/** Whether something in it is still loading. Each of these pages says so with aria-busy where that is (SkeletonReveal does). */
 const busy = (page: Element) => !!page.querySelector("[aria-busy=true]");
-/** The page at `at` as it was left; none that was left while it still loaded, which it would then do for good. */
-const leftWhole = (at: string) => {
-  const page = leftPage(at);
-  return page && !busy(page) ? page : undefined;
-};
 
 const viewNow = (): View => {
   const main = document.querySelector<HTMLElement>(".shell > main")!;
@@ -100,7 +93,7 @@ function still(page: HTMLElement, top: number, height: number): HTMLElement {
 /** Draws the next picture that is wanted, out of sight. One, in the shell. */
 export function PagePictures() {
   const next = useSyncExternalStore(subscribe, () => wanted[0]);
-  const [drawing, setDrawing] = useState<string>();
+  const [drawing, setDrawing] = useState<DrawnAt>();
   const place = useRef<HTMLDivElement>(null);
   useEffect(() => {
     // Only a mouse has the card.
@@ -115,8 +108,7 @@ export function PagePictures() {
     if (!drawing || !it) return;
     let quiet: ReturnType<typeof setTimeout>;
     let off = () => {};
-    const left = leftWhole(drawing);
-    /** The page, once its code is here and it says of nothing in it that it is still loading (SkeletonReveal's aria-busy). */
+    /** The page, once its code is here and all of it has loaded. */
     const loaded = () => {
       const page = it.querySelector<HTMLElement>("[data-page]");
       return page && !busy(page) ? page : undefined;
@@ -125,7 +117,7 @@ export function PagePictures() {
       stop();
       off = idle(() => {
         const page = loaded();
-        if (page) pictures.set(drawing, { page: still(page, page.getBoundingClientRect().top, view.height), view, left });
+        if (page) pictures.set(drawing, { page: still(page, page.getBoundingClientRect().top, view.height), view });
         wanted = wanted.filter((w) => w !== drawing);
         setDrawing(undefined);
         tell();
@@ -145,20 +137,19 @@ export function PagePictures() {
   return (
     // Clear as well as hidden: a page that isn't in front has parts that make themselves visible for a picture.
     <div ref={place} inert aria-hidden data-drawing="" className="fixed top-0 left-0 opacity-0 invisible pointer-events-none [contain:strict]" style={{ width, height }}>
-      <DrawnPage key={drawing} at={drawing} icon={null} page={leftWhole(drawing)} />
+      <DrawnPage key={drawing} at={drawing} />
     </div>
   );
 }
 
 /** The picture of the page at `at`, filling what it is in; `icon` until there is one. `front`: the page's own element, where it is the one in front, to show as it is now. */
-export function PageStill({ at, icon, front }: { at: string; icon: ReactNode; front?: HTMLElement }) {
+export function PageStill({ at, icon, front }: { at: DrawnAt; icon: ReactNode; front?: HTMLElement }) {
   const kept = useSyncExternalStore(subscribe, () => pictures.get(at));
   const [now] = useState((): Picture | undefined => (front ? { page: still(front, front.getBoundingClientRect().top, viewNow().height), view: viewNow() } : undefined));
   const picture = now ?? kept;
-  // What is kept shows at once, and is drawn anew for each look: what the page shows may have changed since. As it was left, it hasn't.
+  // What is kept shows at once, and is drawn anew for each look.
   useEffect(() => {
-    const had = pictures.get(at);
-    if (!front && (!had?.left || had.left !== leftWhole(at))) want(at, true);
+    if (!front) want(at, true);
   }, [at, front]);
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {

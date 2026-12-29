@@ -261,6 +261,13 @@
   display: flex;
   height: 264px;
 }
+.pop.pick.is-plain {
+  width: min(320px, 100vw - 16px);
+}
+.pick.is-plain .pick-cols {
+  height: auto;
+  max-height: 300px;
+}
 .pick-cols > div {
   display: flex;
   flex-direction: column;

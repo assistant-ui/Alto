@@ -12,6 +12,7 @@ import { fileName } from "../../lib/shown-name";
 import { ghostButton } from "../../components/button";
 import { agentsHint } from "../../components/looks";
 import { ownCloudTree } from "../../files/listing/own-cloud";
+import { Name, Marked } from "../../components/file-name";
 
 /** A file another one lists (a workspace's board), as its own host names it to the person. Only what they tick is opened. */
 export interface Beside {
@@ -158,7 +159,7 @@ export function BesideTicks({ read, files, where, paired, ticked, onTick }: { re
             <label className="flex items-start gap-2 py-1.5 px-0 cursor-pointer">
               <input type="checkbox" className="flex-none! mt-1 mx-0 mb-0 accent-foreground" checked={ticked.has(file.id)} onChange={(e) => onTick(file.id, e.target.checked)} />
               <span className="min-w-0">
-                <span className="font-medium">{nameOf(file)}</span>
+                <span className="font-medium"><Name>{nameOf(file)}</Name></span>
                 <span className="block text-muted-foreground text-ui [overflow-wrap:anywhere]">
                   {owner ? `${owner === "someone else" ? "Someone else's" : `@${owner}'s`}, shared with you` : "Yours"} · {shownAt(file, where)} · {role === "viewer" ? "can view" : "can edit"}
                   {listedAs && <span className="block text-foreground">Listed here as “{listedAs}”.</span>}
@@ -174,7 +175,7 @@ export function BesideTicks({ read, files, where, paired, ticked, onTick }: { re
       ))}
       {picked && at && !paired && (
         <p className={agentsHint}>
-          {read.joins ? `Your session “${read.joins.name}” in Alto's cloud has ${other.length === 1 ? "it" : "one of them"} open already, so it joins this one.` : `For what is ${inPlace(at)}, Alto starts a session there that goes with this one.`} You see both here as one.
+          <Marked names={[read.joins?.name]}>{read.joins ? `Your session “${read.joins.name}” in Alto's cloud has ${other.length === 1 ? "it" : "one of them"} open already, so it joins this one.` : `For what is ${inPlace(at)}, Alto starts a session there that goes with this one.`}</Marked> You see both here as one.
         </p>
       )}
       {read.barred > 0 && <p className={agentsHint}>{read.barred === 1 ? "1 more can't be opened: it isn't" : `${read.barred} more can't be opened: they aren't`} yours or shared with you.</p>}

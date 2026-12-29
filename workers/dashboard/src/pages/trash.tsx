@@ -4,7 +4,7 @@
 import { daysLeft, goesForGood, sharesAgain, TRASH_ABOUT } from "alto-ui/files";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { FileName, extOf } from "../components/file-name";
+import { FileName, extOf, Name } from "../components/file-name";
 import { AppIcon } from "../components/app-icon";
 import { Button, IconButton, ghostButton } from "../components/button";
 import { ConfirmDialog } from "../components/home-sheets";
@@ -109,8 +109,8 @@ export function Trash() {
                     <li key={t.key} className="flex flex-wrap content-start items-center gap-x-3 py-1.5 [--icon:40px]">
                       <AppIcon name={t.app.name} icon={t.app.icon} appKey={t.app.key} />
                       <span className="flex-1 min-w-0 flex flex-col [&>span]:truncate">
-                        <span className="text-body leading-body font-medium">{t.session ? <Link className="text-inherit no-underline hover:underline" to={`/agents/${t.key}`}>{t.title}</Link> : <FileName name={t.title} ext={extOf(t)} />}</span>
-                        <span className="text-ui leading-ui text-muted-foreground">{`${t.app.name}${t.why ? ` · Ended: ${endedWhy(t.why)}` : ""} · ${daysLeft(purgeAt(t.deleted))} left`}</span>
+                        <span className="text-body leading-body font-medium">{t.session ? <Link className="text-inherit no-underline hover:underline" to={`/agents/${t.key}`}><Name>{t.title}</Name></Link> : <FileName name={t.title} ext={extOf(t)} />}</span>
+                        <span className="text-ui leading-ui text-muted-foreground"><Name>{t.app.name}</Name>{`${t.why ? ` · Ended: ${endedWhy(t.why)}` : ""} · ${daysLeft(purgeAt(t.deleted))} left`}</span>
                       </span>
                       <More file={t} onRestore={() => void restoreFile(t).then(changed, failed)} onPurge={() => setAsking({ files: [t], all: false })} />
                       {again && <p className="m-0 basis-full pl-13 text-ui leading-ui text-muted-foreground text-pretty">{again}</p>}

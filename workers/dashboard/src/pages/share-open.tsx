@@ -36,6 +36,7 @@ import { useCloudSignIn } from "../account/identity/host-accounts";
 import { liveWorkerStartPath } from "../files/sharing/links";
 import { cloudBundleInfo, fetchCloudBundle, latestCloudBundle } from "../apps/install/cloud-bundles";
 import { appHash } from "../apps/bundles/bytes";
+import { Name, Handle } from "../components/file-name";
 
 // A share link: /a/<app DID>/<LiveWorker id>?h=<bundle hash>#k=<invite key>
 //
@@ -271,9 +272,9 @@ export function ShareOpen() {
         <div id="share-open-file" className="flex items-center gap-3 w-full max-w-100 min-w-0 py-3 px-4 border border-border rounded-md bg-background text-left">
           <Avatar label={gives.owner.handle ?? "?"} image={gives.owner.image} />
           <span className="grid min-w-0 flex-1">
-            <bdi className="text-ui font-book wrap-anywhere line-clamp-2">{gives.name ? `“${gives.name}”` : "A file"}</bdi>
-            {gives.owner.handle && <span className="text-caption text-muted-foreground wrap-anywhere">Owned by @{gives.owner.handle}</span>}
-            {app && <span className="text-caption text-muted-foreground wrap-anywhere">Opens in {app}</span>}
+            <bdi className="text-ui font-book wrap-anywhere line-clamp-2">{gives.name ? <Name>“{gives.name}”</Name> : "A file"}</bdi>
+            {gives.owner.handle && <span className="text-caption text-muted-foreground wrap-anywhere">Owned by <Handle of={gives.owner.handle} /></span>}
+            {app && <span className="text-caption text-muted-foreground wrap-anywhere">Opens in <Name>{app}</Name></span>}
           </span>
           <span className="text-ui whitespace-nowrap">{can}</span>
         </div>

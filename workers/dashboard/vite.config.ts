@@ -7,6 +7,7 @@ import { altoRegistry } from "../../apps/registry/serve.ts";
 import { altoAppIcons } from "../../scripts/apps/app-icons.ts";
 import { appKit } from "../../scripts/apps/app-kit.ts";
 import { altoPwa } from "../../scripts/build/pwa.ts";
+import { mini, startsWith } from "../../scripts/build/mini.ts";
 import { brotli } from "../../scripts/build/brotli.ts";
 import { firstHome } from "../../scripts/build/first-home.ts";
 import { reactRuntime, reactTemplate } from "../../scripts/build/react-runtime.ts";
@@ -41,6 +42,9 @@ const keepComponentNames: Plugin = {
   },
 };
 
+/** What the page of an app by itself starts with (src/mini/main.tsx). */
+const inMini = startsWith(path.join(import.meta.dirname, "app/index.html"));
+
 // A function, so each start of the server makes its own plugins. Vite restarts it when a file this config imports changes
 // (explore/guides.ts, say), and Node keeps every version of the config it has loaded: plugins in it would keep the old
 // server and all its modules with them.
@@ -71,9 +75,11 @@ export default defineConfig(() => ({
     altoRelay(),
     // Sign-in and the cloud: the dashboard Worker and the cloud under wrangler dev (scripts/dev/dev-backend.ts).
     devBackend(),
-    firstHome(),
-    altoPwa(),
+    // Before firstHome, which takes a while: the files are compressed meanwhile.
     brotli(),
+    firstHome(),
+    mini(),
+    altoPwa(),
     altoAppIcons(),
     altoRegistry(),
     reactTemplate(),
@@ -121,10 +127,13 @@ export default defineConfig(() => ({
   // The icons apart, as one is added more often. What only a lazy import uses stays in its own chunk ($initial).
   build: {
     rolldownOptions: {
+      input: [path.join(import.meta.dirname, "index.html"), path.join(import.meta.dirname, "app/index.html")],
       output: {
         intro: "(globalThis.__zod_globalConfig ??= {}).jitless = true;",
         codeSplitting: {
           groups: [
+            // What an app by itself starts with too is a file of its own, which both pages have from the other's visit.
+            { name: (id, graph) => (!/dashboard[\\/]src[\\/]mini[\\/](?!apps\.ts)/.test(id) && inMini(id, (of) => graph.getModuleInfo(of)) ? "core" : null), debugName: "core", tags: ["$initial"], priority: 3 },
             { name: "libs", test: /node_modules[\\/](?!.*@hugeicons[\\/]core)/, tags: ["$initial"], priority: 2 },
             { name: "icons", test: /@hugeicons[\\/]core|dashboard[\\/]src[\\/]components[\\/]Icon\.tsx$|ui[\\/]src[\\/]kit[\\/]icons\.tsx$/, tags: ["$initial"], priority: 1 },
             { name: "shell", tags: ["$initial"] },

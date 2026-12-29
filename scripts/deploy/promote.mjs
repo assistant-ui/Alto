@@ -1,7 +1,7 @@
 /**
  * Puts an uploaded Worker version live at 100% over Cloudflare's API, and syncs the config's non-versioned settings, as
  * `wrangler versions deploy` does, in two calls (~0.5 s where wrangler's takes ~2 s). deploy-dashboard.mjs and
- * deploy-worker.mjs promote with it, and deploy.mjs's rollback. CLOUDFLARE_API_TOKEN; the deployment's message is
+ * deploy-worker.mjs promote with it, and back.mjs, by hand. CLOUDFLARE_API_TOKEN; the deployment's message is
  * `message`, else ALTO_DEPLOY_SHA when set.
  */
 import { readFileSync } from "node:fs";

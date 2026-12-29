@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en" data-page="app">
+  <head>
+    <meta charset="utf-8" />
+    <!-- One app of Alto's by itself (src/mini/main.tsx). The build makes one of these for each (scripts/build/mini.ts). -->
+    <link rel="preconnect" href="%ALTO_BUNDLES_ORIGIN%" crossorigin="anonymous" />
+    <script>%ALTO_ENTRY_RETRY%</script>
+    <script>%ALTO_STARTUP%</script>
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <title>__MINI_NAME__</title>
+    <meta name="description" content="__MINI_DESCRIPTION__" />
+    <link rel="manifest" href="/app/__MINI_PATH__/manifest.webmanifest" />
+    <link rel="icon" href="/icons/app-__MINI_PATH__-192.png" type="image/png" />
+    <link rel="apple-touch-icon" href="/icons/app-__MINI_PATH__-180.png" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0a0a0a" media="(prefers-color-scheme: dark)" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="__MINI_NAME__" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <style>
+      :root { color-scheme: light; background: #ffffff; color: #0a0a0a; }
+      :root[data-theme="dark"] { color-scheme: dark; background: #0a0a0a; color: #ededed; }
+      body { margin: 0; background: inherit; color: inherit; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/mini/main.tsx"></script>
+  </body>
+</html>

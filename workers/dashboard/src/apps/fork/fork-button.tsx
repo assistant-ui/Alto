@@ -3,6 +3,7 @@ import type { InstalledApp } from "../records/model";
 import { forkRefusal } from "./fork";
 import { useAddMenu } from "../new-app";
 import { ghostButton } from "../../components/button";
+import { Marked } from "../../components/file-name";
 
 /**
  * Fork, on a screen for an app that won't open (it can no longer open, it is too old, its publisher can't be reached):
@@ -25,7 +26,7 @@ export function ForkButton({ app }: { app: InstalledApp }) {
     <>
       {error && <p role="alert">{error}</p>}
       <button type="button" className={ghostButton} data-fork disabled={busy} aria-busy={busy} onClick={start}>
-        {busy ? `Forking ${app.name}…` : `Fork ${app.name}`}
+        <Marked names={[app.name]}>{busy ? `Forking ${app.name}…` : `Fork ${app.name}`}</Marked>
       </button>
     </>
   );

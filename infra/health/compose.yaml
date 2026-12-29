@@ -1,0 +1,14 @@
+# The health check of alto-os.com (health.mjs), on the Mac that has the deploy runner. From the repo's root, first and after a change:
+#   mkdir -p ~/.alto-deploy-runner/logs/health && docker compose -f infra/health/compose.yaml up -d --build
+# It has no secret, and writes only its own folder. Off: docker compose -f infra/health/compose.yaml down
+name: alto-health
+services:
+  health:
+    build: .
+    image: alto-health
+    container_name: alto-health
+    restart: unless-stopped
+    # Reaps what Chromium leaves.
+    init: true
+    volumes:
+      - ${HOME}/.alto-deploy-runner/logs/health:/logs

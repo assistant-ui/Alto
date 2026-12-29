@@ -151,6 +151,8 @@ const OLD_DB = "apposd.sqlite";
 
 /** The smallest SQLite page. On Unix, SQLite treats even a one-byte file as a new database. */
 export const MIN_PAGE_BYTES = 512;
+/** Through the version-valid-for field that tells us whether to trust the page count. */
+const PAGE_COUNT_HEADER = 96;
 /** The most a new database has before its first write: on exFAT, macOS's SQLite puts one byte in the file as it makes it. */
 const NEW_DB_BYTES = 1;
 
@@ -183,26 +185,52 @@ function readHeader(path: string, length: number, flags = 0): Buffer | undefined
 function pageSizeOf(header: Buffer | undefined): number | undefined {
   // SQLite stores 65536 as 1 in the two bytes at offset 16.
   const stored = header?.readUInt16BE(16);
-  return stored === 1 ? 65536 : stored;
+  const size = stored === 1 ? 65536 : stored;
+  if (size && size >= MIN_PAGE_BYTES && !(size & (size - 1))) return size;
+}
+
+function pageCounts(size: number, pageSize: number, header?: Buffer) {
+  const whole = Math.floor(size / pageSize);
+  // SQLite's in-header page count is current only when the change counter and version-valid-for agree.
+  const pages =
+    header && hasSqliteHeader(header) && header.readUInt32BE(24) === header.readUInt32BE(92)
+      ? header.readUInt32BE(28)
+      : 0;
+  const partial = size % pageSize !== 0;
+  return { whole, pages, partial, short: partial || pages > whole };
 }
 
 /**
- * Whether the database at `path` ends partway through a page that is lost: it reads as zeroes, not as an error. SQLite
- * has two ways to bring such a page back. It rolls a -journal back at the first read, so look again after one. A -wal
- * keeps the page until it is checkpointed. Look before SQLite opens the file: closing checkpoints too, which would fill
- * lost pages with zeroes up to a whole one, and nothing would tell the damage any more. Only for altod's own databases:
- * it reads the -wal whole, at once. A box's app writes its own: boxEndsShort.
+ * Whether the database at `path` is missing all or part of a page. SQLite rolls a -journal back at the first read,
+ * so look again after one. A -wal keeps the page until it is checkpointed. Look before SQLite opens the file,
+ * since closing checkpoints too and can fill lost pages with zeroes. Only for altod's own databases, as it reads
+ * the -wal whole, at once. A box's app writes its own (boxEndsShort).
  */
-function endsShort(path: string, pageSize: number | undefined): boolean {
-  const first = pageSize && shortPage(path, pageSize);
-  if (!first) return false;
-  const wal = existsSync(`${path}-wal`) ? readFileSync(`${path}-wal`) : Buffer.alloc(0);
-  const pages = walPages(pageSize!, wal.subarray(0, WAL_HEADER));
-  pages?.add(wal.subarray(WAL_HEADER));
-  return !pages?.holdFrom(first);
+function endsShort(path: string, pageSize: number | undefined, header?: Buffer): boolean {
+  if (!pageSize) return false;
+  const { size } = statSync(path);
+  if (size <= NEW_DB_BYTES) return false;
+  const { whole, short, partial } = pageCounts(size, pageSize, header);
+  if (!short || (header && !hasSqliteHeader(header))) return false;
+  try {
+    const wal = readFileSync(`${path}-wal`);
+    const pages = walPages(pageSize, wal.subarray(0, WAL_HEADER));
+    pages?.add(wal.subarray(WAL_HEADER));
+    if (pages?.holdFrom(whole + 1)) return false;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+  }
+  if (partial) return true;
+  // Another process may have shrunk the database or finished a checkpoint since we read the count.
+  return (
+    header !== undefined &&
+    !rollsBack(path) &&
+    statSync(path).size === size &&
+    !!readHeader(path, PAGE_COUNT_HEADER)?.equals(header)
+  );
 }
 
-/** endsShort for a box's database. A whole last page needs no look at the log on an ordinary start. */
+/** endsShort for a box's database. An ordinary start needs the log only if the main file is short. */
 export async function boxEndsShort(path: string, most: number): Promise<boolean> {
   return !(await boxPages(path, most, false));
 }
@@ -247,32 +275,23 @@ export function boxDatabaseFile(path: string) {
 function mainPages(path: string) {
   const file = boxDatabaseFile(path);
   if (!file) return;
-  const header = readHeader(path, 96, fsConstants.O_NOFOLLOW);
+  const header = readHeader(path, PAGE_COUNT_HEADER, fsConstants.O_NOFOLLOW);
   const pageSize = pageSizeOf(header);
-  // 512 to 65536, a power of two; anything else is no database.
-  if (!header || !pageSize || pageSize < MIN_PAGE_BYTES || pageSize & (pageSize - 1)) return;
-  const whole = Math.floor(file.size / pageSize);
-  // SQLite's in-header page count is current only when the change counter and version-valid-for agree.
-  const counted = hasSqliteHeader(header) && header.readUInt32BE(24) === header.readUInt32BE(92);
-  const pages = counted ? header.readUInt32BE(28) : 0;
-  const partial = file.size % pageSize !== 0;
-  return { header, pageSize, whole, pages, partial, short: partial || pages > whole };
+  if (!header || !pageSize) return;
+  return { header, pageSize, ...pageCounts(file.size, pageSize, header) };
 }
 
 async function boxPages(path: string, most: number, measure: boolean) {
   const db = mainPages(path);
   if (!db) return;
-  const { header, pageSize, whole, pages, partial } = db;
-  let { short } = db;
+  const { header, pageSize, whole, pages, short } = db;
   let wal;
   if (short || (measure && header[18] === 2)) {
     try {
       wal = await boxWal(path, pageSize, most);
     } catch (e) {
-      // Only a page cut partway needs proof that the log can repair it. A checkpoint that was killed also leaves fewer
-      // pages than the header counts, and SQLite finishes it from the log.
-      if (partial || !(e instanceof WalTooBig)) throw e;
-      short = false;
+      // An update can use the last checkpoint's size only if the main file isn't short.
+      if (short || !(e instanceof WalTooBig)) throw e;
     }
   }
   // A commit may shrink the database. If it grew, the log must actually hold the pages beyond the main file.
@@ -329,13 +348,6 @@ async function boxWal(path: string, pageSize: number, most: number) {
 
 /** A box's -wal is bigger than altod reads. */
 export class WalTooBig extends Error {}
-
-/** The page a database ends partway through, counted from 1; undefined when it ends with a whole one. */
-function shortPage(path: string, pageSize: number): number | undefined {
-  const { size } = statSync(path);
-  if (size <= NEW_DB_BYTES) return;
-  return size % pageSize ? Math.floor(size / pageSize) + 1 : undefined;
-}
 
 const WAL_HEADER = 32;
 /** What comes before each page in a -wal. */
@@ -402,11 +414,14 @@ function walPages(pageSize: number, header: Buffer) {
 }
 
 /**
- * Whether SQLite may yet repair the database at `path` from a -journal, so its length counts only after a read. Beside a
- * -wal with something in it the journal is a leftover: that database is looked at before it opens (endsShort).
+ * Whether SQLite may yet roll a -journal back at the first read. TRUNCATE mode leaves it empty after a commit.
+ * Beside a nonempty -wal the journal is a leftover, so check the database before it opens (endsShort).
  */
-export const rollsBack = (path: string): boolean => existsSync(`${path}-journal`) && !statSync(`${path}-wal`, { throwIfNoEntry: false })?.size;
+export const rollsBack = (path: string): boolean =>
+  !!statSync(`${path}-journal`, { throwIfNoEntry: false })?.size &&
+  !statSync(`${path}-wal`, { throwIfNoEntry: false })?.size;
 
+/** For altod's own database and a file's `host.sqlite`. The README's section it names lists each case this is thrown for: a new one goes there too. */
 export const shortPageError = (path: string) =>
   new Error(
     `${JSON.stringify(path)} is cut short. Stop altod and restore from a backup (README, "Attachment storage and backups").`,
@@ -414,10 +429,10 @@ export const shortPageError = (path: string) =>
 
 /** Before open, return the checked header. Once open, SQLite's first read rolls a -journal back. */
 export function checkPages(path: string, db?: DatabaseSync): Buffer | undefined {
-  const header = db ? undefined : headerOf(path);
+  const header = db ? undefined : readHeader(path, PAGE_COUNT_HEADER);
   const opened = db?.prepare("SELECT page_size FROM pragma_page_size, pragma_schema_version").get();
   const pageSize = (opened?.page_size as number | undefined) ?? pageSizeOf(header);
-  if (endsShort(path, pageSize)) throw shortPageError(path);
+  if (endsShort(path, pageSize, header)) throw shortPageError(path);
   return header;
 }
 

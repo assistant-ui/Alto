@@ -10,9 +10,7 @@ from elsewhere while the Mac is down: `node scripts/deploy.mjs build|sign|deploy
 - `runner.mjs`: the runner: events, the warm checkout, the install (only when the lockfile, a package.json or pnpm
   moved) and the secrets. One deploy at a time, at most one more queued, of the newest main. The deploy's steps are
   the commit's own `scripts/deploy.mjs` (build, sign, deploy), so a changed step ships with its commit; it deploys newest-wins. Every command has a time limit.
-  After the promote, `scripts/verify-live.mjs` loads alto-os.com signed out (by fetch, and in the image's Chromium);
-  when it fails, the deploy puts the versions live before it back (`deploy.mjs` says which) and fails, its `deploy
-  failed` line saying `rolled back`.
+  Done once it is live.
 - Users, so build code can't reach a secret: `builder` (uid 1001) installs and builds, with no secret, in a tree,
   pnpm store and home of its own; `node` signs and deploys from its own checkout of the same commit, with its own
   install, and only the build's output (the dashboard's and sandbox's `dist`, the packed CLI) copied in by root, plain
@@ -62,5 +60,7 @@ pre-push path needs the pushing clone's `.git` mounted at `/host/alto.git`; with
   `~/.alto-deploy-runner/logs/runner` by the `alto-deploy-logs` container (`mirror-logs.mjs`). The watchdog's are
   `~/.alto-deploy-runner/logs/watch.log`.
 - Each run: `~/.alto-deploy-runner/logs/runner/runs.jsonl` (phase times, push to live), `runner.log` (a line each; a failure
-  says `deploy failed`, and a deploy that is live but whose check couldn't tell has a second line, `deploy unchecked`), `runs/<sha>.log` (all its output; a commit's second run is `<sha>-2.log`, and so on).
+  says `deploy failed`; `deploy slow` once the median of the last ten passes the limit of the build, the deploy step or push to live, `LIMITS` in `runner.mjs`, and the same after `over: ` once it is kept again), `runs/<sha>.log` (all its output; a commit's second run is `<sha>-2.log`, and so on).
+- Going back, when a deploy broke alto-os.com, from a checkout on main: `nomos secret run ALTO_DEPLOY_CLOUDFLARE_TOKEN:CLOUDFLARE_API_TOKEN -- node scripts/back.mjs`
+  says which dashboard it would put back, and with `--go` puts it live. The next push deploys main again: revert the commit there too.
 - Restart: `docker restart alto-deploy-runner`. After changing the runner or a secret: `sh infra/deploy-runner/install.sh`.

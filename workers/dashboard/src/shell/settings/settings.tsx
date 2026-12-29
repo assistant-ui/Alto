@@ -54,6 +54,7 @@ import { SESSION_APP } from "../../agents/sessions/session-client";
 import { ConfirmDialog } from "../../components/home-sheets";
 import { findTokens, panelHandle, settingsDialog, settingsHead, settingsHint, settingsLead, settingsSaved } from "../../components/looks";
 import { useCloudSignIn } from "../../account/identity/host-accounts";
+import { Name } from "../../components/file-name";
 
 const settingsRow = "settings-row [.settings-pane_&]:min-h-12 [.settings-pane_&]:m-0 [.settings-pane_&]:py-3 [.settings-pane_&]:px-0 [.settings-pane_&]:border-t [.settings-pane_&]:border-t-(color:--dialog-line) flex items-center justify-between gap-3 text-body mt-3";
 
@@ -348,7 +349,7 @@ function NotificationsSection({ onClose }: { onClose: () => void }) {
                 return (
                   <div key={d.id} className={settingsRow}>
                     <span>
-                      {name} <span className={settingsRowHint}>{added}</span>
+                      {d.label ? <Name>{name}</Name> : name} <span className={settingsRowHint}>{added}</span>
                     </span>
                     <button type="button" className={ghostButton} disabled={busy} aria-label={`Stop notifications on ${name} (${added})`} onClick={() => act(() => removePushDevice(d.id))}>
                       Stop notifications
@@ -407,7 +408,7 @@ function AiSection() {
     <section aria-labelledby="ai-voice">
       <header className={settingsHead}>
         <h2 id="ai-voice">AI &amp; voice</h2>
-        <p className={`${settingsLead} [&_a]:text-inherit`}>Apps call AI and transcription through Alto and never see your keys. {gateway ? `${gateway} counts their AI use. Alto's daily limits don't apply.` : gateway === null && "Alto estimates what each app spends on AI and stops it at the daily limit you set for it. Your provider's bill can differ."} <a href={AI_BILLING_DOCS} target="_blank" rel="noopener">How AI billing works</a></p>
+        <p className={`${settingsLead} [&_a]:text-inherit`}>Apps call AI and transcription through Alto and never see your keys. {gateway ? <><Name>{gateway}</Name> counts their AI use. Alto's daily limits don't apply.</> : gateway === null && "Alto estimates what each app spends on AI and stops it at the daily limit you set for it. Your provider's bill can differ."} <a href={AI_BILLING_DOCS} target="_blank" rel="noopener">How AI billing works</a></p>
       </header>
       {ai && (
         <>
@@ -542,9 +543,9 @@ const QUESTIONS = {
   store: ["It sees which of the apps it lists you have here. It can send that to its servers.", "It can ask you to add apps. Alto asks you each time."],
 };
 type Asked = keyof typeof QUESTIONS;
-function roleQuestion({ role, app }: { role: Asked; app: AppSummary }): { title: string; text: string[]; action: string } {
+function roleQuestion({ role, app }: { role: Asked; app: AppSummary }): { title: string; text: string[]; action: string; names: string[] } {
   const word = ROLES[role].title.toLowerCase();
-  return { title: `Make ${shownName(app.name, app.bundleId)} your ${word}?`, text: QUESTIONS[role], action: `Make ${word}` };
+  return { names: [shownName(app.name, app.bundleId)], title: `Make ${shownName(app.name, app.bundleId)} your ${word}?`, text: QUESTIONS[role], action: `Make ${word}` };
 }
 
 /**
@@ -597,7 +598,7 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
       <h3 id={id} data-setting={title}>{title}</h3>
       <p className={settingsHint}>{hint}</p>
       {!p ? null : !p.configured ? (
-        <p className={settingsHint}>{title} isn't set up on this Alto yet.</p>
+        <p className={settingsHint}><Name>{title}</Name> isn't set up on this Alto yet.</p>
       ) : p.connected ? (
         <div className={settingsRow}>
           <span className={settingsSaved}>
@@ -625,7 +626,7 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
         <div className={settingsRow}>
           <span>Not connected</span>
           <button type="button" disabled={busy} onClick={() => act(() => startConnect(id))}>
-            Connect {name}
+            Connect <Name>{name}</Name>
           </button>
         </div>
       )}
@@ -636,7 +637,7 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
       )}
       {unconfirmed && p && !p.connected && (
         <p className={settingsHint} role="status">
-          Disconnected. Alto may still be authorized at {name}.
+          Disconnected. Alto may still be authorized at <Name>{name}</Name>.
           {id === "github" && (
             <>
               {" "}
@@ -695,10 +696,10 @@ function ConnectionsSection() {
       {custom.map((c) => (
         <div key={c.id} className={settingsRow}>
           <span>
-            {c.label} <span className={settingsRowHint}>{new URL(c.url).hostname}, {how[c.auth]}, for {appName(c.app)}</span>
+            <Name>{c.label}</Name> <span className={settingsRowHint}>{new URL(c.url).hostname}, {how[c.auth]}, for {appName(c.app)}</span>
             {c.signedOut && (
               <span className={`${settingsRowHint} block`}>
-                {c.app === SESSION_APP ? <SignInAgain over connection={c.id} before={`You're signed out of ${c.label}.`} after="Signed in again." onDone={() => void loadCloudConnections(true)} /> : `You're signed out of ${c.label}. Add it again in ${appName(c.app)}.`}
+                {c.app === SESSION_APP ? <SignInAgain over connection={c.id} before={`You're signed out of ${c.label}.`} after="Signed in again." onDone={() => void loadCloudConnections(true)} /> : <>You're signed out of <Name>{c.label}</Name>. Add it again in <Name>{appName(c.app)}</Name>.</>}
               </span>
             )}
             {(c.uses || c.former) && <span className="settings-hint [.settings-head>&]:col-span-full [.settings_.settings-head_&]:max-w-[64ch] [.settings_.settings-head_&]:mt-0.5 [.settings_.settings-head_&]:mx-0 [.settings_.settings-head_&]:mb-0 [.settings_.settings-head_&]:text-pretty [.settings-pane_.settings-row+&]:-mt-2 [.settings-pane_.settings-row+&]:mx-0 [.settings-pane_.settings-row+&]:mb-3 [.settings-pane_.settings-key_&]:-mt-2 [.settings-pane_.settings-key_&]:mx-0 [.settings-pane_.settings-key_&]:mb-3 [.settings-pane_&]:block [.settings-pane_.settings-row>span>&]:mt-0.5 [.settings-pane_.settings-row>span>&]:mx-0 [.settings-pane_.settings-row>span>&]:mb-0 [.settings-pane_section_section>h3+&]:mt-0.5 [.settings-pane_section_section>h3+&]:mx-0 [.settings-pane_section_section>h3+&]:mb-3 text-muted-foreground text-body leading-body [.settings-key_&]:mt-0.5 [.grant-list_&]:m-0 [.accounts-empty_&]:mt-1 [.accounts-empty_&]:mx-0 [.accounts-empty_&]:mb-0 [.about_&]:text-muted-foreground [.about_&]:text-[length:inherit] [.about_&]:leading-[inherit] connection-uses block [&.connection-uses.connection-uses]:mt-0.5 [&.connection-uses.connection-uses]:mx-0 [&.connection-uses.connection-uses]:mb-0">Used through its file by {usesLine(c, me)}</span>}
@@ -712,7 +713,7 @@ function ConnectionsSection() {
       {shared.map((c) => (
         <div key={c.id} className={settingsRow}>
           <span>
-            {c.label} <span className={settingsRowHint}>{new URL(c.url).hostname}, for a file of {appName(c.app)}, added by an editor</span>
+            <Name>{c.label}</Name> <span className={settingsRowHint}>{new URL(c.url).hostname}, for a file of {appName(c.app)}, added by an editor</span>
           </span>
           <button type="button" className={ghostButton} onClick={() => remove(c.id)}>
             Remove

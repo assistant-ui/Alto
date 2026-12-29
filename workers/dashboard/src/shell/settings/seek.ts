@@ -5,7 +5,8 @@
 export function seekIn(pane: Element, name: string): (() => void) | undefined {
   const look = () => {
     const at = pane.querySelector(`[data-setting="${CSS.escape(name)}"]`);
-    at?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    // Its middle, not its edge: a browser that translates the page makes the words over it longer a moment later.
+    at?.scrollIntoView({ block: "center", inline: "nearest" });
     return at;
   };
   if (look()) return;

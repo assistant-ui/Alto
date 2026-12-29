@@ -103,7 +103,7 @@ export const panelBody = "flex-1 min-h-0 overflow-y-auto [overscroll-behavior:co
 export interface PanelAbout {
   /** A picture of it. */
   cover: ReactNode;
-  name: string;
+  name: ReactNode;
   about: ReactNode;
 }
 

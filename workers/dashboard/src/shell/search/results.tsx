@@ -25,6 +25,7 @@ import { docPath, type Doc } from "../../../explore/doc-list";
 import { searchName } from "../../../former-names";
 import { openSettings } from "../settings/open";
 import { type SettingsPane, SETTINGS_FINDS } from "../settings/panes";
+import type { DrawnAt } from "../tabs/live-tab";
 import { APPS_PATH, STORE, STORE_PATH } from "../tabs/tab-ids";
 import { DOCS, DOCS_NAME, PRODUCT_NAME } from "../../name";
 import { useTopBarCanHide } from "../header/top-bar";
@@ -61,7 +62,7 @@ export type Where = { tab: string | OpenAt } | { path: string } | { settings: Se
 const tabOf = (tab: string | OpenAt | undefined): Where | undefined => (tab ? { tab } : undefined);
 
 /** Something found: its kind, its name, what it is (for a file, where), what Enter does in a word, what its preview is a picture of, when not its icon: a file, a guide, an app that has one (found-preview.tsx), and where it goes. */
-export type Hit = { key: string; group: string; name: string; /** What a name typed is matched to, when not its name alone. */ finds?: string; ext?: string; within?: string; meta: string; does: string; shows?: { app: string } | { file: HomeFile } | { page: string }; icon: { name: string; icon?: string; appKey: string } | IconName; open: () => Promise<Where | undefined> };
+export type Hit = { key: string; group: string; name: string; /** What a name typed is matched to, when not its name alone. */ finds?: string; ext?: string; within?: string; meta: string; does: string; shows?: { app: string } | { file: HomeFile } | { page: DrawnAt }; icon: { name: string; icon?: string; appKey: string } | IconName; open: () => Promise<Where | undefined> };
 
 /** Whether it is one of Alto's own places or guides, whose name is translated with the page. */
 export const isOurs = (h: Hit) => typeof h.icon === "string" && h.group !== "Agents";

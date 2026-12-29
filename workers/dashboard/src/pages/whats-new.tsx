@@ -57,16 +57,16 @@ export function WhatsNew() {
     let stale = false;
     const missing = index.slice(0, asked).filter((d) => !days.some((had) => had.day === d.day));
     if (missing.length)
-      Promise.all(missing.map((d) => readDay(d.day))).then(
-        (read) => {
-          if (stale) return;
-          const came = read.filter((d) => d !== null);
-          // One that was taken back leaves the list.
-          setIndex(index.filter((d) => !missing.includes(d) || came.some((c) => c.day === d.day)));
-          setDays((had) => [...had, ...came].sort((a, b) => b.day.localeCompare(a.day)));
-        },
-        () => !stale && setFailed(true),
-      );
+      void Promise.allSettled(missing.map((d) => readDay(d.day))).then((read) => {
+        if (stale) return;
+        // Each that came shows, also when another didn't. That one waits for Try again.
+        const came = read.flatMap((r) => (r.status === "fulfilled" && r.value ? [r.value] : []));
+        setDays((had) => [...had, ...came].sort((a, b) => b.day.localeCompare(a.day)));
+        setFailed(read.some((r) => r.status === "rejected"));
+        // One that was taken back leaves the list. Only then is it a new list, which reads what is missing once more.
+        const gone = missing.filter((_, i) => read[i]!.status === "fulfilled" && !(read[i] as PromiseFulfilledResult<Day | null>).value);
+        if (gone.length) setIndex(index.filter((d) => !gone.includes(d)));
+      });
     return () => void (stale = true);
   }, [index, asked, again]);
 
@@ -80,20 +80,20 @@ export function WhatsNew() {
     return () => io.disconnect();
   }, [coming, all, failed]);
 
-  // A link may name a day (the feed's do, and the menu's): the page loads that one and a few older ones, so that there is room to scroll it to the top, and then goes to it; and again as such a link is followed.
+  // A link may name a day (the feed's do, and the menu's): the page loads as far back as that one, and goes to it once it is there, and again as such a link is followed.
   const { hash, key } = useLocation();
   const named = hash.slice(1);
   const at = index ? index.findIndex((d) => d.day === named) : -1;
   useEffect(() => {
-    if (at >= 0) setAsked((n) => Math.max(n, at + 1 + STEP));
+    if (at >= 0) setAsked((n) => Math.max(n, at + 1));
   }, [at]);
-  const there = at >= 0 && days.length >= Math.min(index!.length, at + 1 + STEP);
+  const there = days.some((d) => d.day === named);
   useEffect(() => {
     if (there) document.getElementById(named)!.scrollIntoView();
   }, [there, named, key]);
 
   return (
-    <div data-deploy-check="whats-new" className={`whats-new ${pageGrows} flex-1 min-w-0 box-border w-full max-w-180 mx-auto pt-12 px-6 pb-[var(--corner-room)] text-body leading-body max-desk:pt-6 max-desk:px-4`}>
+    <div className={`whats-new ${pageGrows} flex-1 min-w-0 box-border w-full max-w-180 mx-auto pt-12 px-6 pb-[var(--corner-room)] text-body leading-body max-desk:pt-6 max-desk:px-4`}>
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <h1 className="m-0 text-title-lg leading-8 font-medium tracking-[-0.01em]">What's new</h1>
@@ -116,7 +116,7 @@ export function WhatsNew() {
         </SkeletonReveal>
         {failed ? (
           <p className={errorLine} role="alert">
-            Couldn't load {days.length ? "older days" : "what's new"}.{" "}
+            Couldn't load {days.length ? "some days" : "what's new"}.{" "}
             <button
               type="button"
               className={ghostButton}
@@ -131,7 +131,8 @@ export function WhatsNew() {
         ) : (
           days.length > 0 && !all && <DaySkeleton />
         )}
-        <div ref={end} />
+        {/* While older days are to come, or failed to: a window's height of room, so that a link's day gets to the top without them. */}
+        <div ref={end} className={days.length > 0 && !all ? "min-h-dvh" : ""} />
       </div>
     </div>
   );

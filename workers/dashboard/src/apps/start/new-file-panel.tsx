@@ -21,6 +21,7 @@ import { CLOUD } from "../../lib/live-workers/model";
 import { lastPlace } from "../../files/picker/picker";
 import { DEVICE, hostInSentence, hostLabel } from "../../files/location";
 import { AppCover, CardPage } from "./cards";
+import { Name } from "../../components/file-name";
 
 /** `hosts`: where it can be kept, the likeliest first; this device alone for an app that keeps none elsewhere. */
 export function NewFilePanel({ app, hosts, folders, busy, onMake, onOpen, onClose }: { app: InstalledApp; hosts: string[]; folders: { id: string; path: string }[]; busy: boolean; /** `taken` hears that the name is. */ onMake: (at: NewFileAt, taken: (why: string) => void) => void; /** Opens files that are there already, on a host. */ onOpen?: () => void; onClose: () => void }) {
@@ -37,9 +38,8 @@ export function NewFilePanel({ app, hosts, folders, busy, onMake, onOpen, onClos
   // Only the cloud and this device name a file as it is made; another host names it after its app.
   const named = host === CLOUD || host === DEVICE;
   // Without an account, what would be this device's is a draft in the cloud for a few apps, once something is on it.
-  const drafts = useAccount().status === "signed-out" && beginsInPage(app);
-  const keptOn = (h: string) => (h === DEVICE && drafts ? { icon: CLOUD, label: "Alto cloud, as a draft" } : { icon: h, label: hostLabel(h) });
-  const kept = keptOn(host);
+  const signedOut = useAccount().status === "signed-out";
+  const drafts = host === DEVICE && signedOut && beginsInPage(app);
   const unnamed = host === CLOUD && !folder && startsAsDraft(app) ? "Untitled" : app.name;
   return (
     <form
@@ -65,7 +65,7 @@ export function NewFilePanel({ app, hosts, folders, busy, onMake, onOpen, onClos
           </AppCover>
         }
         name="New file"
-        about={`In ${app.name}`}
+        about={<>In <Name>{app.name}</Name></>}
         onClose={onClose}
       />
       <div className={panelRows}>
@@ -78,19 +78,19 @@ export function NewFilePanel({ app, hosts, folders, busy, onMake, onOpen, onClos
               </span>
             </SettingsRow>
           )}
-          <SettingsRow label="Keep it on" about={host === DEVICE && drafts ? DRAFT_LASTS : app.placement === "server" && !isServerHost(host) ? `${app.name} works best on a server. Agents reach it only while ${host === DEVICE ? "this device" : hostInSentence(host)} is awake.` : undefined}>
+          <SettingsRow label="Keep it on" about={drafts ? DRAFT_LASTS : app.placement === "server" && !isServerHost(host) ? <><Name>{app.name}</Name> works best on a server. Agents reach it only while {host === DEVICE ? "this device" : hostInSentence(host)} is awake.</> : undefined}>
             {hosts.length > 1 ? (
-              <RowChoice label="Keep it on" media={<HostIcon host={kept.icon} size={16} />} text={kept.label}>
+              <RowChoice label="Keep it on" media={<HostIcon host={host} size={16} />} text={hostLabel(host)}>
                 {hosts.map((h) => (
-                  <MenuItem key={h} media={<HostIcon host={keptOn(h).icon} size={16} />} checked={h === host} onClick={() => (setHost(h), setProblem(""))}>
-                    {keptOn(h).label}
+                  <MenuItem key={h} media={<HostIcon host={h} size={16} />} checked={h === host} onClick={() => (setHost(h), setProblem(""))}>
+                    {hostLabel(h)}
                   </MenuItem>
                 ))}
               </RowChoice>
             ) : (
               <span className="flex items-center gap-1.5 text-kit-ink-2">
-                <HostIcon host={kept.icon} size={16} />
-                {kept.label}
+                <HostIcon host={drafts ? CLOUD : host} size={16} />
+                {drafts ? "Alto cloud, as a draft" : hostLabel(host)}
               </span>
             )}
           </SettingsRow>

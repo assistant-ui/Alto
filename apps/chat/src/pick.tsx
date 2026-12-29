@@ -18,6 +18,8 @@ export interface PickModel {
   id: string;
   name: string;
   default?: true;
+  /** A few words on it, at its row's end. */
+  about?: string;
   /** How hard it can think; none where it has no levels. */
   efforts?: Level[];
 }
@@ -84,7 +86,7 @@ const NO_FAVORITES: Favorite[] = [];
  * those of the picked place, none while they aren't known. `fixed`: the conversation has begun, so its place and provider
  * stay, and `still` says whether its model and effort can change. `mode`: how an agent runs there, said at the foot.
  */
-export function Picker({ places: given, providers, value, onChange, fixed, still = true, mode, problem, onElsewhere, onOpen, favorites = NO_FAVORITES, onFavor, iconOf }: { /** The models the person starred, of any place: a short list over the models, each picked whole with one press. `onFavor` stars one, or takes its star off; `iconOf`: its provider's mark. */ favorites?: Favorite[]; onFavor?: (what: Favorite, on: boolean) => void; iconOf?: (what: Favorite) => AnyIcon | undefined; places: Place[]; providers?: Provider[]; value: Picked; onChange: (to: Picked) => void; fixed?: boolean; still?: boolean; mode?: string; /** Why the picked place has nothing to pick from, in place of its models. */ problem?: string; /** The conversation has begun, so it stays where it is: another place starts a new one there, and this is told which. */ onElsewhere?: (place: string) => void; onOpen?: () => void }) {
+export function Picker({ places: given, providers, value, onChange, fixed, still = true, mode, problem, onElsewhere, onOpen, favorites = NO_FAVORITES, onFavor, iconOf }: { /** The models the person starred, of any place: a short list over the models, each picked whole with one press. `onFavor` stars one, or takes its star off; `iconOf`: its provider's mark. */ favorites?: Favorite[]; onFavor?: (what: Favorite, on: boolean) => void; iconOf?: (what: Favorite) => AnyIcon | undefined; places: Place[]; providers?: Provider[]; value: Picked; onChange: (to: Picked) => void; fixed?: boolean; still?: boolean; mode?: string; /** Why the picked place has nothing to pick from, in place of its models. */ problem?: string; /** The conversation has begun, so it stays where it is: another place starts a new one there, and this is told which, with what was picked of it where a starred one was pressed. */ onElsewhere?: (to: { place: string; pick?: Picked }) => void; onOpen?: () => void }) {
   // Those that can be picked first.
   const last = (p: Place) => !!(p.off || p.refuses);
   const places = [...given.filter((p) => !last(p)), ...given.filter(last)];
@@ -135,16 +137,16 @@ export function Picker({ places: given, providers, value, onChange, fixed, still
     </button>
   );
   const shows = (which: typeof step) => !narrow || step === which;
-  /** Counts the stars given, so the newest one pops. */
-  const [pops, setPops] = useState(0);
+  /** The row whose star was pressed last, while the menu is open: that star alone pops, not the same model's in the list of the starred. */
+  const [popped, setPopped] = useState<string>();
   /** A row with its star at its end. */
   const starred = (key: string, what: Favorite, on: boolean, line: ReactNode) => (
     <div key={key} className="pick-row">
       {line}
       {onFavor && (
         <Tip label={on ? "Take the star off" : "Star it"} side="right">
-          <button type="button" className="pick-star" aria-pressed={on} aria-label={`${on ? "Take the star off" : "Star"} ${what.names.model}`} onClick={() => (on || setPops(pops + 1), onFavor(what, !on))}>
-            <LikeIcon icon={StarIcon} on={on} pops={pops} size={14} />
+          <button type="button" className="pick-star" aria-pressed={on} aria-label={`${on ? "Take the star off" : "Star"} ${what.names.model}`} onClick={() => (setPopped(on ? undefined : key), onFavor(what, !on))}>
+            <LikeIcon icon={StarIcon} on={on} pops={popped === key ? 1 : 0} size={14} />
           </button>
         </Tip>
       )}
@@ -155,14 +157,15 @@ export function Picker({ places: given, providers, value, onChange, fixed, still
     const level = settle(providers ?? [], { place: place.id, provider: provider!.id, model: m.id }).effort;
     return { place: place.id, provider: provider!.id, model: m.id, ...(level?.id && { effort: level.id }), names: { place: place.name, provider: provider!.name, model: m.name, ...(level?.id && { effort: level.name }) } };
   };
-  // The starred ones that can be picked from here: of a place that is there, and, once a conversation has begun here, of its own provider.
-  const stars = favorites.filter((f) => given.some((p) => p.id === f.place) && !(fixed && f.place === place.id && f.provider !== provider?.id));
+  // The starred ones: all of them, also one whose place isn't there now, which is grey and keeps its star to take off. Once a conversation has begun here, not those of another provider in this place: it can't change to them.
+  const stars = favorites.filter((f) => !(fixed && f.place === place.id && f.provider !== provider?.id));
   /** Picks all of one with one press: here, or by going to its place, where what was remembered for it is picked. */
   const take = (f: Favorite, close: () => void) => {
-    const whole = { place: f.place, provider: f.provider, model: f.model, effort: f.effort };
+    // One starred without an effort was starred at the level a model takes by itself: that level, not the one used last.
+    const whole = { place: f.place, provider: f.provider, model: f.model, effort: f.effort ?? "" };
     remember(whole);
     if (f.place === place.id) onChange(whole);
-    else if (onElsewhere) onElsewhere(f.place);
+    else if (onElsewhere) onElsewhere({ place: f.place, pick: whole });
     else onChange(whole);
     close();
   };
@@ -171,9 +174,10 @@ export function Picker({ places: given, providers, value, onChange, fixed, still
       label="Model"
       side="top"
       align="start"
-      className="pick"
+      // With one column, of models alone, it is as narrow as a menu, and as high as its rows.
+      className={several || (providers?.length ?? 0) > 1 || providers?.some((p) => p.models.some((m) => m.efforts)) ? "pick" : "pick is-plain"}
       focus={() => search.current}
-      onOpenChange={(open) => open && (setStep("model"), setFind(""), onOpen?.())}
+      onOpenChange={(open) => open && (setStep("model"), setFind(""), setPopped(undefined), onOpen?.())}
       trigger={
         <TrayButton on icon={provider?.icon ?? place.icon} label={several && place.id !== given[0]!.id ? place.name : what || place.name} aria-label={`Model: ${label}`} end={several && place.id !== given[0]!.id && what ? <span className="pick-what">· {what}</span> : undefined} />
       }
@@ -185,7 +189,7 @@ export function Picker({ places: given, providers, value, onChange, fixed, still
               <div className="pick-places" data-col role="group" aria-label="Where it runs">
                 {(fixed || onElsewhere ? [place] : places).map((p) => row(p.id, p.name, p.id === place.id, () => (p.id !== place.id && pick({ place: p.id }), setStep("model")), { icon: p.icon, end: p.off ?? p.refuses, off: !!p.off, dim: !!p.refuses }))}
                 {onElsewhere && <div className="menu-label">New conversation on</div>}
-                {onElsewhere && places.filter((p) => p.id !== place.id).map((p) => row(p.id, p.name, false, () => (onElsewhere(p.id), close()), { icon: p.icon, end: p.off ?? p.refuses, off: !!p.off, dim: !!p.refuses }))}
+                {onElsewhere && places.filter((p) => p.id !== place.id).map((p) => row(p.id, p.name, false, () => (onElsewhere({ place: p.id }), close()), { icon: p.icon, end: p.off ?? p.refuses, off: !!p.off, dim: !!p.refuses }))}
               </div>
             )}
             {shows("model") && (providers?.length ?? 0) > 1 && (
@@ -205,15 +209,17 @@ export function Picker({ places: given, providers, value, onChange, fixed, still
                   <>
                     <div className="menu-label">Favorites</div>
                     {stars.map((f) => {
-                      const at = given.find((p) => p.id === f.place)!;
+                      const at = given.find((p) => p.id === f.place);
+                      /** Why it can't be picked now, after its place's name: its place is away, or isn't among the places any more. */
+                      const off = at ? at.off : "Not available";
                       const here = f.place === place.id && f.provider === provider?.id && f.model === model?.id && (f.effort ?? "") === (effort?.id ?? "");
                       // The model and its effort, with where it runs at the row's end; its provider is its mark.
-                      return starred(`star ${f.place} ${f.provider} ${f.model}`, f, true, row("", [f.names.model, f.names.effort].filter(Boolean).join(" "), here, () => take(f, close), { icon: iconOf?.(f), end: at.off ? `${f.names.place}: ${at.off}` : given.length > 1 ? f.names.place : undefined, off: !!at.off || (f.place === place.id && !still) }));
+                      return starred(`star ${f.place} ${f.provider} ${f.model}`, f, true, row("", [f.names.model, f.names.effort].filter(Boolean).join(" "), here, () => take(f, close), { icon: iconOf?.(f), end: off ? `${f.names.place}: ${off}` : given.length > 1 ? f.names.place : undefined, off: !!off || (f.place === place.id && !still) }));
                     })}
                     <div className="menu-line" />
                   </>
                 )}
-                {!provider?.problem && models.map((m) => starred(m.id, favoriteOf(m), favorites.some((f) => sameFavorite(f, { place: place.id, provider: provider!.id, model: m.id })), row("", m.name, m === model, () => (pick({ place: place.id, provider: provider!.id, model: m.id }), m.efforts ? setStep("effort") : close()), { icon: provider!.icon, off: !still })))}
+                {!provider?.problem && models.map((m) => starred(m.id, favoriteOf(m), favorites.some((f) => sameFavorite(f, { place: place.id, provider: provider!.id, model: m.id })), row("", m.name, m === model, () => (pick({ place: place.id, provider: provider!.id, model: m.id }), m.efforts ? setStep("effort") : close()), { icon: provider!.icon, end: m.about, off: !still })))}
               </div>
             )}
             {model?.efforts && shows("effort") && (

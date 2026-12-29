@@ -33,7 +33,7 @@ import { codePath, runnableBuild } from "./bundles.ts";
 import { altodCommand } from "./commands.ts";
 import { HOP, boxOutbound, type Lookup } from "./egress.ts";
 import { BOX_PLATFORM, Blobs, FILE_STORAGE_BYTES, NoMethodError, NotReached, Schedules, boxModules, boxPlatform, boxedLiveWorker, fileBlobObjects, releaseLess, releaseOf, type BoxPlatform, type BoxedLiveWorker, type Deployed, type ScheduleRuntime } from "./kit.ts";
-import { releaseLabel } from "../../app-bundle/src/swbn/release.ts";
+import { isDisplayVersion, parseBuild, releaseLabel } from "../../app-bundle/src/swbn/release.ts";
 import {
   LinkedBoxDatabase,
   MIN_PAGE_BYTES,
@@ -339,11 +339,15 @@ function settleBuild(
       const newer = selected && releaseLess(releaseOf(attempted.record), releaseOf(selected.record));
       if (!newer && !olderThanData(attempted.record)) required = room.build;
     } else {
-      // Its onUpgrade may have changed some of the data, so only it or a newer build runs on that: another one with the same
-      // number may be from before it. With no release noted
-      // nobody can tell which are newer: then only it does. The failed read leaves the file unarmed, so the next call or
-      // timer checks again after a resend.
-      const began = room.number ? { version: room.version ?? "", build: room.number } : undefined;
+      // Only a strictly newer build can take over a partial update. A signed bundle from before
+      // build numbers sorts as zero and has a display version. A missing number or the ("", 0)
+      // fallback in noted leaves only the hash to go by.
+      const build = parseBuild(room.number);
+      const began = build
+        ? { version: room.version ?? "", build }
+        : room.number === 0 && isDisplayVersion(room.version)
+          ? { version: room.version }
+          : undefined;
       const refused = (record: Deployed) => !began || !releaseLess(began, releaseOf(record));
       if (!selected || refused(selected.record)) {
         const error = new FileError(
@@ -353,6 +357,7 @@ function settleBuild(
             : "This file began an update with a build this host doesn't have. Open it from an Alto that runs that build to send it again.",
           409,
         );
+        // The failed read leaves the file unarmed, so the next call or timer checks again after a resend.
         restores.set(row.id, (record) => (refused(record) ? error : undefined));
         throw error;
       }
@@ -847,6 +852,9 @@ function openFile(o: FilesOptions) {
             // limit (updateRoom) the one the owner set.
             const why = STORAGE_FULL.test(messageOf(e)) ? `the update needs more room than this host gives it. Start altod with a higher --storage-mb (it's ${o.storageBytes / 1024 / 1024} now).` : messageOf(forCaller(e));
             throw new FileError("upgrade-failed", `This file's onUpgrade(${version}, ${record.version}) failed: ${why}`, 503);
+          } finally {
+            // The hook can commit before throwing, and the call that started it may stay open.
+            sawCommits("after onUpgrade()");
           }
           noteData(db, o.store, row.build);
           db.exec("DELETE FROM update_room");

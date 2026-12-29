@@ -363,7 +363,7 @@ function CloseAccount() {
           </ul>
           {open && <SharedFilesOwned />}
           <p>
-            We do it by hand, so send an email{email && <> from {email}</>}. Your sign-in also opens assistant-ui's other products: say whether to keep it.
+            We do it by hand, so send an email{email && <> from <Name>{email}</Name></>}. Your sign-in also opens assistant-ui's other products: say whether to keep it.
           </p>
           <p>
             <a href={`mailto:${CLOSE_AT}?subject=${encodeURIComponent("Close my Alto account")}&body=${encodeURIComponent(body)}`}>Write to {CLOSE_AT}</a>
@@ -544,7 +544,7 @@ function SeenByRow({ handle, email }: { handle: string; email: string }) {
       }
     >
       <Avatar label={seen.name ?? handle} image={seen.image} small />
-      <span className={oneLine}>{seen.name ?? `@${handle}`}</span>
+      <span className={oneLine}><Name>{seen.name ?? `@${handle}`}</Name></span>
     </SettingsRow>
   );
 }
@@ -604,7 +604,7 @@ function HandleRows({ email }: { email: string }) {
             </Button>
           </span>
           {error && <Problem>{error}</Problem>}
-          <p className={quiet}>You can change it once every 30 days. @{handle} stays yours, and nobody else can take it: old addresses go on leading to your files. If it is public on alto.town, anyone who opens it there is led to your new one.</p>
+          <p className={quiet}>You can change it once every 30 days. <Name>@{handle}</Name> stays yours, and nobody else can take it: old addresses go on leading to your files. If it is public on alto.town, anyone who opens it there is led to your new one.</p>
         </form>
       </Fold>
       <SeenByRow handle={handle} email={email} />

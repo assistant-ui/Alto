@@ -25,7 +25,7 @@ export const chapterOf = (doc: Doc) => doc.category === "examples" ? "examples" 
 
 export const docIcon = (doc: Doc) => SECTIONS[doc.category].icon;
 export const docName = (doc: Doc) => `${doc.group} · ${doc.title}`;
-export const docPath = (doc: Doc) => `/docs/${doc.slug}`;
+export const docPath = (doc: Doc) => `/docs/${doc.slug}` as const;
 export const markdownPath = (doc: Pick<Doc, "slug">) => `/explore/docs/${doc.slug}.md`;
 
 /** A modified click belongs to the browser. */

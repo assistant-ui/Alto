@@ -222,7 +222,16 @@ export interface LaunchOptions {
    * awake hold goes too. Default: seen.
    */
   seen?: Promise<void>;
+  /**
+   * The frame starts before it is known who is signed in, as whoever was here last: true once that is settled and it is them.
+   * Until then the app gets nothing at all: no answer, so no file, no token and no kept word of theirs, only its own code.
+   * False: it never does, and whoever launched it takes the frame away.
+   */
+  known?: Promise<boolean>;
 }
+
+/** What a frame may say before it is `known` whose it is: that it painted, which gives it nothing. */
+const BEFORE_KNOWN = new Set(["alto:painted", "alto:hold", "alto:release"]);
 
 const { embedShell, showAssistant, tryApp, showFileIn } = inlineFrames(launch);
 export { showAssistant, tryApp, showFileIn };
@@ -252,7 +261,7 @@ export function launch(
   iframe: HTMLIFrameElement,
   app: InstalledApp,
   { onError: shown, onAppLoaded, onHide, onLocation, onBadge, onRestart, onIdentity, onAccess, onOpenFile, onSelection, onDrawn, onBlank, onAssistantKey }: LaunchHandlers,
-  { startPath, persist = true, covers = false, liveFile, embed, picture = false, untouched = false, front, early, paints = false, hold, looked = () => document.visibilityState === "visible", seen: shows = Promise.resolve() }: LaunchOptions = {},
+  { startPath, persist = true, covers = false, liveFile, embed, picture = false, untouched = false, front, early, paints = false, hold, looked = () => document.visibilityState === "visible", seen: shows = Promise.resolve(), known }: LaunchOptions = {},
 ): () => void {
   // Settles once the person sees the frame (LaunchOptions.seen); stopped unseen, it is refused, ending every wait on it.
   let unseen = (_: Error) => {};
@@ -261,6 +270,9 @@ export function launch(
     void shows.then(resolve);
   });
   seen.catch(() => {});
+  /** Until it is known whose the frame is (LaunchOptions.known); each message waits in its turn. */
+  let awaited = known?.catch(() => false);
+  void awaited?.then((theirs) => theirs && (awaited = undefined));
   /** Whether what the boot page checked is kept, so the app's next frame opens at once: a picture's too, though it isn't an opening of the app (`persist`). */
   const keeps = persist || picture;
   const abort = new AbortController();
@@ -393,7 +405,7 @@ export function launch(
   void pressed.then(() => access.problem === "needs-start" && access.found(null), () => {});
   // What the app keeps here for the person alone follows (alto-ui/own-kept), in no SDK type. A frame that has no address
   // yet hears nothing: its app asks who it is as it opens.
-  const offSignIn = onSignIn((now) => frame.post({ type: `alto:${now}` }));
+  const offSignIn = onSignIn((now) => awaited || frame.post({ type: `alto:${now}` }));
   let latest: Promise<InstalledApp> | undefined;
   const currentApp = () => (latest ??= getApp(app.id).then((a) => a ?? app));
   const capabilities = frameCapabilities({ appId: app.id, liveFile, started, currentApp, seen, shownYet, showing, hold, canRestart: !!onRestart, ports });
@@ -829,6 +841,7 @@ export function launch(
   };
 
   const onMessage = async (type: string, data: Record<string, unknown>, event: MessageEvent, post: FramePost): Promise<void> => {
+    if (awaited && !BEFORE_KNOWN.has(type) && !(await awaited)) return;
     if (picture && !drawsWith(type, data, event.ports, post)) return;
     presses.hear(event);
     post = visibility.track(data.id, post);
@@ -1140,6 +1153,7 @@ export function launch(
     ...(picture && { flags: PICTURE_FLAGS }),
     refuseOpen: () => {
       if (picture) return NOT_IN_PICTURE;
+      if (awaited) return refusal(false, NEEDS_OPEN_GESTURE);
       if (presses.here()) return refusal(true, NEEDS_OPEN_GESTURE);
       const likely = !TELLS_PRESS && (clickedIn(iframe) || mayBePressed(toldAt));
       return likely && performance.now() < linksQuiet ? { error: "rate-limited", message: LINKS_QUIET } : refusal(likely, NEEDS_OPEN_GESTURE);

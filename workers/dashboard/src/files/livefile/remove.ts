@@ -10,6 +10,7 @@ import { canPublish } from "../../lib/publisher";
 import { publishing } from "../../developer/publishing";
 import { type LiveFile, invalidateLiveFilesCache, notifyLiveFilesChanged, allLiveFiles, listLiveFiles, getLiveFile, liveFilesOf } from "./records";
 import { noteRemoved } from "./removal-log";
+import { type Question } from "../../components/file-name";
 
 /** Erases an app origin's own data (localStorage, IndexedDB, caches, OPFS). Rejects with what it couldn't erase. */
 export type Eraser = (app: AppSummary) => Promise<void>;
@@ -44,7 +45,7 @@ export async function deleteLiveFile(id: string, erase: Eraser, created?: number
  * The one confirm before removeAppWithFiles: its data on this device always goes, with any files here; files on hosts
  * stay, and so does the cloud copy of a file shared by link.
  */
-export async function removeAppConfirm(app: AppSummary): Promise<{ title: string; text: string; action: string; local: string[] }> {
+export async function removeAppConfirm(app: AppSummary): Promise<Question & { local: string[] }> {
   const { local, ...ask } = await removeAppsConfirm([app]);
   return { ...ask, local: local[0]! };
 }
@@ -53,7 +54,7 @@ export async function removeAppConfirm(app: AppSummary): Promise<{ title: string
  * Remove's question for one app or several (Home's picked apps), in the same words: what goes on this device, counted
  * now, and `local`, each app's files there, which the removal checks against (removeAppWithFiles).
  */
-export async function removeAppsConfirm(apps: AppSummary[]): Promise<{ title: string; text: string; action: string; local: string[][] }> {
+export async function removeAppsConfirm(apps: AppSummary[]): Promise<Question & { local: string[][] }> {
   const each = await Promise.all(apps.map((a) => liveFilesOf(a.id)));
   const local = each.map(localIds);
   const here = local.reduce((n, l) => n + l.length, 0);
@@ -74,7 +75,7 @@ export async function removeAppsConfirm(apps: AppSummary[]): Promise<{ title: st
   const everywhere = accountNow().status === "signed-in" ? ` ${apps.length === 1 ? "It leaves" : "They leave"} Home on all your devices.` : "";
   // Alone, one has nothing here but its view of them.
   const lister = apps.length === 1 && mayListFiles(apps[0]!.bundleId);
-  return { title, text: (lister ? "Its settings on this device are deleted. Your files stay where they are." : text.filter(Boolean).join(" ")) + everywhere + (await publicPages(apps)) + role, action: "Remove", local };
+  return { names: apps.map((a) => a.name), title, text: (lister ? "Its settings on this device are deleted. Your files stay where they are." : text.filter(Boolean).join(" ")) + everywhere + (await publicPages(apps)) + role, action: "Remove", local };
 }
 
 /** Which of `apps` keep a public page of this person's (developer/publish-dialog.tsx), and how to take it down first. Nothing where the cloud doesn't say soon. */

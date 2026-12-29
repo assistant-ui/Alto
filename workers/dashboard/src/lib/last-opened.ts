@@ -5,12 +5,12 @@
 //
 // Kept on this device, one person's at a time, while they are signed in (person-here.ts personStore).
 import { appWithBundleId } from "../apps/records/store";
-import { accountNow, appToken, loadAccount } from "../account/session";
+import { backendApp } from "../runtime/backend/app";
+import { warmBackend } from "../runtime/backend/warm-info";
+import { accountNow, loadAccount } from "../account/session";
 import { personStore } from "./person-here";
-import { appHash } from "../apps/bundles/bytes";
 import { listLiveFiles, type LiveFile } from "../files/livefile/records";
 import { cancelPreload, keepOpening, preload } from "./opening";
-import { cloudHolds } from "../apps/install/cloud-bundles";
 
 /** A file: its LiveWorker and its app's DID. */
 interface At {
@@ -45,6 +45,18 @@ async function lastOpened(key: string): Promise<LiveFile | undefined> {
 /** Whether somebody was signed in here the last time: who it is now, nobody knows yet. */
 export const wasSignedIn = (): boolean => last.read() !== undefined;
 
+let warmed: string | undefined;
+/**
+ * Asks for what the first calls of the file `key` opened the last time need, beside the read of who is signed in: the cloud gives
+ * it to whoever that is (account/early.ts). As the page starts (main.tsx), before the page at the address is even drawn.
+ */
+export function warmLast(key: string): void {
+  const at = warmed === key ? undefined : last.read()?.[key];
+  // Once for the page that starts there: its own page asks again as it draws (startAsLast).
+  warmed = key;
+  if (at) void appWithBundleId(at.did).then((app) => app && warmBackend(backendApp(app), [at.actor])).catch(() => {});
+}
+
 /**
  * Starts that file's frame out of sight, at `path` of its app, once it is known that the same person is signed in.
  * `opens(actor)` says which file it is after all: its open takes the frame, and any other file's goes. `stop`: none opens.
@@ -53,13 +65,7 @@ export function startAsLast(key: string, path?: string): { opens(actor: string |
   let over = false;
   let started: { file: LiveFile; release: () => void } | undefined;
   void (async () => {
-    // Every call to the file goes with its app's token, which the cloud gives to whoever is signed in: asked for beside that.
-    const at = last.read()?.[key];
-    if (at) {
-      void appToken(at.did).catch(() => {});
-      // And names its build, which the cloud must hold.
-      void appWithBundleId(at.did).then(async (app) => app && cloudHolds(at.did, await appHash(app))).catch(() => {});
-    }
+    warmLast(key);
     await loadAccount();
     const file = await lastOpened(key);
     if (over || !file) return;

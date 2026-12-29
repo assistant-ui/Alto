@@ -5,9 +5,17 @@ import { HttpRangeSource } from "../../../../../packages/app-bundle/src/swbn/ran
 import { BUNDLE_MAX_BYTES } from "../../../../../packages/app-bundle/src/swbn/updates";
 import { bundleUrl } from "../../lib/bundle-url";
 import { CloudError, cloudJson, cloudAnswer } from "../../platform/cloud/request";
+import { deviceStore } from "../../platform/storage/device-store";
 
+/** The builds the cloud was seen to hold, kept on this device so that no open asks again: the last ones. It says when it has lost one (forgetUploaded). */
+const seenThere = deviceStore<string[]>("alto:cloud-builds", (kept) => (Array.isArray(kept) ? kept.filter((k) => typeof k === "string") : []));
+const MOST_SEEN = 50;
 // Keyed by app and hash, as the cloud keeps bundles: two apps can share one hash.
-const uploaded = new Set<string>();
+const uploaded = {
+  has: (key: string) => seenThere.read().includes(key),
+  add: (key: string) => seenThere.change((all) => (all.includes(key) ? all : [...all, key].slice(-MOST_SEEN))),
+  delete: (key: string) => seenThere.change((all) => all.filter((k) => k !== key)),
+};
 
 export function noteUploaded(did: string, hash: string): void {
   uploaded.add(`${did} ${hash}`);

@@ -12,7 +12,7 @@ import type { Favorite } from "../shared/chat";
 import { useFoot } from "alto-ui/use-foot";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { agents, askRefusedAgain, failed, useAgents, useRefused, useThread, type Agent, type Host, type Message, type Older, type Model, type Thread, type Watched as Now, type Refusal } from "./agents";
-import { Picker, type Place, type Provider } from "./pick";
+import { Picker, type Picked, type Place, type Provider } from "./pick";
 
 const size = (bytes: number) => (bytes < 1000 ? `${bytes} B` : bytes < 1_000_000 ? `${Math.round(bytes / 1000)} kB` : `${(bytes / 1_000_000).toFixed(1)} MB`);
 
@@ -76,11 +76,16 @@ const Wait = () => (
   </div>
 );
 
+/** That nobody answers on `host`, though it is online: Chat goes on trying, and the person can ask at once. */
+export const Silent = ({ host }: { host: Host }) => <Notice tone="warning" title={`${host.name} can't be read right now`} action={{ label: "Try again", run: askRefusedAgain }}>It is online, but doesn't answer Chat.</Notice>;
+
 /** The newest conversation on `host`, from its end, which stays in view as it grows until the person scrolls away. */
 export const Watch = ({ host, thread, ...rest }: { host: Host; /** One of its conversations; the newest without. */ thread?: string } & Elsewhere & { onProblem: Told }) => <Watched host={host} now={useThread(host.id, thread)} {...rest} />;
 
 /** The computers a new conversation can start on, and what starts one there (none: in this browser), with the words that stand in this one's box. */
-type Elsewhere = { hosts?: Host[]; onElsewhere?: (host: string | undefined, words: string) => void } & Stars;
+type Elsewhere = { hosts?: Host[]; onElsewhere?: (to: NewPlace) => void } & Stars;
+/** A new conversation somewhere else: on `host`, or in this browser without one. `words`: what stands in the box the person is at, to take along. `pick`: what was pressed of the new place, where it was a starred model. Each by its name, so none is taken for another. */
+export type NewPlace = { host?: string; words?: string; pick?: Picked };
 /** The models the person starred, and what stars one or takes its star off. */
 export type Stars = { favorites?: Favorite[]; onFavor?: (what: Favorite, on: boolean) => void };
 /** The mark of a starred model's provider: the assistant's in this browser, an agent's on a computer. */
@@ -142,7 +147,7 @@ function Box({ host, thread, hosts = [host], onElsewhere, favorites, onFavor, on
           fixed
           still={thread.can.model}
           places={placesOf(hosts.some((h) => h.id === host.id) ? hosts : [host, ...hosts], refused)}
-          onElsewhere={onElsewhere && ((place) => onElsewhere(place === BROWSER.id ? undefined : place, text))}
+          onElsewhere={onElsewhere && (({ place, pick }) => onElsewhere({ host: place === BROWSER.id ? undefined : place, words: text, pick }))}
           onOpen={askRefusedAgain}
           favorites={favorites}
           onFavor={onFavor}
@@ -198,19 +203,23 @@ export function Watched({ host, now, onProblem, ...elsewhere }: { host: Host; no
     known.current = new Set(all.map((m) => m.id));
     if (had && all.slice(all.findLastIndex((m) => had.has(m.id)) + 1).some((m) => m.own)) foot.toFoot();
   }, [data?.messages, data?.queued]);
-  // What was at the top stays where it was on the screen as earlier messages come in above it. Its place is measured in
-  // the list: what offsetTop counts from changes as the loading animation ends.
-  const top = useRef<{ el: HTMLElement; at: number }>(undefined);
-  const placeOf = (el: HTMLElement) => el.offsetTop - el.parentElement!.offsetTop;
+  // What is at the top of the view stays there as earlier messages come in above it, wherever in the list they were missing.
+  // A row's place is measured in the list: what offsetTop counts from changes as the loading animation ends.
+  const places = useRef<{ el: HTMLElement; at: number }[]>([]);
   useLayoutEffect(() => {
-    const was = top.current;
-    if (was?.el.isConnected && box.current) box.current.scrollTop += placeOf(was.el) - was.at;
-    const el = box.current?.querySelector<HTMLElement>("ol > li:not(.chat-earlier)");
-    top.current = el ? { el, at: placeOf(el) } : undefined;
+    const list = box.current?.querySelector<HTMLElement>("ol.chat-messages");
+    if (!box.current || !list) return void (places.current = []);
+    /** How far into the list the view begins, with the rows as they were before this draw. */
+    const into = box.current.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    const here = places.current.filter(({ el }) => el.parentElement === list);
+    const held = here.findLast(({ at }) => at <= into) ?? here[0];
+    if (held) box.current.scrollTop += held.el.offsetTop - list.offsetTop - held.at;
+    places.current = [...list.querySelectorAll<HTMLElement>(":scope > li:not(.chat-earlier)")].map((el) => ({ el, at: el.offsetTop - list.offsetTop }));
   });
   // Every hook is above: what follows leaves early, and may not be so on the next draw.
-  if (status === "ended") return <div className="chat-scroll"><div className="chat-messages"><Notice title={`Chat can't read the agents on ${host.name}`}>{now.message}</Notice></div></div>;
+  if (status === "ended") return <div className="chat-scroll"><div className="chat-messages">{now.reason === "no-conversation" ? <Notice title="This conversation isn't there any more">{`${host.name} no longer has it.`}</Notice> : <Notice title={`Chat can't read the agents on ${host.name}`}>{now.message}</Notice>}</div></div>;
   if (!host.online && !data) return <div className="chat-scroll"><div className="chat-messages"><Notice tone="warning" title={`${host.name} is offline`}>Open Alto on that host to read its agents' conversations here.</Notice></div></div>;
+  if (status === "loading" && now.silent) return <div className="chat-scroll"><div className="chat-messages"><Silent host={host} /></div></div>;
   if (data && data.messages.length > 0 && !data.tree) return <div className="chat-scroll"><div className="chat-messages"><Notice title={`Update Alto's program on ${host.name}`}>It is too old to show its agents' conversations here.</Notice></div></div>;
   if (undrawn) return <div className="chat-scroll"><div className="chat-messages"><Notice tone="problem" title="This conversation couldn't be shown">Reload the page to try again.</Notice></div></div>;
   return (
@@ -220,9 +229,11 @@ export function Watched({ host, now, onProblem, ...elsewhere }: { host: Host; no
         {data && drawing && (
           <drawing.Transcript messages={data.messages} scroller={box.current}>
           <ol className="chat-messages" aria-label={data.title}>
+            {data.incomplete && !data.older && <li><Notice title="This isn't the beginning">{`What was said before is only on ${host.name}.`}</Notice></li>}
             {data.messages.flatMap((m) => [...(data.older ?? []).filter((o) => o.before === m.id).map((o) => <Earlier key={`before ${m.id}`} older={o} root={box} />), <Said key={m.id} message={m} drawing={drawing} />])}
             {data.queued.map((w) => <li key={w.id} className="chat-asked"><p>{w.text}</p>{data.status === "running" && <small>The agent reads it after this turn</small>}</li>)}
             {data.interrupting && <li role="status"><ShimmerText>Stopping</ShimmerText></li>}
+            {data.status === "ended" && !!data.id && <li><Notice title="This conversation has ended">{`Its agent on ${host.name} runs no more, so nothing can be sent to it. Start a new conversation to go on.`}</Notice></li>}
             {!data.messages.length && <li><Notice title="No conversation to show yet">Chat shows the conversations of agents you started from Alto on this host, not ones started in a terminal there.</Notice></li>}
             {status === "offline" && <li><Notice tone="warning" title={`Not connected to ${host.name}`}>This is what Chat read last. The rest comes by itself once the connection is back.</Notice></li>}
           </ol>

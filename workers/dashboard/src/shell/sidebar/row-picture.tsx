@@ -4,10 +4,10 @@
 // and an app are once their row is pointed at, over their icon, and stay while an edge of them shows. A tab's card has its pages and icons from here too (shell/tabs/tab-preview.tsx).
 import { useEffect, useState, type ReactNode } from "react";
 import { fileShown } from "../../files/opening/open-file";
-import { HOME_ID, isStartId, pageIdAt, startId } from "../tabs/tab-ids";
+import { isStartId, startId } from "../tabs/tab-ids";
 import { LivePage, WIDGET_SCALE } from "../../files/browser/file-widgets";
 import { AppIcon } from "../../components/app-icon";
-import { TabPage } from "../tabs/live-tab";
+import { HomePicture, type DrawnAt } from "../tabs/live-tab";
 import { PageStill } from "../tabs/page-pictures";
 import type { AppSummary } from "../../apps/records/model";
 import type { HomeFile } from "../../files/listing/entries";
@@ -42,14 +42,13 @@ const Edged = ({ children }: { children: ReactNode }) => (
 );
 
 /** The shell's page at `at`. `colors`: its icon's (IconPicture). `after`: how long the pointer stays before it is drawn. */
-export function PagePicture({ at, icon, colors, after = 0, on }: { at: string; icon: ReactNode; colors?: string; after?: number; on: boolean }) {
+export function PagePicture({ at, icon, colors, after = 0, on }: { at: "/" | DrawnAt; icon: ReactNode; colors?: string; after?: number; on: boolean }) {
   const been = useBeen(on, after);
-  const id = pageIdAt(at);
   // The one the person is on is as it was when its row was first pointed at.
   const [front] = useState(() => (location.pathname === at && !isStartId(at.slice("/apps/".length)) ? (document.querySelector<HTMLElement>(".shell > main > :not(.app-host)") ?? undefined) : undefined));
   const still = <IconPicture colors={colors}>{icon}</IconPicture>;
   if (!been) return still;
-  return <Edged>{id === HOME_ID ? <TabPage id={id} icon={<span className="[--icon:40px]">{icon}</span>} front={front} still /> : <PageStill at={at} icon={still} front={front} />}</Edged>;
+  return <Edged>{at === "/" ? <HomePicture icon={<span className="[--icon:40px]">{icon}</span>} front={front} /> : <PageStill at={at} icon={still} front={front} />}</Edged>;
 }
 
 /**

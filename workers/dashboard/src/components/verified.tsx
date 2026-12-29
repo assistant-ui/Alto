@@ -2,9 +2,10 @@
 import { publisherLabel, type PublisherOf } from "../lib/publisher";
 import { Icon } from "./icon";
 import { Tooltip } from "./tooltip";
+import { Name } from "./file-name";
 
 export const VerifiedMark = ({ who }: { who: string }) => (
-  <Tooltip trigger={<span role="img" aria-label="Verified" className="flex-none grid text-kit-blue"><Icon name="checkmark-badge-01" size={16} /></span>}>Verified: signed by {who}</Tooltip>
+  <Tooltip trigger={<span role="img" aria-label="Verified" className="flex-none grid text-kit-blue"><Icon name="checkmark-badge-01" size={16} /></span>}>Verified: signed by <Name>{who}</Name></Tooltip>
 );
 
 export function AppBy({ app }: { app: PublisherOf }) {

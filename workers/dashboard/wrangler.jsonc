@@ -28,9 +28,8 @@
   // which needs the cloud's ALTO_DISCORD_CLIENT_ID and its two secrets).
   // Open sign-up is ALTO_MEMBERS_ONLY "0" with ALTO_DISCORD_GATE "1": anyone may sign up, joining the Discord is the way
   // in, and signed out Alto works on the device. "1" and "0" is members only again. "0" is off for both.
-  "vars": { "AUI_ENV": "production", "ALTO_MEMBERS_ONLY": "0", "ALTO_DISCORD_GATE": "1", "ALTO_MOVED_TO": "https://alto-os.com", "ALTO_APPS_MOVED": "1" },
-  // Which version answers: a 404 for a built file says so (worker.ts).
-  "version_metadata": { "binding": "VERSION" },
+  // ALTO_MINI: whose Alto has its apps by themselves at /app/<name>/ (worker.ts miniPage), accounts' ids by spaces, "*" for everyone.
+  "vars": { "AUI_ENV": "production", "ALTO_MEMBERS_ONLY": "0", "ALTO_DISCORD_GATE": "1", "ALTO_MOVED_TO": "https://alto-os.com", "ALTO_APPS_MOVED": "1", "ALTO_MINI": "user_31w07xSNqIuxsgMVHRXsWLrb87m" },
   // CLOUD_APP: /api/cloud/app/*, what apps send through their backend handle.
   "services": [
     { "binding": "CLOUD", "service": "appos-cloud", "entrypoint": "ShellEntry" },

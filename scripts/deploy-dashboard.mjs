@@ -76,7 +76,9 @@ if (mode === "promote") {
   if (token) await Promise.all(CONFIGS.map((config) => promote(config, uploadedVersion(versionFile(config)), { token })));
   else for (const config of CONFIGS) run("wrangler", ["versions", "deploy", `${uploadedVersion(versionFile(config))}@100`, "-y", ...message, "-c", config, "--env="]);
 } else {
-  await checkDidFloors();
+  // An upload puts nothing live, so it goes on meanwhile, and fails with it: what it uploaded is never promoted.
+  const floors = checkDidFloors();
+  if (mode === "deploy") await floors;
   if (cliDir) for (const f of CLI_FILES) copyFileSync(join(cliDir, f), join("workers/dashboard/dist", f));
   else {
     run("pnpm", ["dashboard:build"]);
@@ -98,7 +100,7 @@ if (mode === "promote") {
     mkdirSync(resolve(dirArg), { recursive: true });
     // Wrangler appends. The deploy runner reuses this directory, so only this upload may supply the version to promote.
     for (const config of CONFIGS) rmSync(versionFile(config), { force: true });
-    await Promise.all([kept, wranglerEach(["versions", "upload", ...message, ...tag], (config) => ({ WRANGLER_OUTPUT_FILE_PATH: versionFile(config) }))]);
+    await Promise.all([floors, kept, wranglerEach(["versions", "upload", ...message, ...tag], (config) => ({ WRANGLER_OUTPUT_FILE_PATH: versionFile(config) }))]);
   }
 }
 

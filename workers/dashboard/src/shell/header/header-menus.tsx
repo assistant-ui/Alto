@@ -130,7 +130,7 @@ export function AltoMenu({ anchor, side, sideOffset, align = "end", onClose, hel
               <Avatar label={first.label} image={first.image} text={initials(first.label)} />
             </span>
           }
-          description={first.email ?? first.hostLabel}
+          description={first.email ? <Name>{first.email}</Name> : first.hostLabel}
           // An account on another host has no page here.
           onClick={first.host === CLOUD ? () => void (page.current ?? myHandle()).catch(myHandle).then((handle) => handle && navigate(`/${handle}`)).catch(failed) : () => openSettings("accounts")}
         >

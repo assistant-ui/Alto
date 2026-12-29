@@ -2,6 +2,7 @@
 // for someone signed out, it is the shell's own page. That page shows, too, until it is known who holds the role, the first
 // time Explore is opened on a device (the app is added behind it, for the next time, so nobody waits for a list), and once
 // Explore didn't open, or the person chose the page over a store that didn't.
+import { Name } from "../components/file-name";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { docsLink } from "../../explore/explore";
@@ -51,7 +52,7 @@ export function StoreOpen() {
   if (!store?.app || first || docsLink()) return <Explore />;
   return problem ? (
     <div className={appMessage} role="alert">
-      <h2>{store.name} can&apos;t open</h2>
+      <h2><Name>{store.name}</Name> can&apos;t open</h2>
       <p>{problem}</p>
       <StoreInstead onPress={giveUpStore} />
     </div>

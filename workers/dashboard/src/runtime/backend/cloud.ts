@@ -1,6 +1,7 @@
 import { isGuestApp } from "../../lib/guest";
 import { CloudError } from "../../platform/cloud/request";
 import { guestOf, appProof, appToken, loadAccount } from "../../account/session";
+import { early } from "../../account/early";
 import { noAnswer } from "../../platform/cloud/refusal";
 import { cloudWord, type CloudSide } from "../live-workers/hosts";
 import { deviceId } from "../../account/account-resource";
@@ -34,6 +35,8 @@ export const pathOf = (url: URL) => url.pathname.slice(BASE.length) + url.search
 
 /** `guest`: the app whose call it is, where one about a draft made without an account will do (guest.ts). */
 export async function checkSignedIn(guest?: string) {
+  // The app's token, which goes with every call, is refused to nobody and says so.
+  if (early()) return;
   const acct = await loadAccount();
   if (guest !== undefined && guestOf(acct) && isGuestApp(guest)) return;
   if (acct.status === "unavailable" && acct.unreachable) throw new CloudError("unreachable", "Alto can't reach your account right now.");

@@ -194,7 +194,7 @@ function gatePage(to: string, { signedIn, problem, done }: { signedIn: boolean; 
   const back = sanitizeReturnPath(to);
   const file = fileAt(new URL(back, REDIRECT_ORIGIN).pathname);
   const start = `${DISCORD_START}?${new URLSearchParams({ return: back })}${problem?.other ? "&other" : ""}`;
-  const join = (label: string) => `<a class="primary" id="join" data-deploy-check="refused" data-back="${escape(back)}"${done ? ` data-done="${escape(done)}"` : ""} href="${escape(signedIn ? start : `/api/auth/login?${new URLSearchParams({ return: start })}`)}">${label}</a>`;
+  const join = (label: string) => `<a class="primary" id="join" data-back="${escape(back)}"${done ? ` data-done="${escape(done)}"` : ""} href="${escape(signedIn ? start : `/api/auth/login?${new URLSearchParams({ return: start })}`)}">${label}</a>`;
   const notNow = signedIn ? `<form method="post" action="/api/auth/logout"><button>Not now</button></form>` : `<a href="/">Not now</a>`;
   const why = file
     ? `${file.text} Alto is a developer preview, so ${signedIn ? "using it" : "signing in"} means joining our Discord, to tell us what breaks. Then the file opens.`

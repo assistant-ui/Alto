@@ -32,7 +32,7 @@
 //
 // Each run is a line of logs/runs.jsonl (its phases' times) and a line of logs/runner.log; its whole output is
 // logs/runs/<sha>.log, and a commit's later runs <sha>-2.log and on, so a failed run's stays. A failed
-// deploy's line says "deploy failed", and one that is live unchecked "deploy unchecked": nomOS's error sources read both from the Mac.
+// deploy's line says "deploy failed", and one says "deploy slow" when the last ten took longer than they may (LIMITS): nomOS's error sources read both from the Mac.
 // GET / is the runner's state and last runs, and which of its own files aren't main's (`outdated`); POST /kick deploys main now (even when deployed already, with the pre-push hook's header); GET /main is
 // main's head on GitHub (scripts/deploy.mjs asks it); POST /prepush with a sha is the pre-push hook's.
 import { spawn } from "node:child_process";
@@ -705,7 +705,7 @@ async function deploy(reasons) {
     if (record.confirmedAt) record.confirmedToLive = liveAt - Date.parse(record.confirmedAt);
     const since = push ? ` (push to live ${secs(record.pushToLive)})` : record.confirmedAt ? ` (pre-push; on GitHub to live ${secs(record.confirmedToLive)}, seen by ${record.confirmedBy})` : "";
     log(`deployed ${sha.slice(0, 8)} in ${secs(record.total)}${since}: ${Object.entries(times).map(([k, v]) => `${k} ${secs(v)}`).join(", ")}; ${summarize(record.parts)}`);
-    if (deployed.unsure) log(`deploy unchecked: ${sha.slice(0, 8)} is live, but its check couldn't tell whether alto-os.com works: look at it yourself (${deployed.unsure.join("; ")}) (logs/${out})`);
+    keepTime(record);
   } catch (e) {
     if (current && e?.phase) current.phase = e.phase;
     lap(current?.phase ?? "fail");
@@ -730,6 +730,35 @@ async function deploy(reasons) {
 }
 
 const secs = (ms) => `${(ms / 1000).toFixed(1)}s`;
+
+/**
+ * How long each part of a deploy may take, in seconds: what it takes, with some room. A step added to the deploy costs
+ * every deploy after it, and nobody notices one second. One passed on purpose is raised here, in the change that does it.
+ */
+const LIMITS = {
+  "the build": [5, (run) => run.times.build],
+  "the deploy step": [15, (run) => run.times.deploy],
+  "push to live": [20, (run) => run.pushToLive ?? run.confirmedToLive],
+};
+/**
+ * The median of the last ten deploys, for each of LIMITS, against its limit: one line when it is first passed, and the
+ * same after "over: " once it is kept again. Never one per deploy.
+ */
+function keepTime({ times, pushToLive, confirmedToLive }) {
+  const last = [...(state.lastTimes ?? []), { times, pushToLive, confirmedToLive }].slice(-10);
+  const slow = { ...state.slow };
+  for (const [what, [limit, of]] of Object.entries(LIMITS)) {
+    const took = last.map(of).filter((ms) => ms !== undefined).sort((a, b) => a - b);
+    if (took.length < 10) continue;
+    const median = (took[4] + took[5]) / 2;
+    const late = median > limit * 1000;
+    if (late === !!slow[what]) continue;
+    slow[what] = late;
+    log(`${late ? "" : "over: "}deploy slow: ${what}, the median of the last ten (${secs(median)}, limit ${limit}s: runner.mjs LIMITS)`);
+  }
+  state = { ...state, lastTimes: last, slow };
+  saveState(state);
+}
 
 // ---- GitHub: each deploy as a check run named "Deploy" on its commit, from GitHub having the push (its pushed_at, or
 // a pre-push's confirmation) to live. Posted as a GitHub App (github_app_id and

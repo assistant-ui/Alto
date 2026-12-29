@@ -15,7 +15,7 @@ export function FolderDialog({ folder, parent, onClose, onSave }: { folder?: Fol
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   return (
-    <Dialog className={`${sheetLook} [dialog[open]~&]:backdrop:bg-transparent!`} dismissOnBackdrop onClose={onClose} heading={folder ? `Edit ${folder.name}` : parent ? `New folder in ${parent}` : "New folder"}>
+    <Dialog className={`${sheetLook} [dialog[open]~&]:backdrop:bg-transparent!`} dismissOnBackdrop onClose={onClose} names={[folder?.name, parent]} heading={folder ? `Edit ${folder.name}` : parent ? `New folder in ${parent}` : "New folder"}>
       <form
         className="grid gap-3.5"
         onSubmit={(e) => {

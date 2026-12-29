@@ -30,7 +30,7 @@ const LOOK_MS = 10 * 60_000;
 
 /**
  * Over the page of a draft made without an account (lib/guest.ts): how long it lasts, or why it couldn't be made, each with
- * Sign in, which comes back to it; and the question Save asks of it (files/drafts/drafts.ts saveTab). `shown`: its pane is in front.
+ * Sign in, which comes back to it; and the question Save asks of it (files/drafts/drafts.ts saveTab). `shown`: its pane is in front, for what floats over its page.
  */
 export function GuestDraft({ id, app, liveFile, shown }: { id: string; app: InstalledApp; liveFile: LiveFile; shown: boolean }) {
   const guest = guestOf(useAccount());
@@ -82,8 +82,8 @@ export function GuestDraft({ id, app, liveFile, shown }: { id: string; app: Inst
   const words = refused ? (draft ? refused.message : `Not saved yet. ${refused.message}`) : gone ? "This draft was deleted. What you see is only in this page." : (liveFile.guest && guest && !closed) ? `Draft. ${DRAFT_LASTS}` : undefined;
   return (
     <>
-      {/* Before the page, which stands before this in the pane. */}
-      {!words && liveFile.guest && guest && shown && (
+      {/* Before the page, which stands before this in the pane. In the layout whichever tab is in front, or the page would change its size with each switch. */}
+      {!words && liveFile.guest && guest && (
         <DraftBar className="-order-1" action="Sign in to keep it" onPress={keep} data-guest-draft="closed">
           This draft isn&apos;t kept
         </DraftBar>
@@ -104,7 +104,7 @@ export function GuestDraft({ id, app, liveFile, shown }: { id: string; app: Inst
           )}
         </div>
       )}
-      {asked && <ConfirmDialog title={`Sign in to keep ${liveFileTitle(liveFile, app)}`} text={DRAFT_GONE} action="Sign in" harmless onClose={() => setAsked(false)} onConfirm={keep} />}
+      {asked && <ConfirmDialog names={[liveFileTitle(liveFile, app)]} title={`Sign in to keep ${liveFileTitle(liveFile, app)}`} text={DRAFT_GONE} action="Sign in" harmless onClose={() => setAsked(false)} onConfirm={keep} />}
     </>
   );
 }

@@ -1,6 +1,6 @@
 import { Component, StrictMode, Suspense, lazy, use, useLayoutEffect, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { BrowserRouter, Navigate, Route, Routes, useParams } from "react-router";
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from "react-router";
 import { Layout } from "./layout";
 import { AppRoute } from "./pages/app-view";
 import { Dashboard } from "./pages/dashboard";
@@ -12,6 +12,8 @@ import { watchInputMode } from "./platform/browser/input-mode";
 import { watchTranslation } from "./platform/browser/translated";
 import { startHosts } from "./runtime/live-workers/saved-hosts";
 import { warmSandbox } from "./runtime/sandbox/origin";
+import { warmLast } from "./lib/last-opened";
+import { splitAddress } from "./shell/tabs/navigation/addresses";
 import { tryFiles } from "./lib/try-list";
 import { resumeRemovals } from "./lib/remove-app";
 import { db, storageBlocked } from "./lib/db";
@@ -44,6 +46,7 @@ import { dbcrReturn } from "./lib/dbcr";
 import "./tailwind.css";
 import { appMessage } from "./components/looks";
 import { STORE_PATH } from "./shell/tabs/tab-ids";
+import { ownPage } from "./mini/apps";
 
 // The dev server's shell says so in the browser's tab.
 if (import.meta.env.DEV) document.title += " dev";
@@ -54,6 +57,17 @@ function DbcrCallback() {
   const search = window.location.search;
   if (!dbcrTargets.has(search)) dbcrTargets.set(search, dbcrReturn(search));
   return <Navigate to={dbcrTargets.get(search)!} replace />;
+}
+
+/** /app/<name>/, come to from inside this page. Loaded at that address and still this page, it isn't there for them. */
+const cameTo = location.pathname;
+function OwnPage() {
+  const { pathname } = useLocation();
+  const there = pathname !== cameTo;
+  useLayoutEffect(() => {
+    if (there) location.reload();
+  }, [there]);
+  return there ? null : <Navigate to="/" replace />;
 }
 
 const PathOpen = lazy(() => import("./pages/path-open").then((m) => ({ default: m.PathOpen })));
@@ -212,7 +226,8 @@ function stop(error: unknown): void {
   );
 }
 
-start();
+// Not in the page of an app by itself (mini/main.tsx): what that loads later may share a file with this one.
+if (!ownPage()) start();
 
 function start() {
   // Back from a sign-in, the #fragment the redirect dropped (a link's key, #k=…) comes back before any page reads it.
@@ -229,6 +244,7 @@ function start() {
   watchTranslation();
   startPwa();
   warmSandbox();
+  warmLast(/^\/chat(?:\/|$)/.test(location.pathname) ? "/chat" : splitAddress(location.pathname).address);
   resumeRemovals();
   void keepDecisions();
   tellUnsaved();
@@ -268,6 +284,8 @@ function start() {
               <Route path="admin/passkey" element={<AdminPasskey />} />
               {/* Where a custom connection's server sends its sign-in window back (src/account/connections/connections-account.ts): no shell around it. */}
               <Route path="settings/connections" element={<ConnectionSignIn />} />
+              {/* An app by itself has a page of its own (src/mini/main.tsx): a way back that leads there from here loads it. */}
+              <Route path="app/*" element={<OwnPage />} />
               {/* Where a host's DBCR sends the tab back after an app's sign-in (src/lib/dbcr.ts). */}
               <Route path="dbcr/callback" element={<DbcrCallback />} />
               <Route element={<Layout />}>

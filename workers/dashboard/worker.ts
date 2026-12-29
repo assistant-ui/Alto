@@ -28,6 +28,7 @@ import { isStoreMember, isStorePath, isTeam, normalize, STORE_PAGE } from "./sto
 import { EXPLORE, isLandingFile, isLandingPage, isProgramFile, membersOnly, refusal } from "./members-only";
 import { movedDoc, pageAt, wordsAt } from "./explore/pages";
 import { ALTO_VIDEO } from "./src/name";
+import { miniAt, miniRoot, type MiniApp } from "./src/mini/apps";
 import { SHELL_PAGES, isGuestPage, isNowhere } from "./src/shell/shell-paths";
 import { parseMintPath } from "../cloud/apps/publishing/mint-core";
 import { NEW_HOST, newDid, OLD_HOST, oldDocument, servedOnNew } from "./app-moves";
@@ -63,8 +64,6 @@ import { HASHED_FILE } from "./built-files";
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
-  /** Which uploaded version of the Worker this is. */
-  VERSION?: { id: string };
   CLOUD?: DbatCloud & DiscordCloud & GuestCloud & {
     fetch(request: Request): Promise<Response>;
     /** The record of sign-in renewals (workers/cloud/integrations/renewals.ts, through ShellEntry): see workers/dashboard/renewal.ts. */
@@ -95,6 +94,8 @@ interface Env {
   STORE_EXTRA_MEMBERS?: string;
   /** "1": only App Store members load the shell or use the signed-in cloud routes (workers/dashboard/members-only.ts). */
   ALTO_MEMBERS_ONLY?: string;
+  /** Who may open Alto's apps by themselves, at /app/<name>/ (miniPage): accounts' ids, by spaces, "*" for everyone. Unset: nobody. */
+  ALTO_MINI?: string;
   /** "1": Alto's Discord gate, using Alto signed in takes being in Alto's Discord (discord-gate.ts, workers/cloud/integrations/discord.ts). */
   ALTO_DISCORD_GATE?: string;
   /** Dynamic client registrations and device authorizations (POST /oauth/register, /oauth/device_authorization), one count per client IP (an IPv6 /64) per minute, before the cloud. */
@@ -662,6 +663,44 @@ async function ownDocumentId(env: Env, app: string, base: string): Promise<strin
   if (!res.ok || (res.headers.get("Content-Type") ?? "").startsWith("text/html")) return undefined;
   const id = ((await res.json().catch(() => null)) as { id?: unknown } | null)?.id;
   return typeof id === "string" ? id : null;
+}
+
+/** The page of an app by itself (src/mini/main.tsx), as the build has it, kept per isolate as the shell's is. */
+const miniPages = new Map<string, CachedAsset>();
+async function loadMiniPage(env: Env, app: MiniApp, url: string): Promise<CachedAsset | undefined> {
+  const kept = miniPages.get(app.path);
+  if (kept) return kept;
+  const r = await env.ASSETS.fetch(new Request(new URL(miniRoot(app), url)));
+  const body = await r.arrayBuffer();
+  const html = new TextDecoder().decode(body);
+  // The assets answer a page they don't have with the shell's.
+  if (!r.ok || !html.includes(`href="${miniRoot(app)}manifest.webmanifest"`)) return undefined;
+  const link = extractShellLinks(html);
+  const page = { body, contentType: "text/html; charset=utf-8", etag: r.headers.get("ETag") ?? undefined, headers: link ? { Link: link } : undefined };
+  miniPages.set(app.path, page);
+  return page;
+}
+
+/**
+ * A page load at /app/<name>/ or under it: that app's own page, for whom ALTO_MINI names, past the gates every page has.
+ * Anyone else goes to Alto, and someone signed out signs in first. The page itself holds nothing of anybody's.
+ */
+async function miniPage(request: Request, env: Env, ctx: Ctx, app: MiniApp): Promise<Response> {
+  const url = new URL(request.url);
+  // The manifest's scope ends in the slash.
+  if (url.pathname === miniRoot(app).slice(0, -1)) return new Response(null, { status: 301, headers: { Location: `${miniRoot(app)}${url.search}` } });
+  const to = (path: string) => new Response(null, { status: 302, headers: { Location: path, "Cache-Control": "no-store" } });
+  const on = (env.ALTO_MINI ?? "").split(/\s+/).filter(Boolean);
+  if (!on.length || !signInReady(env)) return to("/");
+  const { session, setCookies, unread: unknown, refusal: no } = await gatedSession(request, env, ctx);
+  if (unknown) return withCookies(unread(), setCookies);
+  if (no) return withCookies(no, setCookies);
+  if (!session) return withCookies(to(`/api/auth/login?${new URLSearchParams({ return: url.pathname + url.search })}`), setCookies);
+  if (!on.includes("*") && !on.includes(session.user.id)) return withCookies(to("/"), setCookies);
+  const page = await loadMiniPage(env, app, request.url);
+  if (!page) return withCookies(to("/"), setCookies);
+  const broker = env.CLOUD ? await syncBrokerCookie(request, dbatSession(session), env.CLOUD, extraMembers(env)) : [];
+  return withCookies(cachedResponse(page, request), [...setCookies, ...broker, passedCookie(true)]);
 }
 
 const NOT_FOUND = () => new Response("Not found\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
@@ -1447,11 +1486,11 @@ async function keptFile(request: Request, env: Env, pathname: string): Promise<R
     console.warn("built file: the bucket didn't answer:", e instanceof Error ? e.message : String(e));
     return "unread" as const;
   });
-  if (file === "unread") return new Response("Try again in a moment\n", { status: 503, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", ...(env.VERSION && { "Alto-Version": env.VERSION.id }) } });
+  if (file === "unread") return new Response("Try again in a moment\n", { status: 503, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
   if (!file) return undefined;
   if (request.method === "HEAD") void file.body.cancel();
   return new Response(request.method === "HEAD" ? null : (file.body as BodyInit), {
-    headers: { "Content-Type": file.httpMetadata?.contentType ?? "application/octet-stream", ETag: file.httpEtag, ...(env.VERSION && { "Alto-Version": env.VERSION.id }) },
+    headers: { "Content-Type": file.httpMetadata?.contentType ?? "application/octet-stream", ETag: file.httpEtag },
   });
 }
 
@@ -1639,6 +1678,8 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
   } else if (pathname === "/robots.txt") {
     // Home itself and the icons, for the preview a site makes of a link to Alto (index.html og:image).
     res = new Response("User-agent: *\nAllow: /$\nAllow: /icons/\nAllow: /explore\nAllow: /docs\nAllow: /mac\nAllow: /whats-new\nAllow: /llms.txt\nAllow: /privacy\nAllow: /terms\nDisallow: /\n", { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+  } else if (miniAt(pathname) && isPageLoad(request) && !isWrite(request)) {
+    res = await miniPage(request, env, ctx, miniAt(pathname)!);
   } else {
     res = await shellFile(request, env, ctx);
     // A top-level file this deploy doesn't have (/sitemap.xml, /AGENTS.md, /favicon.ico) is a 404, never the shell's page.
@@ -1651,11 +1692,9 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
       res = NOT_FOUND();
     }
     // A chunk this deploy doesn't have, which the assets' page fallback answers with the page's HTML: a 404, never
-    // kept, so no browser stores the page as the chunk. It says which version answered: the deploy's check
-    // (scripts/verify-live.mjs) tells a file missing from its version from a machine still running another.
-    // First from the bucket every deploy's files are in: a version newer or older than this one has it.
+    // kept, so no browser stores the page as the chunk. First from the bucket every deploy's files are in: a version newer or older than this one has it.
     if (isHashed(pathname) && (res.headers.get("Content-Type") ?? "").startsWith("text/html")) {
-      res = (res.ok && (await keptFile(request, env, pathname))) || new Response("Not found\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", ...(env.VERSION && { "Alto-Version": env.VERSION.id }) } });
+      res = (res.ok && (await keptFile(request, env, pathname))) || new Response("Not found\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
     }
   }
   const out = new Response(res.body, res);
@@ -1683,7 +1722,7 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
       const linkHeader = (cachedShell ?? (await loadShellHtml(env, request.url)))?.linkHeader;
       if (linkHeader) h.set("Link", linkHeader);
     }
-  } else if (pathname === "/sw.js" || pathname === "/manifest.webmanifest") {
+  } else if (pathname === "/sw.js" || pathname.endsWith("/manifest.webmanifest")) {
     // The PWA's service worker and manifest: always checked for updates.
     h.set("Cache-Control", "no-cache");
   } else if (isStorePath(pathname)) {

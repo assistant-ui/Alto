@@ -87,6 +87,7 @@ import { pin } from "../agents/sessions/file-agents";
 import { iconTile, monogramTile, switchToggle, agentsError, agentsEmpty, homeLook, agentsHint, pageGrows } from "../components/looks";
 import { useCloudSignIn } from "../account/identity/host-accounts";
 import { ownCloudTree } from "../files/listing/own-cloud";
+import { Name, Marked } from "../components/file-name";
 
 const agentsOpenLook = "agents-open flex flex-wrap gap-2 items-center mt-3 [&_:is(input,_select)]:min-w-0 [&_:is(input,_select)]:[flex:1_1_160px] [&_:is(input,_select)]:py-1.5 [&_:is(input,_select)]:px-2.5 [&_:is(input,_select)]:border [&_:is(input,_select)]:border-input-line [&_:is(input,_select)]:rounded-sm [&_:is(input,_select)]:bg-transparent [&_:is(input,_select)]:text-inherit [&_:is(input,_select)]:[font-family:inherit] [&_:is(input,_select)]:text-[length:inherit] [&_:is(input,_select)]:[font-weight:inherit] [&_:is(input,_select)]:[font-style:inherit] [&_:is(input,_select)]:leading-[inherit]";
 
@@ -339,7 +340,7 @@ function DesktopAgents({ host }: { host: string | undefined }) {
   const tab = (name: string, online: boolean) => (
     <span className="inline-flex items-center gap-2">
       <span className={online ? `${agentsDot} on [&.agents-dot]:bg-[#22a06b]` : agentsDot} aria-label={online ? "Online" : "Offline"} />
-      {name}
+      <Name>{name}</Name>
     </span>
   );
   return (
@@ -469,7 +470,7 @@ function HostList() {
               <li key={h.id}>
                 <Link className={agentsRow} to={`/agents/hosts/${h.id}`}>
                   <span className={h.online ? `${agentsDot} on [&.agents-dot]:bg-[#22a06b]` : agentsDot} aria-label={h.online ? "Online" : "Offline"} />
-                  <span className={agentsRowName}>{h.name}</span>
+                  <span className={agentsRowName}><Name>{h.name}</Name></span>
                   <span className={agentsRowMeta}>
                     {h.online ? "Online" : h.lastSeen ? `Offline since ${when(h.lastSeen)}` : "Offline"}
                     {running ? ` · ${running} running` : ""}
@@ -498,7 +499,7 @@ function LooseSessions({ loose, unread: looseUnread }: { loose: Awaited<ReturnTy
           return (
             <li key={v.id}>
               <Link className={agentsRow} to={`/agents/${v.id}`}>
-                <span className={agentsRowName}>{v.name}</span>
+                <span className={agentsRowName}><Name>{v.name}</Name></span>
                 <span className={agentsRowMeta}>
                   {v.unread ? UNREAD : connected === 0 ? "No agents connected" : `${connected} ${connected === 1 ? "agent" : "agents"} connected`} · started {when(v.at)}
                   {v.pair && ` · goes with one on ${v.pair.host}`}
@@ -546,7 +547,7 @@ function HostPage({ id }: { id: string }) {
       <AgentsHead>
         {/* An agent session's page: calm blocks with hairlines, as Settings has them. */}
         <div className={agentsTitle}>
-          <h1>{h.name}</h1>
+          <h1><Name>{h.name}</Name></h1>
           <button
             className={`${ghostButton} agents-item-action flex-none can-hover:[.agents-item_&]:opacity-0 can-hover:[.agents-item:is(:hover,_:focus-within)_&]:opacity-100 max-md:ml-auto`}
             onClick={() => {
@@ -564,7 +565,7 @@ function HostPage({ id }: { id: string }) {
         </p>
       </AgentsHead>
       {error && <p className={agentsError} role="alert">{error}</p>}
-      {h.online ? <StartOnHost host={h} /> : <p className={agentsEmpty}>Open {appsOn(h)} on {h.name} to start an agent here.</p>}
+      {h.online ? <StartOnHost host={h} /> : <p className={agentsEmpty}>Open {appsOn(h)} on <Name>{h.name}</Name> to start an agent here.</p>}
       <h2 className={agentsSection}>Sessions</h2>
       {sessions && here.length === 0 && <p className={agentsEmpty}>None running.</p>}
       {here.length > 0 && (
@@ -572,7 +573,7 @@ function HostPage({ id }: { id: string }) {
           {here.map(({ hs, v, unread }) => (
             <li key={hs.id}>
               <Link className={agentsRow} to={`/agents/${hs.id}`}>
-                <span className={agentsRowName}>{v?.name ?? UNNAMED}</span>
+                <span className={agentsRowName}>{v ? <Name>{v.name}</Name> : UNNAMED}</span>
                 <span className={agentsRowMeta}>
                   {`${PROVIDER_NAMES[hs.provider] ?? hs.provider}: ${stateOn(h, hs)}`} · started {when(v?.at ?? hs.at)}
                   {unread ? ` · ${UNREAD}` : ""}
@@ -781,7 +782,7 @@ function StartOnHost({ host }: { host: AgentbaseHostView }) {
           {unconfirmed && (
             <>
               <button type="button" disabled={busy || !prompt.trim()} className={linkButton} onClick={() => void start(true)}>
-                Ask on {host.name} instead
+                Ask on <Name>{host.name}</Name> instead
               </button>
               , or{" "}
               <button type="button" disabled={busy} className={linkButton} onClick={setUpAnew}>
@@ -1005,7 +1006,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
           <label className="agents-setting flex items-center justify-between gap-3 mt-2 mx-0 mb-0 pt-2.5 px-0 pb-0 border-t border-t-line text-body cursor-pointer">
             <span>
               Agents can open files
-              <span className="agents-setting-hint block text-muted-foreground text-ui">Any of yours, read-only unless they ask for more, never beyond your own access.{s.files.some((f) => f.lists) && ` Also those ${s.files.find((f) => f.lists)!.name} lists, without asking you.`}</span>
+              <span className="agents-setting-hint block text-muted-foreground text-ui">Any of yours, read-only unless they ask for more, never beyond your own access.<Marked names={[s.files.find((f) => f.lists)?.name]}>{s.files.some((f) => f.lists) && ` Also those ${s.files.find((f) => f.lists)!.name} lists, without asking you.`}</Marked></span>
             </span>
             <input type="checkbox" role="switch" className={switchToggle} checked={s.agentsOpen} onChange={(e) => act(() => setAgentsOpen(where, id, e.target.checked))} />
           </label>
@@ -1032,7 +1033,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
                         {c.file}.{c.tool}
                       </code>
                       <span className={agentsItemMeta}>
-                        {when(c.at)} · {c.by.name} · {c.ms} ms
+                        {when(c.at)} · <Name>{c.by.name}</Name> · {c.ms} ms
                       </span>
                     </div>
                     <pre translate="no" className="agents-log-detail mt-0 mr-0 mb-2 ml-4 py-1 px-2 rounded-sm bg-muted text-caption whitespace-pre-wrap wrap-anywhere">{c.detail}</pre>
@@ -1070,10 +1071,10 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
           ) : (
             <h1>
               {ended ? (
-                s.name
+                <Name>{s.name}</Name>
               ) : (
                 <button className="agents-name inline-flex items-center gap-2 max-w-full p-0 border-0 [background:none] text-inherit [font-family:inherit] text-[length:inherit] [font-weight:inherit] [font-style:inherit] leading-[inherit] text-start wrap-anywhere cursor-text [&.agents-name]:[&_svg]:flex-none [&_svg]:text-muted-foreground [&_svg]:opacity-0 [&_svg]:[transition:opacity_120ms] [&:is(:hover,_:focus-visible)_svg]:opacity-100" title="Rename" onClick={() => setRenaming(true)}>
-                  {s.name}
+                  <Name>{s.name}</Name>
                   <Icon name="pencil-edit-02" size={14} />
                 </button>
               )}
@@ -1106,7 +1107,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
             <span>
               {`${PROVIDER_NAMES[onHost.session.provider] ?? onHost.session.provider} on `}
               <Link className="agents-host-link text-inherit" to={`/agents/hosts/${onHost.host.id}`}>
-                {onHost.host.name}
+                <Name>{onHost.host.name}</Name>
               </Link>
               {`${onHost.host.online ? "" : " (offline)"}${[onHost.session.model, onHost.session.effort && `${onHost.session.effort} effort`].filter(Boolean).map((x) => `, ${x}`).join("")}: ${stateOn(onHost.host, onHost.session)} · started ${when(s.at)}`}
             </span>
@@ -1194,7 +1195,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
                 <li key={a.id} className={agentsItem}>
                   <div className={agentsItemMain}>
                     <span className={a.connected ? `${agentsDot} on [&.agents-dot]:bg-[#22a06b]` : agentsDot} aria-label={a.connected ? "Connected" : "Not connected"} />
-                    <span className={agentsItemName}>{a.login?.agent ?? a.name}</span>
+                    <span className={agentsItemName}><Name>{a.login?.agent ?? a.name}</Name></span>
                     <span className={agentsItemMeta}>
                       {a.login ? `${loginOf(a.login)} · ` : a.device ? `${a.device} · ` : ""}
                       {a.connected ? "Connected now" : a.used ? `Last seen ${when(a.used)}` : `Allowed ${when(a.at)}`}
@@ -1320,7 +1321,7 @@ function AgentChannel({ s, onChange }: { s: AgentSessionView; onChange: (aliases
           </MenuItem>
           {withEvents.map((f) => (
             <MenuItem key={f.alias} icon={heard?.includes(f.alias) ? "tick-02" : undefined} onClick={() => (setOpen(false), toggle(f.alias))}>
-              {f.name}
+              <Name>{f.name}</Name>
             </MenuItem>
           ))}
         </Menu>
@@ -1416,7 +1417,7 @@ function RefusedOpens({ on, host, files }: { on: { id: string; host: string }; h
     <div className={agentsError} role="alert">
       {refused.map((s) => (
         <p key={s.command} className="m-0">
-          {nameRefused(s, host.name)} The agent can use the file, but hears of it without its name.{" "}
+          <Marked names={[host.name]}>{nameRefused(s, host.name)}</Marked> The agent can use the file, but hears of it without its name.{" "}
           {s.answer?.state === "refused" && s.answer.why.code === "unlisted" && `First add this browser there: Transcript shows its code. `}
           <button
             type="button"
@@ -1660,14 +1661,14 @@ function OpenFile({ where, logins, onOpen, onCancel, session, other, shut }: { w
       <button type="button" className={ghostButton} onClick={onCancel}>
         Cancel
       </button>
-      {chosen && !beside && <p className={`${agentsHint} basis-full`}>Reading which files belong with {name}…</p>}
-      {beside === "unread" && <p className={`${agentsHint} basis-full`}>{name} didn't say which files belong with it. You can open them later.</p>}
+      {chosen && !beside && <p className={`${agentsHint} basis-full`}>Reading which files belong with <Name>{name}</Name>…</p>}
+      {beside === "unread" && <p className={`${agentsHint} basis-full`}><Name>{name}</Name> didn't say which files belong with it. You can open them later.</p>}
       {beside && beside !== "unread" && ticks.offered && (
         <div className="basis-full">
-          <p className="m-0 text-ui">{name} lists these files. The agent gets the ones you tick.</p>
+          <p className="m-0 text-ui"><Name>{name}</Name> lists these files. The agent gets the ones you tick.</p>
           <BesideTicks read={beside} where={where} {...ticks} />
           {ticks.tooMany && <p className={agentsError}>A session holds {MAX_FILES} files and connections: untick some.</p>}
-          <p className={agentsHint}>Closing {name} closes what you open with it.{!where && session.agentsOpen && " Agents in this session stop opening files by themselves."}</p>
+          <p className={agentsHint}>Closing <Name>{name}</Name> closes what you open with it.{!where && session.agentsOpen && " Agents in this session stop opening files by themselves."}</p>
         </div>
       )}
       {where && (
@@ -1727,7 +1728,7 @@ function NotOpenBeside({ where, f, session, other, onOpen }: { where: Where; f: 
   return (
     <div className="ml-7 mb-2 text-ui">
       <span>
-        {n === 1 ? "1 file" : `${n} files`} {f.name} lists {n === 1 ? "isn't" : "aren't"} open here.
+        {n === 1 ? "1 file" : `${n} files`} <Name>{f.name}</Name> lists {n === 1 ? "isn't" : "aren't"} open here.
       </span>{" "}
       <button type="button" className={ghostButton} aria-expanded={shown} onClick={() => setSeen(shown ? undefined : now)}>
         {shown ? "Hide" : "Show"}
@@ -1788,7 +1789,7 @@ function OpenRow({ session, f, app, ended, everywhere, conns, onRenewed, onClose
         </button>
         <span className="agents-item-icon [--icon:24px] flex flex-none">{f.kind ? <span className={`${iconTile} ${monogramTile} agents-conn-icon [--hue:220]`}>{[...f.name][0]?.toUpperCase() ?? "?"}</span> : <AppIcon name={name} icon={app?.icon} appKey={app?.key ?? f.app} />}</span>
         <span className={agentsItemName} title={f.kind ? f.url : `${f.alias} · ${f.app}`}>
-          {f.name}
+          <Name>{f.name}</Name>
         </span>
         <span className="agents-chip flex-none py-px px-1.5 rounded-full bg-muted text-muted-foreground text-[length:11px] leading-[16px]">{f.kind ? "Connection" : ROLE[f.role]}</span>
         {signedOut ? (
@@ -1797,7 +1798,7 @@ function OpenRow({ session, f, app, ended, everywhere, conns, onRenewed, onClose
           </span>
         ) : (
           <span className={agentsItemMeta}>
-            {f.kind ? hostOf(f.url ?? "") : from ?? `opened by ${f.by ?? "you"}`}{place && !signedOut ? ` · ${place}` : ""} · {on === f.tools.length ? `${on} tools` : `${on} of ${f.tools.length} tools`}
+            {f.kind ? hostOf(f.url ?? "") : from ?? <>opened by {f.by ? <Name>{f.by}</Name> : "you"}</>}{place && !signedOut ? ` · ${place}` : ""} · {on === f.tools.length ? `${on} tools` : `${on} of ${f.tools.length} tools`}
           </span>
         )}
         {!ended && (
@@ -1818,7 +1819,7 @@ function OpenRow({ session, f, app, ended, everywhere, conns, onRenewed, onClose
           </p>
           {known && (
             <p className={agentsEmpty}>
-              {f.name} knows this session by an id that ends in <code>{known.slice(-6)}</code>.
+              <Name>{f.name}</Name> knows this session by an id that ends in <code>{known.slice(-6)}</code>.
             </p>
           )}
           {conn?.auth === "oauth" && !signedOut && (
@@ -1830,7 +1831,7 @@ function OpenRow({ session, f, app, ended, everywhere, conns, onRenewed, onClose
           {everywhere && (
             <p className={agentsEmpty}>
               Applies to this connection in every session.
-              {twins.length > 0 && ` Not to ${twins.map((c) => `"${c.label}"`).join(", ")}, which ${twins.length === 1 ? "goes" : "go"} to the same address.`}
+              <Marked names={[...twins.map((c) => c.label)]}>{twins.length > 0 && ` Not to ${twins.map((c) => `"${c.label}"`).join(", ")}, which ${twins.length === 1 ? "goes" : "go"} to the same address.`}</Marked>
             </p>
           )}
           <label>

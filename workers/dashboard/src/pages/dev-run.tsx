@@ -9,6 +9,7 @@ import { launch } from "../runtime/sandbox/sandbox";
 import { failed, say } from "../lib/say";
 import { ghostButton } from "../components/button";
 import { appMessage, appStage, appFrame } from "../components/looks";
+import { Name } from "../components/file-name";
 
 const devRun = "dev-run fills relative flex-1 min-w-0 min-h-0 flex flex-col";
 
@@ -55,7 +56,7 @@ function Repository() {
     <div className="flex flex-wrap justify-center gap-2 mt-3" role="group" aria-label="The repository's apps">
       {apps.map((app) => (
         <button key={app.dir} type="button" className={ghostButton} onClick={() => run(app)}>
-          {app.name}
+          <Name>{app.name}</Name>
         </button>
       ))}
     </div>
@@ -104,7 +105,7 @@ function DevBar({ state }: { state: DevRunState }) {
     <div className="dev-run-bar flex flex-none items-center gap-1.5 h-[33px] py-0 pr-1.5 pl-3 border-b border-b-border text-muted-foreground text-ui" role="status">
       <Icon name="computer" size={14} />
       <span className="dev-run-kind text-foreground font-normal">Dev</span>
-      <span className="dev-run-name text-foreground font-normal">{state.app!.name}</span>
+      <span className="dev-run-name text-foreground font-normal"><Name>{state.app!.name}</Name></span>
       <span className={`dev-run-said flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap ${state.problem ? " problem text-danger" : ""}`} title={state.problem ?? said}>
         {state.problem ? `${state.problem} The last good build runs.` : said}
       </span>
@@ -158,7 +159,7 @@ function DevFrame({ state }: { state: DevRunState }) {
     <div className={appStage}>
       {problem && (
         <div className={appMessage} role="alert">
-          <h2>{app.name} can&apos;t open</h2>
+          <h2><Name>{app.name}</Name> can&apos;t open</h2>
           <p>{problem}</p>
         </div>
       )}

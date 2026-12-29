@@ -80,6 +80,8 @@ export interface AltodOptions {
   /** Says it's on the owner's own network (alto_local_network): its apps' frames get the local network. */
   localNetwork?: boolean;
   limits?: Partial<BoxLimits>;
+  /** `altod start` runs an empty box after taking the folder lock, before the store runs migrations. */
+  checkBoxes?: (limits: BoxLimits) => Promise<void>;
   /** The most each file's own SQLite may hold: the cloud's 256 MB unless given. */
   storageBytes?: number;
   /** How long a file's box stays up with no requests. */
@@ -191,6 +193,7 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
   checkPlace(path, noOwner);
   const hold = holdFolder(dataDir);
   startup.defer(() => hold.close());
+  if (options.checkBoxes) await options.checkBoxes(limits);
   const onLog = options.onLog ?? ((file: string, line: string) => log(`${file}: ${line}`));
   const store = openStore(path, noOwner, true, onLog);
   startup.defer(() => store.close());

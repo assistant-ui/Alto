@@ -6,6 +6,7 @@ import { dropLiveWorkersCache } from "../../runtime/live-workers/cache";
 import { ghostButton } from "../../components/button";
 import { TakeOverDialog, useHandOverAsks } from "./hand-over-dialogs";
 import type { HandOverAsk } from "./hand-over";
+import { Name, Handle } from "../../components/file-name";
 
 const invitedError = "error text-danger mt-3 mx-0 mb-0 basis-full [.home-invited_&]:mt-0 [.home-invited_&]:mx-3 [.home-invited_&]:mb-2 [.home-invited_&]:text-ui";
 
@@ -106,9 +107,9 @@ export function Invited({ account, onAccept }: { account: string; onAccept: () =
             <li key={a.id} className="file-row flex items-center gap-x-3 gap-y-1 py-1 rounded-sm hover:bg-subtle flex-wrap [-webkit-touch-callout:none] select-none" data-hand-over={a.file}>
               <span className="file-row-open cursor-default focus-visible:[box-shadow:0_0_0_2px_var(--muted)]">
                 <span className="file-row-text min-w-0 grid">
-                  <span className="file-row-title overflow-hidden text-ellipsis whitespace-nowrap text-ui font-normal">{title}</span>
+                  <span className="file-row-title overflow-hidden text-ellipsis whitespace-nowrap text-ui font-normal">{a.title ? <Name>{title}</Name> : title}</span>
                   <span className="file-row-meta overflow-hidden text-ellipsis whitespace-nowrap text-caption text-muted-foreground">
-                    {a.byHandle ? `@${a.byHandle}` : "Someone"} wants to hand this file over to you
+                    {a.byHandle ? <Handle of={a.byHandle} /> : "Someone"} wants to hand this file over to you
                   </span>
                 </span>
               </span>
@@ -128,9 +129,9 @@ export function Invited({ account, onAccept }: { account: string; onAccept: () =
             <li key={key} className="file-row flex items-center gap-x-3 gap-y-1 py-1 rounded-sm hover:bg-subtle flex-wrap [-webkit-touch-callout:none] select-none" data-invite={key}>
               <span className="file-row-open cursor-default focus-visible:[box-shadow:0_0_0_2px_var(--muted)] [&_.icon-tile]:rounded-[24%] [&_.icon-tile.monogram]:text-body">
                 <span className="file-row-text min-w-0 grid">
-                  <span className="file-row-title overflow-hidden text-ellipsis whitespace-nowrap text-ui font-normal">{title}</span>
+                  <span className="file-row-title overflow-hidden text-ellipsis whitespace-nowrap text-ui font-normal">{i.title ? <Name>{title}</Name> : title}</span>
                   <span className="file-row-meta overflow-hidden text-ellipsis whitespace-nowrap text-caption text-muted-foreground">
-                    {i.byHandle ? `@${i.byHandle}` : "Someone"} invited you as {AS[i.role]}
+                    {i.byHandle ? <Handle of={i.byHandle} /> : "Someone"} invited you as {AS[i.role]}
                   </span>
                 </span>
               </span>

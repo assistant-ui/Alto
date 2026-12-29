@@ -10,11 +10,11 @@ import { asQueued, isDevBuild, sourceLabel, type AppSummary, type InstalledApp, 
 import { getApp, listApps, onAppsChanged, updateApp } from "../apps/records/store";
 import { launch, type AccessProblem, type OpenTiming } from "../runtime/sandbox/sandbox";
 import { openSettings } from "../shell/settings/open";
-import { primeSalt, runsOn } from "../lib/origins";
+import { runsOn } from "../lib/origins";
 import { focusFrame, opening } from "../runtime/sandbox/frame-focus";
 import { LINGER_MS, leaveFrame } from "../runtime/sandbox/leave-frame";
-import { APPS, LIVE_FILES, META, transaction } from "../lib/db";
 import { followEntry } from "../files/browser/drive-entry";
+import { grantsToOpen, markOpened, readPaneRecord } from "../files/opening/pane-record";
 import { signIn } from "../account/sign-in/sign-in";
 import { isIos } from "../lib/pwa";
 import { linkedPage } from "../shell/shell-paths";
@@ -59,7 +59,7 @@ import { STORE_WAIT_MS, giveUpStore, storeRole } from "../lib/store-role";
 import { opened, openingPath, ready, useOpenings } from "../lib/opening";
 import { going, refused, shown as tellShown } from "../platform/telemetry/timing-watch";
 import { PageSkeleton } from "../components/skeleton-reveal";
-import { allLiveFiles, filesOfOthers, getLiveFile, listLiveFiles, onLiveFilesChanged, shownHere, updateLiveFile, type LiveFile } from "../files/livefile/records";
+import { allLiveFiles, filesOfOthers, getLiveFile, listLiveFiles, onLiveFilesChanged, updateLiveFile, type LiveFile } from "../files/livefile/records";
 import { isAppItself, liveFileTitle } from "../files/livefile/names";
 import { removeAppConfirm } from "../files/livefile/remove";
 import { NEW_TAB_ID, STORE_PATH, isBuiltinId, isStartId, startId } from "../shell/tabs/tab-ids";
@@ -91,52 +91,7 @@ import { useCloudSignIn } from "../account/identity/host-accounts";
 import { sandboxOrigin } from "../runtime/sandbox/origin";
 import { launchLinks } from "../files/sharing/open-share";
 import { type Account, loadAccount, useAccount } from "../account/session";
-
-/** Reads a live file, its installed app, permissions and salt in one readonly IndexedDB transaction. */
-async function readPaneRecord(id: string): Promise<{
-  liveFile?: LiveFile;
-  installed?: InstalledApp;
-  grants: Grants;
-}> {
-  const tx = await transaction([LIVE_FILES, APPS, META], "readonly");
-  return new Promise((resolve, reject) => {
-    let liveFile: LiveFile | undefined;
-    let installed: InstalledApp | undefined;
-    let allPerms: Record<string, Grants> | undefined;
-    let storedSalt: unknown;
-    let saltKept: unknown;
-    tx.onerror = () => reject(tx.error);
-    // Aborted without a request's error (the browser's own): it settles too.
-    tx.onabort = () => reject(tx.error ?? new Error("Couldn't read this app's data on this device."));
-    tx.oncomplete = () => {
-      primeSalt(storedSalt, saltKept);
-      const grants = (installed?.bundleId ? allPerms?.[installed.bundleId] : undefined) ?? {};
-      void shownHere(liveFile).then((file) => resolve({ liveFile: file, installed, grants }), reject);
-    };
-    const meta = tx.objectStore(META);
-    const permsReq = meta.get("permissions");
-    permsReq.onsuccess = () => {
-      allPerms = permsReq.result as Record<string, Grants> | undefined;
-    };
-    const saltReq = meta.get("origin-salt");
-    saltReq.onsuccess = () => {
-      storedSalt = saltReq.result;
-    };
-    const keptReq = meta.get("origin-salt-kept");
-    keptReq.onsuccess = () => {
-      saltKept = keptReq.result;
-    };
-    const fileReq = tx.objectStore(LIVE_FILES).get(id);
-    fileReq.onsuccess = () => {
-      liveFile = fileReq.result as LiveFile | undefined;
-      if (!liveFile) return;
-      const appReq = tx.objectStore(APPS).get(liveFile.app);
-      appReq.onsuccess = () => {
-        installed = appReq.result as InstalledApp | undefined;
-      };
-    };
-  });
-}
+import { Name, Marked, type Question } from "../components/file-name";
 
 const LiveWorkerOpen = lazy(() => import("./live-worker-open").then((m) => ({ default: m.LiveWorkerOpen })));
 
@@ -168,15 +123,6 @@ function TabRoute({ id }: { id?: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
   return null;
-}
-
-/** File `id` showed (its tab selected, or beside in the side window): Home's recent files and opening its app come back to it. */
-export function markOpened(id: string) {
-  // Built-in tabs (start pages) are not live files.
-  if (isBuiltinId(id)) return;
-  void getLiveFile(id).then((g) => {
-    if (g) void updateLiveFile(g.id, { openedAt: Date.now() });
-  });
 }
 
 /** What the tab of `shown`, open on `liveFile`, says; `all`: this device's live files. */
@@ -395,7 +341,7 @@ function SideWindow({ id }: { id: string }) {
         <button className={ghostButton} aria-label="Forward" title="Forward" disabled={!steps.forward} onClick={sideForward}>
           →
         </button>
-        <span className="side-bar-name flex-1 min-w-0 py-0 px-1.5 overflow-hidden text-ellipsis whitespace-nowrap text-ui text-muted-foreground">{info?.name ?? "…"}</span>
+        <span className="side-bar-name flex-1 min-w-0 py-0 px-1.5 overflow-hidden text-ellipsis whitespace-nowrap text-ui text-muted-foreground"><Name>{info?.name ?? "…"}</Name></span>
         <button className={ghostButton} title="Open in the main window" onClick={() => navigate(`/apps/${id}`)}>
           Open here
         </button>
@@ -596,16 +542,8 @@ function AppPane({ id, active, side, behind, reopens }: PaneProps) {
         }
         const readyApp = base ? await appForOpen(g.app, base) : undefined;
         if (cancelled) return;
-        let finalGrants = initialGrants;
-        if (readyApp && readyApp.bundleId !== base?.bundleId) {
-          finalGrants = await grantsOf(readyApp.bundleId);
-        }
-        if (readyApp?.permissions?.includes("local-network")) {
-          await requestPermission(readyApp, "local-network");
-          if (cancelled) return;
-          finalGrants = await grantsOf(readyApp.bundleId);
-          if (cancelled) return;
-        }
+        const finalGrants = readyApp ? await grantsToOpen(readyApp, base!, initialGrants) : initialGrants;
+        if (cancelled) return;
         const onNetwork = await fileOnLocalNetwork(g.actor);
         if (cancelled) return;
         setFileNetwork(onNetwork);
@@ -1019,7 +957,7 @@ function AppPane({ id, active, side, behind, reopens }: PaneProps) {
         <NoLongerOpens app={app} detail={error} />
       ) : error ? (
         <div className={appMessage} role="alert">
-          <h2>{app?.name ?? "This app"} can't open</h2>
+          <h2>{app?.name ? <Name>{app.name}</Name> : "This app"} can't open</h2>
           {errorCode === "service-worker-unavailable" && isIos() && window.location.protocol === "https:" ? <OpenInSafari id={id} live={liveFile?.live} /> : <p>{error}</p>}
           {/* Its publisher can't be reached to check it: the person may make the build that is here their own. */}
           {errorCode === "publisher-unavailable" && app && <ForkButton app={app} />}
@@ -1042,7 +980,7 @@ function AppPane({ id, active, side, behind, reopens }: PaneProps) {
         <FileShut problem={liveFile?.guest && access !== "not-member" ? "guest-gone" : access} app={app.name} account={account} onNew={() => void newFile(app).then((made) => (closeTab(id), navigate(`/apps/${made}`)), failed)} onSignIn={() => signIn(launchLinks.get(id) ?? `/apps/${id}`)} onSwitch={() => openSettings("accounts")} />
       ) : loaded && blank && !access ? (
         <div className={appMessage} role="status">
-          <h2>{app?.name}</h2>
+          <h2><Name>{app?.name}</Name></h2>
           <p>This app ran into an error and didn't show anything.</p>
           {blank.error && (
             <p className="font-mono text-xs">
@@ -1074,7 +1012,7 @@ function AppPane({ id, active, side, behind, reopens }: PaneProps) {
       <div ref={slot} style={{ display: "contents" }} />
       {app && empty && !error && (
         <div className={frameNotice} role="status">
-          <span>{app.name} shows nothing yet.</span>
+          <span><Name>{app.name}</Name> shows nothing yet.</span>
           <StoreInstead onPress={instead} />
         </div>
       )}
@@ -1123,7 +1061,7 @@ function UnsavedNotice({ name, why, onClose }: { name: string; why: Unsaved; onC
   return (
     <div className={frameNotice} role="status" data-unsaved={why}>
       <span>
-        Something you {why === "app" ? "did" : "wrote"} in {name} isn't saved yet. {why === "text" ? "Copy it before you close this tab." : "Keep this tab open."}
+        Something you {why === "app" ? "did" : "wrote"} in <Name>{name}</Name> isn't saved yet. {why === "text" ? "Copy it before you close this tab." : "Keep this tab open."}
       </span>
       <CloseNotice onClose={onClose} />
     </div>
@@ -1138,7 +1076,7 @@ function UpdateNotice({ name, waits, onUpdate, onClose }: { name: string; waits:
   return (
     <div className={frameNotice} role="status" data-update-waits={waits}>
       <span>
-        {name} has an update.{isUnsaved(waits) ? " What you did here may not be saved yet." : ""}
+        <Name>{name}</Name> has an update.{isUnsaved(waits) ? " What you did here may not be saved yet." : ""}
       </span>
       <button type="button" className={ghostButton} onClick={onUpdate}>
         Update
@@ -1157,7 +1095,7 @@ function NoLongerOpens({ app, detail }: { app: InstalledApp; detail: string }) {
   const dev = app.id.startsWith("dev-");
   return (
     <div className={appMessage} role="status" data-no-longer-opens>
-      <h2>{app.name} can no longer open</h2>
+      <h2><Name>{app.name}</Name> can no longer open</h2>
       <p>This copy can't be verified anymore, so Alto won't run it. You can remove it from this device.</p>
       {dev && <p>{detail}</p>}
       <RemoveApp app={app} className="danger" />
@@ -1188,11 +1126,11 @@ function Gone({ app, onUpdated }: { app: InstalledApp; onUpdated: () => void }) 
   };
   return (
     <div className={appMessage} role="status" data-gone>
-      <h2>This version of {app.name} is no longer available</h2>
+      <h2>This version of <Name>{app.name}</Name> is no longer available</h2>
       <p>Update it to keep using it. Its data is kept.</p>
       {failed && <p role="alert">{failed}</p>}
       <button disabled={updating} aria-busy={updating} onClick={() => void update()}>
-        {updating ? `Updating ${app.name}…` : "Update"}
+        <Marked names={[app.name]}>{updating ? `Updating ${app.name}…` : "Update"}</Marked>
       </button>
       <RemoveApp app={app} className={ghostButton} />
     </div>
@@ -1202,7 +1140,7 @@ function Gone({ app, onUpdated }: { app: InstalledApp; onUpdated: () => void }) 
 /** Remove, asked first with its files counted (removeAppConfirm), for an app that can't open as it is. */
 function RemoveApp({ app, className }: { app: InstalledApp; className: string }) {
   const [failed, setFailed] = useState<string>();
-  const [asking, setAsking] = useState<{ title: string; text: string; action: string; local: string[] }>();
+  const [asking, setAsking] = useState<Question & { local: string[] }>();
   const ask = () => removeAppConfirm(app).then(setAsking, (e: unknown) => setFailed(shownError(e)));
   const navigate = useNavigate();
   // To Home, as its own Remove: the app is gone from there at once and erased behind it, and back there with why if that
@@ -1216,9 +1154,9 @@ function RemoveApp({ app, className }: { app: InstalledApp; className: string })
     <>
       {failed && <p role="alert">{failed}</p>}
       <button className={className} onClick={() => void ask()}>
-        Remove {app.name}
+        Remove <Name>{app.name}</Name>
       </button>
-      {asking && <ConfirmDialog title={asking.title} text={asking.text} action={asking.action} onClose={() => setAsking(undefined)} onConfirm={remove} />}
+      {asking && <ConfirmDialog title={asking.title} text={asking.text} names={asking.names} action={asking.action} onClose={() => setAsking(undefined)} onConfirm={remove} />}
     </>
   );
 }
@@ -1288,11 +1226,11 @@ function TooOld({ app, actor, detail, floor, onUpdated }: { app: InstalledApp; a
   };
   return (
     <div className={appMessage} role="status" data-too-old>
-      <h2>{title}</h2>
+      <h2><Marked names={[app.name]}>{title}</Marked></h2>
       <p>{floor ? "" : "Alto won't run it. "}Update it to keep using it.</p>
       {failed && <p role="alert">{failed}</p>}
       <button disabled={state !== "update"} aria-busy={state !== "update"} onClick={() => void update()}>
-        {state === "checking" ? "Checking for updates…" : state === "updating" ? `Updating ${app.name}…` : "Update"}
+        <Marked names={[app.name]}>{state === "checking" ? "Checking for updates…" : state === "updating" ? `Updating ${app.name}…` : "Update"}</Marked>
       </button>
       <ForkButton app={app} />
     </div>
@@ -1330,8 +1268,8 @@ function FileShut({ problem, app, account, onSignIn, onSwitch, onNew }: { proble
         : [`This ${app} file isn't here`, "It was deleted, or the link is incomplete. Ask the person who sent it to send it again. If the file is yours, look in Trash."];
   return (
     <div className={appMessage} role="status" data-access={problem}>
-      <h2>{title}</h2>
-      <p>{text}</p>
+      <h2><Marked names={[app]}>{title}</Marked></h2>
+      <p><Marked names={[whoIs(account)]}>{text}</Marked></p>
       {act && <Button onClick={act}>{action}</Button>}
       {problem === "guest-gone" && (
         <button type="button" className={ghostButton} onClick={onSignIn}>

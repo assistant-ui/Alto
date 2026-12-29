@@ -11,8 +11,9 @@ import { filesUnread } from "../listing/unread";
 import { notifyLiveFilesChanged } from "../livefile/records";
 import { deleteFile } from "./actions";
 import { folderAsk, type DeletePrompt } from "./delete-question";
+import { type Question } from "../../components/file-name";
 
-export type AskFolder = (question: Pick<DeletePrompt, "title" | "text" | "action" | "files">) => Promise<string[] | undefined>;
+export type AskFolder = (question: Pick<DeletePrompt, keyof Question | "files">) => Promise<string[] | undefined>;
 
 export async function deleteFolder(id: string, ask: AskFolder, erase: Parameters<typeof deleteFile>[1]): Promise<void> {
   // Its host says whether it is empty: that needs no app's store to answer.

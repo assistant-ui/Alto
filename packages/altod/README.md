@@ -271,9 +271,9 @@ the folder's place.** Each part holds what no other does:
   and runs at the next start if it is past due.
 - `builds/`: the apps' code. Without it, a file opens again once a shell sends its build, or a newer one.
 
-If the host's database (`altod.sqlite` or, on older hosts, `apposd.sqlite`) is shorter than one SQLite page or
-ends partway through a page that neither its `-journal` nor its `-wal` holds, altod stops before setting up tables and
-leaves the files as they are. Restore the whole data folder.
+If the host's database (`altod.sqlite` or, on older hosts, `apposd.sqlite`) is shorter than one SQLite page,
+ends partway through a page or has fewer pages than its header counts, and neither its `-journal` nor its `-wal` holds
+what is missing, altod stops before setting up tables and leaves the files as they are. Restore the whole data folder.
 For a new host, use `init` with an empty folder.
 
 If a file has run, altod refuses to open it when `liveworker.sqlite`, `host.sqlite` or `seal-key` is missing or isn't a
@@ -297,9 +297,10 @@ the file stays closed, its schedules wait, and beyond that rollback nothing is c
 file the same size or bring back data a previous restore lost.
 
 The app itself writes the `-wal` of `liveworker.sqlite`, so altod reads at most a tenth more of it than `--storage-mb`,
-or than three times that during an update. If that doesn't settle whether a short page can be recovered, the file
-stays closed. If the main file ends on a whole page and the log exceeds that read limit, altod uses the size
-recorded at the last checkpoint for the update.
+or than three times that during an update. If the main file is missing all or part of a page and altod can't verify
+recovery within that limit, the file stays closed. Restart altod with a higher `--storage-mb` to retry the check.
+If the main file is intact and the log exceeds the read limit, altod uses the size recorded at the last checkpoint
+for the update.
 
 **Stop altod before you restore any of this**, also for a file it doesn't open. Then replace the file's whole folders,
 `boxes/<id>/` and `host/<id>/`, not single files in them: SQLite keeps an unfinished write beside a database, in
