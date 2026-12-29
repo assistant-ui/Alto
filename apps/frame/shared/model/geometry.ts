@@ -173,6 +173,29 @@ export function samplePath(points: readonly PathPoint[], closed: boolean, steps 
   return result;
 }
 
+/** The tips of a path's sharp corners, which its stroke draws past half its width (SVG's miter joins, up to their default limit of 4). */
+export function miterTips(points: readonly PathPoint[], closed: boolean, width: number): Vec[] {
+  // Points on the same spot make no corner of their own.
+  const segments = pathSegments(points, closed).filter(([start, ...rest]) => rest.some((p) => p.x !== start.x || p.y !== start.y));
+  const toward = (from: Vec, ...to: Vec[]): Vec => {
+    const p = to.find((t) => t.x !== from.x || t.y !== from.y) ?? from;
+    const length = Math.hypot(p.x - from.x, p.y - from.y) || 1;
+    return { x: (p.x - from.x) / length, y: (p.y - from.y) / length };
+  };
+  return segments.flatMap(([start, p1, p2, at], i) => {
+    const next = segments[i + 1] ?? (closed ? segments[0] : undefined);
+    if (!next) return [];
+    const back = toward(at, p2, p1, start);
+    const on = toward(at, next[1], next[2], next[3]);
+    const inward = { x: back.x + on.x, y: back.y + on.y };
+    const sinHalf = Math.hypot(back.x - on.x, back.y - on.y) / 2;
+    const length = Math.hypot(inward.x, inward.y);
+    if (sinHalf < 1 / 4 || length === 0) return [];
+    const reach = width / 2 / sinHalf / length;
+    return [{ x: at.x - inward.x * reach, y: at.y - inward.y * reach }];
+  });
+}
+
 /** SVG `d` for a path node's points. */
 export function pathData(points: readonly PathPoint[], closed: boolean): string {
   const first = points[0];

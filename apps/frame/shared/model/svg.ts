@@ -1,4 +1,4 @@
-import { boundsOfPoints, boxCorners, parentMatrix, pathData, round, transformPoint, unionRects, worldMatrix, type Matrix } from "./geometry";
+import { boundsOfPoints, boxCorners, miterTips, parentMatrix, pathData, round, transformPoint, unionRects, worldMatrix, type Matrix } from "./geometry";
 import { estimateTextWidth, FONT_STACKS, textBaseline, textHeight, textLines } from "./text";
 import { childrenOf, subtree, topLevelIds } from "./tree";
 import type { Doc, Fill, Rect, SceneNode, Stroke, TextNode } from "./types";
@@ -109,9 +109,9 @@ export function sceneSvg(doc: Doc, exclude: ReadonlySet<string> = new Set()): st
 export type MeasureText = (node: TextNode) => number;
 
 /**
- * World bounds of what a node paints: its box padded by half its widest stroke, a text node's lines as drawn (they
- * can be longer or more than its box holds), and what is inside it (a group has no paint of its own), except where a
- * frame clips it. A hidden node paints nothing.
+ * World bounds of what a node paints: its box padded by half its widest stroke, that stroke's sharp corners, a text
+ * node's lines as drawn (they can be longer or more than its box holds), and what is inside it (a group has no paint
+ * of its own), except where a frame clips it. A hidden node paints nothing.
  */
 function paintedBounds(doc: Doc, node: SceneNode, measure: MeasureText): Rect[] {
   if (!node.visible) return [];
@@ -126,6 +126,12 @@ function paintedBounds(doc: Doc, node: SceneNode, measure: MeasureText): Rect[] 
   const own = node.type === "group" ? [] : [boundsOfPoints(boxCorners(box.width, box.height).map((p) => transformPoint(m, { x: p.x + box.x, y: p.y + box.y })))];
   const pad = "strokes" in node ? Math.max(0, ...node.strokes.map((s) => s.width / 2)) : 0;
   const rects = own.map((b) => ({ x: b.x - pad, y: b.y - pad, width: b.width + pad * 2, height: b.height + pad * 2 }));
+  // A sharp corner of a stroke reaches further than half its width.
+  const tips =
+    node.type === "path" ? miterTips(node.points, node.closed, pad * 2)
+    : (node.type === "rect" || node.type === "frame") && !node.cornerRadius ? boxCorners(node.width + pad * 2, node.height + pad * 2).map((p) => ({ x: p.x - pad, y: p.y - pad }))
+    : [];
+  if (pad && tips.length) rects.push(boundsOfPoints(tips.map((p) => transformPoint(m, p))));
   if (node.type === "frame" && node.clipsContent) return rects;
   return [...rects, ...childrenOf(doc, node.id).flatMap((child) => paintedBounds(doc, child, measure))];
 }
