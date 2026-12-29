@@ -42,7 +42,16 @@ export function fuzzyMatches(pattern: string, path: string): boolean {
 /** The query as a global regular expression. Throws for a pattern that isn't one, which the Search view shows. */
 function queryRegExp(query: TextQuery): RegExp {
   const source = query.isRegExp ? query.pattern : query.pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(query.isWordMatch ? `\\b(?:${source})\\b` : source, query.isCaseSensitive ? "gm" : "gim");
+  return new RegExp(source, query.isCaseSensitive ? "gm" : "gim");
+}
+
+/** The characters that end a word for the editor: spaces, line ends and its default editor.wordSeparators. */
+const SEPARATORS = new Set(" \t\r\n`~!@#$%^&*()-=+[{]}\\|;:'\",.<>/?");
+
+/** Whether `text` from `start` to `end` is a whole word, as the editor has it in an open file: each end is at a separator, or is one ("$scope"). */
+function isWholeWord(text: string, start: number, end: number): boolean {
+  const ends = (outside: string | undefined, inside: string) => outside === undefined || SEPARATORS.has(outside) || SEPARATORS.has(inside);
+  return ends(text[start - 1], text[start]!) && ends(text[end], text[end - 1]!);
 }
 
 /** A glob as VS Code writes them (`**`, `*`, `?`, `{a,b}`, `[a-z]`) as a regular expression over a whole relative path. */
@@ -126,6 +135,7 @@ export function textOf(data: Uint8Array | undefined, encoding?: string): string 
 /** The query's matches in `text`: within one line each, unless the query is multiline. Empty matches don't count. */
 export function findMatches(text: string, query: TextQuery): TextMatch[] {
   const regex = queryRegExp(query);
+  const counts = (m: RegExpExecArray, within: string) => m[0] && (!query.isWordMatch || isWholeWord(within, m.index, m.index + m[0].length));
   const lines = text.split("\n").map((line) => line.replace(/\r$/, ""));
   const matches: TextMatch[] = [];
   const add = (start: Position, end: Position) =>
@@ -138,7 +148,7 @@ export function findMatches(text: string, query: TextQuery): TextMatch[] {
     });
   if (!query.isMultiline) {
     lines.forEach((line, i) => {
-      for (const m of line.matchAll(regex)) if (m[0]) add({ line: i, character: m.index }, { line: i, character: m.index + m[0].length });
+      for (const m of line.matchAll(regex)) if (counts(m, line)) add({ line: i, character: m.index }, { line: i, character: m.index + m[0].length });
     });
     return matches;
   }
@@ -150,6 +160,6 @@ export function findMatches(text: string, query: TextQuery): TextMatch[] {
     while (line + 1 < starts.length && starts[line + 1] <= offset) line++;
     return { line, character: offset - starts[line] };
   };
-  for (const m of text.matchAll(regex)) if (m[0]) add(position(m.index), position(m.index + m[0].length));
+  for (const m of text.matchAll(regex)) if (counts(m, text)) add(position(m.index), position(m.index + m[0].length));
   return matches;
 }
