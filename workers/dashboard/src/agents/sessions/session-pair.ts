@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { closeInSession, endSession, getSession, listSessions, openInSession, purgeSession, setPair, startSession, tellClosed, tellOpened, type AgentSessionView, type SessionFile } from "./session-client";
-import { PAIR_MARK, closesWith } from "../../../../cloud/agents/sessions/protocol";
+import { PAIR_MARK, closesWith, type ToolAccess } from "../../../../cloud/agents/sessions/protocol";
 import { loadAccount } from "../../account/session";
 import { CLOUD, SIGN_IN_ENDED, parseLiveWorkerId } from "../../lib/live-workers/model";
 import { sessionHosts } from "../../runtime/live-workers/saved-hosts";
@@ -132,6 +132,7 @@ export async function openedInCloud(files: string[]): Promise<{ id: string; name
 }
 
 export interface ToOpen {
+  access?: ToolAccess;
   app: string;
   lw: string;
   name: string;
@@ -167,6 +168,10 @@ export async function openBeside(of: Placed, lw: string, files: ToOpen[], joins?
         continue;
       }
       if (!to.session.files.some((x) => x.lw === f.lw)) {
+        if (f.access !== undefined && !to.session.toolAccess) {
+          failed.push(`${f.name} isn't open. Update ${at} to choose its tools.`);
+          continue;
+        }
         const no = await openInSession(to.where, to.session.id, { ...f, with: beside }, to.as).then(
           () => undefined,
           (e: Error & { code?: string }) => ((silent = e.code === "try-again") ? `${f.name} may not be open: ${at} didn't answer.` : `${f.name} isn't open: ${whyNot(e)}`),

@@ -19,6 +19,7 @@ export function showHome(): void {
     const pressed = first.querySelector("[aria-busy]");
     const stood = first.contains(document.activeElement) ? document.activeElement! : undefined;
     first.remove();
+    performance.mark("alto:home-handoff");
     if (stood) same(stood)?.focus({ preventScroll: true });
     if (pressed) same(pressed)?.click();
   });

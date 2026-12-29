@@ -17,9 +17,23 @@ Starting here is your approval. Check **Sessions** for progress. In a browser si
 
 On a supported cloud file, open the file tab’s menu and choose **Add agent**. Choose the session you started or **New session on** your host. Check that you’re comfortable giving the agent access to this file, including other people’s contributions.
 
-In the session, **Open files** shows what’s available. Use **+ File** or **+ Connection** to give it another tool. Leave **Agents can open files** off if you want to choose each file yourself. With it on, an agent can open other files you can access. The **Log** lists calls through this session and can contain private text.
+In the session, **Open files** shows what’s available. Leave **Agents can open files** off if you want to choose each file yourself. With it on, an agent can open other files you can access. The **Log** lists calls through this session and can contain private text.
 
 Choose **Remove agent** in the file tab’s menu to close that file for the session. This leaves the agent running. For an agent you already run outside Alto, see [Connect an agent to one file](06-connect-an-agent.md).
+
+## Choose which tools an agent can use
+
+In **Files and connections**, choose **+ File** or **+ Connection**. Pick the tool access before you choose **Open**. To change it later, use the arrow beside the file or connection.
+
+- **All tools** allows every tool the file or connection offers, including new ones.
+- **Read-only tools** allows only tools the app or server marks as read-only.
+- **Selected tools** starts with every tool off. After opening, check each tool you want to allow. Uncheck it to take that access away.
+
+For example, to let an agent review a Pages file, choose **Selected tools**, open the file and check only `read` and `comment`. The agent can leave a comment, but it can’t use `edit` or `resolve_comment` through this session.
+
+**Read tools again** updates the list. In **Selected tools**, new names stay off even if you checked every previous tool. If a checked tool disappears, it stays selected for when it returns. Uncheck it while it’s marked **Unavailable** to revoke it.
+
+Switching modes replaces your previous choices. Your file role still applies. These settings cover calls through the session’s MCP URLs. They don’t change which events the agent receives or what it can do outside the session.
 
 ## Start from a phone or browser
 

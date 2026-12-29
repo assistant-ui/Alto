@@ -22,6 +22,7 @@ import { Icon as KitIcon, type AnyIcon } from "alto-ui/kit/icons";
 import { formatShortcut } from "@ui-sdk/core";
 import { tabAt } from "../shell/tabs/navigation/addresses";
 import { Icon, type IconName } from "./icon";
+import { choicePill } from "./looks";
 
 /** The kit's glass, corners and type (--kit-*), at least as wide as its button. */
 const panel = "z-30 w-max min-w-[min(max(180px,var(--radix-dropdown-menu-trigger-width)),100vw_-_16px)] max-w-[calc(100vw_-_16px)] max-h-[min(var(--radix-dropdown-menu-content-available-height),calc(100dvh_-_16px_-_var(--safe-top)))] p-1.5 rounded-[var(--kit-menu-radius)] bg-(color:--kit-glass) [-webkit-backdrop-filter:var(--kit-menu-blur)] [backdrop-filter:var(--kit-menu-blur)] text-ink text-[length:var(--text-ui)] leading-(--leading-ui) shadow-kit-menu ring-0 outline-none [scrollbar-width:none] motion-reduce:[--tw-animation-duration:0s]";
@@ -199,19 +200,26 @@ export function MenuItem({ children, icon, media, description, end, shortcut, di
   );
 }
 
+const choicesRow = "menu-choices flex gap-0.5 p-0.5";
+const choicesItem = "menu-choice flex-1 h-8 rounded-[calc(var(--radius-lg)_-_4px)] text-ink-subtle focus:bg-hover aria-checked:bg-[color-mix(in_srgb,var(--kit-blue)_14%,transparent)] aria-checked:text-kit-blue";
+/** The picked one's fill is drawn once, under the choices, and slides to the first, second or third. */
+const pillRow = cn(choicePill, "relative isolate before:absolute before:-z-1 before:pointer-events-none before:inset-y-0.5 before:left-0.5 before:w-7 before:rounded-full before:bg-(color:--choice-fill) before:[box-shadow:var(--choice-edge)] has-[>:nth-child(2)[aria-checked=true]]:before:translate-x-7.5 has-[>:nth-child(3)[aria-checked=true]]:before:translate-x-15 motion-safe:not-has-focus-visible:before:[transition:translate_240ms_var(--kit-ease)]");
+const pillItem = "w-7 h-6 rounded-full text-ink-subtle focus:bg-transparent focus:text-ink focus-visible:bg-hover aria-checked:text-ink";
+
 /**
  * A row of choices across a menu's top, each an icon with its name for a tip, as a phone's home screen has a widget's
- * sizes: the one in effect is filled. A pick closes the menu, or with `keepOpen` leaves it, so the change shows under it.
+ * sizes: the one in effect is filled. With `pill`, two or three small ones on one pill, at a row's end. A pick closes the
+ * menu, or with `keepOpen` leaves it, so the change shows under it.
  */
-export function MenuChoices<T extends string>({ label, value, options, keepOpen, className = "menu-choices flex gap-0.5 p-0.5", choice = "menu-choice flex-1 h-8 rounded-[calc(var(--radius-lg)_-_4px)] text-ink-subtle focus:bg-hover aria-checked:bg-[color-mix(in_srgb,var(--kit-blue)_14%,transparent)] aria-checked:text-kit-blue", size = 18, onChange }: { label: string; value: T; options: readonly { value: T; label: string; icon: IconName }[]; keepOpen?: boolean; className?: string; choice?: string; size?: number; onChange: (value: T) => void }) {
+export function MenuChoices<T extends string>({ label, value, options, keepOpen, pill, onChange }: { label: string; value: T; options: readonly { value: T; label: string; icon: IconName }[]; keepOpen?: boolean; pill?: boolean; onChange: (value: T) => void }) {
   const dismiss = useContext(Dismiss);
   return (
-    <DropdownMenuRadioGroup className={className} aria-label={label} value={value}>
+    <DropdownMenuRadioGroup className={pill ? pillRow : choicesRow} aria-label={label} value={value}>
       {options.map((o) => (
         <DropdownMenuRadioItem
           key={o.value}
           value={o.value}
-          className={cn("cursor-pointer grid place-items-center min-h-0 p-0 [&_svg]:block [&_svg:not([class*='size-'])]:size-[revert-layer] [&>[data-slot$=indicator]]:hidden", choice)}
+          className={cn("cursor-pointer grid place-items-center min-h-0 p-0 [&_svg]:block [&_svg:not([class*='size-'])]:size-[revert-layer] [&>[data-slot$=indicator]]:hidden", pill ? pillItem : choicesItem)}
           aria-label={o.label}
           title={o.label}
           onSelect={(e) => {
@@ -220,7 +228,7 @@ export function MenuChoices<T extends string>({ label, value, options, keepOpen,
             onChange(o.value);
           }}
         >
-          <Icon name={o.icon} size={size} />
+          <Icon name={o.icon} size={pill ? 14 : 18} />
         </DropdownMenuRadioItem>
       ))}
     </DropdownMenuRadioGroup>

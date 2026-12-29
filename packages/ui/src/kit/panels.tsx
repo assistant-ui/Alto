@@ -47,9 +47,10 @@ export function PanelToggle({ side, close = false }: { side: Side; close?: boole
   return <IconButton {...rest} swap={!close} icon={close ? "close" : open ? shown : closed} label={`${open ? "Hide" : "Show"} ${side} panel`} shortcut={`mod+${key}`} data-open={(open && !close && side !== "left") || undefined} onClick={() => toggle(side)} />;
 }
 
-function Header({ title, start, end, border = false, glass }: { title?: ReactNode; start?: ReactNode; end?: ReactNode; border?: boolean; glass?: boolean }) {
+/** `first`: it is at the window's start, where a shell's own mark may be (mark-space.ts). */
+function Header({ title, start, end, border = false, glass, first }: { title?: ReactNode; start?: ReactNode; end?: ReactNode; border?: boolean; glass?: boolean; first?: boolean }) {
   return (
-    <header className={cx("panels-head", border && "has-line", glass && "is-glass")}>
+    <header className={cx("panels-head", border && "has-line", glass && "is-glass", first && "is-first")}>
       {start}
       <div className="panels-title">{typeof title === "string" ? <span>{title}</span> : title}</div>
       {end}
@@ -93,7 +94,7 @@ function Sheet({ side, title, border, toggleAt = "end", open, onClose, children 
       <DialogBackdrop className="confirm-scrim" />
       <DialogContent className="panels-sheet" data-at={side} finalFocus={refocus}>
         <DialogTitle className="sr-only">{typeof title === "string" ? title : side === "left" ? "Left panel" : "Right panel"}</DialogTitle>
-        <Header title={title} border={border} {...{ [toggleAt]: <PanelToggle side={side} close /> }} />
+        <Header title={title} border={border} first={side === "left"} {...{ [toggleAt]: <PanelToggle side={side} close /> }} />
         <div className="panels-body">{children}</div>
       </DialogContent>
     </Dialog>
@@ -232,7 +233,7 @@ export function Panels({ left, right, bottom, headers = {}, headerBorder = {}, g
       <Group className={cx("panels", className)} data-panels data-animating={animating || undefined} {...row} onLayoutChanged={follow(narrow ? [] : ["left", "right"])}>
         {has("left") && (
           <Collapsible side="left" size={size("left")} open={leftOpen} peek={floating.peek}>
-            <Header title={headers.left} border={headerBorder.left} {...{ [toggleAt.left ?? "end"]: <PanelToggle side="left" /> }} />
+            <Header title={headers.left} border={headerBorder.left} first {...{ [toggleAt.left ?? "end"]: <PanelToggle side="left" /> }} />
             {/* On a narrow page it is in its sheet, and not here too. */}
             <div className="panels-body">{!narrow && left}</div>
           </Collapsible>
@@ -244,6 +245,7 @@ export function Panels({ left, right, bottom, headers = {}, headerBorder = {}, g
                 title={headers.main}
                 border={headerBorder.main}
                 glass={glassHeader}
+                first={!has("left") || !leftOpen}
                 start={shows("left") && !leftOpen && <PanelToggle side="left" />}
                 end={
                   !rightOpen && (

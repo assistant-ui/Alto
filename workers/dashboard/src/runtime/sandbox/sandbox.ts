@@ -23,7 +23,7 @@ import { noHosts } from "../../files/picker/picker";
 import { PERMISSIONS } from "../../files/library";
 import { isExploreApp } from "../../lib/public-apps";
 import { onStoreShown, toldTo } from "../../lib/store-shown";
-import { assistantNow, closeChat, toggleChat, type Front } from "../../agents/assistant/assistant";
+import { assistantNow, closeChat, openChat, toggleChat, type Front } from "../../agents/assistant/assistant";
 import { appDids } from "../../agents/sessions/agent-start";
 import { liveFileUrl } from "../../files/livefile/protocol";
 import { serveLiveFile } from "../../files/livefile/serve";
@@ -61,7 +61,9 @@ import { inlineFrames } from "./inline-frames";
 import { framePorts } from "./messages/ports";
 import { frameCapabilities } from "./messages/capabilities";
 import { frameAccess } from "./messages/access";
+import { OWN_ASSISTANT } from "../../../../../packages/app-bundle/src/app-roles";
 import { frameWatches } from "./messages/watches";
+import { frameOffers, type AppOffer } from "../../agents/assistant/offers";
 import { DEVICE, hostLabel } from "../../files/location";
 import { beginsInPage } from "../../files/drafts/guest-files";
 import { makeBegun, moveToHost } from "../../files/move-to-host";
@@ -162,6 +164,8 @@ export interface LaunchHandlers {
   onOpenFile?: (id: string) => void;
   /** What the app says is selected in it (alto.setSelection); null for nothing, and once its page goes. */
   onSelection?: (selection: EmbeddedSelection | null) => void;
+  /** What the app offers the person's assistant (alto.experimental.assistant); null for nothing, and once its page goes. Only a tab's frame has it: nobody hears another's. */
+  onOffer?: (offer: AppOffer | null) => void;
   /**
    * The app has painted something; Explore, only once its list is drawn (it asks for the person's rows then), and false
    * when it stopped at an error of its own, with nothing left to see.
@@ -260,7 +264,7 @@ export const quietApps = (): void => quiets.forEach((quiet) => quiet());
 export function launch(
   iframe: HTMLIFrameElement,
   app: InstalledApp,
-  { onError: shown, onAppLoaded, onHide, onLocation, onBadge, onRestart, onIdentity, onAccess, onOpenFile, onSelection, onDrawn, onBlank, onAssistantKey }: LaunchHandlers,
+  { onError: shown, onAppLoaded, onHide, onLocation, onBadge, onRestart, onIdentity, onAccess, onOpenFile, onSelection, onOffer, onDrawn, onBlank, onAssistantKey }: LaunchHandlers,
   { startPath, persist = true, covers = false, liveFile, embed, picture = false, untouched = false, front, early, paints = false, hold, looked = () => document.visibilityState === "visible", seen: shows = Promise.resolve(), known }: LaunchOptions = {},
 ): () => void {
   // Settles once the person sees the frame (LaunchOptions.seen); stopped unseen, it is refused, ending every wait on it.
@@ -461,6 +465,17 @@ export function launch(
 
   // The pages of other apps this frame shows (src/runtime/sandbox/embeds.ts), from its first alto:embed; none for a shown page.
   let embeds: ReturnType<typeof serveEmbeds> | undefined;
+  const offers = onOffer && !embed && !picture && !app.remote
+    ? frameOffers({
+        app: currentApp,
+        file: liveFile,
+        started,
+        post: (message) => frame.post(message),
+        tell: onOffer,
+        // As the assistant's key (below): only a press in this very app opens it.
+        open: () => void presses.settled().then(() => (presses.now() ? showing(openChat) : undefined)).catch(() => {}),
+      })
+    : undefined;
   const watches = frameWatches(front, embed, liveFile, (message) => frame.post(message), abort.signal);
   /** The app went back or forward by itself (alto:location `by`), with no press since its last step. */
   let wentAlone = false;
@@ -850,7 +865,7 @@ export function launch(
       maySwap = true;
     }
     // Alto's agent on each page (inject.ts) says it before anything of the app's runs.
-    if (type === "alto:hello" && data.preflight === true) capabilities.newPage();
+    if (type === "alto:hello" && data.preflight === true) (capabilities.newPage(), offers?.newPage());
     if (SDK_REQUESTS.has(type)) return answerSdk(event, post);
     switch (type) {
       case "alto:painted":
@@ -967,6 +982,8 @@ export function launch(
         return capabilities.ai(event.ports[0]);
       case "alto:voice":
         return capabilities.voice(event.ports[0]);
+      case "alto:experimental-assistant":
+        return front || app.bundleId === OWN_ASSISTANT ? watches.offered(app, data, presses.settled().then(() => presses.latest())) : offers?.hear(data);
       case "alto:experimental-hosts":
         if (embed || app.remote) return post({ type, line: data.line, closed: { code: "forbidden", message: READ_ONLY }, ended: true });
         return capabilities.hosts(data, post, presses.settled().then(() => presses.latest()));
@@ -1270,6 +1287,7 @@ export function launch(
     offKeyboard?.();
     offApps();
     watches.dispose();
+    offers?.newPage();
     embeds?.dispose();
     clearInterval(tapWatch);
     presses.stop();

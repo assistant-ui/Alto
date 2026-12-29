@@ -21,7 +21,7 @@
  * the device ("desktop chromium"). workers/dashboard/src/platform/telemetry/timing-watch.ts counts the fast ones too, by the same rules: what the
  * two share is answered from here, never copied.
  */
-export function watchSlowSpots(emit: (report: Record<string, unknown>) => void, work?: (start: number, end: number) => unknown): { wasAway: (start: number, end: number) => boolean; largestPaint: () => { ms: number; route: string } | undefined; device: `${"desktop" | "phone"} ${"chromium" | "webkit" | "gecko" | "other"}` } {
+export function watchSlowSpots(emit: (report: Record<string, unknown>) => void, work?: (start: number, end: number) => unknown): { wasAway: (start: number, end: number) => boolean; largestPaint: () => { ms: number; route: string; target?: string } | undefined; device: `${"desktop" | "phone"} ${"chromium" | "webkit" | "gecko" | "other"}` } {
   // A frame past this is a clock that ran on while the machine slept or the page was away unseen, not a frame drawn.
   const MAX_FRAME_MS = 30_000;
   const urlShape = (u: string) => (/^(data|blob):/i.test(u) ? `${u.split(":", 1)[0]}:` : u.split(/[?#]/, 1)[0]);

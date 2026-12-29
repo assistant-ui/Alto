@@ -12,7 +12,8 @@ import { shownName } from "../../lib/shown-name";
 import { say } from "../../lib/say";
 import { cantStart, isChoice, MESSAGE_MAX, WORDS_ID } from "../../../../cloud/agents/sessions/protocol";
 import { commandsNow, isOver, sendCommand, type Own, type Sent } from "../sessions/agent-commands";
-import { endSession, listHosts, onSessionsChanged, SessionError, startOnHost, type AgentbaseHostView, type HostSessionView } from "../sessions/session-client";
+import { isConversation } from "../../../../cloud/agents/sessions/hidden";
+import { endSession, hideConversation, listHosts, onSessionsChanged, SessionError, startOnHost, type AgentbaseHostView, type HostSessionView } from "../sessions/session-client";
 import type { Asker } from "../../files/trash/delete-question";
 
 export class CallError extends Error {
@@ -26,8 +27,8 @@ export class CallError extends Error {
 const bad = (message: string) => new CallError("bad-request", message);
 
 /** What the app may ask, by `do`. `thread`: a conversation's id, as the computer names it. */
-export type Call = { do: "start"; how: { harness?: unknown; model?: unknown; effort?: unknown; message?: unknown } } | { do: "send"; thread: unknown; message: unknown } | { do: "interrupt"; thread: unknown };
-export const isCall = (v: unknown): v is Call => typeof v === "object" && v !== null && ["start", "send", "interrupt"].includes(String((v as { do?: unknown }).do));
+export type Call = { do: "start"; how: { harness?: unknown; model?: unknown; effort?: unknown; message?: unknown } } | { do: "send"; thread: unknown; message: unknown } | { do: "interrupt"; thread: unknown } | { do: "hide"; thread: unknown };
+export const isCall = (v: unknown): v is Call => typeof v === "object" && v !== null && ["start", "send", "interrupt", "hide"].includes(String((v as { do?: unknown }).do));
 
 /** The agents as a conversation names them, and as a computer starts them. */
 const PROVIDERS: Readonly<Record<string, string>> = { "claude-code": "claude", codex: "codex" };
@@ -175,10 +176,23 @@ async function command(host: string, thread: unknown, own: Own, over: AbortSigna
   throw new CallError(REFUSED[code] ?? code, `${h.name} didn't take it: ${text}.`);
 }
 
+/** Takes conversation `thread`, whose agent has ended, out of what the app is given. It stays on the computer. */
+async function hide(host: string, thread: unknown, over: AbortSignal): Promise<void> {
+  if (!isConversation(thread)) throw bad("thread is a conversation's id.");
+  const h = (await listHosts()).find((x) => x.id === host);
+  if (!h) throw new CallError("offline", "This host isn't connected to Alto any more.");
+  if (h.sessions.some((s) => s.conversation === thread && s.state !== "ended" && s.state !== "error")) throw new CallError("not-ended", "Its agent still runs. End it first, then remove it.");
+  if (over.aborted) throw NO_ACCESS();
+  const there = await hideConversation(h, thread);
+  if (there === "too-soon") throw new CallError(there, `It was brought back on ${h.name} just now. Try again in two minutes.`);
+  if (there === "late") throw new CallError(there, `${h.name} didn't take it out: the clocks of ${h.name} and this device differ, or it was brought back there. Check this device's time, then try again.`);
+}
+
 /** Does `call` for `app` on the person's computer `host`; `over`: the page that asked may ask no more; `may`: whether the app is still the assistant, asked anew. Throws a CallError, whose message names the computer as the person does. */
 export async function onHost(app: InstalledApp, host: string, call: Call, over: AbortSignal, may: () => Promise<boolean>): Promise<{ thread?: string }> {
   try {
     if (call.do === "start") return await start(app, host, call.how ?? {}, over, may);
+    if (call.do === "hide") return await hide(host, call.thread, over), {};
     if (call.do === "send") await command(host, call.thread, { event: "message", ...wordsOf(call.message) }, over);
     else await command(host, call.thread, { event: "interrupt" }, over);
     return {};

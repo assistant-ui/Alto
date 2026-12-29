@@ -84,7 +84,13 @@
 //                                 app → { files: [{ ...entry, app: { did,
 //                                 name?, src } }] }: src is the app's .wbn or
 //                                 update feed, so a shell without the app can
-//                                 show the file and get the app
+//                                 show the file and get the app.
+//                                 Not GET /actors for every app at once: a host
+//                                 may name an app that moved by its new DID here
+//                                 while /actors still answers the old one, and
+//                                 may leave out files whose app it can't give
+//                                 (no src). So an app this names no file of may
+//                                 still have some: only GET /actors says it has none.
 //
 // Ids on this wire have no host part ("Board-<key>"); this client adds the
 // host's name for the app ("home.example.com-Board-<key>") and takes it off.

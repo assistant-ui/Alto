@@ -319,7 +319,7 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
     const gone = classGone(file);
     if (gone) return gone;
     // An open file must check its own database identities and stop its box if they changed.
-    if (file?.ran && !activeFiles.has(id)) {
+    if (file && !activeFiles.has(id)) {
       try {
         checkColdData(openOptions, file);
       } catch (e) {

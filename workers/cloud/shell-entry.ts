@@ -54,7 +54,8 @@ import type { Refused } from "./identity/accounts/directory";
 import { NO_STORE, fail, json } from "./answers";
 import { RECOVERY_LOG_PAGE } from "./identity/recovery/recovery-log-page";
 import { agentsRoute } from "./agents/sessions/routes";
-import { agentbaseHostRoute, linesOn, registerHost } from "./agents/sessions/agentbase";
+import { assistantFilesRoute } from "./agents/assistant-files";
+import { agentbaseHostRoute, linesOn, named, registerHost } from "./agents/sessions/agentbase";
 import { SESSION_APP } from "./agents/sessions/protocol";
 import { deviceSummary, parseDevice, parsePushPolicy, pushDeviceId, pushEndpoint, vapidErrorCode, vapidKey, type PushDevice, type PushDeviceSummary, type PushPolicy, type PushSummary } from "./push";
 import { STORE_CATALOG } from "./names";
@@ -357,7 +358,7 @@ async function aiRoute(request: Request, path: string, user: string, env: Env, e
  */
 async function rolesRoute(request: Request, user: string, env: Env, exports: any): Promise<Response> {
   const workspace = exports.Workspace.getByName(user);
-  if (request.method === "GET") return json({ ...(await workspace.roles()), ...(linesOn(env, user) ? { hosts: true as const } : {}) });
+  if (request.method === "GET") return json({ ...(await workspace.roles()), ...(linesOn(env, user) ? { hosts: true as const } : {}), ...(named(env.ALTO_ASSISTANT_FILES, user) ? { files: true as const } : {}) });
   if (request.method !== "PUT") return fail("not-found", "Not found", 404);
   let body: Record<string, unknown>;
   try {
@@ -1509,7 +1510,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       return json({ ...head, files: all.flatMap((p) => ("files" in p ? p.files : [])), trash: all.flatMap((p) => ("files" in p ? p.trash : [])) });
     }
     // Who is in each of the user's shared files, by the file's id: Browse alone asks (drive/people.ts).
-    if (path === "/actors/people" && request.method === "GET") return json({ files: await filePeople(this.ctx.exports, user) });
+    if (path === "/actors/people" && request.method === "GET") return json({ files: await filePeople(this.ctx.exports, user, request.headers) });
     // A change made under one account (the shell's grant outbox names it, ?as=) never lands in another's.
     const as = new URL(request.url).searchParams.get("as");
     if (as !== null && as !== user) return fail("other-user", "Someone else is signed in here now. This change waits for its own account.", 409);
@@ -1538,6 +1539,10 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     }
     // An admin of Alto's changes for someone else (admin-changes.ts).
     if (/^(\/cli)?\/admin\//.test(path)) return adminRoute(request, path, user, this.env, this.ctx.exports);
+    if (path === "/assistant-files") {
+      if (!named(this.env.ALTO_ASSISTANT_FILES, user)) return fail("unavailable", "This isn't switched on.", 403);
+      return assistantFilesRoute(request, user, this.ctx.exports, () => objectBody(request, 4096));
+    }
     if (path === "/roles") return rolesRoute(request, user, this.env, this.ctx.exports);
     if (path === "/connections" || path.startsWith("/connections/")) return connectionsRoute(request, path, user, this.env, this.ctx.exports);
     if (path === "/push" || path.startsWith("/push/")) return pushRoute(request, path, user, this.env, this.ctx.exports);

@@ -5,6 +5,7 @@
 //     client with the shell's side stood in for (alto.embed and alto.setSelection are kept on window.altoStub; the
 //     Files app's alto.files.* is a small index in memory, scripts/app-stub/files.ts). ?role=editor (or viewer) makes the
 //     page and its requests to the LiveWorker someone else's with that role.
+//     ?mark=<px> is a shell with a mark of its own over the start of the app's top row (alto.markSpace()).
 //   - The LiveWorker is the class the manifest's alto.actors names, from the app's backend, wrapped as the platform
 //     wraps it (workers/cloud/runtime.ts), over an in-memory SQLite as a Durable Object's storage (packages/host-kit/durable-sql.ts).
 //     "react" in its src/ is tap's react-shim, as in its build.

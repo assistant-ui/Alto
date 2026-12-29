@@ -8,6 +8,7 @@ import { listedHolders, type RoleName, type RolesState } from "../../../../packa
 import { loggedAlarm } from "../../alarm-error";
 import { allStorageKey, allStorageNotice, storageWarning } from "../../files/storage/storage-warning";
 import { PersonStorage, RECOUNT_MS, STORAGE, amount, fileKey, type StorageKind, type StorageUse } from "../../files/storage/person-storage";
+import { AssistantFiles, decide, decideDraft, talkOf, type AssistantGrants, type AssistantMay } from "../../agents/assistant-files";
 import { log } from "../../platform/log";
 import { type Env, LIMITS } from "../../platform/config";
 
@@ -236,10 +237,10 @@ export class Workspace extends DurableObject<Env> {
     if (this.ctx.storage.kv.get(`session:${v.id}`) !== undefined) this.ctx.storage.kv.put(`kept:${v.id}`, v);
   }
   /** One of them ended: it is in Trash (AgentSession), and no longer counts. */
-  trashSession(s: { id: string; name: string; deleted: number; why?: EndedWhy }): void {
+  trashSession(s: { id: string; name: string; deleted: number; why?: EndedWhy; /** Its agent ran on one of the person's hosts. */ onHost?: true }): void {
     const kv = this.ctx.storage.kv;
     const at = kv.get<number>(`session:${s.id}`) ?? kv.get<{ at: number }>(`trashed:${s.id}`)?.at ?? Date.now();
-    kv.put(`trashed:${s.id}`, { name: s.name, deleted: s.deleted, ...(s.why ? { why: s.why } : {}), at });
+    kv.put(`trashed:${s.id}`, { name: s.name, deleted: s.deleted, ...(s.why ? { why: s.why } : {}), ...(s.onHost ? { onHost: true as const } : {}), at });
     kv.delete(`session:${s.id}`);
     kv.delete(`kept:${s.id}`);
   }
@@ -253,8 +254,8 @@ export class Workspace extends DurableObject<Env> {
     return true;
   }
   /** This person's agent sessions in Trash, the last to go there first. */
-  trashedSessions(): { id: string; name: string; deleted: number; why?: EndedWhy }[] {
-    return [...this.ctx.storage.kv.list<{ name: string; deleted: number; why?: EndedWhy }>({ prefix: "trashed:" })].map(([k, s]) => ({ id: k.slice("trashed:".length), name: s.name, deleted: s.deleted, ...(s.why ? { why: s.why } : {}) })).sort((a, b) => b.deleted - a.deleted);
+  trashedSessions(): { id: string; name: string; deleted: number; why?: EndedWhy; onHost?: true }[] {
+    return [...this.ctx.storage.kv.list<{ name: string; deleted: number; why?: EndedWhy; onHost?: true }>({ prefix: "trashed:" })].map(([k, s]) => ({ id: k.slice("trashed:".length), name: s.name, deleted: s.deleted, ...(s.why ? { why: s.why } : {}), ...(s.onHost ? { onHost: true as const } : {}) })).sort((a, b) => b.deleted - a.deleted);
   }
   /** It was deleted for good. */
   forgetSession(id: string) {
@@ -291,5 +292,30 @@ export class Workspace extends DurableObject<Env> {
     else delete holders[role];
     this.ctx.storage.kv.put("roles", holders);
     return this.roles();
+  }
+
+  /** What their assistant may do in their files (agents/assistant-files.ts, whose checks these are). */
+  assistantGrants(): AssistantGrants {
+    return new AssistantFiles(this.ctx.storage.kv).grants();
+  }
+  assistantMay(...[now, asked]: [Parameters<typeof decide>[1], Parameters<typeof decide>[2]]): AssistantMay {
+    return decide(new AssistantFiles(this.ctx.storage.kv), now, asked);
+  }
+  assistantDraft(chat: string, said: boolean, worked?: boolean): AssistantMay {
+    return decideDraft(new AssistantFiles(this.ctx.storage.kv), chat, said, worked);
+  }
+  /** Conversation `to` has what was said in `from`, as its copy or as it was linked there: it has read what that one had. */
+  assistantCopied(from: string, to: string, worked?: boolean): void {
+    const kept = new AssistantFiles(this.ctx.storage.kv);
+    const [was, now] = [talkOf(kept, from, worked), kept.chat(to)];
+    if (Object.keys(was.reads).length) kept.putChat(to, { ...now, reads: { ...was.reads, ...now.reads } });
+  }
+  assistantForget({ file, app }: { file?: string; app?: string }): AssistantGrants {
+    const kept = new AssistantFiles(this.ctx.storage.kv);
+    const grants = kept.grants();
+    if (file) delete grants.files[file];
+    if (app) delete grants.apps[app];
+    kept.put(grants);
+    return grants;
   }
 }

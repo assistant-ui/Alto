@@ -65,7 +65,7 @@ export interface HostFile extends LiveWorkerEntry {
 
 export interface HostListing {
   files: HostFile[];
-  /** Entries by DID even without an install URL. A null group still needs /actors, a missing index needs every app's. */
+  /** Entries by DID even without an install URL. A null group, or none for an app, still needs /actors; a missing index needs every app's. */
   byApp?: Map<string, LiveWorkerEntry[] | null>;
 }
 

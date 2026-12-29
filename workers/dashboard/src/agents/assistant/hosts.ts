@@ -149,7 +149,7 @@ function serveHosts(answer: (m: FromHosts) => void, app: InstalledApp, file: Liv
     if (!holds) return end(holds === undefined ? NO_ANSWER : NOT_ASSISTANT);
     if (isCall(asked) && did !== OWN_ASSISTANT) return end(OWN_CHAT_ONLY);
     const as = user;
-    const known = async (h: Host) => ({ id: (await sessionIdIn(did, h.id)).replace(/^as_/, "h_"), name: h.name, online: h.online, ...(h.agents && { agents: h.agents }) });
+    const known = async (h: Host) => ({ id: (await sessionIdIn(did, h.id)).replace(/^as_/, "h_"), name: h.name, online: h.online, ...(h.agents && { agents: h.agents }), ...(h.hidden && { hidden: h.hidden }) });
     if (asked.connect === undefined && !isCall(asked)) {
       let last = "";
       const read = async () => {

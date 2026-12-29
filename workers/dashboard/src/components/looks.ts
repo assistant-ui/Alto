@@ -27,6 +27,9 @@ export const settingsHead = "settings-head grid grid-cols-[minmax(0,1fr)_auto] g
 
 export const noticeLine = "notice mt-4 mx-0 mb-0 text-muted-foreground [.connection-key_&]:m-0";
 
+/** A few choices in a row on one pill (the account menu's theme, Customize's): its ground, and the fill and edge of the picked one, which each draws in its own way. */
+export const choicePill = "flex gap-0.5 p-0.5 rounded-full bg-muted [--choice-fill:var(--popover)] [--choice-edge:0_0_0_1px_var(--line),0_1px_2px_rgb(0_0_0_/_0.06)]";
+
 /** A button of words in a header bar (Create, a guest's Sign in): an icon and its words; a phone's has the icon alone. A link drawn so has no underline. */
 export const barButton = "bar-button flex items-center gap-1.5 h-7 py-0 pr-3 pl-2 border-none rounded-full bg-transparent text-foreground no-underline [font-family:inherit] [font-weight:inherit] [font-style:inherit] leading-[inherit] text-ui [transition:background-color_80ms_ease-out] [&_svg]:flex-none [&_svg]:text-(color:--bar-icon) [&:is(:hover,_[aria-expanded='true'])]:bg-(color:--bar-hover) [&&.bar-button]:active:bg-(color:--bar-press) focus-visible:outline-none focus-visible:[box-shadow:0_0_0_2px_var(--muted)] max-desk:justify-center max-desk:w-7 max-desk:p-0";
 

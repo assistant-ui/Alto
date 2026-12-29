@@ -131,12 +131,13 @@ export function sharesAgain(files: readonly BackTo[]): string | undefined {
   return `Put back also shares it again with ${[people && `${people} ${people === 1 ? "person" : "people"}`, link && "anyone with the link"].filter(Boolean).join(" and ")}`;
 }
 
-/** A thing in Trash as Alto lists it, before it is deleted for good. `othersWork`: others may have work in it that only they can see. An agent session has `session` in the shell, and `opens` in an app. */
+/** A thing in Trash as Alto lists it, before it is deleted for good. `othersWork`: others may have work in it that only they can see. An agent session has `session` in the shell, and `opens` in an app; `onHost`: its agent ran on one of the person's hosts. */
 export interface ForGood {
   title: string;
   othersWork?: true;
   session?: true;
   opens?: true;
+  onHost?: true;
 }
 /** How many files the question names; it counts the others. */
 const NAMED = 5;
@@ -149,12 +150,13 @@ export function goesForGood(files: readonly ForGood[], all = false): { title: st
   const [only] = files.length === 1 ? files : [];
   const count = `${files.length} ${only ? "item" : "items"}`;
   const title = all ? "Empty Trash?" : `Delete ${only ? only.title : count} forever?`;
-  const lead = !all && (only?.session || only?.opens) ? "Its transcript and its log are deleted for good." : `${all ? `${count} ${only ? "is" : "are"}` : only ? "It's" : "They're"} deleted for good, for everyone who had access.`;
+  const lead = !all && (only?.session || only?.opens) ? (only.onHost ? "Its transcript and its log in Alto are deleted for good, and it leaves Chat. The agent's own log stays on its host." : "Its transcript and its log are deleted for good.") : `${all ? `${count} ${only ? "is" : "are"}` : only ? "It's" : "They're"} deleted for good, for everyone who had access.`;
   const action = all ? "Empty Trash" : "Delete forever";
   const theirs = files.filter((f) => f.othersWork);
   const more = theirs.length > NAMED + 1 ? theirs.length - NAMED : 0;
   const names = theirs.slice(0, more ? NAMED : undefined).map((f) => `“${f.title}”`);
   const which = files.length === 1 ? "this file" : new Intl.ListFormat("en").format([...names, ...(more ? [`${more} more files`] : [])]);
   const work = theirs.length ? `Other people have work in ${which} that only they can see. It will be deleted, too.` : "";
-  return { title, text: [lead, work, "This can't be undone."].filter(Boolean).join(" "), action: work ? "Delete for everyone" : action };
+  const agents = lead.startsWith("Its transcript") || !files.some((f) => f.onHost) ? "" : "Agent sessions that ran on a host leave Chat, too; their agents' own logs stay on their hosts.";
+  return { title, text: [lead, agents, work, "This can't be undone."].filter(Boolean).join(" "), action: work ? "Delete for everyone" : action };
 }

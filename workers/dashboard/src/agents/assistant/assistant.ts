@@ -10,19 +10,23 @@ import { pickedApp, roleHolder, type Holder } from "../../lib/role-holder";
 import { plainName } from "../../lib/shown-name";
 import { HOME_ID, NEW_TAB_ID } from "../../shell/tabs/tab-ids";
 import { STORE_NAME } from "../../name";
-import { useTabInfo, useTabSelection } from "../../shell/tabs/tabs";
+import { useTabInfo, useTabOffer, useTabSelection } from "../../shell/tabs/tabs";
 import { history, type History } from "./history";
+import type { AppOffer } from "./offers";
 
 /** What the role is called inside a sentence ("your assistant"). */
 export const ROLE_WORD = ROLES.assistant.title.toLowerCase();
 
-/** The event that opens the panel, or closes it (shell/sidebar/sidebar.tsx). */
+/** The event that opens the panel, or closes it (shell/sidebar/sidebar.tsx): its detail says which, "toggle" for the other than it is. */
 export const TOGGLE_CHAT = "alto:toggle-chat";
-const tellChat = (close: boolean) => void window.dispatchEvent(new CustomEvent(TOGGLE_CHAT, { detail: { close } }));
-/** Opens the assistant's panel, or closes it, from anywhere in the shell: the corner, the top bar, the key. No message from an app does but the key's (sandbox.ts alto:assistant-key). */
-export const toggleChat = () => tellChat(false);
+export type ChatTo = "open" | "close" | "toggle";
+const tellChat = (to: ChatTo) => () => void window.dispatchEvent(new CustomEvent<ChatTo>(TOGGLE_CHAT, { detail: to }));
+/** Opens the assistant's panel, or closes it, from anywhere in the shell: the corner, the top bar, the key. An app does only by the person's press in it (sandbox.ts alto:assistant-key, and openChat for alto.experimental.assistant.open). */
+export const toggleChat = tellChat("toggle");
+/** Opens it if it is closed. */
+export const openChat = tellChat("open");
 /** Closes it if it is open. */
-export const closeChat = () => tellChat(true);
+export const closeChat = tellChat("close");
 
 /** ⌘. or Ctrl+., the assistant's key. Shift may be down: some keyboards have the period there. */
 export const isAssistantKey = (e: KeyboardEvent) => e.key === "." && (e.metaKey || e.ctrlKey) && !e.altKey;
@@ -53,11 +57,13 @@ const MAX_NAME = 200;
 export interface Glance {
   context: { app: { did: string; name: string }; file?: { name: string }; draft?: string } | null;
   selection: EmbeddedSelection | null;
+  /** What the app there offers the assistant to work with (offers.ts). */
+  offer: AppOffer | null;
 }
-const NOTHING: Glance = { context: null, selection: null };
+const NOTHING: Glance = { context: null, selection: null, offer: null };
 /** Alto's own pages it sees, by name and never what is on them: each stands where an app would, under Alto's DID. */
 const ALTO = "did:web:alto-os.com";
-const altoPage = (name: string): Glance => ({ context: { app: { did: ALTO, name } }, selection: null });
+const altoPage = (name: string): Glance => ({ context: { app: { did: ALTO, name } }, selection: null, offer: null });
 const PAGES: Readonly<Record<string, Glance>> = {
   [HOME_ID]: altoPage("Home"),
   [NEW_TAB_ID]: altoPage("New tab"),
@@ -71,11 +77,12 @@ export const seesAltoPage = (context: Glance["context"]) => Object.values(PAGES)
 /**
  * What `assistant` sees of tab `id`, the one in front (the main window's): its app, its file's name, a draft it may change,
  * and what its app says is selected. Never the file's address, which has the person's handle and folders, its content, or
- * another tab. Of Alto's own pages that are tabs (PAGES), their name; nothing for any other.
+ * another tab. With what its app offers (offers.ts), the assistant works in the file, once the person said so. Of Alto's own pages that are tabs (PAGES), their name; nothing for any other.
  */
 export function useGlance(id: string | undefined, assistant: Pick<Assistant, "did" | "app">): Glance {
   const tab = useTabInfo(id ?? "");
   const said = useTabSelection(id ?? "");
+  const offer = useTabOffer(id ?? "") ?? null;
   const { did, name } = tab?.app ?? {};
   const file = tab?.fileTitle;
   const draft = tab?.draft && assistant.app && mayChange(assistant.app, tab.draft) ? tab.draft.id : undefined;
@@ -87,8 +94,9 @@ export function useGlance(id: string | undefined, assistant: Pick<Assistant, "di
     return {
       context: { app, ...(file && { file: { name: plainName(file, MAX_NAME) } }), ...(draft && { draft }) },
       selection: said ? { ...said, app } : null,
+      offer,
     };
-  }, [page, did, name, file, draft, said]);
+  }, [page, did, name, file, draft, said, offer]);
 }
 
 /** What the panel's frame hears (sandbox.ts alto:assistant-context): the glance while the panel is open, else nothing. */

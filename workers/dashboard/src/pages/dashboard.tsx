@@ -37,7 +37,7 @@ import { forkRefusal } from "../apps/fork/fork";
 import { personHere } from "../lib/person-here";
 import { canPublish } from "../lib/publisher";
 import { awayEntry, catalogEntry, loadCatalog, openStoreApp, storeApp, storeAsked, useStoreAccess, type CatalogApp } from "../apps/catalog/catalog";
-import { BROWSE_ENTRY, CHAT_ENTRY, SLOTS, STARTERS, TUCKED, isExploreApp, mayListFiles, slotKeys, standInKeys } from "../lib/public-apps";
+import { BROWSE_ENTRY, CHAT_ENTRY, SLOTS, STARTERS, TUCKED, isExploreApp, isOurPlace, mayListFiles, slotKeys, standInKeys } from "../lib/public-apps";
 import { mine } from "../lib/brought";
 import { earlierHome, homeHere, shownPins, tellFull, toldEarlier } from "../shell/home/home-sync";
 import { browseAt, openBrowse } from "../files/browser/open-browse";
@@ -485,6 +485,7 @@ export function Dashboard() {
     key: a.id,
     appId: a.id,
     name: a.name,
+    ours: isOurPlace(a.bundleId),
     icon: a.icon,
     appKey: a.key,
     update: a.updates?.available && releaseLabel(a.updates.available),
@@ -601,7 +602,7 @@ export function Dashboard() {
     const entry = (store ? catalog?.find((c) => standInKeys(c.id).includes(key)) : undefined) ?? (key === "browse" && !guest && !asGuest ? catalogEntry(BROWSE_ENTRY) : undefined);
     if (!entry) continue;
     notHere.set(key, entry);
-    icons.set(key, { key, name: entry.name, icon: entry.icon, appKey: entry.id, description: entry.description, open: () => openFromStore(entry) });
+    icons.set(key, { key, name: entry.name, ours: isOurPlace(entry.id), icon: entry.icon, appKey: entry.id, description: entry.description, open: () => openFromStore(entry) });
   }
   // The apps on the person's Home that only their other devices have (shell/home/home-sync.ts): each is added by its first open.
   const away = new Map((saved.away ?? []).filter(({ app }) => !copyOf(homeApps, app.did) && !leaving(app.did)).map((a) => [a.key, a]));
@@ -610,7 +611,7 @@ export function Dashboard() {
     if (key in SLOTS && icons.has(key)) continue;
     const entry = awayEntry(app, catalog);
     notHere.set(key, entry);
-    icons.set(key, { key, name: app.name, icon: entry.icon, appKey: app.did, description: app.description, open: () => openFromStore(entry) });
+    icons.set(key, { key, name: app.name, ours: isOurPlace(app.did), icon: entry.icon, appKey: app.did, description: app.description, open: () => openFromStore(entry) });
   }
   if (store) icons.set(STORE_ID, { key: STORE_ID, name: storePlace.name, ours: storePlace.ours, icon: storePlace.icon, appKey: storePlace.appKey, open: () => navigate(STORE_PATH) });
   const storeHidden = store && !!saved.hidden?.includes(STORE_ID);

@@ -43,10 +43,15 @@ export async function keptFiles(): Promise<FileTree | undefined> {
   if (last) return filesNow();
   const kept = device.read();
   if (!kept) return undefined;
+  const user = personHere();
   const [apps, liveFiles] = await Promise.all([listApps(), listLiveFiles()]);
+  if (user !== personHere()) return;
+  const byId = new Map(apps.map((app) => [app.id, app]));
+  const byActor = new Map<string, (typeof liveFiles)[number]>();
+  for (const file of liveFiles) if (file.actor && !byActor.has(file.actor)) byActor.set(file.actor, file);
   const files = kept.files.flatMap((f): HomeFile[] => {
-    const app = typeof f.app === "string" ? apps.find((a) => a.id === f.app) : f.app;
-    const liveFile = liveFiles.find((g) => g.actor !== undefined && g.actor === f.liveWorker);
+    const app = typeof f.app === "string" ? byId.get(f.app) : f.app;
+    const liveFile = f.liveWorker ? byActor.get(f.liveWorker) : undefined;
     return app ? [{ ...f, app, ...(liveFile ? { liveFile, at: liveFile.openedAt ?? liveFile.createdAt } : {}) }] : [];
   });
   return before(files, kept.folders);
@@ -57,6 +62,12 @@ export function keepFiles(tree: FileTree, user: string | null | undefined): void
   if (user !== personHere()) return;
   last = tree;
   if (!user || tree.states.size) return;
-  const files = tree.files.flatMap(({ liveFile: _, at: __, app, ...f }): KeptFile[] => (f.liveWorker ? [{ ...f, app: f.install ? app : app.id }] : [])).slice(0, MOST);
+  const files: KeptFile[] = [];
+  for (const file of tree.files) {
+    if (!file.liveWorker) continue;
+    const { liveFile: _, at: __, app, ...f } = file;
+    files.push({ ...f, app: f.install ? app : app.id });
+    if (files.length === MOST) break;
+  }
   device.keep(user, { files, folders: tree.folders });
 }

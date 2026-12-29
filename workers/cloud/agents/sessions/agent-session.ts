@@ -25,7 +25,7 @@ import type { Call } from "../../runtime/requests";
 import type { Env } from "../../platform/config";
 import { HOST_ID, errorKind, twice } from "./agentbase";
 import { fileToOpen } from "./open-file";
-import { SESSION_APP, sessionIdIn, type EndedWhy } from "./protocol";
+import { SESSION_APP, sessionIdIn, type EndedWhy, type ToolAccess } from "./protocol";
 import { SessionCore, UpstreamError, type OpenFile, type SessionCaller, type SessionPair, type SessionPlace, type SwitchesInput, type Turn } from "./session-core";
 
 export type { CallRow, OpenFile } from "./session-core";
@@ -58,6 +58,7 @@ export class AgentSession extends DurableObject<Env> {
     super(ctx, env);
     const exports = ctx.exports;
     const place: SessionPlace = {
+      toolAccess: true,
       kv: ctx.storage.kv,
       sql: ctx.storage.sql,
       alarm: {
@@ -111,10 +112,10 @@ export class AgentSession extends DurableObject<Env> {
     const stop = this.ctx.storage.kv.get<Stop>("stop");
     return v?.ended !== undefined && stop?.tries ? { ...v, stop: stop.next === undefined ? ("failed" as const) : ("trying" as const) } : v;
   }
-  openFile(user: string, input: { alias: string; suggested?: boolean; app: string; lw: string; name: string; role: Role; viewing?: true; aud: string; with?: string }, handle?: string) {
+  openFile(user: string, input: { alias: string; suggested?: boolean; app: string; lw: string; name: string; role: Role; viewing?: true; aud: string; with?: string; access?: ToolAccess }, handle?: string) {
     return this.#core.openFile(user, input, handle);
   }
-  openConnection(user: string, input: { alias?: string; connection: string }) {
+  openConnection(user: string, input: { alias?: string; connection: string; access?: ToolAccess }) {
     return this.#core.openConnection(user, input);
   }
   closeFile(user: string, alias: string) {
@@ -214,7 +215,9 @@ export class AgentSession extends DurableObject<Env> {
     const { id, owner, name, why } = this.#core.ended()!;
     const deleted = this.#core.trash();
     await this.#setAlarm();
-    await this.ctx.exports.Workspace.getByName(owner).trashSession({ id, name, deleted, ...(why ? { why } : {}) });
+    // Whether its agent ran on a host: what its person is told before they delete it for good.
+    const placed: { host: string } | null = await this.ctx.exports.AgentTrace.getByName(id).placement(owner);
+    await this.ctx.exports.Workspace.getByName(owner).trashSession({ id, name, deleted, ...(why ? { why } : {}), ...(placed && HOST_ID.test(placed.host) ? { onHost: true as const } : {}) });
   }
   /** Out of Trash: it goes on, with what was open in it. "full": its person has as many sessions as Alto keeps. */
   restore(user: string): Promise<boolean | "full"> {
@@ -232,14 +235,16 @@ export class AgentSession extends DurableObject<Env> {
   }
   /**
    * Deletes an ended session for good, now. `seen`: since when its person saw it in Trash; one put back and ended again
-   * since stays. "later": it couldn't, and tries again by itself.
+   * since stays. "later": it couldn't, and tries again by itself. `hide`: their word, signed, that its conversation leaves
+   * the list on its computer too (hidden.ts).
    */
-  purge(user: string, seen?: { trashed: number | undefined }): Promise<boolean | "later" | "not-in-trash" | "trashed-again"> {
+  purge(user: string, seen?: { trashed: number | undefined }, hide?: unknown): Promise<boolean | "later" | "not-in-trash" | "trashed-again"> {
     return this.#inTurn(async () => {
       const s = this.#core.ended();
       if (!s) return this.#core.view(user) ? "not-in-trash" : false;
       if (s.owner !== user) return false;
       if (seen && seen.trashed !== s.trashed) return "trashed-again";
+      if (hide !== undefined) this.ctx.storage.kv.put("hide", hide);
       return (await this.#purge()) || "later";
     });
   }
@@ -254,6 +259,10 @@ export class AgentSession extends DurableObject<Env> {
     let step = "stop";
     try {
       if (!(await this.#stop())) throw new Error("Its agent isn't stopped yet.");
+      step = "hide";
+      // Out of Trash by itself nobody signed: then Alto alone leaves it out of Chat.
+      const placed: { host: string } | null = await this.ctx.exports.AgentTrace.getByName(id).placement(owner);
+      if (placed && HOST_ID.test(placed.host)) await this.ctx.exports.AgentbaseHost.getByName(placed.host).hideSession(owner, id, this.ctx.storage.kv.get("hide"));
       step = "trace";
       await this.ctx.exports.AgentTrace.getByName(id).forget(owner);
       step = "list";

@@ -5,6 +5,7 @@ import type { AppStore } from "../../apps/store/app-store";
 import type { Role } from "../../../dashboard/src/lib/live-workers/model";
 import { log } from "../../platform/log";
 import type { Profile } from "../sharing/inbox";
+import { MAX_UNSHARED_BYTES, UNSHARED_APPS } from "../../../../packages/protocol/src/cloud-headers";
 
 /** The answer goes out by then, without the people not read yet. */
 const ANSWER_MS = 2_000;
@@ -20,14 +21,27 @@ interface FilePerson {
   you?: true;
 }
 
+function unshared(headers: Headers): Set<string> | undefined {
+  const raw = headers.get(UNSHARED_APPS);
+  if (!raw || raw.length > MAX_UNSHARED_BYTES) return;
+  try {
+    const ids: unknown = JSON.parse(raw);
+    if (Array.isArray(ids) && ids.every((id) => typeof id === "string")) return new Set(ids);
+  } catch {
+    return;
+  }
+}
+
 /** Each shared file's people, its owner first, by the file's id: the ones read in time, of `peopleCount`. A file with none read isn't in it. */
-export async function filePeople(exports: any, user: string): Promise<Record<string, { people: FilePerson[]; peopleCount: number }>> {
+export async function filePeople(exports: any, user: string, headers: Headers): Promise<Record<string, { people: FilePerson[]; peopleCount: number }>> {
   const began = Date.now();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const over = new Promise<undefined>((done) => (timer = setTimeout(() => done(undefined), ANSWER_MS)));
   const inTime = <T>(answer: Promise<T>): Promise<T | undefined> => Promise.race([answer, over]);
   try {
-    const apps: string[] = (await inTime(exports.Inbox.getByName(user).apps() as Promise<string[]>)) ?? [];
+    const noted = (await inTime(exports.Inbox.getByName(user).apps() as Promise<string[]>)) ?? [];
+    const skip = unshared(headers);
+    const apps = skip ? noted.filter((did) => !skip.has(did)) : noted;
     const lists = await Promise.all(apps.map((kept) => inTime((appStore(exports, keptDid(kept)).filePeopleOf(user) as Promise<ReturnType<AppStore["filePeopleOf"]>>).catch(() => []))));
     const shared = lists.flatMap((files) => files ?? []);
     const ids = new Set<string>();
@@ -53,7 +67,7 @@ export async function filePeople(exports: any, user: string): Promise<Record<str
       });
       if (people.length) out[f.id] = { people, peopleCount: f.peopleCount };
     }
-    log("file-people", { ms: Date.now() - began, apps: apps.length, late: lists.filter((l) => !l).length, files: shared.length, people: ids.size, read: seen.size });
+    log("file-people", { ms: Date.now() - began, noted: noted.length, apps: apps.length, matched: lists.filter((l) => l?.length).length, late: lists.filter((l) => !l).length, files: shared.length, people: ids.size, read: seen.size });
     return out;
   } finally {
     clearTimeout(timer);

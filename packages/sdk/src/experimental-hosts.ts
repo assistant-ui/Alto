@@ -16,6 +16,8 @@ export interface ExperimentalHost {
    * at once: what it answers to the query "agents" is newer, and it checks a start itself.
    */
   agents?: HostAgent[];
+  /** The conversations the person removed from their chat app (`hide`), which the host may still list: not to be shown while they are ended. One that runs again is. */
+  hidden?: string[];
 }
 /** A coding agent on a host. The one place that says what is known of it: Alto Cloud keeps this (offers.ts), Chat shows it. */
 export interface HostAgent {
@@ -49,7 +51,7 @@ export type ToHosts = { ask: { connect?: string; client?: string } } | { ask: { 
 
 /** What the person wrote: `id`, the app's own for it (a UUID), stays the message's in the conversation. */
 export type HostWords = { id: string; text: string };
-type HostCall = { do: "start"; how: { harness: string; model?: string; effort?: string; message: HostWords } } | { do: "send"; thread: string; message: HostWords } | { do: "interrupt"; thread: string };
+type HostCall = { do: "start"; how: { harness: string; model?: string; effort?: string; message: HostWords } } | { do: "send"; thread: string; message: HostWords } | { do: "interrupt"; thread: string } | { do: "hide"; thread: string };
 
 /** One ask to Alto, over the window alone, where Alto sees which page speaks: a port could be handed on. `hear` gets its answers until `stop`. */
 export type AskHosts = (hear: (m: FromHosts) => void) => { say(m: ToHosts): void; stop(): void };
@@ -151,6 +153,8 @@ export const experimentalHosts = (ask: AskHosts, refused: (e: Refusal) => Error)
     send: async (on: string, thread: string, message: HostWords): Promise<void> => void (await call(on, { do: "send", thread, message })),
     /** Stops the turn that runs there. */
     interrupt: async (on: string, thread: string): Promise<void> => void (await call(on, { do: "interrupt", thread })),
+    /** Takes an ended conversation out of what this app is given, on all the person's devices. It stays on its host. */
+    hide: async (on: string, thread: string): Promise<void> => void (await call(on, { do: "hide", thread })),
     /** The person's hosts, now and as they change, until the function it returns is called. `onEnd`: Alto tells no more, and why. */
     watch(fn: (hosts: ExperimentalHost[]) => void, onEnd?: (error: Refusal) => void): () => void {
       const line = ask((m) => {

@@ -82,11 +82,12 @@ function Mini({ first, whose, known }: { first?: Open; whose?: string; known?: P
     let gone = false;
     setProblem(undefined);
     void import("./find")
-      .then((m) => m.findFile(app, readAddress(app, location)))
+      .then((m) => m.findFile(app, readAddress(app, location), turn > 0))
       .then((found) => !gone && (found ? setOpen(found) : setNone(true)))
       .catch((e: unknown) => {
         if (gone) return;
-        fileShellError("open-failed", reportMessage(e));
+        // What find.ts says itself of a link (NotOpened) is no fault to file.
+        if (!(e as { said?: true }).said) fileShellError("open-failed", reportMessage(e));
         setProblem(e instanceof Error ? e.message : String(e));
       });
     return () => void (gone = true);
@@ -134,8 +135,11 @@ function Name({ title }: { title?: string }) {
   );
 }
 
-/** Alto's own window may do more about an app that is too old, gone, or no longer opens. */
-const openAlto = () => void window.open("/", "_blank", "noopener");
+/** Alto's own window may do more about an app that is too old, gone, or no longer opens, and about a file the address names that doesn't open here: there it opens in whatever app it is of. */
+const openAlto = () => {
+  const { file } = readAddress(app, location);
+  window.open(file ? `/apps/${encodeURIComponent(file)}` : "/", "_blank", "noopener");
+};
 
 /** Said in the app's place. */
 function Says({ title, text, act, onAct, other, onOther }: { title: string; text: string; act: string; onAct: () => void; other?: string; onOther?: () => void }) {

@@ -5,7 +5,7 @@ import { IconButton } from "../../components/button";
 import { Icon } from "../../components/icon";
 import { Menu, MenuItem, MenuLabel, MenuSeparator } from "../../components/menu";
 import { Skeleton } from "../../components/skeleton-reveal";
-import type { History } from "./history";
+import { UNTITLED, type History } from "./history";
 import { Name } from "../../components/file-name";
 
 /** None until the panel's page says it has conversations (history.ts). `onPick`: one was picked, and shows. `onLeave`: Chat's own page opens instead, in a tab. */
@@ -37,7 +37,7 @@ export function HistoryButton({ history, onPick, onLeave }: { history: History; 
                 <MenuLabel>{name}</MenuLabel>
                 {some.map((c) => (
                   <MenuItem key={c.id} checked={c.id === shown} end={c.running ? "…" : c.forked && <><Icon name="git-fork" size={14} /><span className="sr-only">Fork</span></>} onClick={() => go(c.id)}>
-                    <Name>{c.title}</Name>
+                    {c.title === UNTITLED ? c.title : <Name>{c.title}</Name>}
                   </MenuItem>
                 ))}
               </div>

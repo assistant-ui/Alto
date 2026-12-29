@@ -39,6 +39,7 @@ import {
 import { appNamed, committedMoves } from "../../apps/updates/identities";
 import { CHAT_ENTRY, EXPLORE_ENTRY } from "../../lib/public-apps";
 import { ROLES, canHoldRole, type RoleName, type RolesState } from "../../../../../packages/app-bundle/src/app-roles";
+import { forgetFileGrant, loadFileGrants, onFileGrantsChanged } from "../../agents/assistant/file-access";
 import { loadRoles, onRolesChanged, setRoleHolder } from "../../account/roles-account";
 import { shownName } from "../../lib/shown-name";
 import { NoticesHere } from "../notices/notices";
@@ -52,7 +53,7 @@ import { ghostButton } from "../../components/button";
 import { SignInAgain } from "../../account/sign-in/sign-in-again";
 import { SESSION_APP } from "../../agents/sessions/session-client";
 import { ConfirmDialog } from "../../components/home-sheets";
-import { findTokens, panelHandle, settingsDialog, settingsHead, settingsHint, settingsLead, settingsSaved } from "../../components/looks";
+import { findTokens, panelHandle, settingsAside, settingsDialog, settingsHead, settingsHint, settingsLead, settingsSaved } from "../../components/looks";
 import { useCloudSignIn } from "../../account/identity/host-accounts";
 import { Name } from "../../components/file-name";
 
@@ -887,6 +888,45 @@ function KeyField({
 /** Alto's earlier chat asked for AI as an app does, under this DID: what the person answered then is still kept, and taken back here. */
 const EARLIER_CHAT = "did:web:appos.assistant-ui.workers.dev:shell:developer";
 
+/** Where the person let Alto's assistant work: each app and file, to take back. Nothing while there is none. */
+function AssistantFiles() {
+  const [grants, setGrants] = useState<Awaited<ReturnType<typeof loadFileGrants>>>(null);
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    let live = true;
+    const load = () => void loadRoles().then((roles) => (roles?.files ? loadFileGrants() : null)).then((g) => live && setGrants(g));
+    load();
+    const off = onFileGrantsChanged(load);
+    return () => ((live = false), off());
+  }, []);
+  if (!grants) return null;
+  const rows = [
+    ...Object.entries(grants.apps).map(([app, { name }]) => ({ id: app, name: `Always in ${name}`, about: "In files of your own", what: { app } })),
+    ...Object.entries(grants.files).sort((a, b) => b[1].at - a[1].at).map(([file, { name, appName }]) => ({ id: file, name, about: appName, what: { file } })),
+  ];
+  if (!rows.length) return null;
+  return (
+    <div className="settings-app [.settings-pane_.settings-app+&]:mt-6 [.settings-pane_&_h3]:mt-0 [.settings-pane_&_h3]:mx-0 [.settings-pane_&_h3]:mb-1 [.settings-pane_&_h3]:font-book">
+      <h3>Files Alto's assistant may work in</h3>
+      <p className={settingsHint}>What it read there stays in your conversations until you delete them.</p>
+      <ul className="m-0 p-0 list-none">
+        {rows.map((r) => (
+          <li key={r.id} className="flex items-center justify-between gap-3 min-h-12 py-3 border-t border-t-(color:--dialog-line) text-body">
+            <span className="min-w-0 wrap-anywhere" translate="no">{r.name}</span>
+            <span className={settingsSaved}>
+              <span className={settingsAside} translate="no">{r.about}</span>
+              <button type="button" className={ghostButton} onClick={() => (setError(undefined), forgetFileGrant(r.what).catch((e: unknown) => setError(`Not saved: ${e instanceof Error ? e.message : String(e)}`)))}>
+                Ask again
+              </button>
+            </span>
+          </li>
+        ))}
+      </ul>
+      {error && <p className={settingsHint} role="alert">{error}</p>}
+    </div>
+  );
+}
+
 function AppPermissions() {
   const { known: grants, unread } = useGrants();
   const [apps, setApps] = useState<AppSummary[]>([]);
@@ -928,6 +968,7 @@ function AppPermissions() {
           </div>
         ))
       )}
+      <AssistantFiles />
     </section>
   );
 }

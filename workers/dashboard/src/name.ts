@@ -22,5 +22,5 @@ export const AGENTS_DOCS = `${DOCS}/build-with-agents`;
 /** Alto's video, in the welcome window, first in Explore and under Help, from the bucket alto-downloads (worker.ts siteVideo). */
 export const ALTO_VIDEO = "/static/video/welcome-4fb516014492.mp4";
 /** Its first picture, in public/static/, and how long it is. Only the picture loads before the press. */
-export const ALTO_VIDEO_POSTER = "/static/welcome-video-2.jpg";
+export const ALTO_VIDEO_POSTER = "/static/welcome-960.webp";
 export const ALTO_VIDEO_LENGTH = "2:54";

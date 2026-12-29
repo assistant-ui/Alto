@@ -78,7 +78,9 @@
     // until messages to running agents are signed (AUI-1156).
     "ALTO_HOST_OWNERS": "user_31w07xSNqIuxsgMVHRXsWLrb87m",
     // For whom the chat app they chose may read the agents on their computers (agentbase.ts linesOn), as ALTO_HOST_OWNERS.
-    "ALTO_ASSISTANT_HOSTS": "user_31w07xSNqIuxsgMVHRXsWLrb87m"
+    "ALTO_ASSISTANT_HOSTS": "user_31w07xSNqIuxsgMVHRXsWLrb87m",
+    // For whom the assistant may work in the file in front (shell-entry.ts rolesRoute), as ALTO_HOST_OWNERS.
+    "ALTO_ASSISTANT_FILES": "user_31w07xSNqIuxsgMVHRXsWLrb87m"
   },
   // Web push (push.ts) signs with ALTO_VAPID_KEY (APPOS_VAPID_KEY until that is set), a secret: node scripts/vapid-key.mjs makes one and says how to set it.
   // Without it, notices stay in the Inbox and nothing is pushed.

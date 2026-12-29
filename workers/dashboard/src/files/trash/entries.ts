@@ -24,6 +24,8 @@ export interface TrashFile {
   /** An agent session, by its id: `app` is a stand-in, and its page in Agents shows it. `why`: it ended, though nobody ended it. */
   session?: true;
   why?: EndedWhy;
+  /** A session whose agent ran on one of the person's hosts: deleted for good, it leaves their chat app too (alto-ui/files goesForGood). */
+  onHost?: true;
 }
 
 /** What an app not on this device is called in Trash: the cloud keeps no app names. */
@@ -42,7 +44,7 @@ export function trashFiles(apps: AppSummary[], trash: Map<string, TrashEntry[]>,
   }
   for (const s of sessions) {
     const app = { id: "", key: SESSION_APP, bundleId: SESSION_APP, name: "Agent session", icon: "/icons/agents.svg", size: 0, addedAt: 0 } as AppSummary;
-    out.push({ key: s.id, app, title: s.name, deleted: s.deleted, people: undefined, link: undefined, session: true, ...(s.why ? { why: s.why } : {}) });
+    out.push({ key: s.id, app, title: s.name, deleted: s.deleted, people: undefined, link: undefined, session: true, ...(s.why ? { why: s.why } : {}), ...(s.onHost ? { onHost: true as const } : {}) });
   }
   return out.sort((a, b) => b.deleted - a.deleted);
 }

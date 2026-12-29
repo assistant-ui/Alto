@@ -60,6 +60,10 @@
   padding: 0 8px;
   background: var(--surface);
 }
+/* The one at the window's start keeps clear of the shell's own mark, where there is one (mark-space.ts). */
+.panels-head.is-first {
+  padding-inline-start: calc(8px + var(--mark-space, 0px));
+}
 .panels-head.has-line {
   box-shadow: inset 0 -1px var(--line);
 }

@@ -34,7 +34,7 @@ import { parseMintPath } from "../cloud/apps/publishing/mint-core";
 import { NEW_HOST, newDid, OLD_HOST, oldDocument, servedOnNew } from "./app-moves";
 import { appFileAt, catalogFor, feedPath, mayListNone, storeCatalog, uploadsFeed, type Upload } from "./store-uploads";
 import { BUNDLE_BY_HASH, BUNDLE_FILES, bundleUrl } from "./src/lib/bundle-url";
-import { DESKTOP_APP, END_SIGN_IN, PERSON_HEADER, SIGNED_IN_COOKIE, CLIENT_IP_HEADER, GUEST_HEADER, isPlatformHeader, isProxyHeader } from "../../packages/protocol/src/cloud-headers";
+import { DESKTOP_APP, END_SIGN_IN, PERSON_HEADER, SIGNED_IN_COOKIE, CLIENT_IP_HEADER, GUEST_HEADER, UNSHARED_APPS, isPlatformHeader, isProxyHeader } from "../../packages/protocol/src/cloud-headers";
 import { FILE_KEY_HEADER } from "./src/files/livefile/protocol";
 import { cachedResponse, type CachedAsset } from "./src/lib/cached-asset";
 import { leaving, readRequestCapped } from "../cloud/platform/bodies";
@@ -1019,6 +1019,8 @@ async function cloud(request: Request, env: Env, ctx: Ctx, extra: Record<string,
     return withCookies(gate, setCookies);
   }
   const headers = pickHeaders(request, ["content-type", "content-length", DESKTOP_APP, PERSON_HEADER, ...(upgrade ? SOCKET_HEADERS : [])]);
+  const unshared = url.pathname === "/api/cloud/actors/people" && request.headers.get(UNSHARED_APPS);
+  if (unshared) headers.set(UNSHARED_APPS, unshared);
   for (const [k, v] of Object.entries(extra)) headers.set(k, v);
   if (session) headers.set("Authorization", `Bearer ${session.accessToken}`);
   // Someone without an account, by their cookie (guest.ts), never by what the page sent. A token is the account's once there is one.

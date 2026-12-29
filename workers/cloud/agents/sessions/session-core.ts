@@ -33,7 +33,7 @@ import { sha256B64, newSecret, type ClientKind, type Via } from "../../identity/
 import type { Role } from "../../../dashboard/src/lib/live-workers/model";
 import type { ConnectionAnswer } from "../../integrations/connections/connections";
 import { AGENT_REFUSED } from "../../names";
-import { MCP_VERSIONS, SESSION_EVENTS, STATIC_SUFFIX, aliasFrom, aliasRefusal, fileId, MAX_FILES, PAIR_MARK, closesWith, listerOf, logDetail, occurrenceFor, passedOn, rpcAnswerOf, seqOf, splitTool, textUpTo, type EndedWhy, type LaneRow } from "./protocol";
+import { MCP_VERSIONS, SESSION_EVENTS, STATIC_SUFFIX, aliasFrom, aliasRefusal, fileId, MAX_FILES, PAIR_MARK, closesWith, listerOf, logDetail, occurrenceFor, passedOn, rpcAnswerOf, seqOf, splitTool, textUpTo, toolFilter, type ToolAccess, type EndedWhy, type LaneRow } from "./protocol";
 
 /** A Durable Object's SQLite as the session uses it (ctx.storage.sql; on Node, the host kit's durable-sql.ts). */
 export interface SessionSql {
@@ -62,6 +62,8 @@ export interface FileToOpen {
 
 /** Where a session runs: what Alto Cloud's Durable Object and a host each give SessionCore. */
 export interface SessionPlace {
+  /** Advertise tool choices only when the host forwards access both on open and on PATCH. */
+  toolAccess?: true;
   /** The session's own key-value rows and SQLite, as a Durable Object's storage (synchronous). */
   kv: Kv;
   sql: SessionSql;
@@ -269,6 +271,8 @@ export interface OpenFile {
   /** Only tools that say readOnlyHint (a tool without the hint counts as one that writes); and tools switched off. */
   readOnly?: true;
   off?: string[];
+  /** Selected tools, by exact name. Even selecting every current tool leaves new names off. */
+  selected?: string[];
   alias: string;
   app: string;
   /** The file's LiveWorker id (cloud-<Class>-<key>). */
@@ -359,8 +363,11 @@ function sseStream(onGone: () => void) {
 /** JSON-RPC's "method not found". */
 const NO_METHOD = -32601;
 
-/** What setSwitches takes, unchecked: off never without was. */
-export type SwitchesInput = { readOnly?: unknown; refresh?: unknown } & ({ off: unknown; was: unknown } | { off?: undefined; was?: undefined });
+/** The page sends the switches it saw alongside a change. Older pages send just the names that were off. */
+export type SwitchesInput = { refresh?: unknown } & (
+  | { access: unknown; was: unknown; readOnly?: never; off?: never }
+  | ({ access?: never; readOnly?: unknown } & ({ off: unknown; was: unknown } | { off?: never; was?: never }))
+);
 
 export class SessionCore {
   readonly #place: SessionPlace;
@@ -440,6 +447,7 @@ export class SessionCore {
       ...(m.trashed !== undefined ? { trashed: m.trashed } : {}),
       // A place without files (a host's session opens connections only): agents never open any.
       agentsOpen: m.agentsOpen === true && !!this.#place.files,
+      ...(this.#place.toolAccess && { toolAccess: true as const }),
       ...(m.channel !== undefined ? { channel: channelOf(m) } : {}),
       ...(m.startedBy ? { startedBy: m.startedBy } : {}),
       ...(m.pinned !== undefined ? { pinned: m.pinned } : {}),
@@ -462,6 +470,7 @@ export class SessionCore {
         readOnly: f.readOnly === true,
         ...(f.viewing ? { viewing: true as const } : {}),
         off: f.off ?? [],
+        ...(f.selected !== undefined && { selected: f.selected }),
         tools: f.tools.map((t) => t.name),
         readOnlyTools: f.tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name),
         events: f.events.map((e) => e.name),
@@ -488,15 +497,15 @@ export class SessionCore {
    * person's, whom session.file.opened names as who opened it. `with`: a file of its app open here, which lists it: it
    * closes with that one.
    */
-  async openFile(user: string, input: { alias: string; suggested?: boolean; app: string; lw: string; name: string; role: Role; viewing?: true; aud: string; with?: string }, handle?: string): Promise<{ file: OpenFile } | { error: string; message: string; status: number }> {
+  async openFile(user: string, input: { alias: string; suggested?: boolean; app: string; lw: string; name: string; role: Role; viewing?: true; aud: string; with?: string; access?: ToolAccess }, handle?: string): Promise<{ file: OpenFile } | { error: string; message: string; status: number }> {
     // Before anything it has is looked at: another person learns nothing of what is open here.
     if (this.#live()?.owner !== user) return { error: "no-session", message: "No such session.", status: 404 };
     if (this.#files().some((f) => !f.kind && f.app === input.app && f.lw === input.lw)) return { error: "open-already", message: "This file is open in this session already.", status: 409 };
-    const { suggested, ...file } = input;
+    const { suggested, access, ...file } = input;
     // Or a mark for one open in the session this one is paired with, on its own server.
     const beside = () => file.with === undefined || this.#files().some((f) => !f.kind && f.app === file.app && f.lw === file.with) || (PAIR_MARK.test(file.with) && !!this.#meta()?.pair);
     if (!beside()) return { error: "not-open", message: "The file that lists this one isn't open in this session.", status: 409 };
-    return this.#open(user, { ...file, at: Date.now(), tools: [], events: [] }, handle, () => (beside() ? "" : "The file that lists this one was closed meanwhile."), suggested);
+    return this.#open(user, { ...file, at: Date.now(), tools: [], events: [] }, handle, () => (beside() ? "" : "The file that lists this one was closed meanwhile."), suggested, access);
   }
 
   /** `alias`, or <alias>-2, -3, … : the first no open file or connection here has. */
@@ -511,7 +520,7 @@ export class SessionCore {
    * Opens one of the person's custom connections for their sessions (SessionPlace connections; in Cloud,
    * connections/account.ts, app SESSION_APP): its server's MCP, its tools as <alias>.<tool>, through the place's egress.
    */
-  async openConnection(user: string, input: { alias?: string; connection: string }): Promise<{ file: OpenFile } | { error: string; message: string; status: number }> {
+  async openConnection(user: string, input: { alias?: string; connection: string; access?: ToolAccess }): Promise<{ file: OpenFile } | { error: string; message: string; status: number }> {
     const m = this.#live();
     if (!m || m.owner !== user) return { error: "no-session", message: "No such session.", status: 404 };
     const listed = await this.#place.connections.list(user);
@@ -519,14 +528,14 @@ export class SessionCore {
     if (!c?.url) return { error: "not-found", message: "No such connection for your agent sessions. Add it first.", status: 404 };
     if (this.#files().some((f) => f.connection === c.id)) return { error: "open-already", message: "This connection is open in this session already.", status: 409 };
     const draft: OpenFile = { kind: "connection", connection: c.id, url: c.url, alias: input.alias || aliasFrom(c.label), app: new URL(c.url).hostname, lw: "", name: c.label, role: "owner", aud: c.url, at: Date.now(), tools: [], events: [] };
-    return this.#open(user, draft, undefined, undefined, !input.alias);
+    return this.#open(user, draft, undefined, undefined, !input.alias, input.access);
   }
 
   /**
    * `may`: why an agent's open may no longer go on ("" when it may), asked again right before the file is kept.
    * `suggested`: nobody asked for its alias (it is its name's), so it opens under the first free one of it.
    */
-  async #open(user: string, draft: OpenFile, handle?: string, may?: () => string, suggested = false): Promise<{ file: OpenFile } | { error: string; message: string; status: number }> {
+  async #open(user: string, draft: OpenFile, handle?: string, may?: () => string, suggested = false, access?: ToolAccess): Promise<{ file: OpenFile } | { error: string; message: string; status: number }> {
     const m = this.#live();
     if (!m || m.owner !== user) return { error: "no-session", message: "No such session.", status: 404 };
     const files = this.#files();
@@ -566,6 +575,14 @@ export class SessionCore {
       return no;
     }
     const file: OpenFile = { ...draft, tools, events: events.map((e) => ({ name: e.name, ...(e.description ? { description: e.description } : {}), ...(e.payloadSchema ? { payloadSchema: e.payloadSchema } : {}) })) };
+    // Even an agent already connected must see the chosen limits from the first listing.
+    if (access !== undefined) {
+      const refusal = setAccess(file, access);
+      if (refusal) {
+        this.#dropSession(draft);
+        return refusal;
+      }
+    }
     this.#kv.put(`file:${file.alias}`, file);
     // The person ticks which files come with one that lists them, whoever opened it: from here on agents open none by themselves.
     if (file.with !== undefined || (!file.kind && listerOf(tools))) this.setAgentsOpen(user, false);
@@ -638,20 +655,20 @@ export class SessionCore {
   }
 
   /**
-   * The person's switches on an open file or connection: only read-only tools (readOnlyHint), and tools off. A tool
-   * that is off leaves tools/list, and a call to it is refused. refresh: its tools are read again first, since the
-   * server or the app's build may have added or dropped some since it opened. off is the person's decision: it is kept
-   * across listings as it is, so a tool a server leaves out of one tools/list and lists again later is still off (a
-   * name not listed matches nothing). off comes with was, off as the page had it: only the tools that differ
-   * between the two change, so a page that is behind undoes nothing.
-   * False: nothing open under that alias. A refusal: its tools couldn't be read, or off came without was, and nothing changed.
+   * A refresh replaces only the listing. A change carries what the page saw, so a late answer or another tab
+   * can't put back a tool the person switched off. A page from before selected tools can still refresh them.
    */
   async setSwitches(user: string, alias: string, input: SwitchesInput): Promise<boolean | { error: string; message: string; status: number }> {
     const m = this.#live();
     const opened = m?.owner === user ? this.#file(alias) : undefined;
     if (!opened) return false;
-    const { off, was } = input;
-    if (off !== undefined && !(Array.isArray(off) && Array.isArray(was))) return { error: "old-page", message: "Reload Alto, then set it again: off comes with was, the tools that were off.", status: 409 };
+    const { access, off, was, readOnly } = input;
+    if (input.refresh !== undefined && typeof input.refresh !== "boolean") return badAccess();
+    if (readOnly !== undefined && typeof readOnly !== "boolean") return badAccess();
+    if (access !== undefined && (off !== undefined || readOnly !== undefined)) return badAccess();
+    if (access === undefined && off === undefined && was !== undefined) return badAccess();
+    if (off !== undefined && was === undefined) return { error: "old-page", message: "Reload Alto, then set it again: off comes with was, the tools that were off.", status: 409 };
+    if (off !== undefined && (!names(off) || !names(was))) return badAccess();
     let tools = opened.tools;
     if (input.refresh === true) {
       try {
@@ -663,16 +680,26 @@ export class SessionCore {
     // Closed (or closed and opened again) meanwhile: nothing to change.
     const f = this.#live() ? this.#file(alias) : undefined;
     if (!f || f.at !== opened.at) return false;
-    const next: OpenFile = { ...f, tools, ...(typeof input.readOnly === "boolean" || off !== undefined ? { touched: true as const } : {}) };
-    if (typeof input.readOnly === "boolean") {
-      if (input.readOnly) next.readOnly = true;
-      else delete next.readOnly;
-    }
-    // One off that isn't listed now (the page can't show it) stays off.
-    if (Array.isArray(off) && Array.isArray(was)) {
-      const listed = (t: unknown) => tools.some((x) => x.name === t);
-      const said = (t: string) => listed(t) && off.includes(t) !== was.includes(t);
-      next.off = [...new Set([...off.filter((t): t is string => typeof t === "string" && said(t)), ...(f.off ?? []).filter((t) => !said(t))])];
+    const next: OpenFile = { ...f, tools };
+    if (access !== undefined) {
+      const before = was as { at?: unknown; readOnly?: unknown; off?: unknown; selected?: unknown } | null;
+      if (!before || before.at !== f.at || before.readOnly !== (f.readOnly === true) || !sameNames(before.off, f.off ?? [])) return staleAccess();
+      if (before.selected !== undefined && (!names(before.selected) || before.selected.length > MAX_TOOLS)) return staleAccess();
+      if ((before.selected === undefined) !== (f.selected === undefined)) return staleAccess();
+      if (!Array.isArray(access) && f.selected && !sameNames(before.selected, f.selected)) return staleAccess();
+      const refusal = setAccess(next, access, before.selected);
+      if (refusal) return refusal;
+      next.touched = true;
+    } else if (typeof readOnly === "boolean" || off !== undefined) {
+      if (f.selected !== undefined) return staleAccess();
+      next.touched = true;
+      if (readOnly === true) next.readOnly = true;
+      if (readOnly === false) delete next.readOnly;
+      // Older pages change only listed names, keeping a missing tool off if it returns.
+      if (Array.isArray(off) && Array.isArray(was)) {
+        const said = (t: string) => tools.some((x) => x.name === t) && off.includes(t) !== was.includes(t);
+        next.off = [...new Set([...off.filter((t): t is string => typeof t === "string" && said(t)), ...(f.off ?? []).filter((t) => !said(t))])];
+      }
     }
     this.#kv.put(`file:${alias}`, next);
     // Its app lists files only now: as if it had when it was opened (#open).
@@ -1107,12 +1134,19 @@ export class SessionCore {
 
   // --- Upstream: the open files' MCP servers
 
+  /** Restoring a file or reconnecting a server can outlast a permission. Check again before sending the call. */
+  #stillAllowed(f: OpenFile, name: unknown) {
+    const now = this.#file(f.alias);
+    if (!now || now.at !== f.at || !visible(now).some((t) => t.name === name)) throw new UpstreamError(`${f.alias}.${name} is no longer available in this session.`);
+  }
+
   /** One request to a file's MCP server, as its owner's agent in this session. */
-  async #upstream(f: OpenFile, message: unknown, signal?: AbortSignal, by?: { grant: string; client: string; name: string }): Promise<Response> {
+  async #upstream(f: OpenFile, message: Rpc, signal?: AbortSignal, by?: { grant: string; client: string; name: string }): Promise<Response> {
     const files = this.#place.files;
     if (!files) throw new UpstreamError("This session opens connections only.");
-    if ((message as Rpc).method !== "events/list" && this.#file(f.alias)?.unasked) {
+    if (message.method !== "events/list" && this.#file(f.alias)?.unasked) {
       await this.#askEvents(f, "nothing was sent to it");
+      if (message.method === "tools/call") this.#stillAllowed(f, message.params?.name);
       const { unasked: _, ...asked } = this.#file(f.alias) ?? f;
       if (this.#file(f.alias)?.at === f.at) this.#kv.put(`file:${f.alias}`, asked satisfies OpenFile);
     }
@@ -1121,7 +1155,7 @@ export class SessionCore {
   }
 
   /** A JSON-RPC request to a file's MCP server: its result, or an UpstreamError with its error. */
-  async #rpc(f: OpenFile, method: string, params: unknown, by?: { grant: string; client: string; name: string }): Promise<unknown> {
+  async #rpc(f: OpenFile, method: string, params: Record<string, unknown>, by?: { grant: string; client: string; name: string }): Promise<unknown> {
     if (f.kind === "connection") return this.#connRpc(f, method, params);
     const res = await this.#upstream(f, { jsonrpc: "2.0", id: 1, method, params }, AbortSignal.timeout(60_000), by);
     const text = await textUpTo(res, MAX_ANSWER);
@@ -1186,10 +1220,11 @@ export class SessionCore {
     return ping?.status === 404 || ping?.status === 400;
   }
 
-  async #connRpc(f: OpenFile, method: string, params: unknown): Promise<unknown> {
+  async #connRpc(f: OpenFile, method: string, params: Record<string, unknown>): Promise<unknown> {
     for (let attempt = 0; ; attempt++) {
       const kept = this.#kv.get<string>(sessionKey(f));
       const sid = kept ?? (await this.#connInit(f));
+      if (method === "tools/call" && (kept === undefined || attempt > 0)) this.#stillAllowed(f, params.name);
       // Its own in the session, which calls at once share: a server sends each answer to whoever asked with its id.
       const id = crypto.randomUUID();
       const a = await this.#connPost(f, { jsonrpc: "2.0", id, method, params }, sid || undefined);
@@ -1572,8 +1607,9 @@ export class SessionCore {
   async #relay(alias: string, tool: string, args: Record<string, unknown>, g: AgentGrant): Promise<unknown> {
     const f = this.#file(alias);
     if (!f) return textResult(`No file is open as "${alias}" in this session.`, true);
-    if (!f.tools.some((t) => t.name === tool)) return textResult(`${f.name} has no tool ${tool}.`, true);
-    if (!visible(f).some((t) => t.name === tool)) return textResult(f.viewing ? `${alias} is open to view only here, and ${tool} may change it.` : `${alias}.${tool} is off in this session.`, true);
+    const listed = f.tools.find((t) => t.name === tool);
+    if (!listed) return textResult(`${f.name} has no tool ${tool}.`, true);
+    if (!visible(f).some((t) => t.name === tool)) return textResult(f.viewing && listed.annotations?.readOnlyHint !== true ? `${alias} is open to view only here, and ${tool} may change it.` : `${alias}.${tool} is off in this session.`, true);
     const started = Date.now();
     let result: unknown;
     let error: string | undefined;
@@ -1738,7 +1774,7 @@ export class SessionCore {
  * come back without the role and the switches they gave it.
  */
 const personsToClose = (f: OpenFile) => f.by === undefined || !!f.touched || limited(f);
-const limited = (f: OpenFile) => !!(f.readOnly || f.off?.length);
+const limited = (f: OpenFile) => f.selected !== undefined || !!(f.readOnly || f.off?.length);
 
 /** One relayed call, as the log keeps it and session.called carries it. */
 export interface CallRow {
@@ -1767,10 +1803,33 @@ function noTools(f: OpenFile, e: unknown): string {
   return e instanceof UpstreamError ? e.message : f.kind ? "This server answered no MCP." : "This file's app serves no agent tools.";
 }
 
+const badAccess = () => ({ error: "bad-request", message: "Choose All tools, Read-only tools or a list of available tools.", status: 400 });
+const staleAccess = () => ({ error: "old-page", message: "Tool access changed. Reload Alto and choose the tools again.", status: 409 });
+const names = (value: unknown): value is string[] => Array.isArray(value) && value.every((t) => typeof t === "string");
+const sameNames = (value: unknown, current: string[]) => names(value) && value.length === current.length && value.every((t, i) => t === current[i]);
+
+/** A different mode replaces the old switches. Within a selection, merge only the names the person changed. */
+function setAccess(f: OpenFile, access: unknown, was: string[] = []) {
+  if (access !== "all" && access !== "readOnly" && (!names(access) || access.length > MAX_TOOLS)) return badAccess();
+  if (Array.isArray(access)) {
+    const before = new Set(was);
+    const requested = new Set(access);
+    const added = access.filter((t) => !before.has(t));
+    if (added.some((name) => !f.tools.some((t) => t.name === name && (!f.viewing || t.annotations?.readOnlyHint === true)))) return badAccess();
+    const kept = (f.selected ?? []).filter((t) => !before.has(t) || requested.has(t));
+    const selected = [...new Set([...kept, ...added])];
+    if (selected.length > MAX_TOOLS) return badAccess();
+    f.selected = selected;
+  } else delete f.selected;
+  delete f.off;
+  if (access === "readOnly") f.readOnly = true;
+  else delete f.readOnly;
+}
+
 /** The tools of an open file or connection that its switches, and how it was opened, leave on. */
 function visible(f: OpenFile): UpTool[] {
-  const off = new Set(f.off ?? []);
-  return f.tools.filter((t) => !off.has(t.name) && (!(f.readOnly || f.viewing) || t.annotations?.readOnlyHint === true));
+  const allowed = toolFilter(f);
+  return f.tools.filter((t) => allowed(t.name, t.annotations?.readOnlyHint === true));
 }
 
 /** An error result's text. */

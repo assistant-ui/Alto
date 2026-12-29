@@ -42,6 +42,8 @@ import { answerConnectPrompt, type ConnectPrompt } from "../dbat/prompts";
 import type { DevicePush } from "../../lib/push";
 import { errorLine, noticeLine } from "../../components/looks";
 import { answerAgentAttachPrompt, answerAgentStartPrompt, lastPick, type AgentAttachPrompt, type AgentStartPrompt } from "../../agents/sessions/agent-start";
+import type { FileQuestion } from "../../agents/assistant/file-access";
+import { FileQuestionDialog } from "../../agents/assistant/file-question";
 import type { StartSheet } from "../../agents/assistant/host-calls";
 import { StartSheetDialog } from "../../agents/assistant/start-sheet";
 import { NotConfirmed } from "../../account/identity/device-key";
@@ -144,6 +146,10 @@ function ShownDialog({ kind, value }: { kind: PromptKind; value: object }) {
     case "network": {
       const p = value as NetworkUpdatePrompt;
       return <NetworkUpdateDialog key={p.id} prompt={p} />;
+    }
+    case "assistant-file": {
+      const q = value as FileQuestion;
+      return <FileQuestionDialog key={q.id} question={q} />;
     }
     case "agent-start": {
       const p = value as AgentStartPrompt;

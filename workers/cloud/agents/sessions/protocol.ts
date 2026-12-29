@@ -13,6 +13,16 @@ export const SESSION_APP = "agent-session";
 /** A session's id: "as_" and 16 random bytes. */
 export const SESSION_ID = /^as_[A-Za-z0-9_-]{22}$/;
 
+/** The person's choice for one open file or connection. An empty list grants no tools. */
+export type ToolAccess = "all" | "readOnly" | string[];
+
+/** What the session relays and its page counts. Opening to view caps every choice. */
+export function toolFilter(f: { viewing?: true; readOnly?: boolean; off?: string[]; selected?: string[] }) {
+  const off = new Set(f.off);
+  const selected = f.selected && new Set(f.selected);
+  return (name: string, reads: boolean) => (!(f.viewing || f.readOnly) || reads) && !off.has(name) && (!selected || selected.has(name));
+}
+
 /**
  * What a host gets of a start: the folder without blanks around it, and neither it nor the first message when blank. The
  * page signs this (dashboard sessions/session-client.ts) and the cloud passes on this (agentbase.ts hostStartOf): a host
@@ -75,6 +85,9 @@ export const HOSTS_CLOSED = "Connecting a host isn't open yet. Everything else i
 
 /** Why a session ended, when nobody ended it: its computer restarted, and its agent with it. */
 export type EndedWhy = "restarted";
+
+/** An Agentbase host's id. */
+export const HOST_ID = /^ah_[A-Za-z0-9_-]{22}$/;
 
 /** Whether `word` can name a model or an effort, as hosts check it (harness-launcher's isChoice): the agent knows which there are. */
 export const isChoice = (word: string) => word.length <= 64 && /^[\w.:/[\]][\w.:/[\]-]*$/.test(word);

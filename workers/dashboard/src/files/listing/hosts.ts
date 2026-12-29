@@ -69,7 +69,7 @@ export function askCloud(apps: AppSummary[], got?: () => void): { now(): CloudLi
       // An app that moved is in the tree by its newest DID, while this device may still run it as the one before.
       const as = appIn(said, did) ?? did;
       // An app the tree doesn't have yet: its files wait for their names while the tree is still coming, or go with it where it was cut off. With no tree at all, they show as this device knows them.
-      const unnamed = !!tree() && !!its?.entries.some((e) => !said.files.some((f) => f.id === e.id)) && !said.apps.has(as) && said.waiting.size > 0;
+      const unnamed = said.waiting.size > 0 && !said.apps.has(as) && !!its?.entries.some((e) => !said.files.some((f) => f.id === e.id));
       // By the DID it has here.
       if (as !== did && late.delete(as)) late.add(did);
       if (as !== did && silent.delete(as)) silent.add(did);
@@ -111,6 +111,19 @@ export function askCloud(apps: AppSummary[], got?: () => void): { now(): CloudLi
       tree = read.now;
       return read;
     });
+  const filesByApp = new Map<string, HostFile[]>();
+  const trashByApp = new Map<string, CloudTrashed[]>();
+  let filesRead = 0;
+  let trashRead = 0;
+  function append<T extends { app: { did: string } }>(rows: T[], at: number, groups: Map<string, T[]>) {
+    for (; at < rows.length; at++) {
+      const row = rows[at]!;
+      const group = groups.get(row.app.did);
+      if (group) group.push(row);
+      else groups.set(row.app.did, [row]);
+    }
+    return at;
+  }
   /**
    * What the tree says of an app that is in it: the same as its store would, asked by itself. One whose store didn't answer the
    * tree isn't asked again: its files have no names then, and aren't listed. Undefined where it has to be asked.
@@ -123,7 +136,9 @@ export function askCloud(apps: AppSummary[], got?: () => void): { now(): CloudLi
     const as = said && appIn(said, did);
     if (!as) return undefined;
     if (!has(said)) return { entries: [], trash: [], unread: true };
-    return { unread: false, entries: withoutTryFiles(said.files.filter((f) => f.app.did === as)), trash: said.trash.filter((t) => t.app.did === as) };
+    filesRead = append(said.files, filesRead, filesByApp);
+    trashRead = append(said.trash, trashRead, trashByApp);
+    return { unread: false, entries: withoutTryFiles(filesByApp.get(as) ?? []), trash: trashByApp.get(as) ?? [] };
   };
   const answer = Promise.all([
     reading.then((read) => read?.whole.catch(() => {})),
@@ -173,8 +188,9 @@ export async function listHost(host: LiveWorkerHost, apps: AppSummary[]): Promis
   const actors: [string, LiveWorkerEntry[]][] = [];
   const read = (byApp?: HostListing["byApp"]) => eachApp(apps, async (a) => {
     const group = byApp?.get(a.bundleId);
-    if (byApp && group !== null) {
-      actors.push([a.id, group ?? []]);
+    // Only a group that is there is the app's answer. GET /files may name none for an app with files there (host-client.ts, the wire): that app is asked itself.
+    if (group) {
+      actors.push([a.id, group]);
       return;
     }
     const app = client ? { did: a.bundleId } : await getApp(a.id).then((full) => full && backendApp(full));

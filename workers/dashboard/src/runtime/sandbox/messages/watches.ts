@@ -5,8 +5,10 @@ import { watchAiGateway } from "../../../account/roles-account";
 import { giveTold } from "../../../agents/assistant/told";
 import { watchInstalled } from "../../../apps/install/app-install";
 import type { Front } from "../../../agents/assistant/assistant";
+import { frameUses } from "../../../agents/assistant/offers";
 import { watchAgents, type AgentsWatch } from "../../../agents/sessions/agent-start";
 import { pushLog } from "../../../lib/logs";
+import type { Press } from "../../../lib/first-open";
 import type { FramePost } from "../sandbox-frame";
 import type { EmbedOf } from "../embeds";
 
@@ -58,6 +60,14 @@ export function frameWatches(front: Front | undefined, embed: EmbedOf | undefine
     tellFront();
   }
 
+  /** What the app in front offers the assistant, and its calls. */
+  let uses: ReturnType<typeof frameUses> | undefined;
+  function offered(app: InstalledApp, data: Record<string, unknown>, press: Promise<Press | undefined>) {
+    if (embed || (!front && app.bundleId !== CHAT_ENTRY.id)) return;
+    uses ??= frameUses(front, app, (m) => !signal.aborted && post(m));
+    uses.hear(data, press);
+  }
+
   function gateway(app: InstalledApp) {
     // Chat's alone (apps/chat/src/gateway.ts): which models it can offer. Not whose app it is.
     if (embed || app.bundleId !== CHAT_ENTRY.id) return;
@@ -102,6 +112,7 @@ export function frameWatches(front: Front | undefined, embed: EmbedOf | undefine
   return {
     agents: agentsWatch,
     context,
+    offered,
     gateway,
     conversation,
     history,
@@ -110,6 +121,7 @@ export function frameWatches(front: Front | undefined, embed: EmbedOf | undefine
       agentsWatch.unwatch();
       offSelection?.();
       offFront?.();
+      uses?.end();
       front?.history.left(post);
       offGateway?.();
       said?.stop();

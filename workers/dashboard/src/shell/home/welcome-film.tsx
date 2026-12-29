@@ -14,12 +14,13 @@ const welcome = document.querySelector<HTMLDialogElement>("#welcome[open]");
 const button = welcome?.querySelector<HTMLElement>("[data-video]");
 
 function play() {
+  const poster = button!.querySelector("img")?.currentSrc || ALTO_VIDEO_POSTER;
   const root = createRoot(button!.parentElement!);
   // In the press itself, which lets it play with its sound.
   flushSync(() =>
     root.render(
       <div className="welcome-film h-full [&_:is(button,input)]:outline-none! [&_.film:not(:fullscreen)>video]:object-cover!">
-        <Film src={ALTO_VIDEO} poster={ALTO_VIDEO_POSTER} label="The video about Alto" name="Meet Alto.mp4" />
+        <Film src={ALTO_VIDEO} poster={poster} label="The video about Alto" name="Meet Alto.mp4" />
       </div>,
     ),
   );

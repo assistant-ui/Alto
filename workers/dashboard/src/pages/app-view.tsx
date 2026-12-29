@@ -37,6 +37,7 @@ import {
   returnStartPath,
   setTabBadge,
   setTabInfo,
+  setTabOffer,
   setTabSelection,
   syncVisibleTabs,
   takeStartPath,
@@ -765,6 +766,7 @@ function AppPane({ id, active, side, behind, reopens }: PaneProps) {
           );
         },
         onSelection: (selection) => setTabSelection(id, selection),
+        onOffer: (offer) => setTabOffer(id, offer),
         // The new frame's allow is read as it loads: the grants first, as they are now.
         // The build too, as it is now: its origin no longer opens the one before.
         onRestart: () =>

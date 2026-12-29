@@ -7,13 +7,15 @@ import { getApp, listApps } from "../apps/records/store";
 import type { AppSummary, InstalledApp } from "../apps/records/model";
 import { openApp } from "../files/opening/open-app";
 import { liveFileForLiveWorker } from "../files/opening/open-file";
+import { fileAtHost, type AtHost } from "../files/opening/host-file";
+import { hostInSentence } from "../files/location";
 import { getLiveFile, liveFilesOf } from "../files/livefile/records";
 import { parseLiveWorkerId } from "../lib/live-workers/model";
 import { pressedInAlto } from "../lib/first-open";
 import { CHAT_ENTRY } from "../lib/public-apps";
 import { knownTrash } from "../files/trash/entries";
 import { newOf } from "../files/create";
-import type { MiniApp } from "./apps";
+import { miniOf, type MiniApp } from "./apps";
 import { openHere } from "./wanted";
 
 /** The app here, added from the store where it isn't. Its address or its icon is the person's press for it. */
@@ -28,13 +30,48 @@ async function fromStore(app: MiniApp): Promise<AppSummary> {
   return storeApp(listed);
 }
 
-export async function findFile(app: MiniApp, at: { file?: string; page?: string }): Promise<{ id: string; page?: string } | undefined> {
+/** The file the address names can't be opened here: said in the app's place, with the address kept, so nothing else opens under it. No fault of Alto's, so nothing is filed. */
+export class NotOpened extends Error {
+  readonly said = true;
+}
+/** Why a host's file isn't opened, for the person. */
+function whyNot(there: Exclude<AtHost, { file: unknown }>): string {
+  const host = hostInSentence(there.host);
+  switch (there.no) {
+    case "sign-in":
+      return "Sign in to open this file.";
+    case "add-host":
+      return `This file is on ${host}, and this device isn't signed in there. Add ${host} in Alto, then open this link again.`;
+    case "unreachable":
+      return `Alto can't reach ${host} right now. The file may well be there.`;
+    case "refused":
+      return `${host} no longer takes this device's sign-in. Sign in to it again in Alto.`;
+    case "unavailable":
+      return "The Alto cloud is not available here.";
+    case "missing":
+      return `Nothing at this link on ${host}, or it isn't yours.`;
+    default:
+      return there.no satisfies never;
+  }
+}
+
+/** `again`: after a try that failed. An address that names a file on a host opens that file or says why not (NotOpened): never another in its place. */
+export async function findFile(app: MiniApp, at: { file?: string; page?: string }, again = false): Promise<{ id: string; page?: string } | undefined> {
   const installed = await theApp(app);
   if (at.file) {
     const here = await getLiveFile(at.file);
     if (here?.app === installed.id) return { id: here.id, page: at.page };
-    // From another device: its file goes by its LiveWorker's id there.
-    if (parseLiveWorkerId(at.file)) return { id: await liveFileForLiveWorker(installed, at.file), page: at.page };
+    // From another device: its file goes by its LiveWorker's id there. Its host says whose app it is of: only this app's is opened, or kept here at all.
+    if (parseLiveWorkerId(at.file)) {
+      const had = (await liveFilesOf(installed.id)).find((g) => g.actor === at.file && !g.actors);
+      if (had) return { id: had.id, page: at.page };
+      const there = await fileAtHost(at.file, again);
+      if (!("file" in there)) throw new NotOpened(whyNot(there));
+      if (miniOf(there.file.app.did) !== app) throw new NotOpened(`This link is to a file of another app, not of ${app.name}. Open it in Alto.`);
+      // An app that is one file shows no file's name: somebody else's would pass for the person's own.
+      if (!installed.extension && there.file.role !== "owner") throw new NotOpened(`This link is to somebody else's ${app.name}. Open it in Alto.`);
+      return { id: await liveFileForLiveWorker(installed, at.file, "link", there.file.title), page: at.page };
+    }
   }
   if (!installed.extension) {
     const id = await openApp(installed.id);

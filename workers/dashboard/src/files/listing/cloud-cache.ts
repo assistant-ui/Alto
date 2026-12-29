@@ -27,10 +27,15 @@ export function dropCloudTreeCache(): void {
   treeChannel?.postMessage({ changed: false });
 }
 
+export function recentTree(user: string): TreeRead | undefined {
+  const had = treeRead?.user === user ? treeRead : undefined;
+  return had && (had.at === undefined || Date.now() - had.at < CLOUD_TREE_TTL_MS) ? had : undefined;
+}
+
 /** The reading of the person's tree going on now, or a whole one from the last few seconds; else a new one. */
 export function cachedTree(user: string, begin: (user: string) => TreeRead): TreeRead {
-  const had = treeRead?.user === user ? treeRead : undefined;
-  if (had && (had.at === undefined || Date.now() - had.at < CLOUD_TREE_TTL_MS)) return had;
+  const had = recentTree(user);
+  if (had) return had;
   const read = begin(user);
   // One that failed isn't kept: the next caller asks again.
   read.whole.catch(() => {

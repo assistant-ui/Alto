@@ -22,6 +22,7 @@
 @import "./scroll-fade.css";
 @import "../highlight.css";
 @import "./controls.css";
+@import "./buttons.css";
 @import "./checkbox.css";
 
 /* Geist and Geist Mono for Latin alphabets, from alto-ui's fonts (../../fonts/OFL.txt). Other scripts take the system's. */
@@ -254,40 +255,13 @@ canvas {
 .outline-btn:is(:hover, :focus-visible) {
   background: var(--hover);
 }
-.solid-btn,
-.muted-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 14px;
-  border-radius: 999px;
-  background: var(--solid);
-  color: var(--on-solid);
-  white-space: nowrap;
-}
-.solid-btn:is(:hover, :focus-visible),
+/* The solid and the muted button are in buttons.css, which Alto's shell draws with too. */
 .send:not([aria-disabled="true"]):is(:hover, :focus-visible) {
   opacity: 0.88;
 }
 /* An icon button too, so its hover isn't theirs. */
 .send:not([aria-disabled="true"]):is(:hover, :focus-visible) {
   background: var(--solid);
-}
-.solid-btn:disabled {
-  opacity: 0.35;
-}
-/* Beside a solid one, or where an outline is too much. */
-.muted-btn {
-  background: var(--press);
-  color: var(--ink);
-}
-.muted-btn:is(:hover, :focus-visible) {
-  background: color-mix(in srgb, var(--press), var(--ink) 7%);
-}
-.muted-btn:disabled {
-  color: var(--ink-4);
 }
 /* What can't be undone: dark red words on the lightest red. */
 .solid-btn.is-danger {
@@ -709,10 +683,11 @@ button.field:is(:hover, :focus-visible, [data-open]) {
 }
 
 /* Where things stand. */
-/* The bar: pills in two groups over the stage. What is under it has every press that lands between them. */
+/* The bar: pills in two groups over the stage. What is under it has every press that lands between them. It starts after the shell's own mark, where there is one (mark-space.ts). */
 .bar {
   position: absolute;
   inset: 7px 8px auto;
+  padding-inline-start: var(--mark-space, 0px);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -735,16 +710,6 @@ button.field:is(:hover, :focus-visible, [data-open]) {
   flex: 0 1 auto;
   min-width: 0;
   margin-right: 6px;
-}
-/* The app's mark. */
-.pill-app {
-  justify-content: center;
-  width: 32px;
-  padding: 0;
-}
-.pill-app > img {
-  width: 20px;
-  height: 20px;
 }
 /* What is open. */
 .pill-name {

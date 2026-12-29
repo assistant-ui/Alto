@@ -108,7 +108,7 @@ export async function restoreFile(t: TrashFile): Promise<void> {
 async function purge(t: TrashFile): Promise<void> {
   try {
     if (t.session) {
-      await purgeSession(t.key, t.deleted);
+      await purgeSession(t.key, t.deleted, { pressed: true });
       dropCloudTreeCache();
     } else await callByDid(t.app.bundleId, t.key, "_purge", { deleted: t.deleted });
   } catch (e) {
