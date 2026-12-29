@@ -527,22 +527,20 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
   const assistant = holder === undefined ? CHAT_ENTRY.id : holder?.did;
   const store = useStorePlace().did;
   useEffect(() => {
-    let turn = 0;
-    const read = () => {
-      const mine = ++turn;
+    let gone = false;
+    const read = () =>
       void listApps().then(
         (apps) => {
-          if (turn !== mine) return;
+          if (gone) return;
           setApps(apps);
           setInstalled(idsOf(apps));
         },
-        () => turn === mine && setInstalled(new Set()),
+        () => gone || setInstalled(new Set()),
       );
-    };
     const off = onAppsChanged(read);
     read();
     return () => {
-      turn++;
+      gone = true;
       off();
     };
   }, []);
