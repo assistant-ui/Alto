@@ -97,7 +97,8 @@ const shown = (name: string) => fileName(name) ?? "Untitled";
 
 /** A name as a person may give it: one line, no "/", at most 120 characters, in the form names are kept in. Throws DriveError bad-name. */
 function cleanName(raw: unknown): string {
-  const name = typeof raw === "string" ? keptForm(raw).replace(/\s+/g, " ").trim() : "";
+  // No half of an emoji, as a title cut at its most can end in: see freeName.
+  const name = typeof raw === "string" ? keptForm(raw.replace(/\p{Cs}/gu, "")).replace(/\s+/g, " ").trim() : "";
   if (!name) throw new DriveError("Give it a name.", "bad-name");
   if (name.length > DRIVE_LIMITS.name) throw new DriveError(`Names are at most ${DRIVE_LIMITS.name} characters.`, "bad-name");
   // eslint-disable-next-line no-control-regex
