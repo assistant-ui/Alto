@@ -176,6 +176,8 @@ function cellsOf(line: string): string[] {
 const ruled = (line: string) => /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$/.test(line) && line.includes("-") && line.includes("|");
 
 const ROW = /^(\s*)(?:([-*+])|(\d+)[.)])\s+(?:\[([ xX])\]\s+)?(.*)$/;
+/** A line that starts with a date written with dots, "2026. 12. 29.": as a list's row it would lose its first number. */
+const DATED = /^\s*\d+\.\s+\d+\.(\s|$)/;
 const DIVIDER = /^\s*(-{3,}|\*{3,}|_{3,})\s*$/;
 const spaces = (indent: string) => indent.replace(/\t/g, "  ");
 /** Escape these lines inside a list's item so a blank line or a nested list can still end it. */
@@ -281,7 +283,7 @@ export function fromText(text: string): Loose[] {
       i = j - 1;
       continue;
     }
-    const row = ROW.exec(line);
+    const row = DATED.test(line) ? null : ROW.exec(line);
     const head = /^(#{1,6})\s+(.*)$/.exec(line);
     if (DIVIDER.test(line)) add({ kind: "divider", text: "" }, i);
     else if (head) add(loose((["h1", "h2", "h3"] as const)[Math.min(head[1]!.length, 3) - 1]!, fromMarkdown(head[2]!)), i);
