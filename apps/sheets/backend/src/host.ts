@@ -95,12 +95,12 @@ export type Commands = {
   insertRows(row: number, count: number | undefined, seen: number): { changed: number; moves: number; row: number };
   /**
    * Deletes `count` (default 1) rows from row `row` (from 1); the cells under them move up. With `ifEmpty` (an insert
-   * taken back), only while nothing is in them. Answers what restoreRows takes to undo it: where the rows were
-   * (`row`), their cells (`gone`) and the formulas that read them (`mend`).
+   * taken back), only while nothing is in them. With `expected` (a redo), only while the restored rows still match.
+   * Answers where the rows were (`row`), their cells (`gone`) and the formulas that read them (`mend`).
    */
-  deleteRows(row: number, count: number | undefined, seen: number, ifEmpty?: boolean): { changed: number; moves: number; row: number; gone: Cells; mend: Mend };
-  /** Takes a delete back, as its answer says: the rows, their cells and the formulas that read them, together. `seen` is the count the delete answered: the number of the move this takes back. */
-  restoreRows(row: number, count: number, gone: Cells, mend: Mend, seen: number): { changed: number; moves: number; row: number };
+  deleteRows(row: number, count: number | undefined, seen: number, ifEmpty?: boolean, expected?: Cells): { changed: number; moves: number; row: number; gone: Cells; mend: Mend };
+  /** Restores the rows deleted at move `seen` and answers their cells as restored, with any references that moved, for redo. */
+  restoreRows(row: number, count: number, gone: Cells, mend: Mend, seen: number): { changed: number; moves: number; row: number; rows: Cells };
   setWidth(column: string, width: number): { width: number };
 };
 
@@ -340,9 +340,9 @@ const SheetsHost = resource((file: SheetsFile) => {
       const plan = refused(() => insertingRows(state, row, count, seen));
       return { changed: commit(this, plan), moves: state.moves.n, row: plan.at + 1 };
     },
-    deleteRows(row: number, count: number | undefined, seen: number, ifEmpty?: boolean) {
+    deleteRows(row: number, count: number | undefined, seen: number, ifEmpty?: boolean, expected?: Cells) {
       mustWrite(this);
-      const plan = refused(() => deletingRows(state, row, count, seen, ifEmpty));
+      const plan = refused(() => deletingRows(state, row, count, seen, ifEmpty, expected));
       const { gone, mend } = deletedRows(state.cells, plan.at, plan.count);
       const cells = copied(gone);
       return { changed: commit(this, plan), moves: state.moves.n, row: plan.at + 1, gone: cells, mend };
@@ -350,7 +350,8 @@ const SheetsHost = resource((file: SheetsFile) => {
     restoreRows(row: number, count: number, gone: Cells, mend: Mend, seen: number) {
       mustWrite(this);
       const plan = refused(() => restoringRows(state, row, count, gone, mend, seen));
-      return { changed: commit(this, plan), moves: state.moves.n, row: plan.at + 1 };
+      const changed = commit(this, plan);
+      return { changed, moves: state.moves.n, row: plan.at + 1, rows: copied(inRows(state.cells, plan.at, plan.at + count - 1)) };
     },
     setWidth(column: string, width: number) {
       mustWrite(this);

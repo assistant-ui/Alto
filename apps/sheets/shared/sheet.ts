@@ -1736,6 +1736,12 @@ export function inRows(cells: Cells, r1: number, r2: number): Cells {
   return out;
 }
 
+function sameRows(cells: Cells, g: Range, expected: Record<string, unknown>): boolean {
+  const now = inRows(cells, g.r1, g.r2);
+  const keys = Object.keys(now);
+  return keys.length === Object.keys(expected).length && keys.every((key) => isRecord(expected[key]) && sameCell(now[key], expected[key] as Cell));
+}
+
 /** A cell as a write takes it whole, from one a page sent back (a deleted row's, a sort's): checkChanges says what's wrong with it. */
 const whole = (cell: unknown): unknown => (isRecord(cell) ? { input: cell.input ?? "", bold: cell.bold ?? false, format: cell.format ?? null } : cell === null ? asChange(null) : cell);
 
@@ -1776,10 +1782,7 @@ export function unsortingRows(sheet: Sheet, range: unknown, before: unknown, row
   const g = rangeAfter(rangeOf(range), since);
   const was = cellsAfter(before, since);
   const left = cellsAfter(rows, since);
-  if (!g || !was || !left) return refuse(UNSORTABLE, "changed");
-  const now = inRows(sheet.cells, g.r1, g.r2);
-  const same = Object.keys(now).length === Object.keys(left).length && Object.keys(now).every((key) => isRecord(left[key]) && sameCell(now[key], left[key] as Cell));
-  if (!same) return refuse(UNSORTABLE, "changed");
+  if (!g || !was || !left || !sameRows(sheet.cells, g, left)) return refuse(UNSORTABLE, "changed");
   const raw: Record<string, unknown> = {};
   for (const [key, cell] of Object.entries(was)) {
     const p = parseAddr(key);
@@ -1804,11 +1807,16 @@ export function insertingRows(sheet: Sheet, row: unknown, count: unknown, seen: 
 
 export const WRITTEN_IN = "Someone has written in the inserted rows since, so undo would delete that. Delete the rows yourself if they should go.";
 
-/** Deletes `count` rows from row `row` (from 1); with `ifEmpty` (an insert taken back), only while nothing is in them. `at` is where they were (from 0). */
-export function deletingRows(sheet: Sheet, row: unknown, count: unknown, seen: unknown, ifEmpty?: unknown): Plan & { move: RowMove; at: number; count: number } {
+/** Undo removes only empty inserted rows. Redo removes only rows that are still as the undo restored them. */
+export function deletingRows(sheet: Sheet, row: unknown, count: unknown, seen: unknown, ifEmpty?: unknown, expected?: unknown): Plan & { move: RowMove; at: number; count: number } {
   const [from, n] = rowsOf(row, count, true);
-  const g = rangeAfter({ r1: from, c1: 0, r2: from + n - 1, c2: 0 }, sinceSeen(sheet, seen)) ?? refuse(MOVED, "moved");
+  const since = sinceSeen(sheet, seen);
+  const g = rangeAfter({ r1: from, c1: 0, r2: from + n - 1, c2: 0 }, since) ?? refuse(MOVED, "moved");
   if (ifEmpty === true && Object.keys(inRows(sheet.cells, g.r1, g.r2)).length) return refuse(WRITTEN_IN, "changed");
+  if (expected !== undefined) {
+    const restored = isRecord(expected) && cellsAfter(expected, since);
+    if (!restored || !sameRows(sheet.cells, g, restored)) return refuse("Those rows changed after they were restored. Check them before deleting them again.", "changed");
+  }
   const moved = movingRows(sheet.cells, g.r1, -n);
   if ("problem" in moved) return refuse(moved.problem);
   return { changes: moved.changes, move: { at: g.r1, count: -n }, at: g.r1, count: n };

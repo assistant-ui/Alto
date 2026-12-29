@@ -60,6 +60,19 @@ export function replaying(step: Step, back: boolean, sheet: { cells: Cells; move
     if (back) return { run: (commands) => commands.deleteRows(step.row, step.count, step.n, true).then((done) => ({ kind: "insert", row: done.row, count: step.count, n: done.moves })) };
     return { run: (commands) => commands.insertRows(step.row, step.count, step.n).then((done) => ({ kind: "insert", row: done.row, count: step.count, n: done.moves })) };
   }
-  if (back) return { run: (commands) => commands.restoreRows(step.row, step.count, step.gone, step.mend, step.n).then((done) => ({ ...step, row: done.row, n: done.moves })) };
-  return { run: (commands) => commands.deleteRows(step.row, step.count, step.n).then((done) => ({ kind: "delete", row: done.row, count: step.count, gone: done.gone, mend: done.mend, n: done.moves })) };
+  if (back) {
+    return {
+      run: async (commands) => {
+        const done = await commands.restoreRows(step.row, step.count, step.gone, step.mend, step.n);
+        // Rows and formula references may have moved between the delete and its undo.
+        return { ...step, row: done.row, gone: done.rows, n: done.moves };
+      },
+    };
+  }
+  return {
+    run: async (commands) => {
+      const done = await commands.deleteRows(step.row, step.count, step.n, false, step.gone);
+      return { ...step, row: done.row, gone: done.gone, mend: done.mend, n: done.moves };
+    },
+  };
 }
