@@ -422,7 +422,7 @@ export async function runSpan(command: string, span: Span, given: readonly strin
     ...(!process.stdin.isTTY && {
       readStdin: async () => {
         let text = "";
-        for await (const chunk of process.stdin) text += chunk;
+        for await (const chunk of process.stdin.setEncoding("utf8")) text += chunk;
         return text;
       },
     }),
