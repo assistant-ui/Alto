@@ -8,10 +8,17 @@ export const EVERYONE = "*";
 export const EVERYONE_NAME = "everyone";
 
 /**
- * Where a name ends, for a regular expression with the flag u: no letter, digit or "_" follows, but the Korean "님" and the
- * Japanese "さん", written right after a name ("@민지님께서"), may, outside a web address (x.com/@민지님).
+ * Where a mention's "@" may be, for a regular expression with the flag u: not after a letter, digit, "_" or "@", nor in a web
+ * address, after its "://" or its domain and "/" (x.com/@Ann). A closing bracket ends the address: "(x.com/a)@Ann".
  */
-export const NAME_END = "(?!(?!(?<![.:][^\\s/]*/\\S*)(?:님|さん))[\\p{L}\\p{N}_])";
+export const MENTION_START = "(?<![\\p{L}\\p{N}_@]|(?::/|[\\p{L}\\p{N}]\\.[a-z]{2,}(?::\\d+)?)/[^\\s<>，、。（\\p{Pe}]*)";
+const STARTS = new RegExp(`${MENTION_START}@`, "gu");
+
+/**
+ * Where a name ends, for a regular expression with the flag u: no letter, digit or "_" follows, but the Korean "님" and the
+ * Japanese "さん", written right after a name ("@민지님께서"), may.
+ */
+export const NAME_END = "(?!(?!님|さん)[\\p{L}\\p{N}_])";
 const ENDS = new RegExp(NAME_END, "uy");
 
 /** `names`: who may be mentioned here, EVERYONE among them where the writer may. Two people with one name are both mentioned. */
@@ -19,7 +26,7 @@ export function mentionsIn(text: string, names: { id: string; name: string }[]):
   const words = text.replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`/g, (code) => " ".repeat(code.length));
   const longest = [...names].sort((a, b) => b.name.length - a.name.length);
   const found = new Map<string, Mention>();
-  for (const { index } of words.matchAll(/(?<![\p{L}\p{N}_@])@/gu)) {
+  for (const { index } of words.matchAll(STARTS)) {
     const reads = (name: string) => {
       const as = words.slice(index + 1, index + 1 + name.length);
       ENDS.lastIndex = index + 1 + name.length;

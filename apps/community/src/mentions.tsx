@@ -7,7 +7,7 @@ import { UserGroupIcon } from "@hugeicons/core-free-icons";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import type { Mention } from "../shared/community";
 import { AgentFace } from "./agents";
-import { EVERYONE, NAME_END } from "../shared/mentions";
+import { EVERYONE, MENTION_START, NAME_END } from "../shared/mentions";
 
 /** Someone a message can mention: a person, or an agent. */
 export type Mentionable = { id: string; name: string; image?: string; agent?: boolean };
@@ -92,7 +92,7 @@ type Node = { type: string; tagName?: string; value?: string; properties?: Recor
 /** Markdown's step (rehype) that puts each mentioned name of a message in a span of its own, outside code. */
 export function markMentions(mentions: Mention[]) {
   const names = [...new Set(mentions.map((m) => `@${m.as}`))].sort((a, b) => b.length - a.length);
-  const any = new RegExp(`(${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})${NAME_END}`, "u");
+  const any = new RegExp(`${MENTION_START}(${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})${NAME_END}`, "u");
   const walk = (node: Node) => {
     if (node.tagName === "code") return;
     node.children = node.children?.flatMap((child): Node[] => {
