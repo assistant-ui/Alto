@@ -83,6 +83,7 @@ import { setAssistantLook, useAssistantLook } from "alto-ui/assistant-look";
 import { commitFirst, composing } from "alto-ui/keys";
 import { copyText } from "alto-ui/clipboard";
 import { errorText } from "alto-ui/error-text";
+import { nameMatch } from "alto-ui/find";
 import { shownInside } from "alto-ui/here";
 import { Avatar, Confirm, Dialog, Fold, Icon, IconButton, Item, keep, keys, LikeButton, Line, Menu, Panel, Pop, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Sub, Switch, Tip, Toasts, useBack, useNarrow, Waiting, type AnyIcon, type Toast } from "alto-ui/kit";
 import { Bg } from "alto-ui/kit/bg";
@@ -458,7 +459,7 @@ function LinkForm({ href, pages, onSet }: { href?: string; pages: Listed[]; onSe
     if (link) onSet(link);
   };
   // What is typed finds a page by its name as well: the first few that have it, or the first few of all.
-  const found = pages.filter((p) => (p.title || "Untitled").toLowerCase().includes(text.trim().toLowerCase())).slice(0, 5);
+  const found = pages.filter((p) => nameMatch(p.title || "Untitled", text) !== undefined).slice(0, 5);
   return (
     <>
       <form className="field link-field" aria-label="Link" onSubmit={set}>

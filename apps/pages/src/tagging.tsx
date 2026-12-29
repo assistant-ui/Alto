@@ -4,6 +4,7 @@
 import type { Linkable, LiveWorkerProfile } from "@alto-os/sdk";
 import { FolderLibraryIcon, UserAdd01Icon } from "@hugeicons/core-free-icons";
 import type { Offers } from "alto-ui/ask-alto";
+import { nameMatch } from "alto-ui/find";
 import { Avatar, type AnyIcon } from "alto-ui/kit";
 import { linkIcon, SignMenu, type SignRow } from "alto-ui/kit/sign-menu";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
@@ -53,7 +54,7 @@ export function useTags(typed: string | undefined, { file, self, members, onMemb
   const [tab, setTab] = useState<Tab>("All");
   /** The tab it opens on next. */
   const opens = useRef<Tab>("All");
-  const has = (name: string) => name.toLowerCase().includes(typed!);
+  const has = (name: string) => nameMatch(name, typed!) !== undefined;
   const outside = OUTSIDE.includes(tab);
   const offers: Tag[] = typed === undefined ? [] : [
     ...first.filter((k) => has(k.label)),

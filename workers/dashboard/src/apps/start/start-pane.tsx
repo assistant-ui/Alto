@@ -17,6 +17,7 @@ import { FileWidgets, WIDGET_SLOT, type FileWidget, type WidgetState } from "../
 import { ago } from "alto-ui/ago";
 import { Strip } from "alto-ui/kit/strip";
 import { escapes } from "alto-ui/keys";
+import { nameMatch } from "alto-ui/find";
 import { chooses, choosesAll, useMarquee } from "alto-ui/marquee";
 import { asQueued, isDevBuild, type InstalledApp } from "../records/model";
 import { getApp, onAppsChanged } from "../records/store";
@@ -301,10 +302,10 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
   const inTemplates = tab === "templates" && !!templates?.length;
   // Search is of the tab in front. The templates have no places to filter by.
   const kind = inTemplates ? undefined : spot?.id;
-  const q = search.trim().toLowerCase();
+  const q = search.trim();
   const narrowed = !!q || !!kind;
-  const starts = templates?.filter((t) => t.name.toLowerCase().includes(q)) ?? [];
-  const shown = inTemplates ? [] : all.filter((o) => (!spot || spot.has(o)) && (!q || [o.entry.name, o.entry.folder].some((s) => s.toLowerCase().includes(q))));
+  const starts = templates?.filter((t) => nameMatch(t.name, q) !== undefined) ?? [];
+  const shown = inTemplates ? [] : all.filter((o) => (!spot || spot.has(o)) && (!q || [o.entry.name, o.entry.folder].some((s) => nameMatch(s, q) !== undefined)));
 
   // On its start page, the app is open: it is in the sidebar's Recents (lib/opened-apps.ts), however the page was come to.
   const here = app?.id;

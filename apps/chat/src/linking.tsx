@@ -6,6 +6,7 @@ import type { Linkable } from "@alto-os/sdk";
 import { FolderLibraryIcon } from "@hugeicons/core-free-icons";
 import { errorText } from "alto-ui/error-text";
 import { plainKind } from "alto-ui/file-kinds";
+import { nameMatch } from "alto-ui/find";
 import { Icon, type AnyIcon } from "alto-ui/kit/icons";
 import { linkIcon, SignMenu, type SignRow } from "alto-ui/kit/sign-menu";
 import { byTags, type Tag } from "alto-ui/kit/tag-field";
@@ -122,7 +123,7 @@ export function useLinks(typed: string | undefined, load: (ask: boolean) => Prom
     setTab("All");
     read(false);
   }, [typed === undefined]);
-  const has = (name: string) => name.toLowerCase().includes(typed!);
+  const has = (name: string) => nameMatch(name, typed!) !== undefined;
   const outside = tab === "Files" || tab === "Apps";
   const offers: LinkRow[] = typed === undefined ? [] : [
     ...(names?.all ?? []).filter((x) => has(x.name)).map((x) => rowOf(x.name, linkedOf(x))),
