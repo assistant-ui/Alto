@@ -541,6 +541,8 @@ const lists = (() => {
   }
   return { now: () => now, on: (fn: () => void) => (showing.add(fn), () => void showing.delete(fn)), reload, changed };
 })();
+/** How long a page has to say what it is. The list waits for each, and is read once at a time: an answer that got lost would hold it up for good. */
+const ABOUT_MS = 8_000;
 /** Pinned pages first, then the one opened or changed last. */
 async function listPages(): Promise<Listed[]> {
   const files = await alto.files.list();
@@ -548,9 +550,9 @@ async function listPages(): Promise<Listed[]> {
     files.map(async (file): Promise<Listed> => {
       const named = { file, title: file.name, icon: "", pinned: false, parent: "" };
       if (!file.actor) return named;
-      // One that can't be asked is still listed, by its file's name.
+      // One that can't be asked, or doesn't answer, is still listed, by its file's name.
       try {
-        const about = await (await alto.liveWorkers.open(file.actor)).call<About>("about");
+        const about = await Promise.race([alto.liveWorkers.open(file.actor).then((page) => page.call<About>("about")), new Promise<never>((_, late) => setTimeout(late, ABOUT_MS))]);
         // Its own title, as its bar has it: one with none is Untitled there, whatever its file is called.
         return { file, ...about };
       } catch {
