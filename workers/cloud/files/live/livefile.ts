@@ -21,6 +21,7 @@
 // revisions go only by age (HISTORY_HOURS), never to make room, so no number of writes pushes them out. Besides them,
 // the last SHRINK_KEPT texts a write cut to less than half are kept (a burst can push those out; the hourly ones stay).
 // Any of them can be restored. There is no DELETE. Files nobody opened for GC_DAYS are deleted by their own alarm.
+import type { CloudExports } from "../../platform/rpc";
 import { DurableObject } from "cloudflare:workers";
 import { loggedAlarm } from "../../alarm-error";
 import { readRequestCapped } from "../../platform/bodies";
@@ -268,7 +269,7 @@ export class FileQuota extends DurableObject {
 const QUOTA_MS = 24 * 3600_000;
 
 /** ShellEntry's routes of a live file that is there: its link is the credential, with no sign-in. */
-export async function liveFileRoute(request: Request, path: string, exports: any): Promise<Response | undefined> {
+export async function liveFileRoute(request: Request, path: string, exports: CloudExports): Promise<Response | undefined> {
   const m = FILE_ROUTE.exec(path);
   if (!m) return undefined;
   if (request.method !== "GET" && !(request.method === "PUT" && !m[2])) return fail("method", "Not allowed.", 405);

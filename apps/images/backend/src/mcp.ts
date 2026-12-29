@@ -1,7 +1,8 @@
-import type { StatewireHost } from "statewire/host";
 import { tool, toolResult, type StatewireMcp } from "statewire/mcp";
+import type { McpCommands } from "../../../shared/mcp";
 import { DRAW, drawnOf, EDIT, editOf, PLACE, placeIn, tell, tellThreads, TOUCH, touchOf, WHERE, type DrawAsk, type EditAsk, type TouchAsk } from "../../shared/agent";
 import type { Look, Size } from "../../shared/picture";
+import { reject } from "./check";
 import type { Edits } from "./edits";
 import type { Commands, Picture, State } from "./host";
 
@@ -10,19 +11,12 @@ const DRAW_MS = 8000;
 
 export const MCP_INSTRUCTIONS = `One picture, and what was done to it: people see it change as you do. look shows it, info says what was done. edit crops, turns, resizes, adjusts it and takes its background away; touch fills in, erases or restores a part under a brush; draw puts lines, arrows, boxes and words on it. None of that touches the original: undraw, untouch and edit take it off again. ${WHERE} People point with comments at what they want: comments reads them, comment answers or adds one, resolve settles one. wait_for_events waits for commented and changed. A person puts the picture here, on the page: one of theirs, or one a model made from their words. Another in its place starts over, and the ones before stay under Versions in the file's menu.`;
 
-type McpCommands = {
-  as(caller: StatewireHost.Caller): {
-    [K in "look" | "paint" | "unpaint" | "mark" | "unmark" | "comment" | "reply" | "resolve"]: (...args: Parameters<Commands[K]>) => Promise<ReturnType<Commands[K]>>;
-  };
-};
-
 export const imagesMcpTools = ({
   state,
   edits,
   picture,
   asNow,
   now,
-  reject,
   commands,
 }: {
   state: State;
@@ -30,8 +24,7 @@ export const imagesMcpTools = ({
   picture: () => Picture;
   asNow: () => string;
   now: () => { look: Look; full: Size };
-  reject: (message: string, code: string) => never;
-  commands: McpCommands;
+  commands: McpCommands<Commands, "look" | "paint" | "unpaint" | "mark" | "unmark" | "comment" | "reply" | "resolve">;
 }) => ({
   info: tool({
     description: "The picture's name and size in pixels as it shows, what was done to it (edits, touches, marks), and how many comments are open. picture is null when there is none yet.",

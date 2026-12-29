@@ -28,6 +28,7 @@
 //                 host's DBAT broker is with `unstable_dbat`
 //   app  -> host  alto:error-report { report }   filed to `forwardErrors`, when set
 //   app  -> host  alto:open-settings, alto:voice
+//   app  -> host  alto:experimental-site   what the site offers of its own (tools.ts)
 //   host -> frame alto:pinch-in { x, y, deltaY, deltaMode }  a trackpad pinch
 //                 Chrome gave this page instead of the app (forwardFramePinch)
 import { ownSandbox, stageBundle, EmbedError, type StageOptions, type TrustStore } from "./copies.ts";
@@ -39,6 +40,7 @@ import type { SpendLimit } from "../../ai/src/limits.ts";
 import { errorFiler, type ErrorDest, type ErrorReport } from "../../protocol/src/error-reports.ts";
 import { withKeepalive } from "../../protocol/src/keepalive.ts";
 import { brokerHello, type DbatBroker } from "./dbat.ts";
+import { serveTools, type Tools } from "./tools.ts";
 
 export { loadBundle, type EmbeddedApp, type LoadedBundle, type RemoteSrc } from "./loader.ts";
 export { DEFAULT_SANDBOX, EmbedError, keepSalt, type KeepSaltOptions, type StageOptions, type TrustStore } from "./copies.ts";
@@ -56,6 +58,14 @@ export type Permissions = Partial<Record<Capability, PermissionState>>;
 /** What the host provides. A capability with no service is unavailable to the app. */
 export interface Services {
   ai?: AiService;
+  /**
+   * Experimental. Your own data and actions, by the names the app calls them (alto.experimental.site in @alto-os/sdk), each
+   * made with unstable_tool. The app reaches these and nothing else of your page's. A tool named here needs no permission
+   * besides; leave out, or take out with update(), what this app or this person shouldn't have. When somebody else signs in
+   * or out on your site, destroy() the embed and embed the app again: update() alone lets an answer for the person before
+   * through, and `shown` keeps their ids.
+   */
+  unstable_tools?: Tools;
 }
 
 export interface PermissionRequest {
@@ -182,6 +192,7 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
   const answered = new Map<Capability, boolean>();
   const asking = new Map<Capability, Promise<boolean>>();
   let destroyed = false;
+  const tools = serveTools(iframe, () => live.services?.unstable_tools);
   const abort = new AbortController();
   /** The frame's allow as the site set it: this app's features go on top, and come off on destroy(), so an app shown next in it starts from the site's. */
   const ownAllow = iframe.allow;
@@ -294,8 +305,9 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
     onReady: (app) => live.onVerified?.(app),
     onPainted: (app) => live.onLoad?.(app),
     onError: (e) => live.onError?.(e),
-    // The app's page went: its AI calls end.
+    // The app's page went: its calls end.
     onUnload: () => {
+      tools.left();
       for (const close of cleanups.splice(0)) close();
     },
     onMessage: (type, data, event, post) => {
@@ -305,6 +317,8 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
       const declaresClipboard = !!declared?.includes("clipboard-read");
       switch (type) {
         case "alto:hello": {
+          // The sandbox's script says it first on each page of the app's, one the app itself loads again too.
+          if (data.preflight === true) tools.left();
           // A site's frame: no file, no shell chrome (markSpace 0), and the app can tell where it runs (alto.onSite).
           const reply = { type: "alto:hello:reply", id, did: current.id, ...(current.name !== "This app" && { name: current.name }), ...(current.release ?? { version: "0" }), site: true };
           // An app on this page's own app (nested) has no broker here: its token is its shell's to give, above.
@@ -352,6 +366,9 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
           else reply({ state: state("ai") });
           return;
         }
+        case "alto:experimental-site":
+          void tools.hear(data, event, (body) => post({ type: "alto:experimental-site:reply", id, ...body }));
+          return;
         case "alto:open-settings":
           post({ type: "alto:open-settings:reply", id });
           return;
@@ -395,6 +412,7 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
       window.removeEventListener("pagehide", reports.flushNow);
       document.removeEventListener("visibilitychange", onHidden);
       abort.abort();
+      tools.stop();
       for (const c of cleanups.splice(0)) c();
       loader.destroy();
       iframe.allow = ownAllow;

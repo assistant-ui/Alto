@@ -31,7 +31,9 @@ count from the opening fence.
 **Save links** finds HTTP(S) links even when only a comma or semicolon separates them.
 For example, `https://a.test/?utm_source=foo,HTTPS://b.test/` gives `https://a.test/` and
 `HTTPS://b.test/`. It removes known tracking keys such as `utm_source` and `fbclid` and keeps other
-query parameters and fragments. Review links before sharing. They can still contain private information.
+query parameters and fragments. It stops at either mark in `（）`, `「」`, `『』`, `【】`, `《》` or `〈〉`.
+Both `https://a.test/（官网）` and `https://a.test/《书》` give `https://a.test/`.
+Review links before sharing. They can still contain private information.
 
 ## Make your own
 
@@ -53,14 +55,18 @@ they receive. **Count repeats** ignores case. In **Remove duplicates**, choose *
 `É` and `é` separate.
 
 In **Extract details**, **Email addresses** keeps addresses such as `नमस्ते@उदाहरण.भारत` and
-`person@example.xn--p1ai` whole. It skips an address if a combining mark starts it or follows
-punctuation. It leaves out a sentence’s final period and skips addresses with unsupported endings,
+`person@example.xn--p1ai` whole. It skips the whole address if the part before `@` starts or ends
+with a dot or contains `..`. The same applies if a combining mark starts the address or follows
+punctuation. Hyphens can appear inside a domain label, as in `lee@daily-report.com`, but a hyphen
+at either end of a label rules out the whole address.
+It leaves out a sentence’s final period and skips addresses with unsupported endings,
 such as `person@example.com7` or `person@example.xn--`.
 
 **#Tags** and **@Mentions** keep names with combining marks intact, including `#हिन्दी`,
 `@মিতা` and `@ana@भारत.भारत`.
 
 **Numbers & prices** keeps signs in `+3.50`, `−10%`, `+€5` and `$+80`. In `2+3`, it returns `2` and `3`.
+It keeps fractions such as `⅝` and mixed numbers such as `4⅜` as written.
 It keeps numbers such as `2.5e-8` and `6.022e23` in scientific notation.
 It also keeps an ISO timestamp such as `2026-12-20T14:35:20Z`
 or `2026-12-20T14:35:20.123+05:30` as one item, exactly as written. A currency symbol before

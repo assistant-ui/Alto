@@ -847,29 +847,30 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
     await restoreFile(t);
     return {} satisfies Did<"restore">;
   }
+  // SDKs up to Dec 29, 2026 send a folder's id as the message's own, which every other message has too: a file's says its key.
+  const folderId = str(msg.folder) ?? (msg.key === undefined ? str(msg.id) : undefined);
   if (op === "mkdir" || op === "folder" || op === "rmdir") {
     if (msg.host !== CLOUD) throw new CloudError("unsupported", "Only the Alto cloud keeps folders yet.");
     if (op === "rmdir") {
-      await deleteFolder(str(msg.id) ?? "", ops.askFolder, ops.erase);
+      await deleteFolder(folderId ?? "", ops.askFolder, ops.erase);
       return {} satisfies Did<"rmdir">;
     }
     const look = { ...(str(msg.color) !== undefined ? { color: msg.color } : {}), ...(str(msg.icon) !== undefined ? { icon: msg.icon } : {}) };
     const r = await driveChange(
       op === "mkdir"
         ? { op, name: msg.name, parent: str(msg.parent) ?? "", ...look }
-        : { op, id: msg.id, ...(msg.name !== undefined ? { name: msg.name } : {}), ...(str(msg.parent) !== undefined ? { parent: msg.parent } : {}), ...look },
+        : { op, id: folderId, ...(msg.name !== undefined ? { name: msg.name } : {}), ...(str(msg.parent) !== undefined ? { parent: msg.parent } : {}), ...look },
     );
     return { folder: { ...r.folder, host: CLOUD } } satisfies Did<"mkdir">;
   }
   if (op === "home") {
     // Add to Home: an icon there for a file (by its key) or a folder (by its host and id), which opens it
     // (HomePin). Home keeps its name and where it is, nothing of what is in it. `added`: false when it was there already.
-    // By its key alone: every message has an id of its own, a folder's in its place.
-    if (msg.key === undefined && typeof msg.id === "string") {
+    if (msg.key === undefined && folderId !== undefined) {
       const host = str(msg.host) ?? CLOUD;
       const { hostFolders, unread } = await ownCloudFolders();
       if (unread) throw filesUnread([host]);
-      const folder = hostFolders.find((d) => d.host === host && d.id === msg.id);
+      const folder = hostFolders.find((d) => d.host === host && d.id === folderId);
       if (!folder) throw new CloudError("no-folder", "That folder is gone.");
       return { added: await addHomePin({ kind: "folder", id: folder.id, host, name: folder.name, look: { color: folder.color, icon: folder.icon }, ...sizeAgain(`folder:${host}:${folder.id}`) }) } satisfies Did<"home">;
     }

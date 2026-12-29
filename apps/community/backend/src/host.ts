@@ -53,7 +53,8 @@ import { resource } from "@assistant-ui/tap";
 import { canWrite, statewireFile, type AltoClaims, type FileEvents, type Sql as FileSql } from "@alto-os/sdk/statewire";
 import { getStateHost, readFilter, useOnConnect, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useEffect, useState } from "react";
-import { channelName, siblings as inOrder, STREAM_PROTOCOL, STREAM_SIZE, type Agent, type Channel, type Message, type Saw, type State, type Stream, type Thread } from "../../shared/community";
+import { sessionOf, type Heard } from "../../../shared/mcp";
+import { channelName, siblings as inOrder, STREAM_PROTOCOL, STREAM_SIZE, type Agent, type Channel, type Message, type Rank, type Saw, type State, type Stream, type SystemLine, type Thread } from "../../shared/community";
 import type { CopyPart } from "../../shared/copy-format";
 import { adminCommands } from "./admin";
 import { channelCommands } from "./channels";
@@ -61,9 +62,8 @@ import type { Files } from "./files";
 import { useCommunityMcp } from "./mcp";
 import { messageCommands } from "./messages";
 import { Store, type AccessEvent, type Person } from "./store";
-import { reject, sessionOf } from "./validate";
+import { reject } from "./validate";
 
-export type { State };
 export type ChannelSettings = { topic?: string; adminsOnly?: boolean; slow?: number; tags?: string[] };
 export type Commands = {
   me(): { id: string; now: number };
@@ -101,36 +101,6 @@ export type Commands = {
   kick(user: string, saw?: Saw): { user: string };
   unkick(user: string, saw?: Saw): { user: string };
 };
-
-/**
- * What the platform tells the file (Community's onAccess and onSessionEnded), handed to the host: each waits until the host listens, and
- * tell() settles once the host acted on it (or failed to: the platform then tells it again).
- */
-export class Heard<T> {
-  #listener?: (event: T) => unknown;
-  #waiting: { event: T; done: () => void; fail: (e: unknown) => void }[] = [];
-
-  tell(event: T): Promise<void> {
-    return new Promise((done, fail) => {
-      this.#waiting.push({ event, done, fail });
-      this.#flush();
-    });
-  }
-
-  listen(fn: (event: T) => unknown): () => void {
-    this.#listener = fn;
-    this.#flush();
-    return () => {
-      if (this.#listener === fn) this.#listener = undefined;
-    };
-  }
-
-  #flush() {
-    const fn = this.#listener;
-    if (!fn) return;
-    for (const w of this.#waiting.splice(0)) Promise.resolve().then(() => fn(w.event)).then(() => w.done(), w.fail);
-  }
-}
 
 /** The file as the host reads and writes it. Community (index.ts) gives it. */
 export interface CommunityFile {
@@ -180,12 +150,9 @@ export interface CommunityDeps {
   relast: (c: Channel) => void;
   siblings: (category: string | null) => Channel[];
   refresh: () => Promise<unknown>;
-  line: (user: string, what: "joined" | "left" | "removed", at: number) => void;
+  line: (user: string, what: Exclude<SystemLine, "imported">, at: number) => void;
   orderOf: (id: unknown, stream: string, what: string) => number;
 }
-
-/** What a caller is in the community: by their Alto role, and the file's admin list for an editor. */
-export type Rank = "owner" | "admin" | "member" | "guest";
 
 const CommunityHost = resource((file: CommunityFile) => {
   const [state] = useStatewireState<State>(() => file.store.state());
@@ -331,7 +298,7 @@ const CommunityHost = resource((file: CommunityFile) => {
       () => {},
     );
   /** A line in the welcome channel: someone joined, left or was removed. */
-  const line = (user: string, what: "joined" | "left" | "removed", at: number) => {
+  const line = (user: string, what: Exclude<SystemLine, "imported">, at: number) => {
     const c = state.channels.find((ch) => ch.id === state.community.welcome) ?? state.channels[0];
     if (!c) return;
     file.store.addMessage({ id: `${what}-${user.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 16)}-${at}`, channel: c.id, authorKind: "system", author: user, text: what, at });

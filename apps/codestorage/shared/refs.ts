@@ -6,6 +6,9 @@
 /** The repository's git folder in both stores. */
 export const GITDIR = "/git";
 
+/** Where packfiles and their indexes live inside the repository. */
+export const PACKS = `${GITDIR}/objects/pack`;
+
 /** git check-ref-format, for the refs a push or a bundle may write: refs/heads/* and refs/tags/*. */
 export function validRef(ref: string): boolean {
   if (!/^refs\/(heads|tags)\/./.test(ref) || ref.length > 255) return false;

@@ -25,6 +25,7 @@
 // (seal-key.ts). Agents come off: each knows the file by its address, which starts with its owner's handle; that address
 // stays the file's (drive/tree.ts MOVED). It is closed to the web unless the new owner says it stays open. What an app itself
 // kept of its owner's in the file goes with it: Alto can't see that, and says so before.
+import type { CloudExports } from "../../platform/rpc";
 import { appRunner, didBatch, storageDid } from "../../identity/did/did-alias";
 import { parseDid } from "../../../../packages/app-bundle/src/swbn/identity";
 import { parseLiveWorkerId } from "../../../../packages/protocol/src/live-workers";
@@ -172,7 +173,7 @@ export const agentsNotice = (f: About, to: Who) => fileNotice(f, "agents", to, (
  *                                             "when-gone" { deleted }: the owner says whether it is deleted with their account,
  *                                             "keep" { id } and "pass-on" { id }: who got it as its owner's account closed
  */
-export async function handOverRoute(request: Request, path: string, user: string, env: Env, exports: any): Promise<Response> {
+export async function handOverRoute(request: Request, path: string, user: string, env: Env, exports: CloudExports): Promise<Response> {
   const on = env.ALTO_HAND_OVER === "1";
   if (path === "/hand-overs" && request.method === "GET") {
     const asks: HandOverAsk[] = on ? await exports.Inbox.getByName(user).handOvers() : [];

@@ -167,13 +167,15 @@ export function ensureImage() {
   }
 }
 
+const scriptName = () => `bakeoff-script-${randomUUID().slice(0, 8)}-${process.pid}`;
+
 /**
  * Runs a Node script in a container of its own, with no network and no token, with `mounts` and a run's limits, as
  * `node`, in `work`: its stdout. Past SCRIPT_MS it's killed and its container ends (LIMITED); a container that outlives
  * `timeoutMs` anyway, the runner removes. The container's name ends in this runner's pid, as a run's does (sweep).
  */
 export const script = (args: string[], input: string, mounts: string[], timeoutMs = SCRIPT_MS + SCRIPT_GRACE_MS, work = "/work") => {
-  const name = `bakeoff-script-${randomUUID().slice(0, 8)}-${process.pid}`;
+  const name = scriptName();
   return helper("docker", ["run", "--rm", "-i", "--name", name, ...CONTAINER_LIMITS, "--network", "none", "-e", "HOME=/home/node", ...mounts, "-w", work, IMAGE, ...LIMITED, "node", "--input-type=module", "-e", ...args], input, { timeoutMs }).catch((error: unknown) => {
     spawn("docker", ["rm", "-f", name], { stdio: "ignore" });
     throw error;
@@ -185,7 +187,7 @@ export class SetupFailed extends Error {}
 
 /** Runs a script in a sandbox container behind the run's firewall, wired to `live` for disk-watch kills and cleaned up on failure. */
 async function runFirewallScript<T>(dir: string, body: string, args: string[], parse: (last: string) => T, onError: (halted: string | undefined, message: string) => Error): Promise<T> {
-  const name = `bakeoff-script-${randomUUID().slice(0, 8)}-${process.pid}`;
+  const name = scriptName();
   let halted: string | undefined;
   live.set(dir, (why) => {
     halted = why;
@@ -208,7 +210,7 @@ async function runFirewallScript<T>(dir: string, body: string, args: string[], p
  * root's 5-minute timer it can't reach. Answers how each one it ran ended, and the failed one's output's end.
  */
 export async function setUp(dir: string, commands: string[] | undefined): Promise<{ ran: SetupRan[]; tail?: string }> {
-  const run = `exec timeout -s KILL ${SCRIPT_MS / 1000} setpriv --reuid=node --regid=node --init-groups --inh-caps=-all --bounding-set=-all --no-new-privs -- env HOME=/home/node node --input-type=module -e "$1" "$2"`;
+  const run = `exec ${LIMITED.join(" ")} env HOME=/home/node node --input-type=module -e "$1" "$2"`;
   return runFirewallScript(
     dir, run, ["setup", setupScript, JSON.stringify({ commands: commands ?? null, ignored: IGNORED })],
     (last) => JSON.parse(last) as { ran: SetupRan[]; tail?: string },

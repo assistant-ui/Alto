@@ -200,6 +200,7 @@ export function AppToolsPanel({ app, tree }: { app: InstalledApp } & Pick<AppFil
 
 // Info
 
+// Stays here because moving it out grows the start-up chunk.
 /** What is known of the app, a fact a line. */
 function About({ app }: { app: AppSummary }) {
   const alone = useContext(InPanel);

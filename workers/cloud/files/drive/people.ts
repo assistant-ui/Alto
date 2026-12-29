@@ -1,7 +1,7 @@
 // Who is in each of a person's shared files (ShellEntry GET /actors/people), for Browse alone. A call of its own: it reads
 // one Inbox for each person in them, and nothing that opens a file waits for that.
+import type { CloudExports } from "../../platform/rpc";
 import { appStore, keptDid } from "../../identity/did/did-alias";
-import type { AppStore } from "../../apps/store/app-store";
 import type { Role } from "../../../../packages/protocol/src/live-workers";
 import { log } from "../../platform/log";
 import type { Profile } from "../sharing/inbox";
@@ -33,16 +33,16 @@ function unshared(headers: Headers): Set<string> | undefined {
 }
 
 /** Each shared file's people, its owner first, by the file's id: the ones read in time, of `peopleCount`. A file with none read isn't in it. */
-export async function filePeople(exports: any, user: string, headers: Headers): Promise<Record<string, { people: FilePerson[]; peopleCount: number }>> {
+export async function filePeople(exports: CloudExports, user: string, headers: Headers): Promise<Record<string, { people: FilePerson[]; peopleCount: number }>> {
   const began = Date.now();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const over = new Promise<undefined>((done) => (timer = setTimeout(() => done(undefined), ANSWER_MS)));
   const inTime = <T>(answer: Promise<T>): Promise<T | undefined> => Promise.race([answer, over]);
   try {
-    const noted = (await inTime(exports.Inbox.getByName(user).apps() as Promise<string[]>)) ?? [];
+    const noted = (await inTime(exports.Inbox.getByName(user).apps())) ?? [];
     const skip = unshared(headers);
     const apps = skip ? noted.filter((did) => !skip.has(did)) : noted;
-    const lists = await Promise.all(apps.map((kept) => inTime((appStore(exports, keptDid(kept)).filePeopleOf(user) as Promise<ReturnType<AppStore["filePeopleOf"]>>).catch(() => []))));
+    const lists = await Promise.all(apps.map((kept) => inTime(appStore(exports, keptDid(kept)).filePeopleOf(user).catch(() => []))));
     const shared = lists.flatMap((files) => files ?? []);
     const ids = new Set<string>();
     const most = Math.max(0, ...shared.map((f) => f.people.length));
@@ -51,12 +51,12 @@ export async function filePeople(exports: any, user: string, headers: Headers): 
     const seen = new Map<string, Profile | null>();
     await Promise.all(
       [...ids].map(async (id) => {
-        const p = await inTime((exports.Inbox.getByName(id).profile() as Promise<Profile | null>).catch(() => null));
+        const p = await inTime(exports.Inbox.getByName(id).profile().catch(() => null));
         if (p !== undefined) seen.set(id, p);
       }),
     );
     const nameless = [...seen].filter(([, p]) => !p?.name).map(([id]) => id);
-    const handles: Record<string, string> | undefined = nameless.length ? await inTime((exports.Directory.getByName("all").handlesOf(nameless) as Promise<Record<string, string>>).catch(() => ({}))) : {};
+    const handles: Record<string, string> | undefined = nameless.length ? await inTime(exports.Directory.getByName("all").handlesOf(nameless).catch(() => ({}))) : {};
     if (!handles) for (const id of nameless) seen.delete(id);
     const out: Awaited<ReturnType<typeof filePeople>> = {};
     for (const f of shared) {

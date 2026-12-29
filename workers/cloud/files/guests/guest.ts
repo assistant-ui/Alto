@@ -7,6 +7,7 @@
 //
 // All that changes the list runs one after the other (#one). Each step may be cut off by a restart, and is then done
 // again by the alarm: a draft leaves the list last.
+import type { CloudExports } from "../../platform/rpc";
 import { DurableObject } from "cloudflare:workers";
 import { GUEST, GUEST_APPS, GUEST_COST, GUEST_NO_MS, GUEST_SLICE_MS, askAgainAt, guestCookie, guestOf, isGuest, newGuest, nextDay } from "./guest-id";
 import { appRunner, appStore, keptDid, didBatch, storageDid, type StorageDid } from "../../identity/did/did-alias";
@@ -95,7 +96,7 @@ const networkOf = (ip: string): string => {
 /** Addresses this isolate was told of that may make no draft before then: a flood from one asks nobody again. */
 const addressOver = new Map<string, number>();
 /** The refusal when too many drafts came from this address lately; undefined otherwise, and then this one is counted. */
-async function overAddress(exports: any, ip: string): Promise<Refused | undefined> {
+async function overAddress(exports: CloudExports, ip: string): Promise<Refused | undefined> {
   const at = ipBucket(ip);
   const block = networkOf(ip);
   for (const [key, most] of [[at, GUEST.perAddress], ...(block !== at ? ([[block, GUEST.perBlock]] as const) : [])] as const) {
@@ -112,7 +113,7 @@ async function overAddress(exports: any, ip: string): Promise<Refused | undefine
 const roomSeen = new Map<string, { at: number; may: "ok" | "full" | "day" }>();
 const ROOM_SEEN_MS = 10_000;
 /** The refusal known before anybody new is made: the address may make no more, or there is no room, or no money left today. */
-async function overNow(exports: any, ip: string): Promise<Refused | undefined> {
+async function overNow(exports: CloudExports, ip: string): Promise<Refused | undefined> {
   const net = networkOf(ip);
   for (const key of [ipBucket(ip), net]) {
     const until = addressOver.get(key) ?? 0;
@@ -129,7 +130,7 @@ async function overNow(exports: any, ip: string): Promise<Refused | undefined> {
 }
 
 export class Guest extends DurableObject<Env> {
-  get #x(): any {
+  get #x() {
     return this.ctx.exports;
   }
   #state(): State | undefined {
@@ -155,10 +156,10 @@ export class Guest extends DurableObject<Env> {
     this.#queue = turn.catch(() => {});
     return turn;
   }
-  #runner(d: Draft): any {
+  #runner(d: Draft) {
     return appRunner(this.#x, keptDid(d.app), d);
   }
-  #count(): any {
+  #count() {
     return this.#x.GuestCount.getByName("all");
   }
 
@@ -575,7 +576,7 @@ export class GuestCount extends DurableObject<Env> {
 }
 
 /** The app a guest may have drafts of that `did` is, under whichever of its DIDs. */
-export async function guestApp(exports: any, did: string): Promise<(typeof GUEST_APPS)[number] | undefined> {
+export async function guestApp(exports: CloudExports, did: string): Promise<(typeof GUEST_APPS)[number] | undefined> {
   const kept = await storageDid(exports, did);
   for (const a of GUEST_APPS) if (a.did === did || (await storageDid(exports, a.did)) === kept) return a;
   return undefined;
@@ -606,7 +607,7 @@ export async function guestToken(key: SigningKey, guest: string, app: string, jk
  *   POST /guest/claim { ids, tz? }                       those drafts are the signed-in person's; the others stay the guest's
  *   POST /guest/delete { ids }                           those are deleted for good
  */
-export async function guestRoute(request: Request, path: string, person: string | undefined, env: Env, exports: any): Promise<Response> {
+export async function guestRoute(request: Request, path: string, person: string | undefined, env: Env, exports: CloudExports): Promise<Response> {
   const { signing, verifying } = await platformKeys(exports);
   const known = await guestOf(request.headers.get(GUEST_HEADER), verifying);
   if (known && (await guestBusy(env, known.guest))) return fail("too-many", "Too many at once.", 429, { until: Date.now() + 60_000 });

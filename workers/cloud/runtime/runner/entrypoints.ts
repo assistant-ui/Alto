@@ -8,9 +8,9 @@ import { type Env, LIMITS } from "../../platform/config";
  * limit, threw or came near the CPU limit, and an `app-schedule` line for each schedule of 250 ms or more
  * (workers/cloud/runtime/runner/invocation-log.ts).
  */
-export class Tail extends WorkerEntrypoint<Env> {
+export class Tail extends WorkerEntrypoint<Env, { app: string }> {
   async tail(events: ({ logs?: { level: string; message: unknown }[]; exceptions?: { message: string }[] } & TracedInvocation)[]) {
-    const { app } = this.ctx.props as { app: string };
+    const { app } = this.ctx.props;
     for (const e of events) {
       const route = routeOf(e.event);
       for (const l of e.logs ?? []) {
@@ -35,9 +35,9 @@ export class Tail extends WorkerEntrypoint<Env> {
 }
 
 /** env.alto's link back to its instance: props name the instance, so app code can't name another. */
-export class InstanceApi extends WorkerEntrypoint<Env> {
+export class InstanceApi extends WorkerEntrypoint<Env, { name: string }> {
   #runner() {
-    return this.ctx.exports.AppRunner.getByName((this.ctx.props as { name: string }).name);
+    return this.ctx.exports.AppRunner.getByName(this.ctx.props.name);
   }
   schedule(at: number, data: unknown, options?: unknown) {
     return this.#runner().platformSchedule(at, data, options);
@@ -111,13 +111,13 @@ export class InstanceApi extends WorkerEntrypoint<Env> {
 }
 
 /**
- * A facet's own ask whether it may run, and to be attached (runtime.ts #whenAttached), in its Worker Loader env
+ * A facet's own ask whether it may run, and to be attached (#whenAttached), in its Worker Loader env
  * (FACET_ATTACHER): a WebSocket event reaches the facet without its supervisor. props name the instance. That is all
  * it does: the supervisor checks the facet itself
  * (AppRunner platformAttach), so app code that reaches it through cloudflare:workers' env gets nothing more.
  */
-export class FacetAttach extends WorkerEntrypoint<Env> {
+export class FacetAttach extends WorkerEntrypoint<Env, { name: string }> {
   attach() {
-    return this.ctx.exports.AppRunner.getByName((this.ctx.props as { name: string }).name).platformAttach();
+    return this.ctx.exports.AppRunner.getByName(this.ctx.props.name).platformAttach();
   }
 }

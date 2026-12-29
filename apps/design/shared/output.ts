@@ -1,7 +1,7 @@
 import { resolveShape, shapeJsx, type Shape } from "./vector";
 import { drawnValue, layers, roundedWidth, type Design, type Layer, type Op, type Style } from "./model";
 
-export type View = { instance?: boolean; vector?: Shape; id: string; kind: Layer["kind"]; style: Style; text: string; fill?: string; src?: string; input?: string; to?: string; children: View[] };
+export type View = { instance?: boolean; vector?: Shape; id: string; kind: Exclude<Layer["kind"], "instance">; style: Style; text: string; fill?: string; src?: string; input?: string; to?: string; children: View[] };
 
 // With no intrinsic rounding, reserve the mean fractional advance for each wrapped item.
 const wrapFallback = "@supports not (width: " + roundedWidth + ") { [data-design-wrap] { margin-inline-end: 0.5px; } }";
@@ -31,6 +31,7 @@ export function resolve(doc: Design, root: Layer, preview?: Extract<Op, { type: 
   let vectorId = 0;
   function visit(layer: Layer, whiteSpace?: Style[string]): View {
     const n = layer.source ? all.get(layer.source)! : layer;
+    if (n.kind === "instance") throw new Error("Component instance cannot reference another instance.");
     const style: Style = { boxSizing: "border-box", minWidth: 0, overflowWrap: "anywhere" };
     if (n.frame) Object.assign(style, { position: "relative", fontFamily: "system-ui, sans-serif", fontSize: 16, lineHeight: 1.4 });
     if (n.kind === "text") style.whiteSpace = whiteSpace ?? "pre-wrap";
@@ -120,8 +121,9 @@ export function exportJsx(doc: Design, root: Layer, bundled = false) {
     const link = !v.to ? "" : ' role="link" tabIndex={0}' + action + ' onKeyDown={(event) => { if (event.key === "Enter") { event.stopPropagation(); go(' + to + '); } }}';
     const text = literal(v.text);
     const children = v.children.map((c) => element(c, depth + 1));
-    if (v.vector) return pad + shapeJsx(v.vector, style + link, resource);
     switch (v.kind) {
+      case "vector":
+        return pad + shapeJsx(v.vector!, style + link, resource);
       case "board":
       case "box":
         return pad + "<div" + style + link + ">" + (children.length ? "\n" + children.join("\n") + "\n" + pad : "") + "</div>";
@@ -141,7 +143,10 @@ export function exportJsx(doc: Design, root: Layer, bundled = false) {
         imports.add(name);
         return pad + "<div" + style + "><Day Picker={" + name + "} label=" + text + " /></div>";
       }
-      default: return pad + "<span" + style + link + ">" + text + "</span>";
+      case "text":
+        return pad + "<span" + style + link + ">" + text + "</span>";
+      default:
+        throw new Error("Unhandled view kind: " + (v.kind satisfies never));
     }
   }
   const all = index(doc);

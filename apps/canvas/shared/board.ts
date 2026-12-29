@@ -22,7 +22,7 @@ export type Head = (typeof HEADS)[number];
 export const FONTS = ["sans", "serif", "mono"] as const;
 export type Font = (typeof FONTS)[number];
 const ALIGNS = ["left", "center", "right"] as const;
-export type Align = (typeof ALIGNS)[number];
+type Align = (typeof ALIGNS)[number];
 export const BACKGROUNDS = ["plain", "dots", "grid", "lines"] as const;
 export type Background = (typeof BACKGROUNDS)[number];
 
@@ -47,7 +47,7 @@ export type PenItem = Base & { kind: "pen"; points: number[]; color: Color; sw: 
  */
 export type LineItem = Base & { kind: "line"; from?: string; to?: string; route: Route; start: Head; end: Head; color: Color; sw: number; dash: Dash };
 /** A picture: `image` names its data, kept beside the board (the `image` command, and the file's `image` method). */
-export type ImageItem = Base & { kind: "image"; image: string };
+type ImageItem = Base & { kind: "image"; image: string };
 export type Item = ShapeItem | NoteItem | TextItem | PenItem | LineItem | ImageItem;
 export type Kind = Item["kind"];
 export const KINDS = ["shape", "note", "text", "pen", "line", "image"] as const satisfies readonly Kind[];

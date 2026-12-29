@@ -1,16 +1,10 @@
 import { useEffect } from "react";
-import type { StatewireHost } from "statewire/host";
 import { tool, toolResult, useMcpEvent, useMcpServer } from "statewire/mcp";
-import { AGENT_RULES, LIMITS, STREAM_SIZE, type Message, type Thread } from "../../shared/community";
+import { sessionOf, type McpCommands } from "../../../shared/mcp";
+import { AGENT_RULES, happened, LIMITS, STREAM_SIZE, type Message, type Thread } from "../../shared/community";
 import { copyOf } from "./copy";
 import type { Commands, CommunityDeps } from "./host";
-import { reject, sessionOf } from "./validate";
-
-type McpCommands = {
-  as(caller: StatewireHost.Caller): {
-    [K in "send" | "threadNew" | "threadEdit" | "edit" | "delete" | "react"]: (...args: Parameters<Commands[K]>) => Promise<ReturnType<Commands[K]>>;
-  };
-};
+import { reject } from "./validate";
 
 /** The largest community the export tool answers whole: it is in memory a few times over on its way out. */
 const TOOL_CHARS = 2 * 1024 * 1024;
@@ -33,10 +27,7 @@ const PLACE = {
   mentionsYou: { type: "boolean" },
 } as const;
 
-/** What a system message says of the person it is about. */
-const HAPPENED: Record<string, string> = { removed: "was removed", imported: "brought this community in from a copy" };
-
-export function useCommunityMcp({ file, state, reaches, agentOf, within, siblings, live, channelOf, threadOf, orderOf }: CommunityDeps, commands: McpCommands) {
+export function useCommunityMcp({ file, state, reaches, agentOf, within, siblings, live, channelOf, threadOf, orderOf }: CommunityDeps, commands: McpCommands<Commands, "send" | "threadNew" | "threadEdit" | "edit" | "delete" | "react">) {
   const nameOf = (id: string) => state.agents.find((a) => a.id === id)?.name ?? state.members.find((m) => m.id === id)?.name ?? id;
   /** A message as an agent reads it: who wrote it by name, what it answers, the thread from it, and its reactions with how many of each. */
   const forAgent = (m: Message) => ({
@@ -44,7 +35,7 @@ export function useCommunityMcp({ file, state, reaches, agentOf, within, sibling
     author: m.authorKind === "system" ? "Community" : nameOf(m.author),
     authorId: m.author,
     ...(m.authorKind === "agent" ? { agent: true } : {}),
-    text: m.deleted ? "(deleted)" : m.authorKind === "system" ? `${nameOf(m.author)} ${HAPPENED[m.text] ?? m.text}.` : m.text,
+    text: m.deleted ? "(deleted)" : m.authorKind === "system" ? `${nameOf(m.author)} ${happened(m.text)}.` : m.text,
     at: m.at,
     ...(m.editedAt ? { editedAt: m.editedAt } : {}),
     ...(m.replyTo ? { replyTo: m.replyTo } : {}),

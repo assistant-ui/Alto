@@ -5,7 +5,7 @@ import { PLAIN, type Look, type Mark, type Size, type Stroke, type Thread } from
 
 type Sql = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
 type Things = { strokes: Stroke; marks: Mark; threads: Thread };
-export type List = keyof Things;
+type List = keyof Things;
 
 /** The most of each there can be. */
 export const MOST = { strokes: 500, marks: 1000, threads: 500 } satisfies Record<List, number>;

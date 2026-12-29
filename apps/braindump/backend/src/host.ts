@@ -28,7 +28,7 @@ import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 
 import { below } from "alto-ui/lay";
 
-export const KINDS = ["stickies", "bullets", "writeup", "evaluate"] as const;
+const KINDS = ["stickies", "bullets", "writeup", "evaluate"] as const;
 export type Kind = (typeof KINDS)[number];
 export type Output = { id: number; kind: Kind; title: string; items: string[]; at: number };
 /** `rev`: the text's revision, one more with each change; none in a dump kept in a browser before it had one. */
@@ -56,10 +56,10 @@ export type Commands = {
 };
 
 /** The longest dump, the most outputs a file keeps, and the most and longest items in one. */
-export const MAX_CHARS = 100_000;
-export const MAX_OUTPUTS = 50;
-export const MAX_ITEMS = 40;
-export const MAX_ITEM_CHARS = 4000;
+const MAX_CHARS = 100_000;
+const MAX_OUTPUTS = 50;
+const MAX_ITEMS = 40;
+const MAX_ITEM_CHARS = 4000;
 
 type Sql = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
 

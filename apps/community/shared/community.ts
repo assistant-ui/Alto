@@ -4,6 +4,9 @@
 /** The person's role on the file, as Alto grants it: the owner, an editor (a member or an admin), a viewer (a guest). */
 export type Role = "owner" | "editor" | "viewer";
 
+/** What a person is in the community: by their Alto role, and the file's admin list for an editor. */
+export type Rank = "owner" | "admin" | "member" | "guest";
+
 /** The community itself: its name (the file's title), what it is about, and the channel new members land in. */
 export type Community = { name: string; about: string; welcome: string; at: number };
 
@@ -163,6 +166,13 @@ export type Message = {
  * the channel's message a thread started from.
  */
 export type Stream = { messages: Message[]; more: boolean; root?: Message };
+
+/** What a system message says happened to the person it is about. */
+export const HAPPENED = { joined: "joined", left: "left", removed: "was removed", imported: "brought this community in from a copy" } as const;
+export type SystemLine = keyof typeof HAPPENED;
+const isSystemLine = (what: string): what is SystemLine => Object.hasOwn(HAPPENED, what);
+/** What a system message says happened, or the raw text if unknown. */
+export const happened = (what: string): string => (isSystemLine(what) ? HAPPENED[what] : what);
 
 /** A message's words without their Markdown, on one line. */
 const plain = (text: string) =>

@@ -18,7 +18,7 @@
 // cost as much as the repository has files.
 
 import { clean, fail, stats, utf8 } from "../shared/fs";
-import { checkNewRef, GITDIR, StoreFull, TooManyRefs } from "../shared/refs";
+import { checkNewRef, GITDIR, PACKS, StoreFull, TooManyRefs } from "../shared/refs";
 
 /** The slice of a Durable Object's SQLite this needs. */
 export interface Sql {
@@ -208,7 +208,7 @@ export class SqlFs {
   /** Throws StoreFull when a new file at `path` would pass FILES_MAX (a pack's or a ref's, FILES_MAX and PACK_ROOM). */
   #room(path: string) {
     const ref = path.startsWith(`${GITDIR}/refs/`);
-    const max = FILES_MAX + (ref || path.startsWith(`${GITDIR}/objects/pack/`) ? PACK_ROOM : 0);
+    const max = FILES_MAX + (ref || path.startsWith(`${PACKS}/`) ? PACK_ROOM : 0);
     if (this.index.files.size >= max) throw new StoreFull(FILES_MAX);
     if (ref && (this.index.dirs.get(GITDIR)?.get("refs") ?? 0) >= REFS_MAX) throw new TooManyRefs(REFS_MAX);
   }

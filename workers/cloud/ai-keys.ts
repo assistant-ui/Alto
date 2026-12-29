@@ -1,6 +1,6 @@
 // What the cloud keeps sealed: users' AI keys (workers/cloud/ai/account.ts), their connections' tokens, provider states
 // and custom connections' keys and sign-ins (workers/cloud/integrations/connections/account.ts), app servers' secrets
-// (AppStore.secrets), the keys Mint holds (mint.ts) and the Recovery Log's (recovery-log.ts). AES-GCM with a key from the
+// (AppStore.secrets), the keys Mint holds (MintStore) and the Recovery Log's (recovery-log.ts). AES-GCM with a key from the
 // ALTO_AI_KEYS_SECRET cloud secret (named for its first use; aiKeysSecret), bound by associated data to its owner (the
 // user's id, or a string such as "custom:<id>:<user>" or "app-secrets:<store>"), so a ciphertext opens only where it was
 // sealed. Each names the secret that sealed it, so the secret can be replaced: SECRETS.md says how. Two things come from

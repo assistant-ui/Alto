@@ -101,7 +101,7 @@ export function initSchema(sql: Sql): boolean {
   return titled;
 }
 
-export interface SeedTarget {
+interface SeedTarget {
   isNew(): boolean;
   state(): Pick<State, "community" | "channels">;
   addChannel(c: Omit<Channel, "last">): void;

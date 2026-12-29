@@ -27,7 +27,7 @@ function cleanLink(link: string) {
 
 /** A comma or semicolon separates links only before an HTTP(S) scheme. With /iu, even httpſ:// would match. */
 const linkEnd =
-  /[\s<>"“”„«»‹›`|\\。，、；：）」』】]|['’](?![\p{L}\p{N}])|[,;](?=[Hh][Tt][Tt][Pp][Ss]?:\/\/)/u;
+  /[\s<>"“”„«»‹›`|\\。，、；：！？（）「」『』【】《》〈〉]|['’](?![\p{L}\p{N}])|[,;](?=[Hh][Tt][Tt][Pp][Ss]?:\/\/)/u;
 
 function links(text: string): string[] {
   const source = text.trim();
@@ -41,8 +41,10 @@ function links(text: string): string[] {
     const open: string[] = [];
     for (let i = 0; i < link.length; i++) {
       const char = link[i]!;
-      if (char === "(" || char === "[") open.push(char === "(" ? ")" : "]");
-      else if ((char === ")" || char === "]") && open.pop() !== char) link = link.slice(0, i);
+      if (char === "(") open.push(")");
+      else if (char === "[") open.push("]");
+      else if (char === "{") open.push("}");
+      else if ((char === ")" || char === "]" || char === "}") && open.pop() !== char) link = link.slice(0, i);
     }
     start.lastIndex = at.index + link.length;
     // Alone, or between brackets made for it, a link is whole. In a sentence the punctuation at its end isn't the link's.
@@ -147,15 +149,20 @@ function withoutMarkers(items: string[]) {
 /** "1,5", "1,200" and "1.234,56": digits with commas that can be one number. "1,2,3" and "2,3.50" can't, so they are a list. */
 const oneNumber = /^(?:\d+,\d+|\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,3}(?:\.\d{3})+,\d+)$/;
 function splitCommas(text: string) {
-  const held = text.replace(/\d+(?:[.,]\d+)+/g, (digits) => (oneNumber.test(digits) ? digits.replaceAll(",", "\0") : digits));
-  return held.split(/[,\n]/).map((part) => part.replaceAll("\0", ","));
+  const parts = [""];
+  for (const chunk of text.split(/(\d+(?:[.,]\d+)+)/)) {
+    const [first, ...rest] = oneNumber.test(chunk) ? [chunk] : chunk.split(/[,\n]/);
+    parts[parts.length - 1] += first;
+    for (const part of rest) parts.push(part);
+  }
+  return parts;
 }
 
 /**
  * Numbers are copied as they are written, whole: with their . and , (which is the decimal one depends on the language),
  * sign, currency or %, and dates, times, ranges and phone numbers in one piece. Half of one looks like another number.
  */
-const digit = String.raw`[\d¼½¾⅓⅔⅛]`;
+const digit = String.raw`[\d¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞]`;
 // A plus right after a number (its last digit, %, ‰ or currency symbol, or a bracket that holds one number and no
 // more: “(2)”, “(5%)”, “(€5)”) adds two numbers (“3%+4%”, “5€+3€”, “(2)+3”): it begins neither a signed number nor a
 // phone number. After “1)” or “(Room 12)” it may.
@@ -219,8 +226,11 @@ function phonesAndAmounts(text: string) {
       const fits = wholePhone.test(before) && before.replace(/\D/g, "").length > 6;
       // Its last group is an amount: “+1 234 567 €” is one as a whole, “030 123 4567 €” stays a phone number.
       if (amountAhead.test(text.slice(at + last.index))) value = fits ? before : value[0] === "+" ? "" : value;
-      // Or it runs on as a decimal or a time (“… 1234567 10:30”, “… 1234567 12,50”; after a longer group a comma begins the next value).
-      else if (fits && (/^(?:0|[1-9]\d{0,2})$/.test(last[0].replace(/\D/g, "")) ? /^[.,:]\d/ : /^[.:]\d/).test(text.slice(at + value.length))) value = before;
+      // “… 1234567 12,50” ends in a decimal, but in “… 45 67 89,42” the last pair belongs to the phone.
+      else if (fits) {
+        const decimalComma = /^(?:0|[1-9]\d{0,2})$/.test(last[0].replace(/\D/g, "")) && !/\b\d{2}\D+\d{2}$/.test(value);
+        if ((decimalComma ? /^[.,:]\d/ : /^[.:]\d/).test(text.slice(at + value.length))) value = before;
+      }
       if (value !== before) break;
     }
     if (!value) continue;
@@ -258,16 +268,16 @@ const letter = (also = "") => String.raw`[\p{L}\p{N}${also}]${marks}`;
 const notAfter = (also: string) => String.raw`(?<!${letter(also)})`;
 // Don't restart after a stray mark, even across an apostrophe. A selector after a symbol (☎︎, ❤️, 1️⃣) belongs to the symbol.
 const emailStart = String.raw`(?:(?<![\p{L}\p{M}\p{N}._%+-]['’]?)|(?<=[\p{Emoji}\p{S}]${selector}\u20e3?['’]?))`;
-const emailPart = String.raw`(?:${letter()}|[._%+-])+`;
-const emailLocal = String.raw`${emailStart}${emailPart}(?:['’]${emailPart})*`;
+const emailPart = String.raw`(?:${letter()}|[_%+-]|\.(?![.@]))+`;
+const emailLocal = String.raw`${emailStart}(?!\.)${emailPart}(?:['’]${emailPart})*`;
 const punycodePrefix = "[Xx][Nn]--";
 const emailSuffix = String.raw`(?:(?!${punycodePrefix})(?:\p{L}${marks}){2,}|${punycodePrefix}[A-Za-z0-9-]*[A-Za-z0-9])`;
-const emailDomain = String.raw`(?:(?:${letter()}|-)+\.)+${emailSuffix}`;
+const emailDomain = String.raw`(?:${letter()}(?:-*${letter()})*\.)+${emailSuffix}`;
 const mentionName = String.raw`${notAfter("_.@/")}@${letter("_")}(?:[.-]*${letter("_")})*`;
 const mentionLabel = String.raw`(?:${letter()}|-)+`;
 const patterns = {
   // A period can end a sentence, but neither .xn in .xn--p1ai nor .com in .com.123 ends the address.
-  emails: new RegExp(String.raw`${emailLocal}@${emailDomain}(?!@|\.?[_-]*[\p{L}\p{M}\p{N}])`, "gu"),
+  emails: new RegExp(String.raw`${emailLocal}@${emailDomain}(?!@|\.?_*[\p{L}\p{M}\p{N}-])`, "gu"),
   tags: new RegExp(String.raw`${notAfter("_&/#?=")}#[\p{L}_]${marks}(?:${letter("_")}|-)*`, "gu"),
   mentions: new RegExp(String.raw`${mentionName}(?:@${mentionLabel}(?:\.${mentionLabel})+)?`, "gu"),
 };
@@ -330,6 +340,9 @@ export type Output = { title: string; items: string[]; counts: number[]; duplica
  */
 const oneWay = (text: string) => text.normalize("NFC").replace(/\r\n?|[\u2028\u2029]/g, "\n");
 
+/** Lowercasing Σ produces either ς or σ depending on the surrounding letters. */
+const caseKey = (text: string) => text.toLowerCase().replaceAll("ς", "σ");
+
 /** Runs the steps on `input`, the saved note or the one asked for at this run. */
 export async function run(shortcut: Shortcut, input: string, signal: AbortSignal): Promise<Output> {
   if (input.length > MAX_INPUT) throw new RunError("Shorten the note to 20,000 characters.");
@@ -362,7 +375,7 @@ export async function run(shortcut: Shortcut, input: string, signal: AbortSignal
       case "unique": {
         const seen = new Set<string>();
         items = items.filter((item) => {
-          const key = step.matchCase ? item : item.toLowerCase();
+          const key = step.matchCase ? item : caseKey(item);
           if (seen.has(key)) {
             duplicates++;
             return false;
@@ -391,15 +404,15 @@ export async function run(shortcut: Shortcut, input: string, signal: AbortSignal
           .filter(Boolean);
         break;
       case "filter": {
-        const text = step.text.trim().normalize("NFC").toLowerCase();
+        const text = caseKey(step.text.trim().normalize("NFC"));
         if (!text) throw new RunError("Filter items needs the text to look for.");
-        items = items.filter((item) => item.toLowerCase().includes(text) === step.keep);
+        items = items.filter((item) => caseKey(item).includes(text) === step.keep);
         if (!items.length) throw new RunError(step.keep ? "No items contain “" + step.text.trim() + "”." : "Every item contains “" + step.text.trim() + "”.");
         break;
       }
       case "replace": {
         if (!step.find) throw new RunError("Replace text needs the text to find.");
-        const find = new RegExp(escape(step.find.normalize("NFC")), "gi");
+        const find = new RegExp(escape(step.find.normalize("NFC")), "giu");
         expanded = length;
         items = items.map((item) => item.replace(find, (match) => insert(step.with, match.length)).trim()).filter(Boolean);
         break;
@@ -422,7 +435,7 @@ export async function run(shortcut: Shortcut, input: string, signal: AbortSignal
       case "count": {
         const counted = new Map<string, { item: string; n: number }>();
         for (const item of items) {
-          const key = item.toLowerCase();
+          const key = caseKey(item);
           const seen = counted.get(key);
           if (seen) seen.n++;
           else counted.set(key, { item, n: 1 });

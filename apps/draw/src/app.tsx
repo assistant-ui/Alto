@@ -12,7 +12,7 @@ import { radioKeys } from "alto-ui/keys";
 import { useCanWrite } from "alto-ui/live";
 import { useMoveIn, useMoveSend } from "alto-ui/move-in";
 import { MoveQuestion } from "alto-ui/move-question";
-import { clear, commit, undo, COLOR_NAMES, COLORS, EDGE, MAX_POINTS, SIZE_NAMES, SIZES, type BoardCommands, type BoardState, type Stroke } from "../shared/board";
+import { clear, commit, undo, COLORS, EDGE, MAX_POINTS, PEN_COLORS, PEN_SIZES, SIZES, type BoardCommands, type BoardState, type Stroke } from "../shared/board";
 import { MOVE_WORDS, moveOf, type OldBoard } from "./move";
 
 const BOARD_KEY = "draw:board";
@@ -127,19 +127,19 @@ const shown = (color: string) => (color === INK ? "var(--ink)" : color);
 function Pen({ color, size, onColor, onSize }: { color: string; size: number; onColor: (color: string) => void; onSize: (size: number) => void }) {
   return (
     <>
-      <div className="pill" role="radiogroup" aria-label="Color" onKeyDown={(e) => radioKeys(e, (i) => onColor(COLORS[i]!))}>
-        {COLORS.map((c, i) => (
-          <Tip key={c} label={COLOR_NAMES[i]!}>
-            <button type="button" role="radio" tabIndex={c === color ? 0 : -1} aria-checked={c === color} aria-label={COLOR_NAMES[i]} className="ib pen-color" onClick={() => onColor(c)}>
-              <span style={{ background: shown(c) }} />
+      <div className="pill" role="radiogroup" aria-label="Color" onKeyDown={(e) => radioKeys(e, (i) => onColor(PEN_COLORS[i]![0]))}>
+        {PEN_COLORS.map(([hex, name]) => (
+          <Tip key={hex} label={name}>
+            <button type="button" role="radio" tabIndex={hex === color ? 0 : -1} aria-checked={hex === color} aria-label={name} className="ib pen-color" onClick={() => onColor(hex)}>
+              <span style={{ background: shown(hex) }} />
             </button>
           </Tip>
         ))}
       </div>
-      <div className="pill" role="radiogroup" aria-label="Size" onKeyDown={(e) => radioKeys(e, (i) => onSize(SIZES[i]!))}>
-        {SIZES.map((s, i) => (
-          <Tip key={s} label={SIZE_NAMES[i]!}>
-            <button type="button" role="radio" tabIndex={s === size ? 0 : -1} aria-checked={s === size} aria-label={SIZE_NAMES[i]} className={s === size ? "ib pen-size is-on" : "ib pen-size"} onClick={() => onSize(s)}>
+      <div className="pill" role="radiogroup" aria-label="Size" onKeyDown={(e) => radioKeys(e, (i) => onSize(PEN_SIZES[i]![0]))}>
+        {PEN_SIZES.map(([s, name]) => (
+          <Tip key={s} label={name}>
+            <button type="button" role="radio" tabIndex={s === size ? 0 : -1} aria-checked={s === size} aria-label={name} className={s === size ? "ib pen-size is-on" : "ib pen-size"} onClick={() => onSize(s)}>
               <span style={{ width: 4 + s * 400, height: 4 + s * 400 }} />
             </button>
           </Tip>

@@ -1,6 +1,6 @@
 import { generateKeyBetween } from "fractional-indexing";
 import { z } from "zod";
-import type { ClipboardData, Doc, Op, SceneNode, Viewport } from "./types";
+import { FONT_FAMILIES, LAYOUT_DIRECTIONS, TEXT_ALIGNS, type ClipboardData, type Doc, type Op, type SceneNode, type Viewport } from "./types";
 
 const finite = z.number();
 const size = z.number().min(0);
@@ -35,7 +35,7 @@ const painted = { ...base, fills: z.array(fill).max(MAX_PAINTS), strokes: z.arra
 
 const frameProps = {
   cornerRadius: size,
-  layoutDirection: z.enum(["none", "horizontal", "vertical"]),
+  layoutDirection: z.enum(LAYOUT_DIRECTIONS),
   layoutGap: finite,
   layoutPadding: size,
   clipsContent: z.boolean(),
@@ -43,10 +43,10 @@ const frameProps = {
 const pathProps = { points: z.array(z.object({ x: finite, y: finite, in: vec.optional(), out: vec.optional() })).max(MAX_POINTS), closed: z.boolean() };
 const textProps = {
   content: z.string().max(MAX_TEXT),
-  fontFamily: z.enum(["sans", "serif", "mono"]),
+  fontFamily: z.enum(FONT_FAMILIES),
   fontSize: z.number().positive(),
   fontWeight: z.number().int().min(100).max(900),
-  align: z.enum(["left", "center", "right"]),
+  align: z.enum(TEXT_ALIGNS),
 };
 
 const nodeSchema = z.discriminatedUnion("type", [

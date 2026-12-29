@@ -33,7 +33,7 @@ import { imagesMcpTools, MCP_INSTRUCTIONS } from "./mcp";
 /** The original, and how large it is in pixels. */
 export type Picture = Original & Size;
 /** A picture the file shows, or showed before. */
-export type Version = Pick<Original, "id" | "name" | "at">;
+type Version = Pick<Original, "id" | "name" | "at">;
 export type State = { picture: Picture | null; versions: Version[]; look: Look; strokes: Stroke[]; marks: Mark[]; threads: Thread[]; drawn: string; here: OpenIn[] };
 export type Commands = {
   begin(id: string, name: string, type: string, size: number): { id: string };
@@ -288,7 +288,7 @@ const ImagesHost = resource((file: ImagesFile) => {
   const mcp = useMcpServer({
     name: "images",
     instructions: MCP_INSTRUCTIONS,
-    tools: imagesMcpTools({ state, edits, picture, asNow, now, reject, commands }),
+    tools: imagesMcpTools({ state, edits, picture, asNow, now, commands }),
     events: { changed, commented },
     eventStore: events.store,
   });

@@ -36,12 +36,24 @@ export type BoardCommands = {
   clear(seen?: string[]): void;
 };
 
-export const COLORS = ["#111111", "#e5484d", "#f76b15", "#ffc53d", "#30a46c", "#0090ff", "#8e4ec6"];
-/** COLORS' names, in order. The first is the page's ink: dark on light paper, light on dark. */
-export const COLOR_NAMES = ["Ink", "Red", "Orange", "Yellow", "Green", "Blue", "Purple"];
-export const SIZES = [0.004, 0.009, 0.018];
-/** SIZES' names, in order. */
-export const SIZE_NAMES = ["Thin", "Medium", "Thick"];
+/** The pen's colors and their names. The first is the page's ink: dark on light paper, light on dark. */
+export const PEN_COLORS = [
+  ["#111111", "Ink"],
+  ["#e5484d", "Red"],
+  ["#f76b15", "Orange"],
+  ["#ffc53d", "Yellow"],
+  ["#30a46c", "Green"],
+  ["#0090ff", "Blue"],
+  ["#8e4ec6", "Purple"],
+] as const;
+export const COLORS: readonly string[] = PEN_COLORS.map(([hex]) => hex);
+/** The pen's sizes and their names. */
+export const PEN_SIZES = [
+  [0.004, "Thin"],
+  [0.009, "Medium"],
+  [0.018, "Thick"],
+] as const;
+export const SIZES: readonly number[] = PEN_SIZES.map(([n]) => n);
 export const MAX_POINTS = 4000;
 const MAX_STROKES = 5000;
 /** The most points (as MAX_POINTS counts them) a board's strokes hold in all: its LiveWorker parses them all at start. */

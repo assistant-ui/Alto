@@ -7,7 +7,7 @@
 // before that, in a folder named as the key (which never starts with "_"), move once when the store opens (migrate).
 import { mkdir, readFile, readdir, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
-import type { BlobObjects } from "../../workers/cloud/files/storage/blobs";
+import type { BlobObjects } from "../../workers/cloud/for-hosts/runtime";
 
 const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
 

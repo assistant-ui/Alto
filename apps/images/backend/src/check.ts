@@ -1,6 +1,6 @@
 // What a page or an agent may put in the file: each part checked, and refused in words a person can act on.
 import { StatewireReject } from "statewire/host";
-import { cropKept, INKS, inkOf, lookKept, markKept, MARKS, MAX_PIXELS, MAX_POINTS, MAX_SIDE, MAX_TEXT, MAX_WORDS, strokeKept, tenth, type Color, type Cut, type Look, type Mark, type Points, type Rect, type Size, type Stroke } from "../../shared/picture";
+import { cropKept, INKS, inkOf, lookKept, markKept, MARKS, MAX_PIXELS, MAX_POINTS, MAX_SIDE, MAX_TEXT, MAX_WORDS, strokeKept, STROKES, tenth, type Color, type Cut, type Look, type Mark, type Points, type Rect, type Size, type Stroke } from "../../shared/picture";
 
 export const reject = (message: string, code: string): never => {
   throw new StatewireReject(message, { code });
@@ -12,13 +12,13 @@ export const idsOf = (ids: unknown): string[] => (Array.isArray(ids) && ids.leng
 
 const within = (value: unknown, min: number, max: number, what: string): number => (typeof value === "number" && Number.isFinite(value) && value >= min && value <= max ? value : reject(`${what} is from ${min} to ${max}.`, "invalid"));
 
-export function pointsOf(points: unknown, least: number, most = MAX_POINTS * 2): Points {
+function pointsOf(points: unknown, least: number, most = MAX_POINTS * 2): Points {
   if (!Array.isArray(points) || points.length % 2 || points.length < least * 2) return reject("Points come as x, y, x, y.", "invalid");
   if (points.length > most) reject("This line is too long. Draw it in parts.", "too-long");
   return points.map((n) => tenth(within(n, -100_000, 100_000, "A point")));
 }
 
-export function colorOf(color: unknown): string {
+function colorOf(color: unknown): string {
   return typeof color === "string" && (Object.hasOwn(INKS, color) || /^#[0-9a-f]{6}$/i.test(color)) ? inkOf(color) : reject(`A color is one of ${Object.keys(INKS).join(", ")}, or #rrggbb.`, "invalid");
 }
 
@@ -64,9 +64,11 @@ export function lookOf(sent: unknown, full: Size): Partial<Look> {
   return lookKept(to, full);
 }
 
+const isStrokeKind = (kind: unknown): kind is Stroke["kind"] => typeof kind === "string" && (STROKES as readonly string[]).includes(kind);
+
 export function strokeOf(sent: unknown): Stroke {
   const { id, kind, size, points } = (sent ?? {}) as Partial<Stroke>;
-  if (kind !== "fill" && kind !== "erase" && kind !== "restore") return reject("A stroke is fill, erase or restore.", "invalid");
+  if (!isStrokeKind(kind)) return reject("A stroke is fill, erase or restore.", "invalid");
   return strokeKept({ id: idOf(id), kind, size: within(size, 0.5, MAX_SIDE, "How wide it is"), points: pointsOf(points, 1) });
 }
 

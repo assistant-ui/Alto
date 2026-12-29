@@ -4,7 +4,7 @@
 import type { LanguageModelTool, LiveWorkerProfile } from "@alto-os/sdk";
 import { Assistant, tagged, tooling, WHOLE, type Change, type Job, type May, type Part, type Turn } from "alto-ui/assistant";
 import { notDone } from "alto-ui/as-seen";
-import { fileRevs, metadataOf, readEdit, revOf, revsOf, unreadIn, type Block, type Comment, type Edit, type Page } from "../shared/doc";
+import { apply, fileRevs, metadataOf, readEdit, revOf, revsOf, same, SOLIDS, unreadIn, type Block, type Comment, type Edit, type Page, type PageLook } from "../shared/doc";
 import { EDIT, GUIDE, READ } from "../shared/tools";
 import type { Editor } from "./editor";
 
@@ -108,20 +108,82 @@ function saidOf(edit: Edit, before: Page, made = true): string {
   return line[0]!.toUpperCase() + line.slice(1);
 }
 
-/** An edit as the person is asked about it. One that takes a block or a file away, or more than half of a block's words, could lose something. */
+/** An edit it sent, over the page as it is now: it reads what is there first, so nothing of it is laid together with an older one. */
+function ownEdit(input: unknown, page: Page): Edit {
+  const { from, filesFrom, ...sent } = (typeof input === "object" && input ? input : {}) as Record<string, unknown>;
+  return readEdit(sent, page);
+}
+
+/** `loses` has to be said of each: false for a setting, which is as easily set back. */
+type Asked = Required<Pick<Change, "lines" | "loses">> & Pick<Change, "partial">;
+/** A line about something beside the blocks, where it changes. What stands for none must read as no value can. */
+const line = ([was, now]: [string, string], loses: boolean): Asked => ({ lines: was === now ? [] : [{ was, now }], loses });
+/** A text's lines, or the words of one that is a single line. */
+const piecesOf = (text: string, single: boolean): string[] => (single ? [...new Intl.Segmenter(undefined, { granularity: "word" }).segment(text)].flatMap((s) => (s.isWordLike ? s.segment : [])) : text.split("\n").filter((l) => l.trim()));
+/** Whether words somebody wrote (a file, a block, the title, the skill) are lost, from what is there to what will be: all of it, more than half its length, or more than half of its lines. */
+function losing(was: string | undefined, now: string | undefined): boolean {
+  if (was === undefined || was === now) return false;
+  if (now === undefined || now.length < was.length / 2) return true;
+  const single = !was.trim().includes("\n");
+  const old = piecesOf(was, single);
+  const left = new Map<string, number>();
+  for (const one of piecesOf(now, single)) left.set(one, (left.get(one) ?? 0) + 1);
+  let gone = 0;
+  for (const one of old) left.get(one) ? left.set(one, left.get(one)! - 1) : gone++;
+  return gone > old.length / 2;
+}
+/** Each thing of a page's look in words, and what the plain one is called. */
+const LOOK: { [K in keyof Required<PageLook>]: [name: string, plain: string] } = { font: ["Font", "plain"], spacing: ["Spacing", "plain"], paper: ["Paper", "plain"], numbers: ["Numbered headings", "no"], center: ["Centered title", "no"] };
+const worn = (key: keyof PageLook, value: string | true | undefined) => `${LOOK[key][0]}: ${value === true ? "yes" : (value ?? LOOK[key][1])}`;
+
+/** What the person is asked about each thing an edit can change, by the page before and `after` it: all of Edit's keys, so that none goes through unsaid. */
+const ASKED: { [K in keyof Required<Edit>]: (to: Required<Edit>[K], before: Page, after: Page) => Asked } = {
+  title: (_, before, after) => line([before.title, after.title], losing(before.title, after.title)),
+  icon: (_, ...pages) => line(both(pages, ({ icon }) => (icon ? `Icon: ${icon}` : "No icon")), false),
+  cover: (_, ...pages) => line(both(pages, ({ cover }) => (cover ? `Cover: ${cover}` : "No cover")), false),
+  coverMotion: (_, ...pages) => line(both(pages, ({ coverMotion }) => `Moving cover: ${coverMotion ? "yes" : "no"}`), false),
+  pinned: (_, ...pages) => line(both(pages, ({ pinned }) => (pinned ? "Pinned" : "Not pinned")), false),
+  // An id says nothing of which page that is, and nobody can read off the page which one it was under.
+  parent: (_, ...pages) => ({ ...line(both(pages, ({ parent }) => (parent ? `Subpage of: ${parent}` : "Not a subpage")), !!pages[0].parent && pages[0].parent !== pages[1].parent), partial: pages[0].parent !== pages[1].parent }),
+  details: (_, ...pages) => line(both(pages, ({ details }) => `Details: ${details ? "shown" : "hidden"}`), false),
+  look: (to, before, after) => ({ lines: (Object.keys(to) as (keyof PageLook)[]).flatMap((key) => line([worn(key, before.look?.[key]), worn(key, after.look[key])], false).lines), loses: false }),
+  tags: (_, ...pages) => line(both(pages, ({ tags }) => (tags.length ? `Tags: ${tags.map((tag) => JSON.stringify(tag)).join(", ")}` : "No tags")), pages[0].tags.some((tag) => !pages[1].tags.includes(tag))),
+  skill: (_, ...pages) => line(both(pages, ({ skill }) => (skill === null ? "Not a skill" : `Skill: ${skill}`)), losing(pages[0].skill ?? undefined, pages[1].skill ?? undefined)),
+  put: (to, { blocks }, after) => {
+    const all = to.map(({ id }) => ({ was: blocks[id], now: after.blocks[id] }));
+    return {
+      lines: all.map(({ was, now }) => (was?.text === now?.text ? { now: now?.text } : { was: was?.text, now: now?.text })),
+      loses: all.some(({ was, now }) => losing(was?.text, now?.text)),
+      // Its words don't say what is drawn, nor that it became another kind or color.
+      partial: all.some(({ was, now }) => !now || SOLIDS.includes(now.kind) || (!!was && !same({ ...was, text: now.text }, now))),
+    };
+  },
+  place: (to, { blocks }) => ({ lines: [], loses: false, partial: to.some((p) => !!blocks[p.id]) }),
+  remove: (to, { blocks }) => {
+    const gone = to.flatMap((id) => blocks[id] ?? []);
+    return { lines: gone.map((b) => ({ was: b.text })), loses: gone.length > 0, partial: gone.some((b) => SOLIDS.includes(b.kind)) };
+  },
+  files: (to, { files }, after) => {
+    const said = (path: string, text: string | undefined) => (text === undefined ? undefined : text ? `${path}\n${text}` : `${path} (empty)`);
+    const all = Object.keys(to).filter((path) => files[path] !== after.files[path]);
+    return { lines: all.map((path) => ({ was: said(path, files[path]), now: said(path, after.files[path]) })), loses: all.some((path) => losing(files[path], after.files[path])) };
+  },
+  // Not in an edit of its own (ownEdit).
+  from: () => ({ lines: [], loses: false }),
+  filesFrom: () => ({ lines: [], loses: false }),
+};
+const both = ([before, after]: [Page, Page], said: (page: Page) => string): [string, string] => [said(before), said(after)];
+
+/** An edit as the person is asked about it. */
 function changeOf(edit: Edit, before: Page): Change {
-  const put = (edit.put ?? []).map((b) => ({ was: before.blocks[b.id]?.text, now: b.text }));
-  const gone = (edit.remove ?? []).flatMap((id) => before.blocks[id] ?? []);
-  const files = Object.entries(edit.files ?? {});
+  const after = structuredClone(before);
+  apply(after, edit);
+  const asked = (Object.keys(ASKED) as (keyof Edit)[]).flatMap(<K extends keyof Edit>(key: K) => (edit[key] === undefined ? [] : [ASKED[key](edit[key] as Required<Edit>[K], before, after)]));
   return {
     title: saidOf(edit, before, false),
-    lines: [
-      ...(edit.title !== undefined ? [{ was: before.title, now: edit.title }] : []),
-      ...put.map(({ was, now }) => (was === now ? { now } : { was, now })),
-      ...gone.map((b) => ({ was: b.text })),
-      ...files.map(([path, text]) => (text === null ? { was: path } : { now: path })),
-    ].filter(({ was, now }: { was?: string; now?: string }) => was || now),
-    loses: gone.length > 0 || files.some(([, text]) => text === null) || put.some(({ was, now }) => !!was && now.length < was.length / 2),
+    lines: asked.flatMap(({ lines }) => lines).filter(({ was, now }) => was || now),
+    loses: asked.some(({ loses }) => loses),
+    partial: asked.some(({ partial }) => partial),
   };
 }
 
@@ -166,12 +228,19 @@ function toolsOf(desk: () => Desk, did: (part: Part) => void, may: (change: Chan
     inputSchema: EDIT.parameters,
     change: (input: unknown) => {
       const before = pageOf(desk());
+      let edit: Edit;
       try {
-        const edit = readEdit(input, before);
+        edit = ownEdit(input, before);
         // One that will be refused, below, isn't asked about.
-        return unreadIn(before, edit, input).length ? undefined : changeOf(edit, before);
+        if (unreadIn(before, edit, input).length) return undefined;
       } catch {
         return undefined;
+      }
+      try {
+        return changeOf(edit, before);
+      } catch {
+        // Nothing goes through unasked because it couldn't be said.
+        return { title: saidOf(edit, before, false), loses: true, partial: true };
       }
     },
     act: (input: unknown, seen) => {
@@ -179,7 +248,7 @@ function toolsOf(desk: () => Desk, did: (part: Part) => void, may: (change: Chan
       const before = pageOf(desk());
       try {
         if (!canEdit || !editor) throw new Error("Only the page's owner and its editors change it.");
-        const edit = readEdit(input, before);
+        const edit = ownEdit(input, before);
         // The person may have written there since it read.
         const unread = unreadIn(before, edit, input);
         if (unread.length) throw new Error(notDone(...unread));

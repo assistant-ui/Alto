@@ -14,9 +14,9 @@ import { aiGrant, aiBudget } from "../../ai/budget";
  * out "ai": a ceiling the shell keeps for the page too, refused here before any grant or role is read. None for a call
  * that says it is from a file that is only shown (props.cap).
  */
-export class Gateway extends WorkerEntrypoint<Env> {
+export class Gateway extends WorkerEntrypoint<Env, { allow: Network; app: string; user?: string; apis?: Api[]; cap?: "viewer" }> {
   async fetch(request: Request): Promise<Response> {
-    const { allow, app, user, apis, cap } = this.ctx.props as { allow: Network; app: string; user?: string; apis?: Api[]; cap?: "viewer" };
+    const { allow, app, user, apis, cap } = this.ctx.props;
     const url = new URL(request.url);
     if (user && isAltoGatewayCall(request)) {
       if (!declares(apis, "ai")) {

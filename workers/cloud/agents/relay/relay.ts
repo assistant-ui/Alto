@@ -17,6 +17,7 @@
 //   POST /cli/relay/<id>/ack { seqs }     (the owner)                   → { ok }   (or { upTo }: up to it, put-aside ones kept)
 //   POST /cli/relay/<id>/later { seq }    (the owner)                   → { ok }   (given again later, the cloud says when)
 //   DELETE /cli/relay/<id>                (the owner)                   → 204
+import type { CloudExports } from "../../platform/rpc";
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { RELAY_LIMITS } from "./relay-client";
 import { loggedAlarm } from "../../alarm-error";
@@ -36,7 +37,6 @@ const RELAY_ID = /^[A-Za-z0-9_-]{16,32}$/;
 
 /** A relay's record. `id` and `pulled` (when its owner last pulled, or made it) are missing on one made before expiry. */
 type Meta = { owner: string; key: string; id?: string; pulled?: number };
-type Exports = { Workspace: { getByName(user: string): { relayGone(id: string): Promise<void> } } };
 
 /** One relay: its owner, its key, and the deliveries waiting for the owner's host. */
 export class HookRelay extends DurableObject {
@@ -85,7 +85,7 @@ export class HookRelay extends DurableObject {
       this.ctx.storage.kv.put("expired", { owner: meta.owner, at: Date.now() });
       await this.ctx.storage.setAlarm(Date.now() + RELAY_LIMITS.idleMs);
     }
-    if (meta.id) await (this.ctx as unknown as { exports: Exports }).exports.Workspace.getByName(meta.owner).relayGone(meta.id).catch(() => {});
+    if (meta.id) await this.ctx.exports.Workspace.getByName(meta.owner).relayGone(meta.id).catch(() => {});
     // A pull waiting here answers now, not later on a table that is gone.
     for (const wake of this.#waiters) wake();
   }
@@ -209,7 +209,7 @@ export class HookRelay extends DurableObject {
  * The relay's routes on ShellEntry. `path` has no /api/cloud; `user` is the verified person, when the request
  * carried a token. Undefined: not a relay path.
  */
-export async function relayRoute(request: Request, path: string, user: string | undefined, origin: string, exports: any): Promise<Response | undefined> {
+export async function relayRoute(request: Request, path: string, user: string | undefined, origin: string, exports: CloudExports): Promise<Response | undefined> {
   const stub = (id: string) => exports.HookRelay.getByName(id);
   const hook = /^\/hook\/relay\/([^/]+)\/([A-Za-z0-9_-]{16,64})$/.exec(path);
   if (hook) {

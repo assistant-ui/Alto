@@ -40,7 +40,7 @@ const BEFORE_KEY = "range-before";
 export interface RangeMeta {
   /** The bundle's URL. Any host: every byte read from it is checked against the signed head. */
   url: string;
-  /** The bundle's head (range.ts RangeHead.block): its hashes, signatures, primary page and manifest. */
+  /** The bundle's head (RangeHead.block): its hashes, signatures, primary page and manifest. */
   block: Uint8Array;
   /** "range:" + SHA-256 of the block, hex: the parent's cache key. */
   hash: string;
@@ -485,7 +485,7 @@ export async function clearBundle(db: IDBDatabase, checked?: RangeMeta): Promise
   return true;
 }
 
-/** Finds the stored response for a path, as a signed bundle's (swbn/range.ts bundlePaths). */
+/** Finds the stored response for a path, as a signed bundle's (bundlePaths). */
 export async function lookup(
   db: IDBDatabase,
   path: string,

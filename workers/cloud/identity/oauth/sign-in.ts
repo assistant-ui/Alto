@@ -4,7 +4,7 @@
 //   https://<host>/dbcr/<app DID>/callback
 //
 // Registering that URL on an OAuth client allows exactly that app on that host: the provider's redirect list is the
-// trust list, so the host keeps no allowlist of its own. The host only routes the code: the file's runtime (runtime.ts,
+// trust list, so the host keeps no allowlist of its own. The host only routes the code: the file's runtime (makeOAuth,
 // env.alto inside the app's backend) made the PKCE verifier, keeps it sealed in the file, and redeems the code at the
 // app's token endpoint itself. The code never passes through a page or a shell, and the shell never sees the provider's
 // page address (its state and challenge): the page gets only the host's /dbcr/<DID>/start?flow=…, which redirects there,

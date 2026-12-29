@@ -19,14 +19,14 @@
 // a pack never changes once stored (it's named by its SHA-1), nor does an object.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { unzlibSync } from "fflate";
-import { GITDIR, OBJECT_MAX, type ObjectType, type PackedObjects } from "../shared/git";
+import { OBJECT_MAX, type PackedObjects } from "../shared/git";
 import { bytesOf, hexOf } from "../shared/hex";
-import { BLOCK_COST, deltaSizes, EntryReader, entryAt, INFLATE_COST, OBJECT_COST, OFS_DELTA, READ_COST, REF_DELTA, TYPES } from "../shared/pack-format";
+import { BLOCK_COST, deltaSizes, EntryReader, entryAt, INFLATE_COST, OBJECT_COST, OFS_DELTA, READ_COST, REF_DELTA, TYPES, type ObjectType } from "../shared/pack-format";
 import type { PackEntries } from "../shared/pack-index";
+import { GITDIR, PACKS } from "../shared/refs";
 import { PART, type Sql, type SqlFs } from "./sqlfs";
 
 const MB = 1024 * 1024;
-const PACKS = `${GITDIR}/objects/pack`;
 
 /**
  * The most reading one request may be, counted as PACK_BUDGET is (indexPack): about 3 s of CPU (a request has 5),

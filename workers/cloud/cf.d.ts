@@ -28,13 +28,17 @@ declare module "cloudflare:workers" {
   }
   export interface FacetStub {
     fetch(request: Request): Promise<Response>;
-    // RPC methods of the wrapped app class (workers/cloud/runtime.ts).
+    // RPC methods of the wrapped app class (wrap).
     [method: string]: any;
   }
+  export interface DurableObjectId {
+    toString(): string;
+    equals(other: DurableObjectId): boolean;
+  }
   export interface DurableObjectState {
-    id: { toString(): string };
+    id: DurableObjectId;
     storage: DurableObjectStorage;
-    exports: any;
+    exports: import("./platform/rpc").CloudExports;
     /** Resets this object: its calls end with `reason`, and the next one makes it anew. */
     abort(reason?: unknown): never;
     facets: {
@@ -55,15 +59,15 @@ declare module "cloudflare:workers" {
     env: Env;
     constructor(ctx: DurableObjectState, env: Env);
   }
-  export interface ExecutionContext {
-    props: any;
-    exports: any;
+  export interface ExecutionContext<Props = unknown> {
+    props: Props;
+    exports: import("./platform/rpc").CloudExports;
     waitUntil(p: Promise<unknown>): void;
   }
-  export class WorkerEntrypoint<Env = unknown> {
-    ctx: ExecutionContext;
+  export class WorkerEntrypoint<Env = unknown, Props = unknown> {
+    ctx: ExecutionContext<Props>;
     env: Env;
-    constructor(ctx: ExecutionContext, env: Env);
+    constructor(ctx: ExecutionContext<Props>, env: Env);
   }
 }
 

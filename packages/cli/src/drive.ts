@@ -54,22 +54,25 @@ async function readDrive(host: string): Promise<Drive> {
   return { folders: answer.folders, files: answer.files };
 }
 
-/** A folder's path from the top ("" for the top), each name joined by "/". */
-function folderPath(drive: Drive, id: string): string {
-  const byId = new Map(drive.folders.map((f) => [f.id, f]));
-  const names: string[] = [];
-  const seen = new Set<string>();
-  for (let at = byId.get(id); at && !seen.has(at.id); at = byId.get(at.parent)) {
-    seen.add(at.id);
-    names.unshift(at.name);
+function drivePaths(drive: Drive) {
+  let byId: Map<string, DriveFolder> | undefined;
+  /** A folder's path from the top ("" for the top), each name joined by "/". */
+  function folder(id: string): string {
+    // Exact IDs and empty searches never need to read folder entries.
+    byId ??= new Map(drive.folders.map((f) => [f.id, f]));
+    const names: string[] = [];
+    const seen = new Set<string>();
+    for (let at = byId.get(id); at && !seen.has(at.id); at = byId.get(at.parent)) {
+      seen.add(at.id);
+      names.unshift(at.name);
+    }
+    return names.join("/");
   }
-  return names.join("/");
+  return { folder, file: (f: DriveFile) => [folder(f.folder), f.name].filter(Boolean).join("/") };
 }
 
 /** What the cloud tells two names apart by: case doesn't count, nor the Unicode form a name is written in (a Mac's is decomposed). This package is packed alone, so the rule is written out here. */
 const nameKey = (name: string) => name.normalize("NFC").toLowerCase().normalize("NFC");
-
-const filePath = (drive: Drive, file: DriveFile) => [folderPath(drive, file.folder), file.name].filter(Boolean).join("/");
 
 const key = (path: string) =>
   nameKey(
@@ -88,7 +91,8 @@ function findFile(drive: Drive, which: string, inTrash = false): DriveFile {
   const live = drive.files.filter((f) => (f.trashed !== undefined) === inTrash);
   const byId = live.find((f) => f.id === which);
   if (byId) return byId;
-  const byPath = live.filter((f) => key(filePath(drive, f)) === key(which));
+  const path = drivePaths(drive);
+  const byPath = live.filter((f) => key(path.file(f)) === key(which));
   if (byPath.length === 1) return byPath[0]!;
   const byName = live.filter((f) => nameKey(f.name) === nameKey(which.trim()));
   if (byName.length === 1) return byName[0]!;
@@ -177,13 +181,14 @@ export async function driveCommand(given: string[], io: Out): Promise<number> {
       const drive = await readDrive(host);
       const all = has(parsed, "all");
       const files = drive.files.filter((f) => all || f.trashed === undefined);
+      const path = drivePaths(drive);
       if (json) {
-        io.out(JSON.stringify({ host, folders: drive.folders.map((f) => ({ ...f, path: folderPath(drive, f.id) })), files: files.map((f) => ({ ...f, path: filePath(drive, f) })) }));
+        io.out(JSON.stringify({ host, folders: drive.folders.map((f) => ({ ...f, path: path.folder(f.id) })), files: files.map((f) => ({ ...f, path: path.file(f) })) }));
         return 0;
       }
       const rows = [
-        ...drive.folders.map((f) => ({ path: `${folderPath(drive, f.id)}/`, rest: "" })),
-        ...files.map((f) => ({ path: filePath(drive, f), rest: `  ${f.id}${f.trashed !== undefined ? "  (in Trash)" : ""}` })),
+        ...drive.folders.map((f) => ({ path: `${path.folder(f.id)}/`, rest: "" })),
+        ...files.map((f) => ({ path: path.file(f), rest: `  ${f.id}${f.trashed !== undefined ? "  (in Trash)" : ""}` })),
       ].sort((a, b) => a.path.localeCompare(b.path));
       io.out(rows.length ? rows.map((r) => `${r.path}${r.rest}`).join("\n") : `No files of yours on ${host}.`);
       return 0;

@@ -1,6 +1,6 @@
 // Mint's page: your own app store. Your apps, each one identity from its first deploy to production; every deploy with
 // a link that opens it in Alto; promote one to production, roll back to the one before, unlist an app or relist it. The
-// store is the cloud's (workers/cloud/apps/publishing/mint.ts), reached through this app's LiveWorker (backend/src/index.ts); nothing is
+// store is the cloud's (MintStore), reached through this app's LiveWorker (backend/src/index.ts); nothing is
 // kept here. Deploys come from the mint CLI, whose line the page shows. Drawn with alto-ui: quiet, no spinners, nothing moves.
 import "./styles.css";
 import { alto, type LiveWorker } from "@alto-os/sdk";
@@ -145,7 +145,7 @@ function AppDetail({ worker, slug, onBack }: { worker: LiveWorker; slug: string;
   const production = data?.app.production?.id;
   const builds = new Map(data?.deployments.map((d) => [d.id, d.build]));
   const named = (d: Pick<Deployment, "version" | "build">) => `${d.version} (${d.build})`;
-  // Roll back's target, as the cloud picks it (workers/cloud/apps/publishing/mint.ts, "rollback"): the newest build production listed
+  // Roll back's target, as the cloud picks it (MintStore, "rollback"): the newest build production listed
   // before the current one.
   const before = data?.promotions.find((p) => p.deployment !== data.promotions[0]?.deployment);
   const beforeDeployment = before && data?.deployments.find((d) => d.id === before.deployment);

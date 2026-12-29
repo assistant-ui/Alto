@@ -127,7 +127,7 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
     const gone = new AbortController();
     res.on("close", () => gone.abort());
     const answer = await to.fetch(new Request(url + req.url, { method: req.method, headers, body, signal: gone.signal }));
-    // The caller's role goes along, as the cloud says it on every answer (workers/cloud/runtime/runner/app-runner.ts withRole).
+    // The caller's role goes along, as the cloud says it on every answer (withRole).
     const role = !webhook && ["owner", "editor", "viewer"].find((r) => caller.roles.includes(r));
     res.writeHead(answer.status, { ...Object.fromEntries(answer.headers), ...(role && { "x-alto-role": role }) });
     res.flushHeaders();

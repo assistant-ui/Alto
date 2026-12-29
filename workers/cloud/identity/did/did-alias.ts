@@ -25,7 +25,7 @@
 // commit. What only reads an app's public builds may go by one up to OLD_MS old while a new read runs (`later`). What
 // writes, or asks who may do what, waits for that read: by an older one it could take a build from a DID that has moved,
 // or put data in a store nothing reads any more. Only when the read fails does it go by the last one, however old.
-import type { DidMove } from "./did-moves";
+import type { CloudExports } from "../../platform/rpc";
 import { instanceName } from "../../routing";
 
 declare const kept: unique symbol;
@@ -44,7 +44,7 @@ export type StorageDid = string & { readonly [kept]: true };
 export const keptDid = (did: string): StorageDid => did as StorageDid;
 
 /** The app's store (AppStore: deployments, rooms, grants, home files, trash, secrets). The one way to it. */
-export function appStore(exports: any, did: StorageDid): any {
+export function appStore(exports: CloudExports, did: StorageDid) {
   return exports.AppStore.getByName(did);
 }
 
@@ -52,7 +52,7 @@ export function appStore(exports: any, did: StorageDid): any {
  * The store a DID had before its move committed: what was published and made under the new DID while the old one still
  * had the app. Nothing reads it as the app's any more. AppStore.join takes its newest build over, once.
  */
-export const setAside = (exports: any, did: string): any => exports.AppStore.getByName(did);
+export const setAside = (exports: CloudExports, did: string) => exports.AppStore.getByName(did);
 
 /** The new DIDs whose builds this isolate knows joined their app's store. */
 const joined = new Set<string>();
@@ -62,7 +62,7 @@ const joined = new Set<string>();
  * published under that DID before the move joins it (AppStore.join), so the DID's feed isn't empty from the commit until
  * the next publish. A store that can't take it now answers all the same, and is asked again. `later`: as for didBatch.
  */
-export async function storeOf(exports: any, did: string, later?: Later): Promise<any> {
+export async function storeOf(exports: CloudExports, did: string, later?: Later) {
   const kept = await didBatch(exports, later).storageDid(did);
   const store = appStore(exports, kept);
   if (kept !== did && !joined.has(did)) {
@@ -77,7 +77,7 @@ export async function storeOf(exports: any, did: string, later?: Later): Promise
 }
 
 /** One of the app's files (an AppRunner). The one way to it: a fresh stub each call, as toRunner takes it. */
-export function appRunner(exports: any, did: StorageDid, file: { className: string; name: string }): any {
+export function appRunner(exports: CloudExports, did: StorageDid, file: { className: string; name: string }) {
   return exports.AppRunner.getByName(instanceName(did, file));
 }
 
@@ -108,7 +108,7 @@ let known: Known | undefined;
 /** The last read begun behind a call (`later`), until it ends. */
 let refreshing: { at: number } | undefined;
 
-async function moves(exports: any, later?: Later): Promise<Known> {
+async function moves(exports: CloudExports, later?: Later): Promise<Known> {
   const had = known;
   const age = had ? Date.now() - had.at : -1;
   if (had && age >= 0 && age < FRESH_MS) return had;
@@ -135,12 +135,12 @@ async function moves(exports: any, later?: Later): Promise<Known> {
  * Has the list read while the call waits for something else, so that storageDid answers at once after: await both together.
  * Never rejects: where it can't be read, storageDid asks again, and says so.
  */
-export const movesRead = (exports: any): Promise<void> => moves(exports).then(() => {}, () => {});
+export const movesRead = (exports: CloudExports): Promise<void> => moves(exports).then(() => {}, () => {});
 
 /** Reads the list, and keeps it unless a read begun later was kept meanwhile. Answers the newest. */
-async function readMoves(exports: any): Promise<Known> {
+async function readMoves(exports: CloudExports): Promise<Known> {
   const at = Date.now();
-  const list: DidMove[] = await exports.DidMoves.getByName("all").committed(false);
+  const list = await exports.DidMoves.getByName("all").committed(false);
   if (!known || known.at <= at || known.at > Date.now()) known = { at, back: new Map(list.map((m) => [m.to, m.from])), forward: new Map(list.map((m) => [m.from, m.to])) };
   return known;
 }
@@ -155,7 +155,7 @@ function follow(map: Map<string, string>, did: string): string {
  * One request's lookups share a snapshot, including while the first read is in flight. `later` only from a call that
  * reads public builds and nothing else: it may get a read up to OLD_MS old (the top of this file).
  */
-export function didBatch(exports: any, later?: Later) {
+export function didBatch(exports: CloudExports, later?: Later) {
   let pending: Promise<Known> | undefined;
   const read = () => (pending ??= moves(exports, later));
   return {
@@ -177,11 +177,11 @@ export function didBatch(exports: any, later?: Later) {
   };
 }
 
-export const storageDid = (exports: any, did: string) => didBatch(exports).storageDid(did);
-export const publicDid = (exports: any, did: string) => didBatch(exports).publicDid(did);
+export const storageDid = (exports: CloudExports, did: string) => didBatch(exports).storageDid(did);
+export const publicDid = (exports: CloudExports, did: string) => didBatch(exports).publicDid(did);
 
 /** Where `did`'s app moved, when it did: such a DID takes no new deployments or secrets. */
-export async function movedTo(exports: any, did: string): Promise<string | undefined> {
+export async function movedTo(exports: CloudExports, did: string): Promise<string | undefined> {
   return (await moves(exports)).forward.get(did);
 }
 
@@ -204,7 +204,7 @@ function deviceNames<T>({ back, forward }: Known, byApp: Record<string, T>): Rec
  * Decisions a device sends by the DID it runs, keyed for the account (each under its app's storage DID), and `answer`:
  * what the account says stands, back under the DIDs the device sent.
  */
-export async function forAccount<T>(exports: any, patch: Record<string, T>): Promise<{ kept: Record<string, T>; answer: <U>(stands: Record<string, U>) => Record<string, U> }> {
+export async function forAccount<T>(exports: CloudExports, patch: Record<string, T>): Promise<{ kept: Record<string, T>; answer: <U>(stands: Record<string, U>) => Record<string, U> }> {
   const batch = didBatch(exports);
   const names = await Promise.all(Object.keys(patch).map(async (did) => [did, await batch.storageDid(did)] as const));
   return {

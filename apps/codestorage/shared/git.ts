@@ -29,11 +29,8 @@ import { PromiseMemo } from "./memo";
 import { indexPack } from "./pack";
 import type { ObjectType } from "./pack-format";
 import type { PackEntries } from "./pack-index";
-import { GITDIR, RefClash, validRef } from "./refs";
+import { GITDIR, PACKS, RefClash, validRef } from "./refs";
 import { readTree, treeBytes, unsafeName } from "./tree";
-
-export type { ObjectType };
-export { GITDIR, RefClash, StoreFull, TooManyRefs } from "./refs";
 
 /** The file system a repository lives in: isomorphic-git's promise fs, and flush() to save what changed. */
 interface GitFs {
@@ -546,7 +543,7 @@ export class Repo<F extends GitFs = GitFs> {
     const { idx, entries } = await indexPack(pack, { max: OBJECT_MAX, blobMax: BLOB_MAX });
     // The pack first: git and isomorphic-git find a pack by its index.
     const name = `pack-${hexOf(pack, pack.length - 20)}`;
-    const file = `${GITDIR}/objects/pack/${name}`;
+    const file = `${PACKS}/${name}`;
     await this.fs.promises.writeFile(`${file}.pack`, pack);
     await this.fs.promises.writeFile(`${file}.idx`, idx);
     await this.fs.flush();

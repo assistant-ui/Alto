@@ -160,6 +160,49 @@ const counter = embedApp(frame, {
 // Call counter.destroy() when the page removes the frame.
 ```
 
+## Offer the app your own data
+
+Your site can offer the app named tools (experimental, from `@alto-os/shell` 0.0.12 and `@alto-os/sdk` 0.0.13). Each runs in your page, as the person signed in there, so the app never needs a token. Schemas from zod or another [Standard Schema](https://standardschema.dev) library check what comes in and what goes out: without an `inputSchema` the tool gets no input, and without an `outputSchema` the app hears only that it’s done. Objects in zod and Valibot drop fields they don’t name, but ArkType’s keep them unless you say otherwise. `shown` holds the ids this app has seen, so it can’t guess others. `needsPress` refuses a call that doesn’t follow a press in the app. That isn’t consent, so ask in your own dialog before anything that can’t be undone. In Safari and Firefox a press on your own page can count too, when the app takes the focus right after it. For types, pass `typeof tools` to `alto.experimental.site`.
+
+```js
+// Your site
+import { embedApp, unstable_tool as tool, unstable_ToolError as ToolError } from "@alto-os/shell";
+import * as z from "zod";
+
+const tools = {
+  listOrders: tool({
+    outputSchema: z.array(z.object({ id: z.string(), title: z.string() })),
+    async execute(_, { shown }) {
+      const orders = await fetchOrders();
+      for (const order of orders) shown.add(order.id);
+      return orders;
+    },
+  }),
+  openOrder: tool({
+    needsPress: true,
+    inputSchema: z.object({ id: z.string() }),
+    execute({ id }, { shown }) {
+      if (!shown.has(id)) throw new ToolError("unknown-order", "Choose an order from the list.");
+      showOrder(id);
+    },
+  }),
+};
+embedApp(frame, { src: "/orders.wbn", services: { unstable_tools: tools } });
+
+// The app
+import { alto } from "@alto-os/sdk";
+
+const shop = alto.experimental.site();
+const orders = await shop.call("listOrders");
+button.onclick = () => shop.call("openOrder", { id: orders[0].id })
+  .catch(error => { status.textContent = error.message; });
+```
+
+`await shop.tools()` lists what the site offers. In Alto, or on a site that offers nothing, the list is empty and a call fails with the code `not-offered`.
+
+- **On your site:** when somebody else signs in or out, end the embed with `destroy()` and embed the app again.
+- **In the app:** what you send goes to whoever embeds the app, and what comes back is their word. Send nothing the person wouldn’t tell that website.
+
 ## Serve a signed bundle
 
 [Sign the app](06-developer-tools/03-distribute.md) to use its signing identity across URLs or embed it on other sites. Each site still has its own copy. Point `src` at the signed file. Set `did` to the expected signer’s ID to reject a different app at that address. A signed bundle can also be passed as bytes.

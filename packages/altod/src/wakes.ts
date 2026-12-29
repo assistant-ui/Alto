@@ -1,5 +1,5 @@
 // When files next have a schedule due, and the one timer that wakes them for it. The schedules are each file's own, in
-// its host.sqlite (the kit's Schedules, files.ts), and altod reads the next one's time from there at start. So nothing
+// its host.sqlite (the kit's Schedules, via schedulesIn), and altod reads the next one's time from there at start. So nothing
 // here is on disk, and no second record can disagree with the file's.
 import { SCHEDULE_LIMITS } from "./kit.ts";
 

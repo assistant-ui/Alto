@@ -10,7 +10,6 @@ import { hash, randomBytes } from "node:crypto";
 import {
   accessSync,
   constants,
-  existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
@@ -22,38 +21,30 @@ import {
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { finished } from "node:stream";
 import { ReadableStream } from "node:stream/web";
-import { pathToFileURL } from "node:url";
 import { pinned, type Pinboard } from "@assistant-ui/pinboard";
 import { SandboxError, createSandbox, type Sandbox } from "@assistant-ui/pinboard/sandbox";
 import { Hono } from "hono";
 import { codePath, runnableBuild } from "./bundles.ts";
 import { altodCommand } from "./commands.ts";
 import { HOP, boxOutbound, type Lookup } from "./egress.ts";
-import { BOX_PLATFORM, Blobs, FILE_STORAGE_BYTES, NoMethodError, NotReached, Schedules, boxModules, boxPlatform, boxedLiveWorker, fileBlobObjects, releaseLess, releaseOf, type BoxPlatform, type BoxedLiveWorker, type Deployed, type ScheduleRuntime } from "./kit.ts";
-import { isDisplayVersion, parseBuild, releaseLabel } from "../../app-bundle/src/swbn/release.ts";
+import { BOX_PLATFORM, FILE_STORAGE_BYTES, NoMethodError, NotReached, boxModules, boxPlatform, boxedLiveWorker, type BoxPlatform, type BoxedLiveWorker, type Deployed, type ScheduleRuntime, type Schedules } from "./kit.ts";
+import { FileError, fileBlobs, makeUpdateRoom, noteData, noted, openHostDb, schedulesIn, setDeleteJournal, settleBuild } from "./file-database.ts";
+import { noRoomToOpen, type FileRow, type Store } from "./store.ts";
 import {
   LinkedBoxDatabase,
   MIN_PAGE_BYTES,
-  SQLITE_BUSY,
   WalTooBig,
   boxDatabaseBytes,
   boxEndsShort,
-  checkBeforeOpen,
-  checkPages,
   hasWalHeader,
   headerOf,
-  noRoomToOpen,
   rollsBack,
   shortPageError,
   shortWithoutRecovery,
-  transaction,
   walChange,
-  type FileRow,
-  type Store,
-} from "./store.ts";
+} from "./sqlite-pages.ts";
 import type { WakeDetail } from "./wakes.ts";
 import { isPlatformHeader, roleCapOf } from "../../protocol/src/cloud-headers.ts";
 
@@ -112,8 +103,6 @@ export const boxDir = (dataDir: string, id: string) => join(dataDir, "boxes", id
 export const hostDir = (dataDir: string, id: string) => join(dataDir, "host", id);
 /** What the host keeps for a file, in the host's folder for it. */
 const HOST_DATABASE = "host.sqlite";
-/** How long a write there waits while something else, such as a backup tool, reads it. */
-const LOCK_MS = 1_000;
 /** The key env.alto.sealKey() answers, beside it: what the app sealed can be read with no other. */
 const SEAL_KEY = "seal-key";
 /** Its 32 bytes in base64url. */
@@ -208,204 +197,6 @@ function makeSealKey(dataDir: string, id: string) {
   renameSync(tmp, path);
 }
 
-/** A file's schedules, by the shared rules, in its host SQLite. */
-const schedulesIn = (
-  getDb: () => DatabaseSync,
-  id: string,
-  o: Pick<FilesOptions, "now" | "setWake" | "unarmed">,
-  log?: ScheduleRuntime["log"],
-) =>
-  new Schedules({
-    exec: (q, ...a) =>
-      getDb()
-        .prepare(q)
-        .all(...a),
-    atomic: (fn) => transaction(getDb(), fn),
-    setAlarm: (at) => {
-      o.setWake(id, at);
-      // An overdue wake can check this file again before arm() resolves.
-      o.unarmed.delete(id);
-    },
-    now: o.now,
-    ...(log ? { log } : {}),
-  });
-
-/** A file's host SQLite. In its journal mode a commit can be undone by a power cut unless the folder is synced too (EXTRA). */
-function openHostDb(path: string, timeoutMs = LOCK_MS): DatabaseSync {
-  if (existsSync(path)) checkBeforeOpen(path);
-  const db = new DatabaseSync(pathToFileURL(path), { timeout: timeoutMs });
-  try {
-    db.exec("PRAGMA synchronous = EXTRA");
-    checkPages(path, db);
-    return db;
-  } catch (e) {
-    db.close();
-    throw e;
-  }
-}
-
-function setDeleteJournal(db: DatabaseSync) {
-  // No WAL, as it had until Dec 24, 2026: its log stays beside the database when that is removed while it is open or
-  // altod is killed, and SQLite would write it into a copy restored there. So too, a write to a removed one is refused.
-  try {
-    db.exec("PRAGMA journal_mode = DELETE");
-  } catch (e) {
-    // Something else has an old one open: it leaves WAL when it is next opened.
-    if ((e as { errcode?: number }).errcode !== SQLITE_BUSY) throw e;
-  }
-}
-
-/** A build as a file's own database names it, for an altod that doesn't have it. */
-interface NotedBuild {
-  build: string;
-  /** Its release. "" and 0 for one this altod knew nothing of. */
-  version: string;
-  number: number;
-}
-const noted = (store: Store, build: string): NotedBuild => {
-  const { version = "", build: number = 0 } = store.build(build)?.record ?? {};
-  return { build, version, number };
-};
-/** Which build a file's data is from: the one whose onUpgrade ran on it last, or the first that ran. */
-interface DataNote extends NotedBuild {
-  /** A new one each time the note is written; the file's row has it too (FileRow.ranMark). */
-  mark: string;
-}
-const NOTE_TABLES = `
-  CREATE TABLE IF NOT EXISTS data_note (id INTEGER PRIMARY KEY CHECK (id = 1), build TEXT NOT NULL, version TEXT NOT NULL, number INTEGER NOT NULL, mark TEXT NOT NULL);
-  CREATE TABLE IF NOT EXISTS pending_upgrade (id INTEGER PRIMARY KEY CHECK (id = 1), previous TEXT NOT NULL, build TEXT NOT NULL);
-`;
-/** The update that is under way: the build it goes to (NotedBuild) and the room it has. An altod from before December 29, 2026 says no release: the columns are missing, or NULL. */
-function makeUpdateRoom(db: DatabaseSync) {
-  db.exec("CREATE TABLE IF NOT EXISTS update_room (id INTEGER PRIMARY KEY CHECK (id = 1), build TEXT NOT NULL, bytes INTEGER NOT NULL, version TEXT, number INTEGER)");
-  if (db.prepare("SELECT 1 FROM pragma_table_info('update_room') WHERE name = 'number'").get()) return;
-  transaction(db, () => db.exec("ALTER TABLE update_room ADD COLUMN version TEXT; ALTER TABLE update_room ADD COLUMN number INTEGER"));
-}
-
-/** Notes in a file's host SQLite that its data is from `build` now: with the data, so that a restore of the file's folders brings it back too. */
-function noteData(db: DatabaseSync, store: Store, build: string): DataNote {
-  const note: DataNote = { ...noted(store, build), mark: randomBytes(12).toString("base64url") };
-  transaction(db, () => {
-    db.prepare("INSERT OR REPLACE INTO data_note (id, build, version, number, mark) VALUES (1, ?, ?, ?, ?)").run(build, note.version, note.number, note.mark);
-    db.exec("DELETE FROM pending_upgrade");
-  });
-  return note;
-}
-
-/**
- * Settles which build a file's data is from, in both databases, before anything runs on it. The note is written first and
- * then the file's row, with the note's mark. So when the marks differ, the row's write failed or the file's folders are
- * from another time or host, and the note is right. When they are the same but the builds aren't, the row was changed by
- * what knows no note (an older altod's update), and the row is right. Undefined: the file never ran.
- */
-function settleBuild(
-  db: DatabaseSync,
-  { store, restores }: Pick<FilesOptions, "store" | "restores">,
-  row: FileRow,
-): DataNote | undefined {
-  db.exec(NOTE_TABLES);
-  let note = db.prepare("SELECT build, version, number, mark FROM data_note").get() as DataNote | undefined;
-  // An altod from before the note left this when it was cut off after an update: it is as sure as one.
-  const left = db.prepare("SELECT build FROM pending_upgrade").get() as { build: string } | undefined;
-  // The folders are from before the note, and the row is about the data they replaced. A file that never had one takes the row's word.
-  if (!note && !left && row.ranMark) {
-    const error = new FileError(
-      "data-unknown",
-      "This file's data was put back from a copy that doesn't say which build of the app it is from, so it can't open. altod's README says how to restore such a copy (\"Attachment storage and backups\").",
-      409,
-    );
-    restores.set(row.id, () => error);
-    throw error;
-  }
-  const ran = left?.build ?? (note && note.mark !== row.ranMark ? note.build : row.ran);
-  if (!ran) {
-    restores.delete(row.id);
-    return undefined;
-  }
-  // A legacy receipt has only the hash. An older altod may have copied it into a note
-  // with ("", 0). Neither tells us which builds are newer or where the next upgrade starts.
-  if (left || note?.build !== ran || (note.number === 0 && note.version === "")) {
-    // The README says when a file answers build-gone, and a change to one of these refusals goes there too: "Recovering an
-    // upgrade" for an update that was interrupted, "Attachment storage and backups" for this one and the last below.
-    if (store.build(ran)?.did !== row.did) {
-      const error = new FileError(
-        "build-gone",
-        "This file's data is from a build this host doesn't have. Open it from an Alto that runs that build to send it again.",
-        409,
-      );
-      restores.set(row.id, () => error);
-      throw error;
-    }
-    note = noteData(db, store, ran);
-  }
-  if (row.ran !== ran || row.ranMark !== note.mark) {
-    store.setRan(row.id, ran, note.mark);
-    row.ran = ran;
-    row.ranMark = note.mark;
-  }
-  // The allowance is saved before the new box can write and removed after its
-  // completion note. A row for the completed build only means cleanup was interrupted.
-  const room = db
-    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'update_room'")
-    .get()
-    ? (db.prepare("SELECT * FROM update_room WHERE build <> ?").get(ran) as { build: string; version?: string | null; number?: number | null } | undefined)
-    : undefined;
-  // Reconcile the selection before class checks. The completed note still supplies
-  // the starting version for onUpgrade, even when a newer build takes over.
-  const selected = room || row.build !== ran ? store.build(row.build) : undefined;
-  const olderThanData = (record: Deployed) =>
-    releaseLess(releaseOf(record), { version: note.version, build: note.number });
-  let required: string | undefined;
-  if (room) {
-    const attempted = store.build(room.build);
-    if (attempted?.did === row.did) {
-      const newer = selected && releaseLess(releaseOf(attempted.record), releaseOf(selected.record));
-      if (!newer && !olderThanData(attempted.record)) required = room.build;
-    } else {
-      // Only a strictly newer build can take over a partial update. A signed bundle from before
-      // build numbers sorts as zero and has a display version. A missing number or the ("", 0)
-      // fallback in noted leaves only the hash to go by.
-      const build = parseBuild(room.number);
-      const began = build
-        ? { version: room.version ?? "", build }
-        : room.number === 0 && isDisplayVersion(room.version)
-          ? { version: room.version }
-          : undefined;
-      const refused = (record: Deployed) => !began || !releaseLess(began, releaseOf(record));
-      if (!selected || refused(selected.record)) {
-        const error = new FileError(
-          "build-gone",
-          began
-            ? `This file began an update to version ${releaseLabel(began)} of the app, and this host doesn't have that build. Open it from an Alto that runs that build or a newer version; it sends the build.`
-            : "This file began an update with a build this host doesn't have. Open it from an Alto that runs that build to send it again.",
-          409,
-        );
-        // The failed read leaves the file unarmed, so the next call or timer checks again after a resend.
-        restores.set(row.id, (record) => (refused(record) ? error : undefined));
-        throw error;
-      }
-    }
-  }
-  if (!required && selected && olderThanData(selected.record)) {
-    if (store.build(ran)?.did !== row.did) {
-      const error = new FileError(
-        "build-gone",
-        "This file's data is from a newer build of the app than this host has. Open it from an Alto that runs that build; it sends the build.",
-        409,
-      );
-      restores.set(row.id, (record) => (olderThanData(record) ? error : undefined));
-      throw error;
-    }
-    required = ran;
-  }
-  if (required && row.build !== required) {
-    store.setBuild(row.id, required);
-    row.build = required;
-  }
-  restores.delete(row.id);
-  return note;
-}
-
 /**
  * At startup, settle the build before arming the next wake. Setting a wake cancels the read retry,
  * and a stale build can fail the class check before the wake opens the file.
@@ -456,46 +247,6 @@ export async function checkBoxes(limits: BoxLimits): Promise<void> {
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
-}
-
-/** A call the file can't answer: its status and the JSON the shell gets. */
-export class FileError extends Error {
-  readonly code: string;
-  readonly status: number;
-  constructor(code: string, message: string, status: number) {
-    super(message);
-    this.code = code;
-    this.status = status;
-  }
-}
-
-/**
- * A file's blobs: Blobs over its host SQLite and a folder of plain files. altod's builds of Dec 17 staged a replace's
- * first part as <key>/staged until it was copied to <key>/0, keeping what was left to do in blob_cleanup; that becomes
- * Blobs' own record once (a staged part not yet copied is the blob's first part, the rest is trash).
- */
-function fileBlobs(getDb: () => DatabaseSync, dir: string, log: (line: string) => void): Blobs {
-  const atomic = (fn: () => void) => transaction(getDb(), fn);
-  // Without `most`, Blobs caps even a stored grant at the base room. That lets _info report it without starting this instance.
-  const blobs = new Blobs({
-    exec: (q, ...a) =>
-      getDb()
-        .prepare(q)
-        .all(...a),
-    objects: fileBlobObjects(dir),
-    atomic,
-    log: (_, { objects, error }) => log(`Could not delete ${objects} attachment part(s) no longer used (${error}). Will retry on the next write to that attachment or when the file reopens.`),
-  });
-  const db = getDb();
-  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'blob_cleanup'").get()) {
-    atomic(() => {
-      db.exec(`INSERT OR REPLACE INTO blob_first (key, name, at) SELECT c.key, c.name, b.at FROM blob_cleanup c JOIN blobs b ON b.key = c.key WHERE c.promote = 1`);
-      db.exec(`INSERT OR IGNORE INTO blob_trash (name, key) SELECT c.key || '/0', c.key FROM blob_cleanup c JOIN blob_first f ON f.key = c.key AND f.name = c.name`);
-      db.exec(`INSERT OR IGNORE INTO blob_trash (name, key) SELECT name, key FROM blob_cleanup WHERE promote = 0 OR key NOT IN (SELECT key FROM blobs)`);
-      db.exec("DROP TABLE blob_cleanup");
-    });
-  }
-  return blobs;
 }
 
 /** What failed on this computer under an app's call: for the log, never for the app. */
@@ -1039,8 +790,7 @@ function openFile(o: FilesOptions) {
       const caller = callerOf(c.req.raw);
       headers.set("x-alto-user", caller.user);
       headers.set("x-alto-roles", caller.roles.join(","));
-      // An agent's call is its person's, marked as the cloud marks a CLI's, and named as a host of one's own names it
-      // (runtime.ts caller()).
+      // An agent's call is its person's. Mark it as the cloud marks a CLI call (caller().via).
       if (agent) {
         headers.set("x-alto-via", "cli");
         headers.set("x-alto-agent", agent);

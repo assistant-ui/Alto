@@ -10,6 +10,7 @@
 // deletes it: its agent's log first, itself last, so whatever fails is tried again.
 // Its agents' sign-ins and refreshes are the token endpoint's (oauth/routes.ts runnerOf names this object for a
 // session's grants), and its MCP server is AppEntry's to reach, only with a token it checked (x-alto-session-call).
+import type { CloudExports } from "../../platform/rpc";
 import { appRunner, keptDid } from "../../identity/did/did-alias";
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import type { AgentView } from "../../files/sharing/agent-grants";
@@ -25,7 +26,7 @@ import type { Call } from "../../runtime/requests";
 import type { Env } from "../../platform/config";
 import { HOST_ID, errorKind, twice } from "./agentbase";
 import { fileToOpen } from "./open-file";
-import { SESSION_APP, sessionIdIn, type EndedWhy, type ToolAccess } from "./protocol";
+import { SESSION_APP, sessionIdIn, type EndedWhy } from "./protocol";
 import { SessionCore, UpstreamError, type OpenFile, type SessionCaller, type SessionPair, type SessionPlace, type SwitchesInput, type Turn } from "./session-core";
 
 export type { CallRow, OpenFile } from "./session-core";
@@ -112,10 +113,10 @@ export class AgentSession extends DurableObject<Env> {
     const stop = this.ctx.storage.kv.get<Stop>("stop");
     return v?.ended !== undefined && stop?.tries ? { ...v, stop: stop.next === undefined ? ("failed" as const) : ("trying" as const) } : v;
   }
-  openFile(user: string, input: { alias: string; suggested?: boolean; app: string; lw: string; name: string; role: Role; aud: string; with?: string; access?: ToolAccess }, handle?: string) {
+  openFile(user: string, input: { alias: string; suggested?: boolean; app: string; lw: string; name: string; role: Role; aud: string; with?: string; access?: unknown }, handle?: string) {
     return this.#core.openFile(user, input, handle);
   }
-  openConnection(user: string, input: { alias?: string; connection: string; access?: ToolAccess }) {
+  openConnection(user: string, input: { alias?: string; connection: string; access?: unknown }) {
     return this.#core.openConnection(user, input);
   }
   closeFile(user: string, alias: string) {
@@ -359,7 +360,7 @@ export class AgentSession extends DurableObject<Env> {
  * at once, on the next one: nobody else comes again before the file's next request (AppRunner #orEnd). The same event
  * again, while it waits there, is one.
  */
-async function tellRunner(exports: any, f: OpenFile, tell: (runner: any) => Promise<void>): Promise<void> {
+async function tellRunner(exports: CloudExports, f: OpenFile, tell: (runner: ReturnType<typeof appRunner>) => Promise<void>): Promise<void> {
   const ref = parseLiveWorkerId(f.lw);
   if (!ref || ref.host !== "cloud") return;
   await twice(() => tell(appRunner(exports, keptDid(f.app), { className: ref.name, name: ref.key })));
@@ -369,13 +370,13 @@ async function tellRunner(exports: any, f: OpenFile, tell: (runner: any) => Prom
  * Tells a file's app runner that session `id`, which had it open, ended (AppRunner.sessionEnded: the app's
  * onSessionEnded). A runner on the build before it has no such call, and the file isn't told.
  */
-async function ended(exports: any, f: OpenFile, id: string): Promise<void> {
+async function ended(exports: CloudExports, f: OpenFile, id: string): Promise<void> {
   const session = await idFor(f, id);
   await tellRunner(exports, f, (runner) => runner.sessionEnded(session));
 }
 
 /** Tells the file that started a session that its agent ended a turn (AppRunner.turnEnded: the app's onTurnEnded), while the session's owner has a role there. */
-async function turnEnded(exports: any, f: OpenFile, session: { id: string; owner: string }, turn: Turn): Promise<void> {
+async function turnEnded(exports: CloudExports, f: OpenFile, session: { id: string; owner: string }, turn: Turn): Promise<void> {
   const event = { session: await idFor(f, session.id), turn: turn.turn, at: turn.at, status: turn.status };
   await tellRunner(exports, f, (runner) => runner.turnEnded(session.owner, event));
 }
@@ -384,7 +385,7 @@ async function turnEnded(exports: any, f: OpenFile, session: { id: string; owner
 const idFor = async (f: OpenFile, id: string) => (f.own ? sessionIdIn(f.app, id) : id);
 
 /** One request to a file's MCP server through its app runner, as its owner's agent in the session. */
-async function upstream(exports: any, f: OpenFile, message: unknown, session: { id: string; owner: string; by?: { grant: string; client: string; name: string } }, signal?: AbortSignal): Promise<Response> {
+async function upstream(exports: CloudExports, f: OpenFile, message: unknown, session: { id: string; owner: string; by?: { grant: string; client: string; name: string } }, signal?: AbortSignal): Promise<Response> {
   const ref = parseLiveWorkerId(f.lw);
   if (!ref || ref.host !== "cloud") throw new UpstreamError("This file isn't in the Alto cloud.");
   const target = { kind: "actor" as const, className: ref.name, name: ref.key, path: "/mcp" };
@@ -399,14 +400,14 @@ async function upstream(exports: any, f: OpenFile, message: unknown, session: { 
 }
 
 /** One request to the MCP server of a file of `user`'s, for the shell alone, before any session has it open (Call.beside). */
-export async function askBeside(exports: any, f: { app: string; lw: string }, user: string, message: unknown, signal: AbortSignal): Promise<Response> {
+export async function askBeside(exports: CloudExports, f: { app: string; lw: string }, user: string, message: unknown, signal: AbortSignal): Promise<Response> {
   const ref = parseLiveWorkerId(f.lw)!;
   const target = { kind: "actor" as const, className: ref.name, name: ref.key, path: "/mcp" };
   return ask(exports, f, target, { app: f.app, user, target, client: {}, beside: true }, message, signal);
 }
 
 /** `message` posted to a file's /mcp through its app runner. */
-function ask(exports: any, f: { app: string; lw: string }, target: Call["target"], call: Call, message: unknown, signal?: AbortSignal): Promise<Response> {
+function ask(exports: CloudExports, f: { app: string; lw: string }, target: Call["target"], call: Call, message: unknown, signal?: AbortSignal): Promise<Response> {
   const body = JSON.stringify(message);
   return toRunner(
     // The file's app as fileToOpen mapped it (did-alias.ts) when it was opened.
@@ -423,7 +424,7 @@ function ask(exports: any, f: { app: string; lw: string }, target: Call["target"
 }
 
 /** The person's own files an agent may open (their Drive's, not in Trash, and no drafts, which have no address), newest first: each one's address and name. */
-async function available(exports: any, owner: string, max: number): Promise<{ file: string; name: string }[]> {
+async function available(exports: CloudExports, owner: string, max: number): Promise<{ file: string; name: string }[]> {
   const [drive, handle]: [{ folders: { id: string; name: string; parent: string }[]; files: { name: string; folder: string; draft?: true; trashed?: number }[] }, string | null] = await Promise.all([
     exports.Drive.getByName(owner).list(),
     exports.Directory.getByName("all").handleOf(owner),

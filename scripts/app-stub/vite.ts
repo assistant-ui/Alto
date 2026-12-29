@@ -28,15 +28,14 @@ export async function stubServer(app: string, page: StubPage, shellDoor: Plugin,
   const clientIndex = normalizePath(join(repo, "packages/sdk/src/page/shell-ask.ts"));
   const shellAsks: Plugin = {
     name: "app-stub-asks",
-    enforce: "pre",
+    enforce: "post",
     transform(code, id) {
       if (id.split("?")[0] !== clientIndex) return null;
-      const at = "\nexport function ask<T>(";
+      const at = "\nexport function ask(";
       if (code.split(at).length !== 2) throw new Error(`app-stub: no one ask() in ${clientIndex} to stand in for.`);
-      return `${code.replace(at, "\nfunction shellAsk<T>(")}
-export function ask<T>(type: string, data: Record<string, unknown> = {}, timeoutMs?: number, transfer?: Transferable[]): Promise<T> {
-  const stub = (globalThis as { altoStub?: { ask(type: string, data: Record<string, unknown>): Promise<T> | undefined } }).altoStub;
-  return stub?.ask(type, data) ?? shellAsk<T>(type, data, timeoutMs, transfer);
+      return `${code.replace(at, "\nfunction shellAsk(")}
+export function ask(type, data = {}, ...rest) {
+  return globalThis.altoStub?.ask(type, data) ?? shellAsk(type, data, ...rest);
 }
 `;
     },

@@ -7,6 +7,7 @@
 // objects' ids, never a value or a secret. --local: to the cloud `pnpm dev` runs here instead.
 import { createInterface } from "node:readline/promises";
 import { operator } from "./operator.mjs";
+import { SEALING } from "../workers/cloud/identity/accounts/operator-policy.ts";
 
 const [what, ...flags] = process.argv.slice(2);
 if (!["count", "move"].includes(what) || flags.some((f) => f !== "--local")) {
@@ -28,8 +29,6 @@ if (what === "move" && !local) {
   }
 }
 
-/** operator.ts SEALING. */
-const SEALING = ["AiAccount", "GithubAccount", "AppStore", "MintStore", "RecoveryLog"];
 /** Objects asked in one call. */
 const PART = 100;
 

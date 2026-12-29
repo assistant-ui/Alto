@@ -8,15 +8,15 @@
 // only its index and its rows in git_objects (objects.ts) are read by it. One whose push stopped (its LiveWorker gone
 // mid-body) is dropped by the next request of any kind past UNFINISHED_MS (sqlfs.ts, SqlFs.sweepSync): a file over its
 // storage quota gets only GETs, and those sweep too.
-import { BLOB_MAX, GITDIR, OBJECT_MAX } from "../shared/git";
+import { BLOB_MAX, OBJECT_MAX } from "../shared/git";
 import { hexOf } from "../shared/hex";
 import { indexPack } from "../shared/pack";
 import { PackError, type PackSource } from "../shared/pack-format";
+import { PACKS } from "../shared/refs";
 import type { PackObjects } from "./objects";
 import { Sha1 } from "../shared/sha1";
 import { PART, type SqlFs } from "./sqlfs";
 
-const PACKS = `${GITDIR}/objects/pack`;
 /** A pack still being taken in past this long was left by a push that stopped (a push may take HEAVY.bodyMs to arrive, then its turn). */
 export const UNFINISHED_MS = 60 * 60_000;
 

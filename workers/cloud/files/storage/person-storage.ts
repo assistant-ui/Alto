@@ -13,7 +13,7 @@
 // before this, and takes out rows whose file is gone: once at the start, and every RECOUNT_MS after.
 //
 // Over the limit nothing is deleted or closed: reading, deleting and downloading work as ever, and a database under
-// STORAGE.smallBytes still grows (runtime.ts __altoFull), so small documents can still be edited.
+// STORAGE.smallBytes still grows (__altoFull), so small documents can still be edited.
 const GB = 1024 ** 3;
 
 export const STORAGE = {

@@ -51,9 +51,9 @@ export interface Deployed {
   /** alto.network: the hosts listed, or "public" (any public host): workers/cloud/runtime/network/egress.ts. */
   network: "public" | string[];
   /**
-   * alto.apis: the Alto APIs the build may use (packages/app-bundle/src/swbn/manifest.ts APIS); its server's model
+   * alto.apis: the Alto APIs the build may use (APIS); its server's model
    * calls are refused without "ai" (Gateway). Absent for a manifest without the field, and for a build kept before it:
-   * every API but the few an app has only by listing them (declares, there).
+   * every API but the few an app has only by listing them (declares).
    */
   apis?: Api[];
   /** alto.openWeb: its files' owners may open one to the open web, with this largest body. */
@@ -113,7 +113,7 @@ export function unchecked(e: unknown): DeployError {
  * packages/host-kit) the version may not be lower than the highest deployed. The cloud's AppStore passes none:
  * it keeps every build of a DID by hash, so the DID's keys now decide, and
  * a LiveWorker moves to a build only when the DID lists a key that signed
- * it and its release is higher (AppRunner #upgradeTo).
+ * it and its release is higher (RunnerUpgrades #upgradeTo).
  */
 export async function verifyDeploy(
   bytes: Uint8Array,
@@ -125,7 +125,7 @@ export async function verifyDeploy(
   }: {
     fetcher?: (url: string) => Promise<Response>;
     now?: number;
-    /** Keep a build without a backend too: Mint's (workers/cloud/apps/publishing/mint.ts), which the cloud keeps to serve by hash. */
+    /** Keep a build without a backend too: Mint's (MintStore), which the cloud keeps to serve by hash. */
     frontendOnly?: boolean;
   } = {},
 ): Promise<DeployResult> {

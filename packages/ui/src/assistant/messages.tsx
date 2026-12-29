@@ -4,6 +4,7 @@ import { Fragment, lazy, memo, Suspense, useEffect, useRef, useState, type Compo
 import { useFoot } from "../input/use-foot";
 import { Bubbles, ComposerFiles, Notice, Trace, TraceStep, type ComposerFile } from "../kit";
 import { linkIcon } from "../kit/sign-menu";
+import { showMarks } from "../text/hidden-marks";
 import { isBusy, useAssistant, type Assistant, type Change, type Given, type Part, type Turn } from "./assistant";
 
 /** The messages, at the newest words for as long as the person doesn't scroll away from them, fading at the head and the field. */
@@ -32,8 +33,8 @@ const Approval = ({ assistant, change: { title, lines = [] } }: { assistant: Ass
       <div className="chat-ask-lines">
         {lines.map(({ was, now }, i) => (
           <Fragment key={i}>
-            {was && <del>{was}</del>}
-            {now && <ins>{now}</ins>}
+            {was && <del>{showMarks(was)}</del>}
+            {now && <ins>{showMarks(now)}</ins>}
           </Fragment>
         ))}
       </div>

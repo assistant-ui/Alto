@@ -1,3 +1,4 @@
+import type { CloudExports } from "../platform/rpc";
 import type { CallBudget, Refusal } from "./gateway";
 import { storageDid } from "../identity/did/did-alias";
 import type { AiGrant } from "../roles";
@@ -16,7 +17,7 @@ const REFUSALS: Record<string, (limit?: number | null, spent?: number) => Refusa
  * they said to another provider answering it.
  * The grant, like the limit and the spend below, is the app's under the DID its data is kept by (did-alias.ts).
  */
-export function aiGrant(exports: any, user: string, app: string): AiGrant {
+export function aiGrant(exports: CloudExports, user: string, app: string): AiGrant {
   const account = exports.AiAccount.getByName(user);
   return {
     async ask() {
@@ -33,7 +34,7 @@ export function aiGrant(exports: any, user: string, app: string): AiGrant {
  * One user's call for one app: their policy and key, its hold while it runs, and its spend after. `waitUntil` is the
  * request's: a call the client walked away from ends after its response is gone, and is still charged.
  */
-export function aiBudget(exports: any, user: string, app: string, waitUntil: (p: Promise<unknown>) => void): CallBudget {
+export function aiBudget(exports: CloudExports, user: string, app: string, waitUntil: (p: Promise<unknown>) => void): CallBudget {
   const account = exports.AiAccount.getByName(user);
   let hold = 0;
   return {

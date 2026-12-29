@@ -6,7 +6,7 @@
 // a thread or a pin whose message was deleted while the copy was made is left out on its way in.
 //
 // A copy comes from anywhere, so each part of it is checked as a member's command is, with the same limits.
-import { channelName, fileName, ID, LIMITS, SLOW, type AuthorKind, type Mention, type Thread } from "../../shared/community";
+import { channelName, fileName, HAPPENED, ID, LIMITS, SLOW, type AuthorKind, type Mention, type Thread } from "../../shared/community";
 import { EMOJI } from "./messages";
 import type { Person, Store } from "./store";
 import { FORMAT, COPY_CHARS, type CopyPart } from "../../shared/copy-format";
@@ -87,9 +87,6 @@ const idOf = (v: unknown, what: string): string => (typeof v === "string" && ID.
 const user = (v: unknown): string => (typeof v === "string" && v.length > 0 && v.length <= 200 ? v : bad("someone in it has no id"));
 const list = (v: unknown, max: number, what: string): unknown[] => (v === undefined ? [] : Array.isArray(v) && v.length <= max ? v : bad(`${what} are too many, or no list`));
 const place = (v: unknown): number => (Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : bad("a place in the sidebar is no number"));
-
-/** What a line about someone may say (host.ts line). */
-const LINES = ["joined", "left", "removed", "imported"];
 
 /** Puts a copy's parts in an empty file, one after another, then `done`. Run in one transaction: it throws BadCopy at the first thing wrong. */
 export class Import {
@@ -179,7 +176,7 @@ export class Import {
     const deleted = r.deleted === true;
     const files = deleted ? [] : list(r.files, LIMITS.files, "a message's files").map((f) => fileName(text((f as { name?: unknown } | null)?.name, 300, "a file's name")).replaceAll("`", "'"));
     let words = text(r.text, LIMITS.chars + 1000, "a message");
-    if (authorKind === "system" && !LINES.includes(words)) bad("a line in it says what no line here does");
+    if (authorKind === "system" && !Object.hasOwn(HAPPENED, words)) bad("a line in it says what no line here does");
     if (!deleted && !words.trim() && !files.length) bad("a message is empty");
     if (files.length) words = `${words}\n\nNot in this copy: ${files.map((f) => `\`${f}\``).join(", ")}`.trim();
     const at = this.#at(r.at);

@@ -23,7 +23,7 @@ export const BUNDLE_BY_HASH = /^\/api\/cloud\/bundles\/([^/]+)\/((?:[0-9a-f]{64}
 
 /**
  * Files of a build in one request, /api/cloud/bundles/<DID>/<hash>/files?at=<offset>,… on the store (AUI-913,
- * swbn/range.ts BatchRead): what a sandbox lacks of a build it updates to.
+ * BatchRead): what a sandbox lacks of a build it updates to.
  */
 export const BUNDLE_FILES = /^\/api\/cloud\/bundles\/([^/]+)\/((?:[0-9a-f]{64}){1,2})\/files$/;
 

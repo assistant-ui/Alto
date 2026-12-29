@@ -45,6 +45,9 @@ export function applyEdit(draft: Library, edit: Edit) {
     case "moveIn":
       if (draft.rev === 0) draft.shortcuts = edit.shortcuts;
       break;
+    default:
+      edit satisfies never;
+      break;
   }
 }
 
@@ -83,6 +86,9 @@ export function edited(library: Library, raw: Edit): Library {
       if (keys.some((key) => !same(found[key], input.before[key]) && !same(found[key], input.after[key]))) throw conflict;
       break;
     }
+    default:
+      input satisfies never;
+      break;
   }
   const next = { rev, shortcuts: shortcuts.map((s) => ({ ...s })) };
   applyEdit(next, input);

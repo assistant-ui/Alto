@@ -2,7 +2,7 @@
 // this device (signed out) keeps it as one record in this origin's IndexedDB, keyed by the live file's id, since every
 // file of the app shares the origin. That storage is only a cache (Safari wipes it at every quit): a file here moves to
 // the person's host as soon as one takes it, and its record moves into the file (moveOf).
-import { alto, CloudError, type LiveFile } from "@alto-os/sdk";
+import { alto } from "@alto-os/sdk";
 import { deviceDb } from "alto-ui/device-db";
 import { Leaving } from "alto-ui/leaving";
 
@@ -64,15 +64,3 @@ alto.onLiveFileRemoved(async (ids) => {
     await tx("readwrite", (s) => s.delete(id)).catch(() => {});
   }
 });
-
-/** This frame's file: its live file in Alto, or "dev" outside Alto (vite dev). */
-export async function currentFile(): Promise<Pick<LiveFile, "id"> & Partial<Pick<LiveFile, "kind" | "actor">>> {
-  const of = (file: LiveFile | undefined) => ({ id: file?.id ?? "primary", ...(file && { kind: file.kind }), ...(file?.actor && { actor: file.actor }) });
-  try {
-    return of(await alto.liveFile());
-  } catch (e) {
-    if (e instanceof CloudError && e.code === "no-shell") return { id: "dev" };
-    // A lookup that failed inside Alto is asked again; another failure shows, never another file's document.
-    return of(await alto.liveFile());
-  }
-}

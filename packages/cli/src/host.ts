@@ -65,9 +65,11 @@ export async function personalSignIn(host: string, scope: string, file: string, 
 }
 
 /** The hosts with a host sign-in on this machine (from the hosts this CLI has looked up). */
-function signedInHosts(): string[] {
-  const hosts = Object.keys(readJson<Record<string, unknown>>(join(configDir(), "hosts.json"), {}));
-  return hosts.filter((h) => existsSync(loginFile(h))).sort();
+export async function hostsCommand(_argv: string[], io: Out): Promise<number> {
+  const known = Object.keys(readJson<Record<string, unknown>>(join(configDir(), "hosts.json"), {}));
+  const hosts = known.filter((h) => existsSync(loginFile(h))).sort();
+  io.out(hosts.length ? hosts.join("\n") : "No host sign-ins here. Sign in to one: alto host login <host>.");
+  return 0;
 }
 
 /** One host action: the device access token with its proof; the host's refusal as an error that says what to do. */
@@ -180,13 +182,8 @@ export const HOST_HELP = `  alto host login <host>         Sign this machine's a
   alto host logout <host>        End the host sign-in there and forget it here.
   alto hosts                     The hosts this machine has a host sign-in for.`;
 
-/** `alto host <command> …` and `alto hosts`. */
-export async function hostCommand(command: "host" | "hosts", argv: string[], io: Out): Promise<number> {
-  if (command === "hosts") {
-    const hosts = signedInHosts();
-    io.out(hosts.length ? hosts.join("\n") : "No host sign-ins here. Sign in to one: alto host login <host>.");
-    return 0;
-  }
+/** `alto host <command> …`. */
+export async function hostCommand(argv: string[], io: Out): Promise<number> {
   const parsed = parseArgs(argv, ["json"]);
   const [sub, ...args] = parsed._;
   const json = has(parsed, "json");

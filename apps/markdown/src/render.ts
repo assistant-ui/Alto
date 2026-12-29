@@ -2,9 +2,10 @@
 // HTML shows as text and only http(s), mailto and #anchor links stay links.
 // A remote image would tell its host who read the document and when, so it
 // shows as a link to it; only data: images show inline.
-import { Lexer, Marked, type Tokens } from "marked";
+import { Lexer, Marked, type Token, type Tokens } from "marked";
 import { htmlTooMuch, isQuick } from "alto-ui/markdown-limits";
 import { withoutPictures } from "alto-ui/markdown-pictures";
+import { headingIds } from "../../shared/heading-id";
 import { cutHeading, headingWords } from "../../shared/heading-words";
 
 const escape = (s: string) =>
@@ -13,20 +14,19 @@ const escape = (s: string) =>
 const SAFE_LINK = /^(https?:|mailto:|#)/i;
 const DATA_IMAGE = /^data:image\/(png|gif|jpeg|webp);/i;
 
-/** A heading's id as GitHub gives it, so a contents list written for GitHub works: "Q & A" is q--a, "Node.js" nodejs. */
-const slug = (text: string) =>
-  text
-    .toLowerCase()
-    .replace(/<[^>]+>/g, "")
-    .replace(/&[a-z#0-9]+;/g, "")
-    .replace(/[^\p{L}\p{M}\p{N}\s_-]+/gu, "")
-    .replace(/\s/g, "-") || "section";
+/** A heading's inline tokens without raw HTML tags or images, which GitHub leaves out of its id. */
+const withoutHtmlAndImages = (tokens: Token[]): Token[] =>
+  tokens.flatMap((t) =>
+    t.type === "html" || t.type === "image"
+      ? []
+      : "tokens" in t && Array.isArray(t.tokens)
+        ? [{ ...t, tokens: withoutHtmlAndImages(t.tokens) }]
+        : [t],
+  );
 
 /** Undefined for a document that is too much to draw: the page shows its text. A long one is read in a worker. */
 export function render(source: string): string | undefined {
-  /** The ids given so far, and the next suffix to try for each base. */
-  const used = new Set<string>();
-  const ids = new Map<string, number>();
+  const nextId = headingIds();
   /** A link's text is being rendered: an image in it can't be a link of its own. */
   let inLink = false;
   const md = new Marked({
@@ -37,14 +37,7 @@ export function render(source: string): string | undefined {
       },
       heading({ tokens, depth }) {
         const inner = this.parser.parseInline(tokens);
-        const base = slug(inner);
-        // Every id is taken once: "Plan", "Plan 1", "Plan" are plan, plan-1, plan-2.
-        let id = base;
-        for (let n = ids.get(base) ?? 1; used.has(id); n++) {
-          id = `${base}-${n}`;
-          ids.set(base, n + 1);
-        }
-        used.add(id);
+        const id = nextId(this.parser.parseInline(withoutHtmlAndImages(tokens)));
         return `<h${depth} id="${id}">${inner}</h${depth}>\n`;
       },
       link({ href, title, tokens }) {

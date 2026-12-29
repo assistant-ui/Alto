@@ -30,8 +30,9 @@ export const Content = memo(function Content({ view, go, nested }: { view: View;
   };
   const link = view.to && go && kind !== "button" ? { role: "link", tabIndex: 0, onClick: activate, onKeyDown: (e: KeyboardEvent) => { if (e.key === "Enter") activate(e); } } : {};
   const attrs = { ...link, "data-design-wrap": style.width === roundedWidth || undefined, "data-layer": nested || go ? undefined : id, style: view.fill ? { ...style, backgroundImage: 'url("' + view.fill + '")' } : style };
-  if (view.vector) return <svg {...view.vector.attrs} {...attrs}>{view.vector.children.map(graphic)}</svg>;
   switch (kind) {
+    case "vector":
+      return <svg {...view.vector!.attrs} {...attrs}>{view.vector!.children.map(graphic)}</svg>;
     case "button":
       return <button {...attrs} className="solid-btn" type="button" tabIndex={go ? undefined : -1} onClick={activate}>{text}</button>;
     case "input":
@@ -45,8 +46,13 @@ export const Content = memo(function Content({ view, go, nested }: { view: View;
       return <div {...attrs}><Day view={view} /></div>;
     case "popover":
       return <div {...attrs}><Pop label={text} trigger={<button type="button" className="outline-btn">{text}</button>}><p>{text}</p></Pop></div>;
-    default:
+    case "board":
+    case "box":
       return <div {...attrs}>{view.children.map((child) => <Content key={child.id} view={child} go={go} nested={nested || view.instance} />)}</div>;
+    default: {
+      const _: never = kind;
+      return _;
+    }
   }
 });
 

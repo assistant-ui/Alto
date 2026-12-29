@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/session.ts at e3dd686f7fe2d533ea3e682ee0230b54e091ab0d: change it there, then pnpm -C packages/cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/session.ts at 5e205fcfc914e44528c2152ccb21d0399c287ca5: change it there, then pnpm -C packages/cli sync:board.
 /**
  * A person's sessions, in their workspace (apps/board/src/actor/sessions.ts; AUI-142): a stretch of focused thinking
  * with one thread, and the tasks it holds from any board. Each open, then wrapping up, then ended. Several can be open
@@ -29,6 +29,7 @@ import { cmd } from "./edition.ts";
 import type { MessageMode } from "./protocol.ts";
 import { when } from "./when.ts";
 import { clipPasted } from "./pasted.ts";
+import { saidLine } from "./remote.ts";
 import { DICTATED, UNVERIFIED_ASK, UNVERIFIED_LINE, fileLine, modeAsk, word, type Check } from "./text.ts";
 
 export type SessionState = "open" | "wrapping" | "ended";
@@ -209,7 +210,7 @@ export type OpenSession = Pick<Session, "id" | "title" | "state" | "closedAt">;
  * again with --session (`again`: it with `<id>` where the id goes).
  */
 export function severalOpen(open: readonly OpenSession[], again: string): { message: string; next: string } {
-  const lines = open.map((s) => `  ${s.id}  ${sessionName(s)}  ${stateText({ ...s, state: s.state === "wrapping" ? "wrapping" : "open" })}`);
+  const lines = open.map((s) => `  ${saidLine(s.id, 80)}  ${saidLine(sessionName(s), 80)}  ${stateText({ ...s, state: s.state === "wrapping" ? "wrapping" : "open" })}`);
   const closed = open.some((s) => s.closedAt !== undefined);
   return {
     message: `${open.length} sessions are open (a tab of your owner's each${closed ? "; one whose tab he closed is open still" : ""}), so this needs the one it is for:\n${lines.join("\n")}`,

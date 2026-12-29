@@ -194,7 +194,7 @@ const CLEAN_MS = 30_000;
  * user can write, and no run folder (one run at a time: any left is stale, and readable by the next run). If a process
  * won't go, the runner exits, and its container restarts clean.
  */
-export async function cleanUp(): Promise<void> {
+async function cleanUp(): Promise<void> {
   const { uid } = idsOf(RUN_USER);
   for (const until = Date.now() + CLEAN_MS; processesAs(uid).length; await sleep(200)) {
     if (Date.now() > until) {

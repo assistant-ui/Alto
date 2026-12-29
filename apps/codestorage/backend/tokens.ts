@@ -6,7 +6,7 @@ import { hexOf } from "../shared/hex";
 import { error, json } from "./reply";
 import type { Sql } from "./sqlfs";
 
-export type Role = "owner" | "editor" | "viewer";
+type Role = "owner" | "editor" | "viewer";
 export interface Caller {
   user?: string;
   roles: Role[];

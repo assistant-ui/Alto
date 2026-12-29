@@ -1,3 +1,4 @@
+import type { CloudExports } from "../platform/rpc";
 import { DurableObject } from "cloudflare:workers";
 import { importUrlKey } from "./auth/signed-url";
 import { generatePlatformKey, importSigningKey, importVerifyingKey, type SigningKey, type VerifyingKey } from "./auth/token";
@@ -38,12 +39,12 @@ export class KeyStore extends DurableObject<Env> {
 let urlKeyCache: CryptoKey | undefined;
 
 /** The HMAC key signed URLs are made and checked with. */
-export async function urlKey(exports: any): Promise<CryptoKey> {
+export async function urlKey(exports: CloudExports): Promise<CryptoKey> {
   if (urlKeyCache) return urlKeyCache;
   return (urlKeyCache = await importUrlKey(new Uint8Array(await exports.KeyStore.getByName("platform").urlSecret())));
 }
 
-export async function platformKeys(exports: any): Promise<{ signing: SigningKey; verifying: VerifyingKey }> {
+export async function platformKeys(exports: CloudExports): Promise<{ signing: SigningKey; verifying: VerifyingKey }> {
   if (keyCache) return keyCache;
   const k = await exports.KeyStore.getByName("platform").key();
   return (keyCache = { signing: await importSigningKey(k.kid, k.privateJwk), verifying: await importVerifyingKey(k.kid, k.publicJwk) });

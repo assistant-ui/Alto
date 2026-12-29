@@ -18,6 +18,7 @@
 //
 // A resource is a file's address, or a URL under it: its grants live on the file's runner. Or an agent session's MCP
 // server (/agents/<id>/mcp, sessions/protocol.ts): its grants live on the session (AgentSession), which answers the same calls.
+import type { CloudExports } from "../../platform/rpc";
 import { ipKey } from "../../ip-key";
 import { appRunner, appStore, keptDid, storageDid } from "../did/did-alias";
 import { parseLiveWorkerId, type Role } from "../../../../packages/protocol/src/live-workers";
@@ -73,7 +74,7 @@ import { membershipFrom, type AccountsAnswer } from "../auth/accounts-membership
 interface OAuthDeps {
   /** The issuer: the dashboard's origin (the first shell origin). */
   origin: string;
-  exports: any;
+  exports: CloudExports;
   keys(): Promise<{ signing: SigningKey; verifying: VerifyingKey }>;
   /** GETs a public https URL (no redirects, capped at `max` bytes), as anyone on the internet would: never an internal path. */
   fetchDoc(url: string, max: number): Promise<{ bytes: Uint8Array; cacheControl: string | null }>;
@@ -102,7 +103,7 @@ const oauthError = (error: string, description: string, status = 400) => ok({ er
 const pageError = (error: string, message: string, status = 400, extra: Record<string, unknown> = {}) => ok({ error, message, ...extra }, status);
 
 /** The file a request names, as a token's claims or a grant's: its app and LiveWorker id. */
-async function runnerOf(exports: any, app: string, id: string) {
+async function runnerOf(exports: CloudExports, app: string, id: string) {
   // An agent session's grants: on its own object, which answers as a runner does.
   if (app === SESSION_APP) return SESSION_ID.test(id) ? { stub: exports.AgentSession.getByName(id), className: "session" } : undefined;
   const ref = parseLiveWorkerId(id);
@@ -226,7 +227,7 @@ async function clientOf(id: unknown, deps: OAuthDeps, person = false): Promise<C
     // Alto's own origins never publish a client: anyone who can put a file there would borrow Alto's name.
     if (deps.ownHost(doc.hostname)) throw new OAuthError("invalid_client", "A client's metadata document can't be on Alto's own hosts.");
     const store = deps.exports.OAuthClients.getByName("cimd");
-    const known: ClientInfo | null = await store.document(id);
+    const known = await store.document(id);
     if (known) return known;
     let fetched: { bytes: Uint8Array; cacheControl: string | null };
     try {
@@ -245,7 +246,7 @@ async function clientOf(id: unknown, deps: OAuthDeps, person = false): Promise<C
     return info;
   }
   if (id.startsWith("dcr_")) {
-    const info: ClientInfo | null = await deps.exports.OAuthClients.getByName("dcr").registered(id, person);
+    const info = await deps.exports.OAuthClients.getByName("dcr").registered(id, person);
     if (info) return info;
   }
   throw new OAuthError("invalid_client", "Alto doesn't recognize the program that sent you here. Try connecting from it again.");
@@ -342,7 +343,7 @@ type Hit = { app: string; id: string; name: string; rest: string[] };
 async function sessionFor(raw: unknown, user: string, deps: OAuthDeps): Promise<{ hit: Hit; role: Role; url: string; view: { name: string; app: string; path: string; agentsOpen: boolean } } | null | undefined> {
   const id = sessionOfResource(raw, deps.origin);
   if (!id) return undefined;
-  const v: { name: string; url: string; ended?: number; agentsOpen?: boolean } | null = await deps.exports.AgentSession.getByName(id).view(user).catch(() => null);
+  const v = await deps.exports.AgentSession.getByName(id).view(user).catch(() => null);
   if (!v || v.ended !== undefined) return null;
   return { hit: { app: SESSION_APP, id, name: v.name, rest: [] }, role: "owner", url: v.url, view: { name: v.name, app: SESSION_APP, path: v.url, agentsOpen: v.agentsOpen === true } };
 }
@@ -351,11 +352,11 @@ async function sessionFor(raw: unknown, user: string, deps: OAuthDeps): Promise<
  * The file a resource names, for a person who holds a role in it, and that role; undefined otherwise, the same for a
  * file that isn't there and one that isn't shared with them. Never under the platform's own names (`_…`).
  */
-async function fileFor(resource: { handle: string; segments: string[] }, user: string, exports: any): Promise<{ hit: Hit; role: Role } | undefined> {
+async function fileFor(resource: { handle: string; segments: string[] }, user: string, exports: CloudExports): Promise<{ hit: Hit; role: Role } | undefined> {
   const at = await fileAt(exports, resource.handle, resource.segments);
   if (!at || at.ref.host !== "cloud" || at.hit.rest[0]?.startsWith("_")) return undefined;
   const { hit, ref } = at;
-  const role: Role | null = await appStore(exports, keptDid(hit.app)).roleOf(ref.name, ref.key, user);
+  const role = await appStore(exports, keptDid(hit.app)).roleOf(ref.name, ref.key, user);
   return role ? { hit, role } : undefined;
 }
 
@@ -388,7 +389,7 @@ async function deviceAuthorization(request: Request, deps: OAuthDeps): Promise<R
   if (!resource) return oauthError("invalid_target", "Name the file as resource: its address on Alto (https://…/<handle>/<folders>/<name>), or a URL under it.");
   const deviceCode = `dc.${newSecret()}`;
   const deviceName = cleanDeviceName(f.get("device_name"));
-  const started: { userCode: string } | null = await exports.OAuthClients.getByName("device").startDevice(
+  const started = await exports.OAuthClients.getByName("device").startDevice(
     await sha256B64(deviceCode),
     { client: client.client_id, resource: resource.url, ...(deviceName ? { deviceName } : {}) },
     ipKey(request.headers.get(CLIENT_IP_HEADER) ?? "unknown"),
@@ -414,7 +415,7 @@ async function deviceAuthorization(request: Request, deps: OAuthDeps): Promise<R
 async function deviceRequest(body: Record<string, unknown> | null, person: { sub: string; name?: string; handle?: string }, deps: OAuthDeps): Promise<Response> {
   const { origin, exports } = deps;
   const userCode = cleanUserCode(body?.user_code);
-  const waiting: { id: string; ask: { client: string; resource: string; deviceName?: string }; until: number } | null = userCode ? await exports.OAuthClients.getByName("device").pendingDevice(userCode) : null;
+  const waiting = userCode ? await exports.OAuthClients.getByName("device").pendingDevice(userCode) : null;
   if (!waiting) return pageError("invalid_code", "This code isn't waiting for anyone: it is mistyped, expired, or used. Start again where you got it.");
   let client: ClientInfo;
   try {
@@ -464,23 +465,23 @@ async function deviceRequest(body: Record<string, unknown> | null, person: { sub
  */
 async function fileAgents(user: string, deps: OAuthDeps): Promise<Response> {
   const ws = deps.exports.Workspace.getByName(user);
-  const noted: { app: string; lw: string; grant: string }[] = await ws.fileAgents();
+  const noted = await ws.fileAgents();
   const agents = await Promise.all(
     noted.map(async (n) => {
       const runner = await runnerOf(deps.exports, n.app, n.lw);
-      const got: (Record<string, unknown> & { file: string; at: number }) | null = runner ? await runner.stub.platformAgentOf({ app: n.app, className: runner.className, user, grant: n.grant }).catch(() => undefined) : null;
+      const got = runner ? await runner.stub.platformAgentOf({ app: n.app, className: runner.className, user, grant: n.grant }).catch(() => undefined) : null;
       if (got === null) await ws.forgetFileAgent(n);
       return got ? { ...got, app: n.app, lw: n.lw } : undefined;
     }),
   );
-  return ok({ agents: agents.filter((a) => a !== undefined).sort((a, b) => (b.at as number) - (a.at as number)) });
+  return ok({ agents: agents.filter((a) => a !== undefined).sort((a, b) => b.at - a.at) });
 }
 
 /** The Accounts page's Sign out on an agent: ends the person's own grant on that file, as the Share sheet's Revoke does. */
 async function endFileAgent(body: Record<string, unknown> | null, user: string, deps: OAuthDeps): Promise<Response> {
   const str = (k: string) => (typeof body?.[k] === "string" ? (body[k] as string) : "");
   const runner = await runnerOf(deps.exports, str("app"), str("lw"));
-  const ended: boolean = runner ? await runner.stub.platformAgentEnd({ app: str("app"), className: runner.className, user, grant: str("id") }) : false;
+  const ended = runner ? await runner.stub.platformAgentEnd({ app: str("app"), className: runner.className, user, grant: str("id") }) : false;
   await deps.exports.Workspace.getByName(user).forgetFileAgent({ app: str("app"), lw: str("lw"), grant: str("id") });
   return ended ? ok({ ended: str("id") }) : pageError("no-agent", "No such agent.", 404);
 }
@@ -516,7 +517,7 @@ async function decide(body: Record<string, unknown> | null, user: string, deps: 
   }
   const runner = await runnerOf(exports, str("app"), str("lw"));
   if (!runner) return pageError("invalid_request", "This authorization request names no file.");
-  const made: { grant: string; secret: string } | { error: string; description: string } = await runner.stub.platformAgentConsent({
+  const made = await runner.stub.platformAgentConsent({
     app: str("app"),
     className: runner.className,
     user,
@@ -539,7 +540,7 @@ async function decide(body: Record<string, unknown> | null, user: string, deps: 
  * device code itself, then hands it to the waiting CLI; Deny tells the CLI so. Nobody is sent anywhere. A code decided
  * or expired meanwhile is refused, and the grant just made goes again.
  */
-async function decideDevice(r: Record<string, unknown>, runner: { stub: any; className: string }, user: string, allow: boolean, deps: OAuthDeps): Promise<Response> {
+async function decideDevice(r: Record<string, unknown>, runner: NonNullable<Awaited<ReturnType<typeof runnerOf>>>, user: string, allow: boolean, deps: OAuthDeps): Promise<Response> {
   const str = (k: string) => (typeof r[k] === "string" ? (r[k] as string) : "");
   const devices = deps.exports.OAuthClients.getByName("device");
   const gone = () => pageError("expired", "This sign-in is no longer waiting: it expired, or was answered already. Start again where you got the code.");
@@ -547,7 +548,7 @@ async function decideDevice(r: Record<string, unknown>, runner: { stub: any; cla
     deps.log("oauth-denied", { kind: str("ckind"), device: true });
     return (await devices.decideDevice(str("dev"), null)) ? ok({ denied: true }) : gone();
   }
-  const made: { grant: string } | { error: string; description: string } = await runner.stub.platformAgentConsent({
+  const made = await runner.stub.platformAgentConsent({
     app: str("app"),
     className: runner.className,
     user,
@@ -601,7 +602,7 @@ export async function membershipNow(request: Request, user: string, deps: Pick<O
 async function keptMembership(user: string, members: string | null, deps: Pick<OAuthDeps, "exports" | "accounts" | "log">): Promise<Exclude<MembershipNow, "not-in-discord">> {
   const dir = deps.exports.Directory.getByName("all");
   if (deps.accounts) {
-    const at: number | null = await dir.membershipAt(user);
+    const at = await dir.membershipAt(user);
     if (at === null || Date.now() - at > MEMBERSHIP_FRESH_MS) {
       const answer = await deps.accounts(user);
       if (answer) {
@@ -611,8 +612,8 @@ async function keptMembership(user: string, members: string | null, deps: Pick<O
     }
   }
   // A Directory a deploy behind has no standing() for some minutes: the members' rule as it was, else unknown.
-  const standing: Standing | undefined = await dir.standing(user, members).catch(async () => {
-    const now: boolean | undefined = members === null ? undefined : await dir.memberNow(user, members);
+  const standing = await dir.standing(user, members).catch(async () => {
+    const now = members === null ? undefined : await dir.memberNow(user, members);
     return now === undefined ? undefined : now ? "member" : "not-member";
   });
   return standing ?? "unknown";
@@ -644,7 +645,7 @@ async function token(request: Request, deps: OAuthDeps): Promise<Response> {
     if (!DEVICE_CODE.test(deviceCode)) return oauthError("invalid_grant", "This device code is not valid.");
     const devices = exports.OAuthClients.getByName("device");
     const deviceId = await sha256B64(deviceCode);
-    const polled: import("./clients").DevicePoll = await devices.pollDevice(deviceId, client);
+    const polled = await devices.pollDevice(deviceId, client);
     if (polled.state !== "approved") {
       if (polled.state === "pending") return oauthError("authorization_pending", "Waiting for the person to approve.");
       if (polled.state === "slow_down") return oauthError("slow_down", `Ask at most every ${OAUTH.deviceIntervalS} seconds.`);
@@ -682,7 +683,7 @@ async function token(request: Request, deps: OAuthDeps): Promise<Response> {
     if (!rt || !runner) return oauthError("invalid_grant", "This refresh token is not valid.");
     secret = rt;
     // Membership first, before the refresh token rotates: a refusal for not knowing leaves the client's token good.
-    const user: string | undefined = await runner.stub.platformAgentUser({ app: rt.app, className: runner.className, grant: rt.grant, secret: rt.secret, client });
+    const user = await runner.stub.platformAgentUser({ app: rt.app, className: runner.className, grant: rt.grant, secret: rt.secret, client });
     const membership = user === undefined ? "member" : await membershipNow(request, user, deps);
     if (membership === "not-member" || membership === "closed") {
       await runner.stub.platformAgentRevoke(rt.grant, client, { verified: true });

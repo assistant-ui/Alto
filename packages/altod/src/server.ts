@@ -17,7 +17,6 @@ import {
   AGENT_HEADER,
   CAPACITY_REFUSAL,
   DEFAULT_STORAGE_MB,
-  FileError,
   REFUSAL_HEADER,
   armSchedules,
   boxDir,
@@ -30,6 +29,7 @@ import {
   type BoxLimits,
   type FilesOptions,
 } from "./files.ts";
+import { FileError } from "./file-database.ts";
 import { atOrigin, cors, preflight, readBytes, withCors } from "./http.ts";
 import {
   APP_HEADER,
@@ -61,15 +61,9 @@ import { createSessions } from "./session.ts";
 import { createSignIn, type Authorized } from "./signin.ts";
 import { ROLE_CAP_HEADER, isProxyHeader, roleCapOf } from "../../protocol/src/cloud-headers.ts";
 import { releaseLabel } from "../../app-bundle/src/swbn/release.ts";
-import {
-  LinkedBoxDatabase,
-  checkPlace,
-  fileMinute,
-  holdFolder,
-  openStore,
-  storePath,
-  type FileRow,
-} from "./store.ts";
+import { fileMinute, holdFolder, openStore, type FileRow } from "./store.ts";
+import { checkPlace, storePath } from "./data-folder.ts";
+import { LinkedBoxDatabase } from "./sqlite-pages.ts";
 import { createWakes, type NotWoken, type WakeDetail } from "./wakes.ts";
 
 interface AltodOptions {
@@ -415,7 +409,7 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
   /**
    * The file on the build its data is from. A startup read that failed can leave the row on an older build, whose release,
    * classes, MCP or missing files say nothing about the file. So read it again before asking them, without waiting for a
-   * lock. A file's start settles it too (files.ts), in its own database.
+   * lock. A file's start calls settleBuild too, in its own database.
    */
   async function settle(id: string): Promise<FileRow | undefined> {
     const file = store.file(id);

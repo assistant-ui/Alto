@@ -215,7 +215,7 @@ export const CLAUDE_MODELS = new RegExp(`^(${OPUS}|${HAIKU})$`);
  * What Claude Code (under Craft Anything) gets to reach Claude: the key proxy at `base` and the run's token. It takes
  * that address as the host's (a project's settings can't point it elsewhere), and sends nothing anywhere else.
  */
-export const proxyEnv = (base: string, token: string) => ({
+const proxyEnv = (base: string, token: string) => ({
   ANTHROPIC_BASE_URL: base,
   ANTHROPIC_AUTH_TOKEN: token,
   CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: "1",

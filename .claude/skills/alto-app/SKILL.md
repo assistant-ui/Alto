@@ -89,6 +89,10 @@ Put it under the category Explore lists it in for the team, by what it is for: `
 - People and agents share the commands. A tool's description says what it does and what it answers, so an agent needs
   nothing else. After moving where data lives, or changing how the app shows something, reread the MCP server's instructions and every tool's description for
   what they say about it.
+- An event an agent should act on names the tool that reads it: `events.emit(name, data, this.caller, { tool: "show", args: { key } })`.
+  An agent on a host hears an event's name and an id, never its text, and gets that tool as the command to run. The tool
+  is named with one of these words alone, or the agent may get no command: `inbox`, `waiting`, `show`, `thread`, `read`, `get`,
+  `list`, `status`. It has `readOnlyHint: true`, answers with what waits on that agent and says who wrote each part.
 - `alto.agents.start({ provider })` names the agent ("claude", "codex", "antigravity"): Alto's sheet offers it first and
   the person may pick another, so read the session's `provider` rather than assume yours. One no host runs yet rejects
   with "unsupported": have a way to do without it. `model` and `effort` are only a suggestion: the person may change or

@@ -67,7 +67,7 @@ export class Directory extends DurableObject<Env> {
   adminPrepare(id: string, change: AdminChange) {
     return this.#admin.prepare(id, change, Date.now());
   }
-  adminLink(id: string, by: string) {
+  adminLink(id: string, by: string): ReturnType<AdminChanges["of"]> {
     return this.#admin.of(id, by, Date.now());
   }
   adminTake(id: string, by: string) {
@@ -141,6 +141,8 @@ export class Directory extends DurableObject<Env> {
     if (!this.env.HANDLES_LIMIT || (await this.env.HANDLES_LIMIT.limit({ key: asker })).success) return undefined;
     return { error: { code: "too-many", message: "Too many handles at once. Try again in a minute.", status: 429 } };
   }
+  userOf(handle: string, past?: boolean): Promise<string | null>;
+  userOf(handle: string, past: boolean, asker: string): Promise<string | null | Refused>;
   /**
    * Who has `handle`; with `past`, who had it too: an old handle is never anyone else's, so its files' addresses go on.
    * `asker`: the person who typed it and hears whether somebody has it, who is limited (#tooMany). Left out only where the

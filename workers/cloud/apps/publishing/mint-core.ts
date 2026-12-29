@@ -1,5 +1,5 @@
 // Mint's rules (AUI-844): your own app store, a deployments cloud for Alto apps. No Workers imports;
-// workers/cloud/apps/publishing/mint.ts is the Durable Object that keeps a store.
+// MintStore is the Durable Object that keeps a store.
 //
 // One app is one identity from its first deploy to production: did:web:<name>.alto.town:apps:<app>, under its person's
 // public name (town-did.ts), or, in a store from before Dec 22, 2026, did:web:<Mint's host>:mint:<store>:<app>. Mint holds

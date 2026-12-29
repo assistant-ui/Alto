@@ -1,13 +1,13 @@
 // ShellEntry: the Worker entrypoint the shell (the dashboard) calls: the cloud's API for the person signed in there.
 // Moved out of worker.ts as it was.
+import type { CloudExports } from "./platform/rpc";
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { appRunner, appStore, didBatch, forAccount, keptDid, movedTo, publicDid, storageDid, storeOf } from "./identity/did/did-alias";
+import { appRunner, appStore, didBatch, keptDid, movedTo, publicDid, storageDid, storeOf } from "./identity/did/did-alias";
 import { BUNDLE_HASH } from "../../packages/app-bundle/src/swbn/integrity";
 import { MEMBERS_ONLY, NotAMember, SignInUnavailable, UNCONFIRMED, Unconfirmed, accountsAuth, sharedVerify, membershipOf } from "./identity/auth/auth";
-import { labelForId, labelForUrl, parseDid } from "../../packages/app-bundle/src/swbn/identity";
+import { labelForId, parseDid } from "../../packages/app-bundle/src/swbn/identity";
 import type { Upload } from "../dashboard/store-uploads";
 import { BUNDLE_PART_BYTES, MAX_PARTS_BUNDLE_BYTES, type Deployed } from "./apps/deployment/deploy";
-import { normalizeAppUrl } from "../../packages/protocol/src/remote-app-url";
 import { API_PREFIX, cliUrlApp, isPlatformHost, parseTarget } from "./routing";
 import { DBCR_FLOW_HEADER, backToShell, callbackPage, dbcrRoute, flowCookie, parseFileRef, shellReturn } from "./identity/oauth/sign-in";
 import { parseLiveWorkerId, type Role } from "../../packages/protocol/src/live-workers";
@@ -18,22 +18,15 @@ import { liveFileRoute } from "./files/live/livefile";
 import { relayRoute } from "./agents/relay/relay";
 import { RESTORING } from "./identity/recovery/restore";
 import { cutAnswer, isRestart, toRunner } from "./runtime/runner/runner-reset";
-import { leaving, readJson, readRequestCapped } from "./platform/bodies";
-import { modelCall } from "./ai/gateway";
-import { MAX_AI_REQUEST } from "../../packages/protocol/src/ai-call";
-import { parseLimitAlone, parsePolicy } from "./ai/account";
-import { aiByRole, builtInRefuses, insteadOf, pickHolder } from "./roles";
+import { leaving, objectBody, readJson, readRequestCapped } from "./platform/bodies";
+import { aiRoute } from "./ai/routes";
+import { pickHolder } from "./roles";
 import { endLines } from "./agents/sessions/assistant-line";
 import { adminRoute } from "./identity/accounts/admin-changes";
 import { mintOrigin, mintPublic } from "./identity/did/documents";
 import { mintCall, mintDeploy, mintSign, mintSignParts, mintSignSecrets, publishApp, publishing, unpublishApp } from "./apps/publishing/mint";
 import { MAX_DEPLOY_BYTES, MintError, parseMintPath } from "./apps/publishing/mint-core";
-import { aiKeysSecret, isAiKey } from "./ai-keys";
-import { membersOnly, parseConnectionPolicy, type CustomInput } from "./integrations/connections/account";
-import { CUSTOM_ID, jsonAnswer, type ConnectionPolicy, type ConnectionResult, type ConnectionsSummary, type CustomSummary, type RefusalCode, type StreamedResult } from "./integrations/connections/connections";
-import { providerOf } from "./integrations/connections/providers";
-import { parseConnections } from "../../packages/app-bundle/src/swbn/manifest";
-import type { AiDecision, AiSummary, SpendLimit } from "../../packages/ai/src/limits";
+import { connectionsRoute } from "./integrations/connections/routes";
 import { MAX_UPLOAD_BYTES, SECRETS_TOO_BIG } from "./apps/deployment/secrets";
 import { fromBase64 } from "../../packages/app-bundle/src/swbn/keys";
 import { ROOT, fileAtAddress, filesOnceAt } from "./files/drive/tree";
@@ -41,29 +34,25 @@ import { filePeople } from "./files/drive/people";
 import { filesAsTheyCome, listFiles } from "./files/drive/list";
 import { homeWrites } from "./files/drive/home-layout";
 import { cleanHandle } from "../dashboard/src/lib/handles";
-import { MAX_REPORTS_BYTES, SHELL_APP, errorReportLines, isReportApp, reportEvent, urlAppReportId } from "../../packages/protocol/src/error-reports";
+import { MAX_REPORTS_BYTES, SHELL_APP, errorReportLines, isReportApp, reportEvent } from "../../packages/protocol/src/error-reports";
 import { MAX_TIMINGS_BYTES, readTimings, timingFields } from "../dashboard/src/platform/telemetry/timings";
 import { MAX_PERF, MAX_PERF_BYTES, readPerfReports, reportVersion } from "../../packages/protocol/src/perf-reports";
 import { TOKEN_LIFETIME_S, importSigningKey, isJkt, mintAppToken, type SigningKey } from "./identity/auth/token";
 import { DBAT_TOKEN_S, closeBroker, cloudDbatStore, mintDbatToken, mintFor, openBroker, parseBrokerCookie, parseRefreshCookie, type MintResult, type Requester } from "./identity/auth/dbat";
-import { DECIDED_AGE_MAX_MS, type By } from "./decided";
-import type { AppStore } from "./apps/store/app-store";
 import type { AppPerson } from "./identity/accounts/people";
 import type { Holder } from "./identity/accounts/handles";
 import type { Refused } from "./identity/accounts/directory";
-import { NO_STORE, fail, json } from "./answers";
+import { fail, json } from "./answers";
 import { RECOVERY_LOG_PAGE } from "./identity/recovery/recovery-log-page";
 import { agentsRoute } from "./agents/sessions/routes";
 import { assistantFilesRoute } from "./agents/assistant-files";
 import { agentbaseHostRoute, linesOn, named, registerHost } from "./agents/sessions/agentbase";
-import { SESSION_APP } from "./agents/sessions/protocol";
-import { deviceSummary, parseDevice, parsePushPolicy, pushDeviceId, pushEndpoint, vapidErrorCode, vapidKey, type PushDevice, type PushDeviceSummary, type PushPolicy, type PushSummary } from "./push";
+import { pushRoute } from "./push-routes";
 import { STORE_CATALOG } from "./names";
 import { NOT_OFFERED, isOffered } from "./apps/store/offers";
 import type { Drive, DriveOp } from "./files/drive/owner";
-import { type Env, LIMITS, shellOrigins } from "./platform/config";
+import { type Env, shellOrigins } from "./platform/config";
 import type { Profile } from "./files/sharing/inbox";
-import { aiBudget, aiGrant } from "./ai/budget";
 import { bundleKey, getPublicWith } from "./apps/store/bundles";
 import { jsonBody, safeDecode } from "./runtime/requests";
 import { log } from "./platform/log";
@@ -75,46 +64,6 @@ import { ipBucket, NO_NEW_LINKS } from "../dashboard/src/files/livefile/protocol
 import { guestCookie, guestOf, isGuest } from "./files/guests/guest-id";
 import { handOverRoute } from "./files/sharing/hand-over";
 import { guestApp, guestBusy, guestRoute, guestToken } from "./files/guests/guest";
-
-class BodyTooBig extends Error {}
-
-/** A JSON object body of at most `max` bytes: throws BodyTooBig past it, SyntaxError for anything not an object. */
-async function objectBody(request: Request, max: number): Promise<Record<string, unknown>> {
-  const raw = await readRequestCapped(request, max);
-  if (!raw) throw new BodyTooBig();
-  const v: unknown = JSON.parse(new TextDecoder().decode(raw));
-  if (!v || typeof v !== "object" || Array.isArray(v)) throw new SyntaxError("Not a JSON object.");
-  return v as Record<string, unknown>;
-}
-
-/**
- * Whether `app` names an app the shell's AI serves: by its DID, or, an app opened from a URL, by its
- * normalized URL, the identity its grant and limit are kept under on the device too. Such an app has no cloud backend,
- * so only the shell's own calls name it.
- */
-function aiApp(app: string): boolean {
-  return !!parseDid(app) || normalizeAppUrl(app) === app;
-}
-
-/**
- * How each refusal answers (workers/cloud/integrations/connections/connections.ts): what the shell tells the person, or the app. Only
- * "unavailable" may work when asked again: the shell reads any 5xx but 501 and 507 as no answer (src/platform/cloud/refusal.ts).
- */
-const REFUSAL_STATUS: Record<RefusalCode, number> = {
-  "bad-request": 400,
-  "not-configured": 501,
-  "not-connected": 403,
-  "not-declared": 403,
-  ask: 403,
-  denied: 403,
-  scope: 403,
-  reconnect: 403,
-  "too-large": 413,
-  unavailable: 502,
-  "no-caller": 403,
-  "not-found": 404,
-  host: 403,
-};
 
 /** A path segment's DID, or undefined when it isn't one (a broken escape included: a 400, not a throw). */
 function didIn(segment: string): string | undefined {
@@ -165,198 +114,11 @@ function driveOp(body: Record<string, unknown> | null): DriveOp | undefined {
 }
 
 /**
- * Settings' AI (the user's own): GET /ai (key saved?, each app's policy and
- * spend today), PUT|DELETE /ai/key, PUT /ai/apps (policies by app), GET
- * /ai/refused (an app server's call refused since a time), GET|PUT /ai/instead (whether another provider may answer
- * an app whose own the AI gateway app has no key for), and POST
- * /ai/call, the shell's own model calls for an app.
- */
-/**
- * When the person made the grant change a PUT …/apps carries, on the cloud's clock. Two rules decide which stands
- * (decided.ts), and each needs its own answer: one device's changes go in the order of its clicks (decidedBy, a number
- * that only grows), and different devices' by the time of the click, this, with the no winning while the two are too
- * close to tell. The device sends when it was made (?at=) and its clock as it sends (?now=), both on its own clock, so
- * only their difference counts, its age, and a device's clock that runs ahead or behind changes nothing. The age is
- * held to 0..DECIDED_AGE_MAX_MS. One with neither (an older page) is now.
- */
-export function decidedAt(request: Request, now = Date.now()): number {
-  const q = new URL(request.url).searchParams;
-  const at = Number(q.get("at"));
-  const sent = Number(q.get("now"));
-  if (!Number.isSafeInteger(at) || !Number.isSafeInteger(sent) || at <= 0 || sent <= 0) return now;
-  return now - Math.min(Math.max(sent - at, 0), DECIDED_AGE_MAX_MS);
-}
-
-/** The device a change was made on (?device=) and the click's place on its clock (?seq=), for decided.ts; none from an older page. */
-export function decidedBy(request: Request): By | undefined {
-  const q = new URL(request.url).searchParams;
-  const device = q.get("device") ?? "";
-  const clock = Number(q.get("seq"));
-  return /^[\w-]{8,64}$/.test(device) && Number.isSafeInteger(clock) && clock > 0 ? { device, clock } : undefined;
-}
-
-/**
- * Web push (workers/cloud/push.ts), for the shell (workers/dashboard/src/runtime/capabilities/push.ts): GET /push, the key it subscribes
- * with and each app's notifications grant; PUT /push/apps { [did]: { allowed, name } | null }, from its grant outbox,
- * taken only over an earlier decision (decidedAt) and answering the one that stands; PUT /push/devices, a device's
- * subscription as PushSubscription.toJSON() gives it, with its browser's userAgent for its label; DELETE /push/devices
- * { endpoint }, a device turned off or signed out of. GET /push/devices lists the person's devices by id (pushDeviceId),
- * with when each was turned on and its label, never an endpoint or a key; DELETE /push/devices/<id> removes one from
- * another device, a lost or stolen one, so it gets no more pushes.
- */
-export async function pushRoute(request: Request, path: string, user: string, env: Env, exports: any): Promise<Response> {
-  const inbox = exports.Inbox.getByName(user);
-  if (path === "/push" && request.method === "GET") {
-    // A bad key is the cloud's to fix: the grants still read, and the shell offers no device.
-    const key = await vapidKey(env)?.catch((e: unknown) => {
-      log("push-error", { code: vapidErrorCode(e) });
-      return undefined;
-    });
-    // Each app's grant is kept under the DID its data is (did-alias.ts), which its notices name it by.
-    return json({ key: key?.publicKey ?? null, apps: await didBatch(exports).forDevices(await inbox.pushApps()) } satisfies PushSummary);
-  }
-  if (path === "/push/apps" && request.method === "PUT") {
-    const body = (await jsonBody(request)) as Record<string, unknown> | null;
-    if (!body || typeof body !== "object" || Array.isArray(body)) return fail("bad-request", "Send { [did]: { allowed, name } | null }.", 400);
-    const patch: Record<string, PushPolicy | null> = {};
-    for (const [did, v] of Object.entries(body)) {
-      const policy = parsePushPolicy(v);
-      if (!parseDid(did) || policy === undefined) return fail("bad-request", "Send { allowed, name } or null for each app's DID.", 400);
-      patch[did] = policy;
-    }
-    if (Object.keys(patch).length > LIMITS.appsPerUser) return fail("bad-request", "Too many apps at once.", 400);
-    const { kept, answer } = await forAccount(exports, patch);
-    return json({ ok: true, decided: answer(await inbox.setPushApps(kept, decidedAt(request), decidedBy(request))) });
-  }
-  if (path === "/push/devices" && request.method === "PUT") {
-    const device = parseDevice(await jsonBody(request), Date.now());
-    if (!device) return fail("bad-request", "Send this device's push subscription ({ endpoint, keys: { p256dh, auth } }) from a browser's push service.", 400);
-    await inbox.addDevice(device);
-    return json({ ok: true });
-  }
-  if (path === "/push/devices" && request.method === "DELETE") {
-    const endpoint = pushEndpoint(((await jsonBody(request)) as { endpoint?: unknown } | null)?.endpoint);
-    if (!endpoint) return fail("bad-request", "Send { endpoint }: the device's push subscription.", 400);
-    await inbox.removeDevices([endpoint]);
-    return json({ ok: true });
-  }
-  if (path === "/push/devices" && request.method === "GET") {
-    const devices: PushDevice[] = await inbox.devices();
-    return json({ devices: await Promise.all(devices.map(deviceSummary)) } satisfies { devices: PushDeviceSummary[] });
-  }
-  const one = /^\/push\/devices\/([\w-]{16})$/.exec(path);
-  if (one && request.method === "DELETE") {
-    // Only this person's Inbox is looked in: an id of anyone else's device removes nothing.
-    const devices: PushDevice[] = await inbox.devices();
-    const ids = await Promise.all(devices.map((d) => pushDeviceId(d.endpoint)));
-    const endpoints = devices.filter((_, i) => ids[i] === one[1]).map((d) => d.endpoint);
-    if (endpoints.length) await inbox.removeDevices(endpoints);
-    return json({ ok: true });
-  }
-  return fail("not-found", "Not found", 404);
-}
-
-async function aiRoute(request: Request, path: string, user: string, env: Env, exports: any, waitUntil: (p: Promise<unknown>) => void): Promise<Response> {
-  const account = exports.AiAccount.getByName(user);
-  const body = () => objectBody(request, MAX_AI_REQUEST);
-  try {
-    // Each app's grant, limit and spend are kept under the DID its data is (did-alias.ts).
-    if (path === "/ai" && request.method === "GET") {
-      const s: AiSummary = await account.summary();
-      return json({ ...s, apps: await didBatch(exports).forDevices(s.apps) });
-    }
-    if (path === "/ai/refused" && request.method === "GET") {
-      const url = new URL(request.url);
-      const app = url.searchParams.get("app") ?? "";
-      const since = Number(url.searchParams.get("since"));
-      // Only an app server's calls are refused here, and an app from a URL has none (aiApp).
-      if (!parseDid(app) || !Number.isFinite(since)) return fail("bad-request", "Name the app and a time.", 400);
-      return json({ refused: await account.refusedSince(await storageDid(exports, app), since) });
-    }
-    if (path === "/ai/key" && request.method === "PUT") {
-      const { key } = await body();
-      if (!isAiKey(key)) return fail("bad-key", "That doesn't look like an Anthropic API key (sk-ant-…).", 400);
-      if (!aiKeysSecret(env)) return fail("unavailable", "This cloud can't store AI keys yet.", 501);
-      const saved = await account.setKey(user, key);
-      log("ai-key-saved", {});
-      return json(saved);
-    }
-    if (path === "/ai/key" && request.method === "DELETE") {
-      await account.clearKey();
-      return json({ ok: true });
-    }
-    if (path === "/ai/apps" && request.method === "PUT") {
-      const raw = await body();
-      const patch: Record<string, AiDecision | { limit: SpendLimit } | null> = {};
-      for (const [did, v] of Object.entries(raw)) {
-        const limit = parseLimitAlone(v);
-        const p = limit !== undefined ? { limit } : parsePolicy(v);
-        if (!aiApp(did) || p === undefined) return fail("bad-policy", `Not a policy for ${did.slice(0, 80)}.`, 400);
-        patch[did] = p;
-      }
-      if (Object.keys(patch).length > LIMITS.appsPerUser) return fail("bad-policy", "Too many apps at once.", 400);
-      const { kept, answer } = await forAccount(exports, patch);
-      // Limits alone go to a method of their own: an AiAccount still on the version before would take one for a no.
-      const alone = Object.entries(kept).filter(([, p]) => p && !("allowed" in p)) as [string, { limit: SpendLimit }][];
-      const grants = Object.fromEntries(Object.entries(kept).filter(([, p]) => !p || "allowed" in p)) as Record<string, AiDecision | null>;
-      const decided = {
-        ...(alone.length ? await account.setLimits(user, Object.fromEntries(alone.map(([did, p]) => [did, p.limit])), decidedAt(request), decidedBy(request)) : {}),
-        ...(Object.keys(grants).length ? await account.setPolicies(user, grants, decidedAt(request), decidedBy(request)) : {}),
-      };
-      return json({ ok: true, decided: answer(decided) });
-    }
-    // Whether another provider may answer an app whose own the AI gateway app has no key for (roles.ts insteadOf).
-    if (path === "/ai/instead" && request.method === "GET") {
-      const app = new URL(request.url).searchParams.get("app") ?? "";
-      if (!aiApp(app)) return fail("bad-did", "Name the app by its DID, or its URL for an app from a URL.", 400);
-      return json(await insteadOf(exports, user, app));
-    }
-    if (path === "/ai/instead" && request.method === "PUT") {
-      const { app, use, name, ok } = await body();
-      if (typeof app !== "string" || !aiApp(app)) return fail("bad-did", "Name the app by its DID, or its URL for an app from a URL.", 400);
-      if (typeof use !== "string" || !/^[a-z]{1,20}$/.test(use) || typeof name !== "string" || name.length > 40 || typeof ok !== "boolean") return fail("bad-request", "Send { app, use, name, ok }.", 400);
-      await account.setInstead(user, await storageDid(exports, app), use, { ok, name });
-      return json({ ok: true });
-    }
-    if (path === "/ai/call" && request.method === "POST") {
-      const { app, model, options } = await body();
-      if (typeof app !== "string" || !aiApp(app)) return fail("bad-did", "Name the app by its DID, or its URL for an app from a URL.", 400);
-      // The person's AI gateway app, when one holds the role (roles.ts): the call as the gateway protocol carries it.
-      const byRole = await aiByRole(
-        exports,
-        user,
-        app,
-        {
-          modelId: typeof model === "string" ? model : null,
-          streaming: true,
-          body: new TextEncoder().encode(JSON.stringify(options ?? {})),
-          signal: request.signal,
-        },
-        aiGrant(exports, user, app),
-      );
-      if (byRole) return byRole;
-      const modelId = typeof model === "string" ? model : null;
-      const res =
-        (await builtInRefuses(modelId, aiGrant(exports, user, app))) ??
-        (await modelCall({ modelId, streaming: true, options, signal: request.signal }, aiBudget(exports, user, app, waitUntil)));
-      // An app from a URL by its origin and label, as error reports name it: never the URL's path.
-      log("ai", { app: parseDid(app) ? app : urlAppReportId(app, await labelForUrl(app)), status: res.status, model, via: "shell" });
-      return res;
-    }
-  } catch (e) {
-    if (e instanceof BodyTooBig) return fail("too-big", "Send JSON, under 4 MB.", 413);
-    if (e instanceof SyntaxError) return fail("bad-request", "Send a JSON object.", 400);
-    throw e;
-  }
-  return fail("not-found", "Not found", 404);
-}
-
-/**
  * The person's OS roles (workers/cloud/roles.ts), for Settings alone: GET /roles (each role's holder), PUT /roles
  * { role, app } (app null: Alto's own). No app reaches these: an app's origin has no path to ShellEntry, so a role
  * changes only in Settings.
  */
-async function rolesRoute(request: Request, user: string, env: Env, exports: any): Promise<Response> {
+async function rolesRoute(request: Request, user: string, env: Env, exports: CloudExports): Promise<Response> {
   const workspace = exports.Workspace.getByName(user);
   if (request.method === "GET") return json({ ...(await workspace.roles()), ...(linesOn(env, user) ? { hosts: true as const } : {}), ...(named(env.ALTO_ASSISTANT_FILES, user) ? { files: true as const } : {}) });
   if (request.method !== "PUT") return fail("not-found", "Not found", 404);
@@ -374,200 +136,6 @@ async function rolesRoute(request: Request, user: string, env: Env, exports: any
   return json(r);
 }
 
-/**
- * The person's connections, for the shell. The credentials never leave the user's
- * ConnectionsAccount.
- *
- * - GET /connections: each provider (configured?, who it's connected as, each app's decision) and the custom ones.
- * - A provider's, for Settings: POST /connections/<provider>/connect { account? } (its sign-in URL; account is the
- *   handle to sign in as, where a provider needs one) and { code, state, iss? } (finish it), DELETE
- *   /connections/<provider> (disconnect), PUT /connections/<provider>/apps (decisions by DID).
- * - Custom ones, for Alto's own Add connection dialog: POST /connections/custom/probe { app, liveWorker?, url } (does the server sign
- *   people in itself?), POST /connections/custom { app, liveWorker?, url, label?, key? } (with the key the person
- *   typed there, or none), POST /connections/custom/oauth { app, liveWorker?, url, label? } (the server's sign-in
- *   URL; { renew: <id> } for a new sign-in in the old one's place) and { code, state, iss? } (finish it), DELETE /connections/custom/<id> (remove; with ?app= only that app's).
- * - An app frame's calls, which the shell relays with what the app's signed manifest declares: POST
- *   /connections/call { app, declared, id, request } and POST /connections/list { app, declared }.
- */
-async function connectionsRoute(request: Request, path: string, user: string, env: Env, exports: any): Promise<Response> {
-  const account = exports.GithubAccount.getByName(user);
-  const body = () => objectBody(request, 2 * 1024 * 1024);
-  const refused = (r: { refused: RefusalCode; message: string }) => fail(r.refused, r.message, REFUSAL_STATUS[r.refused] ?? 403);
-  // A provider's sign-in and a custom server's both send the browser back to the page that asked: one of the shell's
-  // own origins (the dashboard forwards the request at its own URL, and only writes from that origin).
-  const origin = new URL(request.url).origin;
-  const fromShell = () => shellOrigins(env).includes(origin);
-  const batch = didBatch(exports);
-  // A file of `app` in the cloud, named by the DID its data is kept under (did-alias.ts), which its runner checks calls by.
-  const runnerOf = async (app: string, liveWorker: string) => {
-    const ref = parseLiveWorkerId(liveWorker);
-    if (!ref || ref.host !== "cloud") return undefined;
-    const kept = await batch.storageDid(app);
-    return { ref, app: kept, stub: appRunner(exports, kept, { className: ref.name, name: ref.key }) };
-  };
-  /** What a custom connection is added for, as the shell names it: the app, and one of its files the person may write to. */
-  const customInput = async (b: Record<string, unknown>): Promise<CustomInput | Response> => {
-    const { app, liveWorker, url, label } = b;
-    // A connection for the person's agent sessions (agent-session.ts): bound to their account, opened per session.
-    if (app === SESSION_APP) {
-      if (liveWorker !== undefined || typeof url !== "string") return fail("bad-request", "Send { app, url } for your agent sessions.", 400);
-      return { app, url, ...(typeof label === "string" ? { label } : {}) };
-    }
-    if (typeof app !== "string" || !parseDid(app)) return fail("bad-did", "Name the app by its DID.", 400);
-    if (typeof url !== "string") return fail("bad-request", "Send { app, url }.", 400);
-    if (liveWorker !== undefined) {
-      const file = typeof liveWorker === "string" ? await runnerOf(app, liveWorker) : undefined;
-      if (!file) return fail("bad-request", "liveWorker is the id of one of the app's files in the Alto cloud.", 400);
-      const no: { error: string; message: string } | null = await file.stub.platformConnectionRefusal({ app: file.app, className: file.ref.name, user });
-      if (no) return fail(no.error, no.message, 403);
-    }
-    return { app: await batch.storageDid(app), url, ...(typeof liveWorker === "string" ? { liveWorker } : {}), ...(typeof label === "string" ? { label } : {}) };
-  };
-  /** A custom or shared connection, its app named by its newest DID. */
-  const newest = async <T extends { app: string }>(c: T): Promise<T> => ({ ...c, app: await batch.publicDid(c.app) });
-  /** The connection, added: the file it is for keeps its id (AppRunner platformConnectionBind), or it is taken back. */
-  const added = async (c: CustomSummary | { refused: RefusalCode; message: string }, via: string): Promise<Response> => {
-    if ("refused" in c) return refused(c);
-    if (c.liveWorker) {
-      const file = (await runnerOf(c.app, c.liveWorker))!;
-      const bound: { ok: true } | { error: string; message: string } = await file.stub.platformConnectionBind({ app: file.app, className: file.ref.name, user, id: c.id, label: c.label, url: c.url });
-      if ("error" in bound) {
-        await account.removeCustom(c.id);
-        return fail(bound.error, bound.message, 403);
-      }
-    }
-    log("connection-added", { app: c.app, via });
-    return json({ id: c.id, label: c.label });
-  };
-  try {
-    if (path === "/connections" && request.method === "GET") {
-      const s = (await account.summary()) as ConnectionsSummary;
-      // Uses name only the file's members now; who left is a count (membersOnly).
-      const custom = await Promise.all(
-        s.custom.map(async (c) => {
-          const file = c.uses && c.liveWorker ? await runnerOf(c.app, c.liveWorker) : undefined;
-          if (!c.uses) return c;
-          const members: string[] | null | undefined = file ? await file.stub.platformMemberIds({ app: file.app, className: file.ref.name }).catch(() => undefined) : undefined;
-          return membersOnly(c, members ?? undefined);
-        }),
-      );
-      // What the person allowed each app, and the app each custom one is for, are kept under the DID the app's data is
-      // (did-alias.ts), as its files name it when they call.
-      const providers = Object.fromEntries(await Promise.all(Object.entries(s.providers).map(async ([id, p]) => [id, { ...p, apps: await batch.forDevices(p.apps) }] as const)));
-      return json({ providers, custom: await Promise.all(custom.map(newest)), shared: await Promise.all(s.shared.map(newest)) });
-    }
-    if (path === "/connections/call" && request.method === "POST") {
-      const { app, declared, id, request: call } = await body();
-      if (typeof app !== "string" || !parseDid(app)) return fail("bad-did", "Name the app by its DID.", 400);
-      const provider = typeof id === "string" ? providerOf(id) : undefined;
-      const r: StreamedResult | ConnectionResult = await account.call({ app: await storageDid(exports, app), declared: parseConnections(declared) }, id, call, true);
-      const said = (what: { status: number } | { refused: RefusalCode }) => log("connection", { app, provider: provider?.id ?? "custom", via: "shell", ...what });
-      if ("refused" in r) {
-        said({ refused: r.refused });
-        return refused(r);
-      }
-      said({ status: r.ok.status });
-      return new Response(jsonAnswer(r.ok, provider?.refusals, (code) => said({ refused: code })), { headers: { "Content-Type": "application/json", ...NO_STORE } });
-    }
-    if (path === "/connections/list" && request.method === "POST") {
-      const { app, declared } = await body();
-      if (typeof app !== "string" || !parseDid(app)) return fail("bad-did", "Name the app by its DID.", 400);
-      return json({ connections: await account.list({ app: await storageDid(exports, app), declared: parseConnections(declared) }) });
-    }
-    if (path === "/connections/custom/probe" && request.method === "POST") {
-      // The same checks as adding, first: the dialog opens only for a connection this person may add.
-      const input = await customInput(await body());
-      if (input instanceof Response) return input;
-      const r: { oauth: boolean; signIn?: string } | { refused: RefusalCode; message: string } = await account.probeCustom(input.url);
-      return "refused" in r ? refused(r) : json(r);
-    }
-    if (path === "/connections/custom" && request.method === "POST") {
-      const b = await body();
-      const input = await customInput(b);
-      if (input instanceof Response) return input;
-      if (b.key !== undefined && typeof b.key !== "string") return fail("bad-request", "key is a string.", 400);
-      return added(await account.addCustom(user, input, b.key as string | undefined), "key");
-    }
-    if (path === "/connections/custom/oauth" && request.method === "POST") {
-      const b = await body();
-      if (b.code === undefined && b.state === undefined) {
-        if (!fromShell()) return fail("bad-origin", "Add connections from Alto's own page.", 403);
-        // Signing in again, for a connection of the person's agent sessions.
-        if (b.renew !== undefined) {
-          if (typeof b.renew !== "string" || !CUSTOM_ID.test(b.renew)) return fail("not-found", "No such connection.", 404);
-          const r: { url: string } | { refused: RefusalCode; message: string } = await account.renewCustom(user, b.renew, SESSION_APP, `${origin}/settings/connections`);
-          return "refused" in r ? refused(r) : json(r);
-        }
-        const input = await customInput(b);
-        if (input instanceof Response) return input;
-        const r: { url: string } | { refused: RefusalCode; message: string } = await account.startCustom(user, input, `${origin}/settings/connections`, typeof b.signIn === "string" ? b.signIn.slice(0, 253) : undefined);
-        return "refused" in r ? refused(r) : json(r);
-      }
-      const { code, state, iss } = b;
-      if (typeof code !== "string" || typeof state !== "string" || code.length > 4096 || state.length > 128) return fail("bad-request", "Send { code, state }.", 400);
-      return added(await account.finishCustom(user, code, state, typeof iss === "string" ? iss.slice(0, 2048) : undefined), "oauth");
-    }
-    const custom = /^\/connections\/custom\/([^/]+)$/.exec(path);
-    if (custom && request.method === "DELETE") {
-      const id = custom[1]!;
-      const app = new URL(request.url).searchParams.get("app") ?? undefined;
-      if (!CUSTOM_ID.test(id)) return fail("not-found", "No such connection.", 404);
-      const gone: { removed: boolean; app?: string; liveWorker?: string } = await account.removeCustom(id, app === undefined ? undefined : await storageDid(exports, app));
-      if (gone.removed && gone.app && gone.liveWorker) (await runnerOf(gone.app, gone.liveWorker))?.stub.platformConnectionUnbind({ id, user }).catch(() => {});
-      if (gone.removed) log("connection-removed", { app: gone.app });
-      if (gone.removed || app !== undefined) return json({ removed: gone.removed });
-      // Not theirs: one somebody else added for a file of theirs, which its owner takes off the file (Settings).
-      const shared = ((await account.summary()) as ConnectionsSummary).shared.find((c) => c.id === id);
-      if (!shared) return json({ removed: false });
-      const off: { removed: boolean } = (await (await runnerOf(shared.app, shared.liveWorker))?.stub.platformConnectionUnbind({ id, user })) ?? { removed: false };
-      // The file is gone, or no longer lists it: nothing left to show.
-      if (!off.removed) await account.forgetShared(id);
-      else log("connection-removed", { app: shared.app, via: "owner" });
-      return json({ removed: true });
-    }
-    const m = /^\/connections\/([a-z][a-z0-9-]{0,31})(\/connect|\/apps)?$/.exec(path);
-    const provider = m ? providerOf(m[1]!) : undefined;
-    if (!provider) return fail("not-found", "Not found", 404);
-    if (!m![2] && request.method === "DELETE") {
-      const revokeFailed = await account.disconnect(provider.id);
-      log("connection-disconnected", { provider: provider.id, ...(revokeFailed && { revokeFailed }) });
-      // The page hears that the provider didn't confirm, never why.
-      return json(revokeFailed ? { unconfirmed: true } : {});
-    }
-    if (m![2] === "/connect" && request.method === "POST") {
-      if (!aiKeysSecret(env)) return fail("unavailable", `This cloud can't keep ${provider.label} sign-ins yet.`, 501);
-      const { code, state, iss, account: as } = await body();
-      if (code === undefined && state === undefined) {
-        if (!fromShell()) return fail("bad-origin", `Connect ${provider.label} from Alto's own page.`, 403);
-        const r: { url: string } | { refused: RefusalCode; message: string } = await account.startConnect(user, provider.id, `${origin}/settings/${provider.id}`, typeof as === "string" ? as.slice(0, 600) : undefined);
-        return "refused" in r ? refused(r) : json(r);
-      }
-      if (typeof code !== "string" || typeof state !== "string" || code.length > 512 || state.length > 128) return fail("bad-request", "Send { code, state }.", 400);
-      const r: { login: string } | { refused: RefusalCode; message: string } = await account.finishConnect(user, provider.id, code, state, typeof iss === "string" ? iss.slice(0, 2048) : undefined);
-      if ("refused" in r) return refused(r);
-      log("connection-connected", { provider: provider.id });
-      return json(r);
-    }
-    if (m![2] === "/apps" && request.method === "PUT") {
-      const raw = await body();
-      const patch: Record<string, ConnectionPolicy | null> = {};
-      for (const [did, v] of Object.entries(raw)) {
-        const p = parseConnectionPolicy(v);
-        if (!parseDid(did) || p === undefined) return fail("bad-policy", `Not a policy for ${did.slice(0, 80)}.`, 400);
-        patch[did] = p;
-      }
-      if (Object.keys(patch).length > LIMITS.appsPerUser) return fail("bad-policy", "Too many apps at once.", 400);
-      const { kept, answer } = await forAccount(exports, patch);
-      return json({ ok: true, decided: answer(await account.setPolicies(user, provider.id, kept, decidedAt(request), decidedBy(request))) });
-    }
-  } catch (e) {
-    if (e instanceof BodyTooBig) return fail("too-big", "Send JSON, under 2 MB.", 413);
-    if (e instanceof SyntaxError) return fail("bad-request", "Send a JSON object.", 400);
-    throw e;
-  }
-  return fail("not-found", "Not found", 404);
-}
-
 /** The DBAT key (KeyStore "dbat"): kept once read, as keyCache is (workers/cloud/identity/keys.ts platformKeys). */
 let dbatKeyCache: { signing: SigningKey; jwk: JsonWebKey } | undefined;
 
@@ -575,7 +143,7 @@ let dbatKeyCache: { signing: SigningKey; jwk: JsonWebKey } | undefined;
 const claimsIn = (accessToken: string) => JSON.parse(new TextDecoder().decode(fromBase64(accessToken.split(".")[1]!))) as { iat: number; sid?: string };
 
 /** An app's store as another object calls it: only the named calls, so the type check says which of the two (#storeOf, #storeToRead) a read belongs to. */
-type StoreCalls<K extends keyof AppStore> = { [M in K]: AppStore[M] extends (...args: infer A) => infer R ? (...args: A) => Promise<Awaited<R>> : never };
+type Store = Awaited<ReturnType<typeof storeOf>>;
 
 export class ShellEntry extends WorkerEntrypoint<Env> {
   // --- DBAT (workers/cloud/identity/auth/dbat.ts): the dashboard's broker routes call these.
@@ -614,7 +182,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
 
   /**
    * Somebody signed out, with this access token of the sign-in. Until their browser has the answer it still sends that
-   * token's cookie, which would open a new broker (the DBAT broker's `mint`). Not by the broker cookie: a browser may
+   * token's cookie, which would open a new broker (the dashboard's token route). Not by the broker cookie: a browser may
    * have none.
    */
   async dbatSignOut(accessToken: string): Promise<void> {
@@ -791,12 +359,12 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
   }
 
   /** `did`'s app's store, under the DID its data is kept by (did-alias.ts). */
-  async #storeOf(did: string): Promise<StoreCalls<"fetch" | "partOpen" | "peopleOf" | "remove" | "setSecrets">> {
+  async #storeOf(did: string): Promise<Pick<Store, "fetch" | "partOpen" | "peopleOf" | "remove" | "setSecrets">> {
     return storeOf(this.ctx.exports, did);
   }
 
   /** The same, only to read public builds from: doesn't wait for the list of moved apps while this isolate has a recent one. */
-  #storeToRead(did: string): Promise<StoreCalls<"get" | "latest" | "published">> {
+  #storeToRead(did: string): Promise<Pick<Store, "get" | "latest" | "published">> {
     return storeOf(this.ctx.exports, did, (work) => this.ctx.waitUntil(work));
   }
 
@@ -1171,7 +739,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       const hashes = a < 0 || b < 0 ? undefined : await (logPath[1] === "inclusion" ? recovery.inclusion(a, b) : recovery.consistency(a, b));
       return hashes ? json({ hashes }, 200, open) : fail("bad-request", "The log has no such tree or entry.", 400);
     }
-    // Mint's public files (workers/cloud/apps/publishing/mint.ts): its apps' DID documents and feeds, and each store's catalog. Public like
+    // Mint's public files (MintStore): its apps' DID documents and feeds, and each store's catalog. Public like
     // bundles by hash: the sandbox resolves the DIDs, Alto reads the feeds; a store's catalog is
     // there for whoever is given its link (Mint's page and CLI print it), and nothing in Alto reads it.
     // On the host their DIDs name alone, never alto-os.com.

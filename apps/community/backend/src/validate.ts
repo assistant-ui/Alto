@@ -1,4 +1,3 @@
-import type { AltoClaims } from "@alto-os/sdk/statewire";
 import { StatewireReject } from "statewire/host";
 import { ID, LIMITS } from "../../shared/community";
 
@@ -8,9 +7,6 @@ export const reject = (message: string, code: string): never => {
 
 /** Seconds, as a person reads them: "12 s", "2 min". */
 export const wait = (s: number) => (s < 60 ? `${s} s` : `${Math.ceil(s / 60)} min`);
-
-/** The agent session that relayed a call, or opened a subscription, if one did (Alto's caller().session): its id. */
-export const sessionOf = (who: { claims: unknown }): string | undefined => (who.claims as AltoClaims | undefined)?.session?.id;
 
 export const checkId = (id: unknown, what: string): string => {
   if (typeof id !== "string" || !ID.test(id)) reject(`A ${what}'s id is 1 to 40 letters, digits, dashes or underscores.`, "bad-id");

@@ -1,5 +1,4 @@
-// A check of a bundle that says no. One that couldn't be made is range.ts outage (its host) or identity.ts
-// PublisherUnavailableError.
+// A check of a bundle that says no. One that couldn't be made is an outage at its host (outage) or its publisher (PublisherUnavailableError).
 
 /**
  * What a VerifyError is: a bundle that fails its checks (one that doesn't parse too: sections.ts FormatError), an update no newer than what runs, a build this copy won't run

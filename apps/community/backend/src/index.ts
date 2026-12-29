@@ -16,9 +16,10 @@
 // does someone an admin removed (the kick command): every door answers them 403 "removed".
 import { DurableObject } from "cloudflare:workers";
 import { fileEvents } from "@alto-os/sdk/statewire";
+import { Heard } from "../../../shared/mcp";
 import { Downloads } from "./copy";
 import { Files, type Blobs } from "./files";
-import { communityHost, Heard } from "./host";
+import { communityHost } from "./host";
 import { Store, type AccessEvent, type Person } from "./store";
 
 /** How long what Alto tells the file waits for the host to act on it before the platform is told to try again. */

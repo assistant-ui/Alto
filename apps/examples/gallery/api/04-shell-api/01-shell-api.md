@@ -80,7 +80,7 @@ These six settings belong to one embed. To change them, destroy it and create an
 | Option | What it controls |
 | --- | --- |
 | `colorScheme` | `ColorSchemePreference`, either `"system"` (default) or a `ColorScheme` of `"light"` or `"dark"` |
-| `services` | `Services`, currently an optional `ai` function. A website supplies its own service. |
+| `services` | `Services`: an optional `ai` function, and the experimental `unstable_tools`, [your own data and actions](#/embed-an-app/offer-the-app-your-own-data) made with `unstable_tool`, which refuse with an `unstable_ToolError`. A website supplies its own. |
 | `permissions` | How the page answers capability requests |
 | `spendLimit` | Estimated US dollars per app per UTC day. Defaults to $5. |
 | `onPermissionRequest` | A custom prompt. See below. |

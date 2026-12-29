@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/cli.ts at e3dd686f7fe2d533ea3e682ee0230b54e091ab0d: change it there, then pnpm -C packages/cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/cli.ts at 5e205fcfc914e44528c2152ccb21d0399c287ca5: change it there, then pnpm -C packages/cli sync:board.
 import { spawn } from "node:child_process";
 import { readFileSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -43,7 +43,7 @@ import { NOT_NEEDED, SKILL_STARTED, connectPrompt, connectStart, durationMs, hea
 import { claimPluginStream, pluginStreamAlive, streamAlive } from "./listening.ts";
 import { alto, edition, cmd } from "./edition.ts";
 import { joinedOf, markJoined, pluginOf, saveNamed } from "./join.ts";
-import { OneBoard, runAcross, runOnBoard, type Effects } from "./remote.ts";
+import { OneBoard, runAcross, runOnBoard, saidLine, type Effects } from "./remote.ts";
 import { CLI_VERSION, forgetHeard, isUpdateRequired, movedLine, nudgeLine, updateLine, waitForUpdate } from "./update.ts";
 import { autoUpdate, cliName, newsLine, selfUpdate } from "./self-update.ts";
 import { INBOX, NEXT, UNVERIFIED_ASK, clip, inInbox, inboxText, isGone, memberName, projectPath, resolveProject, stepText, taskLine, threadText, type Check } from "./text.ts";
@@ -3147,10 +3147,10 @@ export async function main(given: string[], io: Out = std): Promise<number> {
       const key = args._.find((a) => /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(a))?.toUpperCase() ?? "KEY";
       // Several sessions open and none named (AUI-417): each one, and the command again with --session.
       const several = error.code === "several-open" && Array.isArray(error.data?.open) ? severalOpen(error.data.open as OpenSession[], againWithSession(command, args)) : undefined;
-      const message = several?.message ?? error.message;
-      const next = several?.next ?? NEXT[error.code]?.replaceAll("KEY", key);
+      const message = several?.message ?? saidLine(error.message);
+      const next = several?.next ?? (Object.hasOwn(NEXT, error.code) ? NEXT[error.code]!.replaceAll("KEY", key) : undefined);
       if (has(args, "json")) io.out(JSON.stringify({ ok: false, code: error.code, message, ...(error.data && { data: error.data }), ...(next && { next }) }));
-      else io.err(`refused (${error.code}): ${message}${next ? `\n${next}` : ""}`);
+      else io.err(`refused (${saidLine(error.code, 60)}): ${message}${next ? `\n${next}` : ""}`);
       nudge();
       // A refusal the board coded is the caller's to act on (exit 2, not logged: bin/failure-log.js); a 5xx, a 429 or
       // an answer the board didn't code (a proxy's, a platform's) failed.
@@ -3161,7 +3161,7 @@ export async function main(given: string[], io: Out = std): Promise<number> {
       return 2;
     }
     const cause = error instanceof Error && error.cause instanceof Error ? `: ${error.cause.message}` : "";
-    io.err(`board: ${error instanceof Error ? error.message : String(error)}${cause}`);
+    io.err(`board: ${saidLine(`${error instanceof Error ? error.message : String(error)}${cause}`)}`);
     return 1;
   }
 }

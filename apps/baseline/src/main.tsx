@@ -86,7 +86,13 @@ function Notes({ worker }: { worker: LiveWorker }) {
   const [removing, setRemoving] = useState<Note>();
   /** What the assistant wrote that the person hasn't seen to: each of its changes to a note, in the order it made them. */
   const [flags, setFlags] = useState<ReadonlyMap<number, Wrote[]>>(new Map());
-  assistant.onChanged = (id, wrote) => setFlags((all) => new Map(all).set(id, [...(all.get(id) ?? []), wrote]));
+  assistant.onChanged = (id, wrote, read) =>
+    setFlags((all) => {
+      const next = new Map(all);
+      if (read) next.delete(id);
+      else next.set(id, [...(all.get(id) ?? []), wrote]);
+      return next;
+    });
   const flagged = canEdit ? (state?.notes ?? []).filter((note) => flags.has(note.id)) : [];
   const answering = useAssistant(assistant, (a) => a.turns.some(isBusy));
 

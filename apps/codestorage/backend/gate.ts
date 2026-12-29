@@ -187,7 +187,7 @@ class Slots {
 }
 
 /** The isolate's gate for heavy work. */
-export const heavy = new Gate();
+const heavy = new Gate();
 
 /**
  * The isolate's places for pushes in hand. Each lasts as long as what's left of its push may: as each part of its body
@@ -209,7 +209,7 @@ export const pushes = new Slots({
  * (some 30 bytes an object, fetch.ts) and a few parts, and its lease is renewed each time its client reads, so long as
  * it's read at HEAVY.minRate and within HEAVY.streamMs (sentAsMade).
  */
-export const sending = new Slots({
+const sending = new Slots({
   most: HEAVY.streams,
   perUser: HEAVY.streamsPerUser,
   leaseMs: HEAVY.streamIdleMs,

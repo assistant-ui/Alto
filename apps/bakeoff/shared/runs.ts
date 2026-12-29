@@ -29,8 +29,8 @@ export type Status = "queued" | "running" | "done" | "failed";
  * output an Alto app (the run's Play), which the runner then packs and signs with a key made for it alone; or craft,
  * Craft Anything rebuilding a target (craft.ts), whose app the runner packs and signs the same way.
  */
-export type Kind = "build" | "base" | "convert" | "craft";
-export const KINDS_OF_RUN: readonly Kind[] = ["build", "base", "convert", "craft"];
+export const KINDS_OF_RUN = ["build", "base", "convert", "craft"] as const;
+export type Kind = (typeof KINDS_OF_RUN)[number];
 
 /**
  * What a build run starts from instead of an empty repository: a git repository at an https URL, at `ref` (its default

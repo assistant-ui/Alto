@@ -11,8 +11,9 @@
 // in without one.
 import { DurableObject } from "cloudflare:workers";
 import { fileEvents } from "@alto-os/sdk/statewire";
+import { Heard } from "../../../shared/mcp";
 import { inboxHost } from "./host";
-import { SessionEnds, Store } from "./store";
+import { Store } from "./store";
 
 /** How long a session's end waits for the host to act on it before the platform is told to try again. */
 const ENDED_WAIT_MS = 10_000;
@@ -21,7 +22,7 @@ export class Inbox extends DurableObject {
   #store = new Store((query, ...bindings) => this.ctx.storage.sql.exec(query, ...bindings).toArray());
   /** The file's MCP events, kept in its SQLite: made with the file, so none is lost before the host is built. */
   #events = fileEvents(this.ctx.storage.sql);
-  #sessionEnds = new SessionEnds();
+  #sessionEnds = new Heard<string>();
   #host: ((request: Request) => Promise<Response>) | undefined;
 
   /** The file's Statewire host, built on its first call (env.alto is ready then). */

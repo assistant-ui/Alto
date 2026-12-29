@@ -1,6 +1,6 @@
 /**
  * How the CLI reaches a file of any app: `GET <file>/agent`.
- *   - `mcp`: the platform answers for a build that declares `alto.mcp` (workers/cloud/runtime.ts): the file's MCP
+ *   - `mcp`: the platform answers for a build that declares `alto.mcp`: the file's MCP
  *     server, which this CLI calls at `<file>/mcp` with its sign-in (the file's CLI URL, which its app token covers).
  *   - `cli`: the app answers itself: its commands at `cli` (a URL relative to the file's, or one on its origin), run as
  *     `command`. The Board's (its Board module, cli.ts).

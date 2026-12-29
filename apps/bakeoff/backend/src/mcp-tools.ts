@@ -1,5 +1,5 @@
-import type { StatewireHost } from "statewire/host";
 import { tool, type StatewireMcp } from "statewire/mcp";
+import type { McpCommands } from "../../../shared/mcp";
 import { CRAFT_LIMITS, MODES, OFFERED, PLACES, STEPS, type Answer, type Mode, type Place, type Report } from "../../shared/craft";
 import { AGENTS, EFFORTS, KINDS, KINDS_OF_RUN, LIMITS, MODELS, PARTS, TESTS, TEST_NAMES, TRACE_RECORD, defaultModel, type Agent, type Commit, type Entry, type File, type Kind, type Run, type RunBase, type SetupRan, type Test, type TracePart } from "../../shared/runs";
 import type { BakeoffFile, Commands, Piece, State } from "./host";
@@ -46,17 +46,11 @@ export const RUN = {
 export const MCP_INSTRUCTIONS =
   "Bakeoff runs coding agents on prompts, each in a fresh empty repository or on a base (a public git repository, or another run's files), and keeps what each built. start queues a run; craft queues Craft Anything on a request (rebuilding a web address, or from the request alone), and answer answers its questions; list and get read them; play makes a finished run's output an Alto app (a convert run). A runner waits for queued (wait_for_events), takes a run with claim, reports the agent's output with log, sends the repository's files with add_files, the agent's own session files with add_trace, a craft run's progress with progress and its check pictures with add_image, a convert or craft run's signed app with add_app, and ends the run with finish.";
 
-type McpCommands = {
-  as(caller: StatewireHost.Caller): {
-    [K in Exclude<keyof Commands, "open">]: (...args: Parameters<Commands[K]>) => Promise<ReturnType<Commands[K]>>;
-  };
-};
-
-export interface BakeoffMcpDeps {
+interface BakeoffMcpDeps {
   state: State;
   file: BakeoffFile;
   runOf: (id: unknown) => Run;
-  commands: McpCommands;
+  commands: McpCommands<Commands, Exclude<keyof Commands, "open">>;
 }
 
 export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps) =>

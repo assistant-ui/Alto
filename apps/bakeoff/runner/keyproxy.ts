@@ -10,7 +10,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer, request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { pipeline } from "node:stream";
-import { COUNT, MESSAGES, OUTPUT_RATE, charge, count, passed, rateOf, refuse, shapeOf, tokenOf, usageTap, type Usage } from "./keyproxy-policy.ts";
+import { COUNT, MESSAGES, OUTPUT_RATE, charge, count, passed, rateOf, refuse, sent, shapeOf, tokenOf, usageTap, type Usage } from "./keyproxy-policy.ts";
 
 /** What count_tokens takes of a Messages request: the rest (max_tokens, stream, metadata...) it would refuse. */
 const COUNTED = ["model", "system", "messages", "tools", "tool_choice", "thinking"];
@@ -41,30 +41,6 @@ const BODY_MAX = 32 * 1024 * 1024;
  * upstream refuses for itself. Anthropic bills neither, but the proxy parses each on the loop every run shares.
  */
 const PARSE_BYTES = 30;
-/**
- * The client's headers that go upstream: what Claude Code's requests describe themselves with. Nothing else, so no
- * credential, cookie or a gateway's own control headers (x-portkey-*, cf-aig-*, x-forwarded-for) get through.
- */
-const FORWARDED = /^(content-type|accept|user-agent|anthropic-.+|x-claude-code-.+|x-app|x-stainless-.+)$/;
-/**
- * The betas passed on: those Claude Code 2.1.337 sends on a short craft run, and token-counting, which its count_tokens
- * always adds. Any other is dropped from the header, since one may bill past what the body shows (message threads bill
- * a stored conversation): its feature is off, and a body that needs it gets Anthropic's own 400, billed nothing. Claude
- * Code sends others on paths a short run doesn't take (fallback-credit when it compacts) and works without them.
- * Recheck with the Claude Code pin (Dockerfile).
- */
-const BETAS = new Set([
-  "advanced-tool-use-2025-11-20",
-  "claude-code-20250219",
-  "context-management-2025-06-27",
-  "effort-2025-11-24",
-  "interleaved-thinking-2025-05-14",
-  "mid-conversation-tool-changes-2026-07-01",
-  "per-turn-control-2026-07-01",
-  "thinking-display-updates-2026-08-18",
-  "thinking-token-count-2026-05-13",
-  "token-counting-2024-11-01",
-]);
 const SPENT = "This run has used its budget of tokens.";
 
 /** What a request waiting to go upstream gets: a place in flight, or none (too many wait, or its client went). */
@@ -188,25 +164,13 @@ export async function startKeyProxy({ upstream, apiKey, hosts, models, say }: { 
     else run.inFlight--;
   };
 
-  /** What a request goes upstream with: Claude Code's own headers (FORWARDED), its betas in BETAS, the key, and its body's length. */
-  const sent = (headers: IncomingHttpHeaders, length: number) => {
-    const betas = String(headers["anthropic-beta"] ?? "").split(",").map((b) => b.trim()).filter((b) => BETAS.has(b));
-    return {
-      ...Object.fromEntries(Object.entries(headers).filter(([name]) => FORWARDED.test(name) && name !== "anthropic-beta")),
-      ...(betas.length && { "anthropic-beta": betas.join(",") }),
-      "x-api-key": apiKey,
-      "accept-encoding": "identity",
-      "content-length": String(length),
-    };
-  };
-
   /**
    * Passes a request on and its answer back: the answer's status (none if it never came, its client gone first) and
    * the usage it gave. An upstream that can't be reached is a 502 Claude Code retries.
    */
   const forward = (res: ServerResponse, target: URL, headers: IncomingHttpHeaders, body: Buffer, counted: boolean) =>
     new Promise<Answered>((resolve) => {
-      const up = send(target, { method: "POST", headers: sent(headers, body.length) });
+      const up = send(target, { method: "POST", headers: sent(headers, body.length, apiKey) });
       let gone = false;
       let answered = false;
       res.on("close", () => {
@@ -240,7 +204,7 @@ export async function startKeyProxy({ upstream, apiKey, hosts, models, say }: { 
     new Promise<number | undefined>((resolve) => {
       const request = JSON.parse(body.toString()) as Record<string, unknown>;
       const asked = Buffer.from(JSON.stringify(Object.fromEntries(COUNTED.filter((k) => request[k] !== undefined).map((k) => [k, request[k]]))));
-      const up = send(new URL(base + COUNT + (query && `?${query}`)), { method: "POST", timeout: HEADERS_MS, headers: sent(headers, asked.length) });
+      const up = send(new URL(base + COUNT + (query && `?${query}`)), { method: "POST", timeout: HEADERS_MS, headers: sent(headers, asked.length, apiKey) });
       up.on("timeout", () => up.destroy());
       up.on("error", () => resolve(undefined));
       up.on("response", (answer) => {

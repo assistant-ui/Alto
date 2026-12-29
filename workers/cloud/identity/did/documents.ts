@@ -1,13 +1,14 @@
+import type { CloudExports } from "../../platform/rpc";
 import { fetchDidDocument } from "../../../../packages/app-bundle/src/swbn/did-fetch";
 import { parseMintPath } from "../../apps/publishing/mint-core";
 import { ownTownFile } from "../../town";
 import type { Env } from "../../platform/config";
 
 /**
- * The DID resolver the shared verification code uses (/__alto/did?id=…). Mint's own DID documents (workers/cloud/apps/publishing/mint.ts,
- * and alto.town's, town.ts) are read from their store here, not over the internet: the same document the public route serves.
+ * The DID resolver the shared verification code uses (/__alto/did?id=…). Mint's own DID documents (MintStore,
+ * and alto.town's, ownTownFile) are read from their store here, not over the internet: the same document the public route serves.
  */
-export function didFetcher(env: Pick<Env, "ALTO_SHELL_ORIGINS">, exports: any) {
+export function didFetcher(env: Pick<Env, "ALTO_SHELL_ORIGINS">, exports: CloudExports) {
   const origin = mintOrigin(env);
   const fetcher = async (url: string, init?: RequestInit) => {
     const town = await ownTownFile(exports, url);
@@ -29,6 +30,6 @@ export function mintOrigin(env: Pick<Env, "ALTO_SHELL_ORIGINS">): string {
 }
 
 /** A public file (/mint/<store>/…): a DID document, a feed or the catalog, as JSON; null for none. */
-export async function mintPublic(exports: any, store: string, app: string | undefined, file: string): Promise<unknown | null> {
+export async function mintPublic(exports: CloudExports, store: string, app: string | undefined, file: string): Promise<unknown | null> {
   return exports.MintStore.getByName(storeName(store)).publicFile(app ?? null, file);
 }

@@ -1,4 +1,4 @@
-// Inbox's SQLite store (Store) and session-end handoff queue (SessionEnds).
+// Inbox's SQLite store.
 import type { Message, State, Thread, ThreadSession } from "../../shared/inbox";
 
 type Sql = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
@@ -70,35 +70,5 @@ export class Store {
 
   addMessage(m: Message): void {
     this.#sql(`INSERT INTO messages (id, thread, at, from_, by_, text, reply_to) VALUES (?, ?, ?, ?, ?, ?, ?)`, m.id, m.thread, m.at, m.from, m.by ?? null, m.text, m.replyTo ?? null);
-  }
-}
-
-/**
- * Sessions the platform says ended (onSessionEnded), handed to the host: each waits until the host listens,
- * and tell() settles once the host acted on it (or failed to: the platform then tells it again).
- */
-export class SessionEnds {
-  #listener?: (id: string) => unknown;
-  #waiting: { id: string; done: () => void; fail: (e: unknown) => void }[] = [];
-
-  tell(id: string): Promise<void> {
-    return new Promise((done, fail) => {
-      this.#waiting.push({ id, done, fail });
-      this.#flush();
-    });
-  }
-
-  listen(fn: (id: string) => unknown): () => void {
-    this.#listener = fn;
-    this.#flush();
-    return () => {
-      if (this.#listener === fn) this.#listener = undefined;
-    };
-  }
-
-  #flush() {
-    const fn = this.#listener;
-    if (!fn) return;
-    for (const w of this.#waiting.splice(0)) Promise.resolve().then(() => fn(w.id)).then(() => w.done(), w.fail);
   }
 }

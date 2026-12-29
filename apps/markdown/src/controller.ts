@@ -4,10 +4,11 @@ import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { copyText } from "alto-ui";
 import { onPageAway, onSaveKey } from "alto-ui/on-page-away";
 import { kept } from "alto-ui/rebase";
+import { currentFile } from "../../shared/open-file";
 import { createHostDoc, HELD } from "./host-doc";
 import { createLinkedDoc } from "./linked-doc";
 import { titleOf } from "./render";
-import { channel, currentFile, loadDoc, saveDoc } from "./store";
+import { channel, loadDoc, saveDoc } from "./store";
 
 const SAVE_MS = 400;
 /** On this device it is kept this soon after the first unsaved key: IndexedDB may keep nothing more once the page goes. */

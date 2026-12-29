@@ -4,9 +4,7 @@
 // box-entry.ts, its main module, which keeps the LiveWorker's storage in one SQLite file in the box's folder.
 // boxedLiveWorker makes the host's calls into it over the box's fetch(request), the box's one door. boxPlatform answers
 // its env.alto calls, through the binding the host gives the box as BOX_PLATFORM: the cloud's InstanceApi.
-import type { BlobInfo } from "../../workers/cloud/files/storage/blobs";
-import { backendModules, isUnattached, noMethod } from "../../workers/cloud/runtime";
-import { NotReached } from "../../workers/cloud/runtime/schedules/schedules";
+import { NotReached, backendModules, isUnattached, noMethod, type BlobInfo } from "../../workers/cloud/for-hosts/runtime";
 import type { GrantRole, Role } from "../protocol/src/live-workers";
 import entry from "./box-entry.ts?raw";
 import { PLATFORM_CALLS, fromBody, toBody } from "./box-wire";

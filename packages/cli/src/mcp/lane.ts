@@ -167,16 +167,7 @@ export async function toolCaps(client: BoardClient, name: string): Promise<Caps 
   return (await servedBy(client, new AbortController().signal))?.tools.get(name);
 }
 
-/**
- * One write as the server's MCP tool (callToolsWith): its result (its structured content, else its text read
- * as JSON), any answer refusing it thrown as the board's Refused (the server did nothing), or "unserved" where the
- * server has no such tool or won't take the call this large.
- */
-export async function callTool(client: BoardClient, name: string, args: Record<string, unknown>): Promise<unknown> {
-  const signal = new AbortController().signal;
-  if (!(await servedBy(client, signal))?.tools.has(name)) return "unserved";
-  const result = await call(client, "tools/call", { name, arguments: args }, signal, name);
-  if (!result) return "unserved";
+function decodeToolResult(name: string, result: Record<string, unknown>): unknown {
   const text = (result.content as { type?: string; text?: string }[] | undefined)?.find((c) => c.type === "text")?.text ?? "";
   const json = (() => {
     try {
@@ -191,6 +182,19 @@ export async function callTool(client: BoardClient, name: string, args: Record<s
     throw new Refused({ code: "refused", status: 400, message: text || `${name}: refused` });
   }
   return result.structuredContent ?? json ?? text;
+}
+
+/**
+ * One write as the server's MCP tool (callToolsWith): its result (its structured content, else its text read
+ * as JSON), any answer refusing it thrown as the board's Refused (the server did nothing), or "unserved" where the
+ * server has no such tool or won't take the call this large.
+ */
+export async function callTool(client: BoardClient, name: string, args: Record<string, unknown>): Promise<unknown> {
+  const signal = new AbortController().signal;
+  if (!(await servedBy(client, signal))?.tools.has(name)) return "unserved";
+  const result = await call(client, "tools/call", { name, arguments: args }, signal, name);
+  if (!result) return "unserved";
+  return decodeToolResult(name, result);
 }
 
 /**
@@ -224,20 +228,7 @@ export async function callDirect(client: BoardClient, name: string, args: Record
     return "unanswered";
   }
   if (!result) return "unanswered";
-  const text = (result.content as { type?: string; text?: string }[] | undefined)?.find((c) => c.type === "text")?.text ?? "";
-  const json = (() => {
-    try {
-      return JSON.parse(text) as unknown;
-    } catch {
-      return undefined;
-    }
-  })();
-  if (result.isError) {
-    const r = json as Partial<Refusal> | undefined;
-    if (r && typeof r.code === "string" && typeof r.message === "string") throw new Refused({ code: r.code, status: typeof r.status === "number" ? r.status : 400, message: r.message, ...(r.data && { data: r.data }) });
-    throw new Refused({ code: "refused", status: 400, message: text || `${name}: refused` });
-  }
-  return result.structuredContent ?? json ?? text;
+  return decodeToolResult(name, result);
 }
 
 /**

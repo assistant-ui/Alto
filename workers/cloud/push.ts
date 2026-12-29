@@ -230,18 +230,13 @@ async function hkdf(salt: Uint8Array<ArrayBuffer>, ikm: Uint8Array<ArrayBuffer>,
 
 /**
  * `plaintext` encrypted to a device (RFC 8291 §3.4): one aes128gcm record, the last, with its header (RFC 8188 §2.1),
- * the body a push carries. `fixed`: a salt and sender key pair instead of new random ones, only for checking this
- * against RFC 8291's Appendix A.
+ * the body a push carries.
  */
-async function encryptPush(
-  plaintext: Uint8Array,
-  device: Pick<PushDevice, "p256dh" | "auth">,
-  fixed?: { salt: Uint8Array<ArrayBuffer>; keys: CryptoKeyPair },
-): Promise<Uint8Array<ArrayBuffer>> {
+async function encryptPush(plaintext: Uint8Array, device: Pick<PushDevice, "p256dh" | "auth">): Promise<Uint8Array<ArrayBuffer>> {
   if (plaintext.length > PUSH_MAX_BYTES) throw new Error(`A push carries at most ${PUSH_MAX_BYTES} bytes.`);
   const uaPublic = bytesOf(device.p256dh);
-  const salt = fixed?.salt ?? crypto.getRandomValues(new Uint8Array(16));
-  const keys = fixed?.keys ?? ((await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair);
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const keys = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
   const asPublic = new Uint8Array((await crypto.subtle.exportKey("raw", keys.publicKey)) as ArrayBuffer);
   const ua = await crypto.subtle.importKey("raw", uaPublic, { name: "ECDH", namedCurve: "P-256" }, false, []);
   const ecdh = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: ua }, keys.privateKey, 256));
@@ -303,7 +298,8 @@ async function vapidAuthorization(endpoint: string, key: VapidKey, contact: stri
 }
 
 /** The request one push is: to an allowlisted endpoint only, never following a redirect. Throws for any other endpoint. */
-async function pushRequest(device: PushDevice, plaintext: Uint8Array, key: VapidKey, contact: string, now = Date.now()): Promise<Request> {
+async function pushRequest(device: PushDevice, plaintext: Uint8Array, key: VapidKey, contact: string): Promise<Request> {
+  const now = Date.now();
   const endpoint = pushEndpoint(device.endpoint);
   if (!endpoint) throw new Error("not a push service");
   return new Request(endpoint, {

@@ -1,7 +1,7 @@
 // One design = one Alto live file. A local file's document is one JSON record in this origin's IndexedDB, keyed by the
 // live file's id; every file of the app shares the origin, so the id keeps them apart (as Markdown's store does). A
 // cloud file's document is its LiveWorker's (shared-file.tsx), and only its viewport is kept here, beside it.
-import { alto, CloudError, type LiveFile } from "@alto-os/sdk";
+import { alto } from "@alto-os/sdk";
 import { deviceDb } from "alto-ui/device-db";
 import { Leaving } from "alto-ui/leaving";
 
@@ -114,18 +114,3 @@ alto.onLiveFileRemoved(async (ids) => {
     await tx("readwrite", (s) => s.delete(IDBKeyRange.bound(`${id}:`, `${id}:\uffff`))).catch(() => {});
   }
 });
-
-/**
- * This frame's file: its live file id in Alto ("dev" outside Alto, in vite dev), and for a cloud file its
- * LiveWorker, which holds the design instead of this origin's IndexedDB.
- */
-export async function currentFile(): Promise<{ id: string; actor?: string; local?: true }> {
-  const of = (file: LiveFile | undefined) => ({ id: file?.id ?? "primary", ...(file?.actor && { actor: file.actor }), ...(file?.kind === "local" && { local: true as const }) });
-  try {
-    return of(await alto.liveFile());
-  } catch (e) {
-    if (e instanceof CloudError && e.code === "no-shell") return { id: "dev" };
-    // A lookup that failed inside Alto is asked again; another failure shows, never another file's design.
-    return of(await alto.liveFile());
-  }
-}

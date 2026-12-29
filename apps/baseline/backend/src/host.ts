@@ -34,8 +34,8 @@ export type Commands = {
   /** `once`: the page's id for this note, the same when it is sent again (alto-ui/once). `agent`: an agent adds it for the person: the page's own assistant, or one with the tools below. */
   add(text: string, once?: string | null, picture?: string | null, agent?: boolean): { id: number };
   /** `from`: the words this change began with. What somebody else changed in the note since then stays. */
-  /** `below`: the first words of whoever wrote them, with somebody else's above them by now (alto-ui/shared-draft). */
-  change(id: number, text: string, from?: string): { id: number; below?: true };
+  /** `below`: the first words of whoever wrote them, with somebody else's above them by now (alto-ui/shared-draft). `was`, `now`: what the note said right before this change and says right after it, somebody else's words in both. */
+  change(id: number, text: string, from?: string): { id: number; was: string; now: string; below?: true };
   /** Puts a picture on a note, a data: address or a wallpaper's name (alto-ui/kit/bg-colors), or with null takes it off. */
   picture(id: number, data: string | null, saw?: Partial<Saw>): { id: number; picture?: number | null };
   /** The picture on a note. */
@@ -179,9 +179,10 @@ const BaselineHost = resource((file: BaselineFile) => {
       if (!note) throw new StatewireReject("This note was removed.", { code: "not-found" });
       const both = typeof from === "string" ? lay(from, words(sent, !!note.picture), note.text) : { text: sent, below: undefined };
       const text = words(both.text, !!note.picture);
+      const was = note.text;
       file.notes.change(id, text);
       note.text = text;
-      return { id, ...(both.below && { below: true }) };
+      return { id, was, now: text, ...(both.below && { below: true }) };
     },
     picture(id: number, data: string | null, saw?: Partial<Saw>) {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors change notes.", { code: "forbidden" });
@@ -257,7 +258,8 @@ const BaselineHost = resource((file: BaselineFile) => {
           const done = commands.as(caller).change(id, text);
           // Before anything is waited for: another call may change it.
           const now = state.notes.find((n) => n.id === id);
-          return { ...(await done), ...(read && now && { rev: revOf(now) }) };
+          const { below } = await done;
+          return { id, ...(below && { below }), ...(read && now && { rev: revOf(now) }) };
         },
       }),
       move: tool({

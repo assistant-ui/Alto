@@ -90,15 +90,14 @@ Config: ~/.config/alto (ALTO_CONFIG_DIR). The first command copies a Board CLI's
 
 /** The entries of HELP that name `command` (its first line, `alto <command>` or `| <command>`, and the lines under it); all of it when none does. */
 export function helpFor(command: string): string {
-  const entries: string[][] = [];
-  for (const line of HELP.split("\n")) {
-    if (/^ {2}alto /.test(line)) entries.push([line]);
-    else if (/^ {10,}\S/.test(line) && entries.length) entries.at(-1)!.push(line);
-    else entries.push([]);
-  }
   const named = new RegExp(`(?:^ {2}alto |\\| )${command.replace(/[^\w-]/g, "")}(?:\\s|$)`);
-  const found = entries.filter((e) => e.length && named.test(e[0]!));
-  return found.length ? found.map((e) => e.join("\n")).join("\n") : HELP;
+  const lines: string[] = [];
+  let take = false;
+  for (const line of HELP.split("\n")) {
+    take = line.startsWith("  alto ") ? named.test(line) : take && /^ {10,}\S/.test(line);
+    if (take) lines.push(line);
+  }
+  return lines.join("\n") || HELP;
 }
 
 /**

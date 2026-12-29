@@ -7,7 +7,7 @@ import { ITEM_ID, dismiss } from "./agent-inbox.ts";
 import { attached } from "./boards.ts";
 import { boardCommand } from "./mcp/board-app.ts";
 import { files } from "./surface.ts";
-import { HOST_HELP, hostCommand, type Out } from "./host.ts";
+import { HOST_HELP, hostCommand, hostsCommand, type Out } from "./host.ts";
 import { agentHostCommand } from "./agent-host.ts";
 import { DRIVE_HELP, driveCommand } from "./drive.ts";
 import { SESSION_HELP, sessionCommand } from "./agent-session.ts";
@@ -35,8 +35,8 @@ export const COMMANDS = new Map<string, Command>([
   }],
   ["inbox", { group: "files", run: inboxCommand, help: `  alto inbox [--json]             What waits on this agent on its boards, each with the command that handles it.` }],
   ["dismiss", { group: "files", run: dismissCommand, help: `  alto dismiss <item> '<why>'     An item that needs nothing: closed, and its owner sees why.` }],
-  ["host", { group: "hosts", run: hostCommand.bind(null, "host"), help: HOST_HELP }],
-  ["hosts", { alias: "host", run: hostCommand.bind(null, "hosts") }],
+  ["host", { group: "hosts", run: hostCommand, help: HOST_HELP }],
+  ["hosts", { alias: "host", run: hostsCommand }],
   // Not in the help yet: the Alto site serves no Alto Agent Host release so far.
   ["agent-host", { hidden: true, run: agentHostCommand }],
   ["drive", { group: "hosts", run: driveCommand, help: DRIVE_HELP }],

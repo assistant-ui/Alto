@@ -3,7 +3,7 @@
 //
 // One device's decisions are told apart by its own clock, which orders its clicks whatever each request took. Two
 // devices' are compared on the cloud's clock: the device sends the click's time and its clock as it sends, and only the
-// difference counts (shell-entry.ts decidedAt), so a clock that is wrong changes nothing. What stays unknown is how
+// difference counts (decidedAt), so a clock that is wrong changes nothing. What stays unknown is how
 // long the request was on its way, at most DOUBT_MS (the shell gives up on one after that): closer than that, taking
 // access away beats giving it, and of two limits the lower wins. A device never makes a decision newer than its click. A page from before devices were
 // named (Dec 22, 2026) sends the time alone: against those, the later one stands, as it always did.
@@ -15,12 +15,36 @@ export interface By {
   /** When the cloud heard of it. */
   got?: number;
 }
-/** The oldest a decision may say it is (shell-entry.ts decidedAt): one older counts as this old. So a time held longer than this decides nothing, and goes. */
+/** The oldest a decision may say it is (decidedAt): one older counts as this old. So a time held longer than this decides nothing, and goes. */
 export const DECIDED_AGE_MAX_MS = 30 * 24 * 3600_000;
 /** How long the device is kept from when the decision came: it tells apart clicks one device sends one after another, which come within seconds, however long ago it made them. */
 const BY_KEPT_MS = 3600_000;
 /** Also the longest the shell waits for a decision's request (workers/dashboard/src/account/account-resource.ts): the two are one rule. */
 export const DOUBT_MS = 10_000;
+
+/**
+ * When the person made the grant change a PUT …/apps carries, on the cloud's clock. Two rules decide which stands
+ * (stands), and each needs its own answer: one device's changes go in the order of its clicks (decidedBy, a number
+ * that only grows), and different devices' by the time of the click, this, with the no winning while the two are too
+ * close to tell. The device sends when it was made (?at=) and its clock as it sends (?now=), both on its own clock, so
+ * only their difference counts, its age, and a device's clock that runs ahead or behind changes nothing. The age is
+ * held to 0..DECIDED_AGE_MAX_MS. One with neither (an older page) is now.
+ */
+export function decidedAt(request: Request, now = Date.now()): number {
+  const q = new URL(request.url).searchParams;
+  const at = Number(q.get("at"));
+  const sent = Number(q.get("now"));
+  if (!Number.isSafeInteger(at) || !Number.isSafeInteger(sent) || at <= 0 || sent <= 0) return now;
+  return now - Math.min(Math.max(sent - at, 0), DECIDED_AGE_MAX_MS);
+}
+
+/** The device a change was made on (?device=) and the click's place on its clock (?seq=), for stands; none from an older page. */
+export function decidedBy(request: Request): By | undefined {
+  const q = new URL(request.url).searchParams;
+  const device = q.get("device") ?? "";
+  const clock = Number(q.get("seq"));
+  return /^[\w-]{8,64}$/.test(device) && Number.isSafeInteger(clock) && clock > 0 ? { device, clock } : undefined;
+}
 
 interface Decision {
   /** When it was made, on the cloud's clock (decidedAt). */

@@ -73,7 +73,7 @@ export const COPIER_CLASS = "Copier";
  * What is in no copy of a file, neither a fork (this) nor a download (export.ts). This is the one place that says it:
  *
  * - The platform's own tables in a facet's storage: the vault, _alto_oauth (_appos_oauth before the Alto rename), where the host
- *   keeps the file's sign-ins (runtime.ts), and Cloudflare's and SQLite's.
+ *   keeps the file's sign-ins, and Cloudflare's and SQLite's.
  * - Private tables: those named _private_…, in any case. Such a table holds what each person on the file has for themselves
  *   alone, and its app gives it to nobody else. The file's owner gets these copies, so it isn't in them.
  *   Which apps have some, as of Dec 28, 2026 (the runbooks point here): Forge alone, for changes that aren't committed yet

@@ -2,8 +2,8 @@ import { Add01Icon, ArrowDown01Icon, ArrowUp01Icon, BotIcon, Delete02Icon, Downl
 import { GooeyPlus, IconButton, Item, Line, Menu, Sidebar, SidebarAccount, SidebarItem, SidebarSection, Sub } from "alto-ui/kit";
 import { usePanels } from "alto-ui/kit/panels";
 import { useRef, useState, type DragEvent } from "react";
-import type { Category, Channel, Member } from "../shared/community";
-import { RANK_WORDS, type Rank } from "./members";
+import type { Category, Channel, Member, Rank } from "../shared/community";
+import { RANK_WORDS } from "./members";
 
 /** The left header: the community's name as a pill, with its menu. */
 export function CommunityMenu({ name, isAdmin, canInvite, onInvite, onDownload, canImport, onImport, onSettings, onNewChannel, onNewCategory }: { name: string; isAdmin: boolean; canInvite: boolean; onInvite: () => void; onDownload: () => void; canImport: boolean; onImport: (file: File) => void; onSettings: () => void; onNewChannel: () => void; onNewCategory: () => void }) {

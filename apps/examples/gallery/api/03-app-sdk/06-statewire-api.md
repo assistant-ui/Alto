@@ -42,6 +42,8 @@ Expose only state that every connected reader may see. For an MCP tool that call
 | --- | --- |
 | `store` | Pass to `useMcpServer` as `eventStore`. |
 | `attach(emitters)` | Connect event names to the emitters returned by `useMcpEvent`. Return the detach function from the resource’s effect. |
-| `emit(name, data, by?)` | Publish after a successful change. Pass the caller as `by` so the originating MCP session can skip its own event. |
+| `emit(name, data, by?, next?)` | Publish after a successful change. Pass the caller as `by` so the originating MCP session can skip its own event. Experimental: pass the tool that reads what changed as `next`, such as `{ tool: "show", args: { key: "AUI-7" } }`. |
+
+An agent on one of a person’s hosts never gets an event’s data unasked, since anyone who can edit the file may have written it. It hears one line with the file’s name, the event’s name and an ID, together with the command for `next`. Pick a tool that only reads and has `readOnlyHint: true`. Name it with one of these words alone: `inbox`, `waiting`, `show`, `thread`, `read`, `get`, `list` or `status`. A longer name, such as `guests.list`, may get no command. Name its arguments `task`, `key`, `issue`, `thread`, `page` or `id`, and pass only numbers, UUIDs or keys such as `AUI-7`. Otherwise the agent gets the event without a command. When the name or an argument breaks these rules, `emit` warns in the log.
 
 The adapter keeps up to 1,000 occurrences per event name. Use the cursor returned by `wait_for_events` to resume. If older changes have expired, fetch the current state. Keep your durable history in the application’s own data. [Test event delivery](#/mcp/let-an-agent-wait-for-a-change).

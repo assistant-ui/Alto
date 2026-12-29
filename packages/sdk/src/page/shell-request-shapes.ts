@@ -9,7 +9,8 @@ import type { Hello } from "./hello.ts";
 
 type PageFile = { file?: string };
 type Target = { to?: string };
-type Shape = { data: object; reply: object };
+/** `id` and `type` are the message's own (shell-ask.ts ask): with either in its data, a request doesn't compile. */
+type Shape = { data: object & { id?: never; type?: never }; reply: object };
 /** An app's own code sends it, with shapes the shell alone knows. */
 type Untyped = { untyped: true };
 type ForEveryName<T extends Record<ShellRequestName, Shape | { ops: Record<string, Shape> } | Untyped>> = T;
@@ -51,10 +52,10 @@ export type ShellRequestShapes = ForEveryName<{
       restore: { data: { key: string }; reply: Record<string, never> };
       new: { data: { host: string; folder: string }; reply: Record<string, never> };
       empty: { data: { files?: { key: string; deleted: number }[] }; reply: Record<string, never> };
-      home: { data: { key: string } | { host: string; id: string }; reply: { added: boolean } };
+      home: { data: { key: string } | { host: string; folder: string }; reply: { added: boolean } };
       mkdir: { data: { host: string; name: string; parent: string; color?: string; icon?: string }; reply: { folder: IndexedFolder } };
-      folder: { data: { host: string; id: string; name?: string; parent?: string; color?: string; icon?: string }; reply: { folder: IndexedFolder } };
-      rmdir: { data: { host: string; id: string }; reply: Record<string, never> };
+      folder: { data: { host: string; folder: string; name?: string; parent?: string; color?: string; icon?: string }; reply: { folder: IndexedFolder } };
+      rmdir: { data: { host: string; folder: string }; reply: Record<string, never> };
     };
   };
   "alto:set-title": { data: { title: string }; reply: Record<string, never> };

@@ -1,5 +1,5 @@
 // @alto-os/shell: embed Alto apps in a website. The page is the app's shell:
-// it provides services (AI today) and sets default permissions; the app runs
+// it provides services (AI, and data and actions of its own) and sets default permissions; the app runs
 // unchanged, in Alto's sandbox, on its own origin.
 //
 //   embedApp(iframe, { src: "/apps/assistant.wbn", services: { ai: aiGateway({ url: "/api/ai" }) }, permissions: { ai: "granted" } });
@@ -33,6 +33,8 @@ export { AiError, type AiErrorCode, type AiErrorData } from "../../protocol/src/
 export type { ColorScheme, ColorSchemePreference } from "./color-scheme.ts";
 // Experimental: the person's Alto host's DBAT broker on this page, for apps' own tokens (embedApp's unstable_dbat).
 export { unstable_dbatBroker, type DbatBroker, type DbatBrokerOptions } from "./dbat.ts";
+// Experimental: the site's own data and actions, for the app it embeds (services.unstable_tools).
+export { tool as unstable_tool, ToolError as unstable_ToolError } from "./tools.ts";
 // Where an app runs for a page: its origin in the sandbox.
 export { copyOrigin } from "./copies.ts";
 // The rule every parent follows for an app whose DID may have dropped its keys (Alto, embeds, other shells such as nomOS).

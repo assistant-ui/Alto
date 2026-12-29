@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/remote.ts at e3dd686f7fe2d533ea3e682ee0230b54e091ab0d: change it there, then pnpm -C packages/cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/remote.ts at 5e205fcfc914e44528c2152ccb21d0399c287ca5: change it there, then pnpm -C packages/cli sync:board.
 /**
  * A command this CLI doesn't have, run by the board it is for (AUI-437): the board's own commands
  * (apps/board/src/actor/cli.ts) through `POST <board url>/cli { command, args, cwd }`, with this CLI's sign-in for that
@@ -16,6 +16,7 @@
  * the board keys the writes it makes: sent again while its outcome is unknown (BoardClient.cli, runOnBoard), it writes
  * nothing twice. Nothing resumes: an answer that still ends before its exit code exits 75 (EX_TEMPFAIL).
  */
+import { clip } from "./text.ts";
 import { Refused, type BoardClient } from "./client.ts";
 
 type Out = { out: (text: string) => void; err: (text: string) => void };
@@ -33,6 +34,8 @@ const CONTROLS = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
 
 /** Text from the board as it may be printed: no escape sequences, no control characters but tab and newline. */
 export const printable = (text: string): string => text.replace(ESCAPES, "").replace(CONTROLS, "");
+/** What a refusal or an error says, on one line, so that it reads as one thing said. Long enough for the board's longest. */
+export const saidLine = (text: string, max = 600): string => printable(clip(text, max));
 
 /** What a board's answer may ask of this machine: a task it filed, into your session (`id`: the one named). */
 export type Effects = { attach?: (key: string, session?: string) => Promise<void> };

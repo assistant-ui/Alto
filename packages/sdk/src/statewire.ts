@@ -153,7 +153,29 @@ const CLIENT_IDLE_MS = 7 * DAY_MS;
 const KEPT = 1000;
 
 /** useMcpEvent's emit, whatever its payload's type. */
-type Emit = (data: never, options?: { by: StatewireHost.Caller }) => void;
+type Emit = (data: never, options?: { by?: StatewireHost.Caller; meta?: Record<string, unknown> }) => void;
+
+/** The tool of the file's that reads what an event is about (FileEvents.emit). Experimental: it may change or go at any time. */
+export interface unstable_NextTool {
+  /** Its name: a tool that only reads, and says so (`readOnlyHint`). */
+  tool: string;
+  /** Its arguments: ids only. */
+  args?: Record<string, string | number>;
+}
+
+/** What a host makes a command of (harness-launcher's lookCommand, which also takes some longer names): the tool's name, its arguments' names and their values. */
+const NEXT_TOOLS = new Set(["inbox", "waiting", "show", "thread", "read", "get", "list", "status"]);
+const NEXT_ARGS = new Set(["task", "key", "issue", "thread", "page", "id"]);
+const NEXT_ID = /^(?:[A-Z]{1,10}-\d{1,8}|\d{1,12}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/;
+/** Why an agent on a host may get no command for `next`; undefined: it gets one, if the tool only reads. Never an argument's value: it is the app's data. */
+function noCommand({ tool, args = {} }: unstable_NextTool): string | undefined {
+  if (typeof args !== "object" || args === null) return "its args are no object";
+  if (!NEXT_TOOLS.has(tool)) return `name the tool with one of these words alone: ${[...NEXT_TOOLS].join(", ")}`;
+  const name = Object.keys(args).find((k) => !NEXT_ARGS.has(k));
+  if (name !== undefined) return `its argument ${name} is none of ${[...NEXT_ARGS].join(", ")}`;
+  const bad = Object.keys(args).find((k) => !NEXT_ID.test(String(args[k])));
+  return bad === undefined ? undefined : `its argument ${bad} is no number, UUID or key such as AUI-7`;
+}
 
 /** The file's MCP events (fileEvents). */
 export interface FileEvents {
@@ -164,8 +186,14 @@ export interface FileEvents {
    * schedule. With the file's host up, its MCP server tells it (`by`: the caller whose MCP session skips it); before
    * the host is built (it is built on the file's first /sw or /mcp request, and a restart or an upgrade starts the file
    * without it), it goes straight into the file's SQLite, in order, and the server has it once it starts.
+   *
+   * `next` (experimental: it may change or go at any time): the tool that reads what it is about. An agent on a host isn't given the data, whose words may be anyone's:
+   * it hears the event's name, an id in it, and this tool as the command to run. For that, the tool's name is
+   * `inbox`, `waiting`, `show`, `thread`, `read`, `get`, `list` or `status` alone (a longer one, such as `guests.list`, may get
+   * no command), and its arguments are `task`, `key`, `issue`, `thread`, `page` or `id`,
+   * each a number, a UUID or a key such as `AUI-7`. One that breaks these rules is warned of in the log, once.
    */
-  emit(name: string, data: Record<string, unknown>, by?: StatewireHost.Caller): void;
+  emit(name: string, data: Record<string, unknown>, by?: StatewireHost.Caller, next?: unstable_NextTool): void;
   /** The host's emitters by event name (useMcpEvent's `emit`), from a useEffect in the host; returns the detach. */
   attach(emitters: Readonly<Record<string, Emit>>): () => void;
 }
@@ -177,7 +205,9 @@ export interface FileEvents {
  */
 export function fileEvents(sql: Sql): FileEvents {
   const all = (query: string, ...bindings: unknown[]) => sql.exec(query, ...bindings).toArray();
-  all("CREATE TABLE IF NOT EXISTS mcp_events (seq INTEGER PRIMARY KEY, name TEXT NOT NULL, timestamp TEXT NOT NULL, data TEXT NOT NULL, by TEXT)");
+  all("CREATE TABLE IF NOT EXISTS mcp_events (seq INTEGER PRIMARY KEY, name TEXT NOT NULL, timestamp TEXT NOT NULL, data TEXT NOT NULL, by TEXT, meta TEXT)");
+  // A file from before events kept their _meta.
+  if (!all("SELECT 1 FROM pragma_table_info('mcp_events') WHERE name = 'meta'").length) all("ALTER TABLE mcp_events ADD COLUMN meta TEXT");
   all("CREATE TABLE IF NOT EXISTS mcp_events_kept (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
   all("INSERT OR IGNORE INTO mcp_events_kept (key, value) VALUES ('epoch', ?)", crypto.randomUUID());
   const epoch = String(all("SELECT value FROM mcp_events_kept WHERE key = 'epoch'")[0]!.value);
@@ -189,11 +219,22 @@ export function fileEvents(sql: Sql): FileEvents {
   let started = false;
   let emitters: Readonly<Record<string, Emit>> | undefined;
   /** What was raised after the server started and before the host attached its emitters (one effect's wait). */
-  const waiting: [string, Record<string, unknown>, StatewireHost.Caller | undefined][] = [];
-  const tell = (name: string, data: Record<string, unknown>, by: StatewireHost.Caller | undefined) => {
-    const emit = emitters![name] as ((data: Record<string, unknown>, options?: { by: StatewireHost.Caller }) => void) | undefined;
+  const waiting: [string, Record<string, unknown>, StatewireHost.Caller | undefined, unstable_NextTool | undefined][] = [];
+  /** The warnings logged since this file started, each once. */
+  const warned = new Set<string>();
+  const check = (name: string, next: unstable_NextTool | undefined) => {
+    const why = next && noCommand(next);
+    const line = why && `@alto-os/sdk/statewire: event ${name} names the tool ${next.tool} as next, and an agent on a host may get no command for it: ${why}`;
+    if (!line || warned.has(line)) return;
+    warned.add(line);
+    console.warn(line);
+  };
+  const metaOf = (next: unstable_NextTool | undefined) => next && { "alto/next": { ...next } };
+  const tell = (name: string, data: Record<string, unknown>, by: StatewireHost.Caller | undefined, next: unstable_NextTool | undefined) => {
+    const emit = emitters![name] as ((data: Record<string, unknown>, options?: Parameters<Emit>[1]) => void) | undefined;
     if (!emit) throw new Error(`@alto-os/sdk/statewire: no MCP event ${name}`);
-    emit(data, by && { by });
+    const meta = metaOf(next);
+    emit(data, (by || meta) && { ...(by && { by }), ...(meta && { meta }) });
   };
   return {
     store: {
@@ -201,38 +242,40 @@ export function fileEvents(sql: Sql): FileEvents {
       load: () => {
         started = true;
         return {
-          events: all("SELECT seq, name, timestamp, data, by FROM mcp_events ORDER BY seq").map((r) => ({
+          events: all("SELECT seq, name, timestamp, data, by, meta FROM mcp_events ORDER BY seq").map((r) => ({
             seq: Number(r.seq),
             name: String(r.name),
             timestamp: String(r.timestamp),
             data: JSON.parse(String(r.data)) as Record<string, unknown>,
             // A row from statewire 0.32 names its caller as an object; statewire lets no session skip it.
             ...(r.by !== null && { by: JSON.parse(String(r.by)) as StatewireMcp.StoredEvent["by"] }),
+            ...(r.meta !== null && { meta: JSON.parse(String(r.meta)) as Record<string, unknown> }),
           })),
           pruned: Object.fromEntries(all("SELECT key, value FROM mcp_events_kept WHERE key LIKE 'pruned:%'").map((r) => [String(r.key).slice("pruned:".length), Number(r.value)])),
         };
       },
       save: (event) => {
-        all("INSERT INTO mcp_events (seq, name, timestamp, data, by) VALUES (?, ?, ?, ?, ?)", event.seq, event.name, event.timestamp, JSON.stringify(event.data), event.by === undefined ? null : JSON.stringify(event.by));
+        all("INSERT INTO mcp_events (seq, name, timestamp, data, by, meta) VALUES (?, ?, ?, ?, ?, ?)", event.seq, event.name, event.timestamp, JSON.stringify(event.data), event.by === undefined ? null : JSON.stringify(event.by), event.meta === undefined ? null : JSON.stringify(event.meta));
       },
       prune,
     },
-    emit(name, data, by) {
-      if (emitters) return tell(name, data, by);
-      if (started) return void waiting.push([name, data, by]);
+    emit(name, data, by, next) {
+      check(name, next);
+      if (emitters) return tell(name, data, by, next);
+      if (started) return void waiting.push([name, data, by, next]);
       // The next seq after every one kept or pruned, as statewire numbers them when it starts.
       const [row] = all("SELECT max(coalesce((SELECT max(seq) FROM mcp_events), 0), coalesce((SELECT max(CAST(value AS INTEGER)) FROM mcp_events_kept WHERE key LIKE 'pruned:%'), 0)) AS seq");
       const seq = Number(row!.seq) + 1;
-      all("INSERT INTO mcp_events (seq, name, timestamp, data) VALUES (?, ?, ?, ?)", seq, name, new Date().toISOString(), JSON.stringify(data));
+      all("INSERT INTO mcp_events (seq, name, timestamp, data, meta) VALUES (?, ?, ?, ?, ?)", seq, name, new Date().toISOString(), JSON.stringify(data), next ? JSON.stringify(metaOf(next)) : null);
       const [old] = all("SELECT seq FROM mcp_events WHERE name = ? ORDER BY seq DESC LIMIT 1 OFFSET ?", name, KEPT);
       if (old) prune(name, Number(old.seq));
     },
     attach(next) {
       emitters = next;
       // Each queued event goes out; one whose tell() throws fails alone (later events go straight out, so none waits).
-      for (const [name, data, by] of waiting.splice(0)) {
+      for (const [name, data, by, next] of waiting.splice(0)) {
         try {
-          tell(name, data, by);
+          tell(name, data, by, next);
         } catch (e) {
           console.error(`statewire: the queued event ${name} failed to send`, e instanceof Error ? e.message : String(e));
         }

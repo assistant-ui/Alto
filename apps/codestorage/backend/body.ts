@@ -81,7 +81,7 @@ export interface Deadline {
 export const perSecond = (rate: number) => (rate >= 1024 * 1024 ? `${+(rate / (1024 * 1024)).toFixed(1)} MB/s` : `${+(rate / 1024).toFixed(1)} KB/s`);
 
 /** Past `at` bytes (gunzipped), a body is read on only if `take()` says it has a place for it. */
-export interface Past {
+interface Past {
   at: number;
   take(): boolean;
 }

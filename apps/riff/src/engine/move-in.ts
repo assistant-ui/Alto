@@ -1,19 +1,8 @@
-import { alto, CloudError, type LiveFile, type LiveWorker } from "@alto-os/sdk";
+import { alto, type LiveWorker } from "@alto-os/sdk";
+import { currentFile } from "../../../shared/open-file.ts";
 import { diff, toItems } from "../../shared/file-state";
 import type { Segment } from "../../shared/protocol";
 import { deviceKept, fileKept, finished, type Heard, heardId, type Kept, type RecordingRecord, tx } from "./kept.ts";
-
-/** This frame's file in Alto, or "dev" when Riff runs on its own (pnpm dev). */
-async function currentFile(): Promise<Pick<LiveFile, "id"> & Partial<Pick<LiveFile, "kind" | "actor">>> {
-  const of = (file: LiveFile | undefined) => ({ id: file?.id ?? "primary", ...(file && { kind: file.kind }), ...(file?.actor && { actor: file.actor }) });
-  try {
-    return of(await alto.liveFile());
-  } catch (e) {
-    if (e instanceof CloudError && e.code === "no-shell") return { id: "dev" };
-    // A lookup that failed inside Alto is asked again; another failure shows, never another file's recording.
-    return of(await alto.liveFile());
-  }
-}
 
 /**
  * This frame's file: its live file id, and where its recording is kept. Alto moves a file on this device to the

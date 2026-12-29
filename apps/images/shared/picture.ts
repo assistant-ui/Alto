@@ -16,8 +16,9 @@ export type Cut = { reach: number; inside: boolean };
 /** What was done to the whole picture. It is mirrored (`flip`) before it is turned, by quarters to the right. `size`: as it shows, null for as large as what is left of the original. `behind`: a color under it, #rrggbb. */
 export type Look = { crop: Rect | null; turn: 0 | 1 | 2 | 3; flip: boolean; size: Size | null; color: Color; cut: Cut | null; behind: string | null };
 
+export const STROKES = ["fill", "erase", "restore"] as const;
 /** `fill`: what is under it goes and what is around it closes over. `erase`: it is see-through there. `restore`: the original is back there. */
-export type Stroke = { id: string; kind: "fill" | "erase" | "restore"; size: number; points: Points };
+export type Stroke = { id: string; kind: (typeof STROKES)[number]; size: number; points: Points };
 
 export const MARKS = ["pen", "marker", "arrow", "line", "rect", "ellipse", "text"] as const;
 /** Something drawn on the picture. `size`: how thick its line is, or how high its letters are. Words stand around their one point, upright however the picture is turned. */

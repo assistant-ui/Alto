@@ -1,14 +1,21 @@
-import { isPlatformHeader, isProxyHeader } from "../../../packages/protocol/src/cloud-headers";
+import { ROLE_HEADER, isPlatformHeader, isProxyHeader } from "../../../packages/protocol/src/cloud-headers";
 import type { InstanceTarget } from "../routing";
-import type { Role } from "../../../packages/protocol/src/live-workers";
-import { readJson } from "../platform/bodies";
+import { parseLiveWorkerId, type Role } from "../../../packages/protocol/src/live-workers";
+import { readJson, readRequestCapped } from "../platform/bodies";
 import type { RoleName } from "../../../packages/app-bundle/src/app-roles";
 import { fail } from "../answers";
+import { AGENT_REFUSED } from "../names";
 import { LIMITS } from "../platform/config";
 import type { Profile } from "../files/sharing/inbox";
 
 /** What every request without the platform's sign-in gets, unless it reaches a file its owner opened to the web. */
 export const signedOut = () => fail("signed-out", "Sign in to Alto to use this app's cloud.", 401);
+
+export function agentRefused(): Response {
+  const r = fail("bad-token", "This token's grant is revoked or gone.", 401);
+  r.headers.set(AGENT_REFUSED, "1");
+  return r;
+}
 
 /**
  * A JSON body, capped at LIMITS.requestBytes as it arrives (a chunked request declares no Content-Length for AppEntry to
@@ -24,6 +31,18 @@ export function zone(tz: unknown): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * A request's body as bytes for app code, capped at LIMITS.requestBytes (undefined above it, once the rest is read:
+ * readRequestCapped; null without a body). Never forward the stream itself: a Worker can't read its request once it has
+ * answered, so a body the app leaves unread (Statewire's 423 to a stale /frames lease) fails the runtime's pump after
+ * the response ("Can't read from request stream after response has been sent."). Read in full first, nothing is left
+ * to pump.
+ */
+export async function bodyBytes(request: Request): Promise<BodyInit | null | undefined> {
+  if (request.body === null) return null;
+  return await readRequestCapped(request, LIMITS.requestBytes);
 }
 
 /** What AppEntry tells the supervisor about a request it verified. */
@@ -86,12 +105,65 @@ export interface Call {
    */
   beside?: true;
   /**
-   * Another file of the same app calling this one's fetch() as the person whose request it serves (app-runner.ts
-   * fromRefused): `file`, the calling file's LiveWorker id; `chain`, the files the request passed through before it,
+   * Another file of the same app calling this one's fetch() as the person whose request it serves
+   * (fromRefused): `file`, the calling file's LiveWorker id; `chain`, the files the request passed through before it,
    * first first; `depth`, how many such calls deep this one is (1 for a call made while serving the person's own
    * request). Only the cloud's runners make one, never a client. The file sees env.alto.caller().via "file" and .from.
    */
   from?: { file: string; chain: string[]; depth: number };
+}
+
+/** The longest a request's env.alto.connections ticket lives, even while the request still runs (AppRunner #callerTicket). */
+export const CALLER_TICKET_MS = 5 * 60_000;
+
+/** What a request runs as for env.alto's calls on the person's behalf (AppRunner #callerTicket). */
+export interface CallerTicket {
+  user: string;
+  role: Role;
+  exp: number;
+  /** The file whose call this request is (Call.from): its own calls to other files go one deeper. */
+  from?: Call["from"];
+  /** An agent made it (isAgentCall): its grant on this file, or an agent session's relay, reaches no other file. */
+  agent?: true;
+  /** Its env.alto.files.fetch calls: how many it made, how many run now, and who waits for one to end. */
+  calls: number;
+  running: number;
+  waiting: (() => void)[];
+}
+
+/** One request's env.alto.files.fetch calls: in all, at once (the rest wait), and how long each waits for its answer. */
+export const FILE_CALLS = 64;
+export const FILE_CALLS_AT_ONCE = 6;
+export const FILE_CALL_MS = 30_000;
+
+/** Whether a path inside a file is under its MCP server's segment, /mcp, in any case or percent-encoding. */
+export function isMcpPath(path: string): boolean {
+  const first = path.split("/")[1] ?? "";
+  try {
+    return decodeURIComponent(first).toLowerCase() === "mcp";
+  } catch {
+    return false;
+  }
+}
+
+/** The most calls deep one file's call to another of its app goes (Call.from). */
+const FILE_CALL_DEPTH = 3;
+
+/**
+ * Why a call from another file of the app (Call.from) is refused, or undefined: it reaches this file's fetch() alone,
+ * never the platform's calls, its MCP server or a WebSocket, and goes at most FILE_CALL_DEPTH calls deep without
+ * coming back to a file it already passed through (`self`, this file's LiveWorker id).
+ */
+export function fromRefused(from: NonNullable<Call["from"]>, self: string, target: InstanceTarget, request: Request): Response | undefined {
+  const { file, chain, depth } = from;
+  if (!parseLiveWorkerId(file) || !Array.isArray(chain) || !Number.isInteger(depth) || depth < 1 || chain.length !== depth - 1 || !chain.every((f) => parseLiveWorkerId(f))) {
+    return fail("bad-call", "Malformed call from a file.", 400);
+  }
+  if (target.call !== undefined || isMcpPath(target.path) || request.headers.get("upgrade")?.toLowerCase() === "websocket") {
+    return fail("file-fetch-only", "A file's call to another file reaches only its fetch(), without a WebSocket.", 403);
+  }
+  if (depth > FILE_CALL_DEPTH) return fail("file-depth", `A file's calls to other files go at most ${FILE_CALL_DEPTH} deep.`, 409);
+  if (file === self || chain.includes(self)) return fail("file-loop", "This call came back to a file it already passed through.", 409);
 }
 
 /**
@@ -122,6 +194,35 @@ export function appHeaders(from: Headers, keep: { authorization?: boolean } = {}
     headers.set(k, v);
   }
   return headers;
+}
+
+/** The answer to a write over the storage quota (sealCtx) that the app didn't catch: the platform's code. Undefined for another error. */
+export function storageFull(e: unknown): Response | undefined {
+  const message = e instanceof Error ? e.message : String(e);
+  if (message.startsWith("guest-fast: ")) return fail("guest-fast", message.slice("guest-fast: ".length), 429);
+  return message.startsWith("storage-full: ") ? fail("storage-full", message.slice("storage-full: ".length), 507) : undefined;
+}
+
+/**
+ * The app's own answer as it leaves its facet: no x-alto-* header of its own. Those are the platform's to set (the
+ * role, an agent's refusal, a reset the edge retries, the AI prompt), and the runner sets its own after this. A
+ * WebSocket's 101 keeps its socket.
+ */
+export function appAnswer(res: Response): Response {
+  if (![...res.headers.keys()].some((k) => isPlatformHeader(k))) return res;
+  if (res.status !== 101) return withoutPlatformHeaders(res);
+  const headers = new Headers(res.headers);
+  for (const k of [...headers.keys()]) if (isPlatformHeader(k)) headers.delete(k);
+  return new Response(null, { status: 101, headers, webSocket: res.webSocket });
+}
+
+/** `res` with ROLE_HEADER saying `role`, never what the app set. A WebSocket's 101 passes as it is: a page can't read it. */
+export function withRole(res: Response, role: Role | null): Response {
+  if (res.status === 101) return res;
+  const out = new Response(res.body, res);
+  out.headers.delete(ROLE_HEADER);
+  if (role) out.headers.set(ROLE_HEADER, role);
+  return out;
 }
 
 /**

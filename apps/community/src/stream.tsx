@@ -6,7 +6,7 @@ import { type LiveWorker } from "@alto-os/sdk";
 import { Fold, ShimmerText } from "alto-ui/kit";
 import { useFoot } from "alto-ui/use-foot";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { type Agent, type Member, type Message, type State, type Thread } from "../shared/community";
+import { happened, type Agent, type Member, type Message, type State, type Thread } from "../shared/community";
 import { answering } from "./agents";
 import { Composer, type Pending, type Place } from "./composer";
 import { MessageFiles, type Upload } from "./files";
@@ -22,9 +22,6 @@ let revealed = false;
 
 /** Messages by one author within this long of the one before show under one name. */
 const RUN_MS = 5 * 60_000;
-
-/** What a system line says happened. */
-const HAPPENED: Record<string, string> = { joined: "joined", left: "left", removed: "was removed", imported: "brought this community in from a copy" };
 
 export function StreamView({ place, start, documents, send, touched, read, me, members, agents, working, canWrite, canPost, cannotPost, isAdmin, pinned, goTo, firstRun, pending, threads, unreadThread, worker, problem, returned, mentionable, uploads, dropping, onAttach, onRetryUpload, onRemoveUpload, onSend, onRetry, onEdit, onLost, onDelete, onCopy, onReact, onPin, onThread, onSeen, onArrived, onInvite }: {
   place: Place;
@@ -336,7 +333,7 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
                   )}
                   {m.authorKind === "system" ? (
                     <li data-n={m.n} data-id={m.id} className="system-line">
-                      <span>{`${nameOf(m.author)} ${HAPPENED[m.text] ?? m.text}.`}</span>
+                      <span>{`${nameOf(m.author)} ${happened(m.text)}.`}</span>
                       <time>{when(m.at)}</time>
                     </li>
                   ) : (

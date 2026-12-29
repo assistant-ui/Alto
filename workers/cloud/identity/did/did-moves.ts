@@ -49,7 +49,7 @@ import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { canMoveFrom, canMoveTo, checkMove, movedFromDidDocument, movedToFromDidDocument, parseDid, readDidDocument, verifyMoveOp, type MoveOp } from "../../../../packages/app-bundle/src/swbn/identity";
 import { setAside } from "./did-alias";
 import { MOVE_HOLD_MS } from "./move-times";
-import { countedFrom, firstPartyMove, type KnownHead, type LoggedEntry } from "../recovery/recovery-log";
+import { countedFrom, firstPartyMove, type KnownHead } from "../recovery/recovery-log";
 import { didFetcher } from "./documents";
 import { log } from "../../platform/log";
 import type { Env } from "../../platform/config";
@@ -74,7 +74,8 @@ const RETRY_MS = 60 * 1000;
 /** A pending move whose documents haven't been read for this long is reported at each failed read. */
 const UNREAD_ALERT_MS = 6 * 60 * 60 * 1000;
 
-export type MoveState = "pending" | "committed" | "cancelled";
+type EndState = "committed" | "cancelled";
+export type MoveState = "pending" | EndState;
 
 /** One app's move, as the host knows it. */
 export interface DidMove {
@@ -223,7 +224,7 @@ export class DidMoves extends DurableObject<Env> {
   }
 
   /** Writes that `move`, as it is here now, ended: call it in the same turn as the write that ends it. */
-  #end(move: DidMove, state: "committed" | "cancelled", at: number): void {
+  #end(move: DidMove, state: EndState, at: number): void {
     if (!firstPartyMove(move.from, move.to)) return;
     this.ctx.storage.sql.exec(`INSERT INTO ended (from_did, to_did, state, at, seen) VALUES (?, ?, ?, ?, ?)`, move.from, move.to, state, at, this.#seen(move.from));
   }
@@ -237,7 +238,7 @@ export class DidMoves extends DurableObject<Env> {
   async #tell(): Promise<void> {
     for (const e of this.#untold()) {
       try {
-        await this.ctx.exports.RecoveryLog.getByName("log").note(String(e.state), String(e.from_did), String(e.to_did), Number(e.at), Number(e.seen));
+        await this.ctx.exports.RecoveryLog.getByName("log").note(String(e.state) as EndState, String(e.from_did), String(e.to_did), Number(e.at), Number(e.seen));
       } catch (error) {
         return log("recovery-log-failed", { from: String(e.from_did), message: `the log wasn't told: ${error instanceof Error ? error.message.slice(0, 200) : String(error)}` });
       }
@@ -257,7 +258,7 @@ export class DidMoves extends DurableObject<Env> {
     try {
       const kv = this.ctx.storage.kv;
       const known = kv.get<KnownHead>("log-head");
-      const got: LoggedEntry = await this.ctx.exports.RecoveryLog.getByName("log").pending(from, to, seen, known?.size ?? 0);
+      const got = await this.ctx.exports.RecoveryLog.getByName("log").pending(from, to, seen, known?.size ?? 0);
       const { time, head } = await countedFrom(from, to, seen, got, known);
       if (head.size > (kv.get<KnownHead>("log-head")?.size ?? -1)) kv.put("log-head", head);
       return time;
@@ -389,7 +390,7 @@ export class DidMoves extends DurableObject<Env> {
   /** Reports the files made under `to` while `from` still had the app (the top of this file). Counting them never fails a check. */
   async #leftBehind(from: string, to: string, commit: boolean): Promise<void> {
     try {
-      const files: number = await setAside(this.ctx.exports, to).fileCount();
+      const files = await setAside(this.ctx.exports, to).fileCount();
       if (files) log("did-move-files-failed", { from, to, files, message: `${files} cloud file(s) made under ${to} before ${from}'s move ${commit ? "committed are out of reach now" : "commits will be out of reach then"}` });
     } catch (e) {
       log("did-move-files-unknown", { to, message: e instanceof Error ? e.message.slice(0, 200) : String(e) });

@@ -11,6 +11,7 @@
 // Statewire frames go through, for reading alone: one with a command in it ends the connection (readOnly). Nothing is
 // signed by the person's browser but the connection itself, so a computer mustn't act on what comes this way either.
 // Nothing of it is kept here.
+import type { CloudExports } from "../../platform/rpc";
 import { json, fail } from "../../answers";
 import { log } from "../../platform/log";
 import { storageDid } from "../../identity/did/did-alias";
@@ -22,7 +23,7 @@ import type { HostAgent } from "../../../../packages/sdk/src/experimental-hosts"
 import { parseDid } from "../../../../packages/app-bundle/src/swbn/identity";
 
 /** Why `app` may not read this person's agents now; undefined: it may. */
-async function refused(exports: any, user: string, app: string): Promise<Response | undefined> {
+async function refused(exports: CloudExports, user: string, app: string): Promise<Response | undefined> {
   const holder = (await rolesOf(exports, user)).holders.assistant ?? OWN_ASSISTANT;
   const [asks, holds, own] = await Promise.all([app, holder, OWN_ASSISTANT].map((did) => storageDid(exports, did)));
   if (asks !== holds) return fail("not-assistant", "Only the app you chose as your assistant can read your agents.", 403);
@@ -35,7 +36,7 @@ async function refused(exports: any, user: string, app: string): Promise<Respons
 const CLIENT_ID = /^[A-Za-z0-9._~-]{1,256}$/;
 
 /** The two calls above; undefined for any other path. */
-export async function lineRoute(request: Request, path: string, user: string, deps: { exports: any; env: { ALTO_ASSISTANT_HOSTS?: string }; signedOut: () => Promise<boolean> }): Promise<Response | undefined> {
+export async function lineRoute(request: Request, path: string, user: string, deps: { exports: CloudExports; env: { ALTO_ASSISTANT_HOSTS?: string }; signedOut: () => Promise<boolean> }): Promise<Response | undefined> {
   const { exports, env, signedOut } = deps;
   const host = /^\/agents\/hosts\/([^/]+)\/assistant$/.exec(path)?.[1];
   if ((host === undefined && path !== "/agents/assistant") || request.method !== "GET") return undefined;
@@ -75,7 +76,7 @@ export async function lineRoute(request: Request, path: string, user: string, de
  * ("ended"), or to be asked for anew by whoever is still signed in, as they signed out somewhere ("again"). One that
  * couldn't be told ends by its age (agentbase.ts LINE_LIFE_MS).
  */
-export async function endLines(exports: any, env: { ALTO_ASSISTANT_HOSTS?: string }, user: string, why: "ended" | "again"): Promise<void> {
+export async function endLines(exports: CloudExports, env: { ALTO_ASSISTANT_HOSTS?: string }, user: string, why: "ended" | "again"): Promise<void> {
   if (!linesOn(env, user)) return;
   const failed = (e: unknown) => log("assistant-line-end-failed", { error: errorKind(e) });
   const ids = await twice<string[]>(() => exports.Workspace.getByName(user).agentbaseHosts()).catch((e: unknown) => (failed(e), []));

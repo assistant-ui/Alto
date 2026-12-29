@@ -1,0 +1,662 @@
+export const PLATFORM = String.raw`
+/**
+ * Where the platform's own methods find what they call on the runtime's objects (ctx, its storage, SQL, a cursor):
+ * each a getter or a function read from a prototype the first time a backend starts. Never a value read off an object:
+ * those are read off each object as it's used (read), so no object answers with another's storage. Every record has a
+ * null prototype and is read with hasOwn, so nothing an app puts on Object.prototype (a get, a value) is taken as one.
+ */
+let REAL = null;
+function method(o, name) {
+  for (let p = getPrototypeOf(o); p !== null; p = getPrototypeOf(p)) {
+    const d = getOwnPropertyDescriptor(p, name);
+    if (d) return hasOwn(d, "get") ? { __proto__: null, get: d.get } : { __proto__: null, value: d.value };
+  }
+  return { __proto__: null };
+}
+/** o's name as m (method) says: its own property if it has one (the runtime's own objects, which app code never holds), else the prototype's. */
+function read(m, o, name) {
+  if (hasOwn(o, name)) {
+    const d = getOwnPropertyDescriptor(o, name);
+    return hasOwn(d, "get") ? (typeof d.get === "function" ? apply(d.get, o, []) : undefined) : d.value;
+  }
+  if (hasOwn(m, "get")) return typeof m.get === "function" ? apply(m.get, o, []) : undefined;
+  return hasOwn(m, "value") ? m.value : undefined;
+}
+/** o's method name (as REAL[key] found it) called with args. */
+const call = (key, o, name, args) => apply(read(REAL[key], o, name), o, args);
+const starts = (s, p) => typeof s === "string" && apply(STARTS_WITH, s, [p]);
+const after = (s, p) => apply(SLICE, s, [p.length]);
+/** o's own k, never one app code put on a prototype. */
+const own = (o, k) => {
+  if (o === null || (typeof o !== "object" && typeof o !== "function") || !hasOwn(o, k)) return undefined;
+  const d = getOwnPropertyDescriptor(o, k);
+  return hasOwn(d, "value") ? d.value : undefined;
+};
+/** What an app answered, without the mark that says none of its code ran (UNATTACHED): that is the platform's alone to say, never another server's whose answer the app passes on. */
+const ran = (answer) => {
+  if (!ATTACH_FIRST) return answer;
+  if (answer instanceof Response) {
+    if (!answer.headers.has(UNATTACHED_HEADER)) return answer;
+    const headers = new Headers(answer.headers);
+    headers.delete(UNATTACHED_HEADER);
+    if (answer.status === 101) return new Response(null, { status: 101, headers, webSocket: answer.webSocket });
+    return new Response(answer.body, { status: answer.status, statusText: answer.statusText, headers });
+  }
+  if (own(answer, UNATTACHED) !== true) return answer;
+  const { [UNATTACHED]: _, ...rest } = answer;
+  return rest;
+};
+/** A copy of array a's strings with no prototype: JSON_STRINGIFY finds no toJSON on it. */
+const copy = (a) => {
+  const out = [];
+  if (IS_ARRAY(a)) for (let i = 0; i < a.length; i++) if (typeof own(a, i) === "string") push(out, own(a, i));
+  setPrototypeOf(out, null);
+  return out;
+};
+/** Header name of the platform's own Request, with Request's and Headers' getters as they were before app code ran. */
+const header = (request, name) => apply(HEADERS_GET, apply(REQUEST_HEADERS, request, []), [name]);
+/** Puts v at the end of the platform's own array a, past any setter app code put on Array.prototype's indexes. */
+const push = (a, v) => defineProperty(a, a.length, { __proto__: null, value: v, writable: true, enumerable: true, configurable: true });
+function realOf(ctx) {
+  if (REAL) return REAL;
+  const storageM = method(ctx, "storage");
+  const storage = read(storageM, ctx, "storage");
+  const sqlM = method(storage, "sql");
+  const sql = read(sqlM, storage, "sql");
+  const execM = method(sql, "exec");
+  REAL = {
+    __proto__: null,
+    storage: storageM,
+    sql: sqlM,
+    size: method(sql, "databaseSize"),
+    exec: execM,
+    one: method(apply(read(execM, sql, "exec"), sql, ["SELECT 1"]), "one"),
+    kv: method(storage, "kv"),
+    getWebSockets: method(ctx, "getWebSockets"),
+    getTags: method(ctx, "getTags"),
+    accept: method(ctx, "acceptWebSocket"),
+    abort: method(ctx, "abort"),
+  };
+  return REAL;
+}
+
+/** Closes ws, whose token has run out: its page or program connects again with a new one, which only a sign-in that still stands gets. */
+function expire(ws) {
+  try {
+    apply(WS_CLOSE, ws, [4401, "token expired"]);
+    socketEnded();
+  } catch {}
+}
+/** Tells the supervisor that the platform ended a socket here, before its page answers (#tellOpen). */
+let socketEnded = () => {};
+// A socket the app accepts itself ends with the token it was opened with, whenever it is accepted. It keeps the file in
+// memory while it is open, so a timer costs nothing until then, and goes once it has closed (as its own state says: the app
+// can dispatch a close event itself).
+onAccepted((ws, inAccept) => {
+  const until = own(inAccept(current), "until");
+  if (!until) return;
+  const timer = apply(SET_TIMEOUT, globalThis, [() => expire(ws), until - DATE_NOW()]);
+  apply(WS_LISTEN, ws, ["close", () => apply(WS_STATE, ws, []) !== 1 && apply(CLEAR_TIMEOUT, globalThis, [timer])]);
+});
+
+// A socket's person, as the platform tagged it at accept: who opened it, their roles, how (via), which agent, and until
+// when the token they opened it with is taken (epoch ms).
+// The platform's tags keep "appos." from before the Alto rename: hibernated sockets hold them.
+const CALLER_TAG = "appos.caller:";
+/** Why a facet ends itself: its calls are answered as cut off, and made again (runner-reset.ts FACET_RESTARTED). */
+const FACET_AGAIN = __FACET_AGAIN__;
+/** How often the supervisor hears that WebSocket messages keep changing the file (#wrote). */
+const TELL_CHANGED_MS = 30_000;
+/** The same in a guest's draft, whose limit depends on what their others hold. */
+const TELL_GUEST_MS = 5_000;
+const GUEST_BURST_ROWS = 250;
+const GUEST_BURST_MESSAGES = 2_000;
+const GUEST_SPARE_ROWS = __GUEST_SPARE_ROWS__;
+/** What the facet before this one had been billed as it ended itself in the middle of a command (state.undo). This isolate is one file's alone, and outlives its facets. */
+let overran;
+/** How long an attached facet runs its WebSockets' events before it asks its supervisor again whether it may (#whenAttached). */
+const ASK_MS = 60_000;
+/** How long a facet's prop room is good for once its host gave it: less than the 10 s a facet is idle before it hibernates. */
+const ROOM_MS = 8_000;
+
+/**
+ * The class the runtime makes a backend's object of. That object is the platform's: app code never holds it, so the
+ * supervisor's calls (__altoSize, __altoCloseUser, …) reach the platform's code with the platform's state, whatever
+ * app code does to its own object or prototypes. The app's class is made apart (#app), with a sealed ctx, and each of
+ * its handlers is called on it.
+ */
+function wrap(Base, name) {
+  if (typeof Base !== "function") {
+    throw new Error("The backend's main module does not export class " + name + ".");
+  }
+  reparent(Base);
+  const Platform = class extends DurableObject {
+    #ctx;
+    #state = { platform: null, info: null };
+    #app;
+    constructor(ctx, env) {
+      super(ctx, env);
+      this.#ctx = ctx;
+      realOf(ctx);
+      const state = this.#state;
+      state.env = env;
+      socketEnded = () => this.#tellOpen();
+      // What it was given is used up: its supervisor hears it at once.
+      state.short = () => {
+        const p = state.platform;
+        const now = DATE_NOW();
+        if (!p || typeof p.short !== "function" || now - (state.shortAt ?? 0) < 100) return;
+        state.shortAt = now;
+        p.short(state.billed ?? 0, state.nth).catch(() => {});
+      };
+      // In the middle of a command: all of it goes, and this facet with it. Nothing it says now would get out: the next
+      // facet tells the supervisor, as it is attached (__altoAttach).
+      state.undo = () => {
+        overran = state.billed ?? 0;
+        call("abort", ctx, "abort", [new ERROR(FACET_AGAIN)]);
+      };
+      state.sql = () => this.#sql();
+      // Hibernatable WebSockets carry their person, in tags only the platform writes (an app's own appos.* tags are
+      // dropped), so __altoCloseUser and __altoCloseGrant find them and their events run as that person (#socket).
+      // workerd keeps them with the socket through hibernation: the platform's record of who opened it. A socket is
+      // accepted only inside a call the platform made (a request, an RPC: not the constructor or what it started), and
+      // only once its tags read back as written.
+      const accept = (ws, tags) => {
+        const store = current();
+        if (!store) throw new ERROR("alto: a WebSocket is accepted while a request runs, in its fetch().");
+        const user = own(store, "user");
+        const grant = own(store, "grant");
+        const all = [];
+        if (IS_ARRAY(tags)) for (let i = 0; i < tags.length; i++) if (!starts(tags[i], "appos.")) push(all, tags[i]);
+        if (typeof user === "string" && user) {
+          push(all, "appos.user:" + user);
+          const roles = own(store, "roles");
+          const via = own(store, "via");
+          const agent = own(store, "agent");
+          const who = { __proto__: null, user, roles: copy(roles) };
+          if (via) who.via = via;
+          if (agent) who.agent = agent;
+          const until = own(store, "until");
+          if (until) who.until = until;
+          push(all, CALLER_TAG + JSON_STRINGIFY(who));
+        }
+        if (typeof grant === "string" && grant) push(all, "appos.grant:" + grant);
+        const r = call("accept", ctx, "acceptWebSocket", [ws, all]);
+        // The tags as workerd keeps them: a socket with a person and no tag of them would outlive their access.
+        if (typeof user === "string" && user) {
+          const kept = call("getTags", ctx, "getTags", [ws]);
+          let found = false;
+          for (let i = 0; i < kept.length; i++) if (kept[i] === "appos.user:" + user) found = true;
+          if (!found) {
+            try {
+              apply(WS_CLOSE, ws, [1011, "untagged"]);
+            } catch {}
+            throw new ERROR("alto: the WebSocket's person wasn't kept with it.");
+          }
+        }
+        return r;
+      };
+      let sealed;
+      if (STORAGE_BYTES !== null) {
+        // An update has room of its own, its host's to say: for the new build's constructor (the prop room) and for
+        // onUpgrade (__altoUpgrade). It may copy a large table: cut off half way, it would fail at every try, and no
+        // call gets in before it is done, a delete that makes room included. The prop is for the start it was given for:
+        // a facet that hibernated and that the runtime starts again on its own, for a WebSocket's message, still has it.
+        const room = own(ctx.props, "room");
+        state.room = typeof room === "number" && DATE_NOW() - own(ctx.props, "at") < ROOM_MS ? room : 0;
+        // A guest's draft: the rows its constructor may write, before anything can be told (__altoAttach).
+        state.may = own(ctx.props, "may");
+        state.need = own(ctx.props, "need");
+        state.upgrades = 0;
+        sealed = sealCtx(ctx, accept, () => state.room || STORAGE_BYTES, () => (state.room ? undefined : state.full), (what) => {
+          const store = current();
+          return (bytes) => sayFull(state, what, false, store, bytes);
+        }, () => (state.room ? undefined : state.most), {
+          // A guest's draft writes only what it was given (workers/cloud/files/guests/guest-id.ts GUEST_COST): may, the rows Cloudflare
+          // bills since this facet started. A page's command begins by writing down its number (@alto-os/sdk's
+          // statewire-serve.ts): there it is let in, if what the largest command on this board writes is left, or refused
+          // whole. One that needs more than that all the same ends the facet with nothing of it kept: what a turn wrote is
+          // stored as it ends. Its page comes back and sends it again, and by then more is given.
+          before: (query) => {
+            if (state.may === undefined || state.room) return;
+            if (typeof query === "string" && matches(COMMAND_ROW, query)) {
+              if ((state.billed ?? 0) + state.need > state.may) {
+                state.short();
+                throw new ERROR(GUEST_FAST);
+              }
+            // A page that comes to read writes a few rows too, before any command.
+            } else if ((state.billed ?? 0) >= state.may + GUEST_SPARE_ROWS) {
+              state.undo();
+              throw new ERROR(GUEST_FAST);
+            }
+          },
+          after: (rows) => (state.billed = (state.billed ?? 0) + rows),
+        });
+      } else {
+        // A host without a quota (app-stub, a host-kit host that sets none) still seals storage, for its rewind alone.
+        const storage = seal(read(REAL.storage, ctx, "storage"), { ...NO_REWIND, ...NO_ALARM }, forward);
+        sealed = seal(ctx, { __proto__: null, storage: { get: () => storage }, acceptWebSocket: accept }, forward);
+      }
+      // The link to the supervisor's attach (ATTACHER) is the platform's: the app's class gets the env without it.
+      state.attacher = own(env, ATTACHER);
+      const appEnv = { ...env };
+      delete appEnv[ATTACHER];
+      unsealing = { real: ctx, sealed };
+      try {
+        // env.alto, and the same object as env["appos"] for builds from before the rename (their signed code names it).
+        const alto = makeAlto(state);
+        this.#app = construct(Base, [sealed, { ...appEnv, alto, appos: alto }]);
+      } finally {
+        unsealing = null;
+      }
+    }
+    /** Whether a call here is answered UNATTACHED: the host attaches first and hasn't attached this one. */
+    #unattached() {
+      return ATTACH_FIRST && !this.#state.platform;
+    }
+    /**
+     * Runs go, the app's handler for an event that reaches the facet without its supervisor (a hibernated WebSocket's),
+     * once the supervisor (ATTACHER) said it may: asked when nothing is attached, as in a facet the runtime started
+     * again on its own (it attaches it, so env.alto works in the handler as in any other), and ASK_MS after the last
+     * ask. Told no (the file is in Trash, its build's key revoked), go never runs. Events that come meanwhile wait for
+     * the same ask, in order. If the ask fails (a supervisor on a build without it, during a deploy or after a revert)
+     * or the host gives no link, the handler runs as it is: env.alto's promise calls wait for the next attach.
+     */
+    #whenAttached(go) {
+      const state = this.#state;
+      if (!state.attaching) {
+        if (!state.attacher || (!this.#unattached() && DATE_NOW() - state.asked < ASK_MS)) return go();
+        state.attaching = this.#askAttach();
+      }
+      return this.#after(state.attaching, go);
+    }
+    async #after(attaching, go) {
+      return (await attaching) === false ? undefined : go();
+    }
+    async #askAttach() {
+      try {
+        const may = await this.#state.attacher.attach();
+        if (may !== false) this.#state.asked = DATE_NOW();
+        return may;
+      } catch {
+      } finally {
+        this.#state.attaching = null;
+      }
+    }
+    /**
+     * Someone's access changed ({ type: "granted" | "role" | "revoked" | "left", user, role?, was?, rev, at }): the
+     * app's onAccess(event) runs, with no caller. Throwing keeps the event queued: the platform tries again before the
+     * next request. Their WebSockets were closed already (__altoCloseUser), whatever onAccess does.
+     */
+    async __altoAccess(event) {
+      if (this.#unattached()) return UNATTACHED_ANSWER;
+      const app = this.#app;
+      if (typeof app.onAccess === "function") await run({ user: undefined, roles: [], access: true }, () => app.onAccess(event));
+      return true;
+    }
+    /**
+     * An agent session that had this file open ended ({ session, at }: its id, as alto.agents names it): the app's
+     * onSessionEnded(event) runs, with no caller. Throwing, or not done in 10 s, keeps the event queued, for 5 tries in all.
+     */
+    async __altoSessionEnded(event) {
+      if (this.#unattached()) return UNATTACHED_ANSWER;
+      const app = this.#app;
+      if (typeof app.onSessionEnded === "function") await run({ user: undefined, roles: [], sessionEnded: true }, () => app.onSessionEnded(event));
+      return true;
+    }
+    /** An agent of a session this file started ended a turn ({ session, turn, at, status }): the app's onTurnEnded(event) runs, as onSessionEnded does, and before that session's end. */
+    async __altoTurnEnded(event) {
+      if (this.#unattached()) return UNATTACHED_ANSWER;
+      const app = this.#app;
+      if (typeof app.onTurnEnded === "function") await run({ user: undefined, roles: [], sessionEnded: true }, () => app.onTurnEnded(event));
+      return true;
+    }
+    /**
+     * Closes (4403) the hibernatable WebSockets tagged appos.<name>:<value>, and the ones the app accepted itself
+     * (server.accept()) in a call whose caller's <name> is <value>.
+     */
+    #close(name, value, reason) {
+      const tagged = call("getWebSockets", this.#ctx, "getWebSockets", ["appos." + name + ":" + value]);
+      const list = [];
+      for (let i = 0; i < tagged.length; i++) push(list, tagged[i]);
+      const accepted = acceptedSockets();
+      for (let i = 0; i < accepted.length; i++) {
+        const ws = own(accepted[i], 0);
+        const inAccept = own(accepted[i], 1);
+        if (own(inAccept(current), name) === value) push(list, ws);
+      }
+      let n = 0;
+      for (let i = 0; i < list.length; i++) {
+        try {
+          apply(WS_CLOSE, list[i], [4403, reason]);
+          n++;
+        } catch {}
+      }
+      this.#tellOpen();
+      return n;
+    }
+    /** Someone lost access or their role changed: the WebSockets they opened close (4403), each let in under the old one. */
+    __altoCloseUser(user) {
+      if (this.#unattached()) return UNATTACHED_ANSWER;
+      return typeof user === "string" && user ? this.#close("user", user, "access changed") : 0;
+    }
+    /** An agent's grant was revoked: the WebSockets it opened close (4403). Its person's others stay. */
+    __altoCloseGrant(grant) {
+      if (this.#unattached()) return UNATTACHED_ANSWER;
+      return typeof grant === "string" && matches(GRANT_RE, grant) ? this.#close("grant", grant, "access revoked") : 0;
+    }
+    /**
+     * Closes (4401) each hibernatable WebSocket whose token has run out. Answers when the next one's does, for the
+     * supervisor to call again then (a timer here would keep the file from hibernating), or null. Those the app accepted
+     * itself have a timer each (onAccepted).
+     */
+    __altoCloseExpired() {
+      if (this.#unattached()) return UNATTACHED_ANSWER;
+      const now = DATE_NOW();
+      let next = null;
+      const sockets = call("getWebSockets", this.#ctx, "getWebSockets", []);
+      for (let i = 0; i < sockets.length; i++) {
+        const until = own(this.#who(sockets[i]).who, "until");
+        if (typeof until !== "number" || apply(WS_STATE, sockets[i], []) !== 1) continue;
+        if (until <= now) expire(sockets[i]);
+        else if (next === null || until < next) next = until;
+      }
+      return next;
+    }
+    /**
+     * After a WebSocket's message: rows written since the last look are a change to the file, which no request tells the
+     * supervisor of. It hears so (platform.changed) at once, then at most every TELL_CHANGED_MS while they go on.
+     */
+    #wrote() {
+      const state = this.#state;
+      const n = this.__altoWrites();
+      const guest = state.most !== undefined;
+      // A guest's messages cost their draft too (workers/cloud/files/guests/guest-id.ts GUEST_COST), and many rows at once are told at once.
+      state.heard = (state.heard ?? 0) + 1;
+      const burst = guest && ((state.billed ?? 0) - (state.toldBilled ?? 0) >= GUEST_BURST_ROWS || state.heard - (state.toldHeard ?? 0) >= GUEST_BURST_MESSAGES);
+      if (n === state.writes && !burst) return;
+      state.writes = n;
+      if (state.telling && !burst) return;
+      const tell = () => {
+        state.telling = false;
+        state.told = Date.now();
+        state.toldHeard = state.heard;
+        state.toldBilled = state.billed;
+        const p = state.platform;
+        if (p && typeof p.changed === "function") p.changed(state.writes, state.heard, state.billed, state.nth).catch(() => {});
+      };
+      const wait = (state.told ?? 0) + (guest ? TELL_GUEST_MS : TELL_CHANGED_MS) - Date.now();
+      if (wait <= 0 || burst) return tell();
+      state.telling = true;
+      setTimeout(tell, wait);
+    }
+    /** Hears the messages of the sockets the app accepted itself while it answered the request store is of. */
+    #hear(store) {
+      this.#state.writes = this.__altoWrites();
+      const accepted = acceptedSockets();
+      for (let i = 0; i < accepted.length; i++) {
+        const inAccept = own(accepted[i], 1);
+        if (inAccept(current) !== store) continue;
+        const ws = own(accepted[i], 0);
+        apply(WS_LISTEN, ws, ["message", () => this.#wrote()]);
+        apply(WS_LISTEN, ws, ["close", () => this.#tellOpen()]);
+        apply(WS_LISTEN, ws, ["error", () => this.#tellOpen()]);
+      }
+      this.#tellOpen();
+    }
+    /** Tells the supervisor of a guest's draft how many sockets the app has open that it accepted itself. They keep this facet awake: one that ends with any open wasn't idle (app-runner.ts #guestAttached). */
+    #tellOpen() {
+      const state = this.#state;
+      const p = state.platform;
+      if (state.most === undefined || !p || typeof p.open !== "function") return;
+      const accepted = acceptedSockets();
+      let n = 0;
+      for (let i = 0; i < accepted.length; i++) if (apply(WS_STATE, own(accepted[i], 0), []) === 1) n++;
+      if (n === (state.openTold ?? 0)) return;
+      state.openTold = n;
+      p.open(n, state.nth).catch(() => {});
+    }
+    // A hibernated WebSocket's events run as the person who opened it, never as nobody's default (the owner).
+    async webSocketMessage(ws, message) {
+      this.#state.writes ??= this.__altoWrites();
+      try {
+        return await this.#socket("webSocketMessage", ws, [ws, message]);
+      } finally {
+        this.#wrote();
+      }
+    }
+    webSocketClose(ws, code, reason, wasClean) {
+      return this.#socket("webSocketClose", ws, [ws, code, reason, wasClean]);
+    }
+    webSocketError(ws, error) {
+      return this.#socket("webSocketError", ws, [ws, error]);
+    }
+    /** What the platform tagged a hibernatable WebSocket with at accept: its person (CALLER_TAG) and their agent's grant. */
+    #who(ws) {
+      let tags = [];
+      try {
+        tags = call("getTags", this.#ctx, "getTags", [ws]) ?? [];
+      } catch {}
+      let who;
+      let grant;
+      for (let i = 0; i < tags.length; i++) {
+        if (starts(tags[i], CALLER_TAG)) {
+          try {
+            who = JSON_PARSE(after(tags[i], CALLER_TAG));
+          } catch {}
+        } else if (starts(tags[i], "appos.grant:")) grant = after(tags[i], "appos.grant:");
+      }
+      return { who, grant };
+    }
+    #socket(name, ws, args) {
+      // Closed here already (#close): what its other side still sends isn't heard (as inContext in alto-prims.js).
+      if (name === "webSocketMessage" && apply(WS_STATE, ws, []) !== 1) return undefined;
+      const app = this.#app;
+      const fn = app[name];
+      if (typeof fn !== "function") return undefined;
+      const { who, grant } = this.#who(ws);
+      const store =
+        who && typeof who.user === "string" && who.user
+          ? {
+              user: who.user,
+              roles: IS_ARRAY(who.roles) ? who.roles : [],
+              ...(VIAS.has(who.via) ? { via: who.via } : {}),
+              ...agentOf(who.agent),
+              ...(grant && matches(GRANT_RE, grant) ? { grant } : {}),
+            }
+          : { user: undefined, roles: [], socket: true };
+      return this.#whenAttached(() => run(store, () => apply(fn, app, args)));
+    }
+    __altoAttach(platform, info) {
+      // The first call here, so the constructor and what it blocked on are done, and its room with them.
+      if (!this.#state.upgrades) this.#state.room = 0;
+      this.#state.platform = platform;
+      this.#state.info = info;
+      this.#state.full = own(info, "full");
+      this.#state.most = own(info, "most");
+      // A supervisor that slept attaches this same facet again: it goes on counting, and with what it was told it may write.
+      if (this.#state.nth === undefined) {
+        this.#state.may = own(info, "may");
+        this.#state.need = own(info, "need");
+        this.#state.nth = own(info, "nth");
+      }
+      this.#state.asked = DATE_NOW();
+      this.#state.attached?.();
+      const rows = overran;
+      overran = undefined;
+      return this.#state.most === undefined ? true : { counts: this.#counts(), overran: rows };
+    }
+    // Why the file may not grow past SMALL_BYTES now (its owner's storage is full), or undefined once it may again.
+    __altoFull(why) {
+      this.#state.full = why;
+    }
+    // How big a guest's draft may be now, with what their others hold.
+    __altoMost(bytes) {
+      this.#state.most = bytes;
+    }
+    // The rows a guest's draft may write in all since this facet started, and what has to be left for a command to begin.
+    __altoMay(may, need) {
+      this.#state.may = may;
+      this.#state.need = need;
+    }
+    // Whether a WebSocket is open here.
+    __altoOpen() {
+      const sockets = call("getWebSockets", this.#ctx, "getWebSockets", []);
+      for (let i = 0; i < sockets.length; i++) if (apply(WS_STATE, sockets[i], []) === 1) return true;
+      const accepted = acceptedSockets();
+      for (let i = 0; i < accepted.length; i++) if (apply(WS_STATE, own(accepted[i], 0), []) === 1) return true;
+      return false;
+    }
+    async fetch(request) {
+      if (this.#unattached()) return new Response(UNATTACHED, { status: 503, headers: { [UNATTACHED_HEADER]: "1" } });
+      return ran(await this.#fetch(request));
+    }
+    #fetch(request) {
+      const app = this.#app;
+      // A webhook delivery (the supervisor's own header; it strips x-alto-* from everything else): no user
+      // stands behind it, so onWebhook runs with no caller and no roles, and checks the sender itself.
+      const hs = apply(REQUEST_HEADERS, request, []);
+      if (header(request, "x-alto-webhook") === "1") {
+        if (typeof app.onWebhook !== "function") return new Response("This backend takes no webhooks.", { status: 404 });
+        const headers = new Headers(request.headers);
+        headers.delete("x-alto-webhook");
+        const clean = new Request(request, { headers });
+        return run({ user: undefined, roles: [], webhook: true }, () => app.onWebhook(clean));
+      }
+      const stamp = stampOf(hs);
+      // The connections ticket is taken off the request handed to the app (env.alto.connections sends it).
+      if (header(request, "x-alto-ticket") !== null) {
+        const headers = new Headers(request.headers);
+        headers.delete("x-alto-ticket");
+        request = new Request(request, { headers });
+      }
+      // The file's MCP server (alto.mcp): the platform's /mcp reaches onMcp(request), never
+      // fetch(), and only with a caller the platform verified. The supervisor refuses it for a build that doesn't
+      // declare alto.mcp, and every other spelling of the segment (/MCP, /mcp/x) before it gets here.
+      if (new URL(request.url).pathname === "/mcp") {
+        if (typeof app.onMcp !== "function") return Response.json({ error: "no-onmcp", message: "This backend has no onMcp(request)." }, { status: 404 });
+        if (!stamp) return Response.json({ error: "signed-out", message: "Sign in through Alto." }, { status: 401 });
+        return run(stamp, () => app.onMcp(request));
+      }
+      const handler = app.fetch;
+      if (typeof handler !== "function") return new Response("This backend has no fetch handler.", { status: 501 });
+      // A GET or HEAD at a URL this LiveWorker signed (the supervisor's own header): no user.
+      if (header(request, "x-alto-signed") === "1" && !stamp) {
+        const headers = new Headers(request.headers);
+        headers.delete("x-alto-signed");
+        return run({ user: undefined, roles: [], signed: true }, () => apply(handler, app, [new Request(request, { headers })]));
+      }
+      // No x-alto-user (the supervisor strips every x-alto-* a client sent): a request from the open web, to a file
+      // its owner opened. Nobody the platform vouches for: the app checks it.
+      const store = stamp ?? { user: undefined, roles: [], web: true };
+      const answer = run(store, () => apply(handler, app, [request]));
+      if (header(request, "upgrade") === null) return answer;
+      return this.#after(answer, () => {
+        this.#hear(store);
+        return answer;
+      });
+    }
+    async __altoRpc(method, args, caller) {
+      if (this.#unattached()) return UNATTACHED_ANSWER;
+      const { user, roles, via, agent, ticket } = caller ?? {};
+      if (typeof method !== "string" || method.startsWith("_") || RESERVED.has(method)) {
+        return freeze({ [NO_METHOD]: "Method " + method + " can't be called." });
+      }
+      const app = this.#app;
+      let proto = getPrototypeOf(app);
+      let fn;
+      while (proto && proto !== OBJECT_PROTO && !fn) {
+        const d = getOwnPropertyDescriptor(proto, method);
+        if (d && typeof d.value === "function") fn = d.value;
+        proto = getPrototypeOf(proto);
+      }
+      if (!fn) return freeze({ [NO_METHOD]: "No method " + method + "." });
+      return ran(
+        await run(
+          { user, roles: Array.isArray(roles) ? roles : [], ...(VIAS.has(via) ? { via } : {}), ...agentOf(agent), ...(typeof ticket === "string" && matches(TICKET_RE, ticket) ? { ticket } : {}) },
+          () => apply(fn, app, Array.isArray(args) ? args : []),
+        ),
+      );
+    }
+    async __altoScheduled(id, data, info) {
+      if (this.#unattached()) return UNATTACHED_ANSWER;
+      const app = this.#app;
+      if (typeof app.onSchedule !== "function") return false;
+      const attempt = info?.attempt ?? 1;
+      await run({ user: this.#state.info?.owner, roles: ["owner"], scheduled: id }, () => app.onSchedule(data, { id, attempt }));
+      return true;
+    }
+    async __altoUpgrade(from, to, room) {
+      if (this.#unattached()) return UNATTACHED_ANSWER;
+      const app = this.#app;
+      const state = this.#state;
+      state.upgrades++;
+      state.room = typeof room === "number" ? room : 0;
+      try {
+        if (typeof app.onUpgrade === "function") await app.onUpgrade(from, to);
+      } finally {
+        if (!--state.upgrades) state.room = 0;
+      }
+      return true;
+    }
+    /**
+     * Host-owned sign-in's calls from the supervisor (oauth-signin.ts): op "state", "start" ({ state, redirectUri }) and
+     * "sign-out" for the client definition def, and "finish" ({ state, code } or { state, error }). No app code runs.
+     */
+    async __altoOAuth(op, def, input) {
+      if (this.#unattached()) return UNATTACHED_ANSWER;
+      return this.#state.oauth.op(op, def, input ?? {});
+    }
+    // This object's own storage, each time: never one read once for every object in the isolate.
+    #sql() {
+      const storage = read(REAL.storage, this.#ctx, "storage");
+      return read(REAL.sql, storage, "sql");
+    }
+    // Answers UNATTACHED as the calls that run app code do: a streamed request body goes into the facet only after
+    // this call found it attached (worker.ts #streamIn), since that body can't be sent twice.
+    __altoSize() {
+      if (this.#unattached()) return UNATTACHED_ANSWER;
+      return read(REAL.size, this.#sql(), "databaseSize");
+    }
+    // The rows written since this facet started (SQLite's total_changes(), the KV API's too): when it goes up, the
+    // file changed. Reads leave it.
+    __altoWrites() {
+      const sql = this.#sql();
+      const cursor = call("exec", sql, "exec", ["SELECT total_changes() AS n"]);
+      return own(call("one", cursor, "one", []), "n");
+    }
+    // The same in a guest's draft, and the rows Cloudflare bills for them (workers/cloud/files/guests/guest-id.ts GUEST_COST).
+    __altoBilled() {
+      if (this.#unattached()) return UNATTACHED_ANSWER;
+      return this.#counts();
+    }
+    #counts() {
+      return [this.#state.nth, this.__altoWrites(), this.#state.heard ?? 0, this.#state.billed ?? 0];
+    }
+    // Whether nothing was ever put in this file, and no WebSocket is open on it. Every table is empty, and so is the KV
+    // store, but for what @alto-os/sdk/statewire writes as a page attaches: its client's row, whose lanes stay {} until
+    // the page's first command, and the events' epoch. A row that was added and deleted again shows in those lanes, in
+    // an event, or in sqlite_sequence. An app that keeps rows of its own from its start is never blank.
+    __altoBlank() {
+      if (this.#unattached()) return UNATTACHED_ANSWER;
+      if (this.__altoOpen()) return false;
+      const kv = read(REAL.kv, read(REAL.storage, this.#ctx, "storage"), "kv");
+      if (!kv) return false;
+      for (const _ of kv.list({ limit: 1 })) return false;
+      const sql = this.#sql();
+      const one = (query, ...args) => call("one", call("exec", sql, "exec", [query, ...args]), "one", []);
+      const tables = "FROM sqlite_master WHERE type = 'table' AND substr(name, 1, 4) <> '_cf_'";
+      const n = own(one("SELECT count(*) AS n " + tables), "n");
+      for (let i = 0; i < n; i++) {
+        const rows = own(one("SELECT printf('SELECT count(*) AS n FROM \"%w\"', name) || CASE name WHEN 'statewire_clients' THEN ' WHERE lanes <> ''{}''' WHEN 'mcp_events_kept' THEN ' WHERE key <> ''epoch''' ELSE '' END AS q " + tables + " ORDER BY name LIMIT 1 OFFSET ?", i), "q");
+        if (own(one(rows), "n") !== 0) return false;
+      }
+      return true;
+    }
+  };
+  // The platform's methods stay its own: app code that imports alto.js gets this class, not a way to change it.
+  freeze(Platform.prototype);
+  freeze(Platform);
+  return Platform;
+}
+`;

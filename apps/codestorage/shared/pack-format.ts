@@ -303,7 +303,7 @@ export function applyDelta(delta: Uint8Array, base: Uint8Array, max: number, buf
 }
 
 /** A stored pack entry's header: its kind (a whole object's type 1–4, OFS_DELTA or REF_DELTA), the size it gives, an ofs-delta's distance back to its base, a ref-delta's base id (at `ref`), and where its zlib data starts. */
-export interface EntryHead {
+interface EntryHead {
   kind: number;
   size: number;
   back: number;

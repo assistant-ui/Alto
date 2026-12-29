@@ -8,7 +8,7 @@ import { targetOf } from "./links";
 import { GITDIR, RefClash, validRef } from "./refs";
 import { readTree } from "./tree";
 
-export interface BundleRepo {
+interface BundleRepo {
   readonly fs: { promises: RepoFs["promises"]; flush(): Promise<void> };
   branches(): Promise<string[]>;
   refs(): Promise<[string, string][]>;
@@ -59,7 +59,7 @@ export function parseBundleHead(bytes: Uint8Array): { refs: [string, string][]; 
   return { refs, at };
 }
 
-export function parseBundle(bytes: Uint8Array): Bundle {
+function parseBundle(bytes: Uint8Array): Bundle {
   const { refs, at } = parseBundleHead(bytes);
   const pack = bytes.subarray(at);
   if (pack.length < 32 || new TextDecoder().decode(pack.subarray(0, 4)) !== "PACK") throw new Error("This bundle has no packfile.");
@@ -69,7 +69,7 @@ export function parseBundle(bytes: Uint8Array): Bundle {
 /** A v2 bundle's header: the signature, one line per ref, then the blank line before the pack. */
 export const bundleHead = (refs: [string, string][]) => new TextEncoder().encode(`# v2 git bundle\n${refs.map(([oid, ref]) => `${oid} ${ref}\n`).join("")}\n`);
 
-export function buildBundle(refs: [string, string][], pack: Uint8Array): Uint8Array {
+function buildBundle(refs: [string, string][], pack: Uint8Array): Uint8Array {
   const head = bundleHead(refs);
   const out = new Uint8Array(head.length + pack.length);
   out.set(head);

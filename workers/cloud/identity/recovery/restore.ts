@@ -128,10 +128,10 @@ export class RestoreEntry extends WorkerEntrypoint<Env> {
     const at = await fileAt(this.ctx.exports, handle, path);
     if (at) {
       const { app, id, name, rest } = at.hit;
-      const made: number | null = await this.ctx.exports.Drive.getByName(at.owner).made(app, id);
+      const made = await this.ctx.exports.Drive.getByName(at.owner).made(app, id);
       return { app, file: id, name, ...(made === null ? {} : { made: new Date(made).toISOString() }), owner: at.owner, ...(rest.length ? { unused: rest.join("/") } : {}) };
     }
-    const owner: string | null = await this.ctx.exports.Directory.getByName("all").userOf(handle, true);
+    const owner = await this.ctx.exports.Directory.getByName("all").userOf(handle, true);
     throw new Error(owner ? `@${handle} has no file there; a draft and one in Trash have no address. Their user id: ${owner}` : `Nobody has or had the handle @${handle}.`);
   }
 
@@ -141,9 +141,9 @@ export class RestoreEntry extends WorkerEntrypoint<Env> {
     if (!ref || ref.host !== "cloud") throw new Error(`${file} isn't a cloud file's id (cloud-<Class>-<key>).`);
     if (!Number.isFinite(at) || at > Date.now() || at < Date.now() - HISTORY_MS) throw new Error("The time must be in the last 30 days.");
     const target = { app: await storageDid(this.ctx.exports, app), className: ref.name, name: ref.key };
-    const { error, ...seen }: { owner: string; bookmark: string; error?: string } = await this.#runner(target).platformRestoreLook(at);
+    const { error, ...seen } = await this.#runner(target).platformRestoreLook(at);
     // A copy is in its owner's Drive only once it is whole.
-    const made: number | null = await this.ctx.exports.Drive.getByName(seen.owner).made(target.app, file);
+    const made = await this.ctx.exports.Drive.getByName(seen.owner).made(target.app, file);
     if (made === null) throw new Error("Its owner's Drive doesn't have this file, so when it was made can't be told.");
     if (at < made + MADE_MS) throw new Error(`This file was made at ${new Date(made).toISOString()}: give a time at least a minute later.`);
     if (error !== undefined) throw new Error(`Cloudflare has no state of this file for that time: ${error}`);
@@ -153,7 +153,7 @@ export class RestoreEntry extends WorkerEntrypoint<Env> {
   /** Begins to take `file` back to `at`: writes it down. finish() does the rest. */
   async start(app: string, file: string, at: number, by: string): Promise<string> {
     const seen = await this.look(app, file, at);
-    return this.#start({ file: seen.file, at, by, bookmark: seen.bookmark });
+    return this.#start({ file: seen.file, at, by, bookmark: seen.bookmark! });
   }
 
   /** Begins to take restore `id` back: the file as it was just before it. What was written since is lost. */
@@ -199,13 +199,13 @@ export class RestoreEntry extends WorkerEntrypoint<Env> {
     if (shut?.id !== id) throw new Error(`Restore ${id} never began.`);
     const runner = () => this.#runner(record.file);
     // The object ends itself to take the rewind, so this call fails when it worked; it answers only that it couldn't begin.
-    let failed: string | undefined = await runner().platformRewind(id).catch(() => undefined);
+    let failed = await runner().platformRewind(id).catch(() => undefined);
     // Cancelled, or finished by another call, meanwhile.
     const since = await readRecord(bucket, id);
     if (since.done) return this.#open(since);
     for (let tries = 1; !failed; tries++) {
       // It ends the object after each of its steps, so that call fails too, and the next one says how it stands.
-      const how: "restored" | "unchanged" | undefined = await runner()
+      const how = await runner()
         .platformRestored(id, tries)
         .catch((e: unknown) => {
           if (tries >= 10) throw new Error(`Restore ${id} isn't finished, and a file it rewound stays shut. Run: node scripts/restore.mjs finish ${id} (${e instanceof Error ? e.message : String(e)})`);

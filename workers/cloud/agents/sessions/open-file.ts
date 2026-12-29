@@ -1,3 +1,4 @@
+import type { CloudExports } from "../../platform/rpc";
 import { parseLiveWorkerId, type Role } from "../../../../packages/protocol/src/live-workers";
 import { cleanText } from "../../../../packages/protocol/src/shown-name";
 import { aliasFrom } from "./protocol";
@@ -19,7 +20,7 @@ export interface FileAsk {
  * The file `user` asks to open, as AgentSession.openFile takes it: only one they may open, at most at their own role
  * on it (the page's open and an agent's files.open alike). Undefined: nothing there, or not theirs to open.
  */
-export async function fileToOpen(ask: FileAsk, user: string, origin: string, exports: any): Promise<{ alias: string; suggested?: true; app: string; lw: string; name: string; role: Role; own: true; aud: string } | undefined> {
+export async function fileToOpen(ask: FileAsk, user: string, origin: string, exports: CloudExports): Promise<{ alias: string; suggested?: true; app: string; lw: string; name: string; role: Role; own: true; aud: string } | undefined> {
   let app: string | undefined;
   let lw: string | undefined;
   let name = cleanText(ask.name, 120);

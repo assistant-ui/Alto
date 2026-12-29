@@ -29,9 +29,10 @@ export type Turn = {
 /**
  * A change it is about to make, for the person to approve. `title`: what it does, as "Add a note". `lines`: the words that
  * go (`was`) and those that come (`now`). `loses`: something could be gone with it, so only full access lets it through unasked.
+ * `partial`: the lines don't say all of it, so a yes to it isn't "seen".
  */
-export type Change = { title: string; lines?: { was?: string; now?: string }[]; loses?: boolean };
-/** The person's word on a change. "seen": yes, having read this very one. */
+export type Change = { title: string; lines?: { was?: string; now?: string }[]; loses?: boolean; partial?: boolean };
+/** The person's word on a change. "seen": yes, having read all of this very one. */
 export type May = boolean | "seen";
 /** A chat from before, which can be gone on with. `at`: when it was left. */
 export type Talk = { id: string; at: number; turns: Turn[] };
@@ -187,7 +188,7 @@ export abstract class Assistant {
           this.set({ asking: undefined });
         };
         const stop = () => (over(), stopped(signal.reason));
-        this.#word = (yes) => (over(), done(yes && "seen"));
+        this.#word = (yes) => (over(), done(yes && (change.partial || "seen")));
         signal.addEventListener("abort", stop);
         this.set({ asking: change, slim: false, ...(!this.#state.open && { news: true }) });
       });

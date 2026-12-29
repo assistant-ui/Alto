@@ -67,6 +67,7 @@
 // A session on a host starts with agents opening files off. Starting one, every change to one (ending it, messages,
 // files, grants) and removing a host take the person's browser session: a CLI's device login (/cli/agents), which any
 // agent on any of their machines can use, only reads them.
+import type { CloudExports } from "../../platform/rpc";
 import { randomId } from "../../b64";
 import { fail, json } from "../../answers";
 import { jsonBody, zone } from "../../runtime/requests";
@@ -79,7 +80,7 @@ import { fileToOpen, type FileAsk } from "./open-file";
 import { askBeside } from "./agent-session";
 import { lineRoute } from "./assistant-line";
 import { isConversation, isSignature } from "./hidden";
-import { APPROVER_KEY, type Approvals, COMMAND_MAX, HOST_ID, WATCH_OWNER, WATCH_URL, deleteSession, errorKind, deviceOf, endedSession, hostResumeOf, hostStartOf, hostViews, NO_CONVERSATION, keepSession, liveSessions, mayAddHost, proofOf, registerHost, removeHost, trashSession } from "./agentbase";
+import { APPROVER_KEY, COMMAND_MAX, HOST_ID, WATCH_OWNER, WATCH_URL, deleteSession, errorKind, deviceOf, endedSession, hostResumeOf, hostStartOf, hostViews, NO_CONVERSATION, keepSession, liveSessions, mayAddHost, proofOf, registerHost, removeHost, trashSession } from "./agentbase";
 
 /** What a file's or connection's PATCH may carry. */
 const SWITCHES = new Set(["access", "readOnly", "off", "was", "refresh"]);
@@ -90,7 +91,7 @@ const COMMAND_ID = /^[A-Za-z0-9_-]{10,64}$/;
 /** The default name of a session: "Session, Dec 15", the day in the page's time zone (a CLI sends none). */
 const defaultName = (tz: unknown) => `Session, ${new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: zone(tz) ?? "America/Los_Angeles" })}`;
 
-export async function agentsRoute(request: Request, path: string, user: string, cli: boolean, deps: { origin: string; exports: any; env: { ALTO_HOST_OWNERS?: string; ALTO_ASSISTANT_HOSTS?: string }; signedOut: () => Promise<boolean> }): Promise<Response> {
+export async function agentsRoute(request: Request, path: string, user: string, cli: boolean, deps: { origin: string; exports: CloudExports; env: { ALTO_HOST_OWNERS?: string; ALTO_ASSISTANT_HOSTS?: string }; signedOut: () => Promise<boolean> }): Promise<Response> {
   const { exports, origin } = deps;
   const ws = exports.Workspace.getByName(user);
   const session = (id: string) => exports.AgentSession.getByName(id);
@@ -139,7 +140,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     if (!HOST_ID.test(hide[1]!)) return fail("no-host", "No such host.", 404);
     const body = (await jsonBody(request)) as { conversation?: unknown; signature?: unknown } | null;
     if (!isConversation(body?.conversation) || (body.signature !== undefined && !isSignature(body.signature))) return fail("bad-request", "Send { conversation, signature? }.", 400);
-    const there: string | null = await exports.AgentbaseHost.getByName(hide[1]).hide(user, body.conversation, body.signature);
+    const there = await exports.AgentbaseHost.getByName(hide[1]).hide(user, body.conversation, body.signature);
     return there ? json({ there }) : fail("no-host", "No such host.", 404);
   }
   const endedIn = /^\/agents\/hosts\/([^/]+)\/ended\/([^/]+)$/.exec(path);
@@ -157,7 +158,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     if (!HOST_ID.test(approvals[1]!)) return fail("no-host", "No such host.", 404);
     const stub = exports.AgentbaseHost.getByName(approvals[1]);
     if (request.method === "GET") {
-      const now: Approvals | null = await stub.approvals(user);
+      const now = await stub.approvals(user);
       return now ? json(now) : fail("no-host", "No such host.", 404);
     }
     if (request.method !== "POST") return fail("method", "GET or POST.", 405);
@@ -191,7 +192,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
       if (opens && !open) return fail("not-found", "Nothing there, or it isn't shared with you.", 404);
       const onHost = placed && exports.AgentbaseHost.getByName(placed.host);
       if (placed) {
-        const v: { online: boolean; name: string; hello?: { confirms?: true; asksNew?: true; asks?: "terminal" | "agentbase" } } | null = await onHost.view(user);
+        const v = await onHost!.view(user);
         if (!v) return fail("no-host", "No such host.", 404);
         if (!v.online) return fail("host-offline", `${v.name} is offline: open ${appsOn(v)} on it.`, 409);
       }
@@ -205,15 +206,15 @@ export async function agentsRoute(request: Request, path: string, user: string, 
         const live = sessions.length + unread.length;
         if ((await ws.noteSession(id)) === false) return fail("too-many", `You have ${live} agent sessions open, as many as Alto keeps. End one you no longer need in Alto's Settings, under Agents, then start a new one.`, 409);
       }
-      const created: boolean = await session(id).create({ id, owner: user, name, origin, url: `${origin}${sessionPath(id)}`, ...(placed ? { agentsOpen: false } : {}), ...(open ? { startedBy: { app: open.app, lw: open.lw } } : {}) });
+      const created = await session(id).create({ id, owner: user, name, origin, url: `${origin}${sessionPath(id)}`, ...(placed ? { agentsOpen: false } : {}), ...(open ? { startedBy: { app: open.app, lw: open.lw } } : {}) });
       // The page's id is a session already (the same start sent twice): that one stays as it is.
       if (!created) return fail("exists", "This start was sent already.", 409);
       /** It never started: nothing of it is anyone's to keep. What couldn't be deleted now is logged, and stays among theirs or is tried again. */
       const unstarted = () => deleteSession(exports, user, id).catch((e: unknown) => log("session-delete-failed", { error: errorKind(e) }));
       // The file it starts from is open, and its agent hears that file, before the agent starts.
       if (open) {
-        const opened: { file: { alias: string } } | { error: string; message: string; status: number } = await session(id).openFile(user, open, await handle());
-        const heard: boolean | { error: string; message: string; status: number } = "error" in opened ? opened : await session(id).setChannel(user, opened.file.alias);
+        const opened = await session(id).openFile(user, open, await handle());
+        const heard = "error" in opened ? opened : await session(id).setChannel(user, opened.file.alias);
         if (typeof heard === "object") {
           await unstarted();
           return fail(heard.error, heard.message, heard.status);
@@ -222,7 +223,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
       if (placed) {
         const { provider, folder } = from ?? placed;
         await exports.AgentTrace.getByName(id).place({ owner: user, host: placed.host, provider, ...(folder ? { folder } : {}) });
-        const started: { ok: true } | { error: string; message: string; status: number } = goesOn && from ? await onHost.resume(user, { ...goesOn, from: from.session, provider, ...(folder ? { folder } : {}) }) : await onHost.start(user, { id, ...startAsSent(placed), ...proofOf(placed) });
+        const started = goesOn && from ? await onHost!.resume(user, { ...goesOn, from: from.session, provider, ...(folder ? { folder } : {}) }) : await onHost!.start(user, { id, ...startAsSent(placed), ...proofOf(placed) });
         if ("error" in started) {
           await unstarted();
           return fail(started.error, started.message, started.status);
@@ -230,7 +231,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
         log("agentbase-session-start", { provider, ...(goesOn && { resumed: true }) });
       }
       const made = await session(id).view(user);
-      await keepSession(exports, user, made);
+      await keepSession(exports, user, made!);
       return json({ session: made }, 201);
     }
     return fail("method", "GET or POST.", 405);
@@ -250,14 +251,14 @@ export async function agentsRoute(request: Request, path: string, user: string, 
   if (cli && request.method !== "GET" && (await exports.AgentTrace.getByName(id).placement(user))) return browserOnly();
   if (rest === "" && request.method === "GET") {
     // `trace`: it has its agent's log here (/trace), though it may run on no host now.
-    const [v, placed]: [object | null, object | null] = await Promise.all([stub.view(user), exports.AgentTrace.getByName(id).placement(user)]);
+    const [v, placed] = await Promise.all([stub.view(user), exports.AgentTrace.getByName(id).placement(user)]);
     return v ? json({ session: { ...v, ...(placed ? { trace: true } : {}) } }) : fail("no-session", "No such session.", 404);
   }
   // What its conversation is called on which computer: what the person signs as they delete it.
   if (rest === "/conversation" && request.method === "GET") {
     if (cli) return browserOnly();
-    const placed: { host: string } | null = await exports.AgentTrace.getByName(id).placement(user);
-    const its: { conversation: string; hides: boolean } | null = placed && HOST_ID.test(placed.host) ? await exports.AgentbaseHost.getByName(placed.host).conversationOf(user, id) : null;
+    const placed = await exports.AgentTrace.getByName(id).placement(user);
+    const its = placed && HOST_ID.test(placed.host) ? await exports.AgentbaseHost.getByName(placed.host).conversationOf(user, id) : null;
     return json(placed && its ? { host: placed.host, ...its } : {});
   }
   if (rest === "" && request.method === "DELETE") {
@@ -265,14 +266,14 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     const deleted = new URL(request.url).searchParams.get("deleted");
     const hides = ((await jsonBody(request)) as { hide?: unknown } | null)?.hide;
     if (hides !== undefined && !isSignature(hides)) return fail("bad-request", "hide is the person's signature.", 400);
-    const purged: boolean | "later" | "not-in-trash" | "trashed-again" = await stub.purge(user, { trashed: deleted === null ? undefined : Number(deleted) }, hides, true);
+    const purged = await stub.purge(user, { trashed: deleted === null ? undefined : Number(deleted) }, hides, true);
     if (purged === "not-in-trash") return fail("not-in-trash", "This session isn't in Trash, so it wasn't deleted.", 409);
     if (purged === "trashed-again") return fail("trashed-again", "This session went to Trash again since this page read it, so it wasn't deleted for good. Reload and try again.", 409);
     if (purged === "later") return fail("try-again", "Alto couldn't delete all of it just now. It keeps trying by itself, which can take some hours.", 503);
     return purged ? json({ purged: true }) : fail("no-session", "No such session in Trash.", 404);
   }
   if (rest === "/restore" && request.method === "POST") {
-    const restored: boolean | "full" = await stub.restore(user);
+    const restored = await stub.restore(user);
     if (restored === "full") return fail("too-many", "You have as many agent sessions open as Alto keeps. End one in Alto's Settings, under Agents, then put this one back.", 409);
     return restored ? await changed() : fail("no-session", "No such session in Trash.", 404);
   }
@@ -283,7 +284,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
       const pair = pairOf(body.pair);
       if (pair === undefined) return fail("bad-request", "pair is { host, id }, or null.", 400);
       // The session object may run the build before pairs for a few minutes after a deploy.
-      const paired: boolean | undefined = await stub.setPair(user, pair).catch(() => undefined);
+      const paired = await stub.setPair(user, pair).catch(() => undefined);
       if (paired === undefined) return fail("try-again", "Alto is updating: try again in a minute.", 503);
       return paired ? await changed() : fail("no-session", "No such session, or it ended.", 404);
     }
@@ -292,7 +293,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
       const listed = Array.isArray(body.channel) && body.channel.length <= MAX_FILES && body.channel.every((a) => typeof a === "string");
       if (body.channel !== null && typeof body.channel !== "string" && !listed) return fail("bad-request", "channel is a list of open files' aliases, or null.", 400);
       // The session object may run the build before channels for a few minutes after a deploy.
-      const r: boolean | { error: string; message: string; status: number } | undefined = await stub.setChannel(user, body.channel as string[] | string | null).catch(() => undefined);
+      const r = await stub.setChannel(user, body.channel as string[] | string | null).catch(() => undefined);
       if (r === undefined) return fail("try-again", "Alto is updating: try again in a minute.", 503);
       if (typeof r === "object") return fail(r.error, r.message, r.status);
       if (!r) return fail("no-session", "No such session, or it ended.", 404);
@@ -303,7 +304,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     if (typeof body?.agentsOpen === "boolean" && !(await stub.setAgentsOpen(user, body.agentsOpen))) return fail("no-session", "No such session, or it ended.", 404);
     if (typeof body?.pinned === "boolean") {
       // The session object may run the build before pins for a few minutes after a deploy.
-      const pinned: boolean | undefined = await stub.setPinned(user, body.pinned).catch(() => undefined);
+      const pinned = await stub.setPinned(user, body.pinned).catch(() => undefined);
       if (pinned === undefined) return fail("try-again", "Alto is updating: try again in a minute.", 503);
       if (!pinned) return fail("no-session", "No such session, or it ended.", 404);
     }
@@ -318,45 +319,45 @@ export async function agentsRoute(request: Request, path: string, user: string, 
   // What a person sends an agent on a computer that takes it signed alone (agentbase.ts Hello.signs).
   if (rest === "/commands") {
     if (cli) return browserOnly();
-    const placed: { host: string } | null = await exports.AgentTrace.getByName(id).placement(user);
+    const placed = await exports.AgentTrace.getByName(id).placement(user);
     if (!placed) return fail("no-session", "This session's agent runs on no host of yours.", 404);
     const host = exports.AgentbaseHost.getByName(placed.host);
     if (request.method === "GET") {
-      const commands: unknown[] | null = await host.commandsFor(user, id);
+      const commands = await host.commandsFor(user, id);
       return commands ? json({ commands }) : fail("no-session", "No such session, or it ended.", 404);
     }
     if (request.method !== "POST") return fail("method", "GET or POST.", 405);
     const body = (await jsonBody(request)) as { command?: unknown; event?: unknown; data?: unknown; signature?: unknown } | null;
     const { command, event, data, signature } = body ?? {};
     if (typeof command !== "string" || !COMMAND_ID.test(command) || typeof event !== "string" || event.length > 40 || typeof signature !== "object" || !signature || JSON.stringify(body).length > COMMAND_MAX) return fail("bad-request", "Send { command, event, data, signature }.", 400);
-    const sent: boolean | "full" = await host.command(user, id, { command, event, data, signature });
+    const sent = await host.command(user, id, { command, event, data, signature });
     if (sent === "full") return fail("too-many", "Too much waits for this host already. Send it again once it is connected.", 409);
     return sent ? json({ sent: true }) : fail("no-session", "No such session, or it ended.", 404);
   }
   if (rest === "/approval" && request.method === "POST") {
     if (cli) return browserOnly();
     if (request.headers.get(DESKTOP_APP) !== "1") return fail("app-only", "Alto's app on the Mac approves starts.", 403);
-    const placed: { host: string } | null = await exports.AgentTrace.getByName(id).placement(user);
+    const placed = await exports.AgentTrace.getByName(id).placement(user);
     if (!placed) return fail("no-session", "This session's agent runs on no host of yours.", 404);
     const body = (await jsonBody(request)) as { answer?: unknown; writer?: unknown; signature?: unknown } | null;
     const { answer, writer, signature } = body ?? {};
-    const said = answer === "start" || answer === "no" ? { answer, signature } : typeof writer === "string" && APPROVER_KEY.test(writer) ? { writer, signature } : undefined;
+    const said = answer === "start" || answer === "no" ? { answer, signature } as const : typeof writer === "string" && APPROVER_KEY.test(writer) ? { writer, signature } : undefined;
     if (!said || typeof signature !== "object" || !signature || JSON.stringify(signature).length > 4096) return fail("bad-request", "Send { answer, signature } or { writer, signature }.", 400);
-    const counted: boolean | undefined = await exports.AgentbaseHost.getByName(placed.host).approve(user, id, said);
+    const counted = await exports.AgentbaseHost.getByName(placed.host).approve(user, id, said);
     if (counted === undefined) return fail("no-answer", "The server didn't answer. Look at the session's page.", 504);
     return json({ counted });
   }
   if (rest === "/messages" && request.method === "POST") {
     // Unsigned words reach no agent that takes signed ones alone, and none that no computer of theirs checks.
-    const placed: { host: string } | null = await exports.AgentTrace.getByName(id).placement(user);
-    const view: { hello?: { signs?: true } } | null = placed && (await exports.AgentbaseHost.getByName(placed.host).view(user));
+    const placed = await exports.AgentTrace.getByName(id).placement(user);
+    const view = placed && (await exports.AgentbaseHost.getByName(placed.host).view(user));
     if (!placed) return fail("no-computer", "Alto passes messages only to an agent on a host of yours.", 409);
     if (view?.hello?.signs) return fail("unsigned", "This host takes only what your browser signs. Reload Alto, then send it again.", 409);
     const body = (await jsonBody(request)) as { text?: unknown } | null;
     const text = typeof body?.text === "string" ? body.text.trim() : "";
     if (!text || text.length > MESSAGE_MAX) return fail("bad-request", `Send { text }: 1 to ${MESSAGE_MAX} characters.`, 400);
     // The session object may run the build before messages for a few minutes after a deploy.
-    const sent: boolean | undefined = await stub.message(user, text).catch(() => undefined);
+    const sent = await stub.message(user, text).catch(() => undefined);
     if (sent === undefined) return fail("try-again", "Alto is updating: try again in a minute.", 503);
     return sent ? json({ sent: true }) : fail("no-session", "No such session, or it ended.", 404);
   }
@@ -368,7 +369,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
   if (rest === "/grant" && request.method === "POST") {
     if (!cli) return fail("cli-only", "Connect an agent with its own sign-in.", 403);
     const body = (await jsonBody(request)) as { device?: unknown } | null;
-    const made: { grant: string; refresh: string } | null = await stub.cliGrant(user, cleanText(body?.device, 80));
+    const made = await stub.cliGrant(user, cleanText(body?.device, 80));
     if (!made) return fail("no-session", "No such session, or it ended.", 404);
     log("session-cli-grant", {});
     return json({ refresh_token: formatSecret({ kind: "rt", app: SESSION_APP, id, grant: made.grant, secret: made.refresh }), url: `${origin}${sessionPath(id)}` });
@@ -390,7 +391,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     }
     const unsupported = body?.access !== undefined && await checkAccessSupport();
     if (unsupported) return unsupported;
-    const r: { file: unknown } | { error: string; message: string; status: number } = await stub.openFile(user, { ...input, access: body?.access, ...(typeof body?.with === "string" ? { with: body.with } : {}) }, await handle());
+    const r = await stub.openFile(user, { ...input, access: body?.access, ...(typeof body?.with === "string" ? { with: body.with } : {}) }, await handle());
     if ("error" in r) return fail(r.error, r.message, r.status);
     return await changed();
   }
@@ -400,16 +401,16 @@ export async function agentsRoute(request: Request, path: string, user: string, 
    * opened for it closes again.
    */
   async function attach(input: NonNullable<Awaited<ReturnType<typeof fileToOpen>>>): Promise<Response> {
-    const v: { files: { kind?: string; app: string; lw: string; alias: string }[] } | null = await stub.view(user);
+    const v = await stub.view(user);
     if (!v) return fail("no-session", "No such session.", 404);
     let alias = v.files.find((f) => !f.kind && f.app === input.app && f.lw === input.lw)?.alias;
     const opening = !alias;
     if (!alias) {
-      const r: { file: { alias: string } } | { error: string; message: string; status: number } = await stub.openFile(user, input, await handle());
+      const r = await stub.openFile(user, input, await handle());
       if ("error" in r) return fail(r.error, r.message, r.status);
       alias = r.file.alias;
     }
-    const heard: boolean | { error: string; message: string; status: number } | undefined = await stub.hear(user, alias).catch(() => undefined);
+    const heard = await stub.hear(user, alias).catch(() => undefined);
     if (typeof heard !== "boolean" || !heard) {
       if (opening) await stub.closeFile(user, alias);
       if (heard === undefined) return fail("try-again", "Alto is updating: try again in a minute.", 503);
@@ -422,7 +423,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     if (typeof body?.connection !== "string") return fail("bad-request", "Send { connection, alias?, access? }.", 400);
     const unsupported = body.access !== undefined && await checkAccessSupport();
     if (unsupported) return unsupported;
-    const r: { file: unknown } | { error: string; message: string; status: number } = await stub.openConnection(user, { connection: body.connection, access: body.access, ...(typeof body.alias === "string" && body.alias ? { alias: body.alias } : {}) });
+    const r = await stub.openConnection(user, { connection: body.connection, access: body.access, ...(typeof body.alias === "string" && body.alias ? { alias: body.alias } : {}) });
     if ("error" in r) return fail(r.error, r.message, r.status);
     return await changed();
   }
@@ -442,7 +443,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     if (unknown !== undefined) return fail("bad-request", `No switch "${unknown}".`, 400);
     const unsupported = "access" in body && await checkAccessSupport();
     if (unsupported) return unsupported;
-    const r: boolean | { error: string; message: string; status: number } = await stub.setSwitches(user, decodeURIComponent(file[1]!), body);
+    const r = await stub.setSwitches(user, decodeURIComponent(file[1]!), body);
     if (typeof r === "object") return fail(r.error, r.message, r.status);
     return r ? await changed() : fail("not-open", "Nothing is open under that alias.", 404);
   }

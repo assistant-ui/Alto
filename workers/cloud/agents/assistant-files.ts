@@ -13,6 +13,7 @@
 //
 // In doubt it asks: a conversation whose record is gone, and files it read too long ago to be kept by name, count as read
 // and open to others.
+import type { CloudExports } from "../platform/rpc";
 import { fail, json } from "../answers";
 import { appRunner, appStore, storageDid } from "../identity/did/did-alias";
 import { cleanText } from "../../../packages/protocol/src/shown-name";
@@ -177,7 +178,7 @@ interface Look {
   /** Somebody else can open it, or may be able to. */
   shared: boolean;
 }
-async function look(exports: any, user: string, app: string, file: string): Promise<Look | undefined> {
+async function look(exports: CloudExports, user: string, app: string, file: string): Promise<Look | undefined> {
   if (ON_DEVICE.test(file)) return { app, role: "owner", alone: isAltoApp(app), shared: false };
   const ref = parseLiveWorkerId(file);
   if (!ref) return undefined;
@@ -267,7 +268,7 @@ export function decideDraft(kept: Pick<AssistantFiles, "talk" | "putChat">, chat
  * ("draft" { chat, said?, named? }), or it was copied ("copied" { from, to }); each with `worked`, the assistant's word that the conversation
  * (the one copied from) has worked in files, and "copied" with `toWorked` for the one copied to. DELETE { file } or { app } takes a yes back.
  */
-export async function assistantFilesRoute(request: Request, user: string, exports: any, readBody: () => Promise<Record<string, unknown>>): Promise<Response> {
+export async function assistantFilesRoute(request: Request, user: string, exports: CloudExports, readBody: () => Promise<Record<string, unknown>>): Promise<Response> {
   const workspace = exports.Workspace.getByName(user);
   if (request.method === "GET") return json(await workspace.assistantGrants());
   let body: Record<string, unknown>;

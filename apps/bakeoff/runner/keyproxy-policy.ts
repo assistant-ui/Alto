@@ -1,5 +1,5 @@
 // Stateless Anthropic Messages policy, pricing, and usage parsing for the runner's key proxy: request shape checks,
-// token extraction, hop-by-hop header stripping, token-budget pricing, and SSE/JSON usage tapping.
+// token extraction, upstream and hop-by-hop header filtering, token-budget pricing, and SSE/JSON usage tapping.
 import type { IncomingHttpHeaders, OutgoingHttpHeaders, ServerResponse } from "node:http";
 import { Transform } from "node:stream";
 
@@ -20,6 +20,30 @@ const LONG_RATE = 5;
 export const OUTPUT_RATE = 5;
 /** Headers of one hop only (RFC 9110 7.6.1), never passed back from upstream; besides these, proxy-*. */
 const HOP = new Set(["connection", "keep-alive", "te", "trailer", "transfer-encoding", "upgrade"]);
+/**
+ * The client's headers that go upstream: what Claude Code's requests describe themselves with. Nothing else, so no
+ * credential, cookie or a gateway's own control headers (x-portkey-*, cf-aig-*, x-forwarded-for) get through.
+ */
+const FORWARDED = /^(content-type|accept|user-agent|anthropic-.+|x-claude-code-.+|x-app|x-stainless-.+)$/;
+/**
+ * The betas passed on: those Claude Code 2.1.337 sends on a short craft run, and token-counting, which its count_tokens
+ * always adds. Any other is dropped from the header, since one may bill past what the body shows (message threads bill
+ * a stored conversation): its feature is off, and a body that needs it gets Anthropic's own 400, billed nothing. Claude
+ * Code sends others on paths a short run doesn't take (fallback-credit when it compacts) and works without them.
+ * Recheck with the Claude Code pin (Dockerfile).
+ */
+const BETAS = new Set([
+  "advanced-tool-use-2025-11-20",
+  "claude-code-20250219",
+  "context-management-2025-06-27",
+  "effort-2025-11-24",
+  "interleaved-thinking-2025-05-14",
+  "mid-conversation-tool-changes-2026-07-01",
+  "per-turn-control-2026-07-01",
+  "thinking-display-updates-2026-08-18",
+  "thinking-token-count-2026-05-13",
+  "token-counting-2024-11-01",
+]);
 
 /** What an answer says it used (Messages' usage): only numbers count. */
 export interface Usage {
@@ -56,6 +80,18 @@ export const tokenOf = (headers: IncomingHttpHeaders): string => {
   return typeof key === "string" ? key : "";
 };
 
+/** What a request goes upstream with: Claude Code's own headers (FORWARDED), its betas in BETAS, the key, and its body's length. */
+export const sent = (headers: IncomingHttpHeaders, length: number, apiKey: string) => {
+  const betas = String(headers["anthropic-beta"] ?? "").split(",").map((b) => b.trim()).filter((b) => BETAS.has(b));
+  return {
+    ...Object.fromEntries(Object.entries(headers).filter(([name]) => FORWARDED.test(name) && name !== "anthropic-beta")),
+    ...(betas.length && { "anthropic-beta": betas.join(",") }),
+    "x-api-key": apiKey,
+    "accept-encoding": "identity",
+    "content-length": String(length),
+  };
+};
+
 /** An answer's headers without the ones of one hop: those RFC 9110 names, proxy-*, and any `Connection` names. */
 export function passed(headers: IncomingHttpHeaders): OutgoingHttpHeaders {
   const named = new Set(String(headers.connection ?? "").toLowerCase().split(",").map((h) => h.trim()));
@@ -75,7 +111,7 @@ const inner = (b: Block): Block[] => {
   return Array.isArray(held) ? (held as Block[]).flatMap((c) => [c, ...inner(c)]) : [];
 };
 /** The content blocks of `messages`: each message's, and those they hold (never what a tool_use's input looks like). */
-export const blocksOf = (messages: unknown): Block[] =>
+const blocksOf = (messages: unknown): Block[] =>
   (Array.isArray(messages) ? messages : []).flatMap((m: { content?: unknown }) => (Array.isArray(m?.content) ? (m.content as Block[]) : [])).flatMap((b) => [b, ...inner(b)]);
 
 /**

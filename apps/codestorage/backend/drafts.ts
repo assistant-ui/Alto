@@ -19,7 +19,7 @@ import { beside, same } from "../shared/versions";
 import type { Sql } from "./sqlfs";
 
 const MB = 1024 * 1024;
-export const DRAFT_LIMITS = {
+const DRAFT_LIMITS = {
   /** One person's, and everybody's in one repository, which has 256 MB for all it holds. */
   bytes: 32 * MB,
   allBytes: 96 * MB,
@@ -47,7 +47,7 @@ const CALLS_MS = 24 * 3600_000;
 /** And of how many of one person's saves. An older one of theirs could come late after that; nobody else can bring it about. */
 const CALLS = 1000;
 /** How long those of somebody taken off the file stay, in case they come back. */
-export const LEFT_MS = 30 * 24 * 3600_000;
+const LEFT_MS = 30 * 24 * 3600_000;
 
 /** A refusal in fixed words. */
 export class DraftRefused extends Error {
@@ -61,19 +61,19 @@ export class DraftRefused extends Error {
 const FULL = "Your uncommitted changes in this repository are at their limit. Commit or discard some.";
 
 /** One changed file. `base`: the blob it was changed from (null: there was none). `size` null: deleted. */
-export interface DraftFile {
+interface DraftFile {
   path: string;
   v: number;
   base?: string | null;
   size: number | null;
 }
-export interface DraftState {
+interface DraftState {
   /** Of a save, the last number it gave; else that of their last one, 0 where nothing of theirs is left. What a device says it knows (wasLast). Never anybody else's: that they save is theirs to know, too. */
   v: number;
   message: { text: string; v: number };
   files: DraftFile[];
 }
-export interface DraftChange {
+interface DraftChange {
   /** `was`: the version it was changed over, none if there was none. `bytes` null: deleted. `upload`: its bytes came in parts. */
   put: { path: string; was?: number; base?: string | null; bytes?: Uint8Array | null; upload?: string }[];
   drop: { path: string; was: number }[];

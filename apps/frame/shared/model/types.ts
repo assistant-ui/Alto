@@ -25,9 +25,12 @@ export interface PathPoint {
   out?: Vec;
 }
 
-export type LayoutDirection = "none" | "horizontal" | "vertical";
-export type TextAlign = "left" | "center" | "right";
-export type FontFamily = "sans" | "serif" | "mono";
+export const LAYOUT_DIRECTIONS = ["none", "horizontal", "vertical"] as const;
+export type LayoutDirection = (typeof LAYOUT_DIRECTIONS)[number];
+export const TEXT_ALIGNS = ["left", "center", "right"] as const;
+export type TextAlign = (typeof TEXT_ALIGNS)[number];
+export const FONT_FAMILIES = ["sans", "serif", "mono"] as const;
+export type FontFamily = (typeof FONT_FAMILIES)[number];
 
 interface BaseNode {
   id: string;

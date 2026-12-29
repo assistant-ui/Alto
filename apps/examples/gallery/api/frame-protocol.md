@@ -73,6 +73,7 @@ The page can paint before a hosted file connects. Use [`alto.ready()`](#/app-sdk
 | `alto:ai` | A port for a streaming language model call. A nested website embed can pass the request to its own parent. |
 | `alto:voice` | A port for transcription events. A normal website embed reports that transcription is unavailable. |
 | `alto:open-settings` and `alto:open-settings:reply` | Open Alto settings when supported. A website can acknowledge without showing settings. |
+| `alto:experimental-site` and `alto:experimental-site:reply` | Experimental. List or call [what a website offers](#/embed-an-app/offer-the-app-your-own-data) the app it embeds. Alto itself offers nothing here. |
 
 For the available options and refusal codes, see [Permissions, AI and voice](#/sdk-ai).
 

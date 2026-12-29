@@ -1,5 +1,5 @@
 // Mint's LiveWorker (alto.actors.Mint): the page's door to the person's store. The store itself is the cloud's
-// (workers/cloud/apps/publishing/mint.ts): it holds each app's signing key, so no app code, Mint's included, ever has one. The cloud offers
+// (MintStore): it holds each app's signing key, so no app code, Mint's included, ever has one. The cloud offers
 // its one host service, "mint", to this app alone, and acts for whoever's request it is (env.alto.host.call).
 //
 // The page calls mint(op, input) over RPC: store, create-store, apps, app, promote, rollback, unlist, relist; the cloud refuses any other. Deploys come from the

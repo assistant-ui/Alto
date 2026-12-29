@@ -11,11 +11,11 @@ import type { Commands, State } from "../backend/src/host";
 /** The most of the notes that goes with a message, in characters: from the top of the wall. */
 const ROOM = 200_000;
 
-/** One change of its own to a note: the words it began from, none for a note it added, and those it wrote. */
+/** One change of its own to a note: what the note said right before it, none for a note it added, and right after. */
 export type Wrote = { from?: string; to: string };
 
 /**
- * What a note says (`now`) with its changes taken back, the last one first: each from its own words, so what anybody else
+ * What a note says (`now`) with its changes taken back, the last one first: each by itself, so what anybody else
  * wrote before, between or after them stays. One whose words somebody wrote in since is `left` as it is.
  */
 export function takenBack(wrote: readonly Wrote[], now: string): { text: string; left: boolean } {
@@ -32,8 +32,8 @@ export function takenBack(wrote: readonly Wrote[], now: string): { text: string;
 export class NotesAssistant extends Assistant {
   /** The notes as the page has them now, which says so each time it draws. `commands`: only for who can change them. */
   desk: { notes: State["notes"]; commands?: ReturnType<typeof useStatewire<State | undefined, Commands>>["commands"] } = { notes: [] };
-  /** It added a note, or changed one, and the person hasn't read it: the page marks it (alto-ui/flag). */
-  onChanged?: (id: number, wrote: Wrote) => void;
+  /** It added a note, or changed one: the page marks it (alto-ui/flag), or where the person `read` all it says now, before they approved it, marks it no more. */
+  onChanged?: (id: number, wrote: Wrote, read: boolean) => void;
 
   protected job({ words }: Turn, did: (part: Part) => void): Job {
     /** What the model knows each note says: its change begins there, so what somebody else writes meanwhile stays. */
@@ -72,7 +72,7 @@ export class NotesAssistant extends Assistant {
           const text = sent.text.trim();
           const { id } = await commands().add(text, null, null, true);
           seen.set(id, text);
-          if (!read) this.onChanged?.(id, { to: text });
+          this.onChanged?.(id, { to: text }, read);
           return { said: "Added a note", answer: { id } };
         },
       }),
@@ -86,10 +86,12 @@ export class NotesAssistant extends Assistant {
           return { title: "Change a note", lines: [{ was, now: text }], loses: !!was && !text.includes(was) };
         },
         act: async ({ id, text: sent }: { id: number; text: string }, read) => {
-          const [text, from] = [sent.trim(), seen.get(id) ?? this.desk.notes.find((note) => note.id === id)?.text];
-          await commands().change(id, text, from);
+          const text = sent.trim();
+          const from = seen.get(id) ?? this.desk.notes.find((note) => note.id === id)?.text;
+          // A file still served by a build from before it answered with these says neither.
+          const { was = from, now = text } = await commands().change(id, text, from);
           seen.set(id, text);
-          if (!read) this.onChanged?.(id, { from, to: text });
+          this.onChanged?.(id, { from: was, to: now }, read);
           return { said: "Changed a note", answer: { id } };
         },
       }),

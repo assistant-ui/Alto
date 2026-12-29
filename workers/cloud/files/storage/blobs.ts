@@ -25,6 +25,8 @@
 //     as they are. A build from before it (a Durable Object runs one for minutes after a deploy and after a revert)
 //     replaces at <key>/0 with a new `at`, so blob_first counts only for the `at` it was written with.
 
+import type { R2BucketLike } from "../../platform/config";
+
 /** Runs one statement and returns its rows (empty for a write). */
 export type BlobExec = (sql: string, ...params: (string | number | null)[]) => Record<string, unknown>[];
 
@@ -473,6 +475,29 @@ export class Blobs {
 export function gb(bytes: number): string {
   if (bytes < 1024 ** 3) return `${Math.round(bytes / 1024 ** 2)} MB`;
   return `${Math.round((bytes / 1024 ** 3) * 10) / 10} GB`;
+}
+
+/** One LiveWorker's objects in the bucket: under a prefix only its supervisor knows how to name. */
+export function r2Objects(bucket: R2BucketLike, prefix: string): BlobObjects {
+  return {
+    put: async (name, bytes) => void (await bucket.put(`${prefix}/${name}`, bytes)),
+    get: async (name) => {
+      const o = await bucket.get(`${prefix}/${name}`);
+      return o ? new Uint8Array(await o.arrayBuffer()) : null;
+    },
+    delete: async (names) => {
+      for (let i = 0; i < names.length; i += 500) await bucket.delete(names.slice(i, i + 500).map((n) => `${prefix}/${n}`));
+    },
+  };
+}
+
+/** Deletes everything one LiveWorker has in the bucket, a page of at most 1,000 at a time. */
+export async function deleteAllUnder(bucket: R2BucketLike, prefix: string): Promise<void> {
+  for (;;) {
+    const { objects } = await bucket.list({ prefix: `${prefix}/` });
+    if (!objects.length) return;
+    await bucket.delete(objects.map((o) => o.key));
+  }
 }
 
 /** An object store in memory (pnpm app:stub, and hosts that keep blobs in memory). */

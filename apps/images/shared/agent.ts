@@ -2,7 +2,7 @@
 // picture as it shows, so every place and size is a share of that, 0 to 1 from its top left corner. Here are what its
 // tools take, and the ways from there to the original's pixels and back.
 import { markOf } from "alto-ui/as-seen";
-import { at, backTo, flipped, INKS, inverse, MARKS, measure, natural, PLAIN, placed, scaleOf, turned, type Color, type Look, type Mark, type Rect, type Size, type Stroke, type Thread } from "./picture";
+import { at, backTo, flipped, INKS, inverse, MARKS, measure, natural, PLAIN, placed, scaleOf, STROKES, turned, type Color, type Look, type Mark, type Rect, type Size, type Stroke, type Thread } from "./picture";
 
 type Picture = { look: Look; full: Size };
 type Pair = [number, number];
@@ -102,7 +102,7 @@ export const TOUCH = {
   description: `Paints over a part of the picture with a round brush, along points. fill: takes a thing out and closes the picture over it, from what is around it: cover all of the thing, its shadow too, and little else. erase: see-through there. restore: the original back there. ${WHERE} Answers its id, which untouch takes.`,
   schema: {
     type: "object",
-    properties: { kind: { type: "string", enum: ["fill", "erase", "restore"] }, points: POINTS, size: { type: "number", minimum: 0.001, maximum: 1, description: "How wide the brush is, as a share of the picture's width." } },
+    properties: { kind: { type: "string", enum: STROKES }, points: POINTS, size: { type: "number", minimum: 0.001, maximum: 1, description: "How wide the brush is, as a share of the picture's width." } },
     required: ["kind", "points", "size"],
   },
 } as const;

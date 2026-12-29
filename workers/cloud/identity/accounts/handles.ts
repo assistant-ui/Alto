@@ -52,7 +52,7 @@ export class Directory {
     sql.exec(`CREATE TABLE IF NOT EXISTS handles (handle TEXT PRIMARY KEY, user TEXT NOT NULL UNIQUE, created INTEGER NOT NULL)`);
     // Handles someone changed away from: theirs for good.
     sql.exec(`CREATE TABLE IF NOT EXISTS released (handle TEXT PRIMARY KEY, user TEXT NOT NULL)`);
-    // Handles their person made public (confirm), and when. Which ones apps are under, the apps say (mint.ts AppRow town).
+    // Handles their person made public (confirm), and when. Which ones apps are under, the apps say (AppRow town).
     sql.exec(`CREATE TABLE IF NOT EXISTS names (handle TEXT PRIMARY KEY, user TEXT NOT NULL, confirmed INTEGER)`);
     // Tables from before Dec 25, 2026 have a column each that nothing reads, and handles that were never public in `names`.
     const has = (table: string, column: string) => sql.exec(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = '${column}'`).toArray().length > 0;
@@ -143,7 +143,7 @@ export class Directory {
     return r.length === 1 ? (r[0]!.user as string) : null;
   }
 
-  /** `apps`: the handles an app of theirs is under (mint.ts namesWithApps). */
+  /** `apps`: the handles an app of theirs is under (namesWithApps). */
   #handlesOf(user: string, apps: readonly string[]): About["handles"] {
     return this.sql
       .exec(`SELECT handle, 1 AS now FROM handles WHERE user = ?1 UNION SELECT handle, 0 FROM released WHERE user = ?1 ORDER BY now DESC, handle`, user)

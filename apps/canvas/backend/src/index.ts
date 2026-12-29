@@ -11,7 +11,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { fileEvents } from "@alto-os/sdk/statewire";
 import type { AgentNames } from "../../shared/board";
-import { canvasHost, Store, type Agents } from "./host";
+import { canvasHost, type Agents } from "./host";
+import { Store } from "./store";
 
 type Env = { alto?: { caller(): { user?: string; roles: string[] } | undefined } };
 

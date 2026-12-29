@@ -7,9 +7,10 @@ import { alto } from "@alto-os/sdk";
 import { errorText } from "alto-ui/error-text";
 import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
+import { currentFile } from "../../shared/open-file";
 import { App, Problem } from "./app";
 import { SharedFile } from "./shared-file";
-import { currentFile, fileStorage, forgetDesign, keepUnreadable } from "./storage";
+import { fileStorage, forgetDesign, keepUnreadable } from "./storage";
 
 async function page(): Promise<ReactNode> {
   let file: Awaited<ReturnType<typeof currentFile>>;

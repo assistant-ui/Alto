@@ -1,9 +1,7 @@
 #!/usr/bin/env node
 // altod init | start | passwd | devices | revoke: an Alto host on this machine. See README.md.
 import { randomBytes } from "node:crypto";
-import { lstatSync, mkdirSync, statSync } from "node:fs";
-import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { lstatSync, mkdirSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { listenFetch } from "@assistant-ui/pinboard/node";
@@ -13,7 +11,8 @@ import { MIN_PASSWORD, hashPassword } from "./password.ts";
 import { DEFAULT_STORAGE_MB, checkBoxes, type BoxLimits } from "./files.ts";
 import { printable } from "./log.ts";
 import { closeAfterFailure, createAltod, DEFAULT_LIMITS } from "./server.ts";
-import { checkPlace, databaseExists, openStore, storePath, waitForCreation } from "./store.ts";
+import { openStore } from "./store.ts";
+import { checkDataLink, checkPlace, databaseExists, defaultData, storePath, waitForCreation } from "./data-folder.ts";
 import { cleanText } from "../../protocol/src/shown-name.ts";
 
 const PORT_USAGE = "--port must be an integer from 1 to 65535. Use decimal digits only.";
@@ -66,35 +65,6 @@ function alreadyOwned(name: string, data: string | undefined) {
 
 /** How much of a sign-in's hash names it in altod devices: enough to tell any two apart. */
 const DEVICE_ID = 12;
-
-function checkDataLink(folder: string) {
-  const target = statSync(folder, { throwIfNoEntry: false });
-  // A trailing / or /. makes even lstat follow the link.
-  const link = folder.replace(/(?:\/\.?)+$/, "");
-  if (!target && lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) {
-    throw new Error(
-      `The link ${JSON.stringify(folder)} points to a missing folder. Restore its target or pass --data to use another folder.`,
-    );
-  }
-  return target;
-}
-
-/**
- * XDG ignores a relative XDG_DATA_HOME on Linux. One data folder per host, used in place and never renamed: altod's,
- * else an older host's apposd folder where it has a database. An empty altod folder mustn't hide that host.
- */
-const defaultData = () => {
-  const xdg = process.env.XDG_DATA_HOME;
-  const base = process.platform === "darwin" ? join(homedir(), "Library", "Application Support") : xdg && isAbsolute(xdg) ? xdg : join(homedir(), ".local", "share");
-  const dir = join(base, "altod");
-  const old = join(base, OLD_DATA_NAME);
-  const hasDatabase = (folder: string) => ["apposd.sqlite", "altod.sqlite"].some((name) => databaseExists(join(folder, name)));
-  if (hasDatabase(dir)) return dir;
-  checkDataLink(dir);
-  return checkDataLink(old)?.isDirectory() && hasDatabase(old) ? old : dir;
-};
-/** The data folder's name before the rename to altod (Dec 2026). */
-const OLD_DATA_NAME = "apposd";
 
 async function main(argv: string[]): Promise<number> {
   const command = argv[0];

@@ -28,8 +28,9 @@ import { StatewireReject, useStatewireCommands, useStatewireState, type Statewir
 import { useEffect } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { asSeen } from "alto-ui/as-seen";
+import { sessionOf, type Heard } from "../../../shared/mcp";
 import { ID, MAX_CHARS, MAX_MESSAGES, MAX_THREADS, MAX_TITLE, allSeen, titleFrom, type Message, type State, type Thread, type ThreadSession } from "../../shared/inbox";
-import type { SessionEnds, Store } from "./store";
+import type { Store } from "./store";
 
 export type { State };
 export type Commands = {
@@ -53,7 +54,7 @@ interface InboxFile {
   /** The file's events (@alto-os/sdk/statewire's fileEvents): every change raises its own through it. */
   events: FileEvents;
   /** The platform's word that a session ended (Inbox's onSessionEnded), which the host acts on. */
-  sessionEnds: SessionEnds;
+  sessionEnds: Heard<string>;
 }
 
 /** How new a bind settle leaves alone: the page's list of live sessions may be older. */
@@ -80,9 +81,6 @@ const BOUND_EVENT = {
   },
   required: ["thread", "title", "at", "session"],
 } as const;
-
-/** The agent session that relayed a call, or opened a subscription, if one did (Alto's caller().session): its id. */
-const sessionOf = (who: { claims: unknown }): string | undefined => (who.claims as AltoClaims | undefined)?.session?.id;
 
 const InboxHost = resource((file: InboxFile) => {
   const [state] = useStatewireState<State>(() => file.store.state());

@@ -1,11 +1,9 @@
 import { LinkSquare02Icon, MoreHorizontalIcon, PencilEdit02Icon, UserBlock01Icon, UserRemove01Icon, UserStar01Icon } from "@hugeicons/core-free-icons";
 import type { AgentSession } from "@alto-os/sdk";
 import { Avatar, IconButton, Item, Menu } from "alto-ui/kit";
-import type { Agent, Channel, Member } from "../shared/community";
+import type { Agent, Channel, Member, Rank } from "../shared/community";
 import { AgentFace, hearsWords } from "./agents";
 
-/** What the person is here: by Alto's role, and the community's admin list for an editor. */
-export type Rank = "owner" | "admin" | "member" | "guest";
 export const rankOf = (m?: Member): Rank => (m?.role === "owner" ? "owner" : m?.role === "editor" ? (m.admin ? "admin" : "member") : "guest");
 
 export const RANK_WORDS: Record<Rank, string> = { owner: "Owner", admin: "Admin", member: "Member", guest: "Guest" };

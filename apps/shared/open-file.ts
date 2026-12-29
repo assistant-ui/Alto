@@ -1,6 +1,18 @@
-// Opens the single LiveWorker file an app runs on: the file Alto opened it on, or one opened by kind.
-import { alto, type LiveWorker } from "@alto-os/sdk";
+// Helpers for the Alto live file an app frame runs on: resolving the current file, or opening its LiveWorker.
+import { alto, CloudError, type LiveFile, type LiveWorker } from "@alto-os/sdk";
 import { errorText } from "alto-ui/error-text";
+
+/** This frame's file: its live file in Alto, or "dev" outside Alto (vite dev). */
+export async function currentFile(): Promise<Pick<LiveFile, "id"> & Partial<Pick<LiveFile, "kind" | "actor">>> {
+  const of = (file: LiveFile | undefined) => ({ id: file?.id ?? "primary", ...(file && { kind: file.kind }), ...(file?.actor && { actor: file.actor }) });
+  try {
+    return of(await alto.liveFile());
+  } catch (e) {
+    if (e instanceof CloudError && e.code === "no-shell") return { id: "dev" };
+    // A lookup that failed inside Alto is asked again; another failure shows, never another file's data.
+    return of(await alto.liveFile());
+  }
+}
 
 export async function openAppFile(
   kind: string,

@@ -132,6 +132,17 @@ export async function readTextStart(body: ReadableStream<Uint8Array> | null, cha
   return Array.from(text).slice(0, chars).join("");
 }
 
+export class BodyTooBig extends Error {}
+
+/** A JSON object body of at most `max` bytes: throws BodyTooBig past it, SyntaxError for anything not an object. */
+export async function objectBody(request: Request, max: number): Promise<Record<string, unknown>> {
+  const raw = await readRequestCapped(request, max);
+  if (!raw) throw new BodyTooBig();
+  const v: unknown = JSON.parse(new TextDecoder().decode(raw));
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new SyntaxError("Not a JSON object.");
+  return v as Record<string, unknown>;
+}
+
 /** A JSON body read through readRequestCapped: null when it is not JSON, undefined past `max`. */
 export async function readJson(request: Request, max: number): Promise<unknown> {
   const bytes = await readRequestCapped(request, max).catch(() => new Uint8Array());

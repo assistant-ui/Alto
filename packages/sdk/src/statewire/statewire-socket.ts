@@ -22,7 +22,7 @@ const PING_MS = 10_000;
 const PONG_MS = 20_000;
 /** A visible page's timer this late means the device slept, and what the socket holds may be from before. */
 const SLEPT_MS = 5_000;
-/** The platform's close when the person's access to the file changed (workers/cloud/runtime.ts __altoCloseUser). */
+/** The platform's close when the person's access to the file changed (__altoCloseUser). */
 const ACCESS_CHANGED = 4403;
 
 const SUBPROTOCOL = "statewire.v1";

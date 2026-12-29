@@ -29,7 +29,7 @@ export function around(points: Pt[]): Box {
 }
 
 /** An item's corners as it is turned, from its top left, clockwise. */
-export function corners(item: Box & { rot?: number }): Pt[] {
+function corners(item: Box & { rot?: number }): Pt[] {
   const c = middle(item);
   return [
     { x: item.x, y: item.y },

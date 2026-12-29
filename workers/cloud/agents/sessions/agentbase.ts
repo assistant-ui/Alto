@@ -74,6 +74,7 @@
 // The owner's pages may watch the host too (GET /agents/hosts/<id>/watch, sessions/routes.ts): a socket tagged
 // "watch" that only hears `{"t":"changed"}` each time a session's state here changes (an ended one once Alto ended it),
 // and the same ping answer. It says nothing else, and nothing it sends is read: the page reads the sessions again.
+import type { CloudExports } from "../../platform/rpc";
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { randomId } from "../../b64";
 import { answeredHidden, isConversation, stillHidden, withHidden, type HiddenAll } from "./hidden";
@@ -91,7 +92,7 @@ import { FILE_TOKEN_TYPE, signPlatformJwt } from "../../identity/auth/token";
 import { OAUTH } from "../../identity/oauth/oauth";
 import { HOST_ID, HOSTS_CLOSED, LINE_CLOSED, PROVIDER_NAMES, SESSION_APP, appOn, appsOn, cantStart, WORDS_ID, isChoice, isProvider, resumeAsSent, startAsSent, ENDED_AT, type EndedWhy, type HostResume, type HostStart } from "./protocol";
 import { DISCORD_REQUIRED } from "../../integrations/discord";
-import { AGENTBASE_CLIENT, type SessionCore, type Turn } from "./session-core";
+import { AGENTBASE_CLIENT, type SessionView, type Turn } from "./session-core";
 import type { Role } from "../../../../packages/protocol/src/live-workers";
 import { UNCONFIRMED_OWNER } from "../../identity/auth/auth";
 import type { MembershipNow } from "../../identity/oauth/routes";
@@ -1200,7 +1201,7 @@ export class AgentTrace extends DurableObject<Env> {
 }
 
 /** The host's own routes (see the top of this file): before any sign-in, on the host's token. Null for any other path. */
-export async function agentbaseHostRoute(request: Request, path: string, exports: any, membership: (user: string) => Promise<MembershipNow>): Promise<Response | null> {
+export async function agentbaseHostRoute(request: Request, path: string, exports: CloudExports, membership: (user: string) => Promise<MembershipNow>): Promise<Response | null> {
   if (!path.startsWith("/agentbase/")) return null;
   const token = parseToken(request);
   const connect = /^\/agentbase\/hosts\/([^/]+)\/connect$/.exec(path);
@@ -1272,7 +1273,7 @@ export async function agentbaseHostRoute(request: Request, path: string, exports
  * of the session's grant for the host (SessionCore hostGrant), signed as the token endpoint signs one. The host keeps no
  * refresh token: its own token is what it shows each time.
  */
-async function sessionToken(exports: any, owner: string, host: string, id: string): Promise<Response> {
+async function sessionToken(exports: CloudExports, owner: string, host: string, id: string): Promise<Response> {
   let made: { grant: string; url: string; role?: Role } | null;
   try {
     if ((await exports.AgentTrace.getByName(id).ownerOn(host)) !== owner) return fail("not-found", "Not a session on this host.", 404);
@@ -1318,7 +1319,7 @@ export const named = (list: string | undefined, user: string): boolean => {
 export const linesOn = (env: { ALTO_ASSISTANT_HOSTS?: string }, user: string): boolean => named(env.ALTO_ASSISTANT_HOSTS, user);
 
 /** A new computer of `user`'s, from either way there is to add one: agentbase login, and Alto's app on it. A removed one that comes back is a new one. */
-export async function registerHost(env: { ALTO_HOST_OWNERS?: string }, user: string, exports: any, body: { name?: unknown; platform?: unknown } | null): Promise<Response> {
+export async function registerHost(env: { ALTO_HOST_OWNERS?: string }, user: string, exports: CloudExports, body: { name?: unknown; platform?: unknown } | null): Promise<Response> {
   if (!mayAddHost(env, user)) return fail("hosts-closed", HOSTS_CLOSED, 403);
   const name = cleanText(body?.name, 64) ?? "Host";
   const platform = typeof body?.platform === "string" && ["darwin", "linux", "win32"].includes(body.platform) ? body.platform : "other";
@@ -1341,10 +1342,10 @@ export async function registerHost(env: { ALTO_HOST_OWNERS?: string }, user: str
  * Ends a session for its person: to Trash, its agent stopped on its host (AgentSession.endAndStop). Answers whether it is
  * ended now, also when it was. Throws while its object can't: it restarts, or runs the build before this during a deploy.
  */
-export const trashSession = (exports: any, user: string, id: string): Promise<boolean> => twice(() => exports.AgentSession.getByName(id).endAndStop(user));
+export const trashSession = (exports: CloudExports, user: string, id: string): Promise<boolean> => twice(() => exports.AgentSession.getByName(id).endAndStop(user));
 
 /** Deletes a session for good, without Trash, whether it goes on or ended: one that never started. Throws when some of it is left, which Alto then tries again. */
-export async function deleteSession(exports: any, user: string, id: string): Promise<void> {
+export async function deleteSession(exports: CloudExports, user: string, id: string): Promise<void> {
   await trashSession(exports, user, id);
   const session = exports.AgentSession.getByName(id);
   if ((await session.purge(user)) === "later") throw new Error("The session couldn't be deleted yet.");
@@ -1353,7 +1354,7 @@ export async function deleteSession(exports: any, user: string, id: string): Pro
 }
 
 /** A session that is no more: its agent's log, if one was left, then where its person's Workspace lists it. */
-async function forgetGone(exports: any, user: string, id: string): Promise<void> {
+async function forgetGone(exports: CloudExports, user: string, id: string): Promise<void> {
   await exports.AgentTrace.getByName(id).forget(user);
   await exports.Workspace.getByName(user).forgetSession(id);
 }
@@ -1366,7 +1367,6 @@ export const errorKind = (e: unknown) => (e instanceof Error ? e.name : typeof e
 
 /** A session as the Agents page lists it (SessionCore.view); one that couldn't be read now as it was last read, marked `unread`. */
 type ListedSession = SessionView | (KeptSession & { unread: true });
-type SessionView = NonNullable<ReturnType<SessionCore["view"]>>;
 /** What a person's Workspace keeps of a session: its view without its agents, its log's count and its files' tools, which nothing may take from a copy. */
 export type KeptSession = Omit<SessionView, "agents" | "logCount" | "files"> & { files: Omit<SessionView["files"][number], "off" | "selected" | "tools" | "readOnlyTools" | "events">[] };
 
@@ -1376,7 +1376,7 @@ const keptOf = ({ agents: _a, logCount: _n, files, ...v }: SessionView): KeptSes
  * Keeps a session as it was just read, in its person's Workspace: for the list to show when the session can't be read
  * (liveSessions). `was`: what is kept of it now, when that is known. One that couldn't be kept is kept by the next read.
  */
-export async function keepSession(exports: any, user: string, v: SessionView, was?: KeptSession): Promise<void> {
+export async function keepSession(exports: CloudExports, user: string, v: SessionView, was?: KeptSession): Promise<void> {
   const kept = keptOf(v);
   if (JSON.stringify(kept) === JSON.stringify(was)) return;
   await exports.Workspace.getByName(user).keepSession(kept).catch((e: unknown) => log("session-keep-failed", { error: errorKind(e) }));
@@ -1389,10 +1389,10 @@ export async function keepSession(exports: any, user: string, v: SessionView, wa
  * error for all: one that is damaged for good would take the others with it. One noted that ended goes to Trash, and
  * one gone is forgotten.
  */
-export async function liveSessions(exports: any, user: string): Promise<{ sessions: ListedSession[]; unread: string[] }> {
-  const noted: { id: string; kept?: KeptSession }[] = await exports.Workspace.getByName(user).notedSessions();
+export async function liveSessions(exports: CloudExports, user: string): Promise<{ sessions: ListedSession[]; unread: string[] }> {
+  const noted = await exports.Workspace.getByName(user).notedSessions();
   let error: unknown;
-  const views: (SessionView | null | undefined)[] = await Promise.all(noted.map(({ id }) => twice(() => exports.AgentSession.getByName(id).view(user) as Promise<SessionView | null>).catch((e: unknown) => void (error = e))));
+  const views = await Promise.all(noted.map(({ id }) => twice(() => exports.AgentSession.getByName(id).view(user)).catch((e: unknown) => void (error = e))));
   const failed = views.filter((v) => v === undefined).length;
   if (failed) log("session-read-failed", { sessions: failed, error: errorKind(error) });
   await Promise.all(
@@ -1418,21 +1418,21 @@ export async function liveSessions(exports: any, user: string): Promise<{ sessio
  * The session that last ended in `conversation` on `host`, with the agent and the folder Alto noted for it: what an agent
  * that goes on there works as, and where. Undefined: none that may go on (AgentbaseHost.endedIn), or Alto noted nothing of it.
  */
-export async function endedSession(exports: any, user: string, host: string, conversation: string): Promise<{ session: string; provider: string; folder?: string } | undefined> {
+export async function endedSession(exports: CloudExports, user: string, host: string, conversation: string): Promise<{ session: string; provider: string; folder?: string } | undefined> {
   const session: string | null = await exports.AgentbaseHost.getByName(host).endedIn(user, conversation);
   const was: { host: string; provider: string; folder?: string } | null = session === null ? null : await exports.AgentTrace.getByName(session).placement(user);
   return session !== null && was?.host === host ? { session, provider: was.provider, ...(was.folder ? { folder: was.folder } : {}) } : undefined;
 }
 
 /** The person's hosts, each as AgentbaseHost.view says; a host gone is forgotten. Throws when they can't be read: none is an answer. */
-export async function hostViews(exports: any, user: string): Promise<HostView[]> {
-  const ids: string[] = await exports.Workspace.getByName(user).agentbaseHosts();
-  const views = await Promise.all(ids.map((id) => exports.AgentbaseHost.getByName(id).view(user) as Promise<HostView | null>));
+export async function hostViews(exports: CloudExports, user: string): Promise<HostView[]> {
+  const ids = await exports.Workspace.getByName(user).agentbaseHosts();
+  const views = await Promise.all(ids.map((id) => exports.AgentbaseHost.getByName(id).view(user)));
   for (const [i, v] of views.entries()) if (v === null) await forgetHostOf(exports, user, ids[i]!);
   return views.filter((v): v is HostView => v !== null);
 }
 
-export async function removeHost(exports: any, user: string, id: string): Promise<boolean> {
+export async function removeHost(exports: CloudExports, user: string, id: string): Promise<boolean> {
   if (!HOST_ID.test(id) || !(await exports.AgentbaseHost.getByName(id).remove(user))) return false;
   await forgetHostOf(exports, user, id);
   log("agentbase-host-removed", { by: "owner" });
@@ -1451,7 +1451,7 @@ async function notMember(membership: (user: string) => Promise<MembershipNow>, o
 }
 
 /** One that stays noted is forgotten when the hosts are next read. */
-const forgetHostOf = (exports: any, user: string, id: string) => exports.Workspace.getByName(user).forgetAgentbaseHost(id).catch(() => {});
+const forgetHostOf = (exports: CloudExports, user: string, id: string) => exports.Workspace.getByName(user).forgetAgentbaseHost(id).catch(() => {});
 
 /** To someone whose host can't have an agent go on in an ended conversation. */
 const cantResume = (name: string, hello: Hello | undefined) => `${name} can’t go on in a conversation that ended yet. Update ${appOn(hello)} on it.`;

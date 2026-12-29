@@ -34,7 +34,7 @@ interface GuestFacet {
   writes: number;
   heard: number;
   billed: number;
-  /** The sockets pages have open on it, as it says (runtime.ts #tellOpen). */
+  /** The sockets pages have open on it, as it says (#tellOpen). */
   sockets: number;
   /** A call into it failed as if it had ended itself ("cut"), or with another error: it may have gone with it. */
   gone?: "cut" | "failed";
@@ -49,7 +49,7 @@ const isolate = () => (isolateName ??= randomId(6));
 
 /** The rows pages write as they come to read a draft (one each, once a day), and a viewer's refused commands. */
 export const GUEST_READING_ROWS = 500;
-/** With what is left to spare past every limit (runtime.ts). */
+/** With what is left to spare past every limit. */
 export const GUEST_READ_MOST = GUEST_READING_ROWS + GUEST_SPARE_ROWS;
 /** A facet found gone sooner than this after its start didn't go for being idle: Cloudflare ends those after some 15 s. */
 const GUEST_YOUNG_MS = 10_000;
