@@ -1,6 +1,6 @@
 # Sheets
 
-**One spreadsheet per Alto file, shared live with other people and their agents.** A sheet has columns A to Z and rows 1 to 1000. Sheets is unlisted.
+**One spreadsheet per Alto file, shared live with other people and their agents.** A sheet has columns A to Z and rows 1 to 1000. Find Sheets under **Write** in [Explore](https://alto-os.com/explore).
 
 ## Try it locally
 

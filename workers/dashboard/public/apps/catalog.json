@@ -255,6 +255,16 @@
       "bundle": "slides/slides.wbn"
     },
     {
+      "id": "did:web:alto-os.com:apps:sheets",
+      "name": "Sheets",
+      "category": "write",
+      "description": "Spreadsheets, one per file. Live for everyone on it and for their agents.",
+      "icon": "sheets/icon.svg",
+      "publisher": "alto-os.com",
+      "feed": "sheets/feed.json",
+      "bundle": "sheets/sheets.wbn"
+    },
+    {
       "id": "did:web:alto-os.com:apps:mail",
       "name": "Mail",
       "category": "communication",
