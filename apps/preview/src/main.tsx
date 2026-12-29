@@ -1,6 +1,6 @@
 // Preview's page: the file's one original, in a viewer made for its kind (viewers/), each loaded when a file needs it.
 // What the original is comes from the file's Statewire host (backend/src/host.ts), so another one put here shows for
-// everyone at once; its bytes come beside that, part by part (parts.ts). Drawn with the kit (alto-ui/kit,
+// everyone at once; its bytes come beside that, part by part (alto-ui/original-parts). Drawn with the kit (alto-ui/kit,
 // .claude/skills/alto-app/design.md): the original on the ground, the controls floating over it.
 import "./styles.css";
 import { ArrowDown01Icon, Download04Icon, File01Icon, Image01Icon, MusicNote01Icon, Pdf01Icon, PencilEdit02Icon, SourceCodeIcon, TableIcon, Upload04Icon, Video01Icon } from "@hugeicons/core-free-icons";
@@ -15,10 +15,9 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentTyp
 import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
 import type { Commands, State } from "../backend/src/host";
-import { BAD_NAME, isName, MAX_BYTES, mayRename, PART, type Original, type Saw } from "../shared/original";
-import { Reader, send } from "./parts";
+import { BAD_NAME, isName, MAX_BYTES, mayRename, PART, type Original, type Saw } from "alto-ui/original";
+import { Reader, send } from "alto-ui/original-parts";
 import { NoViewer, Progress, type ViewerProps } from "./viewer";
-
 
 /** A viewer, loaded when it is first needed. One that doesn't load says so in the file's place. */
 const load = (get: () => Promise<{ default: ComponentType<ViewerProps> }>) =>

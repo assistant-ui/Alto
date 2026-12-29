@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <linearGradient id="a" x1="60" y1="24" x2="196" y2="232" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFB7A1"/>
+      <stop offset="1" stop-color="#FF7F6B"/>
+    </linearGradient>
+    <linearGradient id="b" x1="150" y1="110" x2="190" y2="232" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F4574E"/>
+      <stop offset="1" stop-color="#D32F45"/>
+    </linearGradient>
+    <linearGradient id="c" x1="60" y1="140" x2="96" y2="232" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#B4233F"/>
+      <stop offset="1" stop-color="#8C1636"/>
+    </linearGradient>
+    <clipPath id="d">
+      <rect x="22" y="22" width="212" height="212" rx="58"/>
+    </clipPath>
+  </defs>
+  <rect x="22" y="22" width="212" height="212" rx="58" fill="url(#a)"/>
+  <g clip-path="url(#d)">
+    <path d="M90 250c0-68 40-138 82-138s90 60 90 138H90Z" fill="url(#b)"/>
+    <path d="M-10 250c0-52 34-98 72-98s76 44 76 98H-10Z" fill="url(#c)"/>
+  </g>
+  <circle cx="92" cy="86" r="24" fill="#fff"/>
+</svg>

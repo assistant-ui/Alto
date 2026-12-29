@@ -25,7 +25,7 @@ const PREVIEW = { did: "did:web:alto-os.com:apps:preview", name: "Preview" };
 const MARKDOWN_BYTES = 900 * 1024;
 /** The most a call's JSON takes: a request is at most 1 MB, and a little of it is the call's own. */
 const JSON_BYTES = 1024 * 1024 - 1024;
-/** Preview's parts and the most it holds (apps/preview/shared/original.ts). */
+/** Preview's parts and the most it holds (packages/ui/src/original.ts). */
 const PART = 1024 * 1024;
 const PREVIEW_BYTES = 500 * PART;
 const AT_ONCE = 4;

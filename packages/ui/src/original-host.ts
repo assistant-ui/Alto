@@ -1,8 +1,13 @@
-// Preview's store: the one original the file shows, kept byte for byte. Its bytes are blobs (env.alto.blobs) of PART
-// each, one blob a part, not one blob for all: a blob is only read from its start, and a viewer reads from the middle (a
-// PDF opens at any page without the rest). SQLite has what the original is and which parts are here.
+// The store of an app whose file is one original (Preview, Images), kept byte for byte. Its bytes are blobs
+// (env.alto.blobs) of PART each, one blob a part, not one blob for all: a blob is only read from its start, and a viewer
+// reads from the middle (a PDF opens at any page without the rest). SQLite has what the original is and which parts are here.
+//
+//   GET /parts/<id>/<n>   anyone on the file: a part of the original that is shown
+//   PUT /parts/<id>/<n>   the owner, editors: a part of one on its way (servePart)
+import { canWrite } from "@alto-os/sdk/statewire";
 import { StatewireReject } from "statewire/host";
-import { PART, type Original, partsOf } from "../../shared/original";
+import { BAD_NAME, isName, MAX_BYTES, PART, type Original, partsOf } from "./original";
+
 /** An upload that nobody has added to for this long was given up: the next one clears it. */
 const ABANDONED_MS = 60 * 60_000;
 
@@ -117,3 +122,48 @@ export class Store {
 }
 
 const original = (row: Record<string, unknown>): Original => ({ id: String(row.id), name: String(row.name), type: String(row.type), size: Number(row.size), at: Number(row.at) });
+
+const ID = /^[A-Za-z0-9-]{8,40}$/;
+const TYPE = /^[\w.+-]+\/[\w.+-]+$/;
+export function nameOf(name: unknown): string {
+  const text = typeof name === "string" ? name.trim() : "";
+  if (!isName(text)) reject(BAD_NAME, "bad-name");
+  return text;
+}
+export const idOf = (id: unknown): string => (typeof id === "string" && ID.test(id) ? id : reject("An upload's id is 8 to 40 letters, digits or dashes.", "bad-id"));
+/** Makes room for an original on its way, once what is said of it is right. */
+export async function begin(store: Store, id: unknown, name: unknown, type: unknown, size: unknown): Promise<{ id: string }> {
+  if (typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0) return reject("This file is empty.", "empty");
+  if (size > MAX_BYTES) reject(`A file is at most ${MAX_BYTES / PART} MB.`, "too-big");
+  const at = idOf(id);
+  await store.begin({ id: at, name: nameOf(name), type: typeof type === "string" && TYPE.test(type) ? type : "application/octet-stream", size, at: Date.now() });
+  return { id: at };
+}
+
+const refuse = (status: number, error: string, message: string) => Response.json({ error, message }, { status });
+
+/** The answer to a request for one part, or with one, from somebody with `roles` on the file. Undefined for any other request. */
+export function servePart(store: Store, request: Request, roles: string[]): Promise<Response> | undefined {
+  const asked = /^\/parts\/([A-Za-z0-9-]{8,40})\/(\d{1,4})$/.exec(new URL(request.url).pathname);
+  return asked ? partOf(store, request, roles, asked[1]!, Number(asked[2])) : undefined;
+}
+async function partOf(store: Store, request: Request, roles: string[], id: string, n: number): Promise<Response> {
+  if (!roles.length) return refuse(403, "forbidden", "Only people on this file can see it.");
+  if (request.method === "GET") {
+    const found = await store.part(id, n);
+    if (!found) return refuse(404, "not-found", "This file was replaced.");
+    return new Response(found.body, { headers: { "content-type": "application/octet-stream", "content-length": String(found.size), "cache-control": "private, max-age=31536000, immutable" } });
+  }
+  if (request.method !== "PUT") return refuse(405, "bad-method", "A part is read with GET and sent with PUT.");
+  if (!canWrite(roles)) return refuse(403, "forbidden", "Only the file's owner and editors put a file here.");
+  try {
+    await store.put(id, n, await request.arrayBuffer());
+    return new Response(null, { status: 204 });
+  } catch (e) {
+    if (e instanceof StatewireReject) return refuse(409, String((e as { code?: unknown }).code ?? "refused"), e.message);
+    // The platform's own refusals come as "<code>: <message>" (workers/cloud/files/storage/blobs.ts).
+    const [, code, message] = /^(full|too-big|host-limit): (.*)$/s.exec(e instanceof Error ? e.message : "") ?? [];
+    if (code) return refuse(507, code, message!);
+    throw e;
+  }
+}

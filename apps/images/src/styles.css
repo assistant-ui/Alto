@@ -1,0 +1,638 @@
+/* The look is the kit's (alto-ui/kit.css, .claude/skills/alto-app/design.md). Below is only Images' own. */
+@import "alto-ui/kit.css";
+
+.pill > img {
+  width: 18px;
+  height: 18px;
+}
+/* One button that is all of its pill. */
+.pill.is-round {
+  justify-content: center;
+  width: 32px;
+  padding: 0;
+}
+
+.page {
+  position: relative;
+  height: 100dvh;
+  overflow: hidden;
+}
+.desk {
+  position: absolute;
+  inset: 0;
+}
+.desk[hidden] {
+  display: none;
+}
+.opening {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: 64px 24px 88px;
+}
+.blank {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  color: var(--ink-3);
+}
+/* A file over the page, which can be let go. */
+.drop {
+  position: absolute;
+  inset: 8px;
+  z-index: 30;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--pick) 40%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--navy);
+  pointer-events: none;
+}
+
+/* The picture on its way here, as it will look. */
+.arriving {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  justify-items: center;
+  gap: 16px;
+  padding: 64px 24px 24px;
+  background: var(--ground);
+}
+.arriving > figure {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-height: 0;
+  margin: 0;
+}
+.arriving img {
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
+  border-radius: 16px;
+  box-shadow: var(--shadow-card);
+  opacity: 0.6;
+}
+.arriving .pill > span {
+  padding: 0 4px 0 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The picture on its ground. A drag moves it with no tool in hand. */
+.stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  outline: 0;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.stage[data-grab] {
+  cursor: grab;
+}
+.stage[data-grab][data-dragging] {
+  cursor: grabbing;
+}
+.sheet {
+  position: absolute;
+}
+.sheet > .skeleton-reveal {
+  position: absolute;
+  inset: 0;
+  grid-template: 100% / 100%;
+}
+.skeleton-reveal-now:has(> .picture) {
+  height: 100%;
+}
+/* Squares show where it is see-through. */
+.picture {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 16px;
+  background: repeating-conic-gradient(var(--squares) 0 25%, var(--surface) 0 50%) 0 0 / 16px 16px;
+  box-shadow: var(--shadow-card);
+  transition: border-radius 200ms var(--ease);
+}
+:root {
+  --squares: #f1f1f1;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --squares: #2e2e2e;
+  }
+}
+/* Its corners are its own once something is done close to them. */
+.page:has(.dock[data-tool]) .picture {
+  border-radius: 0;
+}
+.picture[data-near] {
+  image-rendering: pixelated;
+}
+
+/* A brush, as wide as what it changes. */
+.ring {
+  position: absolute;
+  top: 0;
+  left: 0;
+  margin: 0;
+  border: 1.5px solid #ffffff;
+  border-radius: 999px;
+  box-shadow: 0 0 0 1px #00000066, inset 0 0 0 1px #00000033;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.ring[hidden] {
+  display: none;
+}
+
+/* What is drawn on it. */
+.marks {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.marks text {
+  font-family: var(--font);
+  font-weight: 500;
+  stroke: none;
+  white-space: pre;
+}
+.marks .mark-hit {
+  stroke: transparent;
+}
+.marks[data-picks] .mark-hit {
+  pointer-events: stroke;
+  cursor: move;
+}
+.marks[data-picks] rect.mark-hit {
+  pointer-events: all;
+}
+.mark-box {
+  stroke: var(--navy);
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+}
+.mark-grip {
+  fill: #ffffff;
+  stroke: var(--navy);
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: all;
+  cursor: nwse-resize;
+}
+/* Where the brush went, until the picture shows what it did. */
+.brush {
+  stroke: #2463eb;
+  opacity: 0.4;
+}
+.brush[data-waits] {
+  animation: brush-waits 700ms ease-in-out infinite alternate;
+}
+@keyframes brush-waits {
+  to {
+    opacity: 0.18;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .brush[data-waits] {
+    animation: none;
+  }
+}
+/* Words as they are written, where they will stand. */
+.writing {
+  position: absolute;
+  display: grid;
+  min-width: 1ch;
+  translate: -50% -50%;
+  font-family: var(--font);
+  font-weight: 500;
+  text-align: center;
+  white-space: pre;
+  outline: 1.5px solid var(--navy);
+  outline-offset: 4px;
+  border-radius: 1px;
+}
+.writing > * {
+  grid-area: 1 / 1;
+}
+.writing > span {
+  visibility: hidden;
+}
+.writing > textarea {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: inherit;
+  white-space: inherit;
+  resize: none;
+  outline: 0;
+}
+.writing > textarea::placeholder {
+  color: inherit;
+  opacity: 0.4;
+}
+
+/* A comment: its writer's face on the point it is about, the lower left corner. */
+.pin {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 16px 16px 16px 3px;
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+  translate: 0 -100%;
+  transition: scale 150ms var(--ease);
+  transform-origin: 0 100%;
+}
+.pin-at {
+  position: absolute;
+}
+button.pin:is(:hover, :focus-visible, [data-open]) {
+  scale: 1.1;
+}
+.pin[data-resolved] {
+  opacity: 0.7;
+}
+.talk-pop {
+  width: 300px;
+  max-width: calc(100vw - 16px);
+  max-height: min(420px, 70dvh);
+  overflow-y: auto;
+}
+.new-comment {
+  position: absolute;
+  padding: 8px;
+}
+/* The part one is about: with its pin under the pointer, or open. */
+.part {
+  position: absolute;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--navy) 8%, transparent);
+  box-shadow: 0 0 0 1.5px var(--navy);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease-out;
+}
+.part[data-drawn],
+.pin-at:has(.pin:is(:hover, :focus-visible, [data-open])) + .part {
+  opacity: 1;
+}
+
+/* The tools: one bar at the foot, which its grip moves. */
+.dock {
+  position: absolute;
+  bottom: 24px;
+  left: 50%;
+  z-index: 5;
+  display: flex;
+  justify-content: center;
+  max-width: calc(100% - 16px);
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+  translate: -50% 0;
+}
+.dock-in {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  width: max-content;
+  max-width: 100%;
+  min-height: 40px;
+  padding: 0 6px;
+  transition: opacity 200ms var(--ease);
+}
+@starting-style {
+  .dock-in {
+    opacity: 0;
+  }
+}
+.dock-grip {
+  width: 20px;
+  margin-inline-start: -2px;
+  color: var(--ink-3);
+  cursor: grab;
+  touch-action: none;
+}
+.dock-grip:active {
+  cursor: grabbing;
+}
+.dock-note {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  width: max-content;
+  max-width: min(420px, calc(100vw - 32px));
+  margin: 0;
+  padding: 7px 14px;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-pill);
+  color: var(--ink-2);
+  text-align: center;
+  text-wrap: balance;
+  translate: -50% 0;
+  pointer-events: none;
+}
+.dock .pill-line {
+  margin: 0 6px;
+}
+.dock-size {
+  flex: none;
+  width: 132px;
+  margin: 0 6px;
+}
+.dock-size.is-wide {
+  width: 168px;
+}
+.dock .dock-size .scrubber-control {
+  height: 28px;
+}
+.dock-number {
+  flex: none;
+  width: 92px;
+}
+.dock-number .field {
+  height: 28px;
+}
+.dock-number .field-unit {
+  color: var(--ink-3);
+}
+.dock-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  cursor: pointer;
+}
+.dock-done {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-inline: 8px 0;
+}
+.dock-done > .solid-btn {
+  height: 28px;
+}
+.count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--press);
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Colors: a dot in a button, and the dots to choose from. With none, a stroke across. */
+.ink-dot {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+:is(.ink-dot, .inks span)[data-none] {
+  background: linear-gradient(to top right, transparent calc(50% - 0.75px), var(--ink-3) calc(50% - 0.75px), var(--ink-3) calc(50% + 0.75px), transparent calc(50% + 0.75px));
+}
+.ink-open[aria-disabled="true"] > .ink-dot,
+.ink-open:disabled > .ink-dot {
+  opacity: 0.3;
+}
+.ink-pop {
+  display: grid;
+  gap: 12px;
+  width: 232px;
+  padding: 12px;
+}
+.inks {
+  display: flex;
+  justify-content: space-between;
+}
+.inks > button {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+}
+.inks span {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  transition: scale 80ms var(--ease);
+}
+.inks > button:is(:hover, :focus-visible) > span {
+  scale: 1.14;
+}
+.inks > button[aria-checked="true"] > span {
+  outline: 1.5px solid var(--navy);
+  outline-offset: 1.5px;
+}
+
+/* Adjust: six looks over the four sliders. */
+.adjust {
+  display: grid;
+  gap: 10px;
+  width: 440px;
+  max-width: 100%;
+  padding: 8px 4px 8px 6px;
+}
+.looks {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+.looks > button {
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 16px;
+}
+.looks canvas {
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 12px;
+  background: var(--track);
+  object-fit: cover;
+}
+.looks > button:is(:hover, :focus-visible, [aria-checked="true"]) {
+  color: var(--ink);
+}
+.looks > button[aria-checked="true"] canvas {
+  outline: 1.5px solid var(--navy);
+  outline-offset: 1.5px;
+}
+.tones {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.adjust > .dock-done {
+  justify-content: flex-end;
+}
+
+/* Crop: the kit's cropper is all of the page under the bar, and its own bar stands where the tools do. */
+.cropping {
+  position: absolute;
+  inset: 0;
+  padding: 56px 40px 24px;
+}
+.cropping > .crop {
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 16px;
+  height: 100%;
+}
+.cropping .crop-view {
+  height: 100%;
+  aspect-ratio: auto;
+  background: none;
+}
+.cropping .crop-bar {
+  justify-self: center;
+  max-width: 100%;
+  height: 40px;
+  padding: 0 6px;
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+}
+.crop-size {
+  padding: 0 8px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Download. */
+.save {
+  display: grid;
+  gap: 10px;
+  width: 232px;
+  padding: 12px;
+}
+.save > .seg {
+  width: 100%;
+}
+.save > .seg > button {
+  flex: 1;
+}
+.save > p {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.save-do {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.save-do > .solid-btn {
+  flex: 1;
+}
+
+/* Ask Alto (alto-ui/ask-alto.css): level with the tools, and the picture makes room for it once it is open. */
+body .chat-bubble {
+  bottom: 28px;
+}
+@media (min-width: 721px) {
+  body:has(.chat) .desk {
+    right: 380px;
+  }
+}
+@media (max-width: 720px) {
+  .zoom {
+    display: none;
+  }
+  .dock {
+    bottom: 16px;
+    left: 12px;
+    max-width: calc(100% - 24px);
+    translate: none;
+  }
+  .dock[data-tool] {
+    right: 12px;
+  }
+  .dock[data-tool] .dock-in {
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 6px;
+    width: 100%;
+    padding: 6px;
+  }
+  .dock-in > .ib {
+    width: 36px;
+    height: 36px;
+  }
+  .dock .dock-size {
+    flex: 1 1 100%;
+    order: -1;
+    margin: 0;
+  }
+  .dock .dock-size .scrubber-control {
+    height: 32px;
+  }
+  .dock-in > .seg {
+    flex: 1 1 200px;
+  }
+  .dock-done {
+    margin-inline-start: auto;
+  }
+  .adjust {
+    width: 100%;
+    padding: 4px;
+  }
+  .cropping {
+    padding: 48px 4px 16px;
+  }
+  .cropping .crop-bar {
+    flex-wrap: wrap;
+    justify-content: center;
+    height: auto;
+    margin: 0 8px;
+    padding: 6px;
+  }
+  body .chat-bubble {
+    bottom: 20px;
+  }
+  body:has(.dock[data-tool]) .chat-bubble {
+    display: none;
+  }
+}
+
+/* Inside another page (main.tsx): the picture alone, as large as there is room. */
+:root[data-shown] :is(.bar, .dock, .chat-bubble, .pin-at) {
+  display: none;
+}

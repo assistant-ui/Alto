@@ -1139,7 +1139,7 @@ function binary(op: string, a: Value, b: Value): Value {
 }
 
 /**
- * Calls `see` with the values of an aggregate's arguments, until it answers an error: a reference's (a cell, a range)
+ * Calls `see` with the values of an aggregate's arguments, until it answers an error: a valid reference's (a cell, a range)
  * as they are (`ref`), its empty cells left out, column by column or (`byRow`, as text joins them) row by row; any
  * other argument's, as computed. Answers the error that stopped it.
  */
@@ -1148,7 +1148,7 @@ function eachArg(args: Node[], run: Run, see: (v: Value, ref: boolean) => SheetE
     let out: SheetError | void = undefined;
     if (n.k === "range") {
       const g = n.g;
-      if (g.r1 < 0 || g.r2 >= MAX_ROWS || g.c2 >= MAX_COLS) out = see(offSheet(g.r1 < 0 ? g.r1 : g.r2, g.c2), true);
+      if (g.r1 < 0 || g.r2 >= MAX_ROWS || g.c2 >= MAX_COLS) out = see(offSheet(g.r1 < 0 ? g.r1 : g.r2, g.c2), false);
       else if (!byRow)
         out = run.rows.each(g, (r, c) => {
           spend(run);
@@ -1160,7 +1160,7 @@ function eachArg(args: Node[], run: Run, see: (v: Value, ref: boolean) => SheetE
         spend(run, cells.length);
         for (const [r, c] of cells) if ((out = see(run.at(r, c), true))) break;
       }
-    } else out = n.k === "ref" ? see(run.at(n.r, n.c), true) : see(scalar(n, run), false);
+    } else out = see(scalar(n, run), n.k === "ref" && inRange(SHEET, n.r, n.c));
     if (out) return out;
   }
 }
@@ -1230,29 +1230,47 @@ function criterion(want: Exclude<Value, SheetError>, run: Run): ((v: Value) => b
   return (v) => typeof v === "string" && v !== "" && holds(compare(v, operand));
 }
 
-/** A criterion's text as characters to match: "*" any run of them, "?" any one, anything else itself. */
-function wildcards(text: string): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < text.length; i++) {
+/** Negative numbers distinguish the two wildcards from literal code points, even for ~* and ~?. */
+const STAR = -1;
+const ANY_CHAR = -2;
+
+const codePointWidth = (code: number) => (code > 0xffff ? 2 : 1);
+
+function wildcards(text: string): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < text.length;) {
     const ch = text[i]!;
-    if (ch === "~" && /[*?~]/.test(text[i + 1] ?? "")) out.push(`\\${text[++i]}`);
-    else out.push(ch);
+    const code = text.codePointAt(i)!;
+    i += codePointWidth(code);
+    if (ch === "~" && /[*?~]/.test(text[i] ?? "")) out.push(text.codePointAt(i++)!);
+    else out.push(ch === "*" ? STAR : ch === "?" ? ANY_CHAR : code);
   }
   return out;
 }
 
 /** Whether `text` matches the characters `pattern` (wildcards()), and the steps it took: a scan that goes back only to the last *. */
-function matches(pattern: string[], text: string): [boolean, number] {
-  const is = (p: string | undefined, ch: string) => p === "?" || p === ch || p === `\\${ch}`;
+function matches(pattern: number[], text: string): [boolean, number] {
   let [t, p, star, back, steps] = [0, 0, -1, 0, 0];
   while (t < text.length) {
     steps++;
-    if (p < pattern.length && pattern[p] !== "*" && is(pattern[p], text[t]!)) [t, p] = [t + 1, p + 1];
-    else if (pattern[p] === "*") [star, back, p] = [p, t, p + 1];
-    else if (star >= 0) [p, t, back] = [star + 1, back + 1, back + 1];
-    else return [false, steps];
+    if (p < pattern.length) {
+      const token = pattern[p]!;
+      if (token === STAR) {
+        [star, back, p] = [p, t, p + 1];
+        continue;
+      }
+      const code = text.codePointAt(t)!;
+      if (token === code || token === ANY_CHAR) {
+        t += codePointWidth(code);
+        p++;
+        continue;
+      }
+    }
+    if (star < 0) return [false, steps];
+    back += codePointWidth(text.codePointAt(back)!);
+    [p, t] = [star + 1, back];
   }
-  while (pattern[p] === "*") p++;
+  while (pattern[p] === STAR) p++;
   return [p === pattern.length, steps];
 }
 
@@ -1283,10 +1301,11 @@ function call(name: string, args: Node[], run: Run): Value {
     }
     case "COUNT": {
       let count = 0;
-      eachArg(args, run, (v, ref) => {
+      const stopped = eachArg(args, run, (v, ref) => {
+        if (!ref && v instanceof SheetError && v.code === "#REF!") return v;
         if (typeof v === "number" || (!ref && typeof v === "boolean") || (!ref && typeof v === "string" && parseNumber(v) !== undefined)) count++;
       });
-      return count;
+      return stopped ?? count;
     }
     case "SUMIF":
     case "COUNTIF": {

@@ -1,0 +1,17 @@
+{
+  "name": "Images",
+  "short_name": "Images",
+  "description": "One picture to a file. Remove its background, erase, crop, resize, adjust and draw on it, with comments right where they belong. The original is never touched, so any edit comes off again. Live for everyone on it and for their agents.",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "alto": {
+    "apis": ["files", "ai", "microphone"],
+    "did": "did:web:alto-os.com:apps:images",
+    "extension": "images",
+    "update": "https://alto-os.com/apps/images/feed.json",
+    "actors": { "Images": { "main": "backend.js" } },
+    "mcp": true,
+    "mcpListing": "mcp.json"
+  }
+}

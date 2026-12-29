@@ -2,7 +2,7 @@
 import { MinusSignIcon, PlusSignIcon } from "@hugeicons/core-free-icons";
 import { Icon, IconButton, Item, Menu, type AnyIcon } from "alto-ui/kit";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { Reader } from "./parts";
+import type { Reader } from "alto-ui/original-parts";
 
 export type ViewerProps = {
   reader: Reader;

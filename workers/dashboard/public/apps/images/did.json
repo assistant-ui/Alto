@@ -1,0 +1,25 @@
+{
+  "@context": [
+    "https://www.w3.org/ns/did/v1",
+    "https://w3id.org/security/multikey/v1"
+  ],
+  "id": "did:web:alto-os.com:apps:images",
+  "verificationMethod": [
+    {
+      "id": "did:web:alto-os.com:apps:images#mint",
+      "type": "Multikey",
+      "controller": "did:web:alto-os.com:apps:images",
+      "publicKeyMultibase": "z82LksxU2TkxTGMBNe4rJYqTYAtNWNjNTMmbXrL3iJVgHHbZEr33Q6cdaPXpBrvkcKvSk6F"
+    }
+  ],
+  "assertionMethod": [
+    "did:web:alto-os.com:apps:images#mint"
+  ],
+  "service": [
+    {
+      "id": "did:web:alto-os.com:apps:images#updates",
+      "type": "AltoUpdates",
+      "serviceEndpoint": "https://alto-os.com/apps/images/feed.json"
+    }
+  ]
+}

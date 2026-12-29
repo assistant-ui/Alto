@@ -1,6 +1,6 @@
 // Preview's Statewire host: the file's state for the page, its commands, and its MCP server for agents, all one
 // instance, served by @alto-os/sdk/statewire's statewireFile (previewHost). The state is what the original is; its bytes
-// go beside it, part by part (index.ts), into the file's store (store.ts).
+// go beside it, part by part (index.ts), into the file's store (alto-ui/original-host).
 //
 //   State   { original: { id, name, type, size, at } | null }
 //   Page    begin, then each part (PUT /parts/<id>/<n>), then finish, which shows it to everyone; cancel; rename
@@ -16,8 +16,8 @@ import { useEffect } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { asSeen, markOf, notDone, SHOWN } from "alto-ui/as-seen";
 import { kindOf } from "alto-ui/file-kinds";
-import { BAD_NAME, isName, MAX_BYTES, mayRename, PART, type Original, type Saw } from "../../shared/original";
-import type { Store } from "./store";
+import { mayRename, PART, type Original, type Saw } from "alto-ui/original";
+import { begin, idOf, nameOf, type Store } from "alto-ui/original-host";
 
 export type State = { original: Original | null };
 export type Commands = {
@@ -29,21 +29,12 @@ export type Commands = {
   rename(name: string, saw?: Saw): { name: string };
 };
 
-const ID = /^[A-Za-z0-9-]{8,40}$/;
-const TYPE = /^[\w.+-]+\/[\w.+-]+$/;
 /** The most one read answers, in bytes: about what an agent takes in at once. */
 const MAX_READ = 100_000;
 
 const reject = (message: string, code: string): never => {
   throw new StatewireReject(message, { code });
 };
-
-function nameOf(name: unknown): string {
-  const text = typeof name === "string" ? name.trim() : "";
-  if (!isName(text)) reject(BAD_NAME, "bad-name");
-  return text;
-}
-const idOf = (id: unknown): string => (typeof id === "string" && ID.test(id) ? id : reject("An upload's id is 8 to 40 letters, digits or dashes.", "bad-id"));
 
 interface PreviewFile {
   store: Store;
@@ -53,14 +44,6 @@ interface PreviewFile {
   show?: (now: Original) => void;
 }
 
-/** Makes room for an original on its way, once what is said of it is right. */
-export async function begin(store: Store, id: unknown, name: unknown, type: unknown, size: unknown): Promise<{ id: string }> {
-  if (typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0) return reject("This file is empty.", "empty");
-  if (size > MAX_BYTES) reject(`A file is at most ${MAX_BYTES / PART} MB.`, "too-big");
-  const at = idOf(id);
-  await store.begin({ id: at, name: nameOf(name), type: typeof type === "string" && TYPE.test(type) ? type : "application/octet-stream", size, at: Date.now() });
-  return { id: at };
-}
 /** Shows an original once all of it is here, and says whether it is another one than before. */
 export function finish(store: Store, id: unknown): { now: Original; another: boolean } {
   const before = store.shown()?.id;

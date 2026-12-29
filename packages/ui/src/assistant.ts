@@ -41,8 +41,8 @@ type State = {
   news: boolean;
 };
 
-/** What a message is asked with. `input`: what goes with its words, the words in it. */
-export type Job = { system: string; input: string; tools: LanguageModelTool[] };
+/** What a message is asked with. `input`: what goes with its words, the words in it. `pictures`: what the app shows with it as it is now, as data: addresses; they go along with this message alone. */
+export type Job = { system: string; input: string; pictures?: { name: string; data: string }[]; tools: LanguageModelTool[] };
 
 /** What the model writes at once at most, in tokens, and how many times in a row it may use its tools. */
 const TOKENS = 16_000;
@@ -188,11 +188,11 @@ export abstract class Assistant {
     const parts = (): Part[] => this.#find(id)?.parts ?? [];
     let end: Pick<Turn, "state" | "error">;
     try {
-      const { system, input, tools } = await this.job(turn, (did) => this.#change(id, { parts: [...parts(), did] }));
+      const { system, input, pictures = [], tools } = await this.job(turn, (did) => this.#change(id, { parts: [...parts(), did] }));
       const cut = await converse({
         system,
         said: saidIn(before),
-        input: contentOf(input, turn.files),
+        input: contentOf(input, [...pictures.map((one): Given => ({ type: "image", ...one })), ...(turn.files ?? [])]),
         signal,
         tools,
         onText: (delta) => {

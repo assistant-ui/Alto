@@ -1464,6 +1464,31 @@ importers:
         specifier: 19.3.4
         version: 19.3.4
 
+  apps/images/backend:
+    dependencies:
+      '@alto-os/sdk':
+        specifier: workspace:*
+        version: link:../../../packages/sdk
+      '@assistant-ui/tap':
+        specifier: 0.9.29
+        version: 0.9.29(@types/react@19.3.4)(react@19.3.1)
+      '@cloudflare/workers-types':
+        specifier: '>=4'
+        version: 5.20261217.1
+      '@modelcontextprotocol/server':
+        specifier: 2.6.0
+        version: 2.6.0
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      statewire:
+        specifier: 0.38.5
+        version: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+    devDependencies:
+      '@types/react':
+        specifier: 19.3.4
+        version: 19.3.4
+
   apps/inbox/backend:
     dependencies:
       '@alto-os/sdk':

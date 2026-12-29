@@ -11,11 +11,12 @@ export const keys = (shortcut: string, mac = MAC): string => keyParts(shortcut, 
 
 /** The keys of a shortcut, each as its own words: "⌘" and "K". */
 export function keyParts(shortcut: string, mac = MAC): string[] {
+  // The key may be + itself.
   const parts = shortcut.split("+");
-  const key = parts.pop()!;
+  const key = parts.pop() || "+";
   const names: Record<string, string> = { enter: "↵", delete: "⌫", up: "↑", down: "↓", left: "←", right: "→" };
   const last = names[key] ?? (key.length === 1 ? key.toUpperCase() : key[0]!.toUpperCase() + key.slice(1));
-  if (!mac) return [...parts.map((p) => (p === "mod" ? "Ctrl" : p[0]!.toUpperCase() + p.slice(1))), last];
+  if (!mac) return [...parts.filter(Boolean).map((p) => (p === "mod" ? "Ctrl" : p[0]!.toUpperCase() + p.slice(1))), last];
   return [...["alt", "shift", "mod"].flatMap((p) => (parts.includes(p) ? [p === "alt" ? "⌥" : p === "shift" ? "⇧" : "⌘"] : [])), last];
 }
 
