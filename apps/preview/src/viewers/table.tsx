@@ -68,6 +68,9 @@ function order(a: string, b: string, down: boolean): number {
   return down ? -by : by;
 }
 
+/** How many letters wide `text` is, where an East Asian one takes two. 42 fill the widest column, so no more are read. */
+const lettersOf = (text: string) => text.slice(0, 42).replace(/[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\uff01-\uff60]/g, "xx").length;
+
 export default function Table(props: ViewerProps) {
   const { name, onReady, onFail } = props;
   const blob = useWhole(props, { bytes: MOST, why: "This table is too long to show here." });
@@ -111,7 +114,7 @@ export default function Table(props: ViewerProps) {
     const sample = rows.slice(1, 201);
     return Array.from({ length: sample.reduce((most, r) => Math.max(most, r.length), rows[0]!.length) }, (_, i) => {
       const cells = sample.map((r) => r[i] ?? "");
-      const longest = Math.max((rows[0]![i] ?? "").length + 3, ...cells.map((c) => c.length));
+      const longest = Math.max(lettersOf(rows[0]![i] ?? "") + 3, ...cells.map(lettersOf));
       return { name: rows[0]![i] ?? "", width: Math.min(320, Math.max(72, Math.round(longest * 7.2) + 24)), number: cells.some(Boolean) && cells.every((c) => !c || numberOf(c) !== undefined) };
     });
   }, [rows]);
