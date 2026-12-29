@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { FileName } from "../../components/file-name";
 import { picture } from "../../../explore/picture";
-import { HitIcon, type Hit } from "./results";
+import { HitIcon, isOurs, type Hit } from "./results";
 import { LiveFile, PagePicture } from "../sidebar/row-picture";
 
 /** How long a row is the one before its page is drawn or its file runs: one passed by isn't. */
@@ -25,7 +25,7 @@ export function FoundPreview({ hit }: { hit: Hit }) {
   const page = shows && "page" in shows ? shows.page : undefined;
   const name = (
     <p className="m-0 text-ink text-body leading-body [overflow-wrap:anywhere]">
-      <FileName name={hit.name} ext={hit.ext} />
+      <FileName name={hit.name} ext={hit.ext} ours={isOurs(hit)} />
     </p>
   );
   const about = <p className="m-0 text-kit-ink-2 text-ui leading-5 text-pretty">{hit.meta}</p>;

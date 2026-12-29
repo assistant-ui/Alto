@@ -1,20 +1,17 @@
-/** The element in a pane that shows a setting: the first whose own text is its name. */
-function showing(pane: Element, name: string): Element | undefined {
-  const walk = document.createTreeWalker(pane, NodeFilter.SHOW_TEXT);
-  for (let n = walk.nextNode(); n; n = walk.nextNode()) if (n.nodeValue?.trim() === name) return n.parentElement ?? undefined;
-}
-
-/** Brings a setting into view in `pane`, by the name it shows it under. What it returns stops looking. */
+/**
+ * Brings a setting into view in `pane`, by the name panes.ts has it under, which its row or heading carries as
+ * `data-setting` (the kit's SettingsRow by itself): the words it shows may be translated. What it returns stops looking.
+ */
 export function seekIn(pane: Element, name: string): (() => void) | undefined {
   const look = () => {
-    const at = showing(pane, name);
+    const at = pane.querySelector(`[data-setting="${CSS.escape(name)}"]`);
     at?.scrollIntoView({ block: "nearest", inline: "nearest" });
     return at;
   };
   if (look()) return;
   // A pane may fill in after it shows (what the account holds): the setting is looked for as it does, for a few seconds.
   const watch = new MutationObserver(() => look() && watch.disconnect());
-  watch.observe(pane, { childList: true, subtree: true, characterData: true });
+  watch.observe(pane, { childList: true, subtree: true });
   const stop = setTimeout(() => watch.disconnect(), 3000);
   return () => {
     watch.disconnect();

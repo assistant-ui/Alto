@@ -99,7 +99,7 @@ function Row({ app, t, open, onDetails, beside, added, adding, menu }: Shows & {
   return (
     <li className="ex-row">
       <button type="button" className="ex-row-open" aria-label={app.team ? `${app.name}, Dev` : app.name} {...(beside ? { "aria-expanded": beside.open === app.did } : { "aria-haspopup": "dialog" as const })} onClick={() => onDetails(app)} />
-      <ListRow title={app.team ? <Dev name={app.name} onPress={() => onDetails(app)} /> : app.name} description={about(app.description)} media={<AppIcon name={app.name} {...(app.icon && { icon: app.icon })} size={36} />} action={action} />
+      <ListRow title={app.team ? <Dev name={app.name} onPress={() => onDetails(app)} /> : <span translate="no">{app.name}</span>} description={about(app.description)} media={<AppIcon name={app.name} {...(app.icon && { icon: app.icon })} size={36} />} action={action} />
     </li>
   );
 }
@@ -107,7 +107,7 @@ function Row({ app, t, open, onDetails, beside, added, adding, menu }: Shows & {
 /** The name of an app that isn't in everyone's list, with a dot: what it is shows as the pointer is on it. */
 const Dev = ({ name, onPress }: { name: string; onPress: () => void }) => (
   <span className="ex-dev">
-    <span>{name}</span>
+    <span translate="no">{name}</span>
     {/* Over the row's own button, so it does as that does. */}
     <i onClick={onPress}>
       <Tooltip>Dev</Tooltip>

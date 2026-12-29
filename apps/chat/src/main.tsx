@@ -29,7 +29,7 @@ import { isIdea, someIdeas, type Idea } from "./ideas";
 import { useGateway } from "./gateway";
 import { askable, chatModel, CLAUDE_MODELS, DEFAULT_CHAT_MODEL, GPT_MODELS } from "./models";
 import type { OldMessage } from "../../../workers/dashboard/src/lib/chats.ts";
-import { byDay, marked, MAX_TITLE, type Attached, type Head, type Linked, type Listed, type Made, type Message, type Part, type State, type Stop } from "../shared/chat";
+import { byDay, marked, MAX_TITLE, type Attached, type Head, type Linked, type Listed, type Made, type Message, type Part, type State, type Stop, sameFavorite } from "../shared/chat";
 import type { Commands } from "../backend/src/host";
 import type { Place } from "./pick";
 import { markOf } from "alto-ui/as-seen";
@@ -40,7 +40,7 @@ import { ACCEPT, attach } from "alto-ui/attach";
 import { iconOf, joined, linked as linkedAs, LinkMenu, nameFor, tagOf, useLinks, type LinkRow, type Named } from "./linking";
 import { useHistory } from "./panel";
 import { onSaid } from "./said";
-import { BROWSER, MODES as AGENT_MODES, placesOf, providersOf, Watch } from "./watch";
+import { BROWSER, MODES as AGENT_MODES, placesOf, providersOf, starIcon, Watch, type Stars } from "./watch";
 import { Picker, settle, type Picked } from "./pick";
 import { dropOld, hereOld, idOf, listOld, mayDrop, moveOld, originalHere, readOld, sayWhose, type Compared, type Here, type OldChat } from "./old";
 import { inAccount, keepOriginal, originalFile, originalHas, originalOf, placeFor, type Found } from "./original";
@@ -83,11 +83,16 @@ const justMade = () => {
 
 const NONE: State = { chats: [] };
 
-/** A conversation is named, pinned or archived at once, and gone from the list as Delete is pressed, before the file answers; one that went on somewhere else since comes back. */
+/** A conversation is named, pinned or archived at once, a model starred, and a conversation gone from the list as Delete is pressed, before the file answers; one that went on somewhere else since comes back. */
 function optimistic(draft: State, command: Statewire.Command<Commands>) {
   if (command.method === "mark") {
     const [id, as] = command.params;
     draft.chats = draft.chats.map((c) => (c.id === id ? marked({ ...c }, as) : c));
+  }
+  if (command.method === "favor") {
+    const [what, on] = command.params;
+    const rest = (draft.favorites ?? []).filter((f) => !sameFavorite(f, what));
+    draft.favorites = on ? [...rest, what] : rest;
   }
   if (command.method !== "remove") return;
   const [id, saw] = command.params;
@@ -629,6 +634,8 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   // Experimental (agents.ts): the person's computers, and the one whose agent is watched. None for everybody else.
   const hosts = useHosts();
   const refused = useRefused();
+  /** The models the person starred, kept with their conversations, so they are the same wherever they sign in. */
+  const stars: Stars = { favorites: state.favorites, onFavor: canEdit ? (what, on) => void commands.favor(what, on).catch(problem) : undefined };
   /** A new conversation on `host`, or in this browser without one, with what stood in the box the person was at: nothing is sent. */
   const startOn = (host: string | undefined, words?: string) => {
     if (words) mine.keep("text:new", [mine.kept<string>("text:new"), words].filter(Boolean).join("\n\n"), "now");
@@ -811,7 +818,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   }, [state.chats, loading, answering, open, earlier]);
   const inHead = useHistory(listed, (id) => (setReading(undefined), go(id)));
   const composer = canEdit && !reading && (
-    <Composer known={known} key={`${boxes} ${fresh ? "to-new" : `to-${open}`}`} chat={fresh ? "new" : open!} empty={fresh} onWriting={setWriting} running={running} waiting={!fresh && (!shown || (!head && shown.rev === 0))} model={model} gateway={gateway} onModel={pick} onSend={ask} onStop={() => running?.stop()} chats={state.chats} read={(chat) => readAll(worker, chat)} quote={selection !== left ? selection : null} onQuoted={(gone) => setLeft(gone ? selection : null)} about={fresh && front?.draft ? front.app.name : undefined} onProblem={problem} mayRestart={() => !Object.keys(now.current.runs).length} places={hosts.length > 0 ? placesOf(hosts, refused) : undefined} onPlace={fresh ? setPlace : startOn} host={fresh ? placed : undefined} onStarted={(thread) => (setPlace(undefined), placed && setWatched(placed.id, thread))} onTold={told} />
+    <Composer known={known} key={`${boxes} ${fresh ? "to-new" : `to-${open}`}`} chat={fresh ? "new" : open!} empty={fresh} onWriting={setWriting} running={running} waiting={!fresh && (!shown || (!head && shown.rev === 0))} model={model} gateway={gateway} onModel={pick} onSend={ask} onStop={() => running?.stop()} chats={state.chats} read={(chat) => readAll(worker, chat)} quote={selection !== left ? selection : null} onQuoted={(gone) => setLeft(gone ? selection : null)} about={fresh && front?.draft ? front.app.name : undefined} onProblem={problem} mayRestart={() => !Object.keys(now.current.runs).length} places={hosts.length > 0 ? placesOf(hosts, refused) : undefined} onPlace={fresh ? setPlace : startOn} host={fresh ? placed : undefined} onStarted={(thread) => (setPlace(undefined), placed && setWatched(placed.id, thread))} onTold={told} {...stars} />
   );
   return (
     <>
@@ -822,7 +829,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
       >
         <section className="chat" aria-label={reading?.chat.title ?? head?.title ?? (fresh ? "New conversation" : "Conversation")}>
           {watching ? (
-            <Watch key={`${watching.id} ${watched?.thread}`} host={watching} thread={watched?.thread} hosts={hosts.length > 0 ? hosts : undefined} onElsewhere={hosts.length > 0 ? startOn : undefined} onProblem={told} />
+            <Watch key={`${watching.id} ${watched?.thread}`} host={watching} thread={watched?.thread} hosts={hosts.length > 0 ? hosts : undefined} onElsewhere={hosts.length > 0 ? startOn : undefined} onProblem={told} {...stars} />
           ) : reading ? (
             <>
               <Thread
@@ -1502,7 +1509,7 @@ function atEnd(box: TagBox) {
   return box;
 }
 
-function Composer({ known, chat, empty, onWriting, running, waiting, model, gateway, onModel, onSend, onStop, onProblem, mayRestart, quote, onQuoted, about, chats, read, places, onPlace, host, onStarted, onTold }: {
+function Composer({ known, chat, empty, onWriting, running, waiting, model, gateway, onModel, onSend, onStop, onProblem, mayRestart, quote, onQuoted, about, chats, read, places, onPlace, host, onStarted, onTold, favorites, onFavor }: Stars & {
   /** The computer a new conversation is to run on, in place of this browser: the same box starts an agent there, with the words in it alone. */
   host?: Host;
   onStarted: (thread: string) => void;
@@ -1734,8 +1741,11 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
                 mode={host ? AGENT_MODES["acts on its own"] : undefined}
                 onElsewhere={empty ? undefined : onPlace}
                 onOpen={askRefusedAgain}
-                // The same menu stays open as a place is picked: its models come beside it.
-                onChange={(to) => (to.place === host?.id ? setHostPick(to) : to.place !== BROWSER.id ? onPlace(to.place) : host ? onPlace(undefined) : onModel(to.model ?? (to.provider === "openai" ? GPT_MODELS : CLAUDE_MODELS)[0]!.id))}
+                favorites={favorites}
+                onFavor={onFavor}
+                iconOf={starIcon}
+                // The same menu stays open as a place is picked: its models come beside it. A starred one of another place comes whole.
+                onChange={(to) => (to.place === host?.id ? setHostPick(to) : to.place !== BROWSER.id ? (setHostPick(to), onPlace(to.place)) : (host && onPlace(undefined), (to.model || !host) && onModel(to.model ?? (to.provider === "openai" ? GPT_MODELS : CLAUDE_MODELS)[0]!.id)))}
               />
             ) : <Menu label="Model" side="top" width={280} trigger={<TrayButton on icon={asked.gateway ? OpenaiLogo : ClaudeLogo} label={asked.name} />}>
               {CLAUDE_MODELS.map((m) => <Item key={m.id} icon={ClaudeLogo} checked={m.id === model} end={m.description} onSelect={() => onModel(m.id)}>{m.name}</Item>)}

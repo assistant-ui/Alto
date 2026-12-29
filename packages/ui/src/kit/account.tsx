@@ -11,7 +11,7 @@ export const MenuWho = ({ name, detail, image }: { name: string; detail?: string
   <div className="menu-who">
     <Avatar name={name} image={image} size={24} />
     <span>
-      {name}
+      <span translate="no">{name}</span>
       {detail && <small>{detail}</small>}
     </span>
   </div>

@@ -555,7 +555,7 @@ export function DevCode({ app, flush, onApp, readOnly = false }: {
           />
         ) : (
           <span className="dev-tree-title flex-1 min-w-0 text-muted-foreground overflow-hidden text-ellipsis whitespace-nowrap [&_b]:font-book [&_b]:text-foreground">
-            <b>{app.name}</b> {paths.length}
+            <b translate="no">{app.name}</b> {paths.length}
           </span>
         )}
         <Tool
@@ -757,10 +757,10 @@ function Editor({ appId, path, content, flush, discard, readOnly }: {
         </div>
         <div className="dev-edit-text relative flex-1 [&>pre]:m-0 [&>pre]:py-3 [&>pre]:pr-8 [&>pre]:pl-0 [&>pre]:[border:none] [&>pre]:rounded-none [&>pre]:[font-family:inherit] [&>pre]:text-[length:inherit] [&>pre]:[font-weight:inherit] [&>pre]:[font-style:inherit] [&>pre]:leading-[inherit] [&>pre]:tracking-[normal] [&>pre]:[font-variant-ligatures:none] [&>pre]:[tab-size:2] [&>pre]:whitespace-pre [&>textarea]:m-0 [&>textarea]:py-3 [&>textarea]:pr-8 [&>textarea]:pl-0 [&>textarea]:[border:none] [&>textarea]:rounded-none [&>textarea]:[font-family:inherit] [&>textarea]:text-[length:inherit] [&>textarea]:[font-weight:inherit] [&>textarea]:[font-style:inherit] [&>textarea]:leading-[inherit] [&>textarea]:tracking-[normal] [&>textarea]:[font-variant-ligatures:none] [&>textarea]:[tab-size:2] [&>textarea]:whitespace-pre [&>pre]:text-foreground [&>textarea]:absolute [&>textarea]:inset-0 [&>textarea]:w-full [&>textarea]:h-full [&>textarea]:[outline:none] [&>textarea]:resize-none [&>textarea]:overflow-hidden [&>textarea]:bg-transparent [&>textarea]:text-transparent [&>textarea]:caret-foreground [&>pre_span]:[font-weight:inherit]!">
           {painted === undefined ? (
-            <pre aria-hidden>{`${draft}\n`}</pre>
+            <pre translate="no" aria-hidden>{`${draft}\n`}</pre>
           ) : (
             // Shiki's HTML, which escapes the text it colours.
-            <pre aria-hidden dangerouslySetInnerHTML={{ __html: `${painted}\n` }} />
+            <pre translate="no" aria-hidden dangerouslySetInnerHTML={{ __html: `${painted}\n` }} />
           )}
           <textarea
             aria-label={readOnly ? shown(path) : `Edit ${shown(path)}`}

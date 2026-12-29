@@ -1,6 +1,6 @@
 import { byName } from "alto-ui/files";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { FileName } from "../../components/file-name";
+import { FileName, Name } from "../../components/file-name";
 import { Dialog, dialogActions } from "../../components/dialog";
 import { shownExtension } from "alto-ui/file-kinds";
 import { folderPicture } from "alto-ui/folder";
@@ -391,7 +391,7 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
           onClick={() => go({ host: place!.host, folder: r.folder.id })}
         >
           {folderMark(r.folder)}
-          <span className={pickerRowName}>{r.folder.name}</span>
+          <span className={pickerRowName} translate="no">{r.folder.name}</span>
           <Icon name="arrow-right-01" size={14} />
         </button>
       );
@@ -466,7 +466,7 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
               <ChoiceField label="App" media={app && <AppIcon name={app.name} icon={app.icon} appKey={app.key} />} text={choices ? (app?.name ?? "No apps yet") : undefined}>
                 {(choices ?? []).map((a) => (
                   <MenuItem key={a.id} checked={a.id === app?.id} media={<AppIcon name={a.name} icon={a.icon} appKey={a.key} />} onClick={() => setApp(a)}>
-                    {a.name}
+                    <Name>{a.name}</Name>
                   </MenuItem>
                 ))}
               </ChoiceField>

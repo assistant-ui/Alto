@@ -17,7 +17,7 @@ export function Code({ code, language = "", title, bare }: { code: string; langu
   // While more of it arrives, what is colored stays, with the rest after it in ink.
   const html = colored?.language === language && code.startsWith(colored.code) ? colored.html : undefined;
   const pre = (
-    <pre tabIndex={0} aria-label={title ?? "Code"}>
+    <pre translate="no" tabIndex={0} aria-label={title ?? "Code"}>
       {html === undefined ? <code>{code}</code> : (
         <code>
           {/* highlight.js's own HTML, with the code escaped. */}

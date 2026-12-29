@@ -179,7 +179,7 @@ function ReviewPage({ worker }) {
           : state.started ? "Waiting for the report" : "No review yet"}</p>
       )}
       {writer && !state.answer && <>
-        <p>The agent can use your computer. Anyone reading this file can see the note.</p>
+        <p>The agent can use the host it runs on. Anyone reading this file can see the note.</p>
         <button disabled={disabled} onClick={() => run(check)}>Check sessions</button>
         {sessions?.length === 0 && (state.started
           ? <p>No live session of yours started here. Check Agents, in Settings.</p>

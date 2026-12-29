@@ -1,5 +1,5 @@
 /**
- * alto.experimental.hosts: the person's own computers, for the app they chose as their assistant, and for now only Alto's
+ * alto.experimental.hosts: the person's hosts that run agents, for the app they chose as their assistant, and for now only Alto's
  * own Chat where it is switched on. Experimental and private: it may change or go at any time, without notice, and it is
  * in no reference. A connection reads alone: a command sent over it ends it. What the person writes goes by a call of its own.
  *
@@ -7,17 +7,17 @@
  *   StatewireWebsocket({ url: "https://host.invalid/", webSocket: alto.experimental.hosts.webSocket(hosts[0].id), … })
  */
 export interface ExperimentalHost {
-  /** This app's own name for the computer. */
+  /** This app's own name for the host. */
   id: string;
   name: string;
   online: boolean;
   /**
-   * What its agents offer, as the computer said last, also while it is offline; none where it never did. To choose from
+   * What its agents offer, as the host said last, also while it is offline; none where it never did. To choose from
    * at once: what it answers to the query "agents" is newer, and it checks a start itself.
    */
   agents?: HostAgent[];
 }
-/** A coding agent on a computer. The one place that says what is known of it: Alto Cloud keeps this (offers.ts), Chat shows it. */
+/** A coding agent on a host. The one place that says what is known of it: Alto Cloud keeps this (offers.ts), Chat shows it. */
 export interface HostAgent {
   harness: string;
   name: string;
@@ -57,7 +57,7 @@ export type AskHosts = (hear: (m: FromHosts) => void) => { say(m: ToHosts): void
 /** Characters read since it last said so, after which a connection says so again: Alto closes one that reads too slowly. */
 const SAY_READ = 512 * 1024;
 
-/** A connection to one computer, as far as Statewire's client uses a WebSocket. */
+/** A connection to one host, as far as Statewire's client uses a WebSocket. */
 class HostSocket {
   readyState = 0;
   readonly protocol: string;
@@ -143,15 +143,15 @@ export const experimentalHosts = (ask: AskHosts, refused: (e: Refusal) => Error)
   };
   return {
     /**
-     * Starts an agent on a computer with the person's first words, once they said yes in Alto's own window: its
+     * Starts an agent on a host with the person's first words, once they said yes in Alto's own window: its
      * conversation. This and the two below only right at the person's press, one for each. Reject with a CloudError.
      */
     start: async (on: string, how: { harness: string; model?: string; effort?: string; message: HostWords }): Promise<{ thread: string }> => ({ thread: (await call(on, { do: "start", how })).thread! }),
-    /** The person's words to the agent of a conversation: done once the computer has them. */
+    /** The person's words to the agent of a conversation: done once the host has them. */
     send: async (on: string, thread: string, message: HostWords): Promise<void> => void (await call(on, { do: "send", thread, message })),
     /** Stops the turn that runs there. */
     interrupt: async (on: string, thread: string): Promise<void> => void (await call(on, { do: "interrupt", thread })),
-    /** The person's computers, now and as they change, until the function it returns is called. `onEnd`: Alto tells no more, and why. */
+    /** The person's hosts, now and as they change, until the function it returns is called. `onEnd`: Alto tells no more, and why. */
     watch(fn: (hosts: ExperimentalHost[]) => void, onEnd?: (error: Refusal) => void): () => void {
       const line = ask((m) => {
         if ("hosts" in m) fn(m.hosts);
@@ -166,7 +166,7 @@ export const experimentalHosts = (ask: AskHosts, refused: (e: Refusal) => Error)
         line.stop();
       };
     },
-    /** The `webSocket` option of Statewire's client, whose every connection then goes to this computer; the `url` beside it only has to be one. */
+    /** The `webSocket` option of Statewire's client, whose every connection then goes to this host; the `url` beside it only has to be one. */
     webSocket: (id: string): new (url: string, protocols?: string | string[]) => WebSocket =>
       class extends HostSocket {
         constructor(url: string, protocols?: string | string[]) {

@@ -85,7 +85,7 @@ function Page({ handle, me }: { handle: string; me?: string }) {
         <header className="flex flex-wrap items-center gap-x-4 gap-y-3 [&>.avatar]:size-18 [&>.avatar]:border-none [&>.avatar]:bg-foreground [&>.avatar]:text-background [&>.avatar]:text-[length:24px]">
           <Avatar label={name} image={person?.image} text={initials(person?.name ?? handle)} />
           <div className="flex-1 min-w-40">
-            <h1 className="m-0 text-title-lg leading-8 font-medium tracking-[-0.01em] wrap-anywhere">{name}</h1>
+            <h1 className="m-0 text-title-lg leading-8 font-medium tracking-[-0.01em] wrap-anywhere" translate="no">{name}</h1>
             {person?.name && <p className="m-0 text-muted-foreground wrap-anywhere">@{handle}</p>}
           </div>
           <div className="flex gap-2">

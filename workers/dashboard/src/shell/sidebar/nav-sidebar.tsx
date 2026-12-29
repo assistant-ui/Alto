@@ -1,6 +1,6 @@
 import { ArrowUpDownIcon, FilterIcon, UnfoldLessIcon, UnfoldMoreIcon } from "@hugeicons/core-free-icons";
 import { createContext, lazy, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
-import { FileName, extOf } from "../../components/file-name";
+import { FileName, Name, extOf } from "../../components/file-name";
 import { canMove, canRename, changeFile, newFileIn } from "../../files/change-file";
 import { deleteAsk, deleteGuards } from "../../files/trash/delete-question";
 import { LazyPart } from "../../components/error-boundary";
@@ -182,7 +182,7 @@ export function NavPanel({ nav, search, onHome, onNew, onPage }: { nav: ReturnTy
               <div className={flatBar}>
                 <NavToggle nav={nav} />
               </div>
-              <a className="flex-none ml-1 h-7 px-2 flex items-center rounded-full text-ink text-body leading-none font-book no-underline outline-none [transition:background-color_80ms_ease-out] [&:is(:hover,:focus-visible)]:bg-kit-hover" aria-label={`${PRODUCT_NAME}: Home`} href="/" onClick={(e) => plain(e) && onPage("/")}>
+              <a className="flex-none ml-1 h-7 px-2 flex items-center rounded-full text-ink text-body leading-none font-book no-underline outline-none [transition:background-color_80ms_ease-out] [&:is(:hover,:focus-visible)]:bg-kit-hover" aria-label={`${PRODUCT_NAME}: Home`} href="/" onClick={(e) => plain(e) && onPage("/")} translate="no">
                 {PRODUCT_NAME}
               </a>
               <div className={`${flatBar} ml-auto`}>{search}</div>
@@ -391,6 +391,7 @@ function Person({ onHome }: { onHome: boolean }) {
         detail={unread && !first ? "Can't check sign-in" : undefined}
         media={guest ? <GuestFigure /> : <Avatar label={who} image={first?.image} text={initials(who)} />}
         aria-label={guest ? `Sign in: ${PRODUCT_NAME} menu` : `${PRODUCT_NAME} menu: ${unread && !first ? "can't check your sign-in" : who}`}
+        translate={first ? "no" : undefined}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
@@ -696,7 +697,7 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
   });
   const appRow = (app: AppSummary) => (
     <SidebarItem key={app.id} {...appParts(app)}>
-      {app.name}
+      <Name>{app.name}</Name>
     </SidebarItem>
   );
   /** The tabs that are an app itself, by the app's id. */
@@ -760,7 +761,7 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
           </More>
         }
       >
-        {r.name}
+        <Name>{r.name}</Name>
       </SidebarItem>
     );
   const choices = <T extends string>(of: { value: T; label: string }[], value: T, pick: (value: T) => void) =>
@@ -836,7 +837,7 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
                     </More>
                   }
                 >
-                  {name}
+                  <Name>{name}</Name>
                 </SidebarItem>
               );
             }

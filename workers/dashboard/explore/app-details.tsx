@@ -31,7 +31,7 @@ export function AppDetails({ app, t, added, adding, add, tools }: { app: App; t:
       <header className="ex-app-head">
         <AppIcon name={app.name} {...(app.icon && { icon: app.icon })} size={56} />
         <div>
-          <h2 id="ex-app-name">{app.name}</h2>
+          <h2 id="ex-app-name" translate="no">{app.name}</h2>
           <p>
             {t.by} {app.publisher}
           </p>

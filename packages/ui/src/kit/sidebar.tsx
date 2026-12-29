@@ -228,7 +228,7 @@ export const SidebarFold = ({ label, open, onFold, children, ...row }: { label: 
         </button>
       }
     >
-      {label}
+      <span translate="no">{label}</span>
     </SidebarItem>
     <Fold open={open}>{children}</Fold>
   </div>
@@ -247,7 +247,7 @@ export function SidebarFolder({ id, label, media, open, over, onFold, end, drag,
   return (
     <div className="sidebar-folder" role="group" aria-label={label} data-folder={id} data-over={over || undefined}>
       <SidebarItem media={media} unfolded={open} drag={drag} end={end} onClick={onFold}>
-        {label}
+        <span translate="no">{label}</span>
       </SidebarItem>
       <Fold open={open}>
         <Level value={level + 1}>{children}</Level>

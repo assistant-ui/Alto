@@ -11,6 +11,7 @@ import { UsageMeter } from "alto-ui/kit/usage-meter";
 import { escapes } from "alto-ui/keys";
 import { useCopy } from "alto-ui/use-copy";
 import { Avatar } from "../../components/avatar";
+import { Name } from "../../components/file-name";
 import { useAccounts, type ShellAccount } from "./host-accounts";
 import { isUnread, useAccount } from "../session";
 import { signOutPressed } from "../sign-in/sign-out";
@@ -182,7 +183,7 @@ export function AccountsDialog({ setting, onClose }: { setting?: string; onClose
                 <ul className="m-0 p-0 list-none" aria-label="Accounts">
                   {accounts.map((a) => (
                     <li key={a.host}>
-                      <ListRow title={a.label} about={whereOf(a)} media={<Avatar label={a.label} image={a.image} />} action={saved?.default === a.host && <Badge>Default</Badge>} onClick={() => show(a.host)} />
+                      <ListRow title={<Name>{a.label}</Name>} about={whereOf(a)} media={<Avatar label={a.label} image={a.image} />} action={saved?.default === a.host && <Badge>Default</Badge>} onClick={() => show(a.host)} />
                     </li>
                   ))}
                 </ul>
@@ -195,7 +196,7 @@ export function AccountsDialog({ setting, onClose }: { setting?: string; onClose
                   <IconButton icon="arrow-left-02" label="Back" tip="Back" className="size-8 -ml-2" onClick={back} />
                   {shown !== CUSTOM && account && <Avatar label={account.label} image={account.image} />}
                   <div className="flex-1 min-w-0">
-                    <h2 tabIndex={-1} className={oneLine}>{shown === CUSTOM ? "Custom host" : account?.label}</h2>
+                    <h2 tabIndex={-1} className={oneLine} translate={shown === CUSTOM ? undefined : "no"}>{shown === CUSTOM ? "Custom host" : account?.label}</h2>
                     {shown !== CUSTOM && account && <p className={`${quiet} ${oneLine}`}>{whereOf(account)}</p>}
                   </div>
                   {closeButton}
@@ -512,7 +513,7 @@ const StorageMeter = ({ label, use, children }: { label: string; use: StorageUse
       {amount(use.used)} used
     </SettingsRow>
   ) : (
-    <div className="grid gap-1.5">
+    <div className="grid gap-1.5" data-setting={label}>
       <UsageMeter label={label} value={use.used} max={use.limit} text={`${amount(use.used)} of ${amount(use.limit)} used`} />
       <p className={quiet}>{children}</p>
     </div>

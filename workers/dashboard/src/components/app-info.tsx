@@ -150,7 +150,7 @@ export function AppInfo({ app, onClose, onOpen, onFork, onPublish, files }: { ap
         <header className="app-head [--icon:56px] flex items-center gap-3.5 pt-5.5 pr-11 pb-3.5 pl-0 [&>div]:flex-1 [&>div]:min-w-0 [&_h2]:m-0 [&_h2]:text-[length:20px] [&_h2]:font-medium [&_h2]:leading-[26px] [&&.app-head]:[&_p]:m-0 [&_p]:overflow-hidden [&_p]:text-muted-foreground [&_p]:text-ellipsis [&_p]:whitespace-nowrap">
           <AppIcon name={app.name} icon={app.icon} appKey={app.key} />
           <div>
-            <h2 id={title}>{app.name}</h2>
+            <h2 id={title} translate="no">{app.name}</h2>
             <p>{publisher.text}</p>
             {/* A fork's credit comes from its own manifest, so never give it a check mark. */}
             {heritage && <p data-heritage>{heritage}</p>}
@@ -975,7 +975,7 @@ function SchemaFold({ label, schema, none }: { label: string; schema: unknown; n
         <span>{label}</span>
         <code>{schemaLine(schema, none)}</code>
       </summary>
-      <pre>{JSON.stringify(schema, null, 2)}</pre>
+      <pre translate="no">{JSON.stringify(schema, null, 2)}</pre>
     </details>
   );
 }

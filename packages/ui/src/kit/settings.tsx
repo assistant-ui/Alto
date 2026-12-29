@@ -22,10 +22,10 @@ export const SettingsSection = ({ name, children }: { name?: string; children: R
   </section>
 );
 
-/** One setting: its name, `about` it where the name doesn't say enough, and at the other end the control that changes it, which needs no `label`. */
+/** One setting: its name, `about` it where the name doesn't say enough, and at the other end the control that changes it, which needs no `label`. It is found by its name as `data-setting`. */
 export const SettingsRow = ({ label, about, children }: { label: string; about?: ReactNode; children: ReactNode }) => (
   <Named value={label}>
-    <Root className="settings-row">
+    <Root className="settings-row" data-setting={label}>
       <div>
         <FieldLabel>{label}</FieldLabel>
         {about && <FieldDescription render={<p />}>{about}</FieldDescription>}

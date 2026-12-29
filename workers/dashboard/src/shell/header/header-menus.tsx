@@ -16,6 +16,7 @@ import { PRODUCT_NAME, PRODUCT_VERSION, DISCORD, SOURCE, X } from "../../name";
 import { Icon as KitIcon } from "alto-ui/kit/icons";
 import { DiscordLogo, GithubLogo, XLogo } from "alto-ui/kit/logos";
 import { Avatar, initials } from "../../components/avatar";
+import { Name } from "../../components/file-name";
 import { Menu, MenuChoices, MenuItem, MenuNews, MenuSeparator, MenuSub } from "../../components/menu";
 import { loadVideo, useHelp, type HelpRow } from "../../components/help";
 import { Icon } from "../../components/icon";
@@ -54,6 +55,7 @@ export function AccountButton({ away, onHome, className }: { away: boolean; onHo
         // A finger has the pill and a little around it to press.
         className="account-button relative after:absolute after:-inset-[7px] after:content-[''] flex items-center gap-[7px] h-[26px] max-w-50 py-0 pl-0.5 pr-2.5 border-0 rounded-full bg-transparent text-ink text-ui leading-ui [font-family:inherit] font-normal outline-none [transition:background-color_80ms_ease-out] [&:is(:hover,:focus-visible,[aria-expanded='true'])]:bg-kit-hover [&>.avatar]:size-[22px] [&>.avatar]:border-none [&>.avatar]:bg-foreground [&>.avatar]:text-background [&>.avatar]:text-[length:10px]"
         aria-label={guest ? `Sign in: ${PRODUCT_NAME} menu` : `${PRODUCT_NAME} menu: ${isUnread(cloud) && !first ? "can't check your sign-in" : who}`}
+        translate={first ? "no" : undefined}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
@@ -132,7 +134,7 @@ export function AltoMenu({ anchor, side, sideOffset, align = "end", onClose, hel
           // An account on another host has no page here.
           onClick={first.host === CLOUD ? () => void (page.current ?? myHandle()).catch(myHandle).then((handle) => handle && navigate(`/${handle}`)).catch(failed) : () => openSettings("accounts")}
         >
-          {first.label}
+          <Name>{first.label}</Name>
         </MenuItem>
       )}
       {cloud.status === "signed-out" && (

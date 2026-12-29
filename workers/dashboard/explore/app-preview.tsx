@@ -13,7 +13,7 @@ export function AppPreview({ app, t }: { app: App; t: Strings }) {
       <div className="ex-found-head">
         <AppIcon name={app.name} {...(app.icon && { icon: app.icon })} size={48} />
         <div className="ex-found-id">
-          <h3>{app.name}</h3>
+          <h3 translate="no">{app.name}</h3>
           <span className="ex-found-meta">
             {t.by} {app.publisher}
           </span>

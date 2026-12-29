@@ -1028,13 +1028,13 @@ function AppPane({ id, active, side, behind, reopens }: PaneProps) {
       ) : access === "needs-account" && app ? (
         // Its start page after, which stays for a file-based app; any other goes on to its own file.
         <div className={appMessage} role="status">
-          <h2>{app.name}</h2>
+          <h2 translate="no">{app.name}</h2>
           <p>{accountNeeded(app)}</p>
           <Button onClick={() => signIn(`/apps/${startId(app.id)}`)}>{signInLabel}</Button>
         </div>
       ) : access === "needs-start" && app ? (
         <div className={appMessage} role="status">
-          <h2>{app.name}</h2>
+          <h2 translate="no">{app.name}</h2>
           <p>It came from a link. Open it to pick its file or make one.</p>
           <Button onClick={() => void startApp.current?.()}>Open</Button>
         </div>

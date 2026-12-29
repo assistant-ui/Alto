@@ -501,8 +501,8 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
                 <li key={id} data-user={id}>
                   <Avatar label={name} image={p?.image} text={initials(p?.name ?? p?.handle ?? id)} />
                   <span className={sharingWho}>
-                    <span className={sharingName}>{name}</span>
-                    {p?.name && p.handle && p.name !== p.handle && <small>@{p.handle}</small>}
+                    <span className={sharingName} translate="no">{name}</span>
+                    {p?.name && p.handle && p.name !== p.handle && <small translate="no">@{p.handle}</small>}
                     {asked && <small>Asked to take the file over, until {day(asked.expiresAt)}</small>}
                   </span>
                   {asked && state.isOwner && (
@@ -545,7 +545,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
                   <li key={id} data-invited={id}>
                     <Avatar label={name} text={initials(i.name ?? i.handle ?? id)} />
                     <span className={sharingWho}>
-                      <span className={sharingName}>{name}</span>
+                      <span className={sharingName} translate="no">{name}</span>
                       <small>
                         Invited (pending) as {ROLE[i.role]} · until {day(i.expiresAt)}
                       </small>
@@ -600,7 +600,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
               <li key={a.id} data-agent={a.id}>
                 <Avatar label={a.name} text={initials(a.name)} />
                 <span className={sharingWho}>
-                  <span className={sharingName}>{a.name}</span>
+                  <span className={sharingName} translate="no">{a.name}</span>
                   <small>
                     {AGENT_VIA[a.via]} · {since(a.at)}
                     {a.user !== state.me ? ` · ${nameOf(a.user)}'s` : ""}

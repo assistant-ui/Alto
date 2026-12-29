@@ -252,7 +252,7 @@
 /* The menu of what a message is asked with (pick.tsx): where it runs, the provider, its model, its effort, side by side.
    Its widths are fixed, so nothing moves as another is picked; the models take what a missing column leaves. */
 .pop.pick {
-  width: min(600px, 100vw - 16px);
+  width: min(720px, 100vw - 16px);
   padding: 0;
   overflow: hidden;
   border-radius: 18px;
@@ -277,7 +277,7 @@
   flex: none;
   width: max-content;
   min-width: 164px;
-  max-width: 320px;
+  max-width: 260px;
 }
 .pick-rail {
   flex: none;
@@ -285,7 +285,7 @@
 }
 .pick-models {
   flex: 1;
-  min-width: 0;
+  min-width: 220px;
 }
 .pick-effort {
   flex: none;
@@ -406,4 +406,39 @@
   color: var(--ink-3);
   font-size: 12px;
   line-height: 16px;
+}
+
+/* A model's row with its star at the end: there while it is starred, else as the row is pointed at or reached. */
+.pick-row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+.pick-row > .mi {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+.pick-star {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  outline: none;
+  color: var(--ink-3);
+  transition: background-color 80ms ease-out;
+}
+.pick-star:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.pick-star[aria-pressed="true"] {
+  color: var(--ink);
+}
+@media (hover: hover) {
+  .pick-row:not(:hover, :focus-within) > .pick-star[aria-pressed="false"] {
+    opacity: 0;
+  }
 }

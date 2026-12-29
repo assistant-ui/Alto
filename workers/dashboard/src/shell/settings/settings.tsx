@@ -328,7 +328,7 @@ function NotificationsSection({ onClose }: { onClose: () => void }) {
         <>
           <NoticesHere close={onClose} />
           <h3 id="push-here">On your devices</h3>
-          <div className={settingsRow}>
+          <div className={settingsRow} data-setting="This device">
             <span>
               This device <span className={settingsRowHint}>{state ? DEVICE_PUSH_TEXT[state] : "Checking…"}</span>
             </span>
@@ -340,7 +340,7 @@ function NotificationsSection({ onClose }: { onClose: () => void }) {
           </div>
           {devices && devices.list.length > 0 && (
             <>
-              <h3 id="push-devices">Your devices</h3>
+              <h3 id="push-devices" data-setting="Your devices">Your devices</h3>
               <p className={settingsHint}>Notifications are on for these. Stopping them doesn't sign the device out.</p>
               {devices.list.map((d) => {
                 const name = d.label ?? "Unknown device";
@@ -387,7 +387,7 @@ const SIGNED_IN_NOW = "https://accounts.assistant-ui.com/account#sessions";
 function LostDevice() {
   return (
     <>
-      <h3>Lost a device?</h3>
+      <h3 data-setting="Lost a device?">Lost a device?</h3>
       <p className={`${settingsHint} [&_a]:text-inherit`}>
         <a href={SIGNED_IN_NOW} target="_blank" rel="noopener">Sign it out in your assistant-ui account</a>. Alto Cloud there can go on for about an hour. It may hold more: <a href="/docs/devices#if-you-lose-a-device" target="_blank" rel="noopener">what else to do</a>.
       </p>
@@ -412,7 +412,7 @@ function AiSection() {
       {ai && (
         <>
           <AiKeyField local={ai.anthropicKey} />
-          <div className={settingsRow}>
+          <div className={settingsRow} data-setting="Transcription">
             <span>Transcription</span>
             <Choice label="Transcription provider" value={(ai.voice ?? "device") as VoiceChoice} choices={VOICE_PROVIDERS.map((p) => ({ value: p.id, label: p.label }))} onPick={(voice) => void saveAiSettings({ voice })} />
           </div>
@@ -488,7 +488,7 @@ function RolesSection() {
           const shown = value && !offered.some((a) => a.bundleId === value) ? (held ? held.name : "An app not installed here") : undefined;
           return (
             <Fragment key={role}>
-              <div className={settingsRow}>
+              <div className={settingsRow} data-setting={ROLES[role].title}>
                 <span>{ROLES[role].title}</span>
                 <Choice
                   label={ROLES[role].title}
@@ -594,7 +594,7 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
   };
   return (
     <section aria-labelledby={id}>
-      <h3 id={id}>{title}</h3>
+      <h3 id={id} data-setting={title}>{title}</h3>
       <p className={settingsHint}>{hint}</p>
       {!p ? null : !p.configured ? (
         <p className={settingsHint}>{title} isn't set up on this Alto yet.</p>
@@ -690,7 +690,7 @@ function ConnectionsSection() {
   const how = { key: "a key", oauth: "a sign-in", none: "no key" } as const;
   return (
     <section aria-labelledby="connections">
-      <h3 id="connections">Servers</h3>
+      <h3 id="connections" data-setting="Servers">Servers</h3>
       <p className={settingsHint}>Servers you connected for an app. Each key goes only to its own server; apps never see it.</p>
       {custom.map((c) => (
         <div key={c.id} className={settingsRow}>
@@ -843,7 +843,7 @@ function KeyField({
   return (
     <form className="settings-key" onSubmit={submit}>
       {/* Never one label around the row: a click on a saved key's text would press its first button. */}
-      <div className={settingsRow} role="group" aria-labelledby={id}>
+      <div className={settingsRow} role="group" aria-labelledby={id} data-setting={label}>
         <span id={id}>{value || display ? label : <label htmlFor={field}>{label}</label>}</span>
         {value || display ? (
           <span className={`${settingsSaved} flex-wrap justify-end`}>
@@ -921,7 +921,7 @@ function AppPermissions() {
       ) : (
         asked.map((a) => (
           <div key={a.id} className="settings-app [.settings-pane_.settings-app+&]:mt-6 [.settings-pane_&_h3]:mt-0 [.settings-pane_&_h3]:mx-0 [.settings-pane_&_h3]:mb-1 [.settings-pane_&_h3]:font-book [.settings-pane_&_h3]:wrap-anywhere">
-            <h3>{a.name}</h3>
+            <h3 translate="no">{a.name}</h3>
             {"away" in a && <p className={settingsHint}>Not on this device.</p>}
             <GrantList did={a.bundleId} appName={a.name} grants={grants[a.bundleId]!} away={"away" in a} />
           </div>

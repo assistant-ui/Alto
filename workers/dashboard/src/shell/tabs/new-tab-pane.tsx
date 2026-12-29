@@ -31,7 +31,7 @@ import { CustomizeSlot, SwitchRow, TellPanePanels } from "../panels/page-panels"
 import { Tile, appThing, useApps, type Thing } from "../../components/app-tiles";
 import { Tooltip } from "../../components/tooltip";
 import { Wallpaper } from "../home/wallpaper";
-import { HitIcon, NothingFound, SHOWN, goTo, useFound, useSelection, type Hit, type Where } from "../search/results";
+import { HitIcon, NothingFound, SHOWN, goTo, isOurs, useFound, useSelection, type Hit, type Where } from "../search/results";
 import { alone, appPane } from "../../components/looks";
 import type { AppSummary } from "../../apps/records/model";
 import { pickedApp, useAssistant } from "../../agents/assistant/assistant";
@@ -440,7 +440,7 @@ export function NewTabPane({ active, side }: { active: boolean; side?: boolean }
                   >
                     <HitIcon icon={h.icon} />
                     <span className="flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">
-                      <FileName name={h.name} ext={h.ext} />
+                      <FileName name={h.name} ext={h.ext} ours={isOurs(h)} />
                       {h.within && <span className="text-(color:--kit-ink-3)"> in {h.within}</span>}
                     </span>
                     <span className="flex-none text-caption leading-caption text-(color:--kit-ink-3)">{h.group}</span>

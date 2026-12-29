@@ -12,6 +12,9 @@ import { MenuItem } from "../../components/menu";
 import { PanelCover, panelRows, panelFoot } from "../../shell/panels/page-panels";
 import type { InstalledApp } from "../records/model";
 import { startsAsDraft } from "../../files/drafts/drafts";
+import { beginsInPage } from "../../files/drafts/guest-files";
+import { useAccount } from "../../account/session";
+import { DRAFT_LASTS } from "../../lib/guest";
 import type { NewFileAt } from "../../files/create";
 import { isServerHost } from "../../runtime/live-workers/hosts";
 import { CLOUD } from "../../lib/live-workers/model";
@@ -33,6 +36,10 @@ export function NewFilePanel({ app, hosts, folders, busy, onMake, onOpen, onClos
   const folder = folders.find((f) => f.id === picked);
   // Only the cloud and this device name a file as it is made; another host names it after its app.
   const named = host === CLOUD || host === DEVICE;
+  // Without an account, what would be this device's is a draft in the cloud for a few apps, once something is on it.
+  const drafts = useAccount().status === "signed-out" && beginsInPage(app);
+  const keptOn = (h: string) => (h === DEVICE && drafts ? { icon: CLOUD, label: "Alto cloud, as a draft" } : { icon: h, label: hostLabel(h) });
+  const kept = keptOn(host);
   const unnamed = host === CLOUD && !folder && startsAsDraft(app) ? "Untitled" : app.name;
   return (
     <form
@@ -71,19 +78,19 @@ export function NewFilePanel({ app, hosts, folders, busy, onMake, onOpen, onClos
               </span>
             </SettingsRow>
           )}
-          <SettingsRow label="Keep it on" about={app.placement === "server" && !isServerHost(host) ? `${app.name} works best on a server. Agents reach it only while ${host === DEVICE ? "this device" : hostInSentence(host)} is awake.` : undefined}>
+          <SettingsRow label="Keep it on" about={host === DEVICE && drafts ? DRAFT_LASTS : app.placement === "server" && !isServerHost(host) ? `${app.name} works best on a server. Agents reach it only while ${host === DEVICE ? "this device" : hostInSentence(host)} is awake.` : undefined}>
             {hosts.length > 1 ? (
-              <RowChoice label="Keep it on" media={<HostIcon host={host} size={16} />} text={hostLabel(host)}>
+              <RowChoice label="Keep it on" media={<HostIcon host={kept.icon} size={16} />} text={kept.label}>
                 {hosts.map((h) => (
-                  <MenuItem key={h} media={<HostIcon host={h} size={16} />} checked={h === host} onClick={() => (setHost(h), setProblem(""))}>
-                    {hostLabel(h)}
+                  <MenuItem key={h} media={<HostIcon host={keptOn(h).icon} size={16} />} checked={h === host} onClick={() => (setHost(h), setProblem(""))}>
+                    {keptOn(h).label}
                   </MenuItem>
                 ))}
               </RowChoice>
             ) : (
               <span className="flex items-center gap-1.5 text-kit-ink-2">
-                <HostIcon host={host} size={16} />
-                {hostLabel(host)}
+                <HostIcon host={kept.icon} size={16} />
+                {kept.label}
               </span>
             )}
           </SettingsRow>

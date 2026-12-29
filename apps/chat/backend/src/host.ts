@@ -9,7 +9,7 @@ import { canWrite, statewireFile, type Sql as FileSql } from "@alto-os/sdk/state
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import type { Originals } from "./originals";
 import { markOf } from "alto-ui/as-seen";
-import { beganBy, DIFFERS, endOf, ID, marked, MAX_CHATS, MAX_MESSAGE, titleOf, type Head, type Made, type Message, type Saw, type State } from "../../shared/chat";
+import { beganBy, DIFFERS, endOf, ID, marked, MAX_CHATS, MAX_MESSAGE, titleOf, type Head, type Made, type Message, type Saw, type State, MAX_FAVORITES, sameFavorite, type Favorite } from "../../shared/chat";
 
 /** A conversation from elsewhere: named, and with the time it was last added to. */
 export type Brought = Pick<Head, "id" | "title" | "at" | "made">;
@@ -26,6 +26,8 @@ export type Commands = {
   about(chat: string, made: Made, saw?: string | null): { rev: number };
   /** Names, pins or archives one, or takes that back. It is neither read again nor newer for it. */
   mark(chat: string, as: { title?: string; pinned?: boolean; archived?: boolean }): void;
+  /** Stars a model with where it runs, or takes its star off: one of a place, provider and model, so a starred one gets the effort it is starred with now. */
+  favor(what: Favorite, on: boolean): void;
   /** A copy of one as it is now, `as` its id, to go on another way from there. Both are about the same draft. */
   fork(chat: string, as: string): void;
   /** One that went on since it was seen stays. */
@@ -56,6 +58,18 @@ export class Store {
     // Who wrote an answer, and the turns of a conversation in their order (chat.ts Saw).
     if (!sql(`PRAGMA table_info(messages)`).some((c) => c.name === "run")) sql(`ALTER TABLE messages ADD COLUMN run TEXT`);
     sql(`CREATE TABLE IF NOT EXISTS turns (n INTEGER PRIMARY KEY AUTOINCREMENT, chat TEXT NOT NULL, turn TEXT NOT NULL, UNIQUE (chat, turn))`);
+    // The models the person starred (chat.ts Favorite), in the order they were starred.
+    sql(`CREATE TABLE IF NOT EXISTS favorites (n INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL)`);
+  }
+
+  favorites(): Favorite[] {
+    return this.#sql(`SELECT body FROM favorites ORDER BY n`).map((r) => JSON.parse(String(r.body)) as Favorite);
+  }
+
+  /** All of them, in place of those there were. */
+  keepFavorites(all: Favorite[]) {
+    this.#sql(`DELETE FROM favorites`);
+    for (const one of all) this.#sql(`INSERT INTO favorites (body) VALUES (?)`, JSON.stringify(one));
   }
 
   heads(only?: string): Head[] {
@@ -145,7 +159,7 @@ const sameChat = (store: Store, head: Head, { turn, original, own }: Saw) => (he
 const isId = (v: unknown): v is string => typeof v === "string" && ID.test(v);
 
 const ChatHost = resource(({ store, originals }: { store: Store; originals: Originals }) => {
-  const [state] = useStatewireState<State>(() => ({ chats: store.heads() }));
+  const [state] = useStatewireState<State>(() => ({ chats: store.heads(), favorites: store.favorites() }));
 
   /** `id` with `change` made to it, first in the list. */
   const changed = (id: string, change: (head: Head) => void, turn?: string) => {
@@ -238,6 +252,18 @@ const ChatHost = resource(({ store, originals }: { store: Store; originals: Orig
       const head: Head = { ...state.chats.find((c) => c.id === chat)!, original: at };
       store.keep(head);
       state.chats = state.chats.map((c) => (c.id === chat ? head : c));
+    },
+    favor(what: Favorite, on: boolean) {
+      writer(this);
+      const word = (v: unknown, most = 200): v is string => typeof v === "string" && v.length > 0 && v.length <= most;
+      const { place, provider, model, effort, names } = what ?? ({} as Partial<Favorite>);
+      if (![place, provider, model, names?.place, names?.provider, names?.model].every((v) => word(v)) || (effort !== undefined && !(word(effort, 40) && word(names?.effort, 40)))) throw refuse("bad-favorite", "A favorite names a place, a provider and a model.");
+      const one: Favorite = { place: place!, provider: provider!, model: model!, ...(effort !== undefined && { effort }), names: { place: names!.place, provider: names!.provider, model: names!.model, ...(effort !== undefined && { effort: names!.effort }) } };
+      const rest = (state.favorites ?? []).filter((f) => !sameFavorite(f, one));
+      if (on && rest.length >= MAX_FAVORITES) throw refuse("full", `Chat keeps ${MAX_FAVORITES} favorites. Take the star off one to add another.`);
+      const all = on ? [...rest, one] : rest;
+      store.keepFavorites(all);
+      state.favorites = all;
     },
     mark(chat: string, { title, pinned, archived }: { title?: string; pinned?: boolean; archived?: boolean }) {
       writer(this);

@@ -1035,7 +1035,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
                         {when(c.at)} · {c.by.name} · {c.ms} ms
                       </span>
                     </div>
-                    <pre className="agents-log-detail mt-0 mr-0 mb-2 ml-4 py-1 px-2 rounded-sm bg-muted text-caption whitespace-pre-wrap wrap-anywhere">{c.detail}</pre>
+                    <pre translate="no" className="agents-log-detail mt-0 mr-0 mb-2 ml-4 py-1 px-2 rounded-sm bg-muted text-caption whitespace-pre-wrap wrap-anywhere">{c.detail}</pre>
                   </li>
                 ))}
               </ul>

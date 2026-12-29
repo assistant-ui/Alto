@@ -99,8 +99,8 @@ export function HandOverDialog({ file, to: given, onClose, onAsked }: { file: Ow
               <li key={p.id} className={row}>
                 <Avatar label={called(p)} image={p.image} text={initials(p.name ?? p.handle ?? p.id)} />
                 <span className={words}>
-                  <span>{p.name ?? called(p)}</span>
-                  {p.name && p.handle && <small>@{p.handle}</small>}
+                  <span translate="no">{p.name ?? called(p)}</span>
+                  {p.name && p.handle && <small translate="no">@{p.handle}</small>}
                 </span>
                 <button type="button" className={ghostButton} aria-label={`Choose ${called(p)}`} onClick={() => setTo(p.id)}>
                   Choose
@@ -183,7 +183,7 @@ export function SharedFilesOwned() {
           return (
             <li key={f.file} className={`${row} mt-0! border-t border-t-(color:--dialog-line)`} data-file={f.file}>
               <span className={words}>
-                <span>{f.title}</span>
+                <span translate="no">{f.title}</span>
                 <small role={r && "error" in r ? "alert" : undefined}>
                   {!r ? "…" : "error" in r ? r.error : ask ? `Waiting for ${called(r.people.find((p) => p.id === ask.to))} to accept, until ${day(ask.expiresAt)}` : r.look.cant ? r.look.cant : `${others} other ${others === 1 ? "person" : "people"}`}
                 </small>

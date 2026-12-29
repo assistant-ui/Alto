@@ -177,14 +177,13 @@ export interface Refusal {
   code: string;
   message: string;
 }
-// One kept before the code was, as a sentence alone, is asked anew.
-let refusals: Record<string, Refusal> = Object.fromEntries(Object.entries(kept<Record<string, Refusal | string>>("refused") ?? {}).flatMap(([host, why]) => (typeof why === "object" && why ? [[host, why]] : [])));
+let refusals: Record<string, Refusal> = kept<Record<string, Refusal>>("refusals") ?? {};
 const refusedHeard = new Set<() => void>();
 function refuse(host: string, why?: Refusal) {
   if (refusals[host]?.code === why?.code && refusals[host]?.message === why?.message) return;
   const { [host]: _, ...rest } = refusals;
   refusals = why === undefined ? rest : { ...rest, [host]: why };
-  keep("refused", refusals);
+  keep("refusals", refusals);
   refusedHeard.forEach((hear) => hear());
 }
 export const useRefused = (): Record<string, Refusal> => useSyncExternalStore((hear) => (refusedHeard.add(hear), () => void refusedHeard.delete(hear)), () => refusals);

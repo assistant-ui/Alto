@@ -14,7 +14,7 @@ import { Icon } from "../../components/icon";
 import { useIsMobile } from "../../components/panels";
 import { useFiles } from "../../files/listing/use-files";
 import { openMore } from "../panels/more";
-import { HitIcon, NothingFound, SHOWN, goTo, useFound, useSelection, type Hit, type Where } from "./results";
+import { HitIcon, NothingFound, SHOWN, goTo, isOurs, useFound, useSelection, type Hit, type Where } from "./results";
 
 function useSearch(query: string, done: (to: Where) => void) {
   const [error, setError] = useState<string>();
@@ -68,7 +68,7 @@ function FoundRow({ search, hit: h, i, lit }: { search: ReturnType<typeof useSea
       >
         <HitIcon icon={h.icon} />
         <span className="flex-auto min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">
-          <FileName name={h.name} ext={h.ext} />
+          <FileName name={h.name} ext={h.ext} ours={isOurs(h)} />
           {h.within && <span className="text-(color:--kit-ink-3)"> in {h.within}</span>}
         </span>
       </button>

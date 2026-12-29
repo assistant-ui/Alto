@@ -8,7 +8,18 @@ export type Head = { id: string; title: string; at: number; rev: number; made?: 
 /** What the person did to a conversation, which adds nothing to it. `pinned`: over the others in the list. `archived`: out of it, but for Filter by's Archived, until something is said in it. `named`: its title is theirs, not its first message's. `forked`: it is a copy of another, which may have the same title. */
 export type Marks = { pinned?: true; archived?: true; named?: true; forked?: true };
 /** Conversations, the one added to last first. */
-export type State = { chats: Head[] };
+export type State = { chats: Head[]; /** None in a file from before it kept them. */ favorites?: Favorite[] };
+
+/**
+ * A model the person starred, with all that picking it takes: where it runs ("browser", or a computer as Alto names it
+ * for Chat), whose it is, the model, and how hard it thinks, if it was picked with a level. `names`: what each is called,
+ * as it was when starred, so the list reads without asking every computer. One of a place, provider and model at most.
+ */
+export type Favorite = { place: string; provider: string; model: string; effort?: string; names: { place: string; provider: string; model: string; effort?: string } };
+/** As many as the file keeps: it is a short list. */
+export const MAX_FAVORITES = 12;
+/** Whether two are the same model in the same place. */
+export const sameFavorite = (a: Pick<Favorite, "place" | "provider" | "model">, b: Pick<Favorite, "place" | "provider" | "model">) => a.place === b.place && a.provider === b.provider && a.model === b.model;
 
 /** The conversations as Alto's panel lists them under History (../src/panel.ts). `chats`: without the archived ones, and none until they are known, the one added to last first. `open`: the one that shows, a new one without. */
 export type Listed = {

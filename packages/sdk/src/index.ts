@@ -2081,18 +2081,18 @@ async function githubPermission(owner: string, repo: string): Promise<GithubPerm
 const github = { fetch: githubFetch, permission: githubPermission };
 
 // Agent sessions for the file this frame runs (alto.agents, the "agents" entry of alto.apis): the person's sessions on
-// their computers, as the shell answers for them. The app sees only sessions with its file open, never a computer's
-// id, a folder, a token or what the agent did; Alto's own sheet picks the computer, the agent and the folder.
+// their hosts, as the shell answers for them. The app sees only sessions with its file open, never a host's
+// id, a folder, a token or what the agent did; Alto's own sheet picks the host, the agent and the folder.
 
 /** One of the person's agent sessions that has this frame's file open. */
 export interface AgentSession {
   id: string;
   /** Its name, as Agents shows it. */
   name: string;
-  /** The computer its agent runs on and the agent, as people call them ("Mac mini", "Claude Code", "Codex"); "" for neither. */
+  /** The host its agent runs on and the agent, as people call them ("Mac mini", "Claude Code", "Codex"); "" for neither. */
   host: string;
   provider: string;
-  /** "offline": Alto hasn't reached its computer for half a minute or more, where the agent may go on. What it does comes back with the computer. */
+  /** "offline": Alto hasn't reached its host for half a minute or more, where the agent may go on. What it does comes back with the host. */
   state: "starting" | "working" | "idle" | "offline" | "ended" | "error";
   /** This app started it, from this file: the only kind it may end. */
   startedHere: boolean;
@@ -2187,11 +2187,11 @@ const agents = {
   /**
    * Starts an agent session with this file open in it (as editor at most), its agent hearing this file's MCP events,
    * and `brief` its first words. Alto asks first: once per app for "agents", then in its own sheet each time, where the
-   * person picks the computer, the agent and the folder and sees `name` and `brief`. `provider`: the agent the sheet
+   * person picks the host, the agent and the folder and sees `name` and `brief`. `provider`: the agent the sheet
    * offers first (Claude Code when none). `model` and `effort`: what it runs on, in that agent's own words ("opus", "high"),
-   * its own choice when left out. The person may change or clear all three there, and a computer whose app is from
+   * its own choice when left out. The person may change or clear all three there, and a host whose app is from
    * before Dec 24, 2026 takes neither. Resolves to the session, or null when they
-   * cancel. Rejects with CloudError "unsupported" for a provider no computer runs yet (Claude Code and Codex today).
+   * cancel. Rejects with CloudError "unsupported" for a provider no host runs yet (Claude Code and Codex today).
    * The app's agent hears it through the file's own MCP events, and answers through its tools (alto.mcp).
    */
   async start(opts: { name?: string; brief?: string; provider?: "claude" | "codex" | "antigravity"; model?: string; effort?: string } = {}): Promise<AgentSession | null> {

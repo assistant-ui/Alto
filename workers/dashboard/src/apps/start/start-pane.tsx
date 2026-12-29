@@ -588,7 +588,7 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
                     onClick={(e) => panels.press(aboutTab.current, e.detail)}
                   >
                     <AppIcon name={app.name} icon={app.icon} appKey={app.key} />
-                    <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap @max-[440px]:hidden">{app.name}</span>
+                    <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap @max-[440px]:hidden" translate="no">{app.name}</span>
                   </button>
                 }
               >

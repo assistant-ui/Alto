@@ -87,7 +87,7 @@ export function FileCode({ text, path }: { text: string; path: string }) {
   }, [reader, until]);
   return (
     <div className="code-block is-bare">
-      <pre ref={pre} tabIndex={0} aria-label={path}>
+      <pre ref={pre} translate="no" tabIndex={0} aria-label={path}>
         <code>
           {pieces.map((piece, i) => (
             <Piece key={piece.from} {...piece} watch={watch} reader={near.has(i) && colored && colored.at >= piece.from + piece.text.length ? reader : undefined} />
