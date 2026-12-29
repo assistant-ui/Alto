@@ -104,17 +104,19 @@ function follow(edge: number) {
  * Keeps the list `box` scrolls at its foot as what is in it changes (words that come, a picture that loads late) or its room
  * shrinks (a phone's keyboard), for as long as the person is there. The handlers go on the element that scrolls; nothing
  * has to be called as something is added. `toFoot` takes the person there, `show` to a row; where the page scrolls it in
- * another way, `moved` says so. `onKept`: it was put at its foot.
+ * another way, `moved` says so. `onKept`: it was put at its foot. `holds`: the page itself keeps what is in view in its place
+ * as rows come in above it, so the browser doesn't too.
  */
-export function useFoot(box: RefObject<HTMLElement | null>, edge: number, { onKept }: { onKept?: () => void } = {}) {
+export function useFoot(box: RefObject<HTMLElement | null>, edge: number, { onKept, holds }: { onKept?: () => void; holds?: true } = {}) {
   const [foot] = useState(() => follow(edge));
   const kept = useRef(onKept);
   kept.current = onKept;
   /**
    * As rows go at the top, a browser holds on to those in view: right for who is reading further up. At the foot it would
-   * hold on to old ones, and where as much comes as goes the size stays the same, so nothing would tell.
+   * hold on to old ones, and where as much comes as goes the size stays the same, so nothing would tell. This alone sets
+   * overflow-anchor on the box.
    */
-  const anchor = () => box.current?.style.setProperty("overflow-anchor", foot.along ? "none" : "auto");
+  const anchor = () => box.current?.style.setProperty("overflow-anchor", foot.along || holds ? "none" : "auto");
   const keep = () => {
     const node = box.current;
     if (!node) return;

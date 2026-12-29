@@ -47,7 +47,7 @@
     "@lexical/markdown": "0.54.0",
     "@lexical/rich-text": "0.54.0",
     "@lexical/selection": "0.54.0",
-    "@statewire/query": "0.0.3",
+    "@statewire/query": "0.0.4",
     "@statewire/signature": "0.3.0",
     "@ui-sdk/core": "0.1.0-beta.26",
     "@ui-sdk/react": "0.1.0-beta.26",
@@ -64,7 +64,7 @@
     "react-resizable-panels": "4.27.7",
     "react-router": "8.5.5",
     "shiki": "4.7.0",
-    "statewire": "0.38.4",
+    "statewire": "0.38.5",
     "trajectory-next": "file:apps/chat/vendor/trajectory-73d7c13b9b.tgz",
     "wbn": "0.0.10",
     "zod": "4.6.7"

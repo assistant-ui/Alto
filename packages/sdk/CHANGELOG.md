@@ -22,7 +22,7 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 - `cloudTransport`: what was sent before the connection stopped ("Disconnected") isn't given up any more. It goes out once
   connected again, each command once, and its promise stays open until then, so say on the page that it is disconnected.
   Turn it off with `keepCommandsOnStop: false` where a command sets a whole text that somebody else may have changed
-  meanwhile. It needs a statewire after 0.38.4: until then such a command fails with "lost", as before.
+  meanwhile. It needs a statewire after 0.38.5: until then such a command fails with "lost", as before.
 - `backend.fetch` and `liveWorker.fetch`: a call that changes something and starts as the page goes (`pagehide`) now
   outlives the page, so an app's last save there arrives: Safari cancelled it. Up to 64 KB in all; what is longer goes as before.
 - `alto()` and `withAlto`: a comment that names an Alto API is no call of it any more. The build added the API to the

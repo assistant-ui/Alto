@@ -11,7 +11,7 @@ The SDK is `@alto-os/sdk` on npm: its build tools are in it, and so is Statewire
 (`@alto-os/sdk/statewire`, with `statewire` installed beside it). Nothing needs copying from here.
 
 ```sh
-npm install @alto-os/sdk statewire@0.38.4 @modelcontextprotocol/server react react-dom
+npm install @alto-os/sdk statewire@0.38.5 @modelcontextprotocol/server react react-dom
 npm install -D vite @vitejs/plugin-react
 ```
 

@@ -1,6 +1,6 @@
 # Ask Alto
 
-On Home, choose Alto’s eyes in the corner to open an assistant beside your work. The default assistant is **Chat**. Ask it a question, or say what you want and it can [make an app](04-make-an-app.md). You can use Alto without it.
+On Home, choose Alto’s eyes in the corner to open an assistant beside your work. The default assistant is **Chat**. **Chat** in the sidebar opens it in a tab of its own. Ask it a question, or say what you want and it can [make an app](04-make-an-app.md). You can use Alto without it.
 
 ## Start a conversation
 

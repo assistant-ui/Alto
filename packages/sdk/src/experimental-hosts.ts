@@ -17,13 +17,28 @@ export interface ExperimentalHost {
    */
   agents?: HostAgent[];
 }
+/** A coding agent on a computer. The one place that says what is known of it: Alto Cloud keeps this (offers.ts), Chat shows it. */
 export interface HostAgent {
   harness: string;
   name: string;
+  /** False: it is there, but a start would fail. */
   signedIn: boolean;
+  /** The reason none can start on it there now. */
   why?: "signed-out" | "own-sign-in" | "not-running" | "not-yet" | "no-answer";
+  /** Its usage limit is used up until then, ISO 8601. */
   fullUntil?: string;
-  models?: { id: string; name: string; provider?: string; default?: true; efforts: string[]; effort?: string }[];
+  /** None where it didn't say. */
+  models?: HostModel[];
+}
+export interface HostModel {
+  id: string;
+  name: string;
+  /** Whose agent runs it, where the program runs others' (T3 Code): two of them may have the same name. */
+  provider?: string;
+  default?: true;
+  /** How hard it can think, lowest first; empty for a model without levels. `effort`: the one it takes when none is named, where the agent says it. */
+  efforts: string[];
+  effort?: string;
 }
 
 type Refusal = { code: string; message: string };

@@ -70,7 +70,8 @@
 // and the same ping answer. It says nothing else, and nothing it sends is read: the page reads the sessions again.
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { randomId } from "../../b64";
-import { offersOf, type OfferedAgent } from "./offers";
+import { offersOf } from "./offers";
+import type { HostAgent } from "../../../../packages/sdk/src/experimental-hosts";
 import { fail, json } from "../../answers";
 import { wakeBy } from "../../decided";
 import { readRequestCapped } from "../../platform/bodies";
@@ -442,13 +443,13 @@ export class AgentbaseHost extends DurableObject<Env> {
   }
 
   /** What its agents offer, as it said last, also while it is away; undefined when it never did. */
-  offers(owner: string): OfferedAgent[] | undefined {
-    return this.#host()?.owner === owner ? this.#kv.get<OfferedAgent[]>("offers") : undefined;
+  offers(owner: string): HostAgent[] | undefined {
+    return this.#host()?.owner === owner ? this.#kv.get<HostAgent[]>("offers") : undefined;
   }
   /** Keeps what the computer says it offers, only where a chat app may read it; tells whether that is new. */
   #offer(said: unknown): boolean {
     const offers = linesOn(this.env, this.#host()?.owner ?? "") ? offersOf(said) : undefined;
-    const had = this.#kv.get<OfferedAgent[]>("offers");
+    const had = this.#kv.get<HostAgent[]>("offers");
     if (JSON.stringify(had) === JSON.stringify(offers)) return false;
     if (offers) this.#kv.put("offers", offers);
     else this.#kv.delete("offers");

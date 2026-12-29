@@ -15,7 +15,7 @@ Already shipped the first version? Keep its app identity and `Counter` class. Ad
 In the new project folder, install the dependencies. Use Statewire 0.38 with this version of the Alto SDK.
 
 ```sh
-npm install react@19 react-dom@19 statewire@0.38.4 @assistant-ui/tap@0.9.29
+npm install react@19 react-dom@19 statewire@0.38.5 @assistant-ui/tap@0.9.29
 ```
 
 Remove the old `main.js` and `public/counter.js` from your copy. The new worker imports packages. Point `main` in `public/manifest.webmanifest` at the source in the project root. The Alto plugin for Vite will bundle it and update the path in the built manifest. The host provides `cloudflare:workers` at runtime.

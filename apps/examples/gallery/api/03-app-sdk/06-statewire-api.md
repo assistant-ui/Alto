@@ -1,6 +1,6 @@
 # Statewire adapter
 
-`@alto-os/sdk/statewire` connects one hosted file to its pages and MCP clients. The examples use `statewire@0.38.4` with SDK 0.0.12. [Sync a file](#/statewire) has the complete React page and worker. [Add agent tools](#/mcp) extends the same project.
+`@alto-os/sdk/statewire` connects one hosted file to its pages and MCP clients. The examples use `statewire@0.38.5` with SDK 0.0.12. [Sync a file](#/statewire) has the complete React page and worker. [Add agent tools](#/mcp) extends the same project.
 
 ## `cloudTransport`
 

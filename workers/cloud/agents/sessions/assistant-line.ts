@@ -18,7 +18,7 @@ import { rolesOf } from "../../roles";
 import { OWN_ASSISTANT } from "../../../../packages/app-bundle/src/app-roles";
 import { HOST_ID, LINE_APP, LINE_CLIENT, LINE_ID, LINE_URL, WATCH_OWNER, errorKind, hostViews, linesOn, twice } from "./agentbase";
 import { randomId } from "../../b64";
-import type { OfferedAgent } from "./offers";
+import type { HostAgent } from "../../../../packages/sdk/src/experimental-hosts";
 import { parseDid } from "../../../../packages/app-bundle/src/swbn/identity";
 
 /** Why `app` may not read this person's agents now; undefined: it may. */
@@ -49,7 +49,7 @@ export async function lineRoute(request: Request, path: string, user: string, de
   if (no) return no;
   if (host === undefined) {
     const hosts = (await hostViews(exports, user)).map(async ({ id, name, online, hello }) => {
-      const agents: OfferedAgent[] | undefined = hello?.assistant && (await exports.AgentbaseHost.getByName(id).offers(user));
+      const agents: HostAgent[] | undefined = hello?.assistant && (await exports.AgentbaseHost.getByName(id).offers(user));
       return { id, name, online, ...(hello?.assistant ? {} : { old: true }), ...(agents && { agents }) };
     });
     return json({ hosts: await Promise.all(hosts) });

@@ -1,5 +1,5 @@
 // A press that adds something, tried again after the connection ended, adds it once. Each try carries one id until the
-// file answers, and the file takes an id once (alto-ui/once-host, or an id of what is added). Statewire (0.38.4) keeps a
+// file answers, and the file takes an id once (alto-ui/once-host, or an id of what is added). Statewire (0.38.5) keeps a
 // command that never left and would send it once connected again, though the page said it failed: that one is taken back.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { carriedOut, refusedAs } from "./error-text";

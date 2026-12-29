@@ -5,7 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
-  statewire@0.38.4: 85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd
+  statewire@0.38.5: 85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd
   unkernel: df128ae41e968e259976845fb04f076456603d0861ba7b17bfcc48bbdf551268
 
 importers:
@@ -23,7 +23,7 @@ importers:
         version: 0.9.29(@types/react@19.3.4)(react@19.3.1)
       '@assistant-ui/trajectory':
         specifier: 0.1.4
-        version: 0.1.4(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1))(supports-color@10.2.2)
+        version: 0.1.4(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1))(supports-color@10.2.2)
       '@atcute/identity-resolver':
         specifier: 3.0.1
         version: 3.0.1(@atcute/identity@3.0.1(@atcute/lexicons@3.0.1)(typescript@7.1.2))(@atcute/lexicons@3.0.1)(typescript@7.1.2)
@@ -58,8 +58,8 @@ importers:
         specifier: 0.54.0
         version: 0.54.0(typescript@7.1.2)
       '@statewire/query':
-        specifier: 0.0.3
-        version: 0.0.3(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.0.4
+        version: 0.0.4(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
       '@statewire/signature':
         specifier: 0.3.0
         version: 0.3.0
@@ -109,11 +109,11 @@ importers:
         specifier: 4.7.0
         version: 4.7.0
       statewire:
-        specifier: 0.38.4
-        version: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.38.5
+        version: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
       trajectory-next:
         specifier: file:apps/chat/vendor/trajectory-73d7c13b9b.tgz
-        version: '@assistant-ui/trajectory@file:apps/chat/vendor/trajectory-73d7c13b9b.tgz(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1))(supports-color@10.2.2)'
+        version: '@assistant-ui/trajectory@file:apps/chat/vendor/trajectory-73d7c13b9b.tgz(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1))(supports-color@10.2.2)'
       wbn:
         specifier: 0.0.10
         version: 0.0.10
@@ -224,8 +224,8 @@ importers:
         specifier: 2.6.0
         version: 2.6.0
       statewire:
-        specifier: 0.38.4
-        version: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.38.5
+        version: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
 
   apps/artifacts/backend:
     dependencies:
@@ -245,8 +245,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.4
-        version: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.38.5
+        version: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -270,8 +270,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.4
-        version: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.38.5
+        version: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -295,8 +295,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.4
-        version: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.38.5
+        version: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -323,8 +323,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.4
-        version: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.38.5
+        version: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -348,8 +348,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.4
-        version: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.38.5
+        version: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -379,8 +379,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.4
-        version: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.38.5
+        version: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -401,8 +401,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.4
-        version: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.38.5
+        version: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -426,8 +426,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.4
-        version: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.38.5
+        version: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -451,8 +451,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.4
-        version: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.38.5
+        version: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -476,8 +476,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.4
-        version: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.38.5
+        version: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -490,7 +490,7 @@ importers:
         version: link:../../packages/shell
       '@assistant-ui/trajectory':
         specifier: 0.1.4
-        version: 0.1.4(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1))(supports-color@10.2.2)
+        version: 0.1.4(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1))(supports-color@10.2.2)
       '@pierre/diffs':
         specifier: 1.7.3
         version: 1.7.3(@shikijs/themes@4.7.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -1411,8 +1411,8 @@ importers:
         specifier: link:..
         version: link:..
       statewire:
-        specifier: 0.38.4
-        version: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.38.5
+        version: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
 
   apps/harvest/backend:
     dependencies:
@@ -1432,8 +1432,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.4
-        version: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.38.5
+        version: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -1457,8 +1457,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.4
-        version: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.38.5
+        version: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -1482,8 +1482,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.4
-        version: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.38.5
+        version: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -1519,8 +1519,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.4
-        version: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.38.5
+        version: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -1544,8 +1544,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.4
-        version: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.38.5
+        version: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -1569,8 +1569,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.4
-        version: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.38.5
+        version: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -1637,8 +1637,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.4
-        version: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.38.5
+        version: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -1690,8 +1690,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.4
-        version: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.38.5
+        version: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -1715,8 +1715,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.4
-        version: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.38.5
+        version: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -1740,8 +1740,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.4
-        version: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.38.5
+        version: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -1757,7 +1757,7 @@ importers:
         version: 0.9.29(@types/react@19.3.4)(react@19.3.1)
       '@assistant-ui/trajectory':
         specifier: 0.1.4
-        version: 0.1.4(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1))(supports-color@10.2.2)
+        version: 0.1.4(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1))(supports-color@10.2.2)
       '@cloudflare/workers-types':
         specifier: '>=4'
         version: 5.20261217.1
@@ -1771,8 +1771,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.4
-        version: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.38.5
+        version: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -1842,8 +1842,8 @@ importers:
         version: 8.4.5(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
     devDependencies:
       statewire:
-        specifier: 0.38.4
-        version: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.38.5
+        version: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
 
   packages/shell:
     dependencies:
@@ -1858,7 +1858,7 @@ importers:
         version: 0.9.29(@types/react@19.3.4)(react@19.3.1)
       '@assistant-ui/trajectory':
         specifier: 0.1.4
-        version: 0.1.4(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1))(supports-color@10.2.2)
+        version: 0.1.4(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1))(supports-color@10.2.2)
       alto-ui:
         specifier: workspace:*
         version: link:../ui
@@ -1869,8 +1869,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1(react@19.3.1)
       statewire:
-        specifier: 0.38.4
-        version: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.38.5
+        version: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
       unist-util-statepatch:
         specifier: 0.1.1
         version: 0.1.1
@@ -3997,8 +3997,8 @@ packages:
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
 
-  '@statewire/query@0.0.3':
-    resolution: {integrity: sha512-VVR3ff0zyous4ujFjhnXy4y9wcnrSH3jIr7q9z7DTWvdXugVwF7odEr5aa3ZV6F3srkQskMlIvltNcNFJrZuVA==}
+  '@statewire/query@0.0.4':
+    resolution: {integrity: sha512-7Tb1+PbUgyZ6wryPNubtE1Ad0OpGYBB6h1lCQ/38iRHYRnTXSy6oTwdEG48x23bBz+d6VeCzi9A8xoyrurpTrg==}
     peerDependencies:
       react: ^18 || ^19
 
@@ -5601,8 +5601,8 @@ packages:
   sql.js@1.17.0:
     resolution: {integrity: sha512-HNdo5+2eSTEm7iLcfXUd2mjZX3Oe+5mJ0uDgIpirS7gSLHhZIw9kWDWxNcDVeFGEIBxJlkgo525g0CZJoH8GgA==}
 
-  statewire@0.38.4:
-    resolution: {integrity: sha512-xSV4GK0lbUE969HrM3BfLYiHhDNppJLR8l5omhx6JigCqU6NNPFur/7O4jre5CDjs05RC+/Q3o3WGAmxSp4d9g==}
+  statewire@0.38.5:
+    resolution: {integrity: sha512-cHj4oRv1Jzh1oqrAK3yIzcikcp6LpDO2tvqqp+aL3CGusjwxgZm+7ael0HR/1iygWMdy+ltukpd+WelVr6075w==}
     peerDependencies:
       '@modelcontextprotocol/server': ^2.4.0
       react: ^18 || ^19
@@ -6030,7 +6030,7 @@ snapshots:
       '@types/react': 19.3.4
       react: 19.3.1
 
-  '@assistant-ui/trajectory@0.1.4(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1))(supports-color@10.2.2)':
+  '@assistant-ui/trajectory@0.1.4(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1))(supports-color@10.2.2)':
     dependencies:
       '@base-ui/react': 1.10.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@types/hast': 3.0.5
@@ -6047,13 +6047,13 @@ snapshots:
       '@types/react': 19.3.4
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
-      statewire: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+      statewire: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
     transitivePeerDependencies:
       - '@date-fns/tz'
       - date-fns
       - supports-color
 
-  '@assistant-ui/trajectory@file:apps/chat/vendor/trajectory-73d7c13b9b.tgz(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1))(supports-color@10.2.2)':
+  '@assistant-ui/trajectory@file:apps/chat/vendor/trajectory-73d7c13b9b.tgz(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1))(supports-color@10.2.2)':
     dependencies:
       '@base-ui/react': 1.10.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@types/hast': 3.0.5
@@ -6070,7 +6070,7 @@ snapshots:
       '@types/react': 19.3.4
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
-      statewire: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+      statewire: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
     transitivePeerDependencies:
       - '@date-fns/tz'
       - date-fns
@@ -7790,11 +7790,11 @@ snapshots:
 
   '@standard-schema/spec@1.1.0': {}
 
-  '@statewire/query@0.0.3(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)':
+  '@statewire/query@0.0.4(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)':
     dependencies:
       '@assistant-ui/tap': 0.9.29(@types/react@19.3.4)(react@19.3.1)
       react: 19.3.1
-      statewire: 0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
+      statewire: 0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1)
     transitivePeerDependencies:
       - '@modelcontextprotocol/server'
       - '@types/react'
@@ -9603,7 +9603,7 @@ snapshots:
 
   sql.js@1.17.0: {}
 
-  statewire@0.38.4(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1):
+  statewire@0.38.5(patch_hash=85d9887fc3d1e8f2292c1e176d0dae0a14ff19a02db3cd17228c2acdd1b0e3bd)(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.1):
     dependencies:
       '@assistant-ui/passport': 0.1.6
       '@assistant-ui/tap': 0.9.29(@types/react@19.3.4)(react@19.3.1)

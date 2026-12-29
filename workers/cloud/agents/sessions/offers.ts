@@ -5,28 +5,10 @@
 // The computer's program is the person's, but what it passes on is other programs' words, and an app shows them: named
 // fields only, each of its form, none longer than a menu needs. A model that isn't is left out, as Alto couldn't start
 // it either; anything else wrong, and nothing of it is kept.
+import type { HostAgent, HostModel } from "../../../../packages/sdk/src/experimental-hosts";
 import { isChoice } from "./protocol";
 
-export interface OfferedModel {
-  id: string;
-  name: string;
-  /** Whose agent runs it, where the program runs others' (T3 Code). */
-  provider?: string;
-  default?: true;
-  /** How hard it can think, lowest first. */
-  efforts: string[];
-  effort?: string;
-}
-export interface OfferedAgent {
-  harness: string;
-  name: string;
-  signedIn: boolean;
-  why?: (typeof WHY)[number];
-  /** Its usage limit is used up until then, ISO 8601. */
-  fullUntil?: string;
-  models?: OfferedModel[];
-}
-const WHY = ["signed-out", "own-sign-in", "not-running", "not-yet", "no-answer"] as const;
+const WHY: Record<NonNullable<HostAgent["why"]>, true> = { "signed-out": true, "own-sign-in": true, "not-running": true, "not-yet": true, "no-answer": true };
 
 const MOST = { agents: 8, models: 60, efforts: 8, bytes: 16 * 1024 };
 const HARNESS = /^[a-z0-9-]{1,40}$/;
@@ -58,28 +40,28 @@ const fit = <T>(make: () => T): T | undefined => {
   }
 };
 
-function modelOf(v: unknown): OfferedModel {
+function modelOf(v: unknown): HostModel {
   const { id, name, provider, default: first, efforts, effort } = recordOf(v);
   must(isId(id) && isWords(name) && (provider === undefined || isWords(provider)) && (first === undefined || typeof first === "boolean"));
   const levels = listOf(efforts, MOST.efforts).map((e) => (must(isId(e)), e));
   must(effort === undefined || (isId(effort) && levels.includes(effort)));
   return { id, name, ...(provider !== undefined && { provider }), ...(first === true && { default: true as const }), efforts: levels, ...(effort !== undefined && { effort }) };
 }
-function agentOf(v: unknown): OfferedAgent {
+function agentOf(v: unknown): HostAgent {
   const { harness, name, signedIn, why, fullUntil, models } = recordOf(v);
   must(typeof harness === "string" && HARNESS.test(harness) && isWords(name) && typeof signedIn === "boolean");
-  must(why === undefined || WHY.includes(why as never));
+  must(why === undefined || (typeof why === "string" && Object.hasOwn(WHY, why)));
   must(fullUntil === undefined || (typeof fullUntil === "string" && TIME.test(fullUntil)));
   return {
     ...{ harness, name, signedIn },
-    ...(why !== undefined && { why: why as OfferedAgent["why"] }),
+    ...(why !== undefined && { why: why as HostAgent["why"] }),
     ...(fullUntil !== undefined && { fullUntil }),
     ...(models !== undefined && { models: listOf(models, MOST.models).flatMap((m) => fit(() => modelOf(m)) ?? []) }),
   };
 }
 
 /** What a computer says it offers, by its named fields; undefined when that isn't of the form, or too much. */
-export const offersOf = (v: unknown): OfferedAgent[] | undefined =>
+export const offersOf = (v: unknown): HostAgent[] | undefined =>
   fit(() => {
     const agents = listOf(v, MOST.agents).map(agentOf);
     must(new Set(agents.map((a) => a.harness)).size === agents.length);

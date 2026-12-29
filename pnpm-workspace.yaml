@@ -21,12 +21,12 @@ allowBuilds:
 # minimumReleaseAgeExclude as name@version.
 minimumReleaseAge: 4320
 minimumReleaseAgeExclude:
-  # statewire 0.38.4 (Dec 29 UTC) and the toolport 0.4.5 it needs, assistant-ui's own: @statewire/query 0.0.3 takes no
+  # statewire 0.38.5 (Dec 29 UTC) and the toolport 0.4.5 it needs, assistant-ui's own: @statewire/query 0.0.4 takes no
   # earlier one. Can go after Jan 1.
-  - "statewire@0.38.4"
+  - "statewire@0.38.5"
   - "toolport@0.4.5"
-  # @statewire/query 0.0.3 (Dec 29 UTC), assistant-ui's own: Chat reads an agent's conversation with it. Can go after Jan 1.
-  - "@statewire/query@0.0.3"
+  # @statewire/query 0.0.4 (Dec 29 UTC), assistant-ui's own: Chat reads an agent's conversation with it. Can go after Jan 1.
+  - "@statewire/query@0.0.4"
   # tw-shimmer 0.4.16 (Dec 25 UTC), assistant-ui's own: ShimmerText's band shows whole on a word narrower than it. Can go after Dec 28.
   - "tw-shimmer@0.4.16"
   # @assistant-ui/pinboard 0.21.10 (Dec 26 UTC), assistant-ui's own: a box's error in parts, and big bodies refused. Can go after Dec 29.
@@ -41,5 +41,5 @@ minimumReleaseAgeExclude:
 patchedDependencies:
   unkernel: patches/unkernel.patch
   # statewire: keepCommandsOnStop, which cloudTransport turns on (https://github.com/assistant-ui/harness-sdk/pull/1114).
-  # Goes once a version that has it is in: 0.38.4 hasn't.
-  statewire@0.38.4: patches/statewire@0.38.4.patch
+  # Goes once a version that has it is in: 0.38.5 hasn't.
+  statewire@0.38.5: patches/statewire@0.38.5.patch

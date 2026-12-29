@@ -8,7 +8,7 @@
 // A transcript can hold words a stranger wrote (a web page the agent read, a file, a tool's output). So what is read here
 // is drawn from a closed set of elements (transcript.tsx): no HTML and no picture, and a link only opens by a press. And it stays in
 // this page: none of it goes to Chat's file or backend, into a model's prompt, a title, or what Alto shares as selected.
-import type { ExperimentalHost } from "../../../packages/sdk/src/experimental-hosts";
+import type { ExperimentalHost, HostAgent } from "../../../packages/sdk/src/experimental-hosts";
 import type { MessageTree } from "trajectory-next/react/tree";
 import { keep, kept } from "alto-ui/kept";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -18,24 +18,8 @@ export type Message = MessageTree;
 
 /** A computer of the person's, by an id Alto made for this app. */
 export type Host = ExperimentalHost;
-/** An agent on a computer. `signedIn` false: it is there, but a start would fail. `models`: none where it didn't say. `why`: the reason none can start on it there now. */
-export interface Agent {
-  harness: string;
-  name: string;
-  signedIn: boolean;
-  models?: Model[];
-  why?: "signed-out" | "own-sign-in" | "not-running" | "not-yet" | "no-answer";
-}
-export interface Model {
-  id: string;
-  name: string;
-  /** Whose agent runs it, where the program runs others': two of them may have the same name. */
-  provider?: string;
-  default?: true;
-  /** How hard it can think, lowest first; empty for a model without levels. `effort`: the one it takes when none is named, where the agent says it. */
-  efforts: string[];
-  effort?: string;
-}
+export type Agent = HostAgent;
+export type Model = NonNullable<Agent["models"]>[number];
 /** A conversation in a computer's list, the newest first. */
 export interface ThreadHead {
   id: string;

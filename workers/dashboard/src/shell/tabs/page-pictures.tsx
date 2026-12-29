@@ -5,7 +5,7 @@
 import { startTransition, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { DOCS } from "../../name";
 import { onPersonHere } from "../../lib/person-here";
-import { APPS_PATH, NEW_TAB_ID, STORE_PATH } from "./tab-ids";
+import { NEW_TAB_ID, STORE_PATH } from "./tab-ids";
 import { DrawnPage, leftPage, onLeft } from "./live-tab";
 
 type View = { width: number; height: number };
@@ -13,7 +13,7 @@ type View = { width: number; height: number };
 type Picture = { page: HTMLElement; view: View; left?: HTMLElement };
 
 /** The rows' pages, drawn first. */
-const FIRST = [`/apps/${NEW_TAB_ID}`, STORE_PATH, APPS_PATH, DOCS, "/trash"];
+const FIRST = [`/apps/${NEW_TAB_ID}`, STORE_PATH, DOCS, "/trash"];
 /** Alto has started by then. */
 const START_MS = 4_000;
 /** A page is in once it has loaded what it shows and nothing in it changed for this long. One that still loads after the most has no picture. */

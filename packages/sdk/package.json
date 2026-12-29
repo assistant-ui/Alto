@@ -63,6 +63,6 @@
     }
   },
   "devDependencies": {
-    "statewire": "0.38.4"
+    "statewire": "0.38.5"
   }
 }

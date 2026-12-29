@@ -15,7 +15,7 @@ export const brokeOver = (e: unknown): boolean => failureOf(e)?.fate === "failed
 
 /**
  * Whether a command that failed was carried out: "no", as it hasn't left the page, or "maybe", as nobody said, or it
- * broke off on the way. A "no" isn't final: Statewire (0.38.4) keeps such a command, and sends it once it is connected
+ * broke off on the way. A "no" isn't final: Statewire (0.38.5) keeps such a command, and sends it once it is connected
  * again, unless the page takes it out of useStatewire's `outbox` (outbox.remove). Undefined for a refusal, and for an error that isn't a command's.
  */
 export function carriedOut(e: unknown): "no" | "maybe" | undefined {

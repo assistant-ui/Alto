@@ -149,7 +149,6 @@ function Box({ host, thread, hosts = [host], onElsewhere, onProblem }: { host: H
   );
 }
 
-/** The same, from the query's answer as it is `now`. */
 /** Messages that are still on the computer: they come as the person nears them, or at a press. */
 function Earlier({ older, root }: { older: Older; root: React.RefObject<HTMLDivElement | null> }) {
   const row = useRef<HTMLLIElement>(null);
@@ -172,20 +171,25 @@ function Earlier({ older, root }: { older: Older; root: React.RefObject<HTMLDivE
   );
 }
 
+/** The same, from the query's answer as it is `now`. */
 export function Watched({ host, now, onProblem, ...elsewhere }: { host: Host; now: Now; onProblem: Told } & Elsewhere) {
   const { data, status } = now;
   const box = useRef<HTMLDivElement>(null);
   const { drawing, failed: undrawn } = useDrawing();
-  const foot = useFoot(box, 60);
+  const foot = useFoot(box, 60, { holds: true });
   const there = !!data && !!drawing;
   useLayoutEffect(() => {
     if (there) foot.toFoot();
   }, [there]);
-  // What the person sends takes them back to the newest words; earlier ones that come in don't.
-  const sent = data && (data.queued.at(-1)?.id ?? data.messages.findLast((m) => m.role === "user")?.id);
+  // What the person sends takes them back to the newest words: only what is new at the end, not an earlier message that came in.
+  const known = useRef<ReadonlySet<string>>(undefined);
   useLayoutEffect(() => {
-    if (sent) foot.toFoot();
-  }, [sent]);
+    if (!data) return;
+    const all = [...data.messages.map((m) => ({ id: m.id, own: isTheirs(m) })), ...data.queued.map((w) => ({ id: w.id, own: true }))];
+    const had = known.current;
+    known.current = new Set(all.map((m) => m.id));
+    if (had && all.slice(all.findLastIndex((m) => had.has(m.id)) + 1).some((m) => m.own)) foot.toFoot();
+  }, [data?.messages, data?.queued]);
   // What was at the top stays where it was on the screen as earlier messages come in above it. Its place is measured in
   // the list: what offsetTop counts from changes as the loading animation ends.
   const top = useRef<{ el: HTMLElement; at: number }>(undefined);
@@ -203,10 +207,10 @@ export function Watched({ host, now, onProblem, ...elsewhere }: { host: Host; no
   if (undrawn) return <div className="chat-scroll"><div className="chat-messages"><Notice tone="problem" title="This conversation couldn't be shown">Reload the page to try again.</Notice></div></div>;
   return (
     <>
-    <div className="chat-scroll" style={{ overflowAnchor: data?.older ? "none" : undefined }} ref={box} {...foot.handlers}>
+    <div className="chat-scroll" ref={box} {...foot.handlers}>
       <SkeletonReveal loading={!there} skeleton={<Wait />}>
         {data && drawing && (
-          <drawing.Transcript messages={data.messages} scroller={box.current} onProblem={onProblem}>
+          <drawing.Transcript messages={data.messages} scroller={box.current}>
           <ol className="chat-messages" aria-label={data.title}>
             {data.messages.flatMap((m) => [...(data.older ?? []).filter((o) => o.before === m.id).map((o) => <Earlier key={`before ${m.id}`} older={o} root={box} />), <Said key={m.id} message={m} drawing={drawing} />])}
             {data.queued.map((w) => <li key={w.id} className="chat-asked"><p>{w.text}</p>{data.status === "running" && <small>The agent reads it after this turn</small>}</li>)}

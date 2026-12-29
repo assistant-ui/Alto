@@ -382,7 +382,6 @@
 .tray-btn:has(> .pick-what) {
   max-width: 320px;
 }
-/* Under a message to an agent that hasn't read it yet. */
 /* Where earlier messages of an agent's conversation are still on its computer. */
 .chat-earlier {
   display: grid;
@@ -402,6 +401,7 @@
 .chat-earlier > button:hover {
   color: var(--ink);
 }
+/* Under a message to an agent that hasn't read it yet. */
 .chat-asked > small {
   color: var(--ink-3);
   font-size: 12px;

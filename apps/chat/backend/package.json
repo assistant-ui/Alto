@@ -8,7 +8,7 @@
     "@alto-os/sdk": "workspace:*",
     "@assistant-ui/tap": "0.9.29",
     "react": "19.3.1",
-    "statewire": "0.38.4"
+    "statewire": "0.38.5"
   },
   "peerDependencies": {
     "@cloudflare/workers-types": ">=4"
