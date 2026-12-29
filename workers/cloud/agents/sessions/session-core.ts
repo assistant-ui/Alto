@@ -1390,7 +1390,7 @@ export class SessionCore {
         while ((nl = buf.indexOf("\n")) !== -1) {
           const line = buf.slice(0, nl).replace(/\r$/, "");
           buf = buf.slice(nl + 1);
-          const m = /^data: ?(.*)$/.exec(line);
+          const m = /^data: ?(.*)$/s.exec(line);
           if (!m) continue;
           let msg: { id?: unknown; method?: string; params?: Record<string, unknown> };
           try {

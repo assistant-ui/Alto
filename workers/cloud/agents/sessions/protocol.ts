@@ -371,7 +371,7 @@ export function rpcAnswerOf(text: string, contentType: string | null, id: number
   const messages: unknown[] = [];
   if ((contentType ?? "").includes("text/event-stream")) {
     for (const line of text.split(/\r?\n/)) {
-      const m = /^data: ?(.*)$/.exec(line);
+      const m = /^data: ?(.*)$/s.exec(line);
       if (!m) continue;
       try {
         messages.push(JSON.parse(m[1]!));
