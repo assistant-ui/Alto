@@ -89,6 +89,7 @@ export const COMPONENTS: Pieces = [
   ["person-pointer", "Pointers", "Someone's pointer over a board, with their name. It glides from place to place.", "bar"],
   ["tags", "Tags", "The tags of a thing. Each keeps its color. Type one and press Enter or a comma. Point at one and its dot takes it off."],
   ["emoji-picker", "Emoji picker", "An emoji for a page, a list or a folder, from a button that shows the one it has."],
+  ["folder-look", "Folder look", "A folder's color and icon, chosen under a picture of it. Arrow keys move through each row."],
   ["data-table", "Table", "Things of one kind to read across, with no lines. Press a heading to sort by it, and again to turn it around. On a phone the names stay as the rest goes sideways.", "bar"],
   ["edit-table", "Table to type in", "A small table people write by hand. Press a cell for its row's and column's menus, and Tab past the last cell for a new row."],
   ["outline", "Outline", "A long page's headings, a dash each at its edge. Point at them for their names.", "layout"],

@@ -5,6 +5,7 @@ import { FOLDER_COLORS, FOLDER_ICONS, folderPicture, type FolderLook } from "../
 import { radioKeys } from "../keys";
 import { Icon } from "./icons";
 import { Tip } from "./overlays/tip";
+import "./folder-look.css";
 
 const ICONS = [{ value: "", label: "No icon", icon: UnavailableIcon }, ...FOLDER_ICONS];
 

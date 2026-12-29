@@ -1,6 +1,5 @@
 /* The look is the kit's (alto-ui/kit.css, .claude/skills/alto-app/design.md). What an app's info is drawn with is shared with Alto (alto-ui/app-info.css). Below is only Browse's own. */
 @import "alto-ui/kit.css";
-@import "alto-ui/kit/folder-look.css";
 @import "alto-ui/app-info.css";
 
 /* The page is a column in the middle, as wide as Explore's and spaced as it is (workers/dashboard/explore/explore.css .ex-explore). What scrolls goes to the page's edges, so the room beside the column is padding: --beside. */
