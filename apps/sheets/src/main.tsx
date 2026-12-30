@@ -69,6 +69,7 @@ import {
   MIN_WIDTH,
   movesSince,
   movingRows,
+  NUMBER,
   parseAddr,
   picksRows,
   parseRange,
@@ -221,13 +222,22 @@ function fitNumber(text: string, width: number, widths: Record<string, number>) 
   const room = width - 11; // 4px left, 6px right and the right border.
   const fits = (part: string) => [...part].reduce((sum, char) => sum + (widths[char] ?? 13), 0) <= room;
   if (fits(text)) return text;
-  const [, power, percent] = /^(-?\d(?:\.\d+)?e[+-]?\d+)(%?)$/i.exec(text) ?? [];
+  const [, sign, dollar, mantissa, power, percent] = NUMBER.exec(text) ?? [];
+  if (!mantissa) return "###";
   if (power) {
-    for (let digits = 14; digits >= 0; digits--) {
-      const shorter = Number(power).toExponential(digits) + percent;
+    // Read as text: 1e310% is a number, and 1e310 is past the largest there is.
+    const [whole, part = ""] = mantissa.replaceAll(",", "").split(".");
+    const digits = `${whole}${part}`.replace(/^0+/, "");
+    const first = BigInt(power.slice(1)) + BigInt(digits.length - 1 - part.length);
+    for (let n = Math.min(digits.replace(/0+$/, "").length - 1, 13); n >= 0; n--) {
+      // 9.96 becomes 10.0, which is one power more.
+      const [short, more] = Number(`${digits[0]}.${digits.slice(1)}`).toExponential(n).split("e");
+      const to = first + BigInt(more!);
+      const shorter = `${sign}${dollar}${short}e${to < 0n ? "" : "+"}${to}${percent}`;
       if (fits(shorter)) return shorter;
     }
-    return "###";
+    const zero = `${sign}${dollar}0${percent}`;
+    return !digits && fits(zero) ? zero : "###";
   }
   // The styles cut decimals, with an ellipsis. Whole digits and a % at the end can't go.
   const dot = text.indexOf(".");

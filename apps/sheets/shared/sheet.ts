@@ -284,9 +284,12 @@ function percentage(mantissa: string, exponent?: string): number {
   return Number(`${mantissa}e${BigInt(exponent?.slice(1) ?? 0) - 2n}`);
 }
 
+/** How a number is spelled, typed or shown: its sign, $, digits, power of ten and %. */
+export const NUMBER = /^([+-]?)(\$?)(\d{1,3}(?:,\d{3})+(?:\.\d*)?|\d+(?:\.\d*)?|\.\d+)([eE][+-]?\d+)?(%?)$/;
+
 /** A number as people type it: 12, -1.5, 1,234.5, 1e3, 12%, $5. Undefined for text that isn't one. */
 export function parseNumber(text: string): number | undefined {
-  const m = /^([+-]?)(\$?)(\d{1,3}(?:,\d{3})+(?:\.\d*)?|\d+(?:\.\d*)?|\.\d+)([eE][+-]?\d+)?(%?)$/.exec(text.trim());
+  const m = NUMBER.exec(text.trim());
   if (!m) return undefined;
   const mantissa = m[3]!.replaceAll(",", "");
   const n = m[5] ? percentage(mantissa, m[4]) : Number(mantissa + (m[4] ?? ""));
