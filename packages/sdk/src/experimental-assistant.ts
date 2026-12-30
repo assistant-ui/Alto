@@ -208,7 +208,7 @@ export const experimentalAssistant = (line: AssistantLine, refused: (e: Refusal)
       line.say({ open: toggle ? "toggle" : true }, true);
     },
     /**
-     * Whether the person's assistant works in this file, as Alto says it: `fn` hears no at once, and yes or no each time that changes, also before
+     * Whether the person's assistant works in this file, as Alto says it: `fn` hears at once how it stands, which is no until Alto says yes, and then each change, also before
      * this page offers anything. Until Alto says so it doesn't, as in a page that isn't shown in a tab, for a person who picked another assistant, or in an app that isn't Alto's own. Returns the unsubscribe.
      */
     onReady(fn: (ready: boolean) => void): () => void {
