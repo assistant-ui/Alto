@@ -20,8 +20,9 @@
 // in. A post's text is one quoted argument (or stdin): a bare first word that reads like a command (`harvest show h_x`)
 // is refused, not posted; after `--` everything is text. --until goes to Harvest as typed (30m, 2h, 3d, 1w or a
 // time), as do --since and --changed-since, but for 30m, 2h, 3d or 1w, which go as the one time they mean when the list
-// starts (every page has the same cutoff). In all three a date goes as the start of that day on this machine, since
-// Harvest doesn't know its time zone. Harvest's own checks and words answer them.
+// starts (every page has the same cutoff). In all three a date (the start of that day) or a time with no zone is this
+// machine's, and goes as the time it means, since Harvest doesn't know its time zone. Harvest's own checks and words
+// answer them. list and show print times in this machine's zone and name it; --json has them as Harvest does.
 //
 // Installed as one file: `pnpm app publish harvest` ships dist/harvest.mjs (the CLI's Vite config builds it) beside Harvest's DID
 // document (manifest alto.cli), and the page's footer shows the line that downloads it to ~/.local/bin and runs
@@ -37,6 +38,7 @@ import { connect, type McpFile } from "../../../packages/cli/src/mcp/app.ts";
 import pkg from "./package.json" with { type: "json" };
 import { localDay } from "../../../packages/cli/src/local-day.ts";
 import { commandOf, lookupFile } from "../../../packages/cli/src/surface.ts";
+import { when } from "../../../packages/cli/src/when.ts";
 import { MAX_BYTES, SOURCES, STATES, type Listed } from "../backend/src/model.ts";
 
 /** Who calls Harvest's MCP server: this CLI, its version put in at its build (vite inlines package.json). */
@@ -65,7 +67,8 @@ const USAGE = `usage:
   harvest login <link>              sign in, and post to the Harvest file at this link
                                     (Share in Alto, Copy invite link)
 statuses: ${STATUSES}
-sources: ${SOURCES.join(" ")}`;
+sources: ${SOURCES.join(" ")}
+times: a date, or a time with no zone, is in this machine's time zone`;
 
 type Result = { content?: { type: string; text?: string }[]; structuredContent?: Record<string, unknown>; isError?: boolean };
 
@@ -164,23 +167,17 @@ async function readStdin(): Promise<string> {
 /** Characters as Harvest counts them (code points). */
 const chars = (s: string) => [...s].length;
 
-/** A time to the minute, in UTC, as Harvest keeps its own: a lastSeen posted with another offset is the same instant. */
-const minute = (iso: string) => {
-  const t = Date.parse(iso);
-  return (Number.isNaN(t) ? iso : new Date(t).toISOString()).slice(0, 16).replace("T", " ");
+/** A date, or a time with no zone, as the time it is on this machine; any other text, and one that doesn't exist, as typed: Harvest refuses that one. */
+const localTime = (text: string | undefined) => {
+  const at = text === undefined ? undefined : localDay(text);
+  return at === undefined || Number.isNaN(at) ? text : new Date(at).toISOString();
 };
 
-/** A date as the time that day starts on this machine; any other text, and a date that doesn't exist, as typed: Harvest refuses that one. */
-const dayStart = (when: string | undefined) => {
-  const at = when === undefined ? undefined : localDay(when);
-  return at ? new Date(at).toISOString() : when;
-};
-
-/** --since and --changed-since 30m, 2h, 3d or 1w as one time, so every page of a listing has the same cutoff; else dayStart's. */
+/** --since and --changed-since 30m, 2h, 3d or 1w as one time, so every page of a listing has the same cutoff; else localTime's. */
 const UNITS = { m: 60e3, h: 3600e3, d: 86400e3, w: 604800e3 } as const;
 const cutoff = (when: string | undefined, now: number) => {
   const rel = when === undefined ? null : /^(\d+)([mhdw])$/.exec(when.trim());
-  return rel ? new Date(now - Number(rel[1]) * UNITS[rel[2] as keyof typeof UNITS]).toISOString() : dayStart(when);
+  return rel ? new Date(now - Number(rel[1]) * UNITS[rel[2] as keyof typeof UNITS]).toISOString() : localTime(when);
 };
 
 /** C0 controls but tab and newline, DEL and C1: what an item says (anyone who posts writes it) can't drive the terminal. */
@@ -192,12 +189,12 @@ function print(items: Listed[]) {
     // An item from before sources has none: it reads as review.
     const source = i.source ?? "review";
     const f = i.facts;
-    const head = [i.id, i.status, source !== "review" && source, i.key, f?.severity, i.until && `until ${minute(i.until)}`, i.card, minute(i.created)].filter(Boolean).join("  ");
-    const facts = f ? `\n  [${[f.count !== undefined && `×${f.count}`, f.p95 !== undefined && `p95 ${f.p95} ms`, f.lastSeen && `last seen ${minute(f.lastSeen)}`, f.route, f.app, f.show].filter(Boolean).join(" · ")}]` : "";
-    const back = i.cameBack ? `\n  [came back ${i.cameBack.times === 1 ? "once" : `${i.cameBack.times} times`}, last ${minute(i.cameBack.last)}]` : "";
+    const head = [i.id, i.status, source !== "review" && source, i.key, f?.severity, i.until && `until ${when(i.until)}`, i.card, when(i.created)].filter(Boolean).join("  ");
+    const facts = f ? `\n  [${[f.count !== undefined && `×${f.count}`, f.p95 !== undefined && `p95 ${f.p95} ms`, f.lastSeen && `last seen ${when(f.lastSeen)}`, f.route, f.app, f.show].filter(Boolean).join(" · ")}]` : "";
+    const back = i.cameBack ? `\n  [came back ${i.cameBack.times === 1 ? "once" : `${i.cameBack.times} times`}, last ${when(i.cameBack.last)}]` : "";
     const cut = chars(i.text) < i.size ? `\n  [… cut: ${i.size} characters in all]` : "";
     const mark = i.note || i.links ? `\n  -> ${i.status}:${i.note ? ` ${i.note}` : ""}${i.links ? ` (${i.links.join(", ")})` : ""}` : "";
-    const history = i.history?.length ? `\n  history:\n${i.history.map((s) => `    ${minute(s.at)}  ${s.what}${s.state && s.what !== "posted" ? ` ${s.state}` : ""}${s.by ? ` (${s.by})` : ""}${s.note ? `: ${s.note}` : ""}`).join("\n")}` : "";
+    const history = i.history?.length ? `\n  history:\n${i.history.map((s) => `    ${when(s.at)}  ${s.what}${s.state && s.what !== "posted" ? ` ${s.state}` : ""}${s.by ? ` (${s.by})` : ""}${s.note ? `: ${s.note}` : ""}`).join("\n")}` : "";
     const out = `${head}${facts}${back}\n${indent(i.text)}${cut}${mark}${history}\n\n`;
     process.stdout.write(process.stdout.isTTY ? out.replace(CONTROLS, "") : out);
   }
@@ -345,7 +342,7 @@ async function main(argv: string[]) {
   if (command === "mark" && words.length === 3) {
     only("note", "link", "until");
     const note = str("note")?.trim();
-    const done = await withHarvest((client) => call(client, "mark", { id: words[1], status: words[2], note: note || undefined, links: flags.link.length ? flags.link : undefined, until: dayStart(str("until")) }));
+    const done = await withHarvest((client) => call(client, "mark", { id: words[1], status: words[2], note: note || undefined, links: flags.link.length ? flags.link : undefined, until: localTime(str("until")) }));
     return void process.stdout.write(`${String(done.id)} ${String(done.status)}\n`);
   }
   if (command === "login" && words.length === 2) {
