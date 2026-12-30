@@ -792,21 +792,28 @@ function companionFetch(event: FetchEvent, app: string): void {
   const own = url.origin === self.location.origin;
   if (own && url.pathname.startsWith(ASSETS_PREFIX)) return event.respondWith(companionPage(event, url.pathname));
   if ((!own && url.origin !== app) || url.pathname.startsWith(RESERVED_PREFIX)) return;
-  if (request.mode !== "navigate") return event.respondWith(serveApp(event, url));
+  if (request.mode !== "navigate") {
+    return event.respondWith(stayUp(serveApp(event, url), event.clientId));
+  }
   const nonce = url.searchParams.get(COMPANION_PARAM);
   const bundleHash = nonce ? allowed.get(nonce) : undefined;
   if (own && (!nonce || !bundleHash)) return event.respondWith(companionPage(event, COMPANION_PAGE));
   if (!own || !nonce || !bundleHash) return;
   allowed.delete(nonce);
   pinned = bundleHash;
-  event.respondWith(
-    (async () => {
-      const database = await getDb();
-      const verified = await verifiedBundle(database, await servedMeta(database, true));
-      // Not the app's bundle (now dropped): companion.ts gets it again.
-      if (!verified) return fetch(request);
-      if (!verified.companion.includes(url.pathname)) return text(403, `Alto: ${url.pathname} isn't a page this app opens on its companion origin (alto.companion).`);
-      return serveApp(event, url);
-    })(),
-  );
+  // Checking the manifest can itself take a slow range read, before serveApp reads the page.
+  const openPage = async () => {
+    const database = await getDb();
+    const verified = await verifiedBundle(database, await servedMeta(database, true));
+    // Not the app's bundle (now dropped): companion.ts gets it again.
+    if (!verified) return fetch(request);
+    if (!verified.companion.includes(url.pathname)) {
+      return text(
+        403,
+        `Alto: ${url.pathname} isn't a page this app opens on its companion origin (alto.companion).`,
+      );
+    }
+    return serveApp(event, url);
+  };
+  event.respondWith(stayUp(openPage()));
 }

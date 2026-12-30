@@ -135,7 +135,9 @@ The service worker hands a request for one of the app’s server routes to the p
 
 ### A slow file or answer
 
-Firefox stops a service worker 30 seconds after its last event, or after 60 seconds if one is still open, even in the middle of a file. So while the worker reads or sends something the app waits for, or loads the rest of a newly opened bundle, it sends the app’s pages `alto:keep-alive` every 15 seconds. The page’s script sends it back, which counts as an event. A page can’t hear the worker until its own scripts have loaded. Until then, a page in Firefox sends `alto:keep-alive` every 15 seconds without being asked. The message has no other fields. An app that listens to its service worker can ignore it.
+Firefox stops a service worker 30 seconds after its last event, or after 60 seconds if one is still open, even in the middle of a file. While the worker reads or sends something the app waits for, or loads the rest of a newly opened bundle, it sends `alto:keep-alive` to pages on its own origin every 15 seconds. The page’s script sends it back, which counts as an event. A companion origin has its own worker and its pages answer that worker, including the page that opens the companion.
+
+Startup scripts can delay delivery of the worker’s messages. In Firefox, app and companion pages send `alto:keep-alive` every 15 seconds without being asked until `DOMContentLoaded`. A companion page stops sending it unasked sooner if it hears from the worker. The message has no other fields. An app that listens to its service worker can ignore it.
 
 ### Download a file from an app
 

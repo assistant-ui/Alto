@@ -743,9 +743,24 @@ function companionResponder(companion: string, path: string) {
  * free of imports: it is stringified.
  */
 function companionRelay(app: string) {
+  // A startup script can hold up DOMContentLoaded. Send the word unasked until then or until the worker gets through.
+  let unasked: number | undefined;
+  if (navigator.userAgent.includes("Firefox/") && document.readyState === "loading") {
+    unasked = window.setInterval(
+      () => navigator.serviceWorker.controller?.postMessage({ type: "alto:keep-alive" }),
+      15_000,
+    );
+    window.addEventListener("DOMContentLoaded", () => clearInterval(unasked), { once: true });
+  }
   navigator.serviceWorker.addEventListener("message", (e) => {
+    const type = (e.data as { type?: unknown } | null)?.type;
+    if (type === "alto:keep-alive") {
+      clearInterval(unasked);
+      (e.source as ServiceWorker | null)?.postMessage({ type });
+      return;
+    }
     const port = e.ports[0];
-    if ((e.data as { type?: unknown } | null)?.type !== "alto:companion-pin" || !port) return;
+    if (type !== "alto:companion-pin" || !port) return;
     const onReply = (m: MessageEvent) => {
       if (m.source !== window.parent || m.origin !== app || m.data?.type !== "alto:companion-bundle") return;
       window.removeEventListener("message", onReply);

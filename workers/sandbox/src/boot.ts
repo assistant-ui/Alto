@@ -288,10 +288,6 @@ async function navigate(
   // Only local requests: the service worker answers each from what it keeps.
   if (head) await primeScripts(head).catch(() => {});
   markFrame(origin);
-  // Until the app's first page comes, the worker has only this one to ask for a word (stayUp in sw/answers.ts).
-  navigator.serviceWorker.addEventListener("message", (e) => {
-    if (e.data?.type === "alto:keep-alive") (e.source as ServiceWorker | null)?.postMessage(e.data);
-  });
   // A sealed page takes no redirect, which the quick open answers with (sw.ts).
   location.replace(SEALED ? (path ?? loaded.primaryPath) : checkedOpen(loaded, path ?? loaded.primaryPath));
 }
