@@ -3,7 +3,7 @@ import { AigatewayMark, ArtifactsMark, BakeoffMark, BaselineMark, BlueprintsMark
 
 type App = { id: string; icon: AnyIcon; about: string; kind: string; by: string; needs?: string };
 
-/** The App Store's (workers/dashboard/public/apps/catalog.json), in its order. */
+/** Rows to show it with: Alto's apps, in words of the example's own, as Registry gives this file to any project. */
 const APPS: App[] = [
   { id: "Draw", icon: DrawMark, about: "Whiteboards", kind: "Studio", by: "simonfarshid.com", needs: "Sign-in" },
   { id: "Canvas", icon: CanvasMark, about: "Boards without edges", kind: "Studio", by: "alto-os.com" },
