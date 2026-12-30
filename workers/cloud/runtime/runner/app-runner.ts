@@ -127,7 +127,7 @@ class AccessChanged extends Error {}
 /** Where the supervisor keeps the file's sign-ins (#signIns), by name. */
 const SIGN_IN = "sign-in:";
 /** The supervisor's rows a restore keeps as they are (platformRewind): whose the file is, who may open it and how, what they connected to it, which of an admin's changes were made to that, and what agent sessions told it that waits. */
-const KEPT_ROWS = ["meta", "facet-secrets", "grants", "grant-via", "join-cap", "ever", "unindexed", "link-secret", "links", "invites", "open-web", "hook", "connections", "agreed", "old-people", "profiles", "acl-rev", "ids", "hand-over", "hand-reserved", "handed", "hand-last", "hand-declined", "hand-links", "hand-none", "hand-left", "session-events", "turn-ended-queue", "session-ended-queue", "admin-made", "private"];
+const KEPT_ROWS = ["meta", "grants", "grant-via", "join-cap", "ever", "unindexed", "link-secret", "links", "invites", "open-web", "hook", "connections", "agreed", "old-people", "profiles", "acl-rev", "ids", "hand-over", "hand-reserved", "handed", "hand-last", "hand-declined", "hand-links", "hand-none", "hand-left", "session-events", "turn-ended-queue", "session-ended-queue", "admin-made", "private"];
 
 /** What an admin of Alto asks a file (platformAdminLook). */
 type AdminAsks = { app: string; className: string; person: string; role: AdminRole | null };
@@ -2398,18 +2398,21 @@ export class AppRunner extends DurableObject<Env> {
     } else if (started !== undefined && Date.now() - this.#secretsChecked > SECRETS_RECHECK_MS) {
       const now = (this.#secretsChecked = Date.now());
       const store = this.#store(this.#meta()!.app);
+      // The read this call already made of them (#secretsEarly), which either branch takes before a trip of its own.
+      const asked = early?.read;
       if (started < 0) {
         // Secrets that didn't open are read again here, the facet left running: only once they open does a new facet
         // start with them. Their revision is compared every minute, and secrets set again (the fix for ones that
         // can't open) are tried at once; the same ones again only after a wait that doubles each time, up to an hour.
-        const rev: number | undefined = await store.secretsRev().catch(() => undefined);
+        // A read already made is that try, with no other trip: it says nothing of the revision, so the wait stays as it is.
+        const rev: number | undefined = asked ? undefined : await store.secretsRev().catch(() => undefined);
         const moved = rev !== undefined && rev !== this.#secretsTriedRev;
-        if (moved || now >= this.#secretsRetryAt) {
-          const opened = await store.secrets().then(() => true, () => false);
+        if (asked || moved || now >= this.#secretsRetryAt) {
+          const opened = await (asked ?? store.secrets()).then(() => true, () => false);
           if (opened && same() && this.#secretsRev === started) {
             log("facet-restarted", { app: this.#meta()!.app, why: "secrets" });
             this.#endFacet(FACET_RESTARTED);
-          } else if (!opened) {
+          } else if (!opened && !asked) {
             if (moved) this.#secretsTriedRev = rev;
             this.#secretsRetryWait = moved ? SECRETS_RECHECK_MS : Math.min(this.#secretsRetryWait * 2, SECRETS_RETRY_MAX_MS);
             this.#secretsRetryAt = now + this.#secretsRetryWait;
@@ -2417,7 +2420,7 @@ export class AppRunner extends DurableObject<Env> {
         }
       } else {
         // The publisher set new secrets (`alto secrets`): a new facet, with them, within a minute.
-        const rev: number = await (early?.read ? early.read.then((secrets) => secrets.rev) : store.secretsRev()).catch(() => started);
+        const rev: number = await (asked ? asked.then((secrets) => secrets.rev) : store.secretsRev()).catch(() => started);
         if (rev !== started && same() && this.#secretsRev === started) {
           log("facet-restarted", { app: this.#meta()!.app, why: "secrets" });
           this.#endFacet(FACET_RESTARTED);

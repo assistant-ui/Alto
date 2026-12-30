@@ -572,6 +572,8 @@ function wrap(Base, name) {
         this.#state.nth = own(info, "nth");
       }
       this.#state.asked = DATE_NOW();
+      // Where the date's count starts: after the constructor's rows, before those of the first call into this facet.
+      this.#state.dated ??= this.__altoDated();
       this.#state.attached?.();
       // At the file's next use, whatever it is. One that fails is made again by the first sign-in call.
       this.#state.oauth.moved().catch(() => {});
@@ -762,9 +764,10 @@ function wrap(Base, name) {
       state.dated = now;
       return since;
     }
-    // The same for the supervisor, as it dates a request's rows (the runner's #noteChange, #changesFirst): 0 the first time.
+    // The same for the supervisor, as it dates a request's rows (the runner's #noteChange, #changesFirst): undefined while
+    // nothing was told yet, which each of them reads its own way.
     __altoDatedSince() {
-      return this.#datedSince() ?? 0;
+      return this.#datedSince();
     }
     // The same in a guest's draft, and the rows Cloudflare bills for them (workers/cloud/files/guests/guest-id.ts GUEST_COST).
     __altoBilled() {
