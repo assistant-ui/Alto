@@ -5,6 +5,7 @@ import { commitFirst, composing } from "alto-ui/keys";
 import { Icon, IconButton, Item, Line, Menu, Notice, ShimmerText, Sidebar, SidebarGroup, SidebarItem, SidebarSection, TooLong, useNarrow } from "alto-ui/kit";
 import { Orb } from "alto-ui/kit/orb";
 import { usePanels } from "alto-ui/kit/panels";
+import { useFoot } from "alto-ui/use-foot";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { MAX_CHARS, type Message, type Thread, type ThreadSession } from "../shared/inbox";
 import { sessionWords, type SessionPick } from "./sessions";
@@ -174,7 +175,7 @@ export function Bar({ thread, canEdit, mayEnd, state, onAdd, onDelete, onEnd, on
 
 /**
  * One thread: its messages in a column that scrolls under the header, the person's on a sheet as a sticky is and the
- * agent's on the ground, and the composer floating at its foot. A thread with nothing in it yet shows its orb.
+ * agent's on the ground, and the composer below them. A thread with nothing in it yet shows its orb.
  */
 export function ThreadView({ thread, messages, box: { text, sending }, onType, ending, canEdit, focus, pick, state, ended, onSend, onUnarchive }: {
   thread: Thread;
@@ -188,32 +189,31 @@ export function ThreadView({ thread, messages, box: { text, sending }, onType, e
   state?: AgentSession["state"];
   /** Its session ended: what it was called. */
   ended?: string;
-  onSend: () => void;
+  /** Whether it was sent. */
+  onSend: () => Promise<boolean>;
   onUnarchive: () => void;
 }) {
   const box = useRef<HTMLTextAreaElement>(null);
-  const end = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  // At the newest message as one comes and as the composer grows, until the person goes up to read.
+  const foot = useFoot(scroller, 48);
   useEffect(() => {
     if (focus) box.current?.focus();
   }, [focus]);
-  // The newest message in view as it comes.
-  useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" });
-  }, [messages.length, state, ended]);
 
   const { length } = [...text];
   const long = length > MAX_CHARS;
-  function submit(e?: FormEvent) {
+  async function submit(e?: FormEvent) {
     e?.preventDefault();
-    if (!long) onSend();
+    if (!long && (await onSend())) foot.toFoot();
   }
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey && !composing(e) && !commitFirst(e)) submit(e);
+    if (e.key === "Enter" && !e.shiftKey && !composing(e) && !commitFirst(e)) void submit(e);
   };
 
   return (
     <div className="thread">
-      <div className="thread-scroll">
+      <div ref={scroller} className="thread-scroll" {...foot.handlers}>
         {!messages.length ? (
           <div className="thread-empty">
             <Orb seed={thread.session?.name ?? thread.id} size={96} radius={48} />
@@ -248,7 +248,6 @@ export function ThreadView({ thread, messages, box: { text, sending }, onType, e
             </Notice>
           </div>
         )}
-        <div ref={end} />
       </div>
       {thread.archived ? (
         <div className="composer archived">
