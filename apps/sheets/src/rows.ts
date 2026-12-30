@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type { Statewire } from "statewire";
 import type { Commands } from "../backend/src/host";
-import { MAX_ROWS, movesSince, pointAfter, rowAfter, type Moves, type Range } from "../shared/sheet";
+import { MAX_ROWS, movesSince, pointAfter, rangeAfter, rowAfter, type Moves, type Range } from "../shared/sheet";
 import type { Step } from "./history";
 
 const ROWS_WAIT = 5000;
 type RowStep = Extract<Step, { kind: "insert" | "delete" }>;
-type Move = { col: number; done?: RowStep };
+/** `again`: another row change was asked for once this one was late, on these rows, as they were at `n` row moves. */
+type Move = { col: number; done?: RowStep; timer?: ReturnType<typeof setTimeout>; again?: { rows: Range; n: number } };
 type Grid<Action> = {
   moves: Moves;
   commands: Statewire.CommandsProxy<Commands>;
@@ -19,6 +20,8 @@ type Grid<Action> = {
 
 export function useRowMoves<Action>({ moves, commands, selectRange, setProblem, redraw, handle, focus }: Grid<Action>) {
   const moving = useRef<Move>(undefined);
+  /** One the file hasn't answered in time, and still may: another waits for it, or both would be made. */
+  const late = useRef<Move>(undefined);
   const drawn = useRef(moves);
   const waitlist = useRef<Action[]>([]);
   const handling = useRef(false);
@@ -26,24 +29,36 @@ export function useRowMoves<Action>({ moves, commands, selectRange, setProblem, 
   const dropped = useRef(false);
 
   const waits = () => !handling.current && (!!moving.current || waitlist.current.length > 0);
-  function hold(action: Action) {
+  /** `rows`: the rows it moves, or puts some beside, when it is a row change. */
+  function hold(action: Action, rows?: Range) {
+    if (rows && late.current && !waits()) wait(Object.assign(late.current, { again: { rows, n: moves.n } }));
     if (!waits()) return false;
     waitlist.current.push(action);
     return true;
   }
 
-  function sendRows(at: number, count: number, col: number) {
-    const held: Move = { col };
+  function wait(held: Move) {
     moving.current = held;
-    const late = setTimeout(() => {
-      if (moving.current !== held) return;
+    late.current = undefined;
+    held.timer = setTimeout(() => {
       moving.current = undefined;
+      late.current = held;
       if (waitlist.current.splice(0).length) setProblem(`The file hasn't answered for ${ROWS_WAIT / 1000} seconds, so what you did after moving the rows wasn't done. Do it again once the rows have moved.`);
       redraw();
     }, ROWS_WAIT);
+  }
+
+  function sendRows(at: number, count: number, col: number) {
+    const held: Move = { col };
+    wait(held);
+
+    function answered() {
+      clearTimeout(held.timer);
+      if (late.current === held) late.current = undefined;
+    }
 
     function landed(step: RowStep) {
-      clearTimeout(late);
+      answered();
       if (moving.current === held) {
         held.done = step;
         placeMove();
@@ -52,7 +67,7 @@ export function useRowMoves<Action>({ moves, commands, selectRange, setProblem, 
     }
 
     function refused(e: unknown): never {
-      clearTimeout(late);
+      answered();
       if (moving.current === held) {
         moving.current = undefined;
         dropped.current = waitlist.current.splice(0).length > 0;
@@ -76,12 +91,21 @@ export function useRowMoves<Action>({ moves, commands, selectRange, setProblem, 
     const held = moving.current;
     if (!held?.done || drawn.current.n < held.done.n) return;
     moving.current = undefined;
-    const { col, done } = held;
-    const since = movesSince(drawn.current, done.n) ?? [];
-    const top = done.kind === "insert" ? rowAfter(done.row - 1, since) : pointAfter(done.row - 1, since);
-    if (top !== undefined) {
-      const r = Math.min(top, MAX_ROWS - 1);
-      selectRange({ r1: r, c1: col, r2: done.kind === "insert" ? Math.min(r + done.count - 1, MAX_ROWS - 1) : r, c2: col });
+    const { col, done, again } = held;
+    if (again) {
+      // The selection has moved along with the rows it was asked on, and stays there: they are what it is done to.
+      const since = movesSince(drawn.current, again.n);
+      if (!since || !rangeAfter(again.rows, since)) {
+        waitlist.current = [];
+        setProblem("The rows you picked were deleted or moved apart meanwhile, so what you did last wasn't done.");
+      }
+    } else {
+      const since = movesSince(drawn.current, done.n) ?? [];
+      const top = done.kind === "insert" ? rowAfter(done.row - 1, since) : pointAfter(done.row - 1, since);
+      if (top !== undefined) {
+        const r = Math.min(top, MAX_ROWS - 1);
+        selectRange({ r1: r, c1: col, r2: done.kind === "insert" ? Math.min(r + done.count - 1, MAX_ROWS - 1) : r, c2: col });
+      }
     }
     placed.current = true;
     redraw();

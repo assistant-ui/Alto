@@ -616,7 +616,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
 
   /** The rows menu: as many rows as are selected, put in above or below them, or those rows deleted. */
   function rowsAt(where: "above" | "below" | "delete") {
-    if (hold({ do: "rows", where })) return;
+    if (hold({ do: "rows", where }, sel)) return;
     const n = sel.r2 - sel.r1 + 1;
     if (where === "above") moveRows(sel.r1, n);
     else if (where === "below") moveRows(sel.r2 + 1, n);
