@@ -21,7 +21,7 @@ export const INBOX = "INBOX";
 /** How many messages one call tells of, and how many at most: older ones were answered long ago. */
 const GIVEN_AT_ONCE = 100;
 const GIVEN_MOST = 300;
-/** The board's reads (`conversations/:key?given=…`) that say an agent was given these messages: people's own, the newest first. One at least: it read the conversation as it was, so what comes next still waits. */
+/** The board's reads (`conversations/:key?given=…`) that say an agent was given these messages: people's own, the newest first. One at least, for a board from before Dec 30, 2026: with nothing on record it counts every message as given. */
 export function givenPaths(key: string, messages: readonly Message[]): string[] {
   const ids = messages.flatMap((m) => (m.by === "board" || m.by.agent || !/^[A-Za-z0-9_-]{1,100}$/.test(m.id) ? [] : [m.id])).slice(-GIVEN_MOST).reverse();
   return Array.from({ length: Math.max(1, Math.ceil(ids.length / GIVEN_AT_ONCE)) }, (_, i) => `conversations/${encodeURIComponent(key)}?given=${ids.slice(i * GIVEN_AT_ONCE, (i + 1) * GIVEN_AT_ONCE).join(",")}`);
