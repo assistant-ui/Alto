@@ -3,6 +3,7 @@ import { loadAccount } from "../../account/session";
 import { LIVE_FILES, committed, req, store } from "../../platform/storage/db";
 import { personHere, personKnown } from "../../account/person-here";
 import { type LiveFile, invalidateLiveFilesCache, notifyLiveFilesChanged, allLiveFiles, inCloud, unowned, whose, owned, sortRecent, unhide } from "./records";
+import { CloudError } from "../../platform/cloud/request";
 import { nameKey } from "../../../../../packages/protocol/src/file-names";
 
 type NewLiveFile = {
@@ -20,7 +21,14 @@ type NewLiveFile = {
   folder?: string;
   /** A draft made without an account (LiveFile.guest). */
   guest?: true;
+  /** Whose it is known by: nothing is written once somebody else, or nobody, is here (mustBeHere). */
+  who?: string | null;
 };
+
+/** Throws "signed-out" unless `who` (personHere, as something of theirs was read; undefined: not known) is still who is here. */
+export function mustBeHere(who: string | null | undefined): void {
+  if (who !== undefined && personHere() !== who) throw new CloudError("signed-out", "The sign-in changed meanwhile. Try again.");
+}
 
 /** Makes a live file of `app`, a new one each time: for one there may be already, findOrCreateLiveFile. The first live file of an app takes the app's id. */
 export function createLiveFile(app: Pick<InstalledApp, "id" | "bundleId" | "name">, opts: NewLiveFile): Promise<LiveFile> {
@@ -45,6 +53,8 @@ export async function findOrCreateLiveFile(
   const all = (await req(files.getAll())) as LiveFile[];
   const existing = sortRecent(all.filter((g) => g.app === app.id && (is(g) === "ours" || (inCloud(opts) && unowned(g)))));
   const found = pick(existing);
+  // From here to the write nothing is waited for.
+  mustBeHere(opts.who);
   if (found) {
     if (!unowned(found) || !inCloud(found)) return found;
     const own = owned(found);

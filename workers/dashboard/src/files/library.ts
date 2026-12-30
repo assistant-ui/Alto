@@ -888,7 +888,7 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
     // The shell's New dialog, at the Files app's host and folder; the user picks the app. Opens it in that app.
     const made = await createAnyFile({ host: str(msg.host) ?? CLOUD, folder: str(msg.folder) ?? "" });
     if (!made) throw new CloudError("cancelled", "No file was made.");
-    ops.open(await liveFileForLiveWorker(made.app, made.id, "new", made.title));
+    ops.open(await liveFileForLiveWorker(made.app, made.id, "new", made.title, made.who));
     return {} satisfies Did<"new">;
   }
   // The name the Files app showed is checked against the cloud's names now, not a listing from moments ago.

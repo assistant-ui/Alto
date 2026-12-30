@@ -13,7 +13,7 @@ import { focusFrame, opening } from "../../runtime/sandbox/frame-focus";
 import { leaveFrame } from "../../runtime/sandbox/leave-frame";
 import { followEntry } from "../../files/browser/drive-entry";
 import { grantsToOpen, readPaneRecord } from "../../files/opening/pane-record";
-import { signIn } from "../../account/sign-in/sign-in";
+import { ownJar, signIn } from "../../account/sign-in/sign-in";
 import { isIos } from "../pwa";
 import { CLOUD, parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
 import { STORAGE_BLOCKED } from "../../../../../packages/protocol/src/storage-blocked";
@@ -46,7 +46,8 @@ import { contentShown, frameGone, going, refused, resumeOpen, shown as tellShown
 import { PageSkeleton } from "../../components/skeleton-reveal";
 import { getLiveFile, listLiveFiles, notifyLiveFilesChanged, onLiveFilesChanged, updateLiveFile, type LiveFile } from "../../files/livefile/records";
 import { dropCloudTreeCache } from "../../files/listing/cloud-cache";
-import { dropBlank, isBlank } from "../../files/livefile/blank";
+import { isBlank } from "../../files/livefile/blank";
+import { dropBlank } from "../../files/livefile/drop-blank";
 import { liveFileTitle } from "../../files/livefile/names";
 import { become } from "../../apps/start/become";
 import { STORE_PATH, startId } from "./tab-ids";
@@ -159,7 +160,10 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
   const restartAt = useRef<string | undefined>(undefined);
   const route = useRef({ active, side, navigate });
   route.current = { active, side, navigate };
-  const [navigation] = useState(() => tabNavigation(id, location.key, () => route.current));
+  const [navigation] = useState(() => tabNavigation(id, location.key, () => route.current, () => !fileless.current));
+  /** It runs no file yet (blank.ts). */
+  const fileless = useRef(false);
+  fileless.current = !!app && !!liveFile && isBlank(app, liveFile);
   // The mic, the clipboard and the local network go into the frame only once the app has the grant (frameAllowFor in
   // src/runtime/permissions/permissions.ts); alto.voice needs no delegation. The app asks for the clipboard when it needs it; an app
   // that declares the local network is asked about as it opens, before it launches, and not again once dismissed (requestPermission).
@@ -722,8 +726,14 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
           <p>{accountNeeded(app)}</p>
           <Button onClick={() => {
             // The start page has this tab from now on, as they may come back without an account too.
-            if (liveFile && isBlank(app, liveFile)) (become(id, startId(app.id), navigate, true), void dropBlank(id).catch(() => {}));
-            signIn(`/apps/${startId(app.id)}`);
+            const blank = !!liveFile && isBlank(app, liveFile);
+            if (blank) become(id, startId(app.id), navigate, true);
+            // First: the page goes with the sign-in, and what it hasn't written with it.
+            const gone = blank ? dropBlank(id).catch(() => {}) : undefined;
+            const go = () => signIn(`/apps/${startId(app.id)}`);
+            // Safari's installed app opens the sign-in from the tap alone.
+            if (!gone || ownJar()) return go();
+            void Promise.race([gone, new Promise((late) => setTimeout(late, 1000))]).then(go);
           }}>{signInLabel}</Button>
         </div>
       ) : access === "needs-start" && app ? (

@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { SkeletonWait } from "../components/skeleton-reveal";
 import { useLocation, useNavigate } from "react-router";
+import { loadAccount } from "../account/session";
+import { personHere } from "../account/person-here";
 import { listApps } from "../apps/records/store";
 import { openedHere } from "../apps/install/opened";
 import { signIn } from "../account/sign-in/sign-in";
@@ -45,6 +47,8 @@ export function LiveWorkerOpen({ id, page }: { id: string; page?: string }) {
       // Opened here before: its live file.
       const had = (await listLiveFiles()).find((g) => g.actor === id && !g.actors);
       if (had) return go(had.id);
+      await loadAccount();
+      const who = personHere();
       const at = await fileAtHost(id, attempt > 0);
       if ("no" in at) {
         if (at.no === "sign-in") return { kind: "sign-in" };
@@ -59,7 +63,7 @@ export function LiveWorkerOpen({ id, page }: { id: string; page?: string }) {
       if (here) await openedHere(here.id, "link");
       const app = here ?? (await installRef(file.app, "link"));
       if (dead) return;
-      return go(await liveFileForLiveWorker(app, id, "link", file.title));
+      return go(await liveFileForLiveWorker(app, id, "link", file.title, who));
     })().then(
       (s) => !dead && s && setState(s),
       (e: unknown) => !dead && setState({ kind: "error", message: e instanceof Error ? e.message : String(e) }),

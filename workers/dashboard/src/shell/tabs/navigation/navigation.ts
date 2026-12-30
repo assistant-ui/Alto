@@ -7,7 +7,8 @@ import { setTabPath } from "../tabs";
 type Destination = { kind: "frame" } | { kind: "history"; path: string; load: boolean; tries: number; phase?: "leaving" | "asked" };
 type Route = { active: boolean; side?: boolean; navigate: NavigateFunction };
 
-export function tabNavigation(id: string, stepKey: string, route: () => Route) {
+/** `keeps`: whether the tab keeps the app's page for its next start. One without a file doesn't: the page may be of one the app was handed. */
+export function tabNavigation(id: string, stepKey: string, route: () => Route, keeps: () => boolean) {
   const scrolls = new Map<string, [number, number]>();
   let leftKey: string | undefined;
   let frame: { iframe: HTMLIFrameElement; origin: string } | undefined;
@@ -80,7 +81,7 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route) {
       }
       handoff = undefined;
       at = now === undefined ? null : { path: now, state: step.state, doc };
-      setTabPath(id, now);
+      if (keeps()) setTabPath(id, now);
       // The address named another page while the app launched: it goes there, and the address stays.
       const landed = loadedNow && !push && here?.path === now;
       const asked = (first || landed) && at && active ? moveFor(id, stepNow(), at, side) : undefined;
@@ -103,7 +104,7 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route) {
     stepKey = location.key;
     const now = at;
     if (!active || !frame || !now) return;
-    setTabPath(id, now.path);
+    if (keeps()) setTabPath(id, now.path);
     // The address is still on its way to where the app is.
     if (waiting()) return;
     const wanted = moveFor(id, location, now, side);

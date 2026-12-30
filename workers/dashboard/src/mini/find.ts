@@ -2,6 +2,8 @@
 // (files/opening/open-app.ts), its home file or the one used last; one of an
 // app that opens on a list of files (alto.extension) that has none here is picked or made (main.tsx).
 import { copyOf } from "../../app-moves";
+import { loadAccount } from "../account/session";
+import { personHere } from "../account/person-here";
 import { addRoleApp, loadCatalog, storeApp } from "../apps/catalog/catalog";
 import { getApp, listApps } from "../apps/records/store";
 import type { AppSummary, InstalledApp } from "../apps/records/model";
@@ -86,8 +88,10 @@ export async function findFile(app: MiniApp, at: { file?: string; page?: string 
     }
     // None yet: only what its host answers for is opened, or kept here at all.
     if (parseLiveWorkerId(at.file)) {
+      await loadAccount();
+      const who = personHere();
       const there = await atHost(at.file);
-      const id = await liveFileForLiveWorker(installed, at.file, "link", there.file.title);
+      const id = await liveFileForLiveWorker(installed, at.file, "link", there.file.title, who);
       if (homeIn([there.file])) await rememberHome(installed.bundleId, there.host, at.file);
       return { id, page: at.page };
     }

@@ -11,7 +11,8 @@ import type { InstalledApp } from "../../apps/records/model";
 import { CLOUD, CLOUD_NAME, parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
 import { askHostsAgain, liveWorkerHosts, defaultLiveWorkerHost, type LiveWorkerEntry } from "../../runtime/live-workers/hosts";
 import { backendApp } from "../../runtime/backend/app";
-import { createLiveFile } from "../livefile/create";
+import { onPersonHere, personHere } from "../../account/person-here";
+import { createLiveFile, mustBeHere } from "../livefile/create";
 import { findLiveWorkerLiveFile, liveFilesOf, updateLiveFile, type LiveFile } from "../livefile/records";
 import { appManifest } from "../../apps/bundles/manifest";
 import { mayListFiles } from "../../apps/catalog/public-apps";
@@ -27,6 +28,8 @@ import { fileTitle, newLiveWorker } from "../../runtime/live-workers/files";
 
 export interface PickRequest {
   id: number;
+  /** Whose files it is about: who was here as it was asked (personHere). */
+  who: string | null | undefined;
   /** "open" (the Open dialog, which can switch to New), "new" (New alone), or "save" (place an existing draft on its host). */
   mode: "open" | "new" | "save";
   /** The app whose files these are; none in the Files app's New, where the user picks it. */
@@ -57,8 +60,8 @@ export function onPicks(fn: () => void): () => void {
   return () => listeners.delete(fn);
 }
 
-/** Shows the dialog: the LiveWorker ids the user picked, made or saved, the app they are of and the name, or null when they cancelled. */
-function ask(
+/** Shows the dialog: the LiveWorker ids the user picked, made or saved, the app they are of, the name, and whose they are, or null when they cancelled. Throws "signed-out" when somebody else, or nobody, is here by the answer: it is of no use to them. */
+async function ask(
   app: InstalledApp | undefined,
   {
     multiple = false,
@@ -67,14 +70,26 @@ function ask(
     at,
     save,
   }: { multiple?: boolean; kind?: string; mode?: "open" | "new" | "save"; at?: { host: string; folder: string }; save?: PickRequest["save"] },
-): Promise<{ ids: string[]; app?: InstalledApp; name?: string; made?: true; folder?: string } | null> {
-  return new Promise((resolve) => {
+): Promise<{ ids: string[]; app?: InstalledApp; name?: string; made?: true; folder?: string; who: string | null | undefined } | null> {
+  await loadAccount();
+  const who = personHere();
+  const answer = await new Promise<{ ids: string[]; app?: InstalledApp; name?: string; made?: true; folder?: string } | null>((resolve) => {
     const done = (ids: string[] | null, of?: InstalledApp, name?: string, made?: boolean, folder?: string) =>
       resolve(ids ? { ids, ...(of ? { app: of } : {}), ...(name ? { name } : {}), ...(made ? { made: true as const } : {}), ...(folder !== undefined ? { folder } : {}) } : null);
-    queue.push({ id: ++seq, mode, ...(app ? { app } : {}), ...(at ? { at } : {}), ...(save ? { save } : {}), multiple: multiple && app?.multiple === true, ...(kind ? { kind } : {}), resolve: done });
+    queue.push({ id: ++seq, who, mode, ...(app ? { app } : {}), ...(at ? { at } : {}), ...(save ? { save } : {}), multiple: multiple && app?.multiple === true, ...(kind ? { kind } : {}), resolve: done });
     if (!current) next();
   });
+  mustBeHere(who);
+  return answer && { ...answer, who };
 }
+
+// A dialog shows the files of who asked: it goes with them.
+onPersonHere(() => {
+  for (const pick of queue.splice(0)) pick.who === personHere() ? queue.push(pick) : pick.resolve(null);
+  if (!current || current.who === personHere()) return;
+  current.resolve(null);
+  next();
+});
 
 function next() {
   current = queue.shift();
@@ -288,12 +303,12 @@ export async function canMakeOnHosts(): Promise<boolean> {
 }
 
 /**
- * The Files app's New, at a host and folder: the user picks the app, where and the name. The file made there and its
- * app (the caller opens it in its app), or null when they cancelled.
+ * The Files app's New, at a host and folder: the user picks the app, where and the name. The file made there its
+ * app (the caller opens it in its app) and whose it is, or null when they cancelled.
  */
-export async function createAnyFile(at: { host: string; folder: string }): Promise<{ id: string; app: InstalledApp; title?: string } | null> {
+export async function createAnyFile(at: { host: string; folder: string }): Promise<{ id: string; app: InstalledApp; title?: string; who: string | null | undefined } | null> {
   const made = await ask(undefined, { mode: "new", at });
-  return made?.app ? { id: made.ids[0], app: made.app, ...titled(made.app, made.name) } : null;
+  return made?.app ? { id: made.ids[0], app: made.app, who: made.who, ...titled(made.app, made.name) } : null;
 }
 
 /** The name typed in New as the file's title on this device, so the app sees it (alto.liveFile()); none when it is the app's own. */
@@ -320,7 +335,7 @@ export async function createFile(app: InstalledApp, { kind }: { kind?: string } 
   await mustHaveHosts(app);
   const made = await ask(app, { mode: "new", ...(kind ? { kind } : {}) });
   if (!made) return null;
-  if (!(await findLiveWorkerLiveFile(app.id, made.ids[0]))) await createLiveFile(app, { kind: "cloud", actor: made.ids[0], from: "new", ...titled(app, made.name) });
+  if (!(await findLiveWorkerLiveFile(app.id, made.ids[0]))) await createLiveFile(app, { kind: "cloud", actor: made.ids[0], from: "new", who: made.who, ...titled(app, made.name) });
   return made.ids[0];
 }
 
@@ -336,15 +351,15 @@ export async function pickFiles(app: InstalledApp, { multiple = false, kind }: {
   const { ids } = picked;
   if (ids.length === 1) {
     // Named as the dialog showed it or New named it; only a file New made is numbered when it has no name of its own.
-    if (!(await findLiveWorkerLiveFile(app.id, ids[0]))) await createLiveFile(app, { kind: "cloud", actor: ids[0], from: picked.made ? "new" : "home", ...titled(app, picked.name) });
+    if (!(await findLiveWorkerLiveFile(app.id, ids[0]))) await createLiveFile(app, { kind: "cloud", actor: ids[0], from: picked.made ? "new" : "home", who: picked.who, ...titled(app, picked.name) });
     return { ids };
   }
-  return { ids, workspace: (await saveWorkspace(app, ids)).id };
+  return { ids, workspace: (await saveWorkspace(app, ids, picked.who)).id };
 }
 
 /** A workspace: a file on this device naming several LiveWorkers of the app; the same set reuses the one there is. */
-async function saveWorkspace(app: Pick<InstalledApp, "id" | "bundleId" | "name">, liveWorkers: string[]): Promise<LiveFile> {
+async function saveWorkspace(app: Pick<InstalledApp, "id" | "bundleId" | "name">, liveWorkers: string[], who: string | null | undefined): Promise<LiveFile> {
   const key = [...liveWorkers].sort().join(" ");
   const had = (await liveFilesOf(app.id)).find((g) => g.actors && [...g.actors].sort().join(" ") === key);
-  return had ?? createLiveFile(app, { kind: "cloud", actors: liveWorkers, from: "new", title: `${app.name} workspace` });
+  return had ?? createLiveFile(app, { kind: "cloud", actors: liveWorkers, from: "new", who, title: `${app.name} workspace` });
 }

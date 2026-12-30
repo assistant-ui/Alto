@@ -40,7 +40,7 @@ export async function changeFolder(op: ({ op: "mkdir"; name: string; parent: str
 /** The New dialog at a folder of the cloud ("" its top), where the person picks the app and the name: the live file made there, or undefined when they cancelled. */
 export async function newFileIn(folder: string): Promise<string | undefined> {
   const made = await createAnyFile({ host: CLOUD, folder });
-  return made ? liveFileForLiveWorker(made.app, made.id, "new", made.title) : undefined;
+  return made ? liveFileForLiveWorker(made.app, made.id, "new", made.title, made.who) : undefined;
 }
 
 /** Whether the person may rename it, as the Files app's rename has it: a file on this device, or their own in the cloud. */

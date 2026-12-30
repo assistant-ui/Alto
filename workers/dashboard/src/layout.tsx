@@ -15,7 +15,7 @@ import { DbatBroker } from "./runtime/dbat/shell";
 import { serviceWorkers } from "../../sandbox/src/service-worker";
 import { signInProblem } from "./account/sign-in/sign-in-problem";
 import { become } from "./apps/start/become";
-import { dropBlank } from "./files/livefile/blank";
+import { dropBlank } from "./files/livefile/drop-blank";
 import { closeTab, getTabInfo, getTabs, openTab, reorderTabs, useIsAwake, useTabBadge, useTabInfo, useTabInfoVersion, useTabNames, useTabs } from "./shell/tabs/tabs";
 import { closeSide, isWide, openDraftBeside, openFromApp, pruneSide, setMain, sideId, useWindows } from "./shell/windows/windows";
 import { appManifest } from "./apps/bundles/manifest";

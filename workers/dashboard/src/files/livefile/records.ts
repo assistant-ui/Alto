@@ -83,7 +83,7 @@ export interface LiveFile {
 const liveFilesMemo = tabMemo("live-files", async () => {
   const all = (await req((await store("readonly", LIVE_FILES)).getAll())) as LiveFile[];
   // Once in a page, and before the list is shown: what it changes is read again (tabMemo).
-  await (unnamed ??= import("./blank").then((m) => m.unnameBlanks(all)).catch(() => {}));
+  await (unnamed ??= import("./drop-blank").then((m) => m.unnameBlanks(all)).catch(() => {}));
   return all;
 });
 let unnamed: Promise<void> | undefined;
@@ -248,6 +248,11 @@ export async function getLiveFile(id: string): Promise<LiveFile | undefined> {
  * read who is signed in. Its owner may be refused so for a moment; the files are told as changed once they are known.
  */
 export async function shownHere(g: LiveFile | undefined): Promise<LiveFile | undefined> {
+  // Its name may be one that goes (drop-blank.ts unnameBlanks).
+  if (g?.title && g.kind === "local") {
+    await allLiveFiles();
+    g = ((await req((await store("readonly", LIVE_FILES)).get(g.id))) as LiveFile | undefined) ?? g;
+  }
   if (!g || (await whose())(g) === "ours") return g;
   if (!personKnown()) await loadAccount();
   let is = await whose();

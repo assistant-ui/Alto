@@ -7,6 +7,7 @@ import { purgeSession, restoreSession, SessionError } from "../../agents/session
 import { CloudError } from "../../platform/cloud/request";
 import { dropCloudTreeCache } from "../listing/cloud-cache";
 import { guestOf, loadAccount } from "../../account/session";
+import { personHere } from "../../account/person-here";
 import { createLiveFile } from "../livefile/create";
 import { deleteLiveWorkerLiveFiles, deleteLiveFile, hideLiveWorker, type Eraser } from "../livefile/remove";
 import { notifyLiveFilesChanged } from "../livefile/records";
@@ -92,12 +93,13 @@ export async function restoreFile(t: TrashFile): Promise<string> {
     trashWords?.postMessage(null);
     return t.title;
   }
+  const who = personHere();
   const app = t.install ? undefined : await getApp(t.app.id);
   const saved = (await liveWorkerCall(app ? backendApp(app) : { did: t.app.bundleId }, t.key, "_restore"))?.title ?? t.saved;
   dropCloudTreeCache();
   noteRestored(t.key);
   trashWords?.postMessage(null);
-  if (app) await createLiveFile(app, { kind: "cloud", actor: t.key, from: "home", ...(saved !== undefined && saved !== app.name ? { title: saved } : {}) });
+  if (app) await createLiveFile(app, { kind: "cloud", actor: t.key, from: "home", who, ...(saved !== undefined && saved !== app.name ? { title: saved } : {}) });
   else notifyLiveFilesChanged();
   return fileName(saved) ?? t.title;
 }

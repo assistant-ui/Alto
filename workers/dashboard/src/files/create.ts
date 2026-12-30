@@ -1,10 +1,11 @@
 import { CLOUD } from "../../../../packages/protocol/src/live-workers";
+import { personHere } from "../account/person-here";
 import type { InstalledApp } from "../apps/records/model";
 import { backendApp } from "../runtime/backend/app";
 import { newLiveWorker } from "../runtime/live-workers/files";
 import { CloudError } from "../platform/cloud/request";
 import { dropCloudTreeCache } from "./listing/cloud-cache";
-import { createLiveFile, newLiveFile } from "./livefile/create";
+import { createLiveFile, mustBeHere, newLiveFile } from "./livefile/create";
 import { liveFileTitle } from "./livefile/names";
 import { liveFilesOf, updateLiveFile, type LiveFile } from "./livefile/records";
 import { canMakeOnHosts, classesOf, createFile, lastPlace, newHosts, newOnHost, rememberPlace, firstClass } from "./picker/picker";
@@ -37,9 +38,9 @@ const unasked = (e: unknown): boolean => e instanceof CloudError && ((e.code ===
  * signed in last, and them alone; where nobody was, for whoever is then. Its page says that it isn't saved yet. `title`: its
  * name, else New's for a file on this device; `named`: a person typed it; `once`: what the create went under; `folder`: the one picked for it. Throws `e` for anything else.
  */
-async function begunInstead(app: InstalledApp, e: unknown, { title, named, once, folder }: { title?: string; named?: boolean; once?: string; folder?: string } = {}): Promise<string> {
+async function begunInstead(app: InstalledApp, e: unknown, { title, named, once, folder, who }: { title?: string; named?: boolean; once?: string; folder?: string; who?: string | null } = {}): Promise<string> {
   if (!unasked(e) || !beginsInPage(app)) throw e;
-  return (await createLiveFile(app, { from: "new", unmade: true, ...(title && { title, named }), ...(once && { once }), ...(folder && { folder }) })).id;
+  return (await createLiveFile(app, { from: "new", unmade: true, who, ...(title && { title, named }), ...(once && { once }), ...(folder && { folder }) })).id;
 }
 
 /**
@@ -111,6 +112,7 @@ export interface NewFileAt {
 /** New with the place and the name given already (apps/start/new-file-panel.tsx), so nothing is asked. With neither a name nor a folder it is newOf's, a draft where it makes one. `exact`: the person typed the name, so one that is taken is refused ("name-taken"), not numbered. The live file id, as newOf's. */
 export async function makeFile(app: InstalledApp, { host, folder, name }: NewFileAt, { exact = false } = {}): Promise<string | null> {
   const found = looksUp();
+  const who = personHere();
   if (host === DEVICE) {
     const same = (g: LiveFile) => !g.actor && !g.actors && nameKey(liveFileTitle(g, app)) === nameKey(name);
     if (exact && name && (await liveFilesOf(app.id)).some(same)) throw new CloudError("name-taken", `There's already "${name}" here.`);
@@ -126,10 +128,11 @@ export async function makeFile(app: InstalledApp, { host, folder, name }: NewFil
   try {
     id = await newOnHost(app, host, undefined, { name: named, folder, exact: exact && !!name, once });
   } catch (e) {
+    mustBeHere(who);
     if (host !== CLOUD) throw e;
     // It keeps its name and the folder picked for it (makeBegun).
-    return found(await begunInstead(app, e, { title: name, named: exact, once, folder }));
+    return found(await begunInstead(app, e, { title: name, named: exact, once, folder, who }));
   }
   dropCloudTreeCache();
-  return found(await liveFileForLiveWorker(app, id, "new", host === CLOUD && named !== app.name ? named : undefined));
+  return found(await liveFileForLiveWorker(app, id, "new", host === CLOUD && named !== app.name ? named : undefined, who));
 }
