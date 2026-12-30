@@ -1727,8 +1727,9 @@ export class Editor {
       s.insertRawText(data.getData("text/plain"));
       return true;
     }
-    // A copy made here says which blocks it has. Its text is for other apps: a table of one address isn't a link.
-    if (data.getData("application/x-lexical-editor").includes(`"type":"${TableNode.getType()}"`)) return false;
+    // A copy made here says which blocks it has. Its text is for other apps: a table of one address isn't a link, nor is an address and a divider.
+    const copy = data.getData("application/x-lexical-editor");
+    if ([TableNode, HorizontalRuleNode].some((node) => copy.includes(`"type":"${node.getType()}"`))) return false;
     const raw = lineBreaks(data.getData("text/plain"));
     const text = withoutBom(raw);
     const href = /^https?:\/\/\S+$/.test(text.trim()) ? linkOf(text.trim()) : undefined;
