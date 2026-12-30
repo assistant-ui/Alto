@@ -159,15 +159,15 @@ export async function runOne(file: Bakeoff, run: Run, token: string): Promise<vo
   const name = containerName(run);
   mkdirSync(dir, { recursive: true });
   mkdirSync(traceDir, { recursive: true });
-  const { pending, flush, finish, model: saidModel } = output(file, run.id, redact);
+  const { pending, flush, last, finish, model: saidModel } = output(file, run.id, redact);
   /** The tree the run's file holds: what each send leaves there. */
   let tree: Built["tree"] = {};
   /** The trace the run's file holds; once the file refuses some of it, no more is sent (its reason goes in a note). */
   const traced: Traced = {};
   let untraced = false;
-  const sendBuilt = async (built: Built) => {
+  const sendBuilt = async (built: Built, to: Pick<Bakeoff, "call"> = file) => {
     try {
-      await sendFiles(file, run.id, built.files, built.removed, redact);
+      await sendFiles(to, run.id, built.files, built.removed, redact);
     } catch (e) {
       // Some batches may have reached the file: what this send touched is unknown there now (blob id ""), so the next
       // collect sends each again, or removes it.
@@ -178,7 +178,7 @@ export async function runOne(file: Bakeoff, run: Run, token: string): Promise<vo
     tree = built.tree;
     if (untraced) return;
     try {
-      await sendTrace(file, run.id, built.trace, traced, redact);
+      await sendTrace(to, run.id, built.trace, traced, redact);
     } catch (e) {
       if (!(e instanceof Refused)) throw e;
       // The file won't keep it (full, or a file of a Bakeoff before traces): the run goes on without the rest.
@@ -326,12 +326,12 @@ export async function runOne(file: Bakeoff, run: Run, token: string): Promise<vo
       pending.push({ kind: "note", text: `The repository has ${built.more} more files than Bakeoff keeps (${LIMITS.files}).` });
       await flush();
     }
-    await sendBuilt(built);
+    await sendBuilt(built, last);
     await flush();
     if (kit && !failed) {
       // The app: packed and signed in a container of its own.
       try {
-        const app = await signApp(file, run.id, dir, {}, redact);
+        const app = await signApp(last, run.id, dir, {}, redact);
         pending.push({ kind: "note", text: `Packed and signed ${app.name} as ${app.did}, with a key made for this run and thrown away after.` });
       } catch (e) {
         failed = cut(`Bakeoff couldn't pack the app: ${e instanceof Error ? e.message : String(e)}`, LIMITS.error);
