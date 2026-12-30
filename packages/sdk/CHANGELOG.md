@@ -19,6 +19,9 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   in other browsers. It ended in a 404: a route of the app that takes Sentry's reports (`tunnel`) or PostHog's events
   (`api_host`) missed those from Firefox, and a save that an app sent so as its tab was hidden was lost. A call made
   just as the page leaves can still be lost there. This holds for every app, whatever version it is built with.
+- In Safari, a file that an app saves (a link with `download`) is no longer lost now and then. Such a download could
+  fail, more often the longer the person took to say where to save the file. This holds for every app, whatever version
+  it is built with.
 - `alto.experimental.hosts` is out of the types: it is private to Alto's own Chat, and any other app is refused.
 - `alto-sdk pack`, `pack()` and `alto()` warn when a script of the page starts by importing a package by name
   (`@alto-os/sdk`, say) and the page has no import map: no browser can load that script. The app packed without a word,

@@ -442,6 +442,17 @@ async function toServer(url: URL): Promise<boolean> {
   return (await forServer(url)) && !(await inBundle(url.pathname));
 }
 
+/**
+ * A file this worker gives away, held for five minutes. WebKit passes on only the Blob's address, in an answer and (up to
+ * Safari 26) in a message to a page in another process, and reads the bytes later: an answer's once it knows where to save the
+ * file, which it may ask the person. If the garbage collector takes the Blob first, the file is lost. No browser says when it
+ * has read one, so it is held as long as the page waits for a file and keeps the frame it comes to (downloads.ts).
+ */
+const holdFile = (file: Blob): Blob => {
+  setTimeout(() => {}, 300_000, file);
+  return file;
+};
+
 /** The files pages of this origin save, each for its one navigation here (downloads.ts give). */
 const handed = new Map<string, { blob: Blob; name: string; given?: () => void }>();
 
@@ -456,7 +467,7 @@ function giveHanded(id: string): Response {
   // the browser to choose both (asFile says why never as application/octet-stream).
   const type = name || /^(application\/octet-stream\b.*)?$/i.test(file.blob.type) ? "application/x-download" : file.blob.type;
   // A page with an embedder policy lets only answers that have one into its frames, a download too.
-  return new Response(file.blob, { headers: { "content-type": type, "content-disposition": name ? `attachment; filename*=UTF-8''${name}` : "attachment", "cross-origin-embedder-policy": "require-corp", "x-content-type-options": "nosniff" } });
+  return new Response(holdFile(file.blob), { headers: { "content-type": type, "content-disposition": name ? `attachment; filename*=UTF-8''${name}` : "attachment", "cross-origin-embedder-policy": "require-corp", "x-content-type-options": "nosniff" } });
 }
 
 /** How many redirects of the app's server a download follows. */
@@ -478,7 +489,7 @@ async function saveFile(event: ExtendableMessageEvent, clientId: string, href: s
     const to: string | null = own && [301, 302, 303, 307, 308].includes(res.status) ? res.headers.get("location") : null;
     if (to === null) {
       if (!res.ok) return { error: `${res.status} ${(await res.text()).slice(0, 200)}` };
-      return { blob: await res.blob(), name: dispositionName(res.headers.get("content-disposition")) };
+      return { blob: holdFile(await res.blob()), name: dispositionName(res.headers.get("content-disposition")) };
     }
     void res.body?.cancel().catch(() => {});
     const next: URL | null = URL.parse(to, url);
