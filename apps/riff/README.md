@@ -5,9 +5,9 @@ is a file, kept in its LiveWorker on the person's host (`backend/index.ts`,
 `alto.actors.Recording`). The LiveWorker stores each transcript line, each run
 and the map as separate items, plus the words to listen for. A save sends only
 what changed, and is refused once another device or editor saved since the page
-read it; the page then shows that newer copy, with the lines it heard since
-added. A save that fails shows, and one that may still go through is tried
-again. Riff's engine runs in the page; AI and voice come from the shell. Signed out, a
+read it; the page then shows that newer copy, with the lines it heard and
+the runs it finished since added, and its map where that copy's is unchanged.
+A save that fails shows, and one that may still go through is tried again. Riff's engine runs in the page; AI and voice come from the shell. Signed out, a
 recording lives on this device in the page's IndexedDB, only a cache (Safari
 wipes it at every quit), and moves to the person's host the next time it opens
 signed in. It builds with `apps/static-app.vite.ts` and `pnpm app publish riff`

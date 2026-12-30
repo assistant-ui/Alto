@@ -40,7 +40,8 @@ export const loadHeard = (name: string) => tx("readonly", (s) => s.get(heardId(n
 
 /** A save the file refused, or that failed, while the file has a newer copy than the one the save was made from. */
 export class NewerCopy extends Error {
-  constructor() {
+  /** `base`: the copy the save was made from, as the page last read or saved it; none before a first save. */
+  constructor(readonly base?: Items) {
     super("This recording changed on another device or by another editor since this page read it.");
   }
 }
@@ -57,7 +58,7 @@ export function fileKept(id: string, worker: LiveWorker): Kept {
     const now = await worker.call<{ rev: number; version?: string }>("read");
     const has = now.version === save.version;
     // Past `base` by another save: this copy is old, and the file refuses what is made from it.
-    if (!has && now.rev !== save.base) throw new NewerCopy();
+    if (!has && now.rev !== save.base) throw new NewerCopy(last);
     sent = undefined;
     if (has) {
       last = save.next;
