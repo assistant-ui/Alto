@@ -253,8 +253,9 @@ export class Directory {
 
   /**
    * Changes the person's handle, at most once in RENAME_MS. Refused when someone else has it or ever had it, and when it
-   * isn't theirs to take (#notTheirs). The old one stays theirs, to take back too. Someone whose handle is itself kept
-   * back, from before it was, may always change it.
+   * isn't theirs to take (#notTheirs). The old one stays theirs, to take back too: but not one of 32 letters and digits
+   * in a row, which nobody gets any more, themselves included. Someone whose handle is itself kept back, from before it
+   * was, may always change it.
    */
   set(user: string, raw: unknown, now: number): string {
     const h = cleanHandle(raw);
