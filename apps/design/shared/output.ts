@@ -18,8 +18,8 @@ export function fontRules(doc: Design) {
   return wrapFallback + fontParts(doc).join("");
 }
 
-/** A list of families, with quotes around each that has a word no CSS name may be (the 3 of Source Sans 3): without them the whole list is invalid. */
-const quoted = (list: string) => list.replace(/(?:"[^"]*"|'[^']*'|\([^)]*\)|[^,])+/g, (item) => /["'()]/.test(item) || !/(?:^|\s)(?:-?\d|-(?:\s|$))/.test(item) ? item : item.replace(item.trim(), '"$&"'));
+/** A list of families, with quotes around each that has a word no CSS name may be (the 3 of Source Sans 3, the M+ of M+ Code): without them the whole list is invalid. */
+const quoted = (list: string) => list.replace(/(?:"[^"]*"|'[^']*'|\([^)]*\)|[^,])+/g, (item) => /["'()]/.test(item) || item.trim().split(/\s+/).every((word) => /^(?:--|-?[a-z_\u0080-\uffff])[\w\u0080-\uffff-]*$/i.test(word)) ? item : item.replace(item.trim(), '"$&"'));
 
 function index(doc: Design) {
   return new Map(layers(doc.boards).map((node) => [node.id, node]));
