@@ -357,9 +357,11 @@ function $inline(runs: Run[]): LexicalNode[] {
   return out;
 }
 
-/** The words of a row, or of these nodes, as runs. A list set in under a row is rows of its own, and no words of this one. */
+/** The words of a row, or of these nodes, as runs. A list set in under a row is rows of its own, and no words of this one. In what is pasted, a link can be around whole blocks. */
 function $runs(row: ElementNode | LexicalNode[]): Run[] {
   const runs: Run[] = [];
+  let around: LexicalNode | null | undefined = Array.isArray(row) ? row[0]?.getParent() : row;
+  while (around && !$isLinkNode(around)) around = around.getParent();
   const walk = (nodes: LexicalNode[], href?: string) => {
     for (const child of nodes) {
       if ($isTextNode(child)) {
@@ -374,7 +376,7 @@ function $runs(row: ElementNode | LexicalNode[]): Run[] {
       else if ($isElementNode(child) && !$isListNode(child)) walk(child.getChildren(), href);
     }
   };
-  walk(Array.isArray(row) ? row : row.getChildren());
+  walk(Array.isArray(row) ? row : row.getChildren(), around ? linkOf(around.getURL()) : undefined);
   return tidy(runs);
 }
 
@@ -468,8 +470,10 @@ function $nodes<B extends Loose>(blocks: B[], made: (node: LexicalNode, block: B
 
 /** Whether a node stands as a block of its own: not words, a link or a break in a row. */
 const $stands = (node: LexicalNode) => ($isElementNode(node) || $isDecoratorNode(node)) && !node.isInline();
-/** Whether such a block is in it: Lexical puts a pasted table or rule from inside a div in a paragraph, and one from inside a link in the link, as if it was words. */
-const $holds = (node: LexicalNode): boolean => $isElementNode(node) && node.getChildren().some((child) => $stands(child) || $holds(child));
+/** Whether such a block is in it: Lexical puts a pasted table or rule from inside a div in a paragraph, and one from inside a link in the link, as if it was words. Code in a link is words: a code block keeps no address. */
+const $holds = (node: LexicalNode): boolean => $isElementNode(node) && node.getChildren().some((child) => ($stands(child) && !$isCodeNode(child)) || $holds(child));
+/** The nodes, with whole blocks that a link is around in the link's place. Their words are the link's still ($runs). */
+const $outOfLinks = (nodes: LexicalNode[]) => nodes.flatMap((node) => ($isLinkNode(node) && $holds(node) ? node.getChildren() : [node]));
 /**
  * The rows as they are drawn, in the order they are drawn, whatever they are: a block at the page's own level, a list
  * row that has words of its own, and anything that stands as a block inside a list. A row whose words go on after a
@@ -508,7 +512,7 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
   const out: Loose[] = [];
   let words: LexicalNode[] = [];
   const line = () => {
-    if (words.length) out.push(loose("text", $runs(words)));
+    if (words.length) out.push(loose("text", words.flatMap((node) => $runs([node]))));
     words = [];
   };
   /**
@@ -522,10 +526,10 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
       if (own) out.push(whole(tidy(own)));
       own = undefined;
     };
-    for (const child of holder.getChildren()) {
+    for (const child of $outOfLinks(holder.getChildren())) {
       if ($isListNode(child)) flush(), list(child, under);
       else if ($isParagraphNode(child) && !$holds(child)) own = [...(own?.length ? [...own, { text: "\n", marks: 0 }] : []), ...$runs(child)];
-      else if ($stands(child) || $holds(child)) flush(), stand(child, depth);
+      else if ($stands(child)) flush(), stand(child, depth);
       else own = [...(own ?? []), ...$runs([child])];
     }
     flush();
@@ -545,8 +549,8 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
       else stand(item, depth);
     }
   };
-  for (const node of nodes) {
-    if ($stands(node) || $holds(node)) line(), stand(node, 0);
+  for (const node of $outOfLinks(nodes)) {
+    if ($stands(node)) line(), stand(node, 0);
     else words.push(node);
   }
   line();
