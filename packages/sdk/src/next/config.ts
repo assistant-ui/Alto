@@ -9,7 +9,7 @@ export interface NextConfig {
   turbopack?: { rules?: Record<string, unknown>; resolveAlias?: Record<string, unknown> };
   webpack?: ((config: unknown, context: unknown) => unknown) | null;
   env?: Record<string, string | undefined>;
-  experimental?: { swcPlugins?: [string, unknown][] };
+  experimental?: { swcPlugins?: [string, unknown][]; authInterrupts?: boolean };
   compiler?: Record<string, unknown>;
 }
 

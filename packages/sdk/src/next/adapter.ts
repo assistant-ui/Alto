@@ -516,7 +516,13 @@ async function writeApp(
       outfile: join(out, SERVER_MAIN),
       tsconfig: existsSync(tsconfig) ? tsconfig : undefined,
       banner: { js: SERVER_BANNER },
-      define: { ...define, "process.env.NODE_ENV": '"production"' },
+      define: {
+        ...define,
+        "process.env.NODE_ENV": '"production"',
+        "process.env.__NEXT_EXPERIMENTAL_AUTH_INTERRUPTS": JSON.stringify(
+          !!ctx.config.experimental?.authInterrupts,
+        ),
+      },
       plugins: [nextShims(uses, projectDir), generative(projectDir)],
       logLevel: "warning",
       metafile: true,
