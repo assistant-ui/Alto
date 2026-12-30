@@ -519,6 +519,8 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
 }
 
 interface HiddenBootOptions {
+  /** Give a suspended page another turn in view. Probes and moves must time out even while hidden. */
+  inView?: boolean;
   timeoutMs?: number;
   onOther?: (data: Record<string, unknown>) => void;
   makeError?: (code: string, message: string) => Error;
@@ -561,14 +563,16 @@ export function hiddenBootFrame(
     // To a stale page, what `start` would transfer is copied instead: kept here, so the send to the fresh page has it.
     const post: FramePost = (msg, transfer = []) => iframe.contentWindow?.postMessage(msg, origin, stale() ? [] : transfer);
     const finish = (error?: Error, value?: Record<string, unknown>) => {
-      clearTimeout(timer);
+      stopWaiting();
       window.removeEventListener("message", onMessage);
       iframe.removeEventListener("load", onLoad);
       iframe.remove();
       if (error) reject(error);
       else resolve(value!);
     };
-    const timer = setTimeout(() => finish(makeError("no-sandbox", `The sandbox at ${origin} did not answer.`)), timeoutMs);
+    const silent = () => finish(makeError("no-sandbox", `The sandbox at ${origin} did not answer.`));
+    const timer = options.inView ? undefined : setTimeout(silent, timeoutMs);
+    const stopWaiting = options.inView ? watchBoot(timeoutMs, silent) : () => clearTimeout(timer);
     cancel = () => finish(makeError("cancelled", "Cancelled."));
     const onLoad = () => {
       loaded = true;

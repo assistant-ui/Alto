@@ -197,7 +197,7 @@ const HIDDEN_TIMEOUT_MS = 20_000;
  * message whose type is in `until` (an alto:error rejects).
  */
 const hiddenBoot = (url: string, start: (post: (msg: unknown, transfer?: Transferable[]) => void) => void, until: string[]) =>
-  hiddenBootFrame(url, start, until, { timeoutMs: HIDDEN_TIMEOUT_MS, makeError: (code, message) => new EmbedError(code, message) }).done;
+  hiddenBootFrame(url, start, until, { timeoutMs: HIDDEN_TIMEOUT_MS, inView: true, makeError: (code, message) => new EmbedError(code, message) }).done;
 
 /** Erases this page's copy of the app `id`: its data and the sandbox's stored bundle. */
 export async function eraseCopy(id: string, sandbox?: string, salt?: string, as?: (label: string) => Promise<string>): Promise<void> {
