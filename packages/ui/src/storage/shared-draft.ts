@@ -3,6 +3,7 @@
 // from, so the file can lay it together too.
 import { useEffect, useRef, useState, type ChangeEvent, type CompositionEvent, type FocusEvent } from "react";
 import { Base, lay, layInto, layOn, type Kept, type Save } from "../text/lay";
+import { kept, stretch } from "../text/rebase";
 import { onPageAway } from "./on-page-away";
 
 type Field = HTMLInputElement | HTMLTextAreaElement;
@@ -70,7 +71,15 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
       if (!at.base.failed(sent, at.file)) continue;
       // The file's words were heard without them, and so the field's are too by now.
       const again = lay(sent.from, sent.text, at.text).text;
-      if (at.field) at.field.value = again;
+      if (at.field) {
+        // Another value puts the caret at its end. It goes where it was, after the words if it is where they go.
+        const { selectionStart: start, selectionEnd: end, selectionDirection, value } = at.field, { from, to, toB } = stretch(value, again);
+        const caret = start! < to ? Math.min(start!, from) : start! - to + toB;
+        // A selection never takes the words in: the next key would replace them.
+        const range = start! < end! ? kept(value, again, start!, end!) : [caret, caret];
+        at.field.value = again;
+        if (range && !at.composing) at.field.setSelectionRange(range[0]!, range[1]!, selectionDirection ?? undefined);
+      }
       put(again);
     }
     // A save is over once what the file answered is drawn, which is now.
