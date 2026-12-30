@@ -29,7 +29,7 @@ interface Here {
  * Whose sign-in ended, and when that was certain, until what they left is cleared: once now, and once more a day later for
  * what waited. `day`: the first pass is through. `apps`: those that didn't answer yet, after `tries`, in the first pass, or
  * with `day` in the last, which is due at `next`. `since`: when somebody was first read as signed in after it, null while nobody
- * was; a note from before that was noted says nothing. Each person has a note of their own, under ENDED and who they are; one from before that is under ENDED alone.
+ * was; a note from before that was noted says nothing, and somebody may have been. Each person has a note of their own, under ENDED and who they are; one from before that is under ENDED alone.
  */
 const ENDED = "alto-sign-in-ended";
 interface Ended {
@@ -163,18 +163,18 @@ async function pass(key: string, it: Ended): Promise<void> {
   // The last pass begins anew, whatever the first one didn't reach.
   const { apps: only, tries: before } = last === !!it.day ? it : { apps: undefined, tries: 0 };
   const { forgetUnsent } = await import("./left-in-apps");
-  const { words, missed } = last ? forgetUnsent("day", whoseUnsentStays(), it.since ?? (it.since === null && !here().length ? Date.now() : it.at), only) : forgetUnsent("ended", here(), it.at, only);
+  const { words, missed } = last ? forgetUnsent("day", whoseUnsentStays(), it.at, only, it.since ?? (it.since === null && !here().length ? Date.now() : it.at)) : forgetUnsent("ended", here(), it.at, only);
   const [apps] = await Promise.all([missed, words]);
   // Their sign-in has ended again since: that is noted in its place.
   const noted = read<Ended>(key);
   if (noted?.at !== it.at) return;
-  const { since } = noted;
-  const same = { user: it.user, at: it.at, ...(since !== undefined && { since }) };
+  const { since = it.at } = noted;
+  const same = { user: it.user, at: it.at, since };
   // The network went meanwhile: no try either.
   const tries = before + (navigator.onLine ? 1 : 0);
   const now = Date.now();
   if (apps.length && tries < TRIES && now - it.at < ENDED_MS) return write(key, { ...same, tries, apps, ...(last && { day: true, next: it.next }) });
   // A page that waited for them has gone by then, a day after somebody was here at the latest, and what it kept last is a day old.
-  const through = last && (since === undefined || (since !== null && now - since >= 2 * UNSENT_MS) || now - it.at >= ENDED_MS);
+  const through = last && ((since !== null && now - since >= 2 * UNSENT_MS) || now - it.at >= ENDED_MS);
   write(key, through ? undefined : { ...same, tries: 0, day: true, ...(last && { next: now + UNSENT_MS }) });
 }

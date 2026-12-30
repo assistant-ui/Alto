@@ -14,11 +14,12 @@
 //                      would erase what they wrote since
 //   parent -> page    alto:erase-own { id, key?, before } only what the app's pages keep here for a person alone
 //                      (packages/ui/src/storage/own-kept.ts), up to `before` (ms), when they signed out: whoever signs in since keeps theirs
-//   parent -> page    alto:erase-ended { id, key?, before } as a sign-in ended that nobody asked to end, at `before`: the copies of
+//   parent -> page    alto:erase-ended { id, key?, before, since? } as a sign-in ended that nobody asked to end, at `before`: the copies of
 //                      what files have (COPIES) go as with alto:erase-own. The rest of what is kept for a person alone may be
 //                      something they wrote and never sent (a draft, the commands a file hasn't answered: keep-unsent.ts),
 //                      and no name tells: each stays for UNSENT_MS from when it was written, or from `before` where it
-//                      doesn't say, and goes then. What was written since `before` stays, as with alto:erase-own. A type of its own, and sent only to a page whose alto:ready names it:
+//                      doesn't say, and goes then. What was written since `before` stays, as with alto:erase-own, or
+//                      since `since`, where somebody was signed in again only then (a page may wait for its person that long). A type of its own, and sent only to a page whose alto:ready names it:
 //                      an older page would erase those at once
 //   parent -> page    alto:unsent { id, key?, files } asks which of the live files `files` have such things kept here, and removes
 //                      nothing: Alto names them to a person before they sign out. Answered with alto:unsent-kept { files }.
@@ -59,7 +60,10 @@ addEventListener("message", (event) => {
       if (typeof before !== "number") throw new Error("Until when?");
       return { type: "alto:erased", kept: eraseUnsent(file, before) };
     }
-    if (type === "alto:erase-own" || type === "alto:erase-ended") return eraseOwn((event.data as { before?: unknown }).before, type === "alto:erase-ended");
+    if (type === "alto:erase-own" || type === "alto:erase-ended") {
+      const { before, since } = event.data as { before?: unknown; since?: unknown };
+      return eraseOwn(before, type === "alto:erase-ended", typeof since === "number" ? since : undefined);
+    }
     await eraseCopy((step) => reply({ type: "alto:erase-step", step }));
   })().then(
     (answer) => reply(answer ?? { type: "alto:erased" }),
@@ -118,10 +122,11 @@ function eraseUnsent(file: unknown, before?: number): boolean {
 /**
  * Each person's goes, and nobody's stays. `waits`: their sign-in only ended, so of what is kept by name only what is a day
  * old goes, by its own time or else by `before`: the rest may be what they wrote and didn't send. The copies go either way,
- * and what was written since `before` stays either way.
+ * and what was written since `before`, or `since`, stays either way.
  */
-async function eraseOwn(before: unknown, waits = false) {
+async function eraseOwn(before: unknown, waits = false, since?: number) {
   if (typeof before !== "number") throw new Error("Until when?");
+  const until = since ?? before;
   for (const key of Object.keys(localStorage)) {
     if (!key.startsWith(KEPT + OWN) || key.startsWith(KEPT + NOBODY)) continue;
     let at: unknown;
@@ -132,12 +137,12 @@ async function eraseOwn(before: unknown, waits = false) {
     }
     // A time later than now is none: a clock that was wrong wrote it, or an app that wants it kept for good.
     if (typeof at === "number" && at > Date.now()) at = undefined;
-    // Written since `before`: of whoever signed in since, whichever way the sign-in before theirs ended.
-    if (typeof at === "number" && at > before) continue;
+    // Written since then: of whoever signed in since, whichever way the sign-in before theirs ended.
+    if (typeof at === "number" && at > until) continue;
     if (!waits || Date.now() - (typeof at === "number" ? at : before) >= UNSENT_MS) localStorage.removeItem(key);
   }
   // Emptied, not deleted: that would wait for a page that has it open, and keep the next one from opening it.
-  for (const { name } of (await indexedDB.databases?.()) ?? []) if (name?.startsWith(COPIES)) await empty(name, before);
+  for (const { name } of (await indexedDB.databases?.()) ?? []) if (name?.startsWith(COPIES)) await empty(name, until);
 }
 const ended = <T>(r: IDBRequest<T>) =>
   new Promise<T>((resolve, reject) => {

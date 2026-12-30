@@ -145,10 +145,11 @@ export const eraseOwn = (app: Parameters<typeof eraseTarget>[0], before: number)
 
 /**
  * As their sign-in ended that nobody asked to end, at `before`: the copies of what files have go, and of the rest only what
- * is a day old, as it may be something they wrote and never sent (the erase page's alto:erase-ended). Rejects where the
+ * is a day old, as it may be something they wrote and never sent (the erase page's alto:erase-ended). What was written after
+ * `since`, when somebody was signed in again, stays. Rejects where the
  * erase page doesn't say that it knows this: an older one would erase all of it.
  */
-export const eraseEnded = (app: Parameters<typeof eraseTarget>[0], before: number): Promise<unknown> => eraseSome(app, { type: "alto:erase-ended", before }, true);
+export const eraseEnded = (app: Parameters<typeof eraseTarget>[0], before: number, since = before): Promise<unknown> => eraseSome(app, { type: "alto:erase-ended", before, since }, true);
 
 /** The apps with a page open in this window, by id. */
 export const openFrames = (): ReadonlyMap<string, ReadonlySet<HTMLIFrameElement>> => appFrames;
