@@ -185,13 +185,14 @@ async function copyLink(listed: IndexedFile) {
   }
 }
 
-/** The files being copied: another press on one meanwhile makes no second copy. */
+/** The copies being made, by file and the app it goes into: the same press again meanwhile makes no second one. */
 const copying = new Set<string>();
 /** Duplicate, or Fork into a fork of the file's app: a copy; the file stays as it is. */
 async function forkFile(f: IndexedFile, into?: string) {
   say(`Copying ${f.title}…`);
-  if (copying.has(f.key)) return;
-  copying.add(f.key);
+  const copy = `${into ?? ""} ${f.key}`;
+  if (copying.has(copy)) return;
+  copying.add(copy);
   try {
     const title = await alto.files.fork(f.key, { from: f.title, ...(into ? { into } : {}) });
     await load();
@@ -200,7 +201,7 @@ async function forkFile(f: IndexedFile, into?: string) {
     await load();
     say(e instanceof CloudError && e.code === "cancelled" ? "" : `Couldn't ${into ? "fork" : "duplicate"} ${f.title}: ${errorText(e)}`);
   } finally {
-    copying.delete(f.key);
+    copying.delete(copy);
   }
 }
 
