@@ -13,9 +13,10 @@
 // app's own: the app's `next build` can run beside it, and `next start` still
 // serves the app's own build.
 //
-// - Prerendered pages, their RSC payloads, static files and static metadata
-//   routes become bundle files, and so does public/, as is.
-// - Route handlers are bundled from source into /_alto/server.js, one
+// - Prerendered pages, their RSC payloads, prerendered 200 responses from
+//   route handlers, static files and static metadata routes become bundle
+//   files, and so does public/, as is.
+// - Dynamic route handlers are bundled from source into /_alto/server.js, one
 //   `export default { fetch }` module, declared as the
 //   manifest's alto.server. The Alto cloud runs it as the app's server Worker;
 //   the sandbox's service worker sends the page's requests for those routes
@@ -414,7 +415,7 @@ async function writeApp(
   const runsFor = new Map<string, Set<string>>();
   /** Pages that open without the part that waits for the request (postponedState). */
   const partial = new Set<string>();
-  /** Next can give many prerendered paths the same parent page and revalidation interval. */
+  /** Many prerendered paths can belong to one page or route handler. */
   const timed = new Set<string>();
   for (const p of outputs.prerenders) {
     const { filePath: file, initialStatus, initialRevalidate, postponedState } = p.fallback ?? {};
@@ -448,7 +449,9 @@ async function writeApp(
     // A page's payloads alone don't open it.
     if (p.parentOutputId && !file.endsWith(".rsc")) {
       served.add(p.parentOutputId);
-      if (ok && typeof initialRevalidate === "number") timed.add(p.parentOutputId);
+      if (ok && typeof initialRevalidate === "number" && initialRevalidate > 0) {
+        if (!route || !publicFiles.has(path)) timed.add(p.parentOutputId);
+      }
     }
   }
   for (const id of stillRun) served.delete(id);
@@ -471,8 +474,10 @@ async function writeApp(
   const routes: { pathname: string; file: string; only?: string[] }[] = [];
   /** Closed routes whose every path is a file: no path loads their handler (only: []), but they still win over a catch-all. */
   const closed: typeof routes = [];
+  const timedHandlers = new Set<string>();
   for (const r of outputs.appRoutes) {
     if (r.pathname.endsWith(".rsc") || routes.some((x) => x.pathname === r.pathname)) continue;
+    if (timed.has(r.id)) timedHandlers.add(r.pathname);
     const file = r.sourcePage && routeSource(projectDir, r.sourcePage, extensions);
     if (isServed(r)) {
       if (file && /\[/.test(r.pathname) && !closed.some((x) => x.pathname === r.pathname)) closed.push({ pathname: r.pathname, file, only: [] });
@@ -492,20 +497,30 @@ async function writeApp(
   const actions = [node, edge].flatMap((list) => Object.entries(list ?? {})).filter(([id]) => parseInt(id.slice(0, 2), 16) < 0x80);
   const callers = new Set(actions.flatMap(([, action]) => Object.keys(action.workers ?? {})));
   const acting: string[] = [];
-  const revalidating: string[] = [];
+  const timedPages = new Set<string>();
   for (const p of outputs.appPages) {
     if (p.pathname.endsWith(".rsc") || p.pathname.startsWith("/_")) continue;
     if (callers.has(`app${p.sourcePage}`)) acting.push(p.pathname);
-    if (timed.has(p.id)) revalidating.push(p.pathname);
+    if (timed.has(p.id)) timedPages.add(p.pathname);
     if (!isServed(p)) warnings.push(`${p.pathname}: a dynamic page. Alto serves prerendered pages only; make it static.`);
   }
-  if (revalidating.length) {
+  for (const p of outputs.pages) {
+    if (timed.has(p.id)) timedPages.add(p.pathname);
+  }
+  if (timedPages.size) {
     warnings.push(
-      `${listed(revalidating.sort())}: Alto skips time-based revalidation. Each page stays as built until the next app update. Have a client component fetch changing data from a route handler.`,
+      `${listed([...timedPages].sort())}: Alto skips time-based revalidation. Each page stays as built until the next app update. Have a client component fetch changing data from a dynamic route handler.`,
+    );
+  }
+  if (timedHandlers.size) {
+    warnings.push(
+      `${listed([...timedHandlers].sort())}: Alto skips time-based revalidation. Prerendered route handler responses are bundle files that stay unchanged until the next app update. Make the handler dynamic with \`export const dynamic = "force-dynamic"\` or, with \`cacheComponents\`, call \`await connection()\` from \`next/server\`.`,
     );
   }
   if (partial.size) {
-    warnings.push(`${listed([...partial].sort())}: partly prerendered. Alto serves only what Next built, so a part that waits for the request stays on its fallback; make it static, or have a client component fetch it from a route handler.`);
+    warnings.push(
+      `${listed([...partial].sort())}: partly prerendered. Alto serves only what Next built, so a part that waits for the request stays on its fallback. Make it static, or have a client component fetch it from a dynamic route handler.`,
+    );
   }
   if (acting.length) {
     warnings.push(`${listed(acting.sort())}: server actions. Alto runs none, so a form or a click that calls one fails; send a request to a route handler instead.`);
@@ -635,7 +650,9 @@ async function writeApp(
       );
     }
     if (uses.revalidating.size) {
-      warnings.push(`${files(uses.revalidating)}: revalidatePath and revalidateTag do nothing in Alto. A page stays as it was built until the app's next update; have it fetch what changes from a route handler.`);
+      warnings.push(
+        `${files(uses.revalidating)}: revalidatePath and revalidateTag do nothing in Alto. A page stays as it was built until the app's next update. Have it fetch what changes from a dynamic route handler.`,
+      );
     }
     const cookies = new Set<string>();
     const dist = resolve(ctx.distDir) + sep;
