@@ -256,18 +256,22 @@ export function settingsOf(raw: unknown): Partial<Settings> | string {
 export const pointsOf = (item: Item) => (item.kind === "pen" ? item.points.length : 0);
 
 /**
- * Makes `items` the list `next`, place by place. Never a new list in its stead: Statewire then sends the whole board to
- * every page, for one item deleted (1,000 short notes are 240 KB).
+ * Makes the board's items the list `next`, place by place. A new list goes to every page whole (1,000 short notes are
+ * 240 KB), so it takes the old one's stead only where more than two thirds of the places change: each place says where it
+ * is as well, and from about four fifths on that is more than the list.
  */
-function put(items: Item[], next: readonly Item[]): void {
-  for (const [i, item] of next.entries()) if (items[i] !== item) items[i] = item;
+function put(state: State, next: Item[]): void {
+  const { items } = state;
+  const changed = next.flatMap((item, i) => (items[i] === item ? [] : [i]));
+  if (changed.length > (next.length * 2) / 3) return void (state.items = next);
+  for (const i of changed) items[i] = next[i]!;
   if (items.length > next.length) items.splice(next.length);
 }
 
 /** Lowest first, as they are painted. A board is nearly always in order already. */
 function pile(state: State) {
   const { items } = state;
-  for (let i = 1; i < items.length; i++) if (items[i]!.z < items[i - 1]!.z) return put(items, [...items].sort((a, b) => a.z - b.z));
+  for (let i = 1; i < items.length; i++) if (items[i]!.z < items[i - 1]!.z) return put(state, [...items].sort((a, b) => a.z - b.z));
 }
 
 /** Adds `items`, each checked already, to the board: one whose id is there adds nothing. Answers those added. */
@@ -349,6 +353,6 @@ export function removeItems(state: State, ids: string[], saw: Record<string, str
   const there = new Map(state.items.map((i) => [i.id, i]));
   const gone = new Set(ids.filter((id) => !stays(there.get(id))));
   const removed = state.items.filter((i) => gone.has(i.id)).map((i) => i.id);
-  if (removed.length) put(state.items, state.items.filter((i) => !gone.has(i.id)));
+  if (removed.length) put(state, state.items.filter((i) => !gone.has(i.id)));
   return removed;
 }
