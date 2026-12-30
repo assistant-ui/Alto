@@ -32,7 +32,7 @@ import { WorkspaceClient, actorOfUrl, findWorkspace, workspaceText, type Project
 import { compareWorkspaces, exportWorkspace, importWorkspace, markMoved, moveClient } from "./workspace-move.ts";
 import { datesText, startOf as dayStart, withNamedDates, type Moved } from "./dates.ts";
 import { STAYS_IN_SESSION, citeQuote, docHeader, replacedLines, sessionName, sessionText, sessionsText, severalOpen, withSection, type GoneLine, type OpenSession, type Session, type SessionDoc, type SessionMessage, type SessionView } from "./session.ts";
-import { VIEW_HELP, viewRefusal } from "./view.ts";
+import { VIEW_HELP, checkViewSize, isView, viewArgs, viewCheck, viewRefusal } from "./view.ts";
 import { filePlaces, findAttachment } from "./attachment.ts";
 import { NO_WORKSPACE } from "./places.ts";
 import { readSecret, redact, redactPlaces, redactedText } from "./redact.ts";
@@ -2344,13 +2344,14 @@ const effectsOn = (io: Out, board: Attached): Effects => ({
  * else the only board attached. With several attached and none named, each of them (runAcross): a command that lists
  * across boards (board tasks) lists each one's, and one for a single board is refused before anything runs. The board
  * knows where its command names a task (board step add <KEY>: after the subcommand), and says the key: then it runs on
- * that key's board; naming none, it is said here as boardFor says it. --help is one board's: the first attached, unless
+ * that key's board; naming none, it is said here as boardFor says it. --help and views use the first attached unless
  * one is named. Undefined when the board has no such command, or no board is attached.
  */
 async function onBoard(given: string[], args: Args, io: Out): Promise<number | undefined> {
   // `--until <name>`: a named date of the workspace's (dates.ts), sent as its time and its name.
   const argv = has(args, "help") ? given : await withNamedDates(given, () => sessionClient().dates());
-  const [command = "help", ...rest] = argv;
+  const [command = "help", ...words] = argv;
+  const rest = command === "views" ? viewArgs(args, words) : words;
   // A task's key names its board, for a command that takes one where it does (COMMAND_KEY): nothing else's argument is
   // read as a key, so `board name Q4-2026` is a name.
   const at = Object.hasOwn(COMMAND_KEY, command) ? COMMAND_KEY[command] : undefined;
@@ -2359,14 +2360,15 @@ async function onBoard(given: string[], args: Args, io: Out): Promise<number | u
   // An agent's ending that names another board's task is a move: Same as the new card (moved-ending.ts).
   const moved = !has(args, "help") && identityOf().agent ? movedEndingRefusal(command, args, all.map((b) => b.prefix)) : undefined;
   if (moved) throw new Usage(moved);
-  const named = flag(args, "board") !== undefined || !!key;
+  const named = flag(args, "board");
   const on = async (board: Attached) => {
     const exit = await runOnBoard(board.client, command, rest, io, { effects: effectsOn(io, board) });
     if (command === "name" && exit === 0 && args._.length) await keepBoardName(board);
     return exit;
   };
-  if (named || all.length === 1 || (all.length && has(args, "help"))) return on(named ? boardFor({ key, board: flag(args, "board") }) : all[0]!);
+  if (named !== undefined || key) return on(boardFor({ key, board: named }));
   if (!all.length) return undefined;
+  if (all.length === 1 || has(args, "help") || command === "views") return on(all[0]!);
   try {
     return await runAcross(all.map((b) => ({ prefix: b.prefix, name: b.entry.name, client: b.client })), command, rest, io, { json: has(args, "json") });
   } catch (error) {
@@ -2585,18 +2587,27 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       if (refusal) throw new Usage(refusal);
       // Every file is checked before anything is sent: a missing or too large one stops the reply, not half of it.
       const sizes = paths.map((path) => {
+        let size: number;
         try {
-          return statSync(path).size;
+          size = statSync(path).size;
         } catch (error) {
           throw new Usage(`Can't read ${path}: ${(error as NodeJS.ErrnoException).code === "ENOENT" ? "no such file" : (error as Error).message}.`);
         }
+        if (isView(path)) checkViewSize(path, size);
+        return size;
       });
       const { board, key, replyTo } = await replyTarget(target, flag(args, "board"));
       // The board's own cap (GET info), the one the page and the board check: refused here, before any upload.
       const max = paths.length ? (await board.client.info()).maxAttachmentBytes : undefined;
       const over = max ? paths.findIndex((_, i) => sizes[i]! > max) : -1;
       if (over >= 0) throw new Usage(`${paths[over]} is too large: a file is at most ${sizeLabel(max!)} on this board.`);
-      const files = paths.map((path) => ({ name: basename(path), bytes: new Uint8Array(readFileSync(path)) }));
+      const files = paths.map((path) => ({ name: basename(path), bytes: readFileSync(path) }));
+      for (const { name, bytes } of files) {
+        if (!isView(name)) continue;
+        const exit = await runOnBoard(board.client, "views", viewCheck(name, bytes), { out: () => {}, err: io.err });
+        if (exit === undefined) break; // A board from before views.
+        if (exit !== 0) return exit;
+      }
       // A refused post takes its uploads back off the board (withUploads), so a retry finds room.
       const { value, attachments } = await board.client.postWithFiles({ task: key, text, ...(replyTo && { replyTo }) }, files);
       // Posted here (AUI-465): an agent on this machine reading it later knows it came from a CLI here, not the board.
@@ -3102,7 +3113,7 @@ export const agentSetup: Setup = {
 const NO_NEWS = new Set(["hook", "mcp", "stream", "monitor", "events", "update"]);
 
 /** The commands that read stdin themselves (a hook's input, a server's messages): a `-` among their arguments is theirs. */
-const OWN_STDIN = new Set(["hook", "mcp", "channel"]);
+const OWN_STDIN = new Set(["hook", "mcp", "channel", "views"]);
 
 /** The words after `board agent` that name a command, this CLI's or the board's own (HELP's). */
 const AGENT_MISTAKES = new Set([...LOCAL, ...HELP.matchAll(/^ {2}board ([a-z][a-z-]*)/gm)].map((c) => (typeof c === "string" ? c : c[1]!)));
