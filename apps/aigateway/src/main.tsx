@@ -7,7 +7,8 @@ import { alto, type LiveWorker } from "@alto-os/sdk";
 import { AppName } from "alto-ui/app-name";
 import { errorText } from "alto-ui/error-text";
 import { Button, confirm, Input } from "alto-ui";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Notice } from "alto-ui/kit/notice";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import type { SavedKey, Usage } from "../backend/src/index";
 import { PROVIDERS, standIn, type Provider } from "../shared/providers";
@@ -97,13 +98,19 @@ function Gateway() {
   /** None until the counts are first read. */
   const [counted, setCounted] = useState<Usage[]>();
   const usage = counted ?? [];
+  /** Why a key wasn't saved or removed. */
   const [problem, setProblem] = useState<string>();
+  /** Why the keys couldn't be read, until they are. */
+  const [unread, setUnread] = useState<string>();
   /** Why the calls couldn't be read, until they are. */
   const [uncounted, setUncounted] = useState<string>();
+  /** The latest read: an earlier one answering late is dropped. */
+  const reads = useRef(0);
   const load = useCallback(() => {
+    const n = ++reads.current;
     const read = <T,>(method: string, set: (answer: T) => void, say: (problem?: string) => void) =>
-      worker!.call<T>(method).then((answer) => (set(answer), say()), (e: unknown) => say(errorText(e)));
-    void read("keys", setKeys, setProblem);
+      worker!.call<T>(method).then((answer) => n === reads.current && (set(answer), say()), (e: unknown) => n === reads.current && say(errorText(e)));
+    void read<SavedKey[]>("keys", (now) => (setKeys(now), setProblem(undefined)), setUnread);
     void read("usage", setCounted, setUncounted);
   }, []);
   // Read again when the person comes back: calls meanwhile rest keys and wake them.
@@ -116,12 +123,14 @@ function Gateway() {
     try {
       setKeys(await work());
       setProblem(undefined);
+      setUnread(undefined);
       return true;
     } catch (e) {
       setProblem(errorText(e));
       return false;
     }
   };
+  const again = { label: "Try again", run: load };
   const today = new Date().toISOString().slice(0, 10);
   return (
     <>
@@ -134,9 +143,10 @@ function Gateway() {
       {keys && (Object.keys(PROVIDERS) as Provider[]).map((p) => (
         <ProviderKeys key={p} provider={p} keys={keys} onChange={change} />
       ))}
+      {unread && <Notice tone="problem" title="Couldn't read your keys" action={again}>{unread}</Notice>}
       {problem && <p className="py-2 text-meta text-destructive">{problem}</p>}
       <h2 className="pt-6 pb-2 text-title">Calls, last 30 days</h2>
-      {uncounted && <p className="pb-2 text-meta text-destructive">{uncounted}</p>}
+      {uncounted && <Notice tone="problem" title="Couldn't read the calls" action={again}>{uncounted}</Notice>}
       {usage.length > 0 && <p className="pb-2 text-meta text-muted-foreground">Each day starts at midnight UTC, {clock(Date.parse(today))} here.</p>}
       {usage.length === 0 ? (
         counted && <p className="py-2 text-muted-foreground">No app has called through AI Gateway yet.</p>
