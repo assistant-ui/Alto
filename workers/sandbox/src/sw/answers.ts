@@ -76,7 +76,9 @@ export type Asker = Pick<FetchEvent, "request" | "clientId" | "resultingClientId
  * unless `save`d.
  */
 export async function serveRemote(app: RemoteMeta, url: URL, parent: string | null, save = false): Promise<Response> {
-  const upstream = new URL(url.pathname + url.search, app.base);
+  const upstream = new URL(app.base);
+  upstream.pathname = url.pathname;
+  upstream.search = url.search;
   const stop = new AbortController();
   let res: Response;
   try {

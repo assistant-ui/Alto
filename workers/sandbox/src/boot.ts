@@ -289,7 +289,9 @@ async function navigate(
   if (head) await primeScripts(head).catch(() => {});
   markFrame(origin);
   // A sealed page takes no redirect, which the quick open answers with (sw.ts).
-  location.replace(SEALED ? (path ?? loaded.primaryPath) : checkedOpen(loaded, path ?? loaded.primaryPath));
+  // The bundle names its primary path. With the origin in front of one that begins with "/", it stays on this origin.
+  const to = path ?? (loaded.primaryPath.startsWith("/") ? loaded.primaryPath : "/");
+  location.replace(location.origin + (SEALED ? to : checkedOpen(loaded, to)));
 }
 
 /**

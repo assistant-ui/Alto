@@ -462,7 +462,10 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     }));
     const headers = forwardedHeaders(request);
     headers.set("x-alto-user", await this.#idIn(kept, claims.sub));
-    const target = new URL(path + url.search, `https://${claims.lbl}.apps.auiusercontent.com`);
+    const target = new URL(`https://${claims.lbl}.apps.auiusercontent.com`);
+    // Set, not resolved: a path that begins with "//" would name another host.
+    target.pathname = path;
+    target.search = url.search;
     let res: Response;
     try {
       res = await worker.getEntrypoint().fetch(new Request(target, { method: request.method, headers, body: write ? request.body : undefined, redirect: "manual" }));

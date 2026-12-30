@@ -6,7 +6,7 @@ import { RESERVED_PREFIX } from "./config.ts";
 /**
  * `raw` as a path on the app's own origin ("/a?b#c"), parsed and normalized as a browser would ("/a/../b" is "/b",
  * a backslash is a slash, spaces and quotes percent-encoded), or undefined: not a string, not a path ("//host",
- * "/\host", a URL, javascript:), the sandbox's own /__alto/, or longer than 2,048 characters before or after.
+ * "/\host", also once normalized; a URL, javascript:), the sandbox's own /__alto/, or longer than 2,048 characters before or after.
  */
 export const appPath = (raw: unknown): string | undefined => checkAppPath(raw, RESERVED_PREFIX);
 
@@ -23,5 +23,6 @@ export function checkAppPath(raw: unknown, reserved: string): string | undefined
   }
   if (url.origin !== base || url.pathname.startsWith(reserved)) return undefined;
   const path = url.pathname + url.search + url.hash;
-  return path.length <= max ? path : undefined;
+  // "/a/..//host" is a path here, but its normalized form "//host" would be read as another host.
+  return path.length <= max && !path.startsWith("//") ? path : undefined;
 }
