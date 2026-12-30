@@ -607,12 +607,14 @@ async function publish(target, opts) {
   const name = String(slot).toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "app";
   const outDir = pathArg(opts.out);
   mkdirSync(outDir, { recursive: true });
-  const listFile = opts.feed
-    ? resolve(outDir, opts.feed)
-    : join(outDir, typeof feedUrl === "string" && /\.json$/.test(new URL(feedUrl).pathname)
-        ? feedName(outDir, feedUrl)
-        : channel === "stable" ? "updates.json" : `updates-${channel}.json`);
-  const list = existsSync(listFile) ? readFeed(listFile) : { versions: [] };
+  const urlName = opts.feed || (typeof feedUrl === "string" && /\.json$/.test(new URL(feedUrl).pathname)
+    ? basename(new URL(feedUrl).pathname)
+    : channel === "stable" ? "updates.json" : `updates-${channel}.json`);
+  // An older CLI left the feed under the URL's escaped name: its versions go on in listFile.
+  const oldFile = resolve(outDir, urlName);
+  const listFile = opts.feed ? oldFile : join(outDir, feedName(urlName));
+  const source = !existsSync(listFile) && existsSync(oldFile) ? oldFile : listFile;
+  const list = existsSync(source) ? readFeed(source) : { versions: [] };
   if (build === undefined) {
     // The next build: 1 + the highest any live feed of the app lists, and any feed in --out.
     const local = Math.max(0, ...feedsIn(outDir).flatMap((f) => f.list.versions.map((v) => (isBuild(v?.build) ? v.build : 0))), ...list.versions.map((v) => (isBuild(v?.build) ? v.build : 0)));
@@ -623,8 +625,8 @@ async function publish(target, opts) {
   }
   checkDidFloor(did, floor, build);
   const top = sortEntries(list.versions.filter((v) => isBuild(v?.build)))[0];
-  if (top && top.build > build) die(`${basename(listFile)} already has build ${top.build}. Builds only go up: use ${top.build + 1} or more.`);
-  if (top && top.build === build) die(`${basename(listFile)} already has build ${build}: a build number names one bundle. Use ${build + 1}.`);
+  if (top && top.build > build) die(`${basename(source)} already has build ${top.build}. Builds only go up: use ${top.build + 1} or more.`);
+  if (top && top.build === build) die(`${basename(source)} already has build ${build}: a build number names one bundle. Use ${build + 1}.`);
   for (const feed of feedsIn(outDir)) {
     if (feed.file === listFile) continue;
     const other = feed.list.versions.find((v) => v?.build === build);
@@ -645,6 +647,7 @@ async function publish(target, opts) {
   writeFeed(listFile, list);
   console.log(`Signed ${name} ${label({ version, build })} as ${did} → ${relative(typedIn, out) || out}`);
   console.log(`${basename(listFile)} lists ${list.versions.length} version${list.versions.length === 1 ? "" : "s"}: ${list.versions.map(label).join(", ")}`);
+  if (source !== listFile) console.log(`${basename(listFile)} takes over from ${basename(source)}, which stays as it was: a server looks for the decoded name.`);
   if (keep !== undefined) pruneFeeds([listFile], keep);
   if (typeof feedUrl === "string") {
     console.log(`Upload ${relative(typedIn, outDir) || outDir}/ so that ${feedUrl} is its ${basename(listFile)}.`);
@@ -652,16 +655,13 @@ async function publish(target, opts) {
 }
 
 /**
- * The file in `dir` that `url` names once the folder is uploaded: a server decodes the URL's % escapes to find it. A name
- * stays as the URL has it when it can't be decoded, when that gives a character some system has in no file name, or when
- * `dir` has only a feed under it.
+ * The file a server looks for when a URL ends in `name`: it decodes the % escapes. A name stays as the URL has it when it
+ * can't be decoded, or when that gives a character some system has in no file name.
  */
-function feedName(dir, url) {
-  const name = basename(new URL(url).pathname);
+function feedName(name) {
   try {
     const plain = decodeURIComponent(name);
-    if (/[/\\:*?"<>|\0-\x1f]/.test(plain)) return name;
-    return existsSync(join(dir, name)) && !existsSync(join(dir, plain)) ? name : plain;
+    return /[/\\:*?"<>|\0-\x1f]/.test(plain) ? name : plain;
   } catch {
     return name;
   }
