@@ -65,6 +65,8 @@ const TEST = kind(solid(TestTube01Icon, { soft: [2] }), "#15a34a", "bare");
 const LOCK = kind(LOCKED, "#64748b", "shield");
 const SETTINGS = kind(solid(Settings01Icon, { soft: [0], full: [1] }), "#64748b", "bare");
 const OTHER = kind(undefined, "#7b8794", "page");
+/** A name like LICENSE-APACHE-2.0 or README.de.md, with no extension or a document's. */
+const documentName = (name: string) => new RegExp(`^${name}([-_][^.]*(\\.\\d+)*)?(\\.(.+\\.)?(md|markdown|mdx|txt|rst|adoc))?$`, "i");
 /** Files known by their names, before their extensions. The first that fits counts. */
 const NAMED: [RegExp, Kind][] = [
   [/^(package(-lock)?\.json|\.npm\w*)$/, mark(NpmMark, "#cb3837")],
@@ -126,10 +128,10 @@ const NAMED: [RegExp, Kind][] = [
   [/^robots\.txt$/, kind(solid(Robot01Icon, { soft: [4, 1], full: [2, 3] }), "#64748b", "bare")],
   // React itself, as every app here carries it.
   [/^alto-react-/, REACT],
-  [/^(un)?licen[cs]e/i, kind(solid(Legal01Icon, { full: [0, 1, 3] }), "#a16207", "bare")],
-  [/^security(\.|$)/i, kind(Tick02Icon, "#15803d", "shield")],
-  [/^(changelog|history)(\.|$)/i, kind(CLOCK, "#0f8f8a", "bare")],
-  [/^(readme|notice|contributing|authors)/i, kind(BOOK, "#2b7fd4", "bare")],
+  [documentName("(un)?licen[cs]e"), kind(solid(Legal01Icon, { full: [0, 1, 3] }), "#a16207", "bare")],
+  [documentName("security"), kind(Tick02Icon, "#15803d", "shield")],
+  [documentName("(changelog|history)"), kind(CLOCK, "#0f8f8a", "bare")],
+  [documentName("(readme|notice|contributing|authors)"), kind(BOOK, "#2b7fd4", "bare")],
 ];
 /** Every other file, by its extensions. */
 const KINDS: [string, Kind][] = [
