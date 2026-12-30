@@ -38,6 +38,7 @@ import {
   reads,
   SheetError,
   shift,
+  shiftDecimal,
   type Cell,
   type Cells,
   type Changes,
@@ -250,9 +251,17 @@ function change(cell: Cell, was: Value, now: Value): string {
   }
   const by = now - was;
   if (!Number.isFinite(by)) return `Was ${display(cell, was)}`;
-  if (Math.abs(by) <= 1e-9 * Math.max(Math.abs(was), Math.abs(now)) && display(cell, was) === display(cell, now)) return "No change";
+  const size = Math.max(Math.abs(was), Math.abs(now));
+  let delta = Math.abs(by);
+  if (delta <= 1e-9 * size && display(cell, was) === display(cell, now)) return "No change";
+  if (!cell.format && !Number.isSafeInteger(delta)) {
+    // Subtraction loses leading digits. Keep the decimal places the larger result has at 15 significant digits.
+    const places = 14 - Math.floor(Math.log10(size));
+    const rounded = shiftDecimal(Math.round(shiftDecimal(delta, places)), -places);
+    if (rounded > 0 && Number.isFinite(rounded)) delta = rounded;
+  }
   const sign = by < 0 ? "-" : "+";
-  const amount = `${sign}${display(cell, Math.abs(by))}`;
+  const amount = `${sign}${display(cell, delta)}`;
   if (cell.format === "percent") return amount.replace("%", " points");
   const ratio = Math.abs(by / was);
   return Number.isFinite(ratio) ? `${amount} (${sign}${formatNumber(ratio, "percent")})` : amount;

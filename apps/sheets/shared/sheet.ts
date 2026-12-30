@@ -306,9 +306,11 @@ export function literal(input: string): Value {
 
 export const isFormula = (input: string) => input.length > 1 && input.startsWith("=");
 
-/** Unformatted formula results and text joins use the same precision as comparisons. */
+/** Unformatted results and text joins keep safe integers exact and round other numbers to 15 significant digits. */
 export function general(n: number): string {
-  return String(to15Digits(n));
+  if (Number.isSafeInteger(n)) return String(n);
+  const rounded = Number(n.toPrecision(15));
+  return String(Number.isFinite(rounded) ? rounded : n);
 }
 
 function grouped(n: number, digits: number): string {
