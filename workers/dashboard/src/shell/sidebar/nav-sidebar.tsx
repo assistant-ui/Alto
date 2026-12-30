@@ -4,6 +4,7 @@ import { AppName, FileName, Name, extOf, oursOf } from "../../components/file-na
 import { canMove, canRename, changeFile, newFileIn } from "../../files/change-file";
 import { deleteAsk, deleteGuards } from "../../files/trash/delete-question";
 import { LazyPart } from "../../components/error-boundary";
+import { daysAgo } from "alto-ui/ago";
 import { folderPicture } from "alto-ui/folder";
 import { initials } from "alto-ui/first-letter";
 import { shortcutKey } from "alto-ui/keys";
@@ -484,7 +485,6 @@ const SECTIONS = [
 type SectionId = (typeof SECTIONS)[number]["value"];
 /** The section that has the files, which always shows. */
 const HAS_FILES: Record<By, SectionId> = { folder: "files", app: "apps", connection: "connections", list: "recents" };
-const DAY = 24 * 60 * 60 * 1000;
 const SINCE: { value: RecentsView["since"]; label: string; days: number }[] = [
   { value: "any", label: "Any time", days: Infinity },
   { value: "day", label: "Today", days: 1 },
@@ -513,8 +513,6 @@ const foldId = (a: AppSummary) => a.id || a.bundleId;
 const idsOf = (apps: AppSummary[] | undefined) => apps && new Set(apps.map((a) => a.id));
 /** What an empty section says. */
 const hint = "m-0 py-1.5 px-2.5 text-kit-ink-2";
-/** How many calendar days before `now` a time is: 0 for today. Rounded, as a day the clocks change on is an hour longer or shorter. */
-const daysAgo = (at: number, now: number) => Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / DAY);
 /** The day a thing was last touched, as a group's name. */
 const dayOf = (at: number, now: number) => {
   const days = daysAgo(at, now);

@@ -1,5 +1,6 @@
 // How Browse sorts, groups, tabs and filters what is in a place: order modes, Default-view tabs, and filter facets.
 import { type FileIndex, type IndexedFile } from "@alto-os/sdk";
+import { daysAgo } from "alto-ui/ago";
 import { byName } from "alto-ui/files";
 import { FROMS, saidOf, startsOn, toolCount, type AppUpdates, type ListedApp, type Said, type Told } from "alto-ui/app-info/says";
 import { accountOn, appsOf, cameOf, countIn, entriesIn, fileEntry, filesComing, filesOf, folderEntries, fromOf, hasLink, hostLabel, listsApps, onHome, peopleIn, saysFrom, silentDids, stateOf, type Entry, type Place } from "./files";
@@ -230,7 +231,7 @@ const DAYS = ["Today", "Previous 7 days", "Previous 30 days", "Earlier", NEVER];
 /** The days a date is in, by the calendar. No "Yesterday": a file opened yesterday can still say "20 hours ago". */
 function daysOf(at: number | undefined): string {
   if (at === undefined) return NEVER;
-  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86400_000);
+  const days = daysAgo(at, Date.now());
   return DAYS[days <= 0 ? 0 : days <= 7 ? 1 : days <= 30 ? 2 : 3]!;
 }
 
