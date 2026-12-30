@@ -470,8 +470,8 @@ function $nodes<B extends Loose>(blocks: B[], made: (node: LexicalNode, block: B
 
 /** Whether a node stands as a block of its own: not words, a link or a break in a row. */
 const $stands = (node: LexicalNode) => ($isElementNode(node) || $isDecoratorNode(node)) && !node.isInline();
-/** Whether such a block is in it: Lexical puts a pasted table or rule from inside a div in a paragraph, and one from inside a link in the link, as if it was words. Code in a link is words: a code block keeps no address. */
-const $holds = (node: LexicalNode): boolean => $isElementNode(node) && node.getChildren().some((child) => ($stands(child) && !$isCodeNode(child)) || $holds(child));
+/** Whether such a block is in it: Lexical puts a pasted table or rule from inside a div in a paragraph, and one from inside a link in the link, as if it was words. */
+const $holds = (node: LexicalNode): boolean => $isElementNode(node) && node.getChildren().some((child) => $stands(child) || $holds(child));
 /** The nodes, with whole blocks that a link is around in the link's place. Their words are the link's still ($runs). */
 const $outOfLinks = (nodes: LexicalNode[]) => nodes.flatMap((node) => ($isLinkNode(node) && $holds(node) ? node.getChildren() : [node]));
 /**
