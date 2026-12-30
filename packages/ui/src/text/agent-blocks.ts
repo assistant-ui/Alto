@@ -33,6 +33,15 @@ export function unreadBlocks<B extends { id: string }>(
   });
 }
 
+/** The first field an agent `sent` with a block of `put` that a block doesn't have, in words for it: the block would be kept without what it says. `fields` are those there are. */
+export function strayField(sent: Sent, fields: object): string | undefined {
+  for (const b of Array.isArray(sent?.put) ? sent.put.map(recordOf) : []) {
+    const stray = Object.keys(b).find((key) => !Object.hasOwn(fields, key));
+    if (stray !== undefined) return `Block ${b.id} was sent with ${JSON.stringify(stray)}, which no block has. Nothing of the edit was done. A block's fields are ${Object.keys(fields).join(", ")}.`;
+  }
+  return undefined;
+}
+
 /** The revs of the blocks an edit put there, by id, for its answer: with them an agent can change its own again. None for one that isn't as it was sent. */
 export const revsAfter = <B extends { id: string }>(blocks: Readonly<Record<string, B>>, edit: { put?: readonly B[] }, revOf: (block: B) => string): Record<string, string> =>
   Object.fromEntries((edit.put ?? []).flatMap((sent) => (Object.hasOwn(blocks, sent.id) && revOf(blocks[sent.id]!) === revOf(sent) ? [[sent.id, revOf(sent)]] : [])));
