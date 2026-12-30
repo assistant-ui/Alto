@@ -53,7 +53,10 @@ export function Said() {
     if (id === update.toast?.id) update.onClose();
     else if (id === told.toast?.id) told.onClose();
     else if (id === page?.toast.id) page.onClose();
-    else setMessage((m) => (m?.id === id ? null : m));
+    else {
+      setGoing((all) => all.filter((t) => t.id !== id));
+      setMessage((m) => (m?.id === id ? null : m));
+    }
   };
   return <Toasts toasts={toasts} top="calc(var(--header-h) + 8px)" onClose={close} />;
 }
