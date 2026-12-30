@@ -1,6 +1,6 @@
 import { ArrowUp02Icon, Attachment01Icon, Cancel01Icon } from "@hugeicons/core-free-icons";
 import { commitFirst, composing, escapes } from "alto-ui/keys";
-import { IconButton, TooLong } from "alto-ui/kit";
+import { IconButton, pastedFiles, TooLong } from "alto-ui/kit";
 import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
 import { LIMITS } from "../shared/community";
 import { UploadTray, type Upload } from "./files";
@@ -130,12 +130,12 @@ export function Composer({ place, returned, mentionable, replying, replyName, re
     if (escapes(e) && replying) (e.preventDefault(), onCancelReply());
     if (e.key === "Enter" && !e.shiftKey && !composing(e) && !commitFirst(e)) (e.preventDefault(), send());
   };
-  /** A pasted screenshot or file. A copy from a document or a sheet brings its words and a picture of them: the words go in. */
+  /** A pasted screenshot or file. */
   const onPaste = (e: ClipboardEvent) => {
-    const { files, types } = e.clipboardData;
-    if (!files.length || (types.includes("text/html") && types.includes("text/plain"))) return;
+    const files = pastedFiles(e);
+    if (!files.length) return;
     e.preventDefault();
-    onAttach([...files]);
+    onAttach(files);
   };
   return (
     <form className="composer" aria-label="Write" onSubmit={(e) => (e.preventDefault(), send())}>
