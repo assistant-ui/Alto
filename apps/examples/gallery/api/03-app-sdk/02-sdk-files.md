@@ -17,7 +17,7 @@ Check `file.kind` (`"local"` or `"cloud"`), `file.primary` and the optional `fil
 
 - With `actor`, open that LiveWorker. With `actors`, open the workers in the workspace separately. They can be on different hosts.
 - With neither, check for a [guest text file](#live-text-links) or local data. Avoid creating a replacement record just because a host is down.
-- `await alto.newLiveFile()` makes a file in its own tab. It returns `{ id, kind }` or `null`. Use `alto.files.create()` to get the new worker ID in your existing page instead.
+- `await alto.newLiveFile()` makes a file in its own tab. It returns `{ id, kind }` or `null`. Use `alto.files.create()` to get the new worker ID in a page that runs a file already. In a tab without a file, [the new one takes its place](#picker-and-lists).
 
 ### Device files after sign-in
 
@@ -36,10 +36,12 @@ Declare `"files"` in [`alto.apis`](#/manifest/declare-apis). These calls on `alt
 | Method | Result |
 | --- | --- |
 | `alto.files.open({ kind, multiple })` | The person chooses or makes a file. Returns `{ ids, workspace? }`. Both options are optional. Use a declared worker class as `kind`. Multiple selection needs `alto.multiple`. |
-| `alto.files.open(address)` | Opens a file of your app in another tab. Handle `no-file` or `unreachable` by offering to refresh the list. |
+| `alto.files.open(address)` | Opens a file of your app in its own tab. Handle `no-file` or `unreachable` by offering to refresh the list. |
 | `alto.files.create({ kind })` | Shows **New**. Returns `{ id }` with the chosen file’s worker ID. Omit the argument to let the shell decide the class. |
 | `alto.files.list({ folder })` | `AppFile[]` sorted by name. Use a path like `"Work/Plans"` or `""` for the top. Omit the argument for all folders. |
 | `alto.files.recent({ limit })` | `AppFile[]` opened on this device, newest first. Default 10, maximum 50. |
+
+**In a tab without a file, the one picked, made or opened takes the tab’s place.** Your page starts again on it, with `alto.liveFile()` giving the file, and the old page closes soon after. Don’t go on working there after the call returns. Do what the file needs, such as writing imported content, from the page that starts.
 
 An `AppFile` gives you `name`, `folder`, `host`, `shared`, `address` and optional `actor`, `updatedAt` and `openedAt`. Times are in milliseconds. An address can change when the file moves. Some addresses only work in the picker. Refresh after a rename or move. If Alto can’t reach its cloud, listing may fail with `unreachable`. A disconnected third-party host can be missing from the result.
 

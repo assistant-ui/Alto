@@ -141,7 +141,8 @@ export interface FileUpload {
  * the host the user picks). Resolves to what the user picked or made, or null when they cancelled. Apps with
  * alto.multiple may ask for several; the shell saves them as a workspace. `kind`: one of the app's LiveWorker
  * classes; the sheet lists and makes only files of it. Each file shows the name its LiveWorker's title() method
- * gives, when it has one.
+ * gives, when it has one. In a tab without a file the one picked or made takes its place: the page starts again on it,
+ * so go on from alto.liveFile() there. The same goes for a file opened by its address.
  *
  * alto.files.open(address): opens one of this app's own files (an `address` from alto.files.list() or recent())
  * in its own tab, as App info does, once the shell finds it among this app's files the person can reach. Rejects

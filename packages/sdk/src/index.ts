@@ -471,7 +471,8 @@ export const alto = {
     /**
      * The shell's New dialog: the user picks a host, a folder and a name, and the shell makes a file of this app
      * there (of `kind`, one of the app's LiveWorker classes, when given). Resolves to its LiveWorker id (open it with
-     * alto.liveWorkers.open(id)), or null when the user cancelled. The app never sees the user's other files.
+     * alto.liveWorkers.open(id)), or null when the user cancelled. The app never sees the user's other files. In a tab
+     * without a file the new one takes its place: the page starts again on it, so go on from alto.liveFile() there.
      */
     async create({ kind }: { kind?: string } = {}): Promise<{ id: string } | null> {
       try {
