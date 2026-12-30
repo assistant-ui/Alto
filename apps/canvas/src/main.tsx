@@ -9,7 +9,7 @@
 import "./styles.css";
 import { CanvasIcon } from "@hugeicons/core-free-icons";
 import { alto, type LiveText } from "@alto-os/sdk";
-import { openBoard, type BoardFile, type LiveBoardFile } from "../../shared/board-file";
+import { dropDeleted, openBoard, type BoardFile, type LiveBoardFile } from "../../shared/board-file";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { useLiveBoard } from "../../shared/use-live-board";
 import { useAppName } from "alto-ui/app-name";
@@ -30,6 +30,8 @@ import { batches, newId } from "./ops";
 import { fold, QUEUE } from "./queue";
 import { templateItems } from "./templates";
 import { isWelcome, welcome, WELCOME_FILE } from "./welcome";
+
+dropDeleted("canvas", dropKept);
 
 // Shown inside another page (Alto's Home shows a file as a widget; another app shows one with alto.embedFile): the
 // board alone, with none of its bars or tools (:root[data-shown]). Nothing there changes it, and whoever looks

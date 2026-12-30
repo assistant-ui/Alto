@@ -10,12 +10,20 @@ import { errorText } from "alto-ui/error-text";
 import { Bar, Confirm, Icon, IconButton, Pop, Tip, Toasts, Waiting, useNarrow, type Toast } from "alto-ui/kit";
 import { radioKeys } from "alto-ui/keys";
 import { useCanWrite } from "alto-ui/live";
-import { useMoveIn, useMoveSend } from "alto-ui/move-in";
+import { forgetMove, useMoveIn, useMoveSend } from "alto-ui/move-in";
 import { MoveQuestion } from "alto-ui/move-question";
 import { clear, commit, undo, COLORS, EDGE, MAX_POINTS, PEN_COLORS, PEN_SIZES, SIZES, type BoardCommands, type BoardState, type Stroke } from "../shared/board";
 import { MOVE_WORDS, moveOf, type OldBoard } from "./move";
 
 const BOARD_KEY = "draw:board";
+
+// The files on this device that the person deleted in Alto: which board each showed. The boards stay in their account.
+alto.onLiveFileRemoved((ids) => {
+  for (const id of ids) {
+    localStorage.removeItem(`${BOARD_KEY}:${id}`);
+    forgetMove(`${BOARD_KEY}:${id}`);
+  }
+});
 
 type Phase =
   | { kind: "connecting" }

@@ -1,5 +1,6 @@
 // Live text synchronization (`lay` merge + debounced save) for Brain Dump.
 import { carriedOut, errorText } from "alto-ui/error-text";
+import { forget } from "alto-ui/kept";
 import { lay } from "alto-ui/lay";
 import { onPageAway } from "alto-ui/on-page-away";
 import { ownKept } from "alto-ui/own-kept";
@@ -12,6 +13,11 @@ type Long = { text: string; from: string; rev?: number };
 let known = () => {};
 let left = () => {};
 const own = ownKept({ known: () => known(), left: () => left() });
+
+/** The name of `file`'s too long text here. */
+const longKeyOf = (file: string) => `long:${file}`;
+/** Drops the too long text kept for `file`, whoever's: the person deleted the file. */
+export const forgetLong = (file: string) => forget((key) => key.endsWith(` ${longKeyOf(file)}`));
 
 /** How long after the last change the dump is saved. */
 const SAVE_AFTER_MS = 500;
@@ -94,7 +100,7 @@ export function useDumpSync({
   useEffect(hearNewest, [state, hearNewest]);
 
   // A text too long to be saved, as a page before this one left it: over the file's as it is now, once nothing else is typed.
-  const longKey = `long:${file}`;
+  const longKey = longKeyOf(file);
   const keeps = useRef(false);
   useEffect(() => {
     known = () => {

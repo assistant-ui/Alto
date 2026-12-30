@@ -5,7 +5,7 @@
 import "./styles.css";
 import { alto, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
-import { openBoard, type BoardFile } from "../../shared/board-file";
+import { dropDeleted, openBoard, type BoardFile } from "../../shared/board-file";
 import { AppName } from "alto-ui/app-name";
 import { Button, cn, confirm } from "alto-ui";
 import { leftOf } from "alto-ui/as-seen";
@@ -25,8 +25,10 @@ import type { Commands, Kind, State } from "../backend/src/host";
 import { format } from "./format";
 import { MAX_CHARS, MOVE_WORDS, moveOf, type Source, useLocalDump } from "./local";
 import { Result } from "./results";
-import { useDumpSync } from "./use-dump-sync";
+import { forgetLong, useDumpSync } from "./use-dump-sync";
 import { useVoice } from "./voice";
+
+dropDeleted("braindump", forgetLong);
 
 const SHAPES: { kind: Kind; name: string }[] = [
   { kind: "stickies", name: "Stickies" },

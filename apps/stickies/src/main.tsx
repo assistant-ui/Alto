@@ -7,7 +7,7 @@
 // on the ground, the controls floating over them.
 import "./styles.css";
 import { Add01Icon, StickyNote02Icon } from "@hugeicons/core-free-icons";
-import { openBoard, type BoardFile, type LiveBoardFile } from "../../shared/board-file";
+import { dropDeleted, openBoard, type BoardFile, type LiveBoardFile } from "../../shared/board-file";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { useLiveBoard } from "../../shared/use-live-board";
 import { AppName } from "alto-ui/app-name";
@@ -23,6 +23,8 @@ import { MAX_CHARS, MAX_NOTES, SIZE, freeSpot, place, type Color, type Note, typ
 import type { Commands } from "../backend/src/host";
 import { Sticky } from "./sticky";
 import { BLANK, MOVE_WORDS, QUEUE, boardIn, kept, localSend, movesOf, optimistic, wholeOf, type Send } from "./sync";
+
+dropDeleted("stickies");
 
 const MOST = MAX_CHARS.toLocaleString("en-US");
 /** A board in this browser has no connection to lose. */
