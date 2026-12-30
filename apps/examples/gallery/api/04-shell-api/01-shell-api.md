@@ -121,7 +121,7 @@ For a bundle, `app.release?.version` is a string (`"0"` when omitted). Compare b
 | `wrong-app`, `wrong-build` | Compare the deployment with the expected identity and build. Keep the check in place. |
 | `bad-signature`, `bad-identity` | Use a known good release and inspect the publisher’s packaging step. |
 | `identity` | The publisher’s DID document doesn’t list the key that signed this bundle, or lists it no longer. Compare the document with the key you sign with, then publish a release signed with a listed key. |
-| `publisher-unavailable` | The publisher’s DID document couldn’t be read, and the app needs it now: on its first open, after a withdrawn key, or a week after the last check. Check that it’s online and sends `Access-Control-Allow-Origin: *`. |
+| `publisher-unavailable` | The publisher’s DID document couldn’t be read, and the app needs it now: on its first open, on the first open of a new release, after a withdrawn key, or a week after the last check. Check that it’s online and sends `Access-Control-Allow-Origin: *`. |
 | `rollback`, `same-build`, `below-floor` | `src` serves an older build than this copy already ran, another bundle with the same build number, or a build below the publisher’s minimum. Raise `build` with every release. |
 | `verify`, `mismatch` | The bundle or one of its files doesn’t match its signature. Upload the release again, and check that nothing between your host and the browser changes it. |
 | `no-sandbox` | Check your page’s own address first. It has to be on HTTPS, or on `http://localhost` or `http://127.0.0.1`. If your page’s frame policy blocks the sandbox, the message names the address to add. Otherwise check connectivity. |
