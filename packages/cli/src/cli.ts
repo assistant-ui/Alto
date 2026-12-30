@@ -196,7 +196,7 @@ Read (and the board's own commands below: its tasks, a task, its log, presence, 
                                    (its revision on stderr). --set-file replaces it whole over the revision you read
                                    (--base; 0 for none yet): changed since (another agent's write), it's refused with the
                                    notes as they are now. --edit-section: one section's lines (a new heading goes at the
-                                   end; an empty file: out). Empty stdin is refused. Their owner's Update arrives as session.doc.asked on board stream.
+                                   end; an empty file: out); a code block left unclosed is refused. Empty stdin is refused. Their owner's Update arrives as session.doc.asked on board stream.
   board session attach|detach <KEY>… [--session <id>]
                                    Tasks into the session or out of it. board add puts what it files in the one
                                    --session names, else in your owner's current session: the one he wrote in last,

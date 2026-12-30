@@ -24,6 +24,7 @@
  *
  * Its news comes on the workspace's lane (`board stream`, `board stream --board INBOX`): sessionBrief below.
  */
+import { Usage } from "./args.ts";
 import { cmd } from "./edition.ts";
 import type { MessageMode } from "./protocol.ts";
 import { when } from "./when.ts";
@@ -177,10 +178,12 @@ const sameHeading = (a: string, b: string) => a.trim().toLowerCase() === b.trim(
 const FENCE = /^ {0,3}((?:(?:[-*+]|\d{1,9}[.)]) {1,4})*)(`{3,}(?=[^`]*$)|~{3,})/;
 
 /**
- * Which lines a fenced code block has, its fences too: a # there is no heading. A fence never closed counts as none,
- * though to Markdown it runs to the end: an edit of its section would take out every section after it.
+ * Which lines a fenced code block has, its fences too: a # there is no heading. A fence left unclosed is refused through
+ * `unclosed` (its index, the line): the block that lacks its end may be one further up, which took a later block's fence
+ * for it and the headings between them for code, so none of the pairs can be trusted. Fences that all pair up are read
+ * as Markdown reads them, also where whoever wrote them forgot one.
  */
-function inCode(lines: string[]): boolean[] {
+function inCode(lines: string[], unclosed: (index: number, line: string) => Usage): boolean[] {
   let end = -1;
   return lines.map((l, i) => {
     if (i <= end) return true;
@@ -189,7 +192,8 @@ function inCode(lines: string[]): boolean[] {
     // Closed by as many of the same or more, alone on their line, up to three spaces past the list item's marker.
     const close = new RegExp(`^ {0,${item!.length + 3}}${fence}${fence[0]}*\\s*$`);
     end = lines.findIndex((c, j) => j > i && close.test(c));
-    return end > i;
+    if (end < 0) throw unclosed(i, l);
+    return true;
   });
 }
 
@@ -197,24 +201,26 @@ function inCode(lines: string[]): boolean[] {
  * The notes with one section's words replaced (`board session doc --edit-section`): the lines under its heading (up to
  * the next heading as high or higher) become `body`; a heading not there yet goes at the end (## heading); an empty
  * body takes the section out, heading and all. The other sections stay as they are, empty lines too; there is one
- * empty line where the edit joins two parts.
+ * empty line where the edit joins two parts. A code block left unclosed, in the notes or the new words: refused (Usage).
  */
 export function withSection(text: string, heading: string, body: string): string {
   const name = heading.trim().replace(/^#+\s*/, "");
   const lines = text ? text.split("\n") : [];
-  const code = inCode(lines);
+  const code = inCode(lines, (i, l) => new Usage(`The code blocks in the notes don't pair up: the fence on line ${i + 1} (${saidLine(l.trim(), 80)}) is never closed, or a block above it isn't, so where a section ends can't be told. Nothing was written. Close it and write the notes whole: ${cmd("session")} doc --set-file <path>|- --base <rev>.`));
   const at = lines.findIndex((l, i) => {
     const h = !code[i] && HEADING.exec(l);
     return !!h && sameHeading(h[2]!, name);
   });
-  const words = body.replace(/\r\n?/g, "\n").trim();
+  const full = body.replace(/\r\n?/g, "\n");
+  const words = full.trim();
+  const given = words.split("\n");
+  const first = full.slice(0, full.indexOf(words)).split("\n").length;
+  const givenCode = inCode(given, (i, l) => new Usage(`The code blocks in the section's new lines don't pair up: the fence on their line ${first + i} (${saidLine(l.trim(), 80)}) is never closed, or a block above it isn't, and the sections after it would become code. Nothing was written. Close it and run this again.`));
   if (at < 0) return words ? `${text.trimEnd()}${text.trim() ? "\n\n" : ""}## ${name}\n${words}` : text;
   const level = HEADING.exec(lines[at]!)![1]!.length;
   let end = lines.findIndex((l, i) => i > at && !code[i] && (HEADING.exec(l)?.[1]!.length ?? 7) <= level);
   if (end < 0) end = lines.length;
   // Several empty lines in a row become one in the new words, but not in their code.
-  const given = words.split("\n");
-  const givenCode = inCode(given);
   const kept = words ? [lines[at]!, ...given.filter((l, i) => l || given[i - 1] || givenCode[i]), ""] : [];
   const above = [...lines.slice(0, at), ...kept, ""].join("\n").replace(/\n{3,}$/, "\n\n");
   return `${above}${lines.slice(end).join("\n")}`.trimEnd();
