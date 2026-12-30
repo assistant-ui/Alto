@@ -9,7 +9,7 @@ import { flushSync } from "react-dom";
 import { StatewireSendError } from "statewire";
 import type { Commands, State } from "../backend/src/host";
 import { lf, slideAt, split } from "../shared/deck";
-import { conflicts, lineRanges, rebase, restore, shiftRanges, type Range } from "./merge";
+import { conflicts, inMoved, lineRanges, rebase, restore, shiftRanges, type Range } from "./merge";
 
 const SAVE_MS = 400;
 
@@ -233,6 +233,9 @@ export function useDeckEditor({
     const tail = value.length - end;
     // Before settle runs, the next input may already be on another line.
     if (head < b.head || tail < b.tail) b = { ...b, over: b.box, theirs: b.text, head: 0, tail: 0 };
+    // The slide it is in changed places: the whole syllable goes along.
+    const moved = b.head || b.tail ? undefined : inMoved(b.over, value, b.theirs);
+    if (moved) return { ...b, box: value, ...moved };
     const next = typedWaiting(b, value);
     const line = value.slice(head, end);
     if (next.text !== `${b.theirs.trimEnd()}\n\n${line}`) return next;
@@ -388,9 +391,10 @@ export function useDeckEditor({
       (r) => {
         if (r.rev !== byAgent?.rev) return;
         // Typing not saved yet stays, over the restored deck; in the lines that are restored, below it.
-        const merged = mine.current === undefined ? undefined : lay(base.current.text, mine.current, lf(r.text));
+        const [was, now] = [base.current.text, lf(r.text)];
+        const merged = mine.current === undefined ? undefined : (inMoved(was, mine.current, now) ?? lay(was, mine.current, now));
         if (merged) moveCaret.current = merged.move;
-        flushSync(() => edit(merged?.text ?? lf(r.text)));
+        flushSync(() => edit(merged?.text ?? now));
         save();
       },
       (e: unknown) => setProblem(errorText(e)),
