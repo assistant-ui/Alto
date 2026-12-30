@@ -30,6 +30,7 @@ const Words = ({ text }: { text?: string }) => <pre className="whitespace-pre-wr
 /** The email's HTML in a shadow root: its styles stay inside, and nothing in it can load or run. Its text, where the HTML shows nothing. */
 function MailHtml({ html, text }: { html: string; text?: string }) {
   const ref = useRef<HTMLDivElement>(null);
+  const ruler = useRef<HTMLDivElement>(null);
   const [blocked, setBlocked] = useState(0);
   const [empty, setEmpty] = useState(false);
   useLayoutEffect(() => {
@@ -41,23 +42,24 @@ function MailHtml({ html, text }: { html: string; text?: string }) {
     setBlocked(safe?.blocked ?? 0);
     if (!safe) return root.replaceChildren();
     const style = document.createElement("style");
-    style.textContent = ":host{display:block;color:#111;background:#fff;font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}.mail-body{padding:16px;overflow-x:auto}img{max-width:100%;height:auto}table{max-width:100%}:where([data-whole]){overflow-wrap:break-word;word-break:keep-all}";
+    style.textContent = ":host{display:block;color:#111;background:#fff;font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}.mail-body{padding:16px;overflow-x:auto}img{max-width:100%;height:auto}table{max-width:100%}:where([data-whole]){overflow-wrap:break-word;word-break:keep-all}:where([data-whole] table:not([data-whole])){overflow-wrap:anywhere;word-break:normal}";
     const body = document.createElement("div");
     body.className = "mail-body";
     body.append(safe.body);
-    // As wide as the email, and never changed by what happens in it.
-    const ruler = document.createElement("div");
-    root.replaceChildren(style, ruler, body);
-    // A table with headings keeps its words whole, unless the email would then scroll further sideways.
+    root.replaceChildren(style, body);
+    // A table with headings keeps its words whole, unless it, the email or a box in between would then scroll or be cut off further sideways.
     const fit = new ResizeObserver(() => {
       for (const table of body.querySelectorAll<HTMLElement>("table:has(> * > tr > th)")) {
         delete table.dataset.whole;
-        const width = body.scrollWidth;
+        const boxes: HTMLElement[] = [];
+        for (let box: HTMLElement | null = table; box; box = box.parentElement) boxes.push(box);
+        const over = () => boxes.map((box) => box.scrollWidth - box.clientWidth);
+        const before = over();
         table.dataset.whole = "";
-        if (body.scrollWidth > width) delete table.dataset.whole;
+        if (over().some((now, i) => now > before[i]!)) delete table.dataset.whole;
       }
     });
-    fit.observe(ruler);
+    fit.observe(ruler.current!);
     return () => fit.disconnect();
   }, [html]);
   return (
@@ -65,8 +67,9 @@ function MailHtml({ html, text }: { html: string; text?: string }) {
       {blocked > 0 && <p className="px-1 pb-2 text-meta text-muted-foreground">{blocked === 1 ? "1 image or style wasn't loaded" : `${blocked} images or styles weren't loaded`}, so the sender can't see you opened it.</p>}
       {empty && <Words text={text} />}
       {/* contain:paint keeps the email's position:fixed boxes inside. On a light-DOM wrapper: the email's own CSS can
-          restyle the host (:host, !important) but never its ancestors. */}
+          restyle the host (:host, !important) but never its ancestors, nor the ruler: as wide as the email, whatever happens in it. */}
       <div className="[contain:paint]" hidden={empty}>
+        <div ref={ruler} />
         <div ref={ref} className="overflow-hidden rounded-lg border" />
       </div>
     </>
