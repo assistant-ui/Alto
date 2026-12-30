@@ -12,6 +12,8 @@ export function pasteList(text: string, above?: Block["type"]): Block[] | undefi
   const items = withoutBom(text).split(/\r\n?|[\n\u2028\u2029]/, MAX.blocks + 2);
   const heading = /^(#{1,3})[ \t]+(.*)$/.exec(items[0]!);
   if (heading) {
+    const closing = /(?:^|[ \t])#+[ \t]*$/.exec(heading[2]!);
+    if (closing) heading[2] = heading[2]!.slice(0, closing.index).trimEnd();
     if (!heading[2]?.trim()) return;
     items.shift();
     if (items[0]?.match(BLANK_LINE)) items.shift();
