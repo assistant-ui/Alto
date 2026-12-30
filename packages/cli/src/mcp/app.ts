@@ -15,7 +15,7 @@
  *      joined), `lines` (one after another), `first` (the root, then each file, until one answers);
  *   5. the only file; with several, none: a usage error naming them.
  * A result's file, a link (`resource_link` on the answering file's origin) or a small one's bytes (`resource.blob`), is
- * written to a file here (the tool's `out` and `force` arguments, where it takes them), never printed. Only by a command
+ * written to a file here (this CLI's `--out` and `--force` say where, SAVE_FLAGS), never printed. Only by a command
  * that asks for one (FILE_TOOLS): another's answer that carries a file writes nothing, and says so.
  */
 import { createHash } from "node:crypto";

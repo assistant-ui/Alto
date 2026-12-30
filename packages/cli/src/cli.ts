@@ -218,10 +218,10 @@ Read (and the board's own commands below: its tasks, a task, its log, presence, 
                                    Download a message's file by its id (board thread lists a task's, board session your
                                    session thread's): to its own name here, or to --out (a file, or a folder to put it
                                    in). Its own name stays for a picture, sound, film, PDF, CSV or zip; any other is
-                                   saved as "file" with its ending. Never overwrites without --force. --temp: into a new
-                                   temporary folder, as "file" with its ending where it is a common one. Without --board
-                                   it looks in your workspace (its session thread's and Inbox's files) first, then on
-                                   each attached board; --board INBOX: your workspace alone.
+                                   saved as "file", with its ending where it is a text's or a document's. Never
+                                   overwrites without --force. --temp: into a new temporary folder, always as "file".
+                                   Without --board it looks in your workspace (its session thread's and Inbox's files)
+                                   first, then on each attached board; --board INBOX: your workspace alone.
 
 Write (and the board's own commands below: file, claim, start and finish a task; its steps, phase, ending and fields)
   board run start <KEY> [<N>] [--summary <text>] [--run <id>]

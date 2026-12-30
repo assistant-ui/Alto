@@ -75,7 +75,8 @@ when only the root has it, by `_meta["alto/routeBy"]` (the file whose name prefi
 to every file by `_meta["alto/across"]` (`merge`, `lines`, or `first` until one answers), else to the only one. A result
 with a file's bytes (an embedded resource) is written to disk (`--out`, `--force`), never printed, by a tool named
 `attachment.get` or `file`; any other's writes nothing, and says so. Without `--out`, a picture, sound, film,
-PDF, CSV or zip keeps its name and any other file is saved as `file` with its ending (`src/file-name.ts`).
+PDF, CSV or zip keeps its name and any other file is saved as `file`, with its ending where it is a text's or a document's
+(`src/file-name.ts`).
 
 `alto board` is the Board's tools this way: your workspace (attached by `alto board workspace attach`, or found by
 `alto attach`) at `<workspace>/mcp`, and each board it links at `<board>/mcp`; with no workspace, the boards attached
