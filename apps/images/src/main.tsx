@@ -162,11 +162,11 @@ function Images({ worker }: { worker: LiveWorker }) {
     does: canEdit ? { edit: changeLook, paint, unpaint, mark, unmark, make: async (words, change, shape) => generate({ words, from: change ? toChange() : undefined, ...(shape && { shape: shapeOf(shape) }) }), comment: (where, text) => commands.comment(where, crypto.randomUUID(), text, true) } : undefined,
   };
 
-  // A reply to a thread that was deleted goes with it, and those of a version that is gone. Another version's threads aren't known here.
+  // What was written to a thread or a note that was deleted goes with it, and all of a version that is gone. Another version's threads aren't known here.
   useEffect(() => {
     for (const id of state ? kept.keys() : []) {
-      const [of, thread] = id.split(" ");
-      if (of === picture?.id ? !threads.some((one) => one.id === thread) : !state!.versions.some((one) => one.id === of)) kept.delete(id);
+      const [of, thread, note] = id.split(" ");
+      if (of === picture?.id ? thread && !threads.some((one) => one.id === thread && (!note || one.notes.some((was) => was.id === note))) : !state!.versions.some((one) => one.id === of)) kept.delete(id);
     }
   }, [threads, state?.versions]);
 
@@ -215,7 +215,7 @@ function Images({ worker }: { worker: LiveWorker }) {
             matrix={matrix}
             press={handy ? press : undefined}
             cursor={tool === "erase" ? brush.size * unit * scaleOf(matrix) * (frame?.scale ?? 1) : pen.hand === "text" && tool === "markup" ? "text" : pen.hand === "select" && tool === "markup" ? "default" : "crosshair"}
-            over={place && beside && room && frame && <NewComment x={frame.left + beside[0] * frame.scale} y={frame.top + beside[1] * frame.scale} room={room} me={(me && names[me]) || {}} readOnly={!canEdit} onSend={(text) => (tools.setPlace(undefined), void run(() => commands.comment(place, crypto.randomUUID(), text)))} onCancel={() => tools.setPlace(undefined)} />}
+            over={place && beside && room && frame && <NewComment picture={picture.id} x={frame.left + beside[0] * frame.scale} y={frame.top + beside[1] * frame.scale} room={room} me={(me && names[me]) || {}} readOnly={!canEdit} onSend={(text) => (tools.setPlace(undefined), void run(() => commands.comment(place, crypto.randomUUID(), text)))} onCancel={() => tools.setPlace(undefined)} />}
           >
             <SkeletonReveal loading={!shown} skeleton={<Skeleton width="100%" height="100%" radius={16} />}>
               {shown && frame && <Picture shown={shown} look={look} size={size} scale={frame.scale} label={picture.name} />}

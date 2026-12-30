@@ -2197,7 +2197,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
             onClose={closeCard}
             card={
               about ? (
-                <Composer readOnly={!canEdit} onSend={(text) => (onComment({ id: newId(), text, ...about }), setAbout(undefined))} onClose={closeCard} />
+                <Composer key={about.block} block={about.block} readOnly={!canEdit} onSend={(text) => (onComment({ id: newId(), text, ...about }), setAbout(undefined))} onClose={closeCard} />
               ) : (
                 opened && (
                   <Thread
@@ -2782,10 +2782,10 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
   // A comment being written is only on this page, and its field may be gone: Alto's own look lets go of such words after a while.
   useEffect(() => onRestart(() => (sending.size || unsaved.size || busy.current || uploading() || commenting() ? false : true), () => sending.settled()), []);
 
-  // A reply to a thread that was deleted goes with it.
+  // What was written to a thread or a comment that was deleted goes with it, and a new comment with its block.
   useEffect(() => {
-    if (state) for (const id of kept.keys()) if (!state.comments.some((c) => c.id === id)) kept.delete(id);
-  }, [state?.comments]);
+    if (state) for (const id of kept.keys()) if (id.split(" ").some((one) => !state.blocks[one] && !state.comments.some((c) => c.id === one))) kept.delete(id);
+  }, [state?.comments, state?.blocks]);
 
   const settled = !!state || connection.degraded;
   useFirstContent(state ? (canEdit ? "editable" : "read-only") : connection.degraded ? "degraded" : undefined);
