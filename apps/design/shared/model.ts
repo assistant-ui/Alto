@@ -156,19 +156,27 @@ export function artboard(doc: Design, name: string, width = 390, height = 844, c
 }
 
 const right = (doc: Design) => Math.max(0, ...doc.boards.map(({ frame: f }) => f!.x + f!.width + 80));
-export function duplicate(doc: Design, id: string) {
-  const { node, parent, index } = locate(doc, id);
-  const copy: Layer = JSON.parse(JSON.stringify(node));
-  const children = layers([copy]);
-  const ids = new Map(children.map((n) => [n.id, layerId()]));
-  for (const n of children) {
+/** Copies of these layers. What links to a layer copied with it, or is an instance of it, follows the copy. */
+export function duplicate(doc: Design, chosen: string[]) {
+  let x = right(doc);
+  const ops = chosen.map((id, i) => {
+    const { node, parent, index } = locate(doc, id);
+    const copy: Layer = JSON.parse(JSON.stringify(node));
+    copy.name = cut(copy.name, 95) + " copy";
+    if (copy.frame) {
+      copy.frame.x = x;
+      x += copy.frame.width + 80;
+    }
+    return { type: "insert" as const, parent: parent?.id ?? null, index: parent ? index + 1 : doc.boards.length + i, node: copy };
+  });
+  const copies = layers(ops.map((op) => op.node));
+  const ids = new Map(copies.map((n) => [n.id, layerId()]));
+  for (const n of copies) {
     n.id = ids.get(n.id)!;
     if (n.source) n.source = ids.get(n.source) ?? n.source;
     if (n.to) n.to = ids.get(n.to) ?? n.to;
   }
-  copy.name = cut(copy.name, 95) + " copy";
-  if (copy.frame) copy.frame.x = right(doc);
-  return { type: "insert" as const, parent: parent?.id ?? null, index: parent ? index + 1 : doc.boards.length, node: copy };
+  return ops;
 }
 
 const place = { parent: key.nullable(), index: z.number().int().min(0).max(limits.layers).optional() };

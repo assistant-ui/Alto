@@ -46,7 +46,7 @@ export class DesignAssistant extends Assistant {
                 case "append":
                   edits = nodes.map((node) => ({ type: "insert", parent: action.id, node }));
                   break;
-                case "duplicate": edits = [duplicate(next, action.id)]; break;
+                case "duplicate": edits = duplicate(next, [action.id]); break;
                 case "convert":
                 case "set":
                 case "move":
