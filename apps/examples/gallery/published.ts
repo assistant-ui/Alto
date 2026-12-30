@@ -1,6 +1,6 @@
 // The Code tab and ZIPs use versions installed and built from npm. A workspace bump
 // can reach the website before npm finishes publishing that version.
-export const versions = { sdk: "0.0.12", shell: "0.0.11" } as const;
+export const versions = { sdk: "0.0.13", shell: "0.0.13" } as const;
 
 /** Tutorials with downloadable starter files. The website checks this list when it builds the projects. */
 export const starters = [
