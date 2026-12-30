@@ -63,6 +63,8 @@ The page can paint before a hosted file connects. Use [`alto.ready()`](#/app-sdk
 | `alto:assistant-key` | Pass an unhandled Command-period or Ctrl-period to the shell’s assistant action. |
 | `alto:pinch-in` | The parent forwards a trackpad gesture into the frame for the app to handle as a wheel event. |
 
+`alto:left` isn’t a message: it is the key in the app’s `sessionStorage` where a page leaves its scroll position for the page that loads next.
+
 ### Console and telemetry
 
 `alto:log` carries a level, text and time. `alto:error-report` carries an app or runtime error report. `alto:perf-report` carries performance observations for the shell. Treat these as diagnostic input. Avoid putting secrets or user text in them. On a site, [report forwarding](#/shell-services/error-reports) is optional.

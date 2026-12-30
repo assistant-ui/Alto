@@ -400,6 +400,7 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   /** Where the page goes for a step of the shell's: its first report from there is that step. */
   let stepping: string | undefined;
   let from: [number, number] | undefined;
+  let before: [number, number] | undefined;
   /**
    * What a page leaves for the next one in its frame as it goes, whoever sends it on (Chromium takes the frame Back or
    * Forward by itself, and the page hears nothing): the step it goes to (`to`), if it is one, and `from`. What it tells
@@ -410,14 +411,17 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     const left = JSON.parse(sessionStorage.getItem(LEFT) ?? "null") as { to?: string; from?: [number, number] } | null;
     if (left) sessionStorage.removeItem(LEFT);
     if (left?.to === location.href) stepping = left.to;
-    from = left?.from;
+    from = before = left?.from;
   } catch {
     // Storage off: the message alone says it.
   }
+  /** Where the page was last seen: once the shell hides a frame it replaces, its page says 0. */
+  let seen = [0, 0];
+  window.addEventListener("scroll", () => (seen = [scrollX, scrollY]), { passive: true });
   window.addEventListener("pagehide", () => {
     if (!shellHistory) return;
     try {
-      sessionStorage.setItem(LEFT, JSON.stringify({ to: stepping, from: [scrollX, scrollY] }));
+      sessionStorage.setItem(LEFT, JSON.stringify({ to: stepping, from: seen }));
     } catch {
       // As above.
     }
@@ -528,12 +532,16 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     if (document.readyState !== "complete") window.addEventListener("load", put, { once: true });
     else requestAnimationFrame(put);
   };
+  // The app loaded its page again: WebKit doesn't put a frame's scroll back then.
+  if ((performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "reload") scrollBack(before);
   window.addEventListener("message", (e) => {
     if (wrongParent(e)) return;
     const d = e.data as { type?: unknown; own?: unknown; pages?: unknown; scroll?: unknown; ask?: unknown } | null;
     if (!d || d.type !== "alto:own-history" || typeof d.own !== "boolean") return;
     shellPages = d.pages === true;
     if (d.own === shellHistory && d.ask !== true) return;
+    // Its tab goes behind another: where it was, should it sleep there.
+    if (!d.own) leave();
     owns(d.own);
     where();
     scrollBack(d.scroll);

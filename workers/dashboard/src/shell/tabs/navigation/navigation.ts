@@ -4,13 +4,54 @@ import { countWrite, showInUrl, shows, stepHere, stepNow, waiting } from "./hist
 import type { LocationHandler } from "../../../runtime/sandbox/sandbox";
 import { setTabPath } from "../tabs";
 
+/** React Router's key of a step it didn't make. */
+const FIRST_KEY = "default";
+
 type Destination = { kind: "frame" } | { kind: "history"; path: string; load: boolean; tries: number; phase?: "leaving" | "asked" };
 type Route = { active: boolean; side?: boolean; navigate: NavigateFunction };
 
+/**
+ * How far each page was scrolled: by the step it was on, and by its tab and address (tabPlace) for a tab that slept.
+ * Kept for this window over a load of Alto, with the step it showed then (`last`). An address that is typed opens anew:
+ * the steps before it keep theirs, but for the one without a key of its own, which is this one's now.
+ */
+const KEPT = "alto:scrolls";
+type Scroll = [number, number];
+const scrolls = new Map<string, Scroll>();
+let last: string | undefined;
+try {
+  const kept = JSON.parse(sessionStorage.getItem(KEPT) ?? "null") as { last?: string; all: [string, Scroll][] } | null;
+  for (const [of, to] of kept?.all ?? []) scrolls.set(of, to);
+  last = kept?.last;
+} catch {
+  // Storage off, or not ours: pages start at their top.
+}
+if ((performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "navigate") {
+  for (const of of [...scrolls.keys()]) if (of === FIRST_KEY || of.includes(" ")) scrolls.delete(of);
+  last = undefined;
+}
+window.addEventListener("pagehide", () => {
+  try {
+    sessionStorage.setItem(KEPT, JSON.stringify({ last: (window.history.state as { key?: string } | null)?.key ?? FIRST_KEY, all: [...scrolls] }));
+  } catch {
+    // As above.
+  }
+});
+const tabPlace = (id: string, path: string) => `${id} ${path}`;
+function keepScroll(of: string, to: Scroll) {
+  // The newest 200: one kept again goes last.
+  scrolls.delete(of);
+  scrolls.set(of, to);
+  if (scrolls.size > 200) scrolls.delete(scrolls.keys().next().value!);
+}
+
 /** `keeps`: whether the tab keeps the app's page for its next start. One without a file doesn't: the page may be of one the app was handed. */
 export function tabNavigation(id: string, stepKey: string, route: () => Route, keeps: () => boolean) {
-  const scrolls = new Map<string, [number, number]>();
-  let leftKey: string | undefined;
+  // The step whose page the frame shows, as it said so: what is told of a page's scroll is of this one, however many steps
+  // the person has gone since. None while the frame shows a page of no step here.
+  let shown = stepKey === last ? stepKey : undefined;
+  /** The frame's page hasn't been sent to where it was scrolled: it is the first one of the frame. */
+  let unplaced = false;
   let frame: { iframe: HTMLIFrameElement; origin: string } | undefined;
   let at: AppPlace;
   let coming: Destination | undefined;
@@ -20,7 +61,8 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route, k
   function attach(iframe: HTMLIFrameElement, origin: string): LocationHandler {
     const attached = { iframe, origin };
     frame = attached;
-    at = coming = leftKey = handoff = undefined;
+    at = coming = handoff = undefined;
+    unplaced = true;
     return (path, step) => {
       if (attached !== frame) return;
       const { active, side, navigate } = route();
@@ -35,17 +77,10 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route, k
       const loadedNow = step.loaded === undefined ? step.owned === false : step.loaded === true;
       const here = stepHere(id);
       const next = coming;
-      // On its way to a step, only the page it was on says how far that was scrolled, or the page that loads next does for
-      // it. That one says it also as a tab opens again, where it is of no step here.
-      const scrolled = leftKey ?? (next?.kind === "history" || (loadedNow && !step.push) ? undefined : stepKey);
-      leftKey = undefined;
-      if (step.from && scrolled && active) {
-        // The newest 200: a step made again goes last.
-        scrolls.delete(scrolled);
-        scrolls.set(scrolled, step.from);
-        if (scrolls.size > 200) scrolls.delete(scrolls.keys().next().value!);
-      }
+      if (step.from && shown) keepScroll(shown, step.from);
       const now = cleanAppPath(path);
+      // Its tab goes behind another, and may sleep there.
+      if (step.from && !active && now === at?.path) keepScroll(tabPlace(id, now), step.from);
       if (now !== at?.path) countWrite();
       // Off to another page of the app's, `path`: that page's first word is the step.
       if (step.leaving) {
@@ -59,6 +94,7 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route, k
         if (loadedNow && next.tries < 2) {
           next.tries++;
           next.phase = "asked";
+          shown = undefined;
           iframe.contentWindow?.postMessage({ type: "alto:own-history", own: true, pages: true, ask: true }, origin);
           return;
         }
@@ -72,10 +108,13 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route, k
       if (loadedNow || step.push || !active || here?.path === now) coming = undefined;
       const was = at;
       const first = !was;
+      if (!active && (loadedNow || now !== was?.path)) shown = undefined;
       // The app's own step to another page. To the same one, it is no step (as in the browser).
       // A page that loaded says it came by one (`push`), or the page before it did as it left. Back since then goes first.
       const push = loadedNow ? (next ? next.kind === "frame" : step.push) && now !== undefined && now !== here?.path : step.push;
       const doc = (push && loadedNow ? undefined : first || loadedNow ? here?.doc : was.doc) ?? crypto.randomUUID();
+      // A step of its own is this one's until the shell has made it (follow).
+      if (active && !push) shown = here?.path === now || next?.kind !== "history" ? stepKey : undefined;
       // Sent on as it loaded, the page says where it was, on hearing who owns its history, and before that whenever its
       // router moves: the address stays. Its next word is from where it was sent.
       if (handoff === "owner") {
@@ -89,8 +128,8 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route, k
       // The address named another page while the app launched: it goes there, and the address stays.
       const landed = loadedNow && !push && here?.path === now;
       const asked = (first || landed) && at && active ? moveFor(id, stepNow(), at, side) : undefined;
-      // Back or Forward loaded the page again: it goes to where it was scrolled.
-      const scroll = landed && next ? scrolls.get(stepKey) : undefined;
+      // Back or Forward loaded the page again, or its frame is a new one: it goes to where it was scrolled.
+      const scroll = active && loadedNow && !push && (first || (landed && next)) ? placed(!asked) : undefined;
       // A page that just loaded hasn't heard yet whether the shell owns its history: before a move, which it takes by that.
       const tellsOwner = step.owned !== undefined && step.owned !== active;
       if (tellsOwner)
@@ -104,9 +143,15 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route, k
     };
   }
 
+  /** Where the page the frame shows was scrolled, on its step; with `tab`, else as its tab last went behind another. */
+  function placed(tab: boolean): Scroll | undefined {
+    const first = unplaced;
+    unplaced = false;
+    return scrolls.get(stepKey) ?? (first && tab && at ? scrolls.get(tabPlace(id, at.path)) : undefined);
+  }
+
   function follow(location: Location) {
     const { active, side, navigate } = route();
-    const left = stepKey;
     stepKey = location.key;
     const now = at;
     if (!active || !frame || !now) return;
@@ -115,10 +160,12 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route, k
     if (waiting()) return;
     const wanted = moveFor(id, location, now, side);
     if (wanted === undefined) showInUrl(id, now, navigate, false, side);
-    else if (wanted) {
+    if (!wanted) {
+      if (!coming) shown = stepKey;
+    } else {
       const on = coming;
       const load = otherLoad(wanted, now) || (!!on && (on.kind === "frame" || on.load));
-      leftKey = left;
+      unplaced = false;
       // Where the frame is from now on: the next step may come before it says so.
       at = { path: wanted.path, state: wanted.state, doc: wanted.doc ?? now.doc };
       coming = { kind: "history", path: wanted.path, load, tries: 0 };
@@ -141,7 +188,9 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route, k
       return (side ? stepHere(id) : active ? pageAt(id, stepNow()) : undefined)?.path;
     },
     ownHistory() {
-      frame?.iframe.contentWindow?.postMessage({ type: "alto:own-history", own: route().active, pages: true }, frame.origin);
+      const { active } = route();
+      // One that loaded behind what showed goes to its place as it shows.
+      frame?.iframe.contentWindow?.postMessage({ type: "alto:own-history", own: active, pages: true, scroll: active && unplaced ? placed(true) : undefined }, frame.origin);
     },
     renamed() {
       // With no frame (the app is on its way back), or one still on its way to the step, the step's own page is the right one.
