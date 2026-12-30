@@ -1,7 +1,7 @@
 import { alto } from "@alto-os/sdk";
 import { Button, cn, ConfirmButton, Input, Popover, PopoverContent, PopoverTrigger } from "alto-ui";
 import { ChevronDown, Code, Copy, Download, KeyRound, Terminal } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { type GitToken } from "./server";
 import { ago } from "alto-ui/ago";
 import { downloadBundle } from "./import-export";
@@ -13,8 +13,37 @@ import { Box, BOX, BOX_BODY, IconButton, ITEM, LIST, META, NARROW, NOTE, PAGE_TI
 
 /** Open to git from the web (alto.requestOpenWeb()), and its address once it has one. */
 export let openWeb: { url?: string; since: number } | null = null;
-/** A token just made: shown once. */
-let freshToken: string | undefined;
+type FreshToken = Pick<GitToken, "id" | "name"> & { token: string };
+/** The tokens just made, each shown once, the last answered first: more than one where an answer came late. The next request takes them away. */
+let fresh: FreshToken[] = [];
+const watching = new Set<() => void>();
+/** Shown at once, not with the page: that waits for the server, and stays as it was offline. */
+function setFresh(tokens: FreshToken[]) {
+  fresh = tokens;
+  for (const redraw of watching) redraw();
+}
+const useFresh = () => useSyncExternalStore((redraw) => (watching.add(redraw), () => void watching.delete(redraw)), () => fresh);
+
+function FreshTokens() {
+  return useFresh().map(({ id, name, token }) => (
+    <div key={id} className="grid gap-2 rounded-xl bg-emerald-500/10 p-3">
+      <p className="font-medium break-words">{name}</p>
+      <div className="flex items-center gap-2">
+        <code aria-label={`New token ${name}`} className="min-w-0 flex-1 font-mono text-meta break-all">
+          {token}
+        </code>
+        <Button variant="outline" size="sm" onClick={() => void copy(token, "token")}>
+          <Copy />
+          Copy
+        </Button>
+      </div>
+      <p className={NOTE}>Copy it now: it isn't shown again.</p>
+    </div>
+  ));
+}
+
+/** Which of the listed tokens is the one shown above: two may have one name. */
+const ShownAbove = ({ id }: { id: string }) => (useFresh().some((t) => t.id === id) ? " · shown above" : null);
 
 /** The clone address again: renaming or moving the file changes it. */
 export async function readOpenWeb() {
@@ -199,8 +228,10 @@ export async function cloneView(): Promise<ReactNode> {
           const name = (e.currentTarget.elements.namedItem("token") as HTMLInputElement).value.trim() || "git";
           const answered = waitFor("token", `Making ${name}…`);
           if (!answered) return;
+          setFresh([]);
           try {
-            freshToken = (await server!.createToken(name)).token;
+            const { id, name: named, token } = await server!.createToken(name);
+            setFresh([{ id, name: named, token }, ...fresh]);
             say(`Made ${name}.`);
             await render();
           } catch (err) {
@@ -218,20 +249,7 @@ export async function cloneView(): Promise<ReactNode> {
           Create token
         </Button>
       </form>
-      {freshToken && (
-        <div className="grid gap-2 rounded-xl bg-emerald-500/10 p-3">
-          <div className="flex items-center gap-2">
-            <code aria-label="New token" className="min-w-0 flex-1 font-mono text-meta break-all">
-              {freshToken}
-            </code>
-            <Button variant="outline" size="sm" onClick={() => void copy(freshToken!, "token")}>
-              <Copy />
-              Copy
-            </Button>
-          </div>
-          <p className={NOTE}>Copy it now: it isn't shown again.</p>
-        </div>
-      )}
+      <FreshTokens />
       {tokens.length ? (
         <ul aria-label="Git access tokens" className={cn(BOX, LIST)}>
           {tokens.map((t) => (
@@ -241,14 +259,17 @@ export async function cloneView(): Promise<ReactNode> {
                   <KeyRound className="size-4 text-muted-foreground" />
                   {t.name}
                 </span>
-                <span className={META}>{`Made ${ago(t.created)} · ${t.used ? `used ${ago(t.used)}` : "not used yet"}`}</span>
+                <span className={META}>
+                  {`Made ${ago(t.created)} · ${t.used ? `used ${ago(t.used)}` : "not used yet"}`}
+                  <ShownAbove id={t.id} />
+                </span>
               </span>
               <ConfirmButton
                 ask="Revoke?"
                 onConfirm={() =>
                   void (async () => {
                     await server!.revokeToken(t.id);
-                    if (freshToken) freshToken = undefined;
+                    setFresh(fresh.filter((f) => f.id !== t.id));
                     await render();
                   })().catch(fail)
                 }
