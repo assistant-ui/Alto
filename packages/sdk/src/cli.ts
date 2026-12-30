@@ -63,6 +63,7 @@ async function packCommand(args: string[]): Promise<number> {
   const out = values.out ?? "dist/app.wbn";
   try {
     const r = await pack({ dir, out });
+    for (const note of r.notes) console.warn(`alto: ${note}`);
     if (r.manifest) console.log(`alto: ${dir} has no web app manifest; wrote a default manifest.webmanifest ("${r.manifest.name}") into the bundle`);
     console.log(`alto: packed ${relative(process.cwd(), resolve(dir)) || "."} into ${relative(process.cwd(), r.out)} (${r.files} files, ${Math.round(r.size / 1024)} KB)`);
     return 0;

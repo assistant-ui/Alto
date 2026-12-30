@@ -26,13 +26,14 @@ console.log(result.out, result.files, result.size);
 
 **With `[hash]`, an unsigned app starts with empty storage after every change.** Its identity is its URL, so each new name is a new app. Use a stable name like `dist/app.wbn` if the app keeps data. A signed app keeps its identity under any name.
 
-`pack` takes `PackOptions` with required `dir` and `out` strings. `PackResult` contains the absolute output path `out`, full hex `hash`, `size` in bytes, file count `files` and `manifest` when the packer generated one.
+`pack` takes `PackOptions` with required `dir` and `out` strings. `PackResult` contains the absolute output path `out`, full hex `hash`, `size` in bytes, file count `files`, `manifest` when the packer generated one, and `notes`, the sentences about what was left out.
 
 ### What goes in
 
 - `index.html` also serves `/`. Check the web app manifest it links, or provide `manifest.webmanifest` or `manifest.json`. With none, the packer adds a default manifest and reports the name. If your page doesn’t link its manifest, the packer adds the link to the page in the bundle. Your files stay as they are. Use your own [manifest](#/manifest) for permissions and files.
-- The packer skips symlinks, the output bundle, the top-level `node_modules`, dotfiles apart from build metadata, and files and folders whose name says keys or secrets, such as `.env`, `*.pem`, `secrets.yaml` or `credentials.json`, whatever a `.gitignore` says. A small file that holds a private key stays out too. It prints what it left out, and stops when a page’s script or stylesheet tag loads one of those files.
-- What git ignores stays out of every folder: by the folder’s own `.gitignore` files, those above it in the repository, `.git/info/exclude` and your own ignore file. A folder that is itself ignored, such as `dist`, is packed as a build’s output: the rules above it don’t count inside it.
+- The packer skips symlinks, the output bundle, the top-level `node_modules`, dotfiles apart from build metadata, and files and folders whose name says keys or secrets, such as `.env`, `*.pem`, `secrets.yaml` or `credentials.json`, whatever a `.gitignore` says. A file that holds a private key stays out too. That check is a net, not a promise: a key written in an unusual way goes through, so look at what you publish.
+- What git ignores stays out of every folder: by the folder’s own `.gitignore` files, those above it in the repository, `.git/info/exclude` and your own ignore file. Without git, only the `.gitignore` files inside the folder count. An ignore file that your git config reaches through `[include]`, or names by a relative path, isn’t read. A folder that a rule above names, such as `dist`, is packed as a build’s output: the rules above it don’t count inside it.
+- `pack()` returns what it left out as `notes`; `alto-sdk pack` prints them. The pack stops when a page’s script or stylesheet tag loads a file that was left out, and when a rule leaves out `index.html`.
 - A `package.json` in the input root marks a project. The packer also leaves out package metadata, lockfiles and nested dependency installations.
 - The packer doesn’t bundle. If your page’s script imports a package by name, such as `@alto-os/sdk`, with no import map, the browser can’t load that script. The packer warns you. Build with the Vite plugin instead.
 - Use a clean, dedicated input directory. Check the resulting app files before publishing. Configuration, test data or source maps under a build directory can be visible to everyone who gets the app.

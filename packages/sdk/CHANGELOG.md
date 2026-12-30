@@ -45,15 +45,21 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   or a folder named for secrets or credentials (`secrets.yaml`, `credentials`, `*.secrets.json`), a cloud account's or
   a service account's keys (`accessKeys.csv`, `rootkey.csv`, `serviceAccountKey.json`, `*-firebase-adminsdk-*.json`,
   `client_secret_*.json`), `kubeconfig`, `*.tfstate`, `*.tfvars`, and a copy of any of them (`.bak`, `.old`, `.orig`).
-  A file of up to 64 KB that holds a private key stays out whatever its name. A file whose name may say a secret and
+  A file that holds a private key stays out whatever its name: a net, not a promise. A folder called `secrets` or
+  `credentials` stays out whole, unless it holds a page. A file whose name may say a secret and
   that an app may ship on purpose goes in and is named: `token.json`, `auth.json`, `*.asc`, `*.gpg`, `*.sqlite`,
   `*.db`, `*.sql`, `*.ovpn`, `wp-config.php` and a few more.
 - What git ignores stays out of every folder they pack, with or without a `package.json`: by the folder's own
   `.gitignore` files, by those above it up to the repository's top, by `.git/info/exclude` and by your own ignore
-  file. A folder that is itself ignored from above (`dist`, `build`, `out`) is a build's output: the rules above it
-  don't count inside it. When you name such a folder yourself and those rules would have left something out of it,
-  a line says how much.
-- They say what they left out: by name what a name or a file's own text left out, by number what git ignores.
+  file. Outside a git repository only the `.gitignore` files inside the folder count. Where a rule above names the
+  folder you pack or its contents (`dist`, `dist/*`), it is a build's output: the rules above it don't count inside
+  it, and a line names what they would have left out and that went in, for a build's own pack too. Where a rule above ignores a folder it is in, or everything
+  (`*`), only that rule doesn't count, and a line names it. A `.gitignore` of nothing but `*` in the folder itself,
+  as a build writes one, doesn't count either. An `index.html` that a rule leaves out stops the pack, with the rule's
+  file and line.
+- They say what they left out: by name, up to five and then how many more.
+  `pack()` returns those sentences as `notes` (`PackResult`) and prints none of them itself; `alto-sdk pack` and the
+  builds print them.
   The pack fails when a page's script or stylesheet tag loads a file that was left out, since that page would
   break; for a picture or any other file a tag loads it says so and packs.
 - Closing a tab: an app that is still saving after about a second counts as "not now", so the person is asked. Before,
