@@ -6,7 +6,7 @@ import { DiffRows, LineCounts } from "alto-ui/diff";
 import { openAtFirst } from "alto-ui/diff-counts";
 import { errorText } from "alto-ui/error-text";
 import { fileDiff } from "./file-diff";
-import { isSubmodule, madeBy, type Commit, type FileChange } from "../shared/history";
+import { isSubmodule, madeBy, madeThere, type Commit, type FileChange } from "../shared/history";
 import { Boundary } from "alto-ui/boundary";
 import { showMarks } from "alto-ui/hidden-marks";
 import { Avatar, plural, When, whoOf } from "./ui";
@@ -94,7 +94,7 @@ function By({ c }: { c: Commit }) {
         {whoOf(a)}
       </span>
       <span>
-        committed <When ms={a.time} />
+        committed <When ms={a.time} there={madeThere(c)} />
       </span>
     </>
   );

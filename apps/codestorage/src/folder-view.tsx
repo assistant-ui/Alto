@@ -149,7 +149,7 @@ function Files({ dir, rows }: { dir: string; rows: Row[] }) {
             ) : (
               ""
             ),
-            info ? <When ms={info.time} /> : r.status ? <StatusWord status={r.status} /> : "",
+            info ? <When ms={info.time} there={info.there} /> : r.status ? <StatusWord status={r.status} /> : "",
             r.status,
           );
         }}

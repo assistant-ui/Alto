@@ -56,6 +56,8 @@ export interface CommitInfo {
   email: string;
   /** None: it doesn't say. */
   time?: number;
+  /** What the clock there said (madeThere). */
+  there?: number;
 }
 
 export interface Contributor {
@@ -122,7 +124,7 @@ interface FolderAt {
 
 const infoOf = (c: Commit): CommitInfo => {
   const { name, ...rest } = madeBy(c);
-  return { oid: c.oid, subject: c.commit.message.trim().split("\n")[0] ?? "", author: name, ...rest };
+  return { oid: c.oid, subject: c.commit.message.trim().split("\n")[0] ?? "", author: name, ...rest, there: madeThere(c) };
 };
 /** When it was committed, for the order of a walk: one that doesn't say comes last. */
 const committed = (c: Commit) => c.commit.committer?.timestamp || 0;
@@ -200,7 +202,7 @@ export async function log(repo: HistoryRepo, branch: string, depth = 300, path?:
  * reach have none.
  */
 export function lastCommits(repo: HistoryRepo, commit: string, dir = ""): Promise<Record<string, CommitInfo>> {
-  const key = (oid: string) => `last2:${oid}:${dir}`;
+  const key = (oid: string) => `last3:${oid}:${dir}`;
   return repo.remember(key(commit), async () => {
     const folder = folders(repo, dir);
     // From an earlier commit's answer: what each newer commit changed in the folder, oldest first, the newest winning.

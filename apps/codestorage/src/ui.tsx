@@ -39,11 +39,11 @@ export const fullDate = (ms: number | undefined, timeZone?: string) => (isTime(m
 /** The date of what a clock said (madeThere): the same day for every reader. */
 export const dayOf = (ms: number | undefined) => (isTime(ms) ? new Date(ms).toLocaleDateString(undefined, { timeZone: "UTC", year: "numeric", month: "short", day: "numeric" }) : UNKNOWN);
 
-/** A relative time with the exact one on hover. */
-export function When({ ms }: { ms?: number }) {
+/** A relative time with the exact one on hover: for a commit, by the clock where it was made (`there`, madeThere). */
+export function When({ ms, there }: { ms?: number; there?: number }) {
   if (!isTime(ms)) return <span className="whitespace-nowrap">{UNKNOWN}</span>;
   return (
-    <time dateTime={new Date(ms).toISOString()} title={fullDate(ms)} className="whitespace-nowrap">
+    <time dateTime={new Date(ms).toISOString()} title={there === undefined ? fullDate(ms) : fullDate(there, "UTC")} className="whitespace-nowrap">
       {ago(ms)}
     </time>
   );

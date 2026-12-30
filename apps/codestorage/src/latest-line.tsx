@@ -1,7 +1,7 @@
 import { Button, cn } from "alto-ui";
 import { History } from "lucide-react";
 import { useEffect, useState } from "react";
-import { madeBy, type Activity, type Commit } from "../shared/history";
+import { madeBy, madeThere, type Activity, type Commit } from "../shared/history";
 import { showMarks } from "alto-ui/hidden-marks";
 import { Avatar, When, whoOf } from "./ui";
 import { head } from "./committed";
@@ -51,7 +51,7 @@ export function LatestLine({ target, file = false }: { target: string; file?: bo
           {last.oid.slice(0, 7)}
         </button>
         <Dot />
-        <When ms={a.time} />
+        <When ms={a.time} there={madeThere(last)} />
       </span>
       {history}
     </span>
