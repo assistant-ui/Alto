@@ -258,7 +258,8 @@ const amountSign = String.raw`(?:(?<![\p{L}\p{N}_])[−${hyphenChars}]|(?<![\p{L
 // “2026-12 200 €” starts with a month, but “€2000-10 500” and “2000-12 050 €” are price ranges.
 const yearMonth = String.raw`(?:19|20)\d{2}[${hyphenChars}](?:0[1-9]|1[0-2])${space}(?!0)`;
 const price = String.raw`${amountSign}(?:(?:(?!${yearMonth})${range}|${grouped})${priceEnd}|${plain}${currencySuffix})`;
-const amount = String.raw`${amountSign}(?:${prefixed}|${plain})(?:${space}?[%‰](?!\d))?`;
+const percentSuffix = String.raw`${space}?(?<unit>[%‰])(?:${rangeSeparator}${plain}${space}?\k<unit>)?(?!\d)`;
+const amount = `${amountSign}(?:${prefixed}|${plain})(?:${percentSuffix})?`;
 const amounts = new RegExp(String.raw`(?:${price}|${amount})(?![\ufe0f\u20e3])`, "gu");
 // Whichever begins first: “€1 000 000” is no phone number from its second group on.
 const phoneOrAmount = new RegExp(`(?<phone>${phone})|${amounts.source}`, "gu");
