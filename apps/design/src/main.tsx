@@ -104,7 +104,7 @@ function File({ worker }: { worker: LiveWorker }) {
   const [sending] = useState(() => new Sending());
   useEffect(() => onRestart(() => sending.size || unsaved ? false : undefined, () => sending.settled()), [unsaved]);
   useEffect(() => {
-    alto.setSelection(selected ? { label: selected.name, text: selected.text.slice(0, 1000) } : null);
+    alto.setSelection(selected ? { label: selected.name, text: selected.text } : null);
   }, [active, selected?.name, selected?.text]);
   const fonts = useMemo(() => state ? fontRules(state.doc) : "", [state?.doc]);
   const shot = state?.shot;
