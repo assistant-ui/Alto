@@ -66,6 +66,7 @@ export function useBrowseDrop({
       void uploadShare(`${id}-${at}`).then((now) => void (at === i && now > share && now < 1 && ((share = now), tell())), () => {});
     }, 700);
     const keys: string[] = [];
+    const failed: string[] = [];
     for (; i < files.length && !stopped; i++) {
       share = 0;
       tell();
@@ -75,11 +76,14 @@ export function useBrowseDrop({
         made.current.ids.push(`file:${key}`);
         void list();
       } catch (e) {
-        if (!cancelled(e)) say(errorText(e), true);
+        if (!cancelled(e)) failed.push(files[i]!.name), say(errorText(e), true);
       }
     }
     clearInterval(asking);
-    setToasts((all) => all.filter((t) => t.id !== toast));
+    // Why each failed may be long gone, and didn't always name it: which files failed stays until it is closed.
+    const names = failed.length > 3 ? `${failed.slice(0, 3).join(", ")} and ${failed.length - 3} more` : failed.join(", ");
+    const left = failed.length && files.length > 1 ? [{ id: nextToast(), text: `Not uploaded: ${names}`, problem: true }] : [];
+    setToasts((all) => [...all.filter((t) => t.id !== toast && t.text !== left[0]?.text), ...left]);
     if (!keys.length) return;
     await load();
     setMarked(keys.map((key) => `file:${key}`));
