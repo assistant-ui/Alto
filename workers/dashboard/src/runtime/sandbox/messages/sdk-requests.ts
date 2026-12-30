@@ -13,7 +13,10 @@ interface SdkRequest {
    * calls do, and those are counted where they are told apart: by alto:files-do's op, or right before the sheet opens.
    */
   shellAction: "always" | "when it asks" | "never";
-  /** An unpressed app's page doesn't wait with it (first-open.ts waitsForPress). One only from a press as it is waits for none. */
+  /**
+   * An unpressed app's page doesn't wait with it (first-open.ts waitsForPress). True for a request that never asks the
+   * person and makes nothing, so a page can await it before it draws, and for one that comes only from a press as it is.
+   */
   beforePress: boolean;
   /** A frame that only draws may send it (picture.ts). */
   inPicture: boolean;
@@ -64,7 +67,7 @@ export const SDK_REQUESTS = {
   "alto:dbat-build": { api: "none", readOnly: true, shellAction: "never", beforePress: false, inPicture: true, needsClick: false, wantsFile: false },
   "alto:dbat-connect": { api: "none", readOnly: true, shellAction: "when it asks", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },
   "alto:agents-start": { api: "agents", readOnly: false, shellAction: "always", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },
-  "alto:agents-can-start": { api: "agents", readOnly: false, shellAction: "never", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },
+  "alto:agents-can-start": { api: "agents", readOnly: false, shellAction: "never", beforePress: true, inPicture: false, needsClick: false, wantsFile: false },
   "alto:agents-list": { api: "agents", readOnly: false, shellAction: "never", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },
   "alto:agents-end": { api: "agents", readOnly: false, shellAction: "never", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },
   "alto:agents-attach": { api: "agents", readOnly: false, shellAction: "when it asks", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },
