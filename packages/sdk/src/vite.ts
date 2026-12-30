@@ -27,7 +27,8 @@ import { ApiUses } from "./build/apis.ts";
 import { uncommented } from "./build/apis-gate.ts";
 import { bundleBackend } from "./build/backend-build.ts";
 import { SERVER_BANNER, SERVER_MAIN, declareServer, defaultManifest, refuseOldKey } from "./build/default-manifest.ts";
-import { pack } from "./pack.ts";
+import { pack, type PackOptions } from "./pack.ts";
+import { BY_BUILD } from "../../app-bundle/src/pack-walk.ts";
 import { startupInput } from "./build/startup.ts";
 
 /** The page side that runs the server where Alto has no cloud for it: next/page.ts, or the published next-page.js. */
@@ -187,7 +188,7 @@ export function alto({ out, manifest: writeManifest = true, server }: AltoPlugin
       const manifestFile = linkedManifest(outDir);
       const said = manifestFile && (await uses?.declare(manifestFile, outDir));
       if (said) config.logger.warn(`alto: ${said}`);
-      const r = await pack({ dir: outDir, out: target });
+      const r = await pack({ dir: outDir, out: target, [BY_BUILD]: true } as PackOptions);
       config.logger.info(`alto: packed ${relative(root, outDir) || "."} into ${relative(root, r.out)} (${r.files} files, ${Math.round(r.size / 1024)} KB)`);
     },
   };

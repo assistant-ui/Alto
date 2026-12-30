@@ -82,7 +82,7 @@ async function load(target, opts) {
     return { path, bytes, slot: basename(path).replace(/\.wbn$/i, ""), declared: declaredDid(manifest), manifest };
   }
   const root = (opts.build && build(path, repo)) || appRoot(path);
-  const { bytes, notes } = pack(root, isBuildOutput(root, path));
+  const { bytes, notes } = pack(root, isBuildOutput(root, path), root === path);
   // Here and not in pack: `alto secrets` packs a build only to read its DID.
   for (const line of notes.lines) console.error(line);
   if (notes.error) die(notes.error);

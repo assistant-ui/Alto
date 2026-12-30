@@ -55,7 +55,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { inHead, linkManifest, manifestPath } from "../../../app-bundle/src/swbn/boot-manifest.ts";
 import { ApiUses, scriptLanguage, type Uncommented } from "../build/apis.ts";
 import { SERVER_BANNER, SERVER_MAIN, declareServer, defaultManifest, unescapeHtml } from "../build/default-manifest.ts";
-import { pack } from "../pack.ts";
+import { pack, type PackOptions } from "../pack.ts";
+import { BY_BUILD } from "../../../app-bundle/src/pack-walk.ts";
 import { definedValues, skippedTransforms, type NextConfig } from "./config.ts";
 
 // The adapter runs from dist/next.js (its runtime files are dist/next-*.js),
@@ -673,7 +674,7 @@ const adapter = {
     // Where the app is, for the alto CLI (`alto pack|sign|push|dev`), which can't tell the distDir Next used.
     mkdirSync(join(ctx.projectDir, "node_modules/.alto"), { recursive: true });
     writeFileSync(join(ctx.projectDir, NEXT_BUILT), `${JSON.stringify({ app: relative(ctx.projectDir, out).split(sep).join("/") })}\n`);
-    const packed = await pack({ dir: out, out: resolve(ctx.projectDir, process.env.ALTO_OUT || appOut || "dist/app.wbn") });
+    const packed = await pack({ dir: out, out: resolve(ctx.projectDir, process.env.ALTO_OUT || appOut || "dist/app.wbn"), [BY_BUILD]: true } as PackOptions);
     console.log(`Alto: packed ${where(out)} into ${where(packed.out)} (${packed.files} files, ${Math.round(packed.size / 1024)} KB)`);
   },
 };

@@ -16,12 +16,13 @@ import { packedBundleError } from "../../app-bundle/src/swbn/manifest.ts";
 import { readWbn } from "../../app-bundle/src/swbn/wbn.ts";
 import { bareImport } from "./build/bare-imports.ts";
 import { defaultManifest } from "./build/default-manifest.ts";
-import { isBuildOutput, packedFolder, packNotes } from "../../app-bundle/src/pack-walk.ts";
+import { BY_BUILD, isBuildOutput, packedFolder, packNotes } from "../../app-bundle/src/pack-walk.ts";
 
 export interface PackOptions {
   /**
    * The app: index.html at its root, plus its assets and (optionally) its manifest. A build's output, or a project
-   * folder as it is ("."), whose package.json, lockfiles, node_modules and .gitignore'd files stay out.
+   * folder as it is ("."), whose package.json, lockfiles and node_modules stay out. What git ignores stays out of
+   * either, and so does what a name or a file's own text says holds keys or secrets.
    */
   dir: string;
   /** Where to write the .wbn. "[hash]" in the name becomes the first 12 hex digits of its SHA-256. */
@@ -47,12 +48,13 @@ export interface PackResult {
  * Warns on the console when a script of the page imports a package by name, which no browser can load, and says there
  * what it left out for its name or by a .gitignore; a page that asks for such a file fails the pack (packNotes).
  */
-export async function pack({ dir, out }: PackOptions): Promise<PackResult> {
+export async function pack(options: PackOptions): Promise<PackResult> {
+  const { dir, out } = options;
   const root = resolve(dir);
   const target = resolve(out);
   const [before, after] = target.split("[hash]");
   const own = (f: string) => (after === undefined ? f === target : f.length === target.length + 6 && f.startsWith(before) && f.endsWith(after) && /^[0-9a-f]{12}$/.test(f.slice(before.length, -after.length || undefined)));
-  const packed = packedFolder(root, isBuildOutput(root), (f) => !own(f));
+  const packed = packedFolder(root, isBuildOutput(root), (f) => !own(f), !(options as { [BY_BUILD]?: true })[BY_BUILD]);
   const { files } = packed;
   // Before anything is added to the files: what was left out, and a page that asks for one of them.
   const notes = packNotes(packed);

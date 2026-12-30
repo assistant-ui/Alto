@@ -182,7 +182,7 @@ function findBuild(target: string): { bytes: Uint8Array; from: string; folder: s
   }
   for (const dir of [join(path, "dist"), path]) {
     if (existsSync(join(dir, "index.html"))) {
-      const packed = packedFolder(dir, isBuildOutput(dir, path));
+      const packed = packedFolder(dir, isBuildOutput(dir, path), undefined, dir === path);
       const notes = packNotes(packed);
       for (const line of notes.lines) console.error(line);
       if (notes.error) die(notes.error);

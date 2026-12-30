@@ -148,11 +148,11 @@ export function slotFor(dir, manifest) {
 
 /**
  * Packs a folder into a .wbn with the app's own packer (packages/app-bundle/src/pack.ts). `built`: `root` is a build's
- * output (appRoot). `notes`: what it left out and whether it may go on (packNotes), for whoever ships the bundle to say
+ * output (appRoot). `named`: somebody named `root` itself, not a folder its build was found in. `notes`: what it left out and whether it may go on (packNotes), for whoever ships the bundle to say
  * (load, in commands.mjs); `alto secrets` packs only to read the app's DID, and says none of it.
  */
-export function pack(root, built) {
-  const packed = packedFolder(root, built);
+export function pack(root, built, named = false) {
+  const packed = packedFolder(root, built, undefined, named);
   console.error(`Packing ${packed.files.length} files from ${relative(typedIn, root) || "."}`);
   // packFiles returns its own fresh array. Nobody writes to it afterward, so the Buffer can share it.
   const bytes = packFiles(packed.files);

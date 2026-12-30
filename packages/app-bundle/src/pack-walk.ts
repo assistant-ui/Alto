@@ -43,6 +43,9 @@ export function isBuildOutput(root: string, named: string = root): boolean {
  */
 const SECRET_FILE =
   /^(?:id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?|.+\.(?:pem|key|p8|p12|pfx|jks|keystore|ppk|kdbx|env|tfvars)|.+\.tfvars\.json|.+\.tfstate(?:\.backup)?|secrets?\.(?:json|ya?ml|toml|ini|txt|xml|properties|conf|cfg)|.+\.secrets?\.json|credentials?(?:\.(?:json|ya?ml|toml|ini|txt|csv|xml))?|.*credentials\.csv|accesskeys\.csv|rootkey\.csv|service[-_]?account(?:[-_]?key)?\.json|.+-firebase-adminsdk-.+\.json|client_secret.*\.json|wrangler\.(?:toml|json|jsonc)|kubeconfig|\.?htpasswd|\.dev\.vars|\.env|\.env\..+|env\.(?:local|development|production|staging|test)(?:\.local)?|\.npmrc|\.netrc)$/i;
+/** What a build tool sets on the options it packs its own output with (the SDK's Vite plugin and Next.js adapter): nobody named that folder by hand. */
+export const BY_BUILD = Symbol.for("alto.pack.by-build");
+
 const SECRET_FOLDER = /^(?:secrets?|credentials?)$/i;
 
 /** Whether a file's or a folder's name says keys or secrets; a copy's name (.bak, .old, .orig) says what its original's does. */
@@ -257,11 +260,15 @@ export interface LeftOut {
   ignored: string[];
   /** The first ignore line that can't be read, in words: git ignores nothing by it, and the pack stops (packNotes). */
   unreadable?: string;
-  /** The packed folder is itself ignored by a rule above it: a build's output, in which the rules above it don't count. */
-  output?: true;
+  /**
+   * The packed folder is itself ignored by a rule above it, so it is a build's output, in which the rules above it
+   * don't count: how many of its files and folders those rules would have left out. Counted only for a folder
+   * somebody named by hand, and said only when it isn't none: a build tool packs its own output every time.
+   */
+  output?: number;
 }
 
-function packWalk(dir: string, built: boolean, left: LeftOut, rules: IgnoreRule[], root = dir): string[] {
+function packWalk(dir: string, built: boolean, left: LeftOut, rules: IgnoreRule[], above: IgnoreRule[] = [], root = dir): string[] {
   const top = dir === root;
   const said = (path: string) => relative(root, path).split(sep).join("/");
   rules = [...rules, ...ignoreRules(dir, left)];
@@ -277,7 +284,9 @@ function packWalk(dir: string, built: boolean, left: LeftOut, rules: IgnoreRule[
     if (e.name.startsWith(".") || (e.name === "node_modules" && (top || !built))) return [];
     if (!built && e.isFile() && PROJECT_FILE.test(e.name)) return [];
     if (ignored(rules, path, folder)) return left.ignored.push(said(path) + (folder ? "/" : "")), [];
-    return folder ? packWalk(path, built, left, rules, root) : e.isFile() ? [path] : [];
+    // In a build's output: what the rules above it would have left out goes in, and is counted.
+    if (above.length && ignored(above, path, folder)) left.output = (left.output ?? 0) + 1;
+    return folder ? packWalk(path, built, left, rules, above, root) : e.isFile() ? [path] : [];
   });
 }
 
@@ -296,13 +305,13 @@ function ownIgnoreFile(): string {
  * The rules git has for `root` from above it: the person's own ignore file, the repository's .git/info/exclude (a
  * worktree's is its repository's) and the .gitignore of each folder from the repository's top down to the one that
  * holds `root`. None outside a repository. When one of them ignores `root` itself or a folder it is in (dist, build,
- * out), `root` is a build's output that somebody named on purpose: then none of them counts inside it, and
- * `left.output` says so. Its own .gitignore files count either way (packWalk reads them).
+ * out), `root` is a build's output that somebody named on purpose: then none of them counts inside it (`output`).
+ * Its own .gitignore files count either way (packWalk reads them).
  */
-function rulesAbove(root: string, left: LeftOut): IgnoreRule[] {
+function rulesAbove(root: string, left: LeftOut): { rules: IgnoreRule[]; output?: true } {
   let top = root;
   while (!existsSync(join(top, ".git"))) {
-    if (dirname(top) === top) return [];
+    if (dirname(top) === top) return { rules: [] };
     top = dirname(top);
   }
   const above: LeftOut = { named: [], holds: [], ignored: [] };
@@ -319,10 +328,10 @@ function rulesAbove(root: string, left: LeftOut): IgnoreRule[] {
   for (let dir = top, i = 0; i < down.length; i++) {
     rules = [...rules, ...ignoreRules(dir, above)];
     dir = join(dir, down[i]!);
-    if (ignored(rules, dir, true)) return (left.output = true), [];
+    if (ignored(rules, dir, true)) return { rules, output: true };
   }
   left.unreadable ??= above.unreadable;
-  return rules;
+  return { rules };
 }
 
 /** The page at `file`, as a pack takes it: Alto reads one as UTF-8 (its title, its links), so one saved as UTF-16 comes as that, its byte order mark too. */
@@ -342,12 +351,14 @@ export interface Packed {
  * The files a pack of `root` takes, read, each at its path in the bundle, index.html by readPage; `keep` leaves some
  * out. What git ignores stays out, in a project folder and in any other: by the folder's own .gitignore files, and by
  * the rules above it (rulesAbove). A file that holds a private key stays out whatever its name (HOLDS_KEY). With what
- * it left out: every command that packs says it with packNotes.
+ * it left out: every command that packs says it with packNotes. `named`: somebody named this folder by hand; false
+ * for a build tool that packs its own output.
  */
-export function packedFolder(root: string, built: boolean, keep: (file: string) => boolean = () => true): Packed {
+export function packedFolder(root: string, built: boolean, keep: (file: string) => boolean = () => true, named = true): Packed {
   const left: LeftOut = { named: [], holds: [], ignored: [] };
   root = resolve(root);
-  const files = packWalk(root, built, left, rulesAbove(root, left))
+  const { rules, output } = rulesAbove(root, left);
+  const files = packWalk(root, built, left, output ? [] : rules, output && named ? rules : [])
     .filter(keep)
     .flatMap((file) => {
       const path = packPath(root, file);
@@ -368,7 +379,7 @@ export function packedFolder(root: string, built: boolean, keep: (file: string) 
 export function packNotes({ files, left }: Packed): { lines: string[]; error?: string } {
   const lines: string[] = [];
   const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
-  if (left.output) lines.push("This folder is itself ignored by a .gitignore above it, so it is packed as a build's output: the rules above it don't count inside it.");
+  if (left.output) lines.push(`${left.output === 1 ? "1 file or folder here is" : `${left.output} files or folders here are`} ignored by a .gitignore above this folder and packed all the same: the folder is itself ignored there, so it is taken for a build's output, in which those rules don't count.`);
   if (left.named.length) lines.push(`Left out for ${left.named.length === 1 ? "its name, which says" : "their names, which say"} keys or secrets: ${left.named.join(", ")}.`);
   if (left.holds.length) lines.push(`Left out for what ${left.holds.length === 1 ? "it holds" : "they hold"}, a private key: ${left.holds.join(", ")}.`);
   const folders = left.ignored.filter((f) => f.endsWith("/")).length;
