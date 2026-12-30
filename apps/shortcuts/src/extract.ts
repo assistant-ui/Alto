@@ -189,6 +189,8 @@ export function splitCommas(text: string) {
 const spaceChars = String.raw` \u00a0\u202f`;
 const space = `[${spaceChars}]`;
 const rangeDash = `[–${hyphenChars}]`;
+// An en dash makes “-10–-5” a range. “10--5” can be subtraction.
+const rangeSeparator = `(?:–${priceSign}|${rangeDash})`;
 const dateStart = String.raw`\d{4}[${hyphenChars}]\d{2}[${hyphenChars}]`;
 const isoDate = String.raw`${dateStart}\d{2}`;
 const listDate = String.raw`(?:${isoDate}|\d{4}/${monthNumber}/${day}|(?:${monthNumber}/${day}|${day}/${monthNumber})/\d{4})`;
@@ -241,7 +243,7 @@ const numberSuffix = String.raw`(?:${exponent}|,${rangeDash}{1,2}(?![\p{L}\p{N}]
 // Leave a following area code with “030 123 4567”, while still accepting “€1 000 000”.
 const areaCode = String.raw`0[1-9]\d${space}(?!${isoDate})(?:\d{3}${localSeparator})?\d{4}`;
 // The fraction belongs to “1–2 1/2”, but stands alone after a date or phone number like “2026-02-12” or “555-123-4567”.
-const rangeEnd = String.raw`(?:${exponent})?${rangeDash}(?:(?<!\d${rangeDash}\d+${rangeDash})${mixed}|\.?${digit}+)`;
+const rangeEnd = String.raw`(?:${exponent})?${rangeSeparator}(?:(?<!\d${rangeDash}\d+${rangeDash})${mixed}|\.?${digit}+)`;
 const numberEnd = String.raw`(?:${rangeEnd}|[.,:/\u2044'’]${digit}+|[\u00a0\u202f](?!${areaCode})\d{3}${groupEnd})*${numberSuffix}`;
 const plain = `${firstDigits}${numberEnd}`;
 const currencyPrefix = `${currencySymbol}${space}?${priceSign}?`;
@@ -249,10 +251,10 @@ const currencySuffix = String.raw`${space}?\p{Sc}(?!\d)`;
 // Ordinary spaces group thousands only with a currency symbol. Nonbreaking spaces also group plain numbers.
 const groups = String.raw`\d{1,3}(?:${space}(?!${areaCode})\d{3})+${groupEnd}`;
 const grouped = numberStart + groups;
-const centsAndDash = String.raw`(?:[.,]\d{1,2})?${rangeDash}`;
+const centsAndDash = String.raw`(?:[.,]\d{1,2})?${rangeSeparator}`;
 // In “99,50–1 200 €” the 1 alone has fewer digits than 99. In “€5–10 200” the 200 may be another number.
 const longerStart = String.raw`(?:\d{2}${centsAndDash}(?!\d{2})|\d{3}${centsAndDash}(?!\d{3})|\d{4,}${centsAndDash})`;
-const range = String.raw`${numberStart}(?:${groups}(?:[.,]\d+)?${rangeDash}(?:${groups}|\.?\d+)|${longerStart}${groups})`;
+const range = String.raw`${numberStart}(?:${groups}(?:[.,]\d+)?${rangeSeparator}(?:${groups}|\.?\d+)|${longerStart}${groups})`;
 const priceEnd = String.raw`(?:[.,]\d+)?${numberSuffix}${currencySuffix}`;
 // In “€100 200€” the last group has its own currency. In “€1 200 € 3 400” the next symbol starts a price.
 const prefixed = String.raw`${currencyPrefix}(?:${range}|${grouped}(?!${priceEnd}(?!${space}\d))|${firstDigits})${numberEnd}`;
