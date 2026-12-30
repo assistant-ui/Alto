@@ -65,13 +65,28 @@ async function copyPath(p: string, taken: Map<string, Uint8Array>): Promise<stri
   return beside(p, "copy", { has: (next) => taken.has(next) || changes.get(next) != null || there.has(baseName(next)) });
 }
 
+/** Where the uploaded `p` goes in `into`: under the decomposed name the repository has for a file or folder, if it has only that one. */
+async function placeOf(p: string, into: string): Promise<string> {
+  const names = p.split("/");
+  let at = into;
+  for (const [i, name] of names.entries()) {
+    const old = name.normalize("NFD");
+    const there = old === name ? undefined : await committed(at);
+    const has = there && !there.has(name) && there.get(old)?.type === (i < names.length - 1 ? "tree" : "blob");
+    at = `${at ? `${at}/` : ""}${has ? old : name}`;
+  }
+  return at;
+}
+
 /** Stages uploaded files; a file with changes not committed yet is replaced only once the person says so. False: cancelled. */
 async function stageFiles(files: Map<string, Uint8Array>, into: string, label: string): Promise<boolean> {
   if (!files.size) {
     say("There were no files to add.");
     return false;
   }
-  const at = new Map([...files].map(([p, data]) => [into ? `${into}/${p}` : p, data]));
+  const placed = new Map(await Promise.all([...files].map(async ([p, data]) => [await placeOf(p, into), data] as const)));
+  // Two that would be one file each keep their own name.
+  const at = placed.size === files.size ? placed : new Map([...files].map(([p, data]) => [into ? `${into}/${p}` : p, data]));
   const clash = [...at].filter(([p, data]) => {
     const had = changes.get(p);
     return had != null && !same(had, data);
