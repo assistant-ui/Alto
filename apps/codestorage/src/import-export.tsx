@@ -87,9 +87,14 @@ async function stageFiles(files: Map<string, Uint8Array>, into: string, label: s
     say("There were no files to add.");
     return false;
   }
-  const placed = new Map(await Promise.all([...files].map(async ([p, data]) => [await placeOf(p, into), data] as const)));
-  // Two that would be one file: every file keeps the name it came with.
-  const at = placed.size === files.size ? placed : new Map([...files].map(([p, data]) => [into ? `${into}/${p}` : p, data]));
+  let placed = await Promise.all([...files].map(async ([p, data]) => ({ p, to: await placeOf(p, into), data })));
+  // Those that would be one file keep the names they came with: their own, and where their folders' differ too, those as well.
+  for (const own of [(p: string, to: string) => to.slice(0, to.lastIndexOf("/") + 1) + baseName(p), (p: string) => (into ? `${into}/${p}` : p)]) {
+    const count = new Map<string, number>();
+    for (const { to } of placed) count.set(to, (count.get(to) ?? 0) + 1);
+    placed = placed.map((f) => (count.get(f.to) === 1 ? f : { ...f, to: own(f.p, f.to) }));
+  }
+  const at = new Map(placed.map(({ to, data }) => [to, data]));
   const clash = [...at].filter(([p, data]) => {
     const had = changes.get(p);
     return had != null && !same(had, data);
