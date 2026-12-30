@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { columns } from "../../shared/columns.ts";
+import { named } from "../../shared/named.ts";
 import type { Step } from "../shared/model.ts";
 
 const tracking = /^(?:utm_.+|gclid|dclid|fbclid|msclkid|gbraid|wbraid|mc_cid|mc_eid|igshid|ttclid)$/i;
@@ -75,8 +76,10 @@ export function links(text: string): string[] {
     }
     start.lastIndex = at.index + link.length;
     // Alone, or between brackets made for it, a link is whole. In a sentence the punctuation at its end isn't the link's.
-    if (markdown) link = link.replace(/\\(.)/g, "$1");
-    else if (link !== source && !before.endsWith("<")) {
+    if (markdown) {
+      // An escaped ampersand in \&amp; can't start a character reference.
+      link = link.replace(/\\(.)|[^\\]+/g, (part, escaped) => escaped ?? (destination ? named(part) : part));
+    } else if (link !== source && !before.endsWith("<")) {
       const ends = before.endsWith("_") || before.endsWith("~") ? ".,;:!?*…_~" : ".,;:!?*…";
       let length = link.length;
       while (length && ends.includes(link[length - 1]!)) length--;

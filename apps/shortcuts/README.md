@@ -51,7 +51,9 @@ and in the destination of a reference definition. For example, `[Guide](https://
 gives `https://a.test/a(v2)`, and `[g]: https://a.test/a\_b` gives `https://a.test/a_b`.
 In `[https://a.test/a\_b](https://a.test/a_b)`, both links give the same address.
 **Save links** removes the duplicate.
-In plain text, a backslash ends the link.
+In Markdown destinations, **Clean links** reads character references once before removing tracking keys.
+For example, `[Guide](https://a.test/?utm_source=mail&amp;b=2)` gives `https://a.test/?b=2`.
+In plain text, `&amp;` stays as written and a backslash ends the link.
 A link ends at non-ASCII terminal punctuation, including the Arabic comma (`،`), semicolon (`؛`) and
 question mark (`؟`), the Urdu full stop (`۔`) and the Hindi danda (`।`).
 Curly single quotes can enclose a link or a whole sentence. `见‘https://a.test/O’Reilly’中文`,
