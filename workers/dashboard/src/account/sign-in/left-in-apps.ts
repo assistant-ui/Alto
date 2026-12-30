@@ -22,26 +22,28 @@ import { quotedName } from "../../../../../packages/protocol/src/shown-name";
  * keep that the files don't have, and what apps keep for a person. This is the one way to clear it, so that nobody who does
  * forgets a place. `spared`: the people whose words and files stay; an app's own storage names no people (the erase page), and
  * goes by time alone.
- *   "signed-out"  somebody pressed Sign out, at `before`: all of it, at once.
+ *   "signed-out"  somebody pressed Sign out, at `before`: all that was there then, everybody's, and nothing written since,
+ *                 however late this comes, by each thing's own time. So nobody is spared by name.
  *   "ended"       a sign-in ended by itself, at `before` (ended.ts): only the copies of what files have, and what was sent
  *                 to agents and answered.
  *   "day"         a day after that: the rest, once it is a day old.
  *   "signed-in"   somebody signed in: words, and drafts others took. An app clears its own of others as it opens for them
  *                 (alto-ui/own-kept), and a file that isn't made yet is nobody else's to see (records.ts whose).
- * `again`: the apps that couldn't be reached the last time; the words went then. `missed`: those that couldn't be now.
+ * `again`: the apps that couldn't be reached the last time; the words went then. `missed`: those that couldn't be now. `pages`:
+ * this is the page of the sign-out, and those open now go with it.
  */
-export function forgetUnsent(when: "signed-out" | "ended" | "day" | "signed-in", spared: readonly string[], before = Date.now(), again?: readonly string[]): { words: Promise<void>; missed: Promise<string[]> } {
-  const words = again ? Promise.resolve() : import("../../agents/sessions/agent-commands").then((m) => m.forgetWords(spared, when === "ended")).catch(() => {});
-  return { words, missed: forgetInFiles(when, spared, before, again) };
+export function forgetUnsent(when: "signed-out" | "ended" | "day" | "signed-in", spared: readonly string[], before = Date.now(), again?: readonly string[], pages = false): { words: Promise<void>; missed: Promise<string[]> } {
+  const words = again ? Promise.resolve() : import("../../agents/sessions/agent-commands").then((m) => m.forgetWords(spared, when === "ended", when === "signed-out" ? before : undefined)).catch(() => {});
+  return { words, missed: forgetInFiles(when, spared, before, again, pages) };
 }
 
-async function forgetInFiles(when: Parameters<typeof forgetUnsent>[0], spared: readonly string[], before: number, only?: readonly string[]): Promise<string[]> {
+async function forgetInFiles(when: Parameters<typeof forgetUnsent>[0], spared: readonly string[], before: number, only: readonly string[] | undefined, pages: boolean): Promise<string[]> {
   const here = personNow();
   // A made file on a host of somebody's own is shown to everybody on this device: nothing of others stays with it.
   const stays = (g: LiveFile) => spared.includes(g.of ?? "") && (g.of === here || !!g.unmade || inCloud(g));
   const goes = (g: LiveFile) => !stays(g) && g.createdAt <= before && !(when === "signed-in" && g.unmade);
   const apps = when === "signed-in" ? [] : (await listApps()).filter((app) => app.sandbox && (!only || only.includes(app.id)));
-  const missed = when === "ended" ? [] : await unsentOfFilesGone(goes, when === "day").catch(() => apps.map((app) => app.id));
+  const missed = when === "ended" ? [] : await unsentOfFilesGone(goes, when === "day", when === "signed-out" ? { before, pages } : undefined).catch(() => apps.map((app) => app.id));
   /** An app's note of having kept something for one of them, where no page said so again after `before`. */
   const gone = (note: NonNullable<InstalledApp["keepsUnsent"]>[number]) => typeof note !== "string" && !spared.includes(note.user) && note.at <= before;
   // Three erase pages at a time (runtime/sandbox/erase.ts).
