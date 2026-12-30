@@ -1597,16 +1597,32 @@ export class Editor {
     const list = item.getParentOrThrow() as ListNode;
     let last: LexicalNode;
     if (nodes.every((node) => $isParagraphNode(node) || $isListNode(node))) {
-      // Lines of words and list rows are rows of this list, at this level, in their order.
-      const ticked = list.getListType() === "check" ? false : undefined;
-      const rows = nodes.flatMap((node) => ($isListNode(node) ? node.getChildren() : [$createListItemNode(ticked).append(...(node as ElementNode).getChildren())]));
-      last = item;
-      for (const row of rows) {
-        if (first) item.insertBefore(row);
-        else last.insertAfter(row);
-        last = row;
-      }
+      // Lines of words are rows of this list, at this level, in their order. List rows keep their kind and their ticks:
+      // those of another kind are a list of their own at this level, between the rows before the caret and after it.
+      const type = list.getListType();
+      // The rows after the caret wait apart, and follow what is pasted.
+      const after = $createListNode(type).append(...(first && length ? [item, ...item.getNextSiblings()] : item.getNextSiblings()));
       if (!length) item.remove(true);
+      let into = list;
+      last = item;
+      const put = (kind: typeof type, rows: LexicalNode[]) => {
+        if (!rows.length) return;
+        if (into.getListType() !== kind) {
+          const next = $createListNode(kind);
+          into.insertAfter(next);
+          into = next;
+        }
+        into.append(...rows);
+        last = rows.at(-1)!;
+      };
+      for (const node of nodes) {
+        if ($isListNode(node)) put(node.getListType(), node.getChildren());
+        else put(type, [$createListItemNode(type === "check" ? false : undefined).append(...(node as ElementNode).getChildren())]);
+      }
+      const end = last;
+      put(type, after.getChildren());
+      last = end;
+      if (list.isEmpty()) list.remove(true);
     } else {
       const moved = first && length ? [item, ...item.getNextSiblings()] : item.getNextSiblings();
       if (!length) item.remove(true);
@@ -1646,7 +1662,14 @@ export class Editor {
     }
     // A picture copied from a page is a line of Markdown, whatever comes with it.
     if (!MEDIA_LINE.test(text)) {
-      if (data.types.some((type) => type !== "text/plain")) return false;
+      if (data.types.some((type) => type !== "text/plain")) {
+        // In a row that is set in, several lines of rich text go in as their words, a row each: Lexical would place them out of order.
+        const lines = text.split(/\n+/).filter((line) => line.trim());
+        if (lines.length < 2 || !$isListItemNode($itemOf(s.anchor.getNode())?.getParent()?.getParent())) return false;
+        e.preventDefault();
+        this.#insertBlocks(s, $nodes(lines.map((line) => loose("text", [{ text: line.trim(), marks: 0 }]))));
+        return true;
+      }
       if (!isMarkdownPaste(text)) {
         // Lexical would keep the byte order mark and start a new paragraph after a comparison's final line break.
         const line = text.replace(/\n$/, "");
