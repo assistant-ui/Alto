@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { FolderLook } from "alto-ui/folder";
 import { LookFields, LookPicture } from "alto-ui/kit/folder-look";
 import { Dialog, dialogActions } from "./dialog";
@@ -8,14 +8,16 @@ import { sheetLook } from "./looks";
 /**
  * A folder's name, color and icon, as Library asks them: of `folder`, or of a new one in the folder named `parent`, or at
  * the top. Over another dialog it doesn't dim the page again. `onSave` makes the change; the dialog stays while it can't be made, and says why.
+ * `onClose` gets what `onSave` answered, but once the person closed it, nothing more.
  */
-export function FolderDialog({ folder, parent, onClose, onSave }: { folder?: FolderLook & { name: string }; parent?: string; onClose: () => void; onSave: (name: string, look: FolderLook) => Promise<unknown> }) {
+export function FolderDialog<T>({ folder, parent, onClose, onSave }: { folder?: FolderLook & { name: string }; parent?: string; onClose: (saved?: T) => void; onSave: (name: string, look: FolderLook) => Promise<T> }) {
+  const dialog = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState(folder?.name ?? "");
   const [look, setLook] = useState<FolderLook>({ color: folder?.color ?? "", icon: folder?.icon ?? "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   return (
-    <Dialog className={`${sheetLook} [dialog[open]~&]:backdrop:bg-transparent!`} dismissOnBackdrop onClose={onClose} heading={folder ? `Edit ${folder.name}` : parent ? `New folder in ${parent}` : "New folder"}>
+    <Dialog ref={dialog} className={`${sheetLook} [dialog[open]~&]:backdrop:bg-transparent!`} dismissOnBackdrop onClose={onClose} heading={folder ? `Edit ${folder.name}` : parent ? `New folder in ${parent}` : "New folder"}>
       <form
         className="grid gap-3.5"
         onSubmit={(e) => {
@@ -25,7 +27,7 @@ export function FolderDialog({ folder, parent, onClose, onSave }: { folder?: Fol
           if (folder && typed === folder.name && look.color === (folder.color ?? "") && look.icon === (folder.icon ?? "")) return onClose();
           setBusy(true);
           setError(undefined);
-          onSave(typed, look).then(onClose, (e: unknown) => (setError(e instanceof Error ? e.message : String(e)), setBusy(false)));
+          onSave(typed, look).then((saved) => dialog.current?.open && onClose(saved), (e: unknown) => (setError(e instanceof Error ? e.message : String(e)), setBusy(false)));
         }}
       >
         <LookPicture look={look} />
@@ -39,7 +41,7 @@ export function FolderDialog({ folder, parent, onClose, onSave }: { folder?: Fol
           </p>
         )}
         <div className={`${dialogActions} mt-1.5!`}>
-          <button type="button" className="ghost" onClick={onClose}>
+          <button type="button" className="ghost" onClick={() => onClose()}>
             Cancel
           </button>
           <button disabled={!name.trim() || busy}>{folder ? "Save" : "Create"}</button>

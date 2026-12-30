@@ -617,12 +617,15 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
       {making && place && (
         <FolderDialog
           parent={here?.name}
-          onClose={() => setMaking(false)}
           onSave={async (folderName, look) => {
             const made = await changeFolder({ op: "mkdir", name: folderName, parent: place.folder, ...look });
             if (!made) throw new Error("The folder wasn't made.");
             setTree((t) => t && { ...t, folders: [...t.folders, made] });
-            setPlace({ host: place.host, folder: made.id });
+            return made;
+          }}
+          onClose={(made) => {
+            setMaking(false);
+            if (made) setPlace({ host: place.host, folder: made.id });
           }}
         />
       )}
