@@ -98,6 +98,7 @@
     "./own-kept": "./src/storage/own-kept.ts",
     "./own-undo": "./src/input/own-undo.ts",
     "./shared-draft": "./src/storage/shared-draft.ts",
+    "./removed-words": "./src/storage/removed-words.ts",
     "./shared-kept": "./src/storage/shared-kept.ts",
     "./given-texts": "./src/text/given-texts.ts",
     "./lay": "./src/text/lay.ts",

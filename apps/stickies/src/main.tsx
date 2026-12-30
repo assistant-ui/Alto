@@ -13,6 +13,7 @@ import { useLiveBoard } from "../../shared/use-live-board";
 import { AppName } from "alto-ui/app-name";
 import { carriedOut, errorText, refusedAs } from "alto-ui/error-text";
 import { Bar, Confirm, Icon, IconButton, Toasts, Waiting, useNarrow, type Connection, type Toast } from "alto-ui/kit";
+import { useRemovedWords } from "alto-ui/removed-words";
 import type { Kept } from "alto-ui/shared-draft";
 import { useKept, useUnkeptNote } from "alto-ui/shared-kept";
 import { useMoveIn } from "alto-ui/move-in";
@@ -76,7 +77,6 @@ function LocalBoard({ storage }: { storage: string }) {
  */
 function Board({ state, send, canEdit, connection = HERE, note, onCloseNote }: { state: State; send: Send; canEdit: boolean; connection?: Connection; note?: Toast; onCloseNote?: (id: number) => void }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const shown = useMemo(() => (note ? [note, ...toasts] : toasts), [note, toasts]);
   const [removing, setRemoving] = useState<Note>();
   /** The sticky just put up here, which takes the caret; and the color the next one has, the last one picked. */
   const [fresh, setFresh] = useState<string>();
@@ -101,38 +101,32 @@ function Board({ state, send, canEdit, connection = HERE, note, onCloseNote }: {
     setFresh(id);
     void run(send.add(id, color, at.x, at.y));
   }
-  /** The new sticky of each that somebody removed while words were written in it here. */
-  const [instead] = useState(() => new Map<string, string>());
-  /** The stickies removed here: what was still being typed on one goes with it, and isn't put on a new one. */
-  const [taken] = useState(() => new Set<string>());
   const now = useRef(state);
   now.current = state;
-  /** Writes on a sticky. Where it is gone, or has no room for what each of two wrote, the words written here go on a new one. */
+  const removed = useRemovedWords<Note>("sticky", {
+    change: send.write,
+    add: async (gone, text, id) => {
+      // The caret goes with the words, unless its person is somewhere else by now.
+      if (document.activeElement === document.body) setFresh(id);
+      await send.add(id, gone.color, gone.x, gone.y, text);
+      return id;
+    },
+    has: (id) => now.current.notes.some((n) => n.id === id),
+  });
+  /** Writes on a sticky. Where it has no room for what each of two wrote, the words written here go on a new one. */
   async function write(note: Note, text: string, from: string): Promise<Kept> {
-    const other = instead.get(note.id);
-    if (other) return run(send.write(other, text, from));
-    if (now.current.notes.some((n) => n.id === note.id)) {
-      try {
-        const answer = (await send.write(note.id, text, from)) as { below?: true } | undefined;
-        return answer?.below ? "below" : true;
-      } catch (e) {
-        // One still on its way as the connection ended is sent once it is back.
-        if (carriedOut(e) === "no") return run(Promise.reject(e)).then(() => true);
-        if (!["not-found", "no-room"].includes(refusedAs(e) ?? "")) return run(Promise.reject(e));
-      }
+    try {
+      return await removed.write(note, text, from);
+    } catch (e) {
+      // One still on its way as the connection ended is sent once it is back.
+      if (refusedAs(e) !== "no-room") return run(Promise.reject(e)).then(() => carriedOut(e) === "no");
+      const id = crypto.randomUUID();
+      setFresh(id);
+      const at = place(note.x + 24, note.y + 24);
+      const kept = await run(send.add(id, note.color, at.x, at.y, text));
+      if (kept) setToasts([{ id: Date.now(), text: "That sticky has no room for what each of you wrote. Yours is on a new one." }]);
+      return kept;
     }
-    const later = instead.get(note.id);
-    if (later) return run(send.write(later, text, from));
-    const gone = !now.current.notes.some((n) => n.id === note.id);
-    if (!text || (gone && taken.has(note.id))) return true;
-    const id = crypto.randomUUID();
-    if (gone) instead.set(note.id, id);
-    // The caret goes with the words, unless its person is somewhere else by now.
-    if (document.activeElement === document.body || !gone) setFresh(id);
-    const at = gone ? note : place(note.x + 24, note.y + 24);
-    const kept = await run(send.add(id, note.color, at.x, at.y, text));
-    if (kept) setToasts([{ id: Date.now(), text: gone ? "Someone removed that sticky while you wrote on it. Your words are on a new one." : "That sticky has no room for what each of you wrote. Yours is on a new one." }]);
-    return kept;
   }
   /** A double click on the ground puts one up there, its top under the pointer. */
   function addAt(e: MouseEvent) {
@@ -141,11 +135,9 @@ function Board({ state, send, canEdit, connection = HERE, note, onCloseNote }: {
     add(listed || !box ? undefined : place(e.clientX - box.left - SIZE / 2, e.clientY - box.top - 20));
   }
   /** Its words go along as they are now, with what was just typed here: written on by somebody else since, it stays. */
-  const remove = ({ id }: Note) => {
-    taken.add(id);
-    void run(send.remove(id, now.current.notes.find((n) => n.id === id)?.text)).then((went) => went || taken.delete(id));
-  };
+  const remove = ({ id }: Note) => void run(removed.take(id, () => send.remove(id, now.current.notes.find((n) => n.id === id)?.text)));
 
+  const shown = useMemo(() => [...(note ? [note] : []), ...removed.toasts, ...toasts], [note, removed.toasts, toasts]);
   // Room past the last sticky each way, so one can be put beyond it.
   const far = state.notes.reduce((to, n) => ({ x: Math.max(to.x, n.x), y: Math.max(to.y, n.y) }), { x: 0, y: 0 });
   return (
@@ -187,7 +179,7 @@ function Board({ state, send, canEdit, connection = HERE, note, onCloseNote }: {
       <Confirm open={!!removing} onOpenChange={(open) => !open && setRemoving(undefined)} title="Remove this sticky?" action="Remove" onAction={() => remove(removing!)}>
         It's gone for everyone on the board.
       </Confirm>
-      <Toasts connection={connection} canEdit={canEdit} toasts={shown} onClose={(id) => (onCloseNote?.(id), setToasts((all) => all.filter((t) => t.id !== id)))} />
+      <Toasts connection={connection} canEdit={canEdit} toasts={shown} onClose={(id) => (onCloseNote?.(id), removed.close(id), setToasts((all) => all.filter((t) => t.id !== id)))} />
     </>
   );
 }
