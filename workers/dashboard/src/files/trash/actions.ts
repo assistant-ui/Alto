@@ -31,7 +31,7 @@ async function signedInTo(host: FileHost): Promise<boolean> {
  * Deletes a Home file. A file on this device (or a workspace, or a live
  * file) goes from this device. A LiveWorker its user owns is deleted on its host
  * (the cloud's goes to Trash); one shared with them leaves this Home only.
- * Throws the host's refusal; the file stays.
+ * Throws the host's refusal, and the file stays, or that no answer came: then it may be gone.
  */
 export async function deleteFile(f: HomeFile, erase: Eraser): Promise<void> {
   const kind = deleteKind(f);
@@ -43,7 +43,10 @@ export async function deleteFile(f: HomeFile, erase: Eraser): Promise<void> {
     await liveWorkerCall(await fileApp(f.app), f.liveWorker, "_delete", { title: savedName(f) });
   } catch (e) {
     // Gone from its host already: only this device remembered it.
-    if (!(e instanceof CloudError && e.code === "no-actor")) throw e;
+    if (!(e instanceof CloudError && e.code === "no-actor")) {
+      lookAgain();
+      throw e;
+    }
   }
   trashWords?.postMessage(null);
   await deleteLiveWorkerLiveFiles(f.liveWorker, erase);
@@ -71,7 +74,16 @@ export async function leaveFile(f: HomeFile, erase: Eraser): Promise<void> {
 /** Tells this browser's other tabs that Trash changed. */
 const trashWords = typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel("alto-trash");
 
-/** `changed` runs when another tab moved files to Trash or out of it. Returns its end. */
+/** After a Delete or a Put back that failed, which may be done all the same: Files and Trash are read again, in this tab too. */
+function lookAgain(): void {
+  // A channel of its own: trashWords doesn't hear itself.
+  const words = trashWords && new BroadcastChannel(trashWords.name);
+  words?.postMessage(null);
+  words?.close();
+  notifyLiveFilesChanged();
+}
+
+/** `changed` runs when another tab moved files to Trash or out of it, or when a Delete or a Put back failed. Returns its end. */
 export function onTrashChanged(changed: () => void): () => void {
   trashWords?.addEventListener("message", changed);
   return () => trashWords?.removeEventListener("message", changed);
@@ -87,7 +99,11 @@ export async function restoreFile(t: TrashFile): Promise<string> {
   }
   const who = personHere();
   const app = t.install ? undefined : await getApp(t.app.id);
-  const saved = (await liveWorkerCall(app ? backendApp(app) : { did: t.app.bundleId }, t.key, "_restore"))?.title ?? t.saved;
+  const said = await liveWorkerCall(app ? backendApp(app) : { did: t.app.bundleId }, t.key, "_restore").catch((e: unknown) => {
+    lookAgain();
+    throw e;
+  });
+  const saved = said?.title ?? t.saved;
   dropCloudTreeCache();
   noteRestored(t.key);
   trashWords?.postMessage(null);
