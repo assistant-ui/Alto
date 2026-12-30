@@ -1010,7 +1010,7 @@ export declare function keptSignIns(host: SignInHost): KeptSignIns;
 // --- Agent sessions (workers/cloud/agents/sessions/session-core.ts, files/sharing/agent-grants.ts, integrations/connections/custom.ts). Kit 33.
 /** The `app` a session's OAuth codes, refresh tokens and access tokens name (never a DID). */
 export declare const SESSION_APP: "agent-session";
-/** Kit 77: the agents a session keeps connected; one more ends the one used longest ago. */
+/** Kit 78: the agents a session keeps connected; one more ends the one used longest ago. */
 export declare const MAX_SESSION_AGENTS: number;
 /** A session's id: "as_" and 16 random bytes. */
 export declare const SESSION_ID: RegExp;
@@ -1113,7 +1113,7 @@ export interface OpenFile {
   touched?: true;
   aud: string;
   at: number;
-  tools: { name: string; title?: string; description?: string; inputSchema?: unknown; outputSchema?: unknown; annotations?: Record<string, unknown>; _meta?: Record<string, unknown> }[];
+  tools: { name: string; title?: unknown; description?: string; inputSchema?: unknown; outputSchema?: unknown; annotations?: Record<string, unknown>; _meta?: Record<string, unknown> }[];
   events: { name: string; description?: string; payloadSchema?: unknown }[];
 }
 /** Kit 70: without `viewing`. From kit 69 the session keeps every file opened as a viewer to the tools that say readOnlyHint, by its role: a host that still sent the field drops it. */
@@ -1135,7 +1135,7 @@ export interface SessionPlace {
   log(event: string, fields: Record<string, unknown>): void;
   connections: {
     list(owner: string): Promise<{ id: string; label: string; url?: string }[]>;
-    /** Kit 77: `by`: the agent whose call it is; none for the session's own, such as reading its tools and events. Ask whether it is still connected right before the request goes out. */
+    /** Kit 77: `by`: the agent whose call it is; none for the session's own, such as reading its tools and events. Kit 78: with the `session` it is in. Ask whether it is still connected right before the request goes out. */
     call(owner: string, connection: string, request: SessionConnectionRequest, by?: { session: string; grant: string }): Promise<{ ok: ConnectionAnswer } | { refused: string; message: string }>;
   };
   /** Absent: the session opens connections only. */
