@@ -3,7 +3,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useAppName } from "../files/app-name";
 import { errorText } from "../text/error-text";
 import { commitFirst, composing } from "../input/keys";
-import { ComposerFiles, Icon, IconButton, Item, keep, Menu, StripeMeter, Sub, Tip, type AnyIcon } from "../kit";
+import { ComposerFiles, Icon, IconButton, Item, keep, Menu, pastedFiles, StripeMeter, Sub, Tip, type AnyIcon } from "../kit";
 import { Float, menuKey, useAt, type SignRow } from "../kit/sign-menu";
 import type { Offers } from "./ask-alto";
 import { isBusy, useAssistant, type Assistant, type Given } from "./assistant";
@@ -234,9 +234,10 @@ export function Composer({ assistant, placeholder, useOffers, more, mayRestart }
             onChange={(e) => sign.typed(e.target, offered)}
             onSelect={(e) => sign.selected(e.currentTarget)}
             onPaste={(e) => {
-              if (!e.clipboardData.files.length) return;
+              const pasted = pastedFiles(e);
+              if (!pasted.length) return;
               e.preventDefault();
-              add([...e.clipboardData.files]);
+              add(pasted);
             }}
             onKeyDown={(e) => {
               if (query !== undefined && offers.any && menuKey(e, { rows: offers.rows, at, onAt: setRow, onPick: pick, onTab: offers.next, onClose: close })) return e.preventDefault();

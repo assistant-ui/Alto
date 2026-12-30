@@ -27,6 +27,7 @@ export * from "./fold";
 export * from "./account";
 export * from "./comments";
 export * from "./commenting";
+export * from "./pasted-files";
 export * from "./edit-table";
 export * from "./emoji-picker";
 export * from "./field";

@@ -8,6 +8,7 @@ import { cx } from "./cx";
 import { Icon, type AnyIcon } from "./icons";
 import { IconButton } from "./icon-button";
 import { keep } from "./keep";
+import { pastedFiles } from "./pasted-files";
 import "./composer.css";
 
 export { ComposerTools, type ComposerTool };
@@ -99,9 +100,10 @@ export function Composer({ label = "Message", text, hints = NO_HINTS, files = []
           onFiles!([...e.dataTransfer.files]);
         }}
         onPaste={(e) => {
-          if (!onFiles || !e.clipboardData.files.length) return;
+          const pasted = pastedFiles(e);
+          if (!onFiles || !pasted.length) return;
           e.preventDefault();
-          onFiles([...e.clipboardData.files]);
+          onFiles(pasted);
         }}
       >
         {files.length > 0 && <ComposerFiles files={files} onRemove={onRemoveFile} />}
