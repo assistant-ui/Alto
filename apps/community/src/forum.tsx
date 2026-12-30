@@ -6,7 +6,7 @@ import { ago } from "alto-ui/ago";
 import { useEffect, useRef, useState } from "react";
 import { LIMITS, type Channel, type Thread } from "../shared/community";
 import { FormDialog, TagPicker } from "./form";
-import { keepPost, postOf, unsent } from "./unsent";
+import { dropPost, postOf, wordsOf, writePost } from "./unsent";
 import { useMentionPicker, type Mentionable } from "./mentions";
 
 type Sort = "active" | "new";
@@ -119,20 +119,18 @@ export function PostDialog({ channel, threads, mentionable, onPost, onLost, onCl
   const { length } = [...text];
   const mention = useMentionPicker(box, text, setText, mentionable);
   // It stays when this only goes as its forum does, which takes it (useSend).
-  const words = [title, text].filter((t) => t.trim()).join("\n");
-  useEffect(() => unsent.type("post", channel.id, { text: words }), [words]);
+  const words = wordsOf({ title, text });
   // Changed, it is another draft, with an id of its own: another window may have read this one back. Sent from here it keeps its id: trying again may change that post.
   const draft = useRef({ id: was?.id ?? crypto.randomUUID(), title, tags, text, sent: false }).current;
   useEffect(() => {
-    if (draft.title === title && draft.tags === tags && draft.text === text) return;
-    Object.assign(draft, { title, tags, text }, !draft.sent && { id: crypto.randomUUID() });
-    keepPost(channel.id, words ? { title, tags, text, id: draft.id } : undefined);
+    const changed = draft.title !== title || draft.tags !== tags || draft.text !== text;
+    if (changed) Object.assign(draft, { title, tags, text }, !draft.sent && { id: crypto.randomUUID() });
+    writePost(channel.id, { title, tags, text, id: draft.id, ...(changed && draft.sent && { later: true as const }) }, changed);
   }, [title, tags, text]);
   const closed = useRef(false);
   const close = () => {
     closed.current = true;
-    if (postOf(channel.id)?.id === draft.id) keepPost(channel.id);
-    unsent.type("post", channel.id);
+    dropPost(channel.id, draft.id);
     onClose();
   };
   const post = async () => {

@@ -86,7 +86,7 @@ export function useSend({
     const now = new Map([...state.channels.map((c) => [c.id, `#${c.name}`] as const), ...state.threads.map((t) => [t.id, `“${t.title}”`] as const)]);
     for (const [id, name] of streams.current) {
       if (now.has(id)) continue;
-      const words = unsent.take(id);
+      const words = unsent.take(id, (post) => streams.current.has(post) || now.has(post));
       setPending((all) => (all.some((p) => p.status !== "sent" && (p.thread ?? p.channel) === id) ? all.filter((p) => p.status === "sent" || (p.thread ?? p.channel) !== id) : all));
       onStreamDeleted(id);
       if (words) keepLost(`${name} was deleted.`, words);

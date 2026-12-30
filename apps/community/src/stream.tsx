@@ -118,7 +118,7 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
 
   const stopEditing = () => {
     setEditing(undefined);
-    unsent.type("edit", place.id);
+    unsent.type(place.id);
     typed.current = {};
   };
   // The message being changed was deleted: what was typed over it stays.
@@ -360,7 +360,7 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
                       pinned={pinned.has(m.id)}
                       flash={flash === m.id}
                       editing={editing?.id === m.id && !m.deleted}
-                      onTyped={(text) => ((typed.current.text = text), unsent.type("edit", place.id, typed.current))}
+                      onTyped={(text) => ((typed.current.text = text), unsent.type(place.id, typed.current))}
                       reveal={firstRun && m.id === "welcome" && !revealed && (revealed = true)}
                       quoteName={m.reply ? nameOf(m.reply.author) : ""}
                       onReply={() => setReplying(m)}

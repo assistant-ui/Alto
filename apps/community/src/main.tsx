@@ -69,7 +69,7 @@ function LiveCommunity({ worker }: { worker: LiveWorker }) {
     );
     return () => void (on = false);
   }, [connection.degraded, connection.status, worker]);
-  if (gone) return <Out />;
+  if (gone) return <Out threads={state?.threads ?? []} />;
   if (!state) return <Waiting connection={connection} worker={worker} what="community" />;
   return <CommunityPage worker={worker} state={state} send={commands as unknown as Send} outbox={outbox} documents={documents} me={me} canEdit={canEdit} connection={connection} live={live} />;
 }
@@ -428,8 +428,8 @@ const NONE = new Set<string>();
 const after = (list: { id: string }[], moved: { id: string }, index: number) => ({ after: index > 0 ? list.filter((t) => t.id !== moved.id).slice(0, index).at(-1)?.id ?? null : null });
 
 /** For someone who was removed: only that, and what they wrote on this page and hadn't sent, to take with them. */
-function Out() {
-  const [words] = useState(() => unsent.all());
+function Out({ threads }: { threads: Thread[] }) {
+  const [words] = useState(() => unsent.all((id) => threads.some((t) => t.id === id)));
   if (!words.length) return <Alone>You were removed from this community.</Alone>;
   return (
     <div className="alone">
