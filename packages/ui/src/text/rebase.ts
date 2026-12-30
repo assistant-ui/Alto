@@ -80,7 +80,7 @@ export function rebase(base: string, mine: string, theirs: string): Rebased {
 const ALONE = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Thai}";
 const WORD = new RegExp(`(?:(?![${ALONE}])[\\p{L}\\p{M}\\p{N}_])+|[^]`, "gu");
 /** `text`'s words, and each sign and space between them. */
-const wordsOf = (text: string) => text.match(WORD) ?? [];
+export const wordsOf = (text: string) => text.match(WORD) ?? [];
 /** The most words taken out and put in that a hunk is looked at for: past it, all of it is changed. */
 const MAX_WORDS = 1000;
 /**

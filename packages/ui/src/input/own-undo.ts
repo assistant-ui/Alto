@@ -3,7 +3,7 @@
 // step is what its person took out and put in, and moves with each change of somebody else's, so it takes back theirs alone.
 // The steps are the page's, as the browser's are: after the last one in a field, Undo goes on in the field before.
 import { hunksOf } from "../text/line-hunks";
-import { stretch } from "../text/rebase";
+import { stretch, wordsOf } from "../text/rebase";
 import { composing, MAC, shortcutKey } from "./keys";
 
 /** From `from` to `to` goes, and `text` comes there. `before`: somebody else's words, that stood before what this person took out there, or after it. */
@@ -62,9 +62,6 @@ function differs(was: string, now: string): Hunk {
   if (to < was.length && (high(was[to - 1]) || high(now[toB - 1]))) (to++, toB++);
   return { from, to, text: now.slice(from, toB) };
 }
-
-/** A text's words, and each sign and space between them. A letter of a language written without spaces is a word of its own. */
-const wordsOf = (text: string) => text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]|(?:(?![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}])[\p{L}\p{M}\p{N}_])+|[^]/gu) ?? [];
 
 /** Somebody else's change: by words where it is more than one stretch, so what this person wrote between them stays theirs. */
 function theirs(was: string, now: string): Edit {
