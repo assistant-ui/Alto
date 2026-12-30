@@ -117,10 +117,16 @@ For a bundle, `app.release?.version` is a string (`"0"` when omitted). Compare b
 | `fetch-failed` | Was the bundle URL reachable from this page? Did a cross-origin response allow the read? |
 | `not-a-bundle` | Did a redirect or rewrite return HTML? |
 | `unsigned` | Does this source require a signed bundle? Is the unsigned URL on this page’s origin? |
+| `bad-url`, `bad-sandbox`, `bad-salt` | An option isn’t valid. The message says what it has to look like. |
 | `wrong-app`, `wrong-build` | Compare the deployment with the expected identity and build. Keep the check in place. |
 | `bad-signature`, `bad-identity` | Use a known good release and inspect the publisher’s packaging step. |
+| `identity` | The publisher’s DID document doesn’t list the key that signed this bundle, or lists it no longer. Compare the document with the key you sign with, then publish a release signed with a listed key. |
+| `publisher-unavailable` | The publisher’s DID document couldn’t be read, and the app needs it now: on its first open, after a withdrawn key, or a week after the last check. Check that it’s online and sends `Access-Control-Allow-Origin: *`. |
+| `rollback`, `same-build`, `below-floor` | `src` serves an older build than this copy already ran, another bundle with the same build number, or a build below the publisher’s minimum. Raise `build` with every release. |
+| `verify`, `mismatch` | The bundle or one of its files doesn’t match its signature. Upload the release again, and check that nothing between your host and the browser changes it. |
 | `no-sandbox` | Check your page’s own address first. It has to be on HTTPS, or on `http://localhost` or `http://127.0.0.1`. If your page’s frame policy blocks the sandbox, the message names the address to add. Otherwise check connectivity. |
 | `storage-blocked` | The browser gives the app’s frame no storage, as some do with third-party cookies blocked. The message tells the visitor how to allow it. `<AltoApp>` shows it. |
+| `service-worker-unavailable` | The browser runs no service worker for the app. The message says why. Try a normal window or another browser. |
 | `network-not-limited` | You passed `unstable_network: "none"`, and this browser can’t keep an app from other servers. Chrome 159 and later can. |
 | `network-not-checked` | The same option, but the browser couldn’t be checked. This happens offline or on a very slow connection. Try again. |
 | `framed` | Your page is in a frame of another site. An app with `unstable_network` opens only where your own pages are around it. |
