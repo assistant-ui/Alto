@@ -5,6 +5,8 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
 
 ## 0.1.6, built from Dec 27, 2026
 
+- If a board's saved address needs a sign-in, `alto connect` now names it in the `alto login` command.
+  It could name the site's other address, where the file lookup had already succeeded.
 - `alto attach` and `alto connect` take a board or file named by the site's other address (https://alto-os.com or
   https://appos.assistant-ui.workers.dev) for the one attached here: it stays attached, at the address it has. They
   said that another board has its prefix, or another file its name. `alto board workspace` and `alto board dates` said

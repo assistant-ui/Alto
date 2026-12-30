@@ -48,6 +48,10 @@ attached, app tokens, sessions) and leaves the old folder as it was (`src/setup.
 
 ## Every session
 
+If `alto connect <url>` asks you to sign in, run the `alto login` command it prints in your terminal, then retry.
+The CLI looks up a file by name at the address you give it and reads an attached board at the address saved on this
+machine. Each address has its own sign-in.
+
 The plugin (`plugin/`) is hooks plus one monitor, `command -v alto >/dev/null && exec alto stream || exit 0`, on for
 every session: a session follows the attached boards from its start, with no join step. A session the Board CLI runs
 is left alone, so none registers twice or runs two streams: a named agent's (`BOARD_AGENT` or `BOARD_JOIN=on`, or a folder a

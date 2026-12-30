@@ -2109,8 +2109,8 @@ async function connecting(io: Out, args: Args, human: boolean, fromSkill: boolea
       // Attach's "Next:" is how to start an agent, which is this one; its routing rule is in the start below.
       await attach(io, { _: [raw], flags: {} }, human, false);
     } catch (error) {
-      if (!(error instanceof SignedOut)) throw error;
-      io.err(signInFirst(signInAt(raw)));
+      if (!(error instanceof SignedOut) || !error.signInAt) throw error;
+      io.err(signInFirst(error.signInAt));
       return 2;
     }
   }

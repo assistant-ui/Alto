@@ -367,13 +367,26 @@ export async function unstoppable<T>(work: () => Promise<T>): Promise<T> {
 }
 
 export class SignedOut extends Error {
-  constructor(host?: string, message = host ? `Not signed in to ${host}. Run: ${edition.cli} login ${host}` : `Not signed in. Run: ${edition.cli} login`) {
+  readonly signInAt?: string;
+  constructor(
+    at?: string,
+    message = at
+      ? `Not signed in to ${at}. Run: ${edition.cli} login ${at}`
+      : `Not signed in. Run: ${edition.cli} login`,
+  ) {
     super(message);
+    this.signInAt = at;
   }
 }
 
+function refusedSignIn(url: string, reason: string): SignedOut {
+  const at = signInAt(url);
+  return new SignedOut(at, `${reason} ${edition.cli} login ${at}`);
+}
+
 /** Signed out because the host refused to renew the login just now. */
-const ended = (url: string) => new SignedOut(hostOf(url), `${hostOf(url)} ended this sign-in: it refused to renew it. Sign in again: ${edition.cli} login ${signInAt(url)}`);
+const ended = (url: string) =>
+  refusedSignIn(url, `${hostOf(url)} ended this sign-in: it refused to renew it. Sign in again:`);
 
 /**
  * The headers that carry the device login (`auth`) on one request, `method` to `to`, renewed when due: `DPoP` and a
@@ -401,10 +414,10 @@ export async function bearer(entry: BoardEntry, fetcher: typeof fetch = fetch, s
     headers: { ...(await deviceHeaders(entry.url, "POST", route, fetcher, sleep)), "content-type": "application/json" },
     body: JSON.stringify({ url: entry.url }),
   });
-  if (response.status === 401) throw new SignedOut(host, `${host} refused your sign-in. Run: ${edition.cli} login ${signInAt(entry.url)}`);
+  if (response.status === 401) throw refusedSignIn(entry.url, `${host} refused your sign-in. Run:`);
   // A personal host's sign-in is for one app: the one kept for the host before may be another app's.
   if (response.status === 403 && ((await response.clone().json().catch(() => null)) as { error?: unknown } | null)?.error === "wrong-app") {
-    throw new SignedOut(host, `Not signed in to ${host} for this app. Run: ${edition.cli} login ${signInAt(entry.url)}`);
+    throw refusedSignIn(entry.url, `Not signed in to ${host} for this app. Run:`);
   }
   if (!response.ok) throw new Error(`${host} refused a token for this file (${response.status}): ${(await response.text()).slice(0, 200)}`);
   const body = (await response.json()) as { token?: string; expiresAt?: number | string; expires_in?: number };
