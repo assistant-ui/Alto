@@ -25,6 +25,7 @@ import { leftOf, thoseSeen } from "alto-ui/as-seen";
 import { ONCE_MS, type Once } from "alto-ui/once-host";
 import { useEffect } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
+import { elsewhere } from "../../../shared/mcp";
 
 import { below } from "alto-ui/lay";
 
@@ -131,8 +132,6 @@ export interface BrainDumpFile {
 }
 
 const CHANGED = { type: "object", properties: { what: { type: "string", enum: ["text", "outputs"] } }, required: ["what"] } as const;
-
-const UNUSED = "As read gives it. Not used.";
 
 const BrainDumpHost = resource((file: BrainDumpFile) => {
   const [state] = useStatewireState<State>(() => file.store.read());
@@ -246,9 +245,9 @@ const BrainDumpHost = resource((file: BrainDumpFile) => {
         annotations: { readOnlyHint: true },
         execute: () => ({ text: state.text, rev: state.rev ?? 0, outputs: state.outputs }),
       }),
-      write: tool({
+      write: elsewhere({ outputs: "add keeps a formatted version, and remove removes one." }, tool({
         description: `Replaces the dump's text, up to ${MAX_CHARS} characters. rev is the revision read answered: once somebody changed the text since, the write is refused (conflict), so read again. Answers the new revision.`,
-        parameters: { type: "object", properties: { text: { type: "string" }, rev: { type: "integer" }, outputs: { type: "array", items: { type: "object" }, description: UNUSED } }, required: ["text", "rev"], additionalProperties: false },
+        parameters: { type: "object", properties: { text: { type: "string" }, rev: { type: "integer" } }, required: ["text", "rev"], additionalProperties: false },
         annotations: { destructiveHint: true },
         execute: async ({ text, rev }, { caller }) => {
           if (typeof rev !== "number") throw new StatewireReject("Read the dump first, then write with the rev it answers: somebody may have changed it.", { code: "conflict" });
@@ -256,24 +255,24 @@ const BrainDumpHost = resource((file: BrainDumpFile) => {
           if (wrote.text !== undefined) throw new StatewireReject(`The dump isn't at revision ${rev} any more: somebody has changed it since. Read it again, then write with the rev it answers.`, { code: "conflict" });
           return wrote;
         },
-      }),
-      add: tool({
+      })),
+      add: elsewhere({ id: "add always makes a new version. To change one, add it as it should be, then remove the old one." }, tool({
         description:
           'Keeps a formatted version of the dump: stickies (items are short notes, each with its type in front: "[want] …", "[concern] …", "[question] …", "[todo] …" or "[idea] …"), bullets (items are bullets), writeup (a title, and items are its paragraphs) or evaluate (a title, and items are its parts in order, each with what it is in front: "[summary] …", "[thought] …" then its "[take] …", "[option] …", "[question] …" then its "[guess] …"). Answers its id. The next Format on the page replaces every version, this one too.',
         parameters: {
           type: "object",
-          properties: { kind: { type: "string", enum: [...KINDS] }, title: { type: "string" }, items: { type: "array", items: { type: "string" } }, id: { type: "integer", description: UNUSED }, at: { type: "integer", description: UNUSED } },
+          properties: { kind: { type: "string", enum: [...KINDS] }, title: { type: "string" }, items: { type: "array", items: { type: "string" } } },
           required: ["kind", "items"],
           additionalProperties: false,
         },
         execute: ({ kind, title, items }, { caller }) => commands.as(caller).add(kind as Kind, title ?? "", items),
-      }),
-      remove: tool({
+      })),
+      remove: elsewhere({ items: "remove takes out the whole version. To change its items, add it as it should be, then remove this one." }, tool({
         description: "Removes a formatted version by its id.",
-        parameters: { type: "object", properties: { id: { type: "integer" }, kind: { type: "string", description: UNUSED }, title: { type: "string", description: UNUSED }, items: { type: "array", items: { type: "string" }, description: UNUSED }, at: { type: "integer", description: UNUSED } }, required: ["id"], additionalProperties: false },
+        parameters: { type: "object", properties: { id: { type: "integer" } }, required: ["id"], additionalProperties: false },
         annotations: { destructiveHint: true, idempotentHint: true },
         execute: ({ id }, { caller }) => commands.as(caller).remove(id),
-      }),
+      })),
     },
     events: { changed },
     eventStore: file.events.store,

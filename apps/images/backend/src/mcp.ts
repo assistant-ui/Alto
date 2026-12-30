@@ -1,5 +1,5 @@
 import { tool, toolResult, type StatewireMcp } from "statewire/mcp";
-import type { McpCommands } from "../../../shared/mcp";
+import { elsewhere, type McpCommands } from "../../../shared/mcp";
 import { DRAW, drawnOf, EDIT, editOf, PLACE, placeIn, tell, tellThreads, TOUCH, touchOf, WHERE, type DrawAsk, type EditAsk, type TouchAsk } from "../../shared/agent";
 import type { Look, Size } from "../../shared/picture";
 import { reject } from "./check";
@@ -8,9 +8,6 @@ import type { Commands, Picture, State } from "./host";
 
 /** How long an agent that looks waits for an open page to draw what was just changed. */
 const DRAW_MS = 8000;
-
-const UNUSED = "As comments gives it. Not used.";
-const NOTES = { type: "array", items: { type: "object" }, description: UNUSED } as const;
 
 export const MCP_INSTRUCTIONS = `One picture, and what was done to it: people see it change as you do. look shows it, info says what was done. edit crops, turns, resizes, adjusts it and takes its background away; touch fills in, erases or restores a part under a brush; draw puts lines, arrows, boxes and words on it. None of that touches the original: undraw, untouch and edit take it off again. ${WHERE} People point with comments at what they want: comments reads them, comment answers or adds one, resolve settles one. wait_for_events waits for commented and changed. A person puts the picture here, on the page: one of theirs, or one a model made from their words. Another in its place starts over, and the ones before stay under Versions in the file's menu.`;
 
@@ -93,20 +90,20 @@ export const imagesMcpTools = ({
     annotations: { readOnlyHint: true },
     execute: ({ resolved }) => ({ threads: state.picture ? tellThreads(state.threads.filter((one) => resolved || !one.resolved), now()) : [] }),
   }),
-  comment: tool({
+  comment: elsewhere({ resolved: "resolve settles a comment, or opens it again." }, tool({
     description: `Writes a comment on a place of the picture (x and y), or with \`thread\` answers one. ${WHERE} Answers its thread.`,
-    parameters: { type: "object", properties: { text: { type: "string" }, thread: { type: "string" }, ...PLACE, resolved: { type: "boolean", description: UNUSED }, notes: NOTES }, required: ["text"], additionalProperties: false },
+    parameters: { type: "object", properties: { text: { type: "string" }, thread: { type: "string" }, ...PLACE }, required: ["text"], additionalProperties: false },
     execute: ({ text, thread, x, y, width, height }, { caller }) => {
       const id = crypto.randomUUID();
       if (thread) return commands.as(caller).reply(thread, id, text, true);
       if (x === undefined || y === undefined) return reject("Say where: x and y, or the thread this answers.", "invalid");
       return commands.as(caller).comment(placeIn({ x, y, width, height }, now()), id, text, true);
     },
-  }),
-  resolve: tool({
+  })),
+  resolve: elsewhere({ notes: "comment answers a comment, by its thread." }, tool({
     description: "Settles a comment, by its thread: it leaves the picture. resolved false opens it again.",
-    parameters: { type: "object", properties: { thread: { type: "string" }, resolved: { type: "boolean" }, ...Object.fromEntries(Object.keys(PLACE).map((name) => [name, { type: "number", description: UNUSED }])), notes: NOTES }, required: ["thread"], additionalProperties: false },
+    parameters: { type: "object", properties: { thread: { type: "string" }, resolved: { type: "boolean" } }, required: ["thread"], additionalProperties: false },
     annotations: { idempotentHint: true },
     execute: ({ thread, resolved }, { caller }) => commands.as(caller).resolve(thread, resolved ?? true),
-  }),
+  })),
 }) satisfies StatewireMcp.Tools;
