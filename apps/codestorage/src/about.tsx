@@ -9,7 +9,7 @@ import { showMarks } from "alto-ui/hidden-marks";
 import { plural } from "./ui";
 import { cloneUrl } from "./clone-view";
 import { head } from "./committed";
-import { go, openHistory, openView } from "./navigation";
+import { openHistory, openView } from "./navigation";
 import { render } from "./render";
 import { repo, server } from "./repository";
 import { fail } from "./say";
@@ -31,10 +31,14 @@ export function About({ readmePath }: { readmePath?: string }) {
     void repo.languages(at).then(setLangs, () => setLangs(null));
   }, [at]);
   const edit = (on: boolean) => (setEditingDescription(on), setEditingDesc(on));
-  const save = async (text: string) => {
+  const save = async (box: HTMLTextAreaElement) => {
+    const text = box.value;
     try {
       setDescription(await repo.setDescription(text));
+      setDesc(description);
       setEditingDescription(false);
+      // One written in, or opened again, while it was sent stays open.
+      if (box.isConnected && box.value === text) setEditingDesc(false);
       await render();
     } catch (e) {
       fail(e);
@@ -55,7 +59,7 @@ export function About({ readmePath }: { readmePath?: string }) {
             className="grid gap-2"
             onSubmit={(e) => {
               e.preventDefault();
-              void save((e.currentTarget.elements.namedItem("description") as HTMLTextAreaElement).value);
+              void save(e.currentTarget.elements.namedItem("description") as HTMLTextAreaElement);
             }}
           >
             <Textarea
@@ -71,11 +75,11 @@ export function About({ readmePath }: { readmePath?: string }) {
                 if (e.key === "Enter" && !e.shiftKey && !commitFirst(e)) {
                   e.preventDefault();
                   e.currentTarget.form?.requestSubmit();
-                } else if (escapes(e)) void go(() => setEditingDescription(false));
+                } else if (escapes(e)) edit(false);
               }}
             />
             <span className="flex justify-end gap-1.5">
-              <Button type="button" variant="ghost" size="sm" onClick={() => void go(() => setEditingDescription(false))}>
+              <Button type="button" variant="ghost" size="sm" onClick={() => edit(false)}>
                 Cancel
               </Button>
               <Button type="submit" size="sm">
