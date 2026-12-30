@@ -576,7 +576,8 @@ export class AppRunner extends DurableObject<Env> {
     const waits = request.method !== "GET" && request.method !== "HEAD" && call.target?.call !== undefined && call.target.call !== "_rpc";
     if (waits && (await shut)) return restoring();
     const hold: Hold = {};
-    const res = await this.#handle(request, call, hold).finally(() => hold.owner && this.#ownerCalls--).catch((e) => {
+    const res = await this.#handle(request, call, hold).finally(() => hold.owner && this.#ownerCalls--).catch((thrown) => {
+      const e: unknown = thrown instanceof Unreached ? thrown.why : thrown;
       if (e instanceof BuildRefused) return fail(e.refusal.error, e.refusal.message, e.refusal.status);
       if (e instanceof FileGone) return fail("no-actor", e.message, 404);
       if (e instanceof FileRestoring) return fail("restoring", e.message, 503);
@@ -584,7 +585,7 @@ export class AppRunner extends DurableObject<Env> {
       // replaced for a new build, mid-request: the edge tries a read again (workers/cloud/runtime/runner/runner-reset.ts). Not an error of the code's.
       if (isRestart(e) || isOldObject(e)) {
         log("runner-cut", { app: call.app, message: (e as Error).message.slice(0, 200) });
-        return resetAnswer(request.method, e instanceof CallUnrun);
+        return resetAnswer(request.method, thrown instanceof Unreached || e instanceof CallUnrun);
       }
       // The app's fetch() or its constructor let the refusal through.
       const full = storageFull(e);
@@ -857,7 +858,7 @@ export class AppRunner extends DurableObject<Env> {
       try {
         await this.#changesFirst();
         const ticket = this.#callerTicket(user, roles[0]!, call);
-        const result = await this.#withFacet((facet) => {
+        const result = await this.#asked((facet) => {
           stillAllowed();
           return this.#guestTimed(() => facet.__altoRpc(body.method as string, Array.isArray(body.args) ? body.args : [], { user: me, roles, ...(via ? { via } : {}), ...(ticket ? { ticket } : {}) }));
         }).finally(() => ticket && this.#callerTickets.delete(ticket));
@@ -866,9 +867,10 @@ export class AppRunner extends DurableObject<Env> {
         if (refused !== undefined) return fail("no-method", refused, 404);
         this.#noteChange();
         return json({ result: result === undefined ? null : result });
-      } catch (e) {
+      } catch (thrown) {
+        const e = thrown instanceof Unreached ? thrown.why : thrown;
         if (e instanceof AccessChanged) return access.refused();
-        if (e instanceof UpgradeFailed || e instanceof BuildRefused || isRestart(e)) throw e;
+        if (e instanceof UpgradeFailed || e instanceof BuildRefused || isRestart(e)) throw thrown;
         return storageFull(e) ?? fail("rpc-error", e instanceof Error ? e.message : String(e), 400);
       }
     }
@@ -969,11 +971,11 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   #streamIn(request: Request, limit: number): Promise<ReturnType<typeof cappedStream> | null | "over"> {
-    return bodyStream(request, limit, () => this.#withFacet((facet) => facet.__altoSize()));
+    return bodyStream(request, limit, () => this.#asked((facet) => facet.__altoSize()));
   }
 
   #fetchIn(url: URL, method: string, headers: Headers, body: BodyInit | ReturnType<typeof cappedStream> | null, before?: () => void): Promise<Response | "over"> {
-    return fetchWithBody(body, (init) => this.#withFacet((facet) => {
+    return fetchWithBody(body, (init) => this.#asked((facet) => {
       before?.();
       return this.#guestTimed(() => facet.fetch(new Request(url, { method, headers, body: init, redirect: "manual" })));
     }));
@@ -2992,7 +2994,7 @@ export class AppRunner extends DurableObject<Env> {
     kv: () => this.#kv,
     meta: () => this.#meta(),
     running: () => this.#running(),
-    size: () => this.#withFacet((facet) => facet.__altoSize()),
+    size: () => this.#asked((facet) => facet.__altoSize()),
     store: (app) => this.#store(app),
     tellStored: (options) => this.#tellStored(options),
     id: (meta) => this.#id(meta),
@@ -5124,8 +5126,7 @@ export class AppRunner extends DurableObject<Env> {
     over: (key, ms, limit) => this.#over(key, ms, limit),
     deliverAccess: () => this.#deliverAccess(),
     deliverSessionEvents: () => this.#events.deliver(),
-    fetch: (request) => this.#withFacet((facet) => facet.fetch(request())),
-    deliver: (request) => this.#asked((facet) => facet.fetch(request())),
+    fetch: (request) => this.#asked((facet) => facet.fetch(request())),
     webAnswer: (res, at, until) => this.#webAnswer(res, at, until),
     measure: () => this.#fileStorage.measure(),
     streamIn: (request, limit) => this.#streamIn(request, limit),

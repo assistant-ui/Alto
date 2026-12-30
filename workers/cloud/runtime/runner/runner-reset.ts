@@ -10,19 +10,22 @@
 // The error reaches the edge two ways: the stub's fetch throws it, or the runner catches it from its facet and answers
 // resetAnswer(). Either way a read (GET, HEAD) goes once more on a new stub (Cloudflare: never reuse a stub that
 // threw), which reaches the new code; anything else may have taken effect already, so it gets 503 with Retry-After.
-// Unless the runner says the app never got it (CallUnrun): then any call goes once more, where it can be sent again.
+// Unless the runner says the app never got it (Unreached, CallUnrun): then any call goes once more, where it can be sent again.
 
 /** Set by a runner on the 503 it answers when a reset cut a request off; the edge reads it and takes it off. */
 export const RUNNER_RESET = "x-alto-runner-reset";
-/** RUNNER_RESET's value when none of the app's code ran for the request (CallUnrun). */
+/** RUNNER_RESET's value when none of the app's code ran for the request (Unreached, CallUnrun). */
 const UNRUN = "unrun";
 /**
  * On a webhook delivery to a runner: its body is wanted back, should the app never get it (toWebhook). On the answer: this
  * is that body, of so many bytes.
  */
 export const DELIVERY_BACK = "x-alto-delivery-back";
-/** How long such a call waits before it goes again: the object it found starts anew (AppRunner #startAnew). */
-const UNRUN_WAIT_MS = 400;
+/**
+ * How long such a call waits before it goes again: the object it found starts anew (AppRunner #startAnew), or a load of
+ * the app's code was cut off, which isn't asked for again before loads.ts AGAIN_MS.
+ */
+const UNRUN_WAIT_MS = 1_100;
 
 /** Cloudflare's reset of a Durable Object whose code was updated while it ran. An overloaded object's errors never count. */
 function isCodeReset(e: unknown): boolean {
@@ -127,7 +130,7 @@ export async function toWebhook(send: (headers: Headers, body: BodyInit | null) 
 
 /**
  * A request to an AppRunner: `stub` gives a new stub each time, `make` the request. A read that a reset or a dropped
- * connection cut off goes once more, and so does a call the app never got (CallUnrun) when `whole`: `make` gives its
+ * connection cut off goes once more, and so does a call the app never got when `whole`: `make` gives its
  * body each time (or it has none), not a stream that is gone. Anything else, or a second reset, is answered 503 with
  * Retry-After. Other errors are thrown as they came.
  */

@@ -10,7 +10,7 @@
 import { randomId } from "../../b64";
 import { LOAD_CUT, isRestart } from "./runner-reset";
 
-/** How long the first new id waits, twice as long after each load that failed since, and at most. */
+/** How long the first new id waits (runner-reset.ts UNRUN_WAIT_MS is just longer), twice as long after each load that failed since, and at most. */
 const AGAIN_MS = 1_000;
 const AGAIN_MAX_MS = 15_000;
 /** A load that hangs has failed after this: one that works takes far less than a second. */

@@ -19,9 +19,8 @@ interface WebFile {
   over(key: "signed-rate" | "hook-rate" | "open-web-rate", ms: number, limit: number): boolean;
   deliverAccess(): Promise<void>;
   deliverSessionEvents(): Promise<void>;
+  /** The app's fetch(); Unreached for what never got to it. */
   fetch(request: () => Request): Promise<Response>;
-  /** As fetch, but Unreached for what never got to the app. */
-  deliver(request: () => Request): Promise<Response>;
   webAnswer(res: Response, at: number, until?: number): Response;
   measure(): Promise<void>;
   streamIn(request: Request, limit: number): Promise<BodyStream | null | "over">;
@@ -85,7 +84,7 @@ export class RunnerNoSignIn {
     const started = Date.now();
     let res: Response;
     try {
-      res = await this.#file.deliver(() =>
+      res = await this.#file.fetch(() =>
         new Request(`https://actor.invalid/_webhook${new URL(request.url).search}`, { method: "POST", headers, body, redirect: "manual" }),
       );
     } catch (thrown) {
