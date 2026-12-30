@@ -80,7 +80,13 @@ export interface LiveFile {
   hash?: string;
 }
 
-const liveFilesMemo = tabMemo("live-files", async () => (await req((await store("readonly", LIVE_FILES)).getAll())) as LiveFile[]);
+const liveFilesMemo = tabMemo("live-files", async () => {
+  const all = (await req((await store("readonly", LIVE_FILES)).getAll())) as LiveFile[];
+  // Once in a page, and before the list is shown: what it changes is read again (tabMemo).
+  await (unnamed ??= import("./blank").then((m) => m.unnameBlanks(all)).catch(() => {}));
+  return all;
+});
+let unnamed: Promise<void> | undefined;
 
 export const invalidateLiveFilesCache = liveFilesMemo.invalidate;
 

@@ -30,6 +30,13 @@ export const OPEN_AGENT_SESSION = "alto:open-agent-session";
 /** Asks the shell's router to open a live file (Layout listens). */
 export const OPEN_LIVE_FILE = "alto:open-live-file";
 
+/** The shell's own event: the file `to` was picked or made in the tab of `from`, which had none (files/livefile/blank.ts), and takes its place (Layout listens). */
+export const FILL_BLANK = "alto:fill-blank";
+export interface BlankFilled {
+  from: string;
+  to: string;
+}
+
 /** The shell's own event: show this draft (an app's alto.drafts; Layout listens). */
 export const OPEN_DRAFT = "alto:open-draft";
 /** The draft, and the app that shows it, by its DID. */

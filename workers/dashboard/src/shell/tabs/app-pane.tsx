@@ -46,7 +46,9 @@ import { contentShown, frameGone, going, refused, resumeOpen, shown as tellShown
 import { PageSkeleton } from "../../components/skeleton-reveal";
 import { getLiveFile, listLiveFiles, notifyLiveFilesChanged, onLiveFilesChanged, updateLiveFile, type LiveFile } from "../../files/livefile/records";
 import { dropCloudTreeCache } from "../../files/listing/cloud-cache";
+import { dropBlank, isBlank } from "../../files/livefile/blank";
 import { liveFileTitle } from "../../files/livefile/names";
+import { become } from "../../apps/start/become";
 import { STORE_PATH, startId } from "./tab-ids";
 import { askInsteadOnOpen } from "../../runtime/capabilities/ai-instead";
 import { declaredBy, forgetAiNotNow, frameAllowFor, grantsOf, onPermissionsChanged, requestPermission, withFileNetwork, type Grants } from "../../runtime/permissions/permissions";
@@ -718,7 +720,11 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
         <div className={appMessage} role="status">
           <h2><AppName name={app.name} did={app.bundleId} /></h2>
           <p>{accountNeeded(app)}</p>
-          <Button onClick={() => signIn(`/apps/${startId(app.id)}`)}>{signInLabel}</Button>
+          <Button onClick={() => {
+            // The start page has this tab from now on, as they may come back without an account too.
+            if (liveFile && isBlank(app, liveFile)) (become(id, startId(app.id), navigate, true), void dropBlank(id).catch(() => {}));
+            signIn(`/apps/${startId(app.id)}`);
+          }}>{signInLabel}</Button>
         </div>
       ) : access === "needs-start" && app ? (
         <div className={appMessage} role="status">

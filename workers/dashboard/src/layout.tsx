@@ -14,6 +14,8 @@ import { allowNotNow } from "./runtime/dbat/remote";
 import { DbatBroker } from "./runtime/dbat/shell";
 import { serviceWorkers } from "../../sandbox/src/service-worker";
 import { signInProblem } from "./account/sign-in/sign-in-problem";
+import { become } from "./apps/start/become";
+import { dropBlank } from "./files/livefile/blank";
 import { closeTab, getTabInfo, getTabs, openTab, reorderTabs, useIsAwake, useTabBadge, useTabInfo, useTabInfoVersion, useTabNames, useTabs } from "./shell/tabs/tabs";
 import { closeSide, isWide, openDraftBeside, openFromApp, pruneSide, setMain, sideId, useWindows } from "./shell/windows/windows";
 import { appManifest } from "./apps/bundles/manifest";
@@ -42,7 +44,7 @@ import { AddMenu, useNewApp } from "./apps/new-app";
 import { Notices, NoticesCorner } from "./shell/notices/notices";
 import { OPEN_SETTINGS, SETTINGS_KEY, openSettings } from "./shell/settings/open";
 import type { SettingsPane } from "./shell/settings/panes";
-import { OPEN_DRAFT, type DraftShown, OPEN_LIVE_FILE, OPEN_AGENT_SESSION, OPEN_FORK, OPEN_NEW_APP, OPEN_QUICK, OPEN_SHARE, type ForkAsk, type ShareAsk } from "./shell/shell-actions";
+import { OPEN_DRAFT, type DraftShown, OPEN_LIVE_FILE, FILL_BLANK, type BlankFilled, OPEN_AGENT_SESSION, OPEN_FORK, OPEN_NEW_APP, OPEN_QUICK, OPEN_SHARE, type ForkAsk, type ShareAsk } from "./shell/shell-actions";
 import { anyPrompt, onAnyPrompt, refuseAll } from "./runtime/permissions/prompt-kinds";
 import { glassParts, onThemeChanged, panelsFloat, sidebarFloats, toggleTheme, topBarHides } from "./shell/theme";
 import { useTopBarCanHide } from "./shell/header/top-bar";
@@ -208,6 +210,13 @@ export function Layout() {
       openAt({ id }, navigate);
     };
     window.addEventListener(OPEN_LIVE_FILE, open);
+    // In place of the tab that had no file, with no step of its own: Back goes past it.
+    const fill = (e: Event) => {
+      const { from, to } = (e as CustomEvent<BlankFilled>).detail;
+      become(from, to, navigate, true);
+      void dropBlank(from, to).catch(() => {});
+    };
+    window.addEventListener(FILL_BLANK, fill);
     // The shell's own ways in (its menu, the "Set up AI" prompt), or an app's alto.openSettings().
     const settings = (e: Event) => {
       const { pane, setting } = (e as CustomEvent<{ pane: SettingsPane; setting?: string }>).detail;
@@ -239,6 +248,7 @@ export function Layout() {
       window.removeEventListener(OPEN_AGENT_SESSION, agent);
       window.removeEventListener(OPEN_DRAFT, draft);
       window.removeEventListener(OPEN_LIVE_FILE, open);
+      window.removeEventListener(FILL_BLANK, fill);
       window.removeEventListener(OPEN_SETTINGS, settings);
       window.removeEventListener(OPEN_SHARE, share);
     };

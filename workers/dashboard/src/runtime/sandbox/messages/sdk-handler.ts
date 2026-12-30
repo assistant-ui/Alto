@@ -12,6 +12,7 @@ import { NO_ANSWER, liveWorkerHost } from "../../live-workers/hosts";
 import { fileShellError } from "../../../platform/telemetry/error-filing";
 import { ackRemoved, peekRemoved, takeRemoved } from "../../../files/livefile/removal-log";
 import { findLiveWorkerLiveFile, getLiveFile, liveFilesOf, updateLiveFile, type LiveFile } from "../../../files/livefile/records";
+import { isBlank } from "../../../files/livefile/blank";
 import { liveFileTitle } from "../../../files/livefile/names";
 import { loadTrash } from "../../../files/listing/tree";
 import { findOwnFile, linksFor, listOwn, loadOwnFiles, ownFolderId, recentOwn } from "../../../files/app-scope";
@@ -25,7 +26,7 @@ import { addByDid, takeBundle } from "../../../apps/install/app-install";
 import { requestStorage } from "../../capabilities/storage";
 import { agentsCall, appDids, type AgentsWatch } from "../../../agents/sessions/agent-start";
 import { listDevApps } from "../../../developer/dev-store";
-import { OPEN_DRAFT, type DraftShown, OPEN_LIVE_FILE, OPEN_AGENT_SESSION, OPEN_NEW_APP, OPEN_FORK, type ForkAsk, OPEN_SHARE, type ShareAsk, type SheetGate } from "../../../shell/shell-actions";
+import { OPEN_DRAFT, type DraftShown, OPEN_LIVE_FILE, FILL_BLANK, type BlankFilled, OPEN_AGENT_SESSION, OPEN_NEW_APP, OPEN_FORK, type ForkAsk, OPEN_SHARE, type ShareAsk, type SheetGate } from "../../../shell/shell-actions";
 import { NO_NEW_LINKS, liveFileUrl } from "../../../files/livefile/protocol";
 import { updateNow } from "../../../apps/updates/now";
 import { isUpload, STOP_UPLOAD, stopUpload, uploadFile, UPLOADING, uploadShare } from "../upload-files";
@@ -47,6 +48,7 @@ import { eraseAppData } from "../erase";
 import { launchLinks, openShare } from "../../../files/sharing/open-share";
 import { openHomeFile } from "../../../files/opening/open-file";
 import { beginsInPage, signInFrom } from "../../../files/drafts/guest-files";
+import { getTabs } from "../../../shell/tabs/tabs";
 import { moveToHost } from "../../../files/move-to-host";
 import { newOf } from "../../../files/create";
 import { filesUnread } from "../../../files/listing/unread";
@@ -85,7 +87,8 @@ export async function cloudRequest(
   gate: SheetGate,
   embed?: EmbedOf,
   loadCurrent?: () => Promise<InstalledApp>,
-  open: (id: string) => void = (id) => window.dispatchEvent(new CustomEvent(OPEN_LIVE_FILE, { detail: id })),
+  /** Opens a file the app names, where the frame isn't in a tab of Alto's. */
+  opens?: (id: string) => void,
   agents?: AgentsWatch,
   /** Whether the person sees the frame now. */
   looking: () => boolean = () => true,
@@ -173,6 +176,17 @@ export async function cloudRequest(
   if (current.remote && msg.type !== "alto:new-grain" && msg.type !== "alto:open-grain" && msg.type !== "alto:set-title") {
     throw new CloudError("unavailable", "Apps from a URL have no Alto cloud backend.");
   }
+  const open = opens ?? ((id: string) => void window.dispatchEvent(new CustomEvent(OPEN_LIVE_FILE, { detail: id })));
+  // A frame that runs no file yet: the one picked, made or opened in it is its tab's from then on (Layout), so a reload or a
+  // copied address has it. The app hears of it as ever, while its page goes. Not one that begins in its page (makeBegun).
+  const blank = !!liveFile && !embed && !picture && isBlank(current, liveFile) && !(accountNow().status === "signed-out" && beginsInPage(current));
+  const fills = blank && !opens && getTabs().includes(liveFile.id);
+  const own = fills ? (to: string) => void window.dispatchEvent(new CustomEvent<BlankFilled>(FILL_BLANK, { detail: { from: liveFile.id, to } })) : open;
+  /** The LiveWorker picked or made in the shell's dialog. */
+  const picked = async (actor: string) => {
+    const file = fills ? await findLiveWorkerLiveFile(app.id, actor) : undefined;
+    if (file) own(file.id);
+  };
   const name = msg.type as SdkRequestName;
   switch (name) {
     case "alto:new-grain": {
@@ -184,7 +198,7 @@ export async function cloudRequest(
       // Signed out, an app that keeps its files on hosts alone (files/create.ts newFile).
       if (!made) throw new CloudError("signed-out", accountNeeded(current));
       // Not over another tab the person went to while it was made: the app gets the file either way.
-      if (window.location.pathname === at) open(made.id);
+      if (window.location.pathname === at) own(made.id);
       // Not `id`: that names the request its reply answers.
       return { file: made.id, kind: made.kind } satisfies Reply<"alto:new-grain">;
     }
@@ -197,6 +211,7 @@ export async function cloudRequest(
       const kind = typeof msg.kind === "string" ? msg.kind : undefined;
       const actor = await createFile(current, kind ? { kind } : {});
       if (!actor) throw new CloudError("cancelled", "No file was made.");
+      await picked(actor);
       return { actor } satisfies Reply<"alto:files-new">;
     }
     case "alto:files-save": {
@@ -214,15 +229,17 @@ export async function cloudRequest(
       // alto.openLiveFile(id): another of this app's own files, in its tab, as App info opens it.
       const file = typeof msg.file === "string" ? await getLiveFile(msg.file) : undefined;
       if (!file || file.app !== app.id) throw new CloudError("no-file", "That file is gone.");
-      open(file.id);
+      own(file.id);
       return {} satisfies Reply<"alto:open-grain">;
     }
     case "alto:files-open": {
       // The shell's picker: only what the user picks or makes there reaches the app.
       const kind = typeof msg.kind === "string" ? msg.kind : undefined;
-      const picked = await pickFiles(current, { multiple: msg.multiple === true, ...(kind ? { kind } : {}) });
-      if (!picked) throw new CloudError("cancelled", "Nothing was picked.");
-      return picked satisfies Reply<"alto:files-open">;
+      const files = await pickFiles(current, { multiple: msg.multiple === true, ...(kind ? { kind } : {}) });
+      if (!files) throw new CloudError("cancelled", "Nothing was picked.");
+      if (!files.workspace) await picked(files.ids[0]);
+      else if (fills) own(files.workspace);
+      return files satisfies Reply<"alto:files-open">;
     }
     case "alto:files-links": {
       // alto.files.links(): the person's files, apps and chats by name, once they allowed it; with `ask` false they aren't asked.
@@ -245,7 +262,7 @@ export async function cloudRequest(
       const file = await findOwnFile(current, (o) => o.entry.address === msg.address);
       // Another app's, one they can't reach, or nothing: the same answer.
       if (!file) throw new CloudError("no-file", "None of this app's files you can open is at that address.");
-      open(await openHomeFile(file));
+      own(await openHomeFile(file));
       return {} satisfies Reply<"alto:files-open-address">;
     }
     case "alto:open-web": {
@@ -423,6 +440,8 @@ export async function cloudRequest(
     case "alto:set-title": {
       // The app names the file it runs, as a document names itself (alto.setTitle, whose comment in the SDK says when).
       let title = typeof msg.title === "string" ? wholeCharacters(msg.title.replace(/\s+/g, " ").trim().slice(0, 120)).trim() : "";
+      // Without a file there is nothing to name: what the app says is the name of one it was handed, which isn't this tab's.
+      if (blank) return {} satisfies Reply<"alto:set-title">;
       // Someone else's file goes by its owner's name for it.
       if (!liveFile || !title || (await getLiveFile(liveFile.id))?.theirs) return {} satisfies Reply<"alto:set-title">;
       // A cloud file its user owns: its name in their files too, until they rename it (workers/cloud/files/drive/tree.ts). Anyone else's: no-file.
