@@ -1,4 +1,4 @@
-import { FILES_CACHE, SCRIPTS_CACHE } from "./config.ts";
+import { WORKER_CACHES } from "./config.ts";
 
 /**
  * The service worker that serves the app (sw.ts) is Alto's, none of the app's. So the app's own code doesn't find it and
@@ -32,9 +32,9 @@ function hideWorker() {
 }
 
 /**
- * Some apps delete every cache on startup. The worker would lose its checked files on its next start, when it
- * needs them to open the app offline. Like hideWorker, this runs only in app pages. Reading window.caches itself
- * can throw when storage is blocked.
+ * Some apps delete every cache on startup. The worker needs its own caches to open the app and its companion
+ * offline after a restart. Like hideWorker, this runs only in app pages. Reading window.caches itself can throw
+ * when storage is blocked.
  */
 function hideCaches(reserved: string[]) {
   if (!window.CacheStorage) return;
@@ -90,4 +90,4 @@ function hideCaches(reserved: string[]) {
 
 /** The worker and its caches, hidden before any of the app's own scripts run. */
 export const hideWorkerScript = () =>
-  `(${hideWorker.toString()})();(${hideCaches.toString()})(${JSON.stringify([FILES_CACHE, SCRIPTS_CACHE])});`;
+  `(${hideWorker.toString()})();(${hideCaches.toString()})(${JSON.stringify(WORKER_CACHES)});`;

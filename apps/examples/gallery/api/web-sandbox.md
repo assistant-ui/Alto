@@ -121,7 +121,9 @@ The app’s frame needs a service worker to serve its files. If the browser hide
 
 A browser can also refuse the frame all storage, as some do when third-party cookies are blocked. The code is then `storage-blocked`, and the message says how to allow it.
 
-Alto reserves `appos-files` and `appos-scripts` for the files it checks. In app pages, their own frames and companion pages, `caches.keys()` and `caches.match()` skip both caches. For either name, `caches.has()` and `caches.delete()` return `false`, and `caches.open()` rejects with `SecurityError`. Choose a different name for your app’s cache.
+Alto reserves `appos-files` and `appos-scripts` for checked files and scripts, `appos-boot` for the boot page and fonts, `appos-companion` for the companion page and its scripts, and `appos-meta` for a copy of the app’s metadata. Choose a different name for your app’s cache.
+
+In app pages, their own frames and companion pages, `caches.keys()` skips these caches. `caches.match()` skips them even when you pass a reserved `cacheName`. For any reserved name, `caches.has()` and `caches.delete()` return `false`, and `caches.open()` rejects with `SecurityError`.
 
 For a streamed open, the boot page can send `alto:stream-range` to its service worker. `alto:stream-ended` and `alto:stream-report` let the app page collect the result. `alto:gone` can trigger an update check if the server no longer has the requested build.
 

@@ -37,9 +37,9 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 - `withAlto` now honors `experimental.authInterrupts` in `next.config`. With it enabled, a route handler answers 403
   when it calls `forbidden()` from `next/navigation` and 401 when it calls `unauthorized()`. Before, both calls led to
   a 500. Rebuild the app to pick up the fix.
-- An app that deletes every cache it finds at startup can still reopen offline after its service worker restarts.
-  Alto keeps its checked files and scripts out of the caches an app page can read or delete. This also covers the
-  app's own frames and companion pages. No rebuild is needed.
+- An app that clears its caches at startup can reopen offline after its service worker restarts, even when it needs
+  the boot page. App pages, their own frames and companion pages can't read or delete Alto's caches for checked
+  files and scripts, the boot page and fonts, the companion page and metadata. No rebuild is needed.
 - An app that unregisters service workers as it starts no longer removes Alto's own, which serves the app. Many an app
   has such a line from the time when it had one itself: each app made with Create React App from 2018 to 2020 calls
   `serviceWorker.unregister()`, and others go through `navigator.serviceWorker.getRegistrations()`. Before, a

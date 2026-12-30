@@ -3,6 +3,7 @@ import { bundlePaths, rangeAnswer } from "../../../packages/app-bundle/src/swbn/
 import { sha256Hex } from "../../../packages/app-bundle/src/swbn/digest";
 import { asRanBuilds, withFloor, type RanBuilds } from "../../../packages/app-bundle/src/swbn/release";
 import { primaryPath, readWbn } from "../../../packages/app-bundle/src/swbn/wbn";
+import { META_COPY } from "./config";
 
 /** One HTTP response from an unsigned bundle, keyed by its URL path. */
 export interface StoredResponse {
@@ -254,7 +255,6 @@ export async function openStore(): Promise<IDBDatabase> {
  * which only pages open now need.
  * Erasing the origin takes it with the rest (erase.ts).
  */
-const META_COPY = "appos-meta"; // stored under its name from before the Alto rename, so it stays
 const metaCopyUrl = () => `${location.origin}/__alto/meta-copy`;
 
 const BYTES = "$bytes";
