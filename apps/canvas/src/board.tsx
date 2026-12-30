@@ -186,11 +186,11 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
     },
   };
 
-  /** Puts copies of `of` on the board, `by` down and right of where they were, and picks them. Answers whether the board took them, or undefined where it is full. `onNoPicture`: as run's. */
-  function paste(of: readonly Item[], by: number, onNoPicture?: () => void) {
+  /** Puts copies of `of` on the board, `by` down and right of where they were, and picks them. Answers whether the board took them, or undefined where it is full. */
+  function paste(of: readonly Item[], by: number) {
     if (!of.length || full(of.length)) return;
     const made = copies(of, byId, by, by, top());
-    const taken = run({ add: made }, true, real, undefined, onNoPicture);
+    const taken = run({ add: made });
     setSel(made.map((i) => i.id));
     return taken;
   }
@@ -227,8 +227,8 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
     const those = copied(e.clipboardData);
     if (those && those.id !== mine?.id) return void pasteFrom(those, text, at);
     if (mine && (those || !text || text === mine.items.flatMap((i) => (hasWords(i) ? [(i as { text: string }).text] : [])).join("\n"))) {
-      // Where the board no longer has them, its pictures come from the clipboard. Refused, the next paste brings them again, as pasteFrom's does.
-      if ((await paste(mine.items, 24 * ++mine.times, those && (() => void pasteFrom(those, text, at)))) === false && those && clip.current === mine) clip.current = undefined;
+      // Refused, the next paste brings the pictures again, as pasteFrom's does: the board may not have them.
+      if ((await paste(mine.items, 24 * ++mine.times)) === false && those && clip.current === mine) clip.current = undefined;
       return;
     }
     addWords(text, { x: at.x - 120, y: at.y });

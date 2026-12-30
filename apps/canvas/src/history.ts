@@ -1,6 +1,6 @@
 // Board undo/redo history, operation dispatch, and local edit tracking (which items this page
 // touched for text fitting, and which items moved locally so they snap instead of gliding).
-import { carriedOut, errorText, refusedAs } from "alto-ui/error-text";
+import { carriedOut, errorText } from "alto-ui/error-text";
 import { useRef, useState } from "react";
 import { settle } from "../shared/board";
 import type { ById } from "../shared/geometry";
@@ -56,26 +56,19 @@ export function useBoardHistory({
     }
   };
 
-  /** Does `op`, as one step of undo unless `record` is off, back to the items as they are in `before`. `onChanged`: the items the file says it changed. `onNoPicture`: does it another way, where the board took nothing of it as it no longer has one of its pictures. Answers whether the board took it. */
-  async function run(op: Op, record = true, before: ById = real, onChanged?: Changed, onNoPicture?: () => void): Promise<boolean> {
+  /** Does `op`, as one step of undo unless `record` is off, back to the items as they are in `before`. `onChanged`: the items the file says it changed. Answers whether the board took it. */
+  async function run(op: Op, record = true, before: ById = real, onChanged?: Changed): Promise<boolean> {
     if (!op.add?.length && !op.change?.length && !op.remove?.length) return true;
     if (op.remove?.length) op = settle(op, [...real.values()], real);
     const seen = (by: ById) => (op.remove?.length && !op.saw ? { ...op, saw: sawIn(op.remove.flatMap((id) => by.get(id) ?? [])) } : op);
     // Done again it takes away what its undo brought back: the items as they were in `before`.
     if (record) push({ undo: inverse(op, before), redo: seen(before) });
     // What a remove takes away is what its person sees now, unless it says what they saw.
-    const step = steps.current.at(-1);
-    return carryOut(seen(real), onChanged, (e) => {
-      // Undone by now, or partly on the board, it is left as it is.
-      if (!onNoPicture || refusedAs(e) !== "no-image" || batches(op.add ?? []).length > 1 || !steps.current.includes(step!)) return false;
-      steps.current = steps.current.filter((s) => s !== step);
-      onNoPicture();
-      return true;
-    });
+    return carryOut(seen(real), onChanged);
   }
 
   /** What an undo does too, as it is: it doesn't settle, as what it takes away can come back, and a line somebody joined to it is then joined again. */
-  async function carryOut(op: Op, onChanged?: Changed, instead?: (e: unknown) => boolean): Promise<boolean> {
+  async function carryOut(op: Op, onChanged?: Changed): Promise<boolean> {
     for (const { id } of [...(op.add ?? []), ...(op.change ?? [])]) {
       touched.current.add(id);
       moved.current.set(id, performance.now());
@@ -86,7 +79,6 @@ export function useBoardHistory({
     } catch (e) {
       // Refused: what the gesture left over the board goes, so nothing that isn't on it stays drawn.
       onRefused();
-      if (instead?.(e)) return true;
       flash(errorText(e));
       // One still on its way as the connection ended is sent once it is back: it isn't given again.
       return carriedOut(e) === "no";
