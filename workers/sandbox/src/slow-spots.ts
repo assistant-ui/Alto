@@ -15,7 +15,8 @@ import type { PerfReport } from "../../../packages/protocol/src/perf-reports.ts"
  * A long frame after a tap or a key also names the element pressed (`target`, as INP's), and every long frame says how
  * its time split (`split`: its tasks before rendering, the rendering's animation-frame and observer callbacks, the
  * browser's style, layout and paint, and of all that the scripts' time) and how many frames (iframes) the page held
- * (`frames`), and whether it was held up outside the page (`outside`): the page's thread was free for most of it. Where `work` is given (the shell's: workers/dashboard/src/platform/telemetry/react-commits.ts), a long frame and INP also say
+ * (`frames`), and whether it was held up outside the page (`outside`): the page's thread was free for most of it. Such
+ * frames one after another count once: a browser that draws a page ten times a second isn't ten pauses a second. Where `work` is given (the shell's: workers/dashboard/src/platform/telemetry/react-commits.ts), a long frame and INP also say
  * what React committed in them (`react`: the components updates started at and why, and the ones rendered most).
  *
  * Kept free of imports and of anything outside it: an app's page runs it stringified (inject.ts), the shell as it is
@@ -198,6 +199,8 @@ export function watchSlowSpots(emit: (report: Record<string, unknown>) => void, 
       // The browser refused it: the rest still run.
     }
   };
+  // The frames held up outside the page, one within a second of the last: when the last ended, and the longest told.
+  let held = { end: -Infinity, ms: 0 };
   if (types.includes("long-animation-frame")) {
     watch("long-animation-frame", {}, (e) => {
       if (document.visibilityState !== "visible" || wasAway(e.startTime, e.startTime + e.duration) || e.duration > MAX_FRAME_MS) return;
@@ -223,6 +226,13 @@ export function watchSlowSpots(emit: (report: Record<string, unknown>) => void, 
       // page's first paint isn't one: that waits for the page's own code, and its time is first-paint's.
       const outside = !e.blockingDuration && split.scriptsMs + split.callbacksMs + split.layoutMs < e.duration / 2;
       if (outside && render <= (performance.getEntriesByName("first-paint")[0]?.startTime ?? Infinity)) return;
+      if (outside) {
+        // Another of the same: only one much longer than those told is told too.
+        const same = e.startTime - held.end < 1000;
+        const told = same && e.duration <= held.ms * 1.5;
+        held = { end, ms: told ? held.ms : e.duration };
+        if (told) return;
+      }
       // On the screen more than two frames after it was painted: what draws the page was busy (Chromium says both).
       const late = e.presentationTime > 0 && e.presentationTime - e.paintTime > 34;
       const frames = document.getElementsByTagName("iframe").length;

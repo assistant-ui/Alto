@@ -769,8 +769,10 @@ export function launch(
         visibility.report(data.error);
         break;
       case "alto:perf-report":
-        // The page's slow frames and web vitals, filed under this frame's app, as its errors.
-        fileAppPerfReport(app, (data as { report?: unknown }).report);
+        // The page's slow frames and web vitals, filed under this frame's app, as its errors. Not a picture's frame held
+        // up outside its page: an app's pictures start together on one thread, and each tells of the same wait.
+        const { report } = data as { report?: { outside?: unknown } | null };
+        if (!picture || !report?.outside) fileAppPerfReport(app, report);
         break;
       case "alto:embed":
       case "alto:embed-end":
