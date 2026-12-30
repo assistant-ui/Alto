@@ -86,9 +86,9 @@ block's words are inline Markdown (`shared/doc.ts` says how).
 - **Markdown code blocks.** On import or multiline plain-text paste, three or
   more backticks at the start of a line can open a code block only if the
   rest of that line contains no backticks. The closing line needs at least
-  as many backticks and can start with up to three spaces. Four or more
-  spaces or a tab keep the backticks in the code unless the opening line
-  has the same indentation.
+  as many backticks. Backticks four or more columns farther in than the
+  opening line stay in the code. A tab advances to the next multiple of
+  four columns.
 - **Markdown math.** Inside a math block, Pages writes a line containing only
   `$$` as `\$$` and a literal `\$$` as `\\$$`. Import and plain-text paste
   remove one backslash and keep the spaces around the line.

@@ -49,6 +49,12 @@ export function filesOf(text: string): SandboxFile[] {
   }
 }
 
+function columns(indent: string) {
+  let width = 0;
+  for (const char of indent) width += char === "\t" ? 4 - (width % 4) : 1;
+  return width;
+}
+
 /**
  * The fence that starts at line `i` as a block, and the line it closes on: plain code, or a sandbox. A sandbox of
  * several files is a fence a file, one right after another, each naming its file's path after the word sandbox; one
@@ -59,11 +65,11 @@ function fenceAt(lines: string[], i: number): { block: Loose; end: number } | un
   const shut = (from: number) => {
     const open = FENCE.exec(lines[from]!);
     if (!open) return -1;
+    const indent = columns(open[1]!);
     for (let j = from + 1; j < lines.length; j++) {
       const close = /^(\s*)(`+)\s*$/.exec(lines[j]!);
       if (!close || close[2]!.length < open[2]!.length) continue;
-      // A tab reaches at least the fourth column. A block indented as a whole can close where it opened.
-      if (/^ {0,3}$/.test(close[1]!) || close[1] === open[1]) return j;
+      if (columns(close[1]!) < indent + 4) return j;
     }
     return -1;
   };
