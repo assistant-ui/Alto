@@ -29,13 +29,25 @@ export function wordsOf(row: HTMLElement, skip?: (node: Node) => boolean): { tex
 
 /** The stretch of the words from `from` to `to`, as a range over their text: both ends in text, not at a line break. */
 export function rangeOf(parts: Part[], from: number, to: number): Range {
-  const texts = parts.filter((p) => p.node.nodeType === Node.TEXT_NODE);
-  const start = texts.findLast((p) => p.from <= from)!;
-  const end = texts.findLast((p) => p.from < to)!;
+  const start = lastText(parts, (at) => at <= from);
+  const end = lastText(parts, (at) => at < to);
   const range = document.createRange();
   range.setStart(start.node, from - start.from);
   range.setEnd(end.node, to - end.from);
   return range;
+}
+
+/** The last text part that begins where `before` holds: parts are in order, so a block with many matches is searched, not walked, for each. */
+function lastText(parts: Part[], before: (at: number) => boolean): Part {
+  let [low, high] = [0, parts.length];
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (before(parts[mid]!.from)) low = mid + 1;
+    else high = mid;
+  }
+  let i = low - 1;
+  while (parts[i]!.node.nodeType !== Node.TEXT_NODE) i--;
+  return parts[i]!;
 }
 
 /** How many characters into a block's words a place in its element is. */

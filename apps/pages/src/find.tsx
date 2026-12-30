@@ -16,6 +16,10 @@ const MARK_ON = "pages-found-on";
 /** How much of what is around the words is shown with them. */
 const AROUND = 48;
 const graphemes = new Intl.Segmenter();
+/** What is typed in a field changes nothing in the page's elements: a block with one is read again each time. */
+const FIELDS = "input:not([type]), input[type='text'], textarea";
+/** A block as Find last read it. */
+type Read = { row: HTMLElement; fields: boolean; at: number; places: Place[]; hits: SearchHit[]; occurrences: Occurrence[] };
 
 /** Map NFC offsets back to the original UTF-16 offsets used by DOM ranges. */
 function sourceOffsets(text: string) {
@@ -62,9 +66,45 @@ function inBlock(row: HTMLElement, words: RegExp, fields = row) {
     look(text.slice(line, ends), (from, to) => rangeOf(parts, line + from, line + to));
     begins = ends + 1;
   }
-  for (const field of fields.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input:not([type]), input[type='text'], textarea")) look(field.value, () => field);
+  for (const field of fields.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(FIELDS)) look(field.value, () => field);
   return { source: lines.join("\n"), found };
 }
+
+/** The page's nodes that changed since it was last asked, with every node they are in: a block whose row isn't one is as it was read. */
+function watching(root: HTMLElement) {
+  const changed = new Set<Node>();
+  // Something hidden or shown again can be above a block: then every block is read again.
+  let hidden = false;
+  const note = (records: MutationRecord[]) => {
+    for (const { type, target, addedNodes, removedNodes } of records) {
+      hidden ||= type === "attributes";
+      changed.add(target);
+      removedNodes.forEach((node) => changed.add(node));
+      // A row put back with all that is in it may have been changed while it was out.
+      for (const node of addedNodes) {
+        changed.add(node);
+        if (node instanceof Element) for (const inner of node.querySelectorAll("*")) changed.add(inner);
+      }
+    }
+  };
+  const rows = new MutationObserver(note);
+  rows.observe(root, { childList: true, subtree: true, characterData: true, attributeFilter: ["aria-hidden"] });
+  return {
+    root,
+    stop: () => rows.disconnect(),
+    changed() {
+      note(rows.takeRecords());
+      const within = hidden ? undefined : new Set<Node>();
+      for (const node of within ? changed : []) for (let up: Node | null = node; up && !within!.has(up); up = up.parentNode) within!.add(up);
+      changed.clear();
+      hidden = false;
+      return within;
+    },
+  };
+}
+
+const sameHit = (a: SearchHit, b: SearchHit) => a.id === b.id && a.at === b.at && a.before === b.before && a.match === b.match && a.after === b.after;
+const same = <T,>(a: T[], b: T[], like = (x: T, y: T) => x === y) => a.length === b.length && a.every((x, i) => like(x, b[i]!));
 
 /** A match's number in its block can change when somebody edits the words before it. */
 function findOccurrence(was: Occurrence | undefined, next: Occurrence[]) {
@@ -94,8 +134,24 @@ export function Find({ root, blocks, el, onClose }: { root: { current: HTMLEleme
   const went = useRef<Occurrence>(undefined);
   const self = useRef<HTMLDivElement>(null);
   const at = Math.min(current, Math.max(0, hits.length - 1));
+  /** Each block as it was last read, for these words, and what has changed in the page since. */
+  const read = useRef({ asked: "", watch: undefined as ReturnType<typeof watching> | undefined, blocks: new Map<string, Read>() });
+  const marks = useRef<{ all: Highlight; on: Highlight }>(undefined);
   usePlaced(root, () => {
     const asked = words.trim().normalize();
+    const last = read.current;
+    const home = root.current ?? undefined;
+    const marked = typeof Highlight !== "undefined" && CSS.highlights ? (marks.current ??= { all: Object.assign(new Highlight(), { priority: 1 }), on: Object.assign(new Highlight(), { priority: 1 }) }) : undefined;
+    const unmark = (place: Place) => place instanceof Range && (marked?.all.delete(place), marked?.on.delete(place));
+    if (last.watch?.root !== home || last.asked !== asked) {
+      if (last.watch?.root !== home) (last.watch?.stop(), (last.watch = home && watching(home)));
+      last.asked = asked;
+      last.blocks.clear();
+      marked?.all.clear();
+      marked?.on.clear();
+    }
+    const changed = last.watch?.changed();
+    const kept = new Map<string, Read>();
     const next: SearchHit[] = [];
     const occurrences: Occurrence[] = [];
     places.current = [];
@@ -112,14 +168,32 @@ export function Find({ root, blocks, el, onClose }: { root: { current: HTMLEleme
       blocks.forEach((block, i) => {
         const row = el(block.id);
         if (!row) return;
-        const { source, found } = inBlock(row, like, cells.get(block.id));
-        found.forEach(({ place, start, end, ...hit }, n) => {
-          places.current.push(place);
-          occurrences.push({ block: block.id, text: source, start, end });
-          next.push({ ...hit, id: `${block.id} ${n}`, at: i / Math.max(1, blocks.length - 1) });
-        });
+        const at = i / Math.max(1, blocks.length - 1);
+        const box = cells.get(block.id);
+        let one = last.blocks.get(block.id);
+        // Only a block whose words may have changed is read again: a page's other blocks cost nothing to type in one.
+        if (!one || one.row !== row || one.fields || box || !changed || changed.has(row) || !home?.contains(row)) {
+          const { source, found } = inBlock(row, like, box);
+          const hits = found.map(({ place, start, end, ...hit }, n) => ({ ...hit, id: `${block.id} ${n}`, at }));
+          one?.places.forEach(unmark);
+          one = {
+            row,
+            fields: !!(box ?? row).querySelector(FIELDS),
+            at,
+            places: found.map(({ place }) => place),
+            hits: one && same(one.hits, hits, sameHit) ? one.hits : hits,
+            occurrences: found.map(({ start, end }) => ({ block: block.id, text: source, start, end })),
+          };
+          for (const place of one.places) if (place instanceof Range) marked?.all.add(place);
+        } else if (one.at !== at) one = { ...one, at, hits: one.hits.map((hit) => ({ ...hit, at })) };
+        kept.set(block.id, one);
+        for (const place of one.places) places.current.push(place);
+        for (const occurrence of one.occurrences) occurrences.push(occurrence);
+        for (const hit of one.hits) next.push(hit);
       });
     }
+    for (const [id, one] of last.blocks) if (!kept.has(id)) one.places.forEach(unmark);
+    last.blocks = kept;
     let now = Math.min(current, next.length - 1);
     if (going.current) went.current = occurrences[now];
     else {
@@ -133,18 +207,29 @@ export function Find({ root, blocks, el, onClose }: { root: { current: HTMLEleme
     }
     shown.current = occurrences[now];
     const on = places.current[now];
-    if (typeof Highlight !== "undefined" && CSS.highlights) {
-      const mark = (name: string, ranges: Place[]) => CSS.highlights.set(name, Object.assign(new Highlight(...ranges.filter((p) => p instanceof Range)), { priority: 1 }));
-      mark(MARK, places.current.filter((p) => p !== on));
-      mark(MARK_ON, on ? [on] : []);
+    if (marked) {
+      // The one it was on, if it is still there, is marked as the others again.
+      for (const place of marked.on) marked.all.add(place);
+      marked.on.clear();
+      if (on instanceof Range) (marked.all.delete(on), marked.on.add(on));
+      CSS.highlights.set(MARK, marked.all);
+      CSS.highlights.set(MARK_ON, marked.on);
     }
     if (going.current) {
       going.current = false;
       (on instanceof Range ? on.startContainer.parentElement : on)?.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     }
-    setHits((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
+    setHits((was) => (same(was, next) ? was : next));
   });
-  useEffect(() => () => void (CSS.highlights?.delete(MARK), CSS.highlights?.delete(MARK_ON)), []);
+  useEffect(
+    () => () => {
+      CSS.highlights?.delete(MARK);
+      CSS.highlights?.delete(MARK_ON);
+      read.current.watch?.stop();
+      read.current.watch = undefined;
+    },
+    [],
+  );
   // Opened by its button, it is there to be typed in.
   useEffect(() => void self.current?.querySelector("input")?.focus(), []);
   const ask = (to: string) => {
