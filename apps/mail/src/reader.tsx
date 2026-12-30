@@ -41,11 +41,24 @@ function MailHtml({ html, text }: { html: string; text?: string }) {
     setBlocked(safe?.blocked ?? 0);
     if (!safe) return root.replaceChildren();
     const style = document.createElement("style");
-    style.textContent = ":host{display:block;color:#111;background:#fff;font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}.mail-body{padding:16px;overflow-x:auto}img{max-width:100%;height:auto}table{max-width:100%}";
+    style.textContent = ":host{display:block;color:#111;background:#fff;font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}.mail-body{padding:16px;overflow-x:auto}img{max-width:100%;height:auto}table{max-width:100%}:where([data-whole]){overflow-wrap:break-word;word-break:keep-all}";
     const body = document.createElement("div");
     body.className = "mail-body";
     body.append(safe.body);
-    root.replaceChildren(style, body);
+    // As wide as the email, and never changed by what happens in it.
+    const ruler = document.createElement("div");
+    root.replaceChildren(style, ruler, body);
+    // A table with headings keeps its words whole, unless the email would then scroll further sideways.
+    const fit = new ResizeObserver(() => {
+      for (const table of body.querySelectorAll<HTMLElement>("table:has(> * > tr > th)")) {
+        delete table.dataset.whole;
+        const width = body.scrollWidth;
+        table.dataset.whole = "";
+        if (body.scrollWidth > width) delete table.dataset.whole;
+      }
+    });
+    fit.observe(ruler);
+    return () => fit.disconnect();
   }, [html]);
   return (
     <>
