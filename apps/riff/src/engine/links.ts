@@ -87,13 +87,15 @@ function linkPoints(file: SubjectsFile, segments: readonly Segment[], weigh: Wei
   return changed;
 }
 
-/** Repairs links made before points were matched by their words: to filler, to a line sharing no words, or missing. */
+/**
+ * Repairs links made before points were matched by their words: to filler, to a line sharing no words, or missing.
+ * Every word counts 1 for whether a link is good, so lines said later don't change that, and opening moves no good link.
+ */
 export function repairLinks(file: SubjectsFile, segments: readonly Segment[]) {
   const byId = new Map(segments.map((s) => [s.id, s]));
-  const weigh = rarity(segments);
-  return linkPoints(file, segments, weigh, (entry) => {
+  return linkPoints(file, segments, rarity(segments), (entry) => {
     const line = entry.segmentId ? byId.get(entry.segmentId) : undefined;
-    return !line || isFiller(line, weigh) || (entry.kind === "point" && shared(contentWords(entry.text), lineWords(line), weigh) === 0);
+    return !line || isFiller(line, () => 1) || (entry.kind === "point" && shared(contentWords(entry.text), lineWords(line), () => 1) === 0);
   });
 }
 
