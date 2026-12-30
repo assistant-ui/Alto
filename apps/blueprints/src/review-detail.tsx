@@ -11,7 +11,7 @@ import type { Answer, Evidence, Hunch, Miss, Review } from "../backend/src/revie
 import { inline } from "./markdown";
 import { call, Colophon, Header, isOwner, Lede, Link, plural, post, Row, Screen, Section, Tag, Time } from "./page";
 import { shortRef } from "./review-list";
-import { keepNote, keptNote, thisVisit, refresh, setShown, signedOut } from "./state";
+import { keepMiss, keepNote, keptMiss, keptNote, thisVisit, refresh, setShown, signedOut } from "./state";
 import { TooLong } from "./too-long";
 
 type Shown = { review: Review; answers: Answer[]; misses: Miss[]; principles: string[] };
@@ -73,30 +73,35 @@ const noteOf = (hunch: Hunch, agree: boolean) => `${hunch.id} ${agree}`;
 export function ReviewScreen({ data }: { data: ReviewData }) {
   /** The hunch whose note field is open, the answer it goes with (the one just sent, before the review reads it back) and the note it opened with, and what's typed on this page and not saved, by noteOf. A note that came along, or was typed before, is only in keptNote. */
   const [{ noting, typed }, setNotes] = useState<{ noting?: { hunch: string; agree: boolean; was?: string }; typed: Readonly<Record<string, string | undefined>> }>({ typed: {} });
-  /** Signed out: no note of theirs stays on the page. */
+  /** The missed hunch as typed on this page; till then, what is kept of it (keptMiss) shows. */
+  const [missTyped, setMiss] = useState<{ text: string; principle: string }>();
+  /** Signed out: nothing they typed stays on the page. */
   const person = signedOut();
   const [by, setBy] = useState(person);
   if (by !== person) {
     setBy(person);
     setNotes({ typed: {} });
+    setMiss(undefined);
   }
   /** The hunch whose answer is on its way (its buttons show it, nothing spins). */
   const [sending, setSending] = useState<string>();
   const [problem, setProblem] = useState<{ hunch: string; text: string }>();
-  const [missText, setMissText] = useState("");
-  const [missPrinciple, setMissPrinciple] = useState("");
   const [missBusy, setMissBusy] = useState(false);
-  /** What the missed-hunch field holds now: an add that answers clears only the words it sent. */
-  const missNow = useRef({ text: missText, principle: missPrinciple });
-  missNow.current = { text: missText, principle: missPrinciple };
   const [missProblem, setMissProblem] = useState<string>();
   const { review: r, answers, misses, principles } = data.shown;
+  const miss = missTyped ?? keptMiss(r.id) ?? { text: "", principle: "" };
+  const missText = miss.text;
+  /** What the missed-hunch field holds now: an add that answers clears only the words it sent. */
+  const missNow = useRef(miss);
+  missNow.current = miss;
   /** The principle picked, while the menu still offers it: one renamed or gone meanwhile reads and sends as none. */
-  const picked = principles.includes(missPrinciple) ? missPrinciple : "";
+  const picked = principles.includes(miss.principle) ? miss.principle : "";
   const id = r.id;
   const s = r.subject;
   /** Only the owner answers and adds misses: anyone else reads. */
   const owner = isOwner();
+
+  const typeMiss = (next: typeof miss) => (keepMiss(id, next), setMiss(next));
 
   /** One tap: the answer is recorded (a disagreement opens the note field); the review is read again. */
   async function answer(h: Hunch, agree: boolean, said: Answer | undefined, note?: string) {
@@ -115,6 +120,11 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
       // The answer before it is replaced, and its note with it: that is a draft now, unless one was typed under this answer.
       const carried = note === undefined && !agree && said?.agree && (draft ? draft.carried : !typed[at]?.trim()) ? said.note : undefined;
       if (carried) keepNote(id, at, { text: carried, carried: true });
+      // It stays under its own answer too, for whoever goes back to that one, unless the field was changed there, or emptied.
+      const back = said && said.agree !== agree ? noteOf(h, said.agree) : undefined;
+      const there = back && keptNote(id, back);
+      const replaced = back && typed[back] === undefined && (!there || there.carried || there.replaced) ? said?.note : undefined;
+      if (back && replaced) keepNote(id, back, { text: replaced, replaced: true });
       if (note !== undefined && (draft?.text.trim() ?? note) === note) keepNote(id, at);
       setNotes((now) => {
         if (note === undefined && !agree) return { noting: { hunch: h.id, agree, was: said?.note }, typed: carried ? { ...now.typed, [at]: undefined } : now.typed };
@@ -133,14 +143,18 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
     if (missBusy || !text) return;
     setMissBusy(true);
     setMissProblem(undefined);
+    // Not kept while it is on its way: the page may be gone before the answer, and it would be there to add twice.
+    setMiss(miss);
+    const drop = () => keptMiss(id)?.text.trim() === text && keepMiss(id);
+    drop();
     try {
       await post(`/reviews/${id}/miss`, { text, ...(picked && { principle: picked }) });
-      if (missNow.current.text.trim() === text) {
-        setMissText("");
-        setMissPrinciple("");
-      }
+      drop();
+      if (missNow.current.text.trim() === text) setMiss(undefined);
       await readAgain(id);
     } catch (e) {
+      // Refused, it is a draft again. Where only the answer was lost, as a reload loses it too, it may be in the list.
+      if (!(e instanceof TypeError)) keepMiss(id, missNow.current);
       setMissProblem(errorText(e));
     }
     setMissBusy(false);
@@ -165,7 +179,9 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
   function noteField(h: Hunch, said: Answer | undefined) {
     const { agree, was = "" } = noting!;
     const at = noteOf(h, agree);
-    const text = typed[at] ?? keptNote(id, at)?.text ?? was;
+    const draft = keptNote(id, at);
+    const saved = (draft?.carried || draft?.replaced) && said?.agree === agree ? said.note : undefined;
+    const text = typed[at] ?? saved ?? draft?.text ?? was;
     const skip = () => {
       keepNote(id, at);
       setNotes({ typed: { ...typed, [at]: undefined } });
@@ -372,10 +388,10 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
               if (missText.trim().length <= MAX_ANSWER_NOTE) void addMiss();
             }}
           >
-            <Input aria-label="A hunch you had that it missed" placeholder="A hunch you had that it missed" enterKeyHint="done" value={missText} className="h-control-lg" onChange={(e) => setMissText(e.target.value)} />
+            <Input aria-label="A hunch you had that it missed" placeholder="A hunch you had that it missed" enterKeyHint="done" value={missText} className="h-control-lg" onChange={(e) => typeMiss({ ...miss, text: e.target.value })} />
             <TooLong text={missText} most={MAX_ANSWER_NOTE} />
             <div className="flex gap-2">
-              <Select aria-label="Its principle" value={picked} onChange={(e) => setMissPrinciple(e.target.value)} className="h-control-lg flex-1">
+              <Select aria-label="Its principle" value={picked} onChange={(e) => typeMiss({ ...miss, principle: e.target.value })} className="h-control-lg flex-1">
                 <option value="">No principle</option>
                 {principles.map((q) => (
                   <option key={q} value={q}>

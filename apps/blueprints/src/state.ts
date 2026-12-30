@@ -72,12 +72,17 @@ export function clearAsk(proposal: number, sent: Asking | undefined) {
   if (draft && draft.kind === sent?.kind && draft.text === sent.text) own.keep(key, undefined);
 }
 
-/** A note typed on a hunch and not saved, by its review and `at` (noteOf). `carried`: these words came along from the answer before, and nobody typed them here. */
-type Draft = { text: string; carried?: true };
+/** A note typed on a hunch and not saved, by its review and `at` (noteOf). Nobody typed one that is `carried`, from the answer before, or `replaced`, saved with this answer until the other one was given: a note saved with this answer since comes first. */
+type Draft = { text: string; carried?: true; replaced?: true };
 const noteKey = (review: number, at: string) => `blueprints:note:${fileId}:${review}:${at}`;
 export const keptNote = (review: number, at: string) => own.kept<Draft>(noteKey(review, at));
 export const keepNote = (review: number, at: string, draft?: Draft) => own.keep(noteKey(review, at), draft?.text.trim() ? draft : undefined);
-/** Counts the sign-outs: after one, a review's notes start over. */
+/** A hunch the review missed, typed and not added, by its review. */
+type Missed = { text: string; principle: string };
+const missKey = (review: number) => `blueprints:miss:${fileId}:${review}`;
+export const keptMiss = (review: number) => own.kept<Missed>(missKey(review));
+export const keepMiss = (review: number, miss?: Missed) => own.keep(missKey(review), miss?.text.trim() ? miss : undefined);
+/** Counts the sign-outs: after one, what a review's fields hold starts over. */
 let signOuts = 0;
 export const signedOut = () => signOuts;
 
