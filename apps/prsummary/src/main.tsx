@@ -11,7 +11,7 @@ import { useCanWrite } from "alto-ui/live";
 import { useMoveIn } from "alto-ui/move-in";
 import { MoveNotes } from "alto-ui/move-notes";
 import { ArrowUpRight, GitPullRequest, Trash2 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { ALTO_TOKEN, isUnavailable, routeGithubThroughAlto } from "./github";
 import { MOVE_WORDS, moveOf, newer, openStore, sameRef, type Saved, type Store } from "./store";
@@ -61,7 +61,7 @@ function ConnectGithub({ onCancel }: { onCancel: () => void }) {
 }
 
 /** A summary the file didn't take: why, and a way to save it again when that may work. */
-type Unsaved = { entry: Saved; replacing?: Saved; why: string; retry: boolean; /** A newer one was saved since, in another window: only the page that shows it has it, until it is left. */ over?: boolean };
+type Unsaved = { entry: Saved; replacing?: Saved; why: string; retry: boolean };
 
 /** `onAgain`: none for a viewer, who can't keep a new one. */
 function SummaryView({ s, onAgain, busy, unsaved, onSave }: { s: Saved; onAgain?: () => void; busy: boolean; unsaved?: Unsaved; onSave: () => void }) {
@@ -115,7 +115,8 @@ function App({ store }: { store: Store }) {
   const { worker } = store;
   const moved = useMoveIn(read && !!worker?.roles.includes("owner"), () => [moveOf(store, worker!, saved, setSaved)], MOVE_WORDS);
   const [input, setInput] = useState("");
-  const [shown, setShown] = useState<string>();
+  /** The one whose page is open. A saved one is found by its key, as it is by now; one that isn't saved stays as it is. */
+  const [shown, setShown] = useState<Saved>();
   const [log, setLog] = useState<string[]>([]);
   const [busy, setBusy] = useState<string>();
   // How the last try ended, when not with a summary: in words, or with no GitHub in Alto for this app ("connect": Connect
@@ -124,16 +125,12 @@ function App({ store }: { store: Store }) {
   const setProblem = (words: string | undefined) => setEnded(words === undefined ? undefined : { words });
   // Each pull request's newest summary that isn't saved: in the list with the others, as another run would cost again.
   const [unsaved, setUnsaved] = useState<Unsaved[]>([]);
-  useLayoutEffect(() => {
-    const passed = (u: Unsaved) => !u.over && saved.some(newer(u.entry, u.replacing));
-    if (unsaved.some(passed)) setUnsaved(unsaved.map((u) => (passed(u) ? { ...u, over: true } : u)));
-  }, [saved, unsaved]);
-  const waiting = unsaved.filter((u) => !u.over).map((u) => u.entry);
+  // Saved after all, its answer lost.
+  const left = unsaved.filter((u) => !saved.some((s) => s.key === u.entry.key && s.at === u.entry.at));
+  if (left.length < unsaved.length) setUnsaved(left);
+  // One that another window has a newer one of waits behind that.
+  const waiting = left.filter((u) => !saved.some(newer(u.entry, u.replacing))).map((u) => u.entry);
   const listed = [...waiting, ...saved.filter((s) => !waiting.some((w) => sameRef(w.ref, s.ref)))];
-  const open = (key?: string) => {
-    setUnsaved((all) => all.filter((u) => !u.over));
-    setShown(key);
-  };
   const abort = useRef<AbortController>(undefined);
 
   useEffect(() => {
@@ -142,7 +139,7 @@ function App({ store }: { store: Store }) {
   }, [store]);
   const name = useAppName();
   useEffect(() => {
-    const title = saved.find((s) => s.key === shown)?.ref ?? name;
+    const title = saved.find((s) => s.key === shown?.key)?.ref ?? name;
     if (title) void alto.setTitle(title).catch(() => {});
   }, [shown, saved, name]);
 
@@ -152,10 +149,10 @@ function App({ store }: { store: Store }) {
       const list = await store.put(entry, replacing);
       setUnsaved((all) => all.filter((u) => !sameRef(u.entry.ref, entry.ref)));
       setSaved(list);
-      setShown(list.find((p) => sameRef(p.ref, entry.ref))?.key);
+      setShown(list.find((p) => sameRef(p.ref, entry.ref)));
     } catch (e) {
       setUnsaved((all) => [{ entry, replacing, why: errorText(e), retry: isRetryable(e) }, ...all.filter((u) => !sameRef(u.entry.ref, entry.ref))]);
-      setShown(entry.key);
+      setShown(entry);
     }
   }
 
@@ -164,7 +161,7 @@ function App({ store }: { store: Store }) {
     const existing = saved.find((s) => sameRef(s.ref, name));
     const there = listed.find((s) => sameRef(s.ref, name));
     if (there && !again) {
-      open(there.key);
+      setShown(there);
       setProblem(undefined);
       return;
     }
@@ -225,8 +222,8 @@ function App({ store }: { store: Store }) {
     void run(ref);
   }
 
-  const held = unsaved.find((u) => u.entry.key === shown);
-  const current = held?.entry ?? saved.find((s) => s.key === shown);
+  const held = left.find((u) => u.entry === shown);
+  const current = held?.entry ?? saved.find((s) => s.key === shown?.key);
 
   const body: ReactNode = (
       <>
@@ -271,7 +268,7 @@ function App({ store }: { store: Store }) {
             <ul className="divide-y divide-border rounded-lg border border-border bg-card">
               {listed.map((s) => (
                 <li key={s.key} className="flex items-center gap-3 px-4 py-2.5">
-                  <button type="button" onClick={() => open(s.key)} className="min-w-0 flex-1 text-left">
+                  <button type="button" onClick={() => setShown(s)} className="min-w-0 flex-1 text-left">
                     <span className="block truncate text-[13.5px] font-medium">{s.markdown.match(/^# (.+)$/m)?.[1] ?? s.title}</span>
                     <span className="block truncate font-mono text-[12px] text-muted-foreground">
                       {s.ref}
@@ -313,7 +310,7 @@ function App({ store }: { store: Store }) {
       <MoveNotes moved={moved} />
       <header className="sticky top-0 z-10 border-b border-border bg-background/80 backdrop-blur">
         <div className="mx-auto flex h-12 max-w-3xl items-center gap-3 px-4">
-          <button type="button" onClick={() => open()} className="flex items-center gap-2 text-[14px] font-semibold tracking-tight">
+          <button type="button" onClick={() => setShown(undefined)} className="flex items-center gap-2 text-[14px] font-semibold tracking-tight">
             <GitPullRequest className="size-4" aria-hidden />
             <AppName />
           </button>
