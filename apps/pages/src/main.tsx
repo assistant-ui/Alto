@@ -1562,6 +1562,8 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
       const was = ran.files.find(({ path }) => path === f.path);
       return covered(f.path, f.text) || (unsaved.has(f.path) && covered(f.path, state.files[f.path] ?? "")) ? [f] : was ? [was] : [];
     });
+    // One that somebody else took away or renamed runs on; one this person did, not.
+    goes.push(...ran.files.filter(({ path }) => !taken.has(path) && !now.some((f) => f.path === path)));
     if (JSON.stringify(ran.files) !== JSON.stringify(goes)) setRan({ ...ran, files: goes });
   };
   useLayoutEffect(() => {
@@ -1596,6 +1598,8 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
       return false;
     }
     for (const [path, text] of Object.entries(changed)) text === null ? taken.add(path) : taken.delete(path);
+    // One this person renamed goes on under its new name, as what they type in it does.
+    if (made.length === files.length) for (const [i, was] of files.entries()) if (made[i]!.path !== was.path && covered(was.path, was.text)) wrote.set(made[i]!.path, made[i]!.text);
     // Undo brings one back with what was typed in it last, which may not have been sent yet.
     const typed = Object.fromEntries([...unsaved].filter(([path]) => changed[path] === null));
     editor?.edit(edit, { ...state, files: { ...state.files, ...typed } });
