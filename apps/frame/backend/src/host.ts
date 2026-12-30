@@ -18,7 +18,7 @@ import { resource } from "@assistant-ui/tap";
 import { canWrite, statewireFile, type AltoClaims, type Sql as FileSql } from "@alto-os/sdk/statewire";
 import { apply } from "../../shared/model/apply";
 import { emptyDoc } from "../../shared/model/nodes";
-import { parseNode, parseOps, treeError } from "../../shared/model/serialize";
+import { known, leftOut, parseNode, parseOps, treeError } from "../../shared/model/serialize";
 import { transact } from "../../shared/model/transact";
 import type { Op, SceneNode, Vec } from "../../shared/model/types";
 import { useState } from "react";
@@ -122,6 +122,12 @@ function checkNode(id: string, node: unknown) {
   if (!checked.ok) throw invalid(`It isn't a valid change (node ${id}: ${checked.error}).`);
 }
 
+/** Refuses what an agent `sent` for a node where something in it was left out as it was `read`. */
+function checkInside(id: string, sent: unknown, read: unknown) {
+  const key = leftOut(sent, read);
+  if (key) throw invalid(`It isn't a valid change (node ${id}: ${key}: Frame has no such property).`);
+}
+
 /**
  * Runs `ops` on `nodes` as the page's commit does and checks what it leaves: answers each node that changed, or null
  * for one that went, and what the batch found otherwise than its sender did, or throws the reject.
@@ -213,7 +219,7 @@ const FrameHost = resource((nodes: Store) => {
             if (from !== undefined && id < from) continue;
             bytes += JSON.stringify(all[id]).length;
             if (Object.keys(page).length && bytes > PAGE_BYTES) return { nodes: page, next: id };
-            page[id] = { ...all[id]!, rev: revOf(all[id]!) };
+            page[id] = { ...known(all[id]!), rev: revOf(all[id]!) };
           }
           return { nodes: page };
         },
@@ -231,11 +237,14 @@ const FrameHost = resource((nodes: Store) => {
           if (parsed.ok) {
             const unread = unreadLayers(nodes.all(), named);
             if (unread.length) throw new StatewireReject(notDone(...unread), { code: "stale" });
-            // parseOps leaves out what a new node's type doesn't have, and the agent would believe it done. read puts a rev on each node.
-            for (const op of sent) {
-              if (op.type !== "create") continue;
-              const { rev: _rev, ...node } = op.node as SceneNode & { rev?: unknown };
-              checkNode(op.node.id, node);
+            // parseOps leaves out what a new node's type, a fill, a stroke or a point doesn't have, and the agent would believe it done. read puts a rev on each node.
+            for (const [i, op] of parsed.value.entries()) {
+              const from = sent[i]!;
+              if (op.type === "create" && from.type === "create") {
+                const { rev: _rev, ...node } = from.node as SceneNode & { rev?: unknown };
+                checkNode(op.node.id, node);
+                checkInside(op.node.id, node, op.node);
+              } else if (op.type === "set" && from.type === "set") checkInside(op.id, from.props, op.props);
             }
           }
           const done = commands.as(caller).apply(sent);

@@ -152,6 +152,20 @@ export function parseNode(raw: unknown): ParseResult<SceneNode> {
   return foreign ? { ok: false, error: `${foreign}: not a property of a ${node.type}` } : { ok: true, value: node };
 }
 
+/** The path of the first key that was `sent` and isn't in what was `read` of it ("strokes.0.dash"): the schemas leave out what they don't know. */
+export function leftOut(sent: unknown, read: unknown): string | undefined {
+  if (typeof sent !== "object" || sent === null) return undefined;
+  for (const [key, value] of Object.entries(sent)) {
+    if (!Object.hasOwn(read as object, key)) return key;
+    const inner = leftOut(value, (read as Record<string, unknown>)[key]);
+    if (inner) return `${key}.${inner}`;
+  }
+  return undefined;
+}
+
+/** A saved node without what the schemas don't know, so an agent can send back what it read. */
+export const known = (node: SceneNode): SceneNode => nodeSchema.safeParse(node).data ?? node;
+
 /** Parses a viewport saved on this device; undefined for anything else. */
 export function parseViewport(json: string): Viewport | undefined {
   try {
