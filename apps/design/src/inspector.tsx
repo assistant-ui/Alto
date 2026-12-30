@@ -111,14 +111,13 @@ function Fields({ panel, doc, node, selected, canEdit, lock, edit, editTo, libra
     if (self) self.querySelector(".panel-body")!.scrollTop = 0;
     const from = document.activeElement as HTMLElement | null;
     const pressed = () => !!document.activeElement?.matches("button:focus-visible");
-    // A button that shows the keyboard's focus as these fields come gives it to the panel. As they go, focus in the panel goes
-    // back to what had it then, before the next layer's fields look for it. If that is no longer in the page, the panel takes it
-    // from a button that shows the keyboard's focus.
+    // A button that shows the keyboard's focus as these fields come gives it to the panel. As they go, and the panel stays, it does
+    // so again: the button may go with them. Other focus in the panel goes back to what had it when they came.
     if (pressed()) self?.focus({ preventScroll: true });
     return () => {
       // As the panel closes, its ref is empty by now.
-      const here = panel.current ?? self;
-      if (here?.contains(document.activeElement)) (from?.isConnected ? from : pressed() ? here : undefined)?.focus({ preventScroll: true });
+      const stays = panel.current;
+      if ((stays ?? self)?.contains(document.activeElement)) (stays && pressed() ? stays : from?.isConnected ? from : undefined)?.focus({ preventScroll: true });
     };
   }, []);
   const [section, change] = useState("Design");
