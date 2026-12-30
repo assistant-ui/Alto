@@ -45,8 +45,8 @@ let unstored = false;
 let refusal = "";
 /** The last try failed for a while, and goes again by itself. */
 let retrying = false;
-/** Why the last file wasn't imported, until it is closed or another is. */
-let unread = "";
+/** Why the last file wasn't imported, or those dropped with it, until it is closed or another is read. */
+let unread: { title: string; why: string } | undefined;
 /** False for a viewer of a file on a host (Page says, following role changes): the text is theirs to read only. */
 let writable = true;
 /** Looks again for what this device keeps for the file (Markdown). */
@@ -276,9 +276,10 @@ async function place(incoming: string) {
 const noNew = (e: unknown) =>
   say(e instanceof CloudError && e.code !== "no-shell" ? `No new document could be made. ${e.message}` : "Open Markdown from Alto to make new documents.", 4000);
 
-export const setUnread = (why: string) => ((unread = why), redraw());
+export const setUnread = (why: string, title = "Nothing was imported") => ((unread = why ? { title, why } : undefined), redraw());
 
-export async function importFile(file: File) {
+/** `more`: others were dropped with it, and aren't imported. */
+export async function importFile(file: File, more = false) {
   const tooBig = `${file.name} has more text than the ${MAX_BYTES / 1024} KB a document holds.`;
   // Not worth reading: UTF-16, its mark aside, takes at most twice the bytes of UTF-8.
   if (file.size > 2 * MAX_BYTES + 2) return setUnread(tooBig);
@@ -289,7 +290,7 @@ export async function importFile(file: File) {
     return setUnread(errorText(e));
   }
   if (new TextEncoder().encode(incoming).length > MAX_BYTES) return setUnread(tooBig);
-  setUnread("");
+  setUnread(more ? `What you dropped with ${file.name} wasn't imported.` : "", "Files are imported one at a time");
   await place(incoming);
 }
 
