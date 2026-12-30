@@ -18,7 +18,7 @@ import { APP_PROTOCOL, API_PREFIX, OriginError, bearerOf, checkShell, parseTarge
 import { proofKey } from "./identity/auth/auth";
 import { liveWorkerId, parseLiveWorkerId, type Role } from "../../packages/protocol/src/live-workers";
 import { resourceMetadataUrl, sha256B64 } from "./identity/oauth/oauth";
-import { COMPATIBILITY_DATE, configVersion, serverModules } from "./runtime";
+import { COMPATIBILITY_DATE, COMPATIBILITY_FLAGS, configVersion, serverModules } from "./runtime";
 import { isOldObject, toRunner } from "./runtime/runner/runner-reset";
 import { leaving, readRequestCapped } from "./platform/bodies";
 import { ALTO_GATEWAY_KEY } from "./ai/gateway";
@@ -448,7 +448,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     // One Worker per user too: its AI gateway serves that user's calls with their key.
     const userTag = (await sha256Hex(new TextEncoder().encode(claims.sub))).slice(0, 32);
     // The config, the platform's modules in it, but the app's code (its bundle's hash) and the bindings (the secrets' rev, the user, the role cap) is in the id.
-    const config = { compatibilityDate: COMPATIBILITY_DATE, mainModule: "alto-server.js", limits: { cpuMs: LIMITS.cpuMs, subRequests: LIMITS.subRequests } };
+    const config = { compatibilityDate: COMPATIBILITY_DATE, compatibilityFlags: [...COMPATIBILITY_FLAGS], mainModule: "alto-server.js", limits: { cpuMs: LIMITS.cpuMs, subRequests: LIMITS.subRequests } };
     const worker = this.env.LOADER.get(`alto-server:${configVersion({ ...config, modules: serverModules("") })}:${hash}:${secrets.rev}:${userTag}${cap ? `:${cap}` : ""}`, async () => ({
       ...config,
       modules: serverModules(code),

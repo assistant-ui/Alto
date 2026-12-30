@@ -17,7 +17,7 @@ import { overlap } from "./runtime/overlap";
 import { GUEST } from "./files/guests/guest-id";
 
 export const COMPATIBILITY_DATE = "2026-12-01";
-/** The compatibility flags an app backend runs with: alto.js imports node:async_hooks (AsyncLocalStorage). */
+/** The compatibility flags an app's backend and its server run with: alto.js and alto-context.js import node:async_hooks (AsyncLocalStorage). */
 export const COMPATIBILITY_FLAGS: readonly string[] = ["nodejs_als"];
 
 /** Lifecycle and platform names a client may never call over _rpc. */
@@ -128,10 +128,15 @@ globalThis.fetch = function fetch(input, init) {
 };
 `.replace("__FIRST_ORIGIN__", FIRST_ORIGIN).replace("__KEPT__", JSON.stringify([...KEPT_HEADERS, "authorization"]));
 
-/** An app server's modules: alto-server.js, the main one, answers as the app's own (server.js) once alto-fetch.js ran. */
+/**
+ * An app server's modules: alto-server.js, the main one, answers as the app's own (server.js) once alto-fetch.js and
+ * alto-context.js ran. alto-context.js gives the app AsyncLocalStorage as a global, where a framework looks for it: the
+ * Next.js adapter's next/headers keeps each request in one (packages/sdk/src/next/request.ts).
+ */
 export const serverModules = (code: string): Record<string, { js: string }> => ({
-  "alto-server.js": { js: `import "./alto-fetch.js";\nexport * from "./server.js";\nexport { default } from "./server.js";\n` },
+  "alto-server.js": { js: `import "./alto-fetch.js";\nimport "./alto-context.js";\nexport * from "./server.js";\nexport { default } from "./server.js";\n` },
   "alto-fetch.js": { js: FETCH },
+  "alto-context.js": { js: `import { AsyncLocalStorage } from "node:async_hooks";\nglobalThis.AsyncLocalStorage ??= AsyncLocalStorage;\n` },
   "server.js": { js: code },
 });
 

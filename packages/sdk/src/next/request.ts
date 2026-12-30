@@ -1,13 +1,19 @@
 // The request a route handler is answering, for `next/headers` (headers.ts).
-// Next keeps it in AsyncLocalStorage, which a page doesn't have and an app's
-// server in the Alto cloud isn't given. So once a module has imported
+//
+// Where the runtime gives AsyncLocalStorage as a global (an app's server in the
+// Alto cloud does), each handler runs in its own context, as in Next: whatever
+// it starts reads its own request, also after it returned, and handlers run
+// side by side.
+//
+// A page has no AsyncLocalStorage. There, once a module has imported
 // next/headers, handlers answer one at a time: while one runs, the request is
-// its own, and two requests never read each other's headers or cookies. A
-// handler waits for the one before it to return its Response, not for that
-// Response's body. One that never returns, or that waits for another of the
-// app's own routes, holds up the app's later requests in this Worker or page.
-// An app that imports no next/headers runs its handlers side by side, as
-// before.
+// its own. A handler waits for the one before it to return its Response, not
+// for that Response's body. One that never returns, or that waits for another
+// of the app's own routes, holds up the app's later requests in that page.
+// What a handler leaves running after it returned (a stream's later parts,
+// after(), a timer) has no request: it throws there, and while another handler
+// runs it reads that one's request, which in a page is the same person's.
+// An app that imports no next/headers runs its handlers side by side.
 
 /** A request's cookies, read from its Cookie header. Changes stay here: Alto keeps no cookie an app's server sets. */
 export class Cookies {
@@ -57,8 +63,19 @@ interface Answering {
   cookies?: Cookies;
 }
 
+/** What this uses of AsyncLocalStorage. */
+interface Storage {
+  run<T>(store: Answering, fn: () => T): T;
+  getStore(): Answering | undefined;
+}
+
+const AsyncLocalStorage = (globalThis as { AsyncLocalStorage?: new () => Storage }).AsyncLocalStorage;
+/** Each handler's request, where the runtime has AsyncLocalStorage. */
+const stored = AsyncLocalStorage && new AsyncLocalStorage();
+
+/** Without AsyncLocalStorage: the request of the handler whose turn it is. */
 let answering: Answering | undefined;
-/** Whether handlers take turns: from the moment a module imports next/headers. */
+/** Whether handlers take turns there: from the moment a module imports next/headers. */
 let turns = false;
 /** Ends when the last handler that took a turn has returned. */
 let last: Promise<unknown> = Promise.resolve();
@@ -70,8 +87,9 @@ export function takeTurns(): void {
   turns = true;
 }
 
-/** Runs a handler for `request`. With turns, it is the request next/headers reads until `run` settles. */
+/** Runs a handler for `request`, the one next/headers reads in it. */
 export async function answer<T>(request: Request, run: () => Promise<T>): Promise<T> {
+  if (stored) return stored.run({ request }, run);
   if (!turns) {
     const running = run();
     const done = () => before.delete(running);
@@ -95,10 +113,11 @@ export async function answer<T>(request: Request, run: () => Promise<T>): Promis
 
 /** The request being answered, for next/headers' `what` ("cookies"). */
 export function current(what: string): Answering {
-  if (!answering) {
+  const now = stored ? stored.getStore() : answering;
+  if (!now) {
     throw new Error(
-      `${what}() from next/headers has no request to read here. In Alto it reads the request from when a route handler starts until it returns: call it in the handler, not as a module loads, in after(), in a stream once the Response is returned, or in a handler that was already running when next/headers was first imported.`,
+      `${what}() from next/headers has no request to read here. Call it in a route handler, not as a module loads. Where Alto runs the handler in a page, also call it before the handler returns (not in after(), or in a stream once the Response is returned), and not in a handler that was already running when next/headers was first imported.`,
     );
   }
-  return answering;
+  return now;
 }

@@ -21,10 +21,11 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 - `withAlto`: `headers()` and `cookies()` from `next/headers` work in a route handler and read the request being
   answered. Before, they answered 500, and the log said `cookies was called outside a request scope`. `cookies()` is
   always empty, and a cookie set there lasts for that request only: Alto sends an app's server no cookies and keeps none
-  from it. The build names the files that import it. Call both before the handler returns: later, in a stream or in
-  `after()`, they throw and say so. Once a handler imports `next/headers`, the app's handlers answer one at a time, so
-  two requests never read each other's headers: each waits until the one before it has returned its Response. An app
-  that doesn't import it runs as before. `draftMode()` is never on.
+  from it. The build names the files that import it. `draftMode()` is never on. In the Alto cloud each request has its
+  own context, as in Next. A page has none, so where the handlers run in the page (a site's embed, a tab of its own)
+  they answer one at a time once one imports `next/headers`: each waits until the one before it has returned its
+  Response. There, call both before the handler returns: later, in a stream or in `after()`, they throw, or read the
+  request of a handler that runs at that moment. An app that doesn't import `next/headers` runs as before.
 - `withAlto`: a route handler that imports `next/og` stops the build with the route, the file and what to do: have Next
   make the picture at build time, with an `opengraph-image` file or `dynamic = "force-static"`. Before, the build ended
   with `Could not resolve "node:stream"`. Any other `next/*` module that a handler imports, but `next/server`,
