@@ -400,18 +400,30 @@ function wrap(Base, name) {
      * Closes (4401) each hibernatable WebSocket whose token has run out. Answers when the next one's does, for the
      * supervisor to call again then (a timer here would keep the file from hibernating), or null. Those the app accepted
      * itself have a timer each (onAccepted).
+     * look, past (epoch ms): while a socket of either kind stays open past the second, or has no end, the answer is no
+     * later than the first. Such a socket keeps the app's code in memory, where it may run by its own timers with no call,
+     * and each call here has passed the supervisor's check that the build may still run.
      */
-    __altoCloseExpired() {
+    __altoCloseExpired(look, past) {
       if (this.#unattached()) return UNATTACHED_ANSWER;
       const now = DATE_NOW();
       let next = null;
+      let stays = false;
+      const outlives = (until) => typeof look === "number" && typeof past === "number" && (typeof until !== "number" || until > past);
       const sockets = call("getWebSockets", this.#ctx, "getWebSockets", []);
       for (let i = 0; i < sockets.length; i++) {
+        if (apply(WS_STATE, sockets[i], []) !== 1) continue;
         const until = own(this.#who(sockets[i]).who, "until");
-        if (typeof until !== "number" || apply(WS_STATE, sockets[i], []) !== 1) continue;
+        if (outlives(until)) stays = true;
+        if (typeof until !== "number") continue;
         if (until <= now) expire(sockets[i]);
         else if (next === null || until < next) next = until;
       }
+      const accepted = acceptedSockets();
+      for (let i = 0; i < accepted.length && !stays; i++) {
+        if (apply(WS_STATE, own(accepted[i], 0), []) === 1 && outlives(own(own(accepted[i], 1)(current), "until"))) stays = true;
+      }
+      if (stays && (next === null || next > look)) next = look;
       return next;
     }
     /**

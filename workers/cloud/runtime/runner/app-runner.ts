@@ -10,6 +10,7 @@ import { firstSecret } from "../../ai-keys";
 import { DurableObject, type DurableObjectState, type FacetStub } from "cloudflare:workers";
 import { releaseLess, releaseOf, type Deployed, storedDeployed } from "../../apps/deployment/deploy";
 import { sha256Hex } from "../../../../packages/app-bundle/src/swbn/digest";
+import { KEYS_RECHECK_MS } from "../../../../packages/app-bundle/src/swbn/identity";
 import { fileName } from "../../../../packages/protocol/src/shown-name";
 import { instanceName } from "../../routing";
 import { declares } from "../../../../packages/app-bundle/src/swbn/manifest";
@@ -99,7 +100,7 @@ const SIGN_OUT_MS = 15_000;
 const NOT_OPEN =
   "not-allowed: the file's owner hasn't allowed connections from the open web to it. The app asks with alto.requestOpenWeb() on its page.";
 
-/** The shortest wait before a build's keys are asked about again while a stream is open (AppRunner #watchKeys), or for a wake (alarm). */
+/** The shortest wait before a build's keys are asked about again while a stream or a long-lived socket is open (AppRunner #watchKeys, #closeExpired), or for a wake (alarm). */
 const KEYS_RETRY_MS = 60_000;
 /** How long schedules wait before a build that may not run is asked about again, and at most before one that doesn't start is tried again (alarm). */
 const SCHEDULES_REFUSED_MS = 3600_000;
@@ -971,7 +972,7 @@ export class AppRunner extends DurableObject<Env> {
         drop(res);
         return draftFail("try-again", "Alto was interrupted. Try again.", 503);
       }
-    } else if (res.status === 101 && exp) await this.#closeExpired();
+    } else if (res.status === 101) await this.#closeExpired();
     // An agent's event stream ends when its token does. All it has open ends when the grant is revoked (#agentGone) or
     // the person's access changes (#closeConnections).
     if (isGuest(user) && isLongLived(res)) this.#guestUsed(meta, false);
@@ -4390,14 +4391,23 @@ export class AppRunner extends DurableObject<Env> {
 
   /**
    * Closes the hibernatable WebSockets whose token has run out, and wakes the file when the next one's does ("sockets-until").
-   * Statewire's aren't hibernatable, so a file that has only those is never woken for this.
+   * Statewire's aren't hibernatable, so a file that has only a page's is never woken for this.
+   * A socket of either kind that stays open longer than a page's does (an agent's, the open web's) wakes the file as the
+   * answer about its build's keys runs out (#keysHeld), as #watchKeys does for a stream: open sockets keep the app's code
+   * in memory, where its own timers run with no call, and the call below asks before it reaches the facet (#facet). A
+   * page's socket ends with its token within KEYS_RECHECK_MS, and the page's next call asks.
    */
   async #closeExpired() {
     const meta = this.#deliverable();
     if (meta && isGuest(meta.owner)) return this.#guestDue();
     let next: unknown = null;
     try {
-      if (meta) next = await this.#withFacet((facet) => facet.__altoCloseExpired());
+      if (meta) {
+        next = await this.#withFacet((facet) => {
+          const now = Date.now();
+          return facet.__altoCloseExpired(Math.max(this.#keysHeld?.until ?? 0, now + KEYS_RETRY_MS), now + KEYS_RECHECK_MS);
+        });
+      }
     } catch (e) {
       // Not told which have run out: all of them close, with the facet, and dial again.
       log("socket-close-error", { app: meta!.app, message: e instanceof Error ? e.message : String(e) });
