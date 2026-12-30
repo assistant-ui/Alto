@@ -86,8 +86,8 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
   const [replying, setReplying] = useState(() => replyOf(place.id));
   // Read back with the draft it is of (Composer).
   useEffect(() => setReplying((now) => replyOf(place.id) ?? now), [returned]);
-  // Kept with the words. Without any here, another window's stay as they are.
-  const reply = (to?: Answered) => (setReplying(to), draftOf(place.id) && setReply(place.id, to));
+  // Kept with the words, or with files put back without any. With neither here, another window's stay as they are.
+  const reply = (to?: Answered) => (setReplying(to), (draftOf(place.id) || replyOf(place.id)) && setReply(place.id, to));
   const [editing, setEditing] = useState<{ id: string; at?: number }>();
   /** What is typed over that message now: an object of its own each time one is opened. */
   const typed = useRef<Words>({});
