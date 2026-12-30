@@ -1002,19 +1002,34 @@ export function rangeAnswer(rangeHeader: string | null, status: number, size: nu
   return { status, body: true };
 }
 
+/** `path` with its names composed (NFC) or decomposed (NFD), each escaped accent with the letter before it; an escape that is no UTF-8 stays. */
+const inForm = (path: string, form: "NFC" | "NFD") =>
+  path.replace(/[a-z]?(?:%[89a-f][\da-f])+/gi, (name) => {
+    try {
+      return encodeURI(decodeURI(name).normalize(form));
+    } catch {
+      return name;
+    }
+  });
+
 /**
  * The paths a request for `path` is answered from, in order, for either kind of bundle the sandbox serves (this one, and
  * the sandbox's store.ts lookup): the path, `index.html` under a directory path, for a navigation the primary
  * document, "/" and "/index.html", so client-side routes survive a reload, and last the path as a file is
  * listed, without the escapes encodeURIComponent makes and a URL's pathname doesn't (but %2F, %5C and %25): Next's
  * webpack build asks for `[slug]/page.js` as `%5Bslug%5D/page.js` and for `@modal/page.js` as `%40modal/page.js`.
+ * After those, but before a navigation's primary document, comes the path in the other Unicode form: macOS can list a
+ * Korean or accented file name decomposed, and a page's typed link to it is composed.
  */
 export function bundlePaths(path: string, navigate: boolean, primary: string | undefined): string[] {
+  const plain = (p: string) => p.replace(/%(?:24|26|2B|2C|3A|3B|3D|40|5B|5D|7C)/gi, decodeURIComponent);
+  const forms = [inForm(path, "NFC"), inForm(path, "NFD")].filter((p) => p !== path);
+  const others = new Set(forms.flatMap((p) => (p.endsWith("/") ? [p, `${p}index.html`, plain(p)] : [p, plain(p)])));
   const paths = [path];
   if (path.endsWith("/")) paths.push(`${path}index.html`);
-  if (navigate) paths.push(...[primary, "/", "/index.html"].filter((p): p is string => !!p));
-  const plain = path.replace(/%(?:24|26|2B|2C|3A|3B|3D|40|5B|5D|7C)/gi, decodeURIComponent);
-  if (plain !== path) paths.push(plain);
+  if (navigate) paths.push(...others, ...[primary, "/", "/index.html"].filter((p): p is string => !!p));
+  if (plain(path) !== path) paths.push(plain(path));
+  if (!navigate) paths.push(...others);
   return paths;
 }
 
