@@ -1,12 +1,12 @@
 // A cloud file's page: the design is the file's LiveWorker's (backend/src/host.ts), live for everyone on the file over
 // Statewire, and only the viewport stays on this device. The editor is the local one with the sync hooked in (sync.ts):
 // its batches go out as `apply` commands, and the shared nodes, with its own unanswered batches on top, come back
-// through editor.receive. Where this person points and what they selected go out as `presence`.
+// through editor.receive. Where this person points and what they selected go out as the page's context.
 import { alto, type LiveWorker } from "@alto-os/sdk";
 import { errorText } from "alto-ui/error-text";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { shownInside } from "alto-ui/here";
-import { Offline, Waiting } from "alto-ui/live";
+import { Offline, useCanWrite, Waiting } from "alto-ui/live";
 import { useMoveIn, useMoveSend } from "alto-ui/move-in";
 import { MoveNotes } from "alto-ui/move-notes";
 import { Sending } from "alto-ui/on-page-away";
@@ -91,7 +91,7 @@ function Down() {
 
 export function SharedFile({ worker, viewport, kept }: { worker: LiveWorker; viewport: Storage; kept?: KeptDesign }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
-  const { state, getState, commands, invoke, outbox, connection } = useStatewire<State | undefined, Commands>({ transport, optimistic });
+  const { state, getState, commands, invoke, outbox, connection, setContext } = useStatewire<State | undefined, Commands>({ transport, optimistic });
   const saved = useSavedViewport(viewport);
 
   const sendMove = useMoveSend({ invoke, outbox, connection });
@@ -103,11 +103,13 @@ export function SharedFile({ worker, viewport, kept }: { worker: LiveWorker; vie
   );
   const [editor, setEditor] = useState<Editor>();
   const [me, setMe] = useState<string>();
-  const [writer, setWriter] = useState<boolean>();
+  const [tab] = useState(() => crypto.randomUUID());
+  // Nothing changes in a page that is only shown inside another.
+  const writer = useCanWrite(worker) && !shownInside();
 
   // A viewer's editor makes no changes and says why (the file would refuse them all).
   useEffect(() => {
-    if (editor && writer !== undefined) editor.set({ readOnly: !writer, notice: writer ? null : VIEW_ONLY, ...(!writer && { tool: "move", pen: null, preview: null, guides: [], dropTargetId: null }) });
+    if (editor) editor.set({ readOnly: !writer, notice: writer ? null : VIEW_ONLY, ...(!writer && { tool: "move", pen: null, preview: null, guides: [], dropTargetId: null }) });
   }, [editor, writer]);
 
   // Changes on their way to the file: only this page has them.
@@ -141,37 +143,41 @@ export function SharedFile({ worker, viewport, kept }: { worker: LiveWorker; vie
   // something, keeps its cursor and selection for the others.
   const mine = useRef<{ cursor: Vec | null; selection: string[] }>({ cursor: null, selection: [] });
   const tell = useMemo(() => {
-    let changed = true;
+    let moved = 0;
+    let told = 0;
     const send = newest(
-      (p: { cursor: Vec | null; selection: string[] }) => {
-        const beat = !changed;
-        changed = false;
-        return commands.presence({ ...p, beat }).then(
-          ({ user, writer }) => {
-            setMe(user);
-            setWriter(writer);
-          },
-          (error: unknown) => console.error("[frame] presence failed:", error),
-        );
+      async (p: { cursor: Vec | null; selection: string[] }) => {
+        const beat = moved === told;
+        told = moved;
+        try {
+          // A backend of an older build takes it as a command only.
+          if (getState()?.pages) setContext("default", { tab, ...p, moved });
+          else setMe((await commands.presence({ ...p, beat })).user);
+        } catch (error) {
+          console.error("[frame] presence failed:", error);
+        }
       },
       PRESENCE_MS,
     );
     return (beat?: "beat") => {
       // Only shown inside another page (a card in Library): nobody is at it.
       if (shownInside()) return;
-      if (!beat) changed = true;
+      if (!beat) moved = Math.max(moved + 1, Date.now());
       send({ ...mine.current });
     };
-  }, [commands]);
+  }, [commands, getState, setContext, tab]);
+  const said = state?.pages?.[tab]?.user;
+  // Kept once known: a page that comes back may miss from the list for a moment.
+  useEffect(() => void (said && setMe(said)), [said]);
   useEffect(() => {
-    if (!editor) return;
-    // Nothing changes there.
-    if (shownInside()) return setWriter(false);
+    if (!editor || shownInside()) return;
     mine.current.selection = editor.getState().selection;
     tell();
     const unsubscribe = editor.subscribe(() => {
-      if (editor.getState().selection === mine.current.selection) return;
-      mine.current.selection = editor.getState().selection;
+      // The same layers in a new list, as when the file's nodes come in, is nothing this person did.
+      const { selection } = editor.getState();
+      if (selection.join() === mine.current.selection.join()) return;
+      mine.current.selection = selection;
       tell();
     });
     const heartbeat = setInterval(() => tell("beat"), HEARTBEAT_MS);
@@ -190,7 +196,7 @@ export function SharedFile({ worker, viewport, kept }: { worker: LiveWorker; vie
     };
     return <Workspace editor={editor} storage={viewport} kept={keepViewport} layer={<PresenceLayer worker={worker} onCursor={onCursor} />} notices={<Down />} />;
   }, [editor, viewport, worker, tell]);
-  const presence = useMemo(() => ({ presence: state?.presence ?? {}, me }), [state?.presence, me]);
+  const presence = useMemo(() => ({ presence: state?.presence ?? {}, me: said ?? me }), [state?.presence, said, me]);
   if (!workspace) {
     return (
       <Opening>

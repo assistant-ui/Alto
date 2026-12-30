@@ -2,11 +2,12 @@
 // one instance, served by @alto-os/sdk/statewire's statewireFile (frameHost). The nodes live in the file's SQLite, a row each
 // (Store); the state is what the page draws, read from there when the host is built and kept in step by each command.
 //
-//   State     { nodes: { [id]: SceneNode }, presence: { [user]: { cursor, selection, at } } }
+//   State     { nodes: { [id]: SceneNode }, presence: { [user]: { cursor, selection, at, moved } }, pages: { [tab]: { user, moved, at } } }
+//   Context   { tab, cursor, selection, moved }  anyone on the file: where they point and what they selected. Where they
+//             haven't moved since (moved, a time) it only says they are still there. Not a command: one marks a blank draft as used
 //   Commands  apply(ops)                    owner, editor: one batch of the model's ops, run as the page runs it
-//             presence({ cursor, selection, beat? })   anyone on the file: where they point and what they selected;
-//                                               answers who they are and whether they may change the design. A beat
-//                                               (nothing changed) only says they are still there
+//             presence({ cursor, selection, beat? })   the same from a page of an older build; answers who they
+//                                               are and whether they may change the design
 //   Tools     below: each says itself what it does and takes
 //
 // The document model is shared with the page (apps/frame/shared/model): apply() runs a batch through
@@ -20,13 +21,18 @@ import { emptyDoc } from "../../shared/model/nodes";
 import { parseNode, parseOps, treeError } from "../../shared/model/serialize";
 import { transact } from "../../shared/model/transact";
 import type { Op, SceneNode, Vec } from "../../shared/model/types";
-import { StatewireReject, useStatewireCommands, useStatewireState } from "statewire/host";
+import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { tool, useMcpServer } from "statewire/mcp";
 import { notDone } from "alto-ui/as-seen";
 import { revOf, revsAfter, unreadLayers } from "./revs";
 
-export type Presence = { cursor: Vec | null; selection: string[]; at: number };
-export type State = { nodes: Record<string, SceneNode>; presence: Record<string, Presence> };
+export type Presence = { cursor: Vec | null; selection: string[]; at: number; moved?: number };
+export type State = {
+  nodes: Record<string, SceneNode>;
+  presence: Record<string, Presence>;
+  /** By the name a page gave itself (tab): whose it is, which tells the page, and when they last moved there, by its clock. */
+  pages: Record<string, { user: string; moved: number; at: number }>;
+};
 export type Commands = {
   /** Answers how many nodes changed; which layers a delete left there, and which texts new words were for are gone (apply's `kept` and `gone`). */
   apply(ops: Op[]): { changed: number; kept?: string[]; gone?: string[] };
@@ -148,7 +154,19 @@ function checkedBatch(nodes: Readonly<Record<string, SceneNode>>, size: number, 
 const isPoint = (v: unknown): v is Vec => typeof v === "object" && v !== null && Number.isFinite((v as Vec).x) && Number.isFinite((v as Vec).y);
 
 const FrameHost = resource((nodes: Store) => {
-  const [state] = useStatewireState<State>(() => ({ nodes: { ...nodes.all() }, presence: {} }));
+  const [state] = useStatewireState<State>(() => ({ nodes: { ...nodes.all() }, presence: {}, pages: {} }));
+
+  /** False for what is no presence. */
+  const point = (user: string, p: { cursor?: unknown; selection?: unknown; moved?: number }, beat?: boolean) => {
+    const { cursor, selection, moved } = p ?? {};
+    if (!(cursor === null || isPoint(cursor)) || !Array.isArray(selection) || selection.length > MAX_SELECTION || !selection.every((id) => typeof id === "string" && id.length <= 200)) return false;
+    const now = Date.now();
+    for (const [id, entry] of Object.entries(state.presence)) if (now - entry.at > PRESENCE_TTL_MS) delete state.presence[id];
+    for (const [tab, page] of Object.entries(state.pages)) if (now - page.at > PRESENCE_TTL_MS) delete state.pages[tab];
+    const kept = state.presence[user];
+    state.presence[user] = beat && kept ? { ...kept, at: now } : { cursor: cursor && { x: cursor.x, y: cursor.y }, selection: [...selection], at: now, ...(moved && { moved }) };
+    return true;
+  };
 
   const commands = useStatewireCommands({
     apply(ops: Op[]) {
@@ -165,20 +183,8 @@ const FrameHost = resource((nodes: Store) => {
       return { changed: Object.keys(changed).length, ...(kept.length && { kept }), ...(gone.length && { gone }) };
     },
     presence(p: { cursor: Vec | null; selection: string[]; beat?: boolean }) {
-      const valid =
-        typeof p === "object" &&
-        p !== null &&
-        (p.cursor === null || isPoint(p.cursor)) &&
-        Array.isArray(p.selection) &&
-        p.selection.length <= MAX_SELECTION &&
-        p.selection.every((id) => typeof id === "string" && id.length <= 200) &&
-        (p.beat === undefined || typeof p.beat === "boolean");
-      if (!valid) throw invalid("Send a cursor (or null) and the selected ids.");
       const user = this.caller.auth!;
-      const now = Date.now();
-      for (const [id, entry] of Object.entries(state.presence)) if (now - entry.at > PRESENCE_TTL_MS) delete state.presence[id];
-      const kept = state.presence[user];
-      state.presence[user] = p.beat && kept ? { ...kept, at: now } : { cursor: p.cursor && { x: p.cursor.x, y: p.cursor.y }, selection: [...p.selection], at: now };
+      if (!point(user, p, p?.beat)) throw invalid("Send a cursor (or null) and the selected ids.");
       return { user, writer: canWrite(this) };
     },
   });
@@ -227,7 +233,17 @@ const FrameHost = resource((nodes: Store) => {
       }),
     },
   });
-  return { state, commands, mcp };
+  return {
+    state, commands, mcp,
+    contextChanged: (_protocol: string, said: Readonly<Record<string, unknown>>, attach: StatewireHost.Attach) => {
+      const { tab, moved } = said;
+      const user = attach.caller.auth!;
+      if (typeof tab !== "string" || !/^[0-9a-f-]{36}$/.test(tab) || typeof moved !== "number") return;
+      // A page says its last again whenever it attaches: this person may have moved in another window since.
+      const page = state.pages[tab];
+      if (point(user, { ...said, moved }, page ? page.moved === moved : moved <= (state.presence[user]?.moved ?? 0))) state.pages[tab] = { user, moved, at: Date.now() };
+    },
+  };
 });
 
 /**
