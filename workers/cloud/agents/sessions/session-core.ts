@@ -582,12 +582,12 @@ export class SessionCore {
     let more: boolean;
     let events: UpEvent[];
     let about: string | undefined;
-    // Beside the listing: it never fails, and what it waits at most has mostly passed by then.
+    // Asked beside the listing, so it has mostly answered by then; it never fails.
     const asking = this.#askAbout(draft);
     try {
       ({ tools, more } = await this.#listTools(draft));
       events = await this.#askEvents(draft);
-      about = await asking;
+      about = await asking();
     } catch (e) {
       // A connection's MCP session made while listing goes with the open that failed.
       this.#dropSession(draft);
@@ -654,11 +654,12 @@ export class SessionCore {
 
   /**
    * What a file's app says of using its tools: its MCP server's `instructions`. It is asked when the tools are listed and
-   * kept with them, so an app's new words come when its new descriptions do: as the person has the tools read again. ""
-   * where it gives none; undefined where it didn't answer in time, which holds up no file. A connection is not asked.
+   * kept with them, so an app's new words come when its new descriptions do: as the person has the tools read again. The
+   * answer is waited for ABOUT_MS from when it is called for, not from when it was asked: a file may be slow to start. ""
+   * where the app gives none, undefined where it didn't answer in time. A connection is not asked.
    */
-  async #askAbout(f: OpenFile): Promise<string | undefined> {
-    if (f.kind) return undefined;
+  #askAbout(f: OpenFile): () => Promise<string | undefined> {
+    if (f.kind) return async () => undefined;
     const asked = this.#rpc(f, "initialize", { protocolVersion: MCP_VERSIONS[1], capabilities: {}, clientInfo: { name: "alto-session", version: "1.0.0" } }).then(
       (answer) => {
         const said = (answer as { instructions?: unknown } | null)?.instructions;
@@ -667,7 +668,7 @@ export class SessionCore {
       },
       () => undefined,
     );
-    return Promise.race([asked, new Promise<undefined>((done) => setTimeout(done, ABOUT_MS, undefined))]);
+    return () => Promise.race([asked, new Promise<undefined>((done) => setTimeout(done, ABOUT_MS, undefined))]);
   }
 
   /**
@@ -753,7 +754,7 @@ export class SessionCore {
       try {
         ({ tools, more } = await this.#listTools(opened));
         // No answer now: what it said before stays.
-        about = (await asking) ?? about;
+        about = (await asking()) ?? about;
       } catch (e) {
         return { error: "no-mcp", message: noTools(opened, e), status: 409 };
       }
@@ -2003,7 +2004,7 @@ function noteOf(f: OpenFile): { note?: string } {
 }
 /** What an agent is told beside a file's tools in its app's words, with the app they come from: a description, as the tools' own are. */
 const saidBy = (f: OpenFile): { appSays?: { app: string; text: string } } => (f.about ? { appSays: { app: f.app, text: f.about } } : {});
-/** The most of an app's words that is kept, and how long it may take to give them. */
+/** The most of an app's words that is kept, and how long they are waited for once the tools are listed. */
 const ABOUT_MAX = 4000;
 const ABOUT_MS = 2_000;
 
