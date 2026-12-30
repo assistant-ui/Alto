@@ -39,9 +39,13 @@ export const CommentTime = ({ at, edited }: Pick<ThreadComment, "at" | "edited">
   </time>
 );
 
-/** Enter sends it, Shift Enter starts a line, Escape gives up, and it grows with its lines. `was`: the words it starts with. `most`: how many characters a comment has at most: one with more waits (TooLong). `readOnly`: for a person who may not send now, whose words stay. `focus`: it starts with the keyboard, and gives it back as it goes. `refocus`: to what, where what had it is gone (useGiveBack). */
-export function CommentField({ label, was = "", focus, most, readOnly, refocus, onSend, onCancel }: { label: string; was?: string; focus?: boolean; most?: number; readOnly?: boolean; refocus?: () => HTMLElement | null; onSend: (text: string) => void; onCancel?: () => void }) {
-  const [text, setText] = useState(was);
+/** The replies being written, by CommentThread's `keep`: a press beside a thread closes it, and its field goes. */
+const kept = new Map<string, string>();
+
+/** Enter sends it, Shift Enter starts a line, Escape gives up, and it grows with its lines. `was`: the words it starts with. `most`: how many characters a comment has at most: one with more waits (TooLong). `readOnly`: for a person who may not send now, whose words stay. `focus`: it starts with the keyboard, and gives it back as it goes. `refocus`: to what, where what had it is gone (useGiveBack). `keep`: a name its words are kept under until Send or until they are cleared, for when it is drawn again on this page. */
+export function CommentField({ label, was = "", focus, most, readOnly, refocus, keep, onSend, onCancel }: { label: string; was?: string; focus?: boolean; most?: number; readOnly?: boolean; refocus?: () => HTMLElement | null; keep?: string; onSend: (text: string) => void; onCancel?: () => void }) {
+  const [text, setWords] = useState((keep && kept.get(keep)) ?? was);
+  const setText = (to: string) => (setWords(to), keep && (to ? kept.set(keep, to) : kept.delete(keep)));
   const field = useRef<HTMLTextAreaElement>(null);
   const form = useRef<HTMLFormElement>(null);
   // Only one that opened with the keyboard. Not Reply: somebody else may delete the thread, and what is typed on would go in the page.
@@ -91,13 +95,14 @@ export function CommentField({ label, was = "", focus, most, readOnly, refocus, 
   );
 }
 
-/** The first comment, its answers, and a field to answer in. Each `on` is there for who can do it: with none of them it is only read. The first one's tick settles the thread, or opens it again. `me`: this person, whose face stands by the field. `on`: what it is about, as "the page", for the question before a delete. `most`: how many characters a comment holds. */
-export function CommentThread({ comments, resolved, me, on, most, onReply, onResolve, onReact, onEdit, onRemove }: {
+/** The first comment, its answers, and a field to answer in. Each `on` is there for who can do it: with none of them it is only read. The first one's tick settles the thread, or opens it again. `me`: this person, whose face stands by the field. `on`: what it is about, as "the page", for the question before a delete. `most`: how many characters a comment holds. `keep`: the thread's own id, for a reply that isn't sent to be there when it is opened again. */
+export function CommentThread({ comments, resolved, me, on, most, keep, onReply, onResolve, onReact, onEdit, onRemove }: {
   comments: ThreadComment[];
   resolved?: boolean;
   me: ThreadComment["by"];
   on?: string;
   most?: number;
+  keep?: string;
   onReply?: (text: string) => void;
   onResolve?: (resolved: boolean) => void;
   onReact?: (id: string, emoji: string) => void;
@@ -157,7 +162,7 @@ export function CommentThread({ comments, resolved, me, on, most, onReply, onRes
       {/* Hidden while it can't be answered in and holds no words to keep (comments.css). */}
       <div className="talk-note">
         <CommentFace by={me} />
-        <CommentField label="Reply…" most={most} readOnly={!onReply || resolved} onSend={(text) => onReply!(text)} />
+        <CommentField label="Reply…" keep={keep} most={most} readOnly={!onReply || resolved} onSend={(text) => onReply!(text)} />
       </div>
       <Confirm open={removing !== undefined} onOpenChange={(to) => !to && setRemoving(undefined)} title={thread ? "Delete this thread?" : "Delete this comment?"} action="Delete" onAction={() => onRemove!(removing!)}>
         {`${thread ? "The comment and its replies go" : "It goes"} for everyone${on ? ` on ${on}` : ""}, and can't be brought back.`}
