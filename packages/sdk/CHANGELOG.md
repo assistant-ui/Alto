@@ -8,6 +8,9 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 ## Unreleased
 
+- `onWebhook(request)`: a delivery through the webhook relay to a personal host keeps the query the sender used, as one
+  to a file in the Alto cloud already does. The host kit's `RelayDelivery` has it as `search` ('' or `?…`), for the host
+  to put on the URL of the request it hands to `onWebhook`. Deliveries that were waiting before have `''`.
 - `statewireFile`: a page that was more than 30 seconds behind its file hears what became of the newest 256
   changes it made meanwhile. Before, all but the last could come back as failed ("command result expired"), though the
   file had them. Older ones still do.

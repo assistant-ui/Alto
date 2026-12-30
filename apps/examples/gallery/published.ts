@@ -42,7 +42,7 @@ npm run build
 \`\`\`
 
 The build writes \`alto-${slug}/app/dist/app.wbn\`. To preview it, install the [Alto CLI](#/cli/install). Stay in \`app/\` and run \`alto dev . --no-build\`. Open the private link it prints on this computer.`;
-  const tryIt = readme.split(/^## Notes$/m)[0].split(/^## Try it$/m)[1]?.trim();
+  const tryIt = readme.split(/^## Notes$/m)[0]!.split(/^## Try it$/m)[1]?.trim();
   const steps = [`## Run locally\n\n${run}`, ...(tryIt ? [`## Try it\n\n${tryIt}`] : [])];
   return steps.join("\n\n");
 }

@@ -683,6 +683,8 @@ export interface RelayDelivery {
   at: number;
   headers: [string, string][];
   body: Uint8Array;
+  /** The query the sender used ('' or '?…'), to put on the URL of the request handed to onWebhook. */
+  search?: string;
   /** Its last try: a throw now drops it. */
   last?: boolean;
 }

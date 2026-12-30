@@ -13,7 +13,7 @@
 //
 //   POST /cli/relay                       (the owner's accounts token)  → { id, url, pull }
 //   POST /hook/relay/<id>/<key>           (anyone with the URL)         → 202
-//   GET  /cli/relay/<id>/pull?wait=25     (the owner)                   → { deliveries: [{ seq, at, headers, body, last? }] }
+//   GET  /cli/relay/<id>/pull?wait=25     (the owner)                   → { deliveries: [{ seq, at, headers, body, search, last? }] }
 //   POST /cli/relay/<id>/ack { seqs }     (the owner)                   → { ok }   (or { upTo }: up to it, put-aside ones kept)
 //   POST /cli/relay/<id>/later { seq }    (the owner)                   → { ok }   (given again later, the cloud says when)
 //   DELETE /cli/relay/<id>                (the owner)                   → 204
@@ -120,7 +120,7 @@ export class HookRelay extends DurableObject {
   }
 
   /** A sender's POST. The same 404 for a relay that doesn't exist and a wrong key. */
-  async deliver(key: string, headers: [string, string][], body: ArrayBuffer): Promise<{ status: number; error?: string }> {
+  async deliver(key: string, headers: [string, string][], body: ArrayBuffer, search = ""): Promise<{ status: number; error?: string }> {
     const meta = await this.#meta();
     if (!meta || !timingSafeEqual(key, meta.key)) return { status: 404, error: "not-found" };
     if (body.byteLength > RELAY_LIMITS.bodyBytes) return { status: 413, error: "too-big" };
@@ -129,7 +129,7 @@ export class HookRelay extends DurableObject {
     const n = rate?.minute === minute ? rate.n + 1 : 1;
     this.ctx.storage.kv.put("rate", { minute, n });
     if (n > RELAY_LIMITS.perMinute) return { status: 429, error: "rate-limited" };
-    if (!this.#queue.add(headers.filter(([k]) => !DROPPED.test(k) && !isPlatformHeader(k) && !isProxyHeader(k)), body)) return { status: 429, error: "backlog" };
+    if (!this.#queue.add(headers.filter(([k]) => !DROPPED.test(k) && !isPlatformHeader(k) && !isProxyHeader(k)), body, search)) return { status: 429, error: "backlog" };
     // Unpulled deliveries go after keepMs even if no sender comes again (alarm).
     await this.#arm();
     for (const wake of this.#waiters) wake();
@@ -219,7 +219,7 @@ export async function relayRoute(request: Request, path: string, user: string | 
     const bytes = await readRequestCapped(request, RELAY_LIMITS.bodyBytes);
     if (!bytes) return fail("too-big", "Webhook bodies are capped at 1 MB.", 413);
     const body = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-    const r: { status: number; error?: string } = await stub(hook[1]!).deliver(hook[2]!, [...request.headers], body);
+    const r: { status: number; error?: string } = await stub(hook[1]!).deliver(hook[2]!, [...request.headers], body, new URL(request.url).search);
     if (r.status === 202) return json({ ok: true, relayed: true }, 202);
     return fail(r.error ?? "error", r.status === 404 ? "No such webhook." : r.status === 413 ? "Webhook bodies are capped at 1 MB." : r.error === "rate-limited" ? "Too many webhook deliveries; try again in a minute." : "Too many deliveries are waiting; try again later.", r.status);
   }
