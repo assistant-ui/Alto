@@ -283,7 +283,7 @@ function bulletText(text: string, direction: "read" | "write"): string {
   if (!DIVIDER.test(PREFIX.bullet + words.split("\n", 1)[0])) return text;
   return direction === "read" ? words : text.replace(/^[ \t]*/, "$&\\");
 }
-/** Escape these lines inside a list's item so a blank line or a nested list can still end it. */
+/** Lines inside a list's item that get a backslash, so that a blank line or a nested list can still end it. */
 const endsItem = (line: string) =>
   !line.trim() ||
   ROW.test(line) ||
@@ -364,9 +364,18 @@ export function fromText(text: string): Loose[] {
   };
   const lines = lineBreaks(withoutBom(text)).split("\n");
   const startsTable = (i: number) => lines[i]!.includes("|") && ruled(lines[i + 1] ?? "");
-  /** Whether a block starts at line `i`: a fence that never closes, or a picture that can't be read, is only words. */
-  const opens = (i: number) =>
-    FENCE.test(lines[i]!) ? !!fenceAt(lines, i) : MEDIA_LINE.test(lines[i]!) ? !!mediaLine(lines[i]!) : startsBlock(lines[i]!);
+  /** The line that closes the math opened at line `i`; -1 where none does. */
+  const mathEnd = (i: number) => lines.findIndex((l, j) => j > i && MATH_FENCE.test(l));
+  /** Whether a block starts at line `i`: a fence or math that never closes, or a picture that can't be read, is only words. */
+  const opens = (i: number) => {
+    const line = lines[i]!;
+    if (FENCE.test(line)) return !!fenceAt(lines, i);
+    if (MATH_FENCE.test(line)) return mathEnd(i) > 0;
+    return MEDIA_LINE.test(line) ? !!mediaLine(line) : startsBlock(line);
+  };
+  /** Whether line `i`, set in as `line`, ends the list item above it. A heading, quote or picture there is the item's words. */
+  const leavesItem = (i: number, line: string) =>
+    startsTable(i) || (/^\s*(?:```|\$\$)/.test(line) ? opens(i) : endsItem(line) && !FULL_DATE.test(line.trimStart()));
   let previous: { row: RegExpExecArray; end: number } | undefined;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
@@ -390,7 +399,7 @@ export function fromText(text: string): Loose[] {
       continue;
     }
     if (MATH_FENCE.test(line)) {
-      const close = lines.findIndex((l, j) => j > i && MATH_FENCE.test(l));
+      const close = mathEnd(i);
       if (close > 0) {
         add({ kind: "math", text: mathText(lines.slice(i + 1, close).join("\n"), "read") }, i);
         i = close;
@@ -444,7 +453,7 @@ export function fromText(text: string): Loose[] {
       for (; j < lines.length; j++) {
         const raw = lines[j]!;
         const next = raw.startsWith(row[1]! + "\t") ? prefix + raw.slice(row[1]!.length + 1) : raw.startsWith(prefix) ? raw : raw.replace(/^[ \t]+/, spaces);
-        if (!next.startsWith(prefix) || (endsItem(next) && !FULL_DATE.test(next.trimStart())) || startsTable(j)) break;
+        if (!next.startsWith(prefix) || leavesItem(j, next)) break;
         const more = next.slice(prefix.length).replace(new RegExp(`^ {0,${gap - 1}}`), "");
         words.push(more.startsWith("\\") && endsItem(more.slice(1)) ? more.slice(1) : more);
       }
