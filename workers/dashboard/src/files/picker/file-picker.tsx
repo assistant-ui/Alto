@@ -274,12 +274,12 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
   /** The last press of Create or Save: what an earlier one is still told is no longer said. */
   const turn = useRef(0);
   /**
-   * Does what was pressed, `work`, and then what that answers, which ends in answer(). Until its request goes out (`sending`) nothing is made, however long the
+   * Does what was pressed, `work`, which ends in answer(). Until its request goes out (`sending`) nothing is made, however long the
    * app's build takes to go up, and Cancel stops it. From then on the dialog waits, for as long as a change is waited for:
    * then it says so and lets go. The request isn't stopped: its answer, while the dialog is still open and nothing else was pressed,
    * counts as it would have before.
    */
-  const press = (from: string, may: string, work: (sending: Sending) => Promise<() => void>, refused?: (e: CloudError) => boolean) => {
+  const press = (from: string, may: string, work: (sending: Sending) => Promise<void>, refused?: (e: CloudError) => boolean) => {
     const mine = ++turn.current;
     const waits = () => mine === turn.current && !answered.current;
     const late = () => new CloudError("unreachable", `${from === CLOUD ? "The Alto cloud" : from} didn't answer. ${may} all the same: look in Library before you try again.`);
@@ -301,7 +301,6 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
       setBusy(now ? "asked" : "starting");
       if (now) limited("change", late, () => new Promise<void>((done) => (heard = done))).catch(fail);
     })
-      .then((done) => waits() && done())
       .catch(fail)
       .finally(() => heard?.());
   };
@@ -323,11 +322,9 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
         const of = await hereNow(app);
         if (of !== app) setApp(of);
         const id = await newOnHost(of, at.host, kind, { name: named, exact: renamed && !!name.trim(), ...(folder ? { folder } : {}), once, sending });
-        return () => {
-          remember(at);
-          // The naming rule of where the file was made (Create on server makes it on the server while the device shows).
-          answer([id], at.host === CLOUD ? named : undefined, true, undefined, of);
-        };
+        remember(at);
+        // The naming rule of where the file was made (Create on server makes it on the server while the device shows).
+        answer([id], at.host === CLOUD ? named : undefined, true, undefined, of);
       },
       (e) => {
         // Made before, and in Trash since: the next press makes another.
@@ -350,10 +347,8 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
     press(place.host, "Your file may be saved", async (sending) => {
       sending(true);
       const saved = await saveOnHost(app, save.liveWorker, { name: named, folder });
-      return () => {
-        remember();
-        answer([save.liveWorker], saved.name, false, saved.folder);
-      };
+      remember();
+      answer([save.liveWorker], saved.name, false, saved.folder);
     });
   };
 
