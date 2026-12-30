@@ -89,8 +89,8 @@ export function Pane() {
     b.marked,
     (ids) => {
       const column = ground.current instanceof HTMLElement ? ground.current.dataset.folder : undefined;
-      // In another column than this folder's, it goes to that one, as a press on a thing there does.
-      if (ids.length && here && column !== undefined && column !== here.folder) b.go({ ...here, folder: column });
+      // In another column than this folder's, it goes to that one for what it touched, as a press there does: the folder it leaves may be out of sight.
+      if (ids.length && here && column !== undefined && column !== here.folder) b.go({ ...here, folder: column }, ids[0]);
       b.mark(ids);
     },
     () => ground.current?.querySelectorAll<HTMLElement>("[role=option]") ?? [],
