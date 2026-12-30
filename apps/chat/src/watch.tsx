@@ -268,16 +268,20 @@ export function Watched({ host, now, box: words, onProblem, ...elsewhere }: { ho
   }, [there]);
   /** What was sent and isn't told of by the host yet: each stands once, and keeps its place as the host's own takes over. */
   const told = data && new Set([...data.messages, ...data.queued].map(({ id }) => id));
-  const sending = told ? words.sending.filter(({ id }) => !told.has(id)) : [];
+  const isLeft = ({ id }: { id: string }) => !told!.has(id);
+  const sending = told ? words.sending.filter(isLeft) : [];
+  /** What couldn't be sent. One that failed may have come all the same: the host's own stands for it then. */
+  const unsent = told ? (JSON.parse(words.unsent) as Unsent[]).filter(isLeft) : [];
   useEffect(() => {
     if (!told) return;
+    for (const { id } of JSON.parse(words.unsent) as Unsent[]) if (told.has(id)) words.forget(id);
     const over = words.sending.filter(({ id, at }) => told.has(id) || (status === "live" && at !== undefined && Date.now() - at >= TOLD_MS));
     if (over.length) return void words.landed(over.map(({ id }) => id));
     const next = Math.min(...sending.map(({ at }) => at ?? Infinity));
     if (status !== "live" || next === Infinity) return;
     const timer = setTimeout(() => words.landed(sending.filter(({ at }) => at === next).map(({ id }) => id)), next + TOLD_MS - Date.now());
     return () => clearTimeout(timer);
-  }, [data?.messages, data?.queued, words.sending, status]);
+  }, [data?.messages, data?.queued, words.sending, words.unsent, status]);
   // What the person sends takes them back to the newest words: only what is new at the end, not an earlier message that came in.
   const known = useRef<ReadonlySet<string>>(undefined);
   useLayoutEffect(() => {
@@ -323,7 +327,7 @@ export function Watched({ host, now, box: words, onProblem, ...elsewhere }: { ho
             {data.incomplete && !data.older && <li><Notice title="This isn't the beginning">{`What was said before is only on ${host.name}.`}</Notice></li>}
             {data.messages.flatMap((m) => [...(data.older ?? []).filter((o) => o.before === m.id).map((o) => <Earlier key={`before ${m.id}`} older={o} root={box} />), <Said key={m.id} message={m} drawing={drawing} />])}
             {[...data.queued, ...sending].map((w: Sending) => <li key={w.id} className="chat-asked"><p>{w.text}</p>{!told!.has(w.id) ? w.at === undefined && <Late /> : data.status === "running" && <small>The agent reads it after this turn</small>}</li>)}
-            {(JSON.parse(words.unsent) as Unsent[]).map((w) => (
+            {unsent.map((w) => (
               <li key={w.id} className="chat-asked">
                 <p>{w.text}</p>
                 <small className="chat-unsent">
