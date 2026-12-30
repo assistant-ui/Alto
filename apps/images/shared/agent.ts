@@ -109,6 +109,7 @@ const back = (points: Pair[], { look, full }: Picture) => {
   return { points: points.flatMap(([x, y]) => at(to, x * size.w, y * size.h)), long: (share: number) => (share * size.w) / scaleOf(matrix) };
 };
 export function drawnOf({ kind, points, color = "red", size = kind === "text" ? 0.045 : 0.005, text }: DrawAsk, picture: Picture, id: string): Mark {
+  if (kind !== "text" && text?.trim()) throw new Error(`A mark of kind ${kind} has no words, and nothing was drawn. Send its text as a mark of its own, of kind text.`);
   const { points: to, long } = back(points, picture);
   const { properties } = DRAW.schema.properties.marks.items;
   // After a crop or a turn info can list a larger share than that: it is still no more than that of the original.
