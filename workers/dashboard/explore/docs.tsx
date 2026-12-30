@@ -3,8 +3,10 @@ import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type M
 import { escapes } from "alto-ui/keys";
 import { ArticleBody } from "../../../apps/examples/gallery/article.tsx";
 import docs from "virtual:docs";
+import { readerReady } from "./first-doc";
 import { FreshDocLink } from "./fresh-doc-link";
-import { type readChapter, useDownload } from "./doc-content";
+import type { readArticle } from "./doc-content";
+import { useDownload } from "./reader-load";
 import { DocStarts } from "./doc-starts";
 import { DocSearch } from "./doc-search";
 import { docPath, markdownPath, plainPress, SECTIONS, toHeading, type Category, type Doc } from "./doc-list";
@@ -381,8 +383,8 @@ function decorateBlock(el: Element, i: number): ReactNode {
   }
 }
 
-/** The article's text, once its chapter is here. */
-function Body({ doc, chapter, onDrawn }: { doc: Doc; chapter: ReturnType<typeof readChapter>; onDrawn: (doc: Doc) => void }) {
+/** The article's text, from the page or a downloaded chapter. */
+function Body({ doc, chapter, onDrawn }: { doc: Doc; chapter: ReturnType<typeof readArticle>; onDrawn: (doc: Doc) => void }) {
   const places = useContext(PlacesHere);
   const pictured = useContext(Pictured);
   const pages = useDownload(chapter);
@@ -412,7 +414,7 @@ function Waiting() {
   return <div className="ex-doc-wait" role="status">{long && "Still loading this article…"}<span aria-busy="true" /></div>;
 }
 
-type Reading = { doc: Doc; chapter: ReturnType<typeof readChapter>; retry: () => void };
+type Reading = { doc: Doc; chapter: ReturnType<typeof readArticle>; retry: () => void };
 
 function Article({ doc, chapter, retry, go }: Reading & { go: Go }) {
   const [drawnDoc, setDrawn] = useState<Doc>();
@@ -474,6 +476,7 @@ export default function Docs({ article, go, missing, focusOnOpen }: { article?: 
   const previous = useRef(focusOnOpen ? null : doc);
   useLayoutEffect(() => {
     if (pictured) return;
+    readerReady();
     // An article handles its own anchor when the chapter arrives. On a change of page without
     // an anchor, continue from its title, even when the link in the sidebar is still mounted.
     if (!doc) toHeading(location.hash);

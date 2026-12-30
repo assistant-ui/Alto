@@ -26,6 +26,12 @@ Run `pnpm dev` at the repository root and open [localhost:10031/docs](http://loc
 - If you change a code block with a filename, check [the starter projects](../../workers/dashboard/explore/starters.ts). The ZIP uses that code verbatim. Keep working examples complete and check them outside the workspace against the packages on npm.
 - Run `pnpm explore:build`, `pnpm -C apps/examples build` and `pnpm -C apps/examples api-coverage` at the root. Check the article in the browser, including narrow screens, and its Markdown at `/explore/docs/slug.md`. The generated files are in `workers/dashboard/dist/explore/`.
 
+`pnpm explore:build` uses Farm.js and the `@farming-labs/farmjs` adapter for `@farming-labs/docs` to render
+the index and each article as HTML. You can read and scroll that page while the controls load.
+The reader reuses the first article, fetches chapters when you open other articles or search,
+and leaves the app directory until you visit Explore.
+Keep editing the shared Markdown. Vite serves your changes during development.
+
 The [public docs](https://alto-os.com/docs) ship with the dashboard. [Publishing the separate gallery app](#deploy) is a different release.
 
 ## Why

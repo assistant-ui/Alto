@@ -52,3 +52,22 @@
     margin-bottom: var(--corner-room);
   }
 }
+
+/* Reserve the default sidebar and header while the shell starts. Inside .main they already have room. */
+.main > .ex-opening {
+  min-width: 0;
+  flex: 1;
+}
+#root > .ex-opening {
+  box-sizing: border-box;
+  height: 100dvh;
+  min-height: 0;
+  /* The scoped body rule leaves scrolling to .main, which doesn't exist until the shell mounts. */
+  overflow: auto !important;
+  padding-top: calc(43px + var(--safe-top));
+}
+@media (width > 760px) {
+  #root > .ex-opening {
+    padding-left: 288px;
+  }
+}

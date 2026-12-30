@@ -1,15 +1,14 @@
 // One set of pages for the reader, the static HTML (including when JavaScript is off) and the Markdown in /llms.txt.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import type { Plugin, ViteDevServer } from "vite";
+import { normalizePath, type Plugin, type ViteDevServer } from "vite";
 import { apiPagePath } from "../../../apps/examples/gallery/doc-names.ts";
 import { docPages, guides, iconName, readme, render, type DocAssets } from "../../../apps/examples/gallery/doc-pages.ts";
-import { chapterOf, docPath, markdownPath, SECTIONS, type Doc, type Category } from "./doc-list.ts";
+import { chapterOf, markdownPath, sections, type Doc, type Category } from "./doc-list.ts";
 import { portableMarkdown } from "../../../apps/examples/gallery/portable.ts";
 import { archive, exampleProject, type Project } from "./projects.ts";
 import { projectUrl, timetable as TIMETABLE } from "../../../apps/examples/gallery/published.ts";
 import { docTerms } from "./doc-terms.ts";
-import { escape, writeWords } from "./words.ts";
 import { makeAppKit } from "../../../scripts/apps/app-kit.ts";
 import { starterProjects } from "./starters.ts";
 
@@ -152,11 +151,6 @@ async function pages(watch: (path: string) => void): Promise<Content> {
   return { index, articles, assets: files };
 }
 
-/** The index follows the same reading order in all three formats. */
-function sections(pages: Doc[]) {
-  return (Object.keys(SECTIONS) as Category[]).map((key) => ({ title: SECTIONS[key].title, items: pages.filter((p) => p.category === key) }));
-}
-
 function llms(pages: Doc[]) {
   return [
     "# Alto",
@@ -182,9 +176,6 @@ function llms(pages: Doc[]) {
   ].join("\n");
 }
 
-const listed = (index: Doc[]) =>
-  `<article class="ex-prose ex-static"><h1>Alto docs</h1>${sections(index).map(({ title, items }) => `<h2>${title}</h2><ul>${items.map((p) => `<li><a href="${docPath(p)}">${escape(p.title)}</a></li>`).join("")}</ul>`).join("")}</article>`;
-
 /** The site serves the reader’s static files. The examples app carries the same project ZIPs and sample file offline. */
 export function docs(files: boolean | "downloads" = true): Plugin {
   const watched = new Set<string>();
@@ -197,10 +188,23 @@ export function docs(files: boolean | "downloads" = true): Plugin {
     watcher?.add(file);
   });
   let out = "";
+  const reader = normalizePath(join(import.meta.dirname, "docs.tsx"));
+  const stylesheet = normalizePath(join(import.meta.dirname, "docs.css?scoped"));
   return {
     name: "alto-explore-docs",
     configResolved(config) {
       out = resolve(config.root, config.build.outDir);
+    },
+    // Only a visit to the docs needs this stylesheet before Explore loads.
+    transformIndexHtml(_, { bundle, path }) {
+      if (files !== false || !bundle || path !== "/index.html") return;
+      const styles = new Set<string>();
+      for (const file of Object.values(bundle)) {
+        if (file.type !== "chunk" || !file.moduleIds.includes(stylesheet)) continue;
+        for (const css of file.viteMetadata?.importedCss ?? []) styles.add(css);
+      }
+      if (!styles.size) throw new Error("docs: missing Explore stylesheet in the shell build");
+      return [...styles].map((name) => ({ tag: "meta", injectTo: "head" as const, attrs: { name: "alto-doc-style", content: "/" + name } }));
     },
     configureServer(server) {
       watcher = server.watcher;
@@ -250,20 +254,14 @@ export function docs(files: boolean | "downloads" = true): Plugin {
     async writeBundle(_, bundle) {
       if (files !== true || !pending || !bundle["explore/index.html"]) return;
       const { index, articles } = await pending;
-      // Request the reader and this chapter alongside the entry script on a direct visit.
-      const chunks = new Map<string, string>();
-      for (const file of Object.values(bundle)) {
-        if (file.type === "chunk" && file.facadeModuleId) chunks.set(file.facadeModuleId, file.fileName);
-      }
-      const modules = (doc?: Doc) => [
-        chunks.get(join(import.meta.dirname, "docs.tsx")),
-        doc && chunks.get("\0" + CHAPTER + chapterOf(doc)),
-      ].filter((file) => file !== undefined);
-      writeWords(out, "docs", { title: "Docs", description: "Get started with Alto, share a file or build an app.", article: listed(index), modules: modules() });
-      for (const doc of index) {
-        const article = `<article class="ex-prose ex-static"><a href="/docs">Alto docs</a><h1>${escape(doc.title)}</h1>${doc.download ? `<a href="${doc.download}" download>Download project</a>` : ""}${articles[doc.slug]}<a href="${markdownPath(doc)}">View Markdown</a></article>`;
-        writeWords(out, `docs/${doc.slug}`, { title: doc.title, description: doc.summary, article, modules: modules(doc) });
-      }
+      const output = Object.values(bundle);
+      const entry = output.find((file) => file.type === "chunk" && file.isEntry && file.name === "index");
+      if (entry?.type !== "chunk") throw new Error("docs: missing Explore entry script");
+      const chunk = output.find((file) => file.type === "chunk" && file.facadeModuleId === reader);
+      // The entry already requests its own dependencies. Start the reader and its other imports alongside it.
+      const modules = chunk?.type === "chunk" ? [chunk.fileName, ...chunk.imports.filter((name) => name !== entry.fileName && !entry.imports.includes(name))] : [];
+      const { prerenderDocs } = await import("./farm-docs.tsx");
+      await prerenderDocs({ out, site: SITE, index, articles, clientEntry: "/" + entry.fileName, modules });
     },
   };
 }

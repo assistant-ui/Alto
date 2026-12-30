@@ -70,6 +70,10 @@
   },
   "devDependencies": {
     "@ai-sdk/provider": "4.0.43",
+    "@farm.js/core": "0.2.18",
+    "@farming-labs/docs": "0.2.168",
+    "@farming-labs/farmjs": "0.2.168",
+    "@farming-labs/theme": "0.2.168",
     "@modelcontextprotocol/client": "2.6.0",
     "@tailwindcss/vite": "4.3.5",
     "@types/node": "26.6.12",

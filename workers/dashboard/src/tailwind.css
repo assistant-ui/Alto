@@ -416,30 +416,6 @@ body {
   background: var(--bg);
   color: var(--fg);
 }
-/* The docs in the shell's noscript fallback (the Worker's withWords) have no .main to scroll them. */
-noscript > .ex-static {
-  box-sizing: border-box;
-  max-width: 744px;
-  margin: 0 auto;
-  height: 100%;
-  overflow: auto;
-  padding: max(24px, env(safe-area-inset-top)) 20px max(32px, env(safe-area-inset-bottom));
-  font: 400 16px/1.6 system-ui, sans-serif;
-  overflow-wrap: anywhere;
-}
-noscript > .ex-static :is(pre, .doc-table) {
-  overflow-x: auto;
-  font-size: 14px;
-}
-noscript > .ex-static :is(th, td) {
-  text-align: start;
-  vertical-align: top;
-  padding: 6px;
-}
-noscript > .ex-static img {
-  max-width: 100%;
-  height: auto;
-}
 @keyframes chat-float-in {
   from {
     opacity: 0;

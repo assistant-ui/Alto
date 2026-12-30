@@ -10,6 +10,7 @@ import { onPersonHere } from "../../account/person-here";
 import { ErrorBoundary } from "../../components/error-boundary";
 import { Wallpaper } from "../home/wallpaper";
 
+const Docs = lazy(() => import("../../pages/explore-page").then((m) => ({ default: m.ExplorePage })));
 const Explore = lazy(() => import("../../pages/explore").then((m) => ({ default: m.Explore })));
 const Trash = lazy(() => import("../../pages/trash").then((m) => ({ default: m.Trash })));
 const NewTabPane = lazy(() => import("./new-tab-pane").then((m) => ({ default: m.NewTabPane })));
@@ -76,7 +77,7 @@ const Start = () => <div className="contents [&_.app-pane]:visible!"><StartPane 
 const DRAWN = {
   // Explore itself, not its route's StoreOpen, which goes to the person's store.
   "/explore": <Pictured value><Explore /></Pictured>,
-  "/docs/:slug?": <Pictured value><Explore /></Pictured>,
+  "/docs/:slug?": <Pictured value><Docs /></Pictured>,
   "/trash": <Trash />,
   // Not in front, so its pane is out of sight but for this, and it takes no focus.
   "/apps/new-tab": <div className="contents [&_.app-pane]:visible!"><NewTabPane active={false} side /></div>,

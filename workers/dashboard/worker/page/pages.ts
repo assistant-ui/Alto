@@ -146,7 +146,7 @@ export async function arrived(request: Request, env: Env, ctx: Ctx): Promise<Res
 /**
  * The shell's page at a text of ours (the docs, the privacy policy, the terms), with the text in it too, as the landing
  * page's own has it: whoever reads the page without running its scripts, as a search engine or a
- * provider's review of a sign-in may, still reads all of it. The shell draws over nothing: the words are in a <noscript>.
+ * provider's review of a sign-in may, still reads all of it. The docs reader also uses its article at startup.
  * `at`: the text's own page in that build. One the docs don't have is a 404, on which the shell shows their list.
  */
 /** What a page says of itself in its head, for a search engine and for the preview of a link: its own in place of the shell's. */
@@ -160,7 +160,15 @@ async function withWords(shell: Response, request: Request, env: Env, at: string
   const title = /<title>[^<]*<\/title>/.exec(theirs)?.[0];
   if (!words) return notFound(shell, true);
   const says = new Map((theirs.match(SAYS) ?? []).map((tag) => [saysWhat(tag), tag]));
-  const html = (await shell.text()).replace('<div id="root"></div>', () => `<div id="root"></div><noscript>${words}</noscript>`).replace("<title>Alto</title>", () => title ?? "<title>Alto</title>").replace(SAYS, (tag) => says.get(saysWhat(tag)) ?? tag);
+  const docs = at === "docs" || at.startsWith("docs/");
+  const page = docs
+    ? `<div id="root"><div class="explore-page ex-opening" data-ds-root>${words}</div></div>`
+    : `<div id="root"></div><noscript>${words}</noscript>`;
+  const html = (await shell.text())
+    .replace(/<meta name="alto-doc-style" content="(\/assets\/[^"]+\.css)">/g, docs ? '<link rel="stylesheet" crossorigin href="$1">' : "")
+    .replace("<title>Alto</title>", () => title ?? "<title>Alto</title>")
+    .replace(SAYS, (tag) => says.get(saysWhat(tag)) ?? tag)
+    .replace('<div id="root"></div>', () => page);
   const headers = new Headers(shell.headers);
   // Not the shell's own page any more: no cache takes one for the other.
   headers.delete("ETag");

@@ -1,18 +1,19 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useState, type MouseEvent } from "react";
 import docs from "virtual:docs";
+import { OpeningDoc } from "./first-doc";
 import { FreshDocLink } from "./fresh-doc-link";
 import legal from "virtual:legal";
-import storeApps from "virtual:store-apps";
 import { Button, Footer, Icon, IconSwap, NavBar } from "./ds";
-import { AppDetails, AppSheet, type App } from "./app-details";
+import type { App } from "./app-details";
 import { AppIcon } from "./app-icon";
-import { Apps, type AppMenu } from "./apps";
-import { download, readChapter, useDownload } from "./doc-content";
-import { chapterOf, docIcon, docName, docPath, plainPress, toHeading, type Doc } from "./doc-list";
+import type { AppMenu } from "./apps";
+import { readArticle } from "./doc-content";
+import { download, loadReader, useDownload } from "./reader-load";
+import { docIcon, docName, docPath, plainPress, toHeading, type Doc } from "./doc-list";
 import { AltoForMac } from "./alto-for-mac";
 import { MAC_TITLE } from "./mac-words";
 import { keywordsFor } from "./doc-terms";
-import { SearchPreview, type Found } from "./search-preview";
+import type { Found } from "./search-preview";
 import { docAt, isLegal, pageAt } from "./pages";
 import { LANGUAGES, choose, chosen, detected, setTheme, theme } from "./strings";
 import { Pictured, PlacesHere } from "./places";
@@ -20,12 +21,8 @@ import { leave, signIn } from "../src/account/sign-in/sign-in";
 import { FOR_GUESTS } from "../src/apps/catalog/public-apps";
 import { ErrorBoundary } from "../src/components/error-boundary";
 import { SOURCE, STORE_NAME } from "../src/name";
-
-let reader: ReturnType<typeof download<typeof import("./docs")>> | undefined;
-function loadReader() {
-  if (!reader || (reader.result && "error" in reader.result)) reader = download(import("./docs"));
-  return reader;
-}
+import { isStaleChunk } from "../src/platform/browser/chunk-retry";
+import { CHUNK_FAILED } from "../src/platform/browser/stale-chunks";
 
 /** Load the reader and just this chapter together. The sidebar works even while the article is on its way. */
 function Reader({ label, doc, missing, go, focusOnOpen }: { label: string; doc?: Doc; missing: boolean; go: (path: string) => void; focusOnOpen: boolean }) {
@@ -35,11 +32,11 @@ function Reader({ label, doc, missing, go, focusOnOpen }: { label: string; doc?:
   const Docs = useDownload(code)?.default;
   const article = useMemo(() => doc && {
     doc,
-    chapter: readChapter(chapterOf(doc)),
+    chapter: readArticle(doc),
     retry: () => setTries(tries + 1),
   }, [doc, tries]);
   // What loads is beside the words, not around them: a screen reader holds back what is in a busy element.
-  if (!Docs) return <div className="ex-explore" role="status">{label}<span aria-busy="true" /></div>;
+  if (!Docs) return <OpeningDoc><div className="ex-explore" role="status">{label}<span aria-busy="true" /></div></OpeningDoc>;
   return <Docs article={article} missing={missing} go={go} focusOnOpen={focusOnOpen} />;
 }
 
@@ -62,16 +59,20 @@ const HOME = "/";
  * As a page of Alto's shell, which has the bar, who is signed in and the theme: no bar of its
  * own, and its links go to the shell's pages without a page load.
  */
-export interface InShell {
+interface ShellPage {
   /** Its address, one of its own pages'. */
   path: string;
   /** Whether the reader was opened by an in-app navigation. The shell remounts this page on leaving Explore. */
   fromLink: boolean;
-  member: boolean;
   dark: boolean;
   setDark: (dark: boolean) => void;
   /** To a page of the shell; `replace`: in this one's place. */
   go: (path: string, replace?: boolean) => void;
+}
+
+/** The store's controls are only available on its own page in the shell. */
+export interface InShell {
+  member: boolean;
   /** Signed out: adds one of the apps a guest may have, puts it on Home and goes there. */
   toHome: (app: App) => void;
   /** An app is being added now: its button waits. */
@@ -95,10 +96,28 @@ export interface InShell {
 /** The apps that work signed out. */
 export const GUEST_APPS = new Set<string>(FOR_GUESTS.map((a) => a.id));
 
-export function Explore({ shell }: { shell?: InShell }) {
-  const more = shell?.store?.more;
+// A failed directory download should leave the rest of the page and its links usable.
+async function loadDirectory() {
+  try {
+    return await import("./directory");
+  } catch (error) {
+    if (!isStaleChunk(error)) throw error;
+    return null;
+  }
+}
+
+export function Explore({ shell, catalog }: { shell?: ShellPage; catalog?: InShell }) {
+  // Keep the full address. Two search results may lead to different headings on the same page.
+  const [ownLocation, setOwnLocation] = useState(() => new URL(location.href));
+  const path = shell ? shell.path : ownLocation.pathname;
+  const page = pageAt(path) ?? "explore";
+  // Standalone pages other than docs have an app search in their bar.
+  const needsApps = page === "explore" || (!shell && page !== "docs");
+  const appCode = useMemo(() => needsApps ? download(loadDirectory()) : undefined, [needsApps]);
+  const directory = useDownload(appCode);
+  const more = catalog?.store?.more;
   /** Every app listed here. */
-  const apps = useMemo(() => [...storeApps, ...(more ?? [])], [more]);
+  const apps = useMemo(() => [...(directory?.storeApps ?? []), ...(more ?? [])], [directory, more]);
   /** What search finds, by the id of its row in the dialog. */
   const found = useMemo(() => new Map<string, Found>([...apps.map((app, i) => [`app-${i}`, { app }] as const), ...docs.map((doc) => [`doc-${doc.slug}`, { doc }] as const)]), [apps]);
   const go = (path: string) => (shell ? shell.go(path) : leave(path));
@@ -110,30 +129,24 @@ export function Explore({ shell }: { shell?: InShell }) {
    */
   function open(app?: App) {
     // In the shell, signed in: the app is added right here, and one that is here opens.
-    if (app && shell?.store) return shell.store.has(app) ? shell.store.open(app) : shell.store.add(app);
+    if (app && catalog?.store) return catalog.store.has(app) ? catalog.store.open(app) : catalog.store.add(app);
     // Canvas, Stickies and Browse work signed out: their Add puts them on Home, with no sign-in.
-    if (app && GUEST_APPS.has(app.did)) return shell ? shell.toHome(app) : go(HOME);
-    if (shell?.member) return go(HOME);
-    if (app && shell) return shell.needsAccount(app);
+    if (app && GUEST_APPS.has(app.did)) return catalog ? catalog.toHome(app) : go(HOME);
+    if (catalog?.member) return go(HOME);
+    if (app && catalog) return catalog.needsAccount(app);
     signIn(HOME + location.hash);
   }
   const [lang, setLang] = useState(() => chosen() ?? detected);
   /** The app whose details the sheet has, on the landing page: the last one pressed, so it stays drawn while the sheet closes. */
   const [detail, setDetail] = useState<App>();
   const [detailed, setDetailed] = useState(false);
-  const showDetails = (app: App) => (shell ? shell.details(app) : (setDetail(app), setDetailed(true)));
+  const showDetails = (app: App) => (catalog ? catalog.details(app) : (setDetail(app), setDetailed(true)));
   const closeDetails = () => setDetailed(false);
   /** Whether an app is the person's already, which only the shell knows: its button is a tick, and opens it. */
-  const added = (app: App) => shell?.store?.has(app) === true;
-  const adding = (app: App) => shell?.adding(app) === true;
+  const added = (app: App) => catalog?.store?.has(app) === true;
+  const adding = (app: App) => catalog?.adding(app) === true;
   const [ownDark, setDark] = useState(() => !shell && theme() === "dark");
   const dark = shell ? shell.dark : ownDark;
-  // Which of the page's own pages this is, and which page of the docs.
-  // A search can take the reader to a new section of the same article. pushState doesn't fire
-  // hashchange, so keep the whole address for links that follow the current section.
-  const [ownLocation, setOwnLocation] = useState(() => new URL(location.href));
-  const path = shell ? shell.path : ownLocation.pathname;
-  const page = pageAt(path) ?? "explore";
   const doc = docs.find((d) => d.slug === docAt(path));
   // An article selected in Explore should get focus on arrival. Leave a direct visit alone.
   const [focusOnOpen, setFocusOnOpen] = useState(false);
@@ -217,7 +230,7 @@ export function Explore({ shell }: { shell?: InShell }) {
     // Beside the list: the result the pointer or the arrow keys are on.
     preview: (item: { id?: string }) => {
       const at = found.get(item.id!);
-      return at ? <SearchPreview found={at} t={t} /> : null;
+      return at && directory ? <directory.SearchPreview found={at} t={t} /> : null;
     },
     onSelect: (item: { id?: string }) => {
       const at = found.get(item.id!);
@@ -249,14 +262,22 @@ export function Explore({ shell }: { shell?: InShell }) {
         brandHref="/explore"
         links={[link("/explore", STORE_NAME), link("/docs", t.docs)]}
         sticky
-        search={page === "docs" ? undefined : search}
+        search={directory ? search : undefined}
         actions={[logIn, create]}
         sheetActions={[create, logIn]}
       />
       )}
       <Main className="ex-main">
+        {directory === null && (
+          <div className="ex-explore ex-failed" role="alert">
+            <p>{CHUNK_FAILED}</p>
+            <Button variant="outline" size="lg" onClick={() => location.reload()}>{t.reload}</Button>
+          </div>
+        )}
         {page === "explore" ? (
-          <Apps apps={apps} t={t} open={open} onDetails={showDetails} beside={shell && { open: shell.detailed }} added={added} adding={adding} menu={shell?.menu} catalog={shell?.store?.catalog} link={linkTo} />
+          directory ? (
+            <directory.Apps apps={apps} t={t} open={open} onDetails={showDetails} beside={catalog && { open: catalog.detailed }} added={added} adding={adding} menu={catalog?.menu} catalog={catalog?.store?.catalog} link={linkTo} />
+          ) : directory === undefined && <div className="ex-explore" role="status">{STORE_NAME}<span aria-busy="true" /></div>
         ) : page === "docs" ? (
           <ErrorBoundary
             resetOn={path}
@@ -284,10 +305,10 @@ export function Explore({ shell }: { shell?: InShell }) {
         ) : page === "mac" ? (
           <AltoForMac dark={dark} />
         ) : null}
-        {!shell && (
-          <AppSheet open={detailed} onClose={closeDetails} t={t}>
-            {detail && <AppDetails app={detail} t={t} added={false} adding={false} add={() => open(detail)} />}
-          </AppSheet>
+        {!shell && directory && (
+          <directory.AppSheet open={detailed} onClose={closeDetails} t={t}>
+            {detail && <directory.AppDetails app={detail} t={t} added={false} adding={false} add={() => open(detail)} />}
+          </directory.AppSheet>
         )}
       </Main>
       {/* The shell's Explore ends with its apps: the docs are in its sidebar, and the policy, the terms, GitHub and the theme in the account's menu. */}

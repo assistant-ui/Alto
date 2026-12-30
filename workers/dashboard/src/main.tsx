@@ -1,7 +1,10 @@
-import { Component, StrictMode, Suspense, lazy, use, useLayoutEffect, type ReactElement, type ReactNode } from "react";
+import { Component, StrictMode, Suspense, lazy, use, useLayoutEffect, useState, type ReactElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from "react-router";
 import { Layout } from "./layout";
+import { OpeningDoc } from "../explore/first-doc";
+import { download, loadReader, useDownload } from "../explore/reader-load";
+import { SkeletonWait } from "./components/skeleton-reveal";
 import { AppRoute } from "./shell/tabs/app-route";
 import { Dashboard } from "./pages/dashboard";
 import { startUpdateChecks } from "./apps/updates/schedule";
@@ -42,7 +45,7 @@ import { quietApps } from "./runtime/sandbox/sandbox";
 import { reportMessage } from "../../../packages/protocol/src/error-reports";
 import { dbcrReturn } from "./runtime/dbat/dbcr";
 import "./tailwind.css";
-import { appMessage } from "./components/looks";
+import { appMessage, pageWait } from "./components/looks";
 import type { PageName } from "../../../packages/protocol/src/shell-pages";
 import { STORE_PATH } from "./shell/tabs/tab-ids";
 import { ownPage } from "./mini/apps";
@@ -94,6 +97,22 @@ const BrowseOpen = lazy(() => import("./pages/browse-open").then((m) => ({ defau
 const Trash = lazy(() => import("./pages/trash").then((m) => ({ default: m.Trash })));
 const WhatsNew = lazy(() => import("./pages/whats-new").then((m) => ({ default: m.WhatsNew })));
 
+// The article is already on screen. Load the controls and the page together without
+// making the reader wait for the shell's next Suspense reveal.
+function Docs() {
+  const [code] = useState(() => {
+    loadReader();
+    return download(import("./pages/explore-page"));
+  });
+  const Page = useDownload(code)?.ExplorePage;
+  if (Page) return <Page />;
+  return (
+    <OpeningDoc>
+      <SkeletonWait label="Opening the page" className={pageWait} />
+    </OpeningDoc>
+  );
+}
+
 type Paths = Record<string, ReactElement>;
 /**
  * Each page's routes, by what follows its name in the address ("" is the page itself): `bare` with no shell around them,
@@ -131,7 +150,7 @@ const ROUTES: Record<PageName, { bare: Paths; layout?: Paths } | { bare?: Paths;
   explore: { layout: { "": <StoreOpen /> } },
   privacy: { layout: { "": <Explore /> } },
   terms: { layout: { "": <Explore /> } },
-  docs: { layout: { ":slug?": <Explore /> } },
+  docs: { layout: { ":slug?": <Docs /> } },
   mac: { layout: { "": <Explore /> } },
   // What changed in Alto, day by day, for everyone.
   "whats-new": { layout: { "": <WhatsNew /> } },
