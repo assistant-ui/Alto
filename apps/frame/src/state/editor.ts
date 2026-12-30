@@ -59,8 +59,11 @@ interface PenState {
 export interface EditorState {
   /** The committed document. */
   doc: Doc;
-  /** What a gesture in progress would produce; drawn instead of `doc` until committed or cancelled. */
-  preview: (Doc & { move?: { base: Doc; ids: readonly string[] } }) | null;
+  /**
+   * What a gesture in progress would produce; drawn instead of `doc` until committed or cancelled. `base`: what it began
+   * from, where only places, angles and sizes differ, so the canvas redraws just those layers.
+   */
+  preview: (Doc & { base?: Doc }) | null;
   history: History;
   selection: string[];
   tool: Tool;
