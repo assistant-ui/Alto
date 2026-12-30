@@ -328,7 +328,7 @@ export function useTrying(cells: Cells, values: Values, moves: Moves) {
       sent.then(
         () => setTries(({ shown, away }) => shownAgain({ shown: shown?.id === id ? undefined : shown, away: away.filter((t) => t.id !== id) }, latest.current)),
         (e: unknown) => {
-          const reason = `${why(e)} Your numbers are still here.`;
+          const reason = why(e);
           setTries(({ shown, away }) =>
             shownAgain({ shown: shown?.id === id ? { ...now(shown), why: reason } : shown, away: away.map((t) => (t.id === id ? { ...now(t), why: reason } : t)) }, latest.current),
           );
@@ -343,7 +343,8 @@ export function useTrying(cells: Cells, values: Values, moves: Moves) {
     /** The person wrote these cells themselves: the numbers tried in the ones whose input they changed are over, in whatever state. */
     wrote: (changes: Changes) => {
       const over = (t: Trying): Trying => ({ ...t, nums: t.nums.map((num) => (changes[here(num) ?? ""]?.input === undefined ? num : { ...num, to: undefined, from: undefined })) });
-      setTries(({ shown, away }) => ({ shown: shown && over(shown), away: away.map(over) }));
+      const hit = (t: Trying) => t.nums.some((num) => num.to !== undefined && changes[here(num) ?? ""]?.input !== undefined);
+      setTries(({ shown, away }) => ({ shown: shown && { ...over(shown), ...(shown.state === "refused" && hit(shown) && { state: "trying", why: undefined }) }, away: away.map(over) }));
     },
   };
 }
@@ -406,6 +407,7 @@ export function TryPanel({ trial, cells, values, active, canEdit, onKeep, onBack
       {trying?.why && (
         <p role="alert" className="sheet-error">
           {trying.why}
+          {nums.some(({ num }) => num.to !== undefined) && " Your numbers are still here."}
         </p>
       )}
       <section className="panel-part" aria-label="Numbers" inert={keeping} onFocus={onFocus} onBlur={() => setTimeout(look)}>
