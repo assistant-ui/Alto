@@ -328,7 +328,7 @@ export function formatNumber(n: number, format: Format): string {
       const [mantissa, exponent] = general(n).split("e");
       return `${mantissa}e+${Number(exponent) + 2}%`;
     }
-    return `${grouped(shiftDecimal(n, 2), 2)}%`;
+    return `${grouped(shiftDecimal(round(n, 4), 2), 2)}%`;
   }
   if (format === "currency") {
     const text = grouped(n, 2);
@@ -1025,6 +1025,15 @@ function caseKey(text: string) {
   return FOLDABLE.test(lower) ? FOLDS.reduce((key, [letter, fold]) => key.replaceAll(letter, fold), lower) : lower;
 }
 
+/** `n` to 15 significant digits, which leaves out what binary fractions add (0.1+0.2 is 0.3). From 1e15 on as it is, so whole numbers stay exact. */
+const to15Digits = (n: number) => (Math.abs(n) < 1e15 ? Number(n.toPrecision(15)) : n);
+
+/** Below 0, 0 or above it as `x` is less than, equal to or more than `y`, each to 15 digits. Only two that are close need that rounding, which is slow. */
+function difference(x: number, y: number): number {
+  const d = x - y;
+  return d === 0 || Math.abs(d) > 2e-14 * Math.max(Math.abs(x), Math.abs(y)) ? d : to15Digits(x) - to15Digits(y);
+}
+
 /** Comparison as spreadsheets do it: numbers before text before TRUE and FALSE; text case aside; nothing as 0 or "". */
 function compare(a: Exclude<Value, SheetError>, b: Exclude<Value, SheetError>): number {
   const blank = (other: Exclude<Value, SheetError>) => (typeof other === "string" ? "" : typeof other === "boolean" ? false : 0);
@@ -1036,13 +1045,14 @@ function compare(a: Exclude<Value, SheetError>, b: Exclude<Value, SheetError>): 
     const [p, q] = [caseKey(x), caseKey(y as string)];
     return p < q ? -1 : p > q ? 1 : 0;
   }
-  return Number(x) - Number(y);
+  return difference(Number(x), Number(y));
 }
 
-/** Rounds half away from zero, by decimal digits as written (1.005 to 2 places is 1.01). */
+/** Rounds half away from zero, by decimal digits as written (1.005 to 2 places is 1.01), the first 15 unless the places go past them. */
 function round(n: number, digits: number): number {
   if (!Number.isFinite(n)) return n;
   const d = Math.trunc(digits);
+  if (Math.abs(n) * 10 ** d < 1e15) n = to15Digits(n);
   const [mantissa, exponent] = Math.abs(n).toExponential().split("e");
   const decimal = mantissa!.replace(".", "");
   const keep = Number(exponent) + 1 + d;
@@ -1677,7 +1687,7 @@ function criterion(want: Exclude<Value, SheetError>, run: Run): ((v: Value) => b
   if (typeof operand === "number" || typeof operand === "boolean") {
     const kind = typeof operand;
     const n = Number(operand);
-    return (v) => (typeof v === kind ? holds(Number(v) - n) : op === "<>");
+    return (v) => (typeof v === kind ? holds(difference(Number(v), n)) : op === "<>");
   }
   if (op === "=" || op === "<>") {
     const text = caseKey(operand);
