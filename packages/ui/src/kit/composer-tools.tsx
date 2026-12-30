@@ -19,9 +19,9 @@ export const ComposerTools = ({ tools, onRemove }: { tools: ComposerTool[]; onRe
   </div>
 );
 
-/** Takes a tool, or a file, off a message. */
+/** Takes a tool, or a file, off a message. The second press of two may be on the next one, which has moved there. */
 export const Remove = ({ name, onClick }: { name: string; onClick: () => void }) => (
-  <button type="button" className="composer-remove" aria-label={`Remove ${name}`} onMouseDown={keep} onClick={onClick}>
+  <button type="button" className="composer-remove" aria-label={`Remove ${name}`} onMouseDown={keep} onClick={(e) => e.detail < 2 && onClick()}>
     <Icon name="close" size={9} />
   </button>
 );

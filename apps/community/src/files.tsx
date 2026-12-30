@@ -158,7 +158,8 @@ export function UploadTray({ uploads, onRetry, onRemove }: { uploads: Upload[]; 
               <small>{u.status === "done" ? formatSize(u.size) : "Uploading"}</small>
             )}
           </span>
-          <IconButton icon={Cancel01Icon} label="Remove" size={16} onClick={() => onRemove(u)} />
+          {/* The second press of two is on the next file, which has moved there. */}
+          <IconButton icon={Cancel01Icon} label="Remove" size={16} onClick={(e) => e.detail < 2 && onRemove(u)} />
         </li>
       ))}
     </ul>

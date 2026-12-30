@@ -113,7 +113,8 @@ const Cities = memo(function Cities({ minute, here }: { minute: number; here: nu
                   <p>{apart(there, here)}</p>
                 </div>
                 <span className="city-time">{time.format(at)}</span>
-                <button type="button" className="icon-button" aria-label={`Remove ${CITIES[z]}`} data-tip="Remove city" onClick={() => change((kept) => kept.filter((x) => x !== z))}>
+                {/* The second press of two is on the next city, which has moved up. */}
+                <button type="button" className="icon-button" aria-label={`Remove ${CITIES[z]}`} data-tip="Remove city" onClick={(e) => e.detail < 2 && change((kept) => kept.filter((x) => x !== z))}>
                   <HugeiconsIcon icon={Cancel01Icon} size={16} strokeWidth={1.5} />
                 </button>
               </li>

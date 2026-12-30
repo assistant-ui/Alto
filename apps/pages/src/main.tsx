@@ -515,7 +515,8 @@ const WHEN = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle
 /**
  * A page's tags, each a pill after Base's Badge, and for who can change them a field after them that adds one: Enter
  * or a comma adds what is typed (a comma however it comes, a paste of several too), and Backspace in the empty field
- * takes the last one off. A tag's own cross, which takes it off, shows under the pointer (styles.css).
+ * takes the last one off. A tag's own cross, which takes it off, shows under the pointer (styles.css); the second press
+ * of two may be on the next tag's, which has moved there.
  */
 function Tags({ tags, canEdit, onChange, onProblem }: { tags: string[]; canEdit: boolean; onChange: (tags: string[]) => void; onProblem: (text: string) => void }) {
   const [text, setText] = useState("");
@@ -533,7 +534,7 @@ function Tags({ tags, canEdit, onChange, onProblem }: { tags: string[]; canEdit:
         <span key={tag} className="tag">
           <span>{tag}</span>
           {canEdit && (
-            <button type="button" aria-label={`Remove ${tag}`} onClick={() => onChange(tags.filter((t) => t !== tag))}>
+            <button type="button" aria-label={`Remove ${tag}`} onClick={(e) => e.detail < 2 && onChange(tags.filter((t) => t !== tag))}>
               <Icon name={Cancel01Icon} size={10} />
             </button>
           )}
