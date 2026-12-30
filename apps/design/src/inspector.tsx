@@ -3,7 +3,7 @@ import { composing, commitFirst } from "alto-ui/keys";
 import { ArrowDown01Icon, ArrowDown02Icon, ArrowUp02Icon, Copy01Icon, Delete02Icon, TextBoldIcon, TextItalicIcon, TextUnderlineIcon } from "@hugeicons/core-free-icons";
 import { ChoiceField, ColorPicker, Field, Fold, IconButton, Item, Menu, useNarrow, NumberField, Panel, Segments, SettingsRow, SettingsSection, Switch, TextField, useDraft } from "alto-ui/kit";
 import { useSharedDraft } from "alto-ui/shared-draft";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { resolve } from "../shared/output";
 import type { LibrarySection } from "./layers";
 import { parts, type Shape } from "../shared/vector";
@@ -13,7 +13,7 @@ type Save = (ops: Op[]) => Promise<boolean>;
 type Props = {
   canEdit: boolean; selected: Layer[]; lock?: Layer; width: number; size: (width: number) => void;
   group: () => void; ungroup: () => void; savePng: () => void; code: () => void; picture: () => void;
-  doc: Design; node: Layer; edit: Save; close: () => void;
+  doc: Design; node: Layer; edit: Save; editTo: (ops: Op[], id: string) => Promise<void>; close: () => void;
   duplicate: () => void; remove: () => void; library: (section: LibrarySection) => void; select: (id: string) => void;
 };
 
@@ -85,8 +85,9 @@ export function Inspector(props: Props) {
   const many = selected.length > 1;
   const writable = canEdit && !lock;
   const move = (index: number) => void edit([{ type: "move", id, parent: parent?.id ?? null, index }]);
+  const panel = useRef<HTMLElement>(null);
   const label = many ? selected.length + " layers" : frame ? "Artboard" : "Properties";
-  return <Panel name={label} onClose={close} width={width} onWidth={narrow ? undefined : size}
+  return <Panel ref={panel} name={label} onClose={close} width={width} onWidth={narrow ? undefined : size}
     actions={writable && <>
       {parent && !many && <>
         <IconButton label="Move earlier" icon={ArrowUp02Icon} disabled={!index} onClick={() => move(index - 1)} />
@@ -95,25 +96,29 @@ export function Inspector(props: Props) {
       <IconButton label="Duplicate" icon={Copy01Icon} shortcut="mod+d" onClick={duplicate} />
       <IconButton label="Delete layer" icon={Delete02Icon} className="is-danger" onClick={remove} />
     </>}>
-    <Fields key={id} {...props} />
+    <Fields key={id} panel={panel} {...props} />
   </Panel>;
 }
 
-function Fields({ doc, node, selected, canEdit, lock, edit, library, select, group, ungroup, savePng, code, picture }: Props) {
+function Fields({ panel, doc, node, selected, canEdit, lock, edit, editTo, library, select, group, ungroup, savePng, code, picture }: Props & { panel: RefObject<HTMLElement | null> }) {
   const { id, frame, kind, style } = node;
   const { index, parent } = locate(doc, id);
   const many = selected.length > 1;
   const writable = canEdit && !lock;
   useLayoutEffect(() => {
-    // Layers is the one at the left.
-    const panel = document.querySelector<HTMLElement>(".panel:not(.is-left)")!;
-    panel.querySelector(".panel-body")!.scrollTop = 0;
+    // None yet as the panel itself comes: that starts at its top, and looks for the focus by itself.
+    const self = panel.current;
+    if (self) self.querySelector(".panel-body")!.scrollTop = 0;
     const from = document.activeElement as HTMLElement | null;
+    const pressed = () => !!document.activeElement?.matches("button:focus-visible");
     // A button that shows the keyboard's focus as these fields come gives it to the panel. As they go, focus in the panel goes
-    // back to what had it then, before the next layer's fields look for it.
-    if (from?.matches("button:focus-visible")) panel.focus({ preventScroll: true });
+    // back to what had it then, before the next layer's fields look for it. If that is no longer in the page, the panel takes it
+    // from a button that shows the keyboard's focus.
+    if (pressed()) self?.focus({ preventScroll: true });
     return () => {
-      if (panel.contains(document.activeElement)) from?.focus({ preventScroll: true });
+      // As the panel closes, its ref is empty by now.
+      const here = panel.current ?? self;
+      if (here?.contains(document.activeElement)) (from?.isConnected ? from : pressed() ? here : undefined)?.focus({ preventScroll: true });
     };
   }, []);
   const [section, change] = useState("Design");
@@ -130,7 +135,7 @@ function Fields({ doc, node, selected, canEdit, lock, edit, library, select, gro
       make("text", cut(part.trim(), 60) || "Space", { text: part }));
     const box: Layer = { ...node, kind: "box", text: "", style: { display: "inline", ...node.style },
       children: children.filter((run) => run.text) };
-    if (await edit([{ type: "remove", id }, { type: "insert", parent: parent.id, index, node: box }])) select(children[1]!.id);
+    await editTo([{ type: "remove", id }, { type: "insert", parent: parent.id, index, node: box }], children[1]!.id);
   }
   const multi = (key: string) => selected.some((n) => n.style[key] !== style[key]);
   const effective = resolve(doc, node).style;
