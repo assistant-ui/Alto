@@ -150,7 +150,7 @@ export const AskAlto = memo(function AskAlto({ assistant, placeholder, useOffers
             </Item>
             {more && <Chats assistant={assistant} up={!docked} />}
             {more?.panel && (
-              <Item icon={docked ? PictureInPictureOnIcon : SidebarRightIcon} onSelect={() => setAssistantLook({ panel: !docked })}>
+              <Item icon={docked ? PictureInPictureOnIcon : SidebarRightIcon} onSelect={() => (assistant.set({ slim: false }), setAssistantLook({ panel: !docked }))}>
                 {docked ? "Float over the page" : "Open as panel"}
               </Item>
             )}
