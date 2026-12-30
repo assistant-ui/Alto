@@ -5,6 +5,7 @@
 import { type LiveText } from "@alto-os/sdk";
 import { layDocument } from "alto-ui/lay";
 import { holds } from "alto-ui/rebase";
+import { lineEnds } from "./host-doc";
 import { loadDoc, saveDoc } from "./store";
 
 const WAITING = "Not sent yet. Waiting for the cloud…";
@@ -52,7 +53,7 @@ export function createLinkedDoc(page: LinkedPage, deviceSaveMs: number) {
     void saveDoc(page.id(), page.text(), unsent() ? { over: there, ...(sent !== undefined && { sent }) } : undefined, leaving).catch(() => {});
 
   /** What the text here was typed over, for a text of the cloud's: the one sent last where that one has it, which its answer didn't say. */
-  const over = (theirs: string) => (sent !== undefined && holds(there, sent, theirs) ? sent : there);
+  const over = (theirs: string) => (sent !== undefined && holds(there, sent, lineEnds(theirs)) ? sent : there);
 
   /** The text sent is in the cloud, once nothing waits for an answer: a refused one is `sent` no more. */
   function took(file: LiveText) {
@@ -79,6 +80,7 @@ export function createLinkedDoc(page: LinkedPage, deviceSaveMs: number) {
 
   /** The cloud's text, someone else's, for a text here typed over `base`: what was typed since is laid over it, and sent. */
   function hear(theirs: string, base = sent ?? there) {
+    theirs = lineEnds(theirs);
     const text = page.text();
     const next = text === base ? theirs : layDocument(base, text, theirs);
     there = theirs;
@@ -121,9 +123,9 @@ export function createLinkedDoc(page: LinkedPage, deviceSaveMs: number) {
     });
     const copy = await loadDoc(page.id()).catch(() => undefined);
     if (copy) {
-      page.setText(copy.text);
-      there = copy.unsent?.over ?? copy.text;
-      sent = copy.unsent?.sent;
+      page.setText(lineEnds(copy.text));
+      there = lineEnds(copy.unsent?.over ?? copy.text);
+      sent = copy.unsent?.sent && lineEnds(copy.unsent.sent);
     }
     const came = file.loaded().then((theirs) => {
       known = true;

@@ -4,6 +4,7 @@
 import { diffArrays } from "diff";
 import { beginAt, findAgain } from "./find-again";
 import { hunksOf, lineHunks } from "./line-hunks";
+import { mergeLines } from "./merge-lines";
 
 /** Where `b` differs from `a`, two texts or two lists, as one stretch: from `from` in both, to `to` in `a` and `toB` in `b`. */
 export function stretch(a: ArrayLike<string>, b: ArrayLike<string>) {
@@ -37,14 +38,28 @@ export function kept(was: string, now: string, start: number, end: number): [num
   return [d.toB, d.toB];
 }
 
-type Rebased = { lost?: undefined; text: string; move: (offset: number) => number } | { lost: true };
+/** Where a place in `was` is in `now`: with its line, in a line that changed with its word, in a word that changed with its letter. */
+function through(was: string, now: string, i: number) {
+  // The last line ends as the others do, or it would be another line once one comes after it.
+  let [a, b, at, start] = [`${was}\n`, `${now}\n`, i, 0];
+  for (const split of [undefined, wordsOf, (word: string) => word.split("")]) {
+    // What changed right where the place is comes after the word that ends there. Where none does, the place is in it, or after it.
+    const h = lineHunks(a, b, split).findLast((h) => h.from < at || (h.from === at && !a[at - 1]?.trim()));
+    // Not past the end, where the last line went.
+    if (!h || at >= h.to) return Math.min(start + at + (h ? h.toB - h.to : 0), now.length);
+    [a, b, at, start] = [a.slice(h.from, h.to), b.slice(h.fromB, h.toB), at - h.from, start + h.fromB];
+  }
+  return Math.min(start + Math.min(at, b.length), now.length);
+}
+
+type Rebased = { lost?: undefined; text: string; move: (offset: number) => number; lines?: true } | { lost: true };
 
 /**
  * The person's typing (`mine`, over `base`) laid over the file as it is now (`theirs`, which someone else changed since
- * `base`): both changes, when they touch different parts of the text, on one side of the typing or both. Where they
- * overlap there is no text with both (`lost`): the caller says whose stays, or asks (alto-ui/lay keeps both).
- * `move` takes an offset in `mine` to the merged text, for the caret: exactly within the typing, else by the stretch
- * that changed.
+ * `base`): both changes, letter by letter, or where that can't, line by line (mergeLines). Where the lines clash too
+ * there is no text with both (`lost`): the caller says whose stays, or asks (alto-ui/lay keeps both).
+ * `move` takes an offset in `mine` to the merged text, for the caret: letter by letter exactly within the typing, else
+ * by the stretch that changed; line by line as `through` does.
  */
 export function rebase(base: string, mine: string, theirs: string): Rebased {
   const m = stretch(base, mine);
@@ -73,7 +88,11 @@ export function rebase(base: string, mine: string, theirs: string): Rebased {
   // Their changes on both sides of the typing: find what the person changed, with the text around it, once in theirs.
   const at = findAgain(base, theirs, m.from, m.to);
   if (at !== undefined) return merged(theirs.slice(0, at) + mine.slice(m.from, m.toB) + theirs.slice(at + m.to - m.from), at);
-  return between(false) ?? { lost: true };
+  const both = between(false);
+  if (both) return both;
+  // Typed in two places, with theirs in between: line by line both still stand.
+  const lines = mergeLines(base, mine, theirs);
+  return lines.clash ? { lost: true } : { text: lines.text, move: (i) => through(mine, lines.text, i), lines: true };
 }
 
 /** A letter of a language written without spaces: a word of its own, or a whole sentence would count as one. */

@@ -26,8 +26,8 @@ export function lay(base: string, mine: string, theirs: string, line = false, la
   }
   const both = rebase(base, mine, theirs);
   const { from, to, toB } = stretch(base, mine);
-  // In what is being typed the caret stays there; anywhere else it stays with the words around it.
-  if (!both.lost) return { text: both.text, move: (i) => ((to > from || toB > from) && i >= from && i <= toB ? both.move(i) : carried(mine, both.text, i)) };
+  // In what is being typed the caret stays there, and merged line by line in its line; anywhere else it stays with the words around it.
+  if (!both.lost) return { text: both.text, move: (i) => (both.lines || ((to > from || toB > from) && i >= from && i <= toB) ? both.move(i) : carried(mine, both.text, i)) };
   if (!mine.slice(from, toB).trim()) return { text: theirs, move: (i) => Math.min(i, theirs.length) };
   const [start, end] = lines(mine, from, toB);
   const text = below(theirs, mine.slice(start, end));
