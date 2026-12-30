@@ -85,8 +85,8 @@ export function CommentField({ label, was = "", focus, most, readOnly, refocus, 
           else if (escapes(e) && cancel) (e.stopPropagation(), cancel());
         }}
       />
-      {/* A touch screen has no Escape, and this field no longer sends. */}
-      {readOnly && cancel && <IconButton icon={Cancel01Icon} label="Cancel" onClick={cancel} />}
+      {/* A touch screen has no Escape, and this field no longer sends. A reply's words would hold every restart (commenting). */}
+      {readOnly && (cancel || text.trim()) && <IconButton icon={Cancel01Icon} label="Cancel" onClick={cancel ?? (() => setText(""))} />}
       <IconButton type="submit" icon={ArrowUp02Icon} label="Send" className="send" disabled={!length || long || readOnly} />
       <TooLong length={length} most={most} />
     </form>
