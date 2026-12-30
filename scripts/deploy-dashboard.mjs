@@ -21,7 +21,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import { join, resolve } from "node:path";
 import { DASHBOARD_CONFIGS as CONFIGS, versionFile as versionFileIn } from "./deploy/promote.mjs";
 import { readJsonc } from "./deploy/jsonc.mjs";
-import { NETWORK_EXIT, networkFailed } from "./deploy/network.mjs";
+import { NETWORK_EXIT, NETWORK_SAID, networkFailed } from "./deploy/network.mjs";
 import { newestBuild } from "./release/app-store.mjs";
 import { builtFiles, builtFilesBucket, keepBuiltFiles } from "./built-files.mjs";
 import { buildFloorFromDidDocument } from "../packages/app-bundle/src/swbn/identity.ts";
@@ -51,13 +51,11 @@ const run = (cmd, args, env = {}) => {
   const r = spawnSync(cmd, args, { stdio: "inherit", env: { ...process.env, ...env } });
   if (r.status !== 0) process.exit(r.status ?? 1);
 };
-/** What a failed upload says when the network dropped under it. A refusal of what was sent says none of it. */
-const NETWORK = /A fetch request failed, likely due to a connectivity issue|The request to Cloudflare's API timed out\.|Unable to resolve Cloudflare's API hostname|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up/;
 /**
  * What makes a failed upload worth one more try at once: the network, or wrangler's own retry of the assets used their
  * completion token a second time (Dec 29: main stayed undeployed until the next push).
  */
-const AGAIN = new RegExp(`\\[code: 100312\\]|${NETWORK.source}`);
+const AGAIN = new RegExp(`\\[code: 100312\\]|${NETWORK_SAID.source}`);
 
 /**
  * wrangler on each config. Where they share the terminal, one after the other (an answer reaches the one that asked),
@@ -82,7 +80,7 @@ async function wranglerEach(args, env = () => ({}), again) {
     console.log(`deploy-dashboard: ${config}'s upload failed for the network or a used token; once more.`);
     again(config);
     const second = await one(config);
-    return second.code !== 0 && NETWORK.test(second.said) ? NETWORK_EXIT : second.code;
+    return second.code !== 0 && NETWORK_SAID.test(second.said) ? NETWORK_EXIT : second.code;
   };
   const codes = again ? await Promise.all(CONFIGS.map(each)) : [];
   if (!again) for (const config of CONFIGS) if (codes.push(await each(config)) && codes.at(-1) !== 0) break;
