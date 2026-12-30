@@ -74,11 +74,11 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
       if (at.field) {
         // Another value puts the caret at its end. It goes where it was, after the words if it is where they go.
         const { selectionStart: start, selectionEnd: end, selectionDirection, value } = at.field, { from, to, toB } = stretch(value, again);
-        const caret = start! < to ? Math.min(start!, from) : start! - to + toB;
-        // A selection never takes the words in: the next key would replace them.
-        const range = start! < end! ? kept(value, again, start!, end!) : [caret, caret];
+        const caret = end! < to ? Math.min(end!, from) : end! - to + toB;
+        // A selection never takes the words in: the next key would replace them. Where they go inside it, the caret goes to its end.
+        const range = (start! < end! && kept(value, again, start!, end!)) || [caret, caret];
         at.field.value = again;
-        if (range && !at.composing) at.field.setSelectionRange(range[0]!, range[1]!, selectionDirection ?? undefined);
+        if (!at.composing) at.field.setSelectionRange(range[0]!, range[1]!, selectionDirection ?? undefined);
       }
       put(again);
     }
