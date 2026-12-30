@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { selectTool, step } from "../canvas/tools";
 import { ZOOM_STEP } from "../../../shared/viewport";
 import { zoomBy, zoomTo, zoomToFit } from "../state/actions";
-import { TOOLS, useEditor, useEditorState } from "../state/editor";
+import { VIEWER_TOOLS, TOOLS, useEditor, useEditorState } from "../state/editor";
 import { IconButton } from "./controls";
 import { Icon } from "./icons";
 
@@ -80,8 +80,8 @@ function ZoomMenu() {
 /** Undo and redo: in the toolbar on desktop, floating over the canvas on phones. */
 export function HistoryButtons() {
   const editor = useEditor();
-  const canUndo = useEditorState((s) => s.history.undo.length > 0);
-  const canRedo = useEditorState((s) => s.history.redo.length > 0);
+  const canUndo = useEditorState((s) => !s.readOnly && s.history.undo.length > 0);
+  const canRedo = useEditorState((s) => !s.readOnly && s.history.redo.length > 0);
   return (
     <>
       <IconButton icon="undo" label={`Undo (${keys("mod+z")})`} disabled={!canUndo} onClick={() => step(editor, "undo")} />
@@ -94,6 +94,7 @@ export function HistoryButtons() {
 export function Toolbar({ sheet, onSheet, isPhone, saveError }: { sheet: Sheet; onSheet: (sheet: Sheet) => void; isPhone: boolean; saveError: boolean }) {
   const editor = useEditor();
   const tool = useEditorState((s) => s.tool);
+  const readOnly = useEditorState((s) => s.readOnly);
   return (
     <header className="relative z-20 flex h-10 shrink-0 items-center gap-1 border-b border-line bg-panel px-1.5">
       <h1 className="flex items-center gap-1.5 pr-2 pl-1 text-[12px] font-semibold max-sm:sr-only">
@@ -101,7 +102,7 @@ export function Toolbar({ sheet, onSheet, isPhone, saveError }: { sheet: Sheet; 
         <AppName />
       </h1>
       <nav aria-label="Tools" className="flex min-w-0 flex-1 gap-0.5 overflow-x-auto [scrollbar-width:none]">
-        {TOOLS.map((t) => (
+        {TOOLS.filter((t) => !readOnly || VIEWER_TOOLS.includes(t.tool)).map((t) => (
           <IconButton key={t.tool} icon={t.tool} label={`${t.label} (${t.key})`} pressed={tool === t.tool} onClick={() => selectTool(editor, t.tool)} />
         ))}
       </nav>

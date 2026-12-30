@@ -22,6 +22,9 @@ export const TOOLS = [
 
 export type Tool = (typeof TOOLS)[number]["tool"];
 
+/** The tools a viewer is shown. */
+export const VIEWER_TOOLS: readonly Tool[] = ["move", "hand"];
+
 export const TOOL_KEYS: Record<string, Tool> = Object.fromEntries(TOOLS.map((t) => [t.key.toLowerCase(), t.tool]));
 
 export const TOOL_CURSORS: Record<Tool, string> = Object.fromEntries(TOOLS.map((t) => [t.tool, t.cursor])) as Record<Tool, string>;
@@ -195,6 +198,7 @@ export class Editor {
 
   /** Shows `doc` in place of the committed document while a gesture runs. */
   showPreview(doc: EditorState["preview"], extra: Partial<Pick<EditorState, "guides" | "dropTargetId">> = {}) {
+    if (this.state.readOnly && doc) return;
     this.set({ preview: doc, guides: extra.guides ?? [], dropTargetId: extra.dropTargetId ?? null });
   }
 
@@ -244,6 +248,7 @@ export class Editor {
   }
 
   setTool(tool: Tool) {
+    if (this.state.readOnly && !VIEWER_TOOLS.includes(tool)) return;
     this.set({ tool, hoverId: null });
   }
 

@@ -25,6 +25,7 @@ export function Canvas({ children }: { children?: ReactNode }) {
   const editingId = useEditorState((s) => s.textEdit?.node.id ?? null);
   const tool = useEditorState((s) => s.tool);
   const spacePan = useEditorState((s) => s.spacePan);
+  const readOnly = useEditorState((s) => s.readOnly);
 
   useEffect(() => {
     const el = ref.current;
@@ -77,7 +78,7 @@ export function Canvas({ children }: { children?: ReactNode }) {
       <Overlay />
       {children}
       <TextEditor />
-      {isEmpty && <p className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 text-center text-[13px] text-dim"><span className="pointer-coarse:hidden">Press F to draw a frame</span><span className="hidden pointer-coarse:inline">Pick the frame tool, then drag</span></p>}
+      {isEmpty && !readOnly && <p className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 text-center text-[13px] text-dim"><span className="pointer-coarse:hidden">Press F to draw a frame</span><span className="hidden pointer-coarse:inline">Pick the frame tool, then drag</span></p>}
     </div>
   );
 }
