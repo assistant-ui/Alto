@@ -30,6 +30,15 @@ export async function snapshot(element: HTMLElement, fonts: string) {
   const inside = clone.style.display === "inline-block" || /absolute|fixed/.test(clone.style.position) || /flex|grid/.test(getComputedStyle(element.parentElement ?? element).display);
   if (display === "block" && inside) display = "flow-root";
   Object.assign(clone.style, { display, position: "relative", inset: "auto", margin: "0", ...(inline && { width: width + "px", height: height + "px" }), maxWidth: "none", maxHeight: "none" });
+  // Any other block lets its first child's top margin out, which would push it down in the picture: it goes back up by as much as in this trial, where a grid keeps the margin inside.
+  const trial = document.createElement("div");
+  trial.style.cssText = "display:flow-root;position:fixed;visibility:hidden";
+  trial.append(clone);
+  document.body.append(trial);
+  const { top } = clone.getBoundingClientRect();
+  trial.style.display = "grid";
+  clone.style.top = clone.getBoundingClientRect().top - top + "px";
+  trial.remove();
   const source = xmlText(new XMLSerializer().serializeToString(clone));
   // WebKit can be done decoding this SVG before a large picture in its HTML is ready to draw. With the same picture in an <image> first, unseen, it is.
   const ready = [...pictures].map((url) => '<image href="' + url + '" width="1" height="1" opacity="0"/>').join("");
