@@ -111,6 +111,7 @@ export function inSearch(path: string, folder: string, includes: readonly Glob[]
 /** VS Code encoding ids that need more than a dash before their number to be a TextDecoder label. */
 const LABELS: Record<string, string> = {
   big5hkscs: "big5-hkscs",
+  cp950: "big5",
   eucjp: "euc-jp",
   euckr: "euc-kr",
   iso885916: "iso-8859-16",
