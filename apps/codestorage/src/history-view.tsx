@@ -32,7 +32,7 @@ function CommitRow({ c }: { c: Commit }) {
         </span>
         <span className={META}>
           <Avatar name={a.name} email={a.email} size={16} />
-          <strong className="font-medium text-foreground">{whoOf(a)}</strong> committed <When ms={a.time} />
+          <strong className="font-medium text-foreground">{whoOf(a)}</strong> committed <When ms={a.time} there={madeThere(c)} />
         </span>
       </span>
       <span className="flex items-center gap-0.5">

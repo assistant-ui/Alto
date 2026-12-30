@@ -3,7 +3,7 @@ import { Button, ConfirmButton, confirm, Input } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
 import { GitBranch } from "lucide-react";
 import { type ReactNode } from "react";
-import { madeBy } from "../shared/history";
+import { madeBy, madeThere } from "../shared/history";
 import { showMarks } from "alto-ui/hidden-marks";
 import { Avatar, When, whoOf } from "./ui";
 import { going, head, showAt } from "./committed";
@@ -42,7 +42,7 @@ export async function branchesView(): Promise<ReactNode> {
           {top && a ? (
             <span className={META}>
               <Avatar name={a.name} email={a.email} size={16} />
-              Updated <When ms={a.time} /> {`by ${whoOf(a)}`}
+              Updated <When ms={a.time} there={madeThere(top)} /> {`by ${whoOf(a)}`}
               <Dot />
               <span className="min-w-0 truncate">{summary(top)}</span>
             </span>
