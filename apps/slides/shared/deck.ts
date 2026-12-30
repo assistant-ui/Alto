@@ -34,7 +34,7 @@ const OPEN = /^ {0,3}(?:(?:[-*+]|\d{1,9}[.)]) {1,4})*(`{3,}|~{3,})/;
 /** A list item's marker, up to where its text starts. */
 const ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?: {1,4}(?=[^ ])| |$)/;
 const RULE = /^ {0,3}([-*_])(?: *\1){2,} *$/;
-const CLOSE = /^( *)(`{3,}|~{3,})\s*$/;
+const CLOSE = /^( *)(`{3,}|~{3,})[ \t]*$/;
 const BREAK = /^---[ \t]*$/;
 
 /** `line` with its tabs as spaces: Markdown counts indentation in columns, including the space after a list marker. */
@@ -74,7 +74,15 @@ function closesIn(item: number, fence: Fence, lines: readonly string[], at: numb
 }
 
 export const trimLeadingBlankLines = (text: string) => text.replace(/^(?:[ \t]*\n)+/, "");
-const tidy = (text: string) => trimLeadingBlankLines(text).trimEnd();
+
+/** Other whitespace, like a nonbreaking space, can keep a code fence open. */
+export function trimTrailingBlanks(text: string): string {
+  let end = text.length;
+  while (end && /[ \t\n]/.test(text[end - 1]!)) end--;
+  return text.slice(0, end);
+}
+
+const tidy = (text: string) => trimTrailingBlanks(trimLeadingBlankLines(text));
 
 /** The deck's slides (split), and whether a code block is open at its end. */
 function read(deck: string): { slides: Slide[]; open: boolean } {
@@ -145,7 +153,7 @@ function closed({ raw }: Token): boolean {
   const mark = /^ {0,3}(`{3,}|~{3,})/.exec(raw)?.[1];
   // Without a fence it is code by its indentation.
   if (!mark) return true;
-  const [, ...rest] = raw.trimEnd().split("\n");
+  const [, ...rest] = trimTrailingBlanks(raw).split("\n");
   // Marked has already removed the quote markers and the list item's indentation.
   return !fenceAfter({ mark, indent: 0 }, rest.at(-1) ?? "");
 }

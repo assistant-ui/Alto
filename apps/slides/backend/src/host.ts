@@ -32,7 +32,7 @@ import { useEffect } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { mayGo, notDone } from "alto-ui/as-seen";
 import { withoutBom } from "../../../shared/bom";
-import { leftOpen, lf, SEPARATOR, slideRevs, split, titleOf, trimLeadingBlankLines } from "../../shared/deck";
+import { leftOpen, lf, SEPARATOR, slideRevs, split, titleOf, trimLeadingBlankLines, trimTrailingBlanks } from "../../shared/deck";
 import type { Store } from "./store";
 
 /**
@@ -250,7 +250,7 @@ const SlidesHost = resource((file: SlidesFile) => {
         : at === 0
           ? splice(deck, start, start, md + SEPARATOR)
           : at === parts.length
-            ? `${deck.trimEnd()}${SEPARATOR}${md}\n`
+            ? `${trimTrailingBlanks(deck)}${SEPARATOR}${md}\n`
             : splice(deck, parts[at]!.from, parts[at]!.from, `\n${md}\n\n---\n`);
       return { ...save(this, readsAs(next, parts.map(({ text }) => text).toSpliced(at, 0, md))), slide: at + 1 };
     },
@@ -266,7 +266,7 @@ const SlidesHost = resource((file: SlidesFile) => {
           : i === 0
             ? prefix + trimLeadingBlankLines(deck.slice(parts[1]!.from))
             : i === parts.length - 1
-              ? `${deck.slice(0, parts[i - 1]!.to).trimEnd()}\n`
+              ? `${trimTrailingBlanks(deck.slice(0, parts[i - 1]!.to))}\n`
               : splice(deck, parts[i - 1]!.to, parts[i]!.to, "");
       return save(this, readsAs(next, parts.map(({ text }) => text).toSpliced(i, 1)));
     },
