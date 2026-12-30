@@ -9,7 +9,7 @@
 //           it, with all that was done to it, for show; the rest by its name
 //   Tools   imagesMcpTools: each says itself what it does and takes
 //   Events  changed     the picture, or something on it, from the page or an agent
-//           commented   a comment or an answer
+//           commented   a comment or an answer, and again when its words are changed
 //
 // Hooks come from "react", which this package's build and `pnpm app:stub` read as
 // tap's react-shim, so a hook inside the resource below runs as tap's.
@@ -107,7 +107,7 @@ const ImagesHost = resource((file: ImagesFile) => {
   const [state] = useStatewireState<State>(() => ({ ...kept(), here: [] }));
   const [here] = useState(() => new Here((now) => void (state.here = now)));
   const changed = useMcpEvent({ description: "The picture changed, or what is on it, from the page or an agent.", payload: CHANGED });
-  const commented = useMcpEvent({ description: "A comment on the picture, or an answer to one, from the page or an agent.", payload: COMMENTED });
+  const commented = useMcpEvent({ description: "A comment on the picture, an answer to one, or new words in either (the same note again), from the page or an agent.", payload: COMMENTED });
   const [emitChanged, emitCommented] = [changed.emit, commented.emit];
   useEffect(() => events.attach({ changed: emitChanged, commented: emitCommented }), [events, emitChanged, emitCommented]);
 
@@ -245,7 +245,9 @@ const ImagesHost = resource((file: ImagesFile) => {
       const to = threadOf(thread);
       const note = noteOf(to, id);
       if (note.by.user !== this.caller.auth) reject("Only who wrote a comment changes it.", "forbidden");
-      return setThread({ ...to, notes: put(to.notes, { ...note, text: wordsOf(text), edited: true as const }) });
+      const words = wordsOf(text);
+      if (words !== note.text) events.emit("commented", { thread, note: id, text: words, by: note.by }, this.caller);
+      return setThread({ ...to, notes: put(to.notes, { ...note, text: words, edited: true as const }) });
     },
     drop(thread: string, id: string) {
       mayWrite(this, "comment");
