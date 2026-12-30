@@ -624,6 +624,8 @@ export class Editor {
   #redo: Step[] = [];
   /** The rows as #check read them, for the draw that follows. */
   #ready: { blocks: Block[]; ids: Map<NodeKey, string> } | undefined;
+  /** The line made under the blocks picked for what is being pasted (#under). */
+  #line?: string;
   readonly #off: () => void;
 
   constructor(root: HTMLElement, opts: EditorOptions) {
@@ -642,6 +644,7 @@ export class Editor {
     root.addEventListener("keydown", (e) => this.#key(e), { ...on, capture: true });
     root.addEventListener("copy", (e) => this.#copy(e, false), { ...on, capture: true });
     root.addEventListener("cut", (e) => this.#copy(e, true), { ...on, capture: true });
+    root.addEventListener("paste", (e) => this.#under(e), { ...on, capture: true });
     root.addEventListener("mousedown", (e) => this.#press(e), on);
     root.addEventListener("click", (e) => this.#click(e), on);
     root.addEventListener("dblclick", () => this.#twice(), on);
@@ -808,13 +811,18 @@ export class Editor {
     this.#ready = undefined;
     if ($hasUpdateTag(REMOTE) || $hasUpdateTag(UNDOING)) return;
     const ready = this.#read();
+    const line = this.#line;
+    this.#line = undefined;
+    // With nothing in it but that line, nothing came of the paste.
+    const none = line && ready.blocks.length === this.blocks.length + 1 && ready.blocks.some((b) => b.id === line && b.kind === "text" && !b.text);
     const drawn = $drawn();
     const read = $rows();
     if (drawn.length !== read.length || drawn.some((key, i) => key !== read[i]!.key)) this.#opts.onProblem(new Error("That can't be put there, so the page is as it was. Put it on a line of its own."));
-    else if (this.#keeps(ready.blocks)) return void (this.#ready = ready);
+    else if (!none && this.#keeps(ready.blocks)) return void (line && this.choose([]), (this.#ready = ready));
     $addUpdateTag(REMOTE);
     this.#build(this.blocks);
-    const sel = this.#sel();
+    // Blocks that were picked still are, with no caret.
+    const sel = line ? undefined : this.#sel();
     if (!sel || !this.#select(sel)) $setSelection(null);
   }
 
@@ -1771,6 +1779,27 @@ export class Editor {
     e.clipboardData.setData("text/html", toHtml(rows));
     e.clipboardData.setData(COPIED, JSON.stringify(rows));
     if (cutting) this.remove(this.picks, true);
+  }
+
+  /** Blocks picked whole leave no caret, and Chromium would paste at the page's start: a paste goes in a new line under them. */
+  #under(e: ClipboardEvent) {
+    if (!this.picks.length) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const line = made(this.#opts.id(), "text", []);
+    let at = this.#index(this.picks.at(-1)!) + 1;
+    // Rows further in than a list's first level stay under the row they are in.
+    while (this.blocks[at]?.indent) at++;
+    // One change, the line and what is pasted in it, so that #check can take both back.
+    this.#editor.update(
+      () => {
+        this.#line = line.id;
+        this.#build([...this.blocks.slice(0, at), line, ...this.blocks.slice(at)]);
+        this.#select(caret(line.id, 0));
+        this.#editor.dispatchCommand(PASTE_COMMAND, e);
+      },
+      { discrete: true },
+    );
   }
 
   /** A place in the page from one in its elements, as the browser gives a press. */
