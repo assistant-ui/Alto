@@ -3,7 +3,7 @@ import { type FileIndex, type TrashedFile } from "@alto-os/sdk";
 import { keep, kept } from "alto-ui/kept";
 import { ownKept, type Follow, type Own } from "alto-ui/own-kept";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { byTab, choicesIn, facetsOf, filters, inOrder, NO_FILTER, ofKind, passes, sortsOf, type Order } from "./facets";
+import { byTab, choicesIn, facetsOf, filters, inOrder, NO_FILTER, ofKind, passes, sortsOf, type Filter, type Order } from "./facets";
 import { allAnswered, entriesIn, entryOf, entrySearch, folderId, gathers, isComing, namesakes, nearest, samePlace, seenAt, settled, trashSearch, type FileEntry, type Place } from "./files";
 import { PAGE_SIZES, VIEWS, type Had, type PageSize, type TableColumns, type View } from "./browse-context";
 import { COLUMNS } from "./table-columns";
@@ -89,43 +89,48 @@ export function useBrowseVisit({
   const tabAt = useRef(new Map<string, string[]>());
   /** How far each is still to be scrolled, as what is in it comes. */
   const toScroll = useRef<Scrolled>({ ...last.scrolled });
-  /** How far down each place was left, by its view and address. A table not on its first page is left at its top, as its page starts over. */
+  /** How far down each list was left (listOf). A table not on its first page is left at its top, as its page starts over. */
   const downAt = useRef(new Map<string, number>());
-  /** The folder they go out of, for a place that lists it. */
-  const cameFrom = useRef("");
-  /** Another place or search has the same box to scroll: it starts at its top, or where that place was left. */
-  function startAt(next: Place, text: string) {
+  /** A place's list: another view, filter or order by last opened makes it another one. */
+  const listOf = (place: Place, filter: Filter, lately: boolean) => JSON.stringify([view, addressOf(place), filter, lately]);
+  /** What a place is gone to for (`picked`), or else the folder they go out of, where it is listed. */
+  const toSee = useRef({ id: "", picked: false });
+  /** Another list or search has the same box to scroll: it starts at its top, or where that list was left. */
+  function startAt(next: string, id = "", picked = false) {
     // Only a table goes across: a narrow screen draws a list in its place, with all of it on one page.
     const [box, table] = scrollers().map(([, drawn]) => drawn);
     const down = table && page.at ? 0 : box?.scrollTop;
-    if (!query.trim()) downAt.current.set(`${view} ${addressOf(here)}`, down ?? 0);
-    toScroll.current = { pane: (!text.trim() && downAt.current.get(`${view} ${addressOf(next)}`)) || 0 };
-    cameFrom.current = here.at === "folder" && !samePlace(here, next) ? folderId(here.host, here.folder) : "";
+    if (!query.trim()) downAt.current.set(listOf(here, filter, lately), down ?? 0);
+    toScroll.current = { pane: downAt.current.get(next) ?? 0 };
+    toSee.current = { id, picked };
   }
   function lookFor(text: string) {
-    startAt(here, text);
+    startAt(text.trim() ? "" : listOf(here, filter, lately));
     setQuery(text);
   }
-  /** Shows a place, with nothing searched or filtered there, on the tab it was left on unless what is to be selected isn't in that. */
-  function show(next: Place, select = "") {
+  /** Shows a place, with nothing searched there and filtered as `asked`, or on the tab it was left on unless what is to be selected isn't in that. */
+  function show(next: Place, select = "", asked?: ReturnType<typeof askedAt>) {
     if (view === "cards") tabAt.current.set(addressOf(here), filter.kind ?? []);
     const kind = (view === "cards" && tabAt.current.get(addressOf(next))) || [];
-    const to = select && index ? entryOf(index, select) : undefined;
-    if (query || !samePlace(here, next)) startAt(next, "");
+    const entry = select && index ? entryOf(index, select) : undefined;
+    const to = asked?.filter ?? (kind.length && (!select || (entry && ofKind(kind, entry))) ? { kind } : NO_FILTER);
+    const latest = !!asked?.lately;
+    const list = listOf(next, to, latest);
+    if (query || list !== listOf(here, filter, lately)) startAt(list, select || (here.at === "folder" && !samePlace(here, next) ? folderId(here.host, here.folder) : ""), !!select);
     setListed(settled);
     setHere((was) => (samePlace(was, next) ? was : next));
     setSelected(select);
     setQuery("");
-    setFilter(kind.length && (!select || (to && ofKind(kind, to))) ? { kind } : NO_FILTER);
-    setLately(false);
+    setFilter(to);
+    setLately(latest);
   }
   /** Goes to a place: a step in the page's history. */
-  function go(next: Place, select = "") {
+  function go(next: Place, select = "", asked?: ReturnType<typeof askedAt>) {
     if (!samePlace(here, next)) {
       travelled.current = true;
       history.pushState(null, "", addressOf(next));
     }
-    show(next, select);
+    show(next, select, asked);
   }
   // The address is the place's, and one that comes to a running Browse (a popstate, as Back's, or a link of Alto's) is where it goes.
   useEffect(() => {
@@ -137,11 +142,8 @@ export function useBrowseVisit({
     const moved = () => {
       const asked = askedAt();
       travelled.current = true;
-      follow.current(placeAt());
-      if (!asked) return;
-      setFilter(asked.filter);
-      setLately(asked.lately);
-      history.replaceState(null, "", "/");
+      follow.current(placeAt(), "", asked);
+      if (asked) history.replaceState(null, "", "/");
     };
     addEventListener("popstate", moved);
     return () => removeEventListener("popstate", moved);
@@ -176,9 +178,18 @@ export function useBrowseVisit({
       if (to === undefined || !box || !entries.length) continue;
       box[sideOf(of)] = to;
       if (box[sideOf(of)] >= to - 1 || (index && !isComing(index))) toScroll.current[of] = undefined;
-      // Heights are guessed until drawn, so as far down as before may be short of the folder they came out of.
-      if (of === "pane" && entries.some((e) => e.id === cameFrom.current)) document.querySelector(`.pane [data-id="${CSS.escape(cameFrom.current)}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
+    // Heights are guessed until drawn, so as far down as before may be short of it. A table may have to turn to its page first.
+    const { id, picked } = toSee.current;
+    // They picked something else before it was there.
+    if (picked && id !== selected) toSee.current.id = "";
+    const row = view !== "gallery" && entries.some((e) => e.id === toSee.current.id) && document.querySelector(`.pane [data-id="${CSS.escape(id)}"]`);
+    if (!row) return;
+    const see = () => row.scrollIntoView({ block: "nearest", inline: "nearest" });
+    see();
+    // What is drawn only now may be taller than was guessed.
+    requestAnimationFrame(() => requestAnimationFrame(see));
+    if (index && !isComing(index)) toSee.current.id = "";
   });
   /** A tab's id as its file is listed now: a file made here gets another one once its host has it. */
   const idNow = (id: string) => {
@@ -260,7 +271,10 @@ export function useBrowseVisit({
   useEffect(() => {
     const scrolled = () => remember.current();
     // The person's own scroll is not taken back.
-    const theirs = () => void (toScroll.current = {});
+    const theirs = () => {
+      toScroll.current = {};
+      toSee.current.id = "";
+    };
     // Nor where their keys took them. A shortcut, such as a reload's, goes nowhere in the list.
     const keyed = (e: KeyboardEvent) => void (e.metaKey || e.ctrlKey || e.key === "F5" || theirs());
     document.addEventListener("scroll", scrolled, true);
@@ -289,8 +303,8 @@ export function useBrowseVisit({
   }
 
   function showKind(kind: string) {
-    if (inTrash) go({ at: "library" });
-    setFilter((was) => kindOnly(inTrash ? NO_FILTER : was, kind));
+    if (inTrash) go({ at: "library" }, "", { filter: kindOnly(NO_FILTER, kind), lately: false });
+    else setFilter((was) => kindOnly(was, kind));
   }
 
   const dropTabs = (gone: (tab: FileEntry) => boolean) => setBeside((was) => without(was, gone));
