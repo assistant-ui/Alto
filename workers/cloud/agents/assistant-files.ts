@@ -256,8 +256,11 @@ export function decideDraft(kept: Pick<AssistantFiles, "talk" | "putChat">, chat
   const news = () => ids.filter((id) => !talk.went[DRAFTS]?.includes(id));
   if (named) {
     const allowed = news().filter((id) => answered(talk, id, named));
-    talk.went[DRAFTS] = [...(talk.went[DRAFTS] ?? []).filter((id) => ids.includes(id)), ...allowed];
-    kept.putChat(chat, talk);
+    // An answer that allows nothing writes nothing: a record begun by it would pass for one of a conversation that read no file.
+    if (allowed.length) {
+      talk.went[DRAFTS] = [...(talk.went[DRAFTS] ?? []).filter((id) => ids.includes(id)), ...allowed];
+      kept.putChat(chat, talk);
+    }
   }
   const left = news();
   return left.length ? { ask: { yes: false, always: false, from: left.map((id) => talk.reads[id]!.name), named: left.map((id) => shown(talk, id)), viewer: false, shared: false } } : { ok: true };
@@ -267,8 +270,12 @@ export function decideDraft(kept: Pick<AssistantFiles, "talk" | "putChat">, chat
  * GET: what the person allowed. POST { do }: "may" a call go ({ chat, app, file, name, appName, how?, named?, both? }), may a conversation make an app
  * ("draft" { chat, said?, named? }), or it was copied ("copied" { from, to }); each with `worked`, the assistant's word that the conversation
  * (the one copied from) has worked in files, and "copied" with `toWorked` for the one copied to. DELETE { file } or { app } takes a yes back.
+ * `on`: the assistant may work in this person's files (ALTO_ASSISTANT_FILES). Where it may not, or not any more, "draft" and "copied" answer
+ * all the same: what a conversation read while it could stays in it, and in those that have its words.
  */
-export async function assistantFilesRoute(request: Request, user: string, exports: CloudExports, readBody: () => Promise<Record<string, unknown>>): Promise<Response> {
+export async function assistantFilesRoute(request: Request, user: string, exports: CloudExports, readBody: () => Promise<Record<string, unknown>>, on: boolean): Promise<Response> {
+  const off = () => fail("unavailable", "This isn't switched on.", 403);
+  if (!on && request.method !== "POST") return off();
   const workspace = exports.Workspace.getByName(user);
   if (request.method === "GET") return json(await workspace.assistantGrants());
   let body: Record<string, unknown>;
@@ -291,6 +298,7 @@ export async function assistantFilesRoute(request: Request, user: string, export
   // An answer without the names it was shown allows nothing.
   const names = (v: unknown): string[] => (Array.isArray(v) ? v.filter((id: unknown): id is string => typeof id === "string").slice(0, READS_MAX + 1) : []);
   if (body.do === "draft") return json(await workspace.assistantDraft(chat, body.said === true ? names(body.named) : undefined, body.worked === true));
+  if (!on) return off();
   const { app, file, how } = body;
   if (body.do !== "may" || typeof app !== "string" || !parseDid(app) || typeof file !== "string" || (how !== undefined && how !== "file" && how !== "always" && how !== "on")) return fail("bad-request", "Name the app and the file.", 400);
   const now = await look(exports, user, app, file);
