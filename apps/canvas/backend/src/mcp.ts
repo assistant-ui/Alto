@@ -62,8 +62,9 @@ export function canvasMcpTools({
     });
     if (stale.length) throw new StatewireReject(notDone(...stale.map(({ id, rev, text }) => ({ what: `Item ${id}`, named: rev, now: markOf(text), text }))), { code: "stale" });
   };
-  /** Refuses a field that items of its kind don't have: it would be left out without a word, and the agent believe it done. */
+  /** Refuses another kind than the item's, and a field that items of its kind don't have: it would be left out without a word, and the agent believe it done. */
   const known = (kind: Kind | undefined, sent: object, done: "added" | "changed") => {
+    if (kind && "kind" in sent && sent.kind !== kind) throw new StatewireReject(`A ${kind} can't be made another kind. Nothing was ${done}. Remove it and add a new item instead.`, { code: "invalid" });
     const strange = kind && Object.keys(sent).find((key) => key !== "rev" && key !== "kind" && !fieldsOf(kind).includes(key));
     if (strange) throw new StatewireReject(`A ${kind} has no ${strange}. Nothing was ${done}. Its fields are ${fieldsOf(kind).join(", ")}.`, { code: "invalid" });
   };
