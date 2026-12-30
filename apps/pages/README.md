@@ -26,7 +26,9 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   as `\--- | ---` so a line like `Name | Age` above it stays text.
   Import and multiline plain-text paste remove the escape and keep each
   nonblank line as a separate paragraph.
-- **Markdown headings.** Pages writes a line break inside a heading as `<br>`.
+- **Markdown headings.** A heading can have up to three spaces before the
+  opening hashes. With four or more spaces or a tab, the line stays a
+  paragraph. Pages writes a line break inside a heading as `<br>`.
   Import and multiline plain-text paste read `# Team<br>- Preview` as one
   heading on two lines. `<br/>`, `<br />` and `<BR>` work too. Escape a
   literal tag with a backslash, as in `\<br/>`. In inline code and link

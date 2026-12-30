@@ -232,7 +232,7 @@ const ROW = /^([^\S\u2028\u2029]*)(?:([-*+])|(\d+)[.)])[^\S\u2028\u2029]+(?:\[([
 const dated = (row: RegExpExecArray) =>
   /^\s*\d+\.\s+\d+\.(\s|$)/.test(row[0]) && (row[3]!.length === 4 || !/^(?:\d{4}\.\s+\d+\.\s+\d+|\d{1,2}\.\s+\d{1,2}\.\s+\d{4})\b/.test(row[5]!));
 const DIVIDER = /^\s*(-{3,}|\*{3,}|_{3,})\s*$/;
-const HEAD = /^(#{1,6})[^\S\u2028\u2029]+/;
+const HEAD = /^ {0,3}(#{1,6})[^\S\u2028\u2029]+/;
 const EQUATION = /^\s*\$\$(.+)\$\$\s*$/;
 const MATH_FENCE = /^\s*\$\$\s*$/;
 
