@@ -25,7 +25,7 @@ export async function snapshot(element: HTMLElement, fonts: string) {
   const source = xmlText(new XMLSerializer().serializeToString(clone));
   // WebKit can be done decoding this SVG before a large picture in its HTML is ready to draw. With the same picture in an <image> first, unseen, it is.
   const ready = [...pictures].map((url) => '<image href="' + url + '" width="1" height="1" opacity="0"/>').join("");
-  const svg = element instanceof SVGSVGElement ? source : '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '"><style>' + fonts + '</style>' + ready + '<foreignObject width="100%" height="100%">' + source + "</foreignObject></svg>";
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '"><style>' + fonts + '</style>' + ready + '<foreignObject width="100%" height="100%">' + source + "</foreignObject></svg>";
   const image = new Image();
   image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
   await image.decode();
