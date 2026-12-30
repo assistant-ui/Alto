@@ -21,7 +21,7 @@ const loose = (kind: Kind, runs: Run[], more: { checked?: boolean; indent?: numb
   ...(LISTS.includes(kind) && more.indent && { indent: Math.min(more.indent, MAX.indent) }),
 });
 
-const FENCE = /^\s*(`{3,})[^`]*$/;
+const FENCE = /^(\s*)(`{3,})[^`]*$/;
 /** A sandbox fence can name a language, one word, before the word sandbox and a file path after it. Any other title is plain code's. */
 const SANDBOX = /^\s*`{3,}\s*(?:[\w+#.-]+\s+)?sandbox(?:\s+(\S+))?\s*$/;
 /** Whether a fence is a sandbox's, another app's page, an example or plain code. */
@@ -57,11 +57,13 @@ export function filesOf(text: string): SandboxFile[] {
  */
 function fenceAt(lines: string[], i: number): { block: Loose; end: number } | undefined {
   const shut = (from: number) => {
-    const open = FENCE.exec(lines[from]!)?.[1];
+    const open = FENCE.exec(lines[from]!);
     if (!open) return -1;
     for (let j = from + 1; j < lines.length; j++) {
-      const close = /^\s*(`+)\s*$/.exec(lines[j]!)?.[1];
-      if (close && close.length >= open.length) return j;
+      const close = /^(\s*)(`+)\s*$/.exec(lines[j]!);
+      if (!close || close[2]!.length < open[2]!.length) continue;
+      // A tab reaches at least the fourth column. A block indented as a whole can close where it opened.
+      if (/^ {0,3}$/.test(close[1]!) || close[1] === open[1]) return j;
     }
     return -1;
   };
