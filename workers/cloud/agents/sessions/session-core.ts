@@ -83,8 +83,8 @@ export interface SessionPlace {
   };
   /** Alto files: Cloud's app runners and Drive. Absent: the session opens connections only. */
   files?: {
-    /** One MCP request to an open file's server as its owner's agent in session `session`, capped at the file's role. */
-    upstream(f: OpenFile, message: unknown, session: { id: string; owner: string; by?: { grant: string; client: string; name: string } }, signal?: AbortSignal): Promise<Response>;
+    /** One MCP request to an open file's server as its owner's agent in session `session`, capped at the file's role. `sending` is called each time the request goes out, a second try too: it throws when the call may not go any more. */
+    upstream(f: OpenFile, message: unknown, session: { id: string; owner: string; by?: { grant: string; client: string; name: string } }, signal?: AbortSignal, sending?: () => void): Promise<Response>;
     /** The owner's own files an agent may open (files.list's available), newest first, at most `max`. */
     available(owner: string, max: number): Promise<{ file: string; name: string }[]>;
     /** The file at an address (files.open), at most at the owner's own role there; undefined: not theirs to open. */
@@ -1277,9 +1277,13 @@ export class SessionCore {
       const { unasked: _, ...asked } = this.#file(f.alias) ?? f;
       if (this.#file(f.alias)?.at === f.at) this.#kv.put(`file:${f.alias}`, asked satisfies OpenFile);
     }
-    this.#stillIn(by);
+    const sending = () => {
+      if (message.method === "tools/call") this.#stillAllowed(f, message.params?.name);
+      this.#stillIn(by);
+    };
+    sending();
     const m = this.#meta()!;
-    return files.upstream(f, message, { id: m.id, owner: m.owner, ...(by ? { by } : {}) }, signal);
+    return files.upstream(f, message, { id: m.id, owner: m.owner, ...(by ? { by } : {}) }, signal, sending);
   }
 
   /** A JSON-RPC request to a file's MCP server: its result, or an UpstreamError with its error. */

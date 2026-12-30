@@ -1140,7 +1140,7 @@ export interface SessionPlace {
   };
   /** Absent: the session opens connections only. */
   files?: {
-    upstream(f: OpenFile, message: unknown, session: { id: string; owner: string; by?: { grant: string; client: string; name: string } }, signal?: AbortSignal): Promise<Response>;
+    upstream(f: OpenFile, message: unknown, session: { id: string; owner: string; by?: { grant: string; client: string; name: string } }, signal?: AbortSignal, sending?: () => void): Promise<Response>;
     available(owner: string, max: number): Promise<{ file: string; name: string }[]>;
     toOpen(path: string, role: Role, owner: string, origin: string): Promise<FileToOpen | undefined>;
     /**
