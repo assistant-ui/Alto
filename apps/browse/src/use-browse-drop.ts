@@ -1,10 +1,10 @@
 // Drag-and-drop moving between folders and uploading files dropped from the person's computer.
 import { alto, type FileIndex } from "@alto-os/sdk";
 import { errorText } from "alto-ui/error-text";
-import { canMove } from "alto-ui/files";
+import { canMove, fileAt, folderAt } from "alto-ui/files";
 import { type Toast } from "alto-ui/kit";
 import { useEffect, useRef, useState, type Dispatch, type DragEvent, type RefObject, type SetStateAction } from "react";
-import { going, hostLabel, stopUpload, takesUploads, upload as uploadTo, uploadShare, whereIs, type Entry, type Host, type Made } from "./files";
+import { going, hostLabel, named, stopUpload, takesUploads, upload as uploadTo, uploadShare, whereIs, type Entry, type Host, type Made } from "./files";
 import { DRAG, dragged, type Dragged } from "./pane";
 import { cancelled, each, type Say } from "./use-browse-index";
 
@@ -81,8 +81,7 @@ export function useBrowseDrop({
     }
     clearInterval(asking);
     // Why each failed may be long gone, and didn't always name it: which files failed stays until it is closed.
-    const names = failed.length > 3 ? `${failed.slice(0, 3).join(", ")} and ${failed.length - 3} more` : failed.join(", ");
-    const left = failed.length && files.length > 1 ? [{ id: nextToast(), text: `Not uploaded: ${names}`, problem: true }] : [];
+    const left = failed.length && files.length > 1 ? [{ id: nextToast(), text: `Not uploaded: ${named(failed)}`, problem: true }] : [];
     setToasts((all) => [...all.filter((t) => t.id !== toast && t.text !== left[0]?.text), ...left]);
     if (!keys.length) return;
     await load();
@@ -96,7 +95,8 @@ export function useBrowseDrop({
   const moveInto = (what: Dragged[], host: string, into: string, via: "drop" | "menu" = "menu") => {
     if (!index) return;
     const moving = going(index, what, host, into, via);
-    if (moving.length) return run(() => each(moving, (d) => (d.kind === "file" ? alto.files.move(d.key, into) : alto.files.folders.move(host, d.key, into))), moving.length > 1 ? "Couldn't move them all." : moving[0]!.kind === "file" ? "Couldn't move it." : "Couldn't move the folder.");
+    const nameOf = (d: Dragged) => (d.kind === "file" ? fileAt(index, d.key)?.title : folderAt(index, host, d.key)?.name) ?? "";
+    if (moving.length) return run(() => each(moving, nameOf, (d) => (d.kind === "file" ? alto.files.move(d.key, into) : alto.files.folders.move(host, d.key, into))), moving.length > 1 ? "Couldn't move them all." : moving[0]!.kind === "file" ? "Couldn't move it." : "Couldn't move the folder.");
   };
 
   const uploads = !!index && !!takes && takesUploads(index);
