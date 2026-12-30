@@ -69,25 +69,6 @@ export function resolve(doc: Design, root: Layer, preview?: Extract<Op, { type: 
     if (n.kind === "button") style.whiteSpace ??= "normal";
     const children = n.children.map((child) => visit(child, style.whiteSpace ?? whiteSpace));
     if (children.some((c) => c.style.position === "absolute")) style.position ??= "relative";
-    const row = style.display === "flex" && !String(style.flexDirection).startsWith("column");
-    const flow = children.filter((c) => c.style.position !== "absolute");
-    if (row && !style.flexWrap && flow.length > 1 && flow.every((c) => /^\d+(\.\d+)?(px)?$/.test(String(c.style.width)))) {
-      const cells = flow.every((c) => c.style.height && c.style.width === flow[0]!.style.width);
-      if (cells) {
-        for (const child of flow) {
-          child.style.flexShrink = 1;
-          child.style.containerType = "inline-size";
-          for (const label of child.children) {
-            const size = label.style.fontSize;
-            if (label.kind === "text" && size && /^\d+(?:px)?$/.test(String(size))) {
-              label.style.fontSize = "min(" + parseFloat(String(size)) + "px, 100cqi)";
-            }
-          }
-        }
-      } else {
-        style.flexWrap = "wrap";
-      }
-    }
     if (layer.hidden || n.hidden) style.display = "none";
     if (n.to) style.cursor = "pointer";
     const vector = n.vector && resolveShape(n.vector, "v" + root.id.replace(/\./g, "_") + "-" + vectorId++ + "-", (v) => String(drawnValue(doc.tokens, v) ?? "none"));
