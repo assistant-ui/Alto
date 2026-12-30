@@ -3,7 +3,7 @@
 // the component would retain everything on the page then, including the painted picture.
 import type { Statewire, useStatewire } from "statewire";
 import type { Commands, State } from "../backend/src/host";
-import { lookKept, markKept, PLAIN, strokeKept, type Look, type Mark, type Note, type Stroke, type Thread } from "../shared/picture";
+import { lookKept, markKept, PLAIN, strokeKept, type Look, type Mark, type MarkEdit, type Note, type Stroke, type Thread } from "../shared/picture";
 import { change, type Change, type History, type Piece } from "./history";
 
 const put = <T extends { id: string }>(list: T[], things: T[]) => things.reduce((all, one) => (all.some(({ id }) => id === one.id) ? all.map((was) => (was.id === one.id ? one : was)) : [...all, one]), list);
@@ -109,11 +109,14 @@ export const shownOf = ({ getState, commands }: Live, own: { current?: string })
 
 /** History-tracked mutations on the file. Each is sent as the file keeps it (lookKept, strokeKept, markKept), which is what its step goes back from. */
 export function editsOf(wire: Live, history: History) {
+  const mark = (sent: Mark[]) => history.does([change(marksOf(wire, sent.map(({ id }) => id)), sent.map(markKept))]);
   return {
     changeLook: (to: Partial<Look>) => history.does(looksOf(wire, lookKept(to, wire.getState()!.picture!))),
     paint: (one: Stroke) => history.does([change(strokesOf(wire, [one.id]), [strokeKept(one)])]),
     unpaint: (ids: string[]) => history.does([change(strokesOf(wire, there(wire.getState()!.strokes, ids)), [])]),
-    mark: (sent: Mark[]) => history.does([change(marksOf(wire, sent.map(({ id }) => id)), sent.map(markKept))]),
+    mark,
+    /** Changes a mark as it is by now. `was` comes back with the change where somebody deleted it meanwhile, and is a new text once it is written. */
+    changeMark: (was: Mark, to: MarkEdit) => mark([{ ...(wire.getState()!.marks.find(({ id }) => id === was.id) ?? was), ...to }]),
     unmark: (ids: string[]) => history.does([change(marksOf(wire, there(wire.getState()!.marks, ids)), [])]),
     toOriginal: () => {
       const { picture, strokes, marks } = wire.getState()!;

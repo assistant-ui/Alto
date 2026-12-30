@@ -5,7 +5,7 @@ import { composing, escapes } from "alto-ui/keys";
 import { TooLong } from "alto-ui/kit";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { at, LINE, MARKER, markPath, MAX_POINTS, MAX_WORDS, scaleOf, strokePath, type Mark, type Matrix, type Points, type Size, type Stroke } from "../shared/picture";
+import { at, LINE, MARKER, markPath, MAX_POINTS, MAX_WORDS, scaleOf, strokePath, type Mark, type MarkEdit, type Matrix, type Points, type Size, type Stroke } from "../shared/picture";
 import { linesOf } from "./render";
 import type { Hand, Press } from "./stage";
 
@@ -149,14 +149,16 @@ type Drawing = {
   pick: (id: string | undefined) => void;
   /** Shows a mark as it is drawn or moved; undefined once it is let go. */
   show: (mark: Mark | undefined) => void;
-  /** Keeps it: a new one, or one that was there, changed. */
+  /** Keeps a new one. */
   keep: (mark: Mark) => void;
+  /** Changes one that is there. */
+  change: (mark: Mark, to: MarkEdit) => void;
   /** Opens a mark's words to write: a new mark, or one that is there. */
   write: (mark: Mark) => void;
 };
 
 /** What a press on the picture does with a pen or the pointer in hand. */
-export function draws({ pen, marks, picked, matrix, size, scale, pick, show, keep, write }: Drawing, from: Press): Hand | undefined {
+export function draws({ pen, marks, picked, matrix, size, scale, pick, show, keep, change, write }: Drawing, from: Press): Hand | undefined {
   /** One of the page's pixels, in the original's. */
   const dot = 1 / (scale * scaleOf(matrix));
   const unit = unitOf(size, matrix);
@@ -167,20 +169,20 @@ export function draws({ pen, marks, picked, matrix, size, scale, pick, show, kee
     const mark = marks.find((one) => one.id === there);
     pick(mark?.id);
     if (!mark) return undefined;
-    let now = mark;
-    const hand = (to: Press): Mark => {
-      if (grip === undefined) return { ...mark, points: mark.points.map((n, i) => n + (i % 2 ? to.y - from.y : to.x - from.x)) };
+    let now: MarkEdit = {};
+    const hand = (to: Press): MarkEdit => {
+      if (grip === undefined) return { points: mark.points.map((n, i) => n + (i % 2 ? to.y - from.y : to.x - from.x)) };
       if (mark.kind === "text") {
         const [x, y] = [mark.points[0]!, mark.points[1]!];
-        return { ...mark, size: Math.max(unit * 6, mark.size * Math.max(0.05, Math.hypot(to.x - x, to.y - y) / Math.max(dot, Math.hypot(from.x - x, from.y - y)))) };
+        return { size: Math.max(unit * 6, mark.size * Math.max(0.05, Math.hypot(to.x - x, to.y - y) / Math.max(dot, Math.hypot(from.x - x, from.y - y)))) };
       }
       const other = Number(grip) ? 0 : 2;
       const [x, y] = to.shift ? straight(mark.kind, [mark.points[other]!, mark.points[other + 1]!], to) : [to.x, to.y];
-      return { ...mark, points: Number(grip) ? [mark.points[0]!, mark.points[1]!, x, y] : [x, y, mark.points[2]!, mark.points[3]!] };
+      return { points: Number(grip) ? [mark.points[0]!, mark.points[1]!, x, y] : [x, y, mark.points[2]!, mark.points[3]!] };
     };
     // Words that are picked are written over with another press.
     const again = mark.kind === "text" && mark.id === picked && grip === undefined;
-    return { move: (to) => show((now = hand(to))), done: (_, moved) => (show(undefined), moved ? keep(now) : again && write(mark)), stop: () => show(undefined) };
+    return { move: (to) => show({ ...mark, ...(now = hand(to)) }), done: (_, moved) => (show(undefined), moved ? change(mark, now) : again && write(mark)), stop: () => show(undefined) };
   }
   if (pen.hand === "text") {
     // On words that are there: those.

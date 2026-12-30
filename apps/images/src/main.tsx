@@ -19,7 +19,7 @@ import { StatewireSendError, useStatewire } from "statewire";
 import { openAppFile } from "../../shared/open-file";
 import type { Commands, State } from "../backend/src/host";
 import { drawnAs } from "../shared/agent";
-import { at, measure, PLAIN, scaleOf, type Look, type Mark, type Stroke, type Thread } from "../shared/picture";
+import { at, measure, PLAIN, scaleOf, type Look, type Mark, type MarkEdit, type Stroke, type Thread } from "../shared/picture";
 import { Arriving, Empty, useArrive } from "./arrive";
 import { PictureAssistant } from "./assistant";
 import { ImageBar } from "./bar";
@@ -95,7 +95,7 @@ function Images({ worker }: { worker: LiveWorker }) {
   // What is kept, each a step to go back
 
   const wire = { getState, commands };
-  const { changeLook, paint, unpaint, mark, unmark, toOriginal, swapped } = editsOf(wire, history);
+  const { changeLook, paint, unpaint, mark, changeMark, unmark, toOriginal, swapped } = editsOf(wire, history);
   const done = () => {
     if (draft) void run(() => changeLook(draft));
     leave();
@@ -131,9 +131,10 @@ function Images({ worker }: { worker: LiveWorker }) {
   // Pointer actions, selected mark editing, and keyboard shortcuts
 
   const handy = canEdit && !!shown && (tool === "markup" || tool === "erase" || tool === "comment");
+  const onChange = (one: Mark, to: MarkEdit) => void run(() => changeMark(one, to));
   const press = (from: Parameters<typeof stagePress>[1]) =>
-    stagePress({ tools, marks, matrix, size, frame, unit, onPaint: (one) => void run(() => paint(one)), onMark: (one) => void run(() => mark([one])) }, from);
-  const { chosen, wrote, recolor, resize, sizeNow } = markEditing(tools, marks, unit, (one) => void run(() => mark([one])), (id) => void run(() => unmark([id])));
+    stagePress({ tools, marks, matrix, size, frame, unit, onPaint: (one) => void run(() => paint(one)), onMark: (one) => void run(() => mark([one])), onChange }, from);
+  const { chosen, wrote, recolor, resize, sizeNow } = markEditing(tools, marks, unit, onChange, (id) => void run(() => unmark([id])));
   useShortcuts({ tools, canEdit, hasPicture: !!picture, busy, history, zoom, done, removePicked });
 
   // For who can't open the page: agents see what it draws
