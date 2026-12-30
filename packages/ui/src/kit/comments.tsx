@@ -39,10 +39,11 @@ export const CommentTime = ({ at, edited }: Pick<ThreadComment, "at" | "edited">
   </time>
 );
 
-/** Enter sends it, Shift Enter starts a line, Escape gives up, and it grows with its lines. `was`: the words it starts with. `most`: how many characters a comment has at most: one with more waits (TooLong). `readOnly`: for a person who may not send now, whose words stay. `focus`: it starts with the keyboard, and gives it back as it goes. `refocus`: to what, where what had it is gone (useGiveBack). `keep`: a name its words are kept under until Send or until they are cleared, for when it is drawn again on this page. */
+/** Enter sends it, Shift Enter starts a line, Escape gives up, and it grows with its lines. `was`: the words it starts with. `most`: how many characters a comment has at most: one with more waits (TooLong). `readOnly`: for a person who may not send now, whose words stay. `focus`: it starts with the keyboard, and gives it back as it goes. `refocus`: to what, where what had it is gone (useGiveBack). `keep`: a name its words are kept under until they are sent, cleared or given up, for when it is drawn again on this page. */
 export function CommentField({ label, was = "", focus, most, readOnly, refocus, keep, onSend, onCancel }: { label: string; was?: string; focus?: boolean; most?: number; readOnly?: boolean; refocus?: () => HTMLElement | null; keep?: string; onSend: (text: string) => void; onCancel?: () => void }) {
   const [text, setWords] = useState((keep && kept.get(keep)) ?? was);
-  const setText = (to: string) => (setWords(to), keep && (to ? kept.set(keep, to) : kept.delete(keep)));
+  const setText = (to: string) => (setWords(to), keep && (to.trim() && to.trim() !== was ? kept.set(keep, to) : kept.delete(keep)));
+  const cancel = onCancel && (() => (setText(was), onCancel()));
   const field = useRef<HTMLTextAreaElement>(null);
   const form = useRef<HTMLFormElement>(null);
   // Only one that opened with the keyboard. Not Reply: somebody else may delete the thread, and what is typed on would go in the page.
@@ -56,14 +57,14 @@ export function CommentField({ label, was = "", focus, most, readOnly, refocus, 
   useLayoutEffect(() => {
     if (!focus) return;
     field.current!.focus({ preventScroll: true });
-    field.current!.setSelectionRange(was.length, was.length);
+    field.current!.setSelectionRange(text.length, text.length);
   }, []);
   const { length } = text.trim();
   const long = most !== undefined && length > most;
   const send = (e?: FormEvent) => {
     e?.preventDefault();
     if (long || readOnly) return;
-    if (!text.trim() || text.trim() === was) return onCancel?.();
+    if (!text.trim() || text.trim() === was) return cancel?.();
     onSend(text.trim());
     setText("");
   };
@@ -81,18 +82,18 @@ export function CommentField({ label, was = "", focus, most, readOnly, refocus, 
         onKeyDown={(e) => {
           if (composing(e)) return;
           if (e.key === "Enter" && !e.shiftKey) commitFirst(e) || (e.preventDefault(), send());
-          else if (escapes(e) && onCancel) (e.stopPropagation(), onCancel());
+          else if (escapes(e) && cancel) (e.stopPropagation(), cancel());
         }}
       />
       {/* A touch screen has no Escape, and this field no longer sends. */}
-      {readOnly && onCancel && <IconButton icon={Cancel01Icon} label="Cancel" onClick={onCancel} />}
+      {readOnly && cancel && <IconButton icon={Cancel01Icon} label="Cancel" onClick={cancel} />}
       <IconButton type="submit" icon={ArrowUp02Icon} label="Send" className="send" disabled={!length || long || readOnly} />
       <TooLong length={length} most={most} />
     </form>
   );
 }
 
-/** The first comment, its answers, and a field to answer in. Each `on` is there for who can do it: with none of them it is only read. The first one's tick settles the thread, or opens it again. `me`: this person, whose face stands by the field. `on`: what it is about, as "the page", for the question before a delete. `most`: how many characters a comment holds. `keep`: the thread's own id, for a reply that isn't sent to be there when it is opened again. */
+/** The first comment, its answers, and a field to answer in. Each `on` is there for who can do it: with none of them it is only read. The first one's tick settles the thread, or opens it again. `me`: this person, whose face stands by the field. `on`: what it is about, as "the page", for the question before a delete. `most`: how many characters a comment holds. `keep`: the thread's own id, for a reply or an edit that isn't sent to be there when it is opened again. */
 export function CommentThread({ comments, resolved, me, on, most, keep, onReply, onResolve, onReact, onEdit, onRemove }: {
   comments: ThreadComment[];
   resolved?: boolean;
@@ -142,7 +143,7 @@ export function CommentThread({ comments, resolved, me, on, most, keep, onReply,
                 )}
               </span>
             </header>
-            {editing === id ? <CommentField label="Comment" was={text} focus most={most} readOnly={!onEdit} refocus={() => self.current?.querySelector<HTMLElement>(`[data-note="${CSS.escape(id)}"] [aria-label="More"]`) ?? null} onSend={(to) => (setEditing(undefined), onEdit!(id, to))} onCancel={() => setEditing(undefined)} /> : <p>{text}</p>}
+            {editing === id ? <CommentField label="Comment" was={text} keep={keep && `${keep} ${id}`} focus most={most} readOnly={!onEdit} refocus={() => self.current?.querySelector<HTMLElement>(`[data-note="${CSS.escape(id)}"] [aria-label="More"]`) ?? null} onSend={(to) => (setEditing(undefined), onEdit!(id, to))} onCancel={() => setEditing(undefined)} /> : <p>{text}</p>}
             {reactions.length > 0 && (
               <div className="talk-given">
                 {reactions.map(({ emoji, count, mine }) => (

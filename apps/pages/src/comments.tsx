@@ -30,10 +30,10 @@ const shownOf = (c: Comment, by: Writer, me?: string): ThreadComment => ({
   reactions: Object.entries(c.reactions ?? {}).flatMap(([emoji, from]) => (from.length ? [{ emoji, count: from.length, mine: !!me && from.includes(me) }] : [])),
 });
 
-/** The card a new comment is written in, at the words it is about. */
-export const Composer = ({ readOnly, onSend, onClose }: { readOnly: boolean; onSend: (text: string) => void; onClose: () => void }) => (
+/** The card a new comment is written in, at the words it is about. `block`: theirs, which it is kept by: the words themselves may change. */
+export const Composer = ({ block, readOnly, onSend, onClose }: { block: string; readOnly: boolean; onSend: (text: string) => void; onClose: () => void }) => (
   <div className="pop comment-card is-new" role="dialog" aria-label="New comment">
-    <CommentField label="Add a comment…" focus most={COMMENTS.text} readOnly={readOnly} onSend={onSend} onCancel={onClose} />
+    <CommentField label="Add a comment…" keep={block} focus most={COMMENTS.text} readOnly={readOnly} onSend={onSend} onCancel={onClose} />
   </div>
 );
 
