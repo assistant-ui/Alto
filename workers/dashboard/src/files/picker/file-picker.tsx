@@ -322,6 +322,8 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
         const of = await hereNow(app);
         if (of !== app) setApp(of);
         const id = await newOnHost(of, at.host, kind, { name: named, exact: renamed && !!name.trim(), ...(folder ? { folder } : {}), once, sending });
+        // Another name or place was asked for since: that one ends the dialog.
+        if (under.current.file !== file) return;
         remember(at);
         // The naming rule of where the file was made (Create on server makes it on the server while the device shows).
         answer([id], at.host === CLOUD ? named : undefined, true, undefined, of);
