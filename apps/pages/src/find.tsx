@@ -71,9 +71,10 @@ function findOccurrence(was: Occurrence | undefined, next: Occurrence[]) {
   if (!was) return -1;
   const text = next.find((hit) => hit.block === was.block)?.text;
   if (!text) return -1;
-  // An appended copy leaves the original in place. An earlier copy can share its opening words, hiding where the edit began.
+  // Appending or cutting at the end leaves earlier matches in place, even when the block ends in another copy.
   let start: number | undefined = was.start;
-  if (!text.startsWith(was.text)) {
+  if (!text.startsWith(was.text) && !was.text.startsWith(text)) {
+    // An earlier copy can share the match's opening words, hiding where the edit began.
     start = text.endsWith(was.text.slice(was.start)) ? was.start + text.length - was.text.length : kept(was.text, text, was.start, was.end)?.[0];
   }
   return next.findIndex((hit) => hit.block === was.block && hit.start === start);
