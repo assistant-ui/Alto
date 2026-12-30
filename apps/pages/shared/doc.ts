@@ -27,6 +27,7 @@ import { lay } from "alto-ui/lay";
 import { isOneLine, oneLine } from "alto-ui/one-line";
 import { bothCells, eitherWay, layBlocks, overfills, type Blocks } from "alto-ui/lay-blocks";
 import { rebase, stretch } from "alto-ui/rebase";
+import { fromMarkdown, plain } from "./inline";
 
 export const KINDS = ["text", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "callout", "code", "math", "sandbox", "app", "grid", "example", "media", "table", "divider"] as const;
 export type Kind = (typeof KINDS)[number];
@@ -683,6 +684,23 @@ function remarked(marked: string, words: string): string | undefined {
   return out + words.slice(written);
 }
 
+/** Each line of a block's inline Markdown as the page reads it: its words, and the marks on each letter. */
+function linesRead(text: string): { words: string; marks: number[] }[] {
+  const runs = fromMarkdown(text);
+  const marks = runs.flatMap((run) => new Array<number>(run.text.length).fill(run.marks));
+  let at = 0;
+  return plain(runs).split("\n").map((words) => ({ words, marks: marks.slice(at, (at += words.length + 1) - 1) }));
+}
+/**
+ * Whether the marks still pair up in `text`, put together from `mine` and `now` line by line: each line says what it does
+ * in one of the two, with the marks it has in both. In "**a\n**b**\nc**" the first bold ends in the second one's start.
+ */
+function pairUp(text: string, mine: string, now: string): boolean {
+  const had = new Map<string, number[]>();
+  for (const { words, marks } of [...linesRead(mine), ...linesRead(now)]) had.set(words, had.get(words)?.map((m, i) => m & marks[i]!) ?? marks);
+  return linesRead(text).every(({ words, marks }) => had.get(words)?.every((m, i) => (m & marks[i]!) === m));
+}
+
 /** A sandbox's files, changed twice from `from`: file by file. Undefined where both changed the same words of one, or one changed a file the other took away. */
 function bothFiles(from: string, mine: string, now: string): string | undefined {
   const [was, my, their] = [from, mine, now].map((text) => new Map(sandboxFiles(text).map((f) => [f.path, f.text]))) as [Map<string, string>, Map<string, string>, Map<string, string>];
@@ -731,7 +749,7 @@ function both(kind: Kind, from: string, mine: string, now: string): string | und
     case "quote":
     case "callout": {
       const laid = rebase(from, mine, now);
-      if (!laid.lost) return laid.text;
+      if (!laid.lost && (!laid.lines || pairUp(laid.text, mine, now))) return laid.text;
       // One of them only marked the words the other wrote in (bold, a link).
       const [was, my, their] = [from, mine, now].map(unmarked) as [string, string, string];
       return my === their ? mine : my === was ? remarked(mine, their) : their === was ? remarked(now, my) : undefined;
