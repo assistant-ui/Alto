@@ -2764,7 +2764,13 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
   const busy = useRef(false);
   // A comment being written is only in its field: Alto looks for itself.
   const commenting = () => [...document.querySelectorAll<HTMLTextAreaElement>(".talk-field textarea")].some((field) => field.value.trim());
-  useEffect(() => alto.onRestart(() => (unsent.current || unsaved.size || busy.current ? false : commenting() ? undefined : true)), []);
+  // A file on the page that isn't in its file yet, on its way or failed, is only here.
+  const uploading = () =>
+    Object.values(page.current?.blocks ?? {}).some((b) => {
+      const held = b.kind === "media" && files.get(mediaIn(b.text)?.id ?? "");
+      return held && held.blob && (held.share !== undefined || held.problem);
+    });
+  useEffect(() => alto.onRestart(() => (unsent.current || unsaved.size || busy.current || uploading() ? false : commenting() ? undefined : true)), []);
 
   const settled = !!state || connection.degraded;
   useFirstContent(state ? (canEdit ? "editable" : "read-only") : connection.degraded ? "degraded" : undefined);
