@@ -17,6 +17,13 @@ export async function snapshot(element: HTMLElement, fonts: string) {
     node.style.transition = "none";
     // Copied as a colour, this one would paint a placeholder like typed text.
     node.style.webkitTextFillColor = "currentcolor";
+    // A nested block that is as tall as its content stays so, or its last child's bottom margin would add no space below it. A flex or grid item keeps its pixels, or it would be shrunk or stretched anew.
+    const block = original[i]!;
+    const last = block.lastElementChild;
+    if (i && last && block instanceof HTMLElement && /^(block|list-item)$/.test(style.display) && !/flex|grid|contents/.test(node.parentElement!.style.display) && style.aspectRatio === "auto" && !getComputedStyle(last).display.startsWith("inline")) {
+      const height = block.computedStyleMap?.().get("height")?.toString() ?? "";
+      if (height === "auto" || (height.includes("%") && /auto|%/.test(node.parentElement!.style.height))) node.style.height = height;
+    }
     for (const url of [(node as HTMLImageElement).src, /^url\("(.+)"\)$/.exec(style.backgroundImage)?.[1]]) if (url && picture.safeParse(url).success) pictures.add(url);
   }
   // offsetWidth is rounded, and a line of text as wide as the layer needs all of it. Inline text can have a width it isn't drawn with.
