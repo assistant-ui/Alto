@@ -443,6 +443,7 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
         heading={heading}
         icon={pick.app && <AppIcon name={pick.app.name} icon={pick.app.icon} appKey={pick.app.key} />}
         tabIndex={-1}
+        onCancel={(e) => busy && e.preventDefault()}
         onClose={() => answer(null)}
         onKeyDown={(e) => {
           if (e.target !== ref.current || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
@@ -593,6 +594,7 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
           <button
             type="button"
             className="ghost"
+            disabled={busy}
             onClick={() => ref.current?.close()}
           >
             Cancel
