@@ -37,6 +37,7 @@ import { SignedOut, auth, hostOf, signIn, signInAt, userName } from "../../../pa
 import { connect, type McpFile } from "../../../packages/cli/src/mcp/app.ts";
 import pkg from "./package.json" with { type: "json" };
 import { localDay } from "../../../packages/cli/src/local-day.ts";
+import { quoted, shellWord } from "../../../packages/cli/src/shell.ts";
 import { commandOf, lookupFile } from "../../../packages/cli/src/surface.ts";
 import { when } from "../../../packages/cli/src/when.ts";
 import { MAX_BYTES, SOURCES, STATES, type Listed } from "../backend/src/model.ts";
@@ -93,11 +94,14 @@ function savedFile(): McpFile {
   return die(`Harvest needs a sign-in, and the file to post to: harvest login <its link> (Share in Alto, Copy invite link). Harvest has no URL that takes posts without one.`);
 }
 
+/** A text as one shell word, always in quotes: double ones, or single where double ones would let the shell read it. */
+const inQuotes = (text: string) => (/["$`\\!]/.test(text) ? quoted(text) : `"${text}"`);
+
 /** What to say when this machine isn't signed in: a sign-in needs a person at a terminal, so an agent asks its owner. */
 const signInFirst = (url: string) =>
   process.stdin.isTTY && process.stdout.isTTY
-    ? `Not signed in to Harvest at ${hostOf(url)}. Run: harvest login ${url}`
-    : `Not signed in to Harvest at ${hostOf(url)}. Ask your owner to run this at their own terminal: harvest login ${url}`;
+    ? `Not signed in to Harvest at ${hostOf(url)}. Run: harvest login ${shellWord(url)}`
+    : `Not signed in to Harvest at ${hostOf(url)}. Ask your owner to run this at their own terminal: harvest login ${shellWord(url)}`;
 
 /** A connected client of the file's MCP server; signed out: what to run. */
 async function open(file: McpFile): Promise<Client> {
@@ -352,7 +356,7 @@ async function main(argv: string[]) {
   // A command with the wrong words, or a bare first word that reads like one (show, get, status): not a post.
   if (command && COMMANDS.includes(command)) die(`harvest ${command}: wrong arguments.\n${USAGE}`, 2);
   if (command !== undefined && /^[a-z][a-z-]*$/.test(command))
-    die(`harvest has no command "${command}" (it has ${COMMANDS.join(", ")}), so this wasn't posted. To post it, quote the whole text: harvest "${words.join(" ")}" (or harvest -- ${words.join(" ")}).`, 2);
+    die(`harvest has no command "${command}" (it has ${COMMANDS.join(", ")}), so this wasn't posted. To post it, quote the whole text: harvest ${inQuotes(words.join(" "))} (or harvest -- ${words.map(shellWord).join(" ")}).`, 2);
   only("card");
   const text = words.length === 1 && words[0] === "-" ? await readStdin() : words.join(" ");
   if (!text.trim()) die(USAGE, 2);

@@ -56,6 +56,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { basename, join, relative, resolve } from "node:path";
 import { signIn, SignedOut } from "../../../packages/cli/src/auth.ts";
+import { shellWord } from "../../../packages/cli/src/shell.ts";
 import { MintRefused, MintUnreachable, mintHeaders, signWithMint, type MintSigned } from "../../../packages/cli/dev/mint-client.ts";
 import { packFiles } from "../../../packages/app-bundle/src/pack.ts";
 import { innerBundle } from "../../../packages/app-bundle/src/swbn/integrity.ts";
@@ -104,7 +105,7 @@ function ownCode(): string {
 /** What runs this command: the installed one's name, or from the repository, this file. */
 function mintCommand(): string {
   const self = fileURLToPath(import.meta.url);
-  return self.endsWith(".ts") ? `node ${relative(process.cwd(), self)}` : "mint";
+  return self.endsWith(".ts") ? `node ${shellWord(relative(process.cwd(), self))}` : "mint";
 }
 
 function die(message: string, code = 1): never {
@@ -238,7 +239,7 @@ async function main() {
         say(`Deployed ${app} ${built(d)} from ${from}: ${d.id}`);
         say(`Open it in Alto: ${d.links.open}`);
         if (answer.replacedDid) say(`Its manifest named ${answer.replacedDid}; Mint signs it as ${answer.did}.`);
-        say(`Put it in production: mint promote ${app} ${d.id}`);
+        say(`Put it in production: mint promote ${shellWord(app)} ${shellWord(d.id)}`);
       });
     }
     case "apps": {
@@ -270,7 +271,7 @@ async function main() {
         say(
           answer.unchanged
             ? `${args[0]} runs ${built(p)} in production already.`
-            : `${args[0]} production: ${built(p)}${answer.rollbackOf ? ` (a rollback: the contents of ${answer.rollbackOf}, signed again as build ${p.build})` : ""}. ${answer.unlisted ? `It is unlisted, so nobody gets it until you list it again: mint relist ${args[0]}` : "Installed copies take it on their next update check."}`,
+            : `${args[0]} production: ${built(p)}${answer.rollbackOf ? ` (a rollback: the contents of ${answer.rollbackOf}, signed again as build ${p.build})` : ""}. ${answer.unlisted ? `It is unlisted, so nobody gets it until you list it again: mint relist ${shellWord(args[0])}` : "Installed copies take it on their next update check."}`,
         ),
       );
     }
@@ -284,7 +285,7 @@ async function main() {
             ? `${args[0]} is ${answer.unchanged ? "listed already" : "listed again"}${answer.app.production ? `, at production ${built(answer.app.production)}` : ""}.`
             : answer.app.down
               ? `${args[0]} is ${answer.unchanged ? "unlisted already" : "unlisted"}. Alto took it down, so nobody gets it, listed or not.`
-              : `${args[0]} is ${answer.unchanged ? "unlisted already" : "unlisted"}: your catalog doesn't offer it and its feed lists nothing. Installed copies keep the build they run. Offer it again: mint relist ${args[0]}`,
+              : `${args[0]} is ${answer.unchanged ? "unlisted already" : "unlisted"}: your catalog doesn't offer it and its feed lists nothing. Installed copies keep the build they run. Offer it again: mint relist ${shellWord(args[0])}`,
         ),
       );
     }
@@ -292,7 +293,7 @@ async function main() {
     case "restore": {
       if (!args[0]) die(USAGE, 2);
       const answer = await call(command, { what: args[0] });
-      return out(answer, () => say(answer.down ? `${args[0]} is down: its pages, DID documents and feeds are gone within a minute, and nothing new is published there. Put it back: mint restore ${args[0]}` : `${args[0]} is back.`));
+      return out(answer, () => say(answer.down ? `${args[0]} is down: its pages, DID documents and feeds are gone within a minute, and nothing new is published there. Put it back: mint restore ${shellWord(args[0])}` : `${args[0]} is back.`));
     }
     case "sign": {
       const { bytes, from, folder } = buildAt(args[0] ?? ".");
