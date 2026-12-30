@@ -575,8 +575,7 @@ export class BoardClient {
   /**
    * These messages of a task were printed whole for this agent: the board counts them as given to it (contract.md), so its
    * next message there answers them. Call it last, once they are printed: one that wasn't seen would be lost. Not told
-   * (the board can't be reached), they still wait, which only says them again. A board from before Dec 30, 2026 with
-   * nothing on record for the task counts them all as given.
+   * (the board can't be reached), they still wait, which only says them again.
    */
   markGiven = async (key: string, messages: readonly Message[]): Promise<void> => {
     for (const path of givenPaths(key, messages)) await this.request("GET", path).catch(() => {});
