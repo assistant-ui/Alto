@@ -276,10 +276,14 @@ const endsItem = (line: string) =>
   /^\s*\$\$/.test(line) ||
   (line.includes("|") && ruled(line));
 
+/** Four or more *, = or ~ standing alone, as in "**** 1234" or "==== Notes ====", are text in Markdown from outside, not a mark with nothing in it. */
+const outside = (md: string, numbers?: Parameters<typeof fromMarkdown>[1]) =>
+  fromMarkdown(md.replace(/`(?:[^`\\]|\\[^])*`?|\\[^]|(?<!\S)([*=~])\1{3,}(?!\S)/g, (all, run) => (run ? all.replace(/./g, "\\$&") : all)), numbers);
+
 /** Lines as one block, or as several where one can't hold them all: `rest` is what the others are. */
 function held(kind: Kind, lines: string[], rest: Kind, more?: { checked?: boolean; indent?: number }): Loose[] {
   const numbers = kind === "quote" ? "each" : LISTS.includes(kind) ? "first" : undefined;
-  const whole = loose(kind, fromMarkdown(lines.join("\n"), numbers), more);
+  const whole = loose(kind, outside(lines.join("\n"), numbers), more);
   if (whole.text.length <= MAX.text || lines.length === 1) return [whole];
   const half = lines.length >> 1;
   return [...held(kind, lines.slice(0, half), rest, more), ...held(rest, lines.slice(half), rest)];
@@ -374,7 +378,7 @@ export function fromText(text: string): Loose[] {
       const said = body ? [body] : [];
       let j = i + 1;
       for (; j < lines.length && isQuotedLine(lines[j]!); j++) said.push(lines[j]!.replace(/^>\s?/, ""));
-      add({ ...loose("callout", fromMarkdown(said.join("\n"), "each")), ...(color && { color }) }, i);
+      add({ ...loose("callout", outside(said.join("\n"), "each")), ...(color && { color }) }, i);
       i = j - 1;
       continue;
     }
@@ -395,7 +399,7 @@ export function fromText(text: string): Loose[] {
     const row = ROW.exec(line);
     const head = HEAD.exec(line);
     if (DIVIDER.test(line)) add({ kind: "divider", text: "" }, i);
-    else if (head) add(loose((["h1", "h2", "h3"] as const)[Math.min(head[1]!.length, 3) - 1]!, fromMarkdown(headingText(head[2]!, "read"), "first")), i);
+    else if (head) add(loose((["h1", "h2", "h3"] as const)[Math.min(head[1]!.length, 3) - 1]!, outside(headingText(head[2]!, "read"), "first")), i);
     else if (row) {
       const kind = row[4] ? "todo" : row[3] ? "number" : "bullet";
       const indent = spaces(row[1]!);
@@ -421,7 +425,7 @@ export function fromText(text: string): Loose[] {
         const next = ROW.exec(lines[j] ?? "");
         const after = next && !dated(next) && sibling(next, 1);
         if (!before && !after) {
-          add(loose("text", fromMarkdown(trimmed)), i);
+          add(loose("text", outside(trimmed)), i);
           continue;
         }
       }
@@ -435,7 +439,7 @@ export function fromText(text: string): Loose[] {
       for (; j < lines.length && isQuotedLine(lines[j]!); j++) said.push(lines[j]!.replace(/^>\s?/, ""));
       for (const made of held("quote", said, "quote")) add(made, i);
       i = j - 1;
-    } else add(loose("text", fromMarkdown(trimParagraph(paragraph(line, "read")))), i);
+    } else add(loose("text", outside(trimParagraph(paragraph(line, "read")))), i);
   }
   return out;
 }
