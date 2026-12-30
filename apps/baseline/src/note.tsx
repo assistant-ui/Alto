@@ -2,7 +2,7 @@
 import { Cancel01Icon, Delete02Icon, DragDropVerticalIcon, Image01Icon, Upload01Icon, UserIcon } from "@hugeicons/core-free-icons";
 import { ago } from "alto-ui/ago";
 import { pictureOf } from "alto-ui/attach";
-import { Avatar, Icon, IconButton, Pop, Tip } from "alto-ui/kit";
+import { Avatar, Icon, IconButton, pastedFiles, Pop, Tip } from "alto-ui/kit";
 import { BgChoice } from "alto-ui/kit/bg-choice";
 import { BACKGROUNDS, bgColors, bgGradient } from "alto-ui/kit/bg-colors";
 import { AltoLogo } from "alto-ui/kit/logos";
@@ -20,7 +20,8 @@ export type Pick = File | string;
 export const small = async (pick: Pick) => (typeof pick === "string" ? pick : pictureOf(pick, { side: 800, asIs: 100_000, most: 180_000 }));
 /** The files somebody pasted or dropped, if any: the browser then does nothing with them itself. */
 export function filesOf(e: ClipboardEvent | DragEvent): File[] {
-  const files = [...("clipboardData" in e ? e.clipboardData : e.dataTransfer).files];
+  // A table's words go in a text box: beside the notes they have nowhere to go.
+  const files = !("clipboardData" in e) ? [...e.dataTransfer.files] : e.target instanceof HTMLTextAreaElement ? pastedFiles(e) : [...e.clipboardData.files];
   if (files.length) (e.preventDefault(), e.stopPropagation());
   return files;
 }

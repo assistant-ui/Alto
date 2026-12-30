@@ -4,7 +4,7 @@
 // selection and the settings are their own files, and get what they need from here.
 import { errorText } from "alto-ui/error-text";
 import { composing, shortcutKey } from "alto-ui/keys";
-import { Confirm, Toasts, useNarrow, type Connection, type Toast } from "alto-ui/kit";
+import { Confirm, pastedFiles, Toasts, useNarrow, type Connection, type Toast } from "alto-ui/kit";
 import { useTemplateAsked } from "alto-ui/templates";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MAX_CHARS, MAX_IMAGES, MAX_ITEMS, settle, type Item, type Kind, type LiveBox, type Presence, type Settings, type Shape, type State } from "../shared/board";
@@ -213,7 +213,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
     // Prevented: an item's words took it (onLong), and are left by now.
     if (e.defaultPrevented || elsewhere(e.target) || !canEdit) return;
     e.preventDefault();
-    const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+    const files = pastedFiles(e).filter((f) => f.type.startsWith("image/"));
     const r = rect();
     const at = toBoard(r.left + r.width / 2, r.top + r.height / 2);
     if (files.length) return void addPictures(files, at);
