@@ -66,11 +66,13 @@ async function readAgain(id: number) {
 }
 
 const ACTIONS = "flex flex-wrap items-center gap-2";
+/** A hunch's note is typed apart for each answer: why you disagree is no note on agreeing. */
+const noteOf = (hunch: Hunch, agree: boolean) => `${hunch.id} ${agree}`;
 
 /** /r/<id>: Verify, then Compare. */
 export function ReviewScreen({ data }: { data: ReviewData }) {
-  /** The hunch whose note field is open, the answer it goes with (the one just sent, before the review reads it back), and what's typed in it. */
-  const [noting, setNoting] = useState<{ hunch: string; agree: boolean; text: string }>();
+  /** The hunch whose note field is open, the answer it goes with (the one just sent, before the review reads it back) and the note it opened with, and what's typed and not saved, by noteOf. */
+  const [{ noting, typed }, setNotes] = useState<{ noting?: { hunch: string; agree: boolean; was?: string }; typed: Readonly<Record<string, string | undefined>> }>({ typed: {} });
   /** The hunch whose answer is on its way (its buttons show it, nothing spins). */
   const [sending, setSending] = useState<string>();
   const [problem, setProblem] = useState<{ hunch: string; text: string }>();
@@ -98,10 +100,13 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
       const keep = note ?? (said?.agree === agree ? said.note : undefined);
       await post(`/reviews/${id}/answer`, { hunch: h.id, agree, ...(keep && { note: keep }) });
       setSending(undefined);
-      // A disagreement opens its note field; a saved note closes it, unless more was typed meanwhile (kept, not lost).
-      setNoting((now) =>
-        note === undefined ? (!agree ? { hunch: h.id, agree, text: said?.note ?? "" } : now?.hunch === h.id ? undefined : now) : now?.hunch === h.id && now.text.trim() === note ? undefined : now,
-      );
+      // A disagreement opens its note field, with the note of the answer before it; a saved note closes it, unless more was typed meanwhile (kept, not lost).
+      const at = noteOf(h, agree);
+      setNotes((now) => {
+        if (note === undefined && !agree) return { ...now, noting: { hunch: h.id, agree, was: said?.note } };
+        if (note !== undefined && (now.typed[at]?.trim() ?? note) !== note) return now;
+        return { noting: now.noting?.hunch === h.id ? undefined : now.noting, typed: note === undefined ? now.typed : { ...now.typed, [at]: undefined } };
+      });
       await readAgain(id);
     } catch (e) {
       setSending(undefined);
@@ -144,14 +149,17 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
   const philosophy = r.philosophy.version ? `version ${r.philosophy.version}` : `its proposal #${r.philosophy.proposal}`;
 
   function noteField(h: Hunch, said: Answer | undefined) {
-    const field = noting!;
-    const label = field.agree === false ? "Why? One line, optional." : "A note, one line.";
+    const { agree, was = "" } = noting!;
+    const at = noteOf(h, agree);
+    const text = typed[at] ?? was;
+    const skip = () => setNotes({ typed: { ...typed, [at]: undefined } });
+    const label = agree === false ? "Why? One line, optional." : "A note, one line.";
     return (
       <form
         className="flex flex-col gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          if (field.text.trim().length <= MAX_ANSWER_NOTE) void answer(h, field.agree, said, field.text.trim());
+          if (text.trim().length <= MAX_ANSWER_NOTE) void answer(h, agree, said, text.trim());
         }}
       >
         <Input
@@ -159,17 +167,17 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
           aria-label={label}
           placeholder={label}
           enterKeyHint="done"
-          value={field.text}
+          value={text}
           className="h-control-lg"
-          onChange={(e) => setNoting({ ...field, text: e.target.value })}
-          onKeyDown={(e) => escapes(e) && setNoting(undefined)}
+          onChange={(e) => setNotes({ noting, typed: { ...typed, [at]: e.target.value } })}
+          onKeyDown={(e) => escapes(e) && skip()}
         />
-        <TooLong text={field.text} most={MAX_ANSWER_NOTE} />
+        <TooLong text={text} most={MAX_ANSWER_NOTE} />
         <div className={ACTIONS}>
-          <Button type="submit" disabled={!!sending || field.text.trim().length > MAX_ANSWER_NOTE}>
+          <Button type="submit" disabled={!!sending || text.trim().length > MAX_ANSWER_NOTE}>
             Save note
           </Button>
-          <Button type="button" variant="ghost" className="text-muted-foreground" onClick={() => setNoting(undefined)}>
+          <Button type="button" variant="ghost" className="text-muted-foreground" onClick={skip}>
             Skip
           </Button>
         </div>
@@ -197,7 +205,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
           {button(true)}
           {button(false)}
           {said && !open && (
-            <Button variant="ghost" className="text-muted-foreground" onClick={() => setNoting({ hunch: h.id, agree: said.agree, text: said.note ?? "" })}>
+            <Button variant="ghost" className="text-muted-foreground" onClick={() => setNotes({ noting: { hunch: h.id, agree: said.agree, was: said.note }, typed })}>
               {said.note ? "Edit note" : "Add a note"}
             </Button>
           )}
