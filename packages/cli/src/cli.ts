@@ -635,7 +635,9 @@ async function attach(io: Out, args: Args, human = true, closing = true): Promis
   // URL is what's kept: a rename or a move changes the address, never the CLI URL (address.ts). The board page's own
   // URL (`<host>/a/<DID>/<id>`, the address bar's) is its CLI URL at once.
   const given = pageCliUrl(parsed) ?? raw.replace(/\/(api\/board\/?)?$/, "");
-  const url = addressOf(parsed) ? await signingIn(io, parsed.origin, () => resolveAddress(parsed), human) : given;
+  const named = addressOf(parsed) ? await signingIn(io, parsed.origin, () => resolveAddress(parsed), human) : given;
+  // Attached here already, by the site's other address too: it stays at the URL it has, with that sign-in.
+  const url = Object.values(boards()).find((b) => sameBoardUrl(b.url, named))?.url ?? named;
   // A board on this machine takes a named person in place of a sign-in; a local cloud stack (its CLI path) signs in.
   const local = isLoopback(url) && !new URL(url).pathname.startsWith("/api/cloud/cli/");
   const dev = flag(args, "dev-user") ?? (local ? devUser() : undefined);
@@ -655,8 +657,9 @@ async function attach(io: Out, args: Args, human = true, closing = true): Promis
   const board = doc.board!;
   const all = boards();
   const clash = all[board.prefix];
-  if (clash && clash.url !== url) throw new Usage(`Two boards can't share a prefix here: ${board.prefix} is already the prefix of ${clash.name}, another board. Detach it first: ${cmd("detach")} ${board.prefix}`);
-  all[board.prefix] = { ...entry, name: board.name };
+  if (clash && !sameBoardUrl(clash.url, url)) throw new Usage(`Two boards can't share a prefix here: ${board.prefix} is already the prefix of ${clash.name}, another board. Detach it first: ${cmd("detach")} ${board.prefix}`);
+  // What is kept under this prefix keeps its URL: the one found above may be from a prefix the board had before.
+  all[board.prefix] = { ...entry, url: clash?.url ?? url, name: board.name };
   saveBoards(all);
   io.out(`Attached ${board.name} (${board.prefix}) as ${memberName(doc, doc.viewer.member)}, ${doc.viewer.role}.`);
   // The device the Connect dialog was open on (AUI-465): paired as it attaches, the first setup's auto-pair. A code no
@@ -2064,7 +2067,7 @@ function attachedAt(raw: string): boolean {
     return false;
   }
   const given = pageCliUrl(parsed) ?? raw.replace(/\/(api\/board\/?)?$/, "");
-  return Object.values(boards()).some((entry) => entry.url === given);
+  return Object.values(boards()).some((entry) => sameBoardUrl(entry.url, given));
 }
 
 /** What `board connect` says when the board's host needs a sign-in and nobody is at a terminal to approve it. */

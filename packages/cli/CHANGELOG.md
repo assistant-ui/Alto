@@ -5,6 +5,10 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
 
 ## 0.1.6, built from Dec 27, 2026
 
+- `alto attach` and `alto connect` take a board or file named by the site's other address (https://alto-os.com or
+  https://appos.assistant-ui.workers.dev) for the one attached here: it stays attached, at the address it has. They
+  said that another board has its prefix, or another file its name. `alto board workspace` and `alto board dates` said
+  it of a board too, and what followed a date there didn't move with it.
 - With no board attached, `alto agent` takes the whole line the Board's "Connect an agent" dialog shows
   (`alto attach '<url>' && alto agent`, with `--pair <code>` too). It said "That isn't a URL" of it.
 - `alto agent --codex --print-command` and `--antigravity --print-command` print `alto board codex …` and
