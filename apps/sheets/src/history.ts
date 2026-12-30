@@ -81,39 +81,43 @@ function replaying(step: Step, back: boolean, sheet: { cells: Cells; moves: Move
 }
 
 const UNDO_STEPS = 100;
-type Outcome = { accepted: boolean; skipped?: boolean };
-type UndoPress = Outcome & { cancel: boolean; cancelled?: boolean; previous?: UndoPress; finished?: boolean };
+/** The page as a press needs it, once its turn comes. */
 type Page = {
   commands: Send;
   getState: () => { cells: Cells; moves: Moves } | undefined;
   selectRange: (g: Range) => void;
   setProblem: (problem: string) => void;
 };
+/**
+ * One change made here. A press of Undo or Redo is for the change it finds as it is pressed, whatever the file answers
+ * to the ones before it: a change that was refused is out of the list, and the presses made for it do nothing.
+ *   n        its place: changes made later have a higher one
+ *   step     what the file made of it, once it has answered
+ *   back     set while the file has it taken back: the latest change there was at that Undo, as one made after it ends its Redo
+ *   undone   the same, as it is once every press so far is answered
+ *   presses  presses for it that wait for their turn
+ */
+type Made = { n: number; step?: Step; back?: number; undone?: number; presses: number };
 
 export function createHistory(redraw: () => void, failed: (e: unknown) => void) {
-  const undos: Step[] = [];
-  const redos: Step[] = [];
-  const refusedSteps = new Set<Step>();
+  /** In the order they were made. */
+  let list: Made[] = [];
+  let count = 0;
   let turns: Promise<unknown> = Promise.resolve();
-  let pending: Outcome | undefined;
-  let unpaired: UndoPress | undefined;
-  let queuedUndo: UndoPress | undefined;
-  let waitingUndos = 0;
-  let answered = 0;
-  const changes: { answer: number; accepted: boolean }[] = [];
+  let busy = 0;
 
-  function inTurn(outcome: Outcome, work: () => Promise<unknown> | undefined) {
-    pending = outcome;
+  const drop = (made: Made) => void (list = list.filter((other) => other !== made));
+  const latest = () => list.at(-1)?.n ?? 0;
+  /** What a press now is for. */
+  const target = (back: boolean) => (back ? list.findLast((made) => made.undone === undefined) : list.find((made) => made.undone !== undefined && made.undone >= latest()));
+
+  function inTurn(work: () => Promise<unknown> | undefined) {
+    busy++;
     turns = turns
       .then(work)
       .catch(failed)
       .finally(() => {
-        if (pending === outcome) pending = undefined;
-        if ("cancel" in outcome) {
-          if (--waitingUndos === 0) changes.length = 0;
-        } else if (waitingUndos && !outcome.skipped) {
-          changes.push({ answer: ++answered, accepted: outcome.accepted });
-        }
+        busy--;
         redraw();
       });
     redraw();
@@ -121,90 +125,61 @@ export function createHistory(redraw: () => void, failed: (e: unknown) => void) 
 
   /** The command is already on its way. Only recording its answer waits for earlier commands. */
   function track(sent: Promise<Step>) {
-    queuedUndo = undefined;
-    const change = { accepted: false };
+    const made: Made = { n: ++count, presses: 0 };
+    list.push(made);
     sent.catch(() => undefined);
-    inTurn(change, () =>
-      sent.then((step) => {
-        change.accepted = true;
-        undos.push(step);
-        if (undos.length > UNDO_STEPS) undos.shift();
-        redos.length = 0;
-      }),
+    inTurn(() =>
+      sent.then(
+        (step) => {
+          made.step = step;
+          list = list.filter((other) => other.back === undefined || other.back > made.n);
+          if (list.length > UNDO_STEPS && list[0]!.step) list.shift();
+        },
+        (e: unknown) => {
+          drop(made);
+          throw e;
+        },
+      ),
     );
   }
 
-  function replay(back: boolean, { commands, getState, selectRange, setProblem }: Page) {
-    // Only changes unanswered at the press can be targets. In turn order, later changes haven't answered yet.
-    const after = answered;
-    const previous = pending;
-    const undo: UndoPress | undefined = back ? { cancel: false, accepted: false, previous: unpaired } : undefined;
-    const outcome: Outcome = undo ?? { accepted: false };
-    // Redo takes the latest unanswered Undo. Only an immediate pair can cancel a cell Undo before it runs.
-    const pair = back ? undefined : unpaired;
-    if (pair && pair === queuedUndo) pair.cancel = true;
-    unpaired = undo ?? (pair?.previous?.finished ? undefined : pair?.previous);
-    queuedUndo = undo;
-    inTurn(outcome, () => {
-      if (queuedUndo === undo) queuedUndo = undefined;
-      const target = changes.at(-1);
-      if (undo && target && target.answer > after) {
-        changes.pop();
-        if (!target.accepted) return;
+  function replay(back: boolean, page: Page) {
+    const made = target(back);
+    if (!made) return;
+    const last = count;
+    made.undone = back ? last : undefined;
+    made.presses++;
+    inTurn(async () => {
+      try {
+        await run(made, back, last, page);
+      } finally {
+        if (!--made.presses) made.undone = made.back;
       }
-      if (pair && !pair.accepted) {
-        outcome.accepted = !!pair.cancelled;
-        outcome.skipped = !pair.cancelled;
-        return;
-      }
-      const [from, to] = back ? [undos, redos] : [redos, undos];
-      const step = from.at(-1);
-      if (undo?.cancel && step?.kind === "cells") {
-        undo.cancelled = true;
-        return;
-      }
-      const sheet = getState();
-      if (!sheet) return;
-      if (!step) {
-        // Let Redo through after an extra Undo, unless the file refused what it followed.
-        outcome.accepted = previous?.accepted ?? true;
-        outcome.skipped = !back;
-        return;
-      }
-      if (refusedSteps.has(step)) return;
-      const plan = replaying(step, back, sheet);
-      if ("problem" in plan) {
-        from.pop();
-        setProblem(plan.problem);
-        return;
-      }
-      if (plan.select) selectRange(plan.select);
-      return plan.run(commands).then(
-        (next) => {
-          from.pop();
-          if (next) to.push(next);
-          outcome.accepted = true;
-        },
-        (e: unknown) => {
-          const code = e instanceof StatewireSendError && e.failure.fate === "rejected" ? e.failure.code : undefined;
-          if (step.kind === "cells" || (code !== "changed" && code !== "moved")) {
-            // Presses already waiting must leave a retryable step for a fresh press.
-            refusedSteps.add(step);
-            void turns.then(() => refusedSteps.delete(step));
-            throw e;
-          }
-          from.pop();
-          setProblem(`${errorText(e)} That step is off your ${back ? "undo" : "redo"} list; the ones before it are still there.`);
-        },
-      );
     });
-    if (undo) {
-      waitingUndos++;
-      void turns.then(() => {
-        undo.finished = true;
-        undo.previous = undefined;
-        if (unpaired === undo) unpaired = undefined;
-      });
+  }
+
+  async function run(made: Made, back: boolean, last: number, { commands, getState, selectRange, setProblem }: Page) {
+    const sheet = getState();
+    // The file may have refused it, or a press before this one: then a later change still stands, or an earlier one is still undone.
+    const first = list.every((other) => (back ? other.n <= made.n || other.n > last || other.back !== undefined : other.n >= made.n || other.back === undefined));
+    if (!made.step || !list.includes(made) || (made.back !== undefined) === back || !first || !sheet) return;
+    const plan = replaying(made.step, back, sheet);
+    if ("problem" in plan) {
+      drop(made);
+      setProblem(plan.problem);
+      return;
+    }
+    if (plan.select) selectRange(plan.select);
+    try {
+      const next = await plan.run(commands);
+      if (next) [made.step, made.back] = [next, back ? last : undefined];
+      else drop(made);
+    } catch (e) {
+      const code = e instanceof StatewireSendError && e.failure.fate === "rejected" ? e.failure.code : undefined;
+      // It stays for a fresh press.
+      if (made.step.kind === "cells" || (code !== "changed" && code !== "moved")) throw e;
+      drop(made);
+      setProblem(`${errorText(e)} That step is off your ${back ? "undo" : "redo"} list; the ones before it are still there.`);
     }
   }
 
@@ -212,10 +187,10 @@ export function createHistory(redraw: () => void, failed: (e: unknown) => void) 
     track,
     replay,
     get canUndo() {
-      return !!pending || undos.length > 0;
+      return busy > 0 || !!target(true);
     },
     get canRedo() {
-      return !!pending || redos.length > 0;
+      return busy > 0 || !!target(false);
     },
   };
 }
