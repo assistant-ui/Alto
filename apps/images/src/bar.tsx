@@ -44,14 +44,14 @@ type ImageBarProps = {
   onReplace: () => void;
   onOriginal: () => void;
   onVersion: (id: string) => void;
-  /** `saw`: the version that was shown when this was asked. */
-  onForget: (saw: string) => void;
+  /** `saw`: the versions this was asked about. */
+  onForget: (saw: string[]) => void;
   run: (work: () => Promise<unknown>) => Promise<boolean>;
   say: (toast: Omit<Toast, "id">) => () => void;
 };
 
 export function ImageBar({ worker, state, picture, shown, look, size, marks, clear, canEdit, busy, touched, cropping, people, history, zoom, pins, onPins, onReplace, onOriginal, onVersion, onForget, run, say }: ImageBarProps) {
-  const [forgetting, setForgetting] = useState<string>();
+  const [forgetting, setForgetting] = useState<string[]>();
 
   const out = (wish: Wish) => fileOf(shown!.painted, look, shown!.full, wish.marks ? marks : [], wish);
   const download = async (wish: Wish) => {
@@ -102,7 +102,7 @@ export function ImageBar({ worker, state, picture, shown, look, size, marks, cle
                         </Item>
                       ))}
                       <Line />
-                      <Item icon={Delete02Icon} danger disabled={busy} onSelect={() => setForgetting(picture.id)}>
+                      <Item icon={Delete02Icon} danger disabled={busy} onSelect={() => setForgetting(state.versions.map((one) => one.id).filter((id) => id !== picture.id))}>
                         Delete the others
                       </Item>
                     </Sub>
