@@ -166,7 +166,8 @@ function SessionView({ recording, writer }: { recording: Recording; writer: bool
             )}
             {recording.replacedOlder && (
               <p role="status" className="flex basis-full justify-end text-xs text-muted-foreground">
-                Another device saved this recording. Your new lines were added to it.
+                Another device saved this recording. {recording.replacedOlder.lines && "Your new lines were added to it. "}
+                {recording.replacedOlder.leftMap && "This page's changes to the map weren't added."}
               </p>
             )}
             {/* Under the record button, so it is never hidden behind the controls floating over the timeline. */}
