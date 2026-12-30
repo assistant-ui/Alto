@@ -147,9 +147,7 @@ export function Composer({ assistant, placeholder, useOffers, more, mayRestart }
   const offers = useOffers(query?.trim().toLowerCase(), UPLOAD);
   const at = Math.min(row, offers.rows.length - 1);
   useEffect(() => setRow(0), [query, offers.tab]);
-  useEffect(() => {
-    if (query !== undefined && !offers.any && !offers.waiting) sign.nothing();
-  });
+  const offered = offers.any || !!offers.waiting;
   const pick = (row: SignRow) => {
     if (row.kind === "upload") return put(""), picker.current!.click();
     const picked = offers.pick(row, sign.byButton);
@@ -224,7 +222,7 @@ export function Composer({ assistant, placeholder, useOffers, more, mayRestart }
         )}
         <div className="chat-field">
           <input ref={picker} type="file" hidden multiple accept={ACCEPT} onChange={(e) => (add([...e.target.files!]), (e.target.value = ""))} />
-          <IconButton icon={Add01Icon} label="Attach" side="top" data-plus aria-expanded={useOffers === useNothing ? undefined : query !== undefined} onClick={useOffers === useNothing ? () => picker.current!.click() : sign.toggle} />
+          <IconButton icon={Add01Icon} label="Attach" side="top" data-plus aria-expanded={useOffers === useNothing ? undefined : query !== undefined && offered} onClick={useOffers === useNothing ? () => picker.current!.click() : () => sign.toggle(offered)} />
           <textarea
             ref={field}
             rows={1}
@@ -233,7 +231,7 @@ export function Composer({ assistant, placeholder, useOffers, more, mayRestart }
             enterKeyHint="send"
             value={words}
             onFocus={() => assistant.set({ slim: false })}
-            onChange={(e) => sign.typed(e.target)}
+            onChange={(e) => sign.typed(e.target, offered)}
             onSelect={(e) => sign.selected(e.currentTarget)}
             onPaste={(e) => {
               if (!e.clipboardData.files.length) return;
