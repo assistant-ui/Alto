@@ -250,10 +250,11 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   const fresh = !head && !shown && !(loading && open);
   /** Nothing can come now: why is said over the box, where a narrow page shows it too. */
   const cant = loading && connection.degraded;
-  /** Counts the times a message went back to its box, or out of it, or an idea was put there: the box starts again with what is in it. */
+  /** Counts the times an idea was put in the box, or what was written elsewhere went there: the box starts again with what is in it. */
   const [boxes, setBoxes] = useState(0);
-  /** The same for each box a message that couldn't be sent went back to: another one on the page keeps its cursor. */
+  /** The same for each box a message went back to, or out of: another one on the page keeps its cursor. */
   const [backs, setBacks] = useState<Record<string, number>>({});
+  const startAgain = (box: string) => setBacks((all) => ({ ...all, [box]: (all[box] ?? 0) + 1 }));
   /** Counts the times it became known whose words are kept here: the box on the page takes up what is in it. */
   const [known, setKnown] = useState(0);
   const go = useCallback((id: string | undefined) => {
@@ -498,7 +499,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
         if (here) go(undefined);
         boxGoes(chat);
         putBack("new", text, own);
-        setBacks((all) => ({ ...all, new: (all.new ?? 0) + 1 }));
+        startAgain("new");
         setToasts([{ id: Date.now(), text: `That conversation was deleted since, so your message is back in ${here ? "the box" : "the box of a new one"}.`, problem: true }]);
         return false;
       }
@@ -510,7 +511,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
         if (at === chat) go(undefined);
       }
       putBack(box, text, own);
-      setBacks((all) => ({ ...all, [box]: (all[box] ?? 0) + 1 }));
+      startAgain(box);
       note(id, { id, box, chat });
       // Statewire would send one that waits once it is connected again. One on its way can't be taken back.
       for (const { id: waits, command } of now.current.outbox.entries)
@@ -750,7 +751,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
           if (unsent().find((o) => o.id === m.id)?.text === undefined) return;
           putBack(m.box, text, [], links ?? []);
           note(m.id, m);
-          setBoxes((n) => n + 1);
+          startAgain(m.box);
         });
   }, [known]);
   // What the person said to Chat elsewhere in Alto is in a new conversation's box, after what is there, once it is known
@@ -802,7 +803,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
         if (!out && left && there === messages.at(-1)) return;
         note(id);
         sentAfterAll();
-        setBoxes((n) => n + 1);
+        startAgain(box);
         if (!left && box === "new" && fresh && !reading) go(chat);
       }, () => {});
     }
