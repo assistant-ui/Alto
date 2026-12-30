@@ -25,9 +25,8 @@ async function onBlueprint(id: string, action: "remove" | "restore", version?: n
 }
 
 export function HistoryScreen({ s }: { s: HistoryShown }) {
-  const { id, page: data, closed } = s;
+  const { id, page: data, notTaken } = s;
   const title = data.blueprint?.title ?? id;
-  const notTaken = closed.filter((p) => p.status === "rejected" || p.status === "withdrawn");
   return (
     <Screen header={<Header title={title} back={`/b/${id}`} />}>
       <Section title="Versions">

@@ -40,7 +40,7 @@ function tagOf(p: Summary): string | undefined {
 // The list.
 
 function ListScreen({ s }: { s: Extract<Shown, { name: "list" }> }) {
-  const { blueprints, waiting, back, removed, reviews } = s;
+  const { blueprints, waiting, back, removed, reviews, more } = s;
   const unjudged = reviews.filter((r) => r.waiting);
   const titles = new Map(blueprints.map((b) => [b.id, b.title]));
   const change = (p: Summary, meta: string) => {
@@ -101,7 +101,7 @@ function ListScreen({ s }: { s: Extract<Shown, { name: "list" }> }) {
           {unjudged.slice(0, 5).map((r) => (
             <ReviewRow key={r.id} r={r} />
           ))}
-          <Row to="/r" line={unjudged.length > 5 ? `All ${reviews.length} reviews, and how often you agree` : "All reviews, and how often you agree"} />
+          <Row to="/r" line={`${more ? `The newest ${reviews.length}` : unjudged.length > 5 ? `All ${reviews.length}` : "All"} reviews, and how often you agree`} />
         </Section>
       )}
       {back.length > 0 && (

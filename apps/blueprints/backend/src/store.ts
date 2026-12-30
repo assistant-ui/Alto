@@ -55,6 +55,8 @@ const KEEP_CHANGES = 2_000;
 /** How far back a blueprint's reads count. */
 const READS_DAYS = 7;
 const DAY = 86_400_000;
+/** How many proposals a list answers at most, the newest. */
+export const MOST_PROPOSALS = 100;
 
 const json = (v: unknown) => JSON.stringify(v);
 
@@ -148,8 +150,8 @@ export class Store {
     return r ? String(r.text) : undefined;
   }
 
-  /** Newest first (by when it last moved); open ones (pending, returned) unless a status is named. */
-  proposals({ status, blueprint, limit = 100 }: { status?: Status | "open" | "all"; blueprint?: string; limit?: number } = {}): Proposal[] {
+  /** The newest MOST_PROPOSALS (by when it last moved), and whether there are more; open ones (pending, returned) unless a status is named. */
+  proposals({ status, blueprint }: { status?: Status | "open" | "all"; blueprint?: string } = {}): { proposals: Proposal[]; more: boolean } {
     const where: string[] = [];
     const args: unknown[] = [];
     const s = status ?? "open";
@@ -162,7 +164,8 @@ export class Store {
       where.push("blueprint = ?");
       args.push(blueprint);
     }
-    return this.#sql(`SELECT * FROM proposals ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY updated DESC, id DESC LIMIT ?`, ...args, Math.max(1, Math.min(500, limit))).map(proposalOf);
+    const rows = this.#sql(`SELECT * FROM proposals ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY updated DESC, id DESC LIMIT ?`, ...args, MOST_PROPOSALS + 1);
+    return { proposals: rows.slice(0, MOST_PROPOSALS).map(proposalOf), more: rows.length > MOST_PROPOSALS };
   }
 
   /** What waits for Simon, oldest first, as he goes through it: proposals to decide, and edits he hasn't looked at. */
