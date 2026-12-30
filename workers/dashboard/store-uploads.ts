@@ -45,6 +45,9 @@ for (const app of LISTED) {
  * The published app whose file is at this path on `host`, if any. On alto-os.com, <app>/feed.json is the feed of the
  * app's new DID there; every other file is the same on both hosts. A moved app's updates.json stays its
  * old DID's feed, whose document names it: a copy held on the old DID refuses the new one's builds.
+ * The Board's feed (board/did-web/updates.json) stays on both hosts for good: its DID document, on assistant-ui.com, names
+ * one of them, and a copy that hasn't read a change of that document yet asks the other, as does a build whose own
+ * manifest names it. Without it there, those copies get no update and no word of why.
  */
 export function appFileAt(pathname: string, host?: string): AppFile | undefined {
   const p = normalize(pathname);
