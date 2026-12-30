@@ -21,7 +21,7 @@ import { $createListItemNode, $createListNode, $isListItemNode, $isListNode, Lis
 import { BOLD_ITALIC_STAR, BOLD_STAR, CHECK_LIST, CODE, HEADING, HIGHLIGHT, INLINE_CODE, ITALIC_STAR, ORDERED_LIST, QUOTE, registerMarkdownShortcuts, STRIKETHROUGH, UNORDERED_LIST, type ElementTransformer } from "@lexical/markdown";
 import { $createHeadingNode, $createQuoteNode, $isHeadingNode, $isQuoteNode, HeadingNode, QuoteNode, registerRichText } from "@lexical/rich-text";
 import { $patchStyleText } from "@lexical/selection";
-import { composing, shortcutKey } from "alto-ui/keys";
+import { composing, escapes, shortcutKey } from "alto-ui/keys";
 import { carryCaret } from "alto-ui/lay-blocks";
 import {
   $addUpdateTag,
@@ -580,6 +580,8 @@ export interface EditorOptions {
   onSelect(): void;
   /** A key, before the editor acts on it. True: it is taken. */
   onKey(e: KeyboardEvent): boolean;
+  /** The "/" or "@" menu has something to show, or waits for it. */
+  offered(): boolean;
   /** The caret left the first block upward. */
   onTop(): void;
   /** A link was pressed to be opened. */
@@ -1407,7 +1409,10 @@ export class Editor {
       const query = at?.id === s.id && text ? text.slice(s.from + 1, at.at) : "";
       if (!at || at.id !== s.id || at.at <= s.from || text?.[s.from] !== s.sign || !naming(s.sign, query)) this.slash = undefined;
       else s.query = query;
-    } else if (at && text && (at.at < 2 || /\s/.test(text[at.at - 2]!))) {
+      // With nothing to show for it, it is still that one: "ㅎ" is on its way to "회의". Another sign takes over.
+      if (!this.slash || this.#opts.offered()) return;
+    }
+    if (at && text && (at.at < 2 || /\s/.test(text[at.at - 2]!))) {
       const sign = text[at.at - 1];
       if (sign !== "/" && sign !== "@") return;
       // Typed just now: the block is one character longer than it was.
@@ -1452,11 +1457,6 @@ export class Editor {
   dismiss() {
     this.slash = undefined;
     this.#opts.onSelect();
-  }
-
-  /** Nothing has the name that was typed: ends the menu, unless the name is still being composed ("ㅎ", "かい"). */
-  nothing() {
-    if (!this.#editor.isComposing()) this.dismiss();
   }
 
   /** The "/" and what was typed after it become a block of `kind`: this one if it holds nothing else, else a new one under it. With no kind they are only taken out. `text`: what the new block starts with, as plain words. Answers the id of a block that is drawn over its row (SOLIDS), which is always a new one. */
@@ -1532,6 +1532,8 @@ export class Editor {
       act?.();
     };
     if (this.#opts.onKey(e)) return take();
+    // Esc ends a hidden "/" or "@" too, and is still the page's.
+    if (this.slash && escapes(e)) this.dismiss();
     // A word is still being finished (macOS): its keys are the browser's.
     if (this.#editor.isComposing()) return;
     if (!this.#editable) return;

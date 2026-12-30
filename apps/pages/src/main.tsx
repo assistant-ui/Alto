@@ -1652,6 +1652,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
         const { found, at, slash, offering, tags, choose } = latest.current;
         return !!slash && offering && menuKey(e, { rows: found, at, onAt: setRow, onPick: choose, onTab: slash.sign === "@" ? tags.next : undefined, onClose: () => made.dismiss() });
       },
+      offered: () => latest.current.offering || latest.current.tags.waiting,
       onTop() {
         const field = title.current!;
         field.focus();
@@ -1685,10 +1686,6 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     else editor.choose(there);
     setAsking({ first, quote, ids: there, range: box?.height ? range : undefined });
   }, [comesBack]);
-  // A "/" or an "@" with nothing to offer is only that.
-  useEffect(() => {
-    if (slash && !offering && !tags.waiting) editor?.nothing();
-  });
   useEffect(() => setRow(0), [slash?.query, tags.tab]);
   // A grip that went with its menu open (its block was dragged, or deleted) takes the menu with it, unheard: no menu
   // is open then, or the next block's grip would never come.
@@ -1765,7 +1762,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   const worded = !whole || picked.some((b) => !CODES.includes(b.kind) && !SOLIDS.includes(b.kind));
   // While a comment is being written about the words, they are the comment's: its card stands where their bar did.
   const marking = canEdit && !!chosen && !chosen.collapsed && !!box && !slash && !dragging && !about && !asking && (whole ? !gripOpen && !band.rect : !(chosen.kind && (CODES.includes(chosen.kind) || SOLIDS.includes(chosen.kind))));
-  const linked = canEdit && !!chosen?.collapsed && !!chosen.href && !isTag(chosen.href) && !!live && !slash;
+  const linked = canEdit && !!chosen?.collapsed && !!chosen.href && !isTag(chosen.href) && !!live && !offering;
   const kind = KINDS.find((k) => k.kind === chosen?.kind);
   /** Where what is asked about is now. Words that are gone since, by somebody else's change, have no box: the line stays where it was. */
   const askedAt = asking?.range?.getBoundingClientRect();

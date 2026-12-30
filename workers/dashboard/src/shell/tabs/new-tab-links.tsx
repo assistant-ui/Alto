@@ -31,9 +31,7 @@ export function useNewTabLinks(field: RefObject<TagBox | null>, words: string, o
   const at = Math.min(row, links.rows.length - 1);
   useEffect(() => setRow(0), [sign.query, links.tab]);
   const open = on && sign.query !== undefined;
-  useEffect(() => {
-    if (open && !links.any && !links.waiting) sign.nothing();
-  });
+  const offered = links.any || links.waiting;
   /** All that was linked here, one of a name, also what the words name no more: an undo brings that back. */
   const [named, setNamed] = useState<Named[]>([]);
   const pick = ({ label, link }: LinkRow) => {
@@ -49,9 +47,9 @@ export function useNewTabLinks(field: RefObject<TagBox | null>, words: string, o
       const there = byTags(words, named);
       return named.filter((n) => there.includes(n));
     },
-    typed: sign.typed,
+    typed: (el: TagBox) => sign.typed(el, offered),
     selected: sign.selected,
-    toggle: sign.toggle,
+    toggle: () => sign.toggle(offered),
     /** Whether the key was the menu's. */
     key: (e: KeyboardEvent) => open && links.any && menuKey(e, { rows: links.rows, at, onAt: setRow, onPick: pick, onTab: links.next, onClose: sign.close }),
     /** Under the field, over the page, in a box that is `relative`. */

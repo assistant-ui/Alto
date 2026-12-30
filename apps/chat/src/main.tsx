@@ -1721,9 +1721,7 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
   const [row, setRow] = useState(0);
   const at = Math.min(row, links.rows.length - 1);
   useEffect(() => setRow(0), [query, links.tab]);
-  useEffect(() => {
-    if (query !== undefined && !links.any && !links.waiting) sign.nothing();
-  });
+  const offered = links.any || links.waiting;
   /** All that was linked in this box, one of a name, also what the words name no more: an undo brings that back. */
   const [named, setNamed] = useState<Named[]>(() => mine.kept(`links:${chat}`) ?? []);
   const name = (next: Named[]) => (setNamed(next), mine.keep(`links:${chat}`, next.length ? next : undefined));
@@ -1838,7 +1836,7 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
         docked={!empty}
         text={text}
         hints={host ? [hint] : [hint, "Type @ to link a file, app or chat"]}
-        field={<TagField box={box} label="Message" value={text} tags={host ? NO_TAGS : named.map(tagOf)} onChange={sign.typed} onSelect={sign.selected} onKeyDown={onKey} />}
+        field={<TagField box={box} label="Message" value={text} tags={host ? NO_TAGS : named.map(tagOf)} onChange={(el) => sign.typed(el, offered)} onSelect={sign.selected} onKeyDown={onKey} />}
         files={shown}
         held={!ready}
         listening={listening}
@@ -1851,7 +1849,7 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
         add={
           !host && <Menu label="Add" side="top" width={260} trigger={<IconButton icon={Add01Icon} label="Files and links" data-plus />}>
             <Item icon={Attachment01Icon} onSelect={() => picker.current!.click()}>Attach files</Item>
-            <Item icon={AtIcon} shortcut="@" onSelect={sign.toggle}>Link a file, app or chat</Item>
+            <Item icon={AtIcon} shortcut="@" onSelect={() => sign.toggle(offered)}>Link a file, app or chat</Item>
           </Menu>
         }
         tray={
