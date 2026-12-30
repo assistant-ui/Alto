@@ -102,6 +102,7 @@ In `030 123 4567,1e5,2e3`, it returns `030 123 4567`, `1e5` and `2e3`.
 A decimal comma in `1,5e3` stays in the number.
 Dates stay whole with ordinary (`2026-12-29`), typographic (`2026‐12‐29`) or nonbreaking (`2026‑12‑29`) hyphens.
 In `2026-12 200 €`, it returns `2026-12` and `200 €`.
+A leading currency symbol or a group of three zeros keeps ranges such as `€2000-10 500` and `2000-12 000 €` whole.
 The same hyphens stay in exponents (`2.5e‑8`, `2e‐6–3e‐4`), time zone offsets (`‑05:00`), prices (`‐5 €`, `5,‑ €`)
 and phone numbers (`+44 20 7946‐0958`).
 It keeps a timestamp such as `2026‑12‑20T14:35:20Z`

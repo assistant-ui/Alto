@@ -226,17 +226,18 @@ const currencySuffix = String.raw`${space}?\p{Sc}(?!\d)`;
 // Ordinary spaces group thousands only with a currency symbol. Nonbreaking spaces also group plain numbers.
 const groups = String.raw`\d{1,3}(?:${space}(?!${areaCode})\d{3})+${groupEnd}`;
 const grouped = numberStart + groups;
-const yearMonth = String.raw`(?:19|20)\d{2}[${hyphenChars}](?:0[1-9]|1[0-2])(?!\d)`;
 const centsAndDash = String.raw`(?:[.,]\d{1,2})?${rangeDash}`;
 // In “99,50–1 200 €” the 1 alone has fewer digits than 99. In “€5–10 200” the 200 may be another number.
-const longerStart = String.raw`(?:\d{2}${centsAndDash}(?!\d{2})|\d{3}${centsAndDash}(?!\d{3})|(?!${yearMonth})\d{4,}${centsAndDash})`;
+const longerStart = String.raw`(?:\d{2}${centsAndDash}(?!\d{2})|\d{3}${centsAndDash}(?!\d{3})|\d{4,}${centsAndDash})`;
 const range = String.raw`${numberStart}(?:${groups}(?:[.,]\d+)?${rangeDash}(?:${groups}|\.?\d+)|${longerStart}${groups})`;
 const priceEnd = String.raw`(?:[.,]\d+)?${numberSuffix}${currencySuffix}`;
 // In “€100 200€” the last group has its own currency. In “€1 200 € 3 400” the next symbol starts a price.
 const prefixed = String.raw`${currencyPrefix}(?:${range}|${grouped}(?!${priceEnd}(?!${space}\d))|${firstDigits})${numberEnd}`;
 // A sign doesn't follow a word. A plus is none either after another plus or a bracket (“C++11”), or where it adds (notAdding).
 const amountSign = String.raw`(?:(?<![\p{L}\p{N}_])[−${hyphenChars}]|(?<![\p{L}\p{N}_+)])${notAdding}\+)?`;
-const price = String.raw`${amountSign}(?:(?:${range}|${grouped})${priceEnd}|${plain}${currencySuffix})`;
+// “2026-12 200 €” starts with a month, but “€2000-10 500” and “2000-12 000 €” are price ranges.
+const yearMonth = String.raw`(?:19|20)\d{2}[${hyphenChars}](?:0[1-9]|1[0-2])${space}(?!000)`;
+const price = String.raw`${amountSign}(?:(?:(?!${yearMonth})${range}|${grouped})${priceEnd}|${plain}${currencySuffix})`;
 const amount = String.raw`${amountSign}(?:${prefixed}|${plain})(?:${space}?[%‰](?!\d))?`;
 const amounts = new RegExp(String.raw`(?:${price}|${amount})(?![\ufe0f\u20e3])`, "gu");
 // Whichever begins first: “€1 000 000” is no phone number from its second group on.
