@@ -994,7 +994,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     }
     // An admin of Alto's changes for someone else (admin-changes.ts).
     if (/^(\/cli)?\/admin\//.test(path)) return adminRoute(request, path, user, this.env, this.ctx.exports);
-    if (path === "/assistant-files") return assistantFilesRoute(request, user, this.ctx.exports, () => objectBody(request, 4096), named(this.env.ALTO_ASSISTANT_FILES, user));
+    if (path === "/assistant-files") return assistantFilesRoute(request, user, this.ctx.exports, () => objectBody(request, 32_768), named(this.env.ALTO_ASSISTANT_FILES, user));
     if (path === "/roles") return rolesRoute(request, user, this.env, this.ctx.exports);
     if (path === "/connections" || path.startsWith("/connections/")) return connectionsRoute(request, path, user, this.env, this.ctx.exports);
     if (path === "/push" || path.startsWith("/push/")) return pushRoute(request, path, user, this.env, this.ctx.exports);

@@ -42,17 +42,15 @@ export interface AssistantGrants {
   /** By the app's DID. */
   apps: Record<string, { name: string; at: number }>;
 }
-/** What a conversation read, by the file's id, and for each place it went on to, what it had read as the person said yes. `alone`: it was theirs, and nobody else's, then. */
+/** What a conversation read, by the file's id, and for each place it went on to, the yeses the person gave for what it had read (`shown`). `alone`: it was theirs, and nobody else's, then. */
 export interface Chat {
   reads: Record<string, { name: string; alone: boolean }>;
   went: Record<string, string[]>;
-  /** Of those in `went`, the ones whose question said that what is written there can be code: only these count for a call that writes some. A yes that isn't here, as one from before this was kept or a way back (`both`), doesn't. */
-  coded?: Record<string, string[]>;
   /** How often files it can't name any more were added to what it read: each time is news to whoever was allowed to go on before. */
   unnamed?: number;
   /**
    * The conversations whose words it has, as copies or linked in it, by their names, each as it was when this one was told last: which
-   * write of its record that was (`at` and `rev`, 0 for none) and how often it had added unnamed files (-1 without a record). A bare number is the
+   * write of its record that was (`at` and `rev`) and how often it had added unnamed files. A bare number is the
    * count alone, as it was kept at first.
    */
   told?: Record<string, { at: number; rev: number; unnamed: number } | number>;
@@ -90,13 +88,14 @@ export class AssistantFiles {
    * record was dropped (putChat), and what it read isn't known: it counts as files nobody can name. There is no other way to read a record, so no reader forgets this.
    */
   talk(id: string, worked: boolean): Chat {
-    const talk = this.#kv.get<Chat>(`assistant-chat:${id}`) ?? { reads: {}, went: {}, at: 0 };
-    if (!talk.at && (worked || this.#kv.get(DROPPED + id))) {
-      more(talk);
-      // A count that begins again begins where no earlier one of this conversation can have been (merge).
-      talk.unnamed = Date.now();
-    }
-    return talk;
+    const kept = () => this.#kv.get<Chat>(`assistant-chat:${id}`);
+    const talk = kept() ?? { reads: {}, went: {}, at: 0 };
+    if (talk.at || !(worked || this.#kv.get(DROPPED + id))) return talk;
+    more(talk);
+    // A count that begins again begins where no earlier one of this conversation can have been (merge). Written at once: a question names it, and so does the answer.
+    talk.unnamed = Date.now();
+    this.putChat(id, talk);
+    return kept()!;
   }
   putChat(id: string, chat: Chat) {
     const fresh = chat.at === 0;
@@ -110,48 +109,46 @@ export class AssistantFiles {
   }
 }
 
-/** What the person allowed of file `id` counts nowhere any more, for code neither: wherever it goes on to, they are asked about it again. */
-function again(talk: Chat, id: string) {
-  for (const yeses of [talk.went, (talk.coded ??= {})]) for (const [to, from] of Object.entries(yeses)) yeses[to] = from.filter((one) => one !== id);
-}
-/** Files nobody can name any more stand in `talk` for one more than before: where the person let it go on with the others, they are asked again. */
+/** Files nobody can name any more stand in `talk` for one more than before, and by another name (`shown`): where the person let it go on with the others, they are asked again. */
 function more(talk: Chat) {
   talk.reads[MORE] = OTHER_FILES;
   talk.unnamed = (talk.unnamed ?? 0) + 1;
-  again(talk, MORE);
 }
 /**
  * `talk` has read file `id`. The one place that says whether a file it read is the person's alone: it is only while every read of it
- * found it so. Once others could open it, what it holds may be theirs, whatever becomes of the file, and a yes from before
- * said nothing of theirs. `name`: as it is called now. Returns whether that changed anything.
+ * found it so. Once others could open it, what it holds may be theirs, whatever becomes of the file. `name`: as it is called now. Returns whether that changed anything.
  */
 function read(talk: Chat, id: string, name: string, alone: boolean): boolean {
   const was = talk.reads[id];
   const now = { name, alone: alone && (was?.alone ?? true) };
   if (was && was.name === now.name && was.alone === now.alone) return false;
-  if (was?.alone && !now.alone) again(talk, id);
   talk.reads[id] = now;
   return true;
 }
+/** What a yes adds where others can open the file, and where its question said that what is written can be code. */
+const OTHERS = " others";
+const CODE = " code";
 /**
- * A file `talk` read, as a question names it to whoever answers: its id, and for the files nobody can name, how many times such
- * were added by then. An answer that brings an older one back is for fewer files than there are now, and doesn't cover them.
- * The one place that makes these and matches them: an answer is never compared with a plain id.
+ * A file `talk` read, as a question names it to whoever answers, and as a yes for it is kept: its id with whether others could open it, and
+ * for the files nobody can name, how many times such were added by then. So a yes, kept or still on its way, says what it was given for, and
+ * counts for that alone: once others can open the file, or more were added, it is by another name, and is asked about again.
+ * The one place that makes these: neither an answer nor a kept yes is ever compared with a plain id.
  */
-// A record that was lost and isn't written again yet has no count that lasts from the question to its answer: it has one name until it is written.
-const shown = (talk: Chat, id: string): string => (id === MORE ? `${MORE}:${talk.at ? (talk.unnamed ?? 0) : "new"}` : id);
-/** Whether an answer that names `named` is for file `id` as it is now. */
-const answered = (talk: Chat, id: string, named: readonly string[]): boolean => named.includes(shown(talk, id));
+const shown = (talk: Chat, id: string, alone = talk.reads[id]!.alone): string => (id === MORE ? `${MORE}:${talk.unnamed ?? 0}` : alone ? id : id + OTHERS);
+/** The same on its way into another file, with whether others can open that one, too. */
+const into = (source: string, alone: boolean): string => (alone ? source : `${source} into${OTHERS}`);
+/** The yeses in `kept` that still name something `talk` has read, however they were given. */
+const still = (talk: Chat, kept: readonly string[] = []): string[] => {
+  const now = new Set(Object.keys(talk.reads).map((id) => shown(talk, id)));
+  return kept.filter((yes) => now.has(yes.replace(CODE, "").replace(` into${OTHERS}`, "")));
+};
 /** Keeps at most READS_MAX of what it read by name: the first ones count as files that others can open. */
 function fold(talk: Chat) {
   for (let ids = Object.keys(talk.reads); ids.length > READS_MAX; ids = Object.keys(talk.reads)) {
-    const first = ids.find((id) => id !== MORE)!;
-    delete talk.reads[first];
-    again(talk, first);
+    delete talk.reads[ids.find((id) => id !== MORE)!];
     more(talk);
   }
 }
-const NO_RECORD = -1;
 /** How many conversations one remembers being told of: of an older one it is told as if for the first time. */
 const TOLD_MAX = 200;
 /**
@@ -161,8 +158,7 @@ const TOLD_MAX = 200;
  */
 export function merge(talk: Chat, of: string, from: Chat): boolean {
   const told = (talk.told ??= {});
-  // One without a record is its own state: a count that begins again after a record was lost never passes for an old one.
-  const unnamed = from.at ? (from.unnamed ?? 0) : NO_RECORD;
+  const unnamed = from.unnamed ?? 0;
   const was = told[of];
   const rev = from.rev ?? 0;
   // Told the same again: nothing changes, also where names of its files were folded away here since.
@@ -218,7 +214,9 @@ type Asked = { chat: string; app: string; file: string; name: string; appName: s
 type Worked = { worked?: boolean };
 /** Whether the call may go, by what stands now. With a yes that covers it, and with one just given, the file counts as read. */
 export function decide(kept: Pick<AssistantFiles, "grants" | "put" | "talk" | "putChat">, now: Look, { chat, file, name, appName, worked, code, ...said }: Asked): AssistantMay {
-  const how = said.how;
+  // What the question said of this file itself: an answer to one that said something else, as it was then, is none.
+  const itself = `to ${now.role}${now.alone ? "" : OTHERS}${now.shared ? " shared" : ""}`;
+  const how = said.how && said.named.includes(itself) ? said.how : undefined;
   const grants = kept.grants();
   const talk = kept.talk(chat, worked === true);
   const own = now.role === "owner";
@@ -229,11 +227,14 @@ export function decide(kept: Pick<AssistantFiles, "grants" | "put" | "talk" | "p
     return !!((given && given.app === now.app && RANK[given.role] >= RANK[now.role] && (given.shared || !now.shared)) || (mayAlways && grants.apps[now.app]));
   };
   // Into code nothing goes unasked, also from one file of the person's own to another.
+  const alone = now.alone && (talk.reads[file]?.alone ?? true);
+  const yesFor = (id: string) => into(shown(talk, id), alone);
+  const allowed = (id: string) => talk.went[file]?.includes(yesFor(id) + CODE) || (!code && talk.went[file]?.includes(yesFor(id)));
   const before = Object.entries(talk.reads).filter(([id, r]) => id !== file && (code || !(r.alone && now.alone)));
   /** What the person is asked as things stand: `news`, the files read that weren't allowed to go on here yet. `both`: the way back to them can be allowed in the same press, where this is the file others can open: the question then says what that means. */
   const asking = () => {
     const yes = !covered();
-    const news = before.filter(([id]) => !talk.went[file]?.includes(id) || (code && !talk.coded?.[file]?.includes(id)));
+    const news = before.filter(([id]) => !allowed(id));
     return { yes, news, always: yes && mayAlways, both: now.shared && !(yes && mayAlways) && news.length > 0 && news.every(([id]) => id !== MORE) };
   };
   // As it was asked, before this answer is kept.
@@ -243,23 +244,19 @@ export function decide(kept: Pick<AssistantFiles, "grants" | "put" | "talk" | "p
     else grants.files[file] = { app: now.app, name, appName, role: now.role, ...(now.shared && { shared: true as const }), at: Date.now() };
     kept.put(grants);
   }
-  if (said.how) {
-    // One it read before may have others in it by now: what they allowed of it goes first, and then what they allow in this press comes.
-    if (talk.reads[file]) read(talk, file, name, now.alone);
-    // The answer is for the files its question named: one read since is asked about, in both directions.
-    const named = asked.news.filter(([id]) => answered(talk, id, said.named)).map(([id]) => id);
-    talk.went[file] = [...new Set([...(talk.went[file] ?? []).filter((id) => before.some(([b]) => b === id)), ...named])];
-    const coded = (talk.coded?.[file] ?? []).filter((id) => talk.went[file]!.includes(id) && !named.includes(id));
-    talk.coded = { ...talk.coded, [file]: said.coded ? [...coded, ...named] : coded };
+  if (how && said.how) {
+    // The answer is for the files its question named, as they were then: one read since is asked about, in both directions.
+    const named = asked.news.filter(([id]) => said.named.includes(yesFor(id))).map(([id]) => id);
+    talk.went[file] = [...new Set([...still(talk, talk.went[file]), ...named.map((id) => yesFor(id) + (said.coded ? CODE : ""))])];
     // The way back too, said in the same press: only where the question offered it, and it named no code there.
-    if (said.both && asked.both) for (const id of named) if (!talk.went[id]?.includes(file)) talk.went[id] = [...(talk.went[id] ?? []), file];
+    if (said.both && asked.both) for (const id of named) talk.went[id] = [...new Set([...(talk.went[id] ?? []), into(shown(talk, file, alone), talk.reads[id]!.alone)])];
   }
   const { yes, news, always, both: offered } = asking();
   const from = news.map(([, r]) => r.name);
   if (yes || from.length) {
     // What this answer allowed is kept before the rest is asked.
     if (how) kept.putChat(chat, talk);
-    return { ask: { yes, always, from, named: news.map(([id]) => shown(talk, id)), viewer: now.role === "viewer", shared: yes && now.shared, both: offered } };
+    return { ask: { yes, always, from, named: [itself, ...news.map(([id]) => yesFor(id))], viewer: now.role === "viewer", shared: yes && now.shared, both: offered } };
   }
   if (read(talk, file, name, now.alone) || how) {
     // Its room is for what it read last.
@@ -273,12 +270,12 @@ export function decide(kept: Pick<AssistantFiles, "grants" | "put" | "talk" | "p
 export function decideDraft(kept: Pick<AssistantFiles, "talk" | "putChat">, chat: string, named: readonly string[] | undefined, worked?: boolean): AssistantMay {
   const talk = kept.talk(chat, worked === true);
   const ids = Object.keys(talk.reads);
-  const news = () => ids.filter((id) => !talk.went[DRAFTS]?.includes(id));
+  const news = () => ids.filter((id) => !talk.went[DRAFTS]?.includes(shown(talk, id)));
   if (named) {
-    const allowed = news().filter((id) => answered(talk, id, named));
+    const allowed = news().map((id) => shown(talk, id)).filter((yes) => named.includes(yes));
     // An answer that allows nothing writes nothing: a record begun by it would pass for one of a conversation that read no file.
     if (allowed.length) {
-      talk.went[DRAFTS] = [...(talk.went[DRAFTS] ?? []).filter((id) => ids.includes(id)), ...allowed];
+      talk.went[DRAFTS] = [...still(talk, talk.went[DRAFTS]), ...allowed];
       kept.putChat(chat, talk);
     }
   }
@@ -316,7 +313,7 @@ export async function assistantFilesRoute(request: Request, user: string, export
     return json({ ok: true });
   }
   // An answer without the names it was shown allows nothing.
-  const names = (v: unknown): string[] => (Array.isArray(v) ? v.filter((id: unknown): id is string => typeof id === "string").slice(0, READS_MAX + 1) : []);
+  const names = (v: unknown): string[] => (Array.isArray(v) ? v.filter((id: unknown): id is string => typeof id === "string").slice(0, READS_MAX + 2) : []);
   if (body.do === "draft") return json(await workspace.assistantDraft(chat, body.said === true ? names(body.named) : undefined, body.worked === true));
   if (!on) return off();
   const { app, file, how } = body;
