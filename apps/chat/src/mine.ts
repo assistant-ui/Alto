@@ -4,6 +4,7 @@
 // The words in the box under an agent's conversation are nowhere else: whatever changes them does it here, and every box of
 // that conversation shows what is here, in this window and in the others.
 import type { Own } from "alto-ui/own-kept";
+import type { Sent } from "./agents";
 import { useSyncExternalStore } from "react";
 
 export let mine!: Own;
@@ -18,7 +19,15 @@ const listen = (again: () => void) => (boxes.add(again), () => void boxes.delete
 
 /** How often somebody signed out while the page is open: what was under way for them is nobody's after that. */
 let leavings = 0;
-export const leaves = () => (leavings++, going.clear(), look());
+export const leaves = () => (leavings++, going.clear(), sending.clear(), look());
+
+/** What was sent to an agent and doesn't stand in its conversation yet, the oldest first, in this page alone. `at`: when its host said that it has it. */
+export type Sending = Sent & { at?: number };
+const NONE: readonly Sending[] = [];
+const sending = new Map<string, readonly Sending[]>();
+/** Words that couldn't be sent, as they were put back into a box: the next of them go after these. */
+const returned = new Map<string, string>();
+const joined = (...all: string[]) => all.filter((one) => one.trim()).join("\n\n");
 
 /** Whose words go off with a new agent in their conversation, once the person says yes. */
 const going = new Set<string>();
@@ -28,6 +37,15 @@ export function boxOf(host: string, thread: string) {
   const key = `agent:${host} ${thread}`;
   const read = () => mine.kept<string>(key) ?? "";
   const write = (words: string) => (mine.keep(key, words || undefined), look());
+  const under = () => sending.get(key) ?? NONE;
+  /** These stand in the conversation as its host tells it, or will never be told of. Whether any was still under way. */
+  const landed = (ids: readonly string[]) => {
+    const rest = under().filter((s) => !ids.includes(s.id));
+    if (rest.length === under().length) return false;
+    sending.set(key, rest);
+    look();
+    return true;
+  };
   return {
     key,
     read,
@@ -37,13 +55,31 @@ export function boxOf(host: string, thread: string) {
       const now = read().trimStart();
       if (now.startsWith(words)) write(now.slice(words.length).trimStart());
     },
-    /** Takes the words out to send them. The answer puts them back, before what was written since: they couldn't be sent. */
-    take(): { words: string; back: () => void } {
-      const words = read().trim();
+    /** Takes the words out to send them: they stand in the conversation at once (`sending`). */
+    take() {
+      const message: Sent = { id: crypto.randomUUID(), text: read().trim() };
       const then = leavings;
+      returned.delete(key);
+      sending.set(key, [...under(), message]);
       write("");
-      return { words, back: () => void (then === leavings && write([words, read()].filter((one) => one.trim()).join("\n\n"))) };
+      return {
+        message,
+        /** Its host has it. */
+        had: () => (sending.set(key, under().map((s) => (s.id === message.id ? { ...s, at: Date.now() } : s))), look()),
+        /** It couldn't be sent: the words are in the box again, before what was written since. False: they stand in the conversation all the same, or are nobody's any more. */
+        back() {
+          if (then !== leavings || !landed([message.id])) return false;
+          const before = returned.get(key) ?? "";
+          const now = read();
+          const words = before && now.startsWith(before) ? joined(before, message.text) : message.text;
+          returned.set(key, words);
+          write(joined(words, now.startsWith(before) ? now.slice(before.length).trimStart() : now));
+          return true;
+        },
+      };
     },
+    sending: under,
+    landed,
     isGoing: () => going.has(key),
     goes: (on: boolean) => (on ? going.add(key) : going.delete(key), look()),
   };
@@ -51,7 +87,7 @@ export function boxOf(host: string, thread: string) {
 /** That box, as it is now. */
 export function useBoxOf(host: string, thread: string) {
   const box = boxOf(host, thread);
-  return { ...box, text: useSyncExternalStore(listen, box.read), going: useSyncExternalStore(listen, box.isGoing) };
+  return { ...box, text: useSyncExternalStore(listen, box.read), going: useSyncExternalStore(listen, box.isGoing), sending: useSyncExternalStore(listen, box.sending) };
 }
 
 // For an hour on December 29, 2026, the words to an agent were in the tab's own storage: gone with the tabs open then. This can go Jan 29, 2027.

@@ -9,7 +9,7 @@ import { Boundary } from "alto-ui/boundary";
 import { type AnyIcon, Composer, Notice, ShimmerText, Skeleton, SkeletonReveal } from "alto-ui/kit";
 import { AntigravityLogo, ClaudeCodeLogo, ClaudeLogo, CodexLogo, OpenaiLogo } from "alto-ui/kit/logos";
 import { fromTable } from "alto-ui/from-table";
-import { useBoxOf } from "./mine";
+import { useBoxOf, type Sending } from "./mine";
 import { useDictation } from "./dictation";
 import type { MayRestart } from "alto-ui/dictate";
 import type { Favorite } from "../shared/chat";
@@ -145,8 +145,8 @@ function Box({ host, thread, hosts = [host], onElsewhere, favorites, onFavor, of
   };
   const send = () => {
     box.drop();
-    const { words, back } = box.take();
-    agents.send(host.id, thread.id, { id: crypto.randomUUID(), text: words }).catch((e: unknown) => (back(), tell(e)));
+    const { message, had, back } = box.take();
+    agents.send(host.id, thread.id, message).then(had, (e: unknown) => back() && tell(e));
   };
   return (
     <Composer
@@ -223,6 +223,18 @@ function Earlier({ older, root }: { older: Older; root: React.RefObject<HTMLDivE
   );
 }
 
+/** How long a message its host has may stand before the host tells of it itself: some never do, under this id. */
+const TOLD_MS = 15_000;
+/** Under a message that is still on its way after a moment. */
+function Late() {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(setLate, 2_000, true);
+    return () => clearTimeout(timer);
+  }, []);
+  return late && <small role="status">Sending</small>;
+}
+
 /** The same, from the query's answer as it is `now`. */
 export function Watched({ host, now, box: words, onProblem, ...elsewhere }: { host: Host; now: Now; box: BoxOf; onProblem: Told } & Elsewhere) {
   const { data, status } = now;
@@ -235,15 +247,27 @@ export function Watched({ host, now, box: words, onProblem, ...elsewhere }: { ho
   useLayoutEffect(() => {
     if (there) foot.toFoot();
   }, [there]);
+  /** What was sent and isn't told of by the host yet: each stands once, and keeps its place as the host's own takes over. */
+  const told = data && new Set([...data.messages, ...data.queued].map(({ id }) => id));
+  const sending = told ? words.sending.filter(({ id }) => !told.has(id)) : [];
+  useEffect(() => {
+    if (!told) return;
+    const over = words.sending.filter(({ id, at }) => told.has(id) || (status === "live" && at !== undefined && Date.now() - at >= TOLD_MS));
+    if (over.length) return void words.landed(over.map(({ id }) => id));
+    const next = Math.min(...sending.map(({ at }) => at ?? Infinity));
+    if (status !== "live" || next === Infinity) return;
+    const timer = setTimeout(() => words.landed(sending.filter(({ at }) => at === next).map(({ id }) => id)), next + TOLD_MS - Date.now());
+    return () => clearTimeout(timer);
+  }, [data?.messages, data?.queued, words.sending, status]);
   // What the person sends takes them back to the newest words: only what is new at the end, not an earlier message that came in.
   const known = useRef<ReadonlySet<string>>(undefined);
   useLayoutEffect(() => {
     if (!data) return;
-    const all = [...data.messages.map((m) => ({ id: m.id, own: isTheirs(m) })), ...data.queued.map((w) => ({ id: w.id, own: true }))];
+    const all = [...data.messages.map((m) => ({ id: m.id, own: isTheirs(m) })), ...[...data.queued, ...sending].map((w) => ({ id: w.id, own: true }))];
     const had = known.current;
     known.current = new Set(all.map((m) => m.id));
     if (had && all.slice(all.findLastIndex((m) => had.has(m.id)) + 1).some((m) => m.own)) foot.toFoot();
-  }, [data?.messages, data?.queued]);
+  }, [data?.messages, data?.queued, words.sending]);
   // What is at the top of the view stays there as earlier messages come in above it, wherever in the list they were missing.
   // A row's place is measured in the list: what offsetTop counts from changes as the loading animation ends.
   const places = useRef<{ el: HTMLElement; at: number }[]>([]);
@@ -279,7 +303,7 @@ export function Watched({ host, now, box: words, onProblem, ...elsewhere }: { ho
           <ol ref={sized} className="chat-messages" aria-label={data.title}>
             {data.incomplete && !data.older && <li><Notice title="This isn't the beginning">{`What was said before is only on ${host.name}.`}</Notice></li>}
             {data.messages.flatMap((m) => [...(data.older ?? []).filter((o) => o.before === m.id).map((o) => <Earlier key={`before ${m.id}`} older={o} root={box} />), <Said key={m.id} message={m} drawing={drawing} />])}
-            {data.queued.map((w) => <li key={w.id} className="chat-asked"><p>{w.text}</p>{data.status === "running" && <small>The agent reads it after this turn</small>}</li>)}
+            {[...data.queued, ...sending].map((w: Sending) => <li key={w.id} className="chat-asked"><p>{w.text}</p>{!told!.has(w.id) ? w.at === undefined && <Late /> : data.status === "running" && <small>The agent reads it after this turn</small>}</li>)}
             {data.interrupting && <li role="status"><ShimmerText>Stopping</ShimmerText></li>}
             {data.status === "ended" && <li><Notice title="This conversation has ended">{ended && status === "live" ? `Its agent on ${host.name} runs no more. Write below to have a new one go on here: it will remember everything it read in this conversation.` : `Its agent on ${host.name} runs no more, so nothing can be sent to it. Start a new conversation to go on.`}</Notice></li>}
             {status === "offline" && <li><Notice tone="warning" title={`Not connected to ${host.name}`}>This is what Chat read last. The rest comes by itself once the connection is back.</Notice></li>}
