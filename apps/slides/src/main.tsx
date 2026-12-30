@@ -45,7 +45,7 @@ function Deck({ worker }: { worker: LiveWorker }) {
   const [presenting, setPresenting] = useState<number>();
   const thumbnails = useRef<HTMLOListElement>(null);
   const focusOnExit = useRef<number>(undefined);
-  const ed = useDeckEditor({ state, commands, connection, canEdit, editing });
+  const ed = useDeckEditor({ state, commands, connection, canEdit, editing: editing && presenting === undefined });
 
   // A deck emptied while it was shown (by someone else): nothing left to present.
   useEffect(() => {
@@ -104,7 +104,7 @@ function Deck({ worker }: { worker: LiveWorker }) {
         start={presenting}
         onExit={(at) => {
           setPresenting(undefined);
-          if (editing) ed.focusSlide(at);
+          if (editing) ed.pickSlide(at);
           else focusOnExit.current = at;
         }}
       />
@@ -160,7 +160,6 @@ function Deck({ worker }: { worker: LiveWorker }) {
           <textarea
             key={ed.boxKey}
             ref={ed.editor}
-            autoFocus={!ed.boxKey}
             onCompositionStart={ed.onCompositionStart}
             onCompositionEnd={ed.onCompositionEnd}
             aria-label="Deck"

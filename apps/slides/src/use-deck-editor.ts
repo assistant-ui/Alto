@@ -51,6 +51,8 @@ export function useDeckEditor({
   const selection = useRef<[number, number]>([0, 0]);
   /** Someone else's change moved the remembered selection while the text box didn't have the focus: put back on focus. */
   const moved = useRef(false);
+  /** Someone else changed the selected text: until the person picks a place, the focus isn't put in the text box again. */
+  const unpicked = useRef(false);
   /**
    * The file's deck the draft is typed over, and its revision: the newest the page knows. Each change the page hears is
    * merged into the draft as it comes and becomes the base, so a merge only ever lays a few keystrokes over one change.
@@ -291,7 +293,10 @@ export function useDeckEditor({
       move && start === end ? [move(start), move(end)] : kept(was, boxText, start, end);
     // The selected text changed under it: typing goes nowhere until the person picks again.
     const lostRange = !range;
-    if (lostRange) setProblem("Someone else changed the text you had selected. Select it again.");
+    if (lostRange) {
+      unpicked.current = true;
+      setProblem("Someone else changed the text you had selected. Select it again.");
+    }
     const [from, to] = range ?? [Math.min(start, boxText.length), Math.min(start, boxText.length)];
     // Not in the text box (the deck shows, or the focus is elsewhere): the remembered selection moves with its text,
     // for Edit to put back.
@@ -308,18 +313,20 @@ export function useDeckEditor({
     track();
   }, [boxText]);
 
-  // Back to Edit: the caret where it was, and the slide shown with it.
+  // The text box shows again: the caret or selection where it was, and the slide shown with it. The focus comes after them, as then the browser scrolls to the caret.
   useLayoutEffect(() => {
     const t = editor.current;
     if (!editing || !t) return;
     const [start, end] = selection.current;
     moved.current = false;
     t.setSelectionRange(start, end);
+    if (!unpicked.current || !box.current.key) t.focus();
     track();
   }, [editing]);
 
   // Back in the text box without leaving Edit (Tab from Present or Done): the selection someone else's change moved.
   function onFocus() {
+    unpicked.current = false;
     const t = editor.current;
     if (!moved.current || !t) return;
     moved.current = false;
@@ -386,13 +393,11 @@ export function useDeckEditor({
       (e: unknown) => setProblem(errorText(e)),
     );
 
-  const focusSlide = (at: number) => {
+  /** For when the text box shows again: the caret at this slide. */
+  const pickSlide = (at: number) => {
     const offset = parts[at]?.from ?? 0;
-    requestAnimationFrame(() => {
-      editor.current?.focus();
-      editor.current?.setSelectionRange(offset, offset);
-      track();
-    });
+    selection.current = [offset, offset];
+    unpicked.current = false;
   };
 
   return {
@@ -418,7 +423,7 @@ export function useDeckEditor({
     },
     flush,
     getText: () => mine.current ?? text,
-    focusSlide,
+    pickSlide,
     lost,
     yours,
     toggleYours: () => (yours === undefined ? void show() : setYours(undefined)),
