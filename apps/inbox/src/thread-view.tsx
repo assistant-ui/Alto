@@ -1,6 +1,7 @@
 // Sidebar thread list, header bar, open thread view, and composer session menu for Inbox.
 import { Add01Icon, ArchiveIcon, ArchiveArrowUpIcon, ArrowUp02Icon, ComputerIcon, Delete02Icon, Link01Icon, LinkSquare02Icon, StopCircleIcon, Unlink01Icon } from "@hugeicons/core-free-icons";
 import { alto, type AgentSession } from "@alto-os/sdk";
+import type { DayGroup } from "alto-ui/by-day";
 import { commitFirst, composing } from "alto-ui/keys";
 import { Icon, IconButton, Item, Line, Menu, Notice, ShimmerText, Sidebar, SidebarGroup, SidebarItem, SidebarSection, TooLong, useNarrow } from "alto-ui/kit";
 import { Orb } from "alto-ui/kit/orb";
@@ -14,21 +15,12 @@ import { sessionWords, type SessionPick } from "./sessions";
 export type Box = { text: string; sending?: boolean };
 export const EMPTY: Box = { text: "" };
 
-/** "Today", "Yesterday", or the day: how the sidebar groups threads. */
-export function dayOf(at: number): string {
-  const day = new Date(at).setHours(0, 0, 0, 0);
-  const today = new Date().setHours(0, 0, 0, 0);
-  if (day === today) return "Today";
-  if (day === today - 86_400_000) return "Yesterday";
-  return new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
-
 /** A session's dot: gray until its state is known and while its computer is offline, navy while it works, red when it failed, faint once it ended. */
 const Dot = ({ state }: { state?: AgentSession["state"] }) => <span className="inbox-dot" data-state={state} aria-hidden />;
 
-/** The sidebar: the threads by day, each with Archive under the pointer, and the archived ones in their own section. */
+/** Active threads grouped by the local day of their last activity, with archived threads in their own section. */
 export function ThreadList({ groups, archived, open, sessions, canEdit, onOpen, onArchive, onUnarchive }: {
-  groups: Map<string, Thread[]>;
+  groups: DayGroup<Thread>[];
   archived: Thread[];
   open?: string;
   sessions: Map<string, AgentSession>;
@@ -41,14 +33,14 @@ export function ThreadList({ groups, archived, open, sessions, canEdit, onOpen, 
   const narrow = useNarrow();
   // On a phone the threads come first, as Stickies' board is a list there: the page opens on them.
   useEffect(() => {
-    if (narrow && groups.size && !isOpen("left")) toggle("left");
+    if (narrow && groups.length && !isOpen("left")) toggle("left");
   }, []);
   return (
     <Sidebar label="Threads">
       <SidebarSection label="Threads">
-        {[...groups].map(([day, threads]) => (
-          <SidebarGroup key={day} label={day}>
-            {threads.map((t) => (
+        {groups.map(({ day, label, items }) => (
+          <SidebarGroup key={day} label={label}>
+            {items.map((t) => (
               <SidebarItem
                 key={t.id}
                 selected={t.id === open}

@@ -30,31 +30,6 @@ export type Listed = {
   earlier?: true;
 };
 
-/** "Today", "Yesterday", or the day, with its year outside this one: how a list groups conversations. */
-export function dayOf(at: number): string {
-  const date = new Date(at);
-  const now = new Date();
-  const day = new Date(at).setHours(0, 0, 0, 0);
-  const today = new Date(now).setHours(0, 0, 0, 0);
-  const yesterday = new Date(today);
-  yesterday.setDate(yesterday.getDate() - 1);
-  if (day === today) return "Today";
-  if (day === yesterday.getTime()) return "Yesterday";
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(date.getFullYear() !== now.getFullYear() && { year: "numeric" }) });
-}
-/** These by calendar day (local time), the newest first, each with its label (dayOf). */
-export function byDay<Chat extends { at: number }>(chats: Chat[]): [day: string, chats: Chat[]][] {
-  const days = new Map<string, [day: string, chats: Chat[]]>();
-  for (const c of [...chats].sort((a, b) => b.at - a.at)) {
-    const d = new Date(c.at);
-    const key = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
-    const group = days.get(key);
-    if (group) group[1].push(c);
-    else days.set(key, [dayOf(c.at), [c]]);
-  }
-  return [...days.values()];
-}
-
 /** What a message links to: `to` is a file's or an app's address in Alto, or the id of a conversation here. `icon`: an app's own, a data: address, and `color` the one it is known by. */
 export type Linked = { kind: "file" | "app" | "chat"; to: string; app?: { did: string; name: string; ext?: string }; icon?: string; color?: string };
 /** A picture (a data: address) or a text file, as it was attached, or something linked, with what the assistant may know of it as its text. */

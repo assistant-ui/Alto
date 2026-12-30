@@ -10,6 +10,7 @@ import { Add01Icon, AiMagicIcon, ArchiveIcon, ArchiveArrowUpIcon, AtIcon, ArrowD
 import { alto, CloudError, LiveWorker, type AssistantContext, type EmbeddedSelection } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { AppName } from "alto-ui/app-name";
+import { byDay } from "alto-ui/by-day";
 import { commitFirst, composing } from "alto-ui/keys";
 import { carriedOut, errorText, refusedAs } from "alto-ui/error-text";
 import { change, keep, kept } from "alto-ui/kept";
@@ -35,7 +36,7 @@ import { useGateway } from "./gateway";
 import { addKey, askForKey, KEYS_PAGE, useKeyNeeded } from "./key";
 import { askable, chatModel, CLAUDE_MODELS, DEFAULT_CHAT_MODEL, GPT_MODELS } from "./models";
 import type { OldMessage } from "../../../workers/dashboard/src/lib/chats.ts";
-import { byDay, marked, MAX_TITLE, type Attached, type Head, type Linked, type Listed, type Made, type Message, type Part, type State, type Stop, sameFavorite } from "../shared/chat";
+import { marked, MAX_TITLE, type Attached, type Head, type Linked, type Listed, type Made, type Message, type Part, type State, type Stop, sameFavorite } from "../shared/chat";
 import type { Commands } from "../backend/src/host";
 import type { Place } from "./pick";
 import { markOf } from "alto-ui/as-seen";
@@ -1186,9 +1187,9 @@ function List({ old, chats, loading, open, hosts, watched, onWatch, onHide, runn
           <SidebarSection label="Recents" keepAs="recents" end={filter} act={!pinned.length && add}>
             {!shown.length && !(old && !chats.length) && <p className="chat-none">{set ? "Nothing matches." : chats.length ? "Nothing else yet." : "No conversations yet."}</p>}
             {view.group === "date"
-              ? byDay(shown.filter((c) => c.at)).map(([day, some]) => (
-                  <SidebarGroup key={day} label={day}>
-                    {order(some).map(row)}
+              ? byDay(shown.filter((c) => c.at), (c) => c.at).map(({ day, label, items }) => (
+                  <SidebarGroup key={day} label={label}>
+                    {order(items).map(row)}
                   </SidebarGroup>
                 ))
               : shown.map(row)}

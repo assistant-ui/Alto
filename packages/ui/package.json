@@ -13,6 +13,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./ago": "./src/text/ago.ts",
+    "./by-day": "./src/text/by-day.ts",
     "./app-info": "./src/app-info/index.tsx",
     "./app-info/logos": "./src/app-info/logos.ts",
     "./app-info/sandbox": "./src/app-info/sandbox.tsx",

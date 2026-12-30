@@ -16,6 +16,7 @@ import { alto, CloudError, type AgentSession, type LiveWorker } from "@alto-os/s
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { AppName } from "alto-ui/app-name";
 import { asSeen } from "alto-ui/as-seen";
+import { byDay } from "alto-ui/by-day";
 import { carriedOut, errorText, refusedAs } from "alto-ui/error-text";
 import { shortcutKey } from "alto-ui/keys";
 import { Confirm, Icon, Toasts, Waiting, type Connection, type Toast } from "alto-ui/kit";
@@ -28,7 +29,7 @@ import { useStatewire, type Statewire, type StatewireClient } from "statewire";
 import { allSeen, seenIn, titleFrom, type State, type Thread } from "../shared/inbox";
 import type { Commands } from "../backend/src/host";
 import { BRIEF, endedAlready, sessionWords, useSessionCleanup, useSessions, type SessionPick } from "./sessions";
-import { Bar, dayOf, EMPTY, ThreadList, ThreadView, type Box } from "./thread-view";
+import { Bar, EMPTY, ThreadList, ThreadView, type Box } from "./thread-view";
 
 type Send = { [K in keyof Commands]: (...args: Parameters<Commands[K]>) => Promise<unknown> };
 
@@ -108,9 +109,9 @@ function Inbox({ state, send, outbox, canEdit, connection }: { state: State; sen
   const [fresh, setFresh] = useState(0);
   // Newest first; the thread picked or written in (an archived one too), or the one already open until it is archived, or the
   // newest one not archived, and one deleted elsewhere hands over to that.
-  const threads = [...state.threads].sort((a, b) => b.lastAt - a.lastAt);
-  const active = threads.filter((t) => !t.archived);
-  const thread = threads.find((t) => t.id === picked) ?? active.find((t) => t.id === last) ?? active[0];
+  const active = state.threads.filter((t) => !t.archived);
+  const groups = byDay(active, (t) => t.lastAt);
+  const thread = state.threads.find((t) => t.id === picked) ?? active.find((t) => t.id === last) ?? groups[0]?.items[0];
   if (thread?.id !== last) setLast(thread?.id);
   // A thread whose session ended keeps it (endedSession, the file's), and says so until it has another. Alto tells the
   // file as it ends (onSessionEnded); a page that hears it end first says so too (only an end heard live: alto.agents
@@ -310,12 +311,10 @@ function Inbox({ state, send, outbox, canEdit, connection }: { state: State; sen
     }
   }
 
-  const groups = new Map<string, Thread[]>();
-  for (const t of active) groups.set(dayOf(t.lastAt), [...(groups.get(dayOf(t.lastAt)) ?? []), t]);
   const sidebar = (
     <ThreadList
       groups={groups}
-      archived={threads.filter((t) => t.archived)}
+      archived={state.threads.filter((t) => t.archived).sort((a, b) => b.lastAt - a.lastAt)}
       open={thread?.id}
       sessions={sessions}
       canEdit={canEdit}
