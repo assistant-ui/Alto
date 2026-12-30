@@ -244,6 +244,8 @@ function wrap(Base, name) {
             }
           },
           after: (rows) => (state.billed = (state.billed ?? 0) + rows),
+          // Rows of Statewire's own note of each page's commands (storage.ts CLIENTS_ONLY): written, and no change of the file.
+          own: (rows) => (state.own = (state.own ?? 0) + rows),
         });
       } else {
         // A host without a quota (app-stub, a host-kit host that sets none) still seals storage, for its rewind alone.
@@ -685,11 +687,13 @@ function wrap(Base, name) {
       return read(REAL.size, this.#sql(), "databaseSize");
     }
     // The rows written since this facet started (SQLite's total_changes(), the KV API's too): when it goes up, the
-    // file changed. Reads leave it.
+    // file changed. Reads leave it, and so does what Statewire notes of a page's commands (state.own): a page that
+    // only came to look changed nothing. A guest's draft counts those rows too, as what it is given does.
     __altoWrites() {
       const sql = this.#sql();
       const cursor = call("exec", sql, "exec", ["SELECT total_changes() AS n"]);
-      return own(call("one", cursor, "one", []), "n");
+      const n = own(call("one", cursor, "one", []), "n");
+      return this.#state.most !== undefined ? n : n - (this.#state.own ?? 0);
     }
     // The same in a guest's draft, and the rows Cloudflare bills for them (workers/cloud/files/guests/guest-id.ts GUEST_COST).
     __altoBilled() {

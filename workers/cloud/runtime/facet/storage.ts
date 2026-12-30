@@ -10,6 +10,12 @@ const STORAGE_FULL = "storage-full: This live file is over its " + ((STORAGE_BYT
 const GUEST_FULL = "storage-full: " + __GUEST_FULL__;
 const GUEST_FAST = "guest-fast: This draft changes too fast. Try again in a moment.";
 const COMMAND_ROW = /^\s*INSERT\s+INTO\s+statewire_clients\b/i;
+/**
+ * Whether an exec's query is one write to Statewire's own table of pages and nothing after it (a ; only at its end): the
+ * number of a page's last command, or old ones cleared (@alto-os/sdk's statewire-serve.ts fileClients). It is the
+ * library's note of who sent what, and no change of the file.
+ */
+const CLIENTS_ONLY = /^\s*(?:INSERT\s+INTO|DELETE\s+FROM)\s+statewire_clients\b[^;]*;?\s*$/i;
 // How big the file may grow while its owner's storage is full (person-storage.ts): small ones still can.
 const SMALL_BYTES = 1048576;
 
@@ -165,6 +171,8 @@ function sealCtx(ctx, acceptWebSocket, quota, full, refused, most, given) {
   const transactionSync = storage.transactionSync;
   const transaction = storage.transaction;
   const exec = sql.exec;
+  /** SQLite's count of rows changed since this facet started. */
+  const changes = () => readCursor(apply(exec, sql, ["SELECT total_changes() AS n"])).one().n;
   // One call that may write: in a transaction the check can roll back. The KV API's async methods answer the refusal
   // as a rejection. An exec's cursor is read to its end inside it (a write with RETURNING runs as its rows are read,
   // and a cursor still open keeps the transaction from ending), and answered as one over its rows. A call that only
@@ -177,8 +185,10 @@ function sealCtx(ctx, acceptWebSocket, quota, full, refused, most, given) {
       return apply(transactionSync, storage, [
         () => {
           const before = size();
+          const noted = fn === exec && typeof args[0] === "string" && matches(CLIENTS_ONLY, args[0]) ? changes() : undefined;
           let out = apply(fn, real, args);
           if (fn === exec) out = readCursor(out);
+          if (noted !== undefined) given.own(changes() - noted);
           // A KV write is a row and its index.
           given.after(fn === exec ? out.rowsWritten : 2);
           check(before);
