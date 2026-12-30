@@ -661,11 +661,24 @@ export class SessionCore {
     return true;
   }
 
-  /** The tools a file's or connection's MCP server lists now, as the session relays them. */
+  /**
+   * The tools a file's or connection's MCP server lists now, as the session relays them: every page of its list, on past
+   * an empty one, without the names an earlier page had (a server may ignore the cursor). It ends with any server: at
+   * MAX_TOOLS tools, after as many pages, or at a cursor it gave before.
+   */
   async #listTools(f: OpenFile): Promise<UpTool[]> {
-    const listed = await this.#rpc(f, "tools/list", {});
-    // A file's own wait_for_events isn't relayed: the session pushes every open file's events itself (file.event).
-    return ((listed as { tools?: UpTool[] }).tools ?? []).filter((t) => typeof t?.name === "string" && /^[A-Za-z0-9_.-]{1,95}$/.test(t.name) && t.name !== "wait_for_events").slice(0, MAX_TOOLS);
+    const tools: UpTool[] = [];
+    const asked = new Set<unknown>();
+    let cursor: unknown;
+    do {
+      asked.add(cursor);
+      const page = (await this.#rpc(f, "tools/list", typeof cursor === "string" ? { cursor } : {})) as { tools?: UpTool[]; nextCursor?: unknown };
+      // A file's own wait_for_events isn't relayed: the session pushes every open file's events itself (file.event).
+      const relayed = (page.tools ?? []).filter((t) => typeof t?.name === "string" && /^[A-Za-z0-9_.-]{1,95}$/.test(t.name) && t.name !== "wait_for_events" && !tools.some((x) => x.name === t.name));
+      tools.push(...relayed.slice(0, MAX_TOOLS - tools.length));
+      cursor = page.nextCursor;
+    } while (typeof cursor === "string" && !asked.has(cursor) && asked.size < MAX_TOOLS && tools.length < MAX_TOOLS);
+    return tools;
   }
 
   /**
