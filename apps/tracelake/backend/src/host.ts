@@ -101,10 +101,10 @@ const TracelakeHost = resource((file: TracelakeFile) => {
       "Coding agents' sessions (Claude Code, Antigravity CLI), imported raw by the tracelake CLI. sessions lists them, newest activity first: machine, agent, session id, the folder it ran in, title, model, first and last activity, tokens and size. session reads one as a trajectory document, a window of its steps at a time.",
     tools: {
       sessions: tool({
-        description: "The sessions, newest activity first.",
+        description: "The sessions, newest activity first, at most limit: more says whether older ones are left out, and total how many the file has.",
         parameters: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: 1000, description: "At most this many (100 unless given)." } } },
         annotations: { readOnlyHint: true },
-        execute: ({ limit }) => ({ sessions: state.sessions.slice(0, typeof limit === "number" ? limit : 100), stored: state.stored, blobs: state.blobs }),
+        execute: ({ limit = 100 }) => ({ sessions: state.sessions.slice(0, limit), more: state.sessions.length > limit, total: state.sessions.length, stored: state.stored, blobs: state.blobs }),
       }),
       session: tool({
         description: `One session as a trajectory document (@assistant-ui/trajectory's format): its own trajectory, then its sub-agents'. Steps are counted across them in that order; the answer holds steps from \`from\` on, at most \`limit\` and about ${STEP_CHARS / 1000} KB of them, and only the trajectories they are in. more: read again from next. total: all its steps, when the answer read every log. redacted: you are a viewer of the file, so secrets and personal details are placeholders ([secret:github-token]).`,
