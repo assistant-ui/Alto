@@ -551,6 +551,7 @@ canvas {
   ::before,
   ::after {
     animation-duration: 1ms !important;
-    transition-duration: 1ms !important;
+    /* Not 1ms: everything on the page would move over, and what measures itself right after a change would read where it was. */
+    transition-duration: 0s !important;
   }
 }
