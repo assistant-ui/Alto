@@ -7,6 +7,15 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 
 ## Unreleased
 
+- `<AltoApp>` shows an app at its first paint, also while an image in it still loads. In Chrome and Firefox every app came
+  1.5 s after its page had loaded, with "Loading…" standing there meanwhile. In Firefox, as in Safari, the first paint is
+  the first text or image: an app that draws on a canvas alone still comes 1.5 s after its load.
+- With a frame that your site hides until `onLoad` (`visibility: hidden`, `opacity: 0`, `display: none`), `onLoad` comes when
+  the app's page has loaded, or sooner, once it has text or an image. It came 1.5 s after the load in Chrome and Firefox,
+  and in Safari with `display: none`. An app that draws only after its load can still be empty then; `alto.delayShow()`
+  holds it back, as before.
+- An `<AltoApp>` in a box that your site hides with `visibility: hidden` is hidden with it, also once its app is there. The
+  app showed through.
 - An app read whole from a URL (its host can't be read by range) is checked file by file before it runs: a cut or
   damaged download is read once more, past the browser's cache, and then says so (`fetch-failed`) instead of opening.
 - `unstable_dbatBroker` takes `shows(frame)`: say `"viewer"` for a frame of your page that only shows a file, `null` for an

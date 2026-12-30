@@ -28,6 +28,7 @@ A website embed provides fewer services than Alto. For example, `@alto-os/shell`
 | `alto:hello:reply` | Return the checked identity and available context. This can include version, build, the active file (`grain`), removed file IDs, space reserved for the shell and embed details. |
 | `alto:removed-done` | Acknowledge IDs after the app has cleaned up removed local files. |
 | `alto:painted` | The frame reports its initial paint. A shell can have a fallback if the signal never arrives. |
+| `alto:unseen` | The parent says that it keeps the frame out of sight until `alto:painted`. A browser may not report a paint there, so the frame then sends `alto:painted` once it has text or a loaded image to show. With `load: true` it does so when its page has loaded, even if the page is still empty. |
 | `alto:content` | Optional. After the first paint with the requested content, send `content` as `editable`, `read-only`, `offline`, `degraded`, `failed`, `ready` or `empty` once. A file list can also send `listed` once when the list is complete. The shell can time these separately as `open-content` and `list-complete` (after a load straight into the app: `load-content` and `load-list`). The frame never waits for a reply. |
 | `alto:hold` and `alto:release` | Add and remove a named hold before the frame is shown. `alto.delayShow()` is time limited. Don’t hold the page while waiting for a person. |
 

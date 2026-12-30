@@ -141,7 +141,7 @@ export interface EmbedOptions {
   onPermissionRequest?: (request: PermissionRequest) => boolean | Promise<boolean>;
   /** The bundle verified; the frame is booting it. */
   onVerified?: (app: EmbeddedApp) => void;
-  /** The app's page is ready to show (painted, with any alto.delayShow() holds released). */
+  /** The app's page is ready to show: painted (or loaded, in a frame you hide), with any alto.delayShow() holds released. */
   onLoad?: (app: EmbeddedApp) => void;
   onError?: (error: EmbedError) => void;
   /** The app's console output and errors. */

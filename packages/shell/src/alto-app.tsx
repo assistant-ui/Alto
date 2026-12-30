@@ -50,6 +50,8 @@ export function AltoApp({ src, did, sandbox, salt, unstable_network, className, 
   const embed = useRef<Embed | null>(null);
   const [app, setApp] = useState<EmbeddedApp>();
   const [loaded, setLoaded] = useState(false);
+  /** Set once mounted: a server renders the same markup for every browser. */
+  const [firefox, setFirefox] = useState(false);
   const [error, setError] = useState<EmbedError>();
   /** How often the person pressed Try again: each starts a new embed. */
   const [tries, setTries] = useState(0);
@@ -102,6 +104,7 @@ export function AltoApp({ src, did, sandbox, salt, unstable_network, className, 
   useEffect(() => {
     const iframe = frame.current;
     if (!iframe) return;
+    setFirefox(navigator.userAgent.includes("Firefox/"));
     setApp(undefined);
     setLoaded(false);
     setError(undefined);
@@ -133,7 +136,11 @@ export function AltoApp({ src, did, sandbox, salt, unstable_network, className, 
       <iframe
         ref={frame}
         title={title ?? app?.name ?? "Alto app"}
-        style={{ border: 0, width: "100%", height: "100%", display: "block", visibility: loaded ? "visible" : "hidden" }}
+        // Until the app is shown its frame can't be seen or reached, but it is painted: the app is shown at its first
+        // paint, and Chrome reports none for a hidden frame. Firefox lets an app in a painted frame take the focus from
+        // this page, inert or not, so there it is hidden, and the app's page says when it has something to show.
+        inert={!loaded}
+        style={{ border: 0, width: "100%", height: "100%", display: "block", opacity: loaded ? undefined : 0.001, visibility: firefox && !loaded ? "hidden" : undefined }}
       />
       {!loaded && !error && (
         <div role="status" style={overlay}>

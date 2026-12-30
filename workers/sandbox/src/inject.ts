@@ -16,7 +16,8 @@ import type { EmptyMessage } from "../../../packages/protocol/src/empty-reason.t
 // the shell to file (alto:error-report), reports the current path,
 // so a dev reload can come back to the same page, moves the page to a
 // route the shell names (alto:navigate), and says when the page first paints content
-// (alto:painted), and what the page still holds when the shell has a newer build for it (alto:use, in-use.ts). Light or dark isn't its: the frame's CSS
+// (alto:painted) or, in a frame the shell keeps out of sight (alto:unseen), has some to show,
+// and what the page still holds when the shell has a newer build for it (alto:use, in-use.ts). Light or dark isn't its: the frame's CSS
 // color-scheme is the page's prefers-color-scheme (the shell's watchColorScheme).
 // A second one hands the app's companion origin its bundle
 // (companionResponder).
@@ -522,31 +523,41 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     if (document.readyState === "loading") window.addEventListener("DOMContentLoaded", fn, { once: true });
     else fn();
   };
+  // Where the shell keeps the frame out of sight till then (alto:unseen), the word waits until those scripts have run,
+  // which "interactive" doesn't say, and then goes `later` twice, a frame's time each: for a hold taken in the first
+  // render they ask for, or in its effects (React's come after DOMContentLoaded).
+  let unseen = false;
+  const started = new Promise<void>((done) => window.addEventListener("DOMContentLoaded", () => done(), { once: true }));
+  const later = (then: () => void) => window.setTimeout(then, 16);
+  const reportsPaint = globalThis.PerformanceObserver?.supportedEntryTypes?.includes("paint");
   let paintSent = false;
   const painted = () => {
     if (paintSent) return;
     paintSent = true;
     post({ type: "alto:painted" });
   };
-  if (globalThis.PerformanceObserver?.supportedEntryTypes?.includes("paint")) {
+  if (reportsPaint) {
     try {
       const paints = new PerformanceObserver((list) => {
         if (!list.getEntries().some((e) => e.name === "first-contentful-paint")) return;
         paints.disconnect();
-        afterDomReady(painted);
+        if (unseen) void started.then(() => later(() => later(painted)));
+        else afterDomReady(painted);
       });
       paints.observe({ type: "paint", buffered: true });
     } catch {
       // The shell has a timeout if observation fails.
     }
-  } else if (typeof Element.prototype.checkVisibility === "function") {
-    // WebKit exposes paint timing on the top page but not in the app frame. Once DOMContentLoaded runs, let visible
-    // text or a loaded image go through a rendering frame without waiting on window.load. Empty pages still get the
-    // shell's timeout and holds still apply.
+  } else lookForContent(requestAnimationFrame);
+  // WebKit exposes paint timing on the top page but not in the app frame. Once DOMContentLoaded runs, let visible
+  // text or a loaded image go through a rendering frame (`next`) without waiting on window.load. Empty pages still get
+  // the shell's timeout and holds still apply.
+  function lookForContent(next: (then: () => void) => number) {
+    if (typeof Element.prototype.checkVisibility !== "function") return;
     afterDomReady(() => {
       let frame: number | undefined;
       let timeout: ReturnType<typeof setTimeout> | undefined;
-      const schedule = () => { frame ??= requestAnimationFrame(check); };
+      const schedule = () => { frame ??= next(check); };
       const changes = new MutationObserver(schedule);
       const onWindowLoad = () => {
         clearTimeout(timeout);
@@ -557,7 +568,6 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
         document.removeEventListener("load", schedule, true);
         window.removeEventListener("load", onWindowLoad);
         clearTimeout(timeout);
-        if (frame !== undefined) cancelAnimationFrame(frame);
       };
       const check = () => {
         frame = undefined;
@@ -570,7 +580,7 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
           const r = el.getBoundingClientRect();
           if (r.width && r.height && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth) {
             stop();
-            requestAnimationFrame(painted);
+            next(painted);
             return;
           }
         }
@@ -583,6 +593,19 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
       schedule();
     });
   }
+  // In a frame the shell hides, Chrome and Firefox report no paint and run few frames or none, so the page looks for its
+  // content on timers. With `load` its load will do too, whatever the page shows: said without `painted`, as it may be
+  // empty (watchBlank). WebKit's look goes on in a hidden frame, but finds nothing in one without a size (display: none).
+  window.addEventListener("message", (e) => {
+    const d = e.data as { type?: unknown; load?: unknown } | null;
+    if (unseen || wrongParent(e) || d?.type !== "alto:unseen" || (!reportsPaint && innerWidth)) return;
+    unseen = true;
+    void started.then(() => lookForContent(later));
+    if (d.load !== true) return;
+    const loaded = () => later(() => later(() => post({ type: "alto:painted" })));
+    if (document.readyState === "complete") loaded();
+    else window.addEventListener("load", loaded, { once: true });
+  });
   // The service worker found this build gone from its host (tellingGone): the shell moves the app to its newest.
   // Whether this build's cold open streamed short (sw.ts keeps it till a page takes it): asked on load, and when the
   // worker says it just did. The page that takes it reports it, with a fixed code and words, so the count is how many

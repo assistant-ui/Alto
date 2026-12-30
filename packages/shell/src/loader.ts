@@ -11,7 +11,8 @@
 // - the trust this page keeps for its copy (TrustStore), sent with every open, and kept from an answer only as this
 //   page's own read of the DID confirms it (confirmTrust, AUI-888); the DID read again while the app runs (watchKeys)
 // - the boot page's messages taken only from the boot page (BOOT_STATES)
-// - the frame shown at the page's first paint, once its alto.delayShow() holds are released
+// - the frame shown at the page's first paint, or in a frame out of sight once it has something to show or its load is
+//   done (alto:unseen), and once its alto.delayShow() holds are released
 //
 // The addresses it contacts, for a page's Content-Security-Policy (docs/08-embedding/01-embed-options.md):
 //   frame-src     the sandbox: https://*.apps.auiusercontent.com, or the page's own `sandbox`
@@ -39,6 +40,8 @@
 //   host -> boot  alto:loaded:reply         the boot page waits for it (up to a second), then navigates to the app
 //   app  -> host  alto:painted, alto:hold { hold }, alto:release { hold }   FCP and alto.delayShow() holds before onPainted
 //   app  -> host  alto:location { path }, alto:restart (it opens again where it was)
+//   host -> app   alto:unseen { load }   the frame is out of sight till onPainted, where a browser may report no paint:
+//                 the page says alto:painted once it has text or an image, and with `load` at its load, whatever it has
 //   app  -> host  anything else: onMessage
 import { asTrust, canOpenCached, PUBLISHER_REQUIRED, parseDid, type Trust } from "../../app-bundle/src/swbn/identity.ts";
 import { browserTrustStore, checkPage, checkSalt, copyId, copyOf, eraseCopy, frameSource, keepTrust, preconnectSandbox, readTrust, EmbedError, type TrustStore } from "./copies.ts";
@@ -133,7 +136,7 @@ export interface LoadOptions {
   onMessage?: (type: string, data: Record<string, unknown>, event: MessageEvent, post: Post) => void;
   /** The bundle checked out; the frame is booting it. Once per app and origin. */
   onReady?: (app: EmbeddedApp) => void;
-  /** The app's page is ready to show: painted, with its alto.delayShow() holds released. */
+  /** The app's page is ready to show: painted (or loaded, in a frame you hide), with its alto.delayShow() holds released. */
   onPainted?: (app: EmbeddedApp) => void;
   onError?: (error: EmbedError) => void;
   /** The app's page moved (its alto:location). */
@@ -841,6 +844,12 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
           if (typeof data.hold === "string" && holds.delete(data.hold)) settle();
           return;
         case "alto:location":
+          // The page's first word. Told that its frame is out of sight, where a browser may report no paint, it says itself
+          // when it can be shown: in a frame this page hides, at its load. In <AltoApp>'s, inert until it is shown, once it has
+          // something to show (there "Loading…" stands meanwhile), unless the frame has no layout to look for that in.
+          if (!shown && (iframe.inert || iframe.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) === false)) {
+            frame.post({ type: "alto:unseen", load: !iframe.inert || iframe.checkVisibility?.() === false });
+          }
           at = data.path;
           if (typeof data.path === "string" && data.path.startsWith("/")) options.onLocation?.(data.path);
           return;
