@@ -2,7 +2,9 @@
 // facts), built as React elements, never HTML strings, so nothing in a blueprint runs.
 import type { ReactNode } from "react";
 
-const INLINE = /(```[^\n]+?```|``[^\n]+?``|`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\s][^*\n]*\*)|(\b_[^_\s][^_\n]*_\b)|(\[[^\]\n]+\]\(https?:\/\/(?:[^()\s]|\([^()\s]*\))+\))|(https?:\/\/[^\s)<>]+[^\s)<>.,;:!?'"])/g;
+// The stars of a path (`src/**/*.ts`, `*.ts and *.tsx`) stay: none closes after a space, or opens after a slash where a path
+// goes on or ends (before `.`, `/`, `{`, `-`, a space, a comma, a closing bracket or quote).
+const INLINE = /(```[^\n]+?```|``[^\n]+?``|`[^`\n]+`)|(?<!\/(?=\*+(?:[\s.\/{},;?!)\]|>-]|["':](?![\p{L}\p{N}])|$)))(?:(\*\*(?!\s)[^*\n]+(?<!\s)\*\*)|((?<!\*)\*[^*\s](?:[^*\n]*[^*\s])?\*))|(\b_[^_\s][^_\n]*_\b)|(\[[^\]\n]+\]\(https?:\/\/(?:[^()\s]|\([^()\s]*\))+\))|(https?:\/\/[^\s)<>]+[^\s)<>.,;:!?'"])/gu;
 
 /**
  * A line's inline Markdown: code, bold, italic, links (https only, opened outside). Drawn with alto-ui's inline-code
