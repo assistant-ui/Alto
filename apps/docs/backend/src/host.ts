@@ -89,7 +89,7 @@ const BLOCK = {
 const FIELDS = {
   title: { type: "string" },
   put: { type: "array", items: BLOCK },
-  place: { type: "array", items: { type: "object", properties: { id: { type: "string" }, after: { type: ["string", "null"] } }, required: ["id", "after"] } },
+  place: { type: "array", items: { type: "object", properties: { id: { type: "string" }, after: { type: ["string", "null"] } }, required: ["id", "after"], additionalProperties: false } },
   remove: { type: "array", items: { type: "string" } },
   revs: { type: "object", additionalProperties: { type: "string" }, description: "The rev of each block in remove, by its id." },
 };
