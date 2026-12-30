@@ -1225,8 +1225,8 @@ function dotenv(file) {
     const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(?:\s+#.*|\s*(.*))$/.exec(line);
     if (!m) die(`${file}:${i + 1}: not NAME=value.`);
     let value = m[2] ?? "";
-    // Quoted to the end of the line, a # is the value's own.
-    if (!/^(["']).*\1$/.test(value)) value = value.replace(/^("(?:\\.|[^"\\])*"|'[^']*')\s+#.*$/, "$1");
+    // A # after a closing quote and a space starts a comment; one inside the quotes is the value's own.
+    value = value.replace(/^("(?:\\.|[^"\\])*"|'[^']*')\s+#.*$/, "$1");
     if (/^"(.*)"$/.test(value)) value = value.slice(1, -1).replace(/\\n/g, "\n");
     else if (/^'(.*)'$/.test(value)) value = value.slice(1, -1);
     else value = value.replace(/\s+#.*$/, "");
