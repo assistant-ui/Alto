@@ -43,6 +43,7 @@ import { aiBudget, browserSpendStore, pageSpendLimit, serveAiPort, type AiServic
 import type { SpendLimit } from "../../ai/src/limits.ts";
 import { errorFiler, type ErrorDest, type ErrorReport } from "../../protocol/src/error-reports.ts";
 import { withKeepalive } from "../../protocol/src/keepalive.ts";
+import { postToShell } from "../../protocol/src/shell-requests.ts";
 import { brokerHello, type BrokerHello, type DbatBroker } from "./dbat.ts";
 import { serveTools, type Tools } from "./tools.ts";
 import { reloadUnlessSecretGoes } from "./sandbox-frame.ts";
@@ -203,14 +204,6 @@ export async function stageApp(src: string | URL | ArrayBuffer | Uint8Array, opt
   return stageBundle(bundle.id, bundle.bytes, options);
 }
 
-// A popup opened here inherits this page's sandbox, so a site with Cross-Origin-Opener-Policy won't show.
-function openUp(value: unknown): boolean {
-  const url = externalUrl(value);
-  if (!url) return false;
-  window.parent.postMessage({ type: "alto:open-external", id: `alto-host-${crypto.randomUUID()}`, url }, "*");
-  return true;
-}
-
 function dataText(data: unknown): string | undefined {
   if (data === undefined) return;
   let text: string | undefined;
@@ -235,7 +228,11 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
   let text = dataText(options.data);
   const sealed = options.unstable_network === "none";
   if (options.unstable_network !== undefined && !sealed) throw new TypeError('unstable_network is "none", or left out.');
-  const cleanups: (() => void)[] = [];
+  const cleanups = new Set<() => void>();
+  const closeCalls = () => {
+    for (const close of cleanups) close();
+    cleanups.clear();
+  };
   /** Answers given to prompts in this embed; a reload asks again. */
   const answered = new Map<Capability, boolean>();
   const asking = new Map<Capability, Promise<boolean>>();
@@ -252,9 +249,8 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
   const left = () => {
     page = {};
     tools.left();
-    for (const close of cleanups.splice(0)) close();
+    closeCalls();
   };
-  const abort = new AbortController();
   /**
    * Opens the AI call the app's page sent on `port`, and answers how to stop it. Nested, the call goes up as this page's
    * own, so Alto (or the site on top) asks and meters it: to this page's parent, whichever origin it is, which holds this
@@ -266,7 +262,8 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
     const { port1: up, port2: theirs } = new MessageChannel();
     port.onmessage = (e) => up.postMessage(e.data);
     up.onmessage = (e) => port.postMessage(e.data);
-    window.parent.postMessage({ type: "alto:ai" }, "*", [theirs]);
+    postToShell({ type: "alto:pressed" }, "*");
+    postToShell({ type: "alto:ai" }, "*", [theirs]);
     return () => {
       up.postMessage({ op: "abort" });
       up.close();
@@ -326,27 +323,43 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
   };
 
   /**
-   * Nested: the app's ask for AI, sent up as this page's own. Alto (or the site on top) answers it, asking the person
-   * there if it must; this page's permissions and onPermissionRequest never do.
+   * Nested: send the app's ask up as this page's own. A press inside the app counts here too, but this page's
+   * script never heard it. Alto checks for it before opening a link, and on first open before asking about AI.
    */
-  const askUp = (request: boolean) =>
-    new Promise<string>((resolve) => {
-      const upId = `alto-host-${crypto.randomUUID()}`;
-      const done = (state: string) => {
+  const askUp = (ask: { type: "alto:open-external"; url: string } | { type: "alto:permission"; cap: "ai"; request: boolean }) =>
+    new Promise<Record<string, unknown>>((resolve) => {
+      const id = `alto-host-${crypto.randomUUID()}`;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const stop = () => {
+        clearTimeout(timer);
         window.removeEventListener("message", onReply);
-        abort.signal.removeEventListener("abort", stop);
-        resolve(state);
+        cleanups.delete(stop);
       };
       const onReply = (e: MessageEvent) => {
-        const d = e.data as { type?: unknown; id?: unknown; state?: unknown } | null;
-        if (e.source !== window.parent || d?.type !== "alto:permission:reply" || d.id !== upId) return;
-        done(d.state === "granted" || d.state === "prompt" ? d.state : "denied");
+        const d = e.data as Record<string, unknown> | null;
+        if (e.source !== window.parent || d?.type !== `${ask.type}:reply` || d.id !== id) return;
+        stop();
+        resolve(d);
       };
-      const stop = () => done("denied");
+      // A link waits as long as the SDK does. A permission waits for the person.
+      if (ask.type === "alto:open-external") timer = setTimeout(() => {
+        stop();
+        resolve({ error: "timeout", message: "Alto didn't answer. Try again." });
+      }, 20_000);
+      cleanups.add(stop);
       window.addEventListener("message", onReply);
-      abort.signal.addEventListener("abort", stop);
-      window.parent.postMessage({ type: "alto:permission", id: upId, cap: "ai", request }, "*");
+      if (ask.type === "alto:open-external" || ask.request) postToShell({ type: "alto:pressed" }, "*");
+      postToShell({ ...ask, id }, "*");
     });
+
+  // A popup opened here inherits this page's sandbox, so a site with Cross-Origin-Opener-Policy won't show.
+  const openUp = (value: unknown) => {
+    const url = externalUrl(value);
+    if (!url) return false;
+    return askUp({ type: "alto:open-external", url }).then(({ error, message }) => {
+      if (typeof error === "string") return { error, message: typeof message === "string" ? message : error };
+    });
+  };
 
   // What every app's frame gets (copying, the wake lock) and what the app declared (alto.permissions) go in before the
   // frame loads: allow is read at navigation. Reading the clipboard is the "clipboard" capability: in once granted,
@@ -427,7 +440,7 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
           return;
         case "alto:ai": {
           const port = event.ports[0];
-          if (port) cleanups.push(openAi(port, current));
+          if (port) cleanups.add(openAi(port, current));
           return;
         }
         case "alto:permission": {
@@ -444,7 +457,8 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
             return;
           }
           if (nested) {
-            void askUp(!!data.request).then((s) => reply({ state: s }));
+            void askUp({ type: "alto:permission", cap: "ai", request: !!data.request }).then(({ state }) =>
+              reply({ state: state === "granted" || state === "prompt" ? state : "denied" }));
             return;
           }
           if (!live.services?.ai) reply({ state: "denied" });
@@ -500,9 +514,8 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
       reports.flushNow();
       window.removeEventListener("pagehide", reports.flushNow);
       document.removeEventListener("visibilitychange", onHidden);
-      abort.abort();
       tools.stop();
-      for (const c of cleanups.splice(0)) c();
+      closeCalls();
       loader.destroy();
       iframe.allow = ownAllow;
     },

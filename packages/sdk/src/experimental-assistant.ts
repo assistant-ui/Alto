@@ -62,9 +62,9 @@ type Worked = { worked?: boolean };
 /** Alto to the assistant's page. */
 export type ToAssistant = { front: OfferInFront | null } | { done: string; output?: unknown; error?: Refusal } | { begun: string; ok: boolean };
 
-/** To Alto, and what it says back, over the window alone. `press`: with the browser's word on whether the person just pressed here. */
+/** To Alto, and what it says back, over the window alone. */
 export interface AssistantLine {
-  say(m: FromOffering | FromAssistant, press?: true): void;
+  say(m: FromOffering | FromAssistant): void;
   hear(fn: (m: ToOffering | ToAssistant) => void): void;
 }
 
@@ -151,7 +151,7 @@ export const experimentalAssistant = (line: AssistantLine, refused: (e: Refusal)
       const once = () =>
         new Promise<boolean>((ok) => {
           beginning.set(turn, ok);
-          line.say({ begin: turn, of, chat, ...(worked && { worked }), ...(message && { message }) }, true);
+          line.say({ begin: turn, of, chat, ...(worked && { worked }), ...(message && { message }) });
         });
       const begun = (async () => {
         for (let tries = PRESS_TRIES; !(await once()) && tries > 1; tries--) await new Promise((done) => setTimeout(done, PRESS_AGAIN_MS));
@@ -205,7 +205,7 @@ export const experimentalAssistant = (line: AssistantLine, refused: (e: Refusal)
     },
     /** Opens the assistant's panel beside this page, right at the person's press here. `toggle`: closes it where it is open, as Alto's own button does. Say what is selected with alto.setSelection. */
     open({ toggle }: { toggle?: boolean } = {}): void {
-      line.say({ open: toggle ? "toggle" : true }, true);
+      line.say({ open: toggle ? "toggle" : true });
     },
     /**
      * Whether the person's assistant works in this file, as Alto says it: `fn` hears at once how it stands, which is no until Alto says yes, and then each change, also before

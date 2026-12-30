@@ -55,7 +55,7 @@ import { type Release } from "../../app-bundle/src/swbn/release.ts";
 import { readBundleMeta } from "./bundle-meta.ts";
 import { BASE_FRAME_ALLOW, frameAllow, readManifest, type FramePermission } from "../../app-bundle/src/swbn/manifest.ts";
 import { type ColorSchemePreference } from "./color-scheme.ts";
-import { checkHostedHead, watchKeys, createSandboxFrame, confirmTrust, directOpenUrl, READY_TIMEOUT_MS, watchBoot } from "./sandbox-frame.ts";
+import { checkHostedHead, watchKeys, createSandboxFrame, confirmTrust, directOpenUrl, READY_TIMEOUT_MS, watchBoot, type SandboxFrameOptions } from "./sandbox-frame.ts";
 import { SEALED_FLAGS } from "../../../workers/sandbox/src/config.ts";
 import { claimSealed, eraseSealed, expireWithdrawn, publisherOf, unlisted } from "./sealed.ts";
 
@@ -148,10 +148,11 @@ export interface LoadOptions {
    */
   onUnload?: () => void;
   /**
-   * Opens a link the app asks for (alto.openExternal): true when it opened. Default: an https page off this page's
-   * origin, with no name or password in front of its host, as a new top-level page.
+   * Open a link (alto.openExternal) at once and return whether it opened. To pass it up, return a promise of
+   * { error, message } on refusal or nothing on success. Default: an https page off this page's origin, with
+   * no name or password in front of its host, as a new top-level page.
    */
-  openExternal?: (url: unknown) => boolean;
+  openExternal?: SandboxFrameOptions["openExternal"];
 }
 
 export interface LoadedApp {
