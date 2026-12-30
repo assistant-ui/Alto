@@ -12,7 +12,7 @@ import type { Proposal } from "../backend/src/schema";
 import { Constraints } from "./constraints";
 import { render } from "./markdown";
 import { call, Colophon, go, Header, isOwner, Link, post, Quiet, Screen, Time } from "./page";
-import { blueprintShown, type Asking, type BlueprintShown, type Summary, type View } from "./routes";
+import { blueprintShown, pageOf, type Asking, type BlueprintShown, type Summary, type View } from "./routes";
 import { clearAsk, currentShown, thisVisit, patch, setShown, show } from "./state";
 import { TooLong } from "./too-long";
 
@@ -64,13 +64,17 @@ async function act(p: Proposal, path: string, body: unknown) {
     await post(`/proposals/${p.id}/${path}`, body);
     clearAsk(p.id, cur.asking);
     // Decided: it moves on even when reading what waits now fails (then, by what waited before), so it's never sent twice.
-    const waiting = await call<{ waiting: Summary[] }>("/blueprints").then(
-      (r) => r.waiting,
-      () => was.filter((w) => w.id !== p.id),
-    );
+    const [waiting, own] = await Promise.all([
+      call<{ waiting: Summary[] }>("/blueprints").then(
+        (r) => r.waiting,
+        () => was.filter((w) => w.id !== p.id),
+      ),
+      // This blueprint's own, when it goes on by that. At a version, so it doesn't count as reading it.
+      rows === was ? undefined : pageOf(id, cur.page.version ?? 1).then((r) => r.waiting, () => undefined),
+    ]);
     const s = here();
     if (!s) return;
-    const next = nextOf(rows, rows === was ? waiting : (s.page.waiting ?? []), p.id) ?? nextOf(was, waiting, p.id);
+    const next = nextOf(rows, rows === was ? waiting : (own ?? s.page.waiting ?? []), p.id) ?? nextOf(was, waiting, p.id);
     if (next) open(next);
     else go("/", true);
   } catch (e) {
