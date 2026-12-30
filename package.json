@@ -32,7 +32,7 @@
     "app:stub": "node scripts/app-stub.mjs"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "4.0.126",
+    "@ai-sdk/anthropic": "4.0.128",
     "@alto-os/sdk": "workspace:*",
     "@assistant-ui/tap": "0.9.29",
     "@assistant-ui/trajectory": "0.1.6",

@@ -11,7 +11,7 @@ const ADAPTIVE_ONLY = /^claude-(?:(?:opus|sonnet|haiku|fable|mythos)-5|opus-4-[7
 /** Claude models that think adaptively too: the AI SDK sends `reasoning` there as adaptive thinking and an effort. */
 const ADAPTIVE = /^claude-(?:(?:opus|sonnet|haiku|fable|mythos)-5|opus-4-[678]|sonnet-4-6)(?!\d)/;
 /** Claude models that always think, and that the AI SDK takes for ones that needn't: it sends them the thinking "enabled" and "disabled" they refuse. */
-const ALWAYS_THINKS = /^claude-(?:mythos-5|(?:opus|sonnet)-5-6)(?!\d)/;
+const ALWAYS_THINKS = /^claude-mythos-5(?!\d)/;
 /** The share of a model's most output the AI SDK gives `reasoning` as a thinking budget (mapReasoningToProviderBudget). */
 const REASONING_SHARE = new Map([["minimal", 0.02], ["low", 0.1], ["medium", 0.3], ["high", 0.6], ["xhigh", 0.9], ["max", 0.95]]);
 /** Anthropic's smallest thinking budget, and what the AI SDK gives thinking "enabled" without one. */
@@ -83,7 +83,8 @@ export function askedTokens(options: OutputOptions, model: string): number {
  * Asks a model that always thinks (ALWAYS_THINKS) only for what it takes, as the AI SDK does for the ones it knows, like
  * Fable 5. A budget that isn't a number stays, for the SDK to refuse.
  */
-function keepThinking(options: OutputOptions): void {
+export function keepThinking(options: OutputOptions, model: string): void {
+  if (!ALWAYS_THINKS.test(model)) return;
   const { thinking, ...anthropic } = anthropicOptionsOf(options) ?? {};
   const { type, budgetTokens = 0 } = isRecord(thinking) ? thinking : {};
   if (type === "disabled") delete options.reasoning;
@@ -102,7 +103,7 @@ function keepThinking(options: OutputOptions): void {
  * Uncut, a `reasoning` budget is left to the AI SDK, which gives it no more than askedTokens counted.
  */
 export function fitOutput(options: OutputOptions, model: string, total: number): void {
-  if (ALWAYS_THINKS.test(model)) keepThinking(options);
+  keepThinking(options, model);
   const budget = thinkingBudget(options, model);
   const answer = answerTokens(options);
   if (!budget.tokens) {

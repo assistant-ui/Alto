@@ -5,7 +5,7 @@
   "description": "AI Gateway's LiveWorker (src/), which apps/static-app.vite.ts bundles into the app's backend.js.",
   "type": "module",
   "dependencies": {
-    "@ai-sdk/anthropic": "4.0.126",
+    "@ai-sdk/anthropic": "4.0.128",
     "@ai-sdk/google": "4.0.147",
     "@ai-sdk/openai": "4.0.142",
     "@modelcontextprotocol/server": "2.6.0",

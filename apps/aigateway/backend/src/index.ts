@@ -23,7 +23,7 @@ import { createOpenAI } from "@ai-sdk/openai";
 // The same option rules as Alto's own gateway (no imports there; it bundles as is).
 import { MAX_AI_REQUEST, sanitizeAiOptions, withRefusalFallback } from "../../../../packages/protocol/src/ai-call";
 import { callMeter } from "../../../../packages/ai/src/meter";
-import { answerTokens } from "../../../../packages/ai/src/output";
+import { answerTokens, keepThinking } from "../../../../packages/ai/src/output";
 import type { OtherProvider } from "../../../../packages/ai/src/providers";
 import { StatewireReject } from "statewire/host";
 import { tool } from "statewire/mcp";
@@ -357,8 +357,10 @@ export class Gateway extends DurableObject {
       return Response.json({ error: { message, type: "invalid_request_error", code: "other-provider", asked: other } }, { status: 403, headers: { "cache-control": "no-store" } });
     }
     options.maxOutputTokens = answerTokens(options);
-    if (picked.provider === "anthropic") withRefusalFallback(options, picked.model);
-    else if (!makesPictures(picked.provider, picked.model)) delete options.providerOptions;
+    if (picked.provider === "anthropic") {
+      keepThinking(options, picked.model);
+      withRefusalFallback(options, picked.model);
+    } else if (!makesPictures(picked.provider, picked.model)) delete options.providerOptions;
     else if (picked.provider === "google") options.providerOptions = googlePicture(options.providerOptions);
     // Requests the current try has sent. Google's SDK sends more to finish a long answer: past the first, some of the
     // answer is made and billed, so another key doesn't start it over.
