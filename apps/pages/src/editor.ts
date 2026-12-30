@@ -574,8 +574,8 @@ export interface EditorOptions {
   id(): string;
   /** The page as it is now, with everyone's changes. */
   page(): Page;
-  /** The person changed the page: what changed. */
-  onChange(edit: Edit): void;
+  /** The person changed the page: what changed. `undone`: the page before, where it takes back a step beside the blocks or makes it again. */
+  onChange(edit: Edit, undone?: Page): void;
   /** What the person put in the page can't be kept: nothing was drawn. */
   onProblem(error: unknown): void;
   /** What is selected, or the "/" or "@" being typed after, changed. */
@@ -1150,7 +1150,7 @@ export class Editor {
     if (step.page) {
       const back = again ? turned(step.page.before, step.page.after, now) : turned(step.page.after, step.page.before, now, step.page.over);
       if (Object.keys(back).length) {
-        this.#opts.onChange(back);
+        this.#opts.onChange(back, now);
         now = structuredClone(now);
         apply(now, back);
       }

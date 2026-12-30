@@ -133,6 +133,7 @@ import { ancestors, laid, moveParents, type Listed, type Row } from "./page-tree
 import { reach } from "./reach";
 import { unsaved } from "../../shared/sandbox/code-field";
 import { Example, type Ran } from "./example";
+import { Runs, sameFiles } from "./runs";
 import { componentsOf } from "../../shared/sandbox/react";
 import { FileEditor } from "../../shared/sandbox/file-editor";
 import { Sandbox, SandboxHead } from "./sandbox";
@@ -1546,31 +1547,32 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   if (coding && !project) setCoding(false);
   /** How far down its writing was as the tab opened, for the way back. */
   const depth = useRef(0);
-  /** What this person typed in its files, by path, in ones that ran as they were. */
-  const wrote = useRef(new Map<string, string>()).current;
-  /** What a file they renamed since is called among the ones that run, by its new path: until those are next told. */
-  const moved = useRef(new Map<string, string>()).current;
-  const running = (path: string) => ran?.files.find((f) => f.path === (moved.get(path) ?? path))?.text;
-  /** Whether the person's press on Run covers a file with `text`: as it was then, or with what they typed in it since. */
-  const covered = (path: string, text: string) => (running(path) ?? "") === text || wrote.get(path) === text;
+  /** What runs of them once Run is pressed (runs.ts). */
+  const [runs] = useState(() => new Runs());
   /** To its Code tab, or back. A page that runs goes on with what the person typed there; what somebody else changed waits for Run. `start`: it runs from now on. */
   const turn = (code: boolean, start = false) => {
-    // The files with what was typed last in them, which may still be on its way: read before the tab goes, and its fields with it.
-    const now = unsaved.size ? files.map((f) => ({ ...f, text: unsaved.get(f.path) ?? f.text })) : files;
+    // With what was typed last in them, which may still be on its way: read before the tab goes, and its fields with it.
+    typeLast();
     setAnnotating(false);
     if (code) depth.current = root.current!.closest(".page")!.scrollTop;
     setCoding(code);
-    if (start) return wrote.clear(), moved.clear(), setRan({ files: now, examples: new Map(blocks.flatMap((b) => (b.kind === "example" ? [[b.id, b.text] as const] : []))) });
-    if (!coding || code || !ran) return;
-    const goes = now.flatMap((f) => {
-      const was = running(f.path);
-      return covered(f.path, f.text) || (unsaved.has(f.path) && covered(f.path, state.files[f.path] ?? "")) ? [f] : was !== undefined ? [{ ...f, text: was }] : [];
-    });
-    // One that somebody else took away or renamed runs on; one this person did, not.
-    goes.push(...ran.files.filter(({ path }) => !taken.has(path) && !now.some((f) => f.path === path)));
-    moved.clear();
-    if (JSON.stringify(ran.files) !== JSON.stringify(goes)) setRan({ ...ran, files: goes });
+    if (start) {
+      const now = files.map((f) => ({ ...f, text: unsaved.get(f.path)?.text ?? f.text }));
+      runs.run(now);
+      setRan({ files: now, examples: new Map(blocks.flatMap((b) => (b.kind === "example" ? [[b.id, b.text] as const] : []))) });
+    } else if (!code) runNow();
   };
+  const typeLast = () => {
+    for (const [path, { text, from }] of unsaved) if (path in state.files) runs.type(path, text, from(), true);
+  };
+  /** What runs is as this person has it by now. While they are in the Code tab the page goes on as it was. */
+  const runNow = () => {
+    const next = runs.files(files);
+    setRan((now) => (now && !sameFiles(now.files, next) ? { ...now, files: next } : now));
+  };
+  useEffect(() => {
+    if (!coding) runNow();
+  }, [code]);
   useLayoutEffect(() => {
     root.current!.closest(".page")!.scrollTop = coding ? 0 : depth.current;
   }, [coding]);
@@ -1580,7 +1582,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   const annotate = (block: string) => (setAnnotating(false), setThread(undefined), setAbout({ block }));
   /** Its files as they run since Run was pressed: no example runs before. */
   const [ran, setRan] = useState<Ran>();
-  const edited = useMemo(() => !!ran && ran.files !== files && JSON.stringify(ran.files) !== JSON.stringify(files), [ran, files]);
+  const edited = useMemo(() => !!ran && !sameFiles(ran.files, files), [ran, files]);
   const run = () => turn(false, true);
   /** The files this person took away here, or renamed: what was last typed in one doesn't bring it back. */
   const [taken] = useState(() => new Set<string>());
@@ -1589,8 +1591,9 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   there.current = state.files;
   /** Saves what was typed in one of its files, over `from`. */
   const retype = async (path: string, text: string, from: string) => {
-    if (covered(path, from)) wrote.set(path, text);
-    return (taken.has(path) && !(path in there.current)) || send({ files: { [path]: text }, filesFrom: { [path]: from } });
+    if (taken.has(path) && !(path in there.current)) return true;
+    runs.type(path, text, from);
+    return send({ files: { [path]: text }, filesFrom: { [path]: from } });
   };
   /** Takes its files as they were just made, one added, renamed or deleted: a step the page's Undo knows. */
   const rewrite = (made: SandboxFile[]) => {
@@ -1603,19 +1606,12 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
       return false;
     }
     for (const [path, text] of Object.entries(changed)) text === null ? taken.add(path) : taken.delete(path);
-    // One this person renamed goes on under its new name, as it ran and with what they type in it.
-    for (const path of Object.keys(changed)) if (made.length !== files.length) moved.delete(path);
-    if (made.length === files.length)
-      for (const [i, { path, text }] of files.entries()) {
-        const to = made[i]!;
-        if (to.path === path) continue;
-        if (covered(path, text)) wrote.set(to.path, to.text);
-        moved.set(to.path, moved.get(path) ?? path);
-        moved.delete(path);
-      }
     // Undo brings one back with what was typed in it last, which may not have been sent yet.
-    const typed = Object.fromEntries([...unsaved].filter(([path]) => changed[path] === null));
-    editor?.edit(edit, { ...state, files: { ...state.files, ...typed } });
+    const typed = Object.fromEntries([...unsaved].flatMap(([path, { text }]) => (changed[path] === null ? [[path, text]] : [])));
+    const was = { ...state.files, ...typed };
+    typeLast();
+    runs.change(changed, was);
+    editor?.edit(edit, { ...state, files: was });
     return true;
   };
   const slash = canEdit ? editor?.slash : undefined;
@@ -1685,7 +1681,10 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     const made = new Editor(root.current!, {
       id: newId,
       page: () => latest.current.state,
-      onChange: (edit) => latest.current.send(edit),
+      onChange(edit, undone) {
+        if (undone && edit.files) runs.undo(edit.files, undone.files);
+        return latest.current.send(edit);
+      },
       onProblem: (e) => latest.current.problem(e),
       onSelect: redraw,
       onKey(e) {

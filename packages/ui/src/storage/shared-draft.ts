@@ -22,14 +22,16 @@ const PAUSE_MS = 600;
  * `code`: a code file's text. It is saved as it was typed, with the spaces and lines around it, and one save at a time:
  * what is typed while one is on its way goes with the next, over what the file answered. Two at once would each be laid
  * over somebody else's words on their own, and one word typed in between could end up in two places.
+ * `over`: is given a function that answers what the field's words are changed from, whenever it is asked.
  */
-export function useSharedDraft(value: string, save: (text: string, from: string) => Promise<Kept>, { required = false, code = false } = {}) {
+export function useSharedDraft(value: string, save: (text: string, from: string) => Promise<Kept>, { required = false, code = false, over }: { required?: boolean; code?: boolean; over?: { current?: () => string } } = {}) {
   /** What the field shows while somebody is in it, or while it has words the file hasn't; the file's own else. */
   const [draft, setDraft] = useState<string>();
   const [, drawAgain] = useState(0);
   // Read and set by events, which may come between two draws: the field's words and the file's they were changed from never part.
   const [at] = useState(() => ({ file: value, text: value, base: new Base(value), failed: [] as Save[], waits: false, sending: 0, answered: 0, last: undefined as Save | undefined, held: false, typed: false, composing: false, field: null as Field | null, undo: undefined as ReturnType<typeof ownUndo<Field>> | undefined, pause: undefined as ReturnType<typeof setTimeout> | undefined }));
   at.file = value;
+  if (over) over.current = () => at.base.from;
   const put = (text: string) => setDraft((at.text = text));
   const hold = () => {
     if (at.held) return;

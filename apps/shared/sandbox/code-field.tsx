@@ -29,17 +29,18 @@ function moved(was: Colored, text: string): Colored {
   return now;
 }
 
-/** What stands in a code field and hasn't been sent to the page's file yet, by the path of its file. */
-export const unsaved = new Map<string, string>();
+/** What stands in a code field and hasn't been sent to the page's file yet, by the path of its file, and what it was changed `from`: the file may have moved on since. */
+export const unsaved = new Map<string, { text: string; from: () => string }>();
 
 /**
  * One that others may type in too: what they write shows in it, and what is typed is saved in a pause, over what it was
  * changed from (alto-ui/shared-draft).
  */
 export function SharedCode({ text, onSave, ...props }: { path: string; text: string; dark: boolean; canEdit: boolean; onSave: (text: string, from: string) => Promise<boolean> }) {
-  const draft = useSharedDraft(text, onSave, { code: true });
+  const from = useRef<() => string>(undefined);
+  const draft = useSharedDraft(text, onSave, { code: true, over: from });
   useLayoutEffect(() => {
-    if (draft.value !== text) unsaved.set(props.path, draft.value);
+    if (draft.value !== text) unsaved.set(props.path, { text: draft.value, from: from.current! });
     return () => void unsaved.delete(props.path);
   });
   return <CodeField {...props} text={draft.value} draft={draft} />;
