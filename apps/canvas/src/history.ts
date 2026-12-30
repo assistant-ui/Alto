@@ -4,7 +4,7 @@ import { carriedOut, errorText } from "alto-ui/error-text";
 import { useRef, useState } from "react";
 import type { ById } from "../shared/geometry";
 import type { Send } from "./board";
-import { batches, inverse, removals, sawIn, type Op } from "./ops";
+import { batches, inverse, removals, sawIn, settle, type Op } from "./ops";
 
 /** One step of undo: what was done, and what takes it back. */
 export type Step = { undo: Op; redo: Op };
@@ -58,13 +58,13 @@ export function useBoardHistory({
   /** Does `op`, as one step of undo unless `record` is off, back to the items as they are in `before`. `onChanged`: the items the file says it changed. Answers whether the board took it. */
   async function run(op: Op, record = true, before: ById = real, onChanged?: Changed): Promise<boolean> {
     if (!op.add?.length && !op.change?.length && !op.remove?.length) return true;
-    // What a remove takes away is what its person sees now.
-    if (op.remove?.length && !op.saw) op = { ...op, saw: sawIn(op.remove.flatMap((id) => real.get(id) ?? [])) };
-    if (record) {
-      // Done again it takes away what its undo brought back: the items as they were in `before`.
-      const again = op.remove?.length ? { ...op, saw: sawIn(op.remove.flatMap((id) => before.get(id) ?? [])) } : op;
-      push({ undo: inverse(op, before), redo: again });
-    }
+    // An undo doesn't settle: what it takes away can come back, and a line somebody joined to it is then joined again.
+    if (record && op.remove?.length) op = settle(op, [...real.values()], real);
+    const seen = (by: ById) => (op.remove?.length && !op.saw ? { ...op, saw: sawIn(op.remove.flatMap((id) => by.get(id) ?? [])) } : op);
+    // Done again it takes away what its undo brought back: the items as they were in `before`.
+    if (record) push({ undo: inverse(op, before), redo: seen(before) });
+    // What a remove takes away is what its person sees now, unless it says what they saw.
+    op = seen(real);
     for (const { id } of [...(op.add ?? []), ...(op.change ?? [])]) {
       touched.current.add(id);
       moved.current.set(id, performance.now());
