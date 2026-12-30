@@ -399,6 +399,8 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   let shellPages = false;
   /** Where the page goes for a step of the shell's: its first report from there is that step. */
   let stepping: string | undefined;
+  /** How this page was loaded: "reload", "back_forward", or anything else. */
+  const loadType = (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type;
   let from: [number, number] | undefined;
   let before: [number, number] | undefined;
   /**
@@ -439,6 +441,7 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
       path: location.pathname + location.search + location.hash,
       owned: shellHistory,
       loaded,
+      ...(loaded && loadType === "back_forward" ? { returned: true } : {}),
       // Also once it is told to stop, as its tab goes behind another: the step it comes back to is compared with it.
       ...(shellHistory || shellPages ? { state: history.state as unknown } : {}),
       ...(push ? { push: true } : {}),
@@ -533,7 +536,7 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     else requestAnimationFrame(put);
   };
   // The app loaded its page again: WebKit doesn't put a frame's scroll back then.
-  if ((performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "reload") scrollBack(before);
+  if (loadType === "reload") scrollBack(before);
   window.addEventListener("message", (e) => {
     if (wrongParent(e)) return;
     const d = e.data as { type?: unknown; own?: unknown; pages?: unknown; scroll?: unknown; ask?: unknown } | null;
