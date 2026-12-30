@@ -170,8 +170,7 @@ export class ServerRepo {
     this.reset();
   }
   async createBranch(name: string, from: string) {
-    await this.post("/branch", { name, from });
-    this.reset();
+    await this.post("/branch", { name, from }).finally(() => this.reset());
   }
   /** Refused as "unmerged" when its commits are on no other branch or tag, unless they may go: all up to `tip`, its last one (a branch that moved since: MovedError). */
   async deleteBranch(name: string, tip?: string) {

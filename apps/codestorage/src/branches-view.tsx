@@ -1,6 +1,7 @@
 import { CloudError } from "@alto-os/sdk";
 import { Button, ConfirmButton, confirm, Input } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
+import { isRetryable } from "alto-ui/retry";
 import { GitBranch } from "lucide-react";
 import { type ReactNode } from "react";
 import { MovedError } from "../shared/git";
@@ -18,7 +19,9 @@ import { BADGE, Box, Dot, Empty, Grow, ITEM, LIST, META, PAGE, PAGE_TITLE, summa
 // --- Branches
 
 /** No answer came, so the server may have done it or not: what it refuses comes as one of these two. */
-const lost = (e: unknown) => !!server && !(e instanceof CloudError || e instanceof MovedError);
+const lost = (e: unknown) => !!server && !(e instanceof MovedError || (e instanceof CloudError && !isRetryable(e)));
+/** After a failure: the branches as they are now. Offline, the page stays as it was. */
+const listAgain = () => repo.branches().then(render, () => {});
 
 export async function branchesView(): Promise<ReactNode> {
   const def = await repo.defaultBranch();
@@ -101,11 +104,10 @@ export async function branchesView(): Promise<ReactNode> {
                   await render();
                 })()
                   .catch((e) => {
-                    if (!(e instanceof MovedError)) throw e;
-                    say(`Not deleted: somebody changed ${b} meanwhile.`);
-                    return render();
+                    if (e instanceof MovedError) say(`Not deleted: somebody changed ${b} meanwhile.`);
+                    else fail(e);
+                    return listAgain();
                   })
-                  .catch(fail)
                   .finally(answered);
               }}
             >
@@ -148,10 +150,10 @@ export async function branchesView(): Promise<ReactNode> {
                 await goTo(name);
                 await render();
               } catch (e) {
+                const there = lost(e) && (await server!.headNow(name).catch(() => undefined));
                 // The store's reason, in its own words (this page's, or the server's answer).
-                if (!lost(e) || !(await server!.headNow(name).catch(() => undefined))) return say(errorText(e));
-                say(`No answer came. ${name} is there now.`);
-                await render();
+                say(there ? `No answer came. ${name} is there now.` : errorText(e));
+                await listAgain();
               } finally {
                 answered();
               }
