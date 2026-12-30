@@ -1,3 +1,4 @@
+import { firstLetter } from "alto-ui/first-letter";
 import type { CSSProperties } from "react";
 import type { App } from "./store";
 
@@ -10,6 +11,6 @@ export const huesOf = (apps: App[]) => new Map([...apps].sort((a, b) => a.create
 /** An app's first letter on its hue: the store keeps no icons. `cover`: as wide as what it is in. */
 export const AppTile = ({ name, hue, cover }: { name: string; hue?: number; cover?: boolean }) => (
   <span className={cover ? "app-tile is-cover" : "app-tile"} style={{ "--hue": hue } as CSSProperties} aria-hidden>
-    {[...name.trim()][0]?.toUpperCase() ?? "?"}
+    {firstLetter(name)}
   </span>
 );

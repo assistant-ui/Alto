@@ -9,6 +9,7 @@
 // dialog, so they sit above it and the keyboard reaches them. A file still on this device (nobody signed in, or no
 // host has it yet) has nobody to share it with: its sheet is the same one, with the person alone on it, nothing in it
 // to press, and what to do first, which signed out is Sign in.
+import { initials } from "alto-ui/first-letter";
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Skeleton, SkeletonWait } from "../../components/skeleton-reveal";
 import { typedSegments } from "../../../../../packages/protocol/src/address";
@@ -28,7 +29,7 @@ import { fileName } from "../../../../../packages/protocol/src/shown-name";
 import { parseLiveWorkerId, type GrantRole, type Role } from "../../../../../packages/protocol/src/live-workers";
 import { eraseAppData } from "../../runtime/sandbox/erase";
 import { signIn } from "../../account/sign-in/sign-in";
-import { accessChange, initials, linkAccess, linkToCopy, type LinkAccess, type ShareLinkRow } from "./link-access";
+import { accessChange, linkAccess, linkToCopy, type LinkAccess, type ShareLinkRow } from "./link-access";
 import { AGENT_VIA, type AgentVia } from "../../../../../packages/protocol/src/agent-scopes";
 import { Avatar } from "../../components/avatar";
 import { Dialog, dialogActions } from "../../components/dialog";

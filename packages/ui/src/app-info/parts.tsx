@@ -5,6 +5,7 @@ import type { IconSvgElement } from "@hugeicons/react";
 import { useId, useState, type ReactNode } from "react";
 import { Fold, Icon, Skeleton, Tip, type AnyIcon } from "../kit";
 import { keep, kept } from "../storage/kept";
+import { firstLetter } from "../text/first-letter";
 import { FROMS, type AppConnection, type From } from "./says";
 
 export const sentence = (s: string) => s.slice(0, 1).toUpperCase() + s.slice(1);
@@ -21,7 +22,7 @@ export function Plate({ size, icon, letter }: { size: number; icon?: AnyIcon; le
 export const Picture = ({ src, size }: { src: string; size: number }) => <img className="glyph" src={src} alt="" width={size} height={size} draggable={false} />;
 
 /** An app's icon: its first letter when it has none. */
-export const AppPicture = ({ app, size }: { app: { name: string; icon?: string }; size: number }) => (app.icon ? <Picture src={app.icon} size={size} /> : <Plate size={size} letter={[...app.name][0]?.toUpperCase()} />);
+export const AppPicture = ({ app, size }: { app: { name: string; icon?: string }; size: number }) => (app.icon ? <Picture src={app.icon} size={size} /> : <Plate size={size} letter={firstLetter(app.name)} />);
 
 /** A skeleton's line of words, as high as the real one, so what comes stands where it stood. */
 export const Words = ({ width, line = 18 }: { width: number | string; line?: number }) => (

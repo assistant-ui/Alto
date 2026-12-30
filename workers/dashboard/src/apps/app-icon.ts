@@ -1,5 +1,6 @@
 // The icons Create app draws: each is a small SVG file, saved in the app as its icon (DEV_ICON), so it is the app's
 // own to edit. The plain letter has none: an app without an icon file shows its first letter.
+import { firstLetter } from "alto-ui/first-letter";
 import { APP_GLYPHS } from "./app-glyphs";
 
 /**
@@ -46,7 +47,7 @@ export const emojiIcon = (emoji: string, color: IconColor) => text(color, 50, ""
 
 /** The letter an app without an icon shows (AppIcon), on a colour of the person's choosing. */
 export const letterIcon = (name: string, color: IconColor) =>
-  text(color, 42, ` font-family="system-ui, sans-serif" font-weight="700" fill="${color.letter}"`, [...name.trim()][0]?.toUpperCase() ?? "?");
+  text(color, 42, ` font-family="system-ui, sans-serif" font-weight="700" fill="${color.letter}"`, firstLetter(name));
 
 /** `image` is a data: URL of a square picture. */
 export function imageIcon(image: string): string {

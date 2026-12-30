@@ -1,3 +1,4 @@
+import { firstLetter } from "alto-ui/first-letter";
 import { useState } from "react";
 import { firstPartyDids, newApp } from "../../app-moves";
 import { usePictureOf } from "./icon-set";
@@ -33,14 +34,13 @@ export function AppIcon({
   const [broken, setBroken] = useState(false);
 
   if (!icon || broken) {
-    const letter = [...name.trim()][0]?.toUpperCase() ?? "?";
     return (
       <span
         className={`${iconTile} ${monogramTile}`}
         style={{ "--hue": keyHue(appKey) } as React.CSSProperties}
         aria-hidden
       >
-        {letter}
+        {firstLetter(name)}
       </span>
     );
   }
