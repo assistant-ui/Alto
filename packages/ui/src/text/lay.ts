@@ -66,7 +66,7 @@ const lines = (text: string, from: number, to: number): [number, number] => {
   return [from && text.lastIndexOf("\n", from - 1) + 1, end < 0 ? text.length : end];
 };
 
-export function changedLines(base: string, mine: string): [number, number] {
+function changedLines(base: string, mine: string): [number, number] {
   const { from, toB } = stretch(base, mine);
   return lines(mine, from, toB);
 }
@@ -110,6 +110,40 @@ export function typedBehind(b: Behind, box: string, base: string, mine: string, 
   const typedTo = (i: number) => (both.text === text ? both.move(i - head) : caretIn(box, text, i));
   return { box, text, move: (i) => (i > from && i <= toB ? typedTo(i) : caretIn(b.text, text, b.move(i > toB ? i - toB + to : i))) };
 }
+
+/**
+ * What a composition waits with where each of its inputs is laid over the same two texts: over the merged one, every step
+ * of a syllable would stay. `box`, from `head` on to `tail` before its end, was changed from `over`, and goes in `theirs`.
+ */
+export type Waiting = Behind & { over: string; theirs: string; head: number; tail: number };
+const composedPart = (b: Waiting) => b.box.slice(b.head, b.box.length - b.tail);
+const laid = (b: Waiting) => layDocument(b.over, composedPart(b), b.theirs);
+
+/** Somebody else made `base` into `theirs`, and the document `was` into `text`, while the box says `box`. `b`: what it waits with already. */
+export function heardWaiting(b: Waiting | undefined, box: string, was: string, text: string, base = was, theirs = text): Waiting {
+  const pair = waitsFor(b, box, was, text, base, theirs);
+  return { ...pair, ...heardBehind({ box, text: was, move: b?.move ?? ((i) => i) }, laid(pair)) };
+}
+
+function waitsFor(b: Waiting | undefined, box: string, was: string, text: string, base: string, theirs: string): Waiting {
+  const all = { box, text: was, move: (i: number) => i, head: 0, tail: 0 };
+  if (!b) return { ...all, over: base, theirs };
+  // Theirs may have a step of the syllable by now, saved from here: it is taken out again, or the next one would come beside it.
+  const without = rebase(base, b.theirs, theirs);
+  if (!without.lost) {
+    const same = { ...b, theirs: without.text };
+    if (laid(same) === text) return same;
+  }
+  // They changed or moved that step too. Where its line can be found still, the typing goes on in it there.
+  const part = composedPart(b);
+  const [start, end] = changedLines(b.over, part);
+  const line = part.slice(start, end);
+  if (line.trim() && !b.theirs.includes(line) && text.includes(line)) return { ...all, over: line, theirs: text, head: b.head + start, tail: b.tail + part.length - end };
+  return { ...all, over: box, theirs: text };
+}
+
+/** The box says `box` now. */
+export const typedWaiting = (b: Waiting, box: string): Waiting => ({ ...b, ...typedBehind(b, box, b.over, composedPart({ ...b, box }), b.theirs, b.head) });
 
 /**
  * What a field shows once the file answered: `sent`, changed from `base`, is in `theirs`, and `mine` is what was typed on

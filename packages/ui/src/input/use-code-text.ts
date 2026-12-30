@@ -1,7 +1,7 @@
 // The text of a code editor's textarea, which someone else, or an agent, may change while its person types.
 import { useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { heardBehind, typedBehind, type Behind } from "../text/lay";
+import { heardWaiting, typedWaiting, type Waiting } from "../text/lay";
 import { lineHunks } from "../text/line-hunks";
 
 /** Where `offset` in `before` is in `after`: at the same place in its line, however many lines came or went above. */
@@ -23,8 +23,8 @@ export function useCodeText(saved: string, readOnly: boolean, onType: (text: str
   const area = useRef<HTMLTextAreaElement>(null);
   // While words are composed (Korean, Japanese, an accent), someone else's change waits: in Chromium a new value can end the composition, and leave its half-made syllable.
   const composes = useRef(false);
-  /** What the field waits with then. `over`, `theirs`: the field and the file as that change came: what is typed since goes in the file's. */
-  const behind = useRef<Behind & { over: string; theirs: string }>(undefined);
+  /** What the field waits with then. */
+  const behind = useRef<Waiting>(undefined);
   const ended = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [, redraw] = useState(0);
   const text = composes.current && !readOnly && area.current ? area.current.value : file;
@@ -35,7 +35,7 @@ export function useCodeText(saved: string, readOnly: boolean, onType: (text: str
   const caret = area.current && !composes.current && text !== typed.current ? [area.current.selectionStart, area.current.selectionEnd] : undefined;
   useLayoutEffect(() => {
     if (composes.current && !readOnly) {
-      if (file !== typed.current) behind.current = file === text ? undefined : { ...heardBehind(behind.current ?? { box: text, text: typed.current, move: (i) => i }, file), over: text, theirs: file };
+      if (file !== typed.current) behind.current = file === text ? undefined : heardWaiting(behind.current, text, typed.current, file);
     } else {
       composes.current = false;
       behind.current = undefined;
@@ -44,8 +44,7 @@ export function useCodeText(saved: string, readOnly: boolean, onType: (text: str
     typed.current = file;
   }, [file, readOnly]);
   function type(field: string) {
-    const was = behind.current;
-    if (was) behind.current = { ...was, ...typedBehind(was, field, was.over, field, was.theirs) };
+    if (behind.current) behind.current = typedWaiting(behind.current, field);
     typed.current = behind.current?.text ?? field;
     onType(typed.current);
   }

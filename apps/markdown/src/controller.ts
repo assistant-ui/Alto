@@ -2,9 +2,9 @@
 // cross-tab sync, import placement, and host/link lifecycle for Markdown.
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { copyText } from "alto-ui";
-import { changedLines, heardBehind, layDocument, typedBehind, type Behind } from "alto-ui/lay";
+import { heardWaiting, typedWaiting, type Waiting } from "alto-ui/lay";
 import { onPageAway, onSaveKey, settled } from "alto-ui/on-page-away";
-import { kept, rebase } from "alto-ui/rebase";
+import { kept } from "alto-ui/rebase";
 import { currentFile } from "../../shared/open-file";
 import { titleOf } from "../shared/title";
 import { createHostDoc, HELD } from "./host-doc";
@@ -62,9 +62,7 @@ let boxed = "";
 /** While an input method composes in the text box, and until its last input is heard (setComposing): a fresh one would end the composition. */
 let composing = false;
 let composed: ReturnType<typeof setTimeout> | undefined;
-/** Each composition input uses the same two texts. Reusing the merged result would keep every intermediate syllable. */
-type Pair = { over: string; theirs: string; box: string; head: number; tail: number };
-let behind: (Pair & Behind) | undefined;
+let behind: Waiting | undefined;
 /** What the page shows. A new object on every change, which redraws it. */
 let view = { text, editing, started, message, failed, box, worker: undefined as LiveWorker | undefined, linked: false, refusal, retrying };
 const redraws = new Set<() => void>();
@@ -115,26 +113,6 @@ function showInEditor(el: HTMLTextAreaElement, fresh = false) {
   if (!range) say("Someone else changed the text you had selected. Select it again.", 6000);
 }
 
-const composedPart = (b: Pair) => b.box.slice(b.head, b.box.length - b.tail);
-const laid = (b: Pair) => layDocument(b.over, composedPart(b), b.theirs);
-
-/** What the text box waits with (behind) once someone else made `base` into `theirs`. */
-function waiting(base: string, theirs: string, box: string): Pair {
-  if (!behind) return { over: base, theirs, box, head: 0, tail: 0 };
-  // Theirs may have a step of the syllable by now, saved from here: it is taken out again, or the next one would come beside it.
-  const without = rebase(base, behind.theirs, theirs);
-  if (!without.lost) {
-    const same = { ...behind, theirs: without.text };
-    if (laid(same) === text) return same;
-  }
-  // They changed or moved that step too. Where its line can be found still, the typing goes on in it there.
-  const part = composedPart(behind);
-  const [start, end] = changedLines(behind.over, part);
-  const line = part.slice(start, end);
-  if (line.trim() && !behind.theirs.includes(line) && text.includes(line)) return { over: line, theirs: text, box, head: behind.head + start, tail: behind.tail + part.length - end };
-  return { over: box, theirs: text, box, head: 0, tail: 0 };
-}
-
 /** `next` is the document's text now: what was typed here over `base`, laid over `theirs`. */
 function applyText(next: string, base = text, theirs = next) {
   const box = behind?.box ?? text;
@@ -142,9 +120,8 @@ function applyText(next: string, base = text, theirs = next) {
   text = next;
   if (editing && editor) {
     if (composing) {
-      const pair = waiting(base, theirs, box);
-      text = laid(pair);
-      behind = { ...pair, ...heardBehind({ box, text: was, move: behind?.move ?? ((i) => i) }, text) };
+      behind = heardWaiting(behind, box, was, next, base, theirs);
+      text = behind.text;
     } else showInEditor(editor, true);
   }
   nameFile();
@@ -247,7 +224,7 @@ function hearLast() {
 
 export function typed(value: string) {
   boxed = value;
-  if (behind) behind = { ...behind, ...typedBehind({ ...behind, text }, value, behind.over, composedPart({ ...behind, box: value }), behind.theirs, behind.head) };
+  if (behind) behind = typedWaiting({ ...behind, text }, value);
   text = behind?.text ?? value;
   // Only here: neither in a file on a host nor in the cloud on a link of its own, or not yet.
   if (!host.worker && !linked.reached()) {
