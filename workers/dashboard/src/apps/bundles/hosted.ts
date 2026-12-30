@@ -11,6 +11,7 @@ import { parseDid, type Trust } from "../../../../../packages/app-bundle/src/swb
 import { checkUpdateUrl, type UpdateEntry } from "../../../../../packages/app-bundle/src/swbn/updates";
 import type { KeptPart } from "../../../../../packages/app-bundle/src/swbn/range";
 import { OPENING_MS, hostSilent, readBundleAt, type BundleAt } from "../../../../../packages/shell/src/read-hosted";
+import { quotedName } from "../../../../../packages/protocol/src/shown-name";
 
 /**
  * Whether an app's sandbox can read a bundle at `url` itself: https on a public host (or a dev server's), and not in
@@ -38,7 +39,7 @@ export async function readHosted(url: string, didHint?: string, { trust, until }
   }).catch((error: unknown) => {
     throw signal.aborted && !trust ? hostSilent(error) : error;
   });
-  if (!parseDid(read.did)) throw new Error(`"${read.did}" is not a supported DID (did:key, did:web or did:plc).`);
+  if (!parseDid(read.did)) throw new Error(`${quotedName(read.did, 200)} is not a supported DID (did:key, did:web or did:plc).`);
   await verifyRangeHead(read.head, read.manifest, { fetcher });
   return read;
 }

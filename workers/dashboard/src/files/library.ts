@@ -53,7 +53,7 @@ import { declares } from "../../../../packages/app-bundle/src/swbn/manifest";
 import { PERMISSIONS } from "./permissions-key";
 import { PERMISSIONS as RULES } from "../../../../packages/app-bundle/src/swbn/permissions";
 import { say, sayWhile } from "../shell/panels/say";
-import { fileName } from "../../../../packages/protocol/src/shown-name";
+import { fileName, quotedName } from "../../../../packages/protocol/src/shown-name";
 import { mine } from "../apps/records/brought";
 import { channelOptions, currentChannel, feedUrl, followedAddress, takesUpdates, updateMode, updateStatus } from "../apps/updates/feed";
 import { checkForUpdate, setChannel, setUpdateMode } from "../apps/updates/check";
@@ -912,7 +912,7 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
         if (!name || /[/\\]/.test(name)) throw new CloudError("bad-name", 'Give it a name, without "/" or "\\".');
         const shown = fileName(name) ?? name;
         const taken = all.some((x) => x.host === DEVICE && x.key !== f.key && nameKey(x.title) === nameKey(shown));
-        if (taken) throw new CloudError("name-taken", `There's already "${shown}" on this device.`);
+        if (taken) throw new CloudError("name-taken", `There's already ${quotedName(shown, 120)} on this device.`);
         await updateLiveFile(f.liveFile.id, { title: name, named: true });
         return { title: name } satisfies Did<"rename">;
       }

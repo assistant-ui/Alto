@@ -6,12 +6,13 @@ import { filesAt, readSources } from "./commit-files.mjs";
 const files = filesAt(process.argv[2] ?? "HEAD", ["workers/dashboard/src"], 8 << 20);
 /** An opening mark, and then a value: “{name}, “${name}. */
 const BY_HAND = /[“”„«]\s*\$?\{/;
-/** A value between straight marks, where something is drawn or asked: "${name}". No attribute's or selector's, which has = before it. */
-const STRAIGHT = /(?<!=)"(?:\$\{[^}"]+\}|\{[^}"`]+\})"/;
+/** A value between straight marks, "${name}", or in what is drawn "{name}". No attribute's or selector's, which has = before it. */
+const STRAIGHT = /(?<!=)"\$\{[^}"]+\}"/;
+const DRAWN = /(?<!=)"\{[^}"`]+\}"/;
 
 for (const [file, text] of readSources(files, [...files.keys()].filter((f) => /\.tsx?$/.test(f)), 256 << 20)) {
   text.split("\n").forEach((line, i) => {
-    if (/^\s*(?:\/\/|\/?\*)/.test(line) || !(BY_HAND.test(line) || (file.endsWith(".tsx") && STRAIGHT.test(line)))) return;
+    if (/^\s*(?:\/\/|\/?\*)/.test(line) || !(BY_HAND.test(line) || STRAIGHT.test(line) || (file.endsWith(".tsx") && DRAWN.test(line)))) return;
     console.error(`${file}:${i + 1}: ${line.trim().slice(0, 160)}`);
     process.exitCode = 1;
   });

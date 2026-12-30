@@ -18,6 +18,7 @@ import { liveFileForLiveWorker } from "./opening/open-file";
 import { beginsInPage } from "./drafts/guest-files";
 import { nameKey } from "../../../../packages/protocol/src/file-names";
 import { newOnce } from "./move-to-host";
+import { quotedName } from "../../../../packages/protocol/src/shown-name";
 
 /**
  * Whether the app has nowhere to keep a file without an account: its files are LiveWorkers, and it moves none in that
@@ -122,7 +123,7 @@ export async function makeFile(app: InstalledApp, { host, folder, name }: NewFil
   const who = personHere();
   if (host === DEVICE) {
     const same = (g: LiveFile) => !g.actor && !g.actors && nameKey(liveFileTitle(g, app)) === nameKey(name);
-    if (exact && name && (await liveFilesOf(app.id)).some(same)) throw new CloudError("name-taken", `There's already "${name}" here.`);
+    if (exact && name && (await liveFilesOf(app.id)).some(same)) throw new CloudError("name-taken", `There's already ${quotedName(name, 120)} here.`);
     const id = await newFile(app);
     if (name && id !== startId(app.id)) await updateLiveFile(id, { title: name, ...(exact && { named: true }) });
     return found(id);

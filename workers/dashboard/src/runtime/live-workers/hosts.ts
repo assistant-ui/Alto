@@ -153,7 +153,7 @@ let defaultHost = CLOUD;
 
 /** Adds a host; returns its removal. */
 export function registerLiveWorkerHost(host: LiveWorkerHost): () => void {
-  if (!parseLiveWorkerId(`${host.id}-A-a`) || host.id === CLOUD) throw new Error(`"${host.id}" can't name a host.`);
+  if (!parseLiveWorkerId(`${host.id}-A-a`) || host.id === CLOUD) throw new Error(`${host.id} can't name a host.`);
   hosts.set(host.id, host);
   return () => {
     if (hosts.get(host.id) === host) hosts.delete(host.id);
