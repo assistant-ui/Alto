@@ -470,8 +470,9 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
         onOpenChange={setClearing}
         title="Clear the board?"
         action="Clear"
-        onAction={() => {
-          run({ remove: items.map((i) => i.id) });
+        about={items}
+        onAction={(there) => {
+          run({ remove: there.map((i) => i.id) });
           setSel([]);
         }}
       >

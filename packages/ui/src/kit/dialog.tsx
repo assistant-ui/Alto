@@ -1,6 +1,6 @@
 import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from "@ui-sdk/react/alert-dialog";
 import { Dialog as DialogRoot, DialogBackdrop, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/react/dialog";
-import type { CSSProperties, ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ScrollFade } from "./scroll-fade";
 import { IconButton } from "./icon-button";
 
@@ -29,8 +29,19 @@ export function Dialog({ open, onOpenChange, title, about, foot, width = 400, re
   );
 }
 
-/** The question before something is gone, or, `harmless`, before something else worth a word. `action` names what is done, as its button says it; it closes once that is. */
-export function Confirm({ open, onOpenChange, title, action, harmless, refocus, onAction, children }: { open: boolean; onOpenChange: (open: boolean) => void; title: string; action: string; harmless?: boolean; refocus?: () => HTMLElement | null; onAction: () => unknown; children: ReactNode }) {
+/**
+ * The question before something is gone, or, `harmless`, before something else worth a word. `action` names what is done, as
+ * its button says it; it closes once that is, with its last words on it. `about`: what it asks about. `onAction` gets that as
+ * it was when the question opened: what somebody adds meanwhile isn't in it.
+ */
+export function Confirm<T>({ open, onOpenChange, refocus, about, ...words }: { open: boolean; onOpenChange: (open: boolean) => void; title: string; action: string; harmless?: boolean; refocus?: () => HTMLElement | null; children: ReactNode } & ({ about: T; onAction: (about: T) => unknown } | { about?: undefined; onAction: () => unknown })) {
+  const [asked, setAsked] = useState({ open, about });
+  if (open !== asked.open) setAsked({ open, about: open ? about : asked.about });
+  const last = useRef(words);
+  useLayoutEffect(() => {
+    if (open) last.current = words;
+  });
+  const { title, action, harmless, onAction, children } = open ? words : last.current;
   return (
     <AlertDialog open={open} onOpenChange={(next) => onOpenChange(next)}>
       <AlertDialogBackdrop className="confirm-scrim" />
@@ -39,7 +50,7 @@ export function Confirm({ open, onOpenChange, title, action, harmless, refocus, 
         <AlertDialogDescription>{children}</AlertDialogDescription>
         <div>
           <AlertDialogClose className="outline-btn">Cancel</AlertDialogClose>
-          <AlertDialogClose className={harmless ? "solid-btn" : "solid-btn is-danger"} action={async () => void (await onAction())}>
+          <AlertDialogClose className={harmless ? "solid-btn" : "solid-btn is-danger"} action={async () => void (await onAction(asked.about as T))}>
             {action}
           </AlertDialogClose>
         </div>
