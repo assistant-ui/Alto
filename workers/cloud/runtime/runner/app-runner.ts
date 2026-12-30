@@ -127,7 +127,7 @@ class AccessChanged extends Error {}
 /** Where the supervisor keeps the file's sign-ins (#signIns), by name. */
 const SIGN_IN = "sign-in:";
 /** The supervisor's rows a restore keeps as they are (platformRewind): whose the file is, who may open it and how, what they connected to it, which of an admin's changes were made to that, and what agent sessions told it that waits. */
-const KEPT_ROWS = ["meta", "grants", "grant-via", "join-cap", "ever", "unindexed", "link-secret", "links", "invites", "open-web", "hook", "connections", "agreed", "old-people", "profiles", "acl-rev", "ids", "hand-over", "hand-reserved", "handed", "hand-last", "hand-declined", "hand-links", "hand-none", "hand-left", "session-events", "turn-ended-queue", "session-ended-queue", "admin-made", "private"];
+const KEPT_ROWS = ["meta", "facet-secrets", "grants", "grant-via", "join-cap", "ever", "unindexed", "link-secret", "links", "invites", "open-web", "hook", "connections", "agreed", "old-people", "profiles", "acl-rev", "ids", "hand-over", "hand-reserved", "handed", "hand-last", "hand-declined", "hand-links", "hand-none", "hand-left", "session-events", "turn-ended-queue", "session-ended-queue", "admin-made", "private"];
 
 /** What an admin of Alto asks a file (platformAdminLook). */
 type AdminAsks = { app: string; className: string; person: string; role: AdminRole | null };
@@ -1996,6 +1996,7 @@ export class AppRunner extends DurableObject<Env> {
   #stopFacet() {
     this.#endFacet("deleted");
     this.#facetBuild = undefined;
+    this.#secretsRev = undefined;
   }
 
   /** Ends the running facet, and the streams it answered (#cutStreams). */
@@ -2378,17 +2379,26 @@ export class AppRunner extends DurableObject<Env> {
     return { hash: running.bundleHash, at: Date.now(), read };
   }
 
-  /** Ends the running facet when it is near its subrequest cap or its secrets were set again: the next call starts one. */
-  async #restartDue() {
-    if (!this.#attached) return;
+  /**
+   * Ends the running facet when it is near its subrequest cap or its secrets were set again: the next call starts one.
+   * A facet this object hasn't attached may still be running, started under the instance before this one (#facetBuild):
+   * its secrets are compared all the same, with the ones `early` already asked for when there are any.
+   */
+  async #restartDue(early?: EarlySecrets) {
+    const attached = this.#attached;
+    if (!attached && (this.#facetBuild === undefined || this.#loadOpen || this.#attaching)) return;
+    const ended = this.#ended;
+    // Still the facet looked at: not ended, not starting again, and attached if it was.
+    const same = () => this.#ended === ended && !this.#loadOpen && (!attached || this.#attached);
+    const started = this.#secretsRev;
     if (this.#budget.restartDue(this.#busy)) {
       // Near or over its subrequest cap: a new facet, which ends the streams the old one was charging.
       log("facet-restarted", { app: this.#meta()!.app, calls: this.#budget.calls });
       this.#endFacet(FACET_RESTARTED);
-    } else if (this.#secretsRev !== undefined && Date.now() - this.#secretsChecked > SECRETS_RECHECK_MS) {
+    } else if (started !== undefined && Date.now() - this.#secretsChecked > SECRETS_RECHECK_MS) {
       const now = (this.#secretsChecked = Date.now());
       const store = this.#store(this.#meta()!.app);
-      if (this.#secretsRev < 0) {
+      if (started < 0) {
         // Secrets that didn't open are read again here, the facet left running: only once they open does a new facet
         // start with them. Their revision is compared every minute, and secrets set again (the fix for ones that
         // can't open) are tried at once; the same ones again only after a wait that doubles each time, up to an hour.
@@ -2396,7 +2406,7 @@ export class AppRunner extends DurableObject<Env> {
         const moved = rev !== undefined && rev !== this.#secretsTriedRev;
         if (moved || now >= this.#secretsRetryAt) {
           const opened = await store.secrets().then(() => true, () => false);
-          if (opened && this.#attached && this.#secretsRev < 0) {
+          if (opened && same() && this.#secretsRev === started) {
             log("facet-restarted", { app: this.#meta()!.app, why: "secrets" });
             this.#endFacet(FACET_RESTARTED);
           } else if (!opened) {
@@ -2407,8 +2417,8 @@ export class AppRunner extends DurableObject<Env> {
         }
       } else {
         // The publisher set new secrets (`alto secrets`): a new facet, with them, within a minute.
-        const rev = await store.secretsRev().catch(() => this.#secretsRev);
-        if (rev !== this.#secretsRev && this.#attached) {
+        const rev: number = await (early?.read ? early.read.then((secrets) => secrets.rev) : store.secretsRev()).catch(() => started);
+        if (rev !== started && same() && this.#secretsRev === started) {
           log("facet-restarted", { app: this.#meta()!.app, why: "secrets" });
           this.#endFacet(FACET_RESTARTED);
         }
@@ -2448,7 +2458,7 @@ export class AppRunner extends DurableObject<Env> {
     const build = `${configVersion(config(""))}:${running.bundleHash}`;
     if (this.#facetBuild && this.#facetBuild !== build) {
       this.#endFacet(FACET_UPGRADED);
-    } else await this.#restartDue();
+    } else await this.#restartDue(early);
     // Again after the waits above: the file may have gone to Trash meanwhile, or the copier may have started.
     this.#mayRun();
     if (this.#copying) return this.#facet();
@@ -2534,8 +2544,22 @@ export class AppRunner extends DurableObject<Env> {
   /** No line of the app has run in the facet that starts, or was to: nothing it may have done is counted (#guestDue). */
   #codeMissing = () => this.#loadOpen || (!!this.#load && loadPendingOrFailed(this.#load.name, this.#load.id));
 
-  /** The secrets' revision the facet started with (-1: they didn't open), and when it was last compared with the store's. */
-  #secretsRev?: number;
+  /**
+   * The secrets' revision the facet started with (-1: they didn't open), kept in storage too ("facet-secrets"), as its
+   * build is (#facetBuild): a facet can outlive this instance of its supervisor, and is still ended for newer secrets.
+   * #secretsChecked: when it was last compared with the store's, by this instance.
+   */
+  #secretsRevMemo?: number | null;
+  get #secretsRev(): number | undefined {
+    if (this.#secretsRevMemo === undefined) this.#secretsRevMemo = this.#kv.get<number>("facet-secrets") ?? null;
+    return this.#secretsRevMemo ?? undefined;
+  }
+  set #secretsRev(rev: number | undefined) {
+    if (rev === this.#secretsRev) return;
+    this.#secretsRevMemo = rev ?? null;
+    if (rev === undefined) this.#kv.delete("facet-secrets");
+    else this.#kv.put("facet-secrets", rev);
+  }
   /** The app's configuration as that facet got it, in its env. */
   #facetConfig?: Record<string, string>;
   #secretsChecked = 0;
