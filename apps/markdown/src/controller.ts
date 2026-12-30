@@ -2,6 +2,7 @@
 // cross-tab sync, import placement, and host/link lifecycle for Markdown.
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { copyText } from "alto-ui";
+import { lay } from "alto-ui/lay";
 import { onPageAway, onSaveKey } from "alto-ui/on-page-away";
 import { kept } from "alto-ui/rebase";
 import { currentFile } from "../../shared/open-file";
@@ -58,6 +59,8 @@ let box = 0;
 let carry: { range: [number, number]; scroll: number; focused: boolean } | undefined;
 /** While an input method composes in the text box: a fresh one would end the composition. */
 let composing = false;
+/** The text box's text while someone else's waits for that composition to end: `text` has theirs, and what is typed is laid over it. */
+let behind: string | undefined;
 /** What the page shows. A new object on every change, which redraws it. */
 let view = { text, editing, started, message, failed, box, worker: undefined as LiveWorker | undefined, linked: false, refusal, retrying };
 const redraws = new Set<() => void>();
@@ -87,12 +90,13 @@ function nameFile() {
  * next redraw makes it), without the old one's undo steps.
  */
 function showInEditor(el: HTMLTextAreaElement, fresh = false) {
+  behind = undefined;
   const was = el.value;
   if (was === text) return;
   const { selectionStart, selectionEnd } = el;
   const range = kept(was, text, selectionStart, selectionEnd);
   const focused = document.activeElement === el;
-  if (fresh && !composing) {
+  if (fresh) {
     box++;
     // The selected text changed under it: typing goes nowhere until the person picks again.
     carry = { range: range ?? [selectionStart, selectionStart], scroll: el.scrollTop, focused: focused && !!range };
@@ -107,7 +111,12 @@ function showInEditor(el: HTMLTextAreaElement, fresh = false) {
 function applyText(next: string) {
   text = next;
   nameFile();
-  if (editing && editor) showInEditor(editor, true);
+  if (editing && editor) {
+    // Any change to the text box would end the composition, and leave its half-made syllable in the text.
+    // One that waits already waits for the timer after it too (setComposing): the text box may have more than was heard of.
+    if (composing || behind !== undefined) behind ??= editor.value;
+    else showInEditor(editor, true);
+  }
   redraw();
 }
 
@@ -199,7 +208,8 @@ async function write(): Promise<boolean> {
 }
 
 export function typed(value: string) {
-  text = value;
+  text = behind === undefined ? value : lay(behind, value, text).text;
+  if (behind !== undefined) behind = value;
   // Only here: neither in a file on a host nor in the cloud on a link of its own, or not yet.
   if (!host.worker && !linked.reached()) {
     saveTimer ??= setTimeout(() => void flush(), DEVICE_SAVE_MS);
@@ -355,11 +365,22 @@ export function setMoveAgain(fn: (() => void) | undefined) {
 }
 export function setComposing(on: boolean) {
   composing = on;
+  if (on) return;
+  // In a moment: the input event for the last of it may come only after this, and the next syllable may begin with the same key.
+  setTimeout(() => {
+    if (composing || behind === undefined || !editor) return;
+    if (editor.value !== behind) typed(editor.value);
+    showInEditor(editor, true);
+    redraw();
+  });
 }
 
 // The same function every time, so React calls it only as the element comes and goes.
 export const editorRef = (el: HTMLTextAreaElement | null) => {
   editor = el;
+  // One that goes while it composes tells of no end.
+  composing = false;
+  behind = undefined;
   if (!el) return;
   const was = carry;
   carry = undefined;
