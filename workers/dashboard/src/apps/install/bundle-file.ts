@@ -45,8 +45,9 @@ export async function downloadApp(id: string): Promise<void> {
   } catch (e) {
     return say(`Could not save ${name}: ${e instanceof Error ? e.message : String(e)}`, true);
   }
-  // Saved by now: a key that can't be looked up is no failed download.
-  if (hint) say((await canSaveKey(hint).catch(() => false)) ? "To update this app from another computer, save its release key, in its menu." : "Updates for this app can only come from this browser.");
+  // Saved by now: a key that can't be looked up is no failed download, and nothing is said of it.
+  const savable = hint ? await canSaveKey(hint).catch(() => undefined) : undefined;
+  if (savable !== undefined) say(savable ? "To update this app from another computer, save its release key, in its menu." : "Updates for this app can only come from this browser.");
 }
 
 /**

@@ -12,6 +12,7 @@ import { askSure } from "../../files/trash/delete-question";
 import { eraseOwn, openFrames } from "../../runtime/sandbox/erase";
 import { sayWhile } from "../../shell/panels/say";
 import { SHELL_LOCK } from "../../shell/pwa";
+import { textHeld } from "../../shell/tabs/work";
 import { noteSigningOut, notedHere } from "./signing-out";
 
 /**
@@ -39,8 +40,8 @@ export async function forgetInApps(before: number, only?: readonly string[], use
   return [...new Set(missed)];
 }
 
-/** Whether the work in the apps open in this window is saved. */
-export const workHere = (): Promise<Work> => workIn([...openFrames().values()].flatMap((its) => [...its]));
+/** Whether the work in the apps open in this window is saved, and what is typed in Alto's own pages (holdText). */
+export const workHere = async (): Promise<Work> => workOf([await workIn([...openFrames().values()].flatMap((its) => [...its])), textHeld() ? "unsaved" : "saved"]);
 
 /** How long the other windows have to answer: as long as their apps may take, and a moment to load the part that asks them. */
 const OTHERS_MS = WORK_MS + 1_000;
