@@ -93,13 +93,15 @@ let worker: LiveWorker | undefined;
 
 function Gateway() {
   const [keys, setKeys] = useState<SavedKey[]>();
-  const [usage, setUsage] = useState<Usage[]>([]);
+  /** None until the counts are first read. */
+  const [counted, setCounted] = useState<Usage[]>();
+  const usage = counted ?? [];
   const [problem, setProblem] = useState<string>();
   const load = useCallback(async () => {
     try {
       const [k, u] = await Promise.all([worker!.call<SavedKey[]>("keys"), worker!.call<Usage[]>("usage")]);
       setKeys(k);
-      setUsage(u);
+      setCounted(u);
       setProblem(undefined);
     } catch (e) {
       setProblem(errorText(e));
@@ -137,7 +139,7 @@ function Gateway() {
       <h2 className="pt-6 pb-2 text-title">Calls, last 30 days</h2>
       {usage.length > 0 && <p className="pb-2 text-meta text-muted-foreground">Each day starts at midnight UTC, {clock(Date.parse(today))} here.</p>}
       {usage.length === 0 ? (
-        <p className="py-2 text-muted-foreground">No app has called through AI Gateway yet.</p>
+        counted && <p className="py-2 text-muted-foreground">No app has called through AI Gateway yet.</p>
       ) : (
         usage.map((u) => (
           <div key={`${u.day} ${u.app}`} className="flex items-baseline gap-2 border-b py-2 text-meta">
