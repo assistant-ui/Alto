@@ -356,7 +356,9 @@ export interface LeftOut {
   dropped?: string[];
 }
 
-function packWalk(dir: string, built: boolean, left: LeftOut, rules: IgnoreRule[], above: IgnoreRule[] = [], output = false, root = dir): string[] {
+function packWalk(dir: string, built: boolean, left: LeftOut, rules: IgnoreRule[], above: IgnoreRule[] = [], root = dir): string[] {
+  // Only its tool knows that a folder is a build's output: git can't say, nor can a name such as dist.
+  const byTool = left.byHand === false;
   const top = dir === root;
   const said = (path: string) => relative(root, path).split(sep).join("/");
   let own = ignoreRules(dir, left);
@@ -373,10 +375,10 @@ function packWalk(dir: string, built: boolean, left: LeftOut, rules: IgnoreRule[
     const path = join(dir, e.name);
     const folder = e.isDirectory();
     // Secret names first, dot names among them (.env, .npmrc): then every other dot name (.aws/ and its credentials too).
-    // In a build's output a folder's name doesn't count: its tool put it there, and a route (/credentials) needs all
-    // its files. It is said (packNotes); the names of the files in it count as everywhere.
+    // In an output its own build packs or `alto` found (not a folder somebody named, dist neither) a folder's name
+    // doesn't count: the tool put it there, and a route (/credentials) needs all its files. It is said (packNotes); the names of the files in it count as everywhere.
     if ((folder || e.isFile()) && secretName(e.name, folder)) {
-      if (!(folder && output)) return left.named.push(said(path) + (folder ? "/" : "")), [];
+      if (!(folder && byTool)) return left.named.push(said(path) + (folder ? "/" : "")), [];
       (left.routes ??= []).push(said(path) + "/");
     }
     if (e.name.startsWith(".") || (e.name === "node_modules" && (top || !built))) return [];
@@ -392,7 +394,7 @@ function packWalk(dir: string, built: boolean, left: LeftOut, rules: IgnoreRule[
     }
     // In a build's output: what the rules above it would have left out goes in, and is counted.
     if (above.length && ignored(above, path, folder)) (left.output ??= []).push(said(path) + (folder ? "/" : ""));
-    return folder ? packWalk(path, built, left, rules, above, output, root) : e.isFile() ? [path] : [];
+    return folder ? packWalk(path, built, left, rules, above, root) : e.isFile() ? [path] : [];
   });
 }
 
@@ -522,7 +524,7 @@ export function packedFolder(root: string, built: boolean, keep: (file: string) 
   }
   root = real;
   const { rules, output } = rulesAbove(root, left, named);
-  const files = packWalk(root, built, left, output ? [] : rules, output ? rules : [], !!output)
+  const files = packWalk(root, built, left, output ? [] : rules, output ? rules : [])
     .filter(keep)
     .flatMap((file) => {
       const path = packPath(root, file);
@@ -549,6 +551,7 @@ export function packNotes({ files, left }: Packed): { lines: string[]; error?: s
   if (left.byHand && left.star) lines.push("This folder's own .gitignore ignores everything (*), as a build writes it to keep its output out of git: it doesn't count for the pack.");
   if (left.output?.length) lines.push(`Packed, though a .gitignore above this folder ignores ${left.output.length === 1 ? "it" : "them"}: ${some(left.output)}. This folder is a build's output, in which the rules above it don't count.`);
   if (left.named.length) lines.push(`Left out for ${left.named.length === 1 ? "its name, which says" : "their names, which say"} keys or secrets: ${some(left.named)}.`);
+  if (left.named.some((f) => f.endsWith("/"))) lines.push("A folder of such a name stays out of a folder you name yourself, a build's too. If the app needs it: build it with the Alto plugin, which packs its own output, or rename the folder.");
   if (left.holds.length) lines.push(`Left out for what ${left.holds.length === 1 ? "it holds" : "they hold"}, a private key: ${some(left.holds)}.`);
   if (left.ignored.length) lines.push(`Left out as git ignores ${left.ignored.length === 1 ? "it" : "them"}: ${some(left.ignored)}.`);
   for (const route of left.routes ?? []) {

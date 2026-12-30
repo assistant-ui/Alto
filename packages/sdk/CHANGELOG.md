@@ -46,8 +46,9 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   a service account's keys (`accessKeys.csv`, `rootkey.csv`, `serviceAccountKey.json`, `*-firebase-adminsdk-*.json`,
   `client_secret_*.json`), `kubeconfig`, `*.tfstate`, `*.tfvars`, and a copy of any of them (`.bak`, `.old`, `.orig`).
   A file that holds a private key stays out whatever its name: a net, not a promise. A folder called `secrets` or
-  `credentials` stays out whole from a folder you pack as it is; rename it if a page loads from it. In a build's
-  output its name doesn't count, and a line says that it went in. A file whose name may say a secret and
+  `credentials` stays out whole from every folder you name yourself, a `dist` too: rename it if the app needs it. In
+  an output that its own build packs (`alto()`, `withAlto`) or that `alto` finds, its name doesn't count, and a line
+  says that it went in. A file whose name may say a secret and
   that an app may ship on purpose goes in and is named: `token.json`, `auth.json`, `*.asc`, `*.gpg`, `*.sqlite`,
   `*.db`, `*.sql`, `*.ovpn`, `wp-config.php` and a few more.
 - What git ignores stays out of every folder they pack, with or without a `package.json`: by the folder's own
