@@ -173,10 +173,10 @@ function Harvest({ startProblem }: { startProblem?: string }) {
     }
   }
 
-  /** A button asks why first. Pressing the state it is in puts it back in New. */
+  /** A button asks why first, and keeps a reason typed under another one; Fixed asks for a link. Pressing the state it is in puts it back in New. */
   function choose(item: Item, state: State) {
     const to: State = item.state === state ? "new" : state;
-    setAsking((a) => (a?.id === item.id && a.to === to ? undefined : { id: item.id, to, note: "" }));
+    setAsking((a) => (a?.id === item.id && a.to === to ? undefined : { id: item.id, to, note: a?.id === item.id && a.to !== "fixed" && to !== "fixed" ? a.note : "" }));
   }
 
   const toggle = (id: string) =>
