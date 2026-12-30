@@ -38,8 +38,13 @@ export function useKeyboard(editor: Editor) {
     function onKeyDown(e: KeyboardEvent) {
       if (isTyping(e.target)) return;
       // Focused controls keep the keys they use (Space and Enter on buttons, arrows in a select).
-      if (CONTROL_KEYS.has(e.key) && (e.target as HTMLElement).closest?.("button, select, a, [role=radio], [role=menuitem]")) return;
+      const control = CONTROL_KEYS.has(e.key) && (e.target as HTMLElement).closest?.("button, select, a, [role=radio], [role=menuitem]");
       const mod = e.metaKey || e.ctrlKey;
+      if (control) {
+        // Held on a button that is not in a menu, Space also pans a drag on the canvas. Let go without one, it presses the button.
+        if (e.key === " " && !mod && control.matches("button:not([role=menuitem])")) editor.set({ spacePan: true });
+        return;
+      }
       const key = shortcutKey(e);
       const state = editor.getState();
       const handled = () => e.preventDefault();
