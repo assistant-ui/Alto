@@ -77,7 +77,7 @@ export function links(text: string): string[] {
     start.lastIndex = at.index + link.length;
     if (markdown) {
       // An escaped ampersand in \&amp; can't start a character reference.
-      link = link.replace(/\\(.)|[^\\]+/g, (part, escaped) => escaped ?? (destination ? named(part) : part));
+      link = link.replace(/\\(.)|[^\\]+/g, (part, escaped) => escaped ?? named(part));
     }
     // A URL in link text can end a sentence. In a destination the punctuation belongs to the URL.
     if (!destination && link !== source && !before.endsWith("<")) {

@@ -52,9 +52,9 @@ gives `https://a.test/a(v2)`, and `[g]: https://a.test/a\_b` gives `https://a.te
 It drops sentence punctuation after a URL in the link text. For example,
 `[see https://a.test/foo, more](https://b.test/bar.)` gives `https://a.test/foo` and `https://b.test/bar.`.
 In `[https://a.test/a\_b](https://a.test/a_b)`, both links give the same address.
-**Save links** removes the duplicate.
-In Markdown destinations, **Clean links** reads character references once before removing tracking keys.
-For example, `[Guide](https://a.test/?utm_source=mail&amp;b=2)` gives `https://a.test/?b=2`.
+**Clean links** reads character references once in Markdown link text and destinations before removing
+tracking keys. For example, `[https://a.test/?utm_source=m&amp;b=2](https://a.test/?utm_source=m&amp;b=2)`
+gives `https://a.test/?b=2` twice. **Save links** removes the duplicate.
 In plain text, `&amp;` stays as written and a backslash ends the link.
 A link ends at non-ASCII terminal punctuation, including the Arabic comma (`،`), semicolon (`؛`) and
 question mark (`؟`), the Urdu full stop (`۔`) and the Hindi danda (`।`).
