@@ -1,12 +1,16 @@
 // @alto-os/sdk/statewire: Statewire for Alto apps (statewire 0.38, an optional peer dependency).
 //
-// The backend's half, statewireFile: a file's Statewire host, for its page and its agents, as the baseline app serves
-// it (apps/baseline/backend/src/index.ts):
+// The backend's half, statewireFile: a file's Statewire host, for its page and its agents. In
+// apps/shared/statewire-app.ts, host builds the handler with statewireFile on the first request:
 //
-//   #host?: (request: Request) => Promise<Response>;
-//   #serve(request) { return (this.#host ??= statewireFile(() => NotesHost(this), this.env, this.ctx.storage.sql))(request); }
-//   onMcp(request) { return this.#serve(request); }    // agents: the file's address + /mcp
-//   fetch(request) { return this.#serve(request); }    // the page: /sw, Statewire's stream and frames; else 404
+//   #host?: Serve;
+//   fetch(request: Request): Promise<Response> {
+//     this.#host ??= host(this.#file, this.env, this.ctx.storage.sql);
+//     return this.#host(request);
+//   }
+//   onMcp(request: Request): Promise<Response> {
+//     return this.fetch(request);
+//   }
 //
 // One host instance is the file. The page attaches to its state at /sw (cloudTransport),
 // and agents reach its MCP server (statewire/mcp's useMcpServer, declared by the manifest's alto.mcp) at /mcp.
