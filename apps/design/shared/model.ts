@@ -31,12 +31,12 @@ const cssFunctions = new Set([
   "linear-gradient", "radial-gradient", "conic-gradient", "repeating-linear-gradient", "repeating-radial-gradient", "repeating-conic-gradient",
 ]);
 /** Whether every function in a value is one of those. A minus before a bracket is no name. */
-const onlyKnown = (value: string) => [...value.matchAll(/([\w-]+)\s*\(/g)].every(([, name]) => name === "-" || cssFunctions.has(name!.toLowerCase()));
+const onlyKnown = (value: string) => [...value.matchAll(/([\p{L}\w-]+)\s*\(/gu)].every(([, name]) => name === "-" || cssFunctions.has(name!.toLowerCase()));
 const known = "Use colors, gradients or sizing functions.";
 const variable = /var\(\s*--([\w.-]+)\s*\)/g;
 const css = z.union([
   z.number().min(-10000).max(10000),
-  z.string().min(1).max(200).regex(/^[\w #$%.,()+/'"-]+$/)
+  z.string().min(1).max(200).regex(/^[\p{L}\w #$%.,()+/'"-]+$/u)
     .refine((s) => !/\d{6}|\d[eE][+-]?\d/.test(s.replace(/#[a-f0-9]{3,8}/gi, "")))
     .refine((s) => onlyKnown(s.replace(variable, "0")), known),
 ]);
