@@ -6,7 +6,28 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 0.0.1 still had `appos()`, `withAppOS` (with `AppOSPluginOptions` and `AppOSNextOptions`) and the `appos:` messages,
 `x-appos-*` headers and `/__appos/` paths; 0.0.2 renamed them.
 
-## Unreleased
+## 0.0.14
+
+What changes:
+
+1. A pack may hold fewer files than yesterday. `alto-sdk pack`, `pack()` and `alto()` now leave out what git ignores in
+   every folder they pack, with or without a `package.json`: by the folder's own `.gitignore` files, by those above it
+   up to the repository's top, by `.git/info/exclude` and by your own ignore file. A build's output keeps all its
+   files: a folder that a rule above names (`dist`, `dist/*`), or that a build packs itself. More names that say keys
+   or secrets stay out whatever a `.gitignore` says, and so does a file that holds a private key. A folder called
+   `secrets` or `credentials` stays out whole from every folder you name yourself, a `dist` too; an output that
+   `alto()` or `withAlto` packs keeps it. The pack says what it left out, by name: read that once after
+   you update, and look at what a bundle you packed before holds.
+2. A pack can stop where it went through before: when a page's script or stylesheet tag loads a file that was left
+   out, when a rule leaves out `index.html`, and when a `.gitignore` has a line with a bracket git can't read. Each
+   names the file or the rule's line.
+3. `pack()` prints nothing about what it left out: it returns those sentences as `notes`. Print them where you call it.
+4. Closing a tab: an app that is still saving after about a second now counts as "not now", so the person is asked.
+5. In Alto, a page that goes away by itself (a link to the app's next page, `location.href`, `location.reload()`) now
+   lets the microphone go and stops its AI calls.
+6. `alto.experimental.hosts` is out of the types.
+
+Everything that changed:
 
 - In Alto, a page that goes away by itself (a link to the app's next page, `location.href`, `location.reload()`) lets the
   microphone go and stops its AI calls. Before, `alto.voice.transcribe` went on listening until the app restarted or its
