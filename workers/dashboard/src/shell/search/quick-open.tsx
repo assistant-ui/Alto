@@ -82,6 +82,8 @@ export function QuickOpen({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const search = useSearch(query, (to) => {
+    // Closed while it was looked up: the person stays where they are.
+    if (!dialog.current?.open) return;
     // Closed first: while it is open nothing else on the page can have the keys.
     dialog.current?.close();
     if ("customize" in to) openMore("customize");
