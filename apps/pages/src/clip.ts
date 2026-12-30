@@ -62,7 +62,7 @@ function fenceAt(lines: string[], i: number): { block: Loose; end: number } | un
     if (!open) return -1;
     const indent = columns(open[1]!);
     for (let j = from + 1; j < lines.length; j++) {
-      const close = /^(\s*)(`+)\s*$/.exec(lines[j]!);
+      const close = /^(\s*)(`+)[ \t]*$/.exec(lines[j]!);
       if (!close || close[2]!.length < open[2]!.length) continue;
       if (columns(close[1]!) < indent + 4) return j;
     }
