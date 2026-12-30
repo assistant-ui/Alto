@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated December 29, 2026
+Last updated December 30, 2026
 
 Alto is made by AgentbaseAI Inc., a Delaware company in San Francisco. This page says what Alto keeps about you, who else gets it, and what you can do about it. It covers alto-os.com, Alto for Mac, the Alto cloud and Alto's command line tools. Questions: [privacy@assistant-ui.com](mailto:privacy@assistant-ui.com).
 
@@ -122,7 +122,7 @@ We are in the United States, and so is our sign-in database. Files in Alto's clo
 - **Timings:** up to 90 days, and longer in our backups.
 - **Emails you send us:** as long as we need them. There is no fixed date.
 - **Your account and sign-in records:** as long as you have the account.
-- **After your account is deleted:** for 6 months its Alto ID, when it was deleted and what couldn't be, so that we can delete old data that comes back. If we couldn't delete something or end a connection, we keep all this past the 6 months, until that is settled. For good, a code made from your handle, so that nobody else can take it. For good, our record of sharing changes made by the people who run Alto, with the Alto IDs in it. If your sign-in account is deleted too, our log keeps its ID and the date for good.
+- **After your account is deleted:** for 6 months its Alto ID, when it was deleted, whether we closed it ourselves for breaking our terms, and what couldn't be, so that we can delete old data that comes back. If we couldn't delete something or end a connection, we keep all this past the 6 months, until that is settled. For good, a code made from your handle, so that nobody else can take it. For good, our record of sharing changes made by the people who run Alto, with the Alto IDs in it. If your sign-in account is deleted too, our log keeps its ID and the date for good.
 
 Deleted data can stay in Cloudflare's and Neon's recovery history for up to 30 days, and error reports, timings and emails in our backups for more than a year. Copies others made of a file you shared are theirs.
 
