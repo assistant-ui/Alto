@@ -175,25 +175,3 @@ page or its comments change, once a second at most.
 
 Run it with `pnpm app:stub pages`. Release: `pnpm app publish pages` has Mint
 sign the next build and uploads it to the App Store.
-
-## Where a paste goes
-
-Whatever is pasted or dropped becomes blocks first: a copy of whole blocks made in Pages, Markdown, a picture's line,
-rich text from elsewhere, words selected in a page and dragged or copied. One function then puts them into the page's
-blocks (`#putIn` in `src/editor.ts`), at the place the paste's own command names, and Lexical draws what the blocks
-say, as it does for an agent's edit. What the place selects is replaced. The block there is cut at the place into two
-of its kind, and an empty half is left out.
-
-| The place is in | One piece of words | Several lines of words | List rows | Other blocks (table, rule, picture, heading, code, …) |
-|---|---|---|---|---|
-| A line of text, a heading, a quote, a callout | into its words | the first goes on after the words before the place, the words after it go on after the last, the rest are lines between | between the halves, with their kind, levels and ticks | between the halves, each the block it was |
-| A list row, at the edge or set in | into its words | a row each, of its kind, at its level | rows from its level on, as deep as they were under each other, with their own kind and ticks | between the halves; lines of words among them stay lines; the rows after them are drawn as any list that follows a block |
-| Code, math | as plain text | as plain text | as their text | as their text |
-| A cell of a table or grid | the cell's own field takes it as text | the same | the same | the same |
-
-After a block that holds no caret (a table, a rule, a picture), the caret is at the start of the words that follow,
-or on a new empty line where none do. One line of plain text is typed in as it is, and an address alone is a link.
-Plain text dropped from another window is typed in line by line, not read as Markdown.
-
-Before a change is drawn, the page compares what is drawn, in its order, with the rows it reads (`#check`), and refuses
-a change where they differ. No paste or drop in the table comes to that.

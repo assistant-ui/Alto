@@ -40,7 +40,6 @@ import {
   $isParagraphNode,
   $isLineBreakNode,
   $isRangeSelection,
-  $isRootNode,
   $isTextNode,
   $setSelection,
   COMMAND_PRIORITY_HIGH,
@@ -54,15 +53,14 @@ import {
   PASTE_COMMAND,
   REDO_COMMAND,
   RootNode,
-  SELECTION_INSERT_CLIPBOARD_NODES_COMMAND,
   SKIP_DOM_SELECTION_TAG,
   SKIP_SCROLL_INTO_VIEW_TAG,
   UNDO_COMMAND,
-  type BaseSelection,
   type LexicalEditor,
   type LexicalNode,
   type NodeKey,
   type PointType,
+  type RangeSelection,
   type SerializedElementNode,
   type SerializedLexicalNode,
   type TextFormatType,
@@ -75,8 +73,6 @@ import { BIT, colorOf, dateOf, fromMarkdown, inAlto, isTag, length, linkAt, link
 /** A place in the page: how far into a block's text. */
 export type Pos = { id: string; at: number };
 type Sel = { anchor: Pos; focus: Pos };
-/** A place for what is pasted, in the blocks it is counted in: from `from` in block `i` to `to` in block `j` (#spot). */
-type Spot = { blocks: Block[]; i: number; j: number; from: number; to: number };
 /** A "/" or an "@" being typed after: where it is, and what was typed since. */
 export type Slash = { sign: "/" | "@"; id: string; from: number; query: string };
 /** Whether what was typed after it can still be a name in its menu: a person's or a page's has spaces in it. */
@@ -288,11 +284,11 @@ function $inline(runs: Run[]): LexicalNode[] {
   return out;
 }
 
-/** The words of a row, or of these nodes, as runs. A list set in under a row is rows of its own, and no words of this one. */
-function $runs(row: ElementNode | LexicalNode[]): Run[] {
+/** The words of a row as runs. A list set in under a row is rows of its own, and no words of this one. */
+function $runs(row: ElementNode): Run[] {
   const runs: Run[] = [];
-  const walk = (nodes: LexicalNode[], href?: string) => {
-    for (const child of nodes) {
+  const walk = (el: ElementNode, href?: string) => {
+    for (const child of el.getChildren()) {
       if ($isTextNode(child)) {
         let marks = 0;
         for (const [mark, format] of FORMATS) if (child.hasFormat(format)) marks |= BIT[mark];
@@ -301,11 +297,11 @@ function $runs(row: ElementNode | LexicalNode[]): Run[] {
         const bg = colorOf(/background-color:\s*var\(--bg-(\w+)\)/.exec(style)?.[1]);
         runs.push({ text: child.getTextContent(), marks, ...(href && { href }), ...(color && { color }), ...(bg && { bg }) });
       } else if ($isLineBreakNode(child)) runs.push({ text: "\n", marks: 0, ...(href && { href }) });
-      else if ($isLinkNode(child)) walk(child.getChildren(), linkOf(child.getURL()) ?? href);
-      else if ($isElementNode(child) && !$isListNode(child)) walk(child.getChildren(), href);
+      else if ($isLinkNode(child)) walk(child, linkOf(child.getURL()) ?? href);
+      else if ($isElementNode(child) && !$isListNode(child)) walk(child, href);
     }
   };
-  walk(Array.isArray(row) ? row : row.getChildren());
+  walk(row);
   return tidy(runs);
 }
 
@@ -323,42 +319,30 @@ function $leaves(row: ElementNode): LexicalNode[] {
 }
 const size = (leaf: LexicalNode) => ($isTextNode(leaf) ? leaf.getTextContentSize() : 1);
 
-// The one mapping of Lexical's nodes to blocks, for the page's rows ($rows) and for what a paste holds ($pasted):
-// $blockOf for a node that stands by itself, and listKind and $row for a list's rows.
-
-/** The kind a list's rows are. */
-const listKind = (list: ListNode): Kind => (list.getListType() === "number" ? "number" : list.getListType() === "check" ? "todo" : "bullet");
-/** A list's row as a block: its words (`runs`, where they are not all it holds), ticked or not, `depth` steps in. */
-const $row = (item: ListItemNode, kind: Kind, depth: number, runs = $runs(item)): Loose => loose(kind, runs, { checked: !!item.getChecked(), indent: depth });
-/** The block a node is that stands by itself. None for a list, which is its rows, and for what is no block. */
-function $blockOf(node: LexicalNode): Loose | undefined {
-  if ($isListNode(node)) return undefined;
-  if ($isHorizontalRuleNode(node)) return loose("divider", []);
-  if ($isTableNode(node)) return loose(node.getKind(), [{ text: node.getText(), marks: 0 }]);
-  if ($isCodeNode(node)) return loose(node.getLanguage() === MATH ? "math" : "code", [{ text: node.getTextContent(), marks: 0 }]);
-  if ($isHeadingNode(node)) return loose(node.getTag() === "h1" ? "h1" : node.getTag() === "h2" ? "h2" : "h3", $runs(node));
-  if ($isQuoteNode(node)) return loose("quote", $runs(node));
-  if ($isCalloutNode(node)) return loose("callout", $runs(node), node.getLook());
-  return $isElementNode(node) ? loose("text", $runs(node)) : undefined;
-}
-
 /** The page's rows, in order: each the node that is a block, and the block it holds. */
 function $rows(): { key: NodeKey; block: Loose }[] {
   const rows: { key: NodeKey; block: Loose }[] = [];
   const list = (node: ListNode, depth: number) => {
-    const kind = listKind(node);
+    const type = node.getListType();
+    const kind: Kind = type === "number" ? "number" : type === "check" ? "todo" : "bullet";
     for (const item of node.getChildren()) {
       if (!$isListItemNode(item)) continue;
       const inner = item.getChildren().filter($isListNode);
       // An item that holds only a list is how Lexical sets rows in: no row of its own.
-      if (!inner.length || item.getChildrenSize() > inner.length) rows.push({ key: item.getKey(), block: $row(item, kind, depth) });
+      if (!inner.length || item.getChildrenSize() > inner.length) rows.push({ key: item.getKey(), block: loose(kind, $runs(item), { checked: !!item.getChecked(), indent: depth }) });
       for (const under of inner) list(under, depth + 1);
     }
   };
   for (const node of $getRoot().getChildren()) {
-    const block = $blockOf(node);
+    const key = node.getKey();
     if ($isListNode(node)) list(node, 0);
-    else if (block) rows.push({ key: node.getKey(), block });
+    else if ($isHorizontalRuleNode(node)) rows.push({ key, block: loose("divider", []) });
+    else if ($isTableNode(node)) rows.push({ key, block: loose(node.getKind(), [{ text: node.getText(), marks: 0 }]) });
+    else if ($isCodeNode(node)) rows.push({ key, block: loose(node.getLanguage() === MATH ? "math" : "code", [{ text: node.getTextContent(), marks: 0 }]) });
+    else if ($isHeadingNode(node)) rows.push({ key, block: loose(node.getTag() === "h1" ? "h1" : node.getTag() === "h2" ? "h2" : "h3", $runs(node)) });
+    else if ($isQuoteNode(node)) rows.push({ key, block: loose("quote", $runs(node)) });
+    else if ($isCalloutNode(node)) rows.push({ key, block: loose("callout", $runs(node), node.getLook()) });
+    else if ($isElementNode(node)) rows.push({ key, block: loose("text", $runs(node)) });
   }
   return rows;
 }
@@ -397,6 +381,11 @@ function $nodes<B extends Loose>(blocks: B[], made: (node: LexicalNode, block: B
   return out;
 }
 
+/** The list row a node is in. */
+function $itemOf(node: LexicalNode): ListItemNode | undefined {
+  for (let n: LexicalNode | null = node; n; n = n.getParent()) if ($isListItemNode(n)) return n;
+  return undefined;
+}
 /** Whether a node stands as a block of its own: not words, a link or a break in a row. */
 const $stands = (node: LexicalNode) => ($isElementNode(node) || $isDecoratorNode(node)) && !node.isInline();
 /**
@@ -427,52 +416,79 @@ function $drawn(): NodeKey[] {
   return keys;
 }
 
-/**
- * What Lexical read from a paste or a drop (rich text from elsewhere, words selected in a page), as blocks, in their
- * order. The nodes are only read, and stay whole. Words that stand alone are a line. A list's rows keep their kind,
- * their level and their ticks; a line of words inside a row is a line of the row's words; and what stands as a block
- * inside a row (a rule, a heading) is a block after the row's words before it.
- */
-function $pasted(nodes: LexicalNode[]): Loose[] {
-  const out: Loose[] = [];
-  let words: LexicalNode[] = [];
-  const line = () => {
-    if (words.length) out.push(loose("text", $runs(words)));
-    words = [];
-  };
-  const stand = (node: LexicalNode, depth: number) => {
-    const block = $blockOf(node);
-    if ($isListNode(node)) list(node, depth);
-    else if (block) out.push(block);
-  };
-  const list = (node: ListNode, depth: number) => {
-    const kind = listKind(node);
-    for (const item of node.getChildren()) {
-      if (!$isListItemNode(item)) {
-        stand(item, depth);
-        continue;
-      }
-      // The row's own words so far. None yet: an item that holds only a list is how Lexical sets rows in.
-      let own: Run[] | undefined = item.isEmpty() ? [] : undefined;
-      const row = () => {
-        if (own) out.push($row(item, kind, depth, tidy(own)));
-        own = undefined;
-      };
-      for (const child of item.getChildren()) {
-        if ($isListNode(child)) row(), list(child, depth + 1);
-        else if ($isParagraphNode(child)) own = [...(own?.length ? [...own, { text: "\n", marks: 0 }] : []), ...$runs(child)];
-        else if ($stands(child)) row(), stand(child, depth);
-        else own = [...(own ?? []), ...$runs([child])];
-      }
-      row();
-    }
-  };
-  for (const node of nodes) {
-    if ($stands(node)) line(), stand(node, 0);
-    else words.push(node);
+/** A row and the lists it is in, taken away from the innermost out while they hold nothing. */
+function $prune(node: LexicalNode | null) {
+  while (node && ($isListItemNode(node) || $isListNode(node)) && node.isEmpty()) {
+    const parent: LexicalNode | null = node.getParent();
+    node.remove(true);
+    node = parent;
   }
-  line();
-  return out;
+}
+
+/**
+ * Puts what stands as a block inside a list beside it, where it is a row of the page: a rule or a heading inside a
+ * list row, as rich text from elsewhere can hold it (a line of words there is the row's own). The lists are cut there ($cutLists), what the row held after the
+ * block is a row of its own, and the rows after it follow.
+ */
+function $hoist() {
+  // As many times as a page has rows at most; each turn takes one block out.
+  for (let turns = 0; turns < 5_000; turns++) {
+    const find = (node: ListNode): LexicalNode | undefined => {
+      for (const item of node.getChildren()) {
+        if (!$isListItemNode(item)) return item;
+        for (const child of item.getChildren()) {
+          const found = $isListNode(child) ? find(child) : $stands(child) ? child : undefined;
+          if (found) return found;
+        }
+      }
+      return undefined;
+    };
+    let block: LexicalNode | undefined;
+    for (const node of $getRoot().getChildren()) if ($isListNode(node) && (block = find(node))) break;
+    if (!block) return;
+    const holder = block.getParentOrThrow();
+    const item = $isListItemNode(holder) ? holder : undefined;
+    if (item && $isParagraphNode(block)) {
+      // A line of words inside a row is the row's words, on a line of their own after what it has.
+      if (block.getPreviousSibling() && !block.isEmpty()) block.insertBefore($createLineBreakNode());
+      for (const child of block.getChildren()) block.insertBefore(child);
+      block.remove(true);
+      continue;
+    }
+    const after = block.getNextSiblings();
+    // What the row held after it, words or lists, is the row after it.
+    if (item && after.length) item.insertAfter($createListItemNode(item.getChecked()).append(...after));
+    const from = item ?? block;
+    const before = $cutLists((item ? item.getParentOrThrow() : holder) as ListNode, from.getNextSiblings());
+    before.insertAfter(block);
+    $prune(item ?? holder);
+    if (before.isAttached() && before.isEmpty()) before.remove();
+  }
+}
+
+/**
+ * Cuts the lists around a row that is set in, up to the page's own level: the rows from `moved` on, at every depth,
+ * go into lists of their own after the outermost one, each as deep, of the kind and as ticked as it was. Answers the
+ * outermost list, which the cut is after; it may be left empty.
+ */
+function $cutLists(list: ListNode, moved: LexicalNode[]): ListNode {
+  for (;;) {
+    const holder = list.getParent();
+    const rest = moved.length ? $createListNode(list.getListType()).append(...moved) : undefined;
+    if (!$isListItemNode(holder)) {
+      if (rest) list.insertAfter(rest);
+      return list;
+    }
+    // The item that holds a list is how Lexical sets rows in: the rest stays as deep in one of its own.
+    if (rest) holder.insertAfter($createListItemNode().append(rest));
+    const outer = holder.getParentOrThrow() as ListNode;
+    moved = holder.getNextSiblings();
+    if (list.isEmpty()) {
+      list.remove(true);
+      if (holder.isEmpty()) holder.remove(true);
+    }
+    list = outer;
+  }
 }
 
 /** Three dashes and a space make a rule, with the line to go on typing under it. */
@@ -644,8 +660,6 @@ export class Editor {
       editor.registerNodeTransform(RootNode, () => this.#check()),
       registerList(editor),
       editor.registerCommand(PASTE_COMMAND, (e) => this.#paste(e), COMMAND_PRIORITY_HIGH),
-      // What Lexical read from a paste or a drop, before it places it, with the place it would put it.
-      editor.registerCommand(SELECTION_INSERT_CLIPBOARD_NODES_COMMAND, ({ nodes, selection }) => this.#pasted(nodes, selection), COMMAND_PRIORITY_HIGH),
       // Undo asked for some other way than its keys (a menu, a shake): the page's own, as the keys'.
       editor.registerCommand(UNDO_COMMAND, () => (this.undo(), true), COMMAND_PRIORITY_HIGH),
       editor.registerCommand(REDO_COMMAND, () => (this.undo(true), true), COMMAND_PRIORITY_HIGH),
@@ -792,11 +806,12 @@ export class Editor {
    * Every change this person makes, whichever way it came in (typed, pasted plain or rich, dropped, from a menu), before
    * it is drawn: one the file wouldn't keep is undone here, and leaves nothing to draw, to send or for Undo. So is one
    * that draws something the rows don't read, or in another order ($drawn): what is on the page is what the file is
-   * given. A paste or a drop doesn't come to that: it is placed as blocks (#putIn).
+   * given. What only stands in the wrong place inside a list is put beside it first ($hoist).
    */
   #check() {
     this.#ready = undefined;
     if ($hasUpdateTag(REMOTE) || $hasUpdateTag(UNDOING)) return;
+    $hoist();
     const ready = this.#read();
     const drawn = $drawn();
     const read = $rows();
@@ -903,17 +918,17 @@ export class Editor {
 
   // The selection
 
-  /** The row a node is in. `ids`: the rows as they are in an update that isn't drawn yet (#spot). */
-  #row(node: LexicalNode, ids = this.#ids): LexicalNode | undefined {
-    for (let n: LexicalNode | null = node; n; n = n.getParent()) if (ids.has(n.getKey())) return n;
+  /** The row a node is in. */
+  #row(node: LexicalNode): LexicalNode | undefined {
+    for (let n: LexicalNode | null = node; n; n = n.getParent()) if (this.#ids.has(n.getKey())) return n;
     return undefined;
   }
 
   /** A point of Lexical's selection as a place in a block. */
-  #pos(point: PointType, ids = this.#ids): Pos | undefined {
+  #pos(point: PointType): Pos | undefined {
     const node = point.getNode();
-    const row = this.#row(node, ids);
-    const id = row && ids.get(row.getKey());
+    const row = this.#row(node);
+    const id = row && this.#ids.get(row.getKey());
     if (!row || !id) return undefined;
     if (!$isElementNode(row)) return { id, at: 0 };
     // An element's point is before one of its children, or after its last.
@@ -957,12 +972,6 @@ export class Editor {
   #select(sel: Sel): boolean {
     const range = $createRangeSelection();
     if (!this.#point(range.anchor, sel.anchor) || !this.#point(range.focus, sel.focus)) return false;
-    // A caret takes after the words it is put behind, as one put there by a press does: what is typed next goes on in their marks.
-    const behind = range.isCollapsed() ? range.anchor.getNode() : undefined;
-    if ($isTextNode(behind)) {
-      range.format = behind.getFormat();
-      range.style = behind.getStyle();
-    }
     $setSelection(range);
     return true;
   }
@@ -1468,8 +1477,8 @@ export class Editor {
     const id = this.#opts.id();
     const first: Run[] = text ? [{ text, marks: 0 }] : [];
     if (SOLIDS.includes(kind)) {
-      // A line of its own to go on typing under it, whatever follows: the caret is there after a rule or a sandbox. A table, a grid and an example take the keyboard themselves (main.tsx).
-      const { line } = this.#onward();
+      // A line to go on typing under it: the caret is there after a rule or a sandbox. A table, a grid and an example take the keyboard themselves (main.tsx).
+      const line = made(this.#opts.id(), "text", []);
       blocks.splice(i, 1, ...(length(rest) ? [withRuns(b, rest)] : []), made(id, kind, first), line);
       this.#rebuild(blocks, kind === "table" || kind === "grid" || kind === "example" ? undefined : caret(line.id, 0));
       return id;
@@ -1507,17 +1516,10 @@ export class Editor {
     const i = after ? this.#index(after) : -1;
     const at = i < 0 ? this.blocks.length - 1 : i;
     const empty = this.blocks[at]!.kind === "text" && !this.blocks[at]!.text;
-    const on = this.#onward(this.blocks[at + 1]);
+    const next = this.blocks[at + 1];
+    const line = next && !SOLIDS.includes(next.kind) ? undefined : made(this.#opts.id(), "text", []);
     const put = texts.map((text) => made(this.#opts.id(), kind, [{ text, marks: 0 }]));
-    this.#rebuild([...this.blocks.slice(0, empty ? at : at + 1), ...put, ...(on.fresh ? [on.line] : []), ...this.blocks.slice(at + 1)], caret(on.line.id, 0));
-  }
-
-  /**
-   * The line to go on typing on after a block that holds no caret (a rule, a table, a picture): the block that follows
-   * it (`next`), where that holds one, else a new empty line (`fresh`), which goes right after the block.
-   */
-  #onward(next?: Block): { line: Block; fresh: boolean } {
-    return next && !SOLIDS.includes(next.kind) ? { line: next, fresh: false } : { line: made(this.#opts.id(), "text", []), fresh: true };
+    this.#rebuild([...this.blocks.slice(0, empty ? at : at + 1), ...put, ...(line ? [line] : []), ...this.blocks.slice(at + 1)], caret((line ?? next)!.id, 0));
   }
 
   // What the browser tells
@@ -1573,106 +1575,81 @@ export class Editor {
   }
 
   /**
-   * Where a paste or a drop goes: the place its command's own selection is, never one remembered, in the page's
-   * blocks as the tree has them at that moment (a drag within the page has taken its words out by then, and nothing
-   * has read that yet). `from` and `to` count in the words of blocks `i` and `j`; a block that holds no words (a rule,
-   * a table) is 1 long, so the place is before it or after it. Asked before what is pasted is read: undefined is a
-   * place in no row, and the paste is Lexical's, whole.
+   * Pasted blocks, at the caret. With the caret in a list row that is set in, Lexical would put a block that is no list
+   * row inside the item that holds the inner list, where it is no row of the page. There the lists are cut at the caret
+   * up to the page's own level ($cutLists), the blocks go in between, and the rows after the caret follow them. A row
+   * the caret is in the middle of is two rows after it, one on each side. Lines of words and list rows alone become
+   * rows of that list there, in their order; one line of words alone goes into the row's words.
    */
-  #spot(s: BaseSelection | null): Spot | undefined {
-    if (!$isRangeSelection(s)) return undefined;
-    const { blocks, ids } = this.#read();
-    const place = (point: PointType): Pos | undefined => {
-      const node = point.getNode();
-      if (!$isRootNode(node)) return this.#pos(point, ids);
-      // At the page's own level: before the block that is there, or after the last one.
-      const child = node.getChildAtIndex(point.offset);
-      const last = blocks.at(-1);
-      if (!child) return last && { id: last.id, at: SOLIDS.includes(last.kind) ? 1 : len(last) };
-      for (const [key, id] of ids) if (key === child.getKey() || child.isParentOf($getNodeByKey(key)!)) return { id, at: 0 };
-      return undefined;
-    };
-    const [from, to] = (s.isBackward() ? [s.focus, s.anchor] : [s.anchor, s.focus]).map(place);
-    const [i, j] = [from, to].map((pos) => blocks.findIndex((b) => b.id === pos?.id));
-    if (!from || !to || i! < 0 || j! < i!) return undefined;
-    return { blocks, i: i!, j: j!, from: from.at, to: i === j ? Math.max(from.at, to.at) : to.at };
+  #insertBlocks(s: RangeSelection, nodes: LexicalNode[]) {
+    if (!s.isCollapsed()) s.removeText();
+    const item = $itemOf(s.anchor.getNode());
+    // Words alone go into the row's words, and rows into a row at the page's edge, as Lexical places them.
+    if (!item || !$isListItemNode(item.getParent()?.getParent()) || (nodes.length === 1 && $isParagraphNode(nodes[0]))) return s.insertNodes(nodes);
+    const length = $leaves(item).reduce((all, leaf) => all + size(leaf), 0);
+    const at = this.#pos(s.anchor)?.at ?? length;
+    if (at > 0 && at < length) {
+      // Lexical's own split of a row: its words after the caret are the row after it, ticked as it was.
+      s.insertParagraph();
+      const second = $itemOf(s.anchor.getNode());
+      if (second && item.getChecked() !== undefined) second.setChecked(item.getChecked());
+    }
+    // At a row's start the row itself comes after what is pasted; an empty row is where it goes.
+    const first = !at || !length;
+    const list = item.getParentOrThrow() as ListNode;
+    let last: LexicalNode;
+    if (nodes.every((node) => $isParagraphNode(node) || $isListNode(node))) {
+      // Lines of words are rows of this list, at this level, in their order. List rows keep their kind and their ticks:
+      // those of another kind are a list of their own at this level, between the rows before the caret and after it.
+      const type = list.getListType();
+      // The rows after the caret wait apart, and follow what is pasted.
+      const after = $createListNode(type).append(...(first && length ? [item, ...item.getNextSiblings()] : item.getNextSiblings()));
+      if (!length) item.remove(true);
+      let into = list;
+      last = item;
+      const put = (kind: typeof type, rows: LexicalNode[]) => {
+        if (!rows.length) return;
+        if (into.getListType() !== kind) {
+          const next = $createListNode(kind);
+          into.insertAfter(next);
+          into = next;
+        }
+        into.append(...rows);
+        last = rows.at(-1)!;
+      };
+      for (const node of nodes) {
+        if ($isListNode(node)) put(node.getListType(), node.getChildren());
+        else put(type, [$createListItemNode(type === "check" ? false : undefined).append(...(node as ElementNode).getChildren())]);
+      }
+      const end = last;
+      put(type, after.getChildren());
+      last = end;
+      if (list.isEmpty()) list.remove(true);
+    } else {
+      const moved = first && length ? [item, ...item.getNextSiblings()] : item.getNextSiblings();
+      if (!length) item.remove(true);
+      const before = $cutLists(list, moved);
+      last = before;
+      for (const node of nodes) {
+        last.insertAfter(node);
+        last = node;
+      }
+      if (before.isEmpty()) before.remove();
+    }
+    if ($isElementNode(last)) last.selectEnd();
+    else last.selectNext(0, 0);
   }
 
-  /**
-   * What is pasted, as blocks, put into the page's blocks at a place: the one way in for a copy made in Pages,
-   * Markdown, rich text and a drop (README.md has the table). What the place selects goes. One piece of words goes
-   * into the words there. Anything else cuts the block there in two at the place, each half of its kind, and stands
-   * between the halves. In a list row, lines of words are rows of its kind at its level where only words and rows are
-   * pasted, and list rows keep their kind and their ticks, as deep as they were counted from that row. In any other
-   * block, a first line of words goes on after the words before the place, and the words after the place go on after
-   * a last line of words, as lines pasted into a line do everywhere. After a block that holds no caret, the caret is
-   * on the line to go on typing on (#onward). Lexical then draws what the blocks say (#rebuild): nothing is placed by
-   * its rules. It places whatever it is given, at any place #spot answers but one in code.
-   */
-  #putIn(pasted: Loose[], { blocks, i, j, from, to }: Spot) {
-    const [b, end] = [blocks[i]!, blocks[j]!];
-    // What stays around the place. A block with no words stays whole on the side it is on; code after the place keeps its rest.
-    const before = [...blocks.slice(0, i), ...(!worded(b) && from ? [b] : [])];
-    const kept = worded(end) ? [] : CODES.includes(end.kind) ? (i < j && to < len(end) ? [withRuns(end, slice(runsOf(end), to))] : []) : to ? [] : [end];
-    const after = [...kept, ...blocks.slice(j + 1)];
-    // The block whose words the place is in, and its words before and after the place.
-    const host = worded(b) ? b : worded(end) ? end : undefined;
-    let head = worded(b) ? slice(runsOf(b), 0, from) : [];
-    let tail = worded(end) ? slice(runsOf(end), to) : [];
-    const lines = pasted.map((p) => (p.kind === "text" ? runsOf(p) : undefined));
-    if (host && lines.length < 2 && lines.every(Boolean)) {
-      // One piece of words, into the words.
-      const words = lines[0] ?? [];
-      return this.#rebuild([...before, withRuns(host, [...head, ...words, ...tail]), ...after], caret(host.id, length(head) + length(words)));
-    }
-    const row = !!host && LISTS.includes(host.kind);
-    const rows = row && pasted.every((p) => p.kind === "text" || LISTS.includes(p.kind));
-    const least = Math.min(...pasted.filter((p) => LISTS.includes(p.kind)).map((p) => p.indent ?? 0));
-    let put = pasted.map((p): Block => {
-      const id = this.#opts.id();
-      if (rows && p.kind === "text") return made(id, host!.kind, runsOf(p), { indent: host!.indent });
-      if (rows) return made(id, p.kind, runsOf(p), { checked: p.checked, indent: (host!.indent ?? 0) + (p.indent ?? 0) - least });
-      return { ...p, id };
-    });
-    let sel: Sel | undefined;
-    if (host && !row) {
-      // Lines of words at either end go on in the words around the place.
-      if (lines[0] && length(head)) {
-        head = [...head, ...lines[0]];
-        put = put.slice(1);
-      }
-      const last = lines.length > 1 ? lines.at(-1) : undefined;
-      if (last && length(tail) && put.length) {
-        put[put.length - 1] = withRuns(put.at(-1)!, [...last, ...tail]);
-        sel = caret(put.at(-1)!.id, length(last));
-        tail = [];
-      }
-    }
-    // The words before the place stay the block they were; with none, the words after it do.
-    const first = host && length(head) ? [withRuns(host, head)] : [];
-    const rest = host && length(tail) ? [made(first.length ? this.#opts.id() : host.id, host.kind, tail, host)] : [];
-    const last = put.at(-1) ?? first[0];
-    const on = last && !SOLIDS.includes(last.kind) ? undefined : this.#onward(rest[0] ?? after[0]);
-    sel ??= on ? caret(on.line.id, 0) : caret(last!.id, len(last!));
-    this.#rebuild([...before, ...first, ...put, ...(on?.fresh ? [on.line] : []), ...rest, ...after], sel);
-  }
-
-  /** An address pasted alone is a link. A copy of whole blocks, several lines of plain text or one quoted line (read as Markdown) are placed as blocks. Rich text is Lexical's to read, and comes back as nodes (#pasted). */
+  /** An address pasted alone is a link. Several lines of plain text or one quoted line are read as Markdown. The rest is Lexical's. */
   #paste(e: ClipboardEvent | InputEvent | KeyboardEvent): boolean {
     const data = e instanceof ClipboardEvent ? e.clipboardData : null;
     const s = $getSelection();
-    const spot = data && this.#spot(s);
-    if (!data || !spot || !$isRangeSelection(s)) return false;
-    // Code takes a paste as its plain text, as the clipboard has it: marks, links and blocks are none of code's.
-    if (CODES.includes(spot.blocks[spot.i]!.kind)) {
-      if (data.types.every((type) => type === "text/plain")) return false;
-      e.preventDefault();
-      s.insertRawText(data.getData("text/plain"));
-      return true;
-    }
+    if (!data || !$isRangeSelection(s)) return false;
     const raw = lineBreaks(data.getData("text/plain"));
     const text = withoutBom(raw);
     const href = /^https?:\/\/\S+$/.test(text.trim()) ? linkOf(text.trim()) : undefined;
+    const row = this.#row(s.anchor.getNode());
+    if ($isCodeNode(row)) return false;
     if (href) {
       e.preventDefault();
       if (s.isCollapsed()) s.insertNodes([$createLinkNode(href).append($createTextNode(text.trim()))]);
@@ -1682,12 +1659,19 @@ export class Editor {
     const blocks = copied(data);
     if (blocks?.length) {
       e.preventDefault();
-      this.#putIn(blocks, spot);
+      this.#insertBlocks(s, $nodes(blocks));
       return true;
     }
     // A picture copied from a page is a line of Markdown, whatever comes with it.
     if (!MEDIA_LINE.test(text)) {
-      if (data.types.some((type) => type !== "text/plain")) return false;
+      if (data.types.some((type) => type !== "text/plain")) {
+        // In a row that is set in, several lines of rich text go in as their words, a row each: Lexical would place them out of order.
+        const lines = text.split(/\n+/).filter((line) => line.trim());
+        if (lines.length < 2 || !$isListItemNode($itemOf(s.anchor.getNode())?.getParent()?.getParent())) return false;
+        e.preventDefault();
+        this.#insertBlocks(s, $nodes(lines.map((line) => loose("text", [{ text: line.trim(), marks: 0 }]))));
+        return true;
+      }
       if (!isMarkdownPaste(text)) {
         // Lexical would keep the byte order mark and start a new paragraph after a comparison's final line break.
         const line = text.replace(/\n$/, "");
@@ -1708,20 +1692,7 @@ export class Editor {
     }
     if (!pasted.length) return false;
     e.preventDefault();
-    this.#putIn(pasted, spot);
-    return true;
-  }
-
-  /**
-   * What Lexical read from a paste or a drop, before it places it, and the place it names for it: placed as blocks,
-   * by the one way in. Whether it is placed is settled before the nodes are read: at a place in no row they are
-   * Lexical's to insert, untouched. Code takes their words alone, a line for each block.
-   */
-  #pasted(nodes: LexicalNode[], selection: BaseSelection): boolean {
-    const spot = this.#spot(selection);
-    if (!spot) return false;
-    if (CODES.includes(spot.blocks[spot.i]!.kind)) selection.insertRawText($pasted(nodes).map((b) => plain(runsOf(b))).join("\n"));
-    else this.#putIn($pasted(nodes), spot);
+    this.#insertBlocks(s, $nodes(pasted));
     return true;
   }
 
