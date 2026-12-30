@@ -200,15 +200,16 @@ function Inbox({ state, send, outbox, canEdit, connection }: { state: State; sen
   }
 
   /** Sends what stands in `t`'s box. Once sent, the box empties, unless something new was typed in it meanwhile. */
-  async function submit(t: Thread) {
+  async function submit(t: Thread): Promise<boolean> {
     const sent = boxes[t.id]?.text ?? "";
-    if (!sent.trim() || boxes[t.id]?.sending) return;
+    if (!sent.trim() || boxes[t.id]?.sending) return false;
     setBoxes((all) => ({ ...all, [t.id]: { text: sent, sending: true } }));
     const ok = await say(t, sent);
     setBoxes((all) => {
       const now = all[t.id];
       return now ? { ...all, [t.id]: { text: ok && now.text === sent ? "" : now.text } } : all;
     });
+    return ok;
   }
 
   /**
@@ -351,7 +352,7 @@ function Inbox({ state, send, outbox, canEdit, connection }: { state: State; sen
             </div>
           </div>
         ) : (
-          thread && <ThreadView key={thread.id} thread={thread} messages={state.messages.filter((m) => m.thread === thread.id)} box={boxes[thread.id] ?? EMPTY} onType={(text) => (setPicked(thread.id), setBoxes((all) => ({ ...all, [thread.id]: { ...all[thread.id], text } })))} ending={state.ending ?? []} canEdit={canEdit} focus={fresh} pick={pick} state={thread.session ? sessions.get(thread.session.id)?.state : undefined} ended={!thread.session && thread.endedSession ? sessionWords(thread.endedSession) : undefined} onSend={() => void submit(thread)} onUnarchive={() => void run(send.unarchive(thread.id))} />
+          thread && <ThreadView key={thread.id} thread={thread} messages={state.messages.filter((m) => m.thread === thread.id)} box={boxes[thread.id] ?? EMPTY} onType={(text) => (setPicked(thread.id), setBoxes((all) => ({ ...all, [thread.id]: { ...all[thread.id], text } })))} ending={state.ending ?? []} canEdit={canEdit} focus={fresh} pick={pick} state={thread.session ? sessions.get(thread.session.id)?.state : undefined} ended={!thread.session && thread.endedSession ? sessionWords(thread.endedSession) : undefined} onSend={() => submit(thread)} onUnarchive={() => void run(send.unarchive(thread.id))} />
         )}
       </Panels>
       <Confirm open={!!deleting} onOpenChange={(open) => !open && setDeleting(undefined)} title="Delete this thread?" action="Delete" onAction={() => void remove(deleting!)}>
