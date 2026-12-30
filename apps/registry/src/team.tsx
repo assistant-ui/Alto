@@ -2,6 +2,7 @@
 import { Add01Icon, Copy01Icon, Note01Icon, PencilEdit02Icon, PlayIcon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { alto, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
+import { EarlierChats, useAltoReady } from "alto-ui/alto-eyes";
 import { copyText } from "alto-ui/clipboard";
 import { errorText } from "alto-ui/error-text";
 import { findByName } from "alto-ui/find";
@@ -21,6 +22,7 @@ import { ADD, Command } from "./command";
 import { Editor } from "./editor";
 import { Full, openFull, useFull } from "./full";
 import { Kit, KitFull } from "./kit";
+import { offerComponents, type Mode } from "./offer";
 import { Svg } from "./svg";
 import { View } from "./view";
 
@@ -53,13 +55,13 @@ function Body({ component: { title, files }, code, running, dark, onRun, fill }:
 }
 
 /** The one of them that is open over the whole page. */
-function TeamFull({ components, running, dark, onRun, onCopy }: { components: Component[]; running: boolean; dark: boolean; onRun: () => void; onCopy: (name: string) => Promise<boolean> }) {
+function TeamFull({ components, runs, dark, onRun, onCopy }: { components: Component[]; runs: (id: string) => boolean; dark: boolean; onRun: (id: string) => void; onCopy: (name: string) => Promise<boolean> }) {
   const { id, ...full } = useFull();
   const component = components.find((c) => c.id === id);
   if (!component) return null;
   return (
     <Full key={component.id} id={component.id} name={component.title} about={component.about} {...full} foot={<Command start={`${ADD}…`} end={`/${component.name}.json`} onCopy={() => onCopy(component.name)} />}>
-      {(view) => <Body component={component} code={view === "code"} running={running} dark={dark} onRun={onRun} fill />}
+      {(view) => <Body component={component} code={view === "code"} running={runs(component.id)} dark={dark} onRun={() => onRun(component.id)} fill />}
     </Full>
   );
 }
@@ -121,6 +123,13 @@ export function Team({ worker }: { worker: LiveWorker }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   /** One press runs them all: it says the person trusts who writes here. */
   const [running, setRunning] = useState(false);
+  /** But not what an assistant wrote since: each of those waits for a press on it. */
+  const [held, setHeld] = useState<ReadonlySet<string>>(new Set());
+  const runs = (id: string) => running && !held.has(id);
+  const run = (id: string) => {
+    setRunning(true);
+    setHeld((all) => new Set([...all].filter((one) => one !== id)));
+  };
   /** The component being written: one of the file's, or a new one. */
   const [editing, setEditing] = useState<{ component?: Component; icon?: boolean }>();
   const say = (toast: Omit<Toast, "id">) => {
@@ -159,7 +168,12 @@ export function Team({ worker }: { worker: LiveWorker }) {
   // The assistant works on the file as it is now, and in the editor while that is open.
   const assistant = assistantOf(worker.id);
   const [added, setAdded] = useState<string>();
-  assistant.desk = { ...assistant.desk, components: state?.components ?? [], commands: canEdit ? commands : undefined, onAdded: setAdded };
+  assistant.desk = { ...assistant.desk, components: state?.components ?? [], commands: canEdit ? commands : undefined, onAdded: setAdded, onWrite: (id) => setHeld((all) => new Set([...all, id])) };
+  // Alto's works on the same.
+  const mode: Mode = editing ? "write" : canEdit ? "add" : "read";
+  const known = !!state;
+  const altos = useAltoReady();
+  useEffect(() => (known ? offerComponents(() => assistant.desk, mode, altos) : undefined), [known, mode, altos, assistant]);
   // What it added comes into view: it stands last, and the page may be anywhere.
   const here = !editing && !!added && !!state?.components.some((c) => c.id === added);
   useEffect(() => {
@@ -224,7 +238,7 @@ export function Team({ worker }: { worker: LiveWorker }) {
               {others.length > 0 && (
                 <div className="grid">
                   {others.map((c) => (
-                    <Cell key={c.id} component={c} running={running} dark={dark} onRun={() => setRunning(true)} onEdit={edit(c)} onCopy={() => copy(c.name)} />
+                    <Cell key={c.id} component={c} running={runs(c.id)} dark={dark} onRun={() => run(c.id)} onEdit={edit(c)} onCopy={() => copy(c.name)} />
                   ))}
                 </div>
               )}
@@ -235,6 +249,7 @@ export function Team({ worker }: { worker: LiveWorker }) {
       </main>
       {state && <Ask assistant={assistant} mode={canEdit ? "add" : "read"} components={state.components} />}
       <AppBar file={worker.id} query={query} onQuery={setQuery} viewOnly={!!state && !canEdit} onShare={share}>
+        {altos && <EarlierChats assistant={assistant} app="Registry" />}
         {state && canEdit && (
           <button type="button" className="pill is-words is-add" onClick={() => setEditing({ icon: onlyIcons })}>
             <Icon name={Add01Icon} />
@@ -242,7 +257,7 @@ export function Team({ worker }: { worker: LiveWorker }) {
           </button>
         )}
       </AppBar>
-      <TeamFull components={all} running={running} dark={dark} onRun={() => setRunning(true)} onCopy={copy} />
+      <TeamFull components={all} runs={runs} dark={dark} onRun={run} onCopy={copy} />
       {state && <KitFull />}
       <Toasts connection={connection} canEdit={canEdit} toasts={toasts} onClose={(id) => setToasts((now) => now.filter((t) => t.id !== id))} />
     </>

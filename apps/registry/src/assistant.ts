@@ -17,6 +17,8 @@ export type Desk = {
   /** The file's components, and what changes them for who can. */
   components: Component[];
   commands?: ReturnType<typeof useStatewire<State | undefined, Commands>>["commands"];
+  /** Hears of a component right before it is added or changed: it doesn't run until the person presses for it. */
+  onWrite?: (id: string) => void;
   /** Hears of a component it added. */
   onAdded?: (id: string) => void;
   /** The component the person is writing. `name`: the one it changes; none for a new one. */
@@ -67,7 +69,7 @@ const WRITES = `
 
 /** The tokens a component of any kind is likely to need. */
 const LOOK = ["--ground", "--surface", "--ink", "--ink-2", "--ink-3", "--line", "--hover", "--press", "--track", "--solid", "--on-solid", "--tint", "--on-tint", "--blue", "--danger", "--danger-soft", "--shadow-card", "--shadow-menu", "--ease"];
-const codeGuide = () => `
+export const codeGuide = () => `
 How to write a component:
 - TypeScript, in a .tsx file called what the component is, which exports it by name, with props that have sensible defaults. The file starts with "use client"; so that a Next.js page can import it. Its styles go in a .css file beside it, which it imports. Split it further only where that helps.
 - It can import react, react-dom, @ui-sdk/react/<part> (menus, dialogs, tabs and the like), @hugeicons/react (HugeiconsIcon, whose icon prop takes an icon), @hugeicons/core-free-icons, @paper-design/shaders-react (the moving color of Alto's Orb), and diagrammatic with diagrammatic/interactive (Alto's charts). Another package installs, but then it can't be shown here. No Tailwind.
@@ -80,8 +82,8 @@ How to write a component:
 - Alto's values, one or for light and dark. They aren't defined in a project: write the values, not the names.
 ${JSON.stringify(tokensOf(LOOK))}`;
 
-const listed = ({ name, title, about }: Component) => JSON.stringify({ name, title, ...(about && { about }) });
-const byPath = (files: readonly SandboxFile[]) => Object.fromEntries(files.map(({ path, text }) => [path, text]));
+export const listed = ({ name, title, about }: Component) => ({ name, title, ...(about && { about }) });
+export const byPath = (files: readonly SandboxFile[]) => Object.fromEntries(files.map(({ path, text }) => [path, text]));
 
 /** The components the words name with an "@", the longest name first, so that "@Button group" isn't Button too. */
 function namedIn(words: string, components: readonly Component[]) {
@@ -107,7 +109,7 @@ async function inputOf({ components, open }: Desk, { words, files }: Turn, seen:
   // One that doesn't fit here it hasn't seen.
   for (const { of } of whole) if (of) seen.set(of.id, of.version);
   return [
-    components.length ? tagged("registry", components.map(listed).join("\n")) : "The team has added no components yet.",
+    components.length ? tagged("registry", components.map((c) => JSON.stringify(listed(c))).join("\n")) : "The team has added no components yet.",
     open && tagged("editor", JSON.stringify({ ...(open.name ? { name: open.name } : { new: true }), title: open.draft.title, about: open.draft.about, files: byPath(open.draft.files) })),
     ...whole.map(({ text }) => text),
     whole.length < named.length && "They named more components than fit here. read gives the others.",
@@ -147,7 +149,7 @@ const missing = (draft: Draft) => {
   return packages.length ? { note: `Run can't show it: ${packages.join(", ")} isn't here. It installs with its packages all the same.` } : {};
 };
 
-function toolsOf(desk: () => Desk, seen: Map<string, number>, did: (part: Part) => void): LanguageModelTool[] {
+export function toolsOf(desk: () => Desk, seen: Map<string, number>, did: (part: Part) => void): LanguageModelTool[] {
   const tool = tooling(did, "Read one of the parts it needs by its name instead.");
   /** What a tool does, with a line in the chat when it can't. */
   const attempt = async <T>(what: string, act: () => Promise<T>): Promise<T> => {
@@ -184,10 +186,11 @@ function toolsOf(desk: () => Desk, seen: Map<string, number>, did: (part: Part) 
     inputSchema: { type: "object", properties: { ...WORDS, files: { ...FILES, description: "Its files by path, each its whole text." } }, required: ["title", "about", "files"] },
     act: (change: Change) =>
       attempt("add the component", async () => {
-        const { commands, onAdded } = desk();
+        const { commands, onWrite, onAdded } = desk();
         if (!commands) throw new Error("Only the registry's owner and editors add components.");
         const draft = await changed({ title: "", about: "", files: [] }, change);
         const id = crypto.randomUUID();
+        onWrite?.(id);
         const { name, version } = await commands.add(id, draft);
         seen.set(id, version);
         onAdded?.(id);
@@ -200,13 +203,14 @@ function toolsOf(desk: () => Desk, seen: Map<string, number>, did: (part: Part) 
     inputSchema: { type: "object", properties: { name: { type: "string", description: "Its name as listed. It stays, whatever the title becomes." }, ...WORDS, files: FILES }, required: ["name"] },
     act: ({ name, ...change }: Change & { name: string }) =>
       attempt("change the component", async () => {
-        const { commands } = desk();
+        const { commands, onWrite } = desk();
         if (!commands) throw new Error("Only the registry's owner and editors change components.");
         const was = mine(name);
         const version = seen.get(was.id);
         if (version === undefined) throw new Error("Read the component first.");
         if (version !== was.version) throw new Error("Somebody else saved this component. Read it again, then save.");
         const draft = await changed(was, change);
+        onWrite?.(was.id);
         seen.set(was.id, (await commands.save(was.id, version, draft)).version);
         return { said: `Changed ${draft.title}`, answer: { saved: true, ...missing(draft) } };
       }),

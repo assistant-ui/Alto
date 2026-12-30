@@ -36,7 +36,8 @@ export function Unsaved({ why, text, name, next }: { why: string; text: () => st
   )
 }
 
-function download(text: string, name: string) {
+/** Has the browser save `text` as a file called `name`. */
+export function download(text: string, name: string) {
   const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }))
   const a = document.createElement("a")
   a.href = url

@@ -1,0 +1,13 @@
+/* Where Ask Alto's bubble is (ask-alto.css). */
+.alto-eyes {
+  position: absolute;
+  right: calc(var(--chat-aside, 0px) + 16px);
+  bottom: 16px;
+  z-index: 20;
+}
+/* Alto's header has them there. */
+@media (hover: none) {
+  .alto-eyes {
+    display: none;
+  }
+}

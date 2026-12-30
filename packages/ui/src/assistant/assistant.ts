@@ -71,7 +71,7 @@ const PICTURE = 45_000;
 export const isBusy = (turn: Turn): boolean => turn.state === "working";
 /** Nothing answers any more in a conversation that comes back. */
 const halted = (turn: Turn): Turn => (isBusy(turn) ? { ...turn, state: "stopped" } : turn);
-const wordsOf = (parts: readonly Part[]): string => parts.flatMap((p) => ("text" in p ? p.text.trim() : [])).join("\n\n");
+export const wordsOf = (parts: readonly Part[]): string => parts.flatMap((p) => ("text" in p ? p.text.trim() : [])).join("\n\n");
 const sizeOf = (files: readonly Given[] = []): number => files.reduce((n, f) => n + (f.type === "image" && f.data ? PICTURE : f.type === "text" ? f.data.length : 200), 0);
 /** The newest messages, as many as there is room to keep, without their pictures. */
 function newest(turns: Turn[]): Turn[] {
