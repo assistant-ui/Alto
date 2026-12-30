@@ -22,6 +22,11 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 - `alto-sdk pack` and `pack()` skip a byte order mark at the start of a `.gitignore`, as git does. Windows PowerShell 5
   and older Notepad write one when they save a file as UTF-8. Before, a rule on the file's first line was lost, and
   what it ignores was in the bundle, which everybody who opens the app can read.
+- `alto-sdk pack` and `pack()` read brackets in a `.gitignore` as git does: a named class such as `[[:digit:]]`, a `]`
+  first in a bracket (`z[]].txt`), and a range that runs backwards (`foo-[9-0].txt`), which stopped the pack with an
+  error. A run of more than two stars is read as `**`, and a rule matches whatever the case, as git has it on a Mac
+  and on Windows (`BUILD/` leaves out `build/`). Look at what a bundle packed before holds if your `.gitignore` has
+  such rules.
 
 ## 0.0.13
 

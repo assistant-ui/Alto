@@ -47,25 +47,85 @@ interface IgnoreRule {
   dirOnly: boolean;
 }
 
-/** A gitignore glob (no leading "/", no trailing "/") as a regex source: `*` and `?` stop at "/", `**` crosses it. */
-function globSource(glob: string): string {
+/** The named classes a bracket may hold ([[:digit:]]), as git has them, each as the inside of a regex class. */
+const NAMED_CLASS: Record<string, string> = {
+  alnum: "a-zA-Z0-9",
+  alpha: "a-zA-Z",
+  blank: " \\t",
+  cntrl: "\\x00-\\x1f\\x7f",
+  digit: "0-9",
+  graph: "\\x21-\\x7e",
+  lower: "a-z",
+  print: "\\x20-\\x7e",
+  punct: "!-\\/:-@\\[-`{-~",
+  space: " \\t\\n\\v\\f\\r",
+  upper: "A-Z",
+  xdigit: "0-9A-Fa-f",
+};
+
+/**
+ * The bracket that opens at `glob[at]`, read as git reads one: `!` or `^` first negates; a `]` right after that is a
+ * member, not the end; `\` takes the next character as it is; `a-z` is a range; `[:name:]` is a named class. A bracket never matches "/". Its regex source and where it ends; undefined when
+ * it never closes or names a class git doesn't know, which makes the whole pattern match nothing.
+ */
+function bracketSource(glob: string, at: number): { re: string; end: number } | undefined {
+  const member = (c: string) => c.replace(/[\\\]\[^-]/g, "\\$&");
+  let i = at + 1;
+  const negate = glob[i] === "!" || glob[i] === "^";
+  if (negate) i++;
+  let inside = "";
+  for (let first = true; ; first = false) {
+    let c = glob[i];
+    if (c === undefined) return undefined;
+    if (c === "]" && !first) break;
+    if (c === "[" && glob[i + 1] === ":") {
+      const close = glob.indexOf(":]", i + 2);
+      // Without its ":]" it is a "[" like any other member.
+      if (close >= 0) {
+        const named = NAMED_CLASS[glob.slice(i + 2, close)];
+        if (named === undefined) return undefined;
+        inside += named;
+        i = close + 2;
+        continue;
+      }
+    }
+    if (c === "\\" && (c = glob[++i]) === undefined) return undefined;
+    if (glob[i + 1] === "-" && glob[i + 2] !== undefined && glob[i + 2] !== "]") {
+      let to = glob[(i += 2)];
+      if (to === "\\" && (to = glob[++i]) === undefined) return undefined;
+      // A range that runs backwards holds its first character alone.
+      inside += c <= to ? `${member(c)}-${member(to)}` : member(c);
+    } else inside += member(c);
+    i++;
+  }
+  return { re: negate ? `[^/${inside}]` : inside ? `(?!/)[${inside}]` : "(?!)", end: i };
+}
+
+/**
+ * A gitignore glob (no leading "/", no trailing "/") as a regex source: `*` and `?` stop at "/", `**` crosses it, a
+ * bracket is bracketSource's. Undefined for a pattern that matches nothing in git (a bracket that isn't one).
+ */
+function globSource(glob: string): string | undefined {
   let re = "";
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i];
     if (c === "\\" && i + 1 < glob.length) re += glob[++i].replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
     else if (c === "*" && glob[i + 1] === "*") {
-      const slashAfter = glob[i + 2] === "/";
+      // Any run of stars longer than one is `**`.
+      let after = i + 2;
+      while (glob[after] === "*") after++;
       const slashBefore = i === 0 || glob[i - 1] === "/";
-      if (slashBefore && slashAfter) (re += "(?:.*/)?"), (i += 2);
-      else if (slashBefore && i + 2 === glob.length) (re += ".*"), (i += 1);
-      else (re += "[^/]*"), (i += 1);
+      if (slashBefore && glob[after] === "/") (re += "(?:.*/)?"), (i = after);
+      else if (slashBefore && after === glob.length) (re += ".*"), (i = after - 1);
+      else (re += "[^/]*"), (i = after - 1);
     } else if (c === "*") re += "[^/]*";
     else if (c === "?") re += "[^/]";
     else if (c === "[") {
-      const end = glob.indexOf("]", i + 2);
-      if (end < 0) re += "\\[";
-      else (re += "[" + glob.slice(i + 1, end).replace(/^!/, "^").replace(/\\/g, "\\\\") + "]"), (i = end);
-    } else re += c.replace(/[.+^${}()|\/]/g, "\\$&");
+      const bracket = bracketSource(glob, i);
+      if (!bracket) return undefined;
+      re += bracket.re;
+      i = bracket.end;
+    } else re += c.replace(/[.+^${}()|\/\]]/g, "\\$&");
   }
   return re;
 }
@@ -85,7 +145,11 @@ function ignoreRules(dir: string): IgnoreRule[] {
     const anchored = p.includes("/");
     p = p.replace(/^\//, "");
     if (!p) return [];
-    return [{ base: dir, re: new RegExp(`^${anchored ? "" : "(?:.*/)?"}${globSource(p)}$`), negate, dirOnly }];
+    const source = globSource(p);
+    if (source === undefined) return [];
+    // Whatever the case: git reads the rules so on a Mac and on Windows (core.ignorecase), and a pack can't know where
+    // the folder was written. Where they differ it leaves out the more.
+    return [{ base: dir, re: new RegExp(`^${anchored ? "" : "(?:.*/)?"}${source}$`, "i"), negate, dirOnly }];
   });
 }
 
