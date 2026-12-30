@@ -1,6 +1,7 @@
 // Per-file edits in IDE: debounced writes, exponential retry on lost answers, line-by-line conflict merging,
 // and handoff when a file is removed or unmade while the person typed in it.
 import { errorText } from "alto-ui/error-text";
+import { hunksOf } from "alto-ui/line-hunks";
 import { mergeLines } from "alto-ui/merge-lines";
 import { useRef, useState } from "react";
 import { StatewireSendError } from "statewire";
@@ -12,6 +13,25 @@ export const refusal = (e: unknown) => (e instanceof StatewireSendError ? (e.fai
 
 /** What is typed in a file: over `base`, its text at `version`. `clash`: someone else changed the same lines since. `refused`: why the project didn't take it, in its words, until it does. */
 export type Edit = { text: string; base: string; version: string; clash?: boolean; refused?: string };
+
+const lines = (text: string) => text.split(/(?<=\n)/);
+/**
+ * `typed` in a file that was `base`, with the file's line ends: a textarea makes each \r\n a \n. In a file with both, lines
+ * that weren't changed keep theirs, and those changed together all end as the first of them did.
+ */
+function withEnds(base: string, typed: string) {
+  if (!base.includes("\r\n")) return typed;
+  if (!/(?<!\r)\n/.test(base)) return typed.replaceAll("\n", "\r\n");
+  const [was, now] = [lines(base), lines(typed)];
+  let at = 0;
+  let out: string[] = [];
+  for (const { from, to, fromB, toB } of hunksOf(was.map((line) => line.replace("\r\n", "\n")), now)) {
+    const crlf = was.slice(0, Math.max(to > from ? from + 1 : from, 1)).findLast((line) => line.endsWith("\n"))?.endsWith("\r\n");
+    out = out.concat(was.slice(at, from), now.slice(fromB, toB).map((line) => (crlf ? line.replace("\n", "\r\n") : line)));
+    at = to;
+  }
+  return out.concat(was.slice(at)).join("");
+}
 
 export interface Writes {
   write: (id: string, text: string, version: string) => Promise<{ version: string }>;
@@ -128,7 +148,8 @@ export function useEdits(project: Writes) {
     return {
       type(file: File, text: string) {
         const { id } = file;
-        put(id, { ...(typed[id] ?? { base: file.text, version: file.version }), text });
+        const over = typed[id] ?? { base: file.text, version: file.version };
+        put(id, { ...over, text: withEnds(over.base, text) });
         clearTimeout(timers.get(id));
         timers.set(id, setTimeout(() => void send(id), 600));
       },
