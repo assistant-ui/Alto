@@ -86,7 +86,7 @@ import { isBusy, useAssistant, type Given } from "alto-ui/assistant";
 import { useAssistantLook } from "alto-ui/assistant-look";
 import { commitFirst, composing, shortcutKey } from "alto-ui/keys";
 import { copyText } from "alto-ui/clipboard";
-import { errorText } from "alto-ui/error-text";
+import { carriedOut, errorText } from "alto-ui/error-text";
 import { textOf } from "alto-ui/file-text";
 import { nameMatch } from "alto-ui/find";
 import { shownInside } from "alto-ui/here";
@@ -133,7 +133,7 @@ import { ancestors, laid, moveParents, type Listed, type Row } from "./page-tree
 import { reach } from "./reach";
 import { unsaved } from "../../shared/sandbox/code-field";
 import { Example, type Ran } from "./example";
-import { Runs, sameFiles } from "./runs";
+import { Runs, sameFiles, type Missed } from "./runs";
 import { componentsOf } from "../../shared/sandbox/react";
 import { FileEditor } from "../../shared/sandbox/file-editor";
 import { Sandbox, SandboxHead } from "./sandbox";
@@ -1298,6 +1298,9 @@ function Outline({ heads, reading, onGo }: { heads: Head[]; reading?: string; on
   );
 }
 
+/** What became of an edit: whether the page's file has it, and the paths of its files that don't hold what it made of them. */
+type Sent = { ok: boolean; missed: string[] };
+
 /**
  * `say`: a line for the person, about what was just done or, as a `problem`, what went wrong. `onDuplicate`, `onDelete`:
  * what the page's menu does with the file itself. `onMake`: a new page that starts as this edit, opened in its tab.
@@ -1305,7 +1308,7 @@ function Outline({ heads, reading, onGo }: { heads: Head[]; reading?: string; on
  * `onChange`: an edit to one of the person's pages, this one or another (its pin, the page it is under). `people`: who
  * has the page open now, this person first. `away`: the others it is shared with.
  */
-function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, cursors, onWhere, author, who, self, send, onNamed, onComment, onResolve, onUncomment, onRecomment, onReact, say, onDuplicate, onDelete, onMake, onChange, onShare, editor: held }: { file: string; state: State; canEdit: boolean; owned: boolean; people: Person[]; away: Person[]; members?: LiveWorkerProfile[]; onMembers: () => void; cursors: Cursor[]; onWhere: (where: Where | undefined) => void; author?: { name?: string; image?: string; me: boolean }; who: (author: string) => Writer; self: Writer; send: (edit: Edit) => Promise<boolean>; onNamed: (now: Named, seen: Seen) => Promise<boolean>; onComment: (comment: CommentInput) => void; onResolve: (id: string, resolved: boolean) => void; onUncomment: (id: string) => void; onRecomment: (id: string, text: string) => void; onReact: (id: string, reaction: string) => void; say: (text: string, problem?: boolean) => void; onDuplicate: () => void; onDelete: () => void; onMake: (edit: Edit) => void; onChange: (actor: string, edit: Edit) => Promise<unknown>; onShare: () => void; editor: { current: Editor | undefined } }) {
+function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, cursors, onWhere, author, who, self, send, onNamed, onComment, onResolve, onUncomment, onRecomment, onReact, say, onDuplicate, onDelete, onMake, onChange, onShare, editor: held }: { file: string; state: State; canEdit: boolean; owned: boolean; people: Person[]; away: Person[]; members?: LiveWorkerProfile[]; onMembers: () => void; cursors: Cursor[]; onWhere: (where: Where | undefined) => void; author?: { name?: string; image?: string; me: boolean }; who: (author: string) => Writer; self: Writer; send: (edit: Edit) => Promise<Sent>; onNamed: (now: Named, seen: Seen) => Promise<boolean>; onComment: (comment: CommentInput) => void; onResolve: (id: string, resolved: boolean) => void; onUncomment: (id: string) => void; onRecomment: (id: string, text: string) => void; onReact: (id: string, reaction: string) => void; say: (text: string, problem?: boolean) => void; onDuplicate: () => void; onDelete: () => void; onMake: (edit: Edit) => void; onChange: (actor: string, edit: Edit) => Promise<unknown>; onShare: () => void; editor: { current: Editor | undefined } }) {
   const root = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLTextAreaElement>(null);
   const [, redraw] = useReducer((n: number) => n + 1, 0);
@@ -1548,7 +1551,8 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   /** How far down its writing was as the tab opened, for the way back. */
   const depth = useRef(0);
   /** What runs of them once Run is pressed (runs.ts). */
-  const [runs] = useState(() => new Runs());
+  const [backs, wentBack] = useState(0);
+  const [runs] = useState(() => new Runs(() => wentBack((n) => n + 1)));
   /** To its Code tab, or back. A page that runs goes on with what the person typed there; what somebody else changed waits for Run. `start`: it runs from now on. */
   const turn = (code: boolean, start = false) => {
     // With what was typed last in them, which may still be on its way: read before the tab goes, and its fields with it.
@@ -1563,7 +1567,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     } else if (!code) runNow();
   };
   const typeLast = () => {
-    for (const [path, { text, from }] of unsaved) if (path in state.files) runs.type(path, text, from(), true);
+    for (const [path, { text, from }] of unsaved) if (path in state.files) runs.type(path, text, from());
   };
   /** What runs is as this person has it by now. While they are in the Code tab the page goes on as it was. */
   const runNow = () => {
@@ -1572,7 +1576,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   };
   useEffect(() => {
     if (!coding) runNow();
-  }, [code]);
+  }, [code, backs]);
   useLayoutEffect(() => {
     root.current!.closest(".page")!.scrollTop = coding ? 0 : depth.current;
   }, [coding]);
@@ -1592,9 +1596,12 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   /** Saves what was typed in one of its files, over `from`. */
   const retype = async (path: string, text: string, from: string) => {
     if (taken.has(path) && !(path in there.current)) return true;
-    runs.type(path, text, from);
-    return send({ files: { [path]: text }, filesFrom: { [path]: from } });
+    const answer = send({ files: { [path]: text }, filesFrom: { [path]: from } });
+    runs.type(path, text, from, answer.then((sent) => sent.missed));
+    return (await answer).ok;
   };
+  /** The answer to the edit the editor handed on last. */
+  const handed = useRef<Missed>(undefined);
   /** Takes its files as they were just made, one added, renamed or deleted: a step the page's Undo knows. */
   const rewrite = (made: SandboxFile[]) => {
     const changed = { ...Object.fromEntries(files.filter((f) => !made.some((m) => m.path === f.path)).map((f) => [f.path, null])), ...Object.fromEntries(made.filter((m) => state.files[m.path] !== m.text).map((m) => [m.path, m.text])) };
@@ -1610,8 +1617,9 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     const typed = Object.fromEntries([...unsaved].flatMap(([path, { text }]) => (changed[path] === null ? [[path, text]] : [])));
     const was = { ...state.files, ...typed };
     typeLast();
-    runs.change(changed, was);
+    handed.current = undefined;
     editor?.edit(edit, { ...state, files: was });
+    if (handed.current) runs.change(changed, was, handed.current);
     return true;
   };
   const slash = canEdit ? editor?.slash : undefined;
@@ -1682,8 +1690,9 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
       id: newId,
       page: () => latest.current.state,
       onChange(edit, undone) {
-        if (undone && edit.files) runs.undo(edit.files, undone.files);
-        return latest.current.send(edit);
+        const missed = latest.current.send(edit).then((sent) => sent.missed);
+        if (undone && edit.files) runs.undo(edit.files, undone.files, missed);
+        else handed.current = missed;
       },
       onProblem: (e) => latest.current.problem(e),
       onSelect: redraw,
@@ -2834,20 +2843,21 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
   /**
    * Sends the file an edit. One it would refuse (a block too long) is never sent: it says why, and the editor shows the
    * file's blocks again. Undo doesn't know of it: what takes away something written goes through the editor's edit.
-   * Answers whether the file has it.
+   * Answers whether the file has it, and which of its files don't hold what it made of them.
    */
-  async function send(raw: Edit): Promise<boolean> {
+  async function send(raw: Edit): Promise<Sent> {
     const now = page.current;
-    if (!now) return false;
+    const none = { ok: false, missed: Object.keys(raw.files ?? {}) };
+    if (!now) return none;
     let edit: Edit;
     try {
       edit = readEdit(raw, now);
     } catch (e) {
       editor.current?.set(now.order.flatMap((id) => now.blocks[id] ?? []), true);
       said(errorText(e));
-      return false;
+      return none;
     }
-    if (!Object.keys(edit).length) return true;
+    if (!Object.keys(edit).length) return { ok: true, missed: [] };
     for (const [path, text] of Object.entries(edit.files ?? {})) text === null ? leaving.current.add(path) : leaving.current.delete(path);
     return sending
       .add(commands.edit(edit))
@@ -2855,9 +2865,13 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
         () => {
           const stays = Object.keys(edit.files ?? {}).filter((path) => edit.files![path] === null && leaving.current.has(path) && getState()?.files?.[path] !== undefined);
           if (stays.length) said(`Someone has changed ${stays.join(", ")} since, so ${stays.length > 1 ? "they stay" : "it stays"}.`, false);
-          return true;
+          return { ok: true, missed: stays };
         },
-        (e: unknown) => (said(errorText(e)), false),
+        (e: unknown) => {
+          said(errorText(e));
+          // Not refused, the file may have it all the same.
+          return { ok: false, missed: Object.keys(edit.files ?? {}).filter((path) => !carriedOut(e) || (getState()?.files?.[path] ?? null) !== edit.files![path]) };
+        },
       );
   }
 
@@ -2930,7 +2944,7 @@ export function TemplatePage({ template, onSettled }: { template: Template; onSe
   const editor = useRef<Editor>(undefined);
   useEffect(onSettled, [onSettled]);
   const none = () => {};
-  return <Sheet file={`template:${template.name}`} state={state} canEdit={false} owned={false} people={[]} away={[]} onMembers={none} cursors={[]} onWhere={none} who={(id) => ({ id, me: false })} self={{ id: "", me: true }} send={async () => false} onNamed={async () => false} onComment={none} onResolve={none} onUncomment={none} onRecomment={none} onReact={none} say={none} onDuplicate={none} onDelete={none} onMake={none} onChange={async () => {}} onShare={none} editor={editor} />;
+  return <Sheet file={`template:${template.name}`} state={state} canEdit={false} owned={false} people={[]} away={[]} onMembers={none} cursors={[]} onWhere={none} who={(id) => ({ id, me: false })} self={{ id: "", me: true }} send={async () => ({ ok: false, missed: [] })} onNamed={async () => false} onComment={none} onResolve={none} onUncomment={none} onRecomment={none} onReact={none} say={none} onDuplicate={none} onDelete={none} onMake={none} onChange={async () => {}} onShare={none} editor={editor} />;
 }
 
 /**
@@ -2958,7 +2972,7 @@ export function KeptPage({ file, copy, onAgain, onSettled }: { file: string; cop
         )}
       </div>
       <div className="kept-under">
-        <Sheet file={file} state={copy.value} canEdit={false} owned={false} people={[]} away={[]} onMembers={none} cursors={[]} onWhere={none} who={(id) => ({ id, me: false })} self={{ id: "", me: true }} send={async () => false} onNamed={async () => false} onComment={none} onResolve={none} onUncomment={none} onRecomment={none} onReact={none} say={none} onDuplicate={none} onDelete={none} onMake={none} onChange={async () => {}} onShare={none} editor={editor} />
+        <Sheet file={file} state={copy.value} canEdit={false} owned={false} people={[]} away={[]} onMembers={none} cursors={[]} onWhere={none} who={(id) => ({ id, me: false })} self={{ id: "", me: true }} send={async () => ({ ok: false, missed: [] })} onNamed={async () => false} onComment={none} onResolve={none} onUncomment={none} onRecomment={none} onReact={none} say={none} onDuplicate={none} onDelete={none} onMake={none} onChange={async () => {}} onShare={none} editor={editor} />
       </div>
     </div>
   );
