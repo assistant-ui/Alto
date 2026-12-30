@@ -8,21 +8,19 @@ import { useArmed } from "../../components/use-armed";
 import { plainName } from "../../../../../packages/protocol/src/shown-name";
 import { answerFileQuestion, type Answer, type FileQuestion } from "./file-access";
 
-/** What the account says in the place of files it can't name (workers/cloud/agents/assistant-files.ts): Alto's words, and nobody's name. */
-const UNNAMED = ["other files", "a file"];
 /** A file's name in Alto's sentence, in quotation marks that it can't end itself: whoever shares a file can call it what reads as Alto's own words. */
-const quoted = (name: string) => `“${plainName(name.replace(/[\p{Pi}\p{Pf}"＂〝〞〟❝❞″]/gu, "'"), 40)}”`;
-/** Names in a sentence: “Trip”, “Trip” and “Budget”, “Trip”, “Budget” and 3 more. */
-const namesOf = (all: string[]) => {
-  const names = [...new Set(all)].map((name) => (UNNAMED.includes(name) ? name : quoted(name)));
+const quoted = (name: string) => `“${plainName(name.replace(/[\p{Pi}\p{Pf}"＂〝〞〟❝❞″ˮʺ״]/gu, "'"), 40)}”`;
+/** Names in a sentence: “Trip”, “Trip” and “Budget”, “Trip”, “Budget” and 3 more. `unnamed`: the last is no name (AssistantAsk): Alto's words for it, and the only ones that stand without marks. */
+const namesOf = (all: string[], unnamed?: true) => {
+  const names = [...[...new Set(unnamed ? all.slice(0, -1) : all)].map(quoted), ...(unnamed ? ["other files"] : [])];
   const shown = names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more`] : names;
   return shown.length > 1 ? `${shown.slice(0, -1).join(", ")} and ${shown.at(-1)}` : shown[0]!;
 };
 
-export function FileQuestionDialog({ question: { id, file, yes, always, viewer, shared, both, from, sends, code } }: { question: FileQuestion }) {
+export function FileQuestionDialog({ question: { id, file, yes, always, viewer, shared, both, from, unnamed, sends, code } }: { question: FileQuestion }) {
   const armed = useArmed();
   const answer = (how?: Answer) => (!how || armed) && answerFileQuestion(id, how);
-  const read = from.length > 0 && namesOf(from);
+  const read = from.length > 0 && namesOf(from, unnamed);
   const name = file && quoted(file.name);
   const [heading, words] = !file
     ? [`Let Alto make an app from ${read}?`, "An app can send what is in it anywhere."]
