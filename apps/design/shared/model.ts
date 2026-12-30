@@ -51,6 +51,7 @@ const reference = z.string().regex(/^asset-\d+$/);
 const image = z.union([reference, picture]);
 const font = z.string().max(400000).regex(/^data:font\/woff2;base64,d09GM[g-v][\w+/]+=*$/);
 const family = z.string().trim().normalize().regex(new RegExp(`^[\\p{L}\\d][${letters}\\d _-]{0,63}$`, "u"));
+export const firstFamily = (list: string) => list.split(",")[0]!.trim().replace(/^['"]|['"]$/g, "").trim().normalize();
 const weight = z.string().regex(/^[1-9]00$/);
 const asset = z.union([picture, font]);
 const fields = z.strictObject({

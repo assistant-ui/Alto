@@ -3,7 +3,7 @@ import { errorText } from "alto-ui/error-text";
 import { textOf } from "alto-ui/file-text";
 import { ChoiceField, Dialog, Field, FileInput, Item, Menu, Notice, Segments, TextField } from "alto-ui/kit";
 import { useState } from "react";
-import { tokenValue, type Design, type Layer, type Op } from "../shared/model";
+import { firstFamily, tokenValue, type Design, type Layer, type Op } from "../shared/model";
 
 type Data = Design["data"];
 function flatten(value: unknown) {
@@ -30,7 +30,7 @@ export function Library({ doc, node, edit, close, start }: {
   doc: Design; node?: Layer; edit: (ops: Op[]) => Promise<boolean>; close: () => void; start: "Data" | "Tokens" | "Fonts";
 }) {
   const [section, setSection] = useState<string>(start);
-  const [family, setFamily] = useState(String(node?.style.fontFamily ?? "").split(",")[0]!.trim().replace(/^['"]|['"]$/g, ""));
+  const [family, setFamily] = useState(firstFamily(String(node?.style.fontFamily ?? "")));
   const [weight, setWeight] = useState(String(node?.style.fontWeight ?? 400));
   const [fontFile, choose] = useState<File>();
   const [name, setName] = useState("");
@@ -51,7 +51,7 @@ export function Library({ doc, node, edit, close, start }: {
     else setError("Couldn't save. Check for missing fields or tokens still in use.");
   });
   /** The name as the design keeps it. */
-  const key = family.trim().normalize();
+  const key = firstFamily(family);
   function useFont(): Op {
     return { type: "style", id: node!.id, style: { fontFamily: key, fontWeight: Number(weight) } };
   }
