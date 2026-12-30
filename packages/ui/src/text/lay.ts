@@ -1,6 +1,7 @@
 // Two people's changes to one text, in one text (a dump, a sticky, a note on a board): what each of them wrote stays.
 // What becomes of the words both changed is decided here alone (lay). And how a field shows it while somebody types in it.
-import { holds, kept, rebase, stretch } from "./rebase";
+import { lineHunks } from "./line-hunks";
+import { holds, kept, rebase, stretch, wordsOf } from "./rebase";
 
 /**
  * `mine`, changed from `base`, over the file as it is now (`theirs`): both changes (alto-ui/rebase). Where both changed
@@ -254,10 +255,26 @@ export class Base {
 /** `text` below `own`, or in its place when that is blank; `own` as it is when it has it already. */
 export const below = (own: string, text: string) => (!text.trim() || has(own, text) ? own : own.trim() ? `${own.trimEnd()}\n\n${text}` : text);
 
+const caretTyped = (was: string, now: string, at: number) => rebase(was, `${was.slice(0, at)}\0${was.slice(at)}`, now);
+
 /** Where a caret at `at` in a text is once somebody else made it `now`: words they put in right there come after it. */
 export function carried(was: string, now: string, at: number): number {
-  const typed = rebase(was, `${was.slice(0, at)}\0${was.slice(at)}`, now);
+  const typed = caretTyped(was, now, at);
   return Math.min(typed.lost ? stretch(was, now).toB : typed.move(at), now.length);
+}
+
+/** The same, but undefined where the words on both sides of the caret are gone. */
+export function carriedBy(was: string, now: string, at: number): number | undefined {
+  const typed = caretTyped(was, now, at);
+  if (!typed.lost) return Math.min(typed.move(at), now.length);
+  // Typing right beside words that went is lost too. A caret there stays by the word on its other side.
+  let by = 0;
+  for (const h of lineHunks(was, now, wordsOf)) {
+    if (at <= h.from) break;
+    if (at < h.to) return undefined;
+    by = h.toB - h.to;
+  }
+  return at + by;
 }
 
 /**
