@@ -59,10 +59,9 @@ export function setDraft(stream: string, text: string, to: Answered | undefined)
   drafts = put(key(), drafts, stream, text);
   setReply(stream, to);
 }
-/** What the words in a stream answer now. */
+/** What the draft of a stream answers now. */
 export function setReply(stream: string, to?: Answered) {
-  const text = draftOf(stream);
-  replies = put(replyKey(), replies, stream, to && text ? { id: to.id, author: to.author, text } : undefined);
+  replies = put(replyKey(), replies, stream, to && { id: to.id, author: to.author, text: draftOf(stream) });
 }
 function put<T>(at: string, all: Record<string, T>, stream: string, value?: T): Record<string, T> {
   const to = ({ [stream]: _, ...rest }: Record<string, T>): Record<string, T> => (value ? { ...rest, [stream]: value } : rest);

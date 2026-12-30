@@ -99,7 +99,7 @@ export function Composer({ place, returned, mentionable, replying, replyName, re
   useEffect(() => {
     if (text === same.current) return;
     same.current = text;
-    setDraft(place.id, text, replying);
+    setDraft(place.id, text, text || uploads.length ? replying : undefined);
   }, [place.id, text]);
   // A message put back is in the draft by now.
   useEffect(() => {
