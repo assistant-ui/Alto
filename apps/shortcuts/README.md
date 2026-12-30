@@ -23,6 +23,8 @@ and its checkmarks. The next successful run resets the checkboxes. Switching sho
 clears the review.
 
 **Meeting tasks** keeps unchecked Markdown tasks such as `- [ ] Send notes` and nested ones like `1. - [ ] Book trip`.
+**Get unchecked tasks** keeps dates ending in a dot when they include a year or the day is above 12.
+For example, `24. 12. [ ] Gifts` becomes `24. 12. Gifts`, while `1. 2. [ ] Pay` becomes `Pay`.
 It accepts tabs and Unicode spaces, including nonbreaking spaces, after bullets and numbers.
 Like **Split text**, it treats Unicode line and paragraph separators as line breaks. It skips checked tasks
 and fenced code, including examples inside list items and quotes. A fence indented four or more

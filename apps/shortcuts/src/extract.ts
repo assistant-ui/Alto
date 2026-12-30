@@ -113,7 +113,7 @@ export function unchecked(text: string): string[] {
       fence = { marker, indent: holds, from: !list && indent - holds >= 4 ? indent : holds };
     } else if (list) {
       const item = /^\s*\[\s\]\s+(.+)$/.exec(content)?.[1].trim();
-      if (item) tasks.push(item);
+      if (item) tasks.push((taskDate.exec(list)?.[0] ?? "") + item);
     }
   }
   return tasks;
@@ -131,10 +131,13 @@ const comparison = String.raw`(?!\s*\d+[.)]\s)=?\s*${priceSign}?(?:\p{Sc}\s*${pr
 const quote = String.raw`^\s*(?:>(?!${comparison})\s*)*`;
 const checkbox = String.raw`(?:\[[\sxX]\](?:\s+|$)|[☐☑☒]${selector}?\s*)`;
 const day = String.raw`(?:0?[1-9]|[12]\d|3[01])`;
-const dottedMonth = String.raw`\.\s+(?:0?[1-9]|1[0-2])\.\s+`;
+const monthNumber = String.raw`(?:0?[1-9]|1[0-2])`;
+const dottedMonth = String.raw`\.\s+${monthNumber}\.\s+`;
 const fullDate = String.raw`(?:\d{4}${dottedMonth}${day}|${day}${dottedMonth}\d{4})(?![\p{L}\p{N}])`;
 // In "1. 5. 12. 2026" and "1. 5. Oktober", the third number or the month name makes "1." a list marker.
 const dottedDate = String.raw`(?:${fullDate}|${day}${dottedMonth}(?!\s|\d+\.\s|${month}))`;
+// "1. 2. [ ]" can be a nested list. Keep the date before a checkbox only with a year or a day above 12.
+const taskDate = new RegExp(String.raw`(?<!\S)(?!${monthNumber}${dottedMonth}$)${dottedDate}\.?\s*$`, "iu");
 /** Dates like "3. Oktober" and "2026. 10. 3." don't count toward a numbered list. */
 const numbered = new RegExp(String.raw`${quote}(?!${dottedDate})\d+\.\s+(?!\s|${month})`, "iu");
 const taskMarkers = new RegExp(String.raw`${quote}(?:(?!${dottedDate})${listMarker})+`, "iu");
