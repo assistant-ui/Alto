@@ -1958,8 +1958,10 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     const made = fromText(text);
     if (!made.length) return say("That file has no writing in it.");
     const anew = fresh.current || !blank || !canEdit;
-    const headed = (anew || !state.title) && made[0]!.kind === "h1" && made.length > 1;
-    const title = cut(oneLine(headed ? plain(fromMarkdown(made[0]!.text)) : picked.name.replace(/\.[^.]+$/, "")), MAX.title);
+    const first = made[0]!.kind === "h1" ? oneLine(plain(fromMarkdown(made[0]!.text))) : undefined;
+    // A heading too long to be the title stays on the page, whole.
+    const headed = first !== undefined && first.length <= MAX.title && (anew || !state.title) && made.length > 1;
+    const title = headed ? first : cut(oneLine(picked.name.replace(/\.[^.]+$/, "")), MAX.title);
     const written = headed ? made.slice(1) : made;
     if (anew) return onMake({ title, ...diff([], written.map((b) => ({ id: newId(), ...b }))) });
     editor?.fill(written, state.title ? {} : { title });
