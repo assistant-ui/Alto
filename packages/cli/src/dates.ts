@@ -50,16 +50,16 @@ const unknownDate = (name: string, dates: readonly NamedDate[]) =>
 const takesNamedDate = (argv: readonly string[]) => argv[0] === "snooze" || (argv[0] === "step" && (argv[1] === "add" || argv[1] === "edit"));
 
 /**
- * The command as the board takes it: `--until <name>` (or `@<name>`) a named date's time, with `--date <name>`. A time
- * (an ISO one, as the board takes it), `none`, or a command that takes no date is left as it is: the plain path never reads
- * the workspace. A name that is no named date is refused with the names there are.
- */
-/**
  * A time as the board reads one (apps/board cli-commands.ts ISO_TIME): `new Date` would take a name like "Sprint 12" for
  * one too.
  */
 const ISO_TIME = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-](\d{2}):?(\d{2}))?)?$/i;
 
+/**
+ * The command as the board takes it: `--until <name>` (or `@<name>`) a named date's time, with `--date <name>`. A time
+ * (an ISO one, as the board takes it), `none`, or a command that takes no date is left as it is: the plain path never reads
+ * the workspace. A name that is no named date is refused with the names there are.
+ */
 export async function withNamedDates(argv: string[], load: () => Promise<NamedDate[]>): Promise<string[]> {
   if (!takesNamedDate(argv)) return argv;
   const at = argv.findIndex((a, i) => (a === "--until" && i + 1 < argv.length) || a.startsWith("--until="));

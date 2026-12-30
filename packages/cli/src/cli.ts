@@ -533,10 +533,10 @@ const boardHalf = (command: string, args: Args) => (command === "move" && flag(a
 /** The help's lines for a command: each entry whose first line names it, with the lines that go on under it. */
 const usageOf = (name: string): string => usageIn(HELP, name);
 
-/** Refuses a flag the command doesn't take, with the command's usage. A command or subcommand it doesn't know is run()'s to refuse. */
 /** The subcommand a command with subcommands runs when none is named. */
 const DEFAULT_SUB: Record<string, string> = { routing: "show", session: "show", dates: "list", project: "links" };
 
+/** Refuses a flag the command doesn't take, with the command's usage. A command or subcommand it doesn't know is run()'s to refuse. */
 function checkFlags(command: string, given: Args): void {
   if (command === "hook" || boardHalf(command, given)) return;
   const base = ALIASES[command] ?? command;
@@ -563,14 +563,14 @@ async function showTask(io: Out, args: Args, board: Attached, task: Task, lead?:
 
 const login = (io: Out, url: string) => signIn(url, (line) => io.out(line));
 
+/** Who a board or workspace on this machine takes the caller as, with no --dev-user. */
+const devUser = () => process.env.BOARD_DEV_USER ?? process.env.USER ?? "me";
+
 /**
  * `work` with a URL's host, signing in first (for its app, `login`) when it says this machine is signed out (as `board
  * attach` does). `human` false: nobody is at a terminal to approve a sign-in (`board connect` in an agent's shell), so
  * it is refused instead.
  */
-/** Who a board or workspace on this machine takes the caller as, with no --dev-user. */
-const devUser = () => process.env.BOARD_DEV_USER ?? process.env.USER ?? "me";
-
 async function signingIn<T>(io: Out, url: string, work: () => Promise<T>, human = true): Promise<T> {
   try {
     return await work();
