@@ -31,8 +31,9 @@ the real cloud, ending a real Google sign-in, an app's own token being refused.
 
 5. `node scripts/account.mjs lock <id>`: they can't use Alto any more, nor can agents and computers they let in. Wait 70
    minutes, until no token from before is good.
-6. `node scripts/account.mjs delete <id>` (with `--unlist` if they publish apps): shows the plan, asks for the address the
-   request came from, and deletes. If it stops, or a line says `FAILED`, run it again: it goes on from what is left. It ends
+6. `node scripts/account.mjs delete <id>` (with `--unlist` if they publish apps; with `--abuse` only if we close the account
+   ourselves for breaking our terms: then no file of theirs passes to somebody on it, and the record says so from then on,
+   also for later runs without it): shows the plan, asks for the address the request came from, and deletes. If it stops, or a line says `FAILED`, run it again: it goes on from what is left. It ends
    only when every app's store was asked again and has nothing of them. What fails each time, for good, can be left out:
    `--skip="<its name, as the line has it>"`. It may go on naming them: look at it first, tell them, and the record keeps
    its name. Their own data in the account still goes. Once it is deleted by hand, and they were told what step 7 lists:
@@ -88,7 +89,7 @@ And whoever writes a person's handle or name into somebody else's Inbox takes it
 - What Alto's admins changed about who a file or an app's key is shared with (admin-changes.ts): the Alto IDs of its owner,
   the person and the admin, when, and the reason the admin typed, without the handles in it, for good. No file's name. The owner's
   notice of it stays too, and says "someone" in place of their handle.
-- The account's id with the dates and who ran this, so a restored object can be found and deleted again: 6 months from when
-  it was deleted, then the hourly cleanup removes it (closing.ts KEEP_MS). One that still names something stays until that
+- The account's id with the dates, who ran this and whether we closed it ourselves (`--abuse`), so a restored object can be
+  found and deleted again: 6 months from when it was deleted, then the hourly cleanup removes it (closing.ts KEEP_MS). One that still names something stays until that
   is done: sign-ins that weren't ended (`told <id>`), or what was left out with `--skip` (`told <id> --gone`, once that is
   deleted by hand).

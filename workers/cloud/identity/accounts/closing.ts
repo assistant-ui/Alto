@@ -19,6 +19,10 @@ export const LOCK_MS = 70 * 60_000;
  */
 export const KEEP_MS = 183 * 24 * 3600_000;
 
+/**
+ * An account's record. What of it stays once the account is deleted is named in DELETING-ACCOUNTS.md ("What stays") and in
+ * the privacy policy: a field added here that stays goes into both.
+ */
 export interface Closing {
   user: string;
   asked: number;
