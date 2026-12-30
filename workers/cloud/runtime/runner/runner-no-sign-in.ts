@@ -6,8 +6,8 @@ import { type cappedStream, readRequestCapped, readTextStart } from "../../platf
 import { LIMITS } from "../../platform/config";
 import { log } from "../../platform/log";
 import { appAnswer, appHeaders, signedOut, type Call } from "../requests";
-import { FileGone } from "./runner-errors";
-import { CallUnrun, DELIVERY_BACK, RUNNER_RESET, isRestart, resetAnswer } from "./runner-reset";
+import { FileGone, Unreached } from "./runner-errors";
+import { DELIVERY_BACK, RUNNER_RESET, isRestart, resetAnswer } from "./runner-reset";
 
 type BodyStream = ReturnType<typeof cappedStream>;
 
@@ -20,6 +20,8 @@ interface WebFile {
   deliverAccess(): Promise<void>;
   deliverSessionEvents(): Promise<void>;
   fetch(request: () => Request): Promise<Response>;
+  /** As fetch, but Unreached for what never got to the app. */
+  deliver(request: () => Request): Promise<Response>;
   webAnswer(res: Response, at: number, until?: number): Response;
   measure(): Promise<void>;
   streamIn(request: Request, limit: number): Promise<BodyStream | null | "over">;
@@ -82,19 +84,18 @@ export class RunnerNoSignIn {
     headers.set("x-alto-webhook", "1");
     const started = Date.now();
     let res: Response;
-    let asked = false;
     try {
-      res = await this.#file.fetch(() => {
-        asked = true;
-        return new Request(`https://actor.invalid/_webhook${new URL(request.url).search}`, { method: "POST", headers, body, redirect: "manual" });
-      });
-    } catch (e) {
+      res = await this.#file.deliver(() =>
+        new Request(`https://actor.invalid/_webhook${new URL(request.url).search}`, { method: "POST", headers, body, redirect: "manual" }),
+      );
+    } catch (thrown) {
+      const e = thrown instanceof Unreached ? thrown.why : thrown;
       if (e instanceof FileGone) return none();
       // An update, a deploy's reset or a dropped connection. One the app never got goes back to the edge, which sends it
       // once more (toWebhook). One it may have begun is answered 503 and not run twice; whether it comes again is up to
       // its sender.
       const cut = isRestart(e);
-      const unrun = cut && (e instanceof CallUnrun || !asked);
+      const unrun = cut && thrown instanceof Unreached;
       log(cut ? "webhook-cut" : "webhook-error", { app: meta.app, message: e instanceof Error ? e.message.slice(0, cut ? 200 : undefined) : String(e) });
       if (unrun && request.headers.get(DELIVERY_BACK) === "1") return new Response(body, { status: 503, headers: { [DELIVERY_BACK]: String(body.byteLength), ...NO_STORE } });
       res = cut ? resetAnswer(request.method, unrun) : fail("backend-error", "The LiveWorker's webhook handler failed.", 500);

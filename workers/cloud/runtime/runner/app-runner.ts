@@ -52,7 +52,7 @@ import { cleanImage, cleanName } from "../../identity/auth/token";
 import { draftFail, fail, json } from "../../answers";
 import { shellOnlyCall } from "../../../../packages/protocol/src/shell-calls";
 import { cleanText } from "../../../../packages/protocol/src/shown-name";
-import { FileGone } from "./runner-errors";
+import { FileGone, Unreached, type AppFailed } from "./runner-errors";
 import { RunnerStorage } from "./runner-storage";
 import { RunnerBlobs } from "./runner-blobs";
 import { RunnerExport } from "./runner-export";
@@ -146,23 +146,6 @@ const SHUT_READ_MS = 1_000;
 class FileRestoring extends Error {
   constructor() {
     super(RESTORING);
-  }
-}
-
-/** Which code of the app's failed before anything was asked of it: its constructor, or its onUpgrade. */
-type AppFailed = "start failed" | "update failed";
-
-/**
- * What was to be asked never got to the app (AppRunner #asked): why. `app`: its own code before that was the reason, the
- * constructor or onUpgrade, which failed, or one of them still "runs". Without it, it is something of ours, and no app code ran.
- */
-class Unreached extends Error {
-  readonly why: unknown;
-  readonly app?: AppFailed | "runs";
-  constructor(why: unknown, app?: AppFailed | "runs") {
-    super(why instanceof Error ? why.message : String(why));
-    this.why = why;
-    this.app = app;
   }
 }
 
@@ -5141,6 +5124,7 @@ export class AppRunner extends DurableObject<Env> {
     deliverAccess: () => this.#deliverAccess(),
     deliverSessionEvents: () => this.#events.deliver(),
     fetch: (request) => this.#withFacet((facet) => facet.fetch(request())),
+    deliver: (request) => this.#asked((facet) => facet.fetch(request())),
     webAnswer: (res, at, until) => this.#webAnswer(res, at, until),
     measure: () => this.#fileStorage.measure(),
     streamIn: (request, limit) => this.#streamIn(request, limit),
