@@ -10,6 +10,9 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 - `withAlto` now warns about pages with time-based revalidation, including the default interval from `"use cache"`.
   Each page stays as built until the next app update.
+- `alto.agents.canStart()`, experimental: whether the person has a host that runs agents, or may connect one, so an app can
+  leave out its button for `alto.agents.start` where Alto's sheet would have nothing to pick. It never asks the person
+  anything: until they allowed the app agent sessions it is `undefined`.
 - In the Alto cloud, a file is woken about six times an hour while a WebSocket stays open to it for longer than a page's
   does: a command line's or an agent's.
 - `withAlto` now warns about cookies in workspace helpers that a route bundles from outside the app folder.
@@ -34,8 +37,6 @@ What changes:
 
 Everything that changed:
 
-- `alto.agents.canStart()`, experimental: whether the person has a host that runs agents, or may connect one. An app can
-  leave out its button for `alto.agents.start` where Alto's sheet would have nothing to pick.
 - `withAlto`: a route handler can use `NextRequest` and `NextResponse` from `next/server` as in Next:
   `request.nextUrl.clone()`, all of `request.cookies`, and `cookies` on an answer, also on one from
   `NextResponse.json()` or `NextResponse.redirect()`. Before, `clone()` and an answer's `cookies.set()` ended in a 500,

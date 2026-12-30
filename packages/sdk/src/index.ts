@@ -289,11 +289,11 @@ const agents = {
   },
   /**
    * Experimental: it may change or go without notice. Whether start() has anything to offer this person: they have a
-   * host that runs agents (online or not), or may connect one. For everybody else its sheet has nothing to pick, so an
-   * app can leave its button out. The app's first call of alto.agents asks the person to allow it, this one too: call it
-   * where they are about to use agents, not as the page loads.
+   * host that runs agents (online or not), or may connect one. False: its sheet has nothing to pick, so an app can leave
+   * its button out. It never asks the person: undefined until they allowed the app agent sessions, as start(), attach(),
+   * list() and watch() ask. Show the button then, or ask again once one of those answered.
    */
-  async canStart(): Promise<boolean> {
+  async canStart(): Promise<boolean | undefined> {
     return (await ask("alto:agents-can-start", pageFile(), PERSON_MS)).can;
   },
   /**

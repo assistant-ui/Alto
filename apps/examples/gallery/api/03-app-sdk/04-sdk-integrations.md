@@ -85,7 +85,7 @@ The account belongs to the file. A [scheduled job](07-liveworker-runtime.md#sche
 | --- | --- |
 | `await alto.agents.start(options?)` | Returns an `AgentSession` or `null` if the person cancels. **Lost reply?** Check `list()` and `startedHere` first. Retrying can start a second billable session. |
 | `await alto.agents.attach(id?)` | Offer to open this file in an existing session. Can also return `null`. |
-| `await alto.agents.canStart()` | Experimental: it may change or go without notice. Whether the person has a host that runs agents or may connect one. False means the start sheet has nothing to pick, so you can leave its button out. The first call of `alto.agents` asks the person for permission, this one too: call it where they are about to use agents, not as the page loads. |
+| `await alto.agents.canStart()` | Experimental: it may change or go without notice. Whether the person has a host that runs agents or may connect one. False means the start sheet has nothing to pick, so you can leave its button out. It never asks the person: `undefined` until they allowed your app agent sessions. |
 | `await alto.agents.list()` | Live sessions with this file open, newest first. `try-again` means Alto can’t tell right now. |
 | `alto.agents.watch(fn)` | Receive each session, then changes. An `ended` event can mean the file was detached. Returns an unsubscribe function. |
 | `await alto.agents.show(id)` | Show the session to the person. Call from a press. |

@@ -9,7 +9,7 @@
 //           with the file to open (workers/cloud/agents/sessions/routes.ts): it opens as editor at most, the agent hears
 //           that file (its channel), and the session is the file's (startedBy). Cancel answers null.
 //   canStart  whether the sheet has anything for this person: a host of theirs, online or not, or the right to connect one.
-//           Yes or no alone, never which hosts.
+//           Yes or no alone, never which hosts. It asks for no grant: without one it says neither (sdk-handler.ts).
 //   attach  the file open in one of the person's live sessions (as editor at most), its agent hearing that file as well
 //           as what it heard (its channel, a list). A session that has the file open already joins at once; any other
 //           only through Alto's picker (AgentAttachDialog), which lists all the person's live sessions to the person
