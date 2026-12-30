@@ -4,10 +4,9 @@ import { Clock01Icon, FlashIcon, SquareLock01Icon } from "@hugeicons/core-free-i
 import { Icon, Segments, TooLong } from "alto-ui/kit";
 import { ago } from "alto-ui/ago";
 import { useEffect, useRef, useState } from "react";
-import { LIMITS, type Channel, type Thread } from "../shared/community";
+import { LIMITS, sameWords, type Channel, type PostWords, type Thread } from "../shared/community";
 import { FormDialog, TagPicker } from "./form";
-import { saw } from "./saw";
-import { dropPost, isUnsent, postOf, wordsOf, writePost } from "./unsent";
+import { dropPost, isUnsent, postOf, wordsOf, writePost, type Post } from "./unsent";
 import { useMentionPicker, type Mentionable } from "./mentions";
 
 type Sort = "active" | "new";
@@ -106,8 +105,7 @@ export function TagList({ thread, tags }: { thread: Thread; tags: string[] }) {
 }
 
 /** Makes a post in a forum. One that fails keeps what was written, and goes under the same id when tried again. */
-export function PostDialog({ channel, threads, mentionable, onPost, onLost, onClose }: { channel: Channel; threads: Thread[]; mentionable: Mentionable[]; /** `as`: the id it goes under. `from`: the page it was first sent from. */ onPost: (dialog: string, as: string, from: string, title: string, tags: string[], text: string) => Promise<boolean>; /** It failed, or nobody knows, once the person had closed the dialog: its words. */ onLost: (text: string) => void; onClose: () => void }) {
-  const dialog = useRef(crypto.randomUUID()).current;
+export function PostDialog({ channel, threads, mentionable, onPost, onLost, onClose }: { channel: Channel; threads: Thread[]; mentionable: Mentionable[]; /** `sent`: what it said when it was sent before. "again": the post under its id is somebody else's doing now, so it can only go as another. */ onPost: (post: Post, sent: PostWords[]) => Promise<"posted" | "again" | "failed">; /** It failed, or nobody knows, once the person had closed the dialog: its words. */ onLost: (text: string) => void; onClose: () => void }) {
   // Empty when the list has the post, as it was kept.
   const [was] = useState(() => {
     const post = postOf(channel.id);
@@ -120,25 +118,36 @@ export function PostDialog({ channel, threads, mentionable, onPost, onLost, onCl
   const { length } = [...text];
   const mention = useMentionPicker(box, text, setText, mentionable);
   // It stays when this only goes as its forum does, which takes it (useSend).
-  const words = wordsOf({ title, text });
-  // Changed, it is another draft, with an id of its own: another window may have read this one back. Sent from here it keeps its id: trying again may change that post. So does one that was changed after it was sent, posted as it was read back.
-  const draft = useRef({ id: was?.id ?? crypto.randomUUID(), title, tags, text, later: was?.later, from: was?.later ?? saw().page, sent: false }).current;
+  const words = wordsOf({ title, tags, text });
+  // Once it was sent the file may have it, so it keeps its id whatever is changed: posting it changes that post. Before, a
+  // change makes it another draft, with an id of its own: another window may have read this one back.
+  const draft = useRef<Post>(was ?? { id: crypto.randomUUID(), title, tags, text });
   useEffect(() => {
-    const changed = draft.title !== title || draft.tags !== tags || draft.text !== text;
-    if (changed) Object.assign(draft, { title, tags, text }, draft.sent ? { later: draft.from } : { later: undefined, from: saw().page, id: crypto.randomUUID() });
-    writePost(channel.id, { title, tags, text, id: draft.id, ...(draft.later && { later: draft.later }) }, changed);
+    const { sent, ...before } = draft.current;
+    const changed = before.title !== title || before.tags !== tags || before.text !== text;
+    if (changed) draft.current = { id: sent ? before.id : crypto.randomUUID(), title, tags, text, ...(sent && { sent }) };
+    writePost(channel.id, draft.current, changed);
   }, [title, tags, text]);
   const closed = useRef(false);
   const close = () => {
     closed.current = true;
-    dropPost(channel.id, draft.id);
+    dropPost(channel.id, draft.current);
     onClose();
   };
   const post = async () => {
-    draft.sent = true;
-    const posted = await onPost(dialog, draft.id, draft.from, title, tags.filter((t) => channel.tags.includes(t)), text);
-    if (!posted && closed.current) onLost(words);
-    return posted;
+    const { id, sent = [] } = draft.current;
+    const said = ({ title, tags, text }: PostWords) => ({ title, tags: tags.filter((t) => channel.tags.includes(t)), text });
+    const now = said({ title, tags, text });
+    draft.current = { ...draft.current, sent: sent.some((words) => sameWords(words, now)) ? sent : [...sent, now] };
+    writePost(channel.id, draft.current, true);
+    const went = await onPost({ ...now, id }, sent);
+    if (went !== "posted" && closed.current) onLost(words);
+    else if (went === "again") {
+      const { sent: _, ...rest } = draft.current;
+      writePost(channel.id, (draft.current = { ...rest, id: crypto.randomUUID() }), true);
+    }
+    // What was typed while it was on its way isn't there yet: the next press changes the post to it.
+    return went === "posted" && sameWords(said(draft.current), now);
   };
   return (
     <FormDialog title={`New post in #${channel.name}`} action="Post" width={520} ready={!!title.trim() && !!text.trim() && length <= LIMITS.chars} onClose={close} onSubmit={post}>

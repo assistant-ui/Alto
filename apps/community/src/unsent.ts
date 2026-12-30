@@ -3,7 +3,7 @@
 // that is deleted (useSend), or the person removed (Out).
 import { KEPT, OWN } from "alto-ui/kept-names";
 import { ownKept } from "alto-ui/own-kept";
-import type { Message } from "../shared/community";
+import { sameWords, type Message, type PostWords } from "../shared/community";
 
 /** What the person writes in the streams of this community, by stream, as this page has it. */
 let drafts: Drafts = {};
@@ -76,30 +76,37 @@ function put<T>(at: string, all: Record<string, T>, stream: string, value?: T): 
   return to(all);
 }
 /** A new post being written, by its forum, kept as the drafts are. `id`: what it is posted under; while the file has a post with that id, posting it again makes no second one. */
-type Post = { title: string; tags: string[]; text: string; id: string; /** Changed after it was sent: the file may have it without that. The page it was sent from, whose later words the file takes (Saw). */ later?: string };
+export type Post = PostWords & { id: string; /** What it said each time it was sent: the file may have it, saying one of these. None: it never was. */ sent?: PostWords[] };
 const POST = () => `post:${file}:`;
 const postKey = (forum: string) => POST() + forum;
 /** Those in a dialog that is open here. They are this page's, whatever another window makes of the kept one. */
 const open: Record<string, Post> = {};
-export const postOf = (forum: string) => open[forum] ?? own.kept<Post>(postKey(forum));
-export const wordsOf = ({ title, text }: Pick<Post, "title" | "text">) => [title, text].filter((t) => t.trim()).join("\n");
+/** One kept on Dec 30, 2026 said only that it was changed after it was sent. None is left after January 30, 2027 (alto-ui/kept). */
+const readPost = (p: Post & { later?: unknown }): Post => (p.later && !p.sent ? { ...p, sent: [] } : p);
+export const postOf = (forum: string) => {
+  const kept = open[forum] ?? own.kept<Post>(postKey(forum));
+  return kept && readPost(kept);
+};
+export const wordsOf = ({ title, text }: PostWords) => [title, text].filter((t) => t.trim()).join("\n");
 /** The dialog in `forum` has `post`, none while it says nothing. `changed`: it is kept so. */
 export function writePost(forum: string, post: Post, changed: boolean) {
   const has = wordsOf(post) ? post : undefined;
   if (has) open[forum] = has;
   else delete open[forum];
-  if (changed) own.keep(postKey(forum), has);
+  // Sent, at once: a reload may come before its answer.
+  if (changed) own.keep(postKey(forum), has, has?.sent && "now");
 }
-/** The dialog closed: its post goes. Another one kept since stays. */
-export function dropPost(forum: string, id: string) {
+/** The dialog closed: its post goes. Another one kept since stays, also what another window made of this one. */
+export function dropPost(forum: string, post: Post) {
   delete open[forum];
-  if (postOf(forum)?.id === id) own.keep(postKey(forum), undefined);
+  const there = postOf(forum);
+  if (there?.id === post.id && sameWords(there, post)) own.keep(postKey(forum), undefined);
 }
-/** Whether a kept post has words the file doesn't: `posted` says which ids it has, or had. */
-export const isUnsent = (p: Post, posted: Posted) => !!p.later || !posted(p.id);
+/** Whether a kept post has words the file doesn't: `posted` says which ids it has, or had. A post that is there has the only words it was sent with; sent with others after, nobody knows which. */
+export const isUnsent = (p: Post, posted: Posted) => !posted(p.id) || (!!p.sent && !(p.sent.length === 1 && sameWords(p.sent[0]!, p)));
 /** The words of every new post in `forum` that the file doesn't have: the open dialog's, the kept one, and those from before it was known whose page this is. */
 const postWords = (forum: string, posted: Posted) => {
-  const posts = [...(open[forum] ? [open[forum]] : []), ...own.every<Post>(postKey(forum))].filter((p) => isUnsent(p, posted));
+  const posts = [...(open[forum] ? [open[forum]] : []), ...own.every<Post>(postKey(forum)).map(readPost)].filter((p) => isUnsent(p, posted));
   return posts.filter((p, i) => posts.findIndex((q) => q.id === p.id) === i).map(wordsOf);
 };
 type Posted = (id: string) => boolean;
@@ -126,7 +133,7 @@ export const unsent = {
     if (edit) edit.told = edit.text;
     const words = [...unsent.sending.filter((m) => m.stream === stream).map((m) => m.text), draftOf(stream), edit?.text ?? "", ...postWords(stream, posted)];
     // Each one dropped lets the next come (alto-ui/own-kept).
-    for (let post; (post = postOf(stream)); ) dropPost(stream, post.id);
+    for (let post; (post = postOf(stream)); ) dropPost(stream, post);
     unsent.sending = unsent.sending.filter((m) => m.stream !== stream);
     setDraft(stream, "", undefined);
     unsent.type(stream);

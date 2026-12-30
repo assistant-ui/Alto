@@ -1,5 +1,5 @@
 import type { AgentSession } from "@alto-os/sdk";
-import { refusedAs } from "alto-ui/error-text";
+import { errorText, refusedAs } from "alto-ui/error-text";
 import { ChoiceField, Confirm, Switch, TooLong } from "alto-ui/kit";
 import type { useOnce } from "alto-ui/once";
 import { useRef, useState } from "react";
@@ -23,13 +23,6 @@ export type Deleting =
 
 /** What a dialog that changes something takes: `save` says whether it went, and `base` has State's count as the dialog showed it. */
 type Saving = { save: (work: Promise<unknown>) => Promise<boolean>; base: { v?: number } };
-
-/** Whether `work` worked; what went wrong is said. */
-const tried = (work: Promise<unknown>, problem: (e: unknown) => void) =>
-  work.then(
-    () => true,
-    (e: unknown) => (problem(e), false),
-  );
 
 function ChannelDialog({ editing, categories, send, once, save, base, onClose, onDone }: Saving & { editing: Extract<Editing, { what: "channel" }>; categories: Category[]; send: Send; once: ReturnType<typeof useOnce>; onClose: () => void; onDone: (id: string) => void }) {
   const c = editing.channel;
@@ -259,7 +252,16 @@ export function CommunityDialogs({
           mentionable={mentionable}
           onClose={onCloseEditing}
           onLost={(text) => onLost("That post may not have gone through.", text)}
-          onPost={(dialog, as, from, title, tags, text) => tried(once(dialog, (id) => (sentHere(id), send.postNew(id, editing.channel.id, title, tags, text, { ...saw(), page: from })), { as }).then(({ id }) => onOpenThread(id)), problem)}
+          onPost={({ id: as, title, tags, text }, sent) =>
+            once(as, (id) => (sentHere(id), send.postNew(id, editing.channel.id, title, tags, text, saw(), sent)), { as }).then(
+              ({ id }) => (onOpenThread(id), "posted"),
+              (e: unknown) => {
+                const again = ["changed", "deleted", "taken"].includes(refusedAs(e) ?? "");
+                problem(again ? new Error(`${errorText(e)} Press Post again to make yours a new post.`) : e);
+                return again ? "again" : "failed";
+              },
+            )
+          }
         />
       )}
       {editing?.what === "threadNew" && (

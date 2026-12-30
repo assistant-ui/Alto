@@ -194,6 +194,11 @@ export const STREAM_PROTOCOL = "default";
 /** How many of a stream's newest messages its document holds, and the most history answers at once. */
 export const STREAM_SIZE = 100;
 
+/** What a post says as somebody writes it. */
+export type PostWords = { title: string; tags: string[]; text: string };
+/** Whether two say the same, as a file keeps them. */
+export const sameWords = (a: PostWords, b: PostWords) => a.title.trim() === b.title.trim() && a.text.trim() === b.text.trim() && a.tags.join("\n") === b.tags.join("\n");
+
 /** What a new community is called where nobody named its file. */
 export const NEW_NAME = "New community";
 

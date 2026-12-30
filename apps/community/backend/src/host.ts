@@ -54,7 +54,7 @@ import { canWrite, statewireFile, type AltoClaims, type FileEvents, type Sql as 
 import { getStateHost, readFilter, useOnConnect, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useEffect, useState } from "react";
 import { sessionOf, type Heard } from "../../../shared/mcp";
-import { channelName, siblings as inOrder, STREAM_PROTOCOL, STREAM_SIZE, type Agent, type Channel, type Message, type Rank, type Saw, type State, type Stream, type SystemLine, type Thread } from "../../shared/community";
+import { channelName, siblings as inOrder, STREAM_PROTOCOL, STREAM_SIZE, type Agent, type Channel, type Message, type PostWords, type Rank, type Saw, type State, type Stream, type SystemLine, type Thread } from "../../shared/community";
 import type { CopyPart } from "../../shared/copy-format";
 import { adminCommands } from "./admin";
 import { channelCommands } from "./channels";
@@ -79,7 +79,7 @@ export type Commands = {
   pin(id: string, on: boolean, saw?: Saw): { id: string };
   pinned(channel: string): Message[];
   threadNew(id: string, message: string, title: string | null, saw?: Saw): { id: string };
-  postNew(id: string, channel: string, title: string, tags: string[], text: string, saw?: Saw): { id: string };
+  postNew(id: string, channel: string, title: string, tags: string[], text: string, saw?: Saw, sent?: PostWords[]): { id: string };
   threadEdit(id: string, changes: { title?: string; tags?: string[]; locked?: boolean; solved?: boolean }, saw?: Saw): { id: string };
   communityEdit(changes: { name?: string; about?: string }, saw?: Saw): Record<string, never>;
   channelNew(id: string, name: string, category: string | null, forum?: boolean, settings?: ChannelSettings, saw?: Saw): { id: string };
