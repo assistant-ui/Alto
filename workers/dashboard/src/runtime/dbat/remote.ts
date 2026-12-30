@@ -1,7 +1,7 @@
 // A file on another host (one the shell is signed in to) has its own host's broker: framed here the
 // first time an app on such a file asks for a token (brokerHelloFor), found as a site finds it (@alto-os/shell's unstable_dbatBroker:
 // the host's /.well-known/openid-configuration), so the app's calls go to that host with a token of its own too.
-import { brokerHello as hostBrokerHello, brokerNamed, brokerTakesSecrets, unstable_dbatBroker, type BrokerHello, type DbatBroker as HostBroker, type FrameOf } from "../../../../../packages/shell/src/dbat";
+import { brokerHello as hostBrokerHello, brokerNamed, brokerTakesSecrets, nameOnlyWithSecrets, unstable_dbatBroker, type BrokerHello, type DbatBroker as HostBroker, type FrameOf } from "../../../../../packages/shell/src/dbat";
 import { fileHost, onShellHost } from "../../../../../packages/protocol/src/file-host";
 import { parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
 import { hostSaved } from "../live-workers/saved-hosts";
@@ -60,15 +60,17 @@ const unasked = new Set<string>();
 /** How long such a page waits for a broker framed for it to say it hands out tokens. */
 const QUIET_WAIT_MS = 4_000;
 /**
- * Frames the broker of `host`, if it isn't, and answers whether it says "ready" in time, and takes frames' secrets: a
- * host from before them would hand a page that only shows a file a full token, so there its picture isn't drawn.
+ * Frames the broker of `host`, if it isn't, and answers whether it takes frames' secrets and says "ready" in time: a
+ * host from before them would hand a page that only shows a file a full token, so there its picture isn't drawn, and
+ * a broker framed only for such pages is never named this shell (frameRemote), so it serves no frame at all.
  */
 async function saidReady(host: string): Promise<boolean> {
   const broker = frameRemote(host);
   if (!broker) return false;
   const until = Date.now() + QUIET_WAIT_MS;
-  while (remoteWord.get(host) === undefined && Date.now() < until) await new Promise((done) => setTimeout(done, 100));
-  return remoteWord.get(host) === "ready" && remote.get(host) === broker && brokerTakesSecrets(broker);
+  const waits = () => (brokerTakesSecrets(broker) === undefined || (brokerTakesSecrets(broker) && remoteWord.get(host) === undefined)) && remote.get(host) === broker;
+  while (waits() && Date.now() < until) await new Promise((done) => setTimeout(done, 100));
+  return remoteWord.get(host) === "ready" && remote.get(host) === broker && brokerTakesSecrets(broker) === true;
 }
 
 /** What each remote broker last said: ready, or that the person must sign in there or let this shell in first. */
@@ -111,6 +113,7 @@ export function frameRemote(host: string): HostBroker | undefined {
   };
   try {
     const broker = unstable_dbatBroker({ host, clientId: me.client_id, redirectUri: me.redirect_uris[0]!, framePath: REMOTE_BROKER_PATH, onReady: () => said("ready"), onSignInRequired: said, onAllowNeeded: (on) => void (unasked.has(host) || allowNeeded(host, on)), shows: capOfWindow });
+    nameOnlyWithSecrets(broker, () => unasked.has(host));
     remote.set(host, broker);
     framedAt.set(broker, Date.now());
     return broker;

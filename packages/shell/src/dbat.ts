@@ -94,9 +94,17 @@ export interface BrokerHello {
   secret?: string;
 }
 
-/** Whether the broker's page said that it takes frames' secrets (its dbat:ready's `secrets`): false for a host from before them, which hands every frame a full token. */
-const takes = new WeakSet<DbatBroker>();
-export const brokerTakesSecrets = (broker: DbatBroker) => takes.has(broker);
+/** Whether the broker's page said that it takes frames' secrets (its dbat:ready's `secrets`): false for a host from before them, which hands every frame a full token; undefined until it spoke. */
+const takes = new WeakMap<DbatBroker, boolean>();
+export const brokerTakesSecrets = (broker: DbatBroker) => takes.get(broker);
+
+/**
+ * While `when` says so, this page names itself only to a broker that takes frames' secrets: a host from before them
+ * serves every frame of a page that named itself, so a broker framed for frames that only show a file stays unnamed
+ * there, and serves none. Set as the broker is made.
+ */
+const unnamed = new WeakMap<DbatBroker, () => boolean>();
+export const nameOnlyWithSecrets = (broker: DbatBroker, when: () => boolean) => void unnamed.set(broker, when);
 
 /** Whether the host's metadata names a broker: false when the host said it has none (404, or metadata without one), undefined when it gave no answer to go by. */
 const named = new WeakMap<DbatBroker, Promise<boolean | undefined>>();
@@ -193,8 +201,10 @@ export function unstable_dbatBroker(options: DbatBrokerOptions): DbatBroker {
     loaded();
     if (d?.type === "dbat:ready") {
       brokerReady = true;
-      if ((d as { secrets?: unknown }).secrets === true) takes.add(broker);
+      const secret = (d as { secrets?: unknown }).secrets === true;
+      takes.set(broker, secret);
       show(false);
+      if (!secret && unnamed.get(broker)?.()) return;
       frame.contentWindow?.postMessage({ type: "dbat:token", client_id: clientId.href, ...(options.shows && { shows: "secret" }) }, host);
     } else if (d?.type === "dbat:kind" && options.shows && brokerReady) {
       // The broker asks what a token for the frame with this secret may do. It can't hand a window over, so the frame
