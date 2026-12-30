@@ -58,6 +58,7 @@ import {
   type LexicalNode,
   type NodeKey,
   type PointType,
+  type RangeSelection,
   type SerializedElementNode,
   type SerializedLexicalNode,
   type TextFormatType,
@@ -378,6 +379,44 @@ function $nodes<B extends Loose>(blocks: B[], made: (node: LexicalNode, block: B
   return out;
 }
 
+/** What is a row only at the page's own level: $rows reads none of these inside a list. */
+const $onlyAtRoot = (node: LexicalNode) => $isHorizontalRuleNode(node) || $isTableNode(node) || $isCodeNode(node) || $isHeadingNode(node) || $isQuoteNode(node) || $isCalloutNode(node);
+/** The list row a node is in. */
+function $itemOf(node: LexicalNode): ListItemNode | undefined {
+  for (let n: LexicalNode | null = node; n; n = n.getParent()) if ($isListItemNode(n)) return n;
+  return undefined;
+}
+/** Whether something drawn inside a list is no row of it: the file would never be given it. */
+function $unread(): boolean {
+  const inside = (el: ElementNode): boolean => el.getChildren().some((child) => $onlyAtRoot(child) || ($isElementNode(child) && inside(child)));
+  return $getRoot().getChildren().some((node) => $isListNode(node) && inside(node));
+}
+
+/**
+ * Cuts the lists around a row that is set in, up to the page's own level: the rows from `moved` on, at every depth,
+ * go into lists of their own after the outermost one, each as deep, of the kind and as ticked as it was. Answers the
+ * outermost list, which the cut is after; it may be left empty.
+ */
+function $cutLists(list: ListNode, moved: LexicalNode[]): ListNode {
+  for (;;) {
+    const holder = list.getParent();
+    const rest = moved.length ? $createListNode(list.getListType()).append(...moved) : undefined;
+    if (!$isListItemNode(holder)) {
+      if (rest) list.insertAfter(rest);
+      return list;
+    }
+    // The item that holds a list is how Lexical sets rows in: the rest stays as deep in one of its own.
+    if (rest) holder.insertAfter($createListItemNode().append(rest));
+    const outer = holder.getParentOrThrow() as ListNode;
+    moved = holder.getNextSiblings();
+    if (list.isEmpty()) {
+      list.remove(true);
+      if (holder.isEmpty()) holder.remove(true);
+    }
+    list = outer;
+  }
+}
+
 /** Three dashes and a space make a rule, with the line to go on typing under it. */
 const RULE: ElementTransformer = {
   dependencies: [HorizontalRuleNode],
@@ -689,13 +728,15 @@ export class Editor {
 
   /**
    * Every change this person makes, whichever way it came in (typed, pasted plain or rich, dropped, from a menu), before
-   * it is drawn: one the file wouldn't keep is undone here, and leaves nothing to draw, to send or for Undo.
+   * it is drawn: one the file wouldn't keep is undone here, and leaves nothing to draw, to send or for Undo. So is one
+   * that draws something the rows don't read ($unread): what is on the page is what the file is given.
    */
   #check() {
     this.#ready = undefined;
     if ($hasUpdateTag(REMOTE) || $hasUpdateTag(UNDOING)) return;
     const ready = this.#read();
-    if (this.#keeps(ready.blocks)) return void (this.#ready = ready);
+    if ($unread()) this.#opts.onProblem(new Error("That can't go inside a list row, so the page is as it was. Put it on a line of its own."));
+    else if (this.#keeps(ready.blocks)) return void (this.#ready = ready);
     $addUpdateTag(REMOTE);
     this.#build(this.blocks);
     const sel = this.#sel();
@@ -1453,6 +1494,40 @@ export class Editor {
     if (key === "backspace" && first && !at.focus.at && b.kind === "text") take(() => this.#opts.onTop());
   }
 
+  /**
+   * Pasted blocks, at the caret. With the caret in a list row that is set in, Lexical would put a block that is no list
+   * row inside the item that holds the inner list, where it is no row of the page. There the lists are cut at the caret
+   * up to the page's own level ($cutLists), the blocks go in between, and the rows after the caret follow them. A row
+   * the caret is in the middle of is two rows after it, one on each side. Words and list rows alone are Lexical's to place.
+   */
+  #insertBlocks(s: RangeSelection, nodes: LexicalNode[]) {
+    if (!s.isCollapsed()) s.removeText();
+    const item = $itemOf(s.anchor.getNode());
+    if (!item || !$isListItemNode(item.getParent()?.getParent()) || !nodes.some($onlyAtRoot)) return s.insertNodes(nodes);
+    const length = $leaves(item).reduce((all, leaf) => all + size(leaf), 0);
+    const at = this.#pos(s.anchor)?.at ?? length;
+    if (at > 0 && at < length) {
+      // Lexical's own split of a row: its words after the caret are the row after it, ticked as it was.
+      s.insertParagraph();
+      const second = $itemOf(s.anchor.getNode());
+      if (second && item.getChecked() !== undefined) second.setChecked(item.getChecked());
+    }
+    // At a row's start the row itself comes after the blocks; an empty row is where they go.
+    const first = !at || !length;
+    const moved = first && length ? [item, ...item.getNextSiblings()] : item.getNextSiblings();
+    const list = item.getParentOrThrow() as ListNode;
+    if (!length) item.remove(true);
+    const before = $cutLists(list, moved);
+    let last: LexicalNode = before;
+    for (const node of nodes) {
+      last.insertAfter(node);
+      last = node;
+    }
+    if (before.isEmpty()) before.remove();
+    if ($isElementNode(last)) last.selectEnd();
+    else last.selectNext(0, 0);
+  }
+
   /** An address pasted alone is a link. Several lines of plain text or one quoted line are read as Markdown. The rest is Lexical's. */
   #paste(e: ClipboardEvent | InputEvent | KeyboardEvent): boolean {
     const data = e instanceof ClipboardEvent ? e.clipboardData : null;
@@ -1470,11 +1545,9 @@ export class Editor {
       return true;
     }
     const blocks = copied(data);
-    // In a row that is set in, only list rows go in as blocks: anything else arrives as its words, as text does.
-    const setIn = $isListItemNode(row) && $isListItemNode(row.getParent()?.getParent());
-    if (blocks?.length && !(setIn && blocks.some((b) => !LISTS.includes(b.kind)))) {
+    if (blocks?.length) {
       e.preventDefault();
-      s.insertNodes($nodes(blocks));
+      this.#insertBlocks(s, $nodes(blocks));
       return true;
     }
     // A picture copied from a page is a line of Markdown, whatever comes with it.
@@ -1500,7 +1573,7 @@ export class Editor {
     }
     if (!pasted.length) return false;
     e.preventDefault();
-    s.insertNodes($nodes(pasted));
+    this.#insertBlocks(s, $nodes(pasted));
     return true;
   }
 
