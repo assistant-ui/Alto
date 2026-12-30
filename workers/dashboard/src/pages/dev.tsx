@@ -146,25 +146,23 @@ export function Dev() {
     if (!app) throw new Error("The app is no longer here.");
     return newFile(app);
   };
-  /** How a draft being made ends, from the press on: it opens, or the bar says what went wrong. With another page or app open by then, a toast says either. */
+  /** How a draft being made ends, from the press on: it opens, or a toast says so with another page or app open by then. */
   const ending = () => {
     const at = window.location.pathname;
-    return (text: string, draft?: { id: string }) => {
-      if (window.location.pathname !== at) say(text, !draft);
-      else if (draft) navigate(`/dev/${draft.id}`);
-      else setStatus(text);
-    };
+    return (text: string, draft: { id: string }) => (window.location.pathname === at ? navigate(`/dev/${draft.id}`) : say(text));
   };
   const homeFork = async (app: AppSummary) => {
     const end = ending();
-    setStatus(`Forking ${app.name}…`);
+    const forking = `Forking ${app.name}…`;
+    setStatus(forking);
     try {
       const whole = await getApp(app.id);
       if (!whole) throw new Error("The app is no longer here.");
       const draft = await forkToDraft(await appBytes(whole), { did: app.bundleId, name: app.name, version: app.version, build: app.build });
       end(`Forked ${app.name} into App drafts`, draft);
     } catch (e) {
-      end(`Could not fork ${app.name}: ${e instanceof Error ? e.message : String(e)}`);
+      setStatus((now) => (now === forking ? null : now));
+      say(`Could not fork ${app.name}: ${e instanceof Error ? e.message : String(e)}`, true);
     }
   };
   const zipDraft = async (file: File) => {
@@ -173,7 +171,7 @@ export function Dev() {
       const draft = await zipToDraft(file);
       end(`Added ${draft.name} to App drafts`, draft);
     } catch (e) {
-      end(`Could not add ${file.name}: ${(e as Error).message}`);
+      say(`Could not add ${file.name}: ${(e as Error).message}`, true);
     }
   };
   const infoApp = info && homeApps.find((a) => a.id === info);
