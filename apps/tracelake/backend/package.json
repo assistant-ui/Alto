@@ -7,7 +7,7 @@
   "dependencies": {
     "@alto-os/sdk": "workspace:*",
     "@assistant-ui/tap": "0.9.29",
-    "@assistant-ui/trajectory": "0.1.6",
+    "@assistant-ui/trajectory": "0.1.7",
     "@modelcontextprotocol/server": "2.6.0",
     "fzstd": "0.1.1",
     "react": "19.3.1",

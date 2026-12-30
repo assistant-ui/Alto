@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@assistant-ui/tap": "0.9.29",
-    "@assistant-ui/trajectory": "0.1.6",
+    "@assistant-ui/trajectory": "0.1.7",
     "alto-ui": "workspace:*",
     "react": "19.3.1",
     "react-dom": "19.3.1",
