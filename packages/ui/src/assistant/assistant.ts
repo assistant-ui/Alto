@@ -47,7 +47,7 @@ type State = {
   open: boolean;
   /** Open, it is folded to the line it is written in: what was said waits behind it, until the person goes to write. */
   slim: boolean;
-  /** Something was answered while the chat was closed, or waits for the person's word. */
+  /** Something was answered while the chat was closed or folded, or waits for the person's word. */
   news: boolean;
   /** The change that waits for the person's word. */
   asking?: Change;
@@ -280,7 +280,7 @@ export abstract class Assistant {
     // The conversation was started over meanwhile: nothing of this answer is left to end.
     if (!this.#find(id)) return;
     this.#change(id, end);
-    if (!this.#state.open) this.set({ news: true });
+    if (!this.#state.open || (this.#state.slim && end.state !== "stopped")) this.set({ news: true });
   }
 }
 

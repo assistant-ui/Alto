@@ -231,7 +231,7 @@ export function Composer({ assistant, placeholder, useOffers, more, mayRestart }
             placeholder={hearing ? "Listening" : placeholder}
             enterKeyHint="send"
             value={words}
-            onFocus={() => assistant.set({ slim: false })}
+            onFocus={() => assistant.set({ slim: false, news: false })}
             onChange={(e) => sign.typed(e.target, offered)}
             onSelect={(e) => sign.selected(e.currentTarget)}
             onPaste={(e) => {

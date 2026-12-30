@@ -1,7 +1,7 @@
 // Ask Alto, an assistant's chat (useAssistant): a bubble in the window's lower right corner, and once it is pressed one line to write in there, on
 // glass. A head comes over the line as the person goes to write, and between the two what was said, in bubbles: a press anywhere
 // else folds it to the line again, and the head's Minimize puts it back in the corner. What is said is the
-// assistant's, so the card goes on where it was left, and the bubble says when it works or has answered meanwhile. What
+// assistant's, so the card goes on where it was left, and the bubble says when it works or has answered meanwhile, as the line does. What
 // it is about and what an "@" offers are the app's (Pages, Registry, Baseline, Design, Images), and it goes by
 // the app's name (useAppName), as Alto's own assistant beside it is the one called Ask Alto. An app that says `more` has the whole of it: the
 // chats from before, what to ask it, a menu of how it answers, and a card that is dragged anywhere, by its edges to another size, or is a panel beside the page.
@@ -78,6 +78,7 @@ export const AskAlto = memo(function AskAlto({ assistant, placeholder, useOffers
   const loose = !!more?.panel && !docked;
   /** What was said shows. Else the card is only the line, and its head while the person is in it. */
   const talks = docked || (said && !slim);
+  const answered = news && !talks;
   const drag = useDrag(card);
   // How high it is keeps it inside a window made smaller, and as more is said.
   useLayoutEffect(() => {
@@ -129,7 +130,7 @@ export const AskAlto = memo(function AskAlto({ assistant, placeholder, useOffers
       className={cx("chat", !talks && "is-slim", docked && "is-panel", moved && "is-moved", loose && !!height && "is-tall")}
       style={(style || undefined) as CSSProperties}
       role="dialog"
-      aria-label={name}
+      aria-label={answered ? `${name}: answered` : name}
       onKeyDown={(e) => {
         // A menu opened from it has the first Escape.
         if (!escapes(e) || e.defaultPrevented || (e.target as Element).closest("[popover]")) return;
@@ -171,6 +172,7 @@ export const AskAlto = memo(function AskAlto({ assistant, placeholder, useOffers
           </Menu>
         </div>
       </header>
+      {answered && <span className="chat-news" />}
       {talks && <Messages assistant={assistant} />}
       <Composer assistant={assistant} placeholder={placeholder} useOffers={useOffers} more={more} mayRestart={mayRestart} />
       {docked && <PanelSize name={name} width={more!.panel!.width} usually={PANEL} most={more!.panel!.most} onWidth={(wide) => setAssistantLook({ wide })} />}
