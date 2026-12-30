@@ -19,14 +19,17 @@ export async function snapshot(element: HTMLElement, fonts: string) {
     node.style.webkitTextFillColor = "currentcolor";
     for (const url of [(node as HTMLImageElement).src, /^url\("(.+)"\)$/.exec(style.backgroundImage)?.[1]]) if (url && picture.safeParse(url).success) pictures.add(url);
   }
-  const width = element.offsetWidth ?? element.clientWidth, height = element.offsetHeight ?? element.clientHeight;
+  // offsetWidth is rounded, and a line of text as wide as the layer needs all of it. Inline text can have a width it isn't drawn with.
+  const inline = clone.style.display === "inline" && !element.clientWidth;
+  const size = (whole: number, own: string) => whole && (inline ? whole + 1 : Math.max(whole, Math.ceil(parseFloat(own) || 0)));
+  const width = size(element.offsetWidth ?? element.clientWidth, clone.style.width), height = size(element.offsetHeight ?? element.clientHeight, clone.style.height);
   if (!width || !height) throw new Error("Select a visible layer for the screenshot.");
   // Never inline: in a line of text a small one would sit lower, with its bottom cut off.
   let display = clone.style.display.replace(/^inline-?/, "") || "block";
   // In a row or a grid, or placed freely, a block has its children's margins inside, as an inline-block has.
   const inside = clone.style.display === "inline-block" || /absolute|fixed/.test(clone.style.position) || /flex|grid/.test(getComputedStyle(element.parentElement ?? element).display);
   if (display === "block" && inside) display = "flow-root";
-  Object.assign(clone.style, { display, position: "relative", inset: "auto", margin: "0", width: width + "px", height: height + "px", maxWidth: "none", maxHeight: "none" });
+  Object.assign(clone.style, { display, position: "relative", inset: "auto", margin: "0", ...(inline && { width: width + "px", height: height + "px" }), maxWidth: "none", maxHeight: "none" });
   const source = xmlText(new XMLSerializer().serializeToString(clone));
   // WebKit can be done decoding this SVG before a large picture in its HTML is ready to draw. With the same picture in an <image> first, unseen, it is.
   const ready = [...pictures].map((url) => '<image href="' + url + '" width="1" height="1" opacity="0"/>').join("");
