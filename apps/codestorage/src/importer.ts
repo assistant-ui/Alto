@@ -3,6 +3,7 @@
 // picked folder's own name when it is the project itself. So is anything git
 // would refuse or that isn't the project: .git/, __MACOSX/, .DS_Store.
 import { unzipSync } from "fflate";
+import { zipName } from "alto-ui/zip-name";
 import { cleanPath } from "../shared/git";
 
 /** What one import may unpack. */
@@ -31,6 +32,7 @@ function collect(entries: Iterable<[string, Uint8Array]>, keepTop = false): Map<
 export function filesFromZip(bytes: Uint8Array): Map<string, Uint8Array> {
   let total = 0;
   const unzipped = unzipSync(bytes, {
+    filenameDecoder: zipName,
     filter: (f) => {
       if (f.name.endsWith("/") || skip(f.name)) return false;
       total += f.originalSize;

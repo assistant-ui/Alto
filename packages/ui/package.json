@@ -115,6 +115,7 @@
     "./within": "./src/markdown/within.ts",
     "./plain-ruby": "./src/markdown/plain-ruby.ts",
     "./retry": "./src/storage/retry.ts",
+    "./zip-name": "./src/files/zip-name.ts",
     "./radix.css": "./src/radix.css",
     "./styles.css": "./src/styles.css",
     "./highlight.css": "./src/highlight.css",
