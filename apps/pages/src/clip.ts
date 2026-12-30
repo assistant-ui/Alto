@@ -231,7 +231,7 @@ const ROW = /^([^\S\u2028\u2029]*)(?:([-*+])|(\d+)[.)])[^\S\u2028\u2029]+(?:\[([
  */
 const dated = (row: RegExpExecArray) =>
   /^\s*\d+\.\s+\d+\.(\s|$)/.test(row[0]) && (row[3]!.length === 4 || !/^(?:\d{4}\.\s+\d+\.\s+\d+|\d{1,2}\.\s+\d{1,2}\.\s+\d{4})\b/.test(row[5]!));
-const DIVIDER = /^\s*(-{3,}|\*{3,}|_{3,})\s*$/;
+const DIVIDER = /^\s*([-*_])(?:[ \t]*\1){2,}\s*$/;
 const HEAD = /^ {0,3}(#{1,6})[^\S\u2028\u2029]+/;
 const EQUATION = /^\s*\$\$(.+)\$\$\s*$/;
 const MATH_FENCE = /^\s*\$\$\s*$/;
@@ -270,6 +270,13 @@ function mathText(text: string, direction: "read" | "write"): string {
   });
 }
 const spaces = (indent: string) => indent.replace(/\t/g, "  ");
+/** The bullet's own dash can turn the first line of its text into a divider. */
+function bulletText(text: string, direction: "read" | "write"): string {
+  const words = text.replace(/^([ \t]*)\\(?=-)/, "$1");
+  if (direction === "read" && words === text) return text;
+  if (!DIVIDER.test(PREFIX.bullet + words.split("\n", 1)[0])) return text;
+  return direction === "read" ? words : text.replace(/^[ \t]*/, "$&\\");
+}
 /** Escape these lines inside a list's item so a blank line or a nested list can still end it. */
 const endsItem = (line: string) =>
   !line.trim() ||
@@ -278,6 +285,8 @@ const endsItem = (line: string) =>
   FENCE.test(line) ||
   /^\s*\$\$/.test(line) ||
   (line.includes("|") && ruled(line));
+/** Unlike a star, a dash or underscore keeps a backslash before it in inline Markdown. */
+const escapeItemLine = (line: string) => (endsItem(line.replace(/^\\(?=[-_])/, "")) ? "\\" + line : line);
 
 /** Lines as one block, or as several where one can't hold them all: `rest` is what the others are. */
 function held(kind: Kind, lines: string[], rest: Kind, more?: { checked?: boolean; indent?: number }): Loose[] {
@@ -408,7 +417,7 @@ export function fromText(text: string): Loose[] {
       // Its other lines stand under its text: two spaces in after "- ", three after "1. ", or a tab.
       const width = row[3] ? row[3].length + 2 : 2;
       const prefix = indent + " ".repeat(width);
-      const words = [row[5]!];
+      const words = [kind === "bullet" ? bulletText(row[5]!, "read") : row[5]!];
       // Some write up to four spaces after the marker, and the other lines as far in.
       const gap = /^\s*(?:[-*+]|\d+[.)])( {2,4})(?! )/.exec(line)?.[1]!.length ?? 1;
       let j = i + 1;
@@ -498,10 +507,10 @@ export function toText(blocks: Loose[]): string {
       } else if (LISTS.includes(b.kind)) {
         text = protectNumber(text).replace(
           /\n([^\n]*)/g,
-          (_, line: string) =>
-            `\n${indent}${b.kind === "number" ? "   " : "  "}${endsItem(line) ? "\\" : ""}${line}`,
+          (_, line: string) => `\n${indent}${b.kind === "number" ? "   " : "  "}${escapeItemLine(line)}`,
         );
         if (b.kind !== "todo") text = text.replace(/^([^\S\n]*)(\[[ \txX]\])(?=\s|$)/, "$1\\$2");
+        if (b.kind === "bullet") text = bulletText(text, "write");
         if (b.kind === "number") text = text.replace(OPENING_NUMBER, "$1\\.");
       } else if (b.kind === "h1" || b.kind === "h2" || b.kind === "h3") {
         text = headingText(protectNumber(text), "write").replace(/(^|[ \t])(#+[ \t]*)$/, "$1\\$2");

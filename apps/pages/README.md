@@ -26,6 +26,10 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   as `\--- | ---` so a line like `Name | Age` above it stays text.
   Import and multiline plain-text paste remove the escape and keep each
   nonblank line as a separate paragraph.
+- **Markdown dividers.** Import and multiline plain-text paste read `- - -`,
+  `* * *` and `_ _ _` as dividers, with or without spaces or tabs between
+  the marks. When you copy or download Markdown, Pages writes a paragraph
+  containing `- - -` as `\- - -` and a bullet containing `- -` as `- \- -`.
 - **Markdown headings.** A heading can have up to three spaces before the
   opening hashes. With four or more spaces or a tab, the line stays a
   paragraph. Pages writes a line break inside a heading as `<br>`.
