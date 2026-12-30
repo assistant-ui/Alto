@@ -166,7 +166,8 @@ export async function serveTraces(o: ServeOptions): Promise<{ url: string; close
     }
     r.usedAt = Date.now();
     const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.arrayBuffer();
-    const inner = new Request(new URL(`${sub}${url.search}`, url.origin), { method: request.method, headers: request.headers, body, signal: request.signal });
+    url.pathname = sub;
+    const inner = new Request(url, { method: request.method, headers: request.headers, body, signal: request.signal });
     return counted(r, await r.served.handler(inner));
   };
 
