@@ -59,7 +59,7 @@ export interface Chat {
   at: number;
 }
 /** What the shell is to ask. `always`: with "Always in <app>". `yes`: they never said it may work here. `from`: the files this conversation has read that they are to know of. `shared`: others can open the file it would begin to work in. */
-export type AssistantAsk = { yes: boolean; always: boolean; from: string[]; /** The same files as this record names them to an answer (see `shown`), to send back with it: a yes is for these. */ named: string[]; viewer: boolean; shared: boolean; /** The way back can be allowed in the same press: every file in `from` has a name. */ both?: boolean };
+export type AssistantAsk = { yes: boolean; always: boolean; from: string[]; /** What the question said, to send back with its answer (see decide). */ named: string[]; viewer: boolean; shared: boolean; /** The way back can be allowed in the same press: every file in `from` has a name. */ both?: boolean };
 export type AssistantMay = { ok: true } | { ask: AssistantAsk };
 
 /** As much of a Durable Object's storage as this uses. */
@@ -207,12 +207,16 @@ const RANK: Record<Role, number> = { viewer: 0, editor: 1, owner: 2 };
 type How = "file" | "always" | "on";
 type Asked = { chat: string; app: string; file: string; name: string; appName: string; /** What it writes there is code, which can send what is in it anywhere, as an app can. */ code?: true } & Worked & (
   | { how?: undefined }
-  /** `named`: the files the question the person answered named, as `shown` named them there: the answer is for those, and no file read since. `both`: and back, from this file to each of them, in this conversation. */
+  /** `named`: what the question the person answered said (AssistantAsk). `both`: and back, from this file to each of them, in this conversation. */
   | { how: How; named: readonly string[]; both?: boolean; /** The question said that what is written there can be code. */ coded?: true }
 );
 /** `worked`: the assistant says this conversation has worked in files before. Without a record of it here, what it read isn't known. */
 type Worked = { worked?: boolean };
-/** Whether the call may go, by what stands now. With a yes that covers it, and with one just given, the file counts as read. */
+/**
+ * Whether the call may go, by what stands now. With a yes that covers it, and with one just given, the file counts as read.
+ * An answer is for what its question said, which `named` brings back: first of this file itself, the person's role in it and who else could
+ * open it, then each file read before, as `shown` named it. Without the first as it is now it allows nothing, and it is for no file read since.
+ */
 export function decide(kept: Pick<AssistantFiles, "grants" | "put" | "talk" | "putChat">, now: Look, { chat, file, name, appName, worked, code, ...said }: Asked): AssistantMay {
   // What the question said of this file itself: an answer to one that said something else, as it was then, is none.
   const itself = `to ${now.role}${now.alone ? "" : OTHERS}${now.shared ? " shared" : ""}`;
@@ -321,7 +325,6 @@ export async function assistantFilesRoute(request: Request, user: string, export
   const now = await look(exports, user, app, file);
   if (!now) return fail("no-access", "This file can't be opened any more.", 403);
   const base = { chat, app, file, name: cleanText(body.name, 200) ?? "a file", appName: cleanText(body.appName, 40) ?? "this app", ...(body.worked === true && { worked: true }), ...(body.code === true && { code: true as const }) };
-  // An answer without them allows the file alone, and nothing read on from anywhere.
   const named = names(body.named);
   const asked: Asked = how ? { ...base, how: how as How, named, ...(body.both === true && { both: true }), ...(body.coded === true && { coded: true as const }) } : base;
   return json(await workspace.assistantMay(now, asked));
