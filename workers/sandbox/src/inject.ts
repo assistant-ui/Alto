@@ -105,6 +105,33 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
       // Unclonable or detached; nothing to do.
     }
   };
+  // DBAT: a shell that says which of its frames only show a file gives this frame a secret with each host's broker it
+  // names (`dbat.secret`, in its hello or its alto:dbat-broker answer). The broker hands out no token for a window it
+  // has no secret from, so each goes on to that broker here, before the app's own ask: to frames on the host's origin
+  // only, and again when that host's broker says it is ready (one framed anew). Never logged or stored.
+  try {
+    const secrets: Record<string, string> = Object.create(null);
+    const give = (to: Window, host: string) => {
+      try {
+        to.postMessage({ type: "dbat:frame", secret: secrets[host] }, host);
+      } catch {
+        // Gone, or no origin to send to.
+      }
+    };
+    window.addEventListener("message", (e: MessageEvent) => {
+      const d = e.data as { type?: unknown; dbat?: { host?: unknown; secret?: unknown } } | null;
+      if (!wrongParent(e)) {
+        const host = d?.dbat?.host;
+        const secret = d?.dbat?.secret;
+        if (typeof host !== "string" || typeof secret !== "string") return;
+        secrets[host] = secret;
+        const beside = window.parent.frames;
+        for (let i = 0; i < beside.length; i++) if (beside[i] !== window) give(beside[i]!, host);
+      } else if (d?.type === "dbat:ready" && e.source && e.source !== window.parent && secrets[e.origin] !== undefined) give(e.source as Window, e.origin);
+    });
+  } catch {
+    // The app's page runs without it: a broker that wants a secret gives it no token.
+  }
   // Preflight alto:hello while stylesheets and module scripts load, without draining removed files for older SDKs.
   try {
     const bootHelloId = "alto:boot";
