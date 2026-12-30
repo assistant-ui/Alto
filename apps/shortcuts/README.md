@@ -36,6 +36,8 @@ count from the opening fence.
 **Save links** keeps punctuation in paths such as `https://a.test/p—q`. It finds HTTP(S) links
 separated by just a comma, semicolon, bullet (`•`, `‣`, `◦`, `▪` or `●`), middle dot (`·`),
 em dash (`—`), en dash (`–`) or ellipsis (`…`).
+**Clean links** recognizes bullets and middle dots in both text and emoji form.
+It splits `https://a.test/▪️https://b.test/` into two links and keeps `https://a.test/p▪️q` intact.
 A doubled dash or ellipsis (`——`, `––` or `……`) also separates links.
 For example, `https://a.test/?utm_source=foo&#top,HTTPS://b.test/` gives `https://a.test/#top` and
 `HTTPS://b.test/`. It removes known tracking keys such as `utm_source` and `fbclid` and keeps other

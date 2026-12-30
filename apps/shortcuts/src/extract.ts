@@ -17,14 +17,25 @@ function cleanLink(link: string) {
   return address.slice(0, query) + (kept.some(Boolean) ? "?" + kept.join("&") : "") + link.slice(address.length);
 }
 
+const selector = String.raw`[\ufe0e\ufe0f]`;
+const unicodeBullet = `[•‣◦▪●·]${selector}?`;
+
 /**
  * Only ASCII brackets can pair up inside a link. Unicode counts ＜ and ＞ as math symbols.
  * ASCII commas and semicolons, bullets, middle dots, em and en dashes and ellipses can occur in paths.
  * Split at these marks only before an HTTP(S) scheme.
  * With /iu, even httpſ:// would match.
  */
-const linkMark =
-  /[()[\]{}\s\u200b\u2060\p{Bidi_Control}<>"“”«»‹›`|＜＞]|(?!\p{ASCII})[\p{Ps}\p{Pe}\p{Terminal_Punctuation}]|['’](?![\p{L}\p{N}])|(?:[,;•‣◦▪●·]|([—–…])\1?)(?=[Hh][Tt][Tt][Pp][Ss]?:\/\/)|\\(?<escaped>[!-/:-@[-`{-~])?/gu;
+const linkMark = new RegExp(
+  [
+    /[()[\]{}\s\u200b\u2060\p{Bidi_Control}<>"“”«»‹›`|＜＞]/u.source,
+    /(?!\p{ASCII})[\p{Ps}\p{Pe}\p{Terminal_Punctuation}]/u.source,
+    /['’](?![\p{L}\p{N}])/u.source,
+    String.raw`(?:[,;]|${unicodeBullet}|([—–…])\1?)(?=[Hh][Tt][Tt][Pp][Ss]?://)`,
+    /\\(?<escaped>[!-/:-@[-`{-~])?/u.source,
+  ].join("|"),
+  "gu",
+);
 const quoteBeforeProse = /’(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])/u;
 
 export function links(text: string): string[] {
@@ -119,7 +130,6 @@ export function unchecked(text: string): string[] {
   return tasks;
 }
 
-const selector = String.raw`[\ufe0e\ufe0f]`;
 const hyphenChars = String.raw`\u2010\u2011-`;
 const priceSign = `[+−${hyphenChars}]`;
 const currencySymbol = String.raw`(?:(?<![\p{L}\p{N}_])[A-Z]{1,3})?\p{Sc}`;
@@ -149,7 +159,7 @@ const taskDate = new RegExp(
 const numbered = new RegExp(String.raw`${quote}(?!${dottedDate})\d+\.\s+(?!\s|${month})`, "iu");
 const taskMarkers = new RegExp(String.raw`${quote}(?:(?!${dottedDate})${listMarker})+`, "iu");
 const marked = new RegExp(
-  String.raw`${quote}(?:[-*+–](?:\s+|$)|[•‣◦▪●·]${selector}?\s*|\d+\)\s+)?`,
+  String.raw`${quote}(?:[-*+–](?:\s+|$)|${unicodeBullet}\s*|\d+\)\s+)?`,
   "u",
 );
 const box = new RegExp(String.raw`^\s*${checkbox}`, "u");
