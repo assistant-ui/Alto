@@ -115,7 +115,7 @@ function routeSource(projectDir: string, sourcePage: string, extensions: string[
   return undefined;
 }
 
-/** The app's own code, not node_modules, dot folders (.next), builds or public/. */
+/** Files to search for API calls when walking the whole project. */
 const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const NOT_SOURCE = new Set(["node_modules", "dist", "out", "build", "public"]);
 const isSourceFolder = (name: string) => !name.startsWith(".") && !NOT_SOURCE.has(name);
@@ -199,16 +199,10 @@ const uncommented: Uncommented = async (code, file) => {
   return transform(code, { loader, jsx: "preserve", minifyWhitespace: true, legalComments: "none", logLevel: "silent" }).then((r) => r.code, () => code);
 };
 
-// Literal text doesn't read cookies. A template with an expression can.
-const COMMENTS_AND_STRINGS =
-  /\/\/.*|\/\*[^]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\$]|\$(?!\{))*`/g;
-
-/** esbuild drops imports used only as types before onResolve, and uncommented drops them too. */
-function importsServerType(source: string): boolean {
-  const code = source.replace(COMMENTS_AND_STRINGS, (text) =>
-    /^["']next\/server(\.js)?["']$/.test(text) ? text : " ",
-  );
-  return /\b(from|import\s*\()\s*["']/.test(code);
+/** A token from the Babel parser Next ships. Comments have no label. */
+interface Token {
+  type: { label?: string };
+  value?: string;
 }
 
 async function usesCookies(file: string, imports: { original?: string }[]): Promise<boolean> {
@@ -216,12 +210,46 @@ async function usesCookies(file: string, imports: { original?: string }[]): Prom
   if (!source.includes("cookies")) return false;
   const modules = imports.map(({ original }) => original?.replace(/\.js$/, ""));
   const headers = modules.includes("next/headers");
-  const server =
-    modules.includes("next/server") ||
-    (source.includes("next/server") && importsServerType(source));
-  if (!headers && !server) return false;
-  const code = (await uncommented(source, file)).replace(COMMENTS_AND_STRINGS, " ");
-  return (headers && /\bcookies\b/.test(code)) || (server && /\.cookies\b/.test(code));
+  const server = modules.includes("next/server");
+  const mayImportServer = server || source.includes("next/server");
+  if (!headers && !mayImportServer) return false;
+
+  // esbuild drops imports used only as types. Read the original tokens so a quote in a
+  // regular expression or a template can't hide either the import or the cookie access.
+  let tokens: Token[];
+  try {
+    const parser = createRequire(file)("next/dist/compiled/babel/parser") as {
+      parse(code: string, options: object): { tokens: Token[] };
+    };
+    const lang = scriptLanguage(file);
+    const plugins = ["decorators-legacy"];
+    if (lang !== "jsx") plugins.push("typescript");
+    if (lang !== "ts") plugins.push("jsx");
+    const parsed = parser.parse(source, { sourceType: "unambiguous", plugins, tokens: true });
+    tokens = parsed.tokens.filter((t) => t.type.label);
+  } catch {
+    // If Next's parser is unavailable or only esbuild reads this syntax, still warn on possible uses.
+    const code = await uncommented(source, file);
+    return (headers && /\bcookies\b/.test(code)) || (mayImportServer && /\.cookies\b/.test(code));
+  }
+  const fromServer =
+    server ||
+    tokens.some((t, i) => {
+      if (t.type.label !== "string" || (t.value !== "next/server" && t.value !== "next/server.js"))
+        return false;
+      const before = tokens[i - 1];
+      return (
+        before?.value === "from" ||
+        (before?.type.label === "(" && tokens[i - 2]?.type.label === "import")
+      );
+    });
+  return tokens.some((t, i) => {
+    if (t.type.label !== "name" || t.value !== "cookies") return false;
+    const before = tokens[i - 1]?.type.label;
+    if (before === "." || before === "?.") return fromServer || headers;
+    // A named import or a destructured require() of next/headers can rename cookies.
+    return headers && (before === "{" || before === ",");
+  });
 }
 
 /** What the adapter uses of @assistant-ui/x-generative-compiler. */
@@ -582,7 +610,7 @@ async function writeApp(
       if (entries.has(path) || !isSourceFile(path)) continue;
       const file = resolve(path);
       if (!file.startsWith(projectDir + sep) || file.startsWith(dist)) continue;
-      if (!named(file).split("/").slice(0, -1).every(isSourceFolder)) continue;
+      if (named(file).split("/").includes("node_modules")) continue;
       if (await usesCookies(file, input.imports)) cookies.add(file);
     }
     if (cookies.size) {

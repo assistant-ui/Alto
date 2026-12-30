@@ -19,6 +19,8 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   A cookie that a route sets still isn't kept, and an app's requests carry none. The build now warns about
   `request.cookies` and `response.cookies` from `next/server` as it does for `cookies()` from `next/headers`.
   The warning names each route or helper file once, even when it imports `NextRequest` only as a type.
+  It now catches cookie use after a quote in a regular expression or template and in routes and helpers under
+  folders named `public`, `build`, `dist` or `out`.
 - A page that a build wrote as `about.html` opens at `/about`, and `items/1.html` at `/items/1`, as on static hosts and
   in `vite preview`. SvelteKit's `adapter-static`, Next's `output: "export"`, Astro with `build.format: "file"` and
   VitePress with `cleanUrls` write pages that way. Before, a plain link to `/about`, a reload there, and a tab or a link
