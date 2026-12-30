@@ -447,7 +447,7 @@ export class Repo extends DurableObject<Env> {
       if (q("force") !== "1" && (await this.#reach.mayLose(repo, `refs/heads/${parts[1]}`, turn))) {
         return error(409, "unmerged", `${parts[1]} may have commits on no other branch or tag. Delete it with ?force=1 to delete them too.`);
       }
-      await repo.deleteBranch(parts[1]);
+      await repo.deleteBranch(parts[1], q("expect") || undefined);
       return json({ ok: true });
     }
     if (method === "POST" && path === "/default") {
