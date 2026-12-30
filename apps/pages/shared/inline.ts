@@ -86,10 +86,10 @@ export const inAlto = (href: string | undefined): "file" | "app" | "chat" | unde
   return did ? (id ? "file" : "app") : /^\/chat\/./.test(url.pathname) ? "chat" : undefined;
 };
 
-/** A link a page may hold: http, https or mailto, with https put before a bare address; or one to another page, a person or a day. Undefined for anything else. */
+/** A link a page may hold: http, https or mailto, with https put before a bare address; or one to another page, a person or a day. Undefined for anything else, also for an address relative to where the words came from (./a.md, #top): a page is nowhere for it to lead from. */
 export function linkOf(typed: string): string | undefined {
   const text = typed.trim();
-  if (!text || /\s/.test(text)) return undefined;
+  if (!text || /\s|^\.{1,2}\/|^[/?#]/.test(text)) return undefined;
   if (PAGE.test(text) || isTag(text)) return text;
   const href = /^[a-z][a-z0-9+.-]*:/i.test(text) ? text : `https://${text}`;
   if (!/^(https?:\/\/|mailto:)[^\s]+$/i.test(href) || href.replace(/%2[89]/g, ")").length > MAX_LINK) return undefined;
