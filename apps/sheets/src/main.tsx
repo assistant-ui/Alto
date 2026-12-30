@@ -783,7 +783,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
         for (let c = 0; c <= u.c2; c++) row.push(exportCellText(r, c));
         rows.push(row);
       }
-    const url = URL.createObjectURL(new Blob([formatRows(rows, ",")], { type: "text/csv" }));
+    // Excel reads a CSV as UTF-8 only where it starts with a byte order mark.
+    const url = URL.createObjectURL(new Blob(["\uFEFF", formatRows(rows, ",")], { type: "text/csv" }));
     const a = document.createElement("a");
     a.href = url;
     a.download = "sheet.csv";
