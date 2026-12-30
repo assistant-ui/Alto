@@ -291,8 +291,13 @@ const endsItem = (line: string) =>
   FENCE.test(line) ||
   /^\s*\$\$/.test(line) ||
   (line.includes("|") && ruled(line));
-/** Unlike a star, a dash or underscore keeps a backslash before it in inline Markdown. */
-const escapeItemLine = (line: string) => (endsItem(line.replace(/^\\(?=[-_])/, "")) ? "\\" + line : line);
+/** Inline Markdown consumes a backslash before a star, but keeps it before other list and divider markers. */
+function escapeItemLine(line: string) {
+  if (endsItem(line)) return "\\" + line;
+  if (!line.startsWith("\\") || line.startsWith("\\*")) return line;
+  const rest = line.slice(1);
+  return ROW.test(rest) || DIVIDER.test(rest) ? "\\" + line : line;
+}
 
 /** Lines as one block, or as several where one can't hold them all: `rest` is what the others are. */
 function held(kind: Kind, lines: string[], rest: Kind, more?: { checked?: boolean; indent?: number }): Loose[] {
