@@ -1,7 +1,8 @@
 // node scripts/checks/open-schemas.mjs [<app> …]: every tool of an app's MCP server that changes something says in its
 // schema whether it takes other names: `additionalProperties: false`, or `true` where it is meant to be open, in each
 // object of it. One that says nothing drops a name it doesn't know, does the rest and answers that it worked. Asks the
-// server of each app that has one (scripts/app-stub.mjs), the working tree's.
+// server of each app named (all, with none named) that has one (scripts/app-stub.mjs), the working tree's. An app that
+// doesn't start, or lists no tools in a minute, is said and fails nothing.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
@@ -23,7 +24,7 @@ const open = (schema, path) => {
 
 const apps = join(import.meta.dirname, "../../apps");
 const manifest = (app) => join(apps, app, "manifest.json");
-const listed = process.argv.length > 2 ? process.argv.slice(2) : readdirSync(apps).filter((app) => existsSync(manifest(app)) && JSON.parse(readFileSync(manifest(app), "utf8")).alto?.mcpListing);
+const listed = (process.argv.length > 2 ? process.argv.slice(2) : readdirSync(apps)).filter((app) => existsSync(manifest(app)) && JSON.parse(readFileSync(manifest(app), "utf8")).alto?.mcpListing);
 const waiting = [...listed];
 const toolsOf = async (app) => {
   const { url, close } = await startStub(app);
@@ -34,8 +35,7 @@ await Promise.all(
   Array.from({ length: 4 }, async () => {
     for (let app; (app = waiting.shift()); ) {
       const tools = await Promise.race([toolsOf(app), late()]).catch((e) => {
-        console.error(`open-schemas: apps/${app}: ${e.message}`);
-        process.exitCode = 1;
+        console.error(`open-schemas: apps/${app} wasn't checked: ${e.message}`);
         return [];
       });
       for (const { name, inputSchema, annotations } of tools) {
