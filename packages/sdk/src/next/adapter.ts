@@ -133,7 +133,7 @@ function sourceFiles(dir: string, skip: string, found: string[] = []): string[] 
 interface NextUses {
   /** Files that import revalidatePath or revalidateTag. */
   revalidating: Set<string>;
-  /** Files that import cookies from next/headers. */
+  /** Files that use .cookies with next/server or import cookies from next/headers. */
   cookies: Set<string>;
   /** Files that import a next/* module Alto doesn't replace and doesn't know to work, with those modules. */
   other: Map<string, Set<string>>;
@@ -158,7 +158,10 @@ const nextShims = (uses: NextUses, projectDir: string): Plugin => ({
   setup(b) {
     const nextDir = dirname(realpathSync(createRequire(join(projectDir, "package.json")).resolve("next/package.json"))) + sep;
     const imports = async (importer: string, names: RegExp) => names.test(await uncommented(readFileSync(importer, "utf8"), importer));
-    b.onResolve({ filter: /^next\/server(\.js)?$/ }, () => ({ path: "next/server", namespace: "alto-next-server" }));
+    b.onResolve({ filter: /^next\/server(\.js)?$/ }, async ({ importer }) => {
+      if (await imports(importer, /\.cookies\b/)) uses.cookies.add(importer);
+      return { path: "next/server", namespace: "alto-next-server" };
+    });
     b.onLoad({ filter: /.*/, namespace: "alto-next-server" }, () => ({
       contents: [
         `export * from ${JSON.stringify(sibling("server"))};`,
@@ -550,7 +553,9 @@ async function writeApp(
       warnings.push(`${files(uses.revalidating)}: revalidatePath and revalidateTag do nothing in Alto. A page stays as it was built until the app's next update; have it fetch what changes from a route handler.`);
     }
     if (uses.cookies.size) {
-      warnings.push(`${files(uses.cookies)}: cookies() from next/headers is empty in Alto, and a cookie set there lasts for that request only. Alto sends an app's server no cookies and keeps none from it. Keep what must last in a file backend.`);
+      warnings.push(
+        `${files(uses.cookies)}: Alto sends an app's server no cookies and keeps none from it. A cookie set with request.cookies or response.cookies from next/server or with cookies() from next/headers lasts for that request only. Keep what must last in a file backend.`,
+      );
     }
     if (others(untried)) {
       warnings.push(`${routesOf(untried)}: ${others(untried)}. That is Next's own code, which Alto doesn't replace for route handlers and doesn't know to work in them: next/server, next/headers, next/cache and next/navigation are the ones that do. Try each of these routes in the built app before you rely on it.`);
