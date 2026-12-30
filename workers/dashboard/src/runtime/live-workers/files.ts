@@ -1,5 +1,7 @@
 import type { BackendApp, FileApp } from "../backend/app";
 import { limited } from "../../platform/cloud/answer-limit";
+import { noAnswer } from "../../platform/cloud/refusal";
+import { CloudError } from "../../platform/cloud/request";
 import { actorCall, noWord, refusal } from "./calls";
 import { createLiveWorker, type LiveWorkerEntry, type Sending } from "./hosts";
 import { cloudSide } from "../backend/cloud";
@@ -65,13 +67,21 @@ export async function isBlank(app: BackendApp, id: string): Promise<boolean | un
 /** A shell call on one LiveWorker, on the host its id names. Limited, and throws the host's refusal, as a CloudError. */
 export async function liveWorkerCall(app: FileApp, id: string, call: "_delete" | "_restore", body?: unknown): Promise<{ title?: string } | null> {
   dropWarmedInfo(id);
+  const online = navigator.onLine;
   // Its answer counts for the lists however late it comes.
   return limited("change", () => noWord(id, "change"), async () => {
     const res = await actorCall(app, id, call, "POST", body ?? {});
     const said = await res.json().catch(() => null);
     if (!res.ok) throw refusal(res, said);
     dropLiveWorkersCache(app.did);
+    // Put back, but the name it has by now was lost on the way.
+    if (!said && call === "_restore") throw noWord(id, "change");
     return said;
+  }).catch((e: unknown) => {
+    dropLiveWorkersCache(app.did);
+    // The connection was lost (sendToCloud words that itself): it may be done all the same, unless it was gone before.
+    const lost = e instanceof TypeError || (e instanceof CloudError && e.code === "cloud-unavailable" && !e.details.unsent);
+    throw !lost ? e : online ? noWord(id, "change") : new CloudError("unreachable", noAnswer());
   });
 }
 
