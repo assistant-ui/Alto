@@ -263,7 +263,10 @@ function Notes({ worker }: { worker: LiveWorker }) {
                       const kept = await run(async () => void (below = (await commands.change(note.id, text, from)).below));
                       return kept && below ? "below" : kept;
                     }}
-                    onPicture={(pick) => void putPicture(note, pick)}
+                    onPicture={(pick, more) => {
+                      void putPicture(note, pick);
+                      if (more) setToasts([{ id: Date.now(), text: "A note holds one picture, so the others were left out" }]);
+                    }}
                     onLook={async () => (await commands.look(note.id)).data}
                     onRemove={() => setRemoving(note)}
                     moves={moves}

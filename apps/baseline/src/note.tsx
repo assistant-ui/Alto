@@ -81,7 +81,8 @@ type Does = {
   canEdit: boolean;
   onChange: (text: string, from: string) => Promise<Kept>;
   /** Puts a picture on it, or takes it off. */
-  onPicture: (pick: Pick | null) => void;
+  /** `more`: others came with it, which one note has no place for. */
+  onPicture: (pick: Pick | null, more?: boolean) => void;
   onLook: () => Promise<string>;
   onRemove: () => void;
   moves: ReturnType<typeof useMoves>;
@@ -91,8 +92,8 @@ export function NoteCard({ note, by, flagged, canEdit, onChange, onPicture, onLo
   const draft = useSharedDraft(note.text, onChange, { required: !note.picture });
   const give = (e: ClipboardEvent | DragEvent) => {
     if (!canEdit) return;
-    const [file] = filesOf(e);
-    if (file) onPicture(file);
+    const [file, ...others] = filesOf(e);
+    if (file) onPicture(file, others.length > 0);
   };
   return (
     <li className="note" data-id={note.id} data-flagged={flagged || undefined} data-held={moves.held === note.id || undefined} style={{ order: moves.order(note.id) }} onPaste={give} onDrop={give}>

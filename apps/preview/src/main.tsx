@@ -125,7 +125,9 @@ function Preview({ worker }: { worker: LiveWorker }) {
         if (!e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
         setOver(false);
-        if (canEdit && !sending) take(e.dataTransfer.files[0]);
+        if (!canEdit || sending) return;
+        if (e.dataTransfer.files.length > 1) say({ text: "A Preview file holds one file, so the others were left out" });
+        take(e.dataTransfer.files[0]);
       }}
     >
       {!state ? (
