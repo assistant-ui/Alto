@@ -243,7 +243,7 @@ export function beforeSignIn(request: Request, env: { ALTO_DISCORD_GATE?: string
 const go = (to: string, status = 302) => new Response(null, { status, headers: { Location: to, "Cache-Control": "no-store" } });
 
 /** To sign in first, then on to `path`. */
-const signInFirst = (path: string) => go(`/api/auth/login?${new URLSearchParams({ return: path })}`);
+export const signInFirst = (path: string) => go(`/api/auth/login?${new URLSearchParams({ return: path })}`);
 
 const PROBLEMS: Record<DiscordFinishError | "not-yet", Problem> = {
   declined: { text: "Discord wasn't connected. Alto is a developer preview, so joining is the way in: come and tell us what breaks." },

@@ -56,6 +56,10 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   file was only on this device, and deletes that file's data itself. Without that callback the data stays until the app
   is removed, or until its last file here is deleted and was only on this device too. This holds for every app, whatever
   version it is built with, and needs no new build.
+- `liveWorker.oauth`: the first `signIn()` after the person signed out of Alto and in again takes them to the provider.
+  Before, for somebody who had signed in to a provider in the last two weeks, in any app, the tab left and came straight
+  back: the `status` was still `"signed-out"`, with no `error` to say why, and only the next `signIn()` got there. This
+  holds for every app, whatever version it is built with, and needs no new build.
 
 ## 0.0.15
 

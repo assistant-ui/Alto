@@ -39,14 +39,15 @@ import { clientMetadata } from "./client-metadata";
 import { dbatRoute, isDbatPath } from "./worker/dbat/dbat";
 import { appPreflight, directAppOrigin, withAppCors } from "./app-direct";
 import { FORM_TO, APP_SITE_ASSOCIATION, handoffRoute } from "./worker/sign-in/handoff";
-import { beforeSignIn, discordAuthRoute, discordGateOn, SIGN_IN_TAKES } from "./worker/sign-in/discord-gate";
+import { beforeSignIn, discordAuthRoute, discordGateOn, signInFirst, SIGN_IN_TAKES } from "./worker/sign-in/discord-gate";
+import { dropsToken } from "./worker/sign-in/renewal";
 import { DISCORD_INVITE } from "../cloud/integrations/discord";
 import type { Env, Ctx } from "./worker/env";
 import { isFilesPath, isSecretsPath, isHookPath, isAgentbasePath, isStoreUploadPath, hook, mintFile, agentbase, cli, address, sessionMcp, files, secrets } from "./worker/programs";
 import { ALTO_ORIGIN, movedTo, APPS_SRC, sandboxesOf } from "./worker/origins";
 import { signInReady, issuerOf, sessionOf, names, authRoute, hasTokenCookie } from "./worker/sign-in/session";
 import { isWrite, isPageLoad, CLOUD_MADE } from "./worker/request";
-import { NOT_FOUND, appAnswer } from "./worker/answers";
+import { NOT_FOUND, appAnswer, withCookies } from "./worker/answers";
 import { storeFile, storeUpload } from "./worker/store/store-files";
 import { APP_TAB_SPA_ROUTE, APP_FILE } from "./worker/store/app-files";
 import { appBackend, cloud } from "./worker/cloud";
@@ -209,13 +210,16 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
     // Host-owned sign-in: the way to a provider's page for an app's file, and the way
     // back with its code, which the cloud routes to the file's backend. With the session, as /api/cloud, and the flow
     // cookie; its answers keep the cloud's own headers (a redirect, the flow cookie, a page's CSP, no referrer).
-    // A start with no sign-in on this host (alto-os.com's app sign-ins start here) signs in first:
+    // A start with no sign-in on this host (alto-os.com's app sign-ins start here), or with one that accounts has ended
+    // (signing out at alto-os.com ends it too, and leaves its cookies here), signs in first:
     // accounts sends the person straight back when they are signed in there.
-    if (pathname.endsWith("/start") && signInReady(env) && !hasTokenCookie(request, names(request, env))) {
-      return new Response(null, { status: 302, headers: { Location: `/api/auth/login?${new URLSearchParams({ return: `${pathname}${requestUrl.search}` })}`, "Cache-Control": "no-store" } });
-    }
+    const signIn = pathname.endsWith("/start") && signInReady(env) ? signInFirst(`${pathname}${requestUrl.search}`) : undefined;
+    if (signIn && !hasTokenCookie(request, names(request, env))) return signIn;
     const flow = cookieOf(request.headers.get("cookie"), FLOW_COOKIE);
     res = await cloud(new Request(new URL(`/api/cloud${pathname}${requestUrl.search}`, requestUrl), request), env, ctx, flow ? { [DBCR_FLOW_HEADER]: flow } : {});
+    // One that has ended: this answer clears its cookies. The flow is still good: startFlow keeps those it refuses.
+    const set = res.headers.getSetCookie();
+    if (signIn && dropsToken(set, names(request, env))) return withCookies(signIn, set);
     // A start answers a way on (302: to the provider, or back to the shell with why not) or the cloud's own page of why
     // not (400). Anything else means that nobody can sign in this way: an error in the log, with the status alone.
     if (pathname.endsWith("/start") && res.status !== 302 && res.status !== 400) console.error("dbcr-start", res.status);
