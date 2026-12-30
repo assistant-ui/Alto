@@ -1,5 +1,5 @@
-// An email's HTML made safe to show: DOMPurify in this browser's own parser, then a pass that keeps nothing able to
-// reach out. Shown in a shadow root as these nodes, never parsed again, so the email's styles stay inside
+// An email's HTML made safe to show: its styles taken out unread, DOMPurify in this browser's own parser, then a pass
+// that keeps nothing able to reach out. Shown in a shadow root as these nodes, never parsed again, so the email's styles stay inside
 // it and a style's text never becomes markup. Besides this, the page's own CSP (scripts from the app
 // only, styles, images and fonts from the app or inline or data: only) stops what might be left.
 //
@@ -11,7 +11,7 @@
 import { plainRuby } from "alto-ui/plain-ruby";
 import DOMPurify from "dompurify";
 
-const FORBID_TAGS = ["form", "input", "button", "textarea", "select", "option", "iframe", "frame", "frameset", "object", "embed", "script", "noscript", "meta", "link", "base", "svg", "math", "video", "audio", "source", "track", "template", "portal", "dialog", "picture"];
+const FORBID_TAGS = ["form", "input", "button", "textarea", "select", "option", "iframe", "frame", "frameset", "object", "embed", "script", "noscript", "meta", "link", "base", "svg", "math", "video", "audio", "source", "track", "template", "style", "portal", "dialog", "picture"];
 const FORBID_ATTR = ["srcset", "formaction", "action", "background", "ping", "poster", "xlink:href", "lowsrc", "dynsrc"];
 const DATA_IMAGE = /^data:image\/(png|jpe?g|gif|webp|bmp|avif);base64,/i;
 const SAFE_LINK = /^(https?:|mailto:)/i;
@@ -24,6 +24,9 @@ const SAFE_LINK = /^(https?:|mailto:)/i;
 //    cut, a new rule starts empty, and no text is parsed again. A wrong cut can only cost an email some of its look.
 // 3. What uses only those looks as the email wrote it, variables and later overrides included, and what is counted as
 //    not loaded could have fetched.
+//
+// The browser's CSS parser gets no more of an email's text at once than one declaration or a rule's head, and none with
+// more than MOST_BRACKETS: Chromium's and WebKit's tab ends over a nest deep enough.
 
 /** The functions a value may use. Whatever takes an address (url, image-set, src, …) isn't one, nor what a browser adds later. */
 const FUNCTIONS = new Set(
@@ -36,12 +39,12 @@ const FUNCTIONS = new Set(
     "cubic-bezier steps linear rect inset circle ellipse polygon path counter counters repeat minmax fit-content"
   ).split(" "),
 );
-const INLINE_IMAGE = /url\(\s*(["']?)data:image\/(png|jpe?g|gif|webp|bmp|avif);base64,[a-z0-9+/=%\s]*\1\s*\)/gi;
+const INLINE_IMAGE = /url\(\s*(?:(["'])data:image\/(?:png|jpe?g|gif|webp|bmp|avif);base64,[a-z0-9+/=%\s]*\1\s*|data:image\/(?:png|jpe?g|gif|webp|bmp|avif);base64,[a-z0-9+/=%\s]*)\)/gi;
 
 /** Whether a value fetches nothing: no function but those above, and inline images. One the browser itself writes with a backslash could hide a name. */
 function quiet(value: string): boolean {
   const rest = value.replace(INLINE_IMAGE, " ");
-  return !rest.includes("\\") && [...rest.matchAll(/([^\s(),;:'"/*+]*)\(/g)].every(([, name]) => !name || FUNCTIONS.has(name.toLowerCase()));
+  return !rest.includes("\\") && [...rest.matchAll(/([^\s(),;:'"/*+]+)(\(?)/g)].every(([, name, open]) => !open || FUNCTIONS.has(name!.toLowerCase()));
 }
 
 /** Whether what is taken out could have fetched, and so counts as not loaded. */
@@ -65,6 +68,14 @@ function after(css: string, i: number): number {
   let at = quoted ? i + 1 : BARE_URL.lastIndex;
   while (at < css.length && css[at] !== end && !(quoted && "\n\r\f".includes(css[at]!))) at += css[at] === "\\" ? 2 : 1;
   return at + 1;
+}
+
+/** More than anything meant has. All count, in a string or a comment too, so nothing hides one. */
+const MOST_BRACKETS = 500;
+function tooDeep(text: string): boolean {
+  let open = 0;
+  for (const c of text) if ((c === "(" || c === "[" || c === "{") && ++open > MOST_BRACKETS) return true;
+  return false;
 }
 
 /** CSS cut at its own semicolons and blocks: `head{block}`, or `head` alone. */
@@ -91,7 +102,7 @@ function pieces(css: string): { head: string; block?: string }[] {
     } else if (!closers.length && c === ";") cut(i);
     else if (Object.hasOwn(CLOSERS, c)) {
       // A custom property's value may have braces of its own.
-      if (c === "{" && !closers.length && !css.startsWith("--", first)) open = i;
+      if (c === "{" && !closers.length && (!css.startsWith("--", first) || css.startsWith("-->", first))) open = i;
       closers.push(CLOSERS[c]!);
     }
     i = next;
@@ -106,6 +117,7 @@ const alone = document.createElement("i").style;
 
 /** What this browser makes of a declaration by itself, as far as it is quiet, and whether something that could fetch is left out. */
 function judged(text: string): { said: Said[]; removed: boolean } {
+  if (tooDeep(text)) return { said: [], removed: fetches(text) };
   alone.cssText = text;
   const said: Said[] = [];
   const read = alone.cssText;
@@ -136,11 +148,12 @@ function quietStyle(style: CSSStyleDeclaration, declarations: string[]): number 
 type Rule = CSSRule & { style?: CSSStyleDeclaration; keyText?: string; readonly cssRules?: CSSRuleList; insertRule?(rule: string, at: number): number; appendRule?(rule: string): void; deleteRule?(at: number | string): void };
 /** The rules with a style of their own or other rules in them that are kept. Any other (a font, @import, @property) isn't. */
 const KEPT = ["CSSStyleRule", "CSSKeyframeRule", "CSSMediaRule", "CSSSupportsRule", "CSSLayerBlockRule", "CSSContainerRule", "CSSKeyframesRule"];
-/** Rules inside rules: no email needs more, and the stack has an end. */
+/** Rules inside rules: no email needs more, and quietRules calls itself for each. */
 const DEEPEST = 12;
 
 /** An empty rule at the end of `parent`, if this browser knows it by this head. */
 function emptyRule(parent: Rule | CSSStyleSheet, head: string): { rule?: Rule; known: boolean } {
+  if (tooDeep(head)) return { known: true };
   const rules = parent.cssRules;
   if (!rules) return { known: false };
   const before = rules.length;
@@ -157,25 +170,63 @@ function emptyRule(parent: Rule | CSSStyleSheet, head: string): { rule?: Rule; k
   return { known: true };
 }
 
+/** An empty style at the end of `parent`, for declarations that stand alone there: after a rule, or in a @media inside one. */
+function looseStyle(parent: Rule): CSSStyleDeclaration | undefined {
+  const at = parent.cssRules?.length ?? 0;
+  try {
+    parent.insertRule!("top:0", at);
+    const { style } = parent.cssRules![at] as Rule;
+    style!.cssText = "";
+    return style;
+  } catch {
+    // A browser that has no such rule: one of its own, which can't say all of it (::before).
+    return emptyRule(parent, "&").rule?.style;
+  }
+}
+
+/** Where a rule's head begins. A sheet may stand in an HTML comment, whose ends CSS reads past between its rules. */
+function begins(head: string): number {
+  let i = 0;
+  for (;;) {
+    if (head.startsWith("<!--", i)) i += 4;
+    else if (head.startsWith("-->", i)) i += 3;
+    else if (head.startsWith("/*", i)) i = after(head, i);
+    else if (i < head.length && !head[i]!.trim()) i++;
+    else return i;
+  }
+}
+
 /** Puts what is in `css` into an empty sheet or rule; answers how much could have fetched and is left out. */
-function quietRules(parent: Rule | CSSStyleSheet, css: string, depth = 0, styled = false): number {
+function quietRules(parent: Rule | CSSStyleSheet, css: string, depth = 0, inStyle = false): number {
   let removed = 0;
-  const declarations: string[] = [];
-  // In a @media inside a rule, declarations stand alone, too.
-  const own = "style" in parent;
+  let own = "style" in parent ? parent.style : undefined;
+  const styled = inStyle || !!own;
+  let declarations: string[] = [];
+  /** What stands before a rule goes before it. */
+  const put = () => {
+    if (!declarations.some((d) => d.trim())) return;
+    const style = own ?? looseStyle(parent as Rule);
+    if (style) removed += quietStyle(style, declarations);
+    own = undefined;
+    declarations = [];
+  };
   for (const { head, block } of pieces(css)) {
+    inTime();
     if (block === undefined) {
-      if (own || styled) declarations.push(head);
+      if (styled) declarations.push(head);
       // What stands alone among rules is @import, or names no address.
       else if (head.includes("@") && (fetches(head) || /@import/i.test(head))) removed++;
       continue;
     }
-    const { rule, known } = depth < DEEPEST ? emptyRule(parent, head) : { known: true };
-    if (rule) removed += quietRules(rule, block, depth + 1, own || styled);
-    else if (known && fetches(block)) removed++;
+    put();
+    const { rule, known } = depth < DEEPEST ? emptyRule(parent, depth ? head : head.slice(begins(head))) : { known: true };
+    if (rule) {
+      own = undefined;
+      removed += quietRules(rule, block, depth + 1, styled);
+    } else if (known && fetches(block)) removed++;
   }
-  const style = declarations.length ? (own ? parent.style : emptyRule(parent, "&").rule?.style) : undefined;
-  return removed + (style ? quietStyle(style, declarations) : 0);
+  put();
+  return removed;
 }
 
 export interface SafeMail {
@@ -186,18 +237,102 @@ export interface SafeMail {
   blocked: number;
 }
 
-/** Undefined for one with no body of its own (frames): there is nothing of it to show. */
+/** A word no email can know, before "style=" while its HTML is read, and in the name beside an element for its place in `styles`. */
+const HIDE = `x${crypto.randomUUID()}-`;
+const STYLE_AT = `data-${HIDE}at`;
+
+/** Longer than a real email takes for any step (reading, DOMPurify, its sheets), and deeper than any goes (Chromium's parser stops at 512): what follows would hang or end the tab. */
+const MOST_MS = 2000;
+let until = 0;
+class TooLong extends Error {}
+const inTime = () => {
+  if (performance.now() > until) throw new TooLong();
+};
+DOMPurify.addHook("uponSanitizeElement", (node, { tagName, allowedTags }) => {
+  inTime();
+  // What DOMPurify takes out leaves its children, one by one, and WebKit counts them again for each: no step ends in time.
+  if ((!allowedTags[tagName] || FORBID_TAGS.includes(tagName)) && node.childNodes.length > 10_000) throw new TooLong();
+});
+const DEEPEST_HTML = 400;
+
+const shown = (text: string) => text.replaceAll(HIDE, "");
+
+function isDeep(root: Node): boolean {
+  const at = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+  for (let depth = 0; ; ) {
+    if (at.firstChild()) {
+      if (++depth > DEEPEST_HTML) return true;
+      continue;
+    }
+    while (!at.nextSibling()) {
+      if (!at.parentNode()) return false;
+      depth--;
+    }
+  }
+}
+
+/**
+ * An email's HTML as this browser reads it, and its styles beside it, unread: in a <template> a browser parses no
+ * <style>, and a style attribute goes in by another name, wherever "style=" stands; HIDE is taken out again of words and
+ * addresses. In steps, as tags left open cost more with each one. Undefined for one that goes too deep.
+ */
+function readHtml(raw: string) {
+  const page = document.implementation.createHTMLDocument("");
+  page.open();
+  page.write("<!doctype html><body><template>");
+  const html = page.querySelector("template")!.content;
+  // A <template> of its own would lead out of this one, and a <form> answers by the names of its fields, not with its
+  // own methods. Neither is kept, so they are read as elements that mean nothing.
+  const text = raw.replace(/<(\/?)(template|form)/gi, "<$1x-$2").replace(/style(?=\s*=)/gi, `${HIDE}$&`);
+  for (let i = 0; i < text.length; ) {
+    let end = i + 16_384;
+    if (/[\ud800-\udbff\r]/.test(text[end - 1] ?? "")) end++;
+    page.write(text.slice(i, end));
+    i = end;
+    inTime();
+  }
+  page.close();
+  if (isDeep(html)) return undefined;
+  const sheets = [...html.querySelectorAll("style")].map((el) => {
+    el.remove();
+    return { css: shown(el.textContent), media: shown(el.getAttribute("media") ?? "") };
+  });
+  const styles: string[] = [];
+  for (const el of html.querySelectorAll("*")) {
+    for (const attribute of [...el.attributes]) {
+      const { name, value } = attribute;
+      if (name === `${HIDE}style`) {
+        el.removeAttributeNode(attribute);
+        el.setAttribute(STYLE_AT, String(styles.push(shown(value)) - 1));
+      } else if (value.includes(HIDE)) attribute.value = shown(value);
+    }
+  }
+  const words = document.createTreeWalker(html, NodeFilter.SHOW_TEXT);
+  while (words.nextNode()) if (words.currentNode.nodeValue!.includes(HIDE)) words.currentNode.nodeValue = shown(words.currentNode.nodeValue!);
+  return { html, sheets, styles };
+}
+
+/** Undefined for one with no body of its own (frames), or one no browser should draw: its text is shown. */
 export function safeMailHtml(raw: string): SafeMail | undefined {
-  const frag = DOMPurify.sanitize(raw, {
-    FORCE_BODY: true,
-    WHOLE_DOCUMENT: false,
-    RETURN_DOM_FRAGMENT: true,
-    FORBID_TAGS,
-    FORBID_ATTR,
-    ALLOW_UNKNOWN_PROTOCOLS: false,
-    ADD_TAGS: ["style"],
-  }) as DocumentFragment | null;
-  if (!frag) return undefined;
+  let read: ReturnType<typeof readHtml>;
+  let frag: DocumentFragment;
+  try {
+    until = performance.now() + MOST_MS;
+    read = readHtml(raw);
+    if (!read) return undefined;
+    until = performance.now() + MOST_MS;
+    frag = DOMPurify.sanitize(read.html, {
+      WHOLE_DOCUMENT: false,
+      RETURN_DOM_FRAGMENT: true,
+      FORBID_TAGS,
+      FORBID_ATTR,
+      ALLOW_UNKNOWN_PROTOCOLS: false,
+    }) as DocumentFragment;
+  } catch (e) {
+    if (e instanceof TooLong) return undefined;
+    throw e;
+  }
+  if (/<frameset/i.test(raw) && !frag.textContent.trim()) return undefined;
   plainRuby(frag);
   let blocked = 0;
   for (const img of [...frag.querySelectorAll("img")]) {
@@ -208,18 +343,24 @@ export function safeMailHtml(raw: string): SafeMail | undefined {
       img.remove();
     }
   }
-  for (const el of frag.querySelectorAll<HTMLElement>("[style]")) {
-    const css = el.getAttribute("style")!;
-    el.removeAttribute("style");
+  for (const el of frag.querySelectorAll<HTMLElement>(`[${STYLE_AT}]`)) {
+    const css = read.styles[Number(el.getAttribute(STYLE_AT))]!;
+    el.removeAttribute(STYLE_AT);
     blocked += quietStyle(el.style, pieces(css).map((p) => (p.block === undefined ? p.head : "")));
   }
-  const sheets: CSSStyleSheet[] = [];
-  for (const style of [...frag.querySelectorAll("style")]) {
-    const sheet = new CSSStyleSheet({ media: style.media });
-    blocked += quietRules(sheet, style.textContent ?? "");
-    sheets.push(sheet);
-    style.remove();
-  }
+  until = performance.now() + MOST_MS;
+  const sheets = read.sheets.map(({ css, media }) => {
+    const sheet = () => new CSSStyleSheet({ media: tooDeep(media) ? "not all" : media });
+    const quiet = sheet();
+    try {
+      blocked += quietRules(quiet, css);
+      return quiet;
+    } catch (e) {
+      if (!(e instanceof TooLong)) throw e;
+      if (fetches(css)) blocked++;
+      return sheet();
+    }
+  });
   for (const a of [...frag.querySelectorAll("a, area")]) {
     const href = a.getAttribute("href") ?? "";
     if (SAFE_LINK.test(href.trim())) {
