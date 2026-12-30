@@ -2,6 +2,7 @@ import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { escapes } from "../input/keys";
 import { cx } from "./cx";
+import { useGiveBack } from "./give-back";
 import { IconButton } from "./icon-button";
 
 /** How wide a panel can be made, and is until somebody does. */
@@ -26,17 +27,10 @@ export function Panel({ name, about, cover, of, foot, sheet, left, width, onWidt
   const from = useRef<number>(undefined);
   const [down, setDown] = useState(0);
   const [held, setHeld] = useState(false);
+  useGiveBack(node);
   useLayoutEffect(() => {
-    const self = node.current!;
-    const from = document.activeElement as HTMLElement | null;
-    // Opened with the keyboard, it has the focus next, and gives it back.
-    if (from?.matches("button:focus-visible")) self.focus({ preventScroll: true });
-    return () => {
-      if (!self.contains(document.activeElement)) return;
-      from?.focus({ preventScroll: true });
-      // What opened it may be hidden until the page is drawn without it. By then the focus may be somewhere else, and stays.
-      queueMicrotask(() => document.activeElement === document.body && from?.focus({ preventScroll: true }));
-    };
+    // Opened with the keyboard, it has the focus next.
+    if (document.activeElement?.matches("button:focus-visible")) node.current!.focus({ preventScroll: true });
   }, []);
   function onKeyDown(e: KeyboardEvent) {
     // A popup opened from it has the first Escape, and an input method has its own.

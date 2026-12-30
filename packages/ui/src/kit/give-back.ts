@@ -19,8 +19,10 @@ export function useGiveBack(self: RefObject<HTMLElement | null> | undefined, ref
       queueMicrotask(() => {
         if (document.activeElement !== document.body) return;
         const back = had.el?.isConnected && had.el !== document.body;
+        // Moved in the text while this was open, the caret is still there: only one that went to a field in this comes back.
+        const lost = !had.el?.contains(getSelection()?.anchorNode ?? null);
         (back ? had.el : refocus?.())?.focus({ preventScroll: true });
-        if (back && had.caret) getSelection()?.setBaseAndExtent(had.caret.startContainer, had.caret.startOffset, had.caret.endContainer, had.caret.endOffset);
+        if (back && lost && had.caret) getSelection()?.setBaseAndExtent(had.caret.startContainer, had.caret.startOffset, had.caret.endContainer, had.caret.endOffset);
       });
     };
   }, []);
