@@ -17,9 +17,10 @@ import { openMore } from "../panels/more";
 import { HitIcon, NothingFound, SHOWN, goTo, isOurs, useFound, useSelection, type Hit, type Where } from "./results";
 
 function useSearch(query: string, done: (to: Where) => void) {
-  const [error, setError] = useState<string>();
+  /** Why the last pick didn't open, and the words it was found by: it is about nothing else's. */
+  const [error, setError] = useState<{ query: string; text: string }>();
   const { found, typed, missing, waiting, partly } = useFound(query, useFiles());
-  const selection = useSelection(query, found, "quick-open", done, (e) => setError(e instanceof Error ? e.message : String(e)));
+  const selection = useSelection(query, found, "quick-open", done, (e) => setError({ query, text: e instanceof Error ? e.message : String(e) }));
   const open = (h: Hit) => {
     setError(undefined);
     void selection.open(h);
@@ -28,7 +29,7 @@ function useSearch(query: string, done: (to: Where) => void) {
   const notes = [
     found.length > SHOWN && `${found.length - SHOWN} more. Type more of the name to find them.`,
     ...missing,
-    error,
+    error?.query === query && error.text,
   ].map((text, i) => text && <p key={i} className={`m-0 pt-3 px-1 ${i ? "text-danger" : ""}`} role={i ? "alert" : undefined}>{text}</p>);
 
   const onKeyDown = (e: KeyboardEvent) => {
