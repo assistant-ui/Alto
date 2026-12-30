@@ -1,11 +1,12 @@
 // Your apps, one row each. A press on one opens its builds under it: put one live, go back to one that was, open it or
 // copy its link. What reaches other people asks first.
 import { Copy01Icon, LinkSquare02Icon, MoreHorizontalIcon, ViewOffSlashIcon } from "@hugeicons/core-free-icons";
-import { alto } from "@alto-os/sdk";
+import { alto, CloudError } from "@alto-os/sdk";
 import { agoShort } from "alto-ui/ago";
 import { copyText } from "alto-ui/clipboard";
 import { errorText } from "alto-ui/error-text";
 import { Badge, Confirm, Fold, Icon, IconButton, Item, Menu, Notice, Skeleton, SkeletonReveal } from "alto-ui/kit";
+import { isRetryable } from "alto-ui/retry";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppTile, huesOf } from "./app-tile";
 import { day, type App, type Ask, type Deployment, type Detail } from "./store";
@@ -105,10 +106,12 @@ function AppRow({ ask, app, hue, open, onOpen, onChanged, say }: { ask: Ask; app
   async function run(op: string, input: Record<string, unknown>, done: string, failed: string) {
     try {
       await ask(op, { app: slug, ...input });
+      say({ good: true, text: done });
     } catch (e) {
-      return say({ problem: true, text: failed, detail: errorText(e) });
+      // Without an answer ("network" is the shell's word for one that stopped) it may be done all the same. The builds are read again below.
+      const unclear = isRetryable(e) || (e instanceof CloudError && e.code === "network");
+      say(unclear ? { problem: true, text: "It isn't clear whether this went through", detail: "Look before you try again." } : { problem: true, text: failed, detail: errorText(e) });
     }
-    say({ good: true, text: done });
     await Promise.all([open && load(), onChanged()]);
   }
   const put = (q: Question) => (setQuestion(q), setAsking(true));
