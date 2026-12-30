@@ -85,8 +85,8 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
 }) {
   const [replying, setReplying] = useState<Message>();
   const [editing, setEditing] = useState<{ id: string; at?: number }>();
-  /** What is typed over that message now. */
-  const typed = useRef<string>(undefined);
+  /** What is typed over that message now: an object of its own each time one is opened. */
+  const typed = useRef<{ text?: string }>({});
   const { stream, older, readOlder, broke, held, gone } = useStream(place.id, documents, send, touched, problem, editing?.id);
   const [flash, setFlash] = useState<string>();
   const scroller = useRef<HTMLDivElement>(null);
@@ -113,12 +113,12 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
   const stopEditing = () => {
     setEditing(undefined);
     unsent.type("edit", place.id);
-    typed.current = undefined;
+    typed.current = {};
   };
   // The message being changed was deleted: what was typed over it stays.
   useEffect(() => {
     if (!editing || !gone) return;
-    if (typed.current?.trim()) onLost("That message was deleted.", typed.current);
+    if (typed.current.text?.trim()) onLost("That message was deleted.", typed.current.text);
     stopEditing();
   }, [gone]);
 
@@ -354,15 +354,20 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
                       pinned={pinned.has(m.id)}
                       flash={flash === m.id}
                       editing={editing?.id === m.id && !m.deleted}
-                      onTyped={(text) => unsent.type("edit", place.id, (typed.current = text))}
+                      onTyped={(text) => unsent.type("edit", place.id, (typed.current.text = text))}
                       reveal={firstRun && m.id === "welcome" && !revealed && (revealed = true)}
                       quoteName={m.reply ? nameOf(m.reply.author) : ""}
                       onReply={() => setReplying(m)}
-                      onEdit={() => setEditing({ id: m.id, at: version() })}
+                      onEdit={() => ((typed.current = {}), setEditing({ id: m.id, at: version() }))}
                       onEdited={async (text) => {
-                        if (await onEdit(m, text, editing?.at)) stopEditing();
+                        const [mine, was] = [typed.current, typed.current.text];
+                        const saved = await onEdit(m, text, editing?.at);
+                        // Another was opened since: it stays as it is.
+                        if (typed.current !== mine) return;
                         // Changed somewhere else since: the next save is over what it says now.
-                        else setEditing((e) => e && { ...e, at: version() });
+                        if (!saved) setEditing((e) => e && { ...e, at: version() });
+                        // What was typed since stays.
+                        else if (mine.text === was) stopEditing();
                       }}
                       onCancelEdit={() => stopEditing()}
                       onDelete={() => onDelete(m)}
