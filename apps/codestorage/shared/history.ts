@@ -69,7 +69,7 @@ export interface Activity {
   more: boolean;
   /** Most commits first. */
   contributors: Contributor[];
-  /** Commits per day, oldest first: [days since 1970 (UTC), commits]. */
+  /** Commits per day, oldest first: [days since 1970, commits], by the date where each was made. */
   days: [number, number][];
 }
 
@@ -257,7 +257,7 @@ export function lastCommits(repo: HistoryRepo, commit: string, dir = ""): Promis
 
 /** How many commits lead to `commit`, by whom, and on which days. */
 export function activity(repo: HistoryRepo, commit: string): Promise<Activity> {
-  const key = (oid: string) => `activity:${oid}`;
+  const key = (oid: string) => `activity2:${oid}`;
   return repo.remember(key(commit), async () => {
     const people = new Map<string, Contributor>();
     const days = new Map<number, number>();
@@ -276,7 +276,7 @@ export function activity(repo: HistoryRepo, commit: string): Promise<Activity> {
         if (newer) Object.assign(p, { name: a.name, email: a.email });
       } else people.set(id, { name: a.name, email: a.email, commits: 1, first: t, last: t });
       if (t === undefined) return;
-      const day = Math.floor(t / 86_400_000);
+      const day = Math.floor((t - ((c.commit.author ?? c.commit.committer)?.timezoneOffset || 0) * 60_000) / 86_400_000);
       days.set(day, (days.get(day) ?? 0) + 1);
     };
     // An earlier commit's counts plus the commits since, when they all fit.
