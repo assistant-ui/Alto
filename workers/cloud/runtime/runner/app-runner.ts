@@ -1351,7 +1351,11 @@ export class AppRunner extends DurableObject<Env> {
       else if (exit?.kind === "restarted") log("guest-restarted", { app: this.#meta()?.app, deploy: exit.deploy });
       else if (taken !== undefined) {
         if (taken) this.#guestSpend(taken);
-        log("guest-taken", { app: this.#meta()?.app, dollars: taken / 1e6 });
+        // No loss, so it isn't in what raises that alert: it has its own, once a day for each draft.
+        const now = this.#guestAccount()!;
+        now.taken = (now.taken ?? 0) + 1;
+        log("guest-taken", { app: this.#meta()?.app, taken: now.taken, dollars: taken / 1e6 });
+        if (now.taken === GUEST_COST.losses + 1) log("guest-taken-error", { message: `A draft of somebody without an account had its inner object taken from under its page more than ${GUEST_COST.losses} times a day: something of ours or of Cloudflare's ends it` });
       } else if (exit?.kind === "unreported") await this.#guestUnsaid(unsaid);
       await woken;
     } else this.#guestWrote(nth, writes, heard, billed, busy, since);

@@ -18,6 +18,8 @@ export interface GuestAccount {
   more?: number;
   /** How often its facet ended today with a page connected and nobody said why. */
   lost?: number;
+  /** How often today its facet was taken from under its page with nothing running (guestTaken). */
+  taken?: number;
   /** How often today it ended with its runner's isolate, and no deploy says why. */
   restarted?: number;
   /** When it was last told there is nothing more for it: what reading it may cost is counted since the first time. */
