@@ -34,6 +34,10 @@ minimumReleaseAgeExclude:
   # The cmdfold 0.2.4 and unist-util-statepatch 0.1.2 it needs (Dec 29 UTC), assistant-ui's own. Can go after Jan 1.
   - "cmdfold@0.2.4"
   - "unist-util-statepatch@0.1.2"
+# One ws for the whole workspace. Statewire takes it as a peer, so a second version makes a second copy of Statewire, and a
+# page's transport from one doesn't know a client from the other.
+overrides:
+  ws: 8.23.4
 # unkernel: its 9p server drops O_APPEND when an open creates the file; Code's terminal-fs.ts needs it to append at a
 # file's real end. Its JavaScript only, not the kernel, whose source is kept as it's published (apps/code/linux/source.ts).
 patchedDependencies:
