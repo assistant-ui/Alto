@@ -14,11 +14,12 @@ import { publicHeritage } from "../apps/install/heritage";
 import { withFields } from "../../../../packages/app-bundle/src/swbn/integrity";
 import { useCopy } from "alto-ui/use-copy";
 import { ghostButton } from "../components/button";
-import { Dialog, dialogActions } from "../components/dialog";
+import { Dialog, dialogActions, STILL_ON, useHeld } from "../components/dialog";
 import { Skeleton } from "../components/skeleton-reveal";
 import { appFieldError, sheetLook } from "../components/looks";
 import { useCloudSignIn } from "../account/identity/host-accounts";
 import { CLOUD_NAME } from "../../../../packages/protocol/src/live-workers";
+import { failed, say } from "../shell/panels/say";
 import { publishApp, publishedHere, publishing, unpublishApp } from "./publishing";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -42,6 +43,10 @@ export default function PublishDialog({ app, onClose }: { app: Pick<AppSummary, 
   const [as, setAs] = useState(() => [app.publishedAs ?? []].flat());
   const [name, setName] = useState("");
   const [doing, setDoing] = useState<Doing>();
+  // A big app on a slow line takes longer than anybody should be held here.
+  const held = useHeld(!!doing);
+  /** Closed: how what went on ended is said by Alto then. */
+  const closed = useRef(false);
   const [done, setDone] = useState<string>();
   const [error, setError] = useState<string>();
   const [asking, setAsking] = useState(false);
@@ -84,11 +89,12 @@ export default function PublishDialog({ app, onClose }: { app: Pick<AppSummary, 
     setDone(undefined);
     work()
       .then((s) => {
+        if (closed.current) return say(what === "publish" ? `${app.name} is published.` : said);
         setState(s);
         setAsking(false);
         setOnto(undefined);
         setDone(said);
-      }, (e: unknown) => setError(message(e)))
+      }, (e: unknown) => (closed.current ? failed(e) : setError(message(e))))
       .finally(() => setDoing(undefined));
   };
   const publish = (e?: FormEvent, page?: PublishedApp) => {
@@ -125,16 +131,25 @@ export default function PublishDialog({ app, onClose }: { app: Pick<AppSummary, 
       mine?.page || page ? "The update is out. People who have the app get it when their Alto next checks." : "Anyone can open it from its page now.",
     );
   };
-  const problem = error && (
+  const problem = error ? (
     <p id="publish-error" className={appFieldError} role="alert">
       {error}
     </p>
+  ) : (
+    doing && !held && (
+      <p className={hint} role="status">
+        {STILL_ON}
+      </p>
+    )
   );
   const close = (label: string) => (
-    <button type="button" className="ghost" disabled={!!doing} onClick={() => dialog.current?.close()}>
+    <button type="button" className="ghost" disabled={held} onClick={() => dialog.current?.close()}>
       {label}
     </button>
   );
+
+  /** In place of a button that does nothing meanwhile, once it may be closed. */
+  const leave = doing && !held && close("Close");
 
   let heading = `Publish ${app.name}?`;
   let body;
@@ -173,9 +188,11 @@ export default function PublishDialog({ app, onClose }: { app: Pick<AppSummary, 
         <p className="mt-4 mb-0">Its page goes, and nobody new can get it. People who have it keep it, without updates. You can publish it again later.</p>
         {problem}
         <div className={dialogActions}>
-          <button type="button" className="ghost" disabled={!!doing} onClick={() => setAsking(false)}>
-            Cancel
-          </button>
+          {leave || (
+            <button type="button" className="ghost" disabled={!!doing} onClick={() => setAsking(false)}>
+              Cancel
+            </button>
+          )}
           <button type="button" className="danger" disabled={!!doing} aria-busy={doing === "unpublish"} onClick={() => run("unpublish", () => unpublishApp(state.user, mine.slug), `${app.name} is taken down.`)}>
             {doing === "unpublish" ? "Taking down…" : "Take down"}
           </button>
@@ -200,9 +217,11 @@ export default function PublishDialog({ app, onClose }: { app: Pick<AppSummary, 
         </p>
         {problem}
         <div className={dialogActions}>
-          <button type="button" className="ghost" disabled={!!doing} onClick={() => (setAsking(true), setDone(undefined), setError(undefined))}>
-            Take down…
-          </button>
+          {leave || (
+            <button type="button" className="ghost" disabled={!!doing} onClick={() => (setAsking(true), setDone(undefined), setError(undefined))}>
+              Take down…
+            </button>
+          )}
           <button type="button" disabled={!!doing} aria-busy={doing === "publish"} onClick={() => publish()}>
             {doing === "publish" ? "Publishing…" : "Publish update"}
           </button>
@@ -246,11 +265,11 @@ export default function PublishDialog({ app, onClose }: { app: Pick<AppSummary, 
         {problem}
         <div className={dialogActions}>
           {/* Asked by Alto, the new page is the dark one: an app somebody sent looks the same as their own from another browser. */}
-          {!unasked && (
+          {leave || (!unasked && (
             <button type="button" className="ghost" disabled={!!doing} onClick={() => (setOnto("pick"), setError(undefined))}>
               Back
             </button>
-          )}
+          ))}
           <button type="button" className={unasked ? "ghost" : undefined} disabled={!!doing} aria-busy={doing === "publish"} onClick={() => publish(undefined, page)}>
             {doing === "publish" ? "Publishing…" : "Update that page"}
           </button>
@@ -323,7 +342,7 @@ export default function PublishDialog({ app, onClose }: { app: Pick<AppSummary, 
           </>
         )}
         <div className={dialogActions}>
-          {close("Cancel")}
+          {leave || close("Cancel")}
           <button disabled={!!doing || (asksName && !wanted)} aria-busy={doing === "publish"}>
             {doing === "publish" ? "Publishing…" : "Publish"}
           </button>
@@ -332,7 +351,7 @@ export default function PublishDialog({ app, onClose }: { app: Pick<AppSummary, 
     );
   }
   return (
-    <Dialog ref={dialog} className={sheetLook} dismissOnBackdrop={!doing} onCancel={(e) => doing && e.preventDefault()} onClose={onClose} heading={heading}>
+    <Dialog ref={dialog} className={sheetLook} dismissOnBackdrop busy={held} onClose={() => ((closed.current = true), onClose())} heading={heading}>
       {body}
     </Dialog>
   );

@@ -846,7 +846,7 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
                         .reduce((done, o) => done.then(() => change(o, "delete", deleteGuards(o.file))), Promise.resolve<unknown>(undefined))
                         .catch((e: unknown) => setFailed(why(e)))
                         .then(() => {
-                          setDeleting(null);
+                          setDeleting((now) => (now === deleting ? null : now));
                           setRelist((n) => n + 1);
                         })
                     }

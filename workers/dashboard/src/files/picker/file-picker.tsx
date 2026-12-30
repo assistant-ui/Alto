@@ -484,7 +484,7 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
         heading={heading}
         icon={pick.app && <AppIcon name={pick.app.name} icon={pick.app.icon} appKey={pick.app.key} />}
         tabIndex={-1}
-        onCancel={(e) => busy === "asked" && e.preventDefault()}
+        busy={busy === "asked"}
         onClose={() => answer(null)}
         onKeyDown={(e) => {
           if (e.target !== ref.current || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;

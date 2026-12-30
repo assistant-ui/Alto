@@ -69,6 +69,14 @@ export async function fileCopy(did: string, id: string, signal?: AbortSignal): P
   return res;
 }
 
+const hostOf = (id: string): string => {
+  const host = parseLiveWorkerId(id)?.host ?? CLOUD;
+  return host === CLOUD ? "The Alto cloud" : host;
+};
+/** What is said when a file's host didn't answer in time. */
+export const noWord = (id: string, kind: "read" | "change"): CloudError =>
+  new CloudError("unreachable", `${hostOf(id)} didn't answer. ${kind === "read" ? "Try again." : "It may be done all the same: look before you try again."}`);
+
 /**
  * The answer of one of the shell's own calls on a file, sent by `send`: limited in how long it is waited for, and the host's refusal
  * thrown. `kind`: whether it changes anything, which its method doesn't say (askLink posts a key). `still`: for a call
@@ -77,11 +85,10 @@ export async function fileCopy(did: string, id: string, signal?: AbortSignal): P
  */
 export async function limitedCall<T>(did: string, id: string, kind: "read" | "change", still: string | undefined, send: (signal: AbortSignal) => Promise<Response>): Promise<T> {
   if (kind === "change") dropWarmedInfo(id);
-  const host = parseLiveWorkerId(id)?.host ?? CLOUD;
-  const from = host === CLOUD ? "The Alto cloud" : host;
+  const from = hostOf(id);
   const asked = still ? "closing" : kind;
   // "unsure": a code of its own, so an app that asked for it (Library, Files) hears these words (`told`).
-  const late = () => (still ? new CloudError("unsure", maybeStill(from, still)) : new CloudError("unreachable", `${from} didn't answer. ${asked === "read" ? "Try again." : "It may be done all the same: look before you try again."}`));
+  const late = () => (still ? new CloudError("unsure", maybeStill(from, still)) : noWord(id, kind));
   return limited(asked, late, async (signal, heard) => {
     const res = await send(signal).catch((e: unknown) => {
       // Out of reach: fetch's own words differ by browser.

@@ -41,7 +41,6 @@ export default function ReleaseKeyDialog({ app, draft, file: given, others = [],
   const [busy, setBusy] = useState(false);
   /** The key file that was handed to the browser. No browser says whether the person let it be saved, so they choose it here before Alto calls it saved. */
   const [handed, setHanded] = useState<Blob>();
-  const checked = useRef(false);
 
   useEffect(() => {
     let gone = false;
@@ -57,7 +56,7 @@ export default function ReleaseKeyDialog({ app, draft, file: given, others = [],
     return () => void (gone = true);
   }, [did]);
   const done = (name: string, id: string) => {
-    dialog.current?.close();
+    onClose();
     say(`This browser can update ${name} now. If you changed it elsewhere since, open the newest source ZIP from there first.`);
     onDraft?.(id);
   };
@@ -106,8 +105,7 @@ export default function ReleaseKeyDialog({ app, draft, file: given, others = [],
       await openKeyFile(read, made).catch(() => {
         throw new Error(`This isn't the file you just saved, or it is damaged. Choose the newest ${KEY_FILE} file.`);
       });
-      checked.current = true;
-      dialog.current?.close();
+      onClose();
       say("Key saved. Keep it and its password to yourself, never with the app.");
     });
   const open = (e: FormEvent) => {
@@ -122,9 +120,9 @@ export default function ReleaseKeyDialog({ app, draft, file: given, others = [],
     });
   };
 
-  /** However it closed: a file that wasn't checked may not be there. */
+  /** Closed before the file was checked: it may not be there. */
   const closed = () => {
-    if (handed && !checked.current) say(`Not checked. Without the key file, only this browser can update ${called}.`);
+    if (handed) say(`Not checked. Without the key file, only this browser can update ${called}.`);
     onClose();
   };
   const cancel = (
@@ -268,7 +266,7 @@ export default function ReleaseKeyDialog({ app, draft, file: given, others = [],
     );
   }
   return (
-    <Dialog ref={dialog} className={sheetLook} dismissOnBackdrop={!busy && !handed} onCancel={(e) => busy && e.preventDefault()} onClose={closed} heading={heading}>
+    <Dialog ref={dialog} className={sheetLook} dismissOnBackdrop={!handed} busy={busy} onClose={closed} heading={heading}>
       {body}
     </Dialog>
   );

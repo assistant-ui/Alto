@@ -86,8 +86,8 @@ export function GuestDrafts() {
   return (
     <Dialog
       className={sheetLook}
-      dismissOnBackdrop={!busy}
-      onCancel={(e) => busy && e.preventDefault()}
+      dismissOnBackdrop
+      busy={busy}
       onClose={close}
       heading={one ? "Add a draft to your account?" : `Add ${ids.length} drafts to your account?`}
       description={

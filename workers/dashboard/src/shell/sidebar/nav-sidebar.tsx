@@ -922,7 +922,7 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
           onConfirm={() =>
             changeFile(trashing, "delete", deleteGuards(trashing))
               .catch(failed)
-              .then(() => setTrashing(undefined))
+              .then(() => setTrashing((now) => (now === trashing ? undefined : now)))
           }
         />
       )}

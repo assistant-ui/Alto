@@ -1,5 +1,6 @@
 import type { BackendApp, FileApp } from "../backend/app";
-import { actorCall, refusal } from "./calls";
+import { limited } from "../../platform/cloud/answer-limit";
+import { actorCall, noWord, refusal } from "./calls";
 import { createLiveWorker, type LiveWorkerEntry, type Sending } from "./hosts";
 import { cloudSide } from "../backend/cloud";
 import { dropWarmedInfo } from "../backend/warm-info";
@@ -61,14 +62,17 @@ export async function isBlank(app: BackendApp, id: string): Promise<boolean | un
   }
 }
 
-/** A shell call on one LiveWorker, on the host its id names. Throws the host's refusal, as a CloudError. */
+/** A shell call on one LiveWorker, on the host its id names. Limited, and throws the host's refusal, as a CloudError. */
 export async function liveWorkerCall(app: FileApp, id: string, call: "_delete" | "_restore", body?: unknown): Promise<{ title?: string } | null> {
   dropWarmedInfo(id);
-  const res = await actorCall(app, id, call, "POST", body ?? {});
-  const said = await res.json().catch(() => null);
-  if (!res.ok) throw refusal(res, said);
-  dropLiveWorkersCache(app.did);
-  return said;
+  // Its answer counts for the lists however late it comes.
+  return limited("change", () => noWord(id, "change"), async () => {
+    const res = await actorCall(app, id, call, "POST", body ?? {});
+    const said = await res.json().catch(() => null);
+    if (!res.ok) throw refusal(res, said);
+    dropLiveWorkersCache(app.did);
+    return said;
+  });
 }
 
 /** What the shell puts in a file it made for the person: a call of its LiveWorker's as JSON, or bytes. Its answer's JSON, if any. Throws its refusal. */

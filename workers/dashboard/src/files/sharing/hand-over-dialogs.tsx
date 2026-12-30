@@ -61,8 +61,8 @@ export function HandOverDialog({ file, to: given, onClose, onAsked }: { file: Ow
   return (
     <Dialog
       className={dialog}
-      dismissOnBackdrop={!busy}
-      onCancel={(e) => busy && e.preventDefault()}
+      dismissOnBackdrop
+      busy={busy}
       onClose={onClose}
       heading={`Hand over ${file.title}?`}
       description={person && !cant && <p>{who} has to accept. A day later the file is theirs: it counts toward their storage, and they decide who is on it. You stay as an editor. Until then, either of you can stop it.</p>}
@@ -285,8 +285,8 @@ export function TakeOverDialog({ ask, onClose, onTaken, onDeclined }: { ask: Han
   return (
     <Dialog
       className={dialog}
-      dismissOnBackdrop={!busy}
-      onCancel={(e) => busy && e.preventDefault()}
+      dismissOnBackdrop
+      busy={busy}
       onClose={onClose}
       heading={due === undefined ? `Take over ${ask.title ?? "this file"}?` : `${ask.title ?? "This file"} is yours on ${dueAt(due)}`}
       description={
@@ -367,8 +367,8 @@ export function LeftDialog({ ask, onClose, onAnswered }: { ask: HandOverAsk; onC
   return (
     <Dialog
       className={dialog}
-      dismissOnBackdrop={!busy}
-      onCancel={(e) => busy && e.preventDefault()}
+      dismissOnBackdrop
+      busy={busy}
       onClose={onClose}
       heading={`${ask.title ?? "This file"} is yours now`}
       description={<p>{ask.left === "passed" ? "Its owner passed it on." : "Its owner's account was closed."} It went to you as one of its editors: it counts toward your Alto storage, and you decide who is on it.</p>}
