@@ -55,7 +55,7 @@ Alto deletes your account **30 days after you ask**. You can change your mind un
 
 Before you ask for closure, check three things.
 
-- **Shared work.** Under **Close account** you see the shared files you own, and what becomes of each. Choose **Hand over** to pick who gets one; [they have to accept](../02-apps-and-files/03-sharing.md#hand-a-file-over). Otherwise it goes to an editor who can take it: people you added first, then people who joined by a link, whoever has been on it longest. Choose **Delete instead** for a file nobody should keep. A file with no editor on it, in Trash, or one that can’t be handed over is deleted.
+- **Shared work.** Under **Close account** you see the shared files you own, and what becomes of each. Choose **Hand over** to pick who gets one; [they have to accept](../02-apps-and-files/03-sharing.md#hand-a-file-over). Otherwise it goes to an editor who can take it: people you added first, then people who joined by a link, whoever has been on it longest. Choose **Delete instead** for a file nobody should keep. An editor who declined the file is left out. A file no editor can take, in Trash, or one that can’t be handed over is deleted.
 - **Your records.** [Check what you can keep outside Alto](../02-apps-and-files/04-copies-and-trash.md#keep-a-copy-outside-alto) and save your local app drafts. An export is an archive. Uploading it won’t restore a shared file.
 - **Published apps.** [Take down any public page](../05-building-apps/02-publish-an-app.md#take-the-page-down) you want removed. You can do this from Mint even if you lost the draft. People keep their copies. Alto keeps published builds so their files can still run.
 

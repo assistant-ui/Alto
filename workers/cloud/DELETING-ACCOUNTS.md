@@ -47,7 +47,7 @@ the real cloud, ending a real Google sign-in, an app's own token being refused.
    `--lines=<file>` it also writes what it did into a file of yours: which file went to whom is kept nowhere else. Delete
    that file once the deletion is verified (its last run ends without `FAILED`, step 7 is done), 30 days after it at most. A line
    `NOT DELETED, it is @…'s now` is a file that passed to somebody on it: an editor who can't take it (closing, full, 50 files
-   of that app) is left out, and with none left it is deleted. If it stops, or a line says `FAILED`, run it again: it goes on from what is left. It ends
+   of that app) or once declined it is left out, and with none left it is deleted. If it stops, or a line says `FAILED`, run it again: it goes on from what is left. It ends
    only when every app's store was asked again and has nothing of them. What fails each time, for good, can be left out:
    `--skip="<its name, as the line has it>"`. It may go on naming them: look at it first, tell them, and the record keeps
    its name. Their own data in the account still goes. Once it is deleted by hand, and they were told what step 7 lists:

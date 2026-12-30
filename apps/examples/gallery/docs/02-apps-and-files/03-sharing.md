@@ -84,7 +84,7 @@ The file is theirs **a day after they accept**. Until then it stays yours, and e
 - **Connections you added** come off, and invites nobody answered end.
 - **Access from the open web** ends, webhook addresses too, unless the new owner keeps the file open to the web.
 
-**What if I close my account without handing it over?** A file with an editor on it goes to an editor who can take it: people you added come first, then people who joined by a link, whoever has been on it longest. It is closed to the web, its share links are replaced, and they can pass it on to the next editor. Under **Close account** you see who that is for each file, and can choose **Delete instead**. Files with only viewers on them are deleted with your account, and so are files in Trash and files that can’t be handed over.
+**What if I close my account without handing it over?** A file with an editor on it goes to an editor who can take it: people you added come first, then people who joined by a link, whoever has been on it longest. It is closed to the web, its share links are replaced, and they can pass it on to the next editor. Under **Close account** you see who that is for each file, and can choose **Delete instead**. An editor who declined the file is left out, unless they choose **I’d take it after all** in **Share** within a week; you can still hand it to them. If no editor can take it, the file is deleted with your account, and so are files in Trash and files that can’t be handed over.
 
 **Can’t hand it over?** Files that may hold your sign-in or keys stay yours, such as those of Mail, Calendar and AI Gateway. If the other person declined, you can ask them again after a week, or once they choose **I’d take it after all** in **Share**.
 

@@ -215,7 +215,7 @@ export function SharedFilesOwned() {
                     ? `Goes to ${name(gone.to)}, ${gone.byLink ? "who joined by a link" : "an editor of it"}`
                     : gone?.deleted === "asked"
                       ? "Deleted with your account, as you chose"
-                      : "No editor is on it: deleted with your account";
+                      : "No editor can take it: deleted with your account";
           return (
             <li key={f.file} className={`${row} flex-wrap mt-0! border-t border-t-(color:--dialog-line)`} data-file={f.file}>
               <span className={`${words} basis-40`}>

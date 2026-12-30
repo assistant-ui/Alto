@@ -131,7 +131,9 @@ export const NO_ASK = no("no-ask", "Nobody is asking you to take this file over 
 export const NOT_ASKED = no("not-asked", "They aren't being asked any more.", 404);
 export const NOT_LEFT = no("no-ask", "This file isn't waiting for your answer any more.", 404);
 export const STILL = no("busy", "Something is still being done in this file. Try again in a moment.", 503);
-const OFF = "Files can't be handed over yet.";
+/** Whether files can be handed over in this cloud (wrangler.jsonc). Off, none changes hands, one that was accepted before neither (AppRunner #takeOver). */
+export const handOverOn = (env: Pick<Env, "ALTO_HAND_OVER">): boolean => env.ALTO_HAND_OVER === "1";
+export const OFF = no("off", "Files can't be handed over right now.", 404);
 
 const named = (title: string | undefined) => {
   const name = fileName(title);
@@ -174,7 +176,7 @@ export const agentsNotice = (f: About, to: Who) => fileNotice(f, "agents", to, (
  *                                             "keep" { id } and "pass-on" { id }: who got it as its owner's account closed
  */
 export async function handOverRoute(request: Request, path: string, user: string, env: Env, exports: CloudExports): Promise<Response> {
-  const on = env.ALTO_HAND_OVER === "1";
+  const on = handOverOn(env);
   if (path === "/hand-overs" && request.method === "GET") {
     const asks: HandOverAsk[] = on ? await exports.Inbox.getByName(user).handOvers() : [];
     const batch = didBatch(exports);
@@ -189,9 +191,9 @@ export async function handOverRoute(request: Request, path: string, user: string
   const kept = await storageDid(exports, app);
   const runner = appRunner(exports, kept, { className: ref.name, name: ref.key });
   const answer = (r: object | No) => ("error" in r ? fail((r as No).error, (r as No).message, (r as No).status) : json(r));
-  if (look) return on ? answer(await runner.platformHandOverLook(user)) : fail("off", OFF, 404);
+  if (look) return on ? answer(await runner.platformHandOverLook(user)) : answer(OFF);
   const op = b!.op;
-  if ((op === "ask" || op === "accept" || op === "when-gone" || op === "pass-on") && !on) return fail("off", OFF, 404);
+  if ((op === "ask" || op === "accept" || op === "when-gone" || op === "pass-on") && !on) return answer(OFF);
   if (op === "when-gone") return typeof b!.deleted === "boolean" ? answer(await runner.platformHandOverWhenGone(user, b!.deleted)) : fail("bad-request", "Say whether it is deleted with your account: { deleted }.", 400);
   if (op === "ask") return typeof b!.to === "string" && b!.to ? answer(await runner.platformHandOverAsk(user, b!.to)) : fail("bad-request", "Say who is to have it: { to }.", 400);
   if (op === "willing") return answer(await runner.platformHandOverWilling(user));
