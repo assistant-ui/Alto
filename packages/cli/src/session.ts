@@ -177,8 +177,8 @@ const sameHeading = (a: string, b: string) => a.trim().toLowerCase() === b.trim(
  */
 const FENCE = /^ {0,3}((?:(?:[-*+]|\d{1,9}[.)]) {1,4})*)(`{3,}(?=[^`]*$)|~{3,})/;
 
-/** A line with the tabs it starts with as the spaces Markdown reads them as: up to the next multiple of four columns. */
-const untabbed = (l: string) => l.replace(/^[ \t]+/, (indent) => indent.replace(/ *\t/g, (s) => " ".repeat(4 * Math.ceil(s.length / 4))));
+/** A line with the tabs it starts with, after list markers too, as Markdown reads them: up to the next multiple of four columns. */
+const untabbed = (l: string) => l.replace(/^(?:[ \t]*(?:[-*+]|\d{1,9}[.)])(?=[ \t]))*[ \t]*/, (lead) => lead.replace(/[^\t]*\t/g, (s) => s.slice(0, -1).padEnd(4 * Math.ceil(s.length / 4))));
 
 /**
  * Which lines a fenced code block has, its fences too: a # there is no heading. Where a block lacks its end, it takes a
@@ -216,9 +216,10 @@ function inCode(text: string[], first: number, refuse: (why: string) => Usage): 
  * the next heading as high or higher) become `body`; a heading not there yet goes at the end (## heading); an empty
  * body takes the section out, heading and all. The other sections stay as they are, empty lines too; there is one
  * empty line where the edit joins two parts. A code block that seems to lack its end (inCode), in
- * the notes or the new words: refused (Usage).
+ * the notes or the new words: refused (Usage). `gone`: the replaced lines that look like a heading as high as the
+ * section's or higher and that the new words don't have, however the code blocks were read (replacedLines says them).
  */
-export function withSection(text: string, heading: string, body: string): string {
+export function withSection(text: string, heading: string, body: string): { text: string; gone: GoneLine[] } {
   const name = heading.trim().replace(/^#+\s*/, "");
   const lines = text ? text.split("\n") : [];
   const code = inCode(lines, 1, (why) => new Usage(`The code blocks in the notes don't pair up: ${why}. Where a section ends can't be told, so nothing was written. Close the block and write the notes whole: ${cmd("session")} doc --set-file <path>|- --base <rev>.`));
@@ -231,14 +232,39 @@ export function withSection(text: string, heading: string, body: string): string
   const given = words.split("\n");
   const first = full.slice(0, full.indexOf(words)).split("\n").length;
   const givenCode = inCode(given, first, (why) => new Usage(`The code blocks in the section's new lines don't pair up: ${why}. Nothing was written. Close the block and run this again.`));
-  if (at < 0) return words ? `${text.trimEnd()}${text.trim() ? "\n\n" : ""}## ${name}\n${words}` : text;
+  if (at < 0) return { text: words ? `${text.trimEnd()}${text.trim() ? "\n\n" : ""}## ${name}\n${words}` : text, gone: [] };
   const level = HEADING.exec(lines[at]!)![1]!.length;
   let end = lines.findIndex((l, i) => i > at && !code[i] && (HEADING.exec(l)?.[1]!.length ?? 7) <= level);
   if (end < 0) end = lines.length;
   // Several empty lines in a row become one in the new words, but not in their code.
   const kept = words ? [lines[at]!, ...given.filter((l, i) => l || given[i - 1] || givenCode[i]), ""] : [];
   const above = [...lines.slice(0, at), ...kept, ""].join("\n").replace(/\n{3,}$/, "\n\n");
-  return `${above}${lines.slice(end).join("\n")}`.trimEnd();
+  const still = given.map((l) => l.trim());
+  const gone = lines.slice(at + 1, end).flatMap((l, i) => {
+    const words = l.trim();
+    if (!/^ {0,3}#/.test(l) || (HEADING.exec(words)?.[1]!.length ?? 7) > level) return [];
+    const kept = still.indexOf(words);
+    if (kept >= 0) still.splice(kept, 1);
+    return kept >= 0 ? [] : [{ line: at + 2 + i, text: words }];
+  });
+  return { text: `${above}${lines.slice(end).join("\n")}`.trimEnd(), gone };
+}
+
+/** A line of the notes an edit of a section replaced: its number in the revision before, and its words. */
+export type GoneLine = { line: number; text: string };
+
+/**
+ * What `board session doc --edit-section` says of the lines like headings it replaced (withSection's `gone`), so that a
+ * section taken for code never goes in silence: `before`, the revision that has them, and the commands that show it
+ * (`show`) and write it back over `now`, this edit undone (`restore`).
+ */
+export function replacedLines(session: Pick<Session, "id">, gone: GoneLine[], before: number, now: number) {
+  const doc = `${cmd("session")} doc --session ${word(session.id, "<session id>")}`;
+  const show = `${doc} --rev ${before}`;
+  const restore = `${show} | ${doc} --set-file - --base ${now}`;
+  const which = gone.map((g) => `"${saidLine(g.text, 80)}" (line ${g.line})`).join(", ");
+  const text = `This also replaced ${gone.length === 1 ? "the line" : "the lines"} ${which}, read as part of the section, not as a heading. Revision ${before} still has ${gone.length === 1 ? "it" : "them"}: ${show}   To put that revision back, without this edit: ${restore}`;
+  return { lines: gone, before, show, restore, text };
 }
 
 /** Its state in words: wrapping up, open or ended, and whether the owner closed its tab (AUI-485: open still). */

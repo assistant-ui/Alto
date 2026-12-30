@@ -29,7 +29,7 @@ import { INBOX_LANE, InboxClient, copyId, entriesText, inboxClient, personalInbo
 import { WorkspaceClient, actorOfUrl, findWorkspace, workspaceText, type ProjectRef, type WorkspaceInfo } from "./workspace.ts";
 import { compareWorkspaces, exportWorkspace, importWorkspace, markMoved, moveClient } from "./workspace-move.ts";
 import { datesText, startOf as dayStart, withNamedDates, type Moved } from "./dates.ts";
-import { STAYS_IN_SESSION, citeQuote, docHeader, sessionName, sessionText, sessionsText, severalOpen, withSection, type OpenSession, type Session, type SessionDoc, type SessionMessage, type SessionView } from "./session.ts";
+import { STAYS_IN_SESSION, citeQuote, docHeader, replacedLines, sessionName, sessionText, sessionsText, severalOpen, withSection, type GoneLine, type OpenSession, type Session, type SessionDoc, type SessionMessage, type SessionView } from "./session.ts";
 import { filePlaces, findAttachment } from "./attachment.ts";
 import { NO_WORKSPACE } from "./places.ts";
 import { readSecret, redact, redactPlaces, redactedText } from "./redact.ts";
@@ -196,7 +196,10 @@ Read (and the board's own commands below: its tasks, a task, its log, presence, 
                                    (its revision on stderr). --set-file replaces it whole over the revision you read
                                    (--base; 0 for none yet): changed since (another agent's write), it's refused with the
                                    notes as they are now. --edit-section: one section's lines (a new heading goes at the
-                                   end; an empty file: out); refused while a code block lacks its end. Empty stdin is refused. Their owner's Update arrives as session.doc.asked on board stream.
+                                   end; an empty file: out); refused while a code block lacks its end. A replaced line
+                                   that looks like a heading as high is named, with the commands that show and restore
+                                   the revision before (--json: replaced). Empty stdin is refused. Their owner's Update
+                                   arrives as session.doc.asked on board stream.
   board session attach|detach <KEY>… [--session <id>]
                                    Tasks into the session or out of it. board add puts what it files in the one
                                    --session names, else in your owner's current session: the one he wrote in last,
@@ -1375,8 +1378,9 @@ function count(args: Args, name: string): number | undefined {
 /**
  * `board session doc` (AUI-389): the session's notes. Alone it prints them (stdout: the notes alone; the line saying
  * which revision, on stderr). --set-file replaces them whole over the revision read (--base), --edit-section one section
- * over the ones it reads (or --base). A write over a revision that isn't the latest is refused, with the notes as they
- * are now: one agent's write never overwrites another's. The owner only reads them.
+ * over the ones it reads (or --base), saying which lines like headings it replaced (replacedLines). A write over a
+ * revision that isn't the latest is refused, with the notes as they are now: one agent's write never overwrites
+ * another's. The owner only reads them.
  */
 async function sessionDoc(io: Out, args: Args, client: WorkspaceClient): Promise<number> {
   if (args._.length > 1) throw new Usage(`${cmd("session")} doc takes the notes from a file or stdin: ${cmd("session")} doc --set-file -   (then the notes on stdin), never the command line.`);
@@ -1416,6 +1420,7 @@ async function sessionDoc(io: Out, args: Args, client: WorkspaceClient): Promise
   let text: string;
   let over: number;
   let session: Session;
+  let gone: GoneLine[] = [];
   if (setFile !== undefined) {
     if (base === undefined) throw new Usage(`Say which revision you rewrote: --base <rev> (${cmd("session")} doc prints it; 0 when there are none yet). Another agent may have written them since. Nothing was written.`);
     text = read(setFile);
@@ -1430,12 +1435,13 @@ async function sessionDoc(io: Out, args: Args, client: WorkspaceClient): Promise
     // Over the revision named, or the one just read: the section goes into the notes as they are.
     over = base ?? view.doc?.rev ?? 0;
     if (base !== undefined && base !== (view.doc?.rev ?? 0)) return stale(io, args, `The notes changed since revision ${base}: they are at revision ${view.doc?.rev ?? 0} now (by ${view.doc?.by ?? "the owner"}). Nothing was written: merge your change into them and write again over revision ${view.doc?.rev ?? 0}.`, view.doc);
-    text = withSection(view.doc?.text ?? "", section!, words);
+    ({ text, gone } = withSection(view.doc?.text ?? "", section!, words));
   }
   try {
     const r = await client.sessionCommand("session.doc", { text, base: over, id: session.id });
     const what = section === undefined ? "the notes" : `the "${section.replace(/^#+\s*/, "").trim()}" section of the notes`;
-    print(io, args, r, () => (r.changed ? `Wrote ${what} of the session ${sessionName(session)}: revision ${r.doc!.rev}${r.doc!.text ? ` (${r.doc!.text.length} characters)` : ", cleared"}.` : `The notes of the session ${sessionName(session)} are that already (revision ${r.doc?.rev ?? 0}).`));
+    const replaced = r.changed && gone.length ? replacedLines(session, gone, over, r.doc!.rev) : undefined;
+    print(io, args, { ...r, ...(replaced && { replaced }) }, () => (r.changed ? `Wrote ${what} of the session ${sessionName(session)}: revision ${r.doc!.rev}${r.doc!.text ? ` (${r.doc!.text.length} characters)` : ", cleared"}.${replaced ? `\n${replaced.text}` : ""}` : `The notes of the session ${sessionName(session)} are that already (revision ${r.doc?.rev ?? 0}).`));
     return 0;
   } catch (error) {
     if (error instanceof Refused && error.code === "stale") return stale(io, args, error.message, (error.data as { doc?: SessionDoc } | undefined)?.doc);
