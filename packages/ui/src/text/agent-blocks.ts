@@ -33,11 +33,24 @@ export function unreadBlocks<B extends { id: string }>(
   });
 }
 
-/** The first field an agent `sent` with a block of `put` that a block doesn't have, in words for it: the block would be kept without what it says. `fields` are those there are. */
-export function strayField(sent: Sent, fields: object): string | undefined {
+const says = (value: unknown): boolean => (typeof value === "string" || Array.isArray(value)) && value.length > 0;
+/**
+ * What of an edit an agent `sent` would be left out though it says something, in words for it: a name that an edit or a
+ * block doesn't have, or a block's text or rows where its kind has none. `edit` is what was made of it, and `fields` are
+ * those the tool takes.
+ */
+export function strayField(sent: Sent, edit: { put?: readonly object[] }, fields: { put: { items: { properties: object } } }): string | undefined {
+  const [ours, blocks] = [Object.keys(fields), Object.keys(fields.put.items.properties)];
+  const wrong = Object.keys(recordOf(sent)).find((key) => !ours.includes(key));
+  if (wrong !== undefined) return `An edit has no ${JSON.stringify(wrong)}. Nothing of the edit was done. Its fields are ${ours.join(", ")}.`;
+  const made = (edit.put ?? []).map(recordOf);
   for (const b of Array.isArray(sent?.put) ? sent.put.map(recordOf) : []) {
-    const stray = Object.keys(b).find((key) => !Object.hasOwn(fields, key));
-    if (stray !== undefined) return `Block ${b.id} was sent with ${JSON.stringify(stray)}, which no block has. Nothing of the edit was done. A block's fields are ${Object.keys(fields).join(", ")}.`;
+    const stray = Object.keys(b).find((key) => !blocks.includes(key));
+    if (stray !== undefined) return `Block ${b.id} was sent with ${JSON.stringify(stray)}, which no block has. Nothing of the edit was done. A block's fields are ${blocks.join(", ")}.`;
+    // None where the app left the block out on purpose, and more where its id was sent twice.
+    const its = made.filter((m) => m.id === b.id && m.kind === b.kind && m.type === b.type);
+    const lost = its.length ? ["text", "rows"].find((key) => says(b[key]) && !its.some((m) => says(m[key]))) : undefined;
+    if (lost) return `Block ${b.id} was sent as a ${b.kind ?? b.type}, which has no ${lost}. Nothing of the edit was done. Leave the ${lost} out, or send another ${b.kind ? "kind" : "type"} of block.`;
   }
   return undefined;
 }
