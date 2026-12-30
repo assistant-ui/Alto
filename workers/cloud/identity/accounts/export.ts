@@ -19,7 +19,7 @@
 // database and a slow download holds nobody up. Attachments are read as they are sent: one deleted meanwhile is left
 // out, and one replaced half way ends the download with an error.
 import type { Deployed } from "../../apps/deployment/deploy";
-import { SKIPPED } from "../../apps/store/fork-copy";
+import { ROWID, SKIPPED } from "../../apps/store/fork-copy";
 import { worksOutside } from "../../../../packages/protocol/src/works-outside";
 
 export const EXPORT_LIMITS = {
@@ -57,6 +57,7 @@ export const EXPORTER = String.raw`
 import { DurableObject } from "cloudflare:workers";
 
 ${SKIPPED}
+${ROWID}
 // What @alto-os/sdk/statewire keeps for itself: who has the file open, and the last changes for agents, which can still
 // say what was deleted since.
 const left = (name) => skipped(name) || ["statewire_clients", "mcp_events", "mcp_events_kept"].includes(name);
@@ -123,12 +124,8 @@ export class Reader extends DurableObject {
     for (const m of tables) {
       const columns = this.#all("SELECT name, type, pk FROM pragma_table_xinfo(?) WHERE hidden = 0 ORDER BY cid", m.name);
       const names = columns.map((c) => q(c.name));
-      // A row keeps its rowid, unless a column is it (INTEGER PRIMARY KEY, which has no index of its own).
-      const key = columns.filter((c) => c.pk);
-      if (!(key.length === 1 && key[0].type.toUpperCase() === "INTEGER" && !this.#all("SELECT 1 FROM pragma_index_list(?) WHERE origin = 'pk'", m.name).length)) {
-        const rowid = ["rowid", "_rowid_", "oid"].find((n) => !columns.some((c) => c.name.toLowerCase() === n));
-        if (rowid && columns.length < 100 && this.#has(m.name, rowid)) names.unshift(rowid);
-      }
+      const rowid = rowidOf(this.ctx.storage.sql, m.name, columns);
+      if (rowid) names.unshift(rowid);
       const insert = "INSERT INTO " + q(m.name) + " (" + names.join(", ") + ") VALUES (";
       for (const row of this.ctx.storage.sql.exec("SELECT " + names.map(reading).join(", ") + " FROM " + q(m.name)).raw()) yield insert + row.map(literal).join(", ") + ");\n";
     }
@@ -140,15 +137,6 @@ export class Reader extends DurableObject {
     // Once the rows are in, so no trigger runs on them.
     for (const m of made) if (m.type !== "table") yield statement(m.sql);
     yield "COMMIT;\n";
-  }
-
-  #has(table, rowid) {
-    try {
-      this.#all("SELECT " + rowid + " FROM " + q(table) + " LIMIT 0");
-      return true;
-    } catch {
-      return false;
-    }
   }
 
   *#kv() {

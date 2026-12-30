@@ -92,11 +92,30 @@ export const COPIER_CLASS = "Copier";
 export const SKIPPED = String.raw`const isPrivate = (name) => name.toLowerCase().startsWith("_private_");
 const skipped = (name) => isPrivate(name) || name.startsWith("sqlite_") || name.startsWith("_cf_") || name === "_alto_oauth" || name === "_appos_oauth";`;
 
+/**
+ * How a table's rows keep their rowid in a copy (COPIER's, and the download's in export.ts): the name to read and write
+ * it by, or undefined where a column is the rowid (INTEGER PRIMARY KEY, which has no index of its own), the table has none
+ * (WITHOUT ROWID), its columns take every name for it, or they are 100, the most a table may have and a statement takes.
+ */
+export const ROWID = String.raw`const rowidOf = (sql, table, columns) => {
+  const key = columns.filter((c) => c.pk);
+  if (key.length === 1 && key[0].type.toUpperCase() === "INTEGER" && !sql.exec("SELECT 1 FROM pragma_index_list(?) WHERE origin = 'pk'", table).toArray().length) return undefined;
+  const rowid = ["rowid", "_rowid_", "oid"].find((n) => !columns.some((c) => c.name.toLowerCase() === n));
+  if (!rowid || columns.length >= 100) return undefined;
+  try {
+    sql.exec("SELECT " + rowid + ' FROM "' + table.replaceAll('"', '""') + '" LIMIT 0').toArray();
+    return rowid;
+  } catch {
+    return undefined;
+  }
+};`;
+
 /** Source of the copier's module. Plain JS: the Worker Loader runs it as it is. */
 export const COPIER = String.raw`
 import { DurableObject } from "cloudflare:workers";
 
 ${SKIPPED}
+${ROWID}
 const q = (name) => '"' + name.replaceAll('"', '""') + '"';
 const PAGE_BYTES = 4 * 1024 * 1024;
 const PAGE_ROWS = 5000;
@@ -157,12 +176,8 @@ export class Copier extends DurableObject {
         const { coded, read } = reading(c.type, kinds.get(m.name)?.strict === 1);
         return { to: q(c.name), read: read(q(c.name)), coded };
       });
-      // A row keeps its rowid. Where a column is the rowid (INTEGER PRIMARY KEY, which has no index of its own), that one has it.
-      const key = columns.filter((c) => c.pk);
-      const own = key.length === 1 && key[0].type.toUpperCase() === "INTEGER" && !this.#all("SELECT 1 FROM pragma_index_list(?) WHERE origin = 'pk'", m.name).length;
-      const rowid = own ? undefined : ["rowid", "_rowid_", "oid"].find((n) => !columns.some((c) => c.name.toLowerCase() === n));
-      // With 100 columns, the most a table may have, a statement has no room for it.
-      if (rowid && columns.length < PARAMS && this.#has(m.name, rowid)) values.unshift({ to: rowid, read: "iif(" + rowid + " " + SAFE + ", " + rowid + ", " + integer(rowid) + ")", coded: true });
+      const rowid = rowidOf(this.ctx.storage.sql, m.name, columns);
+      if (rowid) values.unshift({ to: rowid, read: "iif(" + rowid + " " + SAFE + ", " + rowid + ", " + integer(rowid) + ")", coded: true });
       tables.push({ name: m.name, sql: m.sql, values });
     }
     let sequences = [];
@@ -172,16 +187,6 @@ export class Copier extends DurableObject {
       // No AUTOINCREMENT table: no sqlite_sequence.
     }
     return { tables, after, sequences };
-  }
-
-  // Whether a table has a rowid: one made WITHOUT ROWID doesn't.
-  #has(table, rowid) {
-    try {
-      this.#all("SELECT " + rowid + " FROM " + q(table) + " LIMIT 0");
-      return true;
-    } catch {
-      return false;
-    }
   }
 
   // The read under way: the pages of a table come from one cursor, so a page never looks for its start again.
