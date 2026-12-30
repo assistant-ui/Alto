@@ -1,10 +1,7 @@
 // The page's Markdown: what a blueprint uses (headings, paragraphs, lists, code, quotes, rules and `Label: value`
 // facts), built as React elements, never HTML strings, so nothing in a blueprint runs.
 import type { ReactNode } from "react";
-
-// The stars of a path (`src/**/*.ts`, `*.ts and *.tsx`) stay: none closes after a space, or opens after a slash where a path
-// goes on or ends (before `.`, `/`, `{`, `-`, a space, a comma, a closing bracket or quote).
-const INLINE = /(```[^\n]+?```|``[^\n]+?``|`[^`\n]+`)|(?<!\/(?=\*+(?:[\s.\/{},;?!)\]|>-]|["':](?![\p{L}\p{N}])|$)))(?:(\*\*(?!\s)[^*\n]+(?<!\s)\*\*)|((?<!\*)\*[^*\s](?:[^*\n]*[^*\s])?\*))|(\b_[^_\s][^_\n]*_\b)|(\[[^\]\n]+\]\(https?:\/\/(?:[^()\s]|\([^()\s]*\))+\))|(https?:\/\/[^\s)<>]+[^\s)<>.,;:!?'"])/gu;
+import { INLINE } from "../shared/inline";
 
 /**
  * A line's inline Markdown: code, bold, italic, links (https only, opened outside). Drawn with alto-ui's inline-code
@@ -15,19 +12,13 @@ export function inline(text: string): ReactNode[] {
   let last = 0;
   for (const m of text.matchAll(INLINE)) {
     if (m.index > last) out.push(text.slice(last, m.index));
-    const s = m[0];
     const k = m.index;
-    if (m[1]) {
-      const ticks = /^`+/.exec(s)![0].length;
-      out.push(<code key={k} className="inline-code">{s.slice(ticks, -ticks).replace(/^ (.*) $/, "$1")}</code>);
-    }
-    else if (m[2]) out.push(<strong key={k} className="font-semibold">{inline(s.slice(2, -2))}</strong>);
-    else if (m[3] || m[4]) out.push(<em key={k}>{inline(s.slice(1, -1))}</em>);
-    else if (m[5]) {
-      const [, label, href] = /^\[([^\]]+)\]\((.+)\)$/.exec(s)!;
-      out.push(<a key={k} href={href} target="_blank" rel="noopener noreferrer" className="inline-link">{inline(label!)}</a>);
-    } else out.push(<a key={k} href={s} target="_blank" rel="noopener noreferrer" className="inline-link">{s.replace(/^https?:\/\//, "")}</a>);
-    last = m.index + s.length;
+    const { code, strong, em, slanted, label, href, url } = m.groups!;
+    if (code) out.push(<code key={k} className="inline-code">{code.replace(/^ (.*) $/, "$1")}</code>);
+    else if (strong) out.push(<strong key={k} className="font-semibold">{inline(strong)}</strong>);
+    else if (em || slanted) out.push(<em key={k}>{inline((em || slanted)!)}</em>);
+    else out.push(<a key={k} href={href ?? url} target="_blank" rel="noopener noreferrer" className="inline-link">{label ? inline(label) : url!.replace(/^https?:\/\//, "")}</a>);
+    last = k + m[0].length;
   }
   if (last < text.length) out.push(text.slice(last));
   return out;
