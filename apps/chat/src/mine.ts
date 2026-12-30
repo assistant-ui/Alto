@@ -82,7 +82,7 @@ export function boxOf(host: string, thread: string) {
           const same = block !== "" && (now === block || now.endsWith(`\n\n${block}`));
           const back = [...(same ? all : []), { place, text: message.text }].sort((a, b) => a.place - b.place);
           returned.set(key, back);
-          write(joined((same ? now.slice(0, -block.length) : now).trimEnd(), ...back.map(({ text }) => text)));
+          write(joined(same ? now.slice(0, -block.length).replace(/\n\n$/, "") : now, ...back.map(({ text }) => text)));
           return true;
         },
       };
