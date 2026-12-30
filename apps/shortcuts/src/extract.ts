@@ -184,7 +184,11 @@ const rangeDash = `[–${hyphenChars}]`;
 const dateStart = String.raw`\d{4}[${hyphenChars}]\d{2}[${hyphenChars}]`;
 const isoDate = String.raw`${dateStart}\d{2}`;
 const listDate = String.raw`(?:${isoDate}|\d{4}/${monthNumber}/${day}|(?:${monthNumber}/${day}|${day}/${monthNumber})/\d{4})`;
-const betweenDates = new RegExp(`(?<=(?:^|,)${listDate}),(?=${listDate}(?:,|$))`);
+const minutesAndSeconds = String.raw`[0-5]\d(?::[0-5]\d(?:[.,]\d+)?)?`;
+const listTime = String.raw`(?:[01]?\d|2[0-3]):${minutesAndSeconds}`;
+// Match the comma first so we only look back over fractional seconds at a possible separator.
+const commaBetween = (item: string) => `,(?<=(?:^|,)${item},)(?=${item}(?:,|$))`;
+const betweenDatesOrTimes = new RegExp(`${commaBetween(listDate)}|${commaBetween(listTime)}`);
 // In “€100 200⅜€”, backing up over the fraction would join the two prices as “€100 200”.
 const groupEnd = `[${fractions}]?(?!${digit})`;
 // A plus right after a number (its last digit, %, ‰ or currency symbol, or a bracket that holds one number and no
@@ -262,7 +266,7 @@ const timestamp = new RegExp(
   String.raw`([\p{L}\p{M}\p{N}_])?(${isoDate})[Tt]((?:[\p{L}\p{M}\p{N}_+${hyphenChars}]|[:.]+(?=\w)|(?<=:\d\d:\d\d),(?!${dateStart})(?=\d+${offset}(?![\p{L}\p{N}])))*)`,
   "gu",
 );
-const isoTime = new RegExp(String.raw`^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:[.,]\d+)?)?${offset}?$`);
+const isoTime = new RegExp(String.raw`^(?:[01]\d|2[0-3]):${minutesAndSeconds}${offset}?$`);
 
 // Phone numbers first, then amounts in what is left: an amount is never read out of half a phone number, nor into one.
 function phonesAndAmounts(text: string) {
@@ -320,7 +324,7 @@ function phonesAndAmounts(text: string) {
     splitAtComma();
   }
   collectAmounts(rest.length);
-  return found.sort((a, b) => a[0] - b[0]).flatMap(([, value]) => value.split(betweenDates));
+  return found.sort((a, b) => a[0] - b[0]).flatMap(([, value]) => value.split(betweenDatesOrTimes));
 }
 
 // The same between timestamps. Even a malformed timestamp can otherwise give us its minutes or offset.
