@@ -1,4 +1,4 @@
-import { alto, type LiveFile } from "../../packages/sdk/src/index.ts";
+import { alto, CloudError, type LiveFile } from "../../packages/sdk/src/index.ts";
 import type { StubPage } from "./vite.ts";
 
 declare const __ALTO_STUB__: StubPage;
@@ -32,21 +32,29 @@ export function installLiveFiles() {
   const file = currentFile();
   alto.liveFile = async () => (startPage && !opened && !localId ? undefined : file);
   alto.files.open = (async (address?: unknown) => {
-    if (hasFiles && typeof address === "string") return go(address);
+    if (hasFiles && typeof address === "string") return go(address.split("/")[0]!);
     return startPage ? null : { ids: [file.actor ?? file.id] };
   }) as typeof alto.files.open;
   if (!hasFiles) return;
 
   let ownName = file.title ?? "Untitled";
-  const entry = (id: string, name: string) => ({ name, folder: "", host: "Alto cloud", shared: false, address: id, actor: id });
+  // As in Alto, the name is in the address: a rename changes it.
+  const entry = (id: string, name: string) => ({ name, folder: "", host: "Alto cloud", shared: false, address: `${id}/${encodeURIComponent(name)}`, actor: id });
   alto.files.list = async () => {
     const { files } = (await (await fetch("/__alto/actors")).json()) as { files: { id: string; title: string }[] };
     // The stub's own file is in no list of the server's: an app without a start page has it first.
     return [...(startPage ? [] : [entry("stub", ownName)]), ...files.map((f) => entry(f.id, f.title))];
   };
+  /** The file at an address, refused as the shell does: an old address, or a name (`from`) it no longer has. */
+  const fileAt = async (address: string, from?: string) => {
+    const file = (await alto.files.list()).find((f) => f.address === address);
+    if (!file) throw new CloudError("no-file", "None of this app's files you can reach is at that address.");
+    if (from !== undefined && from !== file.name) throw new CloudError("changed", `That file is called ${file.name} now. Nothing was done.`);
+    return file.actor;
+  };
   if (startPage) {
-    alto.files.rename = async (address, name) => {
-      await fetch(`/__alto/actors/${address}`, { method: "PUT", body: JSON.stringify({ title: name }) });
+    alto.files.rename = async (address, name, { from } = {}) => {
+      await fetch(`/__alto/actors/${await fileAt(address, from)}`, { method: "PUT", body: JSON.stringify({ title: name }) });
       return name;
     };
     alto.setTitle = async (title) => {
@@ -56,7 +64,11 @@ export function installLiveFiles() {
   } else if (!opened) {
     // As Alto: a person's name for the file (?name=, or a rename) stands over the one its page gives it.
     let named = !!file.title;
-    alto.files.rename = async (_address, name) => ((named = true), (document.title = ownName = name));
+    alto.files.rename = async (address, name, { from } = {}) => {
+      await fileAt(address, from);
+      named = true;
+      return (document.title = ownName = name);
+    };
     alto.setTitle = async (title) => void (document.title = named ? ownName : (ownName = title));
   }
   if (className === undefined) return;
