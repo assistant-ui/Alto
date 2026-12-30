@@ -317,13 +317,18 @@ function mediaLine(line: string): string | undefined {
   return mediaIn(text) && text;
 }
 
+/** Whether a line starts a block of its own, so it is no paragraph and no row of the table above it. A date is none. */
+function startsBlock(line: string): boolean {
+  const row = ROW.exec(line);
+  if (row) return !dated(row);
+  return [HEAD, QUOTE, DIVIDER, FENCE, MATH_FENCE, EQUATION, MEDIA_LINE].some((start) => start.test(line));
+}
+
 /** Escape the marker in "1. FC Köln", or a literal backslash already before it. Inline Markdown handles stars and backticks. */
 function paragraph(line: string, direction: "read" | "write"): string {
   const words = line.replace(/^(\s*\d*)\\(?=[.)#>+_!$|:-])/, "$1");
   if (direction === "read" && words === line) return line;
-  const row = ROW.exec(words);
-  const marker = row ? words !== line || !dated(row) : HEAD.test(words) || QUOTE.test(words) || DIVIDER.test(words) ||
-    FENCE.test(words) || MATH_FENCE.test(words) || EQUATION.test(words) || MEDIA_LINE.test(words) || (words.includes("|") && ruled(words));
+  const marker = startsBlock(words) || ruled(words) || (words !== line && ROW.test(words));
   if (!marker) return line;
   return direction === "read" ? words : line.replace(/^(\s*\d*)/, "$1\\");
 }
@@ -398,13 +403,7 @@ export function fromText(text: string): Loose[] {
     if (startsTable(i)) {
       const rows = [cellsOf(line)];
       let j = i + 2;
-      for (; j < lines.length; j++) {
-        const next = lines[j]!;
-        if (!next.includes("|") || HEAD.test(next) || QUOTE.test(next)) break;
-        const item = ROW.exec(next);
-        if (item && !dated(item)) break;
-        rows.push(cellsOf(next));
-      }
+      for (; j < lines.length && lines[j]!.includes("|") && !startsBlock(lines[j]!); j++) rows.push(cellsOf(lines[j]!));
       if (rows.length > TABLE.rows || rows.some((row) => row.length > TABLE.columns)) {
         throw new Error(
           `Split the table starting on line ${i + 1}. Each table can have up to ${TABLE.rows} rows and ${TABLE.columns} columns.`,
