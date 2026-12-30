@@ -272,7 +272,7 @@ export function useBrowseActions({
         say(on ? `${items(entries.length)} on Home.` : `${items(entries.length)} removed from Home.`);
       }, `Couldn't ${on ? "add" : "remove"} them all.`),
     forkAll: (files: IndexedFile[]) =>
-      void run(async () => {
+      run(async () => {
         await each(files, (f) => f.title, async (f) => void made.current.copies.push({ did: f.app.did, title: await alto.files.fork(f.key, { from: f.title }) }), leaves(fileId));
         say(`Duplicated ${items(files.length)}.`);
       }, "Couldn't duplicate them all."),
