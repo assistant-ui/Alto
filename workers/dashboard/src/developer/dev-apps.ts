@@ -288,11 +288,20 @@ function checkContent(content: string) {
   if (content.length > MAX_FILE_CHARS) throw new Error("File too large (5 MB max)");
 }
 
-export async function writeFile(id: string, path: string, content: string) {
+/** A write refused, as someone else wrote the file since. `text`: what it says now. */
+export class FileChanged extends Error {
+  constructor(readonly text: string) {
+    super("The file changed meanwhile.");
+  }
+}
+
+/** `over`: the text it replaces, as its writer knew it: where the file says something else by now, FileChanged. undefined writes over any. A file that is gone is made again. */
+export async function writeFile(id: string, path: string, content: string, over: string | undefined) {
   checkContent(content);
   const p = normalizePath(path);
   const created = await change(id, (app) => {
     const created = !(p in app.files);
+    if (!created && over !== undefined && app.files[p] !== over) throw new FileChanged(app.files[p]!);
     app.files = { ...app.files, [p]: content };
     app.updatedAt = Date.now();
     return created;

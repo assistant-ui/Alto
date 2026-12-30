@@ -80,7 +80,7 @@ export function createTools(host: ToolHost): Record<string, ToolImpl> {
 
     async write_file(args) {
       const { writeFile } = await devApps();
-      const result = await writeFile(str(args, "appId"), str(args, "path"), String(args.content ?? ""));
+      const result = await writeFile(str(args, "appId"), str(args, "path"), String(args.content ?? ""), undefined);
       return { ok: true, ...result };
     },
 
