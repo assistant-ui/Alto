@@ -177,6 +177,9 @@ const sameHeading = (a: string, b: string) => a.trim().toLowerCase() === b.trim(
  */
 const FENCE = /^ {0,3}((?:(?:[-*+]|\d{1,9}[.)]) {1,4})*)(`{3,}(?=[^`]*$)|~{3,})/;
 
+/** A line with the tabs it starts with as the spaces Markdown reads them as: up to the next multiple of four columns. */
+const untabbed = (l: string) => l.replace(/^[ \t]+/, (indent) => indent.replace(/ *\t/g, (s) => " ".repeat(4 * Math.ceil(s.length / 4))));
+
 /**
  * Which lines a fenced code block has, its fences too: a # there is no heading. Where a block lacks its end, it takes a
  * later one's, and the headings between them read as code. So this refuses through `refuse` (why, naming the lines, the
@@ -185,7 +188,8 @@ const FENCE = /^ {0,3}((?:(?:[-*+]|\d{1,9}[.)]) {1,4})*)(`{3,}(?=[^`]*$)|~{3,})/
  * when a block on a list item's line holds words indented less than the item's, where the item, and the block with it,
  * is over. Several ends forgotten can cancel out (two bare fences, each without its end, read as one block).
  */
-function inCode(lines: string[], first: number, refuse: (why: string) => Usage): boolean[] {
+function inCode(text: string[], first: number, refuse: (why: string) => Usage): boolean[] {
+  const lines = text.map(untabbed);
   let end = -1;
   const line = (i: number) => `line ${first + i} (${saidLine(lines[i]!.trim(), 80)})`;
   return lines.map((l, i) => {
