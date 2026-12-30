@@ -1250,7 +1250,8 @@ export class AppRunner extends DurableObject<Env> {
   }
   /**
    * A draft has all its pages connected, and one more comes: the newest wins. The socket that has been silent the longest
-   * goes (the facet's __altoDisplace); with no socket, the oldest stream. False: nothing could be taken.
+   * goes (the facet's __altoDisplace). Only a socket gives its place: its page is told, and doesn't come back by itself; a
+   * stream's would. False: no socket could be taken, and the one that comes waits.
    */
   async #guestDisplace(): Promise<boolean> {
     const a = this.#guestAccount();
@@ -1264,9 +1265,7 @@ export class AppRunner extends DurableObject<Env> {
         return true;
       }
     }
-    const [oldest] = this.#open;
-    oldest?.();
-    return !!oldest;
+    return false;
   }
   /** Wakes the draft when its paid time is over ("sockets-until"), and at midnight one that is only read. */
   async #guestAlarm(): Promise<void> {

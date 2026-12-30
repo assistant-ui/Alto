@@ -46,9 +46,9 @@ for (const name of ["RpcPromise", "RpcProperty", "RpcStub", "ServiceStub"]) {
 // in: its listeners run in that context, so env.alto answers as the person whose request accepted it, and the
 // platform finds it by that person (alto.js #close). Set up before app.js runs, with the built-ins as they were then.
 // What it exports is the app's own sockets and the contexts they were accepted in: nothing the app didn't have.
-const WM = WeakMap;
-const WM_GET = WeakMap.prototype.get;
-const WM_SET = WeakMap.prototype.set;
+export const WM = WeakMap;
+export const WM_GET = WeakMap.prototype.get;
+export const WM_SET = WeakMap.prototype.set;
 const ACCEPT = WebSocket.prototype.accept;
 const ADD = WebSocket.prototype.addEventListener;
 const REMOVE = WebSocket.prototype.removeEventListener;
@@ -172,7 +172,8 @@ for (const name of ["setTimeout", "setInterval"]) {
 let full;
 /** fn says whether the object may take no more sockets (a draft made without an account has a few): accept then throws. */
 export function onFull(fn) {
-  full = fn;
+  const before = full;
+  full = () => fn() || !!before?.();
 }
 /** A listener that runs in its socket's accept context, once accepted: one per socket and listener, so a remove finds it. */
 function inContext(ws, listener) {
