@@ -2,7 +2,7 @@
 // one instance, served by @alto-os/sdk/statewire's statewireFile (frameHost). The nodes live in the file's SQLite, a row each
 // (Store); the state is what the page draws, read from there when the host is built and kept in step by each command.
 //
-//   State     { nodes: { [id]: SceneNode }, presence: { [user]: { cursor, selection, at, moved } }, here: [{ id, user, write, moved }] }
+//   State     { nodes: { [id]: SceneNode }, presence: { [user]: { cursor, selection, at, moved } }, here: [{ id, user, write }] }
 //   Context   { tab, cursor, selection, moved }  anyone on the file: where they point and what they selected. Where they
 //             haven't moved since (moved, a time) it only says they are still there. Not a command: one marks a blank draft as used
 //   Commands  apply(ops)                    owner, editor: one batch of the model's ops, run as the page runs it
@@ -32,8 +32,8 @@ export type Presence = { cursor: Vec | null; selection: string[]; at: number; mo
 export type State = {
   nodes: Record<string, SceneNode>;
   presence: Record<string, Presence>;
-  /** The pages it is open in: whose each is, which tells the page, and when they last moved there, by its clock. */
-  here: (OpenIn & { moved: number })[];
+  /** The pages it is open in: whose each is, which tells the page. */
+  here: OpenIn[];
 };
 export type Commands = {
   /** Answers how many nodes changed; which layers a delete left there, and which texts new words were for are gone (apply's `kept` and `gone`). */
@@ -157,7 +157,7 @@ const isPoint = (v: unknown): v is Vec => typeof v === "object" && v !== null &&
 
 const FrameHost = resource((nodes: Store) => {
   const [state] = useStatewireState<State>(() => ({ nodes: { ...nodes.all() }, presence: {}, here: [] }));
-  const [here] = useState(() => new Here<{ moved: number }>((pages) => void (state.here = pages)));
+  const [here] = useState(() => new Here<{ moved: number }>((pages) => void (state.here = pages), ["moved"]));
 
   /** False for what is no presence. */
   const point = (user: string, p: { cursor?: unknown; selection?: unknown }, beat?: boolean, moved?: number) => {
