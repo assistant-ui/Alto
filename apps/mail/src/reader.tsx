@@ -3,9 +3,9 @@ import { Button } from "alto-ui";
 import { ago } from "alto-ui/ago";
 import { Boundary } from "alto-ui/boundary";
 import { errorText } from "alto-ui/error-text";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { callDirect } from "../../shared/direct";
-import type { Kept, MailMessage } from "../backend/src/index";
+import type { InnerMessage, Kept, MailBody, MailMessage, MailPart } from "../backend/src/index";
 import { keptGet, keptPut } from "./kept";
 import { safeMailHtml } from "./safe-html";
 
@@ -25,78 +25,114 @@ export const nameOf = (from: string) => from.replace(/<[^>]*>/, "").replace(/"/g
 // ---- A message's body
 
 /** An email as the text that came with it. */
-const Words = ({ text }: { text?: string }) => <pre className="whitespace-pre-wrap font-sans text-body">{text || "(No text)"}</pre>;
+const Words = ({ parts }: { parts: OwnWords[] }) => <pre className="whitespace-pre-wrap font-sans text-body">{parts.flatMap((p) => p.text ?? []).join("\n") || "(No text)"}</pre>;
 
-/** The email's HTML in a shadow root: its styles stay inside, and nothing in it can load or run. Its text, where the HTML shows nothing. */
-function MailHtml({ html, text }: { html: string; text?: string }) {
+/** Words of the message's own sender. */
+type OwnWords = Exclude<MailPart, { message: InnerMessage }>;
+
+const STYLE = ":host{display:block;color:#111;background:#fff;font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}.mail-body{padding:0 16px;overflow-x:auto}.mail-first{padding-top:16px}.mail-last{padding-bottom:16px}img{max-width:100%;height:auto}table{max-width:100%}:where([data-whole]){overflow-wrap:break-word;word-break:keep-all}:where([data-whole] table:not([data-whole])){overflow-wrap:anywhere;word-break:normal}";
+
+/**
+ * One part of an email in a shadow root: its styles stay inside, and nothing in it can load or run. Undefined where its
+ * HTML shows nothing and it has no text.
+ */
+function drawn({ html, text }: OwnWords) {
+  const safe = html === undefined ? undefined : safeMailHtml(html);
+  if (!safe && !text) return undefined;
+  const body = document.createElement("div");
+  body.className = "mail-body";
+  if (safe) body.append(safe.body);
+  else {
+    const plain = document.createElement("div");
+    plain.style.whiteSpace = "pre-wrap";
+    plain.textContent = text!;
+    body.append(plain);
+  }
+  // contain keeps what the part draws in its own place (position:fixed, a z-index, a margin that pulls it up). On a
+  // light-DOM wrapper: the email's own CSS can restyle the host (:host, !important) but never its ancestors, nor the
+  // ruler: as wide as the email, whatever happens in it.
+  const box = document.createElement("div");
+  box.style.contain = "content";
+  const ruler = document.createElement("div");
+  const host = document.createElement("div");
+  box.append(ruler, host);
+  const style = document.createElement("style");
+  style.textContent = STYLE;
+  host.attachShadow({ mode: "open" }).append(style, body);
+  // A table with headings keeps its words whole, unless it, the email or a box in between would then scroll or be cut off further sideways.
+  const fit = new ResizeObserver(() => {
+    for (const table of body.querySelectorAll<HTMLElement>("table:has(> * > tr > th)")) {
+      delete table.dataset.whole;
+      const boxes: HTMLElement[] = [];
+      for (let box: HTMLElement | null = table; box; box = box.parentElement) boxes.push(box);
+      const over = () => boxes.map((box) => box.scrollWidth - box.clientWidth);
+      const before = over();
+      table.dataset.whole = "";
+      if (over().some((now, i) => now > before[i]!)) delete table.dataset.whole;
+    }
+  });
+  return { box, body, ruler, fit, formatted: !!safe, blocked: safe?.blocked ?? 0 };
+}
+
+/** What one sender wrote, part after part on one sheet. As its text, where no HTML in it shows anything. */
+function MailHtml({ parts }: { parts: OwnWords[] }) {
   const ref = useRef<HTMLDivElement>(null);
-  const ruler = useRef<HTMLDivElement>(null);
   const [blocked, setBlocked] = useState(0);
   const [empty, setEmpty] = useState(false);
   useLayoutEffect(() => {
-    const host = ref.current;
-    if (!host) return;
-    const root = host.shadowRoot ?? host.attachShadow({ mode: "open" });
-    const safe = safeMailHtml(html);
-    setEmpty(!safe);
-    setBlocked(safe?.blocked ?? 0);
-    if (!safe) return root.replaceChildren();
-    const style = document.createElement("style");
-    style.textContent = ":host{display:block;color:#111;background:#fff;font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}.mail-body{padding:16px;overflow-x:auto}img{max-width:100%;height:auto}table{max-width:100%}:where([data-whole]){overflow-wrap:break-word;word-break:keep-all}:where([data-whole] table:not([data-whole])){overflow-wrap:anywhere;word-break:normal}";
-    const body = document.createElement("div");
-    body.className = "mail-body";
-    body.append(safe.body);
-    root.replaceChildren(style, body);
-    // A table with headings keeps its words whole, unless it, the email or a box in between would then scroll or be cut off further sideways.
-    const fit = new ResizeObserver(() => {
-      for (const table of body.querySelectorAll<HTMLElement>("table:has(> * > tr > th)")) {
-        delete table.dataset.whole;
-        const boxes: HTMLElement[] = [];
-        for (let box: HTMLElement | null = table; box; box = box.parentElement) boxes.push(box);
-        const over = () => boxes.map((box) => box.scrollWidth - box.clientWidth);
-        const before = over();
-        table.dataset.whole = "";
-        if (over().some((now, i) => now > before[i]!)) delete table.dataset.whole;
-      }
-    });
-    fit.observe(ruler.current!);
-    return () => fit.disconnect();
-  }, [html]);
+    let all = parts.flatMap((p) => drawn(p) ?? []);
+    const shows = all.some((p) => p.formatted);
+    if (!shows) all = [];
+    all[0]?.body.classList.add("mail-first");
+    all.at(-1)?.body.classList.add("mail-last");
+    setEmpty(!shows);
+    setBlocked(all.reduce((sum, p) => sum + p.blocked, 0));
+    ref.current!.replaceChildren(...all.map((p) => p.box));
+    for (const p of all) p.fit.observe(p.ruler);
+    return () => all.forEach((p) => p.fit.disconnect());
+  }, [parts]);
   return (
     <>
       {blocked > 0 && <p className="px-1 pb-2 text-meta text-muted-foreground">{blocked === 1 ? "1 image or style wasn't loaded" : `${blocked} images or styles weren't loaded`}, so the sender can't see you opened it.</p>}
-      {empty && <Words text={text} />}
-      {/* contain:paint keeps the email's position:fixed boxes inside. On a light-DOM wrapper: the email's own CSS can
-          restyle the host (:host, !important) but never its ancestors, nor the ruler: as wide as the email, whatever happens in it. */}
-      <div className="[contain:paint]" hidden={empty}>
-        <div ref={ruler} />
-        <div ref={ref} className="overflow-hidden rounded-lg border" />
-      </div>
+      {empty && <Words parts={parts} />}
+      {/* So tall at most, and it scrolls: no part can push what comes after it out of reach. */}
+      <div ref={ref} hidden={empty} className="max-h-[20000px] overflow-x-hidden overflow-y-auto rounded-lg border" />
     </>
   );
 }
 
-function MessageBody({ message }: { message: MailMessage }) {
-  const [asText, setAsText] = useState(!message.html);
+const hasHtml = (parts: MailPart[]): boolean => parts.some((p) => (p.message ? hasHtml(p.message.parts) : p.html !== undefined));
+
+/** What a message says, and its files: its sender's words, each run of them as one, and each message inside in a frame. */
+function Body({ body, asText, depth = 0 }: { body: MailBody; asText: boolean; depth?: number }) {
+  const runs = useMemo(() => {
+    const runs: (OwnWords[] | InnerMessage)[] = [];
+    for (const p of body.parts) {
+      const last = runs.at(-1);
+      if (p.message) runs.push(p.message);
+      else if (Array.isArray(last)) last.push(p);
+      else runs.push([p]);
+    }
+    return runs.length ? runs : [[]];
+  }, [body]);
   return (
-    <div>
-      {message.html && (
-        <div className="flex justify-end pb-1">
-          <Button variant="ghost" size="sm" onClick={() => setAsText(!asText)}>
-            {asText ? "Show formatted" : "Show plain text"}
-          </Button>
-        </div>
+    <div className="flex flex-col gap-3">
+      {runs.map((run, i) =>
+        !Array.isArray(run) ? (
+          <Inside key={i} message={run} asText={asText} depth={depth + 1} />
+        ) : asText || !hasHtml(run) ? (
+          <Words key={i} parts={run} />
+        ) : (
+          <div key={i}>
+            <Boundary of={run} instead={<Words parts={run} />}>
+              <MailHtml parts={run} />
+            </Boundary>
+          </div>
+        ),
       )}
-      {asText || !message.html ? (
-        <Words text={message.text} />
-      ) : (
-        <Boundary of={message.html} instead={<Words text={message.text} />}>
-          <MailHtml html={message.html} text={message.text} />
-        </Boundary>
-      )}
-      {message.attachments.length > 0 && (
-        <ul className="pt-3 text-meta text-muted-foreground">
-          {message.attachments.map((a, i) => (
+      {body.attachments.length > 0 && (
+        <ul className="text-meta text-muted-foreground">
+          {body.attachments.map((a, i) => (
             <li key={i}>
               {a.filename}
               {a.size ? ` · ${Math.max(1, Math.round(a.size / 1024))} KB` : ""}
@@ -104,6 +140,47 @@ function MessageBody({ message }: { message: MailMessage }) {
           ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+/**
+ * A message inside another, which can be anybody's. The frame and who it says it is from are the page's own, outside
+ * the email's HTML, so no email can hide them. Deep ones take no more of the width.
+ */
+function Inside({ message, asText, depth }: { message: InnerMessage; asText: boolean; depth: number }) {
+  return (
+    <section aria-label="Message inside this one" className={`border bg-muted py-3 ${depth > 3 ? "border-x-0" : "rounded-lg px-3"}`}>
+      <div className="pb-3 text-meta text-muted-foreground">
+        <p>Message inside this one</p>
+        <p className="text-body text-foreground">{message.from ? `It says it is from ${message.from}` : "It doesn't say who it is from"}</p>
+        <p>Subject: {message.subject || "(No subject)"}</p>
+        {fullDate(message.date) && <p>{fullDate(message.date)}</p>}
+      </div>
+      {/* No real email goes so deep, and React and the browser have an end. */}
+      {depth > 20 ? <p>There are more messages inside. Open it in Gmail to see them.</p> : <Body body={message} asText={asText} depth={depth} />}
+    </section>
+  );
+}
+
+/** Its parts, or its one HTML and text from a backend of before Dec 30, 2026. */
+const bodyOf = (m: MailMessage & { html?: string }): MailBody => (m.parts ? { parts: m.parts, attachments: m.attachments } : { parts: [{ text: m.text, html: m.html }], attachments: m.attachments });
+
+function MessageBody({ message }: { message: MailMessage }) {
+  const [asText, setAsText] = useState(false);
+  // The same body, though the message comes twice (this browser's copy, then the file's): it isn't drawn again.
+  const said = JSON.stringify(bodyOf(message));
+  const body = useMemo(() => JSON.parse(said) as MailBody, [said]);
+  return (
+    <div>
+      {hasHtml(body.parts) && (
+        <div className="flex justify-end pb-1">
+          <Button variant="ghost" size="sm" onClick={() => setAsText(!asText)}>
+            {asText ? "Show formatted" : "Show plain text"}
+          </Button>
+        </div>
+      )}
+      <Body body={body} asText={asText} />
     </div>
   );
 }

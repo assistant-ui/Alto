@@ -22,7 +22,7 @@ import { GMAIL, GoogleSource } from "./google";
 import { MailError, type MailFolder, type MailList, type MailMessage, type MailSource } from "./types";
 import { ownerInApp, type Caller } from "../../../shared/owner-in-app";
 
-export type { MailFolder, MailList, MailMessage, MailSummary } from "./types";
+export type { InnerMessage, MailBody, MailFolder, MailList, MailMessage, MailPart, MailSummary } from "./types";
 
 export interface Status {
   /** Where this file reads mail from now. */
@@ -39,11 +39,15 @@ const MAX_LIMIT = 50;
 const KEEP_LISTS = 40;
 const KEEP_MESSAGES = 500;
 const MAX_KEPT_CHARS = 2_000_000;
+/** What a kept message's key starts with. A message kept is not read again, so what changes in one takes a new version here. */
+const MESSAGES = "message:v2";
 
 export class Mail extends DurableObject {
   #sql = (() => {
     const sql = this.ctx.storage.sql;
     sql.exec(`CREATE TABLE IF NOT EXISTS kept (key TEXT PRIMARY KEY, kind TEXT NOT NULL, at INTEGER NOT NULL, body TEXT NOT NULL)`);
+    // Messages of another version, which nothing reads.
+    sql.exec(`DELETE FROM kept WHERE kind = 'message' AND key NOT GLOB ?`, `${MESSAGES}:*`);
     return sql;
   })();
 
@@ -154,13 +158,13 @@ export class Mail extends DurableObject {
     this.#person();
     if (typeof id !== "string" || id.length > 500) throw new MailError("invalid", "Name a message.");
     const source = await this.#needSource();
-    return this.#read("message", `message:${source.kind}:${id}`, async () => ({ message: await source.message(id) }), { keptFirst: opts?.refresh !== true });
+    return this.#read("message", `${MESSAGES}:${source.kind}:${id}`, async () => ({ message: await source.message(id) }), { keptFirst: opts?.refresh !== true });
   }
 
   /** Drops every list and message kept from Gmail: the page calls it when the person signs out. */
   async forgetKept(): Promise<void> {
     this.#person();
-    this.#sql.exec(`DELETE FROM kept WHERE key LIKE '%:google:%' OR key LIKE 'list:google:%' OR key LIKE 'message:google:%' OR key = 'folders:google'`);
+    this.#sql.exec(`DELETE FROM kept WHERE key LIKE '%:google:%' OR key LIKE 'list:google:%' OR key = 'folders:google'`);
   }
 
   fetch(): Response {

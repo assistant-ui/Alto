@@ -3,7 +3,7 @@
 // Below: Gmail's messages, as Mail shows them.
 import type { GoogleAccount, GoogleApp } from "../../../shared/google/account";
 import { gmail } from "../../../shared/google/clients";
-import { COMMON_FOLDERS, MailError, type MailAccount, type MailFolder, type MailList, type MailMessage, type MailSource, type MailSummary } from "./types";
+import { COMMON_FOLDERS, MailError, type MailAccount, type MailBody, type MailFolder, type MailList, type MailMessage, type MailPart, type MailSource, type MailSummary } from "./types";
 
 /** What Mail reads of Google. */
 export const GMAIL: GoogleApp = {
@@ -35,45 +35,70 @@ function decodeBody(data: string, contentType: string | undefined): string {
   }
 }
 
-/** `original`: another message is in it whole, as the one a delivery failure is about. */
-type Bodies = { text?: string; html?: string; original?: boolean };
+type Words = { text?: string; html?: string };
+const isWords = (p: MailPart): p is Words => !p.message;
 
-/** Plain text as HTML, for a message whose other parts are HTML. */
+/** Plain text as HTML, for words that stand in for an HTML form. */
 const asHtml = (text = "") => `<div style="white-space:pre-wrap">${text.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</div>`;
 
-/** What parts say one after another, `glue` between them, or `line` on either side of an original. */
-const joined = (parts: Bodies[], said: (b: Bodies) => string | undefined, glue: string, line: string) =>
-  parts
-    .filter((b) => said(b) !== undefined)
-    .map((b, i, all) => (i ? (b.original || all[i - 1]!.original ? line : glue) : "") + said(b))
-    .join("");
+/**
+ * One of several forms of the same words (alternative), or a body and what it uses (related): the first form with HTML,
+ * with the first plain one as its text. A message inside only one of the forms is kept.
+ */
+function oneForm(forms: MailPart[][]): MailPart[] {
+  const html = forms.find((f) => f.some((p) => isWords(p) && p.html !== undefined));
+  const text = forms.find((f) => f.some((p) => isWords(p) && p.text !== undefined));
+  let one = html ?? text ?? [];
+  if (html && text && html !== text) {
+    const plain = text.flatMap((p) => (isWords(p) && p.text !== undefined ? [p.text] : [])).join("\n");
+    const first = html.findIndex(isWords);
+    one = html.map((p, i) => (isWords(p) ? { html: p.html ?? asHtml(p.text), ...(i === first && { text: plain }) } : p));
+  }
+  if (one.some((p) => p.message)) return one;
+  return [...one, ...(forms.find((f) => f.some((p) => p.message)) ?? []).filter((p) => p.message)];
+}
 
-/** The message's text and HTML bodies, and its files. Words can come in several parts, as with a file put between two paragraphs. */
-function bodiesOf(root: Part | undefined) {
-  const attachments: MailMessage["attachments"] = [];
-  const walk = (p: Part): Bodies => {
+/**
+ * What a message says, in order, and its files. Its words can come in several parts, as with a file put between two
+ * paragraphs. A message inside it (one it forwards, one that couldn't be delivered) can be anybody's: it is a part of
+ * its own, with its own parts and files, never mixed with the words around it.
+ * What this returns is kept: a change to it takes a new MESSAGES in index.ts.
+ */
+function bodyOf(root: Part | undefined): MailBody {
+  const attachments: MailBody["attachments"] = [];
+  const walk = (p: Part): MailPart[] => {
     const type = (p.mimeType ?? "").toLowerCase();
     if (p.filename) {
       attachments.push({ filename: p.filename, ...(p.mimeType && { mimeType: p.mimeType }), ...(typeof p.body?.size === "number" && { size: p.body.size }) });
-      return {};
+      return [];
     }
-    if (p.body?.data && type === "text/plain") return { text: decodeBody(p.body.data, header(p, "Content-Type")) };
-    if (p.body?.data && type === "text/html") return { html: decodeBody(p.body.data, header(p, "Content-Type")) };
-    const parts = (p.parts ?? []).map(walk).filter((b) => b.text !== undefined || b.html !== undefined);
-    const original = type === "message/rfc822" || parts.some((b) => b.original);
-    const text = parts.find((b) => b.text !== undefined)?.text;
-    const html = parts.find((b) => b.html !== undefined)?.html;
-    // The same words in other forms (alternative), or a body and what it uses (related): the first of each.
-    if (parts.length < 2 || /^multipart\/(alternative|related)$/.test(type)) return { text, html, original };
-    // Under any other type (mixed, report, signed), every part with words, in order.
-    return {
-      text: text === undefined ? undefined : joined(parts, (b) => b.text, "\n", "\n\n----------\n\n"),
-      html: html === undefined ? undefined : joined(parts, (b) => b.html ?? asHtml(b.text), "", "<hr>"),
-      original,
-    };
+    if (type === "message/rfc822" || type === "message/global") {
+      const inner = p.parts?.[0];
+      const said = (name: string) => header(inner, name);
+      return [{ message: { from: said("From"), subject: said("Subject"), date: said("Date"), ...bodyOf(inner) } }];
+    }
+    if (p.body?.data && type === "text/plain") return [{ text: decodeBody(p.body.data, header(p, "Content-Type")) }];
+    if (p.body?.data && type === "text/html") return [{ html: decodeBody(p.body.data, header(p, "Content-Type")) }];
+    const parts = (p.parts ?? []).map(walk).filter((said) => said.length);
+    // Under any other type (mixed, report, signed), every part, in order.
+    return /^multipart\/(alternative|related)$/.test(type) ? oneForm(parts) : parts.flat();
   };
-  const { text, html } = root ? walk(root) : {};
-  return { text, html, attachments };
+  return { parts: root ? walk(root) : [], attachments };
+}
+
+/**
+ * A body as one plain text, where a line says where each message inside starts and ends. Mail's page before Dec 30, 2026
+ * shows only this, so it says something for words that came as HTML only.
+ */
+function textOf({ parts }: MailBody): string {
+  const words = parts.flatMap((p) => (isWords(p) && p.text !== undefined ? [p.text] : []));
+  const said = parts.map((p) => {
+    if (!p.message) return p.text ?? "";
+    const { from, subject } = p.message;
+    return `\n---------- A message inside this one starts. It says it is from: ${from ?? "nobody"}. Subject: ${subject ?? "none"} ----------\n\n${textOf(p.message)}\n\n---------- The message inside ends ----------\n`;
+  });
+  if (!words.length) said.unshift("(These words came with formatting only. Reload Mail to see them.)");
+  return said.filter(Boolean).join("\n");
 }
 
 function summaryOf(m: GmailMessage, account: string): MailSummary {
@@ -130,7 +155,7 @@ export class GoogleSource implements MailSource {
     if (!GMAIL_ID.test(own)) throw new MailError("invalid", "That isn't a Gmail message id.");
     const account = await this.#account();
     const m = (await this.google.get(`/messages/${own}?format=full`)) as unknown as GmailMessage;
-    const { text, html, attachments } = bodiesOf(m.payload);
+    const body = bodyOf(m.payload);
     let thread: MailSummary[] = [];
     if (m.threadId && GMAIL_ID.test(m.threadId)) {
       const t = (await this.google.get(`/threads/${m.threadId}?format=metadata&${META}`).catch(() => ({}))) as { messages?: GmailMessage[] };
@@ -142,9 +167,8 @@ export class GoogleSource implements MailSource {
       ...summaryOf(m, account),
       ...(cc && { cc }),
       ...(replyTo && { replyTo }),
-      text: text ?? "",
-      ...(html && { html }),
-      attachments,
+      ...body,
+      text: textOf(body),
       thread,
       url: `https://mail.google.com/mail/u/${encodeURIComponent(account)}/#all/${own}`,
     };
