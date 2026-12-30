@@ -6,6 +6,7 @@
 //   PUT /parts/<id>/<n>   the owner, editors: a part of one on its way (servePart)
 import { canWrite } from "@alto-os/sdk/statewire";
 import { StatewireReject } from "statewire/host";
+import { thoseSeen } from "../storage/as-seen";
 import { BAD_NAME, isName, MAX_BYTES, PART, type Original, partsOf } from "./original";
 
 /** An upload that nobody has added to for this long was given up: the next one clears it. */
@@ -100,9 +101,9 @@ export class Store {
     return this.shown()!;
   }
 
-  /** Deletes the kept ones. */
-  forget(): Promise<void> {
-    this.#sql(`DELETE FROM originals WHERE shown = 2`);
+  /** Deletes the kept ones, or of them the ones somebody saw (alto-ui/as-seen). */
+  forget(saw?: unknown): Promise<void> {
+    for (const { id } of thoseSeen(this.kept(), saw)) this.#sql(`DELETE FROM originals WHERE id = ?`, id);
     return this.#sweep();
   }
 

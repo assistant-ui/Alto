@@ -45,8 +45,11 @@ export type Commands = {
   cancel(id: string): { canceled: string };
   /** Shows a version again, as it was left. */
   show(id: string): { done: true };
-  /** Deletes every version but the one that is shown. `saw`: the id of that one for whoever asks; with another shown since, none goes. */
-  forget(saw?: string): { done: true };
+  /**
+   * Deletes the versions with the ids `saw`, those the question was about; with one of them shown since, none goes. A page
+   * from before this names the one that was shown, and every other goes, or names nothing, and all that aren't shown go.
+   */
+  forget(saw?: string | string[]): { done: true };
   /** Changes only the parts of the look that are named. */
   look(change: Partial<Look>): { done: true };
   /** Puts strokes there, each by the id the page gave it. */
@@ -161,10 +164,11 @@ const ImagesHost = resource((file: ImagesFile) => {
       events.emit("changed", { what: "picture" }, this.caller);
       return { done: true as const };
     },
-    async forget(saw?: string) {
+    async forget(saw?: string | string[]) {
       mayWrite(this, "delete versions");
-      if (!asSeen(state.picture?.id ?? "", saw)) reject("Someone has put another picture here since, so no version was deleted.", "changed");
-      await store.forget();
+      const shown = state.picture?.id ?? "";
+      if (Array.isArray(saw) ? saw.includes(shown) : !asSeen(shown, saw)) reject("Someone has put another picture here since, so no version was deleted.", "changed");
+      await store.forget(saw);
       prune();
       state.versions = kept().versions;
       return { done: true as const };
