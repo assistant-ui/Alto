@@ -64,6 +64,13 @@ const host = resource((store: Store) => {
       mounted.set(p.id, p.slot);
     }
   }
+  function watch(attach: StatewireHost.Attach, id: string) {
+    const last = watching.get(attach);
+    if (last && last !== id) attach.exclude("default", [last]);
+    watching.set(attach, id);
+    refresh();
+    attach.include("default", [id]);
+  }
   const [capture] = useState<{ finish?: (png: string) => void }>(() => ({}));
   async function picture(user: string, id: string, revision: number, page: string, image?: string) {
     if (!state.here.some((p) => p.user === user && (image || p.page === page))) throw reject("Open this file in Design first.");
@@ -91,11 +98,7 @@ const host = resource((store: Store) => {
   const commands = useStatewireCommands({
     open(id: string) {
       sheet(state, id);
-      const last = watching.get(this.attach);
-      if (last && last !== id) this.attach.exclude("default", [last]);
-      watching.set(this.attach, id);
-      refresh();
-      this.attach.include("default", [id]);
+      watch(this.attach, id);
     },
     readPage(id: string, revision: number) {
       if (state.revision !== revision) throw reject("The file changed. Download it again.");
@@ -255,6 +258,8 @@ const host = resource((store: Store) => {
   });
   return {
     state, commands, mcp,
+    // The first page comes with the state: a command to open it would mark a blank draft as used.
+    attaching: (attach: StatewireHost.Attach) => watch(attach, state.pages[0]!.id),
     contextChanged: (_protocol: string, said: Readonly<Record<string, unknown>>, attach: StatewireHost.Attach) =>
       here.came(said, attach, canWrite((attach.caller.claims as AltoClaims).roles), () => ({
         page: typeof said.page === "string" ? said.page : state.pages[0]!.id,
