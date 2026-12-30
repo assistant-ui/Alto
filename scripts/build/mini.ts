@@ -128,10 +128,19 @@ function noWindow(html: string, bundle: Rolldown.OutputBundle, onDemand: (id: st
     if (chunk?.type === "chunk" && !seen.has(from)) for (const next of (seen.add(from), chunk.imports)) loads(next, seen);
     return seen;
   };
-  const asked = new Set(starts.flatMap((c) => Object.keys(c.modules)).flatMap(onDemand));
-  const found = [...asked].filter((id) => chunks.some((c) => id in c.modules && loads(c.fileName).has(window.fileName))).map((id) => id.split("dashboard/src/").at(-1)!);
-  const wrong = found.filter((id) => !WITH_THE_WINDOW.has(id));
-  if (wrong.length) throw new Error(`The page of an app by itself loads all of Alto's window for ${wrong.join(", ")}. Give it a file of its own (askedInMini in vite.config.ts), or, if its start never does, a line in WITH_THE_WINDOW (scripts/build/mini.ts).`);
+  const wrong = new Set<string>();
+  // What they load on demand in turn too, but for what comes with the window anyway.
+  const looked = new Set(starts.map((c) => c.fileName));
+  for (const from of looked) {
+    const chunk = bundle[from] as Rolldown.OutputChunk;
+    for (const id of Object.keys(chunk.modules).flatMap(onDemand)) {
+      const needs = loads(chunks.find((c) => id in c.modules)?.fileName ?? "");
+      const part = id.split("dashboard/src/").at(-1)!;
+      if (!needs.has(window.fileName)) for (const next of needs) looked.add(next);
+      else if (!WITH_THE_WINDOW.has(part)) wrong.add(part);
+    }
+  }
+  if (wrong.size) throw new Error(`The page of an app by itself loads all of Alto's window for ${[...wrong].join(", ")}. Give it a file of its own (askedInMini in vite.config.ts), or, if its start never does, a line in WITH_THE_WINDOW (scripts/build/mini.ts).`);
 }
 
 async function withinBudget(html: string, bundle: Rolldown.OutputBundle): Promise<void> {
