@@ -107,7 +107,7 @@ export function SharedFile({ worker, viewport, kept }: { worker: LiveWorker; vie
 
   // A viewer's editor makes no changes and says why (the file would refuse them all).
   useEffect(() => {
-    if (editor && writer !== undefined) editor.set({ readOnly: !writer, notice: writer ? null : VIEW_ONLY });
+    if (editor && writer !== undefined) editor.set({ readOnly: !writer, notice: writer ? null : VIEW_ONLY, ...(!writer && { tool: "move", pen: null, preview: null, guides: [], dropTargetId: null }) });
   }, [editor, writer]);
 
   // Changes on their way to the file: only this page has them.

@@ -155,7 +155,7 @@ function useAutosave(editor: Editor, storage: Storage, kept: Kept, onGone: () =>
 function EditorShell({ storage, kept, isPhone, layer, notices }: { storage: Storage; kept: Kept; isPhone: boolean; layer?: ReactNode; notices?: ReactNode }) {
   const editor = useEditor();
   const [sheet, setSheet] = useState<Sheet>(null);
-  const hasSelection = useEditorState((s) => s.selection.length > 0);
+  const canDelete = useEditorState((s) => !s.readOnly && s.selection.length > 0);
   useKeyboard(editor);
   // Shown only for a local file: a cloud file keeps just its viewport here, and its design is safe in the LiveWorker.
   const error = useAutosave(editor, storage, kept, () => refused());
@@ -184,7 +184,7 @@ function EditorShell({ storage, kept, isPhone, layer, notices }: { storage: Stor
       {isPhone && !sheet && (
         <div className="absolute bottom-3 left-3 flex gap-0.5 rounded-lg border border-line bg-panel p-0.5 shadow-sm">
           <HistoryButtons />
-          {hasSelection && <IconButton icon="trash" label="Delete" onClick={() => deleteSelection(editor)} />}
+          {canDelete && <IconButton icon="trash" label="Delete" onClick={() => deleteSelection(editor)} />}
         </div>
       )}
     </Layout>
