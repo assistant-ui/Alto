@@ -2888,8 +2888,8 @@ async function onBoardOrUnknown(command: string, argv: string[], args: Args, io:
 
 /** `board install codex`: the board plugin in Codex with its hooks trusted (codex.ts); `board install antigravity` (antigravity.ts). */
 async function installCommand(io: Out, args: Args): Promise<number> {
-  // The Alto CLI ships neither plugin (the Antigravity plugin's folder, the Codex marketplace of a Board checkout).
-  if (alto()) throw new Usage(`The Alto CLI sets up Claude Code only (alto setup). ${cmd("install")} codex and antigravity run from a checkout of assistant-ui/inbox.`);
+  // The Alto CLI puts its one plugin in each harness with `alto setup` (setup.ts setupHarness).
+  if (alto()) throw new Usage("In the Alto CLI this is alto setup: alto setup --codex [--codex-home <dir>] for Codex, alto setup --antigravity for Antigravity.");
   const [harness, ...rest] = args._;
   if (harness === "antigravity" && !rest.length) {
     try {
