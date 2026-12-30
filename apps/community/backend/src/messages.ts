@@ -277,8 +277,8 @@ export function messageCommands({
         const m = messageOfId(id);
         const [now, wanted] = [{ title: had.title, tags: had.tags, text: m.text }, { title, tags, text: raw }];
         const before = (words: PostWords) => !!sent?.some((s) => sameWords(s, words));
-        // Here already, also where somebody gave it another title or other tags since.
-        if (sameWords(now, wanted) || (before(wanted) && now.text === raw.trim())) return { id };
+        // Here already, also where somebody else gave it another title or other tags since.
+        if (sameWords(now, wanted) || (!before(now) && before(wanted) && now.text === raw.trim())) return { id };
         // A page from before Dec 30, 2026 doesn't say what it sent: it may change what no other page did.
         const theirs = sent ? !before(now) : !!saw && (file.store.changedSince(`thread:${id}`, { v: 0, page: saw.page }) || file.store.editedSince(id, { v: 0, page: saw.page }));
         if (theirs) reject("Someone changed this post since, so it stays as it is.", "changed");
@@ -290,8 +290,7 @@ export function messageCommands({
       }
       if (!c.forum) reject(`#${c.name} takes messages, not posts.`, "not-forum");
       freshStream(id);
-      const there = file.store.message(id);
-      if (there) reject(there.deleted ? "This post was deleted." : "That id is taken. Send a new one.", there.deleted ? "deleted" : "taken");
+      if (file.store.message(id)) reject("That id is taken. Send a new one.", "taken");
       roomForThread();
       poster(this, c, user);
       const t: Thread = { id, channel: c.id, root: id, title: text(title, LIMITS.title, "A post's title", true), by: user, at: Date.now(), count: 0, locked: false, solved: false, tags: tagsOf(tags, c.tags) };
