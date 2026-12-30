@@ -5,6 +5,7 @@ import { canMove, canRename, changeFile, newFileIn } from "../../files/change-fi
 import { deleteAsk, deleteGuards } from "../../files/trash/delete-question";
 import { LazyPart } from "../../components/error-boundary";
 import { folderPicture } from "alto-ui/folder";
+import { initials } from "alto-ui/first-letter";
 import { shortcutKey } from "alto-ui/keys";
 import { appPin, folderPin, pinnedThings, setPinned, usePinned } from "./pinned";
 import { useLocation, useNavigate } from "react-router";
@@ -45,7 +46,7 @@ import { useStorePlace } from "../../apps/catalog/store-role";
 import { PRODUCT_NAME } from "../../name";
 import { activeAppId } from "../tabs/navigation/addresses";
 import { AppIcon } from "../../components/app-icon";
-import { Avatar, initials } from "../../components/avatar";
+import { Avatar } from "../../components/avatar";
 import { Button, IconButton } from "../../components/button";
 import { AltoMenu, GuestFigure } from "../header/header-menus";
 import { usePages } from "../header/header-nav";

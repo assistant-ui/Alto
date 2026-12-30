@@ -7,6 +7,7 @@
 //
 // The gallery owns this: its page and Explore's docs both call it,
 // with the files' text and their diagrams and icons. Plain: no import.meta.glob, so Node runs it too.
+import { firstLetter } from "alto-ui/first-letter";
 import { Marked } from "marked";
 import { PAGE_FILE, breakableCode, docTitle, headingId } from "./doc-names.ts";
 import { tourName, tourViews } from "./tour-data.ts";
@@ -43,7 +44,7 @@ function dock(label: string, text: string, assets: DocAssets): string {
     const src = assets.icon(name);
     const tile = src
       ? `<img src="${escape(src)}" alt="" draggable="false">`
-      : `<span class="dock-letter" aria-hidden="true">${escape(name.charAt(0).toUpperCase())}</span>`;
+      : `<span class="dock-letter" aria-hidden="true">${escape(firstLetter(name))}</span>`;
     return `<li>${tile}<span>${escape(name)}</span></li>`;
   });
   return (

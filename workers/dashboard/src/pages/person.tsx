@@ -5,7 +5,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { copyText } from "alto-ui/clipboard";
-import { Avatar, initials } from "../components/avatar";
+import { initials } from "alto-ui/first-letter";
+import { Avatar } from "../components/avatar";
 import { Button, ghostButton } from "../components/button";
 import { errorText } from "../components/error-boundary";
 import { NothingHere } from "../components/nothing-here";
