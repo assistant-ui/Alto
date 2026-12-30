@@ -213,11 +213,16 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
     // Prevented: an item's words took it (onLong), and are left by now.
     if (e.defaultPrevented || elsewhere(e.target) || !canEdit) return;
     e.preventDefault();
-    const files = pastedFiles(e).filter((f) => f.type.startsWith("image/"));
+    const files = pastedFiles(e);
+    const images = files.filter((f) => f.type.startsWith("image/"));
     const r = rect();
     const at = toBoard(r.left + r.width / 2, r.top + r.height / 2);
-    if (files.length) return void addPictures(files, at);
-    const text = (e.clipboardData?.getData("text/plain") ?? "").replace(/\r\n?/g, "\n");
+    const words = (e.clipboardData?.getData("text/plain") ?? "").replace(/\r\n?/g, "\n");
+    // Files copied on a computer can come with their names as the text.
+    const text = files.length && words.normalize() === files.map((f) => f.name).join("\n").normalize() ? "" : words;
+    if (images.length < files.length && (images.length || !text)) flash(NO_PICTURE);
+    if (images.length) return void addPictures(images, at);
+    if (files.length && !text) return;
     const mine = clip.current;
     const those = copied(e.clipboardData);
     if (those && those.id !== mine?.id) return void pasteFrom(those, text, at);
