@@ -143,6 +143,8 @@ The comma in `9:30,555-123-4567`, `9:30,1-555-123-4567` or `9:30,1e5` separates 
 the phone number or the number in scientific notation.
 Digits alone stay with the time, so `2026-12-29,9:30,5` gives `2026-12-29` and `9:30,5`.
 Map scales such as `1:50,000` and `1:10,000,000` and lap times such as `1:23,45` stay whole.
+When a price follows a scale, each `,000` group stays with the scale.
+For example, `1:10,000,000,5 €` gives `1:10,000,000` and `5 €`.
 After seconds, the comma stays with the fraction in `23:59:07,500` unless a date or time follows.
 In `2026-12 200 €`, it returns `2026-12` and `200 €`.
 A leading currency symbol or a three-digit group that starts with `0` keeps the range whole,

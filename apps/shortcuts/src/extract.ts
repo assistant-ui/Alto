@@ -395,8 +395,10 @@ function phonesAndAmounts(text: string) {
 
 // A group of three after the comma can continue a scale (“1:10,000,000”). In “9:30,1,200” the 1 starts a new amount.
 const groupedAfterTime = String.raw`(?:\d{1,3}[${spaceChars}.'’]|\d{1,2},)\d{3}(?!\d)`;
+// Skip each “,000” inside “1:10,000,000,5 €” before looking back over the whole scale.
 const amountAfterTime = new RegExp(
-  String.raw`(?<=(?<!\d[.:/]?)${bareTime}),(?=${phones[3]}(?!\d)|\d+(?:[.,]\d+)?${exponent}|` +
+  String.raw`(?!,000,${digit})(?<=(?<!\d[.:/]?)${bareTime}(?:,000)*),` +
+    String.raw`(?=${phones[3]}(?!\d)|\d+(?:[.,]\d+)?${exponent}|` +
     String.raw`${groupedAfterTime}|${digit}+${numberEnd}${space}?[%‰\p{Sc}](?!\d))`,
   "u",
 );
