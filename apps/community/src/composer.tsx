@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } 
 import { LIMITS } from "../shared/community";
 import { UploadTray, type Upload } from "./files";
 import { useMentionPicker, type Mentionable } from "./mentions";
-import { draftOf, replyOf, setDraft, type Answered } from "./unsent";
+import { draftOf, replyOf, setDraft, setReply, type Answered } from "./unsent";
 
 /** What a stream is to the view: its id, what it is called, and what its empty composer says. `slow`: its channel's slow mode, by the channel. */
 export type Place = { id: string; label: string; hint: string; slow: { channel: string; seconds: number } };
@@ -94,18 +94,21 @@ export function Composer({ place, returned, mentionable, replying, replyName, re
   const { length } = [...text];
   const long = length > LIMITS.chars;
   const ready = !uploading && !long && !wait && (!!text.trim() || uploads.length > 0);
+  /** What the draft answers. With neither words nor files there is no draft, and another window's stays as it is. */
+  const to = text || uploads.length ? replying : undefined;
   /** The draft as the box last read or kept it: only a change is kept. The box is there before it is known whose the kept ones are. */
-  const same = useRef(text);
+  const same = useRef({ text, to: to?.id });
   useEffect(() => {
-    if (text === same.current) return;
-    same.current = text;
-    setDraft(place.id, text, text || uploads.length ? replying : undefined);
-  }, [place.id, text]);
+    const was = same.current;
+    same.current = { text, to: to?.id };
+    if (text !== was.text) setDraft(place.id, text, to);
+    else if (to?.id !== was.to) setReply(place.id, to);
+  }, [place.id, text, to?.id]);
   // A message put back is in the draft by now.
   useEffect(() => {
-    setText((same.current = draftOf(place.id)));
+    setText((same.current.text = draftOf(place.id)));
     // Gone with a sign-out: what they answered goes along.
-    if (text && !same.current) onCancelReply();
+    if (text && !same.current.text) onCancelReply();
   }, [returned]);
   useEffect(() => {
     if (!replying) return;

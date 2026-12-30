@@ -15,7 +15,7 @@ import type { Send } from "./main";
 import { type Mentionable } from "./mentions";
 import { MessageRow, PendingRow, when } from "./message-row";
 import { version } from "./saw";
-import { draftOf, replyOf, setReply, unsent, type Answered, type Words } from "./unsent";
+import { replyOf, unsent, type Answered, type Words } from "./unsent";
 
 /** Whether the welcome's words came in already on this page: they do once. */
 let revealed = false;
@@ -84,10 +84,12 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
   onInvite: () => void;
 }) {
   const [replying, setReplying] = useState(() => replyOf(place.id));
-  // Read back with the draft it is of (Composer).
-  useEffect(() => setReplying((now) => replyOf(place.id) ?? now), [returned]);
-  // Kept with the words, or with files put back without any. With neither here, another window's stay as they are.
-  const reply = (to?: Answered) => (setReplying(to), (draftOf(place.id) || replyOf(place.id)) && setReply(place.id, to));
+  // Read back with the draft it is of, before the composer keeps what it shows.
+  const [readAt, setReadAt] = useState(returned);
+  if (readAt !== returned) {
+    setReadAt(returned);
+    setReplying((now) => replyOf(place.id) ?? now);
+  }
   const [editing, setEditing] = useState<{ id: string; at?: number }>();
   /** What is typed over that message now: an object of its own each time one is opened. */
   const typed = useRef<Words>({});
@@ -361,7 +363,7 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
                       onTyped={(text) => ((typed.current.text = text), unsent.type("edit", place.id, typed.current))}
                       reveal={firstRun && m.id === "welcome" && !revealed && (revealed = true)}
                       quoteName={m.reply ? nameOf(m.reply.author) : ""}
-                      onReply={() => reply(m)}
+                      onReply={() => setReplying(m)}
                       onEdit={() => ((typed.current = {}), setEditing({ id: m.id, at: version() }))}
                       onEdited={async (text) => {
                         const [mine, was] = [typed.current, typed.current.text];
@@ -406,11 +408,11 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
         </div>
       </div>
       {canPost ? (
-        <Composer key={place.id} place={place} returned={returned} mentionable={mentionable} replying={replying} replyName={replying ? nameOf(replying.author) : ""} replyAgent={replyAgent} onCancelReply={() => reply()} uploads={uploads} dropping={dropping} onAttach={onAttach} onRetryUpload={onRetryUpload} onRemoveUpload={onRemoveUpload} onSend={(text) => {
+        <Composer key={place.id} place={place} returned={returned} mentionable={mentionable} replying={replying} replyName={replying ? nameOf(replying.author) : ""} replyAgent={replyAgent} onCancelReply={() => setReplying(undefined)} uploads={uploads} dropping={dropping} onAttach={onAttach} onRetryUpload={onRetryUpload} onRemoveUpload={onRemoveUpload} onSend={(text) => {
           foot.toFoot();
           search.current.over = true;
           onSend(text, replying);
-          reply();
+          setReplying(undefined);
         }} />
       ) : (
         cannotPost && <p className="composer-note">{cannotPost}</p>
