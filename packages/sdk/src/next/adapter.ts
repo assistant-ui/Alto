@@ -68,6 +68,7 @@ import { definedValues, skippedTransforms, type NextConfig } from "./config.ts";
 // The adapter runs from dist/next.js (its runtime files are dist/next-*.js),
 // or from src/next/adapter.ts in the Alto repo (Node strips the types).
 const fromSource = import.meta.url.endsWith(".ts");
+const sdkDir = join(dirname(fileURLToPath(import.meta.url)), fromSource ? "../../" : "../");
 const sibling = (name: "runtime" | "page" | "server" | "cache" | "headers") =>
   fileURLToPath(new URL(fromSource ? `./${name}.ts` : `./next-${name}.js`, import.meta.url));
 
@@ -199,57 +200,16 @@ const uncommented: Uncommented = async (code, file) => {
   return transform(code, { loader, jsx: "preserve", minifyWhitespace: true, legalComments: "none", logLevel: "silent" }).then((r) => r.code, () => code);
 };
 
-/** A token from the Babel parser Next ships. Comments have no label. */
-interface Token {
-  type: { label?: string };
-  value?: string;
-}
-
 async function usesCookies(file: string, imports: { original?: string }[]): Promise<boolean> {
   const source = readFileSync(file, "utf8");
   if (!source.includes("cookies")) return false;
   const modules = imports.map(({ original }) => original?.replace(/\.js$/, ""));
   const headers = modules.includes("next/headers");
-  const server = modules.includes("next/server");
-  const mayImportServer = server || source.includes("next/server");
+  // esbuild drops imports used only as types, such as NextRequest.
+  const mayImportServer = modules.includes("next/server") || source.includes("next/server");
   if (!headers && !mayImportServer) return false;
-
-  // esbuild drops imports used only as types. Read the original tokens so a quote in a
-  // regular expression or a template can't hide either the import or the cookie access.
-  let tokens: Token[];
-  try {
-    const parser = createRequire(file)("next/dist/compiled/babel/parser") as {
-      parse(code: string, options: object): { tokens: Token[] };
-    };
-    const lang = scriptLanguage(file);
-    const plugins = ["decorators-legacy"];
-    if (lang !== "jsx") plugins.push("typescript");
-    if (lang !== "ts") plugins.push("jsx");
-    const parsed = parser.parse(source, { sourceType: "unambiguous", plugins, tokens: true });
-    tokens = parsed.tokens.filter((t) => t.type.label);
-  } catch {
-    // If Next's parser is unavailable or only esbuild reads this syntax, still warn on possible uses.
-    const code = await uncommented(source, file);
-    return (headers && /\bcookies\b/.test(code)) || (mayImportServer && /\.cookies\b/.test(code));
-  }
-  const fromServer =
-    server ||
-    tokens.some((t, i) => {
-      if (t.type.label !== "string" || (t.value !== "next/server" && t.value !== "next/server.js"))
-        return false;
-      const before = tokens[i - 1];
-      return (
-        before?.value === "from" ||
-        (before?.type.label === "(" && tokens[i - 2]?.type.label === "import")
-      );
-    });
-  return tokens.some((t, i) => {
-    if (t.type.label !== "name" || t.value !== "cookies") return false;
-    const before = tokens[i - 1]?.type.label;
-    if (before === "." || before === "?.") return fromServer || headers;
-    // A named import or a destructured require() of next/headers can rename cookies.
-    return headers && (before === "{" || before === ",");
-  });
+  const code = await uncommented(source, file);
+  return (headers && /\bcookies\b/.test(code)) || (mayImportServer && /\.cookies\b/.test(code));
 }
 
 /** What the adapter uses of @assistant-ui/x-generative-compiler. */
@@ -560,6 +520,8 @@ async function writeApp(
     const needsNode = (module: string) => NEEDS_NODE.test(module);
     const untried = (module: string) => !needsNode(module);
     const built = await build({
+      // Match resolve() below. esbuild defaults to the working directory it was imported in.
+      absWorkingDir: process.cwd(),
       stdin: { contents: entry, resolveDir: projectDir, sourcefile: "alto-server.js", loader: "js" },
       bundle: true,
       format: "esm",
@@ -611,8 +573,8 @@ async function writeApp(
     for (const [path, input] of Object.entries(built.metafile.inputs)) {
       if (entries.has(path) || !isSourceFile(path)) continue;
       const file = resolve(path);
-      if (!file.startsWith(projectDir + sep) || file.startsWith(dist)) continue;
-      if (named(file).split("/").includes("node_modules")) continue;
+      if (file.startsWith(dist) || file.startsWith(sdkDir)) continue;
+      if (file.split(sep).includes("node_modules")) continue;
       if (await usesCookies(file, input.imports)) cookies.add(file);
     }
     if (cookies.size) {
