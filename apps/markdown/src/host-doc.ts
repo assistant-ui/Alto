@@ -1,8 +1,7 @@
-// A document on a host: its text lives in a LiveWorker (/text), with optimistic revision saves, conflict rebasing,
+// A document on a host: its text lives in a LiveWorker (/text), with optimistic revision saves, merging,
 // cross-window refresh, and moving a device-local copy into the file.
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { errorText } from "alto-ui/error-text";
-import { keys } from "alto-ui/kit/tip";
 import { type MoveIn, type MoveWords, type Part } from "alto-ui/move-in";
 import { onPageBack } from "alto-ui/on-page-away";
 import { layDocument } from "alto-ui/lay";
@@ -17,8 +16,6 @@ type Doc = { text: string; rev: number; took?: number };
 
 /** `text` with its line ends as the text box has them: with `\r\n` left in, the first key typed there would change every line. */
 export const lineEnds = (text: string) => text.replace(/\r\n?/g, "\n");
-
-export const HELD = `Someone else edited this part too. ${keys("mod+s")} keeps your version.`;
 
 export const MOVE_WORDS: MoveWords = {
   moving: "Moving your document from this device…",
@@ -44,13 +41,11 @@ export interface HostPage {
 export function createHostDoc(page: HostPage) {
   /** The file's LiveWorker, when the file is on a host: it holds the text, and this device keeps none. */
   let worker: LiveWorker | undefined;
-  /** The LiveWorker's revision of the text this page last read or wrote, and that text: what the typing here is over. While `held`, the text before theirs. */
+  /** The LiveWorker's revision of the text this page last read or wrote, and that text: what the typing here is over. */
   let rev = 0;
   let saved = "";
   /** The saves on their way to the LiveWorker, and those nobody answered. */
   const saves = new SentSaves();
-  /** Their text, when someone else changed the lines the typing here changed too: nothing saves over it until Save (⌘S). */
-  let held: string | undefined;
   /** When saves went out right after an answer, lately. */
   let again: number[] = [];
 
@@ -85,8 +80,8 @@ export function createHostDoc(page: HostPage) {
   }
 
   /**
-   * The file's text on its host, someone else's newer than `saved`: the typing not saved yet laid over it (rebase), and
-   * saved, or held when it changed the same lines theirs did. True once the text here is the file's. `over`: the revision
+   * The file's text on its host, someone else's newer than `saved`: the typing not saved yet laid over it, and saved.
+   * Where both changed the same lines, both stay, the typing right below. True once the text here is the file's. `over`: the revision
    * here when it was asked for. One before that is no late answer: the file was taken back to an earlier moment.
    */
   async function hear(doc: Doc, over: number): Promise<boolean> {
@@ -97,10 +92,9 @@ export function createHostDoc(page: HostPage) {
     const text = page.text();
     const merged = rebase(base, text, doc.text);
     rev = doc.rev;
-    saved = merged.lost ? base : doc.text;
-    held = merged.lost ? doc.text : undefined;
-    if (merged.lost) return page.say(HELD, 0), false;
-    if (merged.text !== text) page.applyText(text === base ? doc.text : layDocument(base, text, doc.text), base, doc.text);
+    saved = doc.text;
+    if (merged.lost) page.applyText(mergeLines(base, text, doc.text, true).text, base, doc.text);
+    else if (merged.text !== text) page.applyText(text === base ? doc.text : layDocument(base, text, doc.text), base, doc.text);
     if (page.text() !== saved) return saveAgain();
     page.synced();
     return true;
@@ -193,19 +187,6 @@ export function createHostDoc(page: HostPage) {
   return {
     get worker() {
       return worker;
-    },
-    get held() {
-      return held !== undefined;
-    },
-    /** Ends a conflict with what is typed here on the lines both changed. The rest of their change is kept. */
-    keepMine() {
-      if (held === undefined) return;
-      const text = page.text();
-      const both = mergeLines(saved, text, held).text;
-      saved = held;
-      held = undefined;
-      // What comes in here is the rest of their change alone.
-      if (both !== text) page.applyText(both, text, both);
     },
     hasUnsaved() {
       return !!worker && page.text() !== saved;

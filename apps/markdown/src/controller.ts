@@ -1,4 +1,4 @@
-// Document controller: module-level draft state, debounced save/retry loop, conflict handling,
+// Document controller: module-level draft state, debounced save/retry loop,
 // cross-tab sync, import placement, and host/link lifecycle for Markdown.
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { copyText } from "alto-ui";
@@ -9,7 +9,7 @@ import { onPageAway, onSaveKey, onSignedIn, settled } from "alto-ui/on-page-away
 import { kept } from "alto-ui/rebase";
 import { currentFile } from "../../shared/open-file";
 import { titleOf } from "../shared/title";
-import { createHostDoc, HELD, lineEnds } from "./host-doc";
+import { createHostDoc, lineEnds } from "./host-doc";
 import { createLinkedDoc } from "./linked-doc";
 import { channel, loadDoc, saveDoc } from "./store";
 
@@ -34,7 +34,7 @@ let retryTimer: ReturnType<typeof setTimeout> | undefined;
 const waits = () => !!(saveTimer || retryTimer);
 const retryIn = (ms: number) => void (retryTimer ??= setTimeout(() => void flush(), ms));
 /** Whether anything here isn't yet where the document is kept: the page then never says that it's saved, nor lets Alto restart it. */
-const unsent = () => (linked.live ? linked.unsent() : waits() || !!writes.size || unstored || host.held);
+const unsent = () => (linked.live ? linked.unsent() : waits() || !!writes.size || unstored);
 let statusTimer: ReturnType<typeof setTimeout> | undefined;
 let lastTitle: string | undefined;
 /** Writes on their way (flush). */
@@ -179,12 +179,6 @@ const linked = createLinkedDoc(
 /** Saves what is waiting to be saved; `now`: saves the text whether or not a save waits. True once the text is saved. */
 async function flush(now = false): Promise<boolean> {
   hearLast();
-  if (host.held) {
-    clearTimeout(saveTimer);
-    clearTimeout(retryTimer);
-    saveTimer = retryTimer = undefined;
-    return say(HELD, 0), false;
-  }
   if (!waits() && !now) return true;
   clearTimeout(saveTimer);
   clearTimeout(retryTimer);
@@ -322,11 +316,10 @@ export function toggleEditing() {
 }
 
 function needsSave(): boolean {
-  return host.held || waits() || (!!linked.live && unsent()) || host.hasUnsaved();
+  return waits() || (!!linked.live && unsent()) || host.hasUnsaved();
 }
 
 function forceSave(): Promise<boolean> {
-  host.keepMine();
   return flush(true);
 }
 
