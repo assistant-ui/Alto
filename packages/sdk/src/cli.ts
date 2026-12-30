@@ -68,6 +68,7 @@ async function packCommand(args: string[]): Promise<number> {
     console.log(`alto: packed ${relative(process.cwd(), resolve(dir)) || "."} into ${relative(process.cwd(), r.out)} (${r.files} files, ${Math.round(r.size / 1024)} KB)`);
     return 0;
   } catch (e) {
+    for (const note of (e as { notes?: string[] }).notes ?? []) console.warn(`alto: ${note}`);
     process.stderr.write(`alto-sdk pack: ${(e as Error).message}\n`);
     return 1;
   }

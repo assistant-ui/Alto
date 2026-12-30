@@ -46,7 +46,9 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   a service account's keys (`accessKeys.csv`, `rootkey.csv`, `serviceAccountKey.json`, `*-firebase-adminsdk-*.json`,
   `client_secret_*.json`), `kubeconfig`, `*.tfstate`, `*.tfvars`, and a copy of any of them (`.bak`, `.old`, `.orig`).
   A file that holds a private key stays out whatever its name: a net, not a promise. A folder called `secrets` or
-  `credentials` stays out whole, unless it holds a page. A file whose name may say a secret and
+  `credentials` stays out whole. With an `index.html` right in it that is packed, it is a route of the app: then what
+  a page is made of goes in from it (pages, styles, scripts, pictures, fonts, and what a tag of its pages loads), and
+  nothing else. A file whose name may say a secret and
   that an app may ship on purpose goes in and is named: `token.json`, `auth.json`, `*.asc`, `*.gpg`, `*.sqlite`,
   `*.db`, `*.sql`, `*.ovpn`, `wp-config.php` and a few more.
 - What git ignores stays out of every folder they pack, with or without a `package.json`: by the folder's own
@@ -58,7 +60,8 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   as a build writes one, doesn't count either. An `index.html` that a rule leaves out stops the pack, with the rule's
   file and line.
 - They say what they left out: by name, up to five and then how many more.
-  `pack()` returns those sentences as `notes` (`PackResult`) and prints none of them itself; `alto-sdk pack` and the
+  `pack()` returns those sentences as `notes` (`PackResult`) and prints none of them itself; when it stops, its
+  error has them as `notes`; `alto-sdk pack` and the
   builds print them.
   The pack fails when a page's script or stylesheet tag loads a file that was left out, since that page would
   break; for a picture or any other file a tag loads it says so and packs.

@@ -47,7 +47,7 @@ export interface PackResult {
  * Where the page doesn't link the manifest, the page in the bundle does: an app is signed only with it. The folder stays as it is.
  * Warns on the console when a script of the page imports a package by name, which no browser can load. What it left
  * out for its name, for the key it holds or as git ignores it comes back as `notes` (packNotes); a page whose script or
- * stylesheet tag loads such a file fails the pack. `named`: somebody named `dir` by hand (packedFolder).
+ * stylesheet tag loads such a file fails the pack, and the error has the notes up to there as its `notes`. `named`: somebody named `dir` by hand (packedFolder).
  */
 export async function packApp({ dir, out }: PackOptions, named: boolean): Promise<PackResult> {
   const root = resolve(dir);
@@ -58,7 +58,8 @@ export async function packApp({ dir, out }: PackOptions, named: boolean): Promis
   const { files } = packed;
   // Before anything is added to the files: what was left out, and a page that asks for one of them.
   const notes = packNotes(packed);
-  if (notes.error) throw new Error(notes.error);
+  // What it noticed up to there goes with the error (`notes`), for whoever prints the reason to print first.
+  if (notes.error) throw Object.assign(new Error(notes.error), { notes: notes.lines });
   const page = files.find((f) => f.path === "/index.html");
   const text = (path: string) => {
     const f = files.find((f) => f.path === path);

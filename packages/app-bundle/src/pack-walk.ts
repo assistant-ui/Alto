@@ -346,8 +346,8 @@ export interface LeftOut {
    * hand and for one a build tool packs alike: nobody else tells.
    */
   output?: string[];
-  /** Folders whose name says secrets and that went in, as each holds a page: said, with how many files (packNotes). */
-  routes?: string[];
+  /** Files beside the pages of a folder named for secrets, by their whole paths: in only when a tag of its pages loads one (packedFolder). */
+  beside?: string[];
   /** The rule that left the folder's index.html out, with its file and line: the pack stops (packNotes). */
   page?: string;
   /** The packed folder's own .gitignore is nothing but `*`, and didn't count (packWalk). */
@@ -356,12 +356,10 @@ export interface LeftOut {
   dropped?: string[];
 }
 
-/** Whether a folder holds a page, an .html file, at any depth a site has. */
-function hasPage(dir: string, depth = 0): boolean {
-  return readdirSync(dir, { withFileTypes: true }).some((e) => (e.isFile() ? /\.html?$/i.test(e.name) : e.isDirectory() && depth < 8 && !e.name.startsWith(".") && e.name !== "node_modules" && hasPage(join(dir, e.name), depth + 1)));
-}
+/** What a page is made of, by its name: pages, styles, scripts, pictures and fonts. All that a folder named for secrets gives a pack, when it is a route. */
+const PAGE_PART = /\.(?:html?|css|m?js|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf|eot)$/i;
 
-function packWalk(dir: string, built: boolean, left: LeftOut, rules: IgnoreRule[], above: IgnoreRule[] = [], root = dir): string[] {
+function packWalk(dir: string, built: boolean, left: LeftOut, rules: IgnoreRule[], above: IgnoreRule[] = [], root = dir, route = false): string[] {
   const top = dir === root;
   const said = (path: string) => relative(root, path).split(sep).join("/");
   let own = ignoreRules(dir, left);
@@ -378,11 +376,16 @@ function packWalk(dir: string, built: boolean, left: LeftOut, rules: IgnoreRule[
     const path = join(dir, e.name);
     const folder = e.isDirectory();
     // Secret names first, dot names among them (.env, .npmrc): then every other dot name (.aws/ and its credentials too).
-    // A folder of that name with a page in it is a route of the app (/credentials): it goes in, its files by the rules.
+    // A folder of that name is a route of the app (/credentials) only with an index.html right in it that is packed
+    // itself. Then what a page is made of goes in from it (PAGE_PART, and what its pages' tags load: packedFolder), and
+    // nothing else. Without one it stays out whole.
+    let enters = route;
     if ((folder || e.isFile()) && secretName(e.name, folder)) {
-      if (!(folder && hasPage(path))) return left.named.push(said(path) + (folder ? "/" : "")), [];
-      (left.routes ??= []).push(said(path) + "/");
+      const page = join(path, "index.html");
+      if (!folder || ignored(rules, path, true) || !existsSync(page) || ignored([...rules, ...ignoreRules(path, { named: [], holds: [], ignored: [] })], page, false)) return left.named.push(said(path) + (folder ? "/" : "")), [];
+      enters = true;
     }
+    if (route && e.isFile() && !PAGE_PART.test(e.name)) return (left.beside ??= []).push(path), [];
     if (e.name.startsWith(".") || (e.name === "node_modules" && (top || !built))) return [];
     if (!built && e.isFile() && PROJECT_FILE.test(e.name)) return [];
     if (ignored(rules, path, folder)) {
@@ -396,7 +399,7 @@ function packWalk(dir: string, built: boolean, left: LeftOut, rules: IgnoreRule[
     }
     // In a build's output: what the rules above it would have left out goes in, and is counted.
     if (above.length && ignored(above, path, folder)) (left.output ??= []).push(said(path) + (folder ? "/" : ""));
-    return folder ? packWalk(path, built, left, rules, above, root) : e.isFile() ? [path] : [];
+    return folder ? packWalk(path, built, left, rules, above, root, enters) : e.isFile() ? [path] : [];
   });
 }
 
@@ -535,6 +538,17 @@ export function packedFolder(root: string, built: boolean, keep: (file: string) 
       if (text !== undefined && holdsKey(text)) return left.holds.push(relative(root, file).split(sep).join("/")), [];
       return [{ path, body }];
     });
+  // Beside the pages of a folder named for secrets: what a tag of those pages loads goes in, the rest stays out by name.
+  if (left.beside?.length) {
+    const loaded = new Set(files.filter((f) => /\.html?$/i.test(f.path)).flatMap((f) => pageLoads(new TextDecoder().decode(f.body), f.path)).map((l) => l.path));
+    for (const file of left.beside) {
+      const at = relative(root, file).split(sep).join("/");
+      const body = loaded.has(at) && keep(file) ? new Uint8Array(readFileSync(file)) : undefined;
+      const text = body && textOf(body);
+      if (body && !(text !== undefined && holdsKey(text))) files.push({ path: packPath(root, file), body });
+      else left.named.push(at);
+    }
+  }
   return { files, left };
 }
 
@@ -555,10 +569,6 @@ export function packNotes({ files, left }: Packed): { lines: string[]; error?: s
   if (left.named.length) lines.push(`Left out for ${left.named.length === 1 ? "its name, which says" : "their names, which say"} keys or secrets: ${some(left.named)}.`);
   if (left.holds.length) lines.push(`Left out for what ${left.holds.length === 1 ? "it holds" : "they hold"}, a private key: ${some(left.holds)}.`);
   if (left.ignored.length) lines.push(`Left out as git ignores ${left.ignored.length === 1 ? "it" : "them"}: ${some(left.ignored)}.`);
-  for (const route of left.routes ?? []) {
-    const n = files.filter((f) => f.path.startsWith(`/${route}`)).length;
-    if (n) lines.push(`Packed, though its name may say secrets: ${route} (${n} file${n === 1 ? "" : "s"}), as it holds a page. Whoever opens the app can read ${n === 1 ? "it" : "them"}.`);
-  }
   const maybe = files.map((f) => f.path.slice(1)).filter((f) => MAYBE_SECRET.test(f.split("/").pop()!));
   if (maybe.length) lines.push(`Packed, though ${maybe.length === 1 ? "its name" : "their names"} may say a secret: ${some(maybe)}. Whoever opens the app can read what its bundle holds.`);
   if (left.unreadable) return { lines, error: left.unreadable };

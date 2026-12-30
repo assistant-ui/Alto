@@ -187,7 +187,10 @@ export function alto({ out, manifest: writeManifest = true, server }: AltoPlugin
       const manifestFile = linkedManifest(outDir);
       const said = manifestFile && (await uses?.declare(manifestFile, outDir));
       if (said) config.logger.warn(`alto: ${said}`);
-      const r = await packApp({ dir: outDir, out: target }, false);
+      const r = await packApp({ dir: outDir, out: target }, false).catch((e: Error & { notes?: string[] }) => {
+        for (const note of e.notes ?? []) config.logger.warn(`alto: ${note}`);
+        throw e;
+      });
       for (const note of r.notes) config.logger.warn(`alto: ${note}`);
       config.logger.info(`alto: packed ${relative(root, outDir) || "."} into ${relative(root, r.out)} (${r.files} files, ${Math.round(r.size / 1024)} KB)`);
     },

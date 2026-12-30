@@ -673,7 +673,10 @@ const adapter = {
     // Where the app is, for the alto CLI (`alto pack|sign|push|dev`), which can't tell the distDir Next used.
     mkdirSync(join(ctx.projectDir, "node_modules/.alto"), { recursive: true });
     writeFileSync(join(ctx.projectDir, NEXT_BUILT), `${JSON.stringify({ app: relative(ctx.projectDir, out).split(sep).join("/") })}\n`);
-    const packed = await packApp({ dir: out, out: resolve(ctx.projectDir, process.env.ALTO_OUT || appOut || "dist/app.wbn") }, false);
+    const packed = await packApp({ dir: out, out: resolve(ctx.projectDir, process.env.ALTO_OUT || appOut || "dist/app.wbn") }, false).catch((e: Error & { notes?: string[] }) => {
+      for (const note of e.notes ?? []) console.warn(`Alto: ${note}`);
+      throw e;
+    });
     for (const note of packed.notes) console.warn(`Alto: ${note}`);
     console.log(`Alto: packed ${where(out)} into ${where(packed.out)} (${packed.files} files, ${Math.round(packed.size / 1024)} KB)`);
   },
