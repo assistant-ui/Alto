@@ -41,8 +41,9 @@ const STILL_MS = 120_000;
  * A Statewire handler's answer as a LiveWorker gives it: an attach over a WebSocket completed, any other as it came.
  * A page that is too far behind (MAX_WAITING) hears nothing more but that it is to attach again, and gets the state as it
  * is by then. It reads that after all that waits for it, so until it closes the socket itself its commands are still
- * taken. The new attach has their answers, but Statewire keeps an answer for 30 s only, the newest aside: a page that
- * took longer to come back hears "expired" for the others, though they ran.
+ * taken, and the new attach has their answers. Statewire has the same limit, but takes no more commands once it is
+ * reached: an edit would be lost with a tab closed meanwhile. So it hears only that something waits, for which it keeps
+ * the answers longer than its 30 s, and not how much.
  */
 export function withSocket(res: Response, request?: Request): Response {
   const up = upgradeOf(res);
@@ -99,6 +100,9 @@ export function withSocket(res: Response, request?: Request): Response {
       server.send(data);
       sent += server.bufferedAmount - waiting;
       first ||= sent;
+    },
+    get bufferedAmount() {
+      return server.bufferedAmount > 0 ? 1 : 0;
     },
     close: (code, reason) => {
       try {
