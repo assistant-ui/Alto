@@ -63,7 +63,7 @@ import {
   type TextFormatType,
 } from "lexical";
 import { withoutBom } from "../../shared/bom";
-import { apply, BLOCKS, CODES, diff, emptyPage, filesFrom, lineBreaks, LISTS, lookOf, MAX, readEdit, same, sameLook, SOLIDS, type Block, type Edit, type Kind, type Look, type Page, type PageLook } from "../shared/doc";
+import { apply, block, BLOCKS, CODES, diff, emptyPage, filesFrom, lineBreaks, LISTS, lookOf, MAX, readEdit, same, sameLook, SOLIDS, type Block, type Edit, type Kind, type Look, type Page, type PageLook } from "../shared/doc";
 import { fromText, isMarkdownPaste, MEDIA_LINE, toHtml, toText, type Loose } from "./clip";
 import { BIT, colorOf, dateOf, fromMarkdown, inAlto, isTag, length, linkAt, linkOf, pageOf, plain, slice, tidy, toMarkdown, type Color, type Mark, type Run } from "./inline";
 
@@ -239,6 +239,17 @@ const withRuns = (b: Block, runs: Run[]): Block => made(b.id, b.kind, runs, b);
 const retype = (b: Block, kind: Kind): Block => (b.kind === kind ? b : made(b.id, kind, runsOf(b), b));
 const caret = (id: string, at: number): Sel => ({ anchor: { id, at }, focus: { id, at } });
 const samePos = (a: Pos, b: Pos) => a.id === b.id && a.at === b.at;
+
+/** Blocks picked whole, as a copy or a cut carries them beside their Markdown and HTML, which can't say all of what a block is. */
+const COPIED = "application/x-alto-pages";
+/** The blocks such a copy holds. None in any other, and in one the file wouldn't keep. */
+function copied(data: DataTransfer): Loose[] | undefined {
+  try {
+    return (JSON.parse(data.getData(COPIED)) as object[]).map((b) => block({ ...b, id: "new" }));
+  } catch {
+    return undefined;
+  }
+}
 
 /** The blocks with an edit made in them. */
 function edited(blocks: Block[], edit: Edit): Block[] {
@@ -1453,6 +1464,12 @@ export class Editor {
       else $toggleLink(href);
       return true;
     }
+    const blocks = copied(data);
+    if (blocks?.length) {
+      e.preventDefault();
+      s.insertNodes($nodes(blocks));
+      return true;
+    }
     // A picture copied from a page is a line of Markdown, whatever comes with it.
     if (!MEDIA_LINE.test(text)) {
       if (data.types.some((type) => type !== "text/plain")) return false;
@@ -1495,6 +1512,7 @@ export class Editor {
     });
     e.clipboardData.setData("text/plain", toText(rows));
     e.clipboardData.setData("text/html", toHtml(rows));
+    e.clipboardData.setData(COPIED, JSON.stringify(rows));
     if (!cutting) return;
     this.choose([]);
     this.#rebuild(this.blocks.filter((b) => !chosen.has(b.id)));
