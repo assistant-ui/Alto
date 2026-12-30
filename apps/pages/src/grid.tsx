@@ -10,6 +10,7 @@ import { GRID, gridText, MAX, type Cell } from "../shared/doc";
 import { gridIn } from "./clip";
 import { PIECES } from "./pieces";
 import { Frame } from "../../shared/sandbox/frame";
+import { LATER, namesOthers, needsRun } from "../../shared/sandbox/still";
 import { Tabs } from "./sandbox";
 import "./grid.css";
 
@@ -157,12 +158,13 @@ function GridCell({ cell, code, focus, canEdit, dark, onCode, onChange, children
   const name = useRef<HTMLInputElement>(null);
   useRefusedCaret(name);
   const running = ran !== undefined;
+  const others = namesOthers(cell.html);
   const run = () => (setRan(running ? undefined : cell.html), onCode(false));
   return (
     <section className="doc-grid-cell" aria-label={cell.name || "Box"}>
       <div className="doc-grid-head">
         <input ref={name} aria-label="Name" placeholder="Name" value={cell.name} maxLength={GRID.name} readOnly={!canEdit} autoComplete="off" onChange={(e) => onChange({ name: e.target.value })} />
-        {(running || /<script[\s>]/i.test(cell.html)) && <IconButton icon={running ? StopIcon : PlayIcon} label={running ? "Stop" : "Run"} onClick={run} />}
+        {(running || others || needsRun(cell.html)) && <IconButton icon={running ? StopIcon : PlayIcon} label={running ? "Stop" : others ? LATER : "Run"} aria-label={running ? "Stop" : "Run"} aria-description={!running && others ? LATER : undefined} onClick={run} />}
         <Tabs label={cell.name || "Box"} code={code} onCode={onCode} />
         {canEdit && children}
       </div>

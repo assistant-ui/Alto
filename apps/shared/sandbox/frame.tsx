@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { stillOf } from "./still";
 
-/** HTML this app doesn't trust, drawn in the sandboxed frame inside /frame.html: with no script unless it is `running`. `runs`: a new number starts the same HTML again. `onHeight`: how high what React draws in it is, which is only ever taken as a number. */
+/** HTML this app doesn't trust, drawn in the sandboxed frame inside /frame.html: with no script and nothing from another site unless it is `running`. `runs`: a new number starts the same HTML again. `onHeight`: how high what React draws in it is, which is only ever taken as a number. */
 export function Frame({ html, running, runs, dark, title, className, onHeight }: { html: string; running: boolean; runs?: number; dark: boolean; title: string; className: string; onHeight?: (height: number) => void }) {
   const outer = useRef<HTMLIFrameElement>(null);
   useEffect(() => {
@@ -23,7 +24,7 @@ export function Frame({ html, running, runs, dark, title, className, onHeight }:
     frame.documentElement.style.colorScheme = scheme;
     // Never with allow-same-origin: with scripts it would be no sandbox.
     inner.setAttribute("sandbox", running ? "allow-scripts allow-forms" : "");
-    inner.srcdoc = `<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="${scheme}">${html}`;
+    inner.srcdoc = `<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="${scheme}">${running ? html : stillOf(html)}`;
   }, [loads, html, running, runs, dark]);
   return <iframe ref={outer} className={className} title={title} src="/frame.html" onLoad={() => setLoads((n) => n + 1)} />;
 }

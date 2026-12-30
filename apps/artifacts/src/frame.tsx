@@ -4,6 +4,7 @@ import type { LiveWorker } from "@alto-os/sdk";
 import { errorText } from "alto-ui/error-text";
 import { Icon } from "alto-ui/kit";
 import { useEffect, useRef, useState } from "react";
+import { unconnected } from "../../shared/sandbox/still";
 import type { Page as Html } from "../backend/src/host";
 import { kindOf } from "./create";
 import type { Listed } from "./start-page";
@@ -40,13 +41,6 @@ function showsAnything(page: Document): boolean {
   }
   return false;
 }
-
-/** A picture's HTML without what no policy stops: Safari's connection for a <link>, also in a frame's srcdoc, and Chrome's look-ups of the names in links. */
-const unconnected = (html: string) =>
-  html
-    .replace(/<link(?=[\s/>])/gi, "<meta")
-    .replace(/srcdoc(?=\s*=)/gi, "data-srcdoc")
-    .replace(/^(\s*<!doctype[^>]*>)?/i, '$1<meta http-equiv="x-dns-prefetch-control" content="off">');
 
 /**
  * An artifact, running. It is code this app doesn't trust, so it runs in the sandboxed frame inside /frame.html
