@@ -219,11 +219,12 @@ Whatever is pasted or dropped becomes blocks first: a copy of whole blocks made 
 rich text from elsewhere, words selected in a page and dragged or copied. One function then puts them into the page's
 blocks (`#putIn` in `src/editor.ts`), at the place the paste's own command names, and Lexical draws what the blocks
 say, as it does for an agent's edit. What the place selects is replaced. The block there is cut at the place into two
-of its kind, and an empty half is left out. A block's id, which comments name, stays with its words: the block with the
-words before the place keeps its id, the block with the words after it keeps its own where they stay a block by
-themselves (joined to a last pasted line they are a new block), and a block left with no words gives its id to the
-first block that takes its place. Rich text that holds no words and no block puts nothing in, and
-what is selected stays.
+of its kind, and an empty half is left out. A block's id, which comments name, stays with its words. The block with
+the words before the place keeps its id. The words after it keep their own where they stay a block by themselves.
+If you paste at the start of a block with nothing selected, its words keep their id even when they join the last
+pasted line. Comments move with the original words, even if that line repeats them. Undo and Redo move the marks
+with them too. A block left with no words gives its id to the first block that takes its place. Rich text that
+holds no words and no block puts nothing in, and what is selected stays.
 
 | The place is in | One piece of words | Several lines of words | List rows | Other blocks (table, rule, picture, heading, code, …) |
 |---|---|---|---|---|

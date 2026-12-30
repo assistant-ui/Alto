@@ -6,7 +6,7 @@ export const MARKS = ["bold", "italic", "underline", "strike", "code", "highligh
 export type Mark = (typeof MARKS)[number];
 export const BIT: Record<Mark, number> = { bold: 1, italic: 2, underline: 4, strike: 8, code: 16, highlight: 32 };
 
-import { COLORS, lineBreaks, linkEnd, MAX_LINK, type Color } from "../shared/doc";
+import { COLORS, lineBreaks, linkEnd, MAX_LINK, type Color } from "./doc";
 
 /** The colors words can be written in, and stand on: a name each (doc.ts), which the page draws in its own light and dark (styles.css). */
 export { COLORS, type Color };

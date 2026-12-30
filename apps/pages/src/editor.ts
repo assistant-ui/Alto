@@ -70,7 +70,7 @@ import {
 import { withoutBom } from "../../shared/bom";
 import { apply, block, BLOCKS, CODES, diff, emptyPage, filesFrom, lineBreaks, LISTS, lookOf, MAX, readEdit, same, sameLook, SOLIDS, type Block, type Edit, type Kind, type Look, type Page, type PageLook } from "../shared/doc";
 import { fromText, isMarkdownPaste, MEDIA_LINE, toHtml, toPlain, toText, type Loose } from "./clip";
-import { BIT, colorOf, dateOf, fromMarkdown, inAlto, isTag, length, linkAt, linkOf, pageOf, plain, slice, tidy, toMarkdown, type Color, type Mark, type Run } from "./inline";
+import { BIT, colorOf, dateOf, fromMarkdown, inAlto, isTag, length, linkAt, linkOf, pageOf, plain, slice, tidy, toMarkdown, type Color, type Mark, type Run } from "../shared/inline";
 
 /** A place in the page: how far into a block's text. */
 export type Pos = { id: string; at: number };
@@ -1696,11 +1696,11 @@ export class Editor {
         stays = true;
       }
       const last = lines.length > 1 ? lines.at(-1) : undefined;
-      // The words after the place, joined to a last pasted line, begin further into their block than they did: a
-      // comment says how far in its words begin, so that block is a new one, and the id they had is nobody's.
       if (last && ending && put.length) {
-        put[put.length - 1] = withRuns(put.at(-1)!, [...last, ...tail]);
-        sel = caret(put.at(-1)!.id, length(last));
+        // At the very start all the old words stay together. With their id, a comment can find them further along the line.
+        const id = i === j && to === 0 ? ending : put.at(-1)!.id;
+        put[put.length - 1] = made(id, "text", [...last, ...tail]);
+        sel = caret(id, length(last));
         tail = [];
       }
     }

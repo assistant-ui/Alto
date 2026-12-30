@@ -4,7 +4,7 @@
 // by id: two people's edits to different blocks both stay, and so do their edits to different words of one block. Where
 // both changed the same words, both versions stand, one below the other (alto-ui/lay-blocks).
 //
-// A block's words are inline Markdown, so a person's bold and an agent's are the same text (src/inline.ts reads and
+// A block's words are inline Markdown, so a person's bold and an agent's are the same text (inline.ts reads and
 // writes it for the page):
 //
 //   **bold**   *italic*   <u>underline</u>   ~~struck~~   ==highlighted==   `code`   [words](https://example.com)
@@ -31,7 +31,7 @@ import { rebase, stretch } from "alto-ui/rebase";
 export const KINDS = ["text", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "callout", "code", "math", "sandbox", "app", "grid", "example", "media", "table", "divider"] as const;
 export type Kind = (typeof KINDS)[number];
 
-/** The colors by their names: what words are written in and stand on (src/inline.ts), and the ground a callout has. The page draws each in its own light and dark. */
+/** The colors by their names: what words are written in and stand on (inline.ts), and the ground a callout has. The page draws each in its own light and dark. */
 export const COLORS = ["gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"] as const;
 export type Color = (typeof COLORS)[number];
 
@@ -212,7 +212,7 @@ const id = (value: unknown): string => {
 
 /**
  * A comment on the page: the first of a thread, about the page or about some words of it, or an answer in a thread.
- * Comments are beside the page, not in it: an Edit doesn't touch them, and taking an edit back doesn't either.
+ * Comments are beside the page. An edit can move the start of a quote without changing the comment itself.
  */
 export interface Comment {
   id: string;
@@ -226,8 +226,8 @@ export interface Comment {
   parent?: string;
   /**
    * Of a thread's first: the block it is about and the words it quotes from it, where it is about some, and how far
-   * into the block's words they began when it was written (from), which tells them from the same words elsewhere in
-   * the block. The block may be gone since, or its words changed.
+   * into the block's words they begin (from), which tells them from the same words elsewhere in the block.
+   * The block may be gone since, or its words changed.
    */
   block?: string;
   quote?: string;
@@ -620,7 +620,7 @@ export const MAX_LINK = 2000;
  * agents and other apps write them. Pages wrote a "(" as it is and its ")" as "%29" until Dec 2026, also a "(" with no
  * ")" at all: where a space or another link comes before every pair is closed, the link ends at the first ")". What else
  * marks words (*, ==, [) is found in addresses too, and ends none. The page reads and writes links with this
- * (src/inline.ts), and two people's changes are laid together with it (below).
+ * (inline.ts), and two people's changes are laid together with it (below).
  */
 export function linkEnd(text: string, start: number): number {
   let depth = 0;

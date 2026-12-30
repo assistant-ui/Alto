@@ -10,7 +10,7 @@ import {
   type SandboxFile,
 } from "../../shared/sandbox/files";
 import { appPage, block, CODES, GRID, gridRows, gridText, inlineText, lineBreaks, linkEnd, LISTS, MAX, mediaOf, mediaText, sandboxFiles, sandboxText, SOLIDS, tableRows, tableText, type Block, type Cell, type Kind, type Media } from "../shared/doc";
-import { BIT, ESCAPED_NUMBER, fromMarkdown, isTag, linkOf, OPENING_NUMBER, plain, toMarkdown, type Color, type Run } from "./inline";
+import { BIT, ESCAPED_NUMBER, fromMarkdown, isTag, linkOf, OPENING_NUMBER, plain, toMarkdown, type Color, type Run } from "../shared/inline";
 
 /** A block with no id yet. */
 export type Loose = Omit<Block, "id">;

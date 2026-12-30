@@ -21,7 +21,8 @@ import { Here, type OpenIn } from "alto-ui/here-host";
 import { readFilter, StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useEffect, useState } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
-import { addComment, apply, editComment, keptBlock, MAX, metadataOf, PEER_COLORS, readWhere, reactComment, readComment, readEdit, removeComment, resolveComment, fileRevs, mediaOf, revOf, revsOf, unreadIn, type Block, type Comment, type CommentInput, type Edit, type Page, type PageLook, type Where } from "../../shared/doc";
+import { addComment, editComment, keptBlock, MAX, metadataOf, PEER_COLORS, readWhere, reactComment, readComment, readEdit, removeComment, resolveComment, fileRevs, mediaOf, revOf, revsOf, unreadIn, type Block, type Comment, type CommentInput, type Edit, type Page, type PageLook, type Where } from "../../shared/doc";
+import { applyWithComments } from "../../shared/comments";
 import { COMMENT, EDIT, GUIDE, READ, RESOLVE } from "../../shared/tools";
 import { strayField } from "alto-ui/agent-blocks";
 import { notDone } from "alto-ui/as-seen";
@@ -191,7 +192,7 @@ const PagesHost = resource((file: PagesFile) => {
 
   /** Lays an edit over the page, keeps it and tells agents, `by` whoever made it. */
   function change(edit: Edit, by: StatewireHost.Caller) {
-    const touched = apply(state, edit);
+    const touched = applyWithComments(state, edit, (comment) => file.page.keep(comment));
     // The first edit is when the page was made, and whoever makes it its author: an edit can't say either.
     if (!state.created) state.created = Date.now();
     if (!state.author && by.auth) state.author = by.auth;

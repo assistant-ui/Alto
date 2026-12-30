@@ -137,7 +137,8 @@ import { FileEditor } from "../../shared/sandbox/file-editor";
 import { Sandbox, SandboxHead } from "./sandbox";
 import { DocTable } from "./table";
 import { sayDay, TagMenu, useOffers, useTags, type Tag, type TagSources } from "./tagging";
-import { BIT, COLORS, fromMarkdown, inAlto, isTag, linkOf, pageOf, plain, type Color, type Mark } from "./inline";
+import { BIT, COLORS, fromMarkdown, inAlto, isTag, linkOf, pageOf, plain, type Color, type Mark } from "../shared/inline";
+import { applyWithComments } from "../shared/comments";
 import { AppPage } from "./app";
 import { Files, MediaBlock, PageFiles, TAKES } from "./media";
 import { DocGrid } from "./grid";
@@ -149,7 +150,7 @@ import { drawnAs, paper, shapeKey, type Shape } from "./wait";
 const me = { user: "" };
 /** This page's edits and comments the file hasn't answered yet, made in the page as the file has it. */
 function optimistic(draft: State, command: Statewire.Command<Commands>) {
-  if (command.method === "edit") apply(draft, command.params[0]);
+  if (command.method === "edit") applyWithComments(draft, command.params[0]);
   else if (command.method === "named") {
     const [now, seen] = command.params;
     if (!isSeen(draft, seen)) return;
