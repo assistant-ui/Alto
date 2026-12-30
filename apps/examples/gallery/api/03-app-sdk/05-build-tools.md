@@ -63,7 +63,7 @@ export default defineConfig({
 
 `vite build` stages the web files in `node_modules/.alto/dist/`. Normally the output directory ends up containing the bundle alone. A build can empty that output directory first. Keep keys, feeds and previous releases somewhere else.
 
-With `server`, the plugin adds a script to each HTML page before packing. For example, `public/help/index.html` can call the same routes as `index.html` as soon as it loads. The source files stay unchanged. Rebuild with an SDK newer than 0.0.15 to include pages copied from `public/`.
+With `server`, the plugin adds a script to each HTML page before packing. For example, `public/help/index.html` can call the same routes as `index.html` as soon as it loads. The source files stay unchanged. Rebuild with SDK 0.0.16 or newer to include pages copied from `public/`.
 
 The Vite plugin and the Next.js adapter always treat the build’s root `index.html` as a page, even if it starts with `<link>` or `<title>`. Start other pages with `<!doctype html>`, `<html>` or `<head>`. Both tools recognize the compact `<!doctypehtml>` too.
 
