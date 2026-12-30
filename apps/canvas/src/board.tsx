@@ -15,7 +15,7 @@ import { useBoardGestures } from "./gestures";
 import { useBoardHistory } from "./history";
 import type { OnLong, Pictures } from "./items";
 import { count, pieces, tooLong } from "./long-text";
-import { copied, copies, COPIED, type Copied, newId, restack, settle } from "./ops";
+import { copied, copies, COPIED, type Copied, newId, restack, sawIn, settle } from "./ops";
 import type { Other } from "./overlay";
 import { pictureOf } from "./pictures";
 import { useBoardPresence } from "./presence";
@@ -181,7 +181,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
     lock: (on) => run({ change: picked.map((i) => ({ id: i.id, lock: on ? true : null })) }),
     duplicate: () => paste(picked, 24),
     remove() {
-      run(settle({ remove: loose.map((i) => i.id) }, items, real));
+      run({ remove: loose.map((i) => i.id) });
       setSel(picked.filter((i) => i.lock).map((i) => i.id));
     },
   };
@@ -472,7 +472,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
         action="Clear"
         about={items}
         onAction={(there) => {
-          run({ remove: there.map((i) => i.id) });
+          run({ remove: there.map((i) => i.id), saw: sawIn(there) });
           setSel([]);
         }}
       >

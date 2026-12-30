@@ -500,7 +500,7 @@ export function useBoardGestures({
       return;
     }
     if (g.kind === "erase") {
-      void run(settle({ remove: [...g.ids] }, items, real));
+      void run({ remove: [...g.ids] });
       return;
     }
     if (g.kind === "make") {

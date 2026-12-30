@@ -37,7 +37,8 @@ const lineBox = (line: LineItem, byId: ById) => {
  * and one joined to something removed lets go of it and stays where it was.
  */
 export function settle(op: Op, items: readonly Item[], byId: ById): Op {
-  const removed = new Set(op.remove);
+  // One somebody has written in since `saw` stays, with the lines joined to it.
+  const removed = new Set(op.remove?.filter((id) => op.saw?.[id] === undefined || op.saw[id] === (byId.get(id) as { text?: string } | undefined)?.text));
   const after = new Map(byId);
   for (const patch of op.change ?? []) {
     const item = after.get(patch.id);
