@@ -1,14 +1,31 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
-import { nodeTransform, sceneSvg } from "../../shared/model/svg";
+import { nodeSvg, nodeTransform, sceneSvg } from "../../shared/model/svg";
 import type { Doc } from "../../shared/model/types";
 import { TOOL_CURSORS, useEditor, useEditorState } from "../state/editor";
 import { Overlay } from "./overlay";
 import { TextEditor } from "./text-editor";
 import { useCanvasInput } from "./use-canvas-input";
 
-function positionGroups(groups: Map<string, SVGGElement>, doc: Doc) {
+/** Puts each layer's group under `root` in `groups`, by its id. */
+function collect(root: Element, groups: Map<string, SVGGElement>) {
+  for (const group of root.querySelectorAll<SVGGElement>("g[data-node]")) groups.set(group.getAttribute("data-node")!, group);
+}
+
+/** Redraws the layers in `groups` that differ between `from` and `to`: one that only moved or turned gets its new `transform`, one with another size its new markup, with what is in it. */
+function redraw(groups: Map<string, SVGGElement>, from: Doc, to: Doc, exclude: ReadonlySet<string>) {
   for (const [id, group] of groups) {
-    const transform = nodeTransform(doc.nodes[id]);
+    const was = from.nodes[id];
+    const node = to.nodes[id];
+    if (!was || !node || was === node) continue;
+    // A group paints nothing itself: its layers are here on their own.
+    if (node.type !== "group" && (was.width !== node.width || was.height !== node.height)) {
+      const drawn = document.createElementNS("http://www.w3.org/2000/svg", "g");
+      drawn.innerHTML = nodeSvg(to, node, { exclude });
+      collect(drawn, groups);
+      group.replaceWith(...drawn.childNodes);
+      continue;
+    }
+    const transform = nodeTransform(node);
     if (transform) group.setAttribute("transform", transform);
     else group.removeAttribute("transform");
   }
@@ -20,7 +37,6 @@ export function Canvas({ children }: { children?: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useCanvasInput(editor, ref);
   const doc = useEditorState((s) => s.preview ?? s.doc);
-  const move = useEditorState((s) => s.preview?.move);
   const viewport = useEditorState((s) => s.viewport);
   const editingId = useEditorState((s) => s.textEdit?.node.id ?? null);
   const tool = useEditorState((s) => s.tool);
@@ -37,31 +53,30 @@ export function Canvas({ children }: { children?: ReactNode }) {
     return () => observer.disconnect();
   }, [editor]);
 
-  const base = move?.base ?? doc;
-  const ids = move?.ids;
-  const scene = useMemo(() => ({ __html: sceneSvg(base, editingId ? new Set([editingId]) : undefined) }), [base, editingId]);
+  const base = useEditorState((s) => s.preview?.base) ?? doc;
+  const exclude = useMemo(() => new Set(editingId ? [editingId] : []), [editingId]);
+  const scene = useMemo(() => ({ __html: sceneSvg(base, exclude) }), [base, exclude]);
   const isEmpty = useMemo(() => Object.keys(base.nodes).length === 0, [base.nodes]) && !editingId;
   const root = useRef<SVGGElement>(null);
-  const moving = useRef(new Map<string, SVGGElement>());
+  const drawn = useRef({ doc: base, groups: new Map<string, SVGGElement>() });
 
+  const inPlace = base !== doc;
   useLayoutEffect(() => {
-    if (!ids || !root.current) return;
-    const selected = new Set(ids);
-    const groups = moving.current;
-    for (const group of root.current.querySelectorAll<SVGGElement>("g[data-node]")) {
-      const id = group.getAttribute("data-node");
-      if (id && selected.has(id)) groups.set(id, group);
-      if (groups.size === selected.size) break;
-    }
+    if (!inPlace) return;
+    const now = drawn.current;
+    now.doc = base;
+    collect(root.current!, now.groups);
     return () => {
-      positionGroups(groups, base);
-      groups.clear();
+      redraw(now.groups, now.doc, base, exclude);
+      now.groups.clear();
     };
-  }, [base, ids, scene]);
+  }, [base, inPlace, scene]);
 
   useLayoutEffect(() => {
-    if (ids) positionGroups(moving.current, doc);
-  }, [doc, ids, scene]);
+    if (!inPlace) return;
+    redraw(drawn.current.groups, drawn.current.doc, doc, exclude);
+    drawn.current.doc = doc;
+  }, [doc, inPlace, scene]);
 
   return (
     <div

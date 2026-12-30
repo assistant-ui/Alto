@@ -71,7 +71,8 @@ function paintAttrs(layer: ReturnType<typeof paintLayers>[number]) {
   };
 }
 
-function nodeSvg(doc: Doc, node: SceneNode, canvas?: { exclude: ReadonlySet<string> }, transform?: string): string {
+/** A node with what is in it, as SVG markup in its parent's coordinates; `canvas`: for the canvas, with each node's id on its group and without those in `exclude`. */
+export function nodeSvg(doc: Doc, node: SceneNode, canvas?: { exclude: ReadonlySet<string> }, transform?: string): string {
   if (!node.visible || canvas?.exclude.has(node.id)) return "";
   const layers = paintLayers(node).map((layer) => shapeElement(node, paintAttrs(layer)));
   let children = childrenOf(doc, node.id)
