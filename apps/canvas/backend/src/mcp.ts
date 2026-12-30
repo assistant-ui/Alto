@@ -3,7 +3,7 @@ import { tool, type StatewireMcp } from "statewire/mcp";
 import { markOf, mayGo, notDone } from "alto-ui/as-seen";
 import type { McpCommands } from "../../../shared/mcp";
 import { endsOf, middle, turn, type Pt } from "../../shared/geometry";
-import { COLORS, fieldsOf, FILLS, KINDS, SHAPES, type Item, type Patch, type Settings, type State } from "../../shared/board";
+import { COLORS, fieldsOf, FILLS, KINDS, settle, SHAPES, type Item, type Patch, type Settings, type State } from "../../shared/board";
 import type { Commands } from "./host";
 
 /**
@@ -118,7 +118,9 @@ export function canvasMcpTools({
       execute: async ({ ids, revs }, { caller }) => {
         asRead((Array.isArray(ids) ? ids : []).map((id) => ({ id: id as string, rev: (revs as Record<string, unknown> | undefined)?.[id as string] })));
         const at = Array.isArray(ids) ? tipOf(ids, state.items) : undefined;
-        const removed = await commands.as(caller).remove(ids as string[]);
+        // The lines joined to them let go, at once with it: nothing is waited for between what was read and the remove.
+        const change = Array.isArray(ids) ? settle({ remove: ids as string[] }, state.items, new Map(state.items.map((i) => [i.id, i]))).change : undefined;
+        const [removed] = await Promise.all([commands.as(caller).remove(ids as string[]), change && commands.as(caller).change(change)]);
         worked(caller, [], at);
         return removed;
       },

@@ -2,7 +2,7 @@
 // Here too is what keeps a step whole: lines that stay true to what they are joined to, copies with names of their
 // own, and places in the pile.
 import { itemOf, type Item, type LineItem, type Patch } from "../shared/board";
-import { R, endsOf, type ById } from "../shared/geometry";
+import { R, lineBox, type ById } from "../shared/geometry";
 
 /** Items to add, then changes to make, then ids to remove. `was`: the words each new text in `change` was changed from, by the item's id, so what somebody else wrote since stays. */
 export type Op = { add?: Item[]; change?: Patch[]; was?: Record<string, string>; remove?: string[]; /** The words each item in `remove` had, by its id: one somebody else has written in since stays. */ saw?: Record<string, string> };
@@ -24,36 +24,6 @@ export function inverse(op: Op, byId: ById): Op {
     remove: op.add?.map((item) => item.id),
     ...(op.add && { saw: sawIn(op.add) }),
   };
-}
-
-/** Where a line is, as its ends are now: what is kept of it, for when what it is joined to is gone. */
-const lineBox = (line: LineItem, byId: ById) => {
-  const { a, b } = endsOf(line, byId);
-  return { x: R(a.x), y: R(a.y), w: R(b.x - a.x), h: R(b.y - a.y) };
-};
-
-/**
- * `op` with the lines it leaves behind kept true: a line joined to something that moves keeps where its ends came to,
- * and one joined to something removed lets go of it and stays where it was.
- */
-export function settle(op: Op, items: readonly Item[], byId: ById): Op {
-  // One somebody has written in since `saw` stays, with the lines joined to it.
-  const removed = new Set(op.remove?.filter((id) => op.saw?.[id] === undefined || op.saw[id] === (byId.get(id) as { text?: string } | undefined)?.text));
-  const after = new Map(byId);
-  for (const patch of op.change ?? []) {
-    const item = after.get(patch.id);
-    if (item) after.set(patch.id, { ...item, ...patch } as Item);
-  }
-  const moved = new Set((op.change ?? []).filter((p) => ["x", "y", "w", "h", "rot"].some((key) => key in p)).map((p) => p.id));
-  const more: Patch[] = [];
-  for (const item of items) {
-    if (item.kind !== "line" || removed.has(item.id)) continue;
-    const line = after.get(item.id) as LineItem;
-    const lost = { ...(line.from && removed.has(line.from) ? { from: null } : {}), ...(line.to && removed.has(line.to) ? { to: null } : {}) };
-    if (Object.keys(lost).length) more.push({ id: line.id, ...lineBox(item, byId), ...lost });
-    else if ((line.from && moved.has(line.from)) || (line.to && moved.has(line.to))) more.push({ id: line.id, ...lineBox(line, after) });
-  }
-  return more.length ? { ...op, change: [...(op.change ?? []), ...more] } : op;
 }
 
 /**

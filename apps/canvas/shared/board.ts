@@ -3,6 +3,7 @@
 // guess at a command it hasn't heard back about, and a board kept in this browser all change a board the same way.
 
 import { lay, layAgain } from "alto-ui/lay";
+import { lineBox, type ById } from "./geometry";
 
 /** The inks: a line, a pen, words. `ink` is the page's own, dark on a light board and light on a dark one. */
 export const COLORS = ["ink", "gray", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"] as const;
@@ -304,6 +305,30 @@ export function changeItems(state: State, patches: Patch[], was: Record<string, 
   }
   pile(state);
   return { items: [...made.keys()], below };
+}
+
+/**
+ * `op` with the lines it leaves behind kept true: a line joined to something that moves keeps where its ends came to,
+ * and one joined to something removed lets go of it and stays where it was.
+ */
+export function settle<T extends { change?: Patch[]; remove?: string[]; saw?: Record<string, string> }>(op: T, items: readonly Item[], byId: ById): T & { change?: Patch[] } {
+  // One somebody has written in since `saw` stays, with the lines joined to it.
+  const removed = new Set(op.remove?.filter((id) => op.saw?.[id] === undefined || op.saw[id] === (byId.get(id) as { text?: string } | undefined)?.text));
+  const after = new Map(byId);
+  for (const patch of op.change ?? []) {
+    const item = after.get(patch.id);
+    if (item) after.set(patch.id, { ...item, ...patch } as Item);
+  }
+  const moved = new Set((op.change ?? []).filter((p) => ["x", "y", "w", "h", "rot"].some((key) => key in p)).map((p) => p.id));
+  const more: Patch[] = [];
+  for (const item of items) {
+    if (item.kind !== "line" || removed.has(item.id)) continue;
+    const line = after.get(item.id) as LineItem;
+    const lost = { ...(line.from && removed.has(line.from) ? { from: null } : {}), ...(line.to && removed.has(line.to) ? { to: null } : {}) };
+    if (Object.keys(lost).length) more.push({ id: line.id, ...lineBox(item, byId), ...lost });
+    else if ((line.from && moved.has(line.from)) || (line.to && moved.has(line.to))) more.push({ id: line.id, ...lineBox(line, after) });
+  }
+  return more.length ? { ...op, change: [...(op.change ?? []), ...more] } : op;
 }
 
 /**
