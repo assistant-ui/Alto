@@ -20,6 +20,10 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   anything: until they allowed the app agent sessions it is `undefined`.
 - In the Alto cloud, a file is woken about six times an hour while a WebSocket stays open to it for longer than a page's
   does: a command line's or an agent's.
+- In the Alto cloud, a backend that nobody uses stops, its `setTimeout` and `setInterval` timers with it, after about ten
+  to twenty minutes at the latest. A timer kept it running until the next deploy. An open connection and an answer still
+  being sent are use, the latter for half an hour, and so long goes work given to `ctx.waitUntil()`. For later work, use
+  `schedule()`.
 - `withAlto` now warns about cookies in workspace helpers that a route bundles from outside the app folder.
   The build can also warn about a string like `"request.cookies"` in a file that imports `next/server`.
 - `withAlto`: `next build` now also names pages with a part that waits for the request (`cacheComponents`), pages with

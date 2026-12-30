@@ -10,6 +10,7 @@ import { firstSecret } from "../../ai-keys";
 import { DurableObject, type DurableObjectState, type FacetStub } from "cloudflare:workers";
 import { releaseLess, releaseOf, type Deployed, storedDeployed } from "../../apps/deployment/deploy";
 import { sha256Hex } from "../../../../packages/app-bundle/src/swbn/digest";
+import { KEYS_RECHECK_MS } from "../../../../packages/app-bundle/src/swbn/identity";
 import { DBAT_TOKEN_S } from "../../identity/auth/dbat-record";
 import { fileName } from "../../../../packages/protocol/src/shown-name";
 import { instanceName } from "../../routing";
@@ -104,6 +105,8 @@ const NOT_OPEN =
 const KEYS_RETRY_MS = 60_000;
 /** How long a file's sockets stay while its build's keys can't be asked about, a look every KEYS_RETRY_MS (AppRunner #closeExpired). */
 const KEYS_UNASKED_MS = 5 * KEYS_RETRY_MS;
+/** How long after its start, or a WebSocket's, an app is looked at (AppRunner #lookLater). */
+const LOOK_LATER_MS = 5_000;
 /** How long a look whether the app is in memory waits for its word (AppRunner #inMemory). */
 const LOOK_MS = 10_000;
 /** A page's WebSocket is over by then: its token's life, the minute that is taken past its end (facet/environment.ts SKEW_MS), and one for clocks that differ. */
@@ -967,7 +970,7 @@ export class AppRunner extends DurableObject<Env> {
         drop(res);
         return draftFail("try-again", "Alto was interrupted. Try again.", 503);
       }
-    } else if (res.status === 101) await this.#closeExpired();
+    } else if (res.status === 101) this.#lookLater();
     // An agent's event stream ends when its token does. All it has open ends when the grant is revoked (#agentGone) or
     // the person's access changes (#closeConnections).
     if (isGuest(user) && isLongLived(res)) this.#guestUsed(meta, false);
@@ -2632,6 +2635,7 @@ export class AppRunner extends DurableObject<Env> {
           if (this.#ended !== ended) return;
         }
         this.#attached = true;
+        if (this.#kv.get("sockets-until") === undefined) this.#lookLater();
         this.#limitsHeard(this.#limits(info));
         this.#sayLimits();
         this.#budget.reset();
@@ -2784,6 +2788,18 @@ export class AppRunner extends DurableObject<Env> {
    * reset 5 minutes later. If the one started here answers unattached too, the object starts anew (#startAnew).
    */
   async #withFacet<T>(fn: (facet: FacetStub) => Promise<T>): Promise<T> {
+    this.#calls++;
+    try {
+      return await this.#withFacetNow(fn);
+    } finally {
+      this.#calls--;
+    }
+  }
+
+  /** Calls into the facet, those still on their way to it too (#busy: the ones it has). Not #closeExpired's looks, which the app can bring about (platformLateSocket). */
+  #calls = 0;
+
+  async #withFacetNow<T>(fn: (facet: FacetStub) => Promise<T>): Promise<T> {
     for (let turn = 0; ; turn++) {
       if (this.#leaving) throw new CallUnrun();
       // The build #facet starts or keeps. One switched to while it started (RunnerUpgrades #upgradeTo) gets a facet of its own on the
@@ -4388,8 +4404,12 @@ export class AppRunner extends DurableObject<Env> {
    * Closes the WebSockets whose token has run out, and wakes the file when the next one's does ("sockets-until"). A wake
    * set for an earlier end stays, so a socket that ends later writes nothing.
    * due: that wake has come. "sockets-asleep" says what was open at the last look. 0, no hibernatable socket: those the
-   * app accepted itself went with it, if it is no longer in memory. Only hibernatable ones: the nearest's end (Infinity
-   * for none), and until then only the keys are asked. null: both. So nothing here starts an app for no socket's end.
+   * app accepted itself went with it, if it is no longer in memory. Only hibernatable ones: the nearest's end,
+   * and until then only the keys are asked. null: both, and the app is asked, which starts one that is
+   * no longer in memory: once, since what it answers then isn't null.
+   * Such a wake is set while the app is in memory, sockets or none (#lookLater). One that finds the app unused (the
+   * facet's #unusedAt) and nobody on the way to it ends it, as its own timers would keep it there for good: it starts
+   * anew at the next call.
    * A socket of either kind that stays open longer than a page's does (a command line's, an agent's) wakes the file as the
    * answer about its build's keys runs out (#keysHeld), as #watchKeys does for a stream: open sockets keep the app's code
    * in memory, where its own timers run with no call, and the call below asks before it reaches the facet (#facet). A
@@ -4406,6 +4426,7 @@ export class AppRunner extends DurableObject<Env> {
       return void this.#kv.delete("sockets-until");
     }
     let asking = false;
+    const ended = this.#ended;
     try {
       if (meta) {
         const { running } = this.#mayRun();
@@ -4416,8 +4437,13 @@ export class AppRunner extends DurableObject<Env> {
         const look = () => Math.max(this.#keysHeld?.until ?? 0, Date.now() + KEYS_RETRY_MS);
         if (hibernated && hibernated > Date.now()) next = Math.min(look(), hibernated);
         else {
-          const [soonest, ofHibernating]: [number | null, number | null] = await this.#withFacet((facet) => facet.__altoCloseExpired(look(), Date.now() + PAGE_SOCKET_MS));
-          next = soonest;
+          const [soonest, ofHibernating, unusedAt]: [number | null, number | null, number | null] = await this.#withFacetNow((facet) => facet.__altoCloseExpired(look(), Date.now() + PAGE_SOCKET_MS, this.#calls > 0 || this.#open.size > 0));
+          const now = Date.now();
+          if (unusedAt !== null && unusedAt <= now && this.#ended === ended && !this.#calls && !this.#open.size) {
+            if (unusedAt) log("app-unused", { app: meta.app });
+            this.#endFacet(FACET_RESTARTED);
+          } else if (unusedAt === null) next = soonest ?? now + KEYS_RECHECK_MS;
+          else next = Math.min(soonest ?? Infinity, Math.max(unusedAt, now + KEYS_RETRY_MS));
           if (this.#kv.get("sockets-asleep") !== ofHibernating) this.#kv.put("sockets-asleep", ofHibernating);
         }
       }
@@ -4432,9 +4458,10 @@ export class AppRunner extends DurableObject<Env> {
         }
       }
       this.#kv.delete("keys-unasked");
-      // Not told which have run out: all of them close, with the facet, and dial again.
+      // Not told which have run out: all of them close, with the facet, and dial again. Another look, or a call, may have
+      // ended it already: then the one that runs now isn't it.
       log("socket-close-error", { app: meta!.app, message: e instanceof Error ? e.message : String(e) });
-      this.#endFacet(FACET_RESTARTED);
+      if (this.#ended === ended) this.#endFacet(FACET_RESTARTED);
     }
     const set = this.#kv.get<number>("sockets-until");
     if (typeof next !== "number") return void (set !== undefined && this.#kv.delete("sockets-until"));
@@ -4442,7 +4469,20 @@ export class AppRunner extends DurableObject<Env> {
     await this.#wakeForSockets();
   }
 
-  /** The app accepted a socket after the request for it was answered, and so after the look that answer had. */
+  /**
+   * A WebSocket was opened, or the app is in memory and no wake is set for it: a look is due (#closeExpired). Not at once:
+   * setting a wake holds this object, and somebody waits for an answer now.
+   */
+  #lookLater() {
+    if (this.#lookTimer !== undefined || isGuest(this.#meta()?.owner ?? "")) return;
+    this.#lookTimer = setTimeout(() => {
+      this.#lookTimer = undefined;
+      if (this.#attached) this.ctx.waitUntil(this.#closeExpired().catch(() => {}));
+    }, LOOK_LATER_MS);
+  }
+  #lookTimer?: ReturnType<typeof setTimeout>;
+
+  /** The app accepted a socket after the request for it was answered, and so after the look that answer had; or a hibernatable one has closed. */
   platformLateSocket(): void {
     this.#budget.charge();
     this.ctx.waitUntil(this.#closeExpired());

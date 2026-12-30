@@ -234,7 +234,8 @@ function sealCtx(ctx, acceptWebSocket, quota, full, refused, most, given) {
     },
     (fn, real, name) => capped(name !== "transactionSync", name)(fn, real),
   );
-  return seal(ctx, { __proto__: null, storage: { get: () => sealedStorage }, facets: null, acceptWebSocket }, forward);
+  const waitUntil = (work) => (given.wait(work), call("waitUntil", ctx, "waitUntil", [work]));
+  return seal(ctx, { __proto__: null, storage: { get: () => sealedStorage }, facets: null, acceptWebSocket, waitUntil }, forward);
 }
 
 /**

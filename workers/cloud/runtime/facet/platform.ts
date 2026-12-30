@@ -76,6 +76,7 @@ function realOf(ctx) {
     getTags: method(ctx, "getTags"),
     accept: method(ctx, "acceptWebSocket"),
     abort: method(ctx, "abort"),
+    waitUntil: method(ctx, "waitUntil"),
   };
   return REAL;
 }
@@ -94,11 +95,11 @@ let socketEnded = () => {};
 // can dispatch a close event itself). The app can cancel that timer (clearTimeout takes any id), so the supervisor's wake
 // closes what is past its end too (__altoCloseExpired).
 const endsAt = construct(WM, []);
-/** The requests that ask for a WebSocket and aren't answered yet: as they are, the supervisor looks at the sockets open here. */
+/** The requests that asked for a WebSocket: true until they are answered, then false. As they are, the supervisor looks at the sockets open here. */
 const opening = construct(WM, []);
 /**
- * Tells the supervisor of a socket accepted at any other time, which that look didn't see (platformLateSocket). Never a
- * hibernatable one: the runtime takes none whose other side was answered with already.
+ * Tells the supervisor of a socket accepted at any other time, which that look didn't see, and of a hibernatable one that
+ * closed (platformLateSocket). None of those is accepted late: the runtime takes none whose other side was answered with.
  */
 let lateSocket = () => {};
 onAccepted((ws, inAccept) => {
@@ -149,6 +150,17 @@ let facetBefore;
 const ASK_MS = 60_000;
 /** How long a facet's prop room is good for once its host gave it: less than the 10 s a facet is idle before it hibernates. */
 const ROOM_MS = 8_000;
+/** How long after its last use an app is unused (#unusedAt). */
+const UNUSED_MS = 10 * 60_000;
+/** The same while work given to ctx.waitUntil isn't done, or an answer may still be on its way: counted from the last use, so an app can't keep itself in memory by giving more. */
+const WORK_MS = 30 * 60_000;
+/** An answer that is sent for as long as its reader takes: only the end of its stream says when, and nobody here sees that. */
+const mayLast = (answer) => {
+  if (!(answer instanceof Response) || !answer.body) return false;
+  const length = apply(HEADERS_GET, answer.headers, ["content-length"]);
+  return length === null ? !matches(JSON_TYPE, apply(HEADERS_GET, answer.headers, ["content-type"])) : +length > 1 << 20;
+};
+const JSON_TYPE = /^application\/([^;]+\+)?json/i;
 
 /**
  * The class the runtime makes a backend's object of. That object is the platform's: app code never holds it, so the
@@ -163,7 +175,7 @@ function wrap(Base, name) {
   reparent(Base);
   const Platform = class extends DurableObject {
     #ctx;
-    #state = { __proto__: null, platform: null, info: null };
+    #state = { __proto__: null, platform: null, info: null, usedAt: 0, answeredAt: 0, waits: 0, open: false };
     #app;
     constructor(ctx, env) {
       super(ctx, env);
@@ -279,6 +291,11 @@ function wrap(Base, name) {
           after: (rows) => (state.billed = (state.billed ?? 0) + rows),
           // Rows of Statewire's own note of each page's commands (storage.ts CLIENTS_ONLY): for the file's date alone (__altoDated).
           own: (rows) => (state.own = (state.own ?? 0) + rows),
+          wait: (work) => {
+            const done = () => void state.waits--;
+            state.waits++;
+            (async () => await work)().then(done, done);
+          },
         });
       } else {
         // A host without a quota (app-stub, a host-kit host that sets none) still seals storage, for its rewind alone.
@@ -300,6 +317,32 @@ function wrap(Base, name) {
         unsealing = null;
         ran?.();
       }
+    }
+    /** Runs the app's handler for a hibernatable socket's event: use, if somebody outside opened it (__altoCloseExpired). */
+    #heardFrom(name, ws, args) {
+      const work = this.#socket(name, ws, args);
+      return typeof own(this.#who(ws).who, "until") === "number" ? this.#used(work) : work;
+    }
+    /** The app is in use until work, its answer to a call from outside, has settled. Answers it. */
+    async #used(work) {
+      this.#state.usedAt = DATE_NOW();
+      try {
+        return await work;
+      } finally {
+        this.#state.usedAt = DATE_NOW();
+      }
+    }
+    /**
+     * When the app is unused, if nobody uses it until then: 0 for one nobody has used since it started, as when a look
+     * alone woke it from hibernation. Its own timers are no use, nor what they do: the supervisor ends an unused app that
+     * they keep in memory (app-runner.ts #closeExpired).
+     */
+    #unusedAt() {
+      const { usedAt, answeredAt, waits } = this.#state;
+      if (!usedAt) return 0;
+      const sent = answeredAt + WORK_MS;
+      const at = usedAt + (waits > 0 ? WORK_MS : UNUSED_MS);
+      return sent > at ? sent : at;
     }
     /** Whether a call here is answered UNATTACHED: the host attaches first and hasn't attached this one. */
     #unattached() {
@@ -355,7 +398,7 @@ function wrap(Base, name) {
     async __altoAccess(event) {
       if (this.#unattached()) return UNATTACHED_ANSWER;
       const app = this.#app;
-      if (typeof app.onAccess === "function") await run({ user: undefined, roles: [], access: true }, () => app.onAccess(event));
+      if (typeof app.onAccess === "function") await this.#used(run({ user: undefined, roles: [], access: true }, () => app.onAccess(event)));
       return true;
     }
     /**
@@ -365,14 +408,14 @@ function wrap(Base, name) {
     async __altoSessionEnded(event) {
       if (this.#unattached()) return UNATTACHED_ANSWER;
       const app = this.#app;
-      if (typeof app.onSessionEnded === "function") await run({ user: undefined, roles: [], sessionEnded: true }, () => app.onSessionEnded(event));
+      if (typeof app.onSessionEnded === "function") await this.#used(run({ user: undefined, roles: [], sessionEnded: true }, () => app.onSessionEnded(event)));
       return true;
     }
     /** An agent of a session this file started ended a turn ({ session, turn, at, status }): the app's onTurnEnded(event) runs, as onSessionEnded does, and before that session's end. */
     async __altoTurnEnded(event) {
       if (this.#unattached()) return UNATTACHED_ANSWER;
       const app = this.#app;
-      if (typeof app.onTurnEnded === "function") await run({ user: undefined, roles: [], sessionEnded: true }, () => app.onTurnEnded(event));
+      if (typeof app.onTurnEnded === "function") await this.#used(run({ user: undefined, roles: [], sessionEnded: true }, () => app.onTurnEnded(event)));
       return true;
     }
     /**
@@ -411,15 +454,17 @@ function wrap(Base, name) {
     }
     /**
      * Closes (4401) each WebSocket whose token has run out. Answers [when the next one's does, or null; when the next
-     * hibernatable one's does, Infinity when none of them has an end, 0 when none is open, null when some of either kind
-     * are], for the supervisor to call
-     * again then: a timer here would keep the file from hibernating, and the app can cancel those that the sockets it
-     * accepted itself have (onAccepted).
+     * hibernatable one's does, 0 when none with an end is open, null when some of either kind
+     * are; when the app is unused (#unusedAt), or null while it is in use], for the supervisor to call again then: a
+     * timer here would keep the file from hibernating, and the app can cancel those that the sockets it accepted itself
+     * have (onAccepted).
+     * inUse: the supervisor has calls or event streams of it. An open socket is use too, of those the app accepted only
+     * one for a request that asked for a WebSocket: elsewhere it can accept one that leads nowhere.
      * look, past (epoch ms): while a socket of either kind stays open past the second, or has no end, the answer is no
      * later than the first. Such a socket keeps the app's code in memory, where it may run by its own timers with no call,
      * and each call here has passed the supervisor's check that the build may still run.
      */
-    __altoCloseExpired(look, past) {
+    __altoCloseExpired(look, past, inUse) {
       if (this.#unattached()) return UNATTACHED_ANSWER;
       const now = DATE_NOW();
       let next = null;
@@ -432,21 +477,33 @@ function wrap(Base, name) {
         return true;
       };
       let asleep = 0;
+      let open = inUse === true;
       const sockets = call("getWebSockets", this.#ctx, "getWebSockets", []);
       for (let i = 0; i < sockets.length; i++) {
         if (apply(WS_STATE, sockets[i], []) !== 1) continue;
         const until = own(this.#who(sockets[i]).who, "until");
-        const end = typeof until === "number" ? until : Infinity;
-        if (see(sockets[i], until) && (!asleep || end < asleep)) asleep = end;
+        // Whoever opens one from outside has a token that ends: one without an end is the app's own, and leads nowhere.
+        if (!see(sockets[i], until) || typeof until !== "number") continue;
+        open = true;
+        if (!asleep || until < asleep) asleep = until;
       }
       // One to another server has no end here, whoever's request opened it.
       const accepted = acceptedSockets();
       for (let i = 0; i < accepted.length; i++) {
         const ws = own(accepted[i], 0);
-        if (apply(WS_STATE, ws, []) === 1 && see(ws, apply(WM_GET, endsAt, [ws])) && asleep) asleep = null;
+        if (apply(WS_STATE, ws, []) !== 1) continue;
+        const until = apply(WM_GET, endsAt, [ws]);
+        if (!see(ws, until)) continue;
+        const store = own(accepted[i], 1)(current);
+        if (until !== undefined && store && apply(WM_GET, opening, [store]) !== undefined) open = true;
+        if (asleep) asleep = null;
       }
       if (stays && (next === null || next > look)) next = look;
-      return [next, asleep];
+      // What was open at the last look and has ended since may have ended just now.
+      const state = this.#state;
+      if (open || state.open) state.usedAt = now;
+      state.open = open;
+      return [next, asleep, open ? null : this.#unusedAt()];
     }
     /**
      * After a WebSocket's message: rows written since the last look are a change to the file, which no request tells the
@@ -541,16 +598,25 @@ function wrap(Base, name) {
       this.#state.writes ??= this.__altoWrites();
       this.#state.dated ??= this.__altoDated();
       try {
-        return await this.#socket("webSocketMessage", ws, [ws, message]);
+        return await this.#heardFrom("webSocketMessage", ws, [ws, message]);
       } finally {
         this.#wrote();
       }
     }
-    webSocketClose(ws, code, reason, wasClean) {
-      return this.#socket("webSocketClose", ws, [ws, code, reason, wasClean]);
+    // Either way one hibernatable socket less is open, which only this event says: the supervisor looks again.
+    async webSocketClose(ws, code, reason, wasClean) {
+      try {
+        return await this.#heardFrom("webSocketClose", ws, [ws, code, reason, wasClean]);
+      } finally {
+        lateSocket();
+      }
     }
-    webSocketError(ws, error) {
-      return this.#socket("webSocketError", ws, [ws, error]);
+    async webSocketError(ws, error) {
+      try {
+        return await this.#heardFrom("webSocketError", ws, [ws, error]);
+      } finally {
+        lateSocket();
+      }
     }
     /** What the platform tagged a hibernatable WebSocket with at accept: its person (CALLER_TAG) and their agent's grant. */
     #who(ws) {
@@ -663,7 +729,9 @@ function wrap(Base, name) {
     }
     async fetch(request) {
       if (this.#unattached()) return new Response(UNATTACHED, { status: 503, headers: { [UNATTACHED_HEADER]: "1" } });
-      return ran(await this.#fetch(request));
+      const answer = await this.#used(this.#fetch(request));
+      if (mayLast(answer)) this.#state.answeredAt = DATE_NOW();
+      return ran(answer);
     }
     #fetch(request) {
       const app = this.#app;
@@ -732,10 +800,10 @@ function wrap(Base, name) {
       }
       if (!fn) return freeze({ [NO_METHOD]: "No method " + method + "." });
       return ran(
-        await run(
+        await this.#used(run(
           { user, roles: Array.isArray(roles) ? roles : [], ...(VIAS.has(via) ? { via } : {}), ...agentOf(agent), ...(typeof ticket === "string" && matches(TICKET_RE, ticket) ? { ticket } : {}) },
           () => apply(fn, app, Array.isArray(args) ? args : []),
-        ),
+        )),
       );
     }
     async __altoScheduled(id, data, info) {
@@ -743,7 +811,7 @@ function wrap(Base, name) {
       const app = this.#app;
       if (typeof app.onSchedule !== "function") return false;
       const attempt = info?.attempt ?? 1;
-      await run({ user: this.#state.info?.owner, roles: ["owner"], scheduled: id }, () => app.onSchedule(data, { id, attempt }));
+      await this.#used(run({ user: this.#state.info?.owner, roles: ["owner"], scheduled: id }, () => app.onSchedule(data, { id, attempt })));
       return true;
     }
     async __altoUpgrade(from, to, room) {
@@ -753,7 +821,7 @@ function wrap(Base, name) {
       state.upgrades++;
       state.room = typeof room === "number" ? room : 0;
       try {
-        if (typeof app.onUpgrade === "function") await app.onUpgrade(from, to);
+        if (typeof app.onUpgrade === "function") await this.#used(app.onUpgrade(from, to));
       } finally {
         if (!--state.upgrades) state.room = 0;
       }
