@@ -33,7 +33,8 @@ export function Library({ doc, node, edit, close, start }: {
   const [weight, setWeight] = useState(String(node?.style.fontWeight ?? 400));
   const [fontFile, choose] = useState<File>();
   const [name, setName] = useState("");
-  const [value, setValue] = useState("");
+  /** Undefined for a saved token picked and not changed here: its value is the design's, which others may change. */
+  const [typed, setValue] = useState<string | undefined>("");
   const [property, setProperty] = useState(node?.style.backgroundColor !== undefined ? "backgroundColor" : "background");
   const [files, setFiles] = useState<Linkable[]>();
   const [pending, setPending] = useState<Data>();
@@ -52,7 +53,9 @@ export function Library({ doc, node, edit, close, start }: {
     return { type: "style", id: node!.id, style: { fontFamily: family.trim(), fontWeight: Number(weight) } };
   }
   const token = name.trim();
-  const definition: Op = { type: "token", key: token, value: tokenValue(value) };
+  const saved = doc.tokens[token] ?? "";
+  const value = typed ?? String(saved);
+  const definition: Op = { type: "token", key: token, value: typed === undefined ? saved : tokenValue(typed) };
   const definitions = Object.entries(doc.tokens);
   return <Dialog open onOpenChange={(v) => !v && close()} title="Design library">
     <div className="design-form">
@@ -81,8 +84,8 @@ export function Library({ doc, node, edit, close, start }: {
         {node && doc.fonts[family]?.[weight] && <button type="button" className="outline-btn" onClick={() => write([useFont()])}>Apply to {node.name}</button>}
         {doc.fonts[family]?.[weight] && <button type="button" className="muted-btn" onClick={() => write([{ type: "font", family, weight, value: null }])}>Remove this weight</button>}
       </> : section === "Tokens" ? <>
-        {definitions.length > 0 && <ChoiceField label="Saved token" value={token in doc.tokens ? token : ""} options={[{ label: "New token", value: "" }, ...definitions.map(([k, v]) => ({ value: k, label: k + " · " + v }))]} onChange={(k) => { setName(k); setValue(String(doc.tokens[k] ?? "")); }} />}
-        <Field label="Token name"><TextField placeholder="accent" value={name} onChange={(e) => setName(e.target.value)} /></Field>
+        {definitions.length > 0 && <ChoiceField label="Saved token" value={token in doc.tokens ? token : ""} options={[{ label: "New token", value: "" }, ...definitions.map(([k, v]) => ({ value: k, label: k + " · " + v }))]} onChange={(k) => { setName(k); setValue(k ? undefined : ""); }} />}
+        <Field label="Token name"><TextField placeholder="accent" value={name} onChange={(e) => { setName(e.target.value); if (e.target.value.trim() !== token) setValue(value); }} /></Field>
         <Field label="Value"><TextField placeholder="#6758ed" value={value} onChange={(e) => setValue(e.target.value)} /></Field>
         {node && <Field label={"Apply to " + node.name}><ChoiceField value={property} options={["background", "backgroundColor", "color", "gap", "padding", "borderRadius", "fontSize", "fontWeight", "fontFamily"].map((value) => ({ value, label: value }))} onChange={setProperty} /></Field>}
         <div className="design-actions">
