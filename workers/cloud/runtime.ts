@@ -14,6 +14,7 @@ import { ENVIRONMENT } from "./runtime/facet/environment";
 import { PLATFORM } from "./runtime/facet/platform";
 import { PRIMS } from "./runtime/facet/primordials";
 import { overlap } from "./runtime/overlap";
+import { GUEST } from "./files/guests/guest-id";
 
 export const COMPATIBILITY_DATE = "2026-12-01";
 /** The compatibility flags an app backend runs with: alto.js imports node:async_hooks (AsyncLocalStorage). */
@@ -78,7 +79,7 @@ export const noMethod = (answer: unknown): string | undefined => {
 const PRELUDE = String.raw`
 import { AsyncLocalStorage } from "node:async_hooks";
 import { DurableObject } from "cloudflare:workers";
-import { OBJECT_PROTO, ITERATOR_PROTO, ITERATOR_TO_ARRAY, SYMBOL_ITERATOR, SYMBOL_DISPOSE, PROMISE, REJECT, ERROR, ALS_GET, ALS_RUN, IS_ARRAY, JSON_PARSE, JSON_STRINGIFY, DATE_NOW, SLICE, STARTS_WITH, WS_CLOSE, WS_LISTEN, WS_STATE, HEADERS_GET, REQUEST_HEADERS, STRING_SPLIT, REGEXP_EXEC, RPC_THEN, SET_TIMEOUT, CLEAR_TIMEOUT, acceptedSockets, onAccepted, onListen, until, apply, construct, create, defineProperty, freeze, getOwnPropertyDescriptor, getPrototypeOf, hasOwn, ownKeys, setPrototypeOf } from "./alto-prims.js";
+import { OBJECT_PROTO, ITERATOR_PROTO, ITERATOR_TO_ARRAY, SYMBOL_ITERATOR, SYMBOL_DISPOSE, PROMISE, REJECT, ERROR, ALS_GET, ALS_RUN, IS_ARRAY, JSON_PARSE, JSON_STRINGIFY, DATE_NOW, SLICE, STARTS_WITH, WS_CLOSE, WS_LISTEN, WS_STATE, HEADERS_GET, REQUEST_HEADERS, STRING_SPLIT, REGEXP_EXEC, RPC_THEN, SET_TIMEOUT, CLEAR_TIMEOUT, acceptedSockets, onAccepted, onFull, onListen, until, apply, construct, create, defineProperty, freeze, getOwnPropertyDescriptor, getPrototypeOf, hasOwn, ownKeys, setPrototypeOf } from "./alto-prims.js";
 import * as app from "./app.js";
 
 const RESERVED = new Set(__RESERVED__);
@@ -186,6 +187,7 @@ export function backendModules(code: string, classes: string[], options: { attac
         .replace("__STORAGE_BYTES__", JSON.stringify(options.storageBytes ?? null))
         .replace("__GUEST_FULL__", JSON.stringify(GUEST_FULL))
         .replace("__GUEST_SPARE_ROWS__", String(GUEST_SPARE_ROWS))
+        .replace("__GUEST_PAGES__", String(GUEST.pages))
         .replace("__OVERLAP__", () => String(overlap))
         .replace("__FACET_AGAIN__", JSON.stringify(FACET_RESTARTED))
         // A function, so a `$` in a class name is the name's own, not a replacement pattern.

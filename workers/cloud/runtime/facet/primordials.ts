@@ -96,6 +96,7 @@ function sweep(ended) {
 }
 const method = (name, value) => DEFINE(WebSocket.prototype, name, { __proto__: null, value, writable: true, configurable: true });
 method("accept", function accept(...args) {
+  if (APPLY(SET_HAS, paired, [this]) && full?.()) throw new ERROR("alto: this draft has too many pages open.");
   const out = APPLY(ACCEPT, this, args);
   const run = APPLY(SNAPSHOT, AsyncLocalStorage, []);
   APPLY(WM_SET, contexts, [this, run]);
@@ -153,6 +154,25 @@ export function until(go, done) {
   if (out instanceof PROMISE) APPLY(PROMISE_THEN, out, [done, done]);
   else done();
   return out;
+}
+// What the app starts by a timer runs as a listener of its sockets does: timed, in a draft made without an account
+// (onListen). What it queues as microtasks runs before the time is taken. The platform's own timers are SET_TIMEOUT's.
+const timed = (fn) =>
+  function (...args) {
+    const ran = began?.();
+    const go = () => APPLY(fn, this, args);
+    return ran ? until(go, ran) : go();
+  };
+for (const name of ["setTimeout", "setInterval"]) {
+  const real = globalThis[name];
+  globalThis[name] = function (fn, ...rest) {
+    return APPLY(real, this, [typeof fn === "function" ? timed(fn) : fn, ...rest]);
+  };
+}
+let full;
+/** fn says whether the object may take no more sockets (a draft made without an account has a few): accept then throws. */
+export function onFull(fn) {
+  full = fn;
 }
 /** A listener that runs in its socket's accept context, once accepted: one per socket and listener, so a remove finds it. */
 function inContext(ws, listener) {

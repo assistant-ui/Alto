@@ -67,6 +67,8 @@ export function Toasts({ connection, canEdit = true, toasts = NONE, at = "50%", 
   const noAccess = !!connection?.degraded && connection.status === "stopped" && connection.code === "not-member";
   // A draft made without an account that has to wait a moment (cloudTransport names it): it isn't offline.
   const paused = !!connection?.degraded && connection.status === "retrying" && connection.code === "guest-fast";
+  // Or for one of its other pages to go: it takes a few at once.
+  const crowded = !!connection?.degraded && connection.status === "retrying" && connection.code === "guest-pages";
   const node = useRef<HTMLDivElement>(null);
   // A toast that is closed stays a moment, where it was, to fade out.
   const [shown, setShown] = useState<(Toast & { leaving?: number })[]>(toasts);
@@ -141,8 +143,8 @@ export function Toasts({ connection, canEdit = true, toasts = NONE, at = "50%", 
               ? { text: "You don't have access to this file", detail: "What's here stays until you leave" }
               : {
                   busy: !stopped,
-                  text: stopped ? "Disconnected" : paused ? "Changes are paused for a moment" : "Offline",
-                  detail: stopped ? "Changes aren't saved" : paused ? "Keep this tab open so they save" : canEdit ? "Keep this tab open so changes save" : "Connecting again",
+                  text: stopped ? "Disconnected" : paused ? "Changes are paused for a moment" : crowded ? "Open in too many tabs" : "Offline",
+                  detail: stopped ? "Changes aren't saved" : paused ? "Keep this tab open so they save" : crowded ? "Close one, and this one goes on" : canEdit ? "Keep this tab open so changes save" : "Connecting again",
                   action: stopped ? { label: "Try again", run: () => connection.reconnect() } : undefined,
                 }
           }

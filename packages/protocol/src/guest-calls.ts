@@ -66,8 +66,11 @@ export interface GuestRefusal {
  *   day    nothing more today: read-only, then shut (429)
  *   wait   it used more than it was given for the moment: soon again (429)
  *   again  Alto can't tell just now: soon again (503)
+ *   pages  as many pages are connected to it as it takes: once one goes (429)
  */
-export const DRAFT_ANSWER = { day: "guest-day", wait: "guest-fast", again: "try-again" } as const;
+export const DRAFT_ANSWER = { day: "guest-day", wait: "guest-fast", again: "try-again", pages: "guest-pages" } as const;
+/** What the one page too many is told. */
+export const DRAFT_PAGES_FULL = "This draft is open in too many tabs. Close one and try again.";
 export type DraftAnswer = (typeof DRAFT_ANSWER)[keyof typeof DRAFT_ANSWER];
 
 /** All a day gives to people without an account is given: a draft is read-only, then shut, until there is more or the day is over. */

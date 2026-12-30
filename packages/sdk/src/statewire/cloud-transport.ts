@@ -24,8 +24,8 @@ export function cloudTransport<TState = unknown, TCommands extends Commands = Co
   let deleted = false;
   /** The file's host said that this person isn't on the file (any more). */
   let removed = false;
-  /** The file's host said that a draft made without an account has to wait a moment (its answer "guest-fast"). */
-  let paused = false;
+  /** The file's host said that a draft made without an account has to wait: a moment ("guest-fast"), or for one of its pages to go ("guest-pages"). */
+  let waits: string | undefined;
   return StatewireHttp<TState, TCommands>({
     refusalGraceMs: REFUSAL_GRACE_MS,
     // "Disconnected" loses nothing: once connected again they go under their own numbers, each once.
@@ -39,12 +39,15 @@ export function cloudTransport<TState = unknown, TCommands extends Commands = Co
       // gives sign-in, update and approval problems the SDK's own sheets, for this LiveWorker.
       if (typeof input !== "string" || !input.startsWith(`${url}/`)) throw new TypeError("cloudTransport sends the LiveWorker's backend paths only.");
       // Of this try alone: one that fails with no answer says nothing of a draft that waits.
-      paused = false;
+      waits = undefined;
       const res = await send(`/sw${input.slice(url.length)}`, init);
       if (res.status === 404) deleted = ((await res.clone().json().catch(() => null)) as { error?: unknown } | null)?.error === "no-actor";
       if (res.status === 403) removed = ((await res.clone().json().catch(() => null)) as { error?: unknown } | null)?.error === "not-member";
       else if (res.ok) removed = false;
-      paused = res.status === 429 && ((await res.clone().json().catch(() => null)) as { error?: unknown } | null)?.error === DRAFT_ANSWER.wait;
+      if (res.status === 429) {
+        const said = ((await res.clone().json().catch(() => null)) as { error?: unknown } | null)?.error;
+        if (said === DRAFT_ANSWER.wait || said === DRAFT_ANSWER.pages) waits = said;
+      }
       return res;
     },
     onChange: (connection: Parameters<NonNullable<HttpOptions["onChange"]>>[0]) => {
@@ -52,7 +55,7 @@ export function cloudTransport<TState = unknown, TCommands extends Commands = Co
       // named on the connection the page reads (the same object Statewire hands its hooks), for the page's notices.
       if (connection.status === "stopped" && connection.reason === "forbidden" && removed) (connection as { code?: string }).code = "not-member";
       // The same for a draft that waits: its page says so instead of "Offline".
-      if (connection.status === "retrying" && paused) (connection as { code?: string }).code = DRAFT_ANSWER.wait;
+      if (connection.status === "retrying" && waits) (connection as { code?: string }).code = waits;
       options.onChange?.(connection);
       // Why it stopped, in fixed words only: the reason, and the HTTP status when that is what Statewire says. A file
       // deleted while its page was open ends so, and is no error; nor is one whose owner took this person off it.

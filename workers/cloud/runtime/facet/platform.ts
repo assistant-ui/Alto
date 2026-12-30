@@ -119,6 +119,10 @@ const overlap = __OVERLAP__;
 let runs = () => undefined;
 onListen(() => runs());
 const GUEST_SPARE_ROWS = __GUEST_SPARE_ROWS__;
+/** The sockets a draft made without an account takes at once. */
+const GUEST_PAGES = __GUEST_PAGES__;
+let draftFull = () => false;
+onFull(() => draftFull());
 /** What the facet before this one had been billed and had computed as it ended itself in the middle of a command (state.undo), and since when an event of a socket ran in it. This isolate is one file's alone, and outlives its facets. */
 let overran;
 /** The object running in this isolate, and the one before it until the next is attached: what that one had counted when it ended. */
@@ -154,6 +158,13 @@ function wrap(Base, name) {
       facetNow = state;
       socketEnded = () => this.#tellOpen();
       runs = () => this.#runs();
+      draftFull = () => {
+        if (state.may === undefined) return false;
+        const accepted = acceptedSockets();
+        let n = 0;
+        for (let i = 0; i < accepted.length; i++) if (apply(WS_STATE, own(accepted[i], 0), []) === 1) n++;
+        return n >= GUEST_PAGES;
+      };
       // What it was given is used up: its supervisor hears it at once.
       state.short = () => {
         const p = state.platform;
@@ -177,6 +188,7 @@ function wrap(Base, name) {
       const accept = (ws, tags) => {
         const store = current();
         if (!store) throw new ERROR("alto: a WebSocket is accepted while a request runs, in its fetch().");
+        if (state.may !== undefined && call("getWebSockets", ctx, "getWebSockets", []).length >= GUEST_PAGES) throw new ERROR("alto: this draft has too many pages open.");
         const user = own(store, "user");
         const grant = own(store, "grant");
         const all = [];
@@ -257,12 +269,15 @@ function wrap(Base, name) {
       const appEnv = { ...env };
       delete appEnv[ATTACHER];
       unsealing = { real: ctx, sealed };
+      // The app's start is timed as its sockets' events are: what it reads and builds as it starts is the draft's.
+      const ran = this.#runs();
       try {
         // env.alto, and the same object as env["appos"] for builds from before the rename (their signed code names it).
         const alto = makeAlto(state);
         this.#app = construct(Base, [sealed, { ...appEnv, alto, appos: alto }]);
       } finally {
         unsealing = null;
+        ran?.();
       }
     }
     /** Whether a call here is answered UNATTACHED: the host attaches first and hasn't attached this one. */
@@ -431,7 +446,7 @@ function wrap(Base, name) {
       const wait = (state.told ?? 0) + (guest ? TELL_GUEST_MS : TELL_CHANGED_MS) - Date.now();
       if (wait <= 0 || burst) return tell();
       state.telling = true;
-      setTimeout(tell, wait);
+      apply(SET_TIMEOUT, globalThis, [tell, wait]);
     }
     /**
      * App code begins to run for a socket's event. In a guest's draft the time it takes counts (GUEST_COST.cpu), each moment
@@ -442,11 +457,15 @@ function wrap(Base, name) {
       const state = this.#state;
       if (state.may === undefined) return undefined;
       (state.meter ??= overlap(DATE_NOW)).begin();
-      return () => apply(SET_TIMEOUT, globalThis, [() => this.#ran(), 0]);
+      // One timer for all that ended since the last.
+      return () => {
+        state.ended = (state.ended ?? 0) + 1;
+        if (state.ended === 1) apply(SET_TIMEOUT, globalThis, [() => this.#ran(), 0]);
+      };
     }
     #ran() {
       const state = this.#state;
-      state.busy = (state.busy ?? 0) + state.meter.end();
+      for (; state.ended > 0; state.ended--) state.busy = (state.busy ?? 0) + state.meter.end();
       this.#say();
     }
     /** Hears the messages of the sockets the app accepted itself while it answered the request store is of. */

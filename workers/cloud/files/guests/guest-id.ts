@@ -12,6 +12,8 @@ const MB = 1024 * 1024;
 export const GUEST = {
   /** Drafts one guest has at once. */
   drafts: 3,
+  /** The pages one draft has connected at once, sockets and streams: a person's tabs and devices. One more is told to wait (DRAFT_ANSWER.pages). */
+  pages: 8,
   /** Their drafts together. */
   bytes: 5 * MB,
   /** A draft may always grow to this, whatever the others hold: opening one writes a little. */

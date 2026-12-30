@@ -23,7 +23,7 @@ import { NotReached, SCHEDULE_LIMITS, Schedules } from "../schedules/schedules";
 import { GUEST, GUEST_COST, GUEST_NO_MS, GUEST_SLICE_MS, askAgainAt, isGuest, nextDay } from "../../files/guests/guest-id";
 import { refusedNoticeKey, storageNoticeKey } from "../../files/storage/storage-warning";
 import { overlap } from "../overlap";
-import { DAY_OVER } from "../../../../packages/protocol/src/guest-calls";
+import { DAY_OVER, DRAFT_PAGES_FULL } from "../../../../packages/protocol/src/guest-calls";
 import { HAND_OVER, HOLDS_KEYS, NO_ASK, NOT_ASKED, NOT_LEFT, STILL, acceptedNotice, agentsNotice, declinedNotice, handedNotice, leftNotice, no, stoppedNotice, tookBackNotice, willingNotice, yoursNotice, type Declined, type HandOver, type HandOverLook, type Handed, type Left, type No } from "../../files/sharing/hand-over";
 import { appNoticeKey, noticeRecipient, noticeText } from "../../push";
 import { CHANGED_SINCE, withMade, type AdminLook, type AdminMade, type AdminRefusal, type AdminRole, type AdminSet } from "../../identity/accounts/admin-changes";
@@ -948,6 +948,9 @@ export class AppRunner extends DurableObject<Env> {
     }
     const write = request.method !== "GET" && request.method !== "HEAD";
     if (write) await this.#changesFirst();
+    // A draft takes a few pages at once: one more waits until one goes.
+    const guestFull = () => isGuest(user) && (this.#guestAccount()?.facet?.sockets ?? 0) + this.#open.size >= GUEST.pages;
+    if (request.headers.get("upgrade") !== null && guestFull()) return draftFail("guest-pages", DRAFT_PAGES_FULL, 429);
     let res: Response | "over";
     try {
       res = await this.#fetchIn(url, request.method, headers, body, stillAllowed);
@@ -962,6 +965,10 @@ export class AppRunner extends DurableObject<Env> {
     if (write || isGuest(user)) this.#noteChange();
     // Hibernatable WebSockets it opened end with its token by a wake (#closeExpired).
     if (isGuest(user)) {
+      if (isLongLived(res) && res.status !== 101 && guestFull()) {
+        drop(res);
+        return draftFail("guest-pages", DRAFT_PAGES_FULL, 429);
+      }
       if (isLongLived(res) && !(await this.#guestPays(Date.now() + GUEST_SLICE_MS))) {
         drop(res);
         return draftFail("try-again", "Alto was interrupted. Try again.", 503);
