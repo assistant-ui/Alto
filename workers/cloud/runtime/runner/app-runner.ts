@@ -4700,10 +4700,11 @@ export class AppRunner extends DurableObject<Env> {
 
   /**
    * Whether nothing here can be another's words: it is `user`'s, theirs alone and always was, and nothing outside sends
-   * into it (a hook's address, a connection). What an app of its own takes in from outside Alto can't know.
+   * into it (a hook's address, a connection). What an app of its own takes in from outside Alto can't know. "old-people"
+   * has some of a file's from before `ever` did, such as whoever left it.
    */
   async platformAlone(user: string): Promise<boolean> {
-    const others = Object.keys(this.#ever()).some((who) => who !== user);
+    const others = [...Object.keys(this.#ever()), ...(this.#kv.get<string[]>("old-people") ?? [])].some((who) => who !== user);
     return !others && (await this.platformAssistantLook(user))?.alone === true && this.#kv.get("hook") === undefined && !Object.keys(this.#boundConnections()).length;
   }
 

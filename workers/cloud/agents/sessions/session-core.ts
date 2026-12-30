@@ -96,10 +96,10 @@ export interface SessionPlace {
     ended?(f: OpenFile, session: { id: string; owner: string }): Promise<void>;
     /** Tells the file that started the session that its agent ended a turn (Cloud: its app's onTurnEnded). */
     turnEnded?(f: OpenFile, session: { id: string; owner: string }, turn: Turn): Promise<void>;
-    /** Whether a file is its owner's alone: nobody else is in it, asked to it, or can open it. Without it a session is never apart (setApart). */
+    /** Whether a file is its owner's alone: nobody else is in it, asked to it, or can open it. Without it a session is never apart (keepApart). */
     alone?(f: OpenFile, owner: string): Promise<boolean>;
     /** The agent of a session that is apart has to leave its place on the person's own server: a file here is another's too. */
-    leave?(session: { id: string; owner: string }, mark: string): Promise<void>;
+    leave?(session: { id: string; owner: string }): Promise<void>;
   };
 }
 
@@ -112,8 +112,8 @@ export interface Turn {
 
 /** Why an agent gets nothing of a file others can open, while it is also on its person's own server. */
 const APART = "Other people can open this too. This conversation has used the own server of the person you work for, or is about to, so nothing goes between it and what others can open. The person can use this with an agent they start anew.";
-/** `mark`: whose word it was; `from`: the last event before it. */
-type Apart = { mark: string; from: number };
+/** As the host that runs its agent said it last: `rev` orders its words, `on` whether it is, `from` the last event before it was. */
+type Apart = { rev: number; on: boolean; from: number };
 
 /** The files' events and the relayed calls the lane keeps, as statewire keeps per event, and their size in all. */
 const KEPT = 1000;
@@ -787,27 +787,24 @@ export class SessionCore {
    * words of others, nor be written where others read. So this one refuses to be while anything open here isn't its owner's
    * alone, a connection always, and names those. While it is, each request to a file asks that anew, before and after, and
    * so does each event of one (#mine); of the events before it, none is given (#after); and nothing else opens. It goes on
-   * after the agent left that server, for as long as its conversation may hold what it read there. `mark` names this one
-   * asking: only the last one's own notApart ends it.
+   * after the agent left that server, for as long as its conversation may hold what it read there. Whether it is, the
+   * host that runs the agent alone works out (AgentbaseHost #isApart) and says here, each word with a higher `rev`: one
+   * that comes after a later one changes nothing. Null: not `user`'s, or it ended (kept all the same: it may go on).
    */
-  async setApart(user: string, mark: string): Promise<{ shared: string[] } | null> {
-    const m = this.#live();
+  async keepApart(user: string, { rev, on }: { rev: number; on: boolean }): Promise<{ shared: string[] } | null> {
+    const m = this.#meta();
     if (!m || m.owner !== user) return null;
     // First, so what is opened or shared while the files are asked is refused, not missed.
     const was = this.#kv.get<Apart>("apart");
-    this.#kv.put("apart", { mark, from: was?.from ?? this.#head() } satisfies Apart);
-    const files = this.#files();
+    if (!was || rev > was.rev) this.#kv.put("apart", { rev, on, from: on && was?.on ? was.from : this.#head() } satisfies Apart);
+    if (m.ended !== undefined) return null;
+    const files = on ? this.#files() : [];
     const alone = await Promise.all(files.map((f) => this.#isAlone(f)));
-    const shared = files.filter((_, i) => !alone[i]).map((f) => f.name);
-    if (shared.length && !was) this.notApart(user, mark);
-    return { shared };
+    return { shared: files.filter((_, i) => !alone[i]).map((f) => f.name) };
   }
-  /** Its agent never got to the other server, or has a conversation that saw nothing of it. */
-  notApart(user: string, mark: string): boolean {
-    const m = this.#live();
-    if (!m || m.owner !== user) return false;
-    if (this.#kv.get<Apart>("apart")?.mark === mark) this.#kv.delete("apart");
-    return true;
+  #apart(): Apart | undefined {
+    const apart = this.#kv.get<Apart>("apart");
+    return apart?.on ? apart : undefined;
   }
   async #isAlone(f: OpenFile): Promise<boolean> {
     if (f.kind) return false;
@@ -819,12 +816,10 @@ export class SessionCore {
   }
   /** While this session is apart: throws for what isn't its owner's alone, and has the agent leave the other server. */
   async #mine(f: OpenFile): Promise<void> {
-    if (!this.#kv.get("apart") || (await this.#isAlone(f))) return;
-    const apart = this.#kv.get<Apart>("apart");
-    if (!apart) return;
+    if (!this.#apart() || (await this.#isAlone(f)) || !this.#apart()) return;
     const { id, owner } = this.#meta()!;
     this.#place.log("session-apart-shared", { connection: !!f.kind });
-    await this.#place.files?.leave?.({ id, owner }, apart.mark).catch(() => {});
+    await this.#place.files?.leave?.({ id, owner }).catch(() => {});
     throw new UpstreamError(APART);
   }
 
@@ -1228,7 +1223,7 @@ export class SessionCore {
   #after(seq: number): LaneRow[] {
     const rows = this.#sql.exec(`SELECT seq, name, alias, event, data, meta, at FROM lane WHERE seq > ? ORDER BY seq`, seq).toArray() as unknown as LaneRow[];
     // What came before may be of a file others wrote in, closed since.
-    const from = this.#kv.get<Apart>("apart")?.from ?? 0;
+    const from = this.#apart()?.from ?? 0;
     return rows.filter((r) => r.seq > from || (r.name !== "file.event" && r.name !== "session.called"));
   }
   /** Where a subscriber with `cursor` starts, and whether events past it were lost (another epoch's cursor, or pruned). */

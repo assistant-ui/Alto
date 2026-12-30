@@ -81,9 +81,9 @@ export class AgentSession extends DurableObject<Env> {
         ended: (f, session) => ended(exports, f, session.id),
         turnEnded: (f, session, turn) => turnEnded(exports, f, session, turn),
         alone: (f, owner) => alone(exports, f, owner),
-        leave: async ({ id, owner }, mark) => {
+        leave: async ({ id, owner }) => {
           const placed = await exports.AgentTrace.getByName(id).placement(owner);
-          if (placed) await exports.AgentbaseHost.getByName(placed.host).leave(owner, id, mark);
+          if (placed) await exports.AgentbaseHost.getByName(placed.host).leave(owner, id);
         },
       },
     };
@@ -139,11 +139,9 @@ export class AgentSession extends DurableObject<Env> {
   setPair(user: string, pair: SessionPair | null) {
     return this.#core.setPair(user, pair);
   }
-  setApart(user: string, mark: string) {
-    return this.#core.setApart(user, mark);
-  }
-  notApart(user: string, mark: string) {
-    return this.#core.notApart(user, mark);
+  /** Only the host that runs its agent says so (AgentbaseHost #sayApart). */
+  keepApart(user: string, word: { rev: number; on: boolean }) {
+    return this.#core.keepApart(user, word);
   }
   setPinned(user: string, on: boolean) {
     return this.#core.setPinned(user, on);

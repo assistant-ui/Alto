@@ -1151,7 +1151,7 @@ export interface SessionPlace {
     turnEnded?(f: OpenFile, session: { id: string; owner: string }, turn: { turn: string; at: number; status: "completed" | "failed" | "interrupted" }): Promise<void>;
     /** Kit 73: Alto Cloud's alone, for a session whose agent also uses one on another host. A host leaves both out. */
     alone?(f: OpenFile, owner: string): Promise<boolean>;
-    leave?(session: { id: string; owner: string }, mark: string): Promise<void>;
+    leave?(session: { id: string; owner: string }): Promise<void>;
   };
 }
 /** Who calls the session's MCP server: the token's person, grant, client and expiry (s), as the host checked it. */
