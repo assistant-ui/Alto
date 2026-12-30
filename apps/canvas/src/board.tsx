@@ -186,12 +186,13 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
     },
   };
 
-  /** Puts copies of `of` on the board, `by` down and right of where they were, and picks them. */
+  /** Puts copies of `of` on the board, `by` down and right of where they were, and picks them. Answers whether the board took them, or undefined where it is full. */
   function paste(of: readonly Item[], by: number) {
     if (!of.length || full(of.length)) return;
     const made = copies(of, byId, by, by, top());
-    run({ add: made });
+    const taken = run({ add: made });
     setSel(made.map((i) => i.id));
+    return taken;
   }
   /** What was copied, and how many times it was pasted since: each lands a step further. */
   const clip = useRef<{ id: string; items: Item[]; times: number }>(undefined);
@@ -208,7 +209,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
     e.clipboardData?.setData(COPIED, JSON.stringify({ id, items, images: Object.fromEntries(images) }));
     if (e.type === "cut" && canEdit) actions.remove();
   });
-  const onPaste = useEvent((e: ClipboardEvent) => {
+  const onPaste = useEvent(async (e: ClipboardEvent) => {
     // Prevented: an item's words took it (onLong), and are left by now.
     if (e.defaultPrevented || elsewhere(e.target) || !canEdit) return;
     e.preventDefault();
@@ -220,7 +221,11 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
     const mine = clip.current;
     const those = copied(e.clipboardData);
     if (those && those.id !== mine?.id) return void pasteFrom(those, text, at);
-    if (mine && (those || !text || text === mine.items.flatMap((i) => (hasWords(i) ? [(i as { text: string }).text] : [])).join("\n"))) return paste(mine.items, 24 * ++mine.times);
+    if (mine && (those || !text || text === mine.items.flatMap((i) => (hasWords(i) ? [(i as { text: string }).text] : [])).join("\n"))) {
+      // Refused, the next paste brings the pictures again, as pasteFrom's does: the board may not have them.
+      if ((await paste(mine.items, 24 * ++mine.times)) === false && those && clip.current === mine) clip.current = undefined;
+      return;
+    }
     addWords(text, { x: at.x - 120, y: at.y });
   });
   /** Puts what was copied on another board, or before this page was opened again, on this one around `at`, with its pictures. `text`: its words, for when the items don't fit or a picture is refused. */
