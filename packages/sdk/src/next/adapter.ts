@@ -84,7 +84,12 @@ interface Output {
   /** A prerender's: false when Next builds no other params for its route (dynamicParams = false). */
   parentFallbackMode?: unknown;
   /** `postponedState`: set when Next built the page but for a part that waits for the request (cacheComponents). */
-  fallback?: { filePath?: string; initialStatus?: number; postponedState?: string };
+  fallback?: {
+    filePath?: string;
+    initialStatus?: number;
+    initialRevalidate?: number | false;
+    postponedState?: string;
+  };
 }
 
 /** A redirect (it has a `status`), a rewrite or headers for some paths. Next's own redirects have `priority`. */
@@ -409,9 +414,12 @@ async function writeApp(
   const runsFor = new Map<string, Set<string>>();
   /** Pages that open without the part that waits for the request (postponedState). */
   const partial = new Set<string>();
+  /** Next can give many prerendered paths the same parent page and revalidation interval. */
+  const timed = new Set<string>();
   for (const p of outputs.prerenders) {
-    const file = p.fallback?.filePath;
+    const { filePath: file, initialStatus, initialRevalidate, postponedState } = p.fallback ?? {};
     if (!file || p.pathname.startsWith("/_global-error")) continue;
+    const ok = (initialStatus ?? 200) === 200;
     const route = outputs.appRoutes.find((r) => r.id === p.parentOutputId);
     // A handler with a source runs for the params Next didn't build ahead (dynamicParams), and for a response a file
     // can't carry: a bundle file answers 200 (with the type its name gives; the bundle keeps no other headers).
@@ -420,13 +428,13 @@ async function writeApp(
       stillRun.add(route!.id);
       openParams.add(route!.id);
     }
-    if (runnable && (p.fallback!.initialStatus ?? 200) !== 200) {
+    if (runnable && !ok) {
       stillRun.add(route!.id);
       if (!runsFor.has(route!.id)) runsFor.set(route!.id, new Set());
       runsFor.get(route!.id)!.add(p.pathname);
       continue;
     }
-    if (p.fallback!.postponedState) {
+    if (postponedState) {
       // A route's shell for the params Next didn't build is at no path a link has, and an empty file shows nothing:
       // they don't count as served, so a page with nothing else is named as a dynamic one.
       if (/\[/.test(p.pathname) || !statSync(file).size) {
@@ -438,7 +446,10 @@ async function writeApp(
     const path = putBuilt(p.pathname, file);
     if (route) routeBodies.add(path);
     // A page's payloads alone don't open it.
-    if (p.parentOutputId && !file.endsWith(".rsc")) served.add(p.parentOutputId);
+    if (p.parentOutputId && !file.endsWith(".rsc")) {
+      served.add(p.parentOutputId);
+      if (ok && typeof initialRevalidate === "number") timed.add(p.parentOutputId);
+    }
   }
   for (const id of stillRun) served.delete(id);
   /** The bundle paths copied from public/. */
@@ -481,10 +492,17 @@ async function writeApp(
   const actions = [node, edge].flatMap((list) => Object.entries(list ?? {})).filter(([id]) => parseInt(id.slice(0, 2), 16) < 0x80);
   const callers = new Set(actions.flatMap(([, action]) => Object.keys(action.workers ?? {})));
   const acting: string[] = [];
+  const revalidating: string[] = [];
   for (const p of outputs.appPages) {
     if (p.pathname.endsWith(".rsc") || p.pathname.startsWith("/_")) continue;
     if (callers.has(`app${p.sourcePage}`)) acting.push(p.pathname);
+    if (timed.has(p.id)) revalidating.push(p.pathname);
     if (!isServed(p)) warnings.push(`${p.pathname}: a dynamic page. Alto serves prerendered pages only; make it static.`);
+  }
+  if (revalidating.length) {
+    warnings.push(
+      `${listed(revalidating.sort())}: Alto skips time-based revalidation. Each page stays as built until the next app update. Have a client component fetch changing data from a route handler.`,
+    );
   }
   if (partial.size) {
     warnings.push(`${listed([...partial].sort())}: partly prerendered. Alto serves only what Next built, so a part that waits for the request stays on its fallback; make it static, or have a client component fetch it from a route handler.`);

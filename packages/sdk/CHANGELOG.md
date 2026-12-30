@@ -8,6 +8,8 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 ## Unreleased
 
+- `withAlto` now warns about pages with time-based revalidation, including the default interval from `"use cache"`.
+  Each page stays as built until the next app update.
 - In the Alto cloud, a file is woken about six times an hour while a WebSocket stays open to it for longer than a page's
   does: a command line's or an agent's.
 - `withAlto` now warns about cookies in workspace helpers that a route bundles from outside the app folder.
