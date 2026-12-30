@@ -106,6 +106,9 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   padding around each cell before restoring those characters. Markdown and
   HTML exports write each line break in a cell (CR, CRLF or LF) as `<br>`.
   A literal `<br>` stays text.
+  On import or paste, a heading, quote or list item ends the table even if
+  it contains a `|`. A row like `Plan | May` needs no outer bars. To keep
+  `# Plan` in the first cell, write `| # Plan | May |`.
 - **Plain-text tables.** In a `.txt` download, tabs separate cells and spaces
   stay as written. Pages quotes cells that contain a tab, line break or double
   quote. For example, `"Yes"` becomes `"""Yes"""`. Pages writes a row with

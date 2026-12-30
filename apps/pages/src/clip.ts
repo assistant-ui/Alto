@@ -398,7 +398,13 @@ export function fromText(text: string): Loose[] {
     if (startsTable(i)) {
       const rows = [cellsOf(line)];
       let j = i + 2;
-      for (; j < lines.length && lines[j]!.includes("|") && lines[j]!.trim(); j++) rows.push(cellsOf(lines[j]!));
+      for (; j < lines.length; j++) {
+        const next = lines[j]!;
+        if (!next.includes("|") || HEAD.test(next) || QUOTE.test(next)) break;
+        const item = ROW.exec(next);
+        if (item && !dated(item)) break;
+        rows.push(cellsOf(next));
+      }
       if (rows.length > TABLE.rows || rows.some((row) => row.length > TABLE.columns)) {
         throw new Error(
           `Split the table starting on line ${i + 1}. Each table can have up to ${TABLE.rows} rows and ${TABLE.columns} columns.`,
