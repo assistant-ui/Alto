@@ -1,6 +1,6 @@
 // Two people's changes to one text, in one text (a dump, a sticky, a note on a board): what each of them wrote stays.
 // What becomes of the words both changed is decided here alone (lay). And how a field shows it while somebody types in it.
-import { lineHunks } from "./line-hunks";
+import { type Hunk, hunksOf, lineHunks } from "./line-hunks";
 import { oneLine } from "./one-line";
 import { holds, kept, rebase, stretch, wordsOf } from "./rebase";
 
@@ -80,21 +80,29 @@ export function changedLines(base: string, mine: string): [number, number] {
   return lines(mine, from, toB);
 }
 
-/** Keep both lines when a whole line was replaced and new typing would join its replacement. */
+/** Whether the word of `base` that `at` is in, or right after (`before`) or before, became another one in `theirs`, or went: "colour" is still there in "color". */
+function otherWord(base: string, theirs: string, at: number, before: boolean): boolean {
+  const holding = (h: Hunk) => (before ? h.from < at && at <= h.to : h.from <= at && at < h.to);
+  const line = lineHunks(base, theirs).find(holding);
+  if (!line) return false;
+  at -= line.from;
+  const [was, now] = [base.slice(line.from, line.to), theirs.slice(line.fromB, line.toB)];
+  const changed = lineHunks(was, now, wordsOf).find(holding);
+  if (!changed) return false;
+  let end = 0;
+  const word = [...wordsOf(was).find((one) => (end += one.length) > at || (before && end === at))!];
+  const kept = (other: string[]) => hunksOf(word, other).reduce((left, h) => left - (h.to - h.from), word.length);
+  return !wordsOf(now.slice(changed.fromB, changed.toB)).some((other) => kept([...other]) * 2 > Math.max(word.length, [...other].length));
+}
+
+/** Keep both lines where new typing goes on in a word that somebody made another one: it would join that. */
 export function layDocument(base: string, mine: string, theirs: string): string {
   const { from, to, toB } = stretch(base, mine);
-  if (from === to && toB > from) {
-    const other = stretch(base, theirs);
-    const touches = (a = "", b = "") => !!a.trim() && !!b.trim();
-    if (other.to > other.from && other.toB > other.from && (
-      (other.to === from && touches(theirs[other.toB - 1], mine[from])) ||
-      (other.from === to && touches(mine[toB - 1], theirs[other.from]))
-    )) {
-      const [start, end] = lines(mine, from, toB);
-      const oldEnd = end - (toB - from);
-      const was = base.slice(start, oldEnd);
-      if (other.from <= start && other.to >= oldEnd && !(was.trim() && theirs.includes(was))) return below(theirs, mine.slice(start, end));
-    }
+  const touches = (a = "", b = "") => !!a.trim() && !!b.trim();
+  if (from === to && ((touches(base[from - 1], mine[from]) && otherWord(base, theirs, from, true)) || (touches(mine[toB - 1], base[to]) && otherWord(base, theirs, to, false)))) {
+    const [start, end] = lines(mine, from, toB);
+    const was = base.slice(start, end - (toB - from));
+    if (!theirs.includes(was)) return below(theirs, mine.slice(start, end));
   }
   return lay(base, mine, theirs).text;
 }
