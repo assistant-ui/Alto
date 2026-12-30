@@ -87,11 +87,31 @@ export function useBrowseVisit({
 
   /** The Default view's tab each place was left on, by its address. */
   const tabAt = useRef(new Map<string, string[]>());
+  /** How far each is still to be scrolled, as what is in it comes. */
+  const toScroll = useRef<Scrolled>({ ...last.scrolled });
+  /** How far down each place was left, by its view and address. A table not on its first page is left at its top, as its page starts over. */
+  const downAt = useRef(new Map<string, number>());
+  /** The folder they go out of, for a place that lists it. */
+  const cameFrom = useRef("");
+  /** Another place or search has the same box to scroll: it starts at its top, or where that place was left. */
+  function startAt(next: Place, text: string) {
+    // Only a table goes across: a narrow screen draws a list in its place, with all of it on one page.
+    const [box, table] = scrollers().map(([, drawn]) => drawn);
+    const down = table && page.at ? 0 : box?.scrollTop;
+    if (!query.trim()) downAt.current.set(`${view} ${addressOf(here)}`, down ?? 0);
+    toScroll.current = { pane: (!text.trim() && downAt.current.get(`${view} ${addressOf(next)}`)) || 0 };
+    cameFrom.current = here.at === "folder" && !samePlace(here, next) ? folderId(here.host, here.folder) : "";
+  }
+  function lookFor(text: string) {
+    startAt(here, text);
+    setQuery(text);
+  }
   /** Shows a place, with nothing searched or filtered there, on the tab it was left on unless what is to be selected isn't in that. */
   function show(next: Place, select = "") {
     if (view === "cards") tabAt.current.set(addressOf(here), filter.kind ?? []);
     const kind = (view === "cards" && tabAt.current.get(addressOf(next))) || [];
     const to = select && index ? entryOf(index, select) : undefined;
+    if (query || !samePlace(here, next)) startAt(next, "");
     setListed(settled);
     setHere((was) => (samePlace(was, next) ? was : next));
     setSelected(select);
@@ -150,14 +170,14 @@ export function useBrowseVisit({
     });
   }, [index, coming]);
 
-  /** How far each is still to be scrolled, as what is in it comes. */
-  const toScroll = useRef<Scrolled>({ ...last.scrolled });
   useLayoutEffect(() => {
     for (const [of, box] of scrollers()) {
       const to = toScroll.current[of];
-      if (!to || !box || !entries.length) continue;
+      if (to === undefined || !box || !entries.length) continue;
       box[sideOf(of)] = to;
       if (box[sideOf(of)] >= to - 1 || (index && !isComing(index))) toScroll.current[of] = undefined;
+      // Heights are guessed until drawn, so as far down as before may be short of the folder they came out of.
+      if (of === "pane" && entries.some((e) => e.id === cameFrom.current)) document.querySelector(`.pane [data-id="${CSS.escape(cameFrom.current)}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
   });
   /** A tab's id as its file is listed now: a file made here gets another one once its host has it. */
@@ -241,13 +261,17 @@ export function useBrowseVisit({
     const scrolled = () => remember.current();
     // The person's own scroll is not taken back.
     const theirs = () => void (toScroll.current = {});
+    // Nor where their keys took them. A shortcut, such as a reload's, goes nowhere in the list.
+    const keyed = (e: KeyboardEvent) => void (e.metaKey || e.ctrlKey || e.key === "F5" || theirs());
     document.addEventListener("scroll", scrolled, true);
     document.addEventListener("wheel", theirs, { passive: true });
     document.addEventListener("pointerdown", theirs, true);
+    document.addEventListener("keydown", keyed, true);
     return () => {
       document.removeEventListener("scroll", scrolled, true);
       document.removeEventListener("wheel", theirs);
       document.removeEventListener("pointerdown", theirs, true);
+      document.removeEventListener("keydown", keyed, true);
     };
   }, []);
 
@@ -275,7 +299,7 @@ export function useBrowseVisit({
     place,
     inTrash,
     query,
-    setQuery,
+    setQuery: lookFor,
     entries,
     all,
     sameNames,
@@ -304,7 +328,7 @@ export function useBrowseVisit({
     go,
     showKind,
     up,
-    find: (text: string) => (setQuery(text), setSelected("")),
+    find: (text: string) => (lookFor(text), setSelected("")),
     nowOf,
     dropTabs,
     tabs: beside.tabs,

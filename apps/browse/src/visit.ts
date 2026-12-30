@@ -47,8 +47,8 @@ export const VISIT = "visit:6";
 /** What a first visit is taken to have. */
 export const HAD: Had = { here: 0, preview: false };
 
-/** What scrolls: the things here. */
-const SCROLLS = { pane: ".pane .pane-scroll", across: ".pane .rows > .pane-scroll" };
+/** What scrolls: the things here, in the columns those of Library or of a search. */
+const SCROLLS = { pane: ".pane .pane-scroll, .pane .column:not([data-folder])", across: ".pane .rows > .pane-scroll" };
 
 /** Which way each is scrolled: a table goes sideways too. */
 export const sideOf = (of: keyof typeof SCROLLS) => (of === "across" ? "scrollLeft" : "scrollTop");
