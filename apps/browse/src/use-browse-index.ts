@@ -6,18 +6,21 @@ import { type Toast } from "alto-ui/kit";
 import { askFor, canSay, onSaid, readTools, saidOf, toolCount, type Told } from "alto-ui/app-info/says";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Filter } from "./facets";
-import { isComing, joining, keepingWhile, listsApps, othersComing, peopleComing, says, saysTools, settled, silentApps, unlistedOf, type Entry, type Made, type Place } from "./files";
+import { isComing, joining, keepingWhile, listsApps, named, othersComing, peopleComing, says, saysTools, settled, silentApps, unlistedOf, type Entry, type Made, type Place } from "./files";
 import type { TableColumns, View } from "./browse-context";
 
 const NO_TRASH: TrashedFile[] = [];
 
 export const cancelled = (e: unknown) => e instanceof CloudError && e.code === "cancelled";
 
-/** Does it to each in turn, and throws the first failure once all have been tried: a no to Alto's question only where nothing failed. */
-export async function each<T>(all: T[], work: (one: T) => Promise<unknown> | undefined) {
+/** Does it to each in turn, and once all have been tried throws the first failure, of several with the names of what failed: a no to Alto's question only where nothing failed. */
+export async function each<T>(all: T[], nameOf: (one: T) => string, work: (one: T) => Promise<unknown> | undefined) {
+  const left: string[] = [];
   const failed: unknown[] = [];
-  for (const one of all) await work(one)?.catch((e: unknown) => failed.push(e));
-  if (failed.length) throw failed.find((e) => !cancelled(e)) ?? failed[0];
+  for (const one of all) await work(one)?.catch((e: unknown) => (failed.push(e), cancelled(e) || left.push(nameOf(one) || "an item")));
+  const first = failed.find((e) => !cancelled(e)) ?? failed[0];
+  if (left.length && all.length > 1) throw new Error(`Failed for: ${named(left)}. ${errorText(first)}`);
+  if (failed.length) throw first;
 }
 
 export type Say = (text: string, problem?: boolean, action?: Toast["action"]) => void;
