@@ -86,9 +86,10 @@ export function parseLimit(v: unknown): SpendLimit | undefined {
 
 export const limitMicros = (limit: SpendLimit) => (limit === null ? Infinity : Math.round(limit * 1_000_000));
 
-/** "$5", "$2.50", "$0.004". */
+/** "$5", "$2.50", "$0.004", "<$0.001". */
 function formatUsd(dollars: number): string {
   if (dollars === 0) return "$0";
+  if (dollars < 0.001) return "<$0.001";
   if (dollars < 0.01) return `$${dollars.toFixed(3)}`;
   return Number.isInteger(dollars) ? `$${dollars}` : `$${dollars.toFixed(2)}`;
 }
