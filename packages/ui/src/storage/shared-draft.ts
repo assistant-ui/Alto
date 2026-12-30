@@ -1,7 +1,8 @@
 // A field of words that more than one person may write in at once (a sticky, a note): what others write shows in it
 // while its person types, laid together with theirs (lay), and what they typed is saved with the words it was changed
 // from, so the file can lay it together too.
-import { useEffect, useRef, useState, type ChangeEvent, type CompositionEvent, type FocusEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type CompositionEvent, type FocusEvent } from "react";
+import { BOX, ownUndo } from "../input/own-undo";
 import { Base, lay, layInto, layOn, type Kept, type Save } from "../text/lay";
 import { kept, stretch } from "../text/rebase";
 import { onPageAway } from "./on-page-away";
@@ -27,7 +28,7 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
   const [draft, setDraft] = useState<string>();
   const [, drawAgain] = useState(0);
   // Read and set by events, which may come between two draws: the field's words and the file's they were changed from never part.
-  const [at] = useState(() => ({ file: value, text: value, base: new Base(value), failed: [] as Save[], waits: false, sending: 0, answered: 0, last: undefined as Save | undefined, held: false, typed: false, composing: false, field: null as Field | null, pause: undefined as ReturnType<typeof setTimeout> | undefined }));
+  const [at] = useState(() => ({ file: value, text: value, base: new Base(value), failed: [] as Save[], waits: false, sending: 0, answered: 0, last: undefined as Save | undefined, held: false, typed: false, composing: false, field: null as Field | null, undo: undefined as ReturnType<typeof ownUndo<Field>> | undefined, pause: undefined as ReturnType<typeof setTimeout> | undefined }));
   at.file = value;
   const put = (text: string) => setDraft((at.text = text));
   const hold = () => {
@@ -44,6 +45,7 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
     const over = at.last?.text === from ? at.last.from : undefined;
     at.last = undefined;
     const text = at.field ? layInto(at.field, from, at.field.value, at.file, later, over) : (over === undefined ? lay(from, at.text, at.file, false, later) : layOn(over, from, at.text, at.file)).text;
+    at.undo?.heard();
     put(text);
   };
   const same = (text: string) => (code ? text : text.trim());
@@ -79,6 +81,7 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
         const range = (start! < end! && kept(value, again, start!, end!)) || [caret, caret];
         at.field.value = again;
         if (!at.composing) at.field.setSelectionRange(range[0]!, range[1]!, selectionDirection ?? undefined);
+        at.undo?.heard();
       }
       put(again);
     }
@@ -104,6 +107,8 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
   };
   const latest = useRef({ hear, commit, settle, leave });
   latest.current = { hear, commit, settle, leave };
+  // The field may have the file's newer words by this draw.
+  useLayoutEffect(() => at.undo?.heard());
   useEffect(() => latest.current.settle());
   useEffect(() => {
     // Neither a pause nor the caret leaving comes when the tab is closed, reloaded or follows a link, or a phone puts it away.
@@ -120,6 +125,7 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
     value: draft ?? value,
     onFocus: (e: FocusEvent<Field>) => {
       at.field = e.currentTarget;
+      at.undo = ownUndo<Field>(e.currentTarget, BOX);
       at.typed = false;
       hold();
     },
@@ -133,6 +139,8 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
     onCompositionStart: () => void (at.composing = true),
     onCompositionEnd: (e: CompositionEvent<Field>) => {
       at.composing = false;
+      // Firefox tells of the last of it only after this.
+      at.undo?.typed("insertCompositionText");
       if (e.currentTarget.value !== at.text) put(e.currentTarget.value);
       latest.current.hear();
     },

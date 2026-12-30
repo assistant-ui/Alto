@@ -131,7 +131,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
     // A long list moves the caret's paragraph out of sight.
     requestAnimationFrame(() => target.scrollIntoView({ block: "nearest" }));
   }
-  /** The browser's own Undo doesn't know the paste: it would take back what was typed before it. What someone else changed stays. */
+  /** Undo in a block (alto-ui/own-undo) doesn't know the paste: it would take back what was typed before it. What someone else changed stays. */
   function undoPaste(event: React.KeyboardEvent) {
     if (shortcutKey(event) !== "z" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.target !== pasted.current?.under) return;
     const from = pasted.current.list.filter((b) => JSON.stringify(state!.blocks[b.id]) === JSON.stringify(b));

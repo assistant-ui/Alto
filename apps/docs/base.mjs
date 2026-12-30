@@ -118,6 +118,7 @@ function heldCell(root: HTMLElement | null) {
 `,
 `import { createElement, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type Ref } from 'react';
 import { carried, lay } from 'alto-ui/lay';
+import { ownUndo } from 'alto-ui/own-undo';
 `,
     ],
     [
@@ -129,6 +130,8 @@ import { carried, lay } from 'alto-ui/lay';
 `  /* What the element shows: \`value\`, but for a word being composed, when what someone else writes waits. */
   const shown = useRef(value);
   const composing = useRef(false);
+  /* Undo in it, once the person has been in it. */
+  const undo = useRef<ReturnType<typeof ownUndo<HTMLElement>>>(undefined);
   /* Goes up to show \`value\` again though it is the same. */
   const [again, showAgain] = useState(0);
   const show = () => {
@@ -138,11 +141,11 @@ import { carried, lay } from 'alto-ui/lay';
     shown.current = value;
     if (was === value) return;
     const places = caretIn(el)?.map((at) => carried(was, value, at));
-    el.textContent = value;
-    if (as === 'pre' && value.endsWith('\\n')) el.append(document.createElement('br'));
+    putWords(el, value);
     /* The caret stays where it is in the words. */
     const words = el.firstChild ?? el;
     if (places) window.getSelection()?.setBaseAndExtent(words, places[0]!, words, places[1]!);
+    undo.current?.heard();
   };
   /* Another kind of block is another element: what is written into the old one goes on in the new one, with the caret where it was. */
   const held = useRef<[number, number] | null>(null);
@@ -189,11 +192,41 @@ import { carried, lay } from 'alto-ui/lay';
 `    ref: (el: HTMLElement | null) => {
       if (!el) held.current = ref.current && document.activeElement === ref.current ? caretIn(ref.current) : null;
       ref.current = el;
+      if (el) undo.current?.move(el);
+`,
+    ],
+    [
+`    onFocus,
+    onBlur,
+`,
+`    onFocus: (event: FocusEvent<HTMLElement>) => {
+      undo.current = ownUndo(event.currentTarget, WORDS);
+      onFocus?.(event);
+    },
+    onBlur,
 `,
     ],
     [
 `/** A plain-text \`contentEditable\` element`,
-`/** An element's text. In code, Enter inserts a <br> (Chromium) or a newline (WebKit), and one more at the end holds the caret on the last line: that one isn't part of the text. */
+`/** Puts a text into an element. */
+function putWords(el: HTMLElement, text: string) {
+  el.textContent = text;
+  if (el.tagName === 'PRE' && text.endsWith('\\n')) el.append(document.createElement('br'));
+}
+
+/** How Undo reads and writes the words (alto-ui/own-undo). */
+const WORDS = {
+  read: wordsIn,
+  caret: (el: HTMLElement) => caretIn(el)?.[1] ?? wordsIn(el).length,
+  editable: (el: HTMLElement) => el.isContentEditable,
+  write(el: HTMLElement, text: string, caret: number) {
+    putWords(el, text);
+    window.getSelection()?.collapse(el.firstChild ?? el, el.firstChild ? caret : 0);
+    el.scrollIntoView({ block: 'nearest' });
+  },
+};
+
+/** An element's text. In code, Enter inserts a <br> (Chromium) or a newline (WebKit), and one more at the end holds the caret on the last line: that one isn't part of the text. */
 export function wordsIn(el: HTMLElement): string {
   if (el.tagName !== 'PRE') return el.textContent ?? '';
   return ((el.childElementCount ? el.innerText : el.textContent) ?? '').replace(/\\n$/, '');

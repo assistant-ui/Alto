@@ -94,6 +94,7 @@
     "./device-db": "./src/storage/device-db.ts",
     "./leaving": "./src/storage/leaving.ts",
     "./own-kept": "./src/storage/own-kept.ts",
+    "./own-undo": "./src/input/own-undo.ts",
     "./shared-draft": "./src/storage/shared-draft.ts",
     "./shared-kept": "./src/storage/shared-kept.ts",
     "./given-texts": "./src/text/given-texts.ts",

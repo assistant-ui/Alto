@@ -1,0 +1,266 @@
+// Undo and Redo in a field that more than one person writes in. The browser's own steps say where in the text each change
+// was, and go on saying it once somebody else has changed the text: they then put words where nobody typed them. Here a
+// step is what its person took out and put in, and moves with each change of somebody else's, so it takes back theirs alone.
+// The steps are the page's, as the browser's are: after the last one in a field, Undo goes on in the field before.
+import { hunksOf } from "../text/line-hunks";
+import { stretch } from "../text/rebase";
+import { composing, MAC, shortcutKey } from "./keys";
+
+/** From `from` to `to` goes, and `text` comes there. `before`: somebody else's words, that stood before what this person took out there, or after it. */
+type Hunk = { from: number; to: number; text: string; before?: boolean };
+/** A change of a text: its hunks in order, each with its places in the text before all of them. */
+type Edit = Hunk[];
+
+const apply = (edit: Edit, text: string) => edit.reduceRight((now, h) => now.slice(0, h.from) + h.text + now.slice(h.to), text);
+
+/** The change that takes `edit`, made in `text`, back. */
+function inverse(edit: Edit, text: string): Edit {
+  let by = 0;
+  return edit.map((h) => {
+    const from = h.from + by;
+    by += h.text.length - (h.to - h.from);
+    return { from, to: from + h.text.length, text: text.slice(h.from, h.to) };
+  });
+}
+
+/** `edit` once `other`, a change of the same text, was made first. `first`: whose words go first where both put some at one place. */
+function after(edit: Edit, other: Edit, first: (h: Hunk, o: Hunk) => boolean): Edit {
+  /** Where `at` is then; `past`: after what `other` puts right there. */
+  const place = (at: number, past: (o: Hunk) => boolean) =>
+    other.reduce((to, o) => to - Math.max(0, Math.min(o.to, at) - o.from) + (o.from < at || (o.from === at && past(o)) ? o.text.length : 0), at);
+  const out: Edit = [];
+  for (const h of edit) {
+    if (h.text) {
+      const at = place(h.from, (o) => !first(h, o));
+      const [starts, ends] = [other.some((o) => o.to > o.from && o.from === h.from), other.some((o) => o.to > o.from && o.to === h.from)];
+      out.push({ from: at, to: at, text: h.text, before: h.to > h.from || starts === ends ? h.before : starts });
+    }
+    // What it takes out: not what is gone already, and not what was put in between.
+    let at = h.from;
+    for (const o of [...other, { from: h.to, to: h.to, text: "" }]) {
+      const end = Math.min(o.from, h.to);
+      if (end > at) {
+        const from = place(at, () => true);
+        const last = out.at(-1);
+        if (last && last.from === last.to && last.to === from) last.to = from + end - at;
+        else out.push({ from, to: from + end - at, text: "" });
+      }
+      at = Math.max(at, Math.min(o.to, h.to));
+    }
+  }
+  return out;
+}
+
+/** Whether the words this person's `own` puts in go before those `theirs` does, at the same place: right before what `own` takes out, theirs stay before it. */
+const ownFirst = (own: Hunk, theirs: Hunk) => !(theirs.before ?? (own.to > own.from && theirs.to === theirs.from));
+
+/** Where `now` differs from `was`, as one stretch that cuts no letter in two (an emoji is two characters). */
+function differs(was: string, now: string): Hunk {
+  let { from, to, toB } = stretch(was, now);
+  const high = (c: string | undefined) => !!c && c >= "\ud800" && c <= "\udbff";
+  if (high(was[from - 1])) from--;
+  if (to < was.length && (high(was[to - 1]) || high(now[toB - 1]))) (to++, toB++);
+  return { from, to, text: now.slice(from, toB) };
+}
+
+/** A text's words, and each sign and space between them. A letter of a language written without spaces is a word of its own. */
+const wordsOf = (text: string) => text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]|(?:(?![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}])[\p{L}\p{M}\p{N}_])+|[^]/gu) ?? [];
+
+/** Somebody else's change: by words where it is more than one stretch, so what this person wrote between them stays theirs. */
+function theirs(was: string, now: string): Edit {
+  const all = differs(was, now);
+  if (all.from === all.to || !all.text) return all.text || all.to > all.from ? [all] : [];
+  const [a, b] = [wordsOf(was.slice(all.from, all.to)), wordsOf(all.text)];
+  const words = (list: string[], from: number, to: number) => list.slice(from, to).join("");
+  return hunksOf(a, b).map((h) => {
+    const at = all.from + words(a, 0, h.from).length;
+    const { from, to, text } = differs(words(a, h.from, h.to), words(b, h.fromB, h.toB));
+    return { from: at + from, to: at + to, text };
+  });
+}
+
+/** This person's change, which left the caret at `caret`: of a run of the same letters ("ll"), those at the caret came or went. */
+function typed(was: string, now: string, caret: number): Hunk {
+  const h = differs(was, now);
+  const n = now.length - was.length;
+  if (h.to > h.from && h.text) return h;
+  const at = n > 0 ? caret - n : caret;
+  if (at < 0 || at > h.from) return h;
+  const there = n > 0 ? { from: at, to: at, text: now.slice(at, caret) } : { from: at, to: at - n, text: "" };
+  return apply([there], was) === now ? there : h;
+}
+
+/** How a kind of field is read and written. `caret`: its end, in the text. */
+export type Words<El extends HTMLElement> = { read: (el: El) => string; caret: (el: El) => number; write: (el: El, text: string, caret: number) => void; editable: (el: El) => boolean };
+
+/** What one press takes back or does again. A run of typing is one, a change for each key. */
+type Step = { field: Field; edits: Edit[] };
+/** The most steps kept, as in a browser. */
+const MOST = 1000;
+const undos: Step[] = [];
+const redos: Step[] = [];
+/** The run of typing, or of deleting, that goes on while the next key is at `at`. */
+let run: { field: Field; kind: string; at: number; composed: boolean } | undefined;
+const fields = new WeakMap<EventTarget, Field>();
+/** This page writes a step into a field. */
+let writing = false;
+
+class Field<El extends HTMLElement = any> {
+  /** What it said when it was last looked at. */
+  text: string;
+  constructor(
+    public el: El,
+    readonly words: Words<El>,
+  ) {
+    this.text = words.read(el);
+    fields.set(el, this);
+  }
+
+  /** The same field in another element: a paragraph made a heading. */
+  move(el: El) {
+    this.el = el;
+    fields.set(el, this);
+  }
+
+  /** This person changed it, by an input event of type `how`. */
+  typed(how = "") {
+    const [was, now] = [this.text, this.words.read(this.el)];
+    if (now === was) return;
+    this.text = now;
+    const caret = this.words.caret(this.el);
+    const h = typed(was, now, caret);
+    const composed = /Composition/.test(how);
+    const kind = composed || /^insert(Text|LineBreak|Paragraph)$/.test(how) ? "type" : /^deleteContent/.test(how) ? "delete" : "";
+    const goesOn = !!kind && run?.field === this && run.kind === kind && ((composed && run.composed) || (kind === "type" ? h.from === run.at && h.to === h.from : h.from === run.at || h.to === run.at));
+    const back = inverse([h], was);
+    if (goesOn) undos.at(-1)!.edits.unshift(back);
+    else undos.push({ field: this, edits: [back] });
+    if (undos.length > MOST) undos.shift();
+    redos.length = 0;
+    run = { field: this, kind, at: caret, composed };
+  }
+
+  /** It may say something else now, by somebody else's change: call it as soon as the field shows that. */
+  heard() {
+    const [was, now] = [this.text, this.words.read(this.el)];
+    if (now === was) return;
+    this.text = now;
+    const change = theirs(was, now);
+    for (const steps of [undos, redos]) {
+      let their = change;
+      for (const step of steps.toReversed()) {
+        if (step.field !== this) continue;
+        step.edits = step.edits.map((own) => {
+          const moved = after(own, their, ownFirst);
+          their = after(their, own, (t, o) => !ownFirst(o, t));
+          return moved;
+        });
+      }
+    }
+    if (run?.field === this) run.at = after([{ from: run.at, to: run.at, text: "|" }], change, ownFirst)[0]!.from;
+  }
+}
+
+/** One Undo, or Redo. */
+function press(back: boolean) {
+  const [from, to] = back ? [undos, redos] : [redos, undos];
+  while (from.length && !from.at(-1)!.field.el.isConnected) from.pop();
+  const step = from.at(-1);
+  if (!step || !step.field.words.editable(step.field.el)) return;
+  from.pop();
+  run = undefined;
+  const { field } = step;
+  if (document.activeElement !== field.el) field.el.focus({ preventScroll: true });
+  field.heard();
+  const was = field.text;
+  let [text, caret] = [was, 0];
+  const undone: Edit[] = [];
+  for (const edit of step.edits) {
+    const other = inverse(edit, text);
+    text = apply(edit, text);
+    if (other.length) (undone.unshift(other), (caret = other.at(-1)!.to));
+  }
+  to.push({ field, edits: undone });
+  // Somebody else has taken all of it out already.
+  if (text === was) return;
+  field.text = text;
+  writing = true;
+  try {
+    field.words.write(field.el, text, caret);
+    field.el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: back ? "historyUndo" : "historyRedo" }));
+  } finally {
+    writing = false;
+  }
+}
+
+function listen() {
+  // While a word is composed Undo is the browser's, which takes that word back.
+  let composes = false;
+  window.addEventListener("compositionstart", () => void (composes = true), true);
+  window.addEventListener("compositionend", () => void (composes = false), true);
+  // After the page's own keys, which may have an Undo of their own.
+  window.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented || composes || composing(e) || e.altKey || !(MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) || !fields.has(e.target!)) return;
+    const key = shortcutKey(e);
+    if (key !== "z" && (key !== "y" || MAC || e.shiftKey)) return;
+    e.preventDefault();
+    press(key === "z" && !e.shiftKey);
+  });
+  // Before the page hears of it.
+  window.addEventListener(
+    "input",
+    (e) => {
+      const field = !writing && fields.get(e.target!);
+      if (!field) return;
+      const how = (e as InputEvent).inputType;
+      if (how !== "historyUndo" && how !== "historyRedo") return field.typed(how);
+      // The browser's own, from its Edit menu or from another field: what it did goes, and the step here is taken instead.
+      e.stopImmediatePropagation();
+      if (field.words.read(field.el) !== field.text) field.words.write(field.el, field.text, field.text.length);
+      press(how === "historyUndo");
+    },
+    true,
+  );
+}
+
+let listens = false;
+/** Undo and Redo in `el` are this page's own from now on. Call it as the person comes into the field, and its `heard` whenever its text may have changed. */
+export function ownUndo<El extends HTMLElement>(el: El, words: Words<El>): Field<El> {
+  if (!listens) listen();
+  listens = true;
+  const field = fields.get(el);
+  field?.heard();
+  return field ?? new Field(el, words);
+}
+
+type Box = HTMLInputElement | HTMLTextAreaElement;
+/** Scrolls to the caret, as the browser does for its own steps and not for a selection a page sets: where the words before it end in a copy of the box laid over it. */
+function reveal(el: Box, caret: number) {
+  if (el instanceof HTMLInputElement) return;
+  const [copy, end, style] = [document.createElement("div"), document.createElement("span"), getComputedStyle(el)];
+  for (const name of ["font", "letter-spacing", "line-height", "padding", "border", "box-sizing", "tab-size", "white-space", "overflow-wrap", "word-break", "text-indent"]) copy.style.setProperty(name, style.getPropertyValue(name));
+  Object.assign(copy.style, { position: "absolute", visibility: "hidden", left: `${el.offsetLeft}px`, width: `${el.offsetWidth}px` });
+  end.textContent = "\u200b";
+  copy.append(el.value.slice(0, caret), end);
+  el.parentElement!.append(copy);
+  const [top, bottom] = [end.offsetTop, end.offsetTop + end.offsetHeight];
+  if (top < el.scrollTop) el.scrollTop = top;
+  else if (bottom > el.scrollTop + el.clientHeight) el.scrollTop = bottom - el.clientHeight;
+  copy.style.top = `${el.offsetTop - el.scrollTop}px`;
+  end.scrollIntoView({ block: "nearest", inline: "nearest" });
+  copy.remove();
+}
+
+/** An input or a textarea. */
+export const BOX: Words<Box> = {
+  read: (el) => el.value,
+  caret: (el) => el.selectionEnd ?? el.value.length,
+  editable: (el) => !el.readOnly && !el.disabled,
+  // By setRangeText, which React hears of: it takes a set `value` for its own.
+  write(el, text, caret) {
+    const { from, to, toB } = stretch(el.value, text);
+    el.setRangeText(text.slice(from, toB), from, to);
+    el.setSelectionRange(caret, caret);
+    reveal(el, caret);
+  },
+};
