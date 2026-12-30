@@ -144,6 +144,12 @@ export function endsOf(line: LineItem, byId: ById): { a: Pt; b: Pt; flat: boolea
   return { a: from ? meet(from, to ? middle(to) : b, line.route) : a, b: to ? meet(to, from ? middle(from) : a, line.route) : b, flat: sideways(from ? middle(from) : a, to ? middle(to) : b) };
 }
 
+/** Where a line is, as its ends are now: what is kept of it, for when what it is joined to is gone. */
+export const lineBox = (line: LineItem, byId: ById) => {
+  const { a, b } = endsOf(line, byId);
+  return { x: R(a.x), y: R(a.y), w: R(b.x - a.x), h: R(b.y - a.y) };
+};
+
 /** A line's path from `a` to `b`, and the way it points as it arrives at each end. `flat`: an elbow or a curve leaves sideways. */
 export function linePath(a: Pt, b: Pt, route: Route, flat: boolean): { d: string; intoA: Pt; intoB: Pt } {
   const dx = b.x - a.x;

@@ -3,11 +3,11 @@
 // becomes commands only when let go, as one step of undo.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { flushSync } from "react-dom";
-import { MAX_POINTS, type Item, type LineItem, type Patch, type PenItem, type Settings, type Shape } from "../shared/board";
+import { MAX_POINTS, settle, type Item, type LineItem, type Patch, type PenItem, type Settings, type Shape } from "../shared/board";
 import { R, around, boundsOf, clamp, endsOf, middle, snap, touches, turn, union, type Box, type ById, type Guide, type Pt } from "../shared/geometry";
 import type { Tool } from "./board";
 import { boardAt, K_MAX, K_MIN, type View } from "./viewport";
-import { newId, settle, type Op } from "./ops";
+import { newId, type Op } from "./ops";
 import { useEvent } from "./use-event";
 import { hasWords } from "./words";
 

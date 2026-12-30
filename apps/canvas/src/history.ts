@@ -2,9 +2,10 @@
 // touched for text fitting, and which items moved locally so they snap instead of gliding).
 import { carriedOut, errorText } from "alto-ui/error-text";
 import { useRef, useState } from "react";
+import { settle } from "../shared/board";
 import type { ById } from "../shared/geometry";
 import type { Send } from "./board";
-import { batches, inverse, removals, sawIn, settle, type Op } from "./ops";
+import { batches, inverse, removals, sawIn, type Op } from "./ops";
 
 /** One step of undo: what was done, and what takes it back. */
 export type Step = { undo: Op; redo: Op };
@@ -58,13 +59,16 @@ export function useBoardHistory({
   /** Does `op`, as one step of undo unless `record` is off, back to the items as they are in `before`. `onChanged`: the items the file says it changed. Answers whether the board took it. */
   async function run(op: Op, record = true, before: ById = real, onChanged?: Changed): Promise<boolean> {
     if (!op.add?.length && !op.change?.length && !op.remove?.length) return true;
-    // An undo doesn't settle: what it takes away can come back, and a line somebody joined to it is then joined again.
-    if (record && op.remove?.length) op = settle(op, [...real.values()], real);
+    if (op.remove?.length) op = settle(op, [...real.values()], real);
     const seen = (by: ById) => (op.remove?.length && !op.saw ? { ...op, saw: sawIn(op.remove.flatMap((id) => by.get(id) ?? [])) } : op);
     // Done again it takes away what its undo brought back: the items as they were in `before`.
     if (record) push({ undo: inverse(op, before), redo: seen(before) });
     // What a remove takes away is what its person sees now, unless it says what they saw.
-    op = seen(real);
+    return carryOut(seen(real), onChanged);
+  }
+
+  /** What an undo does too, as it is: it doesn't settle, as what it takes away can come back, and a line somebody joined to it is then joined again. */
+  async function carryOut(op: Op, onChanged?: Changed): Promise<boolean> {
     for (const { id } of [...(op.add ?? []), ...(op.change ?? [])]) {
       touched.current.add(id);
       moved.current.set(id, performance.now());
@@ -88,7 +92,7 @@ export function useBoardHistory({
     (back ? undone : steps).current.push(step);
     setTick((n) => n + 1);
     const op = back ? step.undo : step.redo;
-    void run(op, false);
+    void carryOut(op);
     // What it brought back or changed is picked, each once: a line that moved with what it is joined to is in the step twice.
     return [...new Set([...(op.add ?? []), ...(op.change ?? [])].map((i) => i.id))];
   }
