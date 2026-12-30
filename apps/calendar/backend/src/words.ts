@@ -7,6 +7,8 @@ const TAG = /<(\/?)(a|b|big|blockquote|body|br|center|code|del|div|em|font|h[1-6
 const HREF = /\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+))/i;
 /** Those that start on a line of their own, and what follows them does too. */
 const LINES = /^(blockquote|center|div|h[1-6]|hr|li|ol|p|pre|table|tr|ul)$/;
+/** Those that end a list item, one with no words too. */
+const LIST = /^(li|ol|ul)$/;
 /** An address as a link's words may give it. */
 const bare = (link: string) => link.trim().replace(/^(https?:\/\/|mailto:|tel:)|\/$/gi, "");
 
@@ -16,9 +18,11 @@ export function wordsOf(description: string): string {
   let link: { href: string; from: number } | undefined;
   /** The lists it is in: the number of an ordered one's last item, and undefined for another. */
   const lists: (number | undefined)[] = [];
+  /** How long `out` was at a list item's marker: until more is said, the item's words come on its line. */
+  let marker: number | undefined;
   const add = (words: string) => {
     // The line breaks between two tags in the source are no lines of the text.
-    if (words.trim() || !out.endsWith("\n")) out += named(words);
+    if (words.trim() || !out.endsWith("\n")) out += named(out.length === marker ? words.trimStart() : words);
   };
   for (const tag of description.matchAll(TAG)) {
     add(description.slice(at, tag.index));
@@ -26,7 +30,7 @@ export function wordsOf(description: string): string {
     const [, end, , attributes] = tag;
     const name = tag[2]!.toLowerCase();
     if (name === "br") out += "\n";
-    else if (LINES.test(name) && out && !out.endsWith("\n")) out += "\n";
+    else if (LINES.test(name) && out && !out.endsWith("\n") && (out.length !== marker || (end && LIST.test(name)))) out += "\n";
     if (name === "ol" || name === "ul") {
       if (end) lists.pop();
       else lists.push(name === "ol" ? 0 : undefined);
@@ -34,6 +38,7 @@ export function wordsOf(description: string): string {
       const n = lists.at(-1);
       if (n !== undefined) lists[lists.length - 1] = n + 1;
       out += n === undefined ? "- " : `${n + 1}. `;
+      marker = out.length;
     } else if ((name === "td" || name === "th") && end) out += " ";
     else if (name === "a") {
       if (link && bare(out.slice(link.from)) !== bare(link.href)) out += out.slice(link.from).trim() ? ` (${link.href})` : link.href;
