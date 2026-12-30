@@ -24,7 +24,7 @@ export type Step =
 
 type Send = Statewire.CommandsProxy<Commands>;
 
-/** A replay to send: `run` sends its one command and answers the step for the other list (none: a sort undone), and `select` is what it changes, to show. */
+/** A replay to send: `run` sends its one command and answers the change's step as it is then (none for a sort undone, which leaves the list), and `select` is what it changes, to show. */
 type Replay = { run: (commands: Send) => Promise<Step | undefined>; select?: Range };
 
 /**
