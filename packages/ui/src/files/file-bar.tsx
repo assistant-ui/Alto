@@ -104,7 +104,9 @@ function NameMenu({ file, canEdit, run, items }: Open) {
   );
 }
 
-function Rename({ file, onClose }: { file: AppFile; onClose: () => void }) {
+function Rename({ file: now, onClose }: { file: AppFile; onClose: () => void }) {
+  // As the dialog opened: a name given meanwhile, which a later list brings, isn't written over.
+  const [file] = useState(now);
   const [name, setName] = useState(file.name);
   const [error, setError] = useState<string>();
   const save = (e: FormEvent) => {
