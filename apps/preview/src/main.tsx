@@ -45,13 +45,14 @@ function optimistic(draft: State, { method, params }: Statewire.Command<Commands
 
 function Preview({ worker }: { worker: LiveWorker }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
-  const { state, getState, commands, connection } = useStatewire<State | undefined, Commands>({ transport, optimistic });
+  const { state, commands, connection } = useStatewire<State | undefined, Commands>({ transport, optimistic });
   const canEdit = useCanWrite(worker);
   const original = state?.original;
   const reader = useMemo(() => (original ? new Reader(worker, original) : undefined), [worker, original?.id]);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [sending, setSending] = useState<{ name: string; share: number; stop?: () => void }>();
-  const [replacement, setReplacement] = useState<File>();
+  /** The file to put here, and the one it takes the place of, as the question opened: another put here meanwhile was not seen. */
+  const [replacement, setReplacement] = useState<{ file: File; was: Original }>();
   const [renaming, setRenaming] = useState(false);
   const [over, setOver] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
@@ -65,13 +66,12 @@ function Preview({ worker }: { worker: LiveWorker }) {
   };
   const problem = (e: unknown) => say({ text: errorText(e), problem: true });
 
-  async function put(file: File) {
+  /** `was`: what it takes the place of, none where nothing is. */
+  async function put(file: File, was?: Original) {
     if (sending) return;
     if (!file.size) return void problem(new Error(`${file.name} is empty, or is a folder.`));
     if (file.size > MAX_BYTES) return void problem(new Error(`${file.name} is ${formatSize(file.size)}. A file is at most ${MAX_BYTES / PART} MB.`));
     const id = crypto.randomUUID();
-    // What it takes the place of, as this was pressed.
-    const saw = getState()?.original?.id ?? "";
     const stopping = new AbortController();
     setSending({ name: file.name, share: 0, stop: () => stopping.abort() });
     try {
@@ -80,7 +80,7 @@ function Preview({ worker }: { worker: LiveWorker }) {
         onProgress: (share) => setSending((s) => s && { ...s, share }),
         finish: () => {
           setSending({ name: file.name, share: 1 });
-          return commands.finish(id, saw);
+          return commands.finish(id, was?.id ?? "");
         },
       });
       named(file.name);
@@ -92,7 +92,7 @@ function Preview({ worker }: { worker: LiveWorker }) {
   }
   /** The file is called what its original is, on Home, in its tab and in Library, which draws it by its extension. */
   const named = (name: string) => void alto.setTitle(name).catch(() => {});
-  const take = (file: File | undefined) => file && (original ? setReplacement(file) : void put(file));
+  const take = (file: File | undefined) => file && (original ? setReplacement({ file, was: original }) : void put(file));
 
   const download = async () => {
     if (!reader || !original) return;
@@ -207,8 +207,8 @@ function Preview({ worker }: { worker: LiveWorker }) {
           e.target.value = "";
         }}
       />
-      <Confirm open={!!replacement} onOpenChange={(open) => !open && setReplacement(undefined)} title={`Replace ${original?.name ?? "this file"}?`} action="Replace" onAction={() => void put(replacement!)}>
-        {replacement?.name} takes its place for everyone, and what is here now is gone.
+      <Confirm open={!!replacement} onOpenChange={(open) => !open && setReplacement(undefined)} title={`Replace ${replacement?.was.name ?? "this file"}?`} action="Replace" onAction={() => void put(replacement!.file, replacement!.was)}>
+        {replacement?.file.name} takes its place for everyone, and what is here now is gone.
       </Confirm>
       {original && <Rename open={renaming} original={original} onOpenChange={setRenaming} onRename={(name, saw) => void commands.rename(name, saw).then(() => named(name), problem)} />}
       <Toasts connection={connection} canEdit={canEdit} toasts={toasts} onClose={(id) => setToasts((all) => all.filter((t) => t.id !== id))} />
