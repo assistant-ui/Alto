@@ -62,6 +62,6 @@ An unsigned bundle can carry the same integrity information. The surrounding web
 
 ## Startup and delivery
 
-The packer puts the start page, manifest and assets needed at startup early in the file. For a nested `/help/index.html` it also creates `/help` unless that path already exists. Files under `/__alto/` are [reserved for the runtime](#/spec/reserved-paths).
+The packer puts the start page, manifest and assets needed at startup early in the file. For a nested `/help/index.html` it also creates `/help` unless that path already exists. If the bundle has no file at `/about`, the sandbox serves `/about.html` there, though a `fetch` goes to a matching server route first. Files under `/__alto/` are [reserved for the runtime](#/spec/reserved-paths).
 
 The range reader starts with up to 64 KiB and can ask for more, up to 16 MiB, to read the head and find the manifest. Keep the entry page and manifest small. Serve the original bytes with [byte ranges and CORS](#/embed-an-app/serve-a-signed-bundle). Rewriting or compressing the bundle in transit can change the byte positions the index refers to.

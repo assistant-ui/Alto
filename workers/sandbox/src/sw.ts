@@ -325,16 +325,18 @@ async function forServer(url: URL): Promise<boolean> {
  * Whether the verified bundle has a file at `path`. A file wins over a server
  * route at its path, as files do in `next start` and on Vercel: a catch-all
  * route (`/[...path]`) leaves the app's public files and scripts to the bundle.
+ * `todos.html` doesn't count as one at `/todos`: an app can have both that page
+ * and a route there, and fetches the route.
  */
 async function inBundle(path: string): Promise<boolean> {
   try {
     const database = await getDb();
     const meta = await servedMeta(database, false);
     const bundle = await rangeApp(false, meta);
-    if (bundle) return !!bundle.find(path, false);
+    if (bundle) return !!bundle.find(path, false, false);
     // Only whether a file is there: serveApp checks the row itself, and refuses one changed since the bundle was verified.
     if (!(await verifiedBundle(database, meta))) return false;
-    return !!(await lookup(database, path, { navigate: false }));
+    return !!(await lookup(database, path, { navigate: false, html: false }));
   } catch {
     return false;
   }
@@ -440,7 +442,7 @@ const reading = new Map<string, number>();
  * bundle files always win over server routes, so an in-memory range bundle match bypasses routesOf() immediately.
  */
 async function toServer(url: URL): Promise<boolean> {
-  if (served && ranged?.bundle?.find(url.pathname, false)) return false;
+  if (served && ranged?.bundle?.find(url.pathname, false, false)) return false;
   return (await forServer(url)) && !(await inBundle(url.pathname));
 }
 

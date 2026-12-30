@@ -486,7 +486,7 @@ export async function clearBundle(db: IDBDatabase, checked?: RangeMeta): Promise
 export async function lookup(
   db: IDBDatabase,
   path: string,
-  opts: { navigate: boolean },
+  opts: { navigate: boolean; html?: boolean },
 ): Promise<StoredResponse | undefined> {
   // A fresh transaction per read: a transaction commits as soon as it has no
   // pending requests, so it cannot be reused after awaiting another one.
@@ -496,7 +496,7 @@ export async function lookup(
     >;
 
   const primary = opts.navigate ? (await readUrlBundle(db))?.primaryPath : undefined;
-  for (const p of bundlePaths(path, opts.navigate, primary)) {
+  for (const p of bundlePaths(path, opts.navigate, primary, opts.html)) {
     const hit = await get(p);
     if (hit) return hit;
   }

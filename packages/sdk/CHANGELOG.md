@@ -17,6 +17,14 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   there. Before, `next build` ended with `No matching export`, and so the site's own build failed too. The last two
   bring the parser of the app's own Next, 18 KB, only where they are imported or a package `require()`s `next/server`.
   A cookie that a route sets still isn't kept, and an app's requests carry none.
+- A page that a build wrote as `about.html` opens at `/about`, and `items/1.html` at `/items/1`, as on static hosts and
+  in `vite preview`. SvelteKit's `adapter-static`, Next's `output: "export"`, Astro with `build.format: "file"` and
+  VitePress with `cleanUrls` write pages that way. Before, a plain link to `/about`, a reload there, and a tab or a link
+  that opens the app there showed the start page, and a `fetch` of it, as Astro's client router, Turbo and htmx make on
+  a click, got a 404. A file at the address itself still comes first, and for a `fetch` so does a route of the app's
+  server. An address without such a file opens the start page as before, so client-side routes survive a reload. If your
+  start page draws `/about` itself and the app has an `about.html` too, a reload there now shows that file. This holds
+  for every app, whatever version it is built with, and needs no new build.
 - `alto({ server })`: HTML pages copied from `public/` can call the app's server as soon as they load, just like
   `index.html`. Before, a request from one of those pages waited a minute and ended in a 504. Rebuild the app with
   this version to pick up the fix.

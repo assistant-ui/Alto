@@ -111,9 +111,9 @@ export class RangeBundle {
   }
 
   /** The entry for a path (bundlePaths). */
-  find(path: string, navigate: boolean): FileEntry | undefined {
+  find(path: string, navigate: boolean, html = true): FileEntry | undefined {
     const files = this.head.list.files;
-    for (const p of bundlePaths(path, navigate, this.head.list.primary)) {
+    for (const p of bundlePaths(path, navigate, this.head.list.primary, html)) {
       const f = files.get(p);
       if (f) return f;
     }
