@@ -69,13 +69,8 @@ const wordsOf = (message: unknown): { id: string; text: string } => {
   return { id, text };
 };
 
-/**
- * The computer, to be written to from this browser: as this page knows it, with no request, where it can be and
- * `fits`; else as it is now, so that every no is of now.
- */
-async function writable(host: string, fits: (h: AgentbaseHostView) => boolean = () => true): Promise<AgentbaseHostView> {
-  const known = knownHosts().find((x) => x.id === host);
-  if (known?.online && known.hello?.signs && known.hello.ids && fits(known)) return known;
+/** The computer as it is now, to be written to from this browser. */
+async function writable(host: string): Promise<AgentbaseHostView> {
   const h = (await listHosts()).find((x) => x.id === host);
   if (!h) throw new CallError("offline", "This host isn't connected to Alto any more.");
   if (!h.online) throw new CallError("offline", `${h.name} is offline.`);
@@ -214,10 +209,12 @@ async function command(host: string, thread: unknown, what: Own, over: AbortSign
   const { kid, key } = await deviceCode();
   const sessionOf = (h: AgentbaseHostView): HostSessionView | undefined => h.sessions.find((x) => typeof thread === "string" && x.conversation === thread && x.state !== "ended" && x.state !== "error");
   const mayWrite = (h: AgentbaseHostView, s: HostSessionView) => !!h.hello?.devices?.includes(kid) || s.writer === key;
-  const h = await writable(host, (one) => {
-    const s = sessionOf(one);
-    return !!s && mayWrite(one, s);
-  });
+  // As this page knows it, with no request, where it can be; else as it is now, so that every no is of now.
+  const fits = (h: AgentbaseHostView) => {
+    const s = h.online && h.hello?.signs && h.hello.ids ? sessionOf(h) : undefined;
+    return !!s && mayWrite(h, s);
+  };
+  const h = knownHosts().find((one) => one.id === host && fits(one)) ?? (await writable(host));
   const s = sessionOf(h);
   if (!s) throw new CallError("ended", "This conversation has ended.");
   if (!mayWrite(h, s)) throw NOT_PAIRED(h);
