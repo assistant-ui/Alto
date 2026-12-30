@@ -91,10 +91,12 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
   const [own, setOwn] = useState<Partial<Settings>>({});
   const look = useMemo(() => ({ ...settings, ...own }), [settings, own]);
   const [sel, takeSel] = useState<string[]>([]);
-  /** Goes up each time something or nothing is picked, a tool is taken, or writing starts or ends: what comes later than it was asked for leaves that as it is (pickLate). */
+  /** Goes up each time the person picks something or nothing, changes what is on the board, takes a tool, or starts or ends writing: what comes later than it was asked for leaves the selection and the tool as they are then (pickLate). */
   const acts = useRef(0);
-  const setTool = (to: Tool) => (acts.current++, takeTool(to));
-  const setSel = (ids: string[]) => (acts.current++, takeSel(ids));
+  /** All of that goes through here. What comes late, and what somebody else does, doesn't. */
+  const act = <A extends unknown[], R>(does: (...args: A) => R) => (...args: A) => (acts.current++, does(...args));
+  const setTool = act(takeTool);
+  const setSel = act(takeSel);
   const [space, setSpace] = useState(false);
   const [panel, setPanel] = useState(false);
   const [clearing, setClearing] = useState(false);
@@ -107,6 +109,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
 
   const history = useBoardHistory({ real, send, flash, onRefused: () => gestures.clear() });
   const { run } = history;
+  const change = act(run);
   const top = () => items.at(-1)?.z ?? 0;
   const full = (adding = 1) => {
     if (items.length + adding <= MAX_ITEMS) return false;
@@ -129,9 +132,9 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
   // AI, words, gestures, and presence
 
   const ai = useAiBoard({ items, real, canEdit, send, history, moves, setSel, setToasts, flash, top, full, rect, toBoard, viewOf, glide });
-  const { editing, setEditing, onText, onFit } = useBoardWords({ real, canEdit, send, root, history, holding: () => gestures.holding(), drawingParts: ai.drawing.parts, top, setSel, setToasts, movingOut, begun });
+  const { editing, setEditing, onText, onFit } = useBoardWords({ real, canEdit, send, root, history, holding: () => gestures.holding(), drawingParts: ai.drawing.parts, top, setSel: takeSel, setToasts, movingOut, begun });
   useLayoutEffect(() => void acts.current++, [editing]);
-  const gestures = useBoardGestures({ items, real, byId: () => byId, sel, setSel, look, tool, setTool, shape, canEdit, space, view, setView, editing, setEditing, run, full });
+  const gestures = useBoardGestures({ items, real, byId: () => byId, sel, setSel, look, tool, setTool, shape, canEdit, space, view, setView, editing, setEditing, run: change, full });
   const { preview, draft, faint, band, guides, joining, busy, panning, cancel, onPointerDown, onPointerMove, onPointerUp } = gestures;
   const { onCursorMove, onCursorLeave } = useBoardPresence({ peersCount: peers.length, onPresence, sel, preview, draft, real, toBoard });
 
@@ -175,19 +178,19 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
   const loose = picked.filter((i) => !i.lock);
   const actions: Actions = {
     set(fields, kinds) {
-      run(settle({ change: loose.filter((i) => !kinds || kinds.includes(i.kind)).map((i) => ({ id: i.id, ...fields })) }, items, real));
+      change(settle({ change: loose.filter((i) => !kinds || kinds.includes(i.kind)).map((i) => ({ id: i.id, ...fields })) }, items, real));
     },
-    order: (to) => run({ change: restack(picked, items, to) }),
-    align: (edge) => run(settle({ change: align(loose, byId, edge) }, items, real)),
-    distribute: (way) => run(settle({ change: distribute(loose, byId, way) }, items, real)),
+    order: (to) => change({ change: restack(picked, items, to) }),
+    align: (edge) => change(settle({ change: align(loose, byId, edge) }, items, real)),
+    distribute: (way) => change(settle({ change: distribute(loose, byId, way) }, items, real)),
     group(on) {
       const group = on ? newId() : null;
-      run({ change: picked.map((i) => ({ id: i.id, group })) });
+      change({ change: picked.map((i) => ({ id: i.id, group })) });
     },
-    lock: (on) => run({ change: picked.map((i) => ({ id: i.id, lock: on ? true : null })) }),
+    lock: (on) => change({ change: picked.map((i) => ({ id: i.id, lock: on ? true : null })) }),
     duplicate: () => paste(picked, 24),
     remove() {
-      run({ remove: loose.map((i) => i.id) });
+      change({ remove: loose.map((i) => i.id) });
       setSel(picked.filter((i) => i.lock).map((i) => i.id));
     },
   };
@@ -261,7 +264,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
         await keepPicture(name, pictureMax && data.length > pictureMax ? (await pictureOf(await (await fetch(data)).blob(), pictureMax)).data : data);
       }
     } catch (e) {
-      addWords(text, { x: at.x - 120, y: at.y });
+      addWords(text, { x: at.x - 120, y: at.y }, undefined, (ids) => pickLate(was, ids));
       return flash(errorText(e));
     }
     const from: ById = new Map(all.map((i) => [i.id, i]));
@@ -273,8 +276,8 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
     pickLate(was, made.map((i) => i.id));
     if (!(await taken) && clip.current === clipped) clip.current = undefined;
   }
-  /** Puts pasted words on the board and picks them: in one text at `at`, or in as many as they need side by side, in the order they are read. `into`: the item they were pasted into and don't fit. */
-  function addWords(text: string, at: Pt, into?: { blank: boolean }) {
+  /** Puts pasted words on the board and picks them: in one text at `at`, or in as many as they need side by side, in the order they are read. `into`: the item they were pasted into and don't fit. `pick`: pickLate, where they come late. */
+  function addWords(text: string, at: Pt, into?: { blank: boolean }, pick: (ids: string[]) => void = setSel) {
     if (!text.trim()) return;
     const refusal = tooLong(text);
     if (refusal) return flash(refusal);
@@ -284,7 +287,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
     if (into) root.current?.focus({ preventScroll: true });
     const made = parts.map((part, i): Item => ({ id: newId(), kind: "text", x: R(at.x + i * (240 + 24)), y: R(at.y), w: 240, h: 28, rot: 0, z: top() + 1 + i, text: part, size: look.textSize, font: look.font, bold: false, italic: false, align: "left", color: "auto" }));
     run({ add: made });
-    setSel(made.map((i) => i.id));
+    pick(made.map((i) => i.id));
     if (made.length > 1) setToasts([{ id: Date.now(), text: `That's more than one text holds, so it's in ${made.length} side by side.` }]);
     else if (into && !into.blank) setToasts([{ id: Date.now(), text: "There was no room for that in there, so it's beside it." }]);
   }
@@ -381,7 +384,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
     if (key === "{") return actions.order("back");
     const step = e.shiftKey ? (settings.snap ? settings.grid : 10) : 1;
     const by = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[key];
-    if (by) return done(), run(settle({ change: loose.map((i) => ({ id: i.id, x: R(i.x + by[0]!), y: R(i.y + by[1]!) })) }, items, real));
+    if (by) return done(), change(settle({ change: loose.map((i) => ({ id: i.id, x: R(i.x + by[0]!), y: R(i.y + by[1]!) })) }, items, real));
   });
   useEffect(() => {
     const up = (e: KeyboardEvent) => e.key === " " && setSpace(false);
