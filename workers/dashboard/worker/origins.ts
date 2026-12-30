@@ -8,6 +8,7 @@ import { isPageLoad } from "./request";
  * alto-os.com (the Worker alto). Both run the same build; each origin's sign-in is its own (host-only cookies), and the cloud takes either's tokens (AUI_AUDIENCE).
  */
 export const ALTO_ORIGIN = "https://alto-os.com";
+export const ALTO_ORIGINS: readonly string[] = [ALTO_ORIGIN, aui.origin];
 /** The origin client that serves `request`: alto-os.com's on that host, aui.json's everywhere else. */
 export const clientOriginOf = (request: Request) => (new URL(request.url).origin === ALTO_ORIGIN ? ALTO_ORIGIN : aui.origin);
 

@@ -44,7 +44,7 @@ import { dropsToken } from "./worker/sign-in/renewal";
 import { DISCORD_INVITE } from "../cloud/integrations/discord";
 import type { Env, Ctx } from "./worker/env";
 import { isFilesPath, isSecretsPath, isHookPath, isAgentbasePath, isStoreUploadPath, hook, mintFile, agentbase, cli, address, sessionMcp, files, secrets } from "./worker/programs";
-import { ALTO_ORIGIN, movedTo, APPS_SRC, sandboxesOf } from "./worker/origins";
+import { ALTO_ORIGIN, ALTO_ORIGINS, movedTo, APPS_SRC, sandboxesOf } from "./worker/origins";
 import { signInReady, issuerOf, sessionOf, names, authRoute, hasTokenCookie } from "./worker/sign-in/session";
 import { isWrite, isPageLoad, CLOUD_MADE } from "./worker/request";
 import { NOT_FOUND, appAnswer, withCookies } from "./worker/answers";
@@ -318,9 +318,12 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
   } else if (isStorePath(pathname)) {
     // Per person: never shared by a cache, never readable by other sites.
     h.set("Cache-Control", pathname === "/apps/catalog.json" ? "private, no-store" : "private, no-cache");
-    h.set("Vary", "Cookie");
-    // Members' files: no other site reads them (the cloud opens bundles to every origin).
+    h.set("Vary", "Cookie, Origin");
+    // Members' files: no other site reads them (the cloud opens bundles to every origin). Alto's own two may read each
+    // other's, without the sign-in: an app's DID document names one address for its feed, and the shell runs at both.
     for (const name of ["Access-Control-Allow-Origin", "Access-Control-Expose-Headers"]) h.delete(name);
+    const from = request.headers.get("Origin");
+    if (from && ALTO_ORIGINS.includes(from)) h.set("Access-Control-Allow-Origin", from);
   } else if (pathname.startsWith("/apps/")) {
     // Published apps' feeds, builds and DID documents (appFile). Signed
     // files, so any dashboard may fetch them; always revalidated, so an
