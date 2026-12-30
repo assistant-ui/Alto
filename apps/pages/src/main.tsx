@@ -2655,7 +2655,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
           {!listed.pages?.some((p) => p.file.actor !== file) && <p className="link-none">You have no other pages yet.</p>}
         </div>
       </Dialog>
-      <Confirm open={clearing} onOpenChange={setClearing} title="Clear this page?" action="Clear" onAction={() => editor?.remove(blocks.map((b) => b.id))}>
+      <Confirm open={clearing} onOpenChange={setClearing} title="Clear this page?" action="Clear" about={blocks} onAction={(there) => editor?.remove(there.map((b) => b.id))}>
         Everything written on it goes, for everyone on it. Its title, icon and cover stay, and Undo brings the writing back.
       </Confirm>
       <Dialog open={commands} onOpenChange={setCommands} title="Commands" about="What the keyboard does on a page. What is in the box is typed: at a line's start and then a space, or around the words." width={440}>
