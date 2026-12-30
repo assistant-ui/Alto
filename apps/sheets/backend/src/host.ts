@@ -336,7 +336,7 @@ const SheetsHost = resource((file: SheetsFile) => {
     return keys.length;
   }
 
-  /** Why each of the formulas at `keys` that shows an error does, by its address: the first ERRORS of them. */
+  /** Why each of the formulas at `keys` that shows an error does, by its address. */
   function errorsAt(keys: string[]): [string, string][] {
     const formulas = keys.filter((key) => state.cells[key] && isFormula(state.cells[key].input));
     if (!formulas.length) return [];
@@ -344,7 +344,7 @@ const SheetsHost = resource((file: SheetsFile) => {
     return formulas.flatMap((key): [string, string][] => {
       const v = values(key);
       return v instanceof SheetError ? [[key, `${v.code}: ${v.message}`]] : [];
-    }).slice(0, ERRORS);
+    });
   }
 
   const commands = useStatewireCommands({
@@ -354,7 +354,7 @@ const SheetsHost = resource((file: SheetsFile) => {
       const plan = refused(() => writing(state, changes, expected, seen));
       const changed = commit(this, plan);
       const errors = tell ? errorsAt(Object.keys(plan.changes)) : [];
-      return { changed, moves: state.moves.n, ...(errors.length && { errors: Object.fromEntries(errors) }) };
+      return { changed, moves: state.moves.n, ...(errors.length && { errors: Object.fromEntries(errors.slice(0, ERRORS)), more: errors.length > ERRORS }) };
     },
     clear(range: string, seen: number) {
       mustWrite(this);
@@ -426,7 +426,7 @@ const SheetsHost = resource((file: SheetsFile) => {
         execute: ({ range }) => ({ ...readCells(state.cells, range, kept), moves: state.moves.n }),
       }),
       write: tool({
-        description: `Sets cells by address. Each is its input (text such as "Name", "12" or "=SUM(B2:B9)"; a number; true or false; "" or null to empty it), or { input?, bold?, format? } where format is ${FORMATS.map((f) => `"${f}"`).join(", ")} or null. Cells not named are left as they are. Answers how many changed, \`moves\`, and as \`errors\` why a formula in those cells shows an error (the first ${ERRORS} of them). It is written all the same: correct it and write it again.`,
+        description: `Sets cells by address. Each is its input (text such as "Name", "12" or "=SUM(B2:B9)"; a number; true or false; "" or null to empty it), or { input?, bold?, format? } where format is ${FORMATS.map((f) => `"${f}"`).join(", ")} or null. Cells not named are left as they are. Answers how many changed, \`moves\`, and as \`errors\` why a formula in those cells shows an error (the first ${ERRORS} of them; \`more\` says whether some are left out). It is written all the same: correct it and write it again.`,
         parameters: {
           type: "object",
           properties: {
