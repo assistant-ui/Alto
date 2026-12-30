@@ -168,7 +168,7 @@ export function docHeader(s: Pick<Session, "id" | "title">, doc: SessionDoc | un
   return `Notes of the session ${sessionName(s)} (${s.id}), revision ${doc.rev} by ${doc.by ?? "the owner"}, ${when(doc.at)}. Rewrite them whole over it: ${cmd("session")} doc --session ${s.id} --set-file - --base ${doc.rev}`;
 }
 
-const HEADING = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
+const HEADING = /^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/;
 const sameHeading = (a: string, b: string) => a.trim().toLowerCase() === b.trim().replace(/^#+\s*/, "").toLowerCase();
 
 /**
@@ -215,18 +215,22 @@ function inCode(text: string[], first: number, refuse: (why: string) => Usage): 
  * The notes with one section's words replaced (`board session doc --edit-section`): the lines under its heading (up to
  * the next heading as high or higher) become `body`; a heading not there yet goes at the end (## heading); an empty
  * body takes the section out, heading and all. The other sections stay as they are, empty lines too; there is one
- * empty line where the edit joins two parts. A code block that seems to lack its end (inCode), in
- * the notes or the new words: refused (Usage). `gone`: the replaced lines that look like a heading as high as the
- * section's or higher and that the new words don't have, however the code blocks were read (replacedLines says them).
+ * empty line where the edit joins two parts. A code block that seems to lack its end (inCode), in the notes or the new
+ * words, and a heading that is there only inside a code block: refused (Usage). `gone`: the replaced lines that look
+ * like a heading as high as the section's or higher and that the new words don't have, however the code blocks were
+ * read (replacedLines says them).
  */
 export function withSection(text: string, heading: string, body: string): { text: string; gone: GoneLine[] } {
   const name = heading.trim().replace(/^#+\s*/, "");
   const lines = text ? text.split("\n") : [];
   const code = inCode(lines, 1, (why) => new Usage(`The code blocks in the notes don't pair up: ${why}. Where a section ends can't be told, so nothing was written. Close the block and write the notes whole: ${cmd("session")} doc --set-file <path>|- --base <rev>.`));
-  const at = lines.findIndex((l, i) => {
-    const h = !code[i] && HEADING.exec(l);
+  const named = (l: string) => {
+    const h = HEADING.exec(l);
     return !!h && sameHeading(h[2]!, name);
-  });
+  };
+  const at = lines.findIndex((l, i) => !code[i] && named(l));
+  const hidden = at < 0 ? lines.findIndex(named) : -1;
+  if (hidden >= 0) throw new Usage(`The notes have that heading on line ${hidden + 1} (${saidLine(lines[hidden]!.trim(), 80)}), but inside a code block, so it isn't read as a section. Nothing was written: a second one would stand beside it. If it is a section, close the code block above it and write the notes whole: ${cmd("session")} doc --set-file <path>|- --base <rev>. If it isn't, give the new section another name.`);
   const full = body.replace(/\r\n?/g, "\n");
   const words = full.trim();
   const given = words.split("\n");
@@ -241,8 +245,8 @@ export function withSection(text: string, heading: string, body: string): { text
   const above = [...lines.slice(0, at), ...kept, ""].join("\n").replace(/\n{3,}$/, "\n\n");
   const still = given.map((l) => l.trim());
   const gone = lines.slice(at + 1, end).flatMap((l, i) => {
+    if ((HEADING.exec(l)?.[1]!.length ?? 7) > level) return [];
     const words = l.trim();
-    if (!/^ {0,3}#/.test(l) || (HEADING.exec(words)?.[1]!.length ?? 7) > level) return [];
     const kept = still.indexOf(words);
     if (kept >= 0) still.splice(kept, 1);
     return kept >= 0 ? [] : [{ line: at + 2 + i, text: words }];
