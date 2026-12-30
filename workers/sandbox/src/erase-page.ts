@@ -2,13 +2,20 @@
 // page. The service worker never answers this path (sw.ts sends every sandbox path but the boot page and the fonts to
 // the network), so a copy whose worker or boot page is broken can still be removed: what it stores lives on this
 // origin, and only a page of this origin can erase it.
-//   page   -> parent  alto:ready, to any page around it
+//   page   -> parent  alto:ready { takes }, to any page around it: `takes` names what this page takes (ASKED). A page from
+//                      before it said so takes none of what came since
 //   parent -> page    alto:erase { id, key? } its own copy of `id` (the label says whose: erase-copy.ts copyOf)
 //   parent -> page    alto:erase-unsent { id, key?, file } only what pages of live file `file` keep that its file doesn't have
 //                      (packages/ui/src/storage/begun.ts), here and in the pages open on it. A type of its own: a page from before
 //                      it leaves it unanswered, where it would take a narrower alto:erase for a whole one
 //   parent -> page    alto:erase-own { id, key?, before } only what the app's pages keep here for a person alone
 //                      (packages/ui/src/storage/own-kept.ts), up to `before` (ms), when they signed out: whoever signs in since keeps theirs
+//   parent -> page    alto:erase-ended { id, key?, before } as a sign-in ended that nobody asked to end, at `before`: the copies of
+//                      what files have (COPIES) go as with alto:erase-own. The rest of what is kept for a person alone may be
+//                      something they wrote and never sent (a draft, the commands a file hasn't answered: keep-unsent.ts),
+//                      and no name tells: each stays for UNSENT_MS from when it was written, or from `before` where it
+//                      doesn't say, and goes then. A type of its own, and sent only to a page whose alto:ready names it:
+//                      an older page would erase those at once
 //   parent -> page    alto:unsent { id, key?, files } asks which of the live files `files` have such things kept here, and removes
 //                      nothing: Alto names them to a person before they sign out. Answered with alto:unsent-kept { files }.
 //                      A file is named by its id, and by its LiveWorker's for the commands it never answered (unsentOf)
@@ -22,7 +29,7 @@ import { copyOf, eraseCopy } from "./erase-copy";
 import { frameParent } from "./frame-policy";
 
 /** What this page takes. */
-const ASKED = ["alto:erase", "alto:erase-unsent", "alto:erase-own", "alto:unsent"];
+const ASKED = ["alto:erase", "alto:erase-unsent", "alto:erase-own", "alto:erase-ended", "alto:unsent"];
 const label = originLabel(location.hostname);
 let busy = false;
 
@@ -43,7 +50,7 @@ addEventListener("message", (event) => {
     }
     if (type === "alto:unsent") return { type: "alto:unsent-kept", files: unsentOf((event.data as { files?: unknown }).files) };
     if (type === "alto:erase-unsent") return eraseUnsent((event.data as { file?: unknown }).file);
-    if (type === "alto:erase-own") return eraseOwn((event.data as { before?: unknown }).before);
+    if (type === "alto:erase-own" || type === "alto:erase-ended") return eraseOwn((event.data as { before?: unknown }).before, type === "alto:erase-ended");
     await eraseCopy((step) => reply({ type: "alto:erase-step", step }));
   })().then(
     (answer) => reply(answer ?? { type: "alto:erased" }),
@@ -83,8 +90,11 @@ function eraseUnsent(file: unknown) {
   for (const key of Object.keys(localStorage)) if (key.startsWith(unsentKey(file))) localStorage.removeItem(key);
 }
 
-/** Each person's goes, and nobody's stays. */
-async function eraseOwn(before: unknown) {
+/**
+ * Each person's goes, and nobody's stays. `waits`: their sign-in only ended, so of what is kept by name only what is a day
+ * old goes, by its own time or else by `before`: the rest may be what they wrote and didn't send. The copies go either way.
+ */
+async function eraseOwn(before: unknown, waits = false) {
   if (typeof before !== "number") throw new Error("Until when?");
   for (const key of Object.keys(localStorage)) {
     if (!key.startsWith(KEPT + OWN) || key.startsWith(KEPT + NOBODY)) continue;
@@ -94,7 +104,9 @@ async function eraseOwn(before: unknown) {
     } catch {
       // Not written whole: nobody can read it either.
     }
-    if (!(typeof at === "number" && at > before)) localStorage.removeItem(key);
+    // A time later than now is none: a clock that was wrong wrote it, or an app that wants it kept for good.
+    if (typeof at === "number" && at > Date.now()) at = undefined;
+    if (waits ? Date.now() - (typeof at === "number" ? at : before) >= UNSENT_MS : !(typeof at === "number" && at > before)) localStorage.removeItem(key);
   }
   // Emptied, not deleted: that would wait for a page that has it open, and keep the next one from opening it.
   for (const { name } of (await indexedDB.databases?.()) ?? []) if (name?.startsWith(COPIES)) await empty(name, before);
@@ -122,7 +134,7 @@ async function empty(name: string, before: number) {
         const at = (e.target as IDBRequest<IDBCursorWithValue | null>).result;
         if (!at) return;
         const kept = (at.value as { at?: unknown } | null)?.at;
-        if (!(typeof kept === "number" && kept > before)) at.delete();
+        if (!(typeof kept === "number" && kept > before && kept <= Date.now())) at.delete();
         at.continue();
       };
     await done;
@@ -131,4 +143,4 @@ async function empty(name: string, before: number) {
   }
 }
 
-if (window.parent !== window && label) window.parent.postMessage({ type: "alto:ready" }, "*");
+if (window.parent !== window && label) window.parent.postMessage({ type: "alto:ready", takes: ASKED }, "*");
