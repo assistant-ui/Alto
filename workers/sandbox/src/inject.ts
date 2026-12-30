@@ -435,7 +435,7 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
       path: location.pathname + location.search + location.hash,
       owned: shellHistory,
       loaded,
-      ...(loaded && loadType === "back_forward" ? { returned: true } : {}),
+      ...(loaded && loadType === "back_forward" ? { returned: Date.now() - performance.now() } : {}),
       // Also once it is told to stop, as its tab goes behind another: the step it comes back to is compared with it.
       ...(shellHistory || shellPages ? { state: history.state as unknown } : {}),
       ...(push ? { push: true } : {}),
@@ -449,8 +449,10 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     const original = history[name];
     history[name] = function (this: History, ...args: Parameters<History["pushState"]>) {
       const push = name === "pushState" && shellHistory;
-      if (push) leave();
+      const was = location.href;
+      const at: [number, number] = [scrollX, scrollY];
       const result = (push ? replaceState : original).apply(this, args);
+      if (push || location.href !== was) from = at;
       where(push);
       return result;
     } as History["pushState"];
@@ -461,7 +463,10 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   // a download stay the browser's, as does every step in a browser without the Navigation API (Safari before 26.2).
   const nav = (window as { navigation?: Navigation }).navigation;
   let steps: number[] = [];
-  /** Whether going to `to` is a step the shell takes: then it is told, and the page goes there in place. */
+  /**
+   * Whether going to `to` is a step the shell takes: then it is told, and the page goes there in place. Any other is an
+   * entry of the frame's own: Back over it moves the frame alone, and the shell's step doesn't change.
+   */
   const taken = (to: string, sameDocument: boolean) => {
     const url = URL.parse(to, document.baseURI);
     if (!shellHistory || url?.origin !== location.origin || cleanPath(url.pathname + url.search + url.hash) === undefined) return false;
