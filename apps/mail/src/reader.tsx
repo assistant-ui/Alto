@@ -144,6 +144,9 @@ function Body({ body, asText, depth = 0 }: { body: MailBody; asText: boolean; de
   );
 }
 
+/** A header as an inner message has it, cut where it would only push what comes after it away. */
+const cut = (words = "") => (words.length > 300 ? `${words.slice(0, 300)}…` : words);
+
 /**
  * A message inside another, which can be anybody's. The frame and who it says it is from are the page's own, outside
  * the email's HTML, so no email can hide them. Deep ones take no more of the width.
@@ -153,8 +156,8 @@ function Inside({ message, asText, depth }: { message: InnerMessage; asText: boo
     <section aria-label="Message inside this one" className={`border bg-muted py-3 ${depth > 3 ? "border-x-0" : "rounded-lg px-3"}`}>
       <div className="pb-3 text-meta text-muted-foreground">
         <p>Message inside this one</p>
-        <p className="text-body text-foreground">{message.from ? `It says it is from ${message.from}` : "It doesn't say who it is from"}</p>
-        <p>Subject: {message.subject || "(No subject)"}</p>
+        <p className="text-body text-foreground">{message.from ? `It says it is from ${cut(message.from)}` : "It doesn't say who it is from"}</p>
+        <p>Subject: {cut(message.subject) || "(No subject)"}</p>
         {fullDate(message.date) && <p>{fullDate(message.date)}</p>}
       </div>
       {/* No real email goes so deep, and React and the browser have an end. */}
