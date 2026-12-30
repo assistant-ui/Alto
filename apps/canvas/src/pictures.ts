@@ -35,9 +35,15 @@ export async function pictureOf(file: Blob, max = MAX_IMAGE_CHARS): Promise<Pict
       const canvas = document.createElement("canvas");
       canvas.width = Math.max(1, Math.round(w * k));
       canvas.height = Math.max(1, Math.round(h * k));
-      canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
-      // WebP keeps what is see-through. A browser that can't write it answers another kind, and the picture goes as a JPEG.
+      const pen = canvas.getContext("2d")!;
+      pen.drawImage(img, 0, 0, canvas.width, canvas.height);
+      // WebP keeps what is see-through. Where the browser can't write it, or it is too large, the picture goes as a JPEG, on white.
       for (const type of ["image/webp", "image/jpeg"]) {
+        if (type === "image/jpeg") {
+          pen.globalCompositeOperation = "destination-over";
+          pen.fillStyle = "#fff";
+          pen.fillRect(0, 0, canvas.width, canvas.height);
+        }
         const data = canvas.toDataURL(type, 0.86);
         if (data.startsWith(`data:${type}`) && data.length <= max) return { data, w, h };
       }
