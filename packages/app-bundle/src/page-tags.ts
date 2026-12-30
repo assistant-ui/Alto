@@ -1,6 +1,7 @@
 // A page's tags, read the way a pack needs them: which tags there are, and which files of the bundle they load. Text
 // that only looks like a tag (in a comment, inside a script or a style, escaped sample code) is none. Not a parser:
 // enough for what a pack says of a page, never for what a browser does with one.
+import { decodeHTMLAttribute } from "entities/decode";
 
 /** A tag of a page: its name in lower case, its attributes as written, and for a script or a style its text. */
 export interface PageTag {
@@ -17,10 +18,10 @@ export function pageTags(html: string): PageTag[] {
   return [...html.replace(/<!--[^]*?(?:-->|$)/g, "").matchAll(TAG)].map((m) => (m[1] ? { name: m[1].toLowerCase(), attributes: m[2]!, text: m[3]! } : { name: m[4]!.toLowerCase(), attributes: m[5]! }));
 }
 
-/** An attribute's value in a tag's attributes, as written; undefined when it has none. */
+/** An attribute's value with HTML character references decoded once, or undefined when it has none. */
 export function attribute(attributes: string, name: string): string | undefined {
   const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i").exec(attributes);
-  return m ? (m[1] ?? m[2] ?? m[3]) : undefined;
+  return m ? decodeHTMLAttribute(m[1] ?? m[2] ?? m[3]!) : undefined;
 }
 
 /** Which attribute of a tag names a file the page loads. A link's is told by its rel; the href of an <a> is where a person may go, not a file the page loads. */

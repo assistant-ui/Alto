@@ -168,6 +168,9 @@ importers:
       dompurify:
         specifier: 3.5.2
         version: 3.5.2
+      entities:
+        specifier: 9.0.0
+        version: 9.0.0
       esbuild-wasm:
         specifier: 0.28.2
         version: 0.28.2

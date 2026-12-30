@@ -9,7 +9,8 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
   Pages: they name the path that `index.html` loads, and say to build the site with `/` as its base path. `alto dev`
   keeps the last good build and goes on watching. Any other script or stylesheet that a page loads and the bundle
   doesn't have is named, and the command goes on: one whose name has another case, one in `node_modules`, or the tag of
-  Vercel's analytics. Before, nothing was said, and the app could open as a blank page.
+  Vercel's analytics. Before, nothing was said, and the app could open as a blank page. The pack reads HTML
+  character references in script and stylesheet paths once, so `src="/R&amp;D/a.js"` finds `/R&D/a.js` in the bundle.
 - `alto board antigravity --headless` prints a long answer whole. Now and then a Korean letter or an emoji in it came out
   as `�`. The same is fixed in what the CLI reads from Codex and other programs.
 - A command the CLI prints to run or paste has its addresses, names, ids and paths in single quotes where a shell would
