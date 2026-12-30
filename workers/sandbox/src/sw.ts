@@ -504,8 +504,9 @@ function takeQuickOpen(event: Asker, url: URL): OriginMeta | undefined {
 }
 
 /**
- * A parent's quick open (workers/dashboard/src/runtime/sandbox/sandbox.ts), with no boot page: OPEN_PATH?bundle=<the build the
- * boot page last told it this origin serves>&path=<a page>. The page opens only if this origin serves that build, as
+ * A quick open: a parent's (packages/shell/src/sandbox-frame.ts directOpenUrl), with no boot page, or the boot page's own
+ * (boot.ts checkedOpen). OPEN_PATH?bundle=<the build the boot page last said this origin serves>&path=<a page>&key=<a key
+ * that may have signed it, one or more for a signed app>. The page opens only if this origin serves that build, as
  * its signed head says (or an unsigned bundle's bytes, or an app from a URL's address), never as a stored record says:
  * the app writes those, and could keep the build it is running when the parent has moved on, or another app's. Else
  * answer alto:empty here, even offline, so the parent boots the app with its own records (boot.ts).

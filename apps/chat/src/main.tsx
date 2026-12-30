@@ -123,7 +123,7 @@ interface Held {
   rev: number;
   failed?: string;
 }
-/** How the page on screen follows it. */
+/** How the page on screen follows what is kept for the person (mine.ts), once it is there to. */
 const following: Follow = { left: () => {}, known: () => {} };
 /** A message the account hasn't said it has: the box it was sent from, where it goes, and its words, with what they link to, while they aren't back in that box. */
 type Unsent = { id: string; box: string; chat: string; text?: string; links?: Named[] };

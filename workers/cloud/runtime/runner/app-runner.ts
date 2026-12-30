@@ -126,7 +126,7 @@ class AccessChanged extends Error {}
 
 /** Where the supervisor keeps the file's sign-ins (#signIns), by name. */
 const SIGN_IN = "sign-in:";
-/** The supervisor's rows a restore keeps as they are (platformRewind): whose the file is, who may open it and how, which of an admin's changes were made to that, and what agent sessions told it that waits. */
+/** The supervisor's rows a restore keeps as they are (platformRewind): whose the file is, who may open it and how, what they connected to it, which of an admin's changes were made to that, and what agent sessions told it that waits. */
 const KEPT_ROWS = ["meta", "grants", "grant-via", "join-cap", "ever", "unindexed", "link-secret", "links", "invites", "open-web", "hook", "connections", "agreed", "old-people", "profiles", "acl-rev", "ids", "hand-over", "hand-reserved", "handed", "hand-last", "hand-declined", "hand-links", "hand-none", "hand-left", "session-events", "turn-ended-queue", "session-ended-queue", "admin-made", "private"];
 
 /** What an admin of Alto asks a file (platformAdminLook). */

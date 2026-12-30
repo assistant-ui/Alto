@@ -88,7 +88,7 @@ const tell = (did: string, cap: AccountCap) => listeners.forEach((fn) => fn(did,
 const channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("alto-grant-outbox") : undefined;
 /** What the account took for an op, if it wrote anything: every tab's kept answer takes it before the op goes. */
 type Taken = { policy: Policy | null; /** The account that took it. */ as: string } | undefined;
-/** Here and in every other tab: the list changed, read it again. */
+/** Here and in every other tab: the list changed, read it again. With `added`, the others try to send it too. */
 const changed = (did: string, cap: AccountCap, added = false, taken?: Taken) => {
   tell(did, cap);
   channel?.postMessage({ did, cap, added, taken });

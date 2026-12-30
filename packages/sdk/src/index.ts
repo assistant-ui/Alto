@@ -74,11 +74,12 @@ export { explain } from "./page/sheets.ts";
 export { type LiveWorkerRole, type LiveWorkerEntry, type LiveWorkerInfo, type LiveWorkerProfile, LiveWorker, type AccessChange } from "./page/live-workers.ts";
 
 /**
- * The app's backend. It has no URL: `fetch()` can't reach it, so a URL that
- * came from anywhere (a link, a message, another site) never becomes a call
- * to it. Paths name a LiveWorker and what to send it:
+ * The app's backend. It takes a path, never a URL, so a URL that came from
+ * anywhere (a link, a message, another site) never becomes a call with the
+ * app's token. Paths name what to ask:
  *
- *   /whoami
+ *   /whoami                    who the token is for
+ *   /server/<path>             the app's own server (alto.server in its manifest), as /<path>
  *   /actors                    GET: the user's LiveWorkers; POST /actors/<Class>: a new one
  *   /actor/<id>/<path>         one LiveWorker
  */

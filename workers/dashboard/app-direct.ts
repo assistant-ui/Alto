@@ -64,7 +64,7 @@ const FOR_THE_SHELL = new Set(["x-alto-role", "x-alto-ai-refused", "x-alto-ai-si
 /** And for the client itself: the redirect of the app's server, which it asked for. */
 const KEPT = new Set([...FOR_THE_SHELL, SERVER_REDIRECT_HEADER]);
 
-/** The backend's answer to an app's own call, readable by that app's origin: its own headers, none of the platform's. */
+/** The backend's answer to an app's own call, readable by that app's origin: its own headers, and of the platform's only KEPT. */
 export function withAppCors(res: Response, origin: string): Response {
   if (res.status === 101) return res;
   const out = new Response(res.body, res);

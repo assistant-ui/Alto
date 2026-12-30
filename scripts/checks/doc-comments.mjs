@@ -25,4 +25,4 @@ for (const [file, source] of readSources(filesAt(to, [], maxBuffer), changed, ma
     process.exitCode = 1;
   }
 }
-if (process.exitCode) console.error("doc-comments: move each back above what it describes, or make the two one comment.");
+if (process.exitCode) console.error("doc-comments: move each back above what it describes, or make the two one comment. Then reread it against the code it stands on now: nobody has kept it true meanwhile.");

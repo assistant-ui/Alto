@@ -244,7 +244,7 @@ const PLC_KEY_FRAGMENTS = ["alto", "appos"];
 /**
  * The keys a DID document lets sign bundles. A did:web's: P-384 or Ed25519 keys in
  * assertionMethod, each embedded or a "<did>#fragment" reference into this
- * document's verificationMethod, with controller === the DID. Keys
+ * document's verificationMethod, with controller === the DID, 16 at most. Keys
  * elsewhere (authentication, other documents) don't count. Other key types (P-256,
  * secp256k1) are skipped. A did:plc's (plc.directory writes no assertionMethod):
  * the P-384 or Ed25519 verificationMethod "<did>#alto", and "<did>#appos" (its name before
