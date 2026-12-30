@@ -207,11 +207,14 @@ function take(e: MessageEvent<Relayed | null>): void {
 }
 
 export function install(): void {
+  // A child can create the channel before this page loads. Only a previous install set its listener.
+  const { port2 } = fromFrames(window);
+  if (port2.onmessage) return;
+  port2.onmessage = take;
   const sw = navigator.serviceWorker;
   sw?.addEventListener("message", take);
   // Messages from the service worker wait until the page says it listens.
   sw?.startMessages();
-  fromFrames(window).port2.onmessage = take;
 
   const original = window.fetch.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {

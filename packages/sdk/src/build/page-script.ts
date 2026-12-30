@@ -29,12 +29,15 @@ export async function writePageScript(
     logLevel: "warning",
   });
   const script = `<script src="/${fileName}"></script>`;
-  const pages = readdirSync(out, { recursive: true, withFileTypes: true })
-    .filter((e) => e.isFile() && page.test(e.name))
-    .map((e) => join(e.parentPath, e.name));
-  for (const file of pages) {
+  const pages: string[] = [];
+  for (const e of readdirSync(out, { recursive: true, withFileTypes: true })) {
+    if (!e.isFile() || !page.test(e.name)) continue;
+    const file = join(e.parentPath, e.name);
     const html = readFileSync(file, "utf8");
-    writeFileSync(file, inHead(html, script));
+    const withScript = inHead(html, script);
+    if (withScript === html) continue;
+    writeFileSync(file, withScript);
+    pages.push(file);
   }
   return pages;
 }
