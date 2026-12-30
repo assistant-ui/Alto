@@ -235,8 +235,8 @@ const priceEnd = String.raw`(?:[.,]\d+)?${numberSuffix}${currencySuffix}`;
 const prefixed = String.raw`${currencyPrefix}(?:${range}|${grouped}(?!${priceEnd}(?!${space}\d))|${firstDigits})${numberEnd}`;
 // A sign doesn't follow a word. A plus is none either after another plus or a bracket (“C++11”), or where it adds (notAdding).
 const amountSign = String.raw`(?:(?<![\p{L}\p{N}_])[−${hyphenChars}]|(?<![\p{L}\p{N}_+)])${notAdding}\+)?`;
-// “2026-12 200 €” starts with a month, but “€2000-10 500” and “2000-12 000 €” are price ranges.
-const yearMonth = String.raw`(?:19|20)\d{2}[${hyphenChars}](?:0[1-9]|1[0-2])${space}(?!000)`;
+// “2026-12 200 €” starts with a month, but “€2000-10 500” and “2000-12 050 €” are price ranges.
+const yearMonth = String.raw`(?:19|20)\d{2}[${hyphenChars}](?:0[1-9]|1[0-2])${space}(?!0)`;
 const price = String.raw`${amountSign}(?:(?:(?!${yearMonth})${range}|${grouped})${priceEnd}|${plain}${currencySuffix})`;
 const amount = String.raw`${amountSign}(?:${prefixed}|${plain})(?:${space}?[%‰](?!\d))?`;
 const amounts = new RegExp(String.raw`(?:${price}|${amount})(?![\ufe0f\u20e3])`, "gu");
