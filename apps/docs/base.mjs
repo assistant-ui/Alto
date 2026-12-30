@@ -54,7 +54,7 @@ const ALTO = {
     ["if (event.key === 'Enter') {\n", "if (event.key === 'Enter') {\n            if (commitFirst(event)) return;\n"],
     ["else if (event.key === 'Escape') {", "else if (escapes(event)) {"],
   ],
-  // Someone else changes the shape of the table a person types in: the keyboard goes along with its cell.
+  // The table's rows or columns change under a person who types in it: the keyboard goes along with its cell, and so does its Undo.
   // This entry and docEditable's were written in src/base by hand first and copied here: not yet run against a checkout of Base.
   "DocTable.tsx": [
     [
@@ -63,12 +63,25 @@ const ALTO = {
 `import { useLayoutEffect, useRef, useState } from 'react';
 import { carried } from 'alto-ui/lay';
 import { movedCell } from 'alto-ui/lay-blocks';
+import { actedIds, carriedIds, freshIds, type Ids } from '../table-ids';
 `,
     ],
     [
 `  const run = (action: DocTableAction, index: number) => setRows(applyDocTableAction(rows, action, index));
 `,
-`  const run = (action: DocTableAction, index: number) => setRows(applyDocTableAction(rows, action, index));
+`  /* Each row and column has an id for as long as it is there, so a cell keeps its element, and with it its Undo, wherever it goes. */
+  const [ids] = useState(() => ({ of: rows, now: freshIds(rows), next: null as { of: string; now: Ids } | null }));
+  if (JSON.stringify(ids.of) !== JSON.stringify(rows)) {
+    ids.now = ids.next?.of === JSON.stringify(rows) ? ids.next.now : carriedIds(ids.of, rows, ids.now);
+    ids.next = null;
+    ids.of = rows;
+  }
+  const run = (action: DocTableAction, index: number) => {
+    const act = (grid: string[][]) => applyDocTableAction(grid, action, index);
+    /* Made here, it is known what goes where. */
+    ids.next = { of: JSON.stringify(act(rows)), now: actedIds(ids.now, act) };
+    setRows(act(rows));
+  };
 
   /* Someone else put in, took out or moved a row or a column: the keyboard goes along with the cell it is in. Looked at before this draw. */
   const root = useRef<HTMLDivElement>(null);
@@ -79,8 +92,8 @@ import { movedCell } from 'alto-ui/lay-blocks';
     drawn.current = rows;
     if (!held || JSON.stringify(was) === JSON.stringify(rows)) return;
     const to = movedCell(was, rows, held);
-    if (to?.r === held.r && to.c === held.c) return;
     const cell = to && cellAt(root.current, to);
+    if (cell && cell === document.activeElement) return;
     /* Taken out itself: the cell in its place is another one, and nothing is typed into that unasked. */
     if (!cell) return cellAt(root.current, held)?.blur();
     cell.focus({ preventScroll: true });
@@ -88,6 +101,8 @@ import { movedCell } from 'alto-ui/lay-blocks';
   });
 `,
     ],
+    ['<tr key={r} className="os-doc-table-row">', '<tr key={ids.now.rows[r]} className="os-doc-table-row">'],
+    ['<Cell key={c} scope=', '<Cell key={ids.now.columns[c]} scope='],
     [
 `<div className={cx('os-doc-table', readOnly && 'is-readonly', className)} onPointerLeave`,
 `<div ref={root} className={cx('os-doc-table', readOnly && 'is-readonly', className)} onPointerLeave`,
