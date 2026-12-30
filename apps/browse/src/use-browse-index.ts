@@ -1,7 +1,7 @@
 // Loading Browse's file index and Trash from the shell, polling while hosts or apps are still answering, and reading per-app metadata on demand.
 import { alto, CloudError, type FileIndex, type TrashedFile } from "@alto-os/sdk";
 import { errorText } from "alto-ui/error-text";
-import { silentApps, withoutTrashed } from "alto-ui/files";
+import { silentDids, withoutTrashed } from "alto-ui/files";
 import { type Toast } from "alto-ui/kit";
 import { named } from "alto-ui/named";
 import { askFor, canSay, onSaid, readTools, saidOf, toolCount, type Told } from "alto-ui/app-info/says";
@@ -75,7 +75,7 @@ export function useBrowseIndex(say: Say) {
   useEffect(() => {
     if (!listed || failed) return;
     const coming = isComing(listed) || peopleComing(listed) || othersComing(listed);
-    if (!coming && !silentApps(listed)) return void (tries.current = 0);
+    if (!coming && !silentDids(listed).length) return void (tries.current = 0);
     if (!coming && tries.current === 5) return;
     const again = setTimeout(list, coming ? 300 : 5000 * 2 ** tries.current++);
     return () => clearTimeout(again);

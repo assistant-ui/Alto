@@ -103,17 +103,16 @@ export const stateOf = (index: FileIndex, host: string) => (index.hosts.find((h)
 /** The cloud's apps whose store didn't answer, by DID (in no SDK type yet): the index has the other apps' files. */
 export const silentDids = (index: FileIndex) => (index as { silentDids?: string[] }).silentDids ?? [];
 const listNames = new Intl.ListFormat("en");
-/** The cloud's apps that didn't answer, in words: "Canvas and 1 other app". Undefined when all did. */
-export function silentApps(index: FileIndex): string | undefined {
-  const dids = silentDids(index);
-  const names = ((index as { apps?: { did: string; name: string }[] }).apps ?? []).filter((a) => dids.includes(a.did)).map((a) => a.name);
-  const others = dids.length - names.length;
+/** The cloud's apps that didn't answer (`dids`), in words: "Canvas and 1 other app". One that isn't among `apps` has no name here. Undefined when all did. */
+export function silentApps(dids: readonly string[], apps: readonly { did: string; name: string }[] = []): string | undefined {
+  const names = apps.filter((a) => dids.includes(a.did)).map((a) => a.name);
+  const others = dids.filter((did) => !apps.some((a) => a.did === did)).length;
   return dids.length ? listNames.format([...names, ...(others > 0 ? [`${others} ${names.length ? "other " : ""}${others > 1 ? "apps" : "app"}`] : [])]) : undefined;
 }
 /** What to say of the files that couldn't be listed, on the hosts `shown` takes. Undefined when none. */
 export function unlisted(index: FileIndex, shown: (host: string) => boolean): string | undefined {
   const hosts = index.hosts.filter((h) => stateOf(index, h.id) === "unreachable" && shown(h.id)).map((h) => h.label);
-  const apps = shown("cloud") ? silentApps(index) : undefined;
+  const apps = shown("cloud") ? silentApps(silentDids(index), (index as { apps?: { did: string; name: string }[] }).apps) : undefined;
   if (!hosts.length) return apps && `Couldn't list the files of ${apps}.`;
   return `Couldn't list the files on ${listNames.format(hosts)}${apps ? `, nor those of ${apps}` : ""}.`;
 }
