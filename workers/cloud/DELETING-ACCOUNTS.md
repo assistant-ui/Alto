@@ -1,5 +1,10 @@
 # Deleting an account
 
+**Until both are done on the real cloud with our own test accounts, delete no account that owns a shared file (the plan
+says `USED BY`; plan again right before, they can share until the lock): a deletion that passes a shared file on, and a
+restore of a handed-over file (RESTORE.md).
+Whoever does them takes this paragraph out.**
+
 Someone asks, by email to privacy@assistant-ui.com, for their Alto account to be deleted. An operator does it with
 `scripts/account.mjs`, which talks to the cloud's `Operator` entrypoint (`operator.ts`). It needs a wrangler sign-in that
 may deploy to our Cloudflare account. Add `--local` to try it on the cloud `pnpm dev` runs.
@@ -18,8 +23,11 @@ the real cloud, ending a real Google sign-in, an app's own token being refused.
    changes nothing. File names show only with `--names`; leave it out unless you need them.
 2. Check it is them: the request comes from the address the plan shows, confirmed. If it shows another, they write from
    that one. If they can't, stop: it may be someone else's account.
-3. Answer them: the date it happens, that they can cancel until then, that files they shared go for everyone on them, with
-   the connections others added there, and to save what they want to keep. Ask whether the sign-in account goes too (it also
+3. Answer them: the date it happens, that they can cancel until then, that a file with an editor on it is not deleted but
+   goes to who took it over, else to an editor who can take it: those they added by name first, then those who joined by a
+   link, longest on it first (the plan says to whom: `GOES TO @…`, with `WHO JOINED BY A LINK` for one they never named), that
+   any other file they shared goes for everyone on it, with the connections others added there, that they can pick somebody else or have it deleted instead
+   (Settings, Accounts, Close account), and to save what they want to keep. Ask whether the sign-in account goes too (it also
    opens assistant-ui's other products). If the plan shows apps: that they leave the store but are not deleted. If it shows
    a key they share: who should own it from then on. If they name nobody, those they shared it with go on signing the
    app's builds, and nobody can share, move or remove the key.
@@ -29,11 +37,17 @@ the real cloud, ending a real Google sign-in, an app's own token being refused.
 
 ## 30 days later
 
-5. `node scripts/account.mjs lock <id>`: they can't use Alto any more, nor can agents and computers they let in. Wait 70
+5. `node scripts/account.mjs plan <email>` again: each shared file says whom it goes to, `ACCEPTED` when that person took it
+   over and their day's wait isn't over. One "waiting to be handed over" goes to the longest editor all the same.
+   `node scripts/account.mjs lock <id>`: they can't use Alto any more, nor can agents and computers they let in. Wait 70
    minutes, until no token from before is good.
 6. `node scripts/account.mjs delete <id>` (with `--unlist` if they publish apps; with `--abuse` only if we close the account
    ourselves for breaking our terms: then no file of theirs passes to somebody on it, and the record says so from then on,
-   also for later runs without it): shows the plan, asks for the address the request came from, and deletes. If it stops, or a line says `FAILED`, run it again: it goes on from what is left. It ends
+   also for later runs without it): shows the plan, asks for the address the request came from, and deletes. With
+   `--lines=<file>` it also writes what it did into a file of yours: which file went to whom is kept nowhere else. Delete
+   that file once the deletion is verified (its last run ends without `FAILED`, step 7 is done), 30 days after it at most. A line
+   `NOT DELETED, it is @…'s now` is a file that passed to somebody on it: an editor who can't take it (closing, full, 50 files
+   of that app) is left out, and with none left it is deleted. If it stops, or a line says `FAILED`, run it again: it goes on from what is left. It ends
    only when every app's store was asked again and has nothing of them. What fails each time, for good, can be left out:
    `--skip="<its name, as the line has it>"`. It may go on naming them: look at it first, tell them, and the record keeps
    its name. Their own data in the account still goes. Once it is deleted by hand, and they were told what step 7 lists:
@@ -71,6 +85,8 @@ Whoever adds a kind of data searches the policy for "error reports" and decides 
 And whoever writes a person's handle or name into somebody else's Inbox takes it out again in `forgetSender` (files/sharing/inbox.ts).
 
 - What they wrote in other people's files, but for what only they could see there (above). It is the files' owners'. The plan counts these files.
+  A file they handed over is its new owner's, and so is one that passed to an editor as the account was deleted: it keeps
+  nothing of theirs but what they wrote in it (tried Dec 29, 2026: no row of such a file names them).
 - What an app sent elsewhere, and copies others made of their files.
 - Apps they published, out of the store but not deleted: other people's files run on them. The store keeps the account's
   id and their notes on each build.
@@ -79,6 +95,8 @@ And whoever writes a person's handle or name into somebody else's Inbox takes it
 - Server logs, 7 days. Cloudflare's recovery history, up to 30 days. The sign-in database's at Neon, about two weeks: a
   daily snapshot is kept for 14 days.
 - Our emails with them, the request itself too, for as long as we need them.
+- The operator's file of what a deletion did, which file went to whom (`--lines`): until the deletion is verified, 30 days at
+  most. The privacy policy has to say so before the first real deletion that writes one.
 - What is taken out of our error tracker or our email stays in the encrypted backups at Backblaze for more than a year:
   12 monthly ones, and 60 days after they go.
 - If the sign-in account goes too: its id and the date, in the sign-in site's staff log and list of events, for good.

@@ -22,7 +22,7 @@ The file’s data and attachments come with it. Sign-ins, schedules and agent co
 
 ## Keep a copy outside Alto
 
-When the owner’s [account is deleted](../04-help/02-your-data.md#close-your-account), everyone loses the original file. **Try your copy first.** If someone else will carry on the work, have them open it in their own account.
+When the owner’s [account is deleted](../04-help/02-your-data.md#close-your-account), a file no editor can take over is gone for everyone. **Try your copy first.** If someone else will carry on the work, have them open it in their own account.
 
 | File | What you can take with you |
 | --- | --- |

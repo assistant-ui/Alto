@@ -20,7 +20,7 @@ Alto is a [developer preview](04-help/01-developer-preview.md). For now, an Alto
 
 ## Work together
 
-[Before you bring a team](04-help/01-developer-preview.md#before-you-bring-a-team), check who can read your files and who should own them. You can’t transfer ownership later.
+[Before you bring a team](04-help/01-developer-preview.md#before-you-bring-a-team), check who can read your files and who should own them. An owner can [hand a file over](02-apps-and-files/03-sharing.md#hand-a-file-over) later.
 
 To plan a walk with a friend, [invite them to the board](02-apps-and-files/03-sharing.md). You both need accounts for a private invitation. A **Viewer** can read the map. An **Editor** can add the picnic spot. You can change their role or remove them later.
 

@@ -29,7 +29,7 @@ import type { CloudExports } from "../../platform/rpc";
 import { appRunner, didBatch, storageDid } from "../../identity/did/did-alias";
 import { parseDid } from "../../../../packages/app-bundle/src/swbn/identity";
 import { parseLiveWorkerId } from "../../../../packages/protocol/src/live-workers";
-import { fileName } from "../../../../packages/protocol/src/shown-name";
+import { fileName, quotedName } from "../../../../packages/protocol/src/shown-name";
 import { fail, json } from "../../answers";
 import { jsonBody } from "../../runtime/requests";
 import type { Env } from "../../platform/config";
@@ -135,7 +135,7 @@ const OFF = "Files can't be handed over yet.";
 
 const named = (title: string | undefined) => {
   const name = fileName(title);
-  return name ? `“${name}”` : "a file";
+  return name ? quotedName(name, 120) : "a file";
 };
 const at = (handle: string | null | undefined) => (handle ? `@${handle}` : "Someone");
 

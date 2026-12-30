@@ -44,7 +44,7 @@ To close the group, the owner can [turn off link access, withdraw invitations an
 
 ## Hand the conversation to a new owner
 
-The original file stays with its owner. Before that person [closes their account](../04-help/02-your-data.md#close-your-account), the next organizer can start a new file with the history.
+The owner can [hand the community over](../02-apps-and-files/03-sharing.md#hand-a-file-over) to someone who is on it. Messages, channels and people stay. If the owner can’t be reached, the next organizer can start a new file with the history.
 
 1. In the old community, open the community name and choose **Download a copy**. Even a guest can do this. Keep the JSON file private. It includes messages and who wrote them.
 2. Create a new Community file in your account. Before posting or adding channels, open its name, choose **Bring in a copy** and select the JSON file.
