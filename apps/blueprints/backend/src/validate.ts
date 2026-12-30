@@ -121,14 +121,21 @@ export const ruleText = (rule: string) => (rule ? `${rule}\n` : "");
 /** What the list shows under each blueprint, on one line: its Goal, else the first paragraph after the title. */
 export function summaryOf(text: string): string {
   const goal = /^Goal:[ \t]+(.+)$/m.exec(text)?.[1];
-  if (goal) return clip(oneLine(goal.replace(/[`*_]/g, "")));
+  if (goal) return clip(plain(goal));
   for (const block of text.split(/\n\s*\n/)) {
     const b = block.trim();
     if (!b || b.startsWith("#") || b.startsWith("```")) continue;
     if (b.split("\n").every((l) => /^[A-Z][\w /-]{0,30}:\s/.test(l))) continue;
-    return clip(oneLine(b.replace(/^[-*+]\s+/gm, "").replace(/[`*_]/g, "")));
+    return clip(plain(b.replace(/^[-*+]\s+/gm, "")));
   }
   return "";
 }
+
+// Code, bold and italics. The marks of a name (`read_blueprint`) or a path (`src/**/*.ts`) aren't any.
+// No star opens after a slash where a path goes on or ends (before `.`, `/`, `{`, `-`, a space, a comma, a closing bracket or quote).
+const MARKED = /(`+)(.+?)\1|(?<!\*|\/(?=\*+(?:[\s.\/{},;?!)\]|>-]|["':](?![\p{L}\p{N}])|$)))(\*{1,3})(?![\s*])(.+?)(?<![\s*])\3(?!\*)|\b_([^_\s][^_]*)_\b/gu;
+const unmarked = (line: string): string => line.replace(MARKED, (_all, _ticks, code, _stars, strong, slanted) => code ?? unmarked(strong ?? slanted));
+/** A text's words on one line, without their marks; only its start, as that is all clip keeps. */
+const plain = (text: string) => unmarked(oneLine(text).slice(0, 1000));
 
 const clip = (line: string) => (line.length > 200 ? `${cut(line, 199)}…` : line);
