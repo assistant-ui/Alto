@@ -58,7 +58,7 @@ The page and the worker use the same formula engine in `shared/sheet.ts`. Agents
 | Tool | What it does |
 |---|---|
 | `read` | Returns the inputs and computed values of used cells, including display formatting and error reasons, and `moves`, the count of row moves. An optional `range` narrows the result. Follow `next` for the rest after at most 2000 cells, in whole rows. |
-| `write` | Changes only the named cells and fields. For example, `{"cells":{"B2":3,"C2":4,"D2":{"input":"=B2*C2","format":"currency"}}}` makes D2 show `$12.00`. |
+| `write` | Changes only the named cells and fields. For example, `{"cells":{"B2":3,"C2":4,"D2":{"input":"=B2*C2","format":"currency"}}}` makes D2 show `$12.00`. A formula that shows an error is written all the same. `errors` in the answer then says why, by address, for the first 20 formulas in the named cells that show one. |
 | `clear` | Empties inputs and formatting in a range such as `{"range":"A2:D5"}`. |
 | `insert_rows` | Inserts `count` empty rows (default 1) before `row`, for example `{"row":3,"count":2}`. The cells below move down, and formula references follow them. |
 | `delete_rows` | Deletes `count` rows (default 1) from `row`, along with their cells. The cells below move up. A reference to a deleted cell becomes `#REF!`. |
