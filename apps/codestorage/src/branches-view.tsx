@@ -3,6 +3,7 @@ import { Button, ConfirmButton, confirm, Input } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
 import { GitBranch } from "lucide-react";
 import { type ReactNode } from "react";
+import { MovedError } from "../shared/git";
 import { madeBy, madeThere } from "../shared/history";
 import { showMarks } from "alto-ui/hidden-marks";
 import { Avatar, When, whoOf } from "./ui";
@@ -80,7 +81,13 @@ export async function branchesView(): Promise<ReactNode> {
                     // As git branch -d: commits no other branch or tag has would go with it, and nothing brings them back.
                     if (!(e instanceof CloudError && e.code === "unmerged")) throw e;
                     if (!(await confirm({ title: showMarks(`Delete ${b}?`), text: "Some of its commits may be on no other branch or tag. Those can't be brought back.", action: "Delete" }))) return;
-                    await server!.deleteBranch(b, true);
+                    try {
+                      await server!.deleteBranch(b, top?.oid);
+                    } catch (e) {
+                      if (!(e instanceof MovedError)) throw e;
+                      say(`Not deleted: somebody changed ${b} meanwhile.`);
+                      return render();
+                    }
                   }
                   if (here()) {
                     showAt(def, tip, b);
