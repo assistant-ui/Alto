@@ -33,7 +33,7 @@ import { sha256B64, newSecret, type ClientKind, type Via } from "../../identity/
 import type { Role } from "../../../../packages/protocol/src/live-workers";
 import type { ConnectionAnswer } from "../../integrations/connections/connections";
 import { AGENT_REFUSED } from "../../names";
-import { MCP_VERSIONS, SESSION_EVENTS, STATIC_SUFFIX, aliasFrom, aliasRefusal, fileId, MAX_FILES, PAIR_MARK, closesWith, listerOf, logDetail, occurrenceFor, passedOn, rpcAnswerOf, seqOf, splitTool, textUpTo, toolFilter, type EndedWhy, type LaneRow } from "./protocol";
+import { MCP_VERSIONS, SESSION_EVENTS, STATIC_SUFFIX, aliasFrom, aliasRefusal, fileId, MAX_FILES, PAIR_MARK, closesWith, listerOf, logDetail, occurrenceFor, passedOn, rpcAnswerOf, seqOf, splitTool, textUpTo, toolFilter, everyPage, ListOver, type EndedWhy, type LaneRow } from "./protocol";
 
 /** A Durable Object's SQLite as the session uses it (ctx.storage.sql; on Node, the host kit's durable-sql.ts). */
 export interface SessionSql {
@@ -165,6 +165,8 @@ const GRACE_MS = 2 * 60_000;
 const MAX_AVAILABLE = 500;
 /** Answers above this from a file's MCP server are refused. */
 const MAX_ANSWER = 4 * 1024 * 1024;
+/** How long all pages of one tool listing may take together: as long as one request through a connection may. */
+const LIST_MS = 120_000;
 /** Call log rows a session keeps (the newest), and for how long after it ends. */
 const LOG_KEPT = 5000;
 const LOG_AFTER_END_MS = 30 * 86400_000;
@@ -663,22 +665,27 @@ export class SessionCore {
 
   /**
    * The tools a file's or connection's MCP server lists now, as the session relays them: every page of its list, on past
-   * an empty one, without the names an earlier page had (a server may ignore the cursor). It ends with any server: at
-   * MAX_TOOLS tools, after as many pages, or at a cursor it gave before.
+   * an empty one, without the names an earlier page had (a server may ignore the cursor). The whole listing has one
+   * budget (everyPage): MAX_TOOLS tools and as many pages, MAX_ANSWER of kept tools in total, as one answer may be, and
+   * LIST_MS for all its pages. Past the size or the time it fails, in words the page shows: a part of the tools that
+   * nobody is told is a part would leave an agent without tools it is said to have.
    */
   async #listTools(f: OpenFile): Promise<UpTool[]> {
-    const tools: UpTool[] = [];
-    const asked = new Set<unknown>();
-    let cursor: unknown;
-    do {
-      asked.add(cursor);
-      const page = (await this.#rpc(f, "tools/list", typeof cursor === "string" ? { cursor } : {})) as { tools?: UpTool[]; nextCursor?: unknown };
-      // A file's own wait_for_events isn't relayed: the session pushes every open file's events itself (file.event).
-      const relayed = (page.tools ?? []).filter((t) => typeof t?.name === "string" && /^[A-Za-z0-9_.-]{1,95}$/.test(t.name) && t.name !== "wait_for_events" && !tools.some((x) => x.name === t.name));
-      tools.push(...relayed.slice(0, MAX_TOOLS - tools.length));
-      cursor = page.nextCursor;
-    } while (typeof cursor === "string" && !asked.has(cursor) && asked.size < MAX_TOOLS && tools.length < MAX_TOOLS);
-    return tools;
+    try {
+      return await everyPage<UpTool>(
+        async (cursor) => {
+          const page = (await this.#rpc(f, "tools/list", cursor === undefined ? {} : { cursor })) as { tools?: UpTool[]; nextCursor?: unknown };
+          return { items: Array.isArray(page?.tools) ? page.tools : [], next: page?.nextCursor };
+        },
+        { items: MAX_TOOLS, bytes: MAX_ANSWER, ms: LIST_MS },
+        // A file's own wait_for_events isn't relayed: the session pushes every open file's events itself (file.event).
+        (t, kept) => typeof t?.name === "string" && /^[A-Za-z0-9_.-]{1,95}$/.test(t.name) && t.name !== "wait_for_events" && !kept.some((x) => x.name === t.name),
+      );
+    } catch (e) {
+      if (!(e instanceof ListOver)) throw e;
+      const who = f.kind ? f.app : f.name;
+      throw new UpstreamError(e.over === "size" ? `${who} lists more than ${MAX_ANSWER >> 20} MB of tools, which is more than a session takes.` : `${who} took longer than ${LIST_MS / 60_000} minutes to list its tools. Try again.`);
+    }
   }
 
   /**

@@ -332,6 +332,48 @@ export async function filesBeside(lw: string, post: (message: unknown, signal: A
   return [...files.values()].slice(0, MAX_BESIDE);
 }
 
+/** A list whose whole reading went past what it may take (everyPage): its kept items' size, or its time. */
+export class ListOver extends Error {
+  constructor(readonly over: "size" | "time") {
+    super(`The list is over its ${over}.`);
+  }
+}
+
+/**
+ * Every page of a list a server gives page by page, under one budget for the whole of it: a limit that held for each
+ * request alone would be had once per page. `ask`: one page, from the cursor the page before gave. `keep`: whether an
+ * item is kept, beside those kept so far. It ends with any server: at `limits.items` items, after as many pages, or at a
+ * cursor it gave before. It throws ListOver when the kept items, as JSON, pass `limits.bytes` in total, or when the
+ * pages together take longer than `limits.ms`; a page still on its way then is left to its own request's limit.
+ */
+export async function everyPage<T>(
+  ask: (cursor: string | undefined) => Promise<{ items: T[]; next?: unknown }>,
+  limits: { items: number; bytes: number; ms: number },
+  keep: (item: T, kept: T[]) => boolean,
+): Promise<T[]> {
+  const kept: T[] = [];
+  const asked = new Set<string | undefined>();
+  const until = Date.now() + limits.ms;
+  let bytes = 0;
+  let cursor: string | undefined;
+  do {
+    asked.add(cursor);
+    const left = until - Date.now();
+    if (left <= 0) throw new ListOver("time");
+    let late: ReturnType<typeof setTimeout> | undefined;
+    const page = await Promise.race([ask(cursor), new Promise<never>((_, over) => (late = setTimeout(() => over(new ListOver("time")), left)))]).finally(() => clearTimeout(late));
+    for (const item of page.items) {
+      if (kept.length >= limits.items) break;
+      if (!keep(item, kept)) continue;
+      bytes += JSON.stringify(item).length;
+      if (bytes > limits.bytes) throw new ListOver("size");
+      kept.push(item);
+    }
+    cursor = typeof page.next === "string" ? page.next : undefined;
+  } while (cursor !== undefined && !asked.has(cursor) && asked.size < limits.items && kept.length < limits.items);
+  return kept;
+}
+
 /** An answer's text, at most `max` bytes of it as they arrive (its length may not be declared); undefined past that. `signal`: stops an answer that never ends, which throws. */
 export async function textUpTo(res: Response, max: number, signal?: AbortSignal): Promise<string | undefined> {
   if (!res.body) return "";
