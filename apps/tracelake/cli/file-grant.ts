@@ -24,7 +24,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, openSync, closeSync, readFileSync, rmSync, statSync, writeSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { unstoppable } from "../../../packages/cli/src/auth.ts";
+import { guardSignIn, unstoppable } from "../../../packages/cli/src/auth.ts";
 import { configDir, readJson, writeJson } from "../../../packages/cli/src/config.ts";
 
 /** Alto's own client for CLIs (workers/cloud/identity/oauth/oauth.ts ALTO_CLIENTS). */
@@ -97,11 +97,13 @@ export async function signInToFile(
   options.say(`Open ${link} and confirm the code ${String(started.user_code)}. Waiting…`);
   let interval = Math.max(1, Number(started.interval) || 5) * 1000;
   const until = Date.now() + (Number(started.expires_in) || 1800) * 1000;
+  // A poll that gets no answer says so, waits (never past the code's end) and reads as pending.
+  const poll = guardSignIn(meta.issuer, fetch, (ms) => pause(Math.min(ms, until - Date.now())), options.say);
   while (Date.now() < until) {
     await pause(interval);
-    const t = await fetch(meta.token_endpoint, form({ grant_type: DEVICE_GRANT, device_code: started.device_code, client_id: CLI_CLIENT })).catch(() => undefined);
-    const body = ((await t?.json().catch(() => undefined)) ?? {}) as Record<string, unknown>;
-    if (t?.ok && typeof body.access_token === "string" && typeof body.refresh_token === "string") {
+    const t = await poll(meta.token_endpoint, form({ grant_type: DEVICE_GRANT, device_code: started.device_code, client_id: CLI_CLIENT }));
+    const body = ((await t.json().catch(() => undefined)) ?? {}) as Record<string, unknown>;
+    if (t.ok && typeof body.access_token === "string" && typeof body.refresh_token === "string") {
       writeJson(fileOf(resource), {
         resource,
         tokenEndpoint: meta.token_endpoint,
@@ -118,7 +120,7 @@ export async function signInToFile(
     }
     if (body.error === "access_denied") throw new Error("The sign-in was declined.");
     if (body.error === "expired_token") break;
-    // Anything else (a 5xx, no answer): asked again next time, until the code expires.
+    // Anything else: asked again next time, until the code expires.
   }
   throw new Error("The code expired before anyone approved it. Start again.");
 }
