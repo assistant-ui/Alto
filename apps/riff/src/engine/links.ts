@@ -90,6 +90,8 @@ function linkPoints(file: SubjectsFile, segments: readonly Segment[], weigh: Wei
 /**
  * Repairs links made before points were matched by their words: to filler, to a line sharing no words, or missing.
  * Every word counts 1 for whether a link is good, so lines said later don't change that, and opening moves no good link.
+ * Missing ones are linked here too, though that can change a map: leaving them alone kept 6 more of 864 changes when
+ * devices save at once, but left recordings in Korean from before its words counted without any links.
  */
 export function repairLinks(file: SubjectsFile, segments: readonly Segment[]) {
   const byId = new Map(segments.map((s) => [s.id, s]));
