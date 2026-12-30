@@ -1658,8 +1658,10 @@ export class Editor {
         tail = [];
       }
     }
-    const first = host && stays ? [withRuns(host, head)] : [];
-    const rest = host && length(tail) ? [made(first.length ? this.#opts.id() : host.id, host.kind, tail, host)] : [];
+    // Pasted before all its words, which stay a block of their own: that block keeps the id, and the pasted first line gets a new one.
+    const follows = host === end && !to && length(tail) > 0;
+    const first = host && stays ? [withRuns(follows ? { ...host, id: this.#opts.id() } : host, head)] : [];
+    const rest = host && length(tail) ? [made(first.length && !follows ? this.#opts.id() : host.id, host.kind, tail, host)] : [];
     const last = put.at(-1) ?? first[0];
     const on = last && !SOLIDS.includes(last.kind) ? undefined : this.#onward(rest[0] ?? after[0]);
     sel ??= on ? caret(on.line.id, 0) : caret(last!.id, len(last!));
