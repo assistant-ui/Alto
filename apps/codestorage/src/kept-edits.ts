@@ -21,6 +21,12 @@ export const keepEdit = (on: string, p: string, edit?: Omit<KeptEdit, "branch" |
     const was = all.find(isOf(on, p));
     return [...(edit ? [{ branch: on, path: p, ...edit }] : []), ...all.filter((k) => k !== was)];
   });
+/** A new file being written in the folder `dir` on the branch `on`, kept as an edit is. */
+type KeptNew = { name: string; text: string };
+const newKey = (on: string, dir: string) => `codestorage:new:${id}:${on}:${dir}`;
+export const keptNew = (on: string, dir: string) => own.kept<KeptNew>(newKey(on, dir));
+/** None: it is done with. */
+export const keepNew = (on: string, dir: string, file?: KeptNew) => own.keep(newKey(on, dir), file);
 /** Goes to the file last typed in, unless they have gone to another one. An edit of a file that isn't there now waits for it. */
 export async function reopen(): Promise<boolean> {
   const at = path;
