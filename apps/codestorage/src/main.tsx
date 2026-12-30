@@ -27,10 +27,10 @@ import { channel, deleteRepo, getMeta, loadFiles } from "./store";
 import { Boundary } from "alto-ui/boundary";
 import { movedUnder, named, saveStaged, slot, togetherSoon } from "./changes";
 import { CommitBar } from "./commit-bar";
-import { head, moveTo } from "./committed";
+import { head } from "./committed";
 import { Header, Notice, Someones } from "./header";
 import { UploadAsk } from "./import-export";
-import { setScroller } from "./navigation";
+import { setScroller, showAgain } from "./navigation";
 import { Broken, render } from "./render";
 import { nameFile } from "./repo-name";
 import { id, local, openRepository, repo, server } from "./repository";
@@ -103,7 +103,7 @@ channel.addEventListener("message", async (e: MessageEvent<{ type: string; id: s
   if (e.data?.id === id && e.data.type === "saved" && local) {
     local.fs.load(await loadFiles(id));
     local.reset();
-    moveTo(await local.head(branch));
+    await showAgain();
     await render();
   } else if (e.data?.type === "draft" && started && e.data.at === slot()) {
     // Another window kept or committed this person's changes: they come here, beside what this one hasn't kept yet.
@@ -122,9 +122,10 @@ document.addEventListener("visibilitychange", () => {
   server.reset();
   togetherSoon();
   void (async () => {
-    moveTo(await server!.head(branch));
+    await showAgain();
+    const on = branch;
     const moved = await movedUnder(head);
-    if (moved.size) say(`${named([...moved.keys()])} changed on ${branch} since your edit.`, 0);
+    if (moved.size) say(`${named([...moved.keys()])} changed on ${on} since your edit.`, 0);
     await render();
   })().catch(() => {});
 });

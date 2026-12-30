@@ -6,7 +6,9 @@ export type View = "code" | "history" | "branches" | "insights" | "clone" | "rep
 /** Changes not committed yet: a path's new bytes, or null for deleted. */
 export type Status = "added" | "modified" | "deleted";
 export let meta: RepoMeta;
+/** The branch shown, and its head commit (none before its first): changed together, by showAt() in committed.ts alone. */
 export let branch = DEFAULT_BRANCH;
+export let head: string | undefined;
 export let branchNames: string[] = [];
 export let defaultBranch = DEFAULT_BRANCH;
 /** As last read or saved: About shows it where it can't be read now. */
@@ -48,7 +50,7 @@ let asking: { paths: string[]; answer: (a: Answer) => void } | undefined;
 export type Answer = "replace" | "both" | "cancel";
 
 export const setMeta = (next: typeof meta) => void (meta = next);
-export const setShownBranch = (next: typeof branch) => void (branch = next);
+export const setShown = (next: typeof branch, at: typeof head) => void ([branch, head] = [next, at]);
 export const setBranchNames = (next: typeof branchNames) => void (branchNames = next);
 export const setDefaultBranch = (next: typeof defaultBranch) => void (defaultBranch = next);
 export const setDescription = (next: typeof description) => void (description = next);

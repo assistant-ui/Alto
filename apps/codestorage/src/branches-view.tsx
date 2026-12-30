@@ -6,8 +6,8 @@ import { type ReactNode } from "react";
 import { madeBy } from "../shared/history";
 import { showMarks } from "alto-ui/hidden-marks";
 import { Avatar, When, whoOf } from "./ui";
-import { head, moveTo } from "./committed";
-import { go, setBranch } from "./navigation";
+import { going, head, showAt } from "./committed";
+import { go, goTo } from "./navigation";
 import { render } from "./render";
 import { repo, server } from "./repository";
 import { fail, say } from "./say";
@@ -31,8 +31,7 @@ export async function branchesView(): Promise<ReactNode> {
               title={showMarks(`Show ${b}`)}
               className="max-w-full truncate rounded-md bg-brand/10 px-1.5 py-0.5 font-mono text-meta text-brand outline-none hover:bg-brand/15 focus-visible:ring-2 focus-visible:ring-ring/50"
               onClick={async () => {
-                setBranch(b);
-                moveTo(await repo.head(b));
+                await goTo(b);
                 await go(() => (setView("code"), setPath(""), setIsFile(false)));
               }}
             >
@@ -72,6 +71,9 @@ export async function branchesView(): Promise<ReactNode> {
               ask="Delete?"
               onConfirm={() =>
                 void (async () => {
+                  const here = () => branch === b || going === b;
+                  // Read first: with `b` gone, the page has to be at another.
+                  const tip = here() ? await repo.head(def) : undefined;
                   try {
                     await repo.deleteBranch(b);
                   } catch (e) {
@@ -80,9 +82,9 @@ export async function branchesView(): Promise<ReactNode> {
                     if (!(await confirm({ title: showMarks(`Delete ${b}?`), text: "Some of its commits may be on no other branch or tag. Those can't be brought back.", action: "Delete" }))) return;
                     await server!.deleteBranch(b, true);
                   }
-                  if (branch === b) {
-                    setBranch(def);
-                    moveTo(await repo.head(def));
+                  if (here()) {
+                    showAt(def, tip, b);
+                    if (going === def) await goTo(def);
                   }
                   say(`Deleted ${b}.`);
                   await render();
@@ -116,14 +118,12 @@ export async function branchesView(): Promise<ReactNode> {
             onSubmit={async (e) => {
               e.preventDefault();
               const name = (e.currentTarget.elements.namedItem("name") as HTMLInputElement).value.trim();
-              // Taken before the wait: a commit answered or another branch opened meanwhile changes both.
-              const [at, from] = [head, branch];
-              if (!name || !at) return;
+              const from = branch;
+              if (!name || !head) return;
               try {
-                await repo.createBranch(name, at);
+                await repo.createBranch(name, head);
                 say(`Made ${name} from ${from}.`);
-                setBranch(name);
-                moveTo(at);
+                await goTo(name);
                 await render();
               } catch (e) {
                 // The store's reason, in its own words (this page's, or the server's answer).

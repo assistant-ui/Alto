@@ -9,7 +9,7 @@ import { blobId, claim, DOUBT, isNothing, movedOut, nothing, notTheirs, pageLock
 import { same } from "../shared/versions";
 import { showMarks } from "alto-ui/hidden-marks";
 import { plural } from "./ui";
-import { baseName, committed, head, isCommitted, moveTo, oidAt, parentDir, treeAt } from "./committed";
+import { baseName, committed, going, head, isCommitted, oidAt, parentDir, show, showAt, treeAt } from "./committed";
 import { changeEdits, editKey, isOf, type KeptEdits, listOf, reopen } from "./kept-edits";
 import { openPath } from "./navigation";
 import { render } from "./render";
@@ -382,15 +382,15 @@ export async function commit(typed?: { name: HTMLInputElement; email: HTMLInputE
       moved = tip ? await movedUnder(tip, staged, new Map(blobs)) : new Map([...staged.keys()].map((p) => [p, null]));
       skip = !moved.size;
     }
-    if (branch !== at) return say(`Not committed: you went to ${branch} meanwhile.`);
+    if (going !== at) return say(`Not committed: you went to ${going} meanwhile.`);
     if (moved.size) {
       for (const [p, oid] of moved) bases.set(p, oid);
       draftSoon();
-      moveTo(tip);
-      say(`${named([...moved.keys()])} changed on ${branch} since your edit. Commit again to keep your version.`, 0);
+      showAt(at, tip);
+      say(`${named([...moved.keys()])} changed on ${at} since your edit. Commit again to keep your version.`, 0);
       return void (await render());
     }
-    const oid = skip ? undefined : await repo.commit({ branch, message: said, author, changes: staged, expect: tip ?? null });
+    const oid = skip ? undefined : await repo.commit({ branch: at, message: said, author, changes: staged, expect: tip ?? null });
     own.keep(AUTHOR_KEY, author);
     setEditingAuthor(false);
     // What was staged or written meanwhile, here or in another window, isn't in it.
@@ -400,9 +400,10 @@ export async function commit(typed?: { name: HTMLInputElement; email: HTMLInputE
     // One of them changed again, here or there, was changed on this commit: at the next, nobody else has changed it since.
     for (const [p, blob] of blobs) if (changes.has(p)) bases.set(p, blob);
     await saveStaged(blobs);
-    // They may have gone to another branch meanwhile: the page stays at that one's head.
-    if (branch === at) moveTo(oid ?? tip);
+    showAt(at, oid ?? tip);
     say(oid ? `Committed ${oid.slice(0, 7)} to ${at}.` : `${at} has your changes already.`);
+    // Somebody may have committed on it since.
+    if (going === at) await show(at).catch(() => {});
     await render();
   } catch (e) {
     fail(e);

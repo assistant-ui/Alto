@@ -1,9 +1,9 @@
-import { baseName, moveTo, parentDir } from "./committed";
+import { baseName, going, parentDir, show } from "./committed";
 import { listing } from "./folder-view";
 import { render } from "./render";
-import { id, repo } from "./repository";
+import { id } from "./repository";
 import { say } from "./say";
-import { branch, setCreating, setEditing, setIsFile, setPath, setRaw, setShownBranch, setShownCommit, setSource, setView, type View } from "./state";
+import { branch, setCreating, setEditing, setIsFile, setPath, setRaw, setShownCommit, setSource, setView, type View } from "./state";
 
 /** The file or folder Commits lists the history of. */
 export let historyPath: string | undefined;
@@ -73,20 +73,23 @@ export function openView(v: View) {
   });
 }
 
-/** Shows the branch `next` from now on, and when the repository opens again (with the draft, which commits to it). */
-export function setBranch(next: string) {
-  setShownBranch(next);
+/** Shows the branch `next`, now and when the repository opens again (with the draft, which commits to it). */
+export async function goTo(next: string) {
+  await show(next);
+  if (branch !== next) return;
   try {
-    localStorage.setItem(`codestorage:branch:${id}`, branch);
+    localStorage.setItem(`codestorage:branch:${id}`, next);
   } catch {
     /* remembered for this visit only */
   }
 }
 
+/** Reads the head again: of the branch shown, or of the one the page is on its way to. */
+export const showAgain = () => (going === branch ? show(branch) : goTo(going));
+
 export async function switchBranch(next: string) {
-  setBranch(next);
   setShownCommit(undefined);
   setEditing(false);
-  moveTo(await repo.head(branch));
+  await goTo(next);
   await render();
 }

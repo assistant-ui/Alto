@@ -1,9 +1,9 @@
 import { type Entry } from "../shared/git";
 import { changes } from "./changes";
 import { repo } from "./repository";
-import { type Status } from "./state";
+import { branch, head, setShown, type Status } from "./state";
 
-export let head: string | undefined;
+export { head };
 
 // --- The committed tree, by folder, for the head being shown
 
@@ -37,8 +37,26 @@ export async function statusOf(p: string): Promise<Status | undefined> {
   return (await isCommitted(p)) ? "modified" : "added";
 }
 
-/** Shows `next` (a branch's head commit, or none before its first). */
-export function moveTo(next: string | undefined) {
-  head = next;
+/** The branch asked for last: the one shown, or the one that will be once its head is read. */
+export let going = branch;
+let asks = 0;
+/** Goes to the branch `next`: shown at its head once that is read, unless something else was asked for or known meanwhile. */
+export async function show(next: string) {
+  const ask = ++asks;
+  going = next;
+  try {
+    const at = await repo.head(next);
+    if (ask === asks) showAt(next, at);
+  } catch (e) {
+    if (ask === asks) going = branch;
+    throw e;
+  }
+}
+/** Shows the branch `name` at its head `at`, known now (none before its first commit), unless the page has gone to another. In place of `gone`, a branch just deleted. */
+export function showAt(name: string, at: string | undefined, gone?: string) {
+  if (going === gone) going = name;
+  if (name === going) asks++;
+  else if (name !== branch && gone !== branch) return;
+  setShown(name, at);
   folders = new Map();
 }

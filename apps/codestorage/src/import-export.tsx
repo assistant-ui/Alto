@@ -15,13 +15,13 @@ import { beside, same } from "../shared/versions";
 import { showMarks } from "alto-ui/hidden-marks";
 import { changes, draftSoon, message, put, setMessage } from "./changes";
 import { slugOf } from "./clone-view";
-import { baseName, committed, head, moveTo, oidAt, parentDir } from "./committed";
+import { baseName, committed, head, oidAt, parentDir, show } from "./committed";
 import { go } from "./navigation";
 import { render } from "./render";
 import { NEW_NAME, rename } from "./repo-name";
 import { repo } from "./repository";
 import { fail, say } from "./say";
-import { type Answer, branch, meta, redraw, setAsking, setCreating, setEditing, setIsFile, setPath, setShownBranch, setView } from "./state";
+import { type Answer, meta, redraw, setAsking, setCreating, setEditing, setIsFile, setPath, setView } from "./state";
 
 // --- Files in and out
 
@@ -169,8 +169,7 @@ export const imports = {
     say(`Importing ${file.name}…`, 0);
     try {
       await repo.importBundle(new Uint8Array(await file.arrayBuffer()));
-      setShownBranch(await repo.defaultBranch());
-      moveTo(await repo.head(branch));
+      await show(await repo.defaultBranch());
       await nameAfter(file.name);
       const n = (await repo.branches()).length;
       say(`Imported ${n} ${n === 1 ? "branch" : "branches"} with their history.`);
