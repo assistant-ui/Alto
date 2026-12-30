@@ -244,6 +244,8 @@ function wrap(Base, name) {
             }
           },
           after: (rows) => (state.billed = (state.billed ?? 0) + rows),
+          // Rows of Statewire's own note of each page's commands (storage.ts CLIENTS_ONLY): for the file's date alone (__altoDated).
+          own: (rows) => (state.own = (state.own ?? 0) + rows),
         });
       } else {
         // A host without a quota (app-stub, a host-kit host that sets none) still seals storage, for its rewind alone.
@@ -420,7 +422,11 @@ function wrap(Base, name) {
         state.toldBilled = state.billed;
         state.toldBusy = state.busy;
         const p = state.platform;
-        if (p && typeof p.changed === "function") p.changed(state.writes, state.heard, state.billed, state.nth, this.#size(), state.busy, state.meter?.since()).catch(() => {});
+        // Last: the rows since the last word that count for the file's date (__altoDated). Unknown counts as some.
+        const dated = this.__altoDated();
+        const since = state.dated === undefined ? 1 : dated - state.dated;
+        state.dated = dated;
+        if (p && typeof p.changed === "function") p.changed(state.writes, state.heard, state.billed, state.nth, this.#size(), state.busy, state.meter?.since(), since).catch(() => {});
       };
       const wait = (state.told ?? 0) + (guest ? TELL_GUEST_MS : TELL_CHANGED_MS) - Date.now();
       if (wait <= 0 || burst) return tell();
@@ -446,6 +452,7 @@ function wrap(Base, name) {
     /** Hears the messages of the sockets the app accepted itself while it answered the request store is of. */
     #hear(store) {
       this.#state.writes = this.__altoWrites();
+      this.#state.dated = this.__altoDated();
       const accepted = acceptedSockets();
       for (let i = 0; i < accepted.length; i++) {
         const inAccept = own(accepted[i], 1);
@@ -474,6 +481,7 @@ function wrap(Base, name) {
     // A hibernated WebSocket's events run as the person who opened it, never as nobody's default (the owner).
     async webSocketMessage(ws, message) {
       this.#state.writes ??= this.__altoWrites();
+      this.#state.dated ??= this.__altoDated();
       try {
         return await this.#socket("webSocketMessage", ws, [ws, message]);
       } finally {
@@ -684,12 +692,21 @@ function wrap(Base, name) {
     #size() {
       return read(REAL.size, this.#sql(), "databaseSize");
     }
-    // The rows written since this facet started (SQLite's total_changes(), the KV API's too): when it goes up, the
-    // file changed. Reads leave it.
+    // Two counts, never one.
+    // __altoWrites: every row written since this facet started (SQLite's total_changes(), the KV API's too). By it go
+    // the word to the supervisor (#say: whether and when it hears of a socket's work, and with that its look at
+    // whether the file may still run, its measuring of the file and the limits), what a guest's draft is counted by,
+    // and whether a call wrote at all (the runner's #noteChange, #changesFirst).
+    // __altoDated: the same without the rows of Statewire's own note of each page's commands (state.own). By it goes
+    // the file's date alone (the runner's #changedAt): a page that only came to look didn't change the file. Nothing
+    // that protects reads it.
     __altoWrites() {
       const sql = this.#sql();
       const cursor = call("exec", sql, "exec", ["SELECT total_changes() AS n"]);
       return own(call("one", cursor, "one", []), "n");
+    }
+    __altoDated() {
+      return this.__altoWrites() - (this.#state.own ?? 0);
     }
     // The same in a guest's draft, and the rows Cloudflare bills for them (workers/cloud/files/guests/guest-id.ts GUEST_COST).
     __altoBilled() {

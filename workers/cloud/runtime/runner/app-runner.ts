@@ -359,6 +359,8 @@ export class AppRunner extends DurableObject<Env> {
   #upgrading?: { bundleHash: string; run: Promise<void> };
   /** The rows the running facet had written at the last call that may write; a change AppStore hasn't heard yet, and when it last did (#noteChange). */
   #changes?: number;
+  /** The facet's count for the file's date (its __altoDated), as last read: for #changedAt alone, and for nothing that protects. */
+  #dated?: number;
   #changedAt?: number;
   #updatedNoted = 0;
   #updatedTimer?: ReturnType<typeof setTimeout>;
@@ -2821,12 +2823,19 @@ export class AppRunner extends DurableObject<Env> {
     // Only the facet running now, never one this would start or restart (#facet): the answer may still be streaming.
     if (!this.#attached || !this.#facetBuild?.endsWith(`:${this.#running()?.bundleHash}`) || this.#budget.restartDue(this.#busy)) return;
     void (async () => {
-      const n: unknown = isGuest(this.#meta()?.owner ?? "") ? await this.#guestCounted() : await this.#withFacet((facet) => facet.__altoWrites());
+      const guest = isGuest(this.#meta()?.owner ?? "");
+      const n: unknown = guest ? await this.#guestCounted() : await this.#withFacet((facet) => facet.__altoWrites());
       if (typeof n !== "number" || n === this.#changes) return;
       const seen = this.#changes;
       this.#changes = n;
+      // The date's own count. A facet from before it has none, and a guest's draft is dated by all it writes: both as ever.
+      const dated: unknown = guest ? undefined : await this.#withFacet((facet) => facet.__altoDated()).catch(() => undefined);
+      const was = this.#dated;
+      this.#dated = typeof dated === "number" ? dated : undefined;
       // Unknown before (#changesFirst couldn't read it), or the facet started again with nothing written since.
       if (seen === undefined || (n < seen && n === 0)) return;
+      // Rows were written, and only Statewire's own note of a page's commands: the file is as it was.
+      if (typeof dated === "number" && dated === was) return;
       this.#changedAt = Date.now();
       this.#tellUpdated();
     })().catch(() => {});
@@ -2837,12 +2846,16 @@ export class AppRunner extends DurableObject<Env> {
    * of theirs passes here. What a running facet has to meet is looked at here as at a call into it (#runsOn), and what
    * changed of its limits is said once this is answered (#sayLimits): the facet that calls is never called back meanwhile.
    */
-  async platformChanged(writes: unknown, heard?: unknown, billed?: unknown, nth?: unknown, size?: unknown, busy?: unknown, since?: unknown): Promise<void> {
+  async platformChanged(writes: unknown, heard?: unknown, billed?: unknown, nth?: unknown, size?: unknown, busy?: unknown, since?: unknown, dated?: unknown): Promise<void> {
     if (typeof writes !== "number" || !this.#deliverable()) return;
     this.#guestWrote(nth, writes, typeof heard === "number" ? heard : undefined, typeof billed === "number" ? billed : undefined, typeof busy === "number" ? busy : undefined, typeof since === "number" ? since : undefined);
     this.#changes = writes;
-    this.#changedAt = Date.now();
-    this.#tellUpdated();
+    // `dated`: the rows since the facet's last word that count for the file's date (its __altoDated); none, and the file
+    // is as it was. A facet from before it says nothing, and dates as ever. Only the date goes by it: all below runs at every word.
+    if (dated !== 0) {
+      this.#changedAt = Date.now();
+      this.#tellUpdated();
+    }
     this.#reports++;
     try {
       const ended = this.#ended;
@@ -2889,6 +2902,8 @@ export class AppRunner extends DurableObject<Env> {
     if (this.#changes !== undefined) return;
     const n: unknown = await this.#withFacet((facet) => facet.__altoWrites()).catch(() => null);
     if (typeof n === "number") this.#changes = n;
+    const dated: unknown = await this.#withFacet((facet) => facet.__altoDated()).catch(() => null);
+    if (typeof dated === "number") this.#dated = dated;
   }
 
   /**

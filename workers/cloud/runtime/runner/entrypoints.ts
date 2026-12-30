@@ -55,8 +55,8 @@ export class InstanceApi extends WorkerEntrypoint<Env, { name: string }> {
   removeNotification(message: unknown) {
     return this.#runner().platformRemoveNotification(message);
   }
-  changed(writes: number, heard?: number, billed?: number, nth?: number, size?: number, busy?: number, since?: number): Promise<void> {
-    return this.#runner().platformChanged(writes, heard, billed, nth, size, busy, since);
+  changed(writes: number, heard?: number, billed?: number, nth?: number, size?: number, busy?: number, since?: number, dated?: number): Promise<void> {
+    return this.#runner().platformChanged(writes, heard, billed, nth, size, busy, since, dated);
   }
   open(sockets: number, nth: number) {
     return this.#runner().platformGuestOpen(sockets, nth);
