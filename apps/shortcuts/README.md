@@ -63,6 +63,7 @@ right panel holds the actions and result.
 | AI | **Ask AI** (an instruction such as “Group by supermarket aisle”) |
 
 **Clean up items** turns `▪️ ☑️ Milk` into `Milk`. A `▪️` inside the text stays as written.
+It removes the `>` in `> Apples` and keeps it in comparisons like `>= 5`, `> -5 °C`, `> .75` and `> €5`.
 Even a single task like `1. - [ ] Bread` or `1. [x] Bread` becomes `Bread`.
 Like **Meeting tasks**, it accepts a single tab or Unicode space in place of the space in `[ ]`.
 It keeps `24. 12. Gifts` and `24. 12. - [ ] Gifts` intact. In a numbered list, `1. 5. 12. 2026: dentist`

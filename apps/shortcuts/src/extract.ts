@@ -120,12 +120,15 @@ export function unchecked(text: string): string[] {
 }
 
 const selector = String.raw`[\ufe0e\ufe0f]`;
+const hyphenChars = String.raw`\u2010\u2011-`;
+const priceSign = `[+−${hyphenChars}]`;
 
 // A list's markers at the start of an item. In doubt a marker stays: a number left in is a nuisance, a day taken out is wrong.
 const month =
   String.raw`(?:Jan(?:uar)?|Jän(?:ner)?|Feb(?:ruar)?|März?|Mrz|Apr(?:il)?|Mai|Juni?|Juli?|Aug(?:ust)?|Sept?(?:ember)?|Okt(?:ober)?|Nov(?:ember)?|Dez(?:ember)?|January|February|Mar(?:ch)?|May|June|July|Oct(?:ober)?|Dec(?:ember)?)(?![\p{L}\p{N}-])`;
-/** Quote marks, but not the ">" of "> 1.5 kg", which says more than. */
-const quote = String.raw`^\s*(?:>(?!\s*\d(?!\d*[.)]\s))\s*)*`;
+/** The ">" quotes a list in "> 1. Bread" and compares values in "> 1.5 kg", ">= -5" and "> €5". */
+const comparison = String.raw`(?!\s*\d+[.)]\s)=?\s*${priceSign}?(?:\p{Sc}\s*${priceSign}?)?\.?\d`;
+const quote = String.raw`^\s*(?:>(?!${comparison})\s*)*`;
 const checkbox = String.raw`(?:\[[\sxX]\]\s+|[☐☑☒]${selector}?\s*)`;
 const day = String.raw`(?:0?[1-9]|[12]\d|3[01])`;
 const dottedMonth = String.raw`\.\s+(?:0?[1-9]|1[0-2])\.\s+`;
@@ -169,9 +172,7 @@ const fractions = "¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞";
 const digit = String.raw`[\d${fractions}]`;
 const spaceChars = String.raw` \u00a0\u202f`;
 const space = `[${spaceChars}]`;
-const hyphenChars = String.raw`\u2010\u2011-`;
 const rangeDash = `[–${hyphenChars}]`;
-const priceSign = `[+−${hyphenChars}]`;
 const dateStart = String.raw`\d{4}[${hyphenChars}]\d{2}[${hyphenChars}]`;
 const isoDate = String.raw`${dateStart}\d{2}`;
 // In “€100 200⅜€”, backing up over the fraction would join the two prices as “€100 200”.
