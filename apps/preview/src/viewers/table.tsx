@@ -6,6 +6,7 @@ import { Icon, IconButton } from "alto-ui/kit";
 import { CopyButton } from "alto-ui/kit/copy-button";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { extensionOf } from "alto-ui/file-kinds";
+import { typedNumber } from "alto-ui/typed-number";
 import { Tools, useWhole, type ViewerProps } from "../viewer";
 
 const ROW = 32;
@@ -58,12 +59,17 @@ function separatorOf(text: string): string {
 }
 
 const numberOf = (cell: string) => (/^\s*[-+]?[$€£]?[\d,]*\.?\d+(e[-+]?\d+)?\s*%?\s*$/i.test(cell) ? Number(cell.replace(/[$€£,%\s]/g, "")) : undefined);
+/** The same where the comma is the decimal point, as in 1.234,56. */
+const commaNumberOf = (cell: string) => (/^\s*[-+]?[$€£]?(\d*|[1-9]\d{0,2}(\.\d{3})+)(,\d+)?(?<=\d)(e[-+]?\d+)?\s*%?\s*$/i.test(cell) ? Number(cell.replace(/[$€£.%\s]/g, "").replace(",", ".")) : undefined);
+/** How a column's numbers read. 1,500 alone could be either, so its commas are decimal points only where one can't part thousands (1,5) and every number reads that way. */
+const readerOf = (cells: string[]) =>
+  cells.some((c) => c.includes(",") && commaNumberOf(c) !== undefined && typedNumber(c).includes(".")) && cells.every((c) => numberOf(c) === undefined || commaNumberOf(c) !== undefined) ? commaNumberOf : numberOf;
 const words = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 /** Numbers by value and before words, and empty cells last whichever way it runs. */
-function order(a: string, b: string, down: boolean): number {
+function order(a: string, b: string, down: boolean, read: typeof numberOf): number {
   if (!a || !b) return a === b ? 0 : a ? -1 : 1;
-  const x = numberOf(a);
-  const y = numberOf(b);
+  const x = read(a);
+  const y = read(b);
   const by = x !== undefined && y !== undefined ? x - y : x !== undefined ? -1 : y !== undefined ? 1 : words.compare(a, b);
   return down ? -by : by;
 }
@@ -114,13 +120,16 @@ export default function Table(props: ViewerProps) {
     const sample = rows.slice(1, 201);
     return Array.from({ length: sample.reduce((most, r) => Math.max(most, r.length), rows[0]!.length) }, (_, i) => {
       const cells = sample.map((r) => r[i] ?? "");
+      const read = readerOf(cells);
       const longest = Math.max(lettersOf(rows[0]![i] ?? "") + 3, ...cells.map(lettersOf));
-      return { name: rows[0]![i] ?? "", width: Math.min(320, Math.max(72, Math.round(longest * 7.2) + 24)), number: cells.some(Boolean) && cells.every((c) => !c || numberOf(c) !== undefined) };
+      return { name: rows[0]![i] ?? "", width: Math.min(320, Math.max(72, Math.round(longest * 7.2) + 24)), number: cells.some(Boolean) && cells.every((c) => !c || read(c) !== undefined) };
     });
   }, [rows]);
   const body = useMemo(() => {
     const all = rows?.slice(1) ?? [];
-    return sort ? all.sort((a, b) => order(a[sort.column] ?? "", b[sort.column] ?? "", sort.down)) : all;
+    if (!sort) return all;
+    const read = readerOf(all.map((r) => r[sort.column] ?? ""));
+    return all.sort((a, b) => order(a[sort.column] ?? "", b[sort.column] ?? "", sort.down, read));
   }, [rows, sort]);
 
   const from = Math.max(0, Math.floor(view.top / ROW) - 10);
