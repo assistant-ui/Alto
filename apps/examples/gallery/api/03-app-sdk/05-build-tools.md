@@ -63,6 +63,8 @@ export default defineConfig({
 
 `vite build` stages the web files in `node_modules/.alto/dist/`. Normally the output directory ends up containing the bundle alone. A build can empty that output directory first. Keep keys, feeds and previous releases somewhere else.
 
+With `server`, the plugin adds a script to each HTML page before packing. For example, `public/help/index.html` can call the same routes as `index.html` as soon as it loads. The source files stay unchanged. Rebuild with an SDK newer than 0.0.15 to include pages copied from `public/`.
+
 If `alto.actors` names a worker source outside the built files, the plugin bundles it, then writes the new module path into the built manifest. A file copied as-is from `public/` must already be runnable. Compare the [single-module worker](#/live-files) with [a worker that imports Statewire](#/statewire).
 
 ## Next.js adapter

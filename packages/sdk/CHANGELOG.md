@@ -6,6 +6,12 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 0.0.1 still had `appos()`, `withAppOS` (with `AppOSPluginOptions` and `AppOSNextOptions`) and the `appos:` messages,
 `x-appos-*` headers and `/__appos/` paths; 0.0.2 renamed them.
 
+## Unreleased
+
+- `alto({ server })`: HTML pages copied from `public/` can call the app's server as soon as they load, just like
+  `index.html`. Before, a request from one of those pages waited a minute and ended in a 504. Rebuild the app with
+  this version to pick up the fix.
+
 ## 0.0.15
 
 What changes:
@@ -54,8 +60,7 @@ Everything that changed:
   untried in Alto's route handlers.
 - `alto({ server })`: in an app of several pages, each page that Vite builds can call the app's server as `index.html`
   does. Before, on any other page a request to one of the server's routes waited a minute and ended in a 504. This takes
-  a new build of the app with this version. An HTML file in `public/` still can't call the server: Vite copies it as it
-  is.
+  a new build of the app with this version. In 0.0.15 this excluded HTML files copied from `public/`.
 - `withAlto` and `alto({ server })`: a page of the app that another of its pages shows in a frame (a live preview, a
   print view) can call the app's routes and the AI gateway's address, as it can on its own. The page around it answers
   as it does its own calls: in Alto with the app's server in the cloud, elsewhere with the module in that page. Before,

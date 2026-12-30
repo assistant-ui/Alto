@@ -57,10 +57,11 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpat
 import { createRequire } from "node:module";
 import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { inHead, linkManifest, manifestPath } from "../../../app-bundle/src/swbn/boot-manifest.ts";
+import { linkManifest, manifestPath } from "../../../app-bundle/src/swbn/boot-manifest.ts";
 import { ApiUses, scriptLanguage, type Uncommented } from "../build/apis.ts";
 import { SERVER_BANNER, SERVER_MAIN, declareServer, defaultManifest, unescapeHtml } from "../build/default-manifest.ts";
 import { packApp } from "../build/pack-app.ts";
+import { writePageScript } from "../build/page-script.ts";
 import { definedValues, skippedTransforms, type NextConfig } from "./config.ts";
 
 // The adapter runs from dist/next.js (its runtime files are dist/next-*.js),
@@ -95,8 +96,6 @@ interface BuildContext {
   config: NextConfig;
 }
 
-const SCRIPT = `<script src="/_alto/next.js"></script>`;
-
 /** Where a built file is served in the bundle. HTML pages become `<path>/index.html`. */
 function bundlePath(pathname: string, file: string): string {
   if (!file.endsWith(".html")) return pathname;
@@ -127,12 +126,6 @@ function sourceFiles(dir: string, skip: string, found: string[] = []): string[] 
     } else if (e.isFile() && SOURCE.test(e.name) && !e.name.endsWith(".d.ts")) found.push(path);
   }
   return found;
-}
-
-function htmlFiles(dir: string): string[] {
-  return readdirSync(dir, { recursive: true, withFileTypes: true })
-    .filter((e) => e.isFile() && e.name.endsWith(".html"))
-    .map((e) => join(e.parentPath, e.name));
 }
 
 /** What the route handlers import of Next, by the importing file. */
@@ -543,25 +536,7 @@ async function writeApp(
     }
   }
 
-  // The page shim goes first in every page, before Next's own scripts.
-  await build({
-    stdin: {
-      contents: `import { install } from ${JSON.stringify(sibling("page"))};\ninstall();`,
-      resolveDir: projectDir,
-      sourcefile: "alto-page.js",
-      loader: "js",
-    },
-    bundle: true,
-    format: "iife",
-    target: "es2022",
-    minify: true,
-    outfile: join(out, "_alto/next.js"),
-    logLevel: "warning",
-  });
-  for (const file of htmlFiles(out)) {
-    const html = readFileSync(file, "utf8");
-    writeFileSync(file, inHead(html, SCRIPT));
-  }
+  const pages = await writePageScript(out, sibling("page"), "_alto/next.js", /\.html$/);
 
   // Alto reads the app's name and icons from the manifest its page links, as the web does (app/manifest.ts makes Next
   // link one). A page that links none links public/'s manifest.webmanifest or manifest.json, else one written here
@@ -574,7 +549,7 @@ async function writeApp(
     const own = ["manifest.webmanifest", "manifest.json"].find((f) => existsSync(join(out, f)));
     if (!own) writeFileSync(join(out, "manifest.webmanifest"), JSON.stringify(defaultManifest(projectDir, index, "Next.js app"), null, 2) + "\n");
     linked = `/${own ?? "manifest.webmanifest"}`;
-    for (const file of htmlFiles(out)) {
+    for (const file of pages) {
       const html = readFileSync(file, "utf8");
       if (!manifestPath(html, "/index.html")) writeFileSync(file, linkManifest(html, linked));
     }

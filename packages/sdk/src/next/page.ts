@@ -1,6 +1,6 @@
-// The page side of a Next.js app built for Alto: a classic script the
-// adapter puts first in every page's <head>. Alto serves the bundle's files
-// (GET only), so this answers what a Next server would:
+// The page side of a Next.js app or a Vite app with a server. Both builds
+// put this classic script first in every page's <head>. Alto serves the
+// bundle's files (GET only), so this answers the app's other requests:
 // - The sandbox's service worker hands this page every request to a route
 //   handler (the manifest's alto.server.routes). Inside Alto they go to the
 //   app's server Worker in the Alto cloud through the backend handle, and
@@ -193,8 +193,8 @@ type Page = Window & typeof globalThis & { "alto:server-fetch"?: MessageChannel 
 
 /**
  * Where a page takes requests from the app's own pages in its frames. Only pages of this origin reach it, and a request
- * waits in it for a page whose script hasn't run yet (a Vite app's is a module). That page's own constructor makes it: a
- * channel of the frame's would end with the frame.
+ * waits in it for a page whose script hasn't run yet. That page's own constructor makes it: a channel of the frame's
+ * would end with the frame.
  */
 const fromFrames = (page: Page) => (page["alto:server-fetch"] ??= new page.MessageChannel());
 

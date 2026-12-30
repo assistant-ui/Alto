@@ -28,11 +28,11 @@ import { uncommented } from "./build/apis-gate.ts";
 import { bundleBackend } from "./build/backend-build.ts";
 import { SERVER_BANNER, SERVER_MAIN, declareServer, defaultManifest, refuseOldKey } from "./build/default-manifest.ts";
 import { packApp } from "./build/pack-app.ts";
+import { writePageScript } from "./build/page-script.ts";
 import { startupInput } from "./build/startup.ts";
 
 /** The page side that runs the server where Alto has no cloud for it: next/page.ts, or the published next-page.js. */
 const PAGE_RUNTIME = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./next/page.ts" : "./next-page.js", import.meta.url));
-const PAGE_ID = "virtual:alto-page";
 
 /** Where `vite build` writes the app before it is packed, relative to the Vite root. */
 const STAGE = "node_modules/.alto/dist";
@@ -64,7 +64,7 @@ export interface AltoPluginOptions {
    * module whose default export is `{ fetch(request, env) }` (a WinterTC module; it may use import.meta.glob and the
    * app's aliases); `routes` are the paths it answers, Next-style ("/api/chat", "/api/items/[id]", "/docs/[...slug]"),
    * 1 to 256. `vite build` bundles it into _alto/server.js, declares it as the manifest's alto.server, and puts a
-   * small script in every page it builds. Inside Alto, the app's requests to those paths then go to its server in the Alto
+   * script in every HTML page, including those copied from public/. Inside Alto, requests to those paths go to the Alto
    * cloud. Outside Alto (embedded in a site, or in a tab of its own) the app's page runs the same module, with an
    * empty `env`. Every file of a bundle is public, the server's too: secrets go in `alto secrets`, never in its code.
    */
@@ -122,12 +122,6 @@ export function alto({ out, manifest: writeManifest = true, server }: AltoPlugin
         throw new Error(`alto(): base is ${JSON.stringify(resolved.base)}, but an Alto bundle serves the app from its root. Set base to "/" or "./" (or leave it out).`);
       }
     },
-    resolveId(id) {
-      return server && id === PAGE_ID ? `\0${PAGE_ID}` : undefined;
-    },
-    load(id) {
-      return server && id === `\0${PAGE_ID}` ? `import { install } from ${JSON.stringify(PAGE_RUNTIME)};\ninstall();\n` : undefined;
-    },
     configureServer(server) {
       // Read from index.html at each request: the page may not have loaded yet, and its source may have changed.
       server.middlewares.use((req, res, next) => {
@@ -144,13 +138,11 @@ export function alto({ out, manifest: writeManifest = true, server }: AltoPlugin
       order: "pre",
       handler(html, ctx) {
         // Alto reads the app's manifest from index.html alone.
-        const index = ctx.path === "/index.html";
-        const missing = index ? manifestFor(html) : undefined;
-        if (index) generated = missing?.source;
-        const tags = missing ? [{ tag: "link", attrs: { rel: "manifest", href: missing.href }, injectTo: "head" as const }] : [];
-        // Every page: the service worker hands a request for the server to the page that made it (built only: `vite` has no Alto).
-        if (server && !ctx.server) tags.push({ tag: "script", attrs: { type: "module" } as never, children: `import ${JSON.stringify(PAGE_ID)};`, injectTo: "head-prepend" as never } as never);
-        return tags;
+        if (ctx.path !== "/index.html") return;
+        const missing = manifestFor(html);
+        generated = missing?.source;
+        if (!missing) return;
+        return [{ tag: "link", attrs: { rel: "manifest", href: missing.href }, injectTo: "head" }];
       },
     },
     buildStart() {
@@ -221,6 +213,10 @@ async function buildServer(config: ResolvedConfig, server: { main: string; route
   const manifestFile = linkedManifest(outDir);
   if (!manifestFile) throw new Error("alto(): an app with a server needs a web app manifest, to declare it in.");
   declareServer(manifestFile, [...server.routes]);
+  // Vite copies public/ before packing. Keep any file the app already has at the script's path.
+  let script = "_alto/page.js";
+  for (let i = 2; existsSync(join(outDir, script)); i++) script = `_alto/page-${i}.js`;
+  await writePageScript(outDir, PAGE_RUNTIME, script, /\.html?$/i);
 }
 
 /**
