@@ -752,9 +752,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     if (waits()) return setProblem("Your rows are still on their way to the file, so the CSV wasn't imported. Import it again in a moment.");
     if (!commit()) return;
     if (file.size > MAX_FILE_BYTES) return setProblem(`That file is ${(file.size / 1e6).toFixed(1)} MB; a sheet takes a CSV of up to ${MAX_FILE_BYTES / 1e6} MB.`);
-    const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(await file.arrayBuffer());
-    const marked = text.startsWith("\uFEFF");
-    const rows = parseRows(marked ? text.slice(1) : text, ",");
+    const rows = parseRows(await file.text(), ",");
     const h = rows.length;
     const w = rows.reduce((max, row) => Math.max(max, row.length), 0);
     if (!h || !w) return setProblem("That file has no rows.");
@@ -767,7 +765,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const changes: Changes = {};
     rows.forEach((row, i) => {
       for (let j = 0; j < row.length; j++)
-        changes[addr(at.r + i, at.c + j)] = { input: asInput(row[j]!, !marked) };
+        changes[addr(at.r + i, at.c + j)] = { input: asInput(row[j]!) };
     });
     const [problem] = checkChanges(cells, changes).problems;
     if (problem) return setProblem(problem);

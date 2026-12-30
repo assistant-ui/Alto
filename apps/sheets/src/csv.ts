@@ -63,12 +63,9 @@ export function parseRows(text: string, separator: "," | "\t"): string[][] {
 /** OWASP's list (community.owasp.org/attacks/CSV_Injection). The last four are the full-width = + - and @. */
 const FORMULA_LIKE = /^'*[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]/;
 
-/** What got an apostrophe while CSV exports had no byte order mark. In such a file, one before any other sign is the text's own. */
-const UNMARKED_FORMULA_LIKE = /^'*[=+\-@\t\r]/;
-
 /** Protect formula-like text on copy and export. Numbers such as -5 bypass this helper. */
 export const asText = (text: string) => (FORMULA_LIKE.test(text) ? `'${text}` : text);
 
-/** A cell consumes one leading apostrophe, so double a literal one on paste and import. `unmarked`: from a CSV without a byte order mark. */
-export const asInput = (field: string, unmarked = false) =>
-  field.startsWith("'") && !(unmarked ? UNMARKED_FORMULA_LIKE : FORMULA_LIKE).test(field) ? `'${field}` : field;
+/** A cell consumes one leading apostrophe, so double a literal one on paste and import. */
+export const asInput = (field: string) =>
+  field.startsWith("'") && !FORMULA_LIKE.test(field) ? `'${field}` : field;
