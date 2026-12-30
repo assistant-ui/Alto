@@ -62,6 +62,7 @@ import {
   DEFAULT_WIDTH,
   display,
   calculator,
+  inputAfter,
   MAX_COLS,
   MAX_ROWS,
   MAX_WIDTH,
@@ -155,8 +156,8 @@ type Editing = {
   typed?: boolean;
   pointing?: { at: number; length: number; anchor: Pos; g: Range };
 };
-/** What this page put on the clipboard last, to paste as cells (formulas, bold, format) rather than as text. */
-type Copied = { id: string; g: Range; cells: (Cell | undefined)[][]; cut: boolean };
+/** What this page put on the clipboard last, to paste as cells (formulas, bold, format) rather than as text. `seen`: how many row moves the sheet had then. */
+type Copied = { id: string; seen: number; g: Range; cells: (Cell | undefined)[][]; cut: boolean };
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 const COPY_ID = "application/x-alto-sheets-copy";
@@ -748,13 +749,14 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     e.clipboardData.setData("text/plain", text);
     e.clipboardData.setData(COPY_ID, id);
     e.preventDefault();
-    copied.current = { id, g, cells: block, cut: cut && canEdit };
+    copied.current = { id, seen: moves.n, g, cells: block, cut: cut && canEdit };
     if (cut && canEdit) perform(clearing(cells, g));
   }
 
   /**
    * Text from the clipboard into the cells from the selection's top left (one value fills the whole selection). A
-   * copy from this page goes in as its cells, each formula's references moved by as far as it moved (a cut's stay).
+   * copy from this page goes in as its cells, each formula's references moved by as far as it moved. A cut's stay, and
+   * follow the rows inserted and deleted since.
    */
   function pasteIn(e: ClipboardEvent) {
     if (!canEdit) return;
@@ -775,13 +777,14 @@ function Sheet({ worker }: { worker: LiveWorker }) {
         `That's ${h} row${h === 1 ? "" : "s"} by ${w} column${w === 1 ? "" : "s"}: from ${addr(sel.r1, sel.c1)} it runs past the sheet, which ends at row ${MAX_ROWS} and column ${colName(MAX_COLS - 1)}.`,
       );
     }
+    const since = (mine && movesSince(moves, mine.seen)) ?? [];
     const changes: Changes = {};
     for (const p of each(g)) {
       const i = (p.r - g.r1) % h;
       const j = (p.c - g.c1) % w;
       if (mine) {
         const from = mine.cells[i]![j];
-        const moved = from && { ...from, input: mine.cut ? from.input : shift(from.input, p.r - (mine.g.r1 + i), p.c - (mine.g.c1 + j)) };
+        const moved = from && { ...from, input: mine.cut ? inputAfter(from.input, since) : shift(from.input, p.r - (mine.g.r1 + i), p.c - (mine.g.c1 + j)) };
         changes[addr(p.r, p.c)] = asChange(moved);
       } else {
         const field = rows![i]![j];
