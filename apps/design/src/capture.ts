@@ -21,7 +21,9 @@ export async function snapshot(element: HTMLElement, fonts: string) {
   }
   const width = element.offsetWidth ?? element.clientWidth, height = element.offsetHeight ?? element.clientHeight;
   if (!width || !height) throw new Error("Select a visible layer for the screenshot.");
-  Object.assign(clone.style, { position: "relative", inset: "auto", margin: "0", width: width + "px", height: height + "px", maxWidth: "none", maxHeight: "none" });
+  // Never inline: in a line of text a small one would sit lower, with its bottom cut off.
+  const display = clone.style.display.replace(/^inline-?/, "") || "block";
+  Object.assign(clone.style, { display, position: "relative", inset: "auto", margin: "0", width: width + "px", height: height + "px", maxWidth: "none", maxHeight: "none" });
   const source = xmlText(new XMLSerializer().serializeToString(clone));
   // WebKit can be done decoding this SVG before a large picture in its HTML is ready to draw. With the same picture in an <image> first, unseen, it is.
   const ready = [...pictures].map((url) => '<image href="' + url + '" width="1" height="1" opacity="0"/>').join("");
