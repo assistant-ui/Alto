@@ -1548,8 +1548,11 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   const depth = useRef(0);
   /** What this person typed in its files, by path, in ones that ran as they were. */
   const wrote = useRef(new Map<string, string>()).current;
+  /** What a file they renamed since is called among the ones that run, by its new path: until those are next told. */
+  const moved = useRef(new Map<string, string>()).current;
+  const running = (path: string) => ran?.files.find((f) => f.path === (moved.get(path) ?? path))?.text;
   /** Whether the person's press on Run covers a file with `text`: as it was then, or with what they typed in it since. */
-  const covered = (path: string, text: string) => (ran?.files.find((f) => f.path === path)?.text ?? "") === text || wrote.get(path) === text;
+  const covered = (path: string, text: string) => (running(path) ?? "") === text || wrote.get(path) === text;
   /** To its Code tab, or back. A page that runs goes on with what the person typed there; what somebody else changed waits for Run. `start`: it runs from now on. */
   const turn = (code: boolean, start = false) => {
     // The files with what was typed last in them, which may still be on its way: read before the tab goes, and its fields with it.
@@ -1557,14 +1560,15 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     setAnnotating(false);
     if (code) depth.current = root.current!.closest(".page")!.scrollTop;
     setCoding(code);
-    if (start) return wrote.clear(), setRan({ files: now, examples: new Map(blocks.flatMap((b) => (b.kind === "example" ? [[b.id, b.text] as const] : []))) });
+    if (start) return wrote.clear(), moved.clear(), setRan({ files: now, examples: new Map(blocks.flatMap((b) => (b.kind === "example" ? [[b.id, b.text] as const] : []))) });
     if (!coding || code || !ran) return;
     const goes = now.flatMap((f) => {
-      const was = ran.files.find(({ path }) => path === f.path);
-      return covered(f.path, f.text) || (unsaved.has(f.path) && covered(f.path, state.files[f.path] ?? "")) ? [f] : was ? [was] : [];
+      const was = running(f.path);
+      return covered(f.path, f.text) || (unsaved.has(f.path) && covered(f.path, state.files[f.path] ?? "")) ? [f] : was !== undefined ? [{ ...f, text: was }] : [];
     });
     // One that somebody else took away or renamed runs on; one this person did, not.
     goes.push(...ran.files.filter(({ path }) => !taken.has(path) && !now.some((f) => f.path === path)));
+    moved.clear();
     if (JSON.stringify(ran.files) !== JSON.stringify(goes)) setRan({ ...ran, files: goes });
   };
   useLayoutEffect(() => {
@@ -1599,8 +1603,16 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
       return false;
     }
     for (const [path, text] of Object.entries(changed)) text === null ? taken.add(path) : taken.delete(path);
-    // One this person renamed goes on under its new name, as what they type in it does.
-    if (made.length === files.length) for (const [i, was] of files.entries()) if (made[i]!.path !== was.path && covered(was.path, was.text)) wrote.set(made[i]!.path, made[i]!.text);
+    // One this person renamed goes on under its new name, as it ran and with what they type in it.
+    for (const path of Object.keys(changed)) if (made.length !== files.length) moved.delete(path);
+    if (made.length === files.length)
+      for (const [i, { path, text }] of files.entries()) {
+        const to = made[i]!;
+        if (to.path === path) continue;
+        if (covered(path, text)) wrote.set(to.path, to.text);
+        moved.set(to.path, moved.get(path) ?? path);
+        moved.delete(path);
+      }
     // Undo brings one back with what was typed in it last, which may not have been sent yet.
     const typed = Object.fromEntries([...unsaved].filter(([path]) => changed[path] === null));
     editor?.edit(edit, { ...state, files: { ...state.files, ...typed } });
