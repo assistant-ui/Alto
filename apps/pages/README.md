@@ -49,10 +49,12 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   indents each extra line of a list's item to stand under its text: two spaces
   after `- `, three after `1. `. Import and paste keep those lines in the same
   item. A new list marker starts another item, even when nested. A blank line
-  ends the item. So does a code fence or math that closes; one that never
-  closes is the item's words. Pages adds a backslash before a blank line or list marker that
-  belongs to the item's text. To keep a literal backslash on an extra
-  line, Pages writes `\1. Draft` as `\\1. Draft` and `\---` as `\\---`.
+  ends the item. A code fence or math block ends it only if it closes.
+  Pages adds a backslash before a blank line, list marker, divider, table
+  rule, code fence or equation that belongs to the item's text.
+  To keep a literal backslash, Pages writes `\1. Draft` as `\\1. Draft`,
+  `\---` as `\\---`, `\---|---` as `\\---|---` and `\$$x$$` as `\\$$x$$`.
+  A backslash on a line of its own becomes `\\`.
   A date like `2026. 12. 29.` or `22. 04. 2026`
   stays plain text, even with words or a time after it. Indented under a
   list item, it stays in that item. When a numbered item starts

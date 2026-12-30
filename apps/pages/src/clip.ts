@@ -295,12 +295,10 @@ const endsItem = (line: string) =>
   FENCE.test(line) ||
   /^\s*\$\$/.test(line) ||
   (line.includes("|") && ruled(line));
-/** Inline Markdown consumes a backslash before a star, but keeps it before other list and divider markers. */
+/** A backslash before a star or backtick already belongs to inline Markdown. */
 function escapeItemLine(line: string) {
-  if (endsItem(line)) return "\\" + line;
-  if (!line.startsWith("\\") || line.startsWith("\\*")) return line;
-  const rest = line.slice(1);
-  return ROW.test(rest) || DIVIDER.test(rest) ? "\\" + line : line;
+  const marker = line.replace(/^\\(?![*`])/, "");
+  return endsItem(marker) ? "\\" + line : line;
 }
 
 /** Lines as one block, or as several where one can't hold them all: `rest` is what the others are. */
