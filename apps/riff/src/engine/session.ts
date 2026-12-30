@@ -151,6 +151,11 @@ export class Session {
     this.run(runId)?.edits.push(edit);
   }
 
+  /** The last `count` edits aren't on the map: their response was rolled back. */
+  rolledBack(runId: string, count: number) {
+    for (const edit of this.run(runId)?.edits.slice(-count) ?? []) edit.ok = false;
+  }
+
   get updaterModel() {
     return this.state.updaterModel;
   }
