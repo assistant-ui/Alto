@@ -104,8 +104,12 @@ export function warmSandboxOrigin(keepOrigin: string): void {
   root.append(iframe);
 }
 
-/** How long a document that loaded has to answer as one with Alto's script in it, which answers at once, before it counts as one without (onPageLeft). */
-const NO_SCRIPT_MS = 1000;
+/**
+ * How long a document that loaded has to answer as one with Alto's script in it, before it counts as one without
+ * (onPageLeft). The script answers at once, but a page busy with its own start answers when that is done: a call of a
+ * page that is gone ending this much later costs little, one of a live page broken off costs trust.
+ */
+const NO_SCRIPT_MS = 10_000;
 /** How often in a row a frame may answer that its origin holds no app, before it is an error (createSandboxFrame). */
 const MAX_EMPTY = 4;
 /** The error then, in words for any page that frames an app (@alto-os/shell too): the browser's doing only where the files were gone. */
@@ -379,7 +383,11 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
     // The app runs.
     empties = 0;
     // Alto's script says it first on each page of the app's, one the app itself loads again too.
-    if (type === "alto:hello" && data.preflight === true) options.onPageLeft?.();
+    if (type === "alto:hello" && data.preflight === true) {
+      // A page of the app's, by its own word: nothing waits for the answer of the document that loaded before it.
+      pointed();
+      options.onPageLeft?.();
+    }
     options.onMessage?.(type, data, event, post);
   };
 
