@@ -50,8 +50,9 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   after `- `, three after `1. `. Import and paste keep those lines in the same
   item. A new list marker starts another item, even when nested. A blank line
   ends the item. Pages adds a backslash before a blank line or list marker that
-  belongs to the item's text. A date like `2026. 12. 29.` on its own stays
-  plain text, also with words or a time after it. When a numbered item starts
+  belongs to the item's text. A date like `2026. 12. 29.` or `22. 04. 2026`
+  stays plain text, even with words or a time after it. Indented under a
+  list item, it stays in that item. When a numbered item starts
   with a number and a dot, even after whitespace, Pages escapes the dot
   (`1.  12\. Draft`). Import and paste read this as a numbered item with
   the text `12. Draft`. Spaces after the marker are padding. Unicode line

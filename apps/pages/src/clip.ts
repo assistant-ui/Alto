@@ -224,13 +224,14 @@ const ruled = (line: string) => /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s
 
 // A Unicode line or paragraph separator belongs to the words, even just after the space following a marker.
 const ROW = /^([^\S\u2028\u2029]*)(?:([-*+])|(\d+)[.)])[^\S\u2028\u2029]+(?:\[([ \txX])\](?:[^\S\u2028\u2029]+|$))?([^\r\n]*)$/;
+const FULL_DATE = /^(?:\d{4}\.\s+\d+\.\s+\d+|\d{1,2}\.\s+\d{1,2}\.\s+\d{4})\b/;
 /**
  * A dotted date would lose its first number as a list item, also with words or a time after it ("2026. 12. 29. 14:00").
  * A whole date after the marker belongs to the item ("1. 2026. 12. 29.", "1. 29. 12. 2026"): it has its year in full,
  * and the marker isn't one.
  */
 const dated = (row: RegExpExecArray) =>
-  /^\s*\d+\.\s+\d+\.(\s|$)/.test(row[0]) && (row[3]!.length === 4 || !/^(?:\d{4}\.\s+\d+\.\s+\d+|\d{1,2}\.\s+\d{1,2}\.\s+\d{4})\b/.test(row[5]!));
+  /^\s*\d+\.\s+\d+\.(\s|$)/.test(row[0]) && (row[3]!.length === 4 || !FULL_DATE.test(row[5]!));
 const DIVIDER = /^\s*([-*_])(?:[ \t]*\1){2,}\s*$/;
 const HEAD = /^ {0,3}(#{1,6})[^\S\u2028\u2029]+/;
 const EQUATION = /^\s*\$\$(.+)\$\$\s*$/;
@@ -424,7 +425,7 @@ export function fromText(text: string): Loose[] {
       for (; j < lines.length; j++) {
         const raw = lines[j]!;
         const next = raw.startsWith(row[1]! + "\t") ? prefix + raw.slice(row[1]!.length + 1) : raw.startsWith(prefix) ? raw : raw.replace(/^[ \t]+/, spaces);
-        if (!next.startsWith(prefix) || endsItem(next) || startsTable(j)) break;
+        if (!next.startsWith(prefix) || (endsItem(next) && !FULL_DATE.test(next.trimStart())) || startsTable(j)) break;
         const more = next.slice(prefix.length).replace(new RegExp(`^ {0,${gap - 1}}`), "");
         words.push(more.startsWith("\\") && endsItem(more.slice(1)) ? more.slice(1) : more);
       }
