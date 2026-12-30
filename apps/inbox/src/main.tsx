@@ -100,15 +100,18 @@ function LiveInbox({ worker }: { worker: LiveWorker }) {
 function Inbox({ state, send, outbox, canEdit, connection }: { state: State; send: Send; outbox: StatewireClient.Outbox; canEdit: boolean; connection: Connection }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [picked, setPicked] = useState<string>();
+  /** The thread open now, picked or not. */
+  const [last, setLast] = useState<string>();
   const [deleting, setDeleting] = useState<Thread>();
   const [ending, setEnding] = useState<Thread>();
   const [archiving, setArchiving] = useState<{ thread: Thread; offline: boolean }>();
   const [fresh, setFresh] = useState(0);
-  // Newest first; the thread picked or written in (an archived one too), or the newest one not archived, and one deleted elsewhere
-  // hands over to that.
+  // Newest first; the thread picked or written in (an archived one too), or the one already open until it is archived, or the
+  // newest one not archived, and one deleted elsewhere hands over to that.
   const threads = [...state.threads].sort((a, b) => b.lastAt - a.lastAt);
   const active = threads.filter((t) => !t.archived);
-  const thread = threads.find((t) => t.id === picked) ?? active[0];
+  const thread = threads.find((t) => t.id === picked) ?? active.find((t) => t.id === last) ?? active[0];
+  if (thread?.id !== last) setLast(thread?.id);
   // A thread whose session ended keeps it (endedSession, the file's), and says so until it has another. Alto tells the
   // file as it ends (onSessionEnded); a page that hears it end first says so too (only an end heard live: alto.agents
   // lists the viewer's own sessions, not the file's, so one missing from it may be another editor's, still live); and
@@ -217,6 +220,8 @@ function Inbox({ state, send, outbox, canEdit, connection }: { state: State; sen
   /** Deletes a thread; once the file has, its session ends too (state.ending), and is in the viewer's Trash. */
   async function remove(t: Thread) {
     apart.add(t.id);
+    // Refused, it is there again: so is the person, unless they went on.
+    if (t.id === thread?.id) setPicked(t.id);
     if (!(await run(send.remove(t.id, seenIn(state, t.id))))) apart.delete(t.id);
   }
   /** Ends `t`'s session; one already gone just lets go of the thread. */
