@@ -95,6 +95,29 @@ export const canRename = (index: FileIndex, f: IndexedFile): boolean => ownsFile
 /** Whether a file has a Share sheet to open: one in the Alto cloud, someone else's once its app is here. */
 export const canShare = (index: FileIndex, f: IndexedFile) => f.host === "cloud" && !f.workspace && (!f.install || ownsFile(index, f));
 
+/**
+ * What the shell says of a host whose files aren't all in the index: it is still being asked ("loading"), or it couldn't
+ * be. Undefined for one that answered, and from a shell that says nothing of it (it waits for every host).
+ */
+export const stateOf = (index: FileIndex, host: string) => (index.hosts.find((h) => h.id === host) as { state?: "loading" | "unreachable" } | undefined)?.state;
+/** The cloud's apps whose store didn't answer, by DID (in no SDK type yet): the index has the other apps' files. */
+export const silentDids = (index: FileIndex) => (index as { silentDids?: string[] }).silentDids ?? [];
+const listNames = new Intl.ListFormat("en");
+/** The cloud's apps that didn't answer, in words: "Canvas and 1 other app". Undefined when all did. */
+export function silentApps(index: FileIndex): string | undefined {
+  const dids = silentDids(index);
+  const names = ((index as { apps?: { did: string; name: string }[] }).apps ?? []).filter((a) => dids.includes(a.did)).map((a) => a.name);
+  const others = dids.length - names.length;
+  return dids.length ? listNames.format([...names, ...(others > 0 ? [`${others} ${names.length ? "other " : ""}${others > 1 ? "apps" : "app"}`] : [])]) : undefined;
+}
+/** What to say of the files that couldn't be listed, on the hosts `shown` takes. Undefined when none. */
+export function unlisted(index: FileIndex, shown: (host: string) => boolean): string | undefined {
+  const hosts = index.hosts.filter((h) => stateOf(index, h.id) === "unreachable" && shown(h.id)).map((h) => h.label);
+  const apps = shown("cloud") ? silentApps(index) : undefined;
+  if (!hosts.length) return apps && `Couldn't list the files of ${apps}.`;
+  return `Couldn't list the files on ${listNames.format(hosts)}${apps ? `, nor those of ${apps}` : ""}.`;
+}
+
 /** A size in bytes, as people read it: "512 B", "3.4 KB", "1.2 MB", "5.0 GB". */
 export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;

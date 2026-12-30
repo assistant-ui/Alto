@@ -20,9 +20,9 @@ export const isShared = (f: HomeFile): boolean => !!(f.liveFile?.live || f.share
 
 /**
  * What alto.files.all() answers: every file, read-only, and every host, this device first. `states`: the hosts whose
- * files aren't all in it, which only Browse reads (`state` on the host; apps/browse/src/files.ts), so it is in no SDK type;
+ * files aren't all in it, which Browse and Files read (`state` on the host; packages/ui/src/files/files.ts), so it is in no SDK type;
  * nor is `looks`: the host keeps a folder's color and icon.
- * `people`: who is in the shared cloud files, by id, for Browse alone too. The cloud keeps a Trash only for somebody with an
+ * `people`: who is in the shared cloud files, by id, for Browse alone. The cloud keeps a Trash only for somebody with an
  * account, so for a guest it has none; while who is here isn't known yet, it has.
  */
 export function fileIndex(

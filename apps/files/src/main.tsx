@@ -8,13 +8,13 @@ import "./styles.css";
 import { alto } from "@alto-os/sdk";
 import { Button, cn } from "alto-ui";
 import { ago } from "alto-ui/ago";
-import { canMove, daysLeft, fileKind, formatSize, goesForGood, sharesAgain, type BackTo } from "alto-ui/files";
+import { canMove, daysLeft, fileKind, formatSize, goesForGood, sharesAgain, unlisted, type BackTo } from "alto-ui/files";
 import { memo, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { Crumbs, Search, Tools } from "./bar";
 import { AskDialog, Menu } from "./dialogs";
 import { AppIcon, dragProps, DROP, dropProps, Entry, FolderIcon, HostIcon, lead, SharedMark } from "./entry";
-import { fileMeta, fileSearch, hostMeta, hostTiles, itemsIn, unlisted } from "./group";
+import { fileMeta, fileSearch, hostMeta, hostTiles, itemsIn } from "./group";
 import { confirmIt, fileItems, find, focusSearch, folderItems, getShown, go, hasTrashStatus, hostOf, load, loadTrash, newFolder, openFile, openMenu, pickIn, reveal, run, say, subscribe, up, type Found, type Snapshot, type View } from "./state";
 
 /** Search's results: each file with where it is, under its name on a tile or a phone, in Where in the list. */
@@ -78,7 +78,7 @@ function Host({ v, view }: { v: Snapshot; view: Extract<View, { level: "host" }>
   const { folders, files } = useMemo(() => itemsIn(index, view.host, view.folder, v.sort), [index, view.host, view.folder, v.sort]);
   if (!folders.length && !files.length) {
     // The line over the pane says why.
-    if (unlisted(index, view.host)) return null;
+    if (unlisted(index, (host) => host === view.host)) return null;
     const host = hostOf(view.host);
     return <Empty>{view.folder ? "This folder is empty." : host?.id === "device" ? "No files on this device." : `No files on ${host?.label ?? view.host} yet.`}</Empty>;
   }
@@ -216,7 +216,7 @@ function Files() {
   const searching = !!v.query.trim();
   const search = useMemo(() => (v.index && searching ? fileSearch(v.index, v.sort) : undefined), [v.index, searching, v.sort]);
   const found = useMemo(() => search?.(v.query), [search, v.query]);
-  const missing = v.index && (found || v.view.level !== "trash") && unlisted(v.index, !found && v.view.level === "host" ? v.view.host : undefined);
+  const missing = v.index && (found || v.view.level !== "trash") && unlisted(v.index, (host) => !!found || v.view.level !== "host" || host === v.view.host);
   return (
     <div className="min-h-dvh text-body">
       <header className="sticky top-0 z-10 border-b bg-background pt-[env(safe-area-inset-top)]">

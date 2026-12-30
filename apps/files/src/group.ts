@@ -5,7 +5,7 @@ import type { FileIndex, IndexedFile, IndexedFolder } from "@alto-os/sdk";
 import { ago } from "alto-ui/ago";
 import { shownEnding } from "alto-ui/file-kinds";
 import { findByName } from "alto-ui/find";
-import { byName, fileOrder, folderOf, formatSize, moveTargets as targetsOn, pathTo, sharedHow } from "alto-ui/files";
+import { byName, fileOrder, folderOf, formatSize, moveTargets as targetsOn, pathTo, sharedHow, unlisted } from "alto-ui/files";
 
 interface HostTile {
   id: string;
@@ -23,18 +23,8 @@ export function hostTiles(index: FileIndex): HostTile[] {
   return index.hosts.map((h) => {
     const mine = index.files.filter((f) => f.host === h.id);
     const size = total(mine);
-    return { id: h.id, label: h.label, count: mine.length, ...(size !== undefined ? { size } : {}), trash: !!h.trash, short: isShort(index, h.id) };
+    return { id: h.id, label: h.label, count: mine.length, ...(size !== undefined ? { size } : {}), trash: !!h.trash, short: !!unlisted(index, (host) => host === h.id) };
   });
-}
-
-/** Whether the shell couldn't list all of a host's files: it marks the host, or names the cloud's apps that didn't answer (in no SDK type yet). */
-const isShort = (index: FileIndex & { silentDids?: string[] }, host: string) =>
-  index.hosts.some((h) => h.id === host && (h as { state?: string }).state === "unreachable") || (host === "cloud" && !!index.silentDids?.length);
-
-/** What to say when files on a host, or on any without `host`, couldn't be listed. */
-export function unlisted(index: FileIndex, host?: string): string | undefined {
-  const labels = index.hosts.filter((h) => (!host || h.id === host) && isShort(index, h.id)).map((h) => h.label);
-  return labels.length ? `Couldn't list all the files on ${new Intl.ListFormat("en").format(labels)}.` : undefined;
 }
 
 export type SortBy = "name" | "date";

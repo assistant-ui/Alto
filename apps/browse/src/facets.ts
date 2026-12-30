@@ -1,9 +1,9 @@
 // How Browse sorts, groups, tabs and filters what is in a place: order modes, Default-view tabs, and filter facets.
 import { type FileIndex, type IndexedFile } from "@alto-os/sdk";
 import { daysAgo } from "alto-ui/ago";
-import { byName } from "alto-ui/files";
+import { byName, silentDids, stateOf } from "alto-ui/files";
 import { FROMS, saidOf, startsOn, toolCount, type AppUpdates, type ListedApp, type Said, type Told } from "alto-ui/app-info/says";
-import { accountOn, appsOf, cameOf, countIn, entriesIn, fileEntry, filesComing, filesOf, folderEntries, fromOf, hasLink, hostLabel, listsApps, onHome, peopleIn, saysFrom, silentDids, stateOf, type Entry, type Place } from "./files";
+import { accountOn, appsOf, cameOf, countIn, entriesIn, fileEntry, filesComing, filesOf, folderEntries, fromOf, hasLink, hostLabel, listsApps, onHome, peopleIn, saysFrom, type Entry, type Place } from "./files";
 
 export type SortBy = "name" | "kind" | "from" | "author" | "category" | "size" | "date";
 /** What things are in order of. Sizes and dates run from the largest and the newest; `back`: the other way. */

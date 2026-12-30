@@ -1,13 +1,13 @@
 // Loading Browse's file index and Trash from the shell, polling while hosts or apps are still answering, and reading per-app metadata on demand.
 import { alto, CloudError, type FileIndex, type TrashedFile } from "@alto-os/sdk";
 import { errorText } from "alto-ui/error-text";
-import { withoutTrashed } from "alto-ui/files";
+import { silentApps, withoutTrashed } from "alto-ui/files";
 import { type Toast } from "alto-ui/kit";
 import { named } from "alto-ui/named";
 import { askFor, canSay, onSaid, readTools, saidOf, toolCount, type Told } from "alto-ui/app-info/says";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Filter } from "./facets";
-import { isComing, joining, keepingWhile, listsApps, othersComing, peopleComing, says, saysTools, settled, silentApps, unlistedOf, type Entry, type Made, type Place } from "./files";
+import { isComing, joining, keepingWhile, listsApps, othersComing, peopleComing, says, saysTools, settled, unlistedOf, type Entry, type Made, type Place } from "./files";
 import type { TableColumns, View } from "./browse-context";
 
 const NO_TRASH: TrashedFile[] = [];
