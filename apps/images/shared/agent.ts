@@ -29,7 +29,7 @@ export const EDIT = {
     type: "object",
     properties: {
       original: { type: "boolean", description: "True: first back to the original, without crop, turn, size, colors or a background taken away." },
-      crop: { type: ["object", "null"] as string[], description: "The part to keep. null: all of the picture again.", properties: { x: SHARE, y: SHARE, width: SHARE, height: SHARE }, required: ["x", "y", "width", "height"] },
+      crop: { type: ["object", "null"] as string[], description: "The part to keep. null: all of the picture again.", properties: { x: SHARE, y: SHARE, width: SHARE, height: SHARE }, required: ["x", "y", "width", "height"], additionalProperties: false },
       turn: { type: "integer", enum: [90, 180, 270], description: "To the right, in degrees." },
       flip: { type: "string", enum: ["sideways", "down"] },
       width: { type: "integer", minimum: 1, description: "In pixels. With only one of width and height the other follows." },
@@ -43,6 +43,7 @@ export const EDIT = {
       inside: { type: "boolean", description: "With background remove: also where the subject closes around it, as in a ring or an o." },
       behind: { type: ["string", "null"] as string[], description: `A color under what is see-through: ${COLORS}. null for none.` },
     },
+    additionalProperties: false,
   },
 } as const;
 export type EditAsk = { original?: boolean; crop?: { x: number; y: number; width: number; height: number } | null; turn?: 90 | 180 | 270; flip?: "sideways" | "down"; width?: number; height?: number; background?: "keep" | "remove"; reach?: number; inside?: boolean; behind?: string | null } & Partial<Color>;
@@ -86,6 +87,7 @@ export const DRAW = {
         items: {
           type: "object",
           properties: {
+            id: { type: "string", description: "As info gives it. Not used." },
             kind: { type: "string", enum: MARKS },
             points: { ...POINTS, description: "[x, y] each." },
             color: { type: "string", description: `${COLORS}. Red unless given.` },
@@ -93,10 +95,12 @@ export const DRAW = {
             text: { type: "string", description: "Only for text: the words." },
           },
           required: ["kind", "points"],
+          additionalProperties: false,
         },
       },
     },
     required: ["marks"],
+    additionalProperties: false,
   },
 } as const;
 export type DrawAsk = { kind: Mark["kind"]; points: Pair[]; color?: string; size?: number; text?: string };
@@ -119,6 +123,7 @@ export const TOUCH = {
     type: "object",
     properties: { kind: { type: "string", enum: STROKES }, points: POINTS, size: { ...BRUSH, description: "How wide the brush is, as a share of the picture's width." } },
     required: ["kind", "points", "size"],
+    additionalProperties: false,
   },
 } as const;
 export type TouchAsk = { kind: Stroke["kind"]; points: Pair[]; size: number };
