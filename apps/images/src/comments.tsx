@@ -35,8 +35,8 @@ function Gone({ onGone }: { onGone: () => void }) {
   return null;
 }
 
-/** `onOpen`: a thread's popup is opened or closed. `me`: this person's id. `talk`: for who can write here. */
-export function Pins({ threads, onOpen, matrix, size, names, me, talk }: { threads: readonly Thread[]; onOpen: (thread: string, open: boolean) => void; matrix: Matrix; size: Size; names: Record<string, Who>; me: string | undefined; talk?: Talk }) {
+/** `onOpen`: a thread's popup is opened or closed. `picture`: its version's id. `me`: this person's id. `talk`: for who can write here. */
+export function Pins({ picture, threads, onOpen, matrix, size, names, me, talk }: { picture: string; threads: readonly Thread[]; onOpen: (thread: string, open: boolean) => void; matrix: Matrix; size: Size; names: Record<string, Who>; me: string | undefined; talk?: Talk }) {
   return threads.map((thread) => {
     const { l, t, r } = shown(thread, matrix, size);
     // Cropped away with what it is about.
@@ -62,7 +62,7 @@ export function Pins({ threads, onOpen, matrix, size, names, me, talk }: { threa
           >
             {(close) => (
               <CommentThread
-                keep={thread.id}
+                keep={`${picture} ${thread.id}`}
                 comments={comments}
                 resolved={thread.resolved}
                 me={(me && names[me]) || {}}

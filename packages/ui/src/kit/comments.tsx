@@ -10,7 +10,7 @@ import { TooLong } from "./field";
 import { useGiveBack } from "./give-back";
 import { IconButton } from "./icon-button";
 import { Item, Menu, Pop } from "./menu";
-import { TALK_FIELD, UNSENT } from "./commenting";
+import { kept, TALK_FIELD, UNSENT } from "./commenting";
 import "./comments.css";
 
 const WHEN = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -38,9 +38,6 @@ export const CommentTime = ({ at, edited }: Pick<ThreadComment, "at" | "edited">
     {edited && " · edited"}
   </time>
 );
-
-/** The replies being written, by CommentThread's `keep`: a press beside a thread closes it, and its field goes. */
-const kept = new Map<string, string>();
 
 /** Enter sends it, Shift Enter starts a line, Escape gives up, and it grows with its lines. `was`: the words it starts with. `most`: how many characters a comment has at most: one with more waits (TooLong). `readOnly`: for a person who may not send now, whose words stay. `focus`: it starts with the keyboard, and gives it back as it goes. `refocus`: to what, where what had it is gone (useGiveBack). `keep`: a name its words are kept under until Send or until they are cleared, for when it is drawn again on this page. */
 export function CommentField({ label, was = "", focus, most, readOnly, refocus, keep, onSend, onCancel }: { label: string; was?: string; focus?: boolean; most?: number; readOnly?: boolean; refocus?: () => HTMLElement | null; keep?: string; onSend: (text: string) => void; onCancel?: () => void }) {
