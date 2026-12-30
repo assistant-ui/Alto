@@ -42,7 +42,9 @@ const PROJECT_FILE = /^(?:package\.json|package-lock\.json|npm-shrinkwrap\.json|
 interface IgnoreRule {
   /** The folder of the .gitignore that holds it: its patterns match paths relative to it. */
   base: string;
+  /** The pattern minding the case, as git reads it on Linux, and not minding it, as on a Mac and on Windows (core.ignorecase). */
   re: RegExp;
+  anyCase: RegExp;
   negate: boolean;
   dirOnly: boolean;
 }
@@ -147,20 +149,25 @@ function ignoreRules(dir: string): IgnoreRule[] {
     if (!p) return [];
     const source = globSource(p);
     if (source === undefined) return [];
-    // Whatever the case: git reads the rules so on a Mac and on Windows (core.ignorecase), and a pack can't know where
-    // the folder was written. Where they differ it leaves out the more.
-    return [{ base: dir, re: new RegExp(`^${anchored ? "" : "(?:.*/)?"}${source}$`, "i"), negate, dirOnly }];
+    const whole = `^${anchored ? "" : "(?:.*/)?"}${source}$`;
+    return [{ base: dir, re: new RegExp(whole), anyCase: new RegExp(whole, "i"), negate, dirOnly }];
   });
 }
 
-/** Whether the last of `rules` that matches `path` ignores it. */
+/**
+ * Whether the last of `rules` that matches `path` ignores it, read either way: minding the case or not. A pack can't
+ * know on which kind of computer the folder's git runs, so what either reading ignores stays out.
+ */
 function ignored(rules: IgnoreRule[], path: string, isDir: boolean): boolean {
   let out = false;
+  let outAnyCase = false;
   for (const r of rules) {
     if (r.dirOnly && !isDir) continue;
-    if (r.re.test(relative(r.base, path).split(sep).join("/"))) out = !r.negate;
+    const at = relative(r.base, path).split(sep).join("/");
+    if (r.re.test(at)) out = !r.negate;
+    if (r.anyCase.test(at)) outAnyCase = !r.negate;
   }
-  return out;
+  return out || outAnyCase;
 }
 
 function packWalk(dir: string, built: boolean, top = true, rules: IgnoreRule[] = []): string[] {
