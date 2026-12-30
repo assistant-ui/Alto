@@ -159,7 +159,7 @@ export async function runOne(file: Bakeoff, run: Run, token: string): Promise<vo
   const name = containerName(run);
   mkdirSync(dir, { recursive: true });
   mkdirSync(traceDir, { recursive: true });
-  const { pending, flush, model: saidModel } = output(file, run.id, redact);
+  const { pending, flush, finish, model: saidModel } = output(file, run.id, redact);
   /** The tree the run's file holds: what each send leaves there. */
   let tree: Built["tree"] = {};
   /** The trace the run's file holds; once the file refuses some of it, no more is sent (its reason goes in a note). */
@@ -340,14 +340,12 @@ export async function runOne(file: Bakeoff, run: Run, token: string): Promise<vo
       await flush();
     }
     const commits = built.commits.map((c) => ({ ...c, subject: cut(redact(c.subject), LIMITS.subject) }));
-    await file.call("finish", { id: run.id, status: failed ? "failed" : "done", commits, ...(failed && { error: cut(redact(failed), LIMITS.error) }) });
-    say(`Run ${run.id}: ${failed ?? "done"} (${Object.keys(built.tree).length} files, ${commits.length} commits).`);
+    if (await finish({ status: failed ? "failed" : "done", commits, ...(failed && { error: cut(redact(failed), LIMITS.error) }) })) say(`Run ${run.id}: ${failed ?? "done"} (${Object.keys(built.tree).length} files, ${commits.length} commits).`);
   } catch (error) {
     ended = true;
     const why = error instanceof SetupFailed ? error.message : `The runner failed: ${error instanceof Error ? error.message : String(error)}`;
     say(`Run ${run.id}: ${why}`);
-    await flush();
-    await file.call("finish", { id: run.id, status: "failed", commits: [], error: cut(redact(why), LIMITS.error) }).catch(() => {});
+    await finish({ status: "failed", commits: [], error: cut(redact(why), LIMITS.error) });
   } finally {
     live.delete(dir);
     rmSync(secrets, { recursive: true, force: true });

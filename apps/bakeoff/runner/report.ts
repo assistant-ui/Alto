@@ -2,8 +2,8 @@ import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { Client } from "@modelcontextprotocol/client";
 import { SignedOut } from "../../../packages/cli/src/auth.ts";
 import { connect } from "../../../packages/cli/src/mcp/app.ts";
-import { LIMITS, type Detail, type Entry, type File, type Run, type TracePart } from "../shared/runs.ts";
-import { BATCH_BYTES, KIT_MOUNT, live, runDir, say, script, type TraceRead, type Traced } from "./docker.ts";
+import { LIMITS, type Commit, type Detail, type Entry, type File, type Run, type TracePart } from "../shared/runs.ts";
+import { BATCH_BYTES, KIT_MOUNT, live, runDir, say, script, sleep, type TraceRead, type Traced } from "./docker.ts";
 import { ensureKit } from "./kit.ts";
 import pkg from "./package.json" with { type: "json" };
 import sign from "./sign.mjs?raw";
@@ -11,6 +11,8 @@ import { cut, plural } from "./stream-parse.ts";
 
 /** How often the output goes to the file while the agent (or Craft Anything) runs. */
 export const FLUSH_MS = 2_000;
+/** How long a run that is over waits for a file that doesn't answer, to take the last of its output and its end. */
+const END_MS = 2 * 60_000;
 /** One piece of a trace file, in UTF-8 bytes as JSON: a batch of one stays under the cap. */
 const TRACE_PIECE_BYTES = 600 * 1024;
 
@@ -171,7 +173,8 @@ export async function sendTrace(file: Pick<Bakeoff, "call">, id: number, reads: 
  * A run's output on its way to the file: entries pushed to `pending` go at each `flush`, one send at a time, in order,
  * each redacted (its text, title and call) and cut to what an entry holds, up to what a run keeps (with the model the
  * agent said it runs on, set with `model`, redacted too). What the file refuses is told on the run in a note; what
- * couldn't be sent for another reason (the connection) goes back to be sent at the next one.
+ * couldn't be sent for another reason (the connection) goes back to be sent at the next one. `finish` ends the run, once
+ * all of it is sent: the file takes no output after that.
  */
 export function output(file: Pick<Bakeoff, "call">, id: number, redact: (text: string) => string) {
   const pending: Sent[] = [];
@@ -179,6 +182,8 @@ export function output(file: Pick<Bakeoff, "call">, id: number, redact: (text: s
   let sent = 0;
   /** A chunk whose send failed without an answer, with its ticket: sent first at the next flush, as the same call. */
   let unsure: { chunk: Sent[]; ticket: string } | undefined;
+  /** The last send failed for the sign-in, so waiting doesn't help. */
+  let signedOut = false;
   let sending = Promise.resolve();
   const flush = () =>
     (sending = sending.then(async () => {
@@ -197,6 +202,7 @@ export function output(file: Pick<Bakeoff, "call">, id: number, redact: (text: s
           why ??= result.why;
         } catch (e) {
           unsure = chunks[n];
+          signedOut = e instanceof SignedOut;
           pending.unshift(...chunks.slice(n + 1).flatMap((c) => c.chunk));
           say(`Run ${id}: couldn't send output, again at the next send: ${e instanceof Error ? e.message : String(e)}`);
           break;
@@ -207,7 +213,23 @@ export function output(file: Pick<Bakeoff, "call">, id: number, redact: (text: s
         await file.call("log", { id, entries: [{ kind: "note", text: cut(redact(`${lost} ${lost === 1 ? "entry" : "entries"} of the agent's output didn't reach this run: the file refused ${lost === 1 ? "it" : "them"} (${why}).`), LIMITS.entry) }], ticket: randomUUID() }).catch(() => {});
       }
     }).catch((e: unknown) => void say(`Run ${id}: couldn't send output: ${e instanceof Error ? e.message : String(e)}`)));
-  return { pending, flush, model: (said: string) => void (model = said) };
+  /** Whether the file took the end. */
+  const finish = async (end: { status: "done" | "failed"; commits: Commit[]; error?: string }): Promise<boolean> => {
+    for (const until = Date.now() + END_MS; ; await sleep(FLUSH_MS)) {
+      await flush();
+      const late = Date.now() > until;
+      if ((unsure || pending.length) && !late && !signedOut) continue;
+      try {
+        await file.call("finish", { id, ...end });
+        return true;
+      } catch (error) {
+        const over = late || error instanceof Refused || error instanceof SignedOut;
+        say(`Run ${id}: couldn't finish (${end.error ?? end.status})${over ? "" : `, again in ${FLUSH_MS} ms`}: ${error instanceof Error ? error.message : String(error)}`);
+        if (over) return false;
+      }
+    }
+  };
+  return { pending, flush, finish, model: (said: string) => void (model = said) };
 }
 
 /**

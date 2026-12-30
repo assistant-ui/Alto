@@ -297,7 +297,7 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, claude: Cl
   const redact = redactor({ ANTHROPIC_API_KEY: key, ANTHROPIC_AUTH_TOKEN: token });
   const dir = runDir(run);
   mkdirSync(dir, { recursive: true });
-  const { pending, flush } = output(file, run.id, redact);
+  const { pending, flush, finish } = output(file, run.id, redact);
   const ticker = setInterval(() => void flush(), FLUSH_MS);
   const client = new Client({ name: "bakeoff-runner", version: pkg.version });
   let sandbox: Sandbox | undefined;
@@ -464,9 +464,7 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, claude: Cl
     await client.close().catch(() => {});
     sandbox?.stop();
     proxy.revoke(token);
-    await flush();
-    await file.call("finish", { id: run.id, status: failed ? "failed" : "done", commits, ...(failed && { error: cut(redact(failed), LIMITS.error) }) }).catch((e: unknown) => void say(`Run ${run.id}: couldn't finish: ${e instanceof Error ? e.message : String(e)}`));
-    say(`Run ${run.id}: ${failed ?? "done"}.`);
+    if (await finish({ status: failed ? "failed" : "done", commits, ...(failed && { error: cut(redact(failed), LIMITS.error) }) })) say(`Run ${run.id}: ${failed ?? "done"}.`);
     live.delete(dir);
     rmSync(dir, { recursive: true, force: true });
   }
