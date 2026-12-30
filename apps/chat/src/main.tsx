@@ -222,7 +222,8 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   };
   /**
    * The links Alto was told of on this page, so that it isn't asked for each answer: "<message> <from> <to>". By the message, as one
-   * linked again later comes with what it read since. Told again on another page, nothing changes in the account.
+   * linked again later comes with what it read since. Another page, or this one
+   * after a reload, tells the old links again: what the linked one read since then counts too, so Alto may ask once more than needed, never less.
    */
   const toldLinked = useRef(new Set<string>()).current;
   /** Tells Alto that `chat` has what each conversation linked in `messages` had read in files. One that is gone may have read any. */
