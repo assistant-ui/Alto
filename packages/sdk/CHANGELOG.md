@@ -31,6 +31,15 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 - `withAlto` now honors `experimental.authInterrupts` in `next.config`. With it enabled, a route handler answers 403
   when it calls `forbidden()` from `next/navigation` and 401 when it calls `unauthorized()`. Before, both calls led to
   a 500. Rebuild the app to pick up the fix.
+- An app that unregisters service workers as it starts no longer removes Alto's own, which serves the app. Many an app
+  has such a line from the time when it had one itself: each app made with Create React App from 2018 to 2020 calls
+  `serviceWorker.unregister()`, and others go through `navigator.serviceWorker.getRegistrations()`. Before, a
+  `location.reload()` and a link to another of the app's pages led back to its start page, its own page in an `<iframe>`
+  stayed empty, a link with `download` saved nothing in Firefox and Safari, and the app didn't open offline. One that
+  then reloads restarted over and over. Now `getRegistrations()` and `getRegistration()` find nothing, as on the app's
+  own site, and `unregister()` on the registration from `ready` changes nothing and answers `false`. An app that reloads
+  whatever it answers still restarts over and over: reload only if it answers `true`. This also covers pages listed in
+  `alto.companion`. It holds for every app, whatever version it is built with.
 
 ## 0.0.15
 

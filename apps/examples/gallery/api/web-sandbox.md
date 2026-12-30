@@ -1,6 +1,6 @@
 ## App identity
 
-The sandbox runs each app in an iframe. It checks which app is opening, which page is showing it and which local copy belongs to that pair. A service worker serves the app’s files from that copy. For a working example start with [Embed an app](#/embed-an-app).
+The sandbox runs each app in an iframe. It checks which app is opening, which page is showing it and which local copy belongs to that pair. A service worker serves the app’s files from that copy. The app can’t register one of its own or remove this one, and `navigator.serviceWorker.getRegistrations()` doesn’t list it. For a working example start with [Embed an app](#/embed-an-app).
 
 A signed bundle carries a **decentralized identifier** (DID). A publisher can specify the identity in the [manifest](#/manifest) or when signing. Moving the same signed app to another download URL can keep its identity. Signing as a different DID normally creates a different app.
 
