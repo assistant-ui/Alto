@@ -30,9 +30,10 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   values in the stream. An app that doesn't import `next/headers` runs as before.
 - `withAlto`: in the Alto cloud, work given to `after()` from `next/server` runs to its end, also when the handler
   answers with a stream, redirects or throws. Before, what was still waiting when the response ended was dropped, with
-  no error. The cloud gives it up to 30 seconds after the response is over. In a page (a site's embed, a tab of its own)
-  it runs while that page is open. A function given to `after()` starts at once, where Next starts it once the response
-  is over: a value that the handler or its stream sets later isn't there yet.
+  no error. The cloud gives it up to 30 seconds after the response is over. A function now starts there once the
+  response is over, as in Next, so it can read what the handler or its stream set. It started at once before, and still
+  does when `after()` is called later than the handler (in its stream, or in other `after()` work) and in a page (a site's
+  embed, a tab of its own). In a page the work runs while that page is open.
 - `withAlto`: a route handler that imports `next/og` stops the build with the route, the file and what to do: have Next
   make the picture at build time, with an `opengraph-image` file or `dynamic = "force-static"`. Before, the build ended
   with `Could not resolve "node:stream"`. Any other `next/*` module that a handler imports, but `next/server`,

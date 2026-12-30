@@ -64,6 +64,10 @@ interface Answering {
   request: Request;
   headers?: Headers;
   cookies?: Cookies;
+  /** Whether the handler has returned or thrown. */
+  returned?: boolean;
+  /** Made when after() asks for it as the handler runs, and settled once the response is over. */
+  over?: { settled: Promise<void>; settle: () => void };
 }
 
 /** What this uses of AsyncLocalStorage. */
@@ -92,7 +96,31 @@ export function takeTurns(): void {
 
 /** Runs a handler for `request`, the one next/headers reads in it. */
 export async function answer<T>(request: Request, run: () => Promise<T>): Promise<T> {
-  if (stored) return stored.run({ request }, run);
+  if (stored) {
+    const now: Answering = { request };
+    return stored.run(now, async () => {
+      // In a timer's turn, so that work that computes for long doesn't hold back the response it follows.
+      const over = () => now.over && setTimeout(now.over.settle);
+      let answered: T;
+      try {
+        answered = await run();
+      } catch (error) {
+        now.returned = true;
+        over();
+        throw error;
+      }
+      now.returned = true;
+      // No body to wait for, or one the handler has read itself, which fails as it would without after().
+      if (!now.over || !(answered instanceof Response) || !answered.body || answered.bodyUsed || answered.body.locked) {
+        over();
+        return answered;
+      }
+      // Over once its reader has read the body, given it up, or been told that it broke off.
+      const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+      answered.body.pipeTo(writable).then(over, over);
+      return new Response(readable, answered) as T;
+    });
+  }
   if (!turns) {
     const running = run();
     const done = () => before.delete(running);
@@ -112,6 +140,21 @@ export async function answer<T>(request: Request, run: () => Promise<T>): Promis
     answering = undefined;
     end();
   }
+}
+
+/**
+ * For after(): settles once the response of the handler that calls this is over. Undefined where that isn't known: once
+ * the handler has returned, in a stream's pull() or cancel(), and in a page.
+ */
+export function responseOver(): Promise<void> | undefined {
+  const now = stored?.getStore();
+  if (!now || now.returned) return undefined;
+  if (!now.over) {
+    let settle!: () => void;
+    const settled = new Promise<void>((resolve) => (settle = resolve));
+    now.over = { settled, settle };
+  }
+  return now.over.settled;
 }
 
 /** The request being answered, for next/headers' `what` ("cookies"). */

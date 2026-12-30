@@ -1,7 +1,7 @@
 // `next/server` for route handlers built for Alto: NextRequest and
 // NextResponse over the web's Request and Response, which is all they add
 // for a route handler. Middleware-only parts (next(), rewrite()) throw.
-import { Cookies } from "./request.ts";
+import { Cookies, responseOver } from "./request.ts";
 
 export class NextRequest extends Request {
   get nextUrl(): URL {
@@ -37,13 +37,12 @@ export class NextResponse extends Response {
 const platform = (globalThis as { [key: symbol]: { get(): { waitUntil(work: Promise<unknown>): void } } | undefined })[Symbol.for("@next/request-context")];
 
 /**
- * Runs `task` beside the response, which doesn't wait for it. A function starts at once; Next starts it when the
- * response is over. In the cloud the request is kept for the work after its response is over or its handler threw, as
- * long as the platform allows. In a page the work runs on while the page is open.
+ * Runs `task` without holding up the response. In the cloud a function starts once the response is over, as in Next; one
+ * given to after() when the handler has returned (in its stream, or in other after() work) starts at once. The request is
+ * kept for the work after its response is over or its handler threw, as long as the platform allows. In a page a function
+ * starts at once, and the work runs on while the page is open.
  */
 export function after(task: Promise<unknown> | (() => unknown)): void {
-  const work = Promise.resolve()
-    .then(() => (typeof task === "function" ? task() : task))
-    .catch((error) => console.error(error));
+  const work = (typeof task === "function" ? (responseOver() ?? Promise.resolve()).then(task) : Promise.resolve(task)).catch((error) => console.error(error));
   platform?.get().waitUntil(work);
 }
