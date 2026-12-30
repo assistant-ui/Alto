@@ -119,6 +119,8 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
   useEffect(() => {
     if (!editing || !gone) return;
     if (typed.current.text?.trim()) onLost("That message was deleted.", typed.current.text);
+    // Told once: a save sent before that and refused now adds no notice of its own.
+    typed.current.text = "";
     stopEditing();
   }, [gone]);
 
@@ -362,8 +364,8 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
                       onEdited={async (text) => {
                         const [mine, was] = [typed.current, typed.current.text];
                         const saved = await onEdit(m, text, editing?.at);
-                        // Another was opened since: it stays as it is.
-                        if (typed.current !== mine) return;
+                        // Its field closed since: another one open by now stays as it is, and what was sent and refused has no other place.
+                        if (typed.current !== mine) return void (!saved && was?.trim() && mine.text !== "" && onLost("That edit wasn't saved.", text));
                         // Changed somewhere else since: the next save is over what it says now.
                         if (!saved) setEditing((e) => e && { ...e, at: version() });
                         // What was typed since stays.
