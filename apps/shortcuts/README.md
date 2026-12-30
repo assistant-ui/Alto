@@ -123,6 +123,9 @@ If the first number is negative, as in `−10–+5` or `€−10–+5`, the `+` 
 even when more digits follow. For example, `−10–+5 2026-12-30` gives `−10–+5` and `2026-12-30`.
 An international phone number keeps its `+` after an en dash. `Room 12–+49 30 1234567` gives
 `12` and `+49 30 1234567`. A price range such as `-1 200–+1 000 000 €` stays whole.
+A full date after a space stays separate from a signed number, range or international phone number.
+For example, `5–+10 2026-12-30` gives `5–+10` and `2026-12-30`, and `+49 30 1234567 29.12.2026`
+gives `+49 30 1234567` and `29.12.2026`.
 After a space, only proper fractions with no leading zeros and a denominator of 2, 3, 4, 5, 6, 8 or 16
 join the preceding number. For example, `365 24/7` gives `365` and `24/7`.
 It keeps numbers such as `2.5e-8` and `6.022e23` in scientific notation.
