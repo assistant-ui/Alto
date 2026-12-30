@@ -1239,11 +1239,12 @@ export class Editor {
     this.#rebuild(rest, holds ? caret(near.id, i ? len(near) : 0) : this.#near(rest, i));
   }
 
-  /** The caret in the block of words nearest a place between these blocks: at the start of the next one, else the end of the one before. */
-  #near(blocks: Block[], i: number): Sel | undefined {
+  /** The caret in the block of words nearest a place between these blocks: at the start of the next one, else the end of the one before. `up`: the one before comes first. */
+  #near(blocks: Block[], i: number, up = false): Sel | undefined {
     const next = blocks.slice(i).find(worded);
-    const b = next ?? blocks.slice(0, i).findLast(worded);
-    return b && caret(b.id, next ? 0 : len(b));
+    const last = blocks.slice(0, i).findLast(worded);
+    const b = up ? (last ?? next) : (next ?? last);
+    return b && caret(b.id, b === next ? 0 : len(b));
   }
 
   /** A copy of each of these blocks, together under the last of them. Copies of blocks picked whole are what is picked then. */
@@ -1401,7 +1402,7 @@ export class Editor {
   #letGo(key?: string) {
     const up = key === "ArrowUp";
     const b = this.#block(up ? this.picks[0]! : this.picks.at(-1)!)!;
-    const sel = SOLIDS.includes(b.kind) ? this.#near(this.blocks, this.#index(b.id)) : caret(b.id, up ? 0 : len(b));
+    const sel = SOLIDS.includes(b.kind) ? this.#near(this.blocks, this.#index(b.id), up) : caret(b.id, up ? 0 : len(b));
     this.choose([]);
     this.#editor.update(() => void (sel && this.#select(sel)), { discrete: true, tag: key === "Escape" ? SKIP_SCROLL_INTO_VIEW_TAG : undefined });
     if (key !== "Escape") this.#editor.focus();
