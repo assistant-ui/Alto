@@ -368,7 +368,8 @@ async function serve(source, origin, requester) {
 // that window's origin), and this page asks the shell what a token for that secret may do. Only the shell decides. A
 // window that gave no secret, a secret the shell doesn't know or whose frame is gone, an answer that is neither cap,
 // or none, or any other word for shows: no token (temporarily_unavailable, which a page may ask again), never a full
-// one. This page's dbat:ready says that it takes secrets (secrets: true), so a shell can tell a host from before.
+// one. READY, said at the start and after a tap, says that this page takes secrets, so a shell can tell a host from before.
+const READY = { type: "dbat:ready", secrets: true };
 async function capOf(source, origin) {
   if (!shows) return null;
   const known = (cap) => (cap === "viewer" || cap === null ? cap : undefined);
@@ -431,11 +432,11 @@ button.addEventListener("click", async (e) => {
   ui.hidden = true;
   armed.unwatch();
   // Everyone waiting asks again now.
-  for (const [w, o] of pending) post(w, { type: "dbat:ready" }, o);
+  for (const [w, o] of pending) post(w, READY, o);
   pending.clear();
 });
 // The shell names itself now, and an app that asked before this page listened asks again.
-if (parent !== window) for (const w of [parent, ...Array.from({ length: parent.length }, (_, i) => parent[i])]) if (w !== window) w.postMessage({ type: "dbat:ready", secrets: true }, "*");
+if (parent !== window) for (const w of [parent, ...Array.from({ length: parent.length }, (_, i) => parent[i])]) if (w !== window) w.postMessage(READY, "*");
 `;
 
 /** The name a host's pages show: its own (DbatDeps.hostName), cut to a line, or "Alto". */

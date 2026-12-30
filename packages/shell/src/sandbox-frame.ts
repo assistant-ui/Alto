@@ -212,7 +212,7 @@ const STALE_RETRY_MS = 1000;
  * The word decides this and nothing else. An app's own code can send that hello too: it gets its own frame's secret,
  * which says nothing about what its token may do, or leaves it out and gets no token.
  */
-export const secretGoes = (iframe: HTMLIFrameElement): Promise<boolean> => secretAsks.get(iframe)?.() ?? Promise.resolve(false);
+export const reloadUnlessSecretGoes = (iframe: HTMLIFrameElement): Promise<boolean> => secretAsks.get(iframe)?.() ?? Promise.resolve(false);
 const secretAsks = new WeakMap<HTMLIFrameElement, () => Promise<boolean>>();
 /**
  * How long after such an ask the frame is loaded again: the origin's service worker has the script that says the word
@@ -245,9 +245,9 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
   /** The URL the caller opened straight into the app last (openDirect), when that was its last open. */
   let directUrl: string | undefined;
   /**
-   * Whether the document in the frame said `secrets` in its first hello (secretGoes): each such hello's own word, and
-   * none once the caller opens something else. And whether the frame was loaded once more for a page that didn't,
-   * which nothing a page sends, and no later open, sets back.
+   * Whether the document in the frame said `secrets` in its first hello (reloadUnlessSecretGoes): each such hello's own
+   * word, and none once the caller opens something else. And whether the frame was loaded once more for a page that
+   * didn't, which nothing a page sends, and no later open, sets back.
    */
   let saysSecrets = false;
   let loadedAgain = false;
@@ -312,7 +312,7 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
       }, ms),
     );
   };
-  /** secretGoes for this frame. While the second load waits, every ask waits with it; a page that said the word meanwhile (the app loaded its own again) stays. */
+  /** reloadUnlessSecretGoes for this frame. While the second load waits, every ask waits with it; a page that said the word meanwhile (the app loaded its own again) stays. */
   let again: Promise<boolean> | undefined;
   const asksSecret = (): Promise<boolean> => {
     if (again) return again;
@@ -432,7 +432,7 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
     empties = 0;
     // Alto's script says it first on each page of the app's, one the app itself loads again too.
     if (type === "alto:hello" && data.preflight === true) {
-      // Whether this page passes a secret on: its own word, which an app can send too, so only secretGoes reads it.
+      // Whether this page passes a secret on: its own word, which an app can send too, so only reloadUnlessSecretGoes reads it.
       saysSecrets = data.secrets === true;
       // A page of the app's, by its own word: nothing waits for the answer of the document that loaded before it.
       pointed();
