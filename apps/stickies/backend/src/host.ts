@@ -190,7 +190,10 @@ const StickiesHost = resource((file: StickiesFile) => {
       add: tool({
         description: `Puts up a sticky, with up to ${MAX_CHARS} characters of text (none for a blank one), a color (yellow unless given) and a place (x and y together; the first free one unless given). Answers its id, and its rev, which write and remove ask for.`,
         parameters: { type: "object", properties: { text: { type: "string" }, color: { type: "string", enum: COLORS }, x: { type: "integer" }, y: { type: "integer" } } },
-        execute: async ({ text, color, x, y }, { caller }) => {
+        execute: async ({ text, color, x, y, ...rest }, { caller }) => {
+          // All it takes may be left out, so words under another name would leave a blank sticky. What only list answers is no mistake.
+          const other = Object.keys(rest).find((key) => !["id", "rev", "at"].includes(key));
+          if (other) throw new StatewireReject(`A sticky takes text, color, x and y, not "${other}". Nothing was put up.`, { code: "invalid" });
           const at = typeof x === "number" && typeof y === "number" ? { x, y } : freeSpot(state.notes);
           return { ...(await commands.as(caller).add(crypto.randomUUID(), (color as Color | undefined) ?? "yellow", at.x, at.y, text ?? "")), rev: markOf(text ?? "") };
         },
