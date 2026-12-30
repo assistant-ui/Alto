@@ -95,11 +95,12 @@ export const canRename = (index: FileIndex, f: IndexedFile): boolean => ownsFile
 /** Whether a file has a Share sheet to open: one in the Alto cloud, someone else's once its app is here. */
 export const canShare = (index: FileIndex, f: IndexedFile) => f.host === "cloud" && !f.workspace && (!f.install || ownsFile(index, f));
 
-/** A size in bytes, as people read it: "512 B", "3.4 KB", "1.2 MB". */
+/** A size in bytes, as people read it: "512 B", "3.4 KB", "1.2 MB", "5.0 GB". */
 export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 }
 
 /** How a file is shared or stored, beyond its host ("shared with you"), or "" when its host is all there is to say. */
