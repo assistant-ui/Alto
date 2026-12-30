@@ -3,10 +3,16 @@
 // that is deleted (useSend), or the person removed (Out).
 import { KEPT, OWN } from "alto-ui/kept-names";
 import { ownKept } from "alto-ui/own-kept";
+import type { Message } from "../shared/community";
 
 /** What the person writes in the streams of this community, by stream, as this page has it. */
 let drafts: Drafts = {};
 type Drafts = Record<string, string>;
+/** The message a draft answers. One read back has no `authorKind`: only pressing Reply starts it with an agent's name. */
+export type Answered = Pick<Message, "id" | "author"> & Partial<Pick<Message, "authorKind">>;
+/** By stream, what its draft answers, and the words it was with then: it counts only while the draft is just those. */
+let replies: Replies = {};
+type Replies = Record<string, { id: string; author: string; text: string }>;
 let file = "";
 /** Two drafts of one stream as one: neither twice. */
 const both = (one: string, two: string) => (one.includes(two) ? one : two.includes(one) ? two : `${one}\n${two}`);
@@ -17,18 +23,23 @@ export const onDrafts = (fn: () => void) => void (changed = fn);
 // This browser keeps them too, so a restart of the page loses none, for the person alone (alto-ui/own-kept): a community's
 // together, under its file.
 const key = () => `drafts:${file}`;
+const replyKey = () => `replies:${file}`;
 const own = ownKept({
   left() {
     drafts = {};
+    replies = {};
     // Read again, so what is typed from here on is kept again.
     own.kept(key());
+    own.kept(replyKey());
     changed();
   },
   known(_, now) {
     if (!file) return;
     const typed = now.get(key()) as Drafts | undefined;
     if (typed) own.change<Drafts>(key(), (_, there) => joined(there ?? {}, typed));
-    drafts = own.kept<Drafts>(key()) ?? {};
+    const answered = now.get(replyKey()) as Replies | undefined;
+    if (answered) own.change<Replies>(replyKey(), (_, there) => ({ ...there, ...answered }));
+    read();
     if (person) olderDrafts(person);
     changed();
   },
@@ -36,17 +47,31 @@ const own = ownKept({
 /** The page is the community `id`'s: before it is drawn. */
 export function openDrafts(id: string) {
   file = id;
+  read();
+}
+function read() {
   drafts = own.kept<Drafts>(key()) ?? {};
+  replies = own.kept<Replies>(replyKey()) ?? {};
 }
 export const draftOf = (stream: string) => drafts[stream] ?? "";
-export function setDraft(stream: string, text: string) {
-  const put = ({ [stream]: _, ...rest }: Drafts): Drafts => (text ? { ...rest, [stream]: text } : rest);
-  drafts = put(drafts);
+export const replyOf = (stream: string): Answered | undefined => (replies[stream]?.text === draftOf(stream) ? replies[stream] : undefined);
+export function setDraft(stream: string, text: string, to?: Answered) {
+  drafts = put(key(), drafts, stream, text);
+  setReply(stream, to);
+}
+/** What the words in a stream answer now. */
+export function setReply(stream: string, to?: Answered) {
+  const text = draftOf(stream);
+  replies = put(replyKey(), replies, stream, to && text ? { id: to.id, author: to.author, text } : undefined);
+}
+function put<T>(at: string, all: Record<string, T>, stream: string, value?: T): Record<string, T> {
+  const to = ({ [stream]: _, ...rest }: Record<string, T>): Record<string, T> => (value ? { ...rest, [stream]: value } : rest);
   // Another window's, in other streams, stay.
-  own.change<Drafts>(key(), (was) => {
-    const next = put(was ?? {});
+  own.change<Record<string, T>>(at, (was) => {
+    const next = to(was ?? {});
     return Object.keys(next).length ? next : undefined;
   });
+  return to(all);
 }
 type Typed = "edit" | "post";
 /** What is in a box of its own until it is saved: words typed over a message, and a new post's, which are their forum's. */

@@ -15,7 +15,7 @@ import type { Send } from "./main";
 import { type Mentionable } from "./mentions";
 import { MessageRow, PendingRow, when } from "./message-row";
 import { version } from "./saw";
-import { unsent, type Words } from "./unsent";
+import { draftOf, replyOf, setReply, unsent, type Answered, type Words } from "./unsent";
 
 /** Whether the welcome's words came in already on this page: they do once. */
 let revealed = false;
@@ -83,7 +83,11 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
   onArrived: (ids: string[]) => void;
   onInvite: () => void;
 }) {
-  const [replying, setReplying] = useState<Message>();
+  const [replying, setReplying] = useState(() => replyOf(place.id));
+  // Read back with the draft it is of (Composer).
+  useEffect(() => setReplying((now) => replyOf(place.id) ?? now), [returned]);
+  // Kept with the words. Without any here, another window's stay as they are.
+  const reply = (to?: Answered) => (setReplying(to), draftOf(place.id) && setReply(place.id, to));
   const [editing, setEditing] = useState<{ id: string; at?: number }>();
   /** What is typed over that message now: an object of its own each time one is opened. */
   const typed = useRef<Words>({});
@@ -357,7 +361,7 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
                       onTyped={(text) => ((typed.current.text = text), unsent.type("edit", place.id, typed.current))}
                       reveal={firstRun && m.id === "welcome" && !revealed && (revealed = true)}
                       quoteName={m.reply ? nameOf(m.reply.author) : ""}
-                      onReply={() => setReplying(m)}
+                      onReply={() => reply(m)}
                       onEdit={() => ((typed.current = {}), setEditing({ id: m.id, at: version() }))}
                       onEdited={async (text) => {
                         const [mine, was] = [typed.current, typed.current.text];
@@ -402,11 +406,11 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
         </div>
       </div>
       {canPost ? (
-        <Composer key={place.id} place={place} returned={returned} mentionable={mentionable} replying={replying} replyName={replying ? nameOf(replying.author) : ""} replyAgent={replyAgent} onCancelReply={() => setReplying(undefined)} uploads={uploads} dropping={dropping} onAttach={onAttach} onRetryUpload={onRetryUpload} onRemoveUpload={onRemoveUpload} onSend={(text) => {
+        <Composer key={place.id} place={place} returned={returned} mentionable={mentionable} replying={replying} replyName={replying ? nameOf(replying.author) : ""} replyAgent={replyAgent} onCancelReply={() => reply()} uploads={uploads} dropping={dropping} onAttach={onAttach} onRetryUpload={onRetryUpload} onRemoveUpload={onRemoveUpload} onSend={(text) => {
           foot.toFoot();
           search.current.over = true;
           onSend(text, replying?.id);
-          setReplying(undefined);
+          reply();
         }} />
       ) : (
         cannotPost && <p className="composer-note">{cannotPost}</p>
