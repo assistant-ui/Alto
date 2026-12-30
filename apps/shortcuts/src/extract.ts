@@ -212,7 +212,7 @@ const properFractions = [2, 3, 4, 5, 6, 8, 16]
 // A second slash keeps the date in “12 2/3/2026” separate from the 12.
 const mixed = String.raw`${numberStart}\d+\p{Zs}+(?:${properFractions})(?![\d/\u2044])`;
 const firstDigits = String.raw`(?:${mixed}|(?:(?<![\p{L}\p{N}.])\.)?${numberStart}${digit}+)`;
-const exponent = String.raw`[eE][+−-]?\d+`;
+const exponent = String.raw`[eE]${priceSign}?\d+`;
 const endsInExponent = new RegExp(`${exponent}$`);
 const numberSuffix = String.raw`(?:${exponent}|,${rangeDash}{1,2}(?![\p{L}\p{N}]))?`;
 // Leave a following area code with “030 123 4567”, while still accepting “€1 000 000”.
