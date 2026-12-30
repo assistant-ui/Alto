@@ -27,6 +27,8 @@ export function LayersPanel() {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [focusId, setFocusId] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
+  /** The name its field began with: left as it was, it puts nothing over a name somebody gave meanwhile. */
+  const began = useRef("");
   const [drop, setDrop] = useState<{ id: string; zone: DropZone } | null>(null);
   const dragged = useRef<string[]>([]);
   const treeRef = useRef<HTMLDivElement>(null);
@@ -176,18 +178,21 @@ export function LayersPanel() {
                     autoFocus
                     aria-label="Layer name"
                     defaultValue={node.name}
-                    onFocus={(e) => e.currentTarget.select()}
+                    onFocus={(e) => {
+                      began.current = e.currentTarget.value;
+                      e.currentTarget.select();
+                    }}
                     onClick={(e) => e.stopPropagation()}
                     onBlur={(e) => {
                       setRenaming(null);
                       const name = e.currentTarget.value.trim();
-                      if (name && name !== node.name) setProps(node, { name });
+                      if (name && e.currentTarget.value !== began.current && name !== node.name) setProps(node, { name });
                     }}
                     onKeyDown={(e) => {
                       e.stopPropagation();
                       if (e.key === "Enter" && !composing(e) && !commitFirst(e)) e.currentTarget.blur();
                       if (escapes(e)) {
-                        e.currentTarget.value = node.name;
+                        e.currentTarget.value = began.current;
                         e.currentTarget.blur();
                       }
                     }}
