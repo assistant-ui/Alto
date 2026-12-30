@@ -41,7 +41,7 @@ const STILL_MS = 120_000;
  * A Statewire handler's answer as a LiveWorker gives it: an attach over a WebSocket completed, any other as it came.
  * A page that is too far behind (MAX_WAITING) hears nothing more but that it is to attach again, and gets the state as it
  * is by then. It reads that after all that waits for it, so until it closes the socket itself its commands are still
- * taken, and the new attach has their answers. Statewire has the same limit, but takes no more commands once it is
+ * taken, and the new attach has the newest 256 answers. Statewire has the same limit, but takes no more commands once it is
  * reached: an edit would be lost with a tab closed meanwhile. So it hears only that something waits, for which it keeps
  * the answers longer than its 30 s, and not how much.
  */

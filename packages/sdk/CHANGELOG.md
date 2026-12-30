@@ -8,8 +8,9 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 ## Unreleased
 
-- `statewireFile`: a page that was more than 30 seconds behind its file hears what became of each change it made meanwhile.
-  Before, all but the last could come back as failed ("command result expired"), though the file had them.
+- `statewireFile`: a page that was more than 30 seconds behind its file hears what became of the newest 256
+  changes it made meanwhile. Before, all but the last could come back as failed ("command result expired"), though the
+  file had them. Older ones still do.
 - `withAlto` now warns about time-based revalidation on App Router and Pages Router pages, including the default
   interval from `"use cache"`. It lists timed route handlers served as bundle files separately. These pages and
   responses stay as built until the next app update.
