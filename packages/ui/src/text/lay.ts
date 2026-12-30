@@ -80,6 +80,12 @@ function changedLines(base: string, mine: string): [number, number] {
   return lines(mine, from, toB);
 }
 
+/** Whether `other` is `word` still, maybe corrected: more than half of the longer one's letters are in both. */
+function sameWord(word: string, other: string): boolean {
+  const [a, b] = [[...word.toLowerCase()], [...other.toLowerCase()]];
+  return hunksOf(a, b).reduce((left, h) => left - (h.to - h.from), a.length) * 2 > Math.max(a.length, b.length);
+}
+
 /** Whether the word of `base` that `at` is in, or right after (`before`) or before, became another one in `theirs`, or went: "colour" is still there in "color". */
 function otherWord(base: string, theirs: string, at: number, before: boolean): boolean {
   const holding = (h: Hunk) => (before ? h.from < at && at <= h.to : h.from <= at && at < h.to);
@@ -90,9 +96,8 @@ function otherWord(base: string, theirs: string, at: number, before: boolean): b
   const changed = lineHunks(was, now, wordsOf).find(holding);
   if (!changed) return false;
   let end = 0;
-  const word = [...wordsOf(was).find((one) => (end += one.length) > at || (before && end === at))!.toLowerCase()];
-  const kept = (other: string[]) => hunksOf(word, other).reduce((left, h) => left - (h.to - h.from), word.length);
-  return !wordsOf(now.slice(changed.fromB, changed.toB)).some((other) => kept([...other.toLowerCase()]) * 2 > Math.max(word.length, other.length));
+  const word = wordsOf(was).find((one) => (end += one.length) > at || (before && end === at))!;
+  return !wordsOf(now.slice(changed.fromB, changed.toB)).some((other) => sameWord(word, other));
 }
 
 /** Whether new typing in `mine` goes on in a word that somebody made another one in `theirs`: laid letter by letter it would join that. */
@@ -270,9 +275,11 @@ export class Base {
 /** `text` below `own`, or in its place when that is blank; `own` as it is when it has it already. */
 export const below = (own: string, text: string) => (!text.trim() || has(own, text) ? own : own.trim() ? `${own.trimEnd()}\n\n${text}` : text);
 
+/** The most pairs of words carried looks at for a corrected one (about 20 ms); past it, only whole words count. */
+const MAX_PAIRS = 5000;
 /**
  * Where a caret at `at` in a text is once somebody else made it `now` (placed), and in its own line. Where that is another
- * line, and fewer than half the words of its line are in what changed, the line was written anew: the caret stays in there.
+ * line, and fewer than half the words of its line are in what changed, corrected ones too, the line was written anew: the caret stays in there.
  */
 export function carried(was: string, now: string, at: number): number {
   const to = placed(was, now, at);
@@ -287,7 +294,8 @@ export function carried(was: string, now: string, at: number): number {
   if (to >= from && to <= from + anew[n]!.length) return to;
   const there = new Set(changed.flatMap((h) => wordsOf(now.slice(h.fromB, h.toB))));
   const words = wordsOf(old[n]!).filter((word) => word.trim());
-  if (words.filter((word) => there.has(word)).length * 2 >= words.length) return to;
+  const corrected = (word: string) => words.length * there.size <= MAX_PAIRS && [...there].some((other) => sameWord(word, other));
+  if (words.filter((word) => there.has(word) || corrected(word)).length * 2 >= words.length) return to;
   return from + placed(old[n]!, anew[n]!, at - start);
 }
 
