@@ -114,7 +114,7 @@ export function PostDialog({ channel, mentionable, onPost, onClose }: { channel:
   const { length } = [...text];
   const mention = useMentionPicker(box, text, setText, mentionable);
   // It stays when this only goes as its forum does, which takes it (useSend).
-  useEffect(() => unsent.type("post", channel.id, [title, text].filter((t) => t.trim()).join("\n")), [title, text]);
+  useEffect(() => unsent.type("post", channel.id, { text: [title, text].filter((t) => t.trim()).join("\n") }), [title, text]);
   const close = () => {
     unsent.type("post", channel.id);
     onClose();

@@ -15,7 +15,7 @@ import type { Send } from "./main";
 import { type Mentionable } from "./mentions";
 import { MessageRow, PendingRow, when } from "./message-row";
 import { version } from "./saw";
-import { unsent } from "./unsent";
+import { unsent, type Words } from "./unsent";
 
 /** Whether the welcome's words came in already on this page: they do once. */
 let revealed = false;
@@ -86,7 +86,7 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
   const [replying, setReplying] = useState<Message>();
   const [editing, setEditing] = useState<{ id: string; at?: number }>();
   /** What is typed over that message now: an object of its own each time one is opened. */
-  const typed = useRef<{ text?: string }>({});
+  const typed = useRef<Words>({});
   const { stream, older, readOlder, broke, held, gone } = useStream(place.id, documents, send, touched, problem, editing?.id);
   const [flash, setFlash] = useState<string>();
   const scroller = useRef<HTMLDivElement>(null);
@@ -118,9 +118,7 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
   // The message being changed was deleted: what was typed over it stays.
   useEffect(() => {
     if (!editing || !gone) return;
-    if (typed.current.text?.trim()) onLost("That message was deleted.", typed.current.text);
-    // Told once: a save sent before that and refused now adds no notice of its own.
-    typed.current.text = "";
+    if (typed.current.text?.trim()) onLost("That message was deleted.", (typed.current.told = typed.current.text));
     stopEditing();
   }, [gone]);
 
@@ -356,7 +354,7 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
                       pinned={pinned.has(m.id)}
                       flash={flash === m.id}
                       editing={editing?.id === m.id && !m.deleted}
-                      onTyped={(text) => unsent.type("edit", place.id, (typed.current.text = text))}
+                      onTyped={(text) => ((typed.current.text = text), unsent.type("edit", place.id, typed.current))}
                       reveal={firstRun && m.id === "welcome" && !revealed && (revealed = true)}
                       quoteName={m.reply ? nameOf(m.reply.author) : ""}
                       onReply={() => setReplying(m)}
@@ -364,8 +362,11 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
                       onEdited={async (text) => {
                         const [mine, was] = [typed.current, typed.current.text];
                         const saved = await onEdit(m, text, editing?.at);
-                        // Its field closed since: another one open by now stays as it is, and what was sent and refused has no other place.
-                        if (typed.current !== mine) return void (!saved && was?.trim() && mine.text !== "" && onLost("That edit wasn't saved.", text));
+                        // Its field closed since, or the stream was left: another one open by now stays as it is, and what was sent and refused has no other place.
+                        if (!scroller.current || typed.current !== mine) {
+                          if (mine.text === was) unsent.edited(place.id, mine);
+                          return void (!saved && was?.trim() && mine.told !== text && onLost("That edit wasn't saved.", text));
+                        }
                         // Changed somewhere else since: the next save is over what it says now.
                         if (!saved) setEditing((e) => e && { ...e, at: version() });
                         // What was typed since stays.
