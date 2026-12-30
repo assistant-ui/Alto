@@ -175,7 +175,7 @@ export class ServerRepo {
   }
   /** Refused as "unmerged" when its commits are on no other branch or tag, unless they may go: all up to `tip`, its last one (a branch that moved since: MovedError). */
   async deleteBranch(name: string, tip?: string) {
-    await this.res(`/branch/${encodeURIComponent(name)}${tip ? `?force=1&expect=${tip}` : ""}`, { method: "DELETE" }).finally(() => this.reset());
+    await this.res(`/branch/${encodeURIComponent(name)}${tip ? `?expect=${tip}` : ""}`, { method: "DELETE" }).finally(() => this.reset());
   }
 
   log(branch: string, depth = 300, path?: string): Promise<Commit[]> {
