@@ -1005,14 +1005,15 @@ export function rangeAnswer(rangeHeader: string | null, status: number, size: nu
 /**
  * The paths a request for `path` is answered from, in order, for either kind of bundle the sandbox serves (this one, and
  * the sandbox's store.ts lookup): the path, `index.html` under a directory path, for a navigation the primary
- * document, "/" and "/index.html", so client-side routes survive a reload, and last the path with its brackets as a file
- * is listed: Next's webpack build asks for `[slug]/page.js` as `%5Bslug%5D/page.js`.
+ * document, "/" and "/index.html", so client-side routes survive a reload, and last the path as a file is
+ * listed, without the escapes encodeURIComponent makes and a URL's pathname doesn't (but %2F, %5C and %25): Next's
+ * webpack build asks for `[slug]/page.js` as `%5Bslug%5D/page.js` and for `@modal/page.js` as `%40modal/page.js`.
  */
 export function bundlePaths(path: string, navigate: boolean, primary: string | undefined): string[] {
   const paths = [path];
   if (path.endsWith("/")) paths.push(`${path}index.html`);
   if (navigate) paths.push(...[primary, "/", "/index.html"].filter((p): p is string => !!p));
-  const plain = path.replace(/%5[BD]/gi, decodeURIComponent);
+  const plain = path.replace(/%(?:24|26|2B|2C|3A|3B|3D|40|5B|5D|7C)/gi, decodeURIComponent);
   if (plain !== path) paths.push(plain);
   return paths;
 }
