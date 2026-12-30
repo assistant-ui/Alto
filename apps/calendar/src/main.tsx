@@ -110,10 +110,10 @@ function EventRow({ worker, event, onRead }: { worker: LiveWorker; event: Calend
     <div className="border-b py-2.5" data-event={event.id}>
       <button type="button" className="flex w-full items-baseline gap-3 text-left" onClick={() => void toggle()}>
         <span className="w-20 shrink-0 text-meta text-muted-foreground">{event.allDay ? "All day" : time(event.start)}</span>
-        <span className="min-w-0 flex-1 truncate">{event.summary}</span>
+        <span className={`min-w-0 flex-1 ${open ? "wrap-anywhere" : "truncate"}`}>{event.summary}</span>
       </button>
       {open && (
-        <div className="pt-1.5 pl-23 text-meta text-muted-foreground">
+        <div className="pt-1.5 pl-23 text-meta wrap-anywhere text-muted-foreground">
           {span(event) && <p>{span(event)}</p>}
           {event.location && <p>{event.location}</p>}
           {event.description && <p className="whitespace-pre-wrap">{event.description}</p>}
