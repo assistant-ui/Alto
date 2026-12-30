@@ -41,7 +41,9 @@ export function useBoardHistory({
   };
 
   const sendOp = async (op: Op, onChanged?: Changed) => {
-    for (const batch of batches(op.add ?? [])) await send.add(batch);
+    // One that can't be added keeps nothing else of the step away, and is said at the end.
+    const refused: unknown[] = [];
+    for (const batch of batches(op.add ?? [])) await send.add(batch).catch((e: unknown) => refused.push(e));
     if (op.change?.length) {
       const made = (await send.change(op.change, op.was)) as { ids?: string[]; below?: string[] } | undefined;
       onChanged?.(made?.ids, made?.below);
@@ -54,6 +56,7 @@ export function useBoardHistory({
       }
       if (kept.length) flash(kept.length > 1 ? "Someone has written in some of those since, so they stay." : "Someone has written in that since, so it stays.");
     }
+    if (refused.length) throw refused[0];
   };
 
   /** Does `op`, as one step of undo unless `record` is off, back to the items as they are in `before`. `onChanged`: the items the file says it changed. Answers whether the board took it. */
