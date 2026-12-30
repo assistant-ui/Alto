@@ -232,14 +232,14 @@ const ROW = /^([^\S\u2028\u2029]*)(?:([-*+])|(\d+)[.)])[^\S\u2028\u2029]+(?:\[([
 const dated = (row: RegExpExecArray) =>
   /^\s*\d+\.\s+\d+\.(\s|$)/.test(row[0]) && (row[3]!.length === 4 || !/^(?:\d{4}\.\s+\d+\.\s+\d+|\d{1,2}\.\s+\d{1,2}\.\s+\d{4})\b/.test(row[5]!));
 const DIVIDER = /^\s*(-{3,}|\*{3,}|_{3,})\s*$/;
-const HEAD = /^(#{1,6})[^\S\u2028\u2029]+([^\r\n]*)$/;
+const HEAD = /^(#{1,6})[^\S\u2028\u2029]+/;
 const EQUATION = /^\s*\$\$(.+)\$\$\s*$/;
 const MATH_FENCE = /^\s*\$\$\s*$/;
 
 /** A heading has one Markdown line. A break tag in code or a link's address is already literal. */
 function headingText(text: string, direction: "read" | "write"): string {
-  if (!BREAK_TAG.test(text) && !text.includes("\n")) return text;
-  const marks = new RegExp(/\\[\\`<\]]|`(?:[^`\\]|\\[\s\S])*`|\]\(|\\?\n/.source + "|" + BREAK_TAG.source, "gi");
+  if (!BREAK_TAG.test(text) && !text.includes("\n") && !text.includes("\\#")) return text;
+  const marks = new RegExp(/\\[\\`<\]#]|`(?:[^`\\]|\\[\s\S])*`|\]\(|\\?\n/.source + "|" + BREAK_TAG.source, "gi");
   let out = "";
   let start = 0;
   for (let match; (match = marks.exec(text)); ) {
@@ -251,6 +251,7 @@ function headingText(text: string, direction: "read" | "write"): string {
     }
     out += text.slice(start, match.index);
     if (part.startsWith("<")) out += direction === "write" ? "\\" + part : "\n";
+    else if (part === "\\#") out += direction === "write" ? "\\\\#" : "#";
     else if (part.startsWith("`") && part.includes("\n")) {
       // Keep the breaks outside the code spans so the tags don't become code.
       out += part.slice(1, -1).split("\n").map((line) => line && "`" + line + "`").join("<br>");
@@ -397,8 +398,11 @@ export function fromText(text: string): Loose[] {
     const row = ROW.exec(line);
     const head = HEAD.exec(line);
     if (DIVIDER.test(line)) add({ kind: "divider", text: "" }, i);
-    else if (head) add(loose((["h1", "h2", "h3"] as const)[Math.min(head[1]!.length, 3) - 1]!, fromMarkdown(headingText(head[2]!, "read"), { numbers: "first" })), i);
-    else if (row) {
+    else if (head) {
+      // In an empty heading, the space after the opening hashes also precedes the closing ones.
+      const title = line.replace(/([^ \t])[ \t]+#+[ \t]*$/, "$1").slice(head[0].length);
+      add(loose((["h1", "h2", "h3"] as const)[Math.min(head[1]!.length, 3) - 1]!, fromMarkdown(headingText(title, "read"), { numbers: "first" })), i);
+    } else if (row) {
       const kind = row[4] ? "todo" : row[3] ? "number" : "bullet";
       const indent = spaces(row[1]!);
       // Its other lines stand under its text: two spaces in after "- ", three after "1. ", or a tab.
@@ -500,7 +504,7 @@ export function toText(blocks: Loose[]): string {
         if (b.kind !== "todo") text = text.replace(/^([^\S\n]*)(\[[ \txX]\])(?=\s|$)/, "$1\\$2");
         if (b.kind === "number") text = text.replace(OPENING_NUMBER, "$1\\.");
       } else if (b.kind === "h1" || b.kind === "h2" || b.kind === "h3") {
-        text = headingText(protectNumber(text), "write");
+        text = headingText(protectNumber(text), "write").replace(/(^|[ \t])(#+[ \t]*)$/, "$1\\$2");
       } else if (b.kind === "text") {
         text = text.replace(/[^\r\n]+/g, (line) => paragraph(line, "write"));
       }

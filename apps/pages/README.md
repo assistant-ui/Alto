@@ -30,7 +30,9 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   Import and multiline plain-text paste read `# Team<br>- Preview` as one
   heading on two lines. `<br/>`, `<br />` and `<BR>` work too. Escape a
   literal tag with a backslash, as in `\<br/>`. In inline code and link
-  addresses, the tags already stay text.
+  addresses, the tags already stay text. Pages reads `## Report ##` as
+  `Report` and keeps the hash in `C#`. To keep the closing hashes, write
+  `## Report \##`. Pages does this when you copy or download Markdown.
 - **Escaped numbers.** Import and multiline plain-text paste read
   `1986\. A year` as `1986. A year` and `2026\. 12. 29.` as `2026. 12. 29.`.
   This works at the start of a paragraph, heading, list item or to-do, and
