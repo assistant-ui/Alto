@@ -101,7 +101,7 @@ export function SessionPage({ worker, session, onDeleted }: { worker: LiveWorker
     <div className="mx-auto flex max-w-4xl min-w-0 flex-col">
       <div className="flex flex-col gap-1 py-5">
         <div className="flex items-start gap-2">
-          <h2 className="min-w-0 flex-1 text-title">{session.title ?? session.session}</h2>
+          <h2 className="min-w-0 flex-1 text-title break-words">{session.title ?? session.session}</h2>
           {canDelete && (
             <Button variant="ghost" size="sm" disabled={deleting} className="-my-1 text-muted-foreground" onClick={() => void remove()}>
               {deleting ? "Deleting" : "Delete"}
