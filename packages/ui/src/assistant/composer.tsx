@@ -148,7 +148,7 @@ export function Composer({ assistant, placeholder, useOffers, more, mayRestart }
   const at = Math.min(row, offers.rows.length - 1);
   useEffect(() => setRow(0), [query, offers.tab]);
   useEffect(() => {
-    if (query !== undefined && !offers.any && !offers.waiting) close();
+    if (query !== undefined && !offers.any && !offers.waiting) sign.nothing();
   });
   const pick = (row: SignRow) => {
     if (row.kind === "upload") return put(""), picker.current!.click();

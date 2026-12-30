@@ -32,7 +32,7 @@ export function useNewTabLinks(field: RefObject<TagBox | null>, words: string, o
   useEffect(() => setRow(0), [sign.query, links.tab]);
   const open = on && sign.query !== undefined;
   useEffect(() => {
-    if (open && !links.any && !links.waiting) sign.close();
+    if (open && !links.any && !links.waiting) sign.nothing();
   });
   /** All that was linked here, one of a name, also what the words name no more: an undo brings that back. */
   const [named, setNamed] = useState<Named[]>([]);

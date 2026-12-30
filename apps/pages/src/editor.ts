@@ -1335,6 +1335,11 @@ export class Editor {
     this.#opts.onSelect();
   }
 
+  /** Nothing has the name that was typed: ends the menu, unless the name is still being composed ("ㅎ", "かい"). */
+  nothing() {
+    if (!this.#editor.isComposing()) this.dismiss();
+  }
+
   /** The "/" and what was typed after it become a block of `kind`: this one if it holds nothing else, else a new one under it. With no kind they are only taken out. `text`: what the new block starts with, as plain words. Answers the id of a block that is drawn over its row (SOLIDS), which is always a new one. */
   pick(kind?: Kind, text = ""): string | undefined {
     const s = this.slash;

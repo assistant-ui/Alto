@@ -20,8 +20,8 @@ export const isName = (typed: string) => !/^\s|\n|\s\s/.test(typed) && typed.len
 
 /** A key pressed while a menu is open over a field that keeps the focus. Whether it was the menu's. `onTab`: Tab goes through its tabs. */
 export function menuKey<T>(e: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "target" | "preventDefault" | "stopPropagation">, { rows, at, onAt, onPick, onTab, onClose }: { rows: T[]; at: number; onAt: (row: number) => void; onPick: (row: T) => void; onTab?: (by: number) => void; onClose: () => void }): boolean {
-  if (e.metaKey || e.ctrlKey || e.altKey) return false;
-  if (onTab && e.key === "Tab" && !composing(e)) return onTab(e.shiftKey ? -1 : 1), true;
+  if (e.metaKey || e.ctrlKey || e.altKey || composing(e)) return false;
+  if (onTab && e.key === "Tab") return onTab(e.shiftKey ? -1 : 1), true;
   if (escapes(e)) return onClose(), true;
   if (!rows.length) return false;
   if (e.key === "ArrowDown") onAt((at + 1) % rows.length);
@@ -131,12 +131,27 @@ export function useAt(field: RefObject<Field | null>, words: string, onWords: (w
     if (sign && query === undefined) close();
   });
   const [, redraw] = useReducer((n: number) => n + 1, 0);
+  /** The field an input method is composing in: what it has so far ("ㅎ", "かい") is no name yet. */
+  const unfinished = useRef<EventTarget>(null);
   useEffect(() => {
     if (!sign) return;
     const away = (e: PointerEvent) => e.target !== field.current && !(e.target as Element).closest(".slash, [data-plus]") && closing.current();
     addEventListener("pointerdown", away, true);
     addEventListener("resize", redraw);
-    return () => (removeEventListener("pointerdown", away, true), removeEventListener("resize", redraw));
+    const composes = (e: Event) => {
+      if (e.target !== field.current) return;
+      unfinished.current = e.type === "compositionstart" || e.type === "compositionupdate" ? e.target : null;
+      // Firefox puts the finished words in after compositionend.
+      if (!unfinished.current) setTimeout(redraw);
+    };
+    const heard = ["compositionstart", "compositionupdate", "compositionend", "focusout"];
+    for (const type of heard) addEventListener(type, composes);
+    return () => {
+      removeEventListener("pointerdown", away, true);
+      removeEventListener("resize", redraw);
+      for (const type of heard) removeEventListener(type, composes);
+      unfinished.current = null;
+    };
   }, [!sign]);
   return {
     query,
@@ -146,6 +161,8 @@ export function useAt(field: RefObject<Field | null>, words: string, onWords: (w
     byButton: !!sign?.put,
     put,
     close,
+    /** Nothing has the name that was typed: ends the menu, unless the name is still being composed. */
+    nothing: () => void ((unfinished.current && unfinished.current === field.current) || close()),
     toggle: () => {
       if (sign) return close();
       const to = Math.min(caret, words.length);

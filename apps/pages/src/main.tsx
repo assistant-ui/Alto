@@ -1687,7 +1687,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   }, [comesBack]);
   // A "/" or an "@" with nothing to offer is only that.
   useEffect(() => {
-    if (slash && !offering && !tags.waiting) editor?.dismiss();
+    if (slash && !offering && !tags.waiting) editor?.nothing();
   });
   useEffect(() => setRow(0), [slash?.query, tags.tab]);
   // A grip that went with its menu open (its block was dragged, or deleted) takes the menu with it, unheard: no menu
