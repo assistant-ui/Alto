@@ -96,8 +96,9 @@ export function Editor({
 }
 
 export async function fileView(p: string): Promise<ReactNode> {
-  const st = await statusOf(p);
-  const data = await bytesOf(p);
+  const at = head;
+  // Both read `head` at once: it may be another by the first answer.
+  const [st, data] = await Promise.all([statusOf(p), bytesOf(p)]);
   return (
     <div className={PAGE}>
       <div className={TOOLBAR}>
@@ -118,7 +119,7 @@ export async function fileView(p: string): Promise<ReactNode> {
               }
             />
           )}
-          {await fileBox(p, data, st)}
+          {await fileBox(at, p, data, st)}
         </>
       )}
     </div>
@@ -127,7 +128,7 @@ export async function fileView(p: string): Promise<ReactNode> {
 
 export const Editing = ({ children }: { children: ReactNode }) => <span className="flex items-center gap-2 text-muted-foreground [&_svg]:size-4">{children}</span>;
 
-async function fileBox(p: string, data: Uint8Array | null, st: Status | undefined): Promise<ReactNode> {
+async function fileBox(at: string | undefined, p: string, data: Uint8Array | null, st: Status | undefined): Promise<ReactNode> {
   if (data === null)
     return (
       <Box
@@ -163,7 +164,7 @@ async function fileBox(p: string, data: Uint8Array | null, st: Status | undefine
         const other = changes.get(p);
         const its = other && new TextDecoder().decode(other).replace(/\r\n?/g, "\n");
         if (other && its !== from() && its !== value) put(beside(p, "other device", changes), other, null);
-        if (!(await stageText(p, value, data))) return;
+        if (!(await stageText(at, p, value, data))) return;
       }
       keepEdit(on, p);
       setEditing(false);
@@ -210,7 +211,7 @@ async function fileBox(p: string, data: Uint8Array | null, st: Status | undefine
   const lines = text ? codeLines(text) : [];
   const loc = lines.filter((l) => l.trim()).length;
   const remove = async () => {
-    await stage(p, null);
+    await stage(at, p, null);
     if (st === "added") return openPath(parentDir(p), false);
     await render();
   };

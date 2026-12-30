@@ -24,8 +24,8 @@ export function committed(dir: string): Promise<Map<string, Entry>> {
 }
 export const parentDir = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf("/")));
 export const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
-/** What the head shown has at `p`: its id, or null. */
-export const oidAt = async (p: string) => (await committed(parentDir(p))).get(baseName(p))?.oid ?? null;
+/** What the commit `at` has at `p`: its id, or null. */
+export const oidAt = async (at: string | undefined, p: string) => (await (at === head ? committed(parentDir(p)) : treeAt(at, parentDir(p)))).get(baseName(p))?.oid ?? null;
 
 export async function isCommitted(p: string) {
   return (await committed(parentDir(p))).get(baseName(p))?.type === "blob";

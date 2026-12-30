@@ -52,7 +52,7 @@ export async function listing(dir: string): Promise<Row[]> {
   return [...rows.values()].sort((a, b) => (a.folder === b.folder ? a.name.localeCompare(b.name) : a.folder ? -1 : 1));
 }
 
-function AddMenu({ dir }: { dir: string }) {
+function AddMenu({ at, dir }: { at: string | undefined; dir: string }) {
   if (!canWrite) return null;
   const into = dir ? ` into ${showMarks(dir)}/` : "";
   return (
@@ -69,15 +69,15 @@ function AddMenu({ dir }: { dir: string }) {
           <FilePlus />
           Create new file
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => void imports.files(dir)}>
+        <DropdownMenuItem onSelect={() => void imports.files(at, dir)}>
           <Upload />
           {`Upload files${into}`}
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => void imports.folder(dir)}>
+        <DropdownMenuItem onSelect={() => void imports.folder(at, dir)}>
           <FolderUp />
           {`Upload a folder${into}`}
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => void imports.zip(dir)}>
+        <DropdownMenuItem onSelect={() => void imports.zip(at, dir)}>
           <Download />
           {`Upload a .zip${into}`}
         </DropdownMenuItem>
@@ -159,6 +159,7 @@ function Files({ dir, rows }: { dir: string; rows: Row[] }) {
 }
 
 export async function folderView(dir: string): Promise<ReactNode> {
+  const at = head;
   const rows = await listing(dir);
   const root = !dir;
   if (!rows.length && dir)
@@ -188,7 +189,7 @@ export async function folderView(dir: string): Promise<ReactNode> {
           <Crumbs p={dir} file={false} />
         )}
         <Grow />
-        <AddMenu dir={dir} />
+        <AddMenu at={at} dir={dir} />
         {root && <CloneMenu />}
       </div>
       <Box
@@ -202,7 +203,7 @@ export async function folderView(dir: string): Promise<ReactNode> {
           <Files dir={dir} rows={rows} />
         </Boundary>
       </Box>
-      {readme ? await readmeBox(readme.path).catch(() => <Box label="README" head={<span className="font-medium">README</span>}>{hint("This couldn't be read.")}</Box>) : root && canWrite && <AddReadme />}
+      {readme ? await readmeBox(readme.path).catch(() => <Box label="README" head={<span className="font-medium">README</span>}>{hint("This couldn't be read.")}</Box>) : root && canWrite && <AddReadme at={at} />}
     </div>
   );
   if (!root) return <div className={PAGE}>{content}</div>;
@@ -252,8 +253,8 @@ async function readmeBox(p: string): Promise<ReactNode> {
   );
 }
 
-export async function startWithReadme() {
-  put("README.md", enc(`# ${meta.name}\n`), await oidAt("README.md"));
+export async function startWithReadme(at: string | undefined) {
+  put("README.md", enc(`# ${meta.name}\n`), await oidAt(at, "README.md"));
   draftSoon();
   void go(() => {
     setPath("README.md");
@@ -262,10 +263,10 @@ export async function startWithReadme() {
   });
 }
 
-const AddReadme = () => (
+const AddReadme = ({ at }: { at: string | undefined }) => (
   <Box className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 text-muted-foreground">
     <p>Add a README to say what this repository is for and how to use it.</p>
-    <Button variant="outline" size="sm" onClick={() => void startWithReadme()}>
+    <Button variant="outline" size="sm" onClick={() => void startWithReadme(at)}>
       Add a README
     </Button>
   </Box>

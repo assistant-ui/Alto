@@ -140,7 +140,7 @@ export function saveStaged(committed?: ReadonlyMap<string, string | null>): Prom
     // one, which a commit asks about (movedUnder): thrown here, the repository wouldn't open.
     for (const p of [...changes.keys()]) {
       if (bases.has(p)) continue;
-      const was = await oidAt(p).catch(() => undefined);
+      const was = await oidAt(head, p).catch(() => undefined);
       if (was !== undefined && !bases.has(p)) bases.set(p, was);
     }
     return others;
@@ -253,7 +253,7 @@ export async function answerWhose(mine: boolean | "undo") {
   await render();
 }
 
-/** Changes `p` to `data`; `was`, what the head shown has there (oidAt), is its base if this is its first change. */
+/** Changes `p` to `data`; `was`, what the commit the page was drawn from has there (oidAt), is its base if this is its first change. */
 export function put(p: string, data: Uint8Array | null, was: string | null) {
   if (!changes.has(p)) bases.set(p, was);
   changes.set(p, data);
@@ -285,10 +285,11 @@ export const named = (paths: string[]) => showMarks(paths.length > 3 ? `${paths.
 let edits = 0;
 export const countEdit = () => ++edits;
 
-export async function stage(p: string, data: Uint8Array | null) {
+/** `at`, here and in stageText: the commit the page was drawn from. The page may be going to another by now. */
+export async function stage(at: string | undefined, p: string, data: Uint8Array | null) {
   const committedFile = await isCommitted(p);
   if (data === null && !committedFile) changes.delete(p);
-  else put(p, data, await oidAt(p));
+  else put(p, data, await oidAt(at, p));
   draftSoon();
 }
 
@@ -296,16 +297,18 @@ export async function stage(p: string, data: Uint8Array | null) {
  * Stages `text`, typed over `from` (the bytes edited), written as `from` was: a text box gives back LF line endings
  * and no byte order mark, so a file whose lines all end in CRLF keeps them, and one with a mark keeps it.
  */
-export async function stageText(p: string, text: string, from: Uint8Array): Promise<boolean> {
+export async function stageText(at: string | undefined, p: string, text: string, from: Uint8Array): Promise<boolean> {
   const mine = ++edits;
   const was = new TextDecoder().decode(from);
   const crlf = was.includes("\r\n") && !/(^|[^\r])\n/.test(was);
   const bom = from[0] === 0xef && from[1] === 0xbb && from[2] === 0xbf;
   const bytes = enc((bom ? "\uFEFF" : "") + (crlf ? text.replace(/\r?\n/g, "\r\n") : text));
-  const base = head && (await isCommitted(p)) ? await repo.read(head, p) : undefined;
-  const baseOid = await oidAt(p);
+  const on = head;
+  const baseOid = await oidAt(at, p);
+  // The file as it was is no change only where the head has it so, too, and is still the head once that is read.
+  const base = at && (await isCommitted(p)) && (await oidAt(on, p)) === baseOid ? await repo.read(at, p) : undefined;
   if (mine !== edits) return false;
-  if (base && same(base, bytes)) changes.delete(p);
+  if (on === head && base && same(base, bytes)) changes.delete(p);
   else put(p, bytes, baseOid);
   draftSoon();
   return true;
