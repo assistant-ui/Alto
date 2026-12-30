@@ -243,6 +243,8 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   const cant = loading && connection.degraded;
   /** Counts the times a message went back to its box, or out of it, or an idea was put there: the box starts again with what is in it. */
   const [boxes, setBoxes] = useState(0);
+  /** The same for each box a message that couldn't be sent went back to: another one on the page keeps its cursor. */
+  const [backs, setBacks] = useState<Record<string, number>>({});
   /** Counts the times it became known whose words are kept here: the box on the page takes up what is in it. */
   const [known, setKnown] = useState(0);
   const go = useCallback((id: string | undefined) => {
@@ -487,24 +489,26 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
         if (here) go(undefined);
         boxGoes(chat);
         putBack("new", text, own);
-        setBoxes((n) => n + 1);
+        setBacks((all) => ({ ...all, new: (all.new ?? 0) + 1 }));
         setToasts([{ id: Date.now(), text: `That conversation was deleted since, so your message is back in ${here ? "the box" : "the box of a new one"}.`, problem: true }]);
         return false;
       }
+      const at = named();
       if (chat !== open) {
         // Its conversation is none after all: what was written there meanwhile goes to the new one's box too.
         putBack("new", mine.kept(`text:${chat}`) ?? "", attached.get(chat) ?? [], mine.kept(`links:${chat}`) ?? []);
-        go(undefined);
+        // They may have gone to another one meanwhile, and be writing there.
+        if (at === chat) go(undefined);
       }
       putBack(box, text, own);
-      setBoxes((n) => n + 1);
+      setBacks((all) => ({ ...all, [box]: (all[box] ?? 0) + 1 }));
       note(id, { id, box, chat });
       // Statewire would send one that waits once it is connected again. One on its way can't be taken back.
       for (const { id: waits, command } of now.current.outbox.entries)
         try {
           if ((command.params[1] as Message | undefined)?.id === id) outbox.remove(waits);
         } catch {}
-      setToasts([{ id: Date.now(), text: carriedOut(e) ? "Your account didn't confirm this message, so it is back in the box. Send it again once Chat is connected: it is kept only once." : errorText(e), problem: true, unsent: true }]);
+      setToasts([{ id: Date.now(), text: carriedOut(e) ? "Your account didn't confirm this message, so it is back in the box. Send it again once Chat is connected: it is kept only once." : errorText(e), ...(chat !== open && at && at !== chat && { detail: "Your message is in the box of a new conversation." }), problem: true, unsent: true }]);
       return false;
     }
     note(id);
@@ -794,7 +798,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
       }, () => {});
     }
     return () => void (current = false);
-  }, [state.chats, fresh, reading, boxes, known, worker, go]);
+  }, [state.chats, fresh, reading, boxes, backs, known, worker, go]);
   const oldAgain = async (listed: boolean) => {
     const chats = listed ? await listOld() : undefined;
     const here = chats?.map(({ id, at }) => ({ id, at })) ?? (await hereOld()).here;
@@ -899,7 +903,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   /** Whether the page may start again now: no answer is being written. */
   const mayRestart = () => !Object.keys(now.current.runs).length;
   const composer = canEdit && !reading && (
-    <Composer known={known} key={`${boxes} ${fresh ? "to-new" : `to-${open}`}`} chat={fresh ? "new" : open!} empty={fresh} onWriting={setWriting} running={running} waiting={!fresh && (!shown || (!head && shown.rev === 0))} model={model} gateway={gateway} onModel={pick} needsKey={needsKey} onBefore={beforehand} onSend={ask} onStop={() => running?.stop()} chats={state.chats} read={(chat) => readAll(worker, chat)} quote={selection !== left ? selection : null} onQuoted={(gone) => setLeft(gone ? selection : null)} about={fresh && front?.draft ? front.app.name : undefined} onProblem={problem} mayRestart={mayRestart} places={hosts.length > 0 ? placesOf(hosts, refused) : undefined} onPlace={setPlace} onElsewhere={fresh ? undefined : startOn} host={fresh ? placed : undefined} onStarted={(thread) => (setPlace(undefined), placed && setWatched(placed.id, thread))} onTold={told} {...stars} />
+    <Composer known={known} key={`${boxes} ${backs[fresh ? "new" : open!]} ${fresh ? "to-new" : `to-${open}`}`} chat={fresh ? "new" : open!} empty={fresh} onWriting={setWriting} running={running} waiting={!fresh && (!shown || (!head && shown.rev === 0))} model={model} gateway={gateway} onModel={pick} needsKey={needsKey} onBefore={beforehand} onSend={ask} onStop={() => running?.stop()} chats={state.chats} read={(chat) => readAll(worker, chat)} quote={selection !== left ? selection : null} onQuoted={(gone) => setLeft(gone ? selection : null)} about={fresh && front?.draft ? front.app.name : undefined} onProblem={problem} mayRestart={mayRestart} places={hosts.length > 0 ? placesOf(hosts, refused) : undefined} onPlace={setPlace} onElsewhere={fresh ? undefined : startOn} host={fresh ? placed : undefined} onStarted={(thread) => (setPlace(undefined), placed && setWatched(placed.id, thread))} onTold={told} {...stars} />
   );
   return (
     <>
