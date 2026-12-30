@@ -1,3 +1,4 @@
+import { saveName } from "alto-ui/save-name";
 import { byName } from "alto-ui/files";
 import { nameMatch } from "alto-ui/find";
 import { waited } from "../../platform/browser/stale-chunks";
@@ -211,7 +212,7 @@ export function DevCode({ app, flush, onApp, readOnly = false }: {
     const url = URL.createObjectURL(new Blob([zip as BlobPart], { type: "application/zip" }));
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${app.name.trim().replace(/[\\/:*?"<>|]+/g, "-") || "app"}.zip`;
+    a.download = saveName(app.name, ".zip", "app");
     document.body.append(a);
     a.click();
     a.remove();

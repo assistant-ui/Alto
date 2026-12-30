@@ -7,6 +7,7 @@
 // capability is the shell's to give, by DID: no prompt, no grant in Settings.
 // The DID is a did:web on Alto's own domain, so only Alto's key signs a
 // bundle that passes as it.
+import { saveName } from "alto-ui/save-name";
 import { drawn } from "../runtime/sandbox/picture";
 import { addHomePin, appOnHome, forgetFavorites, oldFavorites, removeHomePins } from "../shell/home/actions";
 import { getApp, listApps } from "../apps/records/store";
@@ -495,7 +496,7 @@ function saveAs(zip: Blob, title: string) {
   const url = URL.createObjectURL(zip);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `${title.replace(/[\\/:*?"<>|\x00-\x1f]+/g, " ").trim() || "File"}.zip`;
+  a.download = saveName(title, ".zip", "File");
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), saveMs(zip));
 }

@@ -1,6 +1,7 @@
 // Release key…: the key an app's updates are signed with, as a file its author can go on with in another browser
 // (apps/install/release-key.ts). For an app or draft whose key is here it saves it; for a draft, and for a key file opened where
 // app files are (apps/install/drop-to-install.tsx), it opens one.
+import { saveName } from "alto-ui/save-name";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { AppSummary } from "../apps/records/model";
 import type { DevApp } from "./dev-store";
@@ -91,7 +92,7 @@ export default function ReleaseKeyDialog({ app, draft, file: given, others = [],
     const url = URL.createObjectURL(file);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${called.trim().replace(/[\\/:*?"<>|]+/g, "-") || "app"} ${new Date().toLocaleString("sv").replaceAll(":", ".")}${KEY_FILE}`;
+    a.download = saveName(called, ` ${new Date().toLocaleString("sv").replaceAll(":", ".")}${KEY_FILE}`, "app");
     document.body.append(a);
     a.click();
     a.remove();
