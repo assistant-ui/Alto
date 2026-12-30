@@ -116,6 +116,8 @@ At the end of a sentence, `+1.234.567,89.` gives `+1.234.567,89`.
 With an ordinary space and no currency symbol, `1 200` gives two items.
 
 Phone numbers keep ordinary, nonbreaking and narrow nonbreaking spaces as written.
+They stay whole after a name or currency symbol. `Anna,030 123 4567` gives `030 123 4567`, and
+`5 €,555-123-4567,42` gives `5 €`, `555-123-4567` and `42`.
 In `555-123-4567 1/2`, it returns `555-123-4567` and `1/2`.
 Even without spaces, `555-123-4567,555-987-1234,1e5,2e3` gives `555-123-4567`, `555-987-1234`, `1e5` and `2e3`.
 In `+34 612 345 678,42`, the last group of three stays with the phone number and `42` is a

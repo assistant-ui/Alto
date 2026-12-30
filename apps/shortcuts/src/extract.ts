@@ -189,7 +189,7 @@ const phones = [
   String.raw`0\d{2,4}${space}\d{3,}(?:${localSeparator}\d{2,})*`,
   String.raw`\d{3}[${hyphenChars}]\d{3}[${hyphenChars}]\d{4}`,
 ];
-const phone = String.raw`${notAdding}${phones[0]}(?!\d)|${phones[1]}|(?<![\p{L}\p{N}_.,])(?:${phones[2]}|${phones[3]}(?=,\d))`;
+const phone = String.raw`${notAdding}${phones[0]}(?!\d)|${phones[1]}|(?<![\p{L}\p{N}_.]|\d,)(?:${phones[2]}|${phones[3]}(?=,\d))`;
 const wholePhone = new RegExp(`^(?:${phones.join("|")})$`);
 // Where one ends: before a last group that is an amount by the % or currency after it (“+49 30 1234567 5 €”, “… 12,50 €”,
 // “… 1 200 €”). A comma after a long group is the next value of a list, not a decimal.
