@@ -72,7 +72,7 @@ export function PropertiesPanel() {
   const commit = (build: Build) => editor.commit(build(editor.getState().doc));
   const preview = (build: Build) => {
     const base = editor.getState().doc;
-    editor.showPreview(transact(base, build(base)).doc);
+    editor.showPreview({ ...transact(base, build(base)).doc, base });
   };
   /** Ops setting props on every selected node `props` returns something for. */
   const each =

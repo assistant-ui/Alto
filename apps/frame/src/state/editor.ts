@@ -61,7 +61,7 @@ export interface EditorState {
   doc: Doc;
   /**
    * What a gesture in progress would produce; drawn instead of `doc` until committed or cancelled. `base`: what it began
-   * from, where only places, angles and sizes differ, so the canvas redraws just those layers.
+   * from, with the same layers in the same order, so the canvas redraws just those that differ.
    */
   preview: (Doc & { base?: Doc }) | null;
   history: History;
