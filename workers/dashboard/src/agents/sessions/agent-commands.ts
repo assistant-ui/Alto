@@ -110,12 +110,12 @@ export const draftKey = (user: string | undefined, session: string) => user && `
 
 /**
  * Signed out, or somebody else signed in: they read nothing that was written to an agent here, sent or not. `but`: the
- * person whose words stay. The numbers stay, since no number is ever signed twice: one that was still under way is
+ * people whose words stay. The numbers stay, since no number is ever signed twice: one that was still under way is
  * passed over with the next command. `waits`: their sign-in ended and nobody signed out (account/sign-in/ended.ts): what
  * didn't go out yet stays as it is, for them alone: words not sent, and commands without an answer.
  */
-export const forgetWords = async (but?: string, waits = false): Promise<void> => {
-  const isTheirs = (key: string) => but !== undefined && key.startsWith(`${but} `);
+export const forgetWords = async (but: readonly string[] = [], waits = false): Promise<void> => {
+  const isTheirs = (key: string) => but.some((user) => key.startsWith(`${user} `));
   try {
     for (const key of waits ? [] : Object.keys(localStorage)) if (key.startsWith(DRAFT) && !isTheirs(key.slice(DRAFT.length))) localStorage.removeItem(key);
   } catch {

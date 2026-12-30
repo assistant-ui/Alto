@@ -23,7 +23,8 @@ interface Here {
 }
 /**
  * Whose sign-in ended, and when that was certain, until what they left is cleared: once now, and once more a day later for
- * what waited. `apps`: those that didn't answer yet in this pass, after `tries`. `day`: the first pass is through.
+ * what waited. `day`: the first pass is through. `apps`: those that didn't answer yet, after `tries`, in the first pass, or
+ * with `day` in the last. Each person has a note of their own, under ENDED and who they are; one from before that is under ENDED alone.
  */
 const ENDED = "alto-sign-in-ended";
 interface Ended {
@@ -60,7 +61,7 @@ export const forgetHere = (): void => write(HERE, undefined);
 
 /** `user`'s sign-in ended: noted, and cleared from now on. */
 function ended(user: string): void {
-  write(ENDED, { user, at: Date.now(), tries: 0 });
+  write(`${ENDED} ${user}`, { user, at: Date.now(), tries: 0 });
   write(HERE, undefined);
   void forgetEnded().catch(() => {});
 }
@@ -99,33 +100,61 @@ export function watchEnded(pressed: () => number | undefined): void {
   onAccountChanged(look);
 }
 
+/** Of every person whose sign-in ended here, by its key. One from a time later than now was noted while the clock was wrong: it is from now. */
+const notes = (): [key: string, it: Ended][] => {
+  try {
+    return Object.keys(localStorage).flatMap((key) => {
+      const it = key === ENDED || key.startsWith(`${ENDED} `) ? read<Ended>(key) : undefined;
+      if (it && it.at > Date.now()) write(key, Object.assign(it, { at: Date.now() }));
+      return it ? [[key, it] as [string, Ended]] : [];
+    });
+  } catch {
+    return [];
+  }
+};
+/** What waited for them is due: no page would send it any more. */
+const isDue = (it: Ended) => Date.now() - it.at >= UNSENT_MS;
+
 let passing = false;
 /**
- * Clears what whoever's sign-in ended left on this device: now the copies, and a day later the rest. Each
- * pass asks every app's erase page, and the next page asks those again that didn't answer. Not before it is read who is
- * here now: what is theirs stays.
+ * Clears what those whose sign-in ended left on this device: now the copies, and a day later the rest, each by their own
+ * day. Each pass asks every app's erase page, and the next page asks those again that didn't answer.
  */
 export async function forgetEnded(): Promise<void> {
-  const it = read<Ended>(ENDED);
-  const here = personNow();
-  if (!it || passing || here === undefined) return;
-  const last = Date.now() - it.at >= UNSENT_MS;
-  // Through for now: the rest is due once no page would send it any more.
-  if (it.day && !last) return;
+  if (passing) return;
   passing = true;
   try {
-    // What was written to agents, once in each pass, and never that of who is here now. First only what was sent and answered.
-    const words = it.apps ? undefined : import("../../agents/sessions/agent-commands").then((m) => m.forgetWords(here ?? undefined, !last)).catch(() => {});
-    // What pages of their files kept of files still to be made, and the apps' notes of it: with the last pass, and theirs to keep where they are signed in again.
-    const user = last && here !== it.user ? it.user : undefined;
-    const [, apps] = await Promise.all([words, import("./left-in-apps").then((m) => m.forgetInApps(it.at, it.apps, user, true))]);
-    // Another sign-in has ended since: it has a note of its own.
-    if (read<Ended>(ENDED)?.at !== it.at) return;
-    // The network went meanwhile: no try either.
-    const tries = it.tries + (navigator.onLine ? 1 : 0);
-    if (apps.length && tries < TRIES && Date.now() - it.at < ENDED_MS) write(ENDED, { user: it.user, at: it.at, tries, apps, ...(last && { day: true }) });
-    else write(ENDED, last ? undefined : { user: it.user, at: it.at, tries: 0, day: true });
+    // Once each, and somebody else's that ends meanwhile too.
+    const asked = new Set<string>();
+    const next = () => notes().find(([key, it]) => (!it.day || isDue(it)) && !asked.has(key));
+    for (let it = next(); it; it = next()) {
+      asked.add(it[0]);
+      // One that fails keeps none of the others from theirs: the next page tries it again.
+      await pass(...it).catch(() => {});
+    }
   } finally {
     passing = false;
   }
+}
+
+/** One pass for one of them. Not before it is read who is here now: what is theirs stays. */
+async function pass(key: string, it: Ended): Promise<void> {
+  const here = personNow();
+  if (here === undefined) return;
+  const last = isDue(it);
+  // The last pass begins anew, whatever the first one didn't reach.
+  const { apps: only, tries: before } = last === !!it.day ? it : { apps: undefined, tries: 0 };
+  // What was written to agents, once in each pass: at first only what was sent and answered. Never that of who is here
+  // now, or was until a moment ago (HERE), nor in the last pass that of somebody whose own day isn't over.
+  const stay = [here, read<Here>(HERE)?.user].filter((user) => typeof user === "string").concat(notes().flatMap(([, other]) => (last && !isDue(other) ? [other.user] : [])));
+  const words = only ? undefined : import("../../agents/sessions/agent-commands").then((m) => m.forgetWords(stay, !last)).catch(() => {});
+  // What pages of their files kept of files still to be made, and the apps' notes of it: with the last pass, and theirs to keep where they are signed in again.
+  const user = last && here !== it.user ? it.user : undefined;
+  const [, apps] = await Promise.all([words, import("./left-in-apps").then((m) => m.forgetInApps(it.at, only, user, true))]);
+  // Their sign-in has ended again since: that is noted in its place.
+  if (read<Ended>(key)?.at !== it.at) return;
+  // The network went meanwhile: no try either.
+  const tries = before + (navigator.onLine ? 1 : 0);
+  if (apps.length && tries < TRIES && Date.now() - it.at < ENDED_MS) write(key, { user: it.user, at: it.at, tries, apps, ...(last && { day: true }) });
+  else write(key, last ? undefined : { user: it.user, at: it.at, tries: 0, day: true });
 }

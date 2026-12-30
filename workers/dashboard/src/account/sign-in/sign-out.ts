@@ -127,7 +127,7 @@ const readLeft = (): Left | undefined => {
   const it = JSON.parse(localStorage.getItem(LEFT) ?? "null") as Left | number | null;
   return typeof it === "number" ? { at: it, tries: 0 } : (it ?? undefined);
 };
-const forgetWritten = (but?: string) => import("../../agents/sessions/agent-commands").then((m) => m.forgetWords(but));
+const forgetWritten = (but?: string) => import("../../agents/sessions/agent-commands").then((m) => m.forgetWords(but === undefined ? [] : [but]));
 const forgetLeft = async (written?: Promise<void>) => {
   const left = readLeft();
   if (!left) return;
