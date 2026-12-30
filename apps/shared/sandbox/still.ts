@@ -1,6 +1,8 @@
 // HTML this app doesn't trust while it is only shown, before the person pressed Run: it draws what is in it and reaches no
 // other site. A picture's address, a style or a font asks its server by itself, with whatever stands in the address, and
 // tells it who looks. Artifacts' pictures have a policy of their own (public/still.html) and share `unconnected`.
+import { wholeLetters } from "alto-ui/save-name";
+import { wholeCharacters } from "../../../packages/protocol/src/file-names";
 
 /** What it may load: only what is written in it, and the app's own fonts, which the styles around it name. */
 const policy = () => `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data: blob: ${location.origin}">`;
@@ -15,7 +17,7 @@ export const unconnected = (html: string) =>
 /** A picture from another site until then: an empty frame with what it says of itself (its alt), not a browser's sign for a broken one. */
 const waits = (html: string) =>
   html.replace(/<img\b[^>]*?\ssrc(?:set)?\s*=\s*(?:["']\s*)?(?:https?:)?\/\/[^>]*>/gi, (img) => {
-    const alt = [...(/\salt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(img)?.slice(1).find((v) => v !== undefined) ?? "")].slice(0, 80).join("").toWellFormed().replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+);)/g, "&amp;").replace(/</g, "&lt;");
+    const alt = wholeCharacters(wholeLetters(/\salt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(img)?.slice(1).find((v) => v !== undefined) ?? "", 80)).replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+);)/g, "&amp;").replace(/</g, "&lt;");
     const words = `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.max(48, 20 + alt.length * 7)}" height="32"><text x="10" y="20" font-family="system-ui" font-size="13" fill="#888">${alt}</text></svg>`;
     return img.replace(/\ssrc(?:set)?(?=\s*=)/gi, " data-later").replace(/^<img/i, `<img src="data:image/svg+xml,${encodeURIComponent(words)}"`);
   });
