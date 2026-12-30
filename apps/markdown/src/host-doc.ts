@@ -92,11 +92,14 @@ export function createHostDoc(page: HostPage) {
     const base = saves.heard(saved, doc.text, doc.took);
     const text = page.text();
     const merged = rebase(base, text, doc.text);
+    // Typed in two places, with theirs in between: line by line both still stand.
+    const lines = merged.lost ? mergeLines(base, text, doc.text) : undefined;
     rev = doc.rev;
-    saved = merged.lost ? base : doc.text;
-    held = merged.lost ? doc.text : undefined;
-    if (!merged.lost && merged.text !== text) page.applyText(text === base ? doc.text : layDocument(base, text, doc.text), base, doc.text);
-    if (merged.lost) return page.say(HELD, 0), false;
+    saved = lines?.clash ? base : doc.text;
+    held = lines?.clash ? doc.text : undefined;
+    if (lines?.clash) return page.say(HELD, 0), false;
+    if (lines) page.applyText(lines.text, text, lines.text);
+    else if (!merged.lost && merged.text !== text) page.applyText(text === base ? doc.text : layDocument(base, text, doc.text), base, doc.text);
     if (page.text() !== saved) return saveAgain();
     page.synced();
     return true;
