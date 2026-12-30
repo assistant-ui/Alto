@@ -230,7 +230,7 @@ function runsOf(b: Loose): Run[] {
 const len = (b: Block) => length(runsOf(b));
 /** Whether a block's text is words that take marks and links: not code, and not a rule or a table. */
 const worded = (b: { kind: Kind }) => !CODES.includes(b.kind) && !SOLIDS.includes(b.kind);
-/** Whether blocks to put in hold nothing: no words, and no table, rule, picture or code. Nothing is replaced by them. */
+/** Whether blocks read from text hold nothing: no words, and no table, rule, picture or code. Nothing is replaced by them. Blocks copied whole in a page are what was copied, empty ones too. */
 const nothing = (blocks: Loose[]) => blocks.every((b) => worded(b) && !b.text);
 /** The language Lexical's code node has when it is math: how the two kinds of code are told apart in its tree. */
 const MATH = "math";
@@ -1708,8 +1708,7 @@ export class Editor {
     const blocks = copied(data);
     if (blocks?.length) {
       e.preventDefault();
-      // Nothing to put in: nothing goes, what is selected neither.
-      if (!nothing(blocks)) this.#putIn(blocks, spot);
+      this.#putIn(blocks, spot);
       return true;
     }
     // A picture copied from a page is a line of Markdown, whatever comes with it.
