@@ -116,6 +116,12 @@ export class Store {
 
 const invalid = (message: string) => new StatewireReject(message, { code: "invalid" });
 
+/** Refuses a node with a property its type doesn't have, or a value it can't. */
+function checkNode(id: string, node: unknown) {
+  const checked = parseNode(node);
+  if (!checked.ok) throw invalid(`It isn't a valid change (node ${id}: ${checked.error}).`);
+}
+
 /**
  * Runs `ops` on `nodes` as the page's commit does and checks what it leaves: answers each node that changed, or null
  * for one that went, and what the batch found otherwise than its sender did, or throws the reject.
@@ -141,8 +147,7 @@ function checkedBatch(nodes: Readonly<Record<string, SceneNode>>, size: number, 
       changed[id] = null;
       continue;
     }
-    const checked = parseNode(node);
-    if (!checked.ok) throw invalid(`It isn't a valid change (node ${id}: ${checked.error}).`);
+    checkNode(id, node);
     changed[id] = node;
   }
   if (Object.keys(after).length > MAX_NODES) throw new StatewireReject(`A design holds at most ${MAX_NODES} layers. Delete some first.`, { code: "full" });
@@ -226,6 +231,12 @@ const FrameHost = resource((nodes: Store) => {
           if (parsed.ok) {
             const unread = unreadLayers(nodes.all(), named);
             if (unread.length) throw new StatewireReject(notDone(...unread), { code: "stale" });
+            // parseOps leaves out what a new node's type doesn't have, and the agent would believe it done. read puts a rev on each node.
+            for (const op of sent) {
+              if (op.type !== "create") continue;
+              const { rev: _rev, ...node } = op.node as SceneNode & { rev?: unknown };
+              checkNode(op.node.id, node);
+            }
           }
           const done = commands.as(caller).apply(sent);
           // Before anything is waited for: another call may change them.
