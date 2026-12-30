@@ -50,11 +50,13 @@ function Preview({ worker }: { worker: LiveWorker }) {
   const original = state?.original;
   const reader = useMemo(() => (original ? new Reader(worker, original) : undefined), [worker, original?.id]);
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const [sending, setSending] = useState<{ name: string; share: number; stop: () => void }>();
+  const [sending, setSending] = useState<{ name: string; share: number; stop?: () => void }>();
   const [replacement, setReplacement] = useState<File>();
   const [renaming, setRenaming] = useState(false);
   const [over, setOver] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
+  // Keep the page while the upload is pending.
+  useEffect(() => (sending ? alto.onRestart(() => false) : undefined), [!!sending]);
 
   const say = (toast: Omit<Toast, "id">) => {
     const id = Date.now() + Math.random();
@@ -73,8 +75,13 @@ function Preview({ worker }: { worker: LiveWorker }) {
     const stopping = new AbortController();
     setSending({ name: file.name, share: 0, stop: () => stopping.abort() });
     try {
-      await commands.begin(id, file.name, file.type, file.size);
+      // Its answer can take a while: Cancel doesn't wait for it. The host may make room after that, whatever it answers: it is told again then.
+      const begun = commands.begin(id, file.name, file.type, file.size).finally(() => { if (stopping.signal.aborted) void commands.cancel(id).catch(() => {}); });
+      const stopped = new Promise<never>((_, no) => stopping.signal.addEventListener("abort", () => no(stopping.signal.reason)));
+      await Promise.race([begun, stopped]);
       await send(worker, id, file, (share) => setSending((s) => s && { ...s, share }), stopping.signal);
+      // The next may reach the file at any time, so there is no Cancel any more.
+      setSending({ name: file.name, share: 1 });
       await commands.finish(id, saw);
       named(file.name);
     } catch (e) {
@@ -134,9 +141,11 @@ function Preview({ worker }: { worker: LiveWorker }) {
         <div className="notice-page">
           <p className="notice-name">{sending.name}</p>
           <Progress label={`Uploading ${sending.name}`} share={sending.share} />
-          <button type="button" className="muted-btn" onClick={sending.stop}>
-            Cancel
-          </button>
+          {sending.stop && (
+            <button type="button" className="muted-btn" onClick={sending.stop}>
+              Cancel
+            </button>
+          )}
         </div>
       )}
       {over && <div className="drop" aria-hidden />}
@@ -188,7 +197,7 @@ function Preview({ worker }: { worker: LiveWorker }) {
         <div className="sending card" role="status">
           <p>{sending.name}</p>
           <Progress label={`Uploading ${sending.name}`} share={sending.share} />
-          <IconButton icon="close" label="Cancel" onClick={sending.stop} />
+          {sending.stop && <IconButton icon="close" label="Cancel" onClick={sending.stop} />}
         </div>
       )}
       <input
