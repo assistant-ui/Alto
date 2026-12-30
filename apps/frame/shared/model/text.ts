@@ -1,3 +1,4 @@
+import { xmlText } from "alto-ui/xml-text";
 import type { FontFamily } from "./types";
 
 /** Line height as a multiple of font size, shared by the canvas, measuring and SVG export. */
@@ -15,8 +16,9 @@ export function textBaseline(i: number, fontSize: number): number {
   return i * lineHeight + (lineHeight - fontSize) / 2 + fontSize * 0.8;
 }
 
+/** The lines as drawn and measured: a character an SVG can't hold is a space in both. */
 export function textLines(content: string): string[] {
-  return content.split("\n");
+  return xmlText(content).split("\n");
 }
 
 /** Height of a text box for `content` at `fontSize`. */
