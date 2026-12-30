@@ -800,6 +800,32 @@ function bothFiles(from: string, mine: string, now: string): string | undefined 
   return sandboxText(files);
 }
 
+/**
+ * A grid whose text changed twice from `from`, each time in one box, with both changes. Undefined where they touch, or where a box
+ * they changed is or was just like another one: boxes have no ids, so it may be that one, moved.
+ */
+function bothBoxes(from: string, mine: string, now: string): string | undefined {
+  const [was, my, their] = [from, mine, now].map(gridRows) as [Cell[][], Cell[][], Cell[][]];
+  const says = (rows: Cell[][]) => rows.flat().map((cell) => JSON.stringify(cell));
+  const shape = (rows: Cell[][]) => rows.map((row) => row.length).join();
+  const inOne = (rows: Cell[][]) => {
+    const [before, after] = [says(was), says(rows)];
+    const [at, ...more] = before.flatMap((cell, i) => (cell === after[i] ? [] : [i]));
+    return shape(rows) === shape(was) && at !== undefined && !more.length && [before, after].every((all) => all.indexOf(all[at]!) === all.lastIndexOf(all[at]!));
+  };
+  if (!inOne(my) || !inOne(their)) return undefined;
+  let touch = false;
+  const laid = (text: string, a: string, b: string) => {
+    if (a === text || b === text) return a === text ? b : a;
+    const [m, t] = [stretch(text, a), stretch(text, b)];
+    if (m.to < t.from) return a.slice(0, m.toB) + b.slice(m.to);
+    touch ||= m.from <= t.to;
+    return b.slice(0, t.toB) + a.slice(t.to);
+  };
+  const rows = was.map((row, r) => row.map((cell, c) => ({ name: laid(cell.name, my[r]![c]!.name, their[r]![c]!.name), html: laid(cell.html, my[r]![c]!.html, their[r]![c]!.html) })));
+  return touch || rows.flat().some((cell) => cell.name.length > GRID.name) ? undefined : gridText(rows);
+}
+
 /** `mine` and `now`, each changed from `from`, as one block's words with both changes. Undefined where both changed the same ones. */
 function both(kind: Kind, from: string, mine: string, now: string): string | undefined {
   if (mine === from) return now;
@@ -814,6 +840,7 @@ function both(kind: Kind, from: string, mine: string, now: string): string | und
     case "sandbox":
       return bothFiles(from, mine, now);
     case "grid":
+      return bothBoxes(from, mine, now);
     case "app":
     case "media":
     case "divider":
@@ -859,11 +886,11 @@ export const BLOCKS: Blocks<Block> = {
   both(from, mine, now) {
     // Words and a table (or a rule) are not laid together.
     if (mine.kind !== now.kind && (SOLIDS.includes(mine.kind) || SOLIDS.includes(now.kind))) return undefined;
-    const text = both(mine.kind, from.text, mine.text, now.text);
     try {
+      const text = both(mine.kind, from.text, mine.text, now.text);
       return text === undefined ? undefined : block({ ...eitherWay(from, mine, now), text });
     } catch {
-      // Too long together, or no such block any more.
+      // Too long together, or no such block any more, or one that was words before both made it something else.
       return undefined;
     }
   },
