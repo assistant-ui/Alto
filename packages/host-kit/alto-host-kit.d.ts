@@ -1010,6 +1010,8 @@ export declare function keptSignIns(host: SignInHost): KeptSignIns;
 // --- Agent sessions (workers/cloud/agents/sessions/session-core.ts, files/sharing/agent-grants.ts, integrations/connections/custom.ts). Kit 33.
 /** The `app` a session's OAuth codes, refresh tokens and access tokens name (never a DID). */
 export declare const SESSION_APP: "agent-session";
+/** Kit 77: the agents a session keeps connected; one more ends the one used longest ago. */
+export declare const MAX_SESSION_AGENTS: number;
 /** A session's id: "as_" and 16 random bytes. */
 export declare const SESSION_ID: RegExp;
 /** Kit 52: the alias a session gives a file or connection by its name when none is asked for. */

@@ -29,7 +29,7 @@
 // ended while a file is open. A connection's events are polled (events/poll) every 15 s, or as soon as its answer's
 // nextPollMs says (at least 1 s; the alarm comes that soon), its pages read on while it says hasMore.
 import { AgentGrants, isRefusal, type AgentGrant, type AgentView, type Kv } from "../../files/sharing/agent-grants";
-import { sha256B64, newSecret, type ClientKind, type Via } from "../../identity/oauth/oauth";
+import { OAUTH, sha256B64, newSecret, type ClientKind, type Via } from "../../identity/oauth/oauth";
 import type { Role } from "../../../../packages/protocol/src/live-workers";
 import type { ConnectionAnswer } from "../../integrations/connections/connections";
 import { AGENT_REFUSED } from "../../names";
@@ -184,6 +184,8 @@ const MIN_POLL_MS = 1000;
 const WAIT_S = { default: 30, max: 55 };
 const WAIT_MAX_EVENTS = 100;
 const WAIT_BACK_MS = 60 * 60_000;
+/** The agents a session keeps connected: one more ends the one used longest ago (AgentGrants). */
+export const MAX_SESSION_AGENTS = OAUTH.grantsPerUser;
 /** The OAuth client of the grant an Agentbase host's agent uses (hostGrant). */
 export const AGENTBASE_CLIENT = "agentbase";
 /** The clientInfo.name Claude Code sends in initialize (2.1.x: { name: "claude-code", title: "Claude Code", version }). */
