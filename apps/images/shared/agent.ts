@@ -10,7 +10,14 @@ type Pair = [number, number];
 const SHARE = { type: "number", minimum: 0, maximum: 1 } as const;
 const TONE = { type: "integer", minimum: -100, maximum: 100 } as const;
 const COLORS = `${Object.keys(INKS).join(", ")}, or #rrggbb`;
+const BRUSH = { type: "number", minimum: 0.001, maximum: 1 } as const;
 const POINTS = { type: "array", minItems: 1, maxItems: 2000, items: { type: "array", minItems: 2, maxItems: 2, items: { type: "number" } } } as const;
+
+/** Refuses a share outside of its schema's range, which toolport doesn't check: a brush of 5 would be five pictures wide. */
+function check(name: string, n: number, { minimum, maximum }: { minimum: number; maximum: number }) {
+  // To four places, as agents are told them: 1 - 0.7 - 0.3 is a little under 0.
+  if (!(share(n) >= minimum && share(n) <= maximum)) throw new Error(`${name} is a share of the picture as it shows, from ${minimum} to ${maximum}, not ${n}.`);
+}
 
 export const WHERE = "Places and sizes are shares of the picture as it shows now, 0 to 1 from its top left corner.";
 export const EDIT = {
@@ -44,6 +51,7 @@ export function editOf(ask: EditAsk, { look: now, full }: Picture): Partial<Look
   else if (ask.crop) {
     const { size, matrix } = measure(look, full);
     const { x, y, width, height } = ask.crop;
+    for (const [name, n] of Object.entries({ x, y, width, height })) check(`crop.${name}`, n, SHARE);
     look = { ...look, ...placed(look, full, { crop: backTo(matrix, { x: x * size.w, y: y * size.h, w: width * size.w, h: height * size.h }) }) };
   }
   if (ask.turn) look = { ...look, ...placed(look, full, turned(look, (ask.turn / 90) as 1 | 2 | 3)) };
@@ -102,12 +110,13 @@ export const TOUCH = {
   description: `Paints over a part of the picture with a round brush, along points. fill: takes a thing out and closes the picture over it, from what is around it: cover all of the thing, its shadow too, and little else. erase: see-through there. restore: the original back there. ${WHERE} Answers its id, which untouch takes.`,
   schema: {
     type: "object",
-    properties: { kind: { type: "string", enum: STROKES }, points: POINTS, size: { type: "number", minimum: 0.001, maximum: 1, description: "How wide the brush is, as a share of the picture's width." } },
+    properties: { kind: { type: "string", enum: STROKES }, points: POINTS, size: { ...BRUSH, description: "How wide the brush is, as a share of the picture's width." } },
     required: ["kind", "points", "size"],
   },
 } as const;
 export type TouchAsk = { kind: Stroke["kind"]; points: Pair[]; size: number };
 export function touchOf({ kind, points, size }: TouchAsk, picture: Picture, id: string): Stroke {
+  check("size", size, BRUSH);
   const { points: to, long } = back(points, picture);
   return { id, kind, size: Math.max(0.5, long(size)), points: to };
 }
