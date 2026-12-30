@@ -129,7 +129,7 @@ const month =
 /** The ">" quotes a list in "> 1. Bread" and compares values in "> 1.5 kg", ">= -5" and "> €5". */
 const comparison = String.raw`(?!\s*\d+[.)]\s)=?\s*${priceSign}?(?:\p{Sc}\s*${priceSign}?)?\.?\d`;
 const quote = String.raw`^\s*(?:>(?!${comparison})\s*)*`;
-const checkbox = String.raw`(?:\[[\sxX]\]\s+|[☐☑☒]${selector}?\s*)`;
+const checkbox = String.raw`(?:\[[\sxX]\](?:\s+|$)|[☐☑☒]${selector}?\s*)`;
 const day = String.raw`(?:0?[1-9]|[12]\d|3[01])`;
 const dottedMonth = String.raw`\.\s+(?:0?[1-9]|1[0-2])\.\s+`;
 const fullDate = String.raw`(?:\d{4}${dottedMonth}${day}|${day}${dottedMonth}\d{4})(?![\p{L}\p{N}])`;

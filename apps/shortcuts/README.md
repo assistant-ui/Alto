@@ -66,6 +66,7 @@ right panel holds the actions and result.
 It removes the `>` in `> Apples` and keeps it in comparisons like `>= 5`, `> -5 °C`, `> .75` and `> €5`.
 Even a single task like `1. - [ ] Bread` or `1. [x] Bread` becomes `Bread`.
 Like **Meeting tasks**, it accepts a single tab or Unicode space in place of the space in `[ ]`.
+It skips checkboxes without a label, such as `- [ ]` and `[x]`.
 It keeps `24. 12. Gifts` and `24. 12. - [ ] Gifts` intact. In a numbered list, `1. 5. 12. 2026: dentist`
 becomes `5. 12. 2026: dentist`, and `2. 3. Oktober` becomes `3. Oktober`.
 
