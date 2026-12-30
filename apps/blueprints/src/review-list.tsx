@@ -63,17 +63,17 @@ function TrustRow({ t }: { t: Omit<PrincipleTrust, "principle" | "unwritten"> & 
   );
 }
 
-export type ReviewsData = { reviews: ReviewSummary[]; trust: Trust; open: OpenProposal[] };
+export type ReviewsData = { reviews: ReviewSummary[]; more?: boolean; trust: Trust; open: OpenProposal[] };
 
 /** /r's reviews, trust per principle, and the philosophy edits the gardener proposed from them. */
 export async function loadReviews(): Promise<ReviewsData> {
-  const { reviews, trust } = await call<{ reviews: ReviewSummary[]; trust: Trust }>("/reviews");
+  const { reviews, more, trust } = await call<{ reviews: ReviewSummary[]; more?: boolean; trust: Trust }>("/reviews");
   const philosophies = [...new Set(reviews.map((r) => r.blueprint))];
   const open = (await Promise.all(philosophies.map((b) => call<{ proposals: OpenProposal[] }>(`/proposals?status=pending&blueprint=${b}`).then((r) => r.proposals)))).flat();
-  return { reviews, trust, open };
+  return { reviews, more, trust, open };
 }
 
-export function ReviewsScreen({ data: { reviews, trust, open } }: { data: ReviewsData }) {
+export function ReviewsScreen({ data: { reviews, more, trust, open } }: { data: ReviewsData }) {
   const waiting = reviews.filter((r) => r.waiting);
   const judged = reviews.filter((r) => !r.waiting);
   return (
@@ -121,6 +121,7 @@ export function ReviewsScreen({ data: { reviews, trust, open } }: { data: Review
               ))}
             </Section>
           )}
+          {more && <Quiet>{`Only the newest ${reviews.length} reviews are here.`}</Quiet>}
         </>
       ) : (
         <Quiet>No reviews yet. An agent files one for each change it reviews, for you to compare with your own hunches.</Quiet>

@@ -191,7 +191,7 @@ export class Blueprints extends DurableObject<Env> {
     };
 
     const summary = (p: Proposal) => this.#summary(p);
-    if (path === "/blueprints" && method === "GET") return json({ blueprints: store.list(), waiting: store.waiting().map(summary), back: store.proposals({ status: "returned" }).map(summary), removed: store.removed() });
+    if (path === "/blueprints" && method === "GET") return json({ blueprints: store.list(), waiting: store.waiting().map(summary), back: store.proposals({ status: "returned" }).proposals.map(summary), removed: store.removed() });
     if (path === "/constraints" && method === "GET") return json({ constraints: store.constraints(url.searchParams.get("blueprint") ?? undefined) });
     if (path === "/constraints" && method === "POST") {
       writer();
@@ -207,11 +207,12 @@ export class Blueprints extends DurableObject<Env> {
     if (path === "/proposals" && method === "GET") {
       const s = url.searchParams.get("status") ?? "open";
       if (s !== "open" && s !== "all" && !(STATUSES as readonly string[]).includes(s)) return fail(400, "bad-status", `status is open, all or one of ${STATUSES.join(", ")}.`);
-      return json({ proposals: store.proposals({ status: s as Status, blueprint: url.searchParams.get("blueprint") ?? undefined }).map(summary) });
+      const { proposals: list, more } = store.proposals({ status: s as Status, blueprint: url.searchParams.get("blueprint") ?? undefined });
+      return json({ proposals: list.map(summary), more });
     }
     if (path === "/reviews" && method === "GET") {
       const blueprint = url.searchParams.get("blueprint") ?? undefined;
-      return json({ reviews: this.#reviews.list(blueprint), trust: this.#reviews.trust(blueprint) });
+      return json({ ...this.#reviews.list(blueprint), trust: this.#reviews.trust(blueprint) });
     }
     if (path === "/reviews" && method === "POST") {
       writer();
@@ -268,7 +269,7 @@ export class Blueprints extends DurableObject<Env> {
       const blueprint = store.get(id);
       if (!blueprint) {
         // A blueprint that waits for its first version: only its proposals.
-        const open = store.proposals({ status: "open", blueprint: id });
+        const open = store.proposals({ status: "open", blueprint: id }).proposals;
         if (!open.length) return fail(404, "not-found", `No blueprint ${id}.`);
         return json({ blueprint: null, id, constraints: [], open: open.map((p) => this.#view(p)), history: [] });
       }
@@ -287,7 +288,7 @@ export class Blueprints extends DurableObject<Env> {
         ...(v !== null && version > 1 && { previous: store.versionText(id, version - 1) }),
         ...(!blueprint.text && { removed: true }),
         constraints: store.constraints(id),
-        open: store.proposals({ status: "open", blueprint: id }).map((p) => this.#view(p)),
+        open: store.proposals({ status: "open", blueprint: id }).proposals.map((p) => this.#view(p)),
         history: store.history(id),
         reviews: this.#reviews.countFor(id),
         ...(blueprint.garden && { garden: blueprint.garden }),

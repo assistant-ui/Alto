@@ -26,7 +26,8 @@ import { computeTrust } from "./reviews-trust";
 import { MAX_ANSWER_NOTE } from "../../shared/limits";
 import { MAX_BODY, MAX_MISSES, badReview, hunchesOf, judgedOf, principlesOf, reviewText, subjectOf } from "./reviews-validate";
 
-const LIST_LIMIT = 200;
+/** How many reviews a list answers at most, the newest. */
+export const MOST_REVIEWS = 200;
 
 export class Reviews {
   readonly #store: Store;
@@ -54,11 +55,13 @@ export class Reviews {
     return this.#sql(`SELECT * FROM review_misses WHERE review = ? ORDER BY n`, id).map(missOf);
   }
 
-  /** Newest first, with the owner's counts; one philosophy's, if named. */
-  list(blueprint?: string, limit = LIST_LIMIT): ReviewSummary[] {
+  /** The newest MOST_REVIEWS, with the owner's counts, and whether there are more; one philosophy's, if named. */
+  list(blueprint?: string): { reviews: ReviewSummary[]; more: boolean } {
+    const limit = MOST_REVIEWS + 1;
     const rows = blueprint ? this.#sql(`SELECT * FROM reviews WHERE blueprint = ? ORDER BY id DESC LIMIT ?`, blueprint, limit) : this.#sql(`SELECT * FROM reviews ORDER BY id DESC LIMIT ?`, limit);
-    const reviews = rows.map(reviewOf);
-    if (!reviews.length) return [];
+    const more = rows.length > MOST_REVIEWS;
+    const reviews = rows.slice(0, MOST_REVIEWS).map(reviewOf);
+    if (!reviews.length) return { reviews: [], more };
     // The same reviews by a subquery, not one bound id each: Durable Objects' SQLite takes at most 100 bound values.
     const these = blueprint ? `SELECT id FROM reviews WHERE blueprint = ? ORDER BY id DESC LIMIT ?` : `SELECT id FROM reviews ORDER BY id DESC LIMIT ?`;
     const bound = blueprint ? [blueprint, limit] : [limit];
@@ -70,7 +73,7 @@ export class Reviews {
     }
     const misses = new Map<number, number>();
     for (const m of this.#sql(`SELECT review, count(*) AS n FROM review_misses WHERE review IN (${these}) GROUP BY review`, ...bound)) misses.set(Number(m.review), Number(m.n));
-    return reviews.map((r) => {
+    const listed = reviews.map((r) => {
       const said = (answers.get(r.id) ?? []).filter((a) => r.hunches.some((h) => h.id === a.hunch));
       return {
         id: r.id,
@@ -94,6 +97,7 @@ export class Reviews {
         updated: r.updated,
       };
     });
+    return { reviews: listed, more };
   }
 
   /** How many reviews were judged against a blueprint. */

@@ -63,10 +63,10 @@ type Rule = { id?: number; text: string; was?: string };
  * while you read: `newer`, a version newer than the text on screen; `revised`, the change in front as it is now.
  */
 export type BlueprintShown = { name: "blueprint"; page: Page; waiting: Summary[]; front?: View; whole?: boolean; asking?: Asking; rule?: Rule; busy?: boolean; failed?: string; newer?: number; revised?: View };
-export type HistoryShown = { name: "history"; id: string; page: Page; closed: Summary[]; removing?: boolean; busy?: boolean; failed?: string };
+export type HistoryShown = { name: "history"; id: string; page: Page; notTaken: Summary[]; removing?: boolean; busy?: boolean; failed?: string };
 /** What a route shows, read whole before it replaces what's on screen. */
 export type Shown =
-  | { name: "list"; blueprints: Listed[]; waiting: Summary[]; back: Summary[]; removed: Removed[]; reviews: ReviewSummary[] }
+  | { name: "list"; blueprints: Listed[]; waiting: Summary[]; back: Summary[]; removed: Removed[]; reviews: ReviewSummary[]; more?: boolean }
   | BlueprintShown
   | HistoryShown
   | { name: "version"; id: string; version: number; page: Page }
@@ -95,14 +95,16 @@ export async function blueprintShown(id: string, focus?: number, at?: number): P
 export async function load(route: Route, at?: number): Promise<Shown> {
   switch (route.name) {
     case "list": {
-      const [list, { reviews }] = await Promise.all([call<{ blueprints: Listed[]; waiting: Summary[]; back: Summary[]; removed: Removed[] }>("/blueprints"), call<{ reviews: ReviewSummary[] }>("/reviews")]);
-      return { name: "list", ...list, reviews };
+      const [list, { reviews, more }] = await Promise.all([call<{ blueprints: Listed[]; waiting: Summary[]; back: Summary[]; removed: Removed[] }>("/blueprints"), call<{ reviews: ReviewSummary[]; more?: boolean }>("/reviews")]);
+      return { name: "list", ...list, reviews, more };
     }
     case "blueprint":
       return blueprintShown(route.id, route.focus, at);
     case "history": {
-      const [page, closed] = await Promise.all([pageOf(route.id, at), call<{ proposals: Summary[] }>(`/proposals?status=all&blueprint=${route.id}`)]);
-      return { name: "history", id: route.id, page, closed: closed.proposals };
+      // Each status by itself: of all, a list answers only the newest, and a spec's many edits would push these out.
+      const closed = (status: string) => call<{ proposals: Summary[] }>(`/proposals?status=${status}&blueprint=${route.id}`);
+      const [page, rejected, withdrawn] = await Promise.all([pageOf(route.id, at), closed("rejected"), closed("withdrawn")]);
+      return { name: "history", id: route.id, page, notTaken: [...rejected.proposals, ...withdrawn.proposals].sort((a, b) => b.updated - a.updated) };
     }
     case "version":
       return { name: "version", id: route.id, version: route.version, page: await pageOf(route.id, route.version) };
