@@ -69,17 +69,20 @@ export function boxOf(host: string, thread: string) {
         message,
         /** Its host has it. */
         had: () => (sending.set(key, under().map((s) => (s.id === message.id ? { ...s, at: Date.now() } : s))), look()),
-        /** It couldn't be sent: the words are in the box again, before what was written since. False: they stand in the conversation all the same, or are nobody's any more. */
+        /**
+         * It couldn't be sent. The rule: what comes back stands at the box's end in the order it was sent, below whatever the
+         * person wrote, and what they wrote into or after is theirs, which nothing moves or splits. False: it stands in the
+         * conversation all the same, or is nobody's any more.
+         */
         back() {
           if (then !== leavings || !landed([message.id])) return false;
           const now = read();
           const all = returned.get(key) ?? [];
-          const before = joined(...all.map(({ text }) => text));
-          // Changed since by the person: they stay as they are now.
-          const kept = now === before || now.startsWith(`${before}\n\n`) ? all : [];
-          const back = [...kept, { place, text: message.text }].sort((a, b) => a.place - b.place);
+          const block = joined(...all.map(({ text }) => text));
+          const same = block !== "" && (now === block || now.endsWith(`\n\n${block}`));
+          const back = [...(same ? all : []), { place, text: message.text }].sort((a, b) => a.place - b.place);
           returned.set(key, back);
-          write(joined(...back.map(({ text }) => text), kept.length ? now.slice(before.length).trimStart() : now));
+          write(joined((same ? now.slice(0, -block.length) : now).trimEnd(), ...back.map(({ text }) => text)));
           return true;
         },
       };
