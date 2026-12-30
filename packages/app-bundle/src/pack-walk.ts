@@ -59,7 +59,7 @@ const MAYBE_SECRET = /^(?:token\.json|auth\.json|wp-config\.php|sentry\.properti
  * lines a key with a passphrase has (not the two words alone, which a library's code may have), or JSON's
  * "private_key" with a value. Looked for in files up to MAX_READ.
  */
-const HOLDS_KEY = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----(?:\\[rn]|\s)*(?:[A-Za-z][A-Za-z0-9-]*: [^\r\n\\]*(?:\\[rn]|\s)+)*(?:\\[rn]|[A-Za-z0-9+\/=\s]){64,}|"private_key"\s*:\s*"[^"]{32,}"/;
+const HOLDS_KEY = /-----BEGIN (?:[A-Z0-9]+ ){0,4}PRIVATE KEY(?: BLOCK)?-----(?:\\[rn]|\s){0,8}(?:[A-Za-z][A-Za-z0-9-]{0,40}: [^\r\n\\]{0,200}(?:\\[rn]|\s){1,8}){0,10}(?:\\[rn]|[A-Za-z0-9+\/=\s]){64,}|"private_key"\s{0,8}:\s{0,8}"[^"]{32,}"/;
 const MAX_READ = 64 * 1024;
 
 /** What a project folder keeps for its package manager, not for the app. */
@@ -267,7 +267,7 @@ export interface LeftOut {
    * somebody named by hand, and said only when it isn't none: a build tool packs its own output every time.
    */
   output?: number;
-  /** The packed folder's own .gitignore has a plain `*`, which didn't count (packWalk). */
+  /** The packed folder's own .gitignore is nothing but `*`, and didn't count (packWalk). */
   star?: true;
 }
 
@@ -275,9 +275,10 @@ function packWalk(dir: string, built: boolean, left: LeftOut, rules: IgnoreRule[
   const top = dir === root;
   const said = (path: string) => relative(root, path).split(sep).join("/");
   let own = ignoreRules(dir, left);
-  // A build may write a .gitignore of one plain `*` into its output, to keep it out of git: for a pack that would
-  // leave the whole folder out, so at the packed folder's top that line doesn't count, and is said.
-  if (top && own.some((r) => r.glob === "*" && !r.negate)) (own = own.filter((r) => r.glob !== "*" || r.negate)), (left.star = true);
+  // A build may write a .gitignore of nothing but `*` into its output (some with `!.gitignore`), to keep it out of
+  // git: for a pack that would leave the whole folder out, so at the packed folder's top such a file doesn't count,
+  // and is said. A `*` with a list of what may ship (`!index.html`) is the folder's own choice, and holds as git has it.
+  if (top && own.some((r) => r.glob === "*" && !r.negate) && own.every((r) => (r.negate ? r.glob === ".gitignore" : r.glob === "*"))) (own = []), (left.star = true);
   rules = [...rules, ...own];
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     if (top && e.name === ".vite" && e.isDirectory()) {
@@ -312,7 +313,7 @@ function ownIgnoreFile(): string {
  * The rules git has for `root` from above it: the person's own ignore file, the repository's .git/info/exclude (a
  * worktree's is its repository's) and the .gitignore of each folder from the repository's top down to the one that
  * holds `root`. None outside a repository. When one of them ignores `root` itself or a folder it is in (dist, build,
- * out), or its page or everything directly in it (`dist/*`), `root` is a build's output that somebody named on
+ * out), or everything directly in it (`dist/*`), `root` is a build's output that somebody named on
  * purpose: then none of them counts inside it (`output`).
  * Its own .gitignore files count either way (packWalk reads them).
  */
@@ -339,9 +340,9 @@ function rulesAbove(root: string, left: LeftOut): { rules: IgnoreRule[]; output?
     if (ignored(rules, dir, true)) return { rules, output: "itself" };
   }
   // `dist/*` or `dist/**` above, as many have it: the folder isn't ignored, and all that is in it is.
-  const page = join(root, "index.html");
+  // Never by its page alone: one ignored index.html is no sign of an output.
   const inside = readdirSync(root, { withFileTypes: true }).filter((e) => !e.name.startsWith("."));
-  if ((existsSync(page) && ignored(rules, page, false)) || (inside.length > 0 && inside.every((e) => ignored(rules, join(root, e.name), e.isDirectory())))) return { rules, output: "inside" };
+  if (inside.length > 0 && inside.every((e) => ignored(rules, join(root, e.name), e.isDirectory()))) return { rules, output: "inside" };
   left.unreadable ??= above.unreadable;
   return { rules };
 }
@@ -391,7 +392,7 @@ export function packedFolder(root: string, built: boolean, keep: (file: string) 
 export function packNotes({ files, left }: Packed): { lines: string[]; error?: string } {
   const lines: string[] = [];
   const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
-  if (left.star) lines.push("This folder's own .gitignore has a line with only *, which would leave all of it out: that line doesn't count for the pack.");
+  if (left.star) lines.push("This folder's own .gitignore ignores everything (*), as a build writes it to keep its output out of git: it doesn't count for the pack.");
   if (left.output) lines.push(`${left.output === 1 ? "1 file or folder here is" : `${left.output} files or folders here are`} ignored by a .gitignore above this folder and packed all the same: the folder is itself ignored there, so it is taken for a build's output, in which those rules don't count.`);
   if (left.named.length) lines.push(`Left out for ${left.named.length === 1 ? "its name, which says" : "their names, which say"} keys or secrets: ${left.named.join(", ")}.`);
   if (left.holds.length) lines.push(`Left out for what ${left.holds.length === 1 ? "it holds" : "they hold"}, a private key: ${left.holds.join(", ")}.`);
