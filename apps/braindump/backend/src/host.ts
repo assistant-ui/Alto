@@ -132,6 +132,8 @@ export interface BrainDumpFile {
 
 const CHANGED = { type: "object", properties: { what: { type: "string", enum: ["text", "outputs"] } }, required: ["what"] } as const;
 
+const UNUSED = "As read gives it. Not used.";
+
 const BrainDumpHost = resource((file: BrainDumpFile) => {
   const [state] = useStatewireState<State>(() => file.store.read());
   const changed = useMcpEvent({ description: "The dump or its outputs changed, on the page or by an agent.", payload: CHANGED });
@@ -246,7 +248,7 @@ const BrainDumpHost = resource((file: BrainDumpFile) => {
       }),
       write: tool({
         description: `Replaces the dump's text, up to ${MAX_CHARS} characters. rev is the revision read answered: once somebody changed the text since, the write is refused (conflict), so read again. Answers the new revision.`,
-        parameters: { type: "object", properties: { text: { type: "string" }, rev: { type: "integer" } }, required: ["text", "rev"] },
+        parameters: { type: "object", properties: { text: { type: "string" }, rev: { type: "integer" }, outputs: { type: "array", items: { type: "object" }, description: UNUSED } }, required: ["text", "rev"], additionalProperties: false },
         annotations: { destructiveHint: true },
         execute: async ({ text, rev }, { caller }) => {
           if (typeof rev !== "number") throw new StatewireReject("Read the dump first, then write with the rev it answers: somebody may have changed it.", { code: "conflict" });
@@ -260,14 +262,15 @@ const BrainDumpHost = resource((file: BrainDumpFile) => {
           'Keeps a formatted version of the dump: stickies (items are short notes, each with its type in front: "[want] …", "[concern] …", "[question] …", "[todo] …" or "[idea] …"), bullets (items are bullets), writeup (a title, and items are its paragraphs) or evaluate (a title, and items are its parts in order, each with what it is in front: "[summary] …", "[thought] …" then its "[take] …", "[option] …", "[question] …" then its "[guess] …"). Answers its id. The next Format on the page replaces every version, this one too.',
         parameters: {
           type: "object",
-          properties: { kind: { type: "string", enum: [...KINDS] }, title: { type: "string" }, items: { type: "array", items: { type: "string" } } },
+          properties: { kind: { type: "string", enum: [...KINDS] }, title: { type: "string" }, items: { type: "array", items: { type: "string" } }, id: { type: "integer", description: UNUSED }, at: { type: "integer", description: UNUSED } },
           required: ["kind", "items"],
+          additionalProperties: false,
         },
         execute: ({ kind, title, items }, { caller }) => commands.as(caller).add(kind as Kind, title ?? "", items),
       }),
       remove: tool({
         description: "Removes a formatted version by its id.",
-        parameters: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
+        parameters: { type: "object", properties: { id: { type: "integer" }, kind: { type: "string", description: UNUSED }, title: { type: "string", description: UNUSED }, items: { type: "array", items: { type: "string" }, description: UNUSED }, at: { type: "integer", description: UNUSED } }, required: ["id"], additionalProperties: false },
         annotations: { destructiveHint: true, idempotentHint: true },
         execute: ({ id }, { caller }) => commands.as(caller).remove(id),
       }),
