@@ -440,12 +440,19 @@ function refsHold(schema: Record<string, unknown>): boolean {
     if (ref === "#") return true;
     if (!ref.startsWith("#/")) return false;
     let at: unknown = schema;
+    let path: string;
     try {
-      for (const key of decodeURIComponent(ref.slice(2)).split("/")) at = Object.entries(at as object).find(([k]) => k === key.replaceAll("~1", "/").replaceAll("~0", "~"))?.[1];
+      path = decodeURIComponent(ref.slice(2));
     } catch {
       return false;
     }
-    return at !== undefined;
+    // A key is looked up, never searched for: the schema is a stranger's, and may have as many $refs as names.
+    for (const part of path.split("/")) {
+      const key = part.replaceAll("~1", "/").replaceAll("~0", "~");
+      if (typeof at !== "object" || at === null || !Object.hasOwn(at, key)) return false;
+      at = (at as Record<string, unknown>)[key];
+    }
+    return true;
   };
   return [...new Set(refs)].every(holds);
 }
