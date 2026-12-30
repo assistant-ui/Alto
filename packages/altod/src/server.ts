@@ -331,11 +331,12 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
   const bundleUrl = (hash: string) => `${origin}/apps/${hash}.wbn`;
   const hostName = new URL(origin).host;
 
-  async function actor(request: Request, app: string, segments: string[], ended: Ended): Promise<Response> {
+  async function actor(request: Request, app: string, segments: string[], ended: Ended, tokenCap?: "viewer"): Promise<Response> {
     const id = segments[0] ?? "";
-    // A file shown inside another app (alto.embedFile, a widget on Home) runs as a viewer at most, and not as its owner
-    // for this host's own calls. The cap only lowers, so any caller may send it.
-    const cap = roleCapOf(request);
+    // A file that is only shown (a picture of it, a file another app shows) runs as a viewer at most, and not as its
+    // owner for this host's own calls. An app's own token says so itself (`tokenCap`: DbatClaims.cap), so its page
+    // can't leave it out; the request's own word only lowers, so any caller may send it.
+    const cap = tokenCap ?? roleCapOf(request);
     if (segments.length === 2 && segments[1] === "_delete" && request.method === "POST") {
       if (cap) return fail(403, "read-only", "This file is shown inside another app, read-only.");
       if (!parseHostLiveWorkerId(id) || !store.beginFileDeletion(id, app)) return fail(404, "no-actor", "There's no such live file here.");
@@ -417,7 +418,7 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
     if (isUpgrade(request)) return noSockets();
     const refused = await checkCall(id, request, !cap);
     if (refused) return refused;
-    return toApp(request, id, rest, FETCH_BYTES, ended);
+    return toApp(request, id, rest, FETCH_BYTES, ended, undefined, cap);
   }
 
   const isUpgrade = (request: Request) => (request.headers.get("upgrade") ?? "").toLowerCase() === "websocket";
@@ -452,7 +453,7 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
     const id = ownId(segments[1]!);
     if (!id) return answer(fail(404, "no-actor", "There's no such live file here."));
     const ended = () => (claims.exp * 1000 > now() ? undefined : fail(401, "bad-token", "This app token has expired."));
-    return answer(await actor(request, claims.aud, [id, ...segments.slice(2)], ended));
+    return answer(await actor(request, claims.aud, [id, ...segments.slice(2)], ended, claims.cap));
   }
 
   /** This host's own id for a file named in full, host part included, as Alto names it to apps and agents. */

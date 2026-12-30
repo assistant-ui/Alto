@@ -38,7 +38,9 @@ export const REFRESH_MS = 24 * 3600_000;
 /**
  * Who asks the broker: an app (its DID, proved by its chain on `origin`) or a shell (its CIMD URL, on `origin`).
  * `cap`: the app's frame only shows a file there (a picture of it, or a file another app shows), as its shell told the
- * broker: its token says so, and every host runs its calls as a viewer's at most, that only read.
+ * broker: its token says so, and a host runs its calls as a viewer's at most (Alto's cloud and altod do; the cloud also
+ * holds what it does for the caller from inside the app's code to reading). A broker hears it only from a shell on its
+ * own origin so far: in another site's shell, and for a file on another host than the shell's, no token carries it yet.
  */
 export type Requester =
   | { did: string; chain: string; origin: string; shell: string; cap?: "viewer" }
