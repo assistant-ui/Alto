@@ -27,6 +27,9 @@
   padding: 0 6px;
   border-bottom: 1px solid var(--line);
 }
+.example-does {
+  display: flex;
+}
 .example-stage {
   display: grid;
   place-items: center;

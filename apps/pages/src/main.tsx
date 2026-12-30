@@ -1151,7 +1151,7 @@ function Drawn({ editor, root, blocks, at, canEdit, made, ran, onRun, onAnnotate
           </div>
         ) : b.kind === "example" ? (
           <div key={b.id} className="drawn-example" data-for={b.id} data-kind="example">
-            <Example text={b.text} ran={ran} canEdit={canEdit} dark={dark} focus={b.id === made} onRun={onRun} onWrite={(text) => !!editor?.write(b.id, text)} onProblem={(text) => say(text, true)} />
+            <Example id={b.id} text={b.text} ran={ran} canEdit={canEdit} dark={dark} focus={b.id === made} onRun={onRun} onWrite={(text) => !!editor?.write(b.id, text)} onProblem={(text) => say(text, true)} />
           </div>
         ) : b.kind === "media" ? (
           <MediaBlock key={b.id} id={b.id} text={b.text} canEdit={canEdit} place={place} onProblem={(text) => say(text, true)} />
@@ -1507,6 +1507,10 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   };
   /** The table or HTML this person just made from the "/" menu: the keyboard starts in it. */
   const [made, setMade] = useState<string>();
+  // Once it is drawn that is used up: another put in its place later, by the same id, isn't theirs.
+  useEffect(() => {
+    if (made && state.blocks[made]) setMade(undefined);
+  }, [made, state.blocks]);
   /** The person's pages, for the menu's Pages: read again each time the menu opens. */
   const listed = usePages();
   // A page inside another names the pages it is inside: they are read again as it opens, so the names are as they are now.
@@ -1540,14 +1544,24 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   if (coding && !project) setCoding(false);
   /** How far down its writing was as the tab opened, for the way back. */
   const depth = useRef(0);
-  /** To its Code tab, or back. A page that runs goes on with what was changed there; `start`: it runs from now on. */
+  /** What this person typed in its files, by path, in ones that ran as they were. */
+  const wrote = useRef(new Map<string, string>()).current;
+  /** Whether the person's press on Run covers a file with `text`: as it was then, or with what they typed in it since. */
+  const covered = (path: string, text: string) => (ran?.files.find((f) => f.path === path)?.text ?? "") === text || wrote.get(path) === text;
+  /** To its Code tab, or back. A page that runs goes on with what the person typed there; what somebody else changed waits for Run. `start`: it runs from now on. */
   const turn = (code: boolean, start = false) => {
     // The files with what was typed last in them, which may still be on its way: read before the tab goes, and its fields with it.
     const now = unsaved.size ? files.map((f) => ({ ...f, text: unsaved.get(f.path) ?? f.text })) : files;
     setAnnotating(false);
     if (code) depth.current = root.current!.closest(".page")!.scrollTop;
     setCoding(code);
-    if (start || (coding && !code && ran && JSON.stringify(ran.files) !== JSON.stringify(now))) setRan({ files: now });
+    if (start) return wrote.clear(), setRan({ files: now, examples: new Map(blocks.flatMap((b) => (b.kind === "example" ? [[b.id, b.text] as const] : []))) });
+    if (!coding || code || !ran) return;
+    const goes = now.flatMap((f) => {
+      const was = ran.files.find(({ path }) => path === f.path);
+      return covered(f.path, f.text) || (unsaved.has(f.path) && covered(f.path, state.files[f.path] ?? "")) ? [f] : was ? [was] : [];
+    });
+    if (JSON.stringify(ran.files) !== JSON.stringify(goes)) setRan({ ...ran, files: goes });
   };
   useLayoutEffect(() => {
     root.current!.closest(".page")!.scrollTop = coding ? 0 : depth.current;
@@ -1566,7 +1580,10 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   const there = useRef(state.files);
   there.current = state.files;
   /** Saves what was typed in one of its files, over `from`. */
-  const retype = async (path: string, text: string, from: string) => (taken.has(path) && !(path in there.current)) || send({ files: { [path]: text }, filesFrom: { [path]: from } });
+  const retype = async (path: string, text: string, from: string) => {
+    if (covered(path, from)) wrote.set(path, text);
+    return (taken.has(path) && !(path in there.current)) || send({ files: { [path]: text }, filesFrom: { [path]: from } });
+  };
   /** Takes its files as they were just made, one added, renamed or deleted: a step the page's Undo knows. */
   const rewrite = (made: SandboxFile[]) => {
     const changed = { ...Object.fromEntries(files.filter((f) => !made.some((m) => m.path === f.path)).map((f) => [f.path, null])), ...Object.fromEntries(made.filter((m) => state.files[m.path] !== m.text).map((m) => [m.path, m.text])) };
