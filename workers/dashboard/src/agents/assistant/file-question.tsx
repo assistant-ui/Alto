@@ -10,10 +10,10 @@ import { plainName } from "../../../../../packages/protocol/src/shown-name";
 import { answerFileQuestion, type Answer, type FileQuestion } from "./file-access";
 
 /**
- * A file's name in Alto's sentence: an element of its own, in its own weight, so whatever characters stand in it, it ends where the page ends
- * it. Whoever shares a file can call it what reads as Alto's own words. The marks are for the eye, and for who has it read out.
+ * A file's name in Alto's sentence. Whoever shares a file can call it what reads as Alto's own words, so it is an element of its own, in its own
+ * weight, which ends where the page ends it whatever stands in it. The marks say so to who has it read out, and none in the name closes them.
  */
-const Name = ({ children }: { children: string }) => <bdi className="font-medium">“{plainName(children, 40)}”</bdi>;
+const Name = ({ children }: { children: string }) => <bdi className="font-medium">“{plainName(children.replace(/\p{Quotation_Mark}/gu, "'"), 40)}”</bdi>;
 /**
  * Names in a sentence: “Trip”, “Trip” and “Budget”, “Trip”, “Budget” and 3 more. `unnamed`: the last is no name (AssistantAsk). Those are said
  * in Alto's own words, and never as part of a count: how many they are isn't known.
