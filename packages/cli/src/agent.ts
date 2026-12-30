@@ -175,8 +175,8 @@ export const NO_CLAUDE = notInstalled("claude", shellLine(INSTALL.claude));
 type Out = { out: (text: string) => void; err: (text: string) => void };
 type Spawn = (bin: string, args: string[], options: SpawnOptions) => ReturnType<typeof nodeSpawn>;
 
-/** What `board agent` runs when claude can't start yet (cli.ts agentSetup): `board attach <url>`, `board login <host>`, each answering its exit code. */
-export type Setup = { attach: (url: string, io: Out) => Promise<number>; login: (host: string, io: Out) => Promise<number> };
+/** What `board agent` runs when claude can't start yet (cli.ts agentSetup): `board attach <url> [--pair <code>]`, `board login <host>`, each answering its exit code. */
+export type Setup = { attach: (url: string, io: Out, pair?: string) => Promise<number>; login: (host: string, io: Out) => Promise<number> };
 
 /** Where the form reads and writes: the terminal, unless a test scripts the answers. */
 type FormStreams = { input?: Readable; output?: Writable };
@@ -203,16 +203,23 @@ function missingLine(ready: Readiness): string {
   return ready.signedOut.length === 1 ? new SignedOut(host).message : `Not signed in to ${ready.signedOut.join(", ")}. Run: ${cmd("login")}`;
 }
 
-/** The URL in the form's answer: the URL, or the dialog's whole Run line (`board attach <url> && board agent`) pasted. */
-const answeredUrl = (value: string | undefined) =>
-  (value ?? "")
+/**
+ * The form's answer: the board's URL, alone or in the dialog's whole Run line pasted (`alto attach '<url>' --pair <code>
+ * && alto agent`, an older one's `board attach <url> && board agent`), out of its quotes, and that line's pairing code.
+ */
+function answered(value: string | undefined): { url: string; pair?: string } {
+  const line = (value ?? "")
     .trim()
-    .replace(/^board\s+attach\s+/, "")
-    .replace(/\s*&&\s*board\s+agent\b.*$/, "");
+    .replace(/^(?:alto|board)\s+attach\s+/, "")
+    .replace(/\s*&&\s*(?:alto|board)\s+agent\b.*$/, "");
+  const [, word = line, pair] = /^(.*\S)\s+--pair\s+(\S+)$/.exec(line) ?? [];
+  const quoted = /^(['"])(.*)\1$/.exec(word);
+  return { url: quoted ? quoted[2]!.replaceAll(`'\\''`, "'") : word, pair };
+}
 
 /** What the URL field says of an answer that can't be a board's URL; nothing for one that can (attach checks the rest). */
 function urlProblem(value: string | undefined): string | undefined {
-  const text = answeredUrl(value);
+  const text = answered(value).url;
   if (!text) return "Paste the URL from the dialog.";
   let url: URL;
   try {
@@ -337,9 +344,10 @@ async function prepare(ready: Readiness, setup: Setup, form: Form, name: string)
     return code;
   };
   if (ready.none) {
-    const url = await p.text({ message: URL_QUESTION, placeholder: "https://…", validate: urlProblem, input, output });
-    if (p.isCancel(url)) return stop(0);
-    const code = await setup.attach(answeredUrl(url), io);
+    const answer = await p.text({ message: URL_QUESTION, placeholder: "https://…", validate: urlProblem, input, output });
+    if (p.isCancel(answer)) return stop(0);
+    const { url, pair } = answered(answer);
+    const code = await setup.attach(url, io, pair);
     if (code) return stop(code);
   } else {
     for (const host of ready.signedOut) {
@@ -477,7 +485,7 @@ export async function runAgent(rest: string[], io: Out, options: AgentOptions): 
     // `board codex` and `board antigravity` take a `--` before arguments of the harness's that are flags (their own are
     // --headless, and Codex's --codex-home).
     if (own.print) {
-      io.out(shellLine(["board", agent, ...(own.pass.some((a) => a.startsWith("--")) ? ["--"] : []), ...own.pass]));
+      io.out(shellLine([...cmd(agent).split(" "), ...(own.pass.some((a) => a.startsWith("--")) ? ["--"] : []), ...own.pass]));
       return 0;
     }
     return (agent === "codex" ? (options.codex ?? startCodex) : (options.antigravity ?? startAntigravity))(own.pass, io, env);

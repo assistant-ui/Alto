@@ -21,7 +21,7 @@
  * Code is. `--headless`: agy's stream-json mode with no terminal, for a standing agent; it prints what the agent says
  * and runs until stopped. Each conversation it ran that didn't say its goodbye says it once agy exits.
  */
-import { cmd } from "./edition.ts";
+import { alto, cmd } from "./edition.ts";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
@@ -41,8 +41,11 @@ import { NOT_REGISTERED, aborted, ended, eventsInto, serial, stop as stopChild, 
 
 /** What each message the listener sends starts with (its lines are the stream's, one list of events each). */
 export const EVENTS_LEAD = `Board events (from ${LISTEN_COMMAND}). Act on each one (its "next" is the command to run):`;
-/** agy's settings for a headless run (`--settings`, this run only): the agent's `board` commands run without asking. */
-const HEADLESS_SETTINGS = { permissions: { allow: ["command(board)"] } };
+/**
+ * agy's settings for a headless run (`--settings`, this run only): the agent's `board` commands run without asking, in
+ * the Alto CLI as `alto board` too, as its lines name them. Not all of `alto`: it publishes apps and deletes files.
+ */
+const HEADLESS_SETTINGS = { permissions: { allow: ["command(board)", ...(alto() ? ["command(alto board)"] : [])] } };
 /** How often the listener looks whether the Antigravity process it runs under is still there. */
 const WATCH_MS = 2000;
 

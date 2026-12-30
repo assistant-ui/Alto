@@ -68,7 +68,7 @@ export const fill = (text: string, values: Record<string, string | number>) => t
  */
 export const GUIDE = `# Working on the board
 
-Read this whole. \`board --help\` lists every command.
+Read this whole. \`${cmd("--help")}\` lists every command.
 
 - Work only on a task: find it (\`${cmd("tasks")}\`) or file it (\`${cmd("add")} '<verb + outcome>' --project <name> --start\`). Plan steps; close each with a result a person can check. \`${cmd("finish")} KEY\` proposes its end: your owner confirms it, never you.
 - Talk on the task: \`${cmd("reply")} KEY '…'\`. Ask one question per step (\`--type user.ask\`, \`user.approve\`, or \`user.choose\` with \`--options\`: \`--recommended <n>\` marks the one you would take, never words in its label) and keep working.

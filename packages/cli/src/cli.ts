@@ -1112,7 +1112,7 @@ function severalRefused(open: readonly Session[]): never {
 /** The command again with the session named, for a several-open refusal's next (`<id>` where its id goes). */
 function againWithSession(command: string, args: Args): string {
   if (command === "place") return `${cmd("place")} ${args._[0] ?? "<message id>"} --session <id>`;
-  if (command !== "session") return `board ${command} … --session <id>`;
+  if (command !== "session") return cmd(`${command} … --session <id>`);
   const [sub = "show", ...rest] = args._;
   const tail = sub === "say" ? " '<reply>'" : sub === "rename" ? " '<title>'" : sub === "attach" || sub === "detach" ? ` ${rest.join(" ") || "<KEY>"}` : sub === "end" && flag(args, "digest") ? " --digest '…'" : "";
   return `${cmd("session")} ${sub} --session <id>${tail}`;
@@ -3066,12 +3066,12 @@ function restartAsUpdated(): Promise<number> {
 }
 
 /**
- * `board attach <url>` and `board login <host>` as `board agent` runs them before Claude Code starts (agent.ts): the
- * commands themselves, with their output and refusals. Attach's "Next:" is how to start an agent, which board agent is
- * doing, so it is left out.
+ * `board attach <url> [--pair <code>]` and `board login <host>` as `board agent` runs them before Claude Code starts
+ * (agent.ts): the commands themselves, with their output and refusals. Attach's "Next:" is how to start an agent, which
+ * board agent is doing, so it is left out.
  */
 export const agentSetup: Setup = {
-  attach: (url, io) => main(["attach", url], { ...io, out: (text) => void (text !== AFTER_ATTACH && io.out(text)) }),
+  attach: (url, io, pair) => main(["attach", url, ...(pair ? ["--pair", pair] : [])], { ...io, out: (text) => void (text !== AFTER_ATTACH && io.out(text)) }),
   login: (host, io) => main(["login", host], io),
 };
 
