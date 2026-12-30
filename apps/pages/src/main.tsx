@@ -1459,8 +1459,9 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     const picked = chosen!.whole ? (SOLIDS.includes(block.kind) ? (KINDS.find((k) => k.kind === block.kind)?.label ?? "") : CODES.includes(block.kind) ? block.text : plain(fromMarkdown(block.text))) : (selection?.toString() ?? "");
     setThread(undefined);
     setAbout({ block: block.id, quote: picked.replace(/\s+/g, " ").trim().slice(0, COMMENTS.quote), ...(!chosen!.whole && selection && { from: offsetIn(row, selection) }) });
+    // Blocks stay picked, and the page has the focus from the bar's button, which goes: the comment gives it back to the page.
+    if (chosen!.whole) root.current?.focus({ preventScroll: true });
     // The words are marked as the comment's now, in place of the selection and its bar.
-    if (chosen!.whole) editor?.choose([]);
     else selection?.collapseToEnd();
   };
   /** Opens a thread's card at its words. Under a sheet of threads (a narrow window) the sheet goes, so the card is seen. */
