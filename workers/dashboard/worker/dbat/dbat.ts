@@ -9,7 +9,10 @@
 //                                            parent, first) to this origin exactly, and the broker answers that window
 //                                            only, on the origin the browser named: { type: "dbat:token", token,
 //                                            expires_in } or { type: "dbat:error", error }
-//                                            Its own host's shell only names itself, and hears nothing back
+//                                            Its own host's shell only names itself, and hears nothing back. With
+//                                            shows: true it says which of its frames only show a file (its
+//                                            window.dbatCapOf, called with the window that asks): such a frame's
+//                                            token only reads
 //   POST /dbat/token                         the broker's own request: a token from the refresh cookie, which it replaces
 //   POST /dbat/refresh                       the same from the broker cookie, which needs storage access: starts a
 //                                            refresh cookie
@@ -172,7 +175,9 @@ async function requesterOf(body: unknown, host: URL, deps: DbatDeps): Promise<{ 
   const shell = webOrigin(b.shell);
   if (typeof b.did !== "string" || !parseDid(b.did) || !isChain(b.chain) || !shell) return "invalid_request";
   if (!(await provesOrigin(origin, { did: b.did, chain: b.chain }, deps.sandboxes))) return "wrong_origin";
-  return { requester: { did: b.did, chain: b.chain, origin, shell }, ownShell: shell === host.origin };
+  // The broker's word, from the shell's: the frame that asks only shows a file.
+  if (b.cap !== undefined && b.cap !== "viewer") return "invalid_request";
+  return { requester: { did: b.did, chain: b.chain, origin, shell, ...(b.cap ? { cap: b.cap } : {}) }, ownShell: shell === host.origin };
 }
 
 // ---- Routes
@@ -284,7 +289,7 @@ body.frame main{margin:0;padding:6px 8px;max-width:none}body.frame .row{margin:0
 const BROKER_SCRIPT = `${CLICK_ARMING_SCRIPT}
 const button = document.getElementById("go"), status = document.getElementById("status"), ui = document.getElementById("ui");
 const say = (t) => (status.textContent = t);
-let shell, shellError, shellAsk, shellWaiters = [], access = false, busy = Promise.resolve();
+let shell, shellError, shellAsk, shellWaiters = [], access = false, busy = Promise.resolve(), shows = false;
 const pending = new Map();
 // The asks that haven't gone out yet, by who asks: an ask is never answered from one that went out before it.
 const waiting = new Map();
@@ -347,12 +352,24 @@ async function serve(source, origin, requester) {
   }
   post(source, { type: "dbat:error", error: r.error }, origin);
 }
+// Whether the frame that asks only shows a file ("viewer"; null: it is an app's own): its token then only reads. A
+// shell that names itself with shows: true says so of each of its frames (window.dbatCapOf), and this page asks it
+// directly, so the answer is about the very window that asked: only a shell on this origin can be asked that way. A
+// shell that doesn't say has frames of one kind, as ever. An answer that is neither, or none: no token.
+function capOf(source) {
+  if (!shows) return null;
+  try {
+    const cap = parent.dbatCapOf(source);
+    return cap === "viewer" || cap === null ? cap : undefined;
+  } catch {}
+}
 addEventListener("message", async (e) => {
   const d = e.data;
   if (!d || typeof d !== "object" || d.type !== "dbat:token" || !e.source || parent === window) return;
   // The browser names the sender's origin: that, never words in the message, is whom the answer goes to.
   const origin = e.origin;
   if (e.source === parent && typeof d.client_id === "string") {
+    shows = d.shows === true;
     // This host's own shell needs no yes, and each app's token checks the sign-in itself: no request of its own.
     if (origin === location.origin) return (shell = origin), shellWaiters.splice(0).forEach((f) => f(shell));
     shellAsk = { client_id: d.client_id, origin };
@@ -367,7 +384,9 @@ addEventListener("message", async (e) => {
   let s = await shellKnown();
   if (!s && shellError && shellAsk) s = (await askForShell(), shell);
   if (!s) return post(e.source, { type: "dbat:error", error: shellError || "temporarily_unavailable" }, origin);
-  serve(e.source, origin, { did: d.did, chain: d.chain, origin, shell: s });
+  const cap = capOf(e.source);
+  if (cap === undefined) return post(e.source, { type: "dbat:error", error: "temporarily_unavailable" }, origin);
+  serve(e.source, origin, { did: d.did, chain: d.chain, origin, shell: s, ...(cap ? { cap } : {}) });
 });
 // Clickjacking (click-arming.ts): the button counts a click only once the row has been in full view, uncovered, a while.
 const armed = armClicks(button, ui, () => true);

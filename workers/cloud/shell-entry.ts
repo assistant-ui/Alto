@@ -250,7 +250,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       log("dbat-error", { error: e instanceof Error ? e.message.slice(0, 200) : String(e) });
       r = { ok: false, error: "no_refresh" };
     }
-    if (r.ok) log("dbat-token", { via: input.via, kind: "client_id" in input.requester ? "shell" : "app" });
+    if (r.ok) log("dbat-token", { via: input.via, kind: "client_id" in input.requester ? "shell" : "app", ...("cap" in input.requester && input.requester.cap ? { cap: input.requester.cap } : {}) });
     else log("dbat-refused", { via: input.via, error: r.error });
     return r;
   }
@@ -270,8 +270,9 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     const app = await storageDid(this.ctx.exports, requester.did);
     if (!(await this.ctx.exports.Guest.getByName(known.guest).has(app))) return no;
     const sub = ((await appStore(this.ctx.exports, app).peopleOf([known.guest])) as Record<string, AppPerson>)[known.guest]!.id;
-    const token = await mintDbatToken((await this.#dbatKey()).signing, { iss: issuer, aud: requester.did, sub, origin: requester.origin, scope: "app", own: true });
-    log("dbat-token", { via: "guest", kind: "app" });
+    const { cap } = requester;
+    const token = await mintDbatToken((await this.#dbatKey()).signing, { iss: issuer, aud: requester.did, sub, origin: requester.origin, scope: "app", own: true, ...(cap ? { cap } : {}) });
+    log("dbat-token", { via: "guest", kind: "app", ...(cap ? { cap } : {}) });
     return { ok: true, token, expires_in: DBAT_TOKEN_S, ...(known.old ? { set: await guestCookie(signing, known.guest) } : {}) };
   }
 

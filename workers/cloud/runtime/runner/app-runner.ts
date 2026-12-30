@@ -35,7 +35,7 @@ import { type cappedStream, leaving, readRequestCapped } from "../../platform/bo
 import { MAX_AI_REQUEST } from "../../../../packages/protocol/src/ai-call";
 import { OWNER_FULL, amount, fileKey, type StorageUse } from "../../files/storage/person-storage";
 import { BLOB_LIMITS, Blobs, deleteAllUnder, r2Objects, type BlobInfo } from "../../files/storage/blobs";
-import { mintCall } from "../../apps/publishing/mint";
+import { mintCall, mintReads } from "../../apps/publishing/mint";
 import { MintError } from "../../apps/publishing/mint-core";
 import { CUSTOM_REFUSALS, MAX_CUSTOM_PER_FILE, textAnswer, type ConnectionInfo, type ConnectionResult, type RefusalCode } from "../../integrations/connections/connections";
 import { providerOf } from "../../integrations/connections/providers";
@@ -63,6 +63,7 @@ import { LIMITS, shellOrigins, type Env } from "../../platform/config";
 import { getPublic, readFeeds, trustedFeeds } from "../../apps/store/bundles";
 import {
   CALLER_TICKET_MS,
+  SHOWN_ONLY,
   agentRefused,
   bodyBytes,
   bodyStream,
@@ -71,6 +72,7 @@ import {
   isAgentCall,
   isMcpPath,
   jsonBody,
+  readsOnly,
   signedOut,
   storageFull,
   withRole,
@@ -754,7 +756,7 @@ export class AppRunner extends DurableObject<Env> {
     if (!isMember) {
       // Not on it, and it is in their lists all the same (a leave from before the runner kept what the index hadn't
       // heard, #index): it leaves them.
-      if (target.call === "_members" && request.method === "DELETE") {
+      if (target.call === "_members" && request.method === "DELETE" && !call.shown) {
         const body = (await jsonBody(request)) as { user?: unknown } | null | undefined;
         if ((call.shell ? body?.user : await this.#userOf(body?.user)) === user) {
           await this.#index(meta, { user });
@@ -4585,6 +4587,7 @@ export class AppRunner extends DurableObject<Env> {
       exp: now + CALLER_TICKET_MS,
       ...(call.from ? { from: call.from } : {}),
       ...(isAgentCall(call) ? { agent: true as const } : {}),
+      ...(call.shown ? { shown: true as const } : {}),
       calls: 0,
       running: 0,
       waiting: [],
@@ -4771,6 +4774,8 @@ export class AppRunner extends DurableObject<Env> {
       return { list: [...mine, ...theirs.flat().filter((c) => Object.hasOwn(bound, c.id))] };
     }
     if (op !== "fetch") return refused("bad-request");
+    // A page that only shows the file: a connection is read for it, and nothing is sent through one.
+    if (held.shown && !readsOnly((i.request as { method?: unknown } | null)?.method)) return refused("scope", SHOWN_ONLY);
     const owner = provider ? held.user : typeof i.id === "string" && Object.hasOwn(bound, i.id) ? bound[i.id] : undefined;
     if (!owner) return refused("not-found");
     const by = { id: held.user, ...(name ? { name } : {}) };
@@ -4798,6 +4803,8 @@ export class AppRunner extends DurableObject<Env> {
     // Mint acts on the person's whole store: an agent's grant on this file, or a session's relay, reaches none of it.
     if (held.agent) return { refused: { code: "agent-grant", message: "Mint acts only for the person themselves, never for an agent on their file." } };
     const p = (payload ?? {}) as { op?: unknown; input?: unknown };
+    // A page that only shows the file reads the store, and changes nothing in it.
+    if (held.shown && !mintReads(p.op)) return { refused: { code: "read-only", message: SHOWN_ONLY } };
     try {
       return { ok: await mintCall(this.ctx.exports, held.user, p.op, p.input) };
     } catch (e) {

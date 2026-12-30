@@ -796,8 +796,8 @@ export interface DbatSql {
   exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[] };
 }
 export type MintError = "no_refresh" | "login_required" | "consent_required" | "wrong_origin" | "invalid_request";
-/** Who asks the broker: an app (its DID, proved by its chain on `origin`) or a shell (its CIMD URL, on `origin`). */
-export type Requester = { did: string; chain: string; origin: string; shell: string } | { client_id: string; origin: string };
+/** Who asks the broker: an app (its DID, proved by its chain on `origin`) or a shell (its CIMD URL, on `origin`). Kit 76: `cap`: the app's frame only shows a file, as its shell told the broker; its token says so (DbatClaims.cap). */
+export type Requester = { did: string; chain: string; origin: string; shell: string; cap?: "viewer" } | { client_id: string; origin: string };
 export type MintResult = { ok: true; token: string; expires_in: number; refresh: string } | { ok: false; error: MintError };
 /** One person's broker cookies, refresh families and approved shells over `sql` (with DBAT_TABLES). Override `approved` for shells the person let in another way. */
 export declare class DbatRecord {
@@ -846,6 +846,8 @@ export interface DbatClaims {
   /** `sub` is the person's id in this app alone, never the account's. */
   own?: true;
   origin: string;
+  /** Kit 76: it went to a page that only shows a file: its calls run as a viewer's at most, and only read. Unlike x-alto-role-cap, the page can't leave it out. */
+  cap?: "viewer";
   scope: "app";
   iat: number;
   exp: number;

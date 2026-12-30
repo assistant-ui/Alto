@@ -50,6 +50,7 @@ import { addShellPart, askToLeave } from "../dbat/dbcr";
 import { hostSignIn } from "./sign-in-start";
 import { takeOpenStart } from "../../shell/tabs/opening";
 import { trackFrame } from "./erase";
+import { frameShows } from "../dbat/shown";
 import { openShare } from "../../files/sharing/open-share";
 import { ownFile, told, cloudRequest } from "./messages/sdk-handler";
 import { framePorts } from "./messages/ports";
@@ -959,6 +960,7 @@ export function launch(
   const unmark = markRunning(app.id);
   const offKeyboard = untouched ? leavesKeyboard(iframe) : undefined;
   const untrack = trackFrame(app.id, iframe);
+  const unshown = frameShows(iframe, picture || embed?.role === "viewer");
   const quiet = () => {
     ports.stopCalls();
     frame.dispose();
@@ -972,6 +974,7 @@ export function launch(
     offSignIn();
     unseen(new CloudError("closed", "The app closed before it showed."));
     untrack();
+    unshown();
     abort.abort();
     stopMove?.();
     opening.dispose();

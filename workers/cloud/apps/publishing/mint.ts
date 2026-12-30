@@ -130,6 +130,9 @@ async function makePublic(exports: CloudExports, user: string, name: string, app
   if (name !== under) await names.confirm(user, name);
 }
 
+/** Whether a call (mintCall's `op`) only reads the person's store: what it is, its apps, one app's deploys. */
+export const mintReads = (op: unknown): boolean => op === "store" || op === "apps" || op === "app";
+
 /**
  * One call for `user` on their store (create-store makes it, under the name given). What the CLI and the Mint app's
  * host call share. An app in a store they have from before is reached there.

@@ -15,7 +15,7 @@
 // The values' secrets are kept only as hashes. One DbatStore per person (by sub).
 //
 // A token: header { alg: "EdDSA", typ: DBAT_TOKEN_TYPE, kid }, payload { iss: the host's origin, aud: the app's DID or
-// the shell's client_id, sub, origin: the window it went to, scope, iat, exp (iat + TOKEN_S) }, signed with the DBAT
+// the shell's client_id, sub, origin: the window it went to, scope, cap (a page that only shows a file), iat, exp (iat + TOKEN_S) }, signed with the DBAT
 // key (KeyStore "dbat", published at the host's /.well-known/jwks.json), never the platform key, so no other token of
 // Alto's verifies against it.
 //
@@ -35,9 +35,13 @@ export const BROKER_RENEW_MS = 7 * 24 * 3600_000;
 /** A refresh cookie's lifetime from its last use. */
 export const REFRESH_MS = 24 * 3600_000;
 
-/** Who asks the broker: an app (its DID, proved by its chain on `origin`) or a shell (its CIMD URL, on `origin`). */
+/**
+ * Who asks the broker: an app (its DID, proved by its chain on `origin`) or a shell (its CIMD URL, on `origin`).
+ * `cap`: the app's frame only shows a file there (a picture of it, or a file another app shows), as its shell told the
+ * broker: its token says so, and every host runs its calls as a viewer's at most, that only read.
+ */
 export type Requester =
-  | { did: string; chain: string; origin: string; shell: string }
+  | { did: string; chain: string; origin: string; shell: string; cap?: "viewer" }
   | { client_id: string; origin: string };
 
 export type MintError = "no_refresh" | "login_required" | "consent_required" | "wrong_origin" | "invalid_request";
@@ -99,10 +103,11 @@ export function parseRefreshCookie(v: string | undefined): RefreshCookie | undef
 /** A DBAT token for `aud`, to the window on `origin`. */
 export async function mintDbatToken(
   key: SigningKey,
-  c: { iss: string; aud: string; sub: string; origin: string; scope: string; own?: true },
+  c: { iss: string; aud: string; sub: string; origin: string; scope: string; own?: true; cap?: "viewer" },
   now = Date.now(),
 ): Promise<string> {
-  const { token } = await signPlatformJwt(key, DBAT_TOKEN_TYPE, { iss: c.iss, aud: c.aud, sub: c.sub, origin: c.origin, scope: c.scope, ...(c.own ? { own: true } : {}) }, DBAT_TOKEN_S, now);
+  const claims = { iss: c.iss, aud: c.aud, sub: c.sub, origin: c.origin, scope: c.scope, ...(c.own ? { own: true } : {}), ...(c.cap ? { cap: c.cap } : {}) };
+  const { token } = await signPlatformJwt(key, DBAT_TOKEN_TYPE, claims, DBAT_TOKEN_S, now);
   return token;
 }
 
@@ -116,6 +121,8 @@ export interface DbatClaims {
   own?: true;
   /** The origin the broker handed it to: the app's. */
   origin: string;
+  /** It went to a page that only shows a file (Requester.cap): its calls run as a viewer's at most, and only read. */
+  cap?: "viewer";
   scope: "app";
   iat: number;
   exp: number;
@@ -131,6 +138,8 @@ export async function verifyDbatToken(token: string, keys: VerifyingKey[], issue
   if (typeof c.iss !== "string" || !issuers.includes(c.iss)) throw new TokenError("wrong issuer");
   if (c.scope !== "app" || typeof c.aud !== "string" || !parseDid(c.aud)) throw new TokenError("not an app's token");
   if (typeof c.sub !== "string" || !c.sub || typeof c.origin !== "string" || !c.origin) throw new TokenError("missing claims");
+  // A cap this host doesn't know is no full token.
+  if (c.cap !== undefined && c.cap !== "viewer") throw new TokenError("unknown cap");
   return c as unknown as DbatClaims;
 }
 
@@ -349,6 +358,7 @@ export async function mintFor(
     sub = c.sub;
   }
   const own = "client_id" in r ? undefined : await subFor?.(sub, r.did);
-  const token = await mintDbatToken(key, { iss: input.issuer, aud, sub: own ?? sub, origin: r.origin, scope: "client_id" in r ? "shell" : "app", ...(own !== undefined ? { own: true as const } : {}) }, now);
+  const cap = "client_id" in r ? undefined : r.cap;
+  const token = await mintDbatToken(key, { iss: input.issuer, aud, sub: own ?? sub, origin: r.origin, scope: "client_id" in r ? "shell" : "app", ...(own !== undefined ? { own: true as const } : {}), ...(cap ? { cap } : {}) }, now);
   return { ok: true, token, expires_in: DBAT_TOKEN_S, refresh: ["r1", subOut(sub), family, next].join(".") };
 }

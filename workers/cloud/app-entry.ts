@@ -95,13 +95,13 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     // An app's own DBAT token (workers/cloud/identity/auth/dbat.ts), from the app's origin: its call never passed through the shell.
     // Else the app token the shell adds to what an app sends through it, from the shell's origin (or a CLI's).
     const direct = peekTokenType(token) === DBAT_TOKEN_TYPE;
-    let claims: { sub: string; aud: string; exp?: number; lbl: string; name?: string; img?: string; via?: "cli"; cnf?: { jkt: string } };
+    let claims: { sub: string; aud: string; exp?: number; lbl: string; name?: string; img?: string; via?: "cli"; cnf?: { jkt: string }; cap?: "viewer" };
     if (direct) {
       try {
         // Each is a trip to an object of its own, which may be far away: at once.
         const [key] = await Promise.all([dbatVerifyingKey(this.ctx.exports), movesRead(this.ctx.exports)]);
         const c = await verifyDbatToken(token, [key], shellOrigins(this.env));
-        claims = { sub: c.sub, aud: c.aud, exp: c.exp, lbl: await labelForId(c.aud) };
+        claims = { sub: c.sub, aud: c.aud, exp: c.exp, lbl: await labelForId(c.aud), ...(c.cap ? { cap: c.cap } : {}) };
         if (c.own) {
           // It names the person by their id in the app: whose that is, only the app's store says.
           const key = `${c.aud} ${c.sub}`;
@@ -152,6 +152,10 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     if (direct && shellOnlyCall(url.pathname.slice(API_PREFIX.length - 1), request.method)) {
       return fail("shell-only", "Only Alto itself makes this call. An app can't delete, restore, fork, join or share a file, or change its web access, storage, agents or network.", 403);
     }
+    // A file that is only shown (a picture of it, or one another app shows) runs as a viewer at most, and only reads. A
+    // page's own token says so itself (DbatClaims.cap), as the broker heard it from the shell, so the page can't leave it
+    // out; the request's own word (ROLE_CAP_HEADER) only lowers, so any caller may send it.
+    const cap = claims.cap ?? roleCapOf(request);
     // Someone without an account (guest.ts): their own drafts of two apps, which their runners check are theirs.
     const guest = isGuest(claims.sub);
     if (guest) {
@@ -200,7 +204,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       if (request.method !== "GET") return fail("method", "GET.", 405);
       const liveWorkers = await appStore(this.ctx.exports, app).liveWorkersOf(claims.sub);
       // So the user's other devices list them without the app (ShellEntry GET /actors).
-      if (liveWorkers.length) await this.ctx.exports.Inbox.getByName(claims.sub).noteApp(app);
+      if (liveWorkers.length && !cap) await this.ctx.exports.Inbox.getByName(claims.sub).noteApp(app);
       // Whose a shared one is, who is in it and whether a link to it works stay the shell's (its GET /actors and /actors/people).
       return json({ actors: liveWorkers.map(({ id, name, role, home, size, openWeb, storage, shared, updated }) => ({ id, name, role, home, size, openWeb, storage, shared, updated })) });
     }
@@ -214,8 +218,6 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     const version = clientVersion(request.headers.get("x-alto-client-version") ?? url.searchParams.get("alto_v") ?? "");
     const build = clientBuild(request.headers.get("x-alto-client-build") ?? url.searchParams.get("alto_b") ?? "");
     const hash = request.headers.get("x-alto-client-hash") ?? url.searchParams.get("alto_h") ?? "";
-    // A file another app shows (alto.embedFile) runs as a viewer at most: the cap only lowers, so any caller may send it.
-    const cap = roleCapOf(request);
     const device = request.headers.get(DEVICE_HEADER) ?? "";
     // The platform's, as the x-alto-client-* headers are (forwardedHeaders): app code never sees them in its URL.
     url.search = withoutParams(url.search, CLIENT_PARAMS);
@@ -292,7 +294,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       ...(!direct && claims.via !== "cli" && request.headers.get(SHELL_CALL_HEADER) === "1" ? { shell: true as const } : {}),
       ...(direct ? { direct: { exp: claims.exp! } } : { exp: claims.exp }),
       ...(!direct && DEVICE.test(device) ? { device } : {}),
-      ...(cap ? { cap } : {}),
+      ...(cap ? { cap, shown: true as const } : {}),
     };
     // Nothing the frame sent about identity reaches the app.
     const headers = forwardedHeaders(request);
@@ -411,7 +413,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
    * secrets as env, the verified user's id in the app (people.ts) as x-alto-user, and the network its
    * manifest lists plus Alto's AI gateway (Gateway, props.user). A call its person's shell didn't send (`fromShell`)
    * runs only a build whose network adds no host to what they allowed (server-network.ts). A call that says it
-   * is from a file that is only shown (`cap`, the page's own word: ROLE_CAP_HEADER) only reads: GET and HEAD, and no AI.
+   * is from a file that is only shown (`cap`: its token's, or the page's own word, ROLE_CAP_HEADER) only reads: GET and HEAD, and no AI.
    */
   async #server(request: Request, url: URL, claims: { aud: string; lbl: string; sub: string }, hash: string, path: string, fromShell: boolean, cap: "viewer" | undefined): Promise<Response> {
     // An app's server knows no roles, so what it does for a viewer can't be left to it: such a call only reads.

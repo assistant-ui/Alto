@@ -48,6 +48,7 @@ On Alto Cloud a method that throws can send its error message to the page as `40
 | A member’s request or method call | `user` is their ID in this app. `role` is `"owner"`, `"editor"` or `"viewer"`. `roles` is the role list. |
 | A CLI or agent | Check the member role as usual. You may see `via: "cli"` or `via: "mcp"`. A relayed agent session can have `session.id`. A client’s own display name proves nothing about the person. |
 | A WebSocket message | The role of the person who opened it. Accept the socket in `fetch`. The host closes affected sockets with code `4403` on a role change or loss of access, and with `4401` once the token a socket was opened with has run out, about every 10 minutes for a page. Connect again when a socket closes. |
+| A page that only shows the file (a card in Library, a preview, `alto.embedFile`) | `"viewer"`, whatever the person’s role in the file. A connection or another file can only be read from such a request (`GET`, `HEAD`): anything else is refused. Don’t list the person as present or mark anything as read or opened from it. |
 | Another file | `via: "file"` and `from.file` identify the calling file. Check the role in the destination. |
 | A signed URL or an anonymous Git request | `signed: true` or `web: true` with empty `roles`. No member identity. Restrict the routes you serve. |
 | A scheduled job | The file owner’s role and `scheduled` with the job ID. No interactive request. |

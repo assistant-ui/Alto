@@ -6,7 +6,7 @@ import { readTextStart } from "../../platform/bodies";
 import { LIMITS } from "../../platform/config";
 import { log } from "../../platform/log";
 import type { InstanceTarget } from "../../routing";
-import { FILE_CALLS, FILE_CALLS_AT_ONCE, FILE_CALL_MS, withoutPlatformHeaders, type Call, type CallerTicket } from "../requests";
+import { FILE_CALLS, FILE_CALLS_AT_ONCE, FILE_CALL_MS, SHOWN_ONLY, readsOnly, withoutPlatformHeaders, type Call, type CallerTicket } from "../requests";
 import type { Meta } from "./app-runner";
 import { toRunner } from "./runner-reset";
 
@@ -44,6 +44,8 @@ export async function fetchFile(caller: Dependencies, ticket: unknown, file: unk
     );
   }
   if (held.agent) return refused("agent-grant", "An agent's call to one file reaches no other file.");
+  // A page that only shows the file: another file is read for it, and hears that it is.
+  if (held.shown && !readsOnly((init as { method?: unknown } | null)?.method)) return refused("read-only", SHOWN_ONLY);
   const ref = typeof file === "string" ? parseLiveWorkerId(file) : undefined;
   if (!ref || ref.host !== "cloud") return refused("bad-request", 'files.fetch(fileId, path, init): fileId is a file of this app in the Alto cloud ("cloud-<Class>-<key>").');
   const base = "https://alto-cloud.internal";
@@ -69,6 +71,7 @@ export async function fetchFile(caller: Dependencies, ticket: unknown, file: unk
     target,
     client: {},
     cap: held.role,
+    ...(held.shown ? { shown: true as const } : {}),
     from: { file: caller.id(meta), chain: held.from ? [...held.from.chain, held.from.file] : [], depth: (held.from?.depth ?? 0) + 1 },
   };
   headers.set("x-alto-call", JSON.stringify(call));
