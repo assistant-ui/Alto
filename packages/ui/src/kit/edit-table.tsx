@@ -70,6 +70,8 @@ export function EditTable({ label, rows, focus, onChange }: { label: string; row
     if (onChange?.(made) !== false) next.current = to;
   };
   const type = (r: number, c: number, field: HTMLTextAreaElement) => {
+    // Taken already. In Firefox the input event for the last of a composition comes only after its end.
+    if (field.value === shown.current.words) return;
     // While a word is composed the cell may show less than it has by now.
     const words = lay(shown.current.words, field.value, rows[r]![c]!, true).text;
     if (composed) setComposed({ r, c, words: field.value });
@@ -169,7 +171,7 @@ export function EditTable({ label, rows, focus, onChange }: { label: string; row
                       {onChange && !c && grip("row", r)}
                       {/* The field is as high as its words: they are written again under it, unseen, and it takes the room they do. */}
                       <div className="cells-text" data-words={`${words}\u200b`}>
-                        <textarea rows={1} data-cell={`${r}:${c}`} aria-label={`Row ${r + 1}, column ${c + 1}`} value={composed?.r === r && composed.c === c ? composed.words : words} readOnly={!onChange} spellCheck onFocus={(e) => (look(e.currentTarget), setAt((held.current = { r, c })))} onSelect={(e) => look(e.currentTarget)} onCompositionStart={(e) => setComposed({ r, c, words: e.currentTarget.value })} onCompositionEnd={() => setComposed(undefined)} onBlur={() => (setComposed(undefined), (held.current = undefined))} onChange={(e) => type(r, c, e.currentTarget)} onKeyDown={(e) => onKeyDown(e, r, c)} />
+                        <textarea rows={1} data-cell={`${r}:${c}`} aria-label={`Row ${r + 1}, column ${c + 1}`} value={composed?.r === r && composed.c === c ? composed.words : words} readOnly={!onChange} spellCheck onFocus={(e) => (look(e.currentTarget), setAt((held.current = { r, c })))} onSelect={(e) => look(e.currentTarget)} onCompositionStart={(e) => setComposed({ r, c, words: e.currentTarget.value })} onCompositionEnd={(e) => (type(r, c, e.currentTarget), setComposed(undefined))} onBlur={() => (setComposed(undefined), (held.current = undefined))} onChange={(e) => type(r, c, e.currentTarget)} onKeyDown={(e) => onKeyDown(e, r, c)} />
                       </div>
                     </Cell>
                   );

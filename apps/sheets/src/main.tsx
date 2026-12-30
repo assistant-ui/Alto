@@ -43,6 +43,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { StatewireSendError, useStatewire, type Statewire } from "statewire";
 import { openAppFile } from "../../shared/open-file";
@@ -511,8 +512,10 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       if (composition.current) return setComposed(text);
       setComposed(undefined);
       addText(text);
-    } else if (!e) openEdit(text, true);
-    else if (e.from === "cell") setEditing({ ...e, text, pointing: undefined });
+    } else if (!e) {
+      // Firefox tells of a composition that was cancelled once more, after it closed the edit.
+      if (text) openEdit(text, true);
+    } else if (e.from === "cell") setEditing({ ...e, text, pointing: undefined });
   }
 
   /** Text that came whole: into the open edit, or into a new one in the active cell. */
@@ -523,15 +526,16 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     else startEdit(text, true);
   }
 
-  function onCompositionEnd() {
+  /** `text`: what the field has now. In Firefox the input event for the last of it comes only after this. */
+  function onCompositionEnd(text: string) {
     const opened = composition.current?.opened;
     composition.current = undefined;
-    const text = composedRef.current;
-    if (text !== undefined) {
-      setComposed(undefined);
+    if (composedRef.current !== undefined) {
+      // The field is emptied at once, or that event would add the text again.
+      flushSync(() => setComposed(undefined));
       addText(text);
     } // Cancelled: the edit it opened goes too, or leaving the cell would empty it.
-    else if (opened && editingRef.current?.from === "cell" && !editingRef.current.text) setEditing(undefined);
+    else if (opened && editingRef.current?.from === "cell" && !text) setEditing(undefined);
   }
 
   /** Ends a composition before a click moves the selection, as leaving a text box does: its text stays in its cell. */
@@ -1337,7 +1341,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
             ref={editorInput}
             onChange={(e) => onFieldText(e.target.value)}
             onCompositionStart={() => (composition.current = { opened: !editingRef.current })}
-            onCompositionEnd={onCompositionEnd}
+            onCompositionEnd={(e) => onCompositionEnd(e.currentTarget.value)}
             onBlur={() => editingRef.current?.from === "cell" && commit()}
           />
         </div>
