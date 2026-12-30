@@ -221,7 +221,7 @@ It blocks the page’s fetches, images, scripts and other loads from other serve
 
 ## Keep the app from other servers
 
-With `unstable_network: "none"` (experimental), the app reaches only its own files and what your site offers it.
+With `unstable_network: "none"` (experimental, from `@alto-os/shell` 0.0.13), the app reaches only its own files and what your site offers it. If its publisher withdraws the key that signed it, version 0.0.14 and later also refuse it in an embed that is already open. With 0.0.13, reload the page.
 
 ```js
 embedApp(frame, {

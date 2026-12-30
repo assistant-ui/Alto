@@ -46,6 +46,7 @@ For a signed URL, use `bundle.build` as `BundleUrl.hash`. The loader’s `bundle
 - `parent` defaults to the current page’s origin. Scheme, host and port matter.
 - `sandbox` is an origin template. `DEFAULT_SANDBOX` is `https://{key}.apps.auiusercontent.com`. A page already running in an Alto sandbox uses its own sandbox service by default.
 - A signed copy can also use `salt`. Pass the same value when embedding, staging and calculating origins. Other apps ignore it.
+- An embed with `unstable_network` runs at another origin, which `copyOrigin` doesn’t return. Use `app.origin` from `onVerified`.
 
 `await keepSalt(fresh?, options?)` retrieves the value kept by the sandbox for this page’s origin or creates one. Usually call it with no arguments. Keep the result on your site and call it again if that value goes missing. A browser can also clear the sandbox’s storage.
 
@@ -53,7 +54,7 @@ For a signed URL, use `bundle.build` as `BundleUrl.hash`. The loader’s `bundle
 
 ## stageApp
 
-Use `await stageApp(src, options?)` from `@alto-os/shell` for a [signed update](#/distribute). It accepts the same sources as `loadBundle`. `StageOptions` has `sandbox`, `salt`, `trustStore` and `apply`. Match the running embed’s settings.
+Use `await stageApp(src, options?)` from `@alto-os/shell` for a [signed update](#/distribute). It accepts the same sources as `loadBundle`. `StageOptions` has `sandbox`, `salt`, `trustStore` and `apply`. Match the running embed’s settings. It doesn’t update an embed with `unstable_network`, which reads a new release from `src` the next time it opens.
 
 1. Check `bundle.signed` and `bundle.id` from [`loadBundle`](#loadbundle) against the app you expect. `stageApp` takes its identity from the candidate and has no `did` option. Call with `apply` omitted to check the candidate.
 2. When ready, pass `apply: true` to store the accepted update for the next open. Use the same bytes for both calls if the URL can change.
@@ -65,7 +66,7 @@ The update must pass install checks and have a higher build than the one the cop
 
 By default the site stores its records in localStorage, with an in-memory fallback. To supply a `TrustStore`, implement `get(copy)` and `set(copy, record)`. Both may be asynchronous. `copy` is the copy’s origin. Return the string unchanged, or `null` or `undefined` when missing. Keep these records on your site’s side. Losing one makes the next open check the identity again.
 
-A `Trust` record can include `identity` and `highest`, the release used for update checks. `VerifiedIdentity` identifies the app, its method, the signers, permitted keys and verification time. Let the package handle records for normal embeds.
+A `Trust` record can include `identity` and `highest`, the release used for update checks. `VerifiedIdentity` identifies the app, its method, the signers, permitted keys and verification time. Let the package handle records for normal embeds. With `unstable_network`, version 0.0.14 and later refuse an app whose publisher withdrew its key in an embed that is already open. With 0.0.13, reload the page.
 
 A custom shell can call `await checkKeys(trust)`. The `KeysCheck` result is one of the following.
 

@@ -470,7 +470,7 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
   let claim: Promise<{ label: string; free: () => void }> | undefined;
   const unclaim = () => void claim?.then(({ free }) => free(), () => {});
   const sealedAs = (label: string) => (claim ??= claimSealed(label)).then((c) => c.label);
-  /** The app's DID document, read here for its sealed boot page. */
+  /** The app's DID document, for the boot page a sealed embed has open: read anew for each (openInBoot). */
   let publisher: Awaited<ReturnType<typeof publisherOf>>;
   const published = () => (publisher ? { publisher } : {});
   let cacheKey: string | undefined;
@@ -570,7 +570,7 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
       if (bootOpen && tries < bootTries && bootUrl) {
         tries++;
         unload();
-        frame.openBoot(bootUrl, { allow: (loadedAllow = allowFor(bundle?.permissions ?? bootPermissions)) });
+        openBoot(bootUrl, bundle?.permissions ?? bootPermissions);
         return armSilent(origin);
       }
       fail(new EmbedError("no-sandbox", `The sandbox at ${origin} did not answer${tries > 1 ? ` (${tries} tries)` : ""}. Check that it is reachable and lets ${location.origin} frame it.`));
@@ -578,8 +578,12 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
   };
   /** The allow the frame's last load took: a browser reads it at navigation, so it holds until the next load. */
   let loadedAllow = "";
+  /** Counts boot pages: what was read for one is never sent to the next. */
+  let bootPages = 0;
   const openBoot = (url: string, permissions?: FramePermission[]) => {
     bootOpen = true;
+    bootPages++;
+    publisher = undefined;
     frame.openBoot(url, { allow: (loadedAllow = allowFor(permissions)) });
   };
   const openDirect = (url: string, permissions?: FramePermission[]) => {
@@ -645,7 +649,18 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
     else frame.post({ type: "alto:load-url", bundle: bytes, url: bundle.id, ...landing() }, [bytes]);
   };
 
-  const openInBoot = () => void trustReady().then(openInBootNow);
+  const openInBoot = async () => {
+    const page = bootPages;
+    await trustReady();
+    if (sealed && bundle?.signed) {
+      // The publisher's list as it is now: it may have dropped a key since the app opened. One that can't be read goes as
+      // that, and the sandbox then goes by the record it is sent, as it does where it reads the document itself.
+      const read = await publisherOf(bundle.id).catch(() => undefined);
+      if (destroyed || page !== bootPages) return;
+      publisher = read;
+    }
+    openInBootNow();
+  };
   const openInBootNow = () => {
     if (!bundle) return;
     if ("remote" in bundle) {
@@ -668,7 +683,7 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
     ...(sealed && { flags: SEALED_FLAGS, refuseOpen: () => ({ error: "unavailable", message: "This site keeps this app to itself, so it can't open links." }) }),
     onBootReady: () => {
       stopSilent?.();
-      if (bundle) openInBoot();
+      if (bundle) void openInBoot();
       else if (earlyState) {
         earlyState.ready = true;
         // Start the publisher DID lookup while openBundle finishes streaming (the worker registers on alto:open/load).
@@ -722,7 +737,7 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
             if (online && navigator.onLine !== false) markUnread(new URL(from.url).origin, true);
             bundle = whole;
             // alto:open first: the copy the sandbox verified and stored on an earlier visit opens as it is.
-            openInBoot();
+            void openInBoot();
           })
           .catch((e) => {
             if (!abort.signal.aborted) fail(e);
@@ -850,7 +865,6 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
       if (pinned?.hash && "build" in candidate && candidate.build !== pinned.hash) throw new EmbedError("wrong-build", `This bundle is another build than ${pinned.hash.slice(0, 12)}….`);
       // Only a signed app takes the salt (takesSalt, which copyOf applies).
       const salt = checkedSalt;
-      if (sealed && candidate.signed) publisher = await publisherOf(candidate.id);
       const { origin, boot, key } = await copyOf(candidate.id, options.sandbox, salt, sealed ? sealedAs : undefined);
       // Claimed as this embed went.
       if (destroyed) unclaim();
@@ -874,7 +888,7 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
       if (reusedEarly) {
         if (early.ready) {
           stopSilent?.();
-          openInBoot();
+          void openInBoot();
         }
       } else {
         openBoot(boot, bundle.permissions);
