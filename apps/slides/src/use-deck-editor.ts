@@ -1,6 +1,6 @@
 // Live deck editing state: rebase over remote edits, SentSaves tracking, caret preservation, and conflict/agent restore.
 import { errorText } from "alto-ui/error-text";
-import { heardBehind, lay, typedBehind, type Behind } from "alto-ui/lay";
+import { changedLines, heardBehind, lay, typedBehind, type Behind } from "alto-ui/lay";
 import { onPageAway } from "alto-ui/on-page-away";
 import { kept } from "alto-ui/rebase";
 import { SentSaves } from "alto-ui/saves";
@@ -90,13 +90,15 @@ export function useDeckEditor({
   const composing = useRef(false);
   /** What the text box waits with for that composition to end, once a change came. */
   const behind = useRef<Behind>(undefined);
+  /** What the last step of a composition left at the end of the deck, where its line had no place in it. */
+  const put = useRef<string>(undefined);
   const shown = useRef(text);
   const [, redraw] = useState(0);
   const shownBox = editor.current;
   // One that went while it composed told of no end.
   if (!shownBox) {
     composing.current = false;
-    behind.current = undefined;
+    behind.current = put.current = undefined;
   } else if (shownBox.value !== text) {
     if (composing.current || behind.current !== undefined) behind.current ??= { box: shown.current, text: shown.current, move: (i) => i };
     else box.current = { key: box.current.key + 1, focused: document.activeElement === shownBox, scroll: shownBox.scrollTop };
@@ -219,10 +221,24 @@ export function useDeckEditor({
     const b = behind.current;
     if (!b) edit(value);
     // The input event that ends a composition may say nothing new.
-    else if (value !== b.box) edit((behind.current = typedBehind(b, value, b.box, value, mine.current ?? text)).text);
+    else if (value !== b.box) edit((behind.current = step(b, value, mine.current ?? text)).text);
     clearTimeout(timer.current);
     timer.current = setTimeout(save, SAVE_MS);
     track();
+  }
+
+  /** A step of a composition, in the deck. Where it would go to the end below the step before (`put`), it takes that one's place. */
+  function step(b: Behind, value: string, deck: string): Behind {
+    const next = typedBehind(b, value, b.box, value, deck);
+    const was = b.box.slice(...changedLines(value, b.box));
+    const [from, to] = changedLines(b.box, value);
+    const now = value.slice(from, to);
+    const last = put.current === was && deck.endsWith(`\n\n${was}`) ? deck.length - was.length : -1;
+    const replacement = last < 0 ? undefined : deck.slice(0, last) + now;
+    const appended = next.text === `${deck.trimEnd()}\n\n${now}`;
+    put.current = appended || next.text === replacement ? now : undefined;
+    if (!appended || replacement === undefined) return next;
+    return { ...next, text: replacement, move: (i) => (i >= from && i <= to ? last + i - from : Math.min(next.move(i), last)) };
   }
 
   /** The change that waited for a composition to end, in a fresh text box. */
@@ -232,7 +248,7 @@ export function useDeckEditor({
     if (composing.current || !behind.current || !t) return;
     typed(t.value);
     moveCaret.current = behind.current.move;
-    behind.current = undefined;
+    behind.current = put.current = undefined;
     // Drawn at once: the next key would be read from the old text box, without the change.
     flushSync(() => redraw((n) => n + 1));
     // Not for a later change, where this one left the text as it was.

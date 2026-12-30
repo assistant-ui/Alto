@@ -66,7 +66,8 @@ const lines = (text: string, from: number, to: number): [number, number] => {
   return [from && text.lastIndexOf("\n", from - 1) + 1, end < 0 ? text.length : end];
 };
 
-function changedLines(base: string, mine: string): [number, number] {
+/** From where to where the whole lines of `mine` go that hold what was changed from `base`. */
+export function changedLines(base: string, mine: string): [number, number] {
   const { from, toB } = stretch(base, mine);
   return lines(mine, from, toB);
 }
