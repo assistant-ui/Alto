@@ -48,8 +48,8 @@ export interface DbatBrokerOptions {
    * Whether one of this page's frames only shows a file (a picture of it, a file another app shows): "viewer" for one
    * that does, null for an app's own frame. Given, each app frame gets a secret of its own with its hello, the host's
    * broker hands a frame no token without one, and asks this page what a token for it may do: the token of a frame that
-   * only shows says so, and the host runs its calls as a viewer's at most. A frame that is gone gets none. On a host
-   * from before this, `shows` has no effect: every frame gets a full token.
+   * only shows says so, and the host runs its calls as a viewer's at most. A frame that is gone gets none. A host from
+   * before this never asks.
    */
   shows?: (frame: Window) => "viewer" | null;
 }
@@ -75,13 +75,13 @@ export const brokerHello = (broker: DbatBroker, to?: FrameOf) => hellos.get(brok
 
 /**
  * One of this page's app frames: its window, and the origin its page is on (the only one messages to it name).
- * `reloadUnlessSecretGoes`: asked only as a secret would go to it, whether its page passes one on. It loads a frame
- * whose page doesn't once more (sandbox-frame.ts); a page that still doesn't gets none, and so no token.
+ * `secretGoes`: asked only as a secret would go to it, whether its page passes one on (sandbox-frame.ts secretGoes);
+ * a page that doesn't gets none, and so no token.
  */
 export interface FrameOf {
   frame: Window;
   origin: string;
-  reloadUnlessSecretGoes: () => Promise<boolean>;
+  secretGoes: () => Promise<boolean>;
 }
 export interface BrokerHello {
   frame: string;
@@ -266,9 +266,8 @@ export function unstable_dbatBroker(options: DbatBrokerOptions): DbatBroker {
   hellos.set(broker, async (to) => {
     await Promise.race([loadedOnce, new Promise((done) => setTimeout(done, LOAD_WAIT_MS))]);
     if (destroyed || !answered || !frame.isConnected) return undefined;
-    // Only a page that passes its secret on gets one, and only for a host that takes them: one from before needs none,
-    // and no frame is loaded again for it.
-    const passes = !!options.shows && !!to && takes.get(broker) !== false && (await to.reloadUnlessSecretGoes()) && !to.frame.closed;
+    // Only a page that passes its secret on gets one (secretGoes waits while such a frame loads again).
+    const passes = !!options.shows && !!to && (await to.secretGoes()) && !to.frame.closed;
     if (destroyed || !frame.isConnected) return undefined;
     return { frame: name, host, ...(passes && to && { secret: frameSecret(to) }) };
   });

@@ -42,7 +42,7 @@ import { errorFiler, type ErrorDest, type ErrorReport } from "../../protocol/src
 import { withKeepalive } from "../../protocol/src/keepalive.ts";
 import { brokerHello, type DbatBroker } from "./dbat.ts";
 import { serveTools, type Tools } from "./tools.ts";
-import { reloadUnlessSecretGoes } from "./sandbox-frame.ts";
+import { secretGoes } from "./sandbox-frame.ts";
 
 export { loadBundle, type EmbeddedApp, type LoadedBundle, type RemoteSrc } from "./loader.ts";
 export { DEFAULT_SANDBOX, EmbedError, keepSalt, type KeepSaltOptions, type StageOptions, type TrustStore } from "./copies.ts";
@@ -359,7 +359,7 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
           // Nor has a sealed one: a token is for a server of the app's.
           const broker = nested || sealed ? undefined : live.unstable_dbat;
           if (!broker) post(reply);
-          else void brokerHello(broker, event.source ? { frame: event.source as Window, origin: event.origin, reloadUnlessSecretGoes: () => reloadUnlessSecretGoes(iframe) } : undefined).then((dbat) => !destroyed && post({ ...reply, ...(dbat && { dbat }) }));
+          else void brokerHello(broker, event.source ? { frame: event.source as Window, origin: event.origin, secretGoes: () => secretGoes(iframe) } : undefined).then((dbat) => !destroyed && post({ ...reply, ...(dbat && { dbat }) }));
           return;
         }
         case "alto:error-report": {
