@@ -25,6 +25,7 @@ export function offerNotes(desk: () => Desk, canEdit: boolean): () => void {
     tools: [
       {
         name: "list_notes",
+        writes: "nothing" as const,
         description: "The notes on the wall as they are now, from the top down. Others may have the wall open too. Name a note by what it says, never by its id. Where picture is true it has one, which you can't see or change.",
         inputSchema: { type: "object", properties: {} },
         execute: () => {
@@ -39,6 +40,7 @@ export function offerNotes(desk: () => Desk, canEdit: boolean): () => void {
         ? [
             {
               name: "add_note",
+              writes: "words" as const,
               description: "Adds a note at the top of the wall, one for each thing. Everyone on the file has it at once, and there is no undo. Answers its id.",
               inputSchema: { type: "object", properties: { text: TEXT }, required: ["text"] },
               execute: async ({ text }: { text: string }) => {
@@ -49,6 +51,7 @@ export function offerNotes(desk: () => Desk, canEdit: boolean): () => void {
             },
             {
               name: "change_note",
+              writes: "words" as const,
               description: "Changes what a note says, by the id list_notes gave. Everyone on the file has it at once, and there is no undo. A note can't be removed here: the person does that, with the button on it.",
               inputSchema: { type: "object", properties: { id: { type: "integer" }, text: TEXT }, required: ["id", "text"] },
               execute: async ({ id, text }: { id: number; text: string }) => {

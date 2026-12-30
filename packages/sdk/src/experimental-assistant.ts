@@ -5,9 +5,10 @@
  * In an app's page:
  *   const stop = alto.experimental.assistant.offer({
  *     starters: ["Sum up my notes"],
- *     tools: [{ name: "list", description: "The file's notes.", inputSchema: { type: "object", properties: {} }, execute: () => ({ notes }) }],
+ *     tools: [{ name: "list", description: "The file's notes.", inputSchema: { type: "object", properties: {} }, writes: "nothing", execute: () => ({ notes }) }],
  *   });
  *   button.onclick = () => alto.experimental.assistant.open();
+ *   alto.experimental.assistant.onReady((ready) => …);       // whether the assistant can work here at all
  *
  * In the assistant's page:
  *   alto.experimental.assistant.onOffer((offer) => …);   // of the app in front, or null
@@ -29,6 +30,13 @@ export interface AssistantTool {
    * then asks the person each time and shows them what is sent to it. A tool that does such a thing must say so.
    */
   outside?: true;
+  /**
+   * What it writes in the file: "nothing", it only reads; "words", text that the app shows as text and never as anything else. Left out, it
+   * counts as code: HTML, styles, a component or a picture's address can send what is around it anywhere, some without being run. Before such a
+   * tool writes, Alto asks the person about every other file the conversation has read, also where both are only theirs. Offer one only
+   * while onReady says yes: an Alto from before knows nothing of this and wouldn't ask.
+   */
+  writes?: "nothing" | "words";
 }
 /** What the tool does with `input`, which nobody checked: its answer, as JSON. `signal`: the person stopped it. */
 export type OfferedTool = AssistantTool & { execute(input: any, how: { signal: AbortSignal }): unknown };
@@ -39,10 +47,10 @@ export interface Offer {
 }
 
 type Refusal = { code: string; message: string };
-/** An app's page to Alto. `offer` null: nothing any more. `answer`: what call `id` came to. `open`: the person pressed for the panel. */
-export type FromOffering = { offer: { tools: AssistantTool[]; starters: string[] } | null } | { answer: string; output?: unknown; error?: string } | { open: true };
-/** Alto to an app's page: a call of one of its tools, or that one is over. */
-export type ToOffering = { call: string; tool: string; input: unknown } | { stop: string };
+/** An app's page to Alto. `offer` null: nothing any more. `answer`: what call `id` came to. `open`: the person pressed for the panel, "toggle" to close it again where it is open. */
+export type FromOffering = { offer: { tools: AssistantTool[]; starters: string[] } | null } | { answer: string; output?: unknown; error?: string } | { open: true | "toggle" };
+/** Alto to an app's page: a call of one of its tools, or that one is over. `ready`: whether the person's assistant works with what this page offers. */
+export type ToOffering = { call: string; tool: string; input: unknown } | { stop: string } | { ready: boolean };
 /** What Alto tells the assistant's page is in front. `id` is Alto's own, one for as long as the app's page runs on its file: what is offered there may change under it. `app`, `file`: their names, of the same tab as the rest. `key`: which file it is, for this person alone: the same each time it is open, and neither its address nor a way to it. */
 export type OfferInFront = { id: string; key: string; app: string; file?: string; tools: AssistantTool[]; starters: string[] };
 /** The assistant's page to Alto. */
@@ -79,9 +87,11 @@ export const experimentalAssistant = (line: AssistantLine, refused: (e: Refusal)
   const beginning = new Map<string, (ok: boolean) => void>();
   let front: FrontOffer | null | undefined;
   let hearing = false;
+  let ready = false;
+  const readers = new Set<(ready: boolean) => void>();
 
   const tell = () => {
-    const offer = offered && { tools: (offered.tools ?? []).map(({ name, description, inputSchema, outside }) => ({ name, description, inputSchema, ...(outside && { outside }) })), starters: offered.starters ?? [] };
+    const offer = offered && { tools: (offered.tools ?? []).map(({ name, description, inputSchema, outside, writes }) => ({ name, description, inputSchema, ...(outside && { outside }), ...(writes && { writes }) })), starters: offered.starters ?? [] };
     const now = JSON.stringify(offer ?? null);
     if (now === told) return;
     told = now;
@@ -157,6 +167,10 @@ export const experimentalAssistant = (line: AssistantLine, refused: (e: Refusal)
     line.hear((m) => {
       if ("call" in m) void run(m.call, m.tool, m.input);
       else if ("stop" in m) running.get(m.stop)?.abort();
+      else if ("ready" in m) {
+        ready = m.ready;
+        for (const fn of [...readers]) fn(ready);
+      }
       else if ("front" in m) {
         front = m.front && inFront(m.front);
         for (const fn of [...watchers]) fn(front);
@@ -187,9 +201,19 @@ export const experimentalAssistant = (line: AssistantLine, refused: (e: Refusal)
         tell();
       };
     },
-    /** Opens the assistant's panel beside this page, right at the person's press here. Say what is selected with alto.setSelection. */
-    open(): void {
-      line.say({ open: true }, true);
+    /** Opens the assistant's panel beside this page, right at the person's press here. `toggle`: closes it where it is open, as Alto's own button does. Say what is selected with alto.setSelection. */
+    open({ toggle }: { toggle?: boolean } = {}): void {
+      line.say({ open: toggle ? "toggle" : true }, true);
+    },
+    /**
+     * Whether the person's assistant works in this file with what this page offers, as Alto says it: said at once, and as it changes. Until Alto
+     * says so it doesn't, as in a page that isn't shown in a tab, for a person who picked another assistant, or in an app that isn't Alto's own. Returns the unsubscribe.
+     */
+    onReady(fn: (ready: boolean) => void): () => void {
+      listen();
+      readers.add(fn);
+      fn(ready);
+      return () => void readers.delete(fn);
     },
     /** For the assistant's page in Alto's panel: what the app in front offers, now and as it changes, null for nothing. Never called anywhere else. Returns the unsubscribe. */
     onOffer(fn: (offer: FrontOffer | null) => void): () => void {
