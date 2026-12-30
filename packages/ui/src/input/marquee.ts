@@ -3,7 +3,7 @@
 // ground draws a band, and the things it touches are picked; Shift or ⌘ with a press on one takes it in or lets it go.
 // A touch scrolls instead.
 import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { MAC } from "./keys";
+import { MAC, shortcutKey } from "./keys";
 
 /** How far the mouse moves before a press on the ground is a drag. */
 const SLOP = 4;
@@ -11,7 +11,7 @@ const SLOP = 4;
 /** Whether a press is one that picks: with Shift, or with ⌘ (Ctrl where there is no ⌘). */
 export const chooses = (e: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }) => e.shiftKey || (MAC ? e.metaKey : e.ctrlKey);
 /** Whether a key press is ⌘A (Ctrl+A where there is no ⌘). */
-export const choosesAll = (e: KeyboardEvent) => e.key.toLowerCase() === "a" && (MAC ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey;
+export const choosesAll = (e: KeyboardEvent) => shortcutKey(e) === "a" && (MAC ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey;
 
 /** The band being dragged, in the window. */
 export interface Marquee {

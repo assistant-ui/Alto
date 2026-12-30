@@ -1,6 +1,6 @@
 // Canvas input for Lightbox: drag and pinch pan/zoom, wheel and Safari gesture zoom, frame focus/activation, and
 // keyboard shortcuts.
-import { escapes } from "alto-ui/keys";
+import { escapes, shortcutKey } from "alto-ui/keys";
 import { framePoint, panBy, pinchBy, wheelPixels, wheelZoom, zoomAt, type Camera, type Placed, type Point } from "./model";
 
 /** Keys on the canvas: arrows pan it a step, + and - zoom at its middle. */
@@ -139,7 +139,7 @@ export function listenCanvas(input: CanvasInput) {
       return;
     }
     if (target.closest("textarea, input") || e.metaKey || e.ctrlKey) return;
-    if (e.key === "c" || e.key === "C") return input.onToggleCommenting();
+    if (shortcutKey(e) === "c") return input.onToggleCommenting();
     const pan = PAN_KEYS[e.key];
     const zoom = ZOOM_KEYS[e.key];
     if ((!pan && !zoom) || (target !== document.body && !target.closest(".viewport"))) return;

@@ -1,6 +1,6 @@
 // Tool state, pointer actions on the stage, selected mark editing, and global keyboard shortcuts for Images.
 import { keep, kept } from "alto-ui/kept";
-import { composing, escapes } from "alto-ui/keys";
+import { composing, escapes, shortcutKey } from "alto-ui/keys";
 import { MODAL } from "alto-ui/kit";
 import { useEffect, useRef, useState } from "react";
 import { REACH } from "../shared/agent";
@@ -173,7 +173,7 @@ export function useShortcuts(ctx: Shortcuts) {
     if (e.defaultPrevented || composing(e) || typing(e.target) || popped()) return;
     const { tools } = ctx;
     const command = e.metaKey || e.ctrlKey;
-    const key = e.key.toLowerCase();
+    const key = shortcutKey(e);
     const does = () => {
       if (command) {
         if (!ctx.canEdit || e.altKey) return false;

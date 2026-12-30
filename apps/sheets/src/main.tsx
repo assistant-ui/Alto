@@ -28,7 +28,7 @@ import {
 import { errorText } from "alto-ui/error-text";
 import { FileBar } from "alto-ui/file-bar";
 import { useHere } from "alto-ui/here";
-import { commitFirst, composing, escapes } from "alto-ui/keys";
+import { commitFirst, composing, escapes, shortcutKey } from "alto-ui/keys";
 import { cx, Icon, IconButton, Item, Menu, Toasts, useNarrow, Waiting } from "alto-ui/kit";
 import { useCanWrite } from "alto-ui/live";
 import {
@@ -122,7 +122,7 @@ type Pos = { r: number; c: number };
 type Outcome = { accepted: boolean };
 type UndoPress = Outcome & { cancel: boolean };
 /** A key as the grid's key handling reads it: a real one, or one held while rows were on their way. */
-type Key = { key: string; shiftKey: boolean; metaKey: boolean; ctrlKey: boolean; altKey: boolean; preventDefault: () => void };
+type Key = { key: string; code: string; keyCode: number; shiftKey: boolean; metaKey: boolean; ctrlKey: boolean; altKey: boolean; preventDefault: () => void };
 /**
  * One thing done in the grid while this page's own rows were on their way, to be done once they are here. A cell is
  * named as the page showed it then (`n`: the count of row moves it had), and found again from there.
@@ -1034,9 +1034,9 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     if (inField && editingRef.current?.from === "cell") return editKey(e);
     // What the grid leaves to the browser goes to it at once: ⌘C, ⌘X and ⌘V, which come back as copy, cut and paste
     // (refused with a line while rows are on their way), and its own shortcuts.
-    if ((e.metaKey || e.ctrlKey) && !e.altKey && !["z", "y", "b", "a"].includes(e.key.toLowerCase())) return gridKey(e);
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !["z", "y", "b", "a"].includes(shortcutKey(e))) return gridKey(e);
     // This page's rows are on their way: the key waits for them, behind what was done before it.
-    if (hold({ do: "key", key: { key: e.key, shiftKey: e.shiftKey, metaKey: e.metaKey, ctrlKey: e.ctrlKey, altKey: e.altKey, preventDefault: () => undefined } })) return e.preventDefault();
+    if (hold({ do: "key", key: { key: e.key, code: e.code, keyCode: e.keyCode, shiftKey: e.shiftKey, metaKey: e.metaKey, ctrlKey: e.ctrlKey, altKey: e.altKey, preventDefault: () => undefined } })) return e.preventDefault();
     gridKey(e);
   }
 
@@ -1048,7 +1048,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     }
     const mod = e.metaKey || e.ctrlKey;
     if (mod && !e.altKey) {
-      const k = e.key.toLowerCase();
+      const k = shortcutKey(e);
       if (k === "z") replay(!e.shiftKey);
       else if (k === "y") replay(false);
       else if (k === "b") format({ bold: !cells[activeKey]?.bold });

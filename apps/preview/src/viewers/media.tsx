@@ -2,6 +2,7 @@
 // A recording's track is its waveform.
 import "./media.css";
 import { PauseIcon, PlayIcon, VolumeHighIcon, VolumeOffIcon } from "@hugeicons/core-free-icons";
+import { shortcutKey } from "alto-ui/keys";
 import { IconButton, Item, Menu } from "alto-ui/kit";
 import { clock, MediaTrack, usePlayer, useWave } from "alto-ui/kit/media-track";
 import { useState } from "react";
@@ -24,9 +25,11 @@ export default function Media(props: ViewerProps & { audio?: boolean }) {
   };
   useKeys((e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.key === " " || e.key === "k") return toggle(), true;
+    // With Shift, a letter is no shortcut here.
+    const key = e.shiftKey ? e.key : shortcutKey(e);
+    if (key === " " || key === "k") return toggle(), true;
     if (e.key === "ArrowRight" || e.key === "ArrowLeft") return seek(at + (e.key === "ArrowRight" ? 5 : -5)), true;
-    if (e.key === "m") return setMuted((m) => !m), true;
+    if (key === "m") return setMuted((m) => !m), true;
   });
 
   return (

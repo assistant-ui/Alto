@@ -7,6 +7,7 @@
 // Drawn with alto-ui, as nomOS and the Board are.
 import "./styles.css";
 import { cn, Button } from "alto-ui";
+import { shortcutKey } from "alto-ui/keys";
 import { useCanWrite } from "alto-ui/live";
 import { isQuick, tooMuch, unkerned } from "alto-ui/markdown-limits";
 import { withoutPictures } from "alto-ui/markdown-pictures";
@@ -41,7 +42,7 @@ let picker: HTMLInputElement | null = null;
 const pickerRef = (el: HTMLInputElement | null) => void (picker = el);
 
 document.addEventListener("keydown", (e) => {
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "e") {
+  if ((e.metaKey || e.ctrlKey) && shortcutKey(e) === "e") {
     e.preventDefault();
     toggleEditing();
   }

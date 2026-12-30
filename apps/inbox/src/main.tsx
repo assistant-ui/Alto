@@ -17,6 +17,7 @@ import { cloudTransport } from "@alto-os/sdk/statewire";
 import { AppName } from "alto-ui/app-name";
 import { asSeen } from "alto-ui/as-seen";
 import { carriedOut, errorText, refusedAs } from "alto-ui/error-text";
+import { shortcutKey } from "alto-ui/keys";
 import { Confirm, Icon, Toasts, Waiting, type Connection, type Toast } from "alto-ui/kit";
 import { Panels } from "alto-ui/kit/panels";
 import { useCanWrite } from "alto-ui/live";
@@ -158,7 +159,7 @@ function Inbox({ state, send, outbox, canEdit, connection }: { state: State; sen
   useEffect(() => {
     if (!canEdit) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && shortcutKey(e) === "n") {
         e.preventDefault();
         newThread();
       }

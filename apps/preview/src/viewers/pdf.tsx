@@ -6,7 +6,7 @@ import "pdfjs-dist/web/pdf_viewer.css";
 import { ArrowDown01Icon, ArrowUp01Icon, FitToScreenIcon, Search01Icon } from "@hugeicons/core-free-icons";
 import { alto } from "@alto-os/sdk";
 import { errorText } from "alto-ui/error-text";
-import { commitFirst, composing, escapes } from "alto-ui/keys";
+import { commitFirst, composing, escapes, shortcutKey } from "alto-ui/keys";
 import { Icon, IconButton, Pop } from "alto-ui/kit";
 import * as pdfjs from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
@@ -120,7 +120,7 @@ export default function Pdf({ reader, name, onReady, onFail }: ViewerProps) {
   const search = useRef<HTMLButtonElement>(null);
 
   useKeys((e) => {
-    if ((e.metaKey || e.ctrlKey) && e.key === "f") return search.current?.click(), true;
+    if ((e.metaKey || e.ctrlKey) && (e.shiftKey ? e.key : shortcutKey(e)) === "f") return search.current?.click(), true;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === "ArrowRight" || e.key === "ArrowLeft") return go(page + (e.key === "ArrowRight" ? 1 : -1)), true;
     if (e.key === "+" || e.key === "=" || e.key === "-") return zoom(zoomBy(scale, e.key === "-" ? -1 : 1)), true;
