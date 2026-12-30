@@ -306,12 +306,9 @@ export function literal(input: string): Value {
 
 export const isFormula = (input: string) => input.length > 1 && input.startsWith("=");
 
-/** An unformatted formula result keeps safe integers exact and rounds other numbers to 10 significant digits. */
+/** Unformatted formula results and text joins use the same precision as comparisons. */
 export function general(n: number): string {
-  if (Number.isSafeInteger(n)) return String(n);
-  const text = n.toPrecision(10);
-  const rounded = Number(text);
-  return Number.isFinite(rounded) ? String(rounded) : text;
+  return String(to15Digits(n));
 }
 
 function grouped(n: number, digits: number): string {
