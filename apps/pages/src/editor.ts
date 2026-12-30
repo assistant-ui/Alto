@@ -468,6 +468,8 @@ function $nodes<B extends Loose>(blocks: B[], made: (node: LexicalNode, block: B
 
 /** Whether a node stands as a block of its own: not words, a link or a break in a row. */
 const $stands = (node: LexicalNode) => ($isElementNode(node) || $isDecoratorNode(node)) && !node.isInline();
+/** Whether such a block is in it: Lexical puts a pasted table or rule from inside a div in a paragraph, and one from inside a link in the link, as if it was words. */
+const $holds = (node: LexicalNode): boolean => $isElementNode(node) && node.getChildren().some((child) => $stands(child) || $holds(child));
 /**
  * The rows as they are drawn, in the order they are drawn, whatever they are: a block at the page's own level, a list
  * row that has words of its own, and anything that stands as a block inside a list. A row whose words go on after a
@@ -522,8 +524,8 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
     };
     for (const child of holder.getChildren()) {
       if ($isListNode(child)) flush(), list(child, under);
-      else if ($isParagraphNode(child)) own = [...(own?.length ? [...own, { text: "\n", marks: 0 }] : []), ...$runs(child)];
-      else if ($stands(child)) flush(), stand(child, depth);
+      else if ($isParagraphNode(child) && !$holds(child)) own = [...(own?.length ? [...own, { text: "\n", marks: 0 }] : []), ...$runs(child)];
+      else if ($stands(child) || $holds(child)) flush(), stand(child, depth);
       else own = [...(own ?? []), ...$runs([child])];
     }
     flush();
@@ -533,6 +535,7 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
     if ($isListNode(node)) list(node, depth);
     else if ($isQuoteNode(node)) apart(node, (runs) => loose("quote", runs), depth, 0);
     else if ($isCalloutNode(node)) apart(node, (runs) => loose("callout", runs, node.getLook()), depth, 0);
+    else if (block && $isElementNode(node) && $holds(node)) apart(node, (runs) => loose(block.kind, runs), depth, 0);
     else if (block) out.push(block);
   };
   const list = (node: ListNode, depth: number) => {
@@ -543,7 +546,7 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
     }
   };
   for (const node of nodes) {
-    if ($stands(node)) line(), stand(node, 0);
+    if ($stands(node) || $holds(node)) line(), stand(node, 0);
     else words.push(node);
   }
   line();
