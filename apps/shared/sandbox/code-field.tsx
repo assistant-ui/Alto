@@ -3,6 +3,7 @@
 import { languageOf, readerOf, readTo, runsOf, type Colors } from "alto-ui/code-colors";
 import { useRefusedCaret } from "alto-ui/refused-caret";
 import { useSharedDraft } from "alto-ui/shared-draft";
+import { codeKey } from "alto-ui/use-code-text";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 
 /** A text with its colors, as far as they are known. */
@@ -112,15 +113,7 @@ export function CodeField({ path, text, dark, canEdit, hint, focus, draft, onTyp
           spellCheck={false}
           autoCapitalize="off"
           autoCorrect="off"
-          onKeyDown={(e) => {
-            // Tab is two spaces in code, not the way out of it.
-            if (e.key !== "Tab" || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || !canEdit) return;
-            e.preventDefault();
-            const field = e.currentTarget;
-            field.setRangeText("  ", field.selectionStart, field.selectionEnd, "end");
-            // As if it was typed: the field hears no event of its own for it.
-            field.dispatchEvent(new Event("input", { bubbles: true }));
-          }}
+          onKeyDown={codeKey}
         />
       </div>
     </div>

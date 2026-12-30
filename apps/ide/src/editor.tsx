@@ -2,8 +2,7 @@
 // one scroller. The textarea does the typing and the selection; what shows is the colored copy under it. The two
 // share every measure, or the caret drifts from the text.
 import { highlighterFor } from "alto-ui/highlight";
-import { commitFirst, composing } from "alto-ui/keys";
-import { useCodeText } from "alto-ui/use-code-text";
+import { codeKey, useCodeText } from "alto-ui/use-code-text";
 import { useEffect, useMemo, useState } from "react";
 
 /** Past this many characters a file shows in ink alone: coloring it again at every key would lag behind the typing. */
@@ -11,7 +10,7 @@ export const MAX_COLORED = 100_000;
 
 /** `taken`: how often their version was taken for what was typed here. */
 export function Editor({ path, text: file, readOnly, hidden, taken, onType }: { path: string; text: string; readOnly: boolean; hidden: boolean; taken?: number; onType: (text: string) => void }) {
-  const { area, text, type, insert, forget, ...composition } = useCodeText(file, readOnly, onType);
+  const { area, text, type, forget, ...composition } = useCodeText(file, readOnly, onType);
   useEffect(forget, [taken]);
 
   // The file's highlighter, once its grammar is in. A file of a language with none stays in ink.
@@ -50,20 +49,7 @@ export function Editor({ path, text: file, readOnly, hidden, taken, onType }: { 
               e.currentTarget.scrollTop = 0;
               e.currentTarget.scrollLeft = 0;
             }}
-            onKeyDown={(e) => {
-              if (readOnly || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || composing(e)) return;
-              if ((e.key === "Tab" || e.key === "Enter") && commitFirst(e)) return;
-              const el = e.currentTarget;
-              if (e.key === "Tab") {
-                e.preventDefault();
-                insert(el, "  ");
-              } else if (e.key === "Enter") {
-                // The new line starts where this one does.
-                e.preventDefault();
-                const line = el.value.slice(el.value.lastIndexOf("\n", el.selectionStart - 1) + 1, el.selectionStart);
-                insert(el, `\n${/^[ \t]*/.exec(line)![0]}`);
-              }
-            }}
+            onKeyDown={codeKey}
           />
         </div>
       </div>

@@ -7,7 +7,7 @@ import { highlight } from "alto-ui/highlight";
 import { beside } from "../shared/versions";
 import { Boundary } from "alto-ui/boundary";
 import { hasMarks, showMarks } from "alto-ui/hidden-marks";
-import { shortcutKey } from "alto-ui/keys";
+import { commitFirst, composing, shortcutKey } from "alto-ui/keys";
 import { plural } from "./ui";
 import { BranchPicker } from "./branch-picker";
 import { bytesOf, changes, countEdit, put, stage, stageText, undo } from "./changes";
@@ -85,7 +85,7 @@ export function Editor({
         if ((e.metaKey || e.ctrlKey) && shortcutKey(e) === "s") {
           e.preventDefault();
           void onDone(area.value);
-        } else if (e.key === "Tab" && !e.shiftKey) {
+        } else if (e.key === "Tab" && !e.shiftKey && !composing(e) && !commitFirst(e)) {
           e.preventDefault();
           // As typed, so Undo takes it back; setRangeText where the browser has no insertText.
           if (!document.execCommand("insertText", false, "\t")) area.setRangeText("\t", area.selectionStart, area.selectionEnd, "end");

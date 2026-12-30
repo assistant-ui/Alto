@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { shortcutKey } from "alto-ui/keys";
 import { Notice } from "alto-ui/kit/notice";
 import { mergeLines } from "alto-ui/merge-lines";
-import { useCodeText } from "alto-ui/use-code-text";
+import { codeKey, useCodeText } from "alto-ui/use-code-text";
 import { ghostButton } from "../../components/button";
 import { Dialog } from "../../components/dialog";
 import { holdText } from "../../shell/tabs/work";
@@ -113,7 +113,7 @@ export function Editor({ appId, path, content, flush, discard, readOnly }: {
     clearTimeout(timer.current);
     timer.current = window.setTimeout(() => void save(), AUTOSAVE_MS);
   };
-  const { area, text, type, insert, forget, ...composition } = useCodeText(edit?.text ?? content, readOnly, onType);
+  const { area, text, type, forget, ...composition } = useCodeText(edit?.text ?? content, readOnly, onType);
   const scroller = useRef<HTMLDivElement>(null);
   /** Heard as it scrolls: by the time another file shows, the list of files may have hidden this one, and a hidden one reads as at its top. */
   const scrolled = useRef({ top: 0, left: 0 });
@@ -181,10 +181,7 @@ export function Editor({ appId, path, content, flush, discard, readOnly }: {
                   e.preventDefault();
                   void save();
                 }
-                if (e.key === "Tab" && !e.shiftKey) {
-                  e.preventDefault();
-                  insert(e.currentTarget, "  ");
-                }
+                codeKey(e);
               }}
             />
           </div>

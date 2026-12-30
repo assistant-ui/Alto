@@ -1,8 +1,9 @@
 // The text of a code editor's textarea, which someone else, or an agent, may change while its person types.
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { heardWaiting, typedWaiting, type Waiting } from "../text/lay";
 import { lineHunks } from "../text/line-hunks";
+import { commitFirst, composing } from "./keys";
 import { BOX, ownUndo } from "./own-undo";
 
 /** Where `offset` in `before` is in `after`: at the same place in its line, however many lines came or went above. */
@@ -24,9 +25,17 @@ function insert(el: HTMLTextAreaElement, more: string) {
   el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
 }
 
+/** The keys that type something else in code, for a code textarea's onKeyDown: Tab is two spaces, not the way out, and after Enter the new line starts where this one does. Not while an input method composes, whose keys they are then. */
+export function codeKey(e: KeyboardEvent<HTMLTextAreaElement>) {
+  const el = e.currentTarget;
+  if ((e.key !== "Tab" && e.key !== "Enter") || el.readOnly || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || composing(e) || commitFirst(e)) return;
+  e.preventDefault();
+  insert(el, e.key === "Tab" ? "  " : `\n${/^[ \t]*/.exec(el.value.slice(el.value.lastIndexOf("\n", el.selectionStart - 1) + 1, el.selectionStart))![0]}`);
+}
+
 /**
- * `text`: what the field shows of the `saved` text. `type`: hears what the field has once it is typed in. `insert`: types
- * at its caret (Tab). `forget`: what was typed is given up for somebody else's text, so nothing of it is left to undo. The rest goes on the textarea.
+ * `text`: what the field shows of the `saved` text. `type`: hears what the field has once it is typed in. `forget`: what was
+ * typed is given up for somebody else's text, so nothing of it is left to undo. The rest goes on the textarea.
  */
 export function useCodeText(saved: string, readOnly: boolean, onType: (text: string) => void) {
   // With the line ends a textarea has, or a place in a CRLF file is another one in the field.
@@ -80,5 +89,5 @@ export function useCodeText(saved: string, readOnly: boolean, onType: (text: str
     });
   }
   // Leaving the field ends it too, should no compositionend come.
-  return { area, text, type, insert, forget: () => undo.current?.forget(), onFocus: () => void (undo.current = ownUndo(area.current!, BOX)), onCompositionStart: () => (clearTimeout(ended.current), void (composes.current = true)), onCompositionEnd: endComposing, onBlur: endComposing };
+  return { area, text, type, forget: () => undo.current?.forget(), onFocus: () => void (undo.current = ownUndo(area.current!, BOX)), onCompositionStart: () => (clearTimeout(ended.current), void (composes.current = true)), onCompositionEnd: endComposing, onBlur: endComposing };
 }
