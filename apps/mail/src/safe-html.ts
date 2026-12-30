@@ -153,7 +153,7 @@ function emptyRule(parent: Rule | CSSStyleSheet, head: string): { rule?: Rule; k
   if (rules.length === before) return { known: false };
   const rule = rules[rules.length - 1] as Rule;
   if (KEPT.includes(rule.constructor.name) && !rule.style?.length && !rule.cssRules?.length) return { rule, known: true };
-  parent.deleteRule!(rule.keyText ?? before);
+  (parent as Rule).deleteRule!(rule.keyText ?? before);
   return { known: true };
 }
 
