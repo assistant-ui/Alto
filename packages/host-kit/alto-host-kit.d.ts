@@ -1133,7 +1133,8 @@ export interface SessionPlace {
   log(event: string, fields: Record<string, unknown>): void;
   connections: {
     list(owner: string): Promise<{ id: string; label: string; url?: string }[]>;
-    call(owner: string, connection: string, request: SessionConnectionRequest): Promise<{ ok: ConnectionAnswer } | { refused: string; message: string }>;
+    /** Kit 77: `by`: the agent whose call it is; none for the session's own, such as reading its tools and events. Ask whether it is still connected right before the request goes out. */
+    call(owner: string, connection: string, request: SessionConnectionRequest, by?: { grant: string }): Promise<{ ok: ConnectionAnswer } | { refused: string; message: string }>;
   };
   /** Absent: the session opens connections only. */
   files?: {

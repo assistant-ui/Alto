@@ -78,7 +78,8 @@ export interface SessionPlace {
    */
   connections: {
     list(owner: string): Promise<{ id: string; label: string; url?: string }[]>;
-    call(owner: string, connection: string, request: SessionConnectionRequest): Promise<{ ok: ConnectionAnswer } | { refused: string; message: string }>;
+    /** `by`: the agent whose call it is; none for the session's own, such as reading its tools and events. */
+    call(owner: string, connection: string, request: SessionConnectionRequest, by?: { grant: string }): Promise<{ ok: ConnectionAnswer } | { refused: string; message: string }>;
   };
   /** Alto files: Cloud's app runners and Drive. Absent: the session opens connections only. */
   files?: {
@@ -1257,6 +1258,11 @@ export class SessionCore {
     if (!now || now.at !== f.at || !visible(now).some((t) => t.name === name)) throw new UpstreamError(`${f.alias}.${name} is no longer available in this session.`);
   }
 
+  /** What a call waited for can outlast its agent's connection to the session. Asked again right before the call goes out. */
+  #stillIn(by: { grant: string } | undefined) {
+    if (by && !this.#agents().get(by.grant)) throw new UpstreamError("This agent was disconnected from the session.");
+  }
+
   /** One request to a file's MCP server, as its owner's agent in this session. */
   async #upstream(f: OpenFile, message: Rpc, signal?: AbortSignal, by?: { grant: string; client: string; name: string }): Promise<Response> {
     const files = this.#place.files;
@@ -1268,13 +1274,14 @@ export class SessionCore {
       const { unasked: _, ...asked } = this.#file(f.alias) ?? f;
       if (this.#file(f.alias)?.at === f.at) this.#kv.put(`file:${f.alias}`, asked satisfies OpenFile);
     }
+    this.#stillIn(by);
     const m = this.#meta()!;
     return files.upstream(f, message, { id: m.id, owner: m.owner, ...(by ? { by } : {}) }, signal);
   }
 
   /** A JSON-RPC request to a file's MCP server: its result, or an UpstreamError with its error. */
   async #rpc(f: OpenFile, method: string, params: Record<string, unknown>, by?: { grant: string; client: string; name: string }): Promise<unknown> {
-    if (f.kind === "connection") return this.#connRpc(f, method, params);
+    if (f.kind === "connection") return this.#connRpc(f, method, params, by);
     const res = await this.#upstream(f, { jsonrpc: "2.0", id: 1, method, params }, AbortSignal.timeout(60_000), by);
     const text = await textUpTo(res, MAX_ANSWER);
     // Shared while it answered: others' words may be in it.
@@ -1302,13 +1309,15 @@ export class SessionCore {
   }
 
   /** One message to a connection's MCP server through the place's connection egress, which adds its key or sign-in. */
-  async #connPost(f: OpenFile, message: unknown, sid?: string): Promise<{ status: number; headers: Record<string, string>; body: string }> {
-    const r = await this.#place.connections.call(this.#meta()!.owner, f.connection!, {
+  async #connPost(f: OpenFile, message: unknown, sid?: string, by?: { grant: string }): Promise<{ status: number; headers: Record<string, string>; body: string }> {
+    this.#stillIn(by);
+    const request: SessionConnectionRequest = {
       method: "POST",
       url: f.url!,
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18", ...(sid ? { "mcp-session-id": sid } : {}) },
       body: JSON.stringify(message),
-    });
+    };
+    const r = await this.#place.connections.call(this.#meta()!.owner, f.connection!, request, by && { grant: by.grant });
     if ("refused" in r) throw new UpstreamError(r.message);
     return r.ok;
   }
@@ -1340,7 +1349,7 @@ export class SessionCore {
     return ping?.status === 404 || ping?.status === 400;
   }
 
-  async #connRpc(f: OpenFile, method: string, params: Record<string, unknown>): Promise<unknown> {
+  async #connRpc(f: OpenFile, method: string, params: Record<string, unknown>, by?: { grant: string }): Promise<unknown> {
     await this.#mine(f);
     for (let attempt = 0; ; attempt++) {
       const kept = this.#kv.get<string>(sessionKey(f));
@@ -1348,7 +1357,7 @@ export class SessionCore {
       if (method === "tools/call" && (kept === undefined || attempt > 0)) this.#stillAllowed(f, params.name);
       // Its own in the session, which calls at once share: a server sends each answer to whoever asked with its id.
       const id = crypto.randomUUID();
-      const a = await this.#connPost(f, { jsonrpc: "2.0", id, method, params }, sid || undefined);
+      const a = await this.#connPost(f, { jsonrpc: "2.0", id, method, params }, sid || undefined, by);
       // A session the server forgot: initialize again, once. Unless another call here did already: its session is used.
       if (sid && attempt === 0 && (a.status === 404 || (a.status === 400 && (await this.#sessionLost(f, sid))))) {
         if (this.#kv.get<string>(sessionKey(f)) === sid) this.#kv.delete(sessionKey(f));
