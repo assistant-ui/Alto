@@ -7,6 +7,7 @@ import { removeDevApp } from "../dev-apps";
 import { deleteDraftText, promotedApp, type DevApp } from "../dev-store";
 import { promoteDevApp } from "../../agents/tools/tools";
 import { useOpenApp } from "../../files/opening/use-open-app";
+import { say, sayWhile } from "../../shell/panels/say";
 import { NO_FLUSH } from "./editor";
 
 const ReleaseKeyDialog = lazy(() => import("../release-key-dialog"));
@@ -14,7 +15,7 @@ const ReleaseKeyDialog = lazy(() => import("../release-key-dialog"));
 /**
  * What More has for a draft, in its header here and beside Chat (draft-beside.tsx): put it on Home, or update it there, and
  * delete it. `element` draws the menu while it is open, with `more` in it, and the question before a delete. `onStatus` hears
- * what came of it, `onGone` that the draft is deleted. `promoted`: its app on Home.
+ * what went wrong with a delete or with opening the app on Home, `onGone` that the draft is deleted. `promoted`: its app on Home.
  */
 export function useDraftMenu({ app, flush = NO_FLUSH, onStatus, onGone }: { app: DevApp | undefined; flush?: { current: () => Promise<void> }; onStatus: (text: string) => void; onGone: () => void }) {
   const { launch } = useOpenApp((e) => onStatus(errorText(e)));
@@ -37,15 +38,17 @@ export function useDraftMenu({ app, flush = NO_FLUSH, onStatus, onGone }: { app:
   const promoted = app && promotedApp(app, installed);
   const promote = async () => {
     setPromoting(true);
-    onStatus("Adding to the home screen…");
+    const { id, name } = app!;
+    const over = sayWhile(promoted ? `Updating ${name} on the home screen…` : `Adding ${name} to the home screen…`);
     try {
       // The home screen gets what's in the editor, not the last autosave.
       await flush.current();
-      const r = await promoteDevApp(app!.id);
-      onStatus(r.updated ? "Updated on the home screen" : "Added to the home screen");
+      const r = await promoteDevApp(id);
+      say(r.updated ? `Updated ${r.name} on the home screen` : `Added ${r.name} to the home screen`);
     } catch (e) {
-      onStatus(errorText(e));
+      say(`Could not put ${name} on the home screen: ${errorText(e)}`, true);
     } finally {
+      over();
       setPromoting(false);
     }
   };

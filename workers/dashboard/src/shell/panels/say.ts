@@ -11,6 +11,7 @@ let goings: Going[] = [];
 /** Tells `type` to who listens (hearSaid). False: nobody does yet. */
 const heard = (type: string, detail: Word | Going): boolean => !window.dispatchEvent(new CustomEvent(type, { detail, cancelable: true }));
 
+/** How work that can outlast its page ended is said here, never in the page's own state: that shows in what is open by then, or nowhere. */
 export function say(text: string, problem = false): void {
   const it: Word = { text, problem };
   if (!heard(SAY, it)) word = it;
