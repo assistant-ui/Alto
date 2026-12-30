@@ -27,17 +27,18 @@ type Shows = { t: Strings; open: (app: App) => void; onDetails: (app: App) => vo
 
 /**
  * `apps`: what is listed. `end`: a button at the end of the title's row (the Explore app has its search there).
- * `catalog`: where the list itself is, as data, for whoever may read it: the last row under Coding.
- * `link`: a link to one of Alto's pages: the docs', a row under Coding. `lang`: the language `t` is in, for the date.
+ * `catalog`: where the list itself is, as data, for whoever may read it.
+ * `link`: a link to one of Alto's pages: the docs and catalog go under Coding, or Other if there's no Coding. `lang`: the language `t` is in, for the date.
  */
 export function Apps({ apps, lang, end, catalog, link, ...shows }: Shows & { apps: App[]; lang: string; end?: ReactNode; catalog?: Catalog; link: LinkTo }) {
   const { t } = shows;
   const day = useDay();
   const sorted = [...apps].sort((a, b) => a.name.localeCompare(b.name));
+  const docsShelf = Object.hasOwn(t.categories, "coding") ? "coding" : "other";
   const shelves = [
     ...Object.entries(t.categories).map(([key, label]) => ({ key, label, apps: sorted.filter((app) => app.category === key) })),
     { key: "other", label: t.catOther, apps: sorted.filter((app) => !Object.hasOwn(t.categories, app.category)) },
-  ].filter((shelf) => shelf.apps.length > 0 || shelf.key === "coding");
+  ].filter((shelf) => shelf.apps.length > 0 || shelf.key === docsShelf);
   return (
     <div className="ex-explore">
       <header className="ex-explore-head">
@@ -47,7 +48,7 @@ export function Apps({ apps, lang, end, catalog, link, ...shows }: Shows & { app
       </header>
       <Today day={day} apps={apps} open={shows.open} added={shows.added} adding={shows.adding} link={link} />
       {shelves.map(({ key, ...shelf }) => (
-        <Rows key={key} id={`ex-apps-${key}`} {...shelf} {...shows} {...(key === "coding" && { docs: link("/docs"), catalog })} />
+        <Rows key={key} id={`ex-apps-${key}`} {...shelf} {...shows} {...(key === docsShelf && { docs: link("/docs"), catalog })} />
       ))}
       <VideoCard site={link("/explore").href} beside={<IdeaCard />} />
     </div>
