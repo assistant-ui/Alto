@@ -25,11 +25,8 @@ export const leaves = () => (leavings++, going.clear(), sending.clear(), look())
 export type Sending = Sent & { at?: number };
 const NONE: readonly Sending[] = [];
 const sending = new Map<string, readonly Sending[]>();
-/** Words that couldn't be sent and are in a box again, in the order they were sent, which may not be the order they came back in. */
-const returned = new Map<string, readonly { place: number; text: string }[]>();
-/** How many were sent: a message's place among them. */
-let places = 0;
-const joined = (...all: string[]) => all.filter((one) => one.trim()).join("\n\n");
+/** What couldn't be sent: it stands in the conversation as "Not sent", until the person sends it again or takes it back into the box. */
+export type Unsent = Sent & { at: number };
 
 /** Whose words go off with a new agent in their conversation, once the person says yes. */
 const going = new Set<string>();
@@ -48,6 +45,16 @@ export function boxOf(host: string, thread: string) {
     look();
     return true;
   };
+  // As text: the same for as long as it says the same.
+  const unsentKey = `unsent:${host} ${thread}`;
+  const unsent = () => mine.kept<string>(unsentKey) ?? "[]";
+  const keepUnsent = (to: (all: Unsent[]) => Unsent[]) => {
+    mine.change<string>(unsentKey, (was = "[]") => {
+      const all = to(JSON.parse(was) as Unsent[]);
+      return all.length ? JSON.stringify(all) : undefined;
+    });
+    look();
+  };
   return {
     key,
     read,
@@ -57,36 +64,27 @@ export function boxOf(host: string, thread: string) {
       const now = read().trimStart();
       if (now.startsWith(words)) write(now.slice(words.length).trimStart());
     },
-    /** Takes the words out to send them: they stand in the conversation at once (`sending`). */
-    take() {
-      const message: Sent = { id: crypto.randomUUID(), text: read().trim() };
-      const then = leavings;
-      const place = places++;
-      returned.delete(key);
+    /** `text` goes off: it stands in the conversation at once (`sending`). */
+    sends(text: string) {
+      const message: Sent = { id: crypto.randomUUID(), text };
+      const [then, at] = [leavings, Date.now()];
       sending.set(key, [...under(), message]);
-      write("");
+      look();
       return {
         message,
         /** Its host has it. */
         had: () => (sending.set(key, under().map((s) => (s.id === message.id ? { ...s, at: Date.now() } : s))), look()),
-        /**
-         * It couldn't be sent. The rule: what comes back stands at the box's end in the order it was sent, below whatever the
-         * person wrote, and what they wrote into or after is theirs, which nothing moves or splits. False: it stands in the
-         * conversation all the same, or is nobody's any more.
-         */
-        back() {
+        /** It couldn't be sent. False: it stands in the conversation all the same, or is nobody's any more. */
+        failed() {
           if (then !== leavings || !landed([message.id])) return false;
-          const now = read();
-          const all = returned.get(key) ?? [];
-          const block = joined(...all.map(({ text }) => text));
-          const same = block !== "" && (now === block || now.endsWith(`\n\n${block}`));
-          const back = [...(same ? all : []), { place, text: message.text }].sort((a, b) => a.place - b.place);
-          returned.set(key, back);
-          write(joined(same ? now.slice(0, -block.length).replace(/\n\n$/, "") : now, ...back.map(({ text }) => text)));
+          keepUnsent((all) => [...all, { ...message, at }].sort((a, b) => a.at - b.at));
           return true;
         },
       };
     },
+    unsent,
+    /** Takes one that couldn't be sent out of the conversation, to go again or back into the box. */
+    forget: (id: string) => keepUnsent((all) => all.filter((one) => one.id !== id)),
     sending: under,
     landed,
     isGoing: () => going.has(key),
@@ -96,7 +94,7 @@ export function boxOf(host: string, thread: string) {
 /** That box, as it is now. */
 export function useBoxOf(host: string, thread: string) {
   const box = boxOf(host, thread);
-  return { ...box, text: useSyncExternalStore(listen, box.read), going: useSyncExternalStore(listen, box.isGoing), sending: useSyncExternalStore(listen, box.sending) };
+  return { ...box, text: useSyncExternalStore(listen, box.read), going: useSyncExternalStore(listen, box.isGoing), sending: useSyncExternalStore(listen, box.sending), unsent: useSyncExternalStore(listen, box.unsent) };
 }
 
 // For an hour on December 29, 2026, the words to an agent were in the tab's own storage: gone with the tabs open then. This can go Jan 29, 2027.

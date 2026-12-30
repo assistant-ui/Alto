@@ -62,15 +62,9 @@ export function Composer({ label = "Message", text, hints = NO_HINTS, files = []
   const empty = !text.trim() && !files.some((f) => !f.problem);
   const ready = !held && !empty && !files.some((f) => f.waiting);
   const beside = queues && !empty;
-  // Words put in from outside leave the caret where the words before it are the same: not at the end, where the browser sends
-  // it. An empty box has none, and as they dictate it goes along with what is said. Read here, before the new text is in the field.
-  const was = field.current;
-  const stays = was && was === document.activeElement && !listening && text !== was.value && was.value.trim() && text.startsWith(was.value.slice(0, was.selectionEnd));
-  const caret = stays ? ([was.selectionStart, was.selectionEnd, was.selectionDirection] as const) : undefined;
   useLayoutEffect(() => {
     const el = field.current;
     if (!el) return;
-    if (caret) el.setSelectionRange(...caret);
     // Its box keeps its height as the field folds to be measured: a list above would grow for that moment, and leave its foot.
     const box = words.current!;
     box.style.minHeight = `${box.offsetHeight}px`;

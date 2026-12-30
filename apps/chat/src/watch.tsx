@@ -9,11 +9,12 @@ import { Boundary } from "alto-ui/boundary";
 import { type AnyIcon, Composer, Notice, ShimmerText, Skeleton, SkeletonReveal } from "alto-ui/kit";
 import { AntigravityLogo, ClaudeCodeLogo, ClaudeLogo, CodexLogo, OpenaiLogo } from "alto-ui/kit/logos";
 import { fromTable } from "alto-ui/from-table";
-import { useBoxOf, type Sending } from "./mine";
+import { useBoxOf, type Sending, type Unsent } from "./mine";
 import { useDictation } from "./dictation";
 import type { MayRestart } from "alto-ui/dictate";
 import type { Favorite } from "../shared/chat";
 import { useFoot } from "alto-ui/use-foot";
+import { flushSync } from "react-dom";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { agents, askRefusedAgain, failed, useAgents, useEnded, useRefused, useThread, type Agent, type Host, type Message, type Older, type Model, type Thread, type Watched as Now, type Refusal } from "./agents";
 import { Picker, type Picked, type Place, type Provider } from "./pick";
@@ -130,7 +131,24 @@ function useBox({ host, thread, ...asking }: { host: Host; thread: string } & As
   const box = useBoxOf(host.id, thread);
   const ref = useRef<HTMLFormElement>(null);
   const { drop, ...dictation } = useDictation({ into: () => ref.current!.querySelector("textarea")!, write: box.write, at: () => ({ watched: { host: host.id, thread } }), ...asking });
-  return { ...box, drop, field: { ref, text: box.text, onText: box.write, ...dictation } };
+  /** Sends `text` to the agent, whatever is in the box. What fails stays in the conversation. */
+  const send = (text: string) => {
+    const { message, had, failed: stays } = box.sends(text);
+    agents.send(host.id, thread, message).then(had, (e: unknown) => {
+      const why = stays() && failed(e, host);
+      if (why) asking.onProblem(why);
+    });
+  };
+  /** Back into the box, below what is there, with the caret at its end. */
+  const edit = ({ id, text }: Unsent) => {
+    drop();
+    box.forget(id);
+    flushSync(() => box.write([box.text, text].filter((one) => one.trim()).join("\n\n")));
+    const field = ref.current?.querySelector("textarea");
+    field?.focus();
+    field?.setSelectionRange(field.value.length, field.value.length);
+  };
+  return { ...box, drop, send, edit, field: { ref, text: box.text, onText: box.write, ...dictation } };
 }
 type BoxOf = ReturnType<typeof useBox>;
 
@@ -145,8 +163,8 @@ function Box({ host, thread, hosts = [host], onElsewhere, favorites, onFavor, of
   };
   const send = () => {
     box.drop();
-    const { message, had, back } = box.take();
-    agents.send(host.id, thread.id, message).then(had, (e: unknown) => back() && tell(e));
+    box.write("");
+    box.send(box.text.trim());
   };
   return (
     <Composer
@@ -305,6 +323,16 @@ export function Watched({ host, now, box: words, onProblem, ...elsewhere }: { ho
             {data.incomplete && !data.older && <li><Notice title="This isn't the beginning">{`What was said before is only on ${host.name}.`}</Notice></li>}
             {data.messages.flatMap((m) => [...(data.older ?? []).filter((o) => o.before === m.id).map((o) => <Earlier key={`before ${m.id}`} older={o} root={box} />), <Said key={m.id} message={m} drawing={drawing} />])}
             {[...data.queued, ...sending].map((w: Sending) => <li key={w.id} className="chat-asked"><p>{w.text}</p>{!told!.has(w.id) ? w.at === undefined && <Late /> : data.status === "running" && <small>The agent reads it after this turn</small>}</li>)}
+            {(JSON.parse(words.unsent) as Unsent[]).map((w) => (
+              <li key={w.id} className="chat-asked">
+                <p>{w.text}</p>
+                <small className="chat-unsent">
+                  Not sent
+                  {status === "live" && data.can.send && <button type="button" onClick={() => (words.forget(w.id), words.send(w.text))}>Send again</button>}
+                  {status === "live" && (data.can.send || ended) && <button type="button" onClick={() => words.edit(w)}>Edit</button>}
+                </small>
+              </li>
+            ))}
             {data.interrupting && <li role="status"><ShimmerText>Stopping</ShimmerText></li>}
             {data.status === "ended" && <li><Notice title="This conversation has ended">{ended && status === "live" ? `Its agent on ${host.name} runs no more. Write below to have a new one go on here: it will remember everything it read in this conversation.` : `Its agent on ${host.name} runs no more, so nothing can be sent to it. Start a new conversation to go on.`}</Notice></li>}
             {status === "offline" && <li><Notice tone="warning" title={`Not connected to ${host.name}`}>This is what Chat read last. The rest comes by itself once the connection is back.</Notice></li>}
