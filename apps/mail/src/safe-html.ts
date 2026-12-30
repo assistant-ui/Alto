@@ -5,7 +5,7 @@
 //
 // - No scripts, frames, objects, forms or inputs, meta, link or base, SVG or MathML, media.
 // - Remote images never load: an <img> keeps only a data: source (inline images); every other one goes, counted.
-// - CSS stays (newsletters need it) but can't import or fetch: @import and url(…) that isn't data: are taken out.
+// - CSS stays (newsletters need it) but can't import or fetch: this browser reads it, and only what uses functions known to fetch nothing, and data: images, is kept.
 // - No <ruby>: its words stay, a reading in parentheses.
 // - Links (and image map areas) open outside the app (http, https, mailto only), without the app as referrer.
 import { plainRuby } from "alto-ui/plain-ruby";
@@ -16,35 +16,71 @@ const FORBID_ATTR = ["srcset", "formaction", "action", "background", "ping", "po
 const DATA_IMAGE = /^data:image\/(png|jpe?g|gif|webp|bmp|avif);base64,/i;
 const SAFE_LINK = /^(https?:|mailto:)/i;
 
-/** The whole address of an inline image: with nothing after it that could be more CSS. */
-const DATA_URL = /^\s*data:image\/(png|jpe?g|gif|webp|bmp|avif);base64,[a-z0-9+/=%\s]*$/i;
+// ---- An email's CSS, as this browser's own parser reads it: what is kept is what it understood, whatever it was written as
 
-/** CSS without comments, its letters written as themselves (u\72l is url), so that a name has one spelling. */
-const plainCss = (css: string) =>
-  css
-    .replace(/\\(?:([0-9a-f]{1,6})(?:\r\n|[ \t\r\n\f])?|([\s\S]))/gi, (whole, hex?: string, char?: string) => {
-      if (char !== undefined) return /[a-z]/i.test(char) ? char : whole;
-      const said = String.fromCharCode(parseInt(hex!, 16));
-      // The space ends it: a letter that follows may be a hex digit.
-      return parseInt(hex!, 16) < 128 && /[a-z]/i.test(said) ? said : `\\${hex} `;
-    })
-    .replace(/\/\*[\s\S]*?(?:\*\/|$)/g, " ");
+/** The functions a value may use. Whatever takes an address (url, image-set, src, …) isn't one, nor what a browser adds later. */
+const FUNCTIONS = new Set(
+  (
+    "rgb rgba hsl hsla hwb lab lch oklab oklch color color-mix light-dark var env calc min max clamp round mod rem abs sign " +
+    "linear-gradient radial-gradient conic-gradient repeating-linear-gradient repeating-radial-gradient repeating-conic-gradient " +
+    "-webkit-linear-gradient -webkit-radial-gradient -webkit-repeating-linear-gradient -webkit-repeating-radial-gradient -webkit-gradient from to color-stop " +
+    "matrix matrix3d translate translatex translatey translatez translate3d scale scalex scaley scalez scale3d rotate rotatex rotatey rotatez rotate3d skew skewx skewy perspective " +
+    "blur brightness contrast drop-shadow grayscale hue-rotate invert opacity saturate sepia " +
+    "cubic-bezier steps linear rect inset circle ellipse polygon path counter counters repeat minmax fit-content"
+  ).split(" "),
+);
+const INLINE_IMAGE = /url\(\s*(["']?)data:image\/(png|jpe?g|gif|webp|bmp|avif);base64,[a-z0-9+/=%\s]*\1\s*\)/gi;
 
-/** CSS with nothing that fetches: url()s other than inline images, the functions that take an address as a string, and @import gone. */
-function quietCss(css: string): { css: string; removed: number } {
+/** Whether a value fetches nothing: no function but those above, and inline images. One the browser itself writes with a backslash could hide a name. */
+function quiet(value: string): boolean {
+  const rest = value.replace(INLINE_IMAGE, " ");
+  return !rest.includes("\\") && [...rest.matchAll(/([^\s(),;:'"/*+]*)\(/g)].every(([, name]) => !name || FUNCTIONS.has(name.toLowerCase()));
+}
+
+/** Takes out of `style` what isn't quiet; answers how much. A shorthand with a var() in it says nothing of what it is, so it goes too. */
+function quietStyle(style: CSSStyleDeclaration): number {
   let removed = 0;
-  const gone = (instead: string) => () => (removed++, instead);
-  const out = plainCss(css)
-    .replace(/@import[^;]*;?/gi, gone(" "))
-    .replace(/url\(\s*(?:"([^"]*)"\s*\)|'([^']*)'\s*\)|([^)]*)(?:\)|$))/gi, (whole, double?: string, single?: string, bare?: string) => (DATA_URL.test(double ?? single ?? bare ?? "") ? whole : (removed++, "none")))
-    // A function no browser knows: it drops the declaration.
-    .replace(/(?:image-set|image|src)\(/gi, gone("x("))
-    .replace(/expression\s*\(|behavior\s*:|-moz-binding\s*:|javascript\s*:/gi, "x(");
-  return { css: out, removed };
+  for (const name of [...style]) {
+    const value = style.getPropertyValue(name);
+    if (value.trim() && quiet(value)) continue;
+    style.removeProperty(name);
+    removed++;
+  }
+  return removed;
+}
+
+type Rules = { readonly cssRules: CSSRuleList; deleteRule?(at: number | string): void };
+/** The rules with a style of their own, and the ones that hold others. Any other (a font, @import, @property) goes. */
+const STYLED = ["CSSStyleRule", "CSSKeyframeRule", "CSSNestedDeclarations"];
+const HOLDERS = ["CSSMediaRule", "CSSSupportsRule", "CSSLayerBlockRule", "CSSContainerRule", "CSSKeyframesRule"];
+
+function quietRules(rules: Rules): number {
+  let removed = 0;
+  for (let i = rules.cssRules.length - 1; i >= 0; i--) {
+    const rule = rules.cssRules[i]!;
+    const kind = rule.constructor.name;
+    const styled = STYLED.includes(kind);
+    if (styled) removed += quietStyle((rule as CSSStyleRule).style);
+    if (!styled && !HOLDERS.includes(kind)) {
+      rules.deleteRule!(i);
+      removed++;
+    } else if ("cssRules" in rule) removed += quietRules(rule as unknown as Rules);
+  }
+  return removed;
+}
+
+/** A <style> as a sheet with nothing in it that fetches. The sheet itself is used, never written out and read again. */
+function quietSheet(css: string, media: string): { sheet: CSSStyleSheet; removed: number } {
+  const sheet = new CSSStyleSheet({ media });
+  sheet.replaceSync(css);
+  // The parser leaves @import out by itself.
+  return { sheet, removed: quietRules(sheet) + (css.match(/@import/gi)?.length ?? 0) };
 }
 
 export interface SafeMail {
   body: DocumentFragment;
+  /** Its styles, for the shadow root the body goes into. */
+  sheets: CSSStyleSheet[];
   /** Remote images (and CSS fetches) that were taken out. */
   blocked: number;
 }
@@ -71,15 +107,16 @@ export function safeMailHtml(raw: string): SafeMail | undefined {
       img.remove();
     }
   }
-  for (const el of [...frag.querySelectorAll("[style]")]) {
-    const q = quietCss(el.getAttribute("style") ?? "");
-    blocked += q.removed;
-    el.setAttribute("style", q.css);
+  for (const el of frag.querySelectorAll<HTMLElement>("[style]")) {
+    blocked += quietStyle(el.style);
+    el.setAttribute("style", el.style.cssText);
   }
+  const sheets: CSSStyleSheet[] = [];
   for (const style of [...frag.querySelectorAll("style")]) {
-    const q = quietCss(style.textContent ?? "");
+    const q = quietSheet(style.textContent ?? "", style.media);
     blocked += q.removed;
-    style.textContent = q.css;
+    sheets.push(q.sheet);
+    style.remove();
   }
   for (const a of [...frag.querySelectorAll("a, area")]) {
     const href = a.getAttribute("href") ?? "";
@@ -88,5 +125,5 @@ export function safeMailHtml(raw: string): SafeMail | undefined {
       a.setAttribute("rel", "noopener noreferrer");
     } else a.removeAttribute("href");
   }
-  return { body: frag, blocked };
+  return { body: frag, sheets, blocked };
 }

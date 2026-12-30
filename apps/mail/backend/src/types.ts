@@ -43,8 +43,6 @@ export interface InnerMessage extends MailBody {
 export interface MailMessage extends MailSummary, MailBody {
   cc?: string;
   replyTo?: string;
-  /** All of it as one plain text, with a line where a message inside starts and ends. */
-  text: string;
   /** The thread's messages (this one among them), oldest first, headers only. */
   thread: MailSummary[];
   /** The message in its provider's own web app. */

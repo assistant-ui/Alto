@@ -40,7 +40,7 @@ const KEEP_LISTS = 40;
 const KEEP_MESSAGES = 500;
 const MAX_KEPT_CHARS = 2_000_000;
 /** What a kept message's key starts with. A message kept is not read again, so what changes in one takes a new version here. */
-const MESSAGES = "message:v2";
+const MESSAGES = "message:v3";
 
 export class Mail extends DurableObject {
   #sql = (() => {
@@ -159,11 +159,13 @@ export class Mail extends DurableObject {
   }
 
   /** One message. A message doesn't change once read, so the kept copy answers first; `refresh` reads it again. */
-  async message(id: unknown, opts?: { refresh?: unknown }): Promise<Kept<{ message: MailMessage }>> {
+  async message(id: unknown, opts?: { refresh?: unknown }): Promise<Kept<{ message: MailMessage & { text: string } }>> {
     this.#person();
     if (typeof id !== "string" || id.length > 500) throw new MailError("invalid", "Name a message.");
     const source = await this.#needSource();
-    return this.#read("message", `${MESSAGES}:${source.kind}:${id}`, async () => ({ message: await source.message(id) }), { keptFirst: opts?.refresh !== true });
+    const read = await this.#read("message", `${MESSAGES}:${source.kind}:${id}`, async () => ({ message: await source.message(id) }), { keptFirst: opts?.refresh !== true });
+    // A page opened before Dec 30, 2026 knows no parts, and shows this.
+    return { ...read, message: { ...read.message, text: "Reload Mail to read this email." } };
   }
 
   /** Drops every list and message kept from Gmail: the page calls it when the person signs out. */

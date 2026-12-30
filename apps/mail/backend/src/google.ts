@@ -86,21 +86,6 @@ function bodyOf(root: Part | undefined): MailBody {
   return { parts: root ? walk(root) : [], attachments };
 }
 
-/**
- * A body as one plain text, where a line says where each message inside starts and ends. Mail's page before Dec 30, 2026
- * shows only this, so it says something for words that came as HTML only.
- */
-function textOf({ parts }: MailBody): string {
-  const words = parts.flatMap((p) => (isWords(p) && p.text !== undefined ? [p.text] : []));
-  const said = parts.map((p) => {
-    if (!p.message) return p.text ?? "";
-    const { from, subject } = p.message;
-    return `\n---------- A message inside this one starts. It says it is from: ${from ?? "nobody"}. Subject: ${subject ?? "none"} ----------\n\n${textOf(p.message)}\n\n---------- The message inside ends ----------\n`;
-  });
-  if (!words.length) said.unshift("(These words came with formatting only. Reload Mail to see them.)");
-  return said.filter(Boolean).join("\n");
-}
-
 function summaryOf(m: GmailMessage, account: string): MailSummary {
   const p = m.payload;
   const date = m.internalDate ? new Date(Number(m.internalDate)).toISOString() : header(p, "Date");
@@ -155,7 +140,6 @@ export class GoogleSource implements MailSource {
     if (!GMAIL_ID.test(own)) throw new MailError("invalid", "That isn't a Gmail message id.");
     const account = await this.#account();
     const m = (await this.google.get(`/messages/${own}?format=full`)) as unknown as GmailMessage;
-    const body = bodyOf(m.payload);
     let thread: MailSummary[] = [];
     if (m.threadId && GMAIL_ID.test(m.threadId)) {
       const t = (await this.google.get(`/threads/${m.threadId}?format=metadata&${META}`).catch(() => ({}))) as { messages?: GmailMessage[] };
@@ -167,8 +151,7 @@ export class GoogleSource implements MailSource {
       ...summaryOf(m, account),
       ...(cc && { cc }),
       ...(replyTo && { replyTo }),
-      ...body,
-      text: textOf(body),
+      ...bodyOf(m.payload),
       thread,
       url: `https://mail.google.com/mail/u/${encodeURIComponent(account)}/#all/${own}`,
     };

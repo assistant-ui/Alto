@@ -58,7 +58,9 @@ function drawn({ html, text }: OwnWords) {
   box.append(ruler, host);
   const style = document.createElement("style");
   style.textContent = STYLE;
-  host.attachShadow({ mode: "open" }).append(style, body);
+  const root = host.attachShadow({ mode: "open" });
+  root.append(style, body);
+  if (safe) root.adoptedStyleSheets = safe.sheets;
   // A table with headings keeps its words whole, unless it, the email or a box in between would then scroll or be cut off further sideways.
   const fit = new ResizeObserver(() => {
     for (const table of body.querySelectorAll<HTMLElement>("table:has(> * > tr > th)")) {
@@ -167,7 +169,7 @@ function Inside({ message, asText, depth }: { message: InnerMessage; asText: boo
 }
 
 /** Its parts, or its one HTML and text from a backend of before Dec 30, 2026. */
-const bodyOf = (m: MailMessage & { html?: string }): MailBody => (m.parts ? { parts: m.parts, attachments: m.attachments } : { parts: [{ text: m.text, html: m.html }], attachments: m.attachments });
+const bodyOf = (m: MailMessage & { text?: string; html?: string }): MailBody => (m.parts ? { parts: m.parts, attachments: m.attachments } : { parts: [{ text: m.text, html: m.html }], attachments: m.attachments });
 
 function MessageBody({ message }: { message: MailMessage }) {
   const [asText, setAsText] = useState(false);
