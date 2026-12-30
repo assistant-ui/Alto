@@ -17,7 +17,17 @@ function moved(before: string, after: string, offset: number): number {
   return offset + by;
 }
 
-/** `text`: what the field shows of the `saved` text. `type`: hears what the field has once it is typed in. The rest goes on the textarea. */
+/** Types `more` at the caret of a textarea: by the browser's own editing where it has it, which keeps the caret in view, and always by an input event, so it is typed for all who listen. */
+function insert(el: HTMLTextAreaElement, more: string) {
+  if (document.execCommand("insertText", false, more)) return;
+  el.setRangeText(more, el.selectionStart, el.selectionEnd, "end");
+  el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
+}
+
+/**
+ * `text`: what the field shows of the `saved` text. `type`: hears what the field has once it is typed in. `insert`: types
+ * at its caret (Tab). `forget`: what was typed is given up for somebody else's text, so nothing of it is left to undo. The rest goes on the textarea.
+ */
 export function useCodeText(saved: string, readOnly: boolean, onType: (text: string) => void) {
   // With the line ends a textarea has, or a place in a CRLF file is another one in the field.
   const file = saved.replace(/\r\n?/g, "\n");
@@ -41,7 +51,7 @@ export function useCodeText(saved: string, readOnly: boolean, onType: (text: str
       composes.current = false;
       behind.current = undefined;
     }
-    if (caret && document.activeElement === area.current) area.current!.setSelectionRange(moved(typed.current, text, caret[0]!), moved(typed.current, text, caret[1]!));
+    if (caret) area.current!.setSelectionRange(moved(typed.current, text, caret[0]!), moved(typed.current, text, caret[1]!));
     typed.current = file;
   }, [file, readOnly]);
   const undo = useRef<ReturnType<typeof ownUndo<HTMLTextAreaElement>>>(undefined);
@@ -70,5 +80,5 @@ export function useCodeText(saved: string, readOnly: boolean, onType: (text: str
     });
   }
   // Leaving the field ends it too, should no compositionend come.
-  return { area, text, type, onFocus: () => void (undo.current = ownUndo(area.current!, BOX)), onCompositionStart: () => (clearTimeout(ended.current), void (composes.current = true)), onCompositionEnd: endComposing, onBlur: endComposing };
+  return { area, text, type, insert, forget: () => undo.current?.forget(), onFocus: () => void (undo.current = ownUndo(area.current!, BOX)), onCompositionStart: () => (clearTimeout(ended.current), void (composes.current = true)), onCompositionEnd: endComposing, onBlur: endComposing };
 }

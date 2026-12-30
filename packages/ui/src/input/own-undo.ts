@@ -2,6 +2,7 @@
 // was, and go on saying it once somebody else has changed the text: they then put words where nobody typed them. Here a
 // step is what its person took out and put in, and moves with each change of somebody else's, so it takes back theirs alone.
 // What starts an Undo differs between Chromium, Safari and Firefox: a change here is tried in all three.
+// What a page types into a field for its person (Tab in code) must send an input event, or it counts as somebody else's change.
 // The steps are the page's, as the browser's are: after the last one in a field, Undo goes on in the field before.
 import { hunksOf } from "../text/line-hunks";
 import { stretch, wordsOf } from "../text/rebase";
@@ -118,6 +119,12 @@ class Field<El extends HTMLElement = any> {
   move(el: El) {
     this.el = el;
     fields.set(el, this);
+  }
+
+  /** Its steps go: its person gave up what they typed. */
+  forget() {
+    for (const steps of [undos, redos]) steps.splice(0, Infinity, ...steps.filter((step) => step.field !== this));
+    if (run?.field === this) run = undefined;
   }
 
   /** This person changed it, by an input event of type `how`. */

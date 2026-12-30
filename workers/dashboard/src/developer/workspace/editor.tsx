@@ -113,7 +113,7 @@ export function Editor({ appId, path, content, flush, discard, readOnly }: {
     clearTimeout(timer.current);
     timer.current = window.setTimeout(() => void save(), AUTOSAVE_MS);
   };
-  const { area, text, type, ...composition } = useCodeText(edit?.text ?? content, readOnly, onType);
+  const { area, text, type, insert, forget, ...composition } = useCodeText(edit?.text ?? content, readOnly, onType);
   const scroller = useRef<HTMLDivElement>(null);
   /** Heard as it scrolls: by the time another file shows, the list of files may have hidden this one, and a hidden one reads as at its top. */
   const scrolled = useRef({ top: 0, left: 0 });
@@ -132,7 +132,7 @@ export function Editor({ appId, path, content, flush, discard, readOnly }: {
   const lines = useMemo(() => Array.from({ length: text.split("\n").length }, (_, i) => i + 1).join("\n"), [text]);
 
   // The text in colour, with a see-through textarea laid exactly over it, both in one scroller: the textarea does the
-  // typing, the selection and undo, and what shows is the coloured copy under it. A last line break has a line after
+  // typing and the selection, and what shows is the coloured copy under it. A last line break has a line after
   // it in a textarea, and none in a <pre>, so the copy ends with one more.
   return (
     <>
@@ -183,9 +183,7 @@ export function Editor({ appId, path, content, flush, discard, readOnly }: {
                 }
                 if (e.key === "Tab" && !e.shiftKey) {
                   e.preventDefault();
-                  const el = e.currentTarget;
-                  el.setRangeText("  ", el.selectionStart, el.selectionEnd, "end");
-                  type(el.value);
+                  insert(e.currentTarget, "  ");
                 }
               }}
             />
@@ -200,7 +198,7 @@ export function Editor({ appId, path, content, flush, discard, readOnly }: {
           description="Keep mine puts your text on the lines you both changed, and keeps their other changes."
           actions={
             <>
-              <button className={ghostButton} onClick={() => (clearTimeout(timer.current), put(undefined))}>
+              <button className={ghostButton} onClick={() => (clearTimeout(timer.current), put(undefined), forget())}>
                 Use theirs
               </button>
               <button onClick={() => keepMine(edit.theirs!)}>Keep mine</button>
