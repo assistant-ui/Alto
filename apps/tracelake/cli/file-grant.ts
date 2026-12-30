@@ -99,9 +99,9 @@ export async function signInToFile(
   const until = Date.now() + (Number(started.expires_in) || 1800) * 1000;
   while (Date.now() < until) {
     await pause(interval);
-    const t = await fetch(meta.token_endpoint, form({ grant_type: DEVICE_GRANT, device_code: started.device_code, client_id: CLI_CLIENT }));
-    const body = (await t.json().catch(() => ({}))) as Record<string, unknown>;
-    if (t.ok && typeof body.access_token === "string" && typeof body.refresh_token === "string") {
+    const t = await fetch(meta.token_endpoint, form({ grant_type: DEVICE_GRANT, device_code: started.device_code, client_id: CLI_CLIENT })).catch(() => undefined);
+    const body = ((await t?.json().catch(() => undefined)) ?? {}) as Record<string, unknown>;
+    if (t?.ok && typeof body.access_token === "string" && typeof body.refresh_token === "string") {
       writeJson(fileOf(resource), {
         resource,
         tokenEndpoint: meta.token_endpoint,
