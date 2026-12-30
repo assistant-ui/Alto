@@ -18,7 +18,7 @@ export const inlineWords = (tokens: Token[]) => parser.parseInline(tokens, words
 
 /** How much of a heading is read: far more than a title shows, and little enough for marked, which reads marks inside marks by calling itself. */
 const SOURCE_MAX = 2000;
-/** The address of a picture written into the text: longer than any words, so it goes before the text is cut. */
+/** Shorten picture addresses only when the heading needs cutting. In code the address itself can be the example. */
 const PICTURE = /([(<])data:image\/[\w.+;=-]*,[^\s)>]*/gi;
 
 /** The first `length` characters of a heading's `text`. A link's address that the cut leaves open is ended there: open, it would be read as words. */
@@ -49,7 +49,7 @@ export function cutHeading(text: string, length: number): string {
 
 /** The words of a heading's `text`, on one line, read by the `lexer` that found it; "" when it has none. */
 export function headingWords(lexer: Lexer, text: string): string {
-  const source = cutHeading(text.replace(PICTURE, "$1data:"), SOURCE_MAX);
+  const source = text.length <= SOURCE_MAX ? text : cutHeading(text.replace(PICTURE, "$1data:"), SOURCE_MAX);
   let title: string;
   try {
     title = inlineWords(lexer.inlineTokens(source));
