@@ -105,7 +105,8 @@ async function leftWords(user: string, gone: AbortSignal): Promise<{ kept: boole
 
 /**
  * Whether to sign `user` out. Without a question only where every place that can hold work of theirs said that it is saved:
- * the apps open here and in the other windows, waited for up to SAVE_MS, and what closed pages left on this device. A place that
+ * the apps open here and in the other windows and what is typed in Alto's own pages there (workHere), waited for up to SAVE_MS,
+ * and what closed pages left on this device. A place that
  * doesn't answer, or fails, is not known, and the person is asked. False: they said Cancel.
  */
 async function sure(user: string): Promise<boolean> {
@@ -148,7 +149,7 @@ async function sure(user: string): Promise<boolean> {
   const by = Date.now() + ANSWER_MS;
   noteSigningOut({ user, by });
   const text = [
-    open === "unsaved" && "Your last changes in an open app aren't saved yet. If you sign out now, they're lost.",
+    open === "unsaved" && "Your last changes aren't saved yet. If you sign out now, they're lost.",
     open === "unknown" && `${here === "unknown" ? "An open app" : "Another Alto window"} didn't say whether your changes there are saved. If they aren't and you sign out now, they're lost. To be sure, cancel and look there first.`,
     left === "unknown" ? "Alto couldn't check this device for unsaved changes. If there are any and you sign out now, they're lost." : left?.text,
   ];

@@ -182,7 +182,7 @@ export const UNSAVED_ASK = "alto-sign-out-unsaved";
 export const THIS_WINDOW = crypto.randomUUID();
 /** Held by every window of Alto while it is open: how many there are to hear from. */
 export const WINDOW_LOCK = "alto-window";
-/** Answers another window that signs out: whether the work in the apps open here is saved. */
+/** Answers another window that signs out: whether the work here is saved, in the open apps and in Alto's own pages (workHere). */
 function answerUnsaved(): void {
   if (navigator.locks) void navigator.locks.request(WINDOW_LOCK, { mode: "shared" }, () => new Promise<never>(() => {})).catch(() => {});
   if (typeof BroadcastChannel !== "function") return;
@@ -240,7 +240,7 @@ export function watchSignOut(quiet: Promise<void> = Promise.resolve()): void {
     const it = signOutNoted();
     // The page before this one, in this tab, signed out so. Somebody who is signed in by now doesn't hear of it.
     if (before !== "saved" && now !== undefined && (now ? it?.user !== now : document.visibilityState === "visible")) {
-      if (!now) say(before === "unsaved" ? "You were signed out while changes in an open app weren't saved. They may be lost." : "You were signed out, and Alto couldn't check whether everything in your open apps was saved.", true);
+      if (!now) say(before === "unsaved" ? "You were signed out while some of your changes weren't saved. They may be lost." : "You were signed out, and Alto couldn't check whether everything in your open apps was saved.", true);
       before = "saved";
       keepWork("saved");
     }
