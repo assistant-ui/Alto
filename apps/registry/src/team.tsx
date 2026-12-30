@@ -121,15 +121,17 @@ export function Team({ worker }: { worker: LiveWorker }) {
   const dark = useDark();
   const [query, setQuery] = useState("");
   const [toasts, setToasts] = useState<Toast[]>([]);
-  /** One press runs them all: it says the person trusts who writes here. */
-  const [running, setRunning] = useState(false);
-  /** But not what an assistant wrote since: each of those waits for a press on it. */
-  const [held, setHeld] = useState<ReadonlySet<string>>(new Set());
-  const runs = (id: string) => running && !held.has(id);
-  const run = (id: string) => {
-    setRunning(true);
-    setHeld((all) => new Set([...all].filter((one) => one !== id)));
-  };
+  /**
+   * The components that run, each by the version that does. The first press runs them all as they are: it says the person trusts who wrote them.
+   * Whatever is written after that waits for a press on it, by whom or what ever, but what this person typed themselves in one that ran (Editor).
+   */
+  const [ran, setRan] = useState<ReadonlyMap<string, number>>();
+  const runs = (id: string) => !!ran && ran.get(id) === state?.components.find((c) => c.id === id)?.version;
+  const run = (id: string) =>
+    setRan((was) => {
+      const now = state?.components ?? [];
+      return new Map([...(was ?? now.map((c) => [c.id, c.version] as const)), ...now.flatMap((c) => (c.id === id ? [[id, c.version] as const] : []))]);
+    });
   /** The component being written: one of the file's, or a new one. */
   const [editing, setEditing] = useState<{ component?: Component; icon?: boolean }>();
   const say = (toast: Omit<Toast, "id">) => {
@@ -168,7 +170,7 @@ export function Team({ worker }: { worker: LiveWorker }) {
   // The assistant works on the file as it is now, and in the editor while that is open.
   const assistant = assistantOf(worker.id);
   const [added, setAdded] = useState<string>();
-  assistant.desk = { ...assistant.desk, components: state?.components ?? [], commands: canEdit ? commands : undefined, onAdded: setAdded, onWrite: (id) => setHeld((all) => new Set([...all, id])) };
+  assistant.desk = { ...assistant.desk, components: state?.components ?? [], commands: canEdit ? commands : undefined, onAdded: setAdded };
   // Alto's works on the same.
   const mode: Mode = editing ? "write" : canEdit ? "add" : "read";
   const known = !!state;
@@ -196,6 +198,8 @@ export function Team({ worker }: { worker: LiveWorker }) {
           commands={commands}
           once={once}
           connection={connection}
+          runs={!editing.component || runs(editing.component.id)}
+          onTyped={(id, version) => setRan((was) => was && new Map([...was, [id, version]]))}
           onDraw={(open) => void (assistant.desk = { ...assistant.desk, open })}
           // A save or a remove may be answered once another one is open: that one stays.
           onClose={() => setEditing((now) => (now === editing ? undefined : now))}

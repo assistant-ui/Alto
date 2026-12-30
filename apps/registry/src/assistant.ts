@@ -17,8 +17,6 @@ export type Desk = {
   /** The file's components, and what changes them for who can. */
   components: Component[];
   commands?: ReturnType<typeof useStatewire<State | undefined, Commands>>["commands"];
-  /** Hears of a component right before it is added or changed: it doesn't run until the person presses for it. */
-  onWrite?: (id: string) => void;
   /** Hears of a component it added. */
   onAdded?: (id: string) => void;
   /** The component the person is writing. `name`: the one it changes; none for a new one. */
@@ -186,11 +184,10 @@ export function toolsOf(desk: () => Desk, seen: Map<string, number>, did: (part:
     inputSchema: { type: "object", properties: { ...WORDS, files: { ...FILES, description: "Its files by path, each its whole text." } }, required: ["title", "about", "files"] },
     act: (change: Change) =>
       attempt("add the component", async () => {
-        const { commands, onWrite, onAdded } = desk();
+        const { commands, onAdded } = desk();
         if (!commands) throw new Error("Only the registry's owner and editors add components.");
         const draft = await changed({ title: "", about: "", files: [] }, change);
         const id = crypto.randomUUID();
-        onWrite?.(id);
         const { name, version } = await commands.add(id, draft);
         seen.set(id, version);
         onAdded?.(id);
@@ -203,14 +200,13 @@ export function toolsOf(desk: () => Desk, seen: Map<string, number>, did: (part:
     inputSchema: { type: "object", properties: { name: { type: "string", description: "Its name as listed. It stays, whatever the title becomes." }, ...WORDS, files: FILES }, required: ["name"] },
     act: ({ name, ...change }: Change & { name: string }) =>
       attempt("change the component", async () => {
-        const { commands, onWrite } = desk();
+        const { commands } = desk();
         if (!commands) throw new Error("Only the registry's owner and editors change components.");
         const was = mine(name);
         const version = seen.get(was.id);
         if (version === undefined) throw new Error("Read the component first.");
         if (version !== was.version) throw new Error("Somebody else saved this component. Read it again, then save.");
         const draft = await changed(was, change);
-        onWrite?.(was.id);
         seen.set(was.id, (await commands.save(was.id, version, draft)).version);
         return { said: `Changed ${draft.title}`, answer: { saved: true, ...missing(draft) } };
       }),
