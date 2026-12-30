@@ -3,7 +3,7 @@ import { composing, commitFirst } from "alto-ui/keys";
 import { ArrowDown01Icon, ArrowDown02Icon, ArrowUp02Icon, Copy01Icon, Delete02Icon, TextBoldIcon, TextItalicIcon, TextUnderlineIcon } from "@hugeicons/core-free-icons";
 import { ChoiceField, ColorPicker, Field, Fold, IconButton, Item, Menu, useNarrow, NumberField, Panel, Segments, SettingsRow, SettingsSection, Switch, TextField, useDraft } from "alto-ui/kit";
 import { useSharedDraft } from "alto-ui/shared-draft";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { resolve } from "../shared/output";
 import type { LibrarySection } from "./layers";
 import { parts, type Shape } from "../shared/vector";
@@ -77,18 +77,50 @@ function VectorEditor({ shape, save }: { shape: Shape; save: (s: Shape) => Promi
   </SettingsSection>;
 }
 
-export function Inspector({ doc, node, selected, canEdit, lock, edit, close, duplicate, remove, library, select, width, size, group, ungroup, savePng, code, picture }: Props) {
-  const { id, frame, kind, style } = node;
+/** One panel for whichever layer is selected. The fields in it are made anew for each. */
+export function Inspector(props: Props) {
+  const { doc, node: { id, frame }, selected, canEdit, lock, edit, close, duplicate, remove, width, size } = props;
   const { index, siblings, parent } = locate(doc, id);
   const narrow = useNarrow();
   const many = selected.length > 1;
   const writable = canEdit && !lock;
+  const move = (index: number) => void edit([{ type: "move", id, parent: parent?.id ?? null, index }]);
+  const label = many ? selected.length + " layers" : frame ? "Artboard" : "Properties";
+  return <Panel name={label} onClose={close} width={width} onWidth={narrow ? undefined : size}
+    actions={writable && <>
+      {parent && !many && <>
+        <IconButton label="Move earlier" icon={ArrowUp02Icon} disabled={!index} onClick={() => move(index - 1)} />
+        <IconButton label="Move later" icon={ArrowDown02Icon} disabled={index === siblings.length - 1} onClick={() => move(index + 1)} />
+      </>}
+      <IconButton label="Duplicate" icon={Copy01Icon} shortcut="mod+d" onClick={duplicate} />
+      <IconButton label="Delete layer" icon={Delete02Icon} className="is-danger" onClick={remove} />
+    </>}>
+    <Fields key={id} {...props} />
+  </Panel>;
+}
+
+function Fields({ doc, node, selected, canEdit, lock, edit, library, select, group, ungroup, savePng, code, picture }: Props) {
+  const { id, frame, kind, style } = node;
+  const { index, parent } = locate(doc, id);
+  const many = selected.length > 1;
+  const writable = canEdit && !lock;
+  useLayoutEffect(() => {
+    // Layers is the one at the left.
+    const panel = document.querySelector<HTMLElement>(".panel:not(.is-left)")!;
+    panel.querySelector(".panel-body")!.scrollTop = 0;
+    const from = document.activeElement as HTMLElement | null;
+    // A button that shows the keyboard's focus as these fields come gives it to the panel. As they go, focus in the panel goes
+    // back to what had it then, before the next layer's fields look for it.
+    if (from?.matches("button:focus-visible")) panel.focus({ preventScroll: true });
+    return () => {
+      if (panel.contains(document.activeElement)) from?.focus({ preventScroll: true });
+    };
+  }, []);
   const [section, change] = useState("Design");
   const [details, setDetails] = useState(false);
   const set = (fields: Extract<Op, { type: "set" }>["fields"]) => edit([{ type: "set", id, fields }]);
   const patch = (style: Record<string, string | number | null>) => edit(selected.map((n) => ({ type: "style", id: n.id, style })));
   const paint = (key: string, value: string | number | null) => patch({ [key]: value });
-  const move = (index: number) => void edit([{ type: "move", id, parent: parent?.id ?? null, index }]);
   const text = useSharedDraft(node.text, (text) => set({ text }), { code: true });
   const [range, mark] = useState<{ start: number; end: number; value: string }>();
   async function splitText() {
@@ -148,19 +180,10 @@ export function Inspector({ doc, node, selected, canEdit, lock, edit, close, dup
   const place = (key: "x" | "y", label: string) => <SettingsRow label={label}><NumberField label={label} min={-1000000} max={1000000} value={frame![key]} onChange={(value) => void set({ frame: { ...frame!, [key]: Math.round(value) } })} /></SettingsRow>;
   const fillKey = style.backgroundColor !== undefined ? "backgroundColor" : "background";
   const typography = kind !== "image" && kind !== "vector" && !frame;
-  const label = many ? selected.length + " layers" : frame ? "Artboard" : "Properties";
   const interaction = !many && canLink(node);
   const choices = ["Design", ...(interaction ? ["Prototype"] : []), "Inspect"];
   const showing = !writable ? "Inspect" : choices.includes(section) ? section : "Design";
-  return <Panel name={label} onClose={close} width={width} onWidth={narrow ? undefined : size}
-    actions={writable && <>
-      {parent && !many && <>
-        <IconButton label="Move earlier" icon={ArrowUp02Icon} disabled={!index} onClick={() => move(index - 1)} />
-        <IconButton label="Move later" icon={ArrowDown02Icon} disabled={index === siblings.length - 1} onClick={() => move(index + 1)} />
-      </>}
-      <IconButton label="Duplicate" icon={Copy01Icon} shortcut="mod+d" onClick={duplicate} />
-      <IconButton label="Delete layer" icon={Delete02Icon} className="is-danger" onClick={remove} />
-    </>}>
+  return <>
     {writable && <Segments label="Inspector" value={showing} onChange={change} options={choices.map((value) => ({ label: value, value }))} />}
     {lock && <div className="design-actions">
       <span>Locked by {lock.name}</span>
@@ -273,5 +296,5 @@ export function Inspector({ doc, node, selected, canEdit, lock, edit, close, dup
         {!many && <button type="button" className="muted-btn" onClick={() => library("Tokens")}>{Object.keys(doc.tokens).length ? "Apply a token" : "Create a token"}</button>}
       </SettingsSection>
     </>}
-  </Panel>;
+  </>;
 }
