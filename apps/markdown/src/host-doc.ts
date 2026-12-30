@@ -46,6 +46,10 @@ export function createHostDoc(page: HostPage) {
   let saved = "";
   /** The saves on their way to the LiveWorker, and those nobody answered. */
   const saves = new SentSaves();
+  /** The revision the file says it has: each one as it comes (follow). */
+  let newest = 0;
+  /** Saves not answered yet: the answer says what the file has. */
+  let sending = 0;
   /** When saves went out right after an answer, lately. */
   let again: number[] = [];
 
@@ -100,23 +104,32 @@ export function createHostDoc(page: HostPage) {
     return true;
   }
 
+  /** Reads somebody else's change as it comes. */
+  function catchUp() {
+    if (!sending) void refresh();
+  }
+
   async function save(): Promise<{ done: boolean } | { stored: boolean; refused?: string }> {
     let stored = true;
     /** Why the file refused the text (a viewer's write, too long): trying again won't help. */
     let refused: string | undefined;
     const sent = page.text();
     const over = rev;
-    const r = await put(worker!, sent, over, saves.send(sent)).catch((e: unknown) => {
-      stored = false;
-      if (isRetryable(e)) return;
-      refused = e instanceof CloudError && e.status === 413 ? "It is over 900 KB, the most a document holds." : errorText(e);
-    });
+    sending++;
+    const r = await put(worker!, sent, over, saves.send(sent))
+      .catch((e: unknown) => {
+        stored = false;
+        if (isRetryable(e)) return;
+        refused = e instanceof CloudError && e.status === 413 ? "It is over 900 KB, the most a document holds." : errorText(e);
+      })
+      .finally(() => sending--);
     // Someone else saved since this page read the text: the typing goes over theirs, and saves again.
     if (r?.text !== undefined) return { done: await hear({ ...r, text: r.text }, over) };
     if (r) {
       // Unless a newer text came first, which has this one.
       if (r.rev > rev) ((rev = r.rev), (saved = sent));
       channel.postMessage({ type: "saved", id: page.id() });
+      if (newest > rev) catchUp();
     }
     return { stored, refused };
   }
@@ -176,12 +189,14 @@ export function createHostDoc(page: HostPage) {
   /** A file on a host: its text is the LiveWorker's. */
   async function start(actor: string) {
     worker = await alto.liveWorkers.open(actor);
-    const doc = await worker.call<Doc>("read");
+    const doc = await worker.call<Doc & { live?: true }>("read", saves.page);
     rev = doc.rev;
     saved = lineEnds(doc.text);
     page.setText(saved);
     // Changed on another device while this one looked away.
     onPageBack(() => void refresh());
+    // Without it (a LiveWorker from before) the page hears of a change as it comes back in front, or saves.
+    if (doc.live) void import("./follow").then(({ follow }) => follow(worker!, (now) => ((newest = now) !== rev && catchUp())), () => {});
   }
 
   return {
