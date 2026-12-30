@@ -38,7 +38,7 @@ export class Proposals {
     const text = textOf(o.text);
     const reason = reasonOf(o.reason);
     const title = titleOf(text) ?? refuse(400, "no-title", 'A blueprint starts with its title, a "# " line.');
-    const id = typeof o.blueprint === "string" && o.blueprint.trim() ? o.blueprint.trim().toLowerCase() : idOf(title);
+    const id = typeof o.blueprint === "string" && o.blueprint.trim() ? o.blueprint.trim().toLowerCase() : idOf(title) || (o.base ? "" : this.#numbered(title));
     if (!ID.test(id)) refuse(400, "bad-id", "A blueprint's id is lowercase letters, digits and dashes, up to 40 (harvest, alto-cloud).");
     const bp = this.#store.get(id);
     // An id made from a new title that another blueprint has (long titles cut at 40, punctuation dropped): never an edit of it.
@@ -75,6 +75,17 @@ export class Proposals {
       return this.#applyEdit(proposalOf(row!), merged as string, o.by, "edited", now, title);
     }
     return this.#propose({ blueprint: id, kind, base, text, reason, by: o.by, via: o.via }, { title }, now);
+  }
+
+  /** The id of a new blueprint whose title leaves none (결제): blueprint, then blueprint-2. The one that title has already, also in an open proposal. */
+  #numbered(title: string): string {
+    for (let n = 1; ; n++) {
+      const id = n === 1 ? "blueprint" : `blueprint-${n}`;
+      const bp = this.#store.get(id);
+      const text = bp?.text || this.#sql(`SELECT text FROM proposals WHERE blueprint = ? AND status IN ('pending', 'returned') AND kind != 'constraint' AND text != ''`, id)[0]?.text;
+      const has = titleOf(String(text ?? "")) ?? bp?.title;
+      if (!has || has === title) return id;
+    }
   }
 
   /**
