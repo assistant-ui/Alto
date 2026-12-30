@@ -29,6 +29,8 @@ const DRAFTS = "drafts";
 const FILES_MAX = 2_000;
 /** More than Chat keeps conversations (apps/chat/shared/chat.ts MAX_CHATS). */
 const CHATS_MAX = 1_200;
+/** In the place of a record that made room for newer ones: its conversation has read files, and which isn't known any more. */
+const DROPPED = "assistant-dropped:";
 const READS_MAX = 100;
 /** In the place of files a conversation read and that aren't kept by name any more: others may be able to open them. */
 const MORE = "more";
@@ -82,12 +84,12 @@ export class AssistantFiles {
     this.#kv.put("assistant-files", g);
   }
   /**
-   * A conversation's record. `worked`: the assistant says it has worked in files. Then one without a record has lost it, and what it
-   * read isn't known: it counts as files nobody can name. There is no other way to read a record, so no reader forgets this.
+   * A conversation's record. `worked`: the assistant says it has worked in files. Then one without a record has lost it, as has one whose
+   * record was dropped (putChat), and what it read isn't known: it counts as files nobody can name. There is no other way to read a record, so no reader forgets this.
    */
   talk(id: string, worked: boolean): Chat {
     const talk = this.#kv.get<Chat>(`assistant-chat:${id}`) ?? { reads: {}, went: {}, at: 0 };
-    if (!talk.at && worked) {
+    if (!talk.at && (worked || this.#kv.get(DROPPED + id))) {
       more(talk);
       // A count that begins again begins where no earlier one of this conversation can have been (merge).
       talk.unnamed = Date.now();
@@ -99,7 +101,10 @@ export class AssistantFiles {
     this.#kv.put(`assistant-chat:${id}`, { ...chat, rev: (chat.rev ?? 0) + 1, at: Date.now() });
     if (!fresh) return;
     const all = [...this.#kv.list<Chat>({ prefix: "assistant-chat:" })];
-    for (const [key] of all.sort((a, b) => a[1].at - b[1].at).slice(0, Math.max(0, all.length - CHATS_MAX))) this.#kv.delete(key);
+    for (const [key] of all.sort((a, b) => a[1].at - b[1].at).slice(0, Math.max(0, all.length - CHATS_MAX))) {
+      this.#kv.put(DROPPED + key.slice("assistant-chat:".length), true);
+      this.#kv.delete(key);
+    }
   }
 }
 
