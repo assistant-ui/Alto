@@ -8,6 +8,15 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 ## Unreleased
 
+- `withAlto`: a route handler can use `NextRequest` and `NextResponse` from `next/server` as in Next:
+  `request.nextUrl.clone()`, all of `request.cookies`, and `cookies` on an answer, also on one from
+  `NextResponse.json()` or `NextResponse.redirect()`. Before, `clone()` and an answer's `cookies.set()` ended in a 500,
+  a change to `request.nextUrl` itself was lost, and `NextResponse.redirect()` left out the headers you gave it. As in
+  Next, it now throws for an address that isn't absolute (write `new URL("/path", request.url)`) or a status that isn't
+  a redirect's. An app also builds when it imports `connection`, `URLPattern`, `userAgent` or `userAgentFromString` from
+  there. Before, `next build` ended with `No matching export`, and so the site's own build failed too. The last two
+  bring the parser of the app's own Next, 18 KB, only where they are imported or a package `require()`s `next/server`.
+  A cookie that a route sets still isn't kept, and an app's requests carry none.
 - `alto({ server })`: HTML pages copied from `public/` can call the app's server as soon as they load, just like
   `index.html`. Before, a request from one of those pages waited a minute and ended in a 504. Rebuild the app with
   this version to pick up the fix.

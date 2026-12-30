@@ -18,14 +18,24 @@
 // runs it reads that one's request, which in a page is the same person's.
 // An app that imports no next/headers runs its handlers side by side.
 
+/** A header's `name=value` pairs, names as they were sent, as Next reads them: one that can't be decoded is left out. */
+export function pairsOf(header: string): Map<string, string> {
+  const pairs = new Map<string, string>();
+  for (const pair of header.split(/; */)) {
+    if (!pair) continue;
+    const i = pair.indexOf("=");
+    try {
+      pairs.set(i < 0 ? pair : pair.slice(0, i), i < 0 ? "true" : decodeURIComponent(pair.slice(i + 1)));
+    } catch {}
+  }
+  return pairs;
+}
+
 /** A request's cookies, read from its Cookie header. Changes stay here: Alto keeps no cookie an app's server sets. */
 export class Cookies {
-  #jar = new Map<string, string>();
+  #jar: Map<string, string>;
   constructor(header: string | null) {
-    for (const pair of (header ?? "").split(/; */)) {
-      const i = pair.indexOf("=");
-      if (i > 0) this.#jar.set(pair.slice(0, i), decodeURIComponent(pair.slice(i + 1)));
-    }
+    this.#jar = pairsOf(header ?? "");
   }
   get size(): number {
     return this.#jar.size;
@@ -48,7 +58,8 @@ export class Cookies {
     else this.#jar.set(name.name, name.value);
     return this;
   }
-  delete(name: string | string[] | { name: string }): this {
+  /** Gives the cookies, as Next's cookies() does. `unknown`: on a NextRequest it says whether each was there (server.ts). */
+  delete(name: string | string[] | { name: string }): unknown {
     for (const key of Array.isArray(name) ? name : [typeof name === "string" ? name : name.name]) this.#jar.delete(key);
     return this;
   }

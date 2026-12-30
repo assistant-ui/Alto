@@ -21,10 +21,11 @@
 //   the sandbox's service worker sends the page's requests for those routes
 //   there, or to the page, which runs it when there is no cloud.
 //   What they import from next/server, next/cache and next/headers is Alto's
-//   own (server.ts, cache.ts, headers.ts). Nothing is cached: a handler runs
-//   for every request. next/navigation is Next's own, and works. next/og
-//   needs Node, so a handler that imports it stops the build; any other next/*
-//   module is Next's own too, untried, and the build names it with its routes.
+//   own (server.ts, cache.ts, headers.ts), but for userAgent(), which is
+//   Next's. Nothing is cached: a handler runs for every request.
+//   next/navigation is Next's own, and works. next/og needs Node, so a handler
+//   that imports it stops the build; any other next/* module is Next's own
+//   too, untried, and the build names it with its routes.
 //   Model strings use the AI SDK's gateway provider, answered by Alto.
 //   `"use generative"` modules are compiled for the server with the app's own
 //   compiler, the one withAui's loader runs in `next build`.
@@ -147,14 +148,28 @@ const NEEDS_NODE = /^next\/og(\.js)?$/;
  * Resolves next/server, next/cache and next/headers to Alto's modules and
  * server-only to nothing, and notes in `uses` what else of next/* is imported.
  * A module that needs Node becomes an empty one: the build is stopped once the
- * routes that reach it are known (writeApp).
+ * routes that reach it are known (writeApp). userAgent() and
+ * userAgentFromString() of next/server are the app's own Next's: their parser
+ * is 18 KB, which esbuild leaves out unless one of them is imported or a
+ * package require()s next/server.
  */
 const nextShims = (uses: NextUses, projectDir: string): Plugin => ({
   name: "alto-next-shims",
   setup(b) {
     const nextDir = dirname(realpathSync(createRequire(join(projectDir, "package.json")).resolve("next/package.json"))) + sep;
     const imports = async (importer: string, names: RegExp) => names.test(await uncommented(readFileSync(importer, "utf8"), importer));
-    b.onResolve({ filter: /^next\/server(\.js)?$/ }, () => ({ path: sibling("server") }));
+    b.onResolve({ filter: /^next\/server(\.js)?$/ }, () => ({ path: "next/server", namespace: "alto-next-server" }));
+    b.onLoad({ filter: /.*/, namespace: "alto-next-server" }, () => ({
+      contents: [
+        `export * from ${JSON.stringify(sibling("server"))};`,
+        `const next = () => require(${JSON.stringify(join(nextDir, "dist/server/web/spec-extension/user-agent.js"))});`,
+        `export const userAgent = (request) => next().userAgent(request);`,
+        `export const userAgentFromString = (agent) => next().userAgentFromString(agent);`,
+      ].join("\n"),
+      resolveDir: projectDir,
+    }));
+    // Next compiled the parser for Node: it reads __dirname as it loads, which neither a Worker nor a page has.
+    b.onLoad({ filter: /[\\/]next[\\/]dist[\\/]compiled[\\/]ua-parser-js[\\/]/ }, ({ path }) => ({ contents: `var __dirname = "/";${readFileSync(path, "utf8")}` }));
     b.onResolve({ filter: /^next\/cache(\.js)?$/ }, async ({ importer }) => {
       if (await imports(importer, /\brevalidate(Path|Tag)\b/)) uses.revalidating.add(importer);
       return { path: sibling("cache") };
