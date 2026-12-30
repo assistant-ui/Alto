@@ -30,13 +30,16 @@ const cssFunctions = new Set([
   "rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color", "color-mix", "light-dark",
   "linear-gradient", "radial-gradient", "conic-gradient", "repeating-linear-gradient", "repeating-radial-gradient", "repeating-conic-gradient",
 ]);
+/** The letters of a name in any script: Hindi and Thai write vowels as marks (`\p{M}`). */
+const letters = String.raw`\p{L}\p{M}`;
+const call = new RegExp(String.raw`([${letters}\w-]+)\s*\(`, "gu");
 /** Whether every function in a value is one of those. A minus before a bracket is no name. */
-const onlyKnown = (value: string) => [...value.matchAll(/([\p{L}\w-]+)\s*\(/gu)].every(([, name]) => name === "-" || cssFunctions.has(name!.toLowerCase()));
+const onlyKnown = (value: string) => [...value.matchAll(call)].every(([, name]) => name === "-" || cssFunctions.has(name!.toLowerCase()));
 const known = "Use colors, gradients or sizing functions.";
 const variable = /var\(\s*--([\w.-]+)\s*\)/g;
 const css = z.union([
   z.number().min(-10000).max(10000),
-  z.string().min(1).max(200).regex(/^[\p{L}\w #$%.,()+/'"-]+$/u)
+  z.string().min(1).max(200).regex(new RegExp(`^[${letters}\\w #$%.,()+/'"-]+$`, "u"))
     .refine((s) => !/\d{6}|\d[eE][+-]?\d/.test(s.replace(/#[a-f0-9]{3,8}/gi, "")))
     .refine((s) => onlyKnown(s.replace(variable, "0")), known),
 ]);
@@ -47,7 +50,7 @@ export const picture = z.string().max(400000).regex(/^data:image\/(png|jpeg|webp
 const reference = z.string().regex(/^asset-\d+$/);
 const image = z.union([reference, picture]);
 const font = z.string().max(400000).regex(/^data:font\/woff2;base64,d09GM[g-v][\w+/]+=*$/);
-const family = z.string().trim().regex(/^[\p{L}\d][\p{L}\d _-]{0,63}$/u);
+const family = z.string().trim().regex(new RegExp(`^[\\p{L}\\d][${letters}\\d _-]{0,63}$`, "u"));
 const weight = z.string().regex(/^[1-9]00$/);
 const asset = z.union([picture, font]);
 const fields = z.strictObject({

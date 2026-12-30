@@ -57,8 +57,10 @@ export function resolve(doc: Design, root: Layer, preview?: Extract<Op, { type: 
     }
     if (style.backdropFilter) style.WebkitBackdropFilter = style.backdropFilter;
     if (typeof style.fontFamily === "string") {
-      const name = style.fontFamily.split(",")[0]!.trim().replace(/^['"]|['"]$/g, "");
-      if (Object.hasOwn(doc.fonts, name)) style.fontFamily = '"Design ' + name + '", ' + style.fontFamily;
+      const first = style.fontFamily.split(",")[0]!.trim();
+      const name = first.replace(/^['"]|['"]$/g, "");
+      // Without quotes a word that starts with a digit (Source Sans 3) makes the whole list invalid.
+      if (Object.hasOwn(doc.fonts, name)) style.fontFamily = '"Design ' + name + '", ' + (first === name ? style.fontFamily.replace(name, '"$&"') : style.fontFamily);
     }
     if ((style.width || style.display === "flex") && style.position !== "absolute") style.maxWidth ??= "100%";
     if (n.kind === "button") style.whiteSpace ??= "normal";
