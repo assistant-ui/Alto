@@ -350,9 +350,10 @@ export function readAuthor(): Author | undefined {
 }
 
 export let committing = false;
-/** Commits the changes; `typed` is the author asked for in the bar, else the one kept. */
-export async function commit(typed?: { name: HTMLInputElement; email: HTMLInputElement }) {
+/** Commits the changes to `at`, the branch the button names; `typed` is the author asked for in the bar, else the one kept. */
+export async function commit(at: string, typed?: { name: HTMLInputElement; email: HTMLInputElement }) {
   if (committing) return;
+  if (going !== at) return say(`Not committed: you went to ${going} meanwhile.`);
   const author = typed ? { name: typed.name.value.trim(), email: typed.email.value.trim() } : readAuthor();
   if (!author?.name || !author.email) {
     (author?.name ? typed?.email : typed?.name)?.focus();
@@ -367,7 +368,6 @@ export async function commit(typed?: { name: HTMLInputElement; email: HTMLInputE
   try {
     // The changes go on `tip` only (expect): a path a commit since changed under them stops the commit, once. It then
     // counts as changed on `tip`, so committing again puts this version over theirs.
-    const at = branch;
     let tip = await repo.head(at);
     const [staged, said] = [new Map(changes), message];
     let moved = await movedUnder(tip, staged);

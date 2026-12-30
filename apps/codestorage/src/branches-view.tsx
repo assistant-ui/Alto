@@ -107,6 +107,8 @@ export async function branchesView(): Promise<ReactNode> {
       </Box>
     ) : null;
   const others = names.filter((b) => b !== def);
+  /** The branch the button names: the page may be at another before this is drawn again. */
+  const on = branch;
   return (
     <section aria-label="Branches" className={PAGE}>
       <div className={TOOLBAR}>
@@ -118,11 +120,11 @@ export async function branchesView(): Promise<ReactNode> {
             onSubmit={async (e) => {
               e.preventDefault();
               const name = (e.currentTarget.elements.namedItem("name") as HTMLInputElement).value.trim();
-              const from = branch;
               if (!name || !head) return;
+              if (branch !== on) return say(`Not made: you went to ${branch} meanwhile.`);
               try {
                 await repo.createBranch(name, head);
-                say(`Made ${name} from ${from}.`);
+                say(`Made ${name} from ${on}.`);
                 await goTo(name);
                 await render();
               } catch (e) {
@@ -134,7 +136,7 @@ export async function branchesView(): Promise<ReactNode> {
             <Input name="name" placeholder="new-branch" aria-label="New branch name" spellCheck={false} className="h-control w-44 font-mono text-meta" />
             <Button type="submit" size="sm" disabled={!head}>
               <GitBranch />
-              {showMarks(`New branch from ${branch}`)}
+              {showMarks(`New branch from ${on}`)}
             </Button>
           </form>
         )}
