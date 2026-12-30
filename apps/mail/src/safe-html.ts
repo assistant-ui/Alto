@@ -16,12 +16,29 @@ const FORBID_ATTR = ["srcset", "formaction", "action", "background", "ping", "po
 const DATA_IMAGE = /^data:image\/(png|jpe?g|gif|webp|bmp|avif);base64,/i;
 const SAFE_LINK = /^(https?:|mailto:)/i;
 
-/** CSS with nothing that fetches: url()s other than data: images and @import gone. */
+/** The whole address of an inline image: with nothing after it that could be more CSS. */
+const DATA_URL = /^\s*data:image\/(png|jpe?g|gif|webp|bmp|avif);base64,[a-z0-9+/=%\s]*$/i;
+
+/** CSS without comments, its letters written as themselves (u\72l is url), so that a name has one spelling. */
+const plainCss = (css: string) =>
+  css
+    .replace(/\\(?:([0-9a-f]{1,6})(?:\r\n|[ \t\r\n\f])?|([\s\S]))/gi, (whole, hex?: string, char?: string) => {
+      if (char !== undefined) return /[a-z]/i.test(char) ? char : whole;
+      const said = String.fromCharCode(parseInt(hex!, 16));
+      // The space ends it: a letter that follows may be a hex digit.
+      return parseInt(hex!, 16) < 128 && /[a-z]/i.test(said) ? said : `\\${hex} `;
+    })
+    .replace(/\/\*[\s\S]*?(?:\*\/|$)/g, " ");
+
+/** CSS with nothing that fetches: url()s other than inline images, the functions that take an address as a string, and @import gone. */
 function quietCss(css: string): { css: string; removed: number } {
   let removed = 0;
-  const out = css
-    .replace(/@import[^;]*;?/gi, () => (removed++, ""))
-    .replace(/url\(\s*(['"]?)(.*?)\1\s*\)/gi, (whole, _q: string, url: string) => (DATA_IMAGE.test(url.trim()) ? whole : (removed++, "none")))
+  const gone = (instead: string) => () => (removed++, instead);
+  const out = plainCss(css)
+    .replace(/@import[^;]*;?/gi, gone(" "))
+    .replace(/url\(\s*(?:"([^"]*)"\s*\)|'([^']*)'\s*\)|([^)]*)(?:\)|$))/gi, (whole, double?: string, single?: string, bare?: string) => (DATA_URL.test(double ?? single ?? bare ?? "") ? whole : (removed++, "none")))
+    // A function no browser knows: it drops the declaration.
+    .replace(/(?:image-set|image|src)\(/gi, gone("x("))
     .replace(/expression\s*\(|behavior\s*:|-moz-binding\s*:|javascript\s*:/gi, "x(");
   return { css: out, removed };
 }

@@ -85,11 +85,15 @@ export class Mail extends DurableObject {
 
   // ---- What was read, kept
 
-  async #keep(kind: "list" | "message", key: string, value: unknown) {
+  /** How often what was kept was dropped (forgetKept): what was asked for before that isn't kept after it. */
+  #forgotten = 0;
+
+  async #keep(kind: "list" | "message", key: string, value: unknown, forgotten: number) {
     let body = JSON.stringify(value);
     if (body.length > MAX_KEPT_CHARS) return;
     const vault = await this.#openVault();
     if (vault) body = await vault.seal(`kept:${key}`, body);
+    if (forgotten !== this.#forgotten) return;
     const at = Date.now();
     this.#sql.exec(`INSERT INTO kept (key, kind, at, body) VALUES (?, ?, ?, ?) ON CONFLICT (key) DO UPDATE SET at = excluded.at, body = excluded.body`, key, kind, at, body);
     const most = kind === "list" ? KEEP_LISTS : KEEP_MESSAGES;
@@ -112,9 +116,10 @@ export class Mail extends DurableObject {
       const kept = await this.#kept<T>(key);
       if (kept) return { ...kept.value, at: kept.at };
     }
+    const forgotten = this.#forgotten;
     try {
       const value = await live();
-      await this.#keep(kind, key, value);
+      await this.#keep(kind, key, value, forgotten);
       return { ...value, at: Date.now() };
     } catch (e) {
       const kept = await this.#kept<T>(key);
@@ -164,6 +169,7 @@ export class Mail extends DurableObject {
   /** Drops every list and message kept from Gmail: the page calls it when the person signs out. */
   async forgetKept(): Promise<void> {
     this.#person();
+    this.#forgotten++;
     this.#sql.exec(`DELETE FROM kept WHERE key LIKE '%:google:%' OR key LIKE 'list:google:%' OR key = 'folders:google'`);
   }
 

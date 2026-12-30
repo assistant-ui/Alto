@@ -59,14 +59,19 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
   const moreRead = useRef(0);
 
   useEffect(() => {
+    let live = true;
     void keptGet<MailFolder[]>(worker.id, "folders").then((f) => f && setFolders((now) => (now.length ? now : f)));
     callDirect<MailFolder[]>(worker, "folders").then(
       (f) => {
+        if (!live) return;
         setFolders(f);
         void keptPut(worker.id, "folders", f);
       },
       () => undefined,
     );
+    return () => {
+      live = false;
+    };
   }, [worker]);
 
   const load = useCallback(
