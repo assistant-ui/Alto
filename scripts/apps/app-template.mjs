@@ -22,7 +22,7 @@ export function writeAppTemplate({ repo, app, name, title, single, description }
   // Not after a hyphen: a class name such as items-baseline is CSS, not the app.
   const rename = (text, html) =>
     text
-      .replace(/(?<=\bclass |\bactors\.|\bkind: ")Baseline\b|\bBaseline(?=": \{)/g, code)
+      .replace(/(?<=\bclass |\bconst |\bactors\.|\bkind: ")Baseline\b|\bBaseline(?=": \{)/g, code)
       .replace(/(?<!-)\bBaseline\b/g, html ? title.replaceAll("&", "&amp;") : title)
       .replace(/(?<!-)\bbaseline\b/g, name);
   const walk = (dir) => {
@@ -33,6 +33,8 @@ export function writeAppTemplate({ repo, app, name, title, single, description }
     }
   };
   walk(app);
+  const backend = join(app, "backend/src/index.ts");
+  if (!new RegExp(`^export (const|class) ${code}\\b`, "m").test(readFileSync(backend, "utf8"))) throw new Error(`app:new: ${backend} doesn't export ${code}.`);
   const manifestFile = join(app, "manifest.json");
   const manifest = JSON.parse(readFileSync(manifestFile, "utf8"));
   manifest.description = description;
