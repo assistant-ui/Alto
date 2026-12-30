@@ -147,7 +147,8 @@ async function newerLive() {
     const l = await live();
     return l.time > Number(time) ? l : undefined;
   } catch (e) {
-    // Cloudflare's API not answering stops no deploy (deploy-worker.mjs deploys then too); it's said.
+    // This check failing stops no deploy; it's said. An upload that can't read what is live is tried again when the
+    // network failed, and deploys whole on any other error (deploy-worker.mjs).
     console.log(`${gh ? "::warning::" : ""}Couldn't read the live dashboard's version (${e.message}): deploying without the newest-wins check.`);
   }
 }
