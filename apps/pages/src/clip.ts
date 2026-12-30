@@ -21,7 +21,7 @@ const loose = (kind: Kind, runs: Run[], more: { checked?: boolean; indent?: numb
   ...(LISTS.includes(kind) && more.indent && { indent: Math.min(more.indent, MAX.indent) }),
 });
 
-const FENCE = /^\s*(`{3,})/;
+const FENCE = /^\s*(`{3,})[^`]*$/;
 /** A sandbox fence can name a language, one word, before the word sandbox and a file path after it. Any other title is plain code's. */
 const SANDBOX = /^\s*`{3,}\s*(?:[\w+#.-]+\s+)?sandbox(?:\s+(\S+))?\s*$/;
 /** Whether a fence is a sandbox's, another app's page, an example or plain code. */
