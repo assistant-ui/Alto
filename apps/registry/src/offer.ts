@@ -3,8 +3,7 @@
 // works on that instead, in what they haven't saved. It can't remove one: that is gone for everyone, so it stays the person's.
 import { alto } from "@alto-os/sdk";
 import type { Offer, OfferedTool } from "../../../packages/sdk/src/experimental-assistant";
-import { byPath, codeGuide, listed, toolsOf, type Desk } from "./assistant";
-import { HOME } from "./home";
+import { AFTER_ADD, byPath, codeGuide, COMMANDS, listed, toolsOf, type Desk } from "./assistant";
 import { ALL } from "./kit";
 
 /** What the person can do here now. */
@@ -44,7 +43,7 @@ export function offerComponents(desk: () => Desk, mode: Mode): () => void {
       name: NAMES[name]!,
       ...(name === "read" && { writes: "nothing" as const }),
       inputSchema: inputSchema as Record<string, unknown>,
-      description: name === "add" ? `${description} They all have it at once, and there is no undo. Press Run on the page shows it: you can't see or run one.\n${guide}` : name === "save" ? `${description} They all have it at once, and there is no undo. Alto's own can't be changed: for one like that, add a new one. A component can't be removed here: the person does that, with Edit on it and then Remove.` : name === "write" ? `${description} Read it with read_draft first.\n${guide}` : description,
+      description: name === "add" ? `${description} They all have it at once, and there is no undo. ${AFTER_ADD} You can't see or run one.\n${guide}` : name === "save" ? `${description} They all have it at once, and there is no undo. Alto's own can't be changed: for one like that, add a new one. A component can't be removed here: the person does that, with Edit on it and then Remove.` : name === "write" ? `${description} Read it with read_draft first.\n${guide}` : description,
     };
     if (name !== "write") return { ...about, execute };
     return {
@@ -67,7 +66,7 @@ export function offerComponents(desk: () => Desk, mode: Mode): () => void {
     {
       name: "list_components",
       writes: "nothing",
-      description: `The components by name: those the team added here, and Alto's own. Each has its command under it on the page, with a button that copies it: one of Alto's is npx shadcn@latest add ${HOME}/<name>.json, and a team's needs an address that works for an hour, which only that button makes. Call components by their titles.${mode === "read" ? " The person can look at this registry and not change it." : ""}`,
+      description: `The components by name: those the team added here, and Alto's own. ${COMMANDS} Call components by their titles.${mode === "read" ? " The person can look at this registry and not change it." : ""}`,
       inputSchema: NOTHING,
       execute: () => ({ team: desk().components.map(listed), alto: ALL.map(([name, title, about]) => ({ name, title, about })) }),
     },
