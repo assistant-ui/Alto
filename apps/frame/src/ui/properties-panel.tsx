@@ -57,13 +57,14 @@ export function PropertiesPanel() {
   const editor = useEditor();
   const doc = useEditorState((s) => s.preview ?? s.doc);
   const selection = useEditorState((s) => s.selection);
+  const readOnly = useEditorState((s) => s.readOnly);
   const [format, setFormat] = useState<ExportFormat>("png2");
   const nodes = selection.flatMap((id) => (doc.nodes[id] ? [doc.nodes[id] as SceneNode] : []));
 
   if (nodes.length === 0) {
     return (
       <Shell title="Properties">
-        <p className="px-3 py-3 text-[11px] text-dim">Select a layer to edit it</p>
+        <p className="px-3 py-3 text-[11px] text-dim">Select a layer to {readOnly ? "see its properties" : "edit it"}</p>
       </Shell>
     );
   }
@@ -108,8 +109,9 @@ export function PropertiesPanel() {
   const clips = frameProp("clipsContent");
 
   return (
-    <Shell title={only ? only.name : `${nodes.length} layers`} subtitle={only ? TYPE_NAMES[only.type] : undefined}>
-      <Section title="Align">
+    // A role that changes starts the fields over: what was being typed is dropped, as the canvas drops its preview.
+    <Shell key={String(readOnly)} title={only ? only.name : `${nodes.length} layers`} subtitle={only ? TYPE_NAMES[only.type] : undefined}>
+      <Section title="Align" disabled={readOnly}>
         <div className="flex justify-between">
           {ALIGNS.map((a) => (
             <IconButton key={a.mode} icon={a.icon} label={a.label} disabled={parentless} onClick={() => alignSelection(editor, a.mode)} />
@@ -118,7 +120,7 @@ export function PropertiesPanel() {
           <IconButton icon="distributeV" label="Distribute vertically" disabled={nodes.length < 3} onClick={() => distributeSelection(editor, "vertical")} />
         </div>
       </Section>
-      <Section title="Layout">
+      <Section title="Layout" disabled={readOnly}>
         <div className="grid grid-cols-2 gap-1.5">
           <NumberField label="X position" short="X" value={common(nodes, (n) => n.x) ?? 0} {...field((x) => ({ x }))} />
           <NumberField label="Y position" short="Y" value={common(nodes, (n) => n.y) ?? 0} {...field((y) => ({ y }))} />
@@ -135,11 +137,11 @@ export function PropertiesPanel() {
           {radius !== undefined && <NumberField label="Corner radius" short="◜" min={0} value={radius} {...field((cornerRadius, n) => ("cornerRadius" in n ? { cornerRadius } : undefined))} />}
         </div>
       </Section>
-      <Section title="Layer">
+      <Section title="Layer" disabled={readOnly}>
         <NumberField label="Opacity" short="◐" suffix="%" min={0} max={100} decimals={0} value={withPercent(common(nodes, (n) => n.opacity) ?? 1)} {...field((v) => ({ opacity: v / 100 }))} />
       </Section>
       {direction !== undefined && (
-        <Section title="Auto layout">
+        <Section title="Auto layout" disabled={readOnly}>
           <Segmented<LayoutDirection>
             label="Direction"
             value={direction}
@@ -169,7 +171,7 @@ export function PropertiesPanel() {
         </Section>
       )}
       {texts.length > 0 && (
-        <Section title="Text">
+        <Section title="Text" disabled={readOnly}>
           <SelectField<FontFamily> label="Font family" value={textProp("fontFamily") ?? "sans"} options={FONT_FAMILIES} onChange={(fontFamily) => commit(setText({ fontFamily }))} />
           <div className="grid grid-cols-2 gap-1.5">
             <NumberField label="Font size" short="Aa" min={1} value={textProp("fontSize") ?? 16} {...field((fontSize, n) => (n.type === "text" ? { fontSize, ...measureText({ ...n, fontSize }) } : undefined))} />
@@ -272,17 +274,18 @@ function PaintSection({
   onChange: (update: (list: (Fill | Stroke)[]) => (Fill | Stroke)[], live?: boolean) => void;
 }) {
   const editor = useEditor();
+  const readOnly = useEditorState((s) => s.readOnly);
   const noun = kind === "fills" ? "fill" : "stroke";
   const update = (i: number, patch: Partial<Stroke>) => (l: (Fill | Stroke)[]) => l.map((p, j) => (j === i ? { ...p, ...patch } : p));
   return (
-    <Section title={title} action={<IconButton icon="plus" label={`Add ${noun}`} onClick={onAdd} />}>
-      {list === "mixed" && <p className="text-[11px] text-dim">Mixed. Adding one replaces them.</p>}
+    <Section title={title} action={<IconButton icon="plus" label={`Add ${noun}`} disabled={readOnly} onClick={onAdd} />}>
+      {list === "mixed" && <p className="text-[11px] text-dim">{readOnly ? "Mixed" : "Mixed. Adding one replaces them."}</p>}
       {Array.isArray(list) &&
         list.map((paint, i) => (
           <div key={i} className="flex items-center gap-1">
             <div className="flex h-7 min-w-0 flex-1 items-center gap-1 rounded-md bg-field pl-1.5">
-              <ColorSwatch label={`${title} ${i + 1} color`} color={paint.color} onPreview={(color) => onChange(update(i, { color }), true)} onCommit={(color) => onChange(update(i, { color }))} />
-              <HexField label={`${title} ${i + 1} hex`} color={paint.color} onCommit={(color) => onChange(update(i, { color }))} />
+              <ColorSwatch label={`${title} ${i + 1} color`} color={paint.color} disabled={readOnly} onPreview={(color) => onChange(update(i, { color }), true)} onCommit={(color) => onChange(update(i, { color }))} />
+              <HexField label={`${title} ${i + 1} hex`} color={paint.color} readOnly={readOnly} onCommit={(color) => onChange(update(i, { color }))} />
             </div>
             <div className="w-[68px] shrink-0">
               {"width" in paint ? (
@@ -290,6 +293,7 @@ function PaintSection({
                   label={`${title} ${i + 1} width`}
                   short="≡"
                   min={0}
+                  disabled={readOnly}
                   value={paint.width}
                   onPreview={(width) => onChange(update(i, { width }), true)}
                   onCancel={() => editor.cancelPreview()}
@@ -303,6 +307,7 @@ function PaintSection({
                   min={0}
                   max={100}
                   decimals={0}
+                  disabled={readOnly}
                   value={paint.opacity * 100}
                   onPreview={(v) => onChange(update(i, { opacity: v / 100 }), true)}
                   onCancel={() => editor.cancelPreview()}
@@ -313,6 +318,7 @@ function PaintSection({
             <IconButton
               icon="minus"
               label={`Remove ${noun} ${i + 1}`}
+              disabled={readOnly}
               onClick={() => {
                 // A field being typed in (this row's or another's) commits to the paint it was on before the rows shift.
                 endTyping();
