@@ -220,16 +220,18 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     // The names come with the tools, of one tab: what else is known of the front may be a moment ahead or behind.
     return { id, ...(offer?.tools.length && { file: { key: offer.key, names: JSON.stringify({ app: offer.app, ...(offer.file !== undefined && { file: offer.file }) }), tools: offer.tools, call: offer.begin(chat, { worked: workedInFiles(held[chat]?.messages ?? []), message: id }).call } }) };
   };
-  /** The conversations whose words Alto was told are in another's, on this page, so that it isn't asked for each answer: "<from> <to>". Told again on another page, nothing changes in the account. What one read after it was linked isn't in the words that were. */
+  /**
+   * The links Alto was told of on this page, so that it isn't asked for each answer: "<message> <from> <to>". By the message, as one
+   * linked again later comes with what it read since. Told again on another page, nothing changes in the account.
+   */
   const toldLinked = useRef(new Set<string>()).current;
   /** Tells Alto that `chat` has what each conversation linked in `messages` had read in files. One that is gone may have read any. */
   const tellLinked = async (chat: string, messages: readonly Message[]) => {
-    const linked = new Set(messages.flatMap((m) => (m.from === "person" ? (m.files ?? []) : [])).flatMap(({ link }) => (link?.kind === "chat" ? [link.to] : [])));
-    for (const from of linked) {
-      if (toldLinked.has(`${from} ${chat}`)) continue;
+    const links = messages.flatMap((m) => (m.from === "person" ? (m.files ?? []).flatMap(({ link }) => (link?.kind === "chat" ? [{ from: link.to, told: `${m.id} ${link.to} ${chat}` }] : [])) : [])).filter(({ told }) => !toldLinked.has(told));
+    for (const from of new Set(links.map((l) => l.from))) {
       const worked = await readAll(worker, from).then(workedInFiles, (e: unknown) => refusedAs(e) === "gone" || Promise.reject(e));
       await alto.experimental.assistant.copied(from, chat, { worked, toWorked: workedInFiles(messages) });
-      toldLinked.add(`${from} ${chat}`);
+      for (const l of links) if (l.from === from) toldLinked.add(l.told);
     }
   };
 
