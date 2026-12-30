@@ -172,6 +172,12 @@ export function checkChanges(cells: Cells, raw: unknown, expected?: Snapshot): {
       problems.push(`${at} changed while this edit was on its way. Check the sheet and try again.`);
       continue;
     }
+    const given = isRecord(value) ? value.input : value;
+    // The JSON it came in has lost its digits already: 1234567890123456789 arrives as 1234567890123456800.
+    if (Number.isInteger(given) && !Number.isSafeInteger(given)) {
+      problems.push(`${at}: a whole number past ${Number.MAX_SAFE_INTEGER} can lose digits when it is sent as a number. Send it as text, in quotes.`);
+      continue;
+    }
     let change: Change;
     if (value === null) change = { input: "" };
     else if (typeof value === "string") change = { input: value };
