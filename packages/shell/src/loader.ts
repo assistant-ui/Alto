@@ -44,7 +44,7 @@ import { asTrust, canOpenCached, PUBLISHER_REQUIRED, parseDid, type Trust } from
 import { browserTrustStore, checkPage, checkSalt, copyId, copyOf, eraseCopy, frameSource, keepTrust, preconnectSandbox, readTrust, EmbedError, type TrustStore } from "./copies.ts";
 import { dropEmbedRecord, EMBED_CACHE_PREFIX, manifestKept, readEmbedCache, readEmbedKey, writeEmbedRecord, type EmbedCacheEntry } from "./embed-cache.ts";
 import { bytesHash, isSigned, isWebBundle, parseSignedBundle, verifySignatures } from "../../app-bundle/src/swbn/integrity.ts";
-import { verifyHead } from "../../app-bundle/src/swbn/range.ts";
+import { checkAllFiles, truncated, verifyHead } from "../../app-bundle/src/swbn/range.ts";
 import { sha256Hex, sha512Hex } from "../../app-bundle/src/swbn/digest.ts";
 import { checkUpdateUrl } from "../../app-bundle/src/swbn/updates.ts";
 import { readBundleAt, type BundleAt } from "./read-hosted.ts";
@@ -193,33 +193,49 @@ export interface LoadedBundle {
 
 /**
  * Fetches a bundle and checks it as far as the host can. Signed: a valid
- * head, every signature valid, a DID the sandbox runs; the
- * sandbox checks it again, fully (keys for did:web/did:plc, the label,
+ * head, every signature valid, a DID the sandbox runs, and from a URL
+ * every file as the head names it, so a cut or damaged download is never
+ * the app; the sandbox checks it again, fully (keys for did:web/did:plc, the label,
  * downgrades), before it runs. Unsigned: a .wbn from this page's own
  * origin, whose URL becomes its identity; the sandbox checks that too.
+ * An answer that isn't the bundle is asked for once more, past the
+ * browser's cache, which may have kept it.
  */
 export async function loadBundle(src: string | URL | ArrayBuffer | Uint8Array, signal?: AbortSignal, fetcher: typeof fetch = fetch): Promise<LoadedBundle> {
-  let bytes: ArrayBuffer;
-  let url: string | undefined;
-  if (typeof src === "string" || src instanceof URL) {
-    url = new URL(src, location.href).href;
-    const failed = (why: string) => new EmbedError("fetch-failed", `Could not load ${url}: ${why}`);
+  if (typeof src !== "string" && !(src instanceof URL)) return checkWhole(src instanceof Uint8Array ? (new Uint8Array(src).buffer as ArrayBuffer) : src.slice(0));
+  const url = new URL(src, location.href).href;
+  const failed = (why: string) => new EmbedError("fetch-failed", `Could not load ${url}: ${why}`);
+  const read = async (init?: RequestInit): Promise<LoadedBundle | { bad: unknown }> => {
     const offline = () => (navigator.onLine === false ? "this device has no network" : undefined);
     const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
-    const res = await fetcher(url, { signal, credentials: "omit" }).catch((e: unknown) => {
+    const res = await fetcher(url, { signal, credentials: "omit", ...init }).catch((e: unknown) => {
       if (signal?.aborted) throw e;
       // A fetch that got no answer is a TypeError in every browser; a fetcher of the page's own may say more itself.
       throw failed(e instanceof TypeError ? `${offline() ?? "no answer came that this page may read (the network, its host, or its CORS headers)"} (${e.message}).` : messageOf(e));
     });
     if (!res.ok) throw failed(`${res.status} ${res.statusText}`);
-    bytes = await res.arrayBuffer().catch((e: unknown) => {
-      if (signal?.aborted) throw e;
-      throw failed(`the download broke off${offline() ? `, and ${offline()}` : ""} (${messageOf(e)}).`);
-    });
-    if (!bytes.byteLength) throw failed("the answer was empty.");
-  } else {
-    bytes = src instanceof Uint8Array ? (new Uint8Array(src).buffer as ArrayBuffer) : src.slice(0);
-  }
+    try {
+      const bytes = await res.arrayBuffer().catch((e: unknown) => {
+        throw signal?.aborted ? e : failed(`the download broke off${offline() ? `, and ${offline()}` : ""} (${messageOf(e)}).`);
+      });
+      if (!bytes.byteLength) throw failed("the answer was empty.");
+      return await checkWhole(bytes, { url, failed });
+    } catch (e) {
+      // What it is, and not how it came, is the same the next time.
+      if (signal?.aborted || (e instanceof EmbedError && (e.code === "unsigned" || e.code === "bad-identity"))) throw e;
+      return { bad: e };
+    }
+  };
+  const first = await read();
+  if (!("bad" in first)) return first;
+  const again = await read({ cache: "reload" });
+  if ("bad" in again) throw again.bad;
+  return again;
+}
+
+/** A bundle's bytes, checked as loadBundle says. `from`: where they were read, with how to say that they came wrong. */
+async function checkWhole(bytes: ArrayBuffer, from?: { url: string; failed: (why: string) => EmbedError }): Promise<LoadedBundle> {
+  const url = from?.url;
   const view = new Uint8Array(bytes);
   const hash = await sha256Hex(bytes);
   if (!isSigned(view)) {
@@ -236,7 +252,13 @@ export async function loadBundle(src: string | URL | ArrayBuffer | Uint8Array, s
     signed = parseSignedBundle(view);
     await verifySignatures(signed);
   } catch (e) {
+    if (from && truncated(e)) throw from.failed(`the download was cut (${bytes.byteLength} bytes).`);
     throw new EmbedError("bad-signature", `The bundle's signature does not check out: ${(e as Error).message}`);
+  }
+  if (from) {
+    await checkAllFiles({ read: async (start, end) => view.subarray(start, end) }, { signed, base: signed.app.base }).catch((e: unknown) => {
+      throw from.failed(`the download was cut or damaged (${bytes.byteLength} bytes): ${e instanceof Error ? e.message : String(e)}`);
+    });
   }
   if (!parseDid(signed.did)) {
     throw new EmbedError("bad-identity", `"${signed.did}" is not a DID Alto runs (did:key, did:web, did:plc).`);

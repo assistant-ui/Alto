@@ -7,6 +7,8 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 
 ## Unreleased
 
+- An app read whole from a URL (its host can't be read by range) is checked file by file before it runs: a cut or
+  damaged download is read once more, past the browser's cache, and then says so (`fetch-failed`) instead of opening.
 - `unstable_dbatBroker` takes `shows(frame)`: say `"viewer"` for a frame of your page that only shows a file, `null` for an
   app's own frame. The token of a frame that only shows then says so, and the host runs its calls as a viewer's at most.
   With `shows`, the host gives a frame a token only while that frame is on your page. A host from before this never
