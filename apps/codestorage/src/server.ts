@@ -159,6 +159,12 @@ export class ServerRepo {
   async head(branch: string): Promise<string | undefined> {
     return fromTable((await this.refs()).branches, branch);
   }
+  /** The head as it is now. One that can't be read leaves what was read before. */
+  async headNow(branch: string): Promise<string | undefined> {
+    const refs = await this.json<Refs>("/refs");
+    this.refsNow = Promise.resolve(refs);
+    return fromTable(refs.branches, branch);
+  }
   async setDefaultBranch(branch: string) {
     await this.post("/default", { branch });
     this.reset();

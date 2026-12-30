@@ -259,8 +259,8 @@ export function put(p: string, data: Uint8Array | null, was: string | null) {
   changes.set(p, data);
 }
 
-/** Changed paths that `tip` has other than as they were when first changed: each one's id there now (or null). */
-export async function movedUnder(tip: string | undefined): Promise<Map<string, string | null>> {
+/** Paths of `of` that `tip` has other than `was`, as they were when first changed: each one's id there now (or null). */
+export async function movedUnder(tip: string | undefined, of = changes, was = bases): Promise<Map<string, string | null>> {
   const trees = new Map<string, Promise<Map<string, Entry>>>();
   const tree = (dir: string) => {
     if (!trees.has(dir)) trees.set(dir, tip === head ? committed(dir) : treeAt(tip, dir));
@@ -269,14 +269,14 @@ export async function movedUnder(tip: string | undefined): Promise<Map<string, s
   // Just as they are here, as from a commit whose answer was lost: they count as changed on `tip`.
   const sent = new Map<string, string | null>();
   const now = await Promise.all(
-    [...changes].map(async ([p, data]) => {
+    [...of].map(async ([p, data]) => {
       const oid = (await tree(parentDir(p))).get(baseName(p))?.oid ?? null;
-      if (tip && oid !== bases.get(p) && oid === (data && (await blobId(data)))) sent.set(p, oid);
+      if (tip && oid !== was.get(p) && oid === (data && (await blobId(data)))) sent.set(p, oid);
       return [p, oid] as const;
     }),
   );
-  for (const [p, oid] of sent) bases.set(p, oid);
-  return new Map(now.filter(([p, oid]) => oid !== bases.get(p)));
+  for (const [p, oid] of sent) was.set(p, oid);
+  return new Map(now.filter(([p, oid]) => oid !== was.get(p)));
 }
 
 export const named = (paths: string[]) => showMarks(paths.length > 3 ? `${paths.slice(0, 3).join(", ")} and ${paths.length - 3} more` : paths.join(", "));
@@ -367,10 +367,22 @@ export async function commit(typed?: { name: HTMLInputElement; email: HTMLInputE
   try {
     // The changes go on `tip` only (expect): a path a commit since changed under them stops the commit, once. It then
     // counts as changed on `tip`, so committing again puts this version over theirs.
-    const tip = await repo.head(branch);
+    const at = branch;
+    let tip = await repo.head(at);
     const [staged, said] = [new Map(changes), message];
-    const moved = await movedUnder(tip);
+    let moved = await movedUnder(tip, staged);
     const on = new Map(bases);
+    const blobs = new Map(moved.size ? [] : await Promise.all([...staged].map(async ([p, data]) => [p, data && (await blobId(data))] as const)));
+    let skip = !!tip && !moved.size && [...blobs].every(([p, blob]) => on.get(p) === blob);
+    // Nothing to commit, as far as the page knows: somebody may have taken it back since.
+    const now = skip && server ? await server.headNow(at) : tip;
+    if (now !== tip) {
+      tip = now;
+      // With the branch gone, a deleted file isn't where it was either.
+      moved = tip ? await movedUnder(tip, staged, new Map(blobs)) : new Map([...staged.keys()].map((p) => [p, null]));
+      skip = !moved.size;
+    }
+    if (branch !== at) return say(`Not committed: you went to ${branch} meanwhile.`);
     if (moved.size) {
       for (const [p, oid] of moved) bases.set(p, oid);
       draftSoon();
@@ -378,8 +390,7 @@ export async function commit(typed?: { name: HTMLInputElement; email: HTMLInputE
       say(`${named([...moved.keys()])} changed on ${branch} since your edit. Commit again to keep your version.`, 0);
       return void (await render());
     }
-    const blobs = new Map(await Promise.all([...staged].map(async ([p, data]) => [p, data && (await blobId(data))] as const)));
-    const oid = tip && [...blobs].every(([p, blob]) => on.get(p) === blob) ? undefined : await repo.commit({ branch, message: said, author, changes: staged, expect: tip ?? null });
+    const oid = skip ? undefined : await repo.commit({ branch, message: said, author, changes: staged, expect: tip ?? null });
     own.keep(AUTHOR_KEY, author);
     setEditingAuthor(false);
     // What was staged or written meanwhile, here or in another window, isn't in it.
