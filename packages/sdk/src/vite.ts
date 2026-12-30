@@ -141,8 +141,13 @@ export function alto({ out, manifest: writeManifest = true, server }: AltoPlugin
         if (ctx.path !== "/index.html") return;
         const missing = manifestFor(html);
         generated = missing?.source;
-        if (!missing) return;
-        return [{ tag: "link", attrs: { rel: "manifest", href: missing.href }, injectTo: "head" }];
+        // Without <html> or <head>, Vite inserts its tags before the doctype unless it reads "<!doctype html>".
+        return {
+          html: html.replace(/^(\s*<!doctype)(html>)/i, "$1 $2"),
+          tags: missing
+            ? [{ tag: "link", attrs: { rel: "manifest", href: missing.href }, injectTo: "head" }]
+            : [],
+        };
       },
     },
     buildStart() {

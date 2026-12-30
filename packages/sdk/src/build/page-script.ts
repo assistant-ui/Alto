@@ -29,13 +29,18 @@ export async function writePageScript(
     logLevel: "warning",
   });
   const script = `<script src="/${fileName}"></script>`;
+  const index = join(out, "index.html");
   const pages: string[] = [];
   for (const e of readdirSync(out, { recursive: true, withFileTypes: true })) {
     if (!e.isFile() || !page.test(e.name)) continue;
     const file = join(e.parentPath, e.name);
     const html = readFileSync(file, "utf8");
-    const withScript = inHead(html, script);
-    if (withScript === html) continue;
+    let withScript = inHead(html, script);
+    if (withScript === html) {
+      // Only the build's entry is known to be a page even without a doctype, <html> or <head>.
+      if (file !== index) continue;
+      withScript = script + html;
+    }
     writeFileSync(file, withScript);
     pages.push(file);
   }

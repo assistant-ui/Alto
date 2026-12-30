@@ -29,9 +29,9 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 - `alto({ server })`: HTML pages copied from `public/` can call the app's server as soon as they load, just like
   `index.html`. Before, a request from one of those pages waited a minute and ended in a 504. Rebuild the app with
   this version to pick up the fix.
-- `alto({ server })` and `withAlto` leave HTML fragments in `public/` unchanged. A page starts with `<!doctype html>`,
-  `<html>` or `<head>`. Loading the page script twice now runs the server only once per request. Rebuild the app to
-  pick up both fixes.
+- `alto({ server })` and `withAlto` leave HTML fragments in `public/` unchanged. The root `index.html` always gets the
+  page script. Other pages start with `<!doctype html>`, `<!doctypehtml>`, `<html>` or `<head>`. Loading the script
+  twice now runs the server only once per request. Rebuild the app to pick up these fixes.
 - `withAlto` now honors `experimental.authInterrupts` in `next.config`. With it enabled, a route handler answers 403
   when it calls `forbidden()` from `next/navigation` and 401 when it calls `unauthorized()`. Before, both calls led to
   a 500. Rebuild the app to pick up the fix.

@@ -65,7 +65,9 @@ export default defineConfig({
 
 With `server`, the plugin adds a script to each HTML page before packing. For example, `public/help/index.html` can call the same routes as `index.html` as soon as it loads. The source files stay unchanged. Rebuild with an SDK newer than 0.0.15 to include pages copied from `public/`.
 
-Start a page with `<!doctype html>`, `<html>` or `<head>`. Both the Vite plugin and the Next.js adapter pack HTML fragments unchanged. For example, a `public/part/row.html` containing `<li>partial</li>` goes into the bundle without a page script or manifest link.
+The Vite plugin and the Next.js adapter always treat the build’s root `index.html` as a page, even if it starts with `<link>` or `<title>`. Start other pages with `<!doctype html>`, `<html>` or `<head>`. Both tools recognize the compact `<!doctypehtml>` too. At the start of `index.html`, the Vite plugin adds the space so Vite keeps the doctype ahead of its tags.
+
+HTML fragments stay unchanged. For example, a `public/part/row.html` containing `<li>partial</li>` goes into the bundle without a page script or manifest link.
 
 If `alto.actors` names a worker source outside the built files, the plugin bundles it, then writes the new module path into the built manifest. A file copied as-is from `public/` must already be runnable. Compare the [single-module worker](#/live-files) with [a worker that imports Statewire](#/statewire).
 

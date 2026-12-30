@@ -72,7 +72,7 @@ function liveParts(html: string): { at: number; text: string }[] {
 const liveHtml = (html: string) => liveParts(html).map((p) => p.text).join("");
 
 /** A page's doctype, with what may stand before it: anything else there, a tag above all, puts the page in quirks mode. */
-const DOCTYPE = /^(?:\s|<\?[^>]*>)*<!doctype\s+html(?=[\s>])[^>]*>/i;
+const DOCTYPE = /^(?:\s|<\?[^>]*>)*<!doctype\s*html(?=[\s>])[^>]*>/i;
 
 // Only at the start of the document. A quoted attribute can itself contain "<head>" or ">".
 const PAGE_TAG = /^(?:\s|<\?[^>]*>)*<(html|head)(?=[\s/>])(?:[^"'>]|"[^"]*"|'[^']*')*>/i;
