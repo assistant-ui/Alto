@@ -332,18 +332,19 @@ function streamOf(ws: WebSocket, first: string, lease: string, door: Door): Read
         end();
         stream.close();
       };
-      // When this page last pinged: by its own clock, which what comes in doesn't set back. On a board others keep
-      // changing the quiet timer below never runs, and without this the page would say nothing at all.
+      // When this page last pinged: the next ping goes by this, not by when something last came in. A page that only
+      // watches a board others keep changing would else say nothing at all.
       let pinged = Date.now();
       // One timer, set anew by every message: a hidden page's repeating one may run once a minute. It is what finds a
       // host that has gone silent, apart from the ping above.
       const heard = () => {
         clearTimeout(timer);
-        const due = Date.now() + PING_MS;
         if (Date.now() - pinged >= PING_MS && ws.readyState === 1) {
           pinged = Date.now();
           ws.send("{}");
         }
+        const left = Math.max(0, pinged + PING_MS - Date.now());
+        const due = Date.now() + left;
         timer = setTimeout(() => {
           if (Date.now() - due > SLEPT_MS && globalThis.document?.visibilityState === "visible") return finish();
           pinged = Date.now();
@@ -351,7 +352,7 @@ function streamOf(ws: WebSocket, first: string, lease: string, door: Door): Read
           // For StatewireHttp, which drops a stream that is silent for 30 s: whether this one is, is decided here.
           say(": ping\n\n");
           timer = setTimeout(finish, PONG_MS);
-        }, PING_MS);
+        }, left);
       };
       const message = (data: unknown) => {
         if (ended) return;
