@@ -60,6 +60,10 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   Before, for somebody who had signed in to a provider in the last two weeks, in any app, the tab left and came straight
   back: the `status` was still `"signed-out"`, with no `error` to say why, and only the next `signIn()` got there. This
   holds for every app, whatever version it is built with, and needs no new build.
+- An agent can connect to a file at its `alto-os.com` address, the one that "Copy file address" in Library gives, with
+  `/mcp` after it. Before, a client built on the MCP TypeScript SDK stopped before the sign-in, saying
+  `Protected resource … does not match expected …`, and only the file's older address worked, the one at
+  `appos.assistant-ui.workers.dev`. This holds for every app, whatever version it is built with, and needs no new build.
 
 ## 0.0.15
 

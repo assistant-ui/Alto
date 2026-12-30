@@ -3,6 +3,11 @@
 /** The client's IP, set by the dashboard Worker from CF-Connecting-IP (anything the client sent is dropped): for the cloud's per-IP limits. */
 export const CLIENT_IP_HEADER = "x-alto-client-ip";
 /**
+ * The origin a program asked a file's address or an agent session at, set by the dashboard Worker (anything the client
+ * sent is dropped): the URL the cloud gets doesn't say it, and the cloud's OAuth challenge names the address asked at.
+ */
+export const ASKED_ORIGIN_HEADER = "x-alto-asked-origin";
+/**
  * Who has drafts here without an account: the dashboard Worker brings the guest cookie's value
  * to the cloud (anything the client sent is dropped), and keeps the one the cloud answers ("": the cookie goes). It is
  * taken off the answer, since no page's script may read it.

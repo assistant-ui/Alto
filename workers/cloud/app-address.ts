@@ -2,11 +2,12 @@ import type { CloudExports } from "./platform/rpc";
 import { appRunner, keptDid } from "./identity/did/did-alias";
 import { parseDid } from "../../packages/app-bundle/src/swbn/identity";
 import { API_PREFIX, BEARER_PROTOCOL, DPOP_PROTOCOL, type InstanceTarget } from "./routing";
-import { parseResource, parseResourcePath, resourceMetadataUrl, underResource } from "./identity/oauth/oauth";
+import { askedOrigin, parseResource, parseResourcePath, resourceMetadataUrl, underResource } from "./identity/oauth/oauth";
 import { toRunner } from "./runtime/runner/runner-reset";
 import { readRequestCapped } from "./platform/bodies";
 import { fileAt } from "./files/drive/tree";
 import { parseGitAddress } from "../../packages/protocol/src/address";
+import { ASKED_ORIGIN_HEADER } from "../../packages/protocol/src/cloud-headers";
 import { SIG_PARAM, canonicalPath, checkSig, sealAnswer, signedAnswer } from "./identity/auth/signed-url";
 import { FILE_TOKEN_TYPE, TOKEN_ISSUER, TokenError, carriesPlatformToken, peekTokenType, verifyFileToken } from "./identity/auth/token";
 import { NO_STORE, fail } from "./answers";
@@ -20,7 +21,7 @@ type Entry = { ctx: { exports: CloudExports } };
 /**
  * A file's address, refused (atAddress): the one answer for an address that names nothing and for every
  * refusal of one that does, so nobody learns a file is there. Its challenge names the resource's metadata (RFC 9728),
- * from the path alone: Alto's OAuth server for an agent. At git's routes the resource is the
+ * from the path alone, at `origin` (askedOrigin): Alto's OAuth server for an agent. At git's routes the resource is the
  * repository (…/<name>.git), and a Basic challenge follows, so git asks for a password: an Alto token, or one from
  * the file's app for a file its owner opened to the web. `invalid` says a token came and wasn't good here.
  */
@@ -129,17 +130,18 @@ export function forwardedHeaders(request: Request): Headers {
  */
 export async function atAddress(request: Request, url: URL, entry: Entry & { env: Env }): Promise<Response> {
   const h = request.headers;
-  const origin = shellOrigins(entry.env)[0] ?? "";
+  const origins = shellOrigins(entry.env);
+  const origin = origins[0] ?? "";
   const pathname = url.pathname.slice(`${API_PREFIX}at`.length);
-  const nothing = (invalid = false) => nothingAtAddress(origin, pathname, invalid);
+  const nothing = (invalid = false) => nothingAtAddress(askedOrigin(h.get(ASKED_ORIGIN_HEADER), origins), pathname, invalid);
   if (h.get("origin") !== null || h.get("sec-fetch-site") !== null || h.get("cookie") !== null) return nothing();
   // None of Alto's tokens (nor an accounts one) reaches app code in what it sees: the query, or a header.
   const issuers = platformIssuers(entry.env);
   if (carriesPlatformElsewhere(request, url, issuers)) return nothing(true);
   // A signed URL: GET or HEAD of the one path it names, nothing else with it.
-  if (url.searchParams.has(SIG_PARAM)) return signedAtAddress(request, url, pathname, origin, entry);
+  if (url.searchParams.has(SIG_PARAM)) return signedAtAddress(request, url, pathname, origin, nothing, entry);
   const credential = credentialOf(h.get("authorization"), issuers);
-  if (credential?.kind === "alto") return asAgent(request, url, pathname, credential.token, origin, entry);
+  if (credential?.kind === "alto") return asAgent(request, url, pathname, credential.token, origin, () => nothing(true), entry);
   if (credential?.kind === "refused" || h.get("upgrade") !== null) return nothing(credential?.kind === "refused");
   const address = parseGitAddress(pathname);
   if (!address || address.segments.length === 0) return nothing();
@@ -178,8 +180,7 @@ export async function atAddress(request: Request, url: URL, entry: Entry & { env
  * It reaches the file's runner with no user (Call.signed), which lets it in only under that same grant and forwards
  * it to the app's fetch() at the canonical path, without the signature.
  */
-async function signedAtAddress(request: Request, url: URL, pathname: string, origin: string, entry: Entry): Promise<Response> {
-  const nothing = () => nothingAtAddress(origin, pathname);
+async function signedAtAddress(request: Request, url: URL, pathname: string, origin: string, nothing: () => Response, entry: Entry): Promise<Response> {
   const h = request.headers;
   const params = [...url.searchParams.keys()];
   if ((request.method !== "GET" && request.method !== "HEAD") || h.get("authorization") !== null || h.get("upgrade") !== null || params.length !== 1) return nothing();
@@ -223,8 +224,7 @@ async function signedAtAddress(request: Request, url: URL, pathname: string, ori
  *   - the file's runner still holds its grant, for its person, who still holds a role there (AppRunner #handle).
  * The token goes no further than here: the app gets the platform's stamp, never Authorization.
  */
-async function asAgent(request: Request, url: URL, pathname: string, token: string, origin: string, entry: Entry): Promise<Response> {
-  const refused = () => nothingAtAddress(origin, pathname, true);
+async function asAgent(request: Request, url: URL, pathname: string, token: string, origin: string, refused: () => Response, entry: Entry): Promise<Response> {
   const { verifying } = await platformKeys(entry.ctx.exports);
   let claims;
   try {

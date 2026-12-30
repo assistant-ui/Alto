@@ -11,13 +11,13 @@ import { shellOnlyCall } from "../../packages/protocol/src/shell-calls";
 import { DBAT_TOKEN_TYPE, dbatVerifyingKey, verifyDbatToken } from "./identity/auth/dbat";
 import { type Deployed } from "./apps/deployment/deploy";
 import { sha256Hex } from "../../packages/app-bundle/src/swbn/digest";
-import { AI_REFUSED_HEADER, AI_SINCE_HEADER, CLIENT_IP_HEADER, DEVICE_HEADER, ROLE_CAP_PARAM, SERVER_REDIRECT_HEADER, SHELL_CALL_HEADER, roleCapOf } from "../../packages/protocol/src/cloud-headers";
+import { AI_REFUSED_HEADER, AI_SINCE_HEADER, ASKED_ORIGIN_HEADER, CLIENT_IP_HEADER, DEVICE_HEADER, ROLE_CAP_PARAM, SERVER_REDIRECT_HEADER, SHELL_CALL_HEADER, roleCapOf } from "../../packages/protocol/src/cloud-headers";
 import { isDisplayVersion, parseBuild } from "../../packages/app-bundle/src/swbn/release";
 import { hostsText } from "../../packages/app-bundle/src/swbn/network";
 import { APP_PROTOCOL, API_PREFIX, OriginError, bearerOf, checkShell, parseTarget, proofOf, type InstanceTarget } from "./routing";
 import { proofKey } from "./identity/auth/auth";
 import { liveWorkerId, parseLiveWorkerId, type Role } from "../../packages/protocol/src/live-workers";
-import { resourceMetadataUrl, sha256B64 } from "./identity/oauth/oauth";
+import { askedOrigin, resourceMetadataUrl, sha256B64 } from "./identity/oauth/oauth";
 import { COMPATIBILITY_DATE, COMPATIBILITY_FLAGS, configVersion, serverModules } from "./runtime";
 import { isOldObject, toRunner } from "./runtime/runner/runner-reset";
 import { leaving, readRequestCapped } from "./platform/bodies";
@@ -362,14 +362,15 @@ export class AppEntry extends WorkerEntrypoint<Env> {
    * itself on every request, so a revoke or an end takes effect at once; the token goes no further than here.
    */
   async #atSession(request: Request, url: URL): Promise<Response> {
-    const origin = shellOrigins(this.env)[0] ?? "";
+    const origins = shellOrigins(this.env);
+    const origin = origins[0] ?? "";
     const asked = url.pathname.slice(API_PREFIX.length - 1);
     const id = sessionOfPath(asked);
-    // The challenge names the session's one resource, also for its /static.
-    const pathname = id ? sessionPath(id) : asked;
+    // The challenge names the session's one resource, also for its /static, at the origin asked at.
+    const resource = `${askedOrigin(request.headers.get(ASKED_ORIGIN_HEADER), origins)}${id ? sessionPath(id) : asked}`;
     const challenge = (invalid: boolean) => {
       const headers = new Headers({ "Content-Type": "application/json", ...NO_STORE });
-      headers.set("WWW-Authenticate", `Bearer resource_metadata="${resourceMetadataUrl(`${origin}${pathname}`)}"${invalid ? ', error="invalid_token"' : ""}`);
+      headers.set("WWW-Authenticate", `Bearer resource_metadata="${resourceMetadataUrl(resource)}"${invalid ? ', error="invalid_token"' : ""}`);
       return new Response(JSON.stringify({ error: invalid ? "invalid_token" : "signed-out", message: "Sign in through Alto (the resource metadata in WWW-Authenticate) for a token for this agent session." }), { status: 401, headers });
     };
     const h = request.headers;

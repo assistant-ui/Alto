@@ -27,6 +27,8 @@ import {
   DEVICE_GRANT,
   OAUTH,
   OAuthError,
+  askedOrigin,
+  atIssuer,
   cleanDeviceName,
   cleanUserCode,
   sha256B64,
@@ -74,6 +76,8 @@ import { membershipFrom, type AccountsAnswer } from "../auth/accounts-membership
 interface OAuthDeps {
   /** The issuer: the dashboard's origin (the first shell origin). */
   origin: string;
+  /** Every shell origin, the issuer first: a client names a resource at the one it asked at. */
+  origins: readonly string[];
   exports: CloudExports;
   keys(): Promise<{ signing: SigningKey; verifying: VerifyingKey }>;
   /** GETs a public https URL (no redirects, capped at `max` bytes), as anyone on the internet would: never an internal path. */
@@ -130,7 +134,7 @@ async function form(request: Request): Promise<URLSearchParams | undefined> {
 
 export async function oauthRoute(request: Request, path: string, deps: OAuthDeps): Promise<Response | null> {
   if (!path.startsWith("/oauth/")) return null;
-  const { origin, exports } = deps;
+  const { origin, origins, exports } = deps;
   const url = new URL(request.url);
 
   if (path === "/oauth/metadata" && request.method === "GET") {
@@ -142,7 +146,9 @@ export async function oauthRoute(request: Request, path: string, deps: OAuthDeps
     const session = sessionOfPath(p);
     if (!parseResourcePath(p, origin) && !session) return oauthError("invalid_target", "Not a file's address.", 404);
     // A session's /static is the same resource as its MCP server: one token serves both.
-    return ok(resourceMetadata(origin, `${origin}${session ? sessionPath(session) : p}`), 200, { "Cache-Control": "public, max-age=300" });
+    // Named where it was asked for: a client checks that the resource is the URL it asked at (RFC 9728 §3.3).
+    const at = askedOrigin(url.origin, origins);
+    return ok(resourceMetadata(origin, `${at}${session ? sessionPath(session) : p}`), 200, { "Cache-Control": "public, max-age=300" });
   }
   // Registration, tokens and revocation come only through the public route, past its rate limit: never through
   // /api/cloud/oauth/* with a session (or an Origin a script set), which would skip it.
@@ -288,9 +294,10 @@ async function authorizeRequest(body: Record<string, unknown> | null, person: { 
   if (q.get("code_challenge_method") !== "S256" || !isChallenge(q.get("code_challenge"))) {
     return back("invalid_request", "Alto needs PKCE: a code_challenge with code_challenge_method S256.");
   }
-  const session = await sessionFor(q.get("resource"), person.sub, deps);
+  const named = atIssuer(q.get("resource"), deps.origins);
+  const session = await sessionFor(named, person.sub, deps);
   if (session === null) return back("invalid_target", "This agent session isn't yours, or it ended.");
-  const resource = session ? undefined : parseResource(q.get("resource"), origin);
+  const resource = session ? undefined : parseResource(named, origin);
   if (!session && !resource) return back("invalid_target", "Name the file as resource: its address on Alto (https://…/<handle>/<folders>/<name>), or a URL under it.");
   const found = session ?? (await fileFor(resource!, person.sub, exports));
   if (!found) return back("invalid_target", `Nothing at ${resource!.url} is shared with you.`);
@@ -384,8 +391,9 @@ async function deviceAuthorization(request: Request, deps: OAuthDeps): Promise<R
   const id = f.get("client_id") ?? "";
   const client: ClientInfo | undefined = Object.hasOwn(ALTO_CLIENTS, id) ? ALTO_CLIENTS[id] : undefined;
   if (!client || !takesDeviceGrant(client)) return oauthError("unauthorized_client", "This client doesn't use the device grant.");
-  const sessionId = sessionOfResource(f.get("resource"), origin);
-  const resource = sessionId ? { url: f.get("resource")! } : parseResource(f.get("resource"), origin);
+  const named = atIssuer(f.get("resource"), deps.origins);
+  const sessionId = sessionOfResource(named, origin);
+  const resource = sessionId ? { url: named! } : parseResource(named, origin);
   if (!resource) return oauthError("invalid_target", "Name the file as resource: its address on Alto (https://…/<handle>/<folders>/<name>), or a URL under it.");
   const deviceCode = `dc.${newSecret()}`;
   const deviceName = cleanDeviceName(f.get("device_name"));
@@ -630,7 +638,8 @@ async function token(request: Request, deps: OAuthDeps): Promise<Response> {
   if (!client) return oauthError("invalid_client", "client_id is missing.");
   let resource: string | undefined;
   if (f.has("resource")) {
-    const r = sessionOfResource(f.get("resource"), origin) ? { url: f.get("resource")! } : parseResource(f.get("resource"), origin);
+    const given = atIssuer(f.get("resource"), deps.origins);
+    const r = sessionOfResource(given, origin) ? { url: given! } : parseResource(given, origin);
     if (!r) return oauthError("invalid_target", "resource is not a file's address on this Alto.");
     resource = r.url;
   }

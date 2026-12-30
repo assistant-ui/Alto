@@ -790,6 +790,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     // sign-in; the consent page's calls check it themselves.
     const oauth = await oauthRoute(request, path, {
       origin: shellOrigins(this.env)[0] ?? "",
+      origins: shellOrigins(this.env),
       exports: this.ctx.exports,
       keys: () => platformKeys(this.ctx.exports),
       accounts: accountsMembership(this.env, log),

@@ -162,7 +162,7 @@ interface FileTokenClaims {
   /** The issuer: the dashboard's origin. */
   iss: string;
   sub: string;
-  /** The resource the client named: the file's address, or a URL under it. */
+  /** The resource the client named, at the issuer: the file's address, or a URL under it. */
   aud: string;
   client_id: string;
   /** The role it was issued with: the person's role then, capped by their grant. Each request caps it again. */

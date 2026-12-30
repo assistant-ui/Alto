@@ -1,5 +1,5 @@
 import { NEW_HOST, OLD_HOST } from "../app-moves";
-import { CLIENT_IP_HEADER, isPlatformHeader, isProxyHeader } from "../../../packages/protocol/src/cloud-headers";
+import { ASKED_ORIGIN_HEADER, CLIENT_IP_HEADER, isPlatformHeader, isProxyHeader } from "../../../packages/protocol/src/cloud-headers";
 import { FILE_KEY_HEADER } from "../src/files/livefile/protocol";
 import type { Env } from "./env";
 import { forwardTo, isWrite, pickHeaders, SOCKET_HEADERS, fromBrowser, setClientIp } from "./request";
@@ -149,6 +149,7 @@ export async function address(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const headers = new Headers();
   for (const [k, v] of request.headers) if (!isPlatformHeader(k)) headers.set(k, v);
+  headers.set(ASKED_ORIGIN_HEADER, url.origin);
   const target = new URL(`/v1/at${url.pathname}${url.search}`, "https://alto-cloud.internal");
   return toCloudApp(env.CLOUD_APP, target, { method: request.method, headers, body: isWrite(request) ? request.body : undefined });
 }
@@ -165,6 +166,7 @@ export async function sessionMcp(request: Request, env: Env): Promise<Response> 
   const url = new URL(request.url);
   const headers = new Headers();
   for (const [k, v] of request.headers) if (!isPlatformHeader(k)) headers.set(k, v);
+  headers.set(ASKED_ORIGIN_HEADER, url.origin);
   const target = new URL(`/v1${url.pathname}${url.search}`, "https://alto-cloud.internal");
   return toCloudApp(env.CLOUD_APP, target, { method: request.method, headers, body: isWrite(request) ? request.body : undefined });
 }
