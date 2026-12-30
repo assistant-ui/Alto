@@ -11,7 +11,7 @@ let allApps = 0;
 const appDrops = new Map<string, number>();
 export const cloudTreeDrops = (did?: string) => did === undefined ? treeDrops : appDrops.get(did) ?? allApps;
 
-/** What a file or a folder is called, or where it is, was changed, in any window (driveChange): what goes by the tree reads it again. */
+/** What a file or a folder is called, or where it is, was changed, in any window (driveChange): what goes by the tree reads it again. Its detail is true when the answer was lost, so it may be in or not. */
 export const DRIVE_CHANGED = "alto:drive-changed";
 const treeChannel = typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel("alto-cloud-tree");
 function dropTree(did?: string) {
@@ -23,10 +23,10 @@ function dropTree(did?: string) {
   }
   treeRead = undefined;
 }
-treeChannel?.addEventListener("message", (e: MessageEvent<{ changed: boolean; did?: string }>) => {
+treeChannel?.addEventListener("message", (e: MessageEvent<{ changed: boolean; did?: string; unsure?: boolean }>) => {
   dropTree(e.data.did);
   // A hidden window reads it once it is looked at (drive-entry.ts).
-  if (e.data.changed && document.visibilityState === "visible") window.dispatchEvent(new Event(DRIVE_CHANGED));
+  if (e.data.changed && document.visibilityState === "visible") window.dispatchEvent(new CustomEvent(DRIVE_CHANGED, { detail: e.data.unsure }));
 });
 
 /** Drops the short-lived `/api/cloud/actors` tree memo after a file, folder, handle, or sign-in change, in every window. */
@@ -64,16 +64,23 @@ type DriveChanged<Op extends string> = Op extends "rename" | "move" | "save" ? {
  */
 export async function driveChange<Op extends DriveOp>(op: Op): Promise<DriveChanged<Op["op"]>> {
   dropTree();
+  let unsure = false;
   try {
     // As a keepalive request, which the browser sends to its end though the page closes meanwhile, while the page's budget for those has room.
     const body = JSON.stringify(op);
-    const said = await withKeepalive(body, (keepalive) => cloudJson<{ file?: unknown; folder?: unknown }>("/drive", { method: "POST", headers: { "content-type": "application/json" }, body, keepalive }));
+    const unsaid = () => {
+      unsure = true;
+      return new CloudError("unreachable", "Alto Cloud didn't say what it changed, so the change may or may not be in. Look at your files before you try again.");
+    };
+    const said = await withKeepalive(body, (keepalive) => cloudJson<{ file?: unknown; folder?: unknown }>("/drive", { method: "POST", headers: { "content-type": "application/json" }, body, keepalive })).catch((e: unknown) => {
+      throw e instanceof TypeError ? unsaid() : e;
+    });
     const has = op.op === "rmdir" ? true : op.op === "mkdir" || op.op === "folder" ? !!said.folder : !!said.file;
-    if (!has) throw new CloudError("unreachable", "Alto Cloud didn't say what it changed, so the change may or may not be in. Look at your files before you try again.");
+    if (!has) throw unsaid();
     return said as DriveChanged<Op["op"]>;
   } finally {
     dropTree();
-    treeChannel?.postMessage({ changed: true });
-    window.dispatchEvent(new Event(DRIVE_CHANGED));
+    treeChannel?.postMessage({ changed: true, unsure });
+    window.dispatchEvent(new CustomEvent(DRIVE_CHANGED, { detail: unsure }));
   }
 }
