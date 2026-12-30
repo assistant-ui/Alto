@@ -23,6 +23,7 @@ import { ClaudeLogo, OpenaiLogo } from "alto-ui/kit/logos";
 import { Panels, usePanels } from "alto-ui/kit/panels";
 import { Float, menuKey, useAt } from "alto-ui/kit/sign-menu";
 import { useCanWrite } from "alto-ui/live";
+import { saveName } from "alto-ui/save-name";
 import { useFoot } from "alto-ui/use-foot";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -620,7 +621,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     onPin: (chat) => void mark(chat, { pinned: !chat.pinned }),
     onFork: (chat) => void fork(chat),
     onArchive: archive,
-    onSave: (h) => void originalFile(worker, h.id).then((file) => { const url = URL.createObjectURL(file); saveFile(url, `${h.title.replace(/[^\p{L}\p{N} ]+/gu, " ").trim().slice(0, 60) || "Conversation"}.jsonl`); setTimeout(() => URL.revokeObjectURL(url), 60_000); }).catch(problem),
+    onSave: (h) => void originalFile(worker, h.id).then((file) => { const url = URL.createObjectURL(file); saveFile(url, saveName(h.title, ".jsonl", "Conversation")); setTimeout(() => URL.revokeObjectURL(url), 60_000); }).catch(problem),
     onDelete: setDeleting,
   };
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 
 import { copyText } from "../input/clipboard"
 import { Notice } from "../kit/notice"
+import { saveName } from "../text/save-name"
 
 /**
  * What a page says over a document whose last changes its file refused: that they are only here, why, and the two ways
@@ -39,7 +40,8 @@ function download(text: string, name: string) {
   const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }))
   const a = document.createElement("a")
   a.href = url
-  a.download = name.replace(/[\\/:*?"<>|\s\p{Cc}]+/gu, " ").trim().slice(-100) || "Text.txt"
+  const ending = /(?<=.)\.[a-z0-9]{1,16}$/i.exec(name)?.[0] ?? ""
+  a.download = saveName(name.slice(0, name.length - ending.length), ending, "Text")
   a.click()
   setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }

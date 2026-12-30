@@ -4,6 +4,7 @@
  * the canvas has to be sized to the page's full height first; renderShareImage measures the text with that canvas and
  * paints the layout on it.
  */
+import { saveName } from "alto-ui/save-name";
 import { formatOffset } from "../format.ts";
 
 /** What the image needs from a timeline block (TimelineBlock fits it). */
@@ -73,24 +74,8 @@ export function outlineFromBlocks(blocks: readonly OutlineBlock[], options: Outl
   return prune(top);
 }
 
-/** A name to save the image as: the title without characters file systems refuse, never empty. */
-export function imageFilename(title: string) {
-  const clean = title
-    .normalize("NFC")
-    // Characters Windows, macOS or iOS refuse in names, and control characters.
-    .replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    // Leading dots hide a file; trailing dots and spaces are dropped by Windows.
-    .replace(/^[.\s]+|[.\s]+$/g, "");
-  let short = "";
-  for (const { segment: char } of [...letters.segment(clean)].slice(0, 80)) {
-    // Linux takes names of 255 bytes, and 80 letters can be more.
-    if (new TextEncoder().encode(`${short}${char}.png`).length > 255) break;
-    short += char;
-  }
-  return `${short.trim() || "Riff notes"}.png`;
-}
+/** A name to save the image as. */
+export const imageFilename = (title: string) => saveName(title, ".png", "Riff notes");
 
 /** "42 min", "1 h 5 min"; empty for a session with nothing recorded. */
 function formatLength(seconds: number) {

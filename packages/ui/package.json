@@ -53,6 +53,7 @@
     "./files": "./src/files/files.ts",
     "./own-picture": "./src/markdown/own-picture.ts",
     "./places": "./src/storage/places.ts",
+    "./save-name": "./src/text/save-name.ts",
     "./too-long": "./src/text/too-long.ts",
     "./typed-number": "./src/text/typed-number.ts",
     "./unsaved": "./src/storage/unsaved.tsx",
