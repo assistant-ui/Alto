@@ -197,6 +197,30 @@ export function splitTool(name: string): { alias: string; tool: string } | undef
   return { alias: name.slice(0, dot), tool: name.slice(dot + 1) };
 }
 
+/** The longest name plainNames gives: a client counts its own prefix, with the name its person gave the session, to its 64. */
+const PLAIN_MAX = 40;
+const MARK_LENGTH = 8;
+
+/**
+ * A session's tools' names for a client that refuses the dots MCP allows, by their own names: board.step.done is
+ * board_step_done. One that is too long, and all that would have the same name, get a mark made from their own: a name
+ * never comes to mean another file's tool because that one was opened too, so what the person allowed stays what it was.
+ */
+export async function plainNames(names: string[]): Promise<Map<string, string>> {
+  const plain = names.map((name) => name.replace(/[^A-Za-z0-9_-]/g, "_"));
+  const count = new Map<string, number>();
+  for (const p of plain) count.set(p, (count.get(p) ?? 0) + 1);
+  const room = PLAIN_MAX - MARK_LENGTH - 1;
+  const entries = names.map(async (name, i): Promise<[string, string]> => {
+    const p = plain[i]!;
+    if (p.length <= PLAIN_MAX && count.get(p) === 1) return [name, p];
+    const mark = toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(name)))).slice(0, MARK_LENGTH);
+    // The file's name is what is cut: the end is the tool's.
+    return [name, `${p.length <= room ? p : `${p.slice(0, 11)}_${p.slice(-(room - 12))}`}_${mark}`];
+  });
+  return new Map(await Promise.all(entries));
+}
+
 /** The largest event of a file that is relayed whole: a bigger one comes without what it says (an event says what changed, a tool gives it). */
 const MAX_EVENT = 256 * 1024;
 
