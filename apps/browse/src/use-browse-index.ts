@@ -18,7 +18,7 @@ export const cancelled = (e: unknown) => e instanceof CloudError && e.code === "
  * Does it to each in turn, and once all have been tried throws the first failure, of several with the names of what failed: a no to Alto's question only where nothing failed.
  * `several`: they are some of several things the person acted on, so even one alone is named. `left` is told what wasn't done, where the others were.
  */
-export async function each<T>(all: T[], nameOf: (one: T) => string, work: (one: T) => Promise<unknown> | undefined, { several = all.length > 1, left }: { several?: boolean; left?: (undone: T[]) => void } = {}) {
+export async function each<T>(all: T[], nameOf: (one: T) => string, work: (one: T) => Promise<unknown> | undefined, { several, left }: { several: boolean; left?: (undone: T[]) => void }) {
   const undone: T[] = [];
   const names: string[] = [];
   const failed: unknown[] = [];

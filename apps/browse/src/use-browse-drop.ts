@@ -100,7 +100,7 @@ export function useBrowseDrop({
     const moving = going(index, what, host, into, via);
     const nameOf = (d: Dragged) => (d.kind === "file" ? fileAt(index, d.key)?.title : folderAt(index, host, d.key)?.name) ?? "";
     const left = (undone: Dragged[]) => setMarked(leaving(marked, undone.map((d) => (d.kind === "file" ? `file:${d.key}` : folderId(host, d.key)))));
-    if (moving.length) return run(() => each(moving, nameOf, (d) => (d.kind === "file" ? alto.files.move(d.key, into) : alto.files.folders.move(host, d.key, into)), { several: what.length > 1, left }), moving.length > 1 ? "Couldn't move them all." : moving[0]!.kind === "file" ? "Couldn't move it." : "Couldn't move the folder.");
+    if (moving.length) return run(() => each(moving, nameOf, (d) => (d.kind === "file" ? alto.files.move(d.key, into) : alto.files.folders.move(host, d.key, into)), { several: what.length > 1, left }), what.length > 1 ? "Couldn't move them all." : moving[0]!.kind === "file" ? "Couldn't move it." : "Couldn't move the folder.");
   };
 
   const uploads = !!index && !!takes && takesUploads(index);
