@@ -777,16 +777,16 @@ function both(kind: Kind, from: string, mine: string, now: string): string | und
     case "quote":
     case "callout": {
       const laid = rebase(from, mine, now);
-      // Where one of them only marked the words (bold, a link), the page still reads the other's.
-      const words = read(mine) === read(from) ? now : read(now) === read(from) ? mine : undefined;
+      // Where one of them only marked the words (bold, a link), the page still reads the other's; where both say the same, that.
+      const alike = read(mine) === read(now);
+      const words = alike || read(mine) === read(from) ? now : read(now) === read(from) ? mine : undefined;
       const fits = (text: string) => (words === undefined ? allThere(text, from, mine, now) : read(text) === read(words));
-      if (!laid.lost && (laid.lines ? pairUp(laid.text, mine, now) : fits(laid.text))) return laid.text;
-      if (words === undefined) return undefined;
+      if (!laid.lost && (!laid.lines || pairUp(laid.text, mine, now)) && ((laid.lines && !alike) || fits(laid.text))) return laid.text;
       const [was, my, their] = [from, mine, now].map(unmarked) as [string, string, string];
       const marked = my === their ? mine : my === was ? remarked(mine, their) : their === was ? remarked(now, my) : undefined;
       if (marked !== undefined && fits(marked)) return marked;
-      // Both only marked them: one's marks stay.
-      return fits(mine) && fits(now) ? mine : undefined;
+      // Only their marks differ: one's stay.
+      return alike ? mine : undefined;
     }
     default:
       return kind satisfies never;
