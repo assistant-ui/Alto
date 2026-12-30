@@ -108,9 +108,21 @@ export function inSearch(path: string, folder: string, includes: readonly Glob[]
   return !matches(matchers(excludes));
 }
 
-/** A TextDecoder for a VS Code encoding id ("utf8", "utf16le", "windows1252"), or UTF-8 for one it doesn't know. */
+/** VS Code encoding ids that need more than a dash before their number to be a TextDecoder label. */
+const LABELS: Record<string, string> = {
+  big5hkscs: "big5-hkscs",
+  eucjp: "euc-jp",
+  euckr: "euc-kr",
+  iso885916: "iso-8859-16",
+  koi8r: "koi8-r",
+  koi8u: "koi8-u",
+  macroman: "macintosh",
+  shiftjis: "shift_jis",
+};
+
+/** A TextDecoder for a VS Code encoding id ("utf8", "utf16le", "windows1252", "euckr"), or UTF-8 for one it doesn't know. */
 function decoderFor(encoding: string | undefined): TextDecoder {
-  for (const label of [encoding, encoding?.replace(/^([a-z]+)(\d)/, "$1-$2")]) {
+  for (const label of [encoding, encoding && LABELS[encoding], encoding?.replace(/^([a-z]+)(\d)/, "$1-$2")]) {
     try {
       if (label) return new TextDecoder(label);
     } catch {
@@ -121,12 +133,13 @@ function decoderFor(encoding: string | undefined): TextDecoder {
 }
 
 /**
- * A file's text in `encoding` (VS Code's id; a UTF-16 byte order mark wins), or undefined for a binary file (one with a
+ * A file's text in `encoding` (VS Code's id; a byte order mark wins), or undefined for a binary file (one with a
  * NUL byte, unless it's UTF-16), which search skips as ripgrep does.
  */
 export function textOf(data: Uint8Array | undefined, encoding?: string): string | undefined {
   if (!data) return "";
-  const bom = data[0] === 0xff && data[1] === 0xfe ? "utf-16le" : data[0] === 0xfe && data[1] === 0xff ? "utf-16be" : undefined;
+  const utf8 = data[0] === 0xef && data[1] === 0xbb && data[2] === 0xbf;
+  const bom = utf8 ? "utf-8" : data[0] === 0xff && data[1] === 0xfe ? "utf-16le" : data[0] === 0xfe && data[1] === 0xff ? "utf-16be" : undefined;
   const decoder = bom ? new TextDecoder(bom) : decoderFor(encoding);
   if (!decoder.encoding.startsWith("utf-16") && data.includes(0)) return undefined;
   return decoder.decode(data);
