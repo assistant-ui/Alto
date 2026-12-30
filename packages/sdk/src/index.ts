@@ -533,9 +533,9 @@ export const alto = {
     async trash(): Promise<TrashedFile[]> {
       return (await ask("alto:files-do", { op: "trash" }, 60_000)).files;
     },
-    /** The Files app only: back from Trash, in its folder (or at the top), its name suffixed if it was taken. */
-    async restore(key: string): Promise<void> {
-      await ask("alto:files-do", { op: "restore", key }, 60_000);
+    /** The Files app only: back from Trash, in its folder (or at the top), its name suffixed if it was taken. Resolves to the name it has now (an older shell doesn't say). */
+    async restore(key: string): Promise<string | undefined> {
+      return (await ask("alto:files-do", { op: "restore", key }, 60_000)).title;
     },
     /** The Files app only: the shell's New dialog at a host and folder; the user picks the app. The file opens in it. */
     async newFile(host: string, folder = ""): Promise<boolean> {

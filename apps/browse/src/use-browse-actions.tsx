@@ -109,10 +109,11 @@ export function useBrowseActions({
       const stayed: string[] = [];
       const missing: string[] = [];
       let first: unknown;
+      let name: string | undefined;
       for (const t of files) {
         made.current.ids.push(`file:${t.key}`);
         try {
-          await outOfTrash([t], () => alto.files.restore(t.key));
+          await outOfTrash([t], async () => (name = await alto.files.restore(t.key)));
         } catch (e) {
           if (files.length === 1) throw e;
           // Put back, or deleted for good, in another window since Trash was read.
@@ -122,7 +123,7 @@ export function useBrowseActions({
       }
       if (stayed.length) throw new Error(`Still in Trash: ${named(stayed)}. ${errorText(first)}`);
       const back = files.length - missing.length;
-      say([back && (files.length > 1 ? `Put ${items(back)} back.` : `Put ${files[0]!.title} back.`), missing.length && `Not in Trash any more: ${named(missing)}.`].filter(Boolean).join(" "));
+      say([back && (files.length > 1 ? `Put ${items(back)} back.` : `Put ${files[0]!.title} back${name && name !== files[0]!.title ? ` as ${name}` : ""}.`), missing.length && `Not in Trash any more: ${named(missing)}.`].filter(Boolean).join(" "));
     }, files.length > 1 ? "Couldn't put them all back." : `Couldn't put ${files[0]!.title} back.`);
 
   const moveTo: Browse["moveTo"] = (entry, to) => {

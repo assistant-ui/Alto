@@ -15,6 +15,7 @@ import { type FileHost, DEVICE, hostLabel } from "../location";
 import { type HomeFile, savedName } from "../listing/entries";
 import { fileApp } from "../file-app";
 import { type TrashFile, noteRestored } from "./entries";
+import { fileName } from "../../../../../packages/protocol/src/shown-name";
 import { callByDid } from "../../runtime/live-workers/calls";
 
 /** What Delete does to a file: "trash" (the cloud), "delete" (for good: another host, this device), or "remove" (only from Files here). */
@@ -83,21 +84,22 @@ export function onTrashChanged(changed: () => void): () => void {
   return () => trashWords?.removeEventListener("message", changed);
 }
 
-/** Restore: back in Files, with its title. */
-export async function restoreFile(t: TrashFile): Promise<void> {
+/** Restore: back in Files, with its title, or the next free one where another file has that by now. Resolves to the one it has. */
+export async function restoreFile(t: TrashFile): Promise<string> {
   if (t.session) {
     await restoreSession(t.key);
     dropCloudTreeCache();
     trashWords?.postMessage(null);
-    return;
+    return t.title;
   }
   const app = t.install ? undefined : await getApp(t.app.id);
-  await liveWorkerCall(app ? backendApp(app) : { did: t.app.bundleId }, t.key, "_restore");
+  const saved = (await liveWorkerCall(app ? backendApp(app) : { did: t.app.bundleId }, t.key, "_restore"))?.title ?? t.saved;
   dropCloudTreeCache();
   noteRestored(t.key);
   trashWords?.postMessage(null);
-  if (!app) return notifyLiveFilesChanged();
-  await createLiveFile(app, { kind: "cloud", actor: t.key, from: "home", ...(t.saved !== undefined && t.saved !== app.name ? { title: t.saved } : {}) });
+  if (app) await createLiveFile(app, { kind: "cloud", actor: t.key, from: "home", ...(saved !== undefined && saved !== app.name ? { title: saved } : {}) });
+  else notifyLiveFilesChanged();
+  return fileName(saved) ?? t.title;
 }
 
 /**

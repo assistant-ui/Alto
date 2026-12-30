@@ -62,11 +62,13 @@ export async function isBlank(app: BackendApp, id: string): Promise<boolean | un
 }
 
 /** A shell call on one LiveWorker, on the host its id names. Throws the host's refusal, as a CloudError. */
-export async function liveWorkerCall(app: FileApp, id: string, call: "_delete" | "_restore", body?: unknown): Promise<void> {
+export async function liveWorkerCall(app: FileApp, id: string, call: "_delete" | "_restore", body?: unknown): Promise<{ title?: string } | null> {
   dropWarmedInfo(id);
   const res = await actorCall(app, id, call, "POST", body ?? {});
-  if (!res.ok) throw refusal(res, await res.json().catch(() => null));
+  const said = await res.json().catch(() => null);
+  if (!res.ok) throw refusal(res, said);
   dropLiveWorkersCache(app.did);
+  return said;
 }
 
 /** What the shell puts in a file it made for the person: a call of its LiveWorker's as JSON, or bytes. Its answer's JSON, if any. Throws its refusal. */
