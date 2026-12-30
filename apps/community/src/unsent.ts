@@ -12,7 +12,7 @@ type Drafts = Record<string, string>;
 export type Answered = Pick<Message, "id" | "author"> & Partial<Pick<Message, "authorKind">>;
 /** By stream, what its draft answers, and the words it was with then: it counts only while the draft is just those. */
 let replies: Replies = {};
-type Replies = Record<string, { id: string; author: string; text: string }>;
+type Replies = Record<string, { id: string; author: string; text: string } | undefined>;
 let file = "";
 /** Two drafts of one stream as one: neither twice. */
 const both = (one: string, two: string) => (one.includes(two) ? one : two.includes(one) ? two : `${one}\n${two}`);
@@ -57,11 +57,14 @@ export const draftOf = (stream: string) => drafts[stream] ?? "";
 export const replyOf = (stream: string): Answered | undefined => (replies[stream]?.text === draftOf(stream) ? replies[stream] : undefined);
 export function setDraft(stream: string, text: string, to: Answered | undefined) {
   drafts = put(key(), drafts, stream, text);
+  if (!text) put(replyKey(), replies, stream);
   setReply(stream, to);
 }
-/** What the draft of a stream answers now. */
+/** What the draft of a stream answers now. Without words it is this page's alone, as the files there are: another window's stays kept. */
 export function setReply(stream: string, to?: Answered) {
-  replies = put(replyKey(), replies, stream, to && { id: to.id, author: to.author, text: draftOf(stream) });
+  const text = draftOf(stream);
+  const reply = to && { id: to.id, author: to.author, text };
+  replies = text ? put<Replies[string]>(replyKey(), replies, stream, reply) : { ...replies, [stream]: reply };
 }
 function put<T>(at: string, all: Record<string, T>, stream: string, value?: T): Record<string, T> {
   const to = ({ [stream]: _, ...rest }: Record<string, T>): Record<string, T> => (value ? { ...rest, [stream]: value } : rest);
