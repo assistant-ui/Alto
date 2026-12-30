@@ -203,7 +203,7 @@ function Images({ worker }: { worker: LiveWorker }) {
             matrix={matrix}
             press={handy ? press : undefined}
             cursor={tool === "erase" ? brush.size * unit * scaleOf(matrix) * (frame?.scale ?? 1) : pen.hand === "text" && tool === "markup" ? "text" : pen.hand === "select" && tool === "markup" ? "default" : "crosshair"}
-            over={place && beside && room && frame && <NewComment x={frame.left + beside[0] * frame.scale} y={frame.top + beside[1] * frame.scale} room={room} me={(me && names[me]) || {}} onSend={(text) => (tools.setPlace(undefined), void run(() => commands.comment(place, crypto.randomUUID(), text)))} onCancel={() => tools.setPlace(undefined)} />}
+            over={place && beside && room && frame && <NewComment x={frame.left + beside[0] * frame.scale} y={frame.top + beside[1] * frame.scale} room={room} me={(me && names[me]) || {}} readOnly={!canEdit} onSend={(text) => (tools.setPlace(undefined), void run(() => commands.comment(place, crypto.randomUUID(), text)))} onCancel={() => tools.setPlace(undefined)} />}
           >
             <SkeletonReveal loading={!shown} skeleton={<Skeleton width="100%" height="100%" radius={16} />}>
               {shown && frame && <Picture shown={shown} look={look} size={size} scale={frame.scale} label={picture.name} />}

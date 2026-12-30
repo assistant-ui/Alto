@@ -31,9 +31,9 @@ const shownOf = (c: Comment, by: Writer, me?: string): ThreadComment => ({
 });
 
 /** The card a new comment is written in, at the words it is about. */
-export const Composer = ({ onSend, onClose }: { onSend: (text: string) => void; onClose: () => void }) => (
+export const Composer = ({ readOnly, onSend, onClose }: { readOnly: boolean; onSend: (text: string) => void; onClose: () => void }) => (
   <div className="pop comment-card is-new" role="dialog" aria-label="New comment">
-    <CommentField label="Add a comment…" focus most={COMMENTS.text} onSend={onSend} onCancel={onClose} />
+    <CommentField label="Add a comment…" focus most={COMMENTS.text} readOnly={readOnly} onSend={onSend} onCancel={onClose} />
   </div>
 );
 

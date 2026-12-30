@@ -38,15 +38,16 @@ export const CommentTime = ({ at, edited }: Pick<ThreadComment, "at" | "edited">
   </time>
 );
 
-/** Enter sends it, Shift Enter starts a line, Escape gives up, and it grows with its lines. `was`: the words it starts with. `most`: how many characters a comment has at most: one with more waits (TooLong). */
-export function CommentField({ label, was = "", focus, most, onSend, onCancel }: { label: string; was?: string; focus?: boolean; most?: number; onSend: (text: string) => void; onCancel?: () => void }) {
+/** Enter sends it, Shift Enter starts a line, Escape gives up, and it grows with its lines. `was`: the words it starts with. `most`: how many characters a comment has at most: one with more waits (TooLong). `readOnly`: for a person who may not send now, whose words stay. */
+export function CommentField({ label, was = "", focus, most, readOnly, onSend, onCancel }: { label: string; was?: string; focus?: boolean; most?: number; readOnly?: boolean; onSend: (text: string) => void; onCancel?: () => void }) {
   const [text, setText] = useState(was);
   const field = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     const el = field.current!;
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 126)}px`;
-  }, [text]);
+    // Read-only, it may be hidden, where it has no height to measure (comments.css).
+  }, [text, readOnly]);
   useLayoutEffect(() => {
     if (!focus) return;
     field.current!.focus({ preventScroll: true });
@@ -56,7 +57,7 @@ export function CommentField({ label, was = "", focus, most, onSend, onCancel }:
   const long = most !== undefined && length > most;
   const send = (e?: FormEvent) => {
     e?.preventDefault();
-    if (long) return;
+    if (long || readOnly) return;
     if (!text.trim() || text.trim() === was) return onCancel?.();
     onSend(text.trim());
     setText("");
@@ -70,6 +71,7 @@ export function CommentField({ label, was = "", focus, most, onSend, onCancel }:
         placeholder={label}
         aria-invalid={long || undefined}
         value={text}
+        readOnly={readOnly}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           if (composing(e)) return;
@@ -77,7 +79,7 @@ export function CommentField({ label, was = "", focus, most, onSend, onCancel }:
           else if (escapes(e) && onCancel) (e.stopPropagation(), onCancel());
         }}
       />
-      <IconButton type="submit" icon={ArrowUp02Icon} label="Send" className="send" disabled={!length || long} />
+      <IconButton type="submit" icon={ArrowUp02Icon} label="Send" className="send" disabled={!length || long || readOnly} />
       <TooLong length={length} most={most} />
     </form>
   );
@@ -131,7 +133,7 @@ export function CommentThread({ comments, resolved, me, on, most, onReply, onRes
                 )}
               </span>
             </header>
-            {editing === id ? <CommentField label="Comment" was={text} focus most={most} onSend={(to) => (setEditing(undefined), onEdit!(id, to))} onCancel={() => setEditing(undefined)} /> : <p>{text}</p>}
+            {editing === id ? <CommentField label="Comment" was={text} focus most={most} readOnly={!onEdit} onSend={(to) => (setEditing(undefined), onEdit!(id, to))} onCancel={() => setEditing(undefined)} /> : <p>{text}</p>}
             {reactions.length > 0 && (
               <div className="talk-given">
                 {reactions.map(({ emoji, count, mine }) => (
@@ -145,12 +147,11 @@ export function CommentThread({ comments, resolved, me, on, most, onReply, onRes
           </div>
         </article>
       ))}
-      {onReply && !resolved && (
-        <div className="talk-note">
-          <CommentFace by={me} />
-          <CommentField label="Reply…" most={most} onSend={onReply} />
-        </div>
-      )}
+      {/* Hidden while it can't be answered in and holds no words to keep (comments.css). */}
+      <div className="talk-note">
+        <CommentFace by={me} />
+        <CommentField label="Reply…" most={most} readOnly={!onReply || resolved} onSend={(text) => onReply!(text)} />
+      </div>
       <Confirm open={removing !== undefined} onOpenChange={(to) => !to && setRemoving(undefined)} title={thread ? "Delete this thread?" : "Delete this comment?"} action="Delete" onAction={() => onRemove!(removing!)}>
         {`${thread ? "The comment and its replies go" : "It goes"} for everyone${on ? ` on ${on}` : ""}, and can't be brought back.`}
       </Confirm>
