@@ -80,6 +80,8 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
   const picked = useRef<string>(undefined);
   /** Tab was the last key, with no press of the pointer since: Enter is for the button it led to. Once pressed, that button, which Enter presses again. */
   const tabbed = useRef<unknown>(false);
+  /** The selected layer as a key was typed in a field, and when. Where somebody deletes that layer, its field goes too: what is typed on isn't read as shortcuts. */
+  const typed = useRef<{ layer: string; at: number }>(undefined);
   // An edit answered on another page selects nothing there.
   useEffect(() => () => void (picked.current = undefined), []);
   const [modal, open] = useState<ModalState>();
@@ -239,7 +241,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
       blur();
     };
     const blur = () => { dragged.current = undefined; hold(false); };
-    const press = () => { tabbed.current = false; if (dragged.current === false) dragged.current = true; };
+    const press = () => { tabbed.current = false; typed.current = undefined; if (dragged.current === false) dragged.current = true; };
     addEventListener("resize", change);
     addEventListener("keyup", release);
     addEventListener("blur", blur);
@@ -250,6 +252,11 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
     const key = (event: KeyboardEvent) => {
       const was = tabbed.current;
       tabbed.current = event.key === "Tab" || (event.key === "Enter" ? (was === true || was === event.target) && event.target : event.key === "Shift" && was);
+      const last = typed.current;
+      const inField = !!(event.target as Element)?.closest?.("input,textarea");
+      const layer = inField ? selected?.id : last && event.timeStamp - last.at < 1000 && !all.some((n) => n.id === last.layer) ? last.layer : undefined;
+      typed.current = layer && !event.metaKey && !event.ctrlKey && !["Enter", "Escape", "Tab"].includes(event.key) ? { layer, at: event.timeStamp } : undefined;
+      if (typed.current && !inField) return;
       if (event.defaultPrevented || composing(event) || modal || removing || (event.target as Element)?.closest?.("input,textarea,[contenteditable=true],[role=dialog],[role=menu]")) return;
       const mod = event.metaKey || event.ctrlKey;
       const k = shortcutKey(event);
