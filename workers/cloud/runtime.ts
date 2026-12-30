@@ -130,13 +130,20 @@ globalThis.fetch = function fetch(input, init) {
 
 /**
  * An app server's modules: alto-server.js, the main one, answers as the app's own (server.js) once alto-fetch.js and
- * alto-context.js ran. alto-context.js gives the app AsyncLocalStorage as a global, where a framework looks for it: the
- * Next.js adapter's next/headers keeps each request in one (packages/sdk/src/next/request.ts).
+ * alto-context.js ran. alto-context.js gives the app two globals, where a framework looks for them: AsyncLocalStorage, in
+ * which the Next.js adapter's next/headers keeps each request (packages/sdk/src/next/request.ts), and what Next asks a
+ * platform for, a waitUntil for the request that calls it, with which the adapter's after() holds its work (server.ts there).
  */
 export const serverModules = (code: string): Record<string, { js: string }> => ({
   "alto-server.js": { js: `import "./alto-fetch.js";\nimport "./alto-context.js";\nexport * from "./server.js";\nexport { default } from "./server.js";\n` },
   "alto-fetch.js": { js: FETCH },
-  "alto-context.js": { js: `import { AsyncLocalStorage } from "node:async_hooks";\nglobalThis.AsyncLocalStorage ??= AsyncLocalStorage;\n` },
+  "alto-context.js": {
+    js: `import { AsyncLocalStorage } from "node:async_hooks";
+import { waitUntil } from "cloudflare:workers";
+globalThis.AsyncLocalStorage ??= AsyncLocalStorage;
+globalThis[Symbol.for("@next/request-context")] ??= { get: () => ({ waitUntil }) };
+`,
+  },
   "server.js": { js: code },
 });
 

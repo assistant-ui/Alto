@@ -33,9 +33,17 @@ export class NextResponse extends Response {
   }
 }
 
-/** Runs `task` after the response, as Next's `after()` does. */
+/** What Next asks a platform for (its `@next/request-context`). The Alto cloud gives it to an app's server; a page has none. */
+const platform = (globalThis as { [key: symbol]: { get(): { waitUntil(work: Promise<unknown>): void } } | undefined })[Symbol.for("@next/request-context")];
+
+/**
+ * Runs `task` beside the response, which doesn't wait for it. A function starts at once; Next starts it when the
+ * response is over. In the cloud the request is kept for the work after its response is over or its handler threw, as
+ * long as the platform allows. In a page the work runs on while the page is open.
+ */
 export function after(task: Promise<unknown> | (() => unknown)): void {
-  void Promise.resolve()
+  const work = Promise.resolve()
     .then(() => (typeof task === "function" ? task() : task))
     .catch((error) => console.error(error));
+  platform?.get().waitUntil(work);
 }
