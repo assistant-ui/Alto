@@ -206,7 +206,7 @@ export function LayersPanel() {
                     e.stopPropagation();
                     setProps(node, { locked: !node.locked });
                   }}
-                  className={`flex size-6 items-center justify-center rounded-sm text-dim hover:text-fg disabled:pointer-events-none ${node.locked ? "" : "opacity-0 disabled:invisible group-hover:opacity-100 group-focus-within:opacity-100 group-aria-selected:opacity-100"}`}
+                  className={`flex size-6 pointer-coarse:size-7 items-center justify-center rounded-sm text-dim hover:text-fg disabled:pointer-events-none ${node.locked ? "" : "opacity-0 disabled:invisible group-hover:opacity-100 group-focus-within:opacity-100 group-aria-selected:opacity-100 pointer-coarse:opacity-100"}`}
                 >
                   <Icon name={node.locked ? "lock" : "unlock"} className="size-3.5" />
                 </button>
@@ -220,7 +220,7 @@ export function LayersPanel() {
                     e.stopPropagation();
                     setProps(node, { visible: !node.visible });
                   }}
-                  className={`flex size-6 items-center justify-center rounded-sm text-dim hover:text-fg disabled:pointer-events-none ${node.visible ? "opacity-0 disabled:invisible group-hover:opacity-100 group-focus-within:opacity-100 group-aria-selected:opacity-100" : ""}`}
+                  className={`flex size-6 pointer-coarse:size-7 items-center justify-center rounded-sm text-dim hover:text-fg disabled:pointer-events-none ${node.visible ? "opacity-0 disabled:invisible group-hover:opacity-100 group-focus-within:opacity-100 group-aria-selected:opacity-100 pointer-coarse:opacity-100" : ""}`}
                 >
                   <Icon name={node.visible ? "eye" : "eyeOff"} className="size-3.5" />
                 </button>
