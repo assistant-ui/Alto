@@ -1723,7 +1723,7 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
   const at = Math.min(row, links.rows.length - 1);
   useEffect(() => setRow(0), [query, links.tab]);
   useEffect(() => {
-    if (query !== undefined && !links.any && !links.waiting) sign.close();
+    if (query !== undefined && !links.any && !links.waiting) sign.nothing();
   });
   /** All that was linked in this box, one of a name, also what the words name no more: an undo brings that back. */
   const [named, setNamed] = useState<Named[]>(() => mine.kept(`links:${chat}`) ?? []);
