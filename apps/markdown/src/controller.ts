@@ -9,7 +9,7 @@ import { onPageAway, onSaveKey, settled } from "alto-ui/on-page-away";
 import { kept } from "alto-ui/rebase";
 import { currentFile } from "../../shared/open-file";
 import { titleOf } from "../shared/title";
-import { createHostDoc, HELD } from "./host-doc";
+import { createHostDoc, HELD, lineEnds } from "./host-doc";
 import { createLinkedDoc } from "./linked-doc";
 import { channel, loadDoc, saveDoc } from "./store";
 
@@ -285,7 +285,7 @@ export async function importFile(file: File, more = false) {
   if (file.size > 2 * MAX_BYTES + 2) return setUnread(tooBig);
   let incoming: string;
   try {
-    incoming = await textOf(file);
+    incoming = lineEnds(await textOf(file));
   } catch (e) {
     return setUnread(errorText(e));
   }
