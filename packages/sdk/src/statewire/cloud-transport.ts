@@ -38,6 +38,8 @@ export function cloudTransport<TState = unknown, TCommands extends Commands = Co
       // Statewire passes `${url}/stream` and `${url}/frames`: backend paths under the LiveWorker's. LiveWorker.fetch
       // gives sign-in, update and approval problems the SDK's own sheets, for this LiveWorker.
       if (typeof input !== "string" || !input.startsWith(`${url}/`)) throw new TypeError("cloudTransport sends the LiveWorker's backend paths only.");
+      // Of this try alone: one that fails with no answer says nothing of a draft that waits.
+      paused = false;
       const res = await send(`/sw${input.slice(url.length)}`, init);
       if (res.status === 404) deleted = ((await res.clone().json().catch(() => null)) as { error?: unknown } | null)?.error === "no-actor";
       if (res.status === 403) removed = ((await res.clone().json().catch(() => null)) as { error?: unknown } | null)?.error === "not-member";

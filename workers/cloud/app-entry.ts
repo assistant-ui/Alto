@@ -26,7 +26,7 @@ import { ROOT, baseName } from "./files/drive/tree";
 import { sealAnswer } from "./identity/auth/signed-url";
 import { withoutCookies } from "./identity/auth/cookies";
 import { FILE_TOKEN_TYPE, TokenError, peekTokenType, verifyFileToken, verifyAppToken } from "./identity/auth/token";
-import { NO_STORE, fail, json } from "./answers";
+import { NO_STORE, draftFail, fail, json } from "./answers";
 import type { AppPerson } from "./identity/accounts/people";
 import type { KeysRefusal } from "./apps/store/app-builds";
 import { sessionOfPath, sessionPath, sessionTokenFits } from "./agents/sessions/protocol";
@@ -184,7 +184,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
         if (more) shutUntil.delete(key);
         else shutUntil.set(key, { ...shut, until });
       }
-      if (until) return fail(DRAFT_ANSWER.day, DAY_OVER, 429, { until: Math.max(until, Date.now() + 5_000) });
+      if (until) return draftFail("guest-day", DAY_OVER, 429, { until: Math.max(until, Date.now() + 5_000) });
     }
     if (target.kind === "whoami") return json({ user: await this.#idIn(app, claims.sub), app: claims.aud });
     if (target.kind === "agree") {
@@ -325,7 +325,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       if (said?.error === DRAFT_ANSWER.day && typeof said.until === "number") {
         shutUntil.set(`${claims.sub} ${target.name}`, { until: said.until, needs: typeof said.needs === "number" ? said.needs : 0, day: nextDay() });
         // Without what it needs, which is ours to know.
-        res = fail(DRAFT_ANSWER.day, DAY_OVER, 429, { until: said.until });
+        res = draftFail("guest-day", DAY_OVER, 429, { until: said.until });
       }
     }
     if (res.status !== 201) await unmake();

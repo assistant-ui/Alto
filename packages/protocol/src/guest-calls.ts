@@ -58,12 +58,11 @@ export interface GuestRefusal {
 }
 
 /**
- * What a draft's file answers a call it doesn't take, by `error`. Its readers name the code from here (the runner and the
- * cloud's entry that say it; cloudTransport and Alto's shell that read it), so one that changes names them. alto-ui reads
- * them too and spells them out, as it imports nothing from outside itself (storage/begun.ts, storage/begun-queue.ts,
- * kit/toasts.tsx, files/live.tsx). Spelled out as well, as they are text or another answer: "guest-fast" as the first
- * word of the error a draft's own storage throws (facet/storage.ts) and in the log's pattern for it (entrypoints.ts),
- * "guest-day" where no draft could be made (guest.ts), and "try-again" wherever Alto says it of something else.
+ * What a draft's file answers a call it doesn't take, by `error`. The cloud says them through draftFail (answers.ts),
+ * which takes no other; cloudTransport and Alto's shell read them by name. So one that changes names its readers, but for
+ * two that spell them out: alto-ui, which imports nothing from outside itself (storage/begun.ts, storage/begun-queue.ts,
+ * kit/toasts.tsx, files/live.tsx), and the app's own isolate, where "guest-fast" is the first word of an error's text
+ * (facet/storage.ts). "guest-day" where no draft could be made is another call's answer (guest.ts).
  *   day    nothing more today: read-only, then shut (429)
  *   wait   it used more than it was given for the moment: soon again (429)
  *   again  Alto can't tell just now: soon again (503)

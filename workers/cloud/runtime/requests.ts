@@ -3,7 +3,7 @@ import type { InstanceTarget } from "../routing";
 import { parseLiveWorkerId, type Role } from "../../../packages/protocol/src/live-workers";
 import { cappedStream, readJson, readRequestCapped } from "../platform/bodies";
 import type { RoleName } from "../../../packages/app-bundle/src/app-roles";
-import { fail } from "../answers";
+import { draftFail, fail } from "../answers";
 import { AGENT_REFUSED } from "../names";
 import { LIMITS } from "../platform/config";
 import type { Profile } from "../files/sharing/inbox";
@@ -243,7 +243,7 @@ export function appHeaders(from: Headers, keep: { authorization?: boolean } = {}
 /** The answer to a write over the storage quota (sealCtx) that the app didn't catch: the platform's code. Undefined for another error. */
 export function storageFull(e: unknown): Response | undefined {
   const message = e instanceof Error ? e.message : String(e);
-  if (message.startsWith("guest-fast: ")) return fail("guest-fast", message.slice("guest-fast: ".length), 429);
+  if (message.startsWith("guest-fast: ")) return draftFail("guest-fast", message.slice("guest-fast: ".length), 429);
   return message.startsWith("storage-full: ") ? fail("storage-full", message.slice("storage-full: ".length), 507) : undefined;
 }
 
