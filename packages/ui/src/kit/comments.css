@@ -106,7 +106,7 @@
   align-items: flex-end;
   gap: 6px;
   min-width: 0;
-  padding: 4px 4px 4px 12px;
+  padding: 2px 2px 2px 12px;
   border-radius: 16px;
   background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--line-2);
@@ -114,14 +114,10 @@
 .talk-field > textarea {
   flex: 1 1 0;
   min-width: 0;
-  padding: 3px 0;
+  padding: 5px 0;
   color: var(--ink);
   resize: none;
 }
 .talk-field > .too-long {
   padding: 0 8px 4px 0;
-}
-.talk-field > :is(.ib, .send) {
-  width: 24px;
-  height: 24px;
 }

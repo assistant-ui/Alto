@@ -87,16 +87,8 @@
   box-shadow: var(--shadow-pill);
 }
 .comment-card.is-new > .talk-field {
-  padding: 2px 2px 2px 12px;
   background: none;
   box-shadow: none;
-}
-.comment-card.is-new textarea {
-  padding: 5px 0;
-}
-.comment-card.is-new .send {
-  width: 28px;
-  height: 28px;
 }
 /* The thread in it is the kit's (alto-ui/kit/comments), with these of its own. */
 .comment-card > .talk {
