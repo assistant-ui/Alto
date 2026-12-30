@@ -132,7 +132,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
   // AI, words, gestures, and presence
 
   const ai = useAiBoard({ items, real, canEdit, send, history, moves, setSel, setToasts, flash, top, full, rect, toBoard, viewOf, glide });
-  const { editing, setEditing, onText, onFit } = useBoardWords({ real, canEdit, send, root, history, holding: () => gestures.holding(), drawingParts: ai.drawing.parts, top, setSel: takeSel, setToasts, movingOut, begun });
+  const { editing, setEditing, onText, onFit, removed, lost } = useBoardWords({ real, canEdit, send, root, history, holding: () => gestures.holding(), drawingParts: ai.drawing.parts, top, setSel: takeSel, setToasts, movingOut, begun });
   useLayoutEffect(() => void acts.current++, [editing]);
   const gestures = useBoardGestures({ items, real, byId: () => byId, sel, setSel, look, tool, setTool, shape, canEdit, space, view, setView, editing, setEditing, run: change, full });
   const { preview, draft, faint, band, guides, joining, busy, panning, cancel, onPointerDown, onPointerMove, onPointerUp } = gestures;
@@ -336,8 +336,8 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
 
   // While it goes on a toast says so, with Stop, and no other message takes its place. Undoing the board stops it too (undo).
   const shownToasts = useMemo<Toast[]>(
-    () => [...(ai.isMaking ? [{ id: 0, text: "Drawing your board…", busy: true, action: { label: "Stop", run: () => ai.stopMaking() } }] : []), ...(note ? [note] : []), ...toasts],
-    [ai.isMaking, ai.stopMaking, note, toasts],
+    () => [...(ai.isMaking ? [{ id: 0, text: "Drawing your board…", busy: true, action: { label: "Stop", run: () => ai.stopMaking() } }] : []), ...(note ? [note] : []), ...removed.toasts, ...toasts],
+    [ai.isMaking, ai.stopMaking, note, removed.toasts, toasts],
   );
 
   // The keyboard
@@ -345,6 +345,8 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
   /** Tab led to what has the focus, with no press of the pointer or other key of the board since: Enter and Space press it, if it is a button. Then that button, for the next one. */
   const tabbed = useRef<unknown>(false);
   const onKeyDown = useEvent((e: KeyboardEvent) => {
+    if (e.key === "Escape" || e.key === "Tab" || e.metaKey || e.ctrlKey || picked.some((i) => i.id !== lost.current)) lost.current = undefined;
+    if (lost.current && !elsewhere(e.target)) return;
     const was = tabbed.current;
     const presses = e.key === "Enter" || e.key === " ";
     tabbed.current = e.key === "Tab" || (presses ? (was === true || was === e.target) && e.target : e.key === "Shift" && was);
@@ -388,7 +390,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
   });
   useEffect(() => {
     const up = (e: KeyboardEvent) => e.key === " " && setSpace(false);
-    const press = () => void (tabbed.current = false);
+    const press = () => void (tabbed.current = lost.current = undefined);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", up);
     window.addEventListener("pointerdown", press, true);
@@ -519,7 +521,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
       >
         Everything on it goes, for everyone on the board. Undo brings it back while this page stays open.
       </Confirm>
-      <Toasts connection={connection} canEdit={canEdit} toasts={shownToasts} onClose={(id) => (onCloseNote?.(id), setToasts((all) => all.filter((t) => t.id !== id)))} />
+      <Toasts connection={connection} canEdit={canEdit} toasts={shownToasts} onClose={(id) => (onCloseNote?.(id), removed.close(id), setToasts((all) => all.filter((t) => t.id !== id)))} />
     </>
   );
 }

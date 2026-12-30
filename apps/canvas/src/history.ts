@@ -59,19 +59,19 @@ export function useBoardHistory({
     if (refused.length) throw refused[0];
   };
 
-  /** Does `op`, as one step of undo unless `record` is off, back to the items as they are in `before`. `onChanged`: the items the file says it changed. Answers whether the board took it. */
-  async function run(op: Op, record = true, before: ById = real, onChanged?: Changed): Promise<boolean> {
+  /** Does `op`, as one step of undo unless `record` is off, back to the items as they are in `before`. `onChanged`: the items the file says it changed. `say`: gets the error it ended with, in place of the notice. Answers whether the board took it. */
+  async function run(op: Op, record = true, before: ById = real, onChanged?: Changed, say?: (e: unknown) => void): Promise<boolean> {
     if (!op.add?.length && !op.change?.length && !op.remove?.length) return true;
     if (op.remove?.length) op = settle(op, [...real.values()], real);
     const seen = (by: ById) => (op.remove?.length && !op.saw ? { ...op, saw: sawIn(op.remove.flatMap((id) => by.get(id) ?? [])) } : op);
     // Done again it takes away what its undo brought back: the items as they were in `before`.
     if (record) push({ undo: inverse(op, before), redo: seen(before) });
     // What a remove takes away is what its person sees now, unless it says what they saw.
-    return carryOut(seen(real), onChanged);
+    return carryOut(seen(real), onChanged, say);
   }
 
   /** What an undo does too, as it is: it doesn't settle, as what it takes away can come back, and a line somebody joined to it is then joined again. */
-  async function carryOut(op: Op, onChanged?: Changed): Promise<boolean> {
+  async function carryOut(op: Op, onChanged?: Changed, say = (e: unknown) => flash(errorText(e))): Promise<boolean> {
     for (const { id } of [...(op.add ?? []), ...(op.change ?? [])]) {
       touched.current.add(id);
       moved.current.set(id, performance.now());
@@ -82,7 +82,7 @@ export function useBoardHistory({
     } catch (e) {
       // Refused: what the gesture left over the board goes, so nothing that isn't on it stays drawn.
       onRefused();
-      flash(errorText(e));
+      say(e);
       // One still on its way as the connection ended is sent once it is back: it isn't given again.
       return carriedOut(e) === "no";
     }
