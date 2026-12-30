@@ -8,7 +8,7 @@ import { ownKept, type Own } from "alto-ui/own-kept";
 import { ArrowUp, Bot, ChevronDown, Cpu, FlaskConical, FolderGit2, Gauge, Globe, Hammer, ScanSearch, ShieldCheck, SquareTerminal, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { MODES, type Mode, type Place as RunsOn } from "../shared/craft";
-import { AGENTS, EFFORTS, MODELS, TESTS, TEST_NAMES, defaultModel, type Agent, type Run, type RunBase, type Test } from "../shared/runs";
+import { AGENTS, EFFORTS, MODELS, TESTS, TEST_NAMES, defaultModel, isEffort, isModel, type Agent, type Run, type RunBase, type Test } from "../shared/runs";
 import { go, placeOf, type Client } from "./place";
 import { baseOfText, baseText } from "./words";
 
@@ -69,7 +69,8 @@ const turns = new Set<() => void>();
 const startAgain = () => (turn++, turns.forEach((fn) => fn()));
 export const useTurn = () => useSyncExternalStore((fn) => (turns.add(fn), () => turns.delete(fn)), () => turn);
 const composerKey = (from?: number) => `bakeoff:new-run:${fileId}:${from ?? "new"}`;
-type KeptRun = { prompt: string; job: Job; target: string; base?: string; setup?: string; test?: Test };
+type Picks = { agent: Agent; model: string; effort: string; mode: Mode };
+type KeptRun = { prompt: string; job: Job; target: string; base?: string; setup?: string; test?: Test } & Partial<Picks>;
 
 export function initDrafts(id: string) {
   fileId = id;
@@ -86,27 +87,35 @@ export const dropDraft = (run: number) => own.keep(composerKey(run), undefined);
 export const NewRun = (props: { client: Client; from?: Run }) => <RunForm key={`${useTurn()} ${props.from?.id}`} {...props} />;
 function RunForm({ client, from }: { client: Client; from?: Run }) {
   const offered = offeredAgents(client.state?.agents);
-  const first = (from && from.agent in offered ? from.agent : (Object.keys(offered)[0] as Agent)) ?? "claude-code";
-  const same = from?.agent === first;
   // What was typed and not run yet comes back after Alto put the tab to sleep; running it drops it.
   const key = composerKey(from?.id);
   const [left] = useState(() => own.kept<KeptRun>(key));
   const [prompt, setPrompt] = useState(left?.prompt ?? from?.prompt ?? "");
-  const [agent, setAgent] = useState<Agent>(first);
-  const [model, setModel] = useState(same ? askedOf(from!) : defaultModel(first));
-  const [effort, setEffort] = useState(same && from?.effort ? from.effort : EFFORTS[first].default);
+  // The pickers: as the run to run again had them, or the first agent offered with its defaults, until others are picked.
+  const [usual] = useState<Picks>(() => {
+    const agent = (from && from.agent in offered ? from.agent : (Object.keys(offered)[0] as Agent)) ?? "claude-code";
+    const same = from?.agent === agent;
+    return { agent, model: same ? askedOf(from) : defaultModel(agent), effort: (same && from.effort) || EFFORTS[agent].default, mode: from?.craft?.mode ?? "clean" };
+  });
+  // Picked ones come back too, as far as they are still offered.
+  const [picks, setPicks] = useState<Picks>(() => {
+    const { agent, model, effort, mode = usual.mode } = left ?? {};
+    if (!agent || !(agent in offered)) return { ...usual, mode };
+    return { agent, model: isModel(agent, model) ? model : defaultModel(agent), effort: isEffort(agent, effort) ? effort : EFFORTS[agent].default, mode };
+  });
+  const { agent, model, effort, mode } = picks;
   const [job, setJob] = useState<Job>(left?.job ?? (from?.craft ? "craft" : "build"));
   const [target, setTarget] = useState(left?.target ?? from?.craft?.target ?? "");
   // Start from: Run again starts from the same base, a repository at the very commit the run fetched. It keeps the base
   // itself while the box's words stay the same, so a ref or folder the box can't write (outside GitHub) carries over.
-  const sameBase: RunBase | undefined = from?.base && ("run" in from.base ? from.base : { url: from.base.url, ...((from.base.commit ?? from.base.ref) && { ref: from.base.commit ?? from.base.ref }), ...(from.base.path && { path: from.base.path }) });
+  // An empty setup, which an agent can ask for, stays: the base's bakeoff.json isn't run then.
+  const sameBase: RunBase | undefined = from?.base && ("run" in from.base ? { run: from.base.run, ...(from.base.setup?.length === 0 && { setup: [] }) } : { url: from.base.url, ...((from.base.commit ?? from.base.ref) && { ref: from.base.commit ?? from.base.ref }), ...(from.base.path && { path: from.base.path }) });
   const fromBase = sameBase ? baseText(sameBase) : "";
   const [baseWords, setBaseWords] = useState(left?.base ?? fromBase);
   // The base's setup: one shell command line, run before the agent starts; empty, the base's own (its bakeoff.json).
   const fromSetup = from?.base?.setup?.join(" && ") ?? "";
   const [setupWords, setSetupWords] = useState(left?.setup ?? fromSetup);
   const [test, setTest] = useState<Test | undefined>(left ? left.test : from?.test);
-  const [mode, setMode] = useState<Mode>(from?.craft?.mode ?? "clean");
   const on: RunsOn = "local";
   const [problem, setProblem] = useState<string>();
   const box = useRef<HTMLTextAreaElement>(null);
@@ -122,9 +131,9 @@ function RunForm({ client, from }: { client: Client; from?: Run }) {
     if (sent.current) return;
     // Without a base its box isn't shown, and it goes with no run.
     const setup = baseWords.trim() && setupWords !== fromSetup ? { setup: setupWords } : undefined;
-    const typed = prompt !== (from?.prompt ?? "") || target !== (from?.craft?.target ?? "") || baseWords !== fromBase || !!setup;
-    own.keep(key, typed && (prompt.trim() || target.trim() || baseWords.trim()) ? { prompt, job, target, base: baseWords, ...setup, ...(test && { test }) } : undefined);
-  }, [key, prompt, job, target, baseWords, setupWords, test]);
+    const typed = prompt !== (from?.prompt ?? "") || target !== (from?.craft?.target ?? "") || baseWords !== fromBase || !!setup || (Object.keys(usual) as (keyof Picks)[]).some((k) => picks[k] !== usual[k]);
+    own.keep(key, typed && (prompt.trim() || target.trim() || baseWords.trim()) ? { prompt, job, target, base: baseWords, ...setup, ...(test && { test }), ...picks } : undefined);
+  }, [key, prompt, job, target, baseWords, setupWords, test, picks]);
   // An agent no runner runs any more (its runner came back without it) waits for another pick, never a stuck run.
   const gone = job === "build" && !(agent in offered);
   // One run per send: a second click or ⌘↵ while it's on its way doesn't queue another.
@@ -205,7 +214,7 @@ function RunForm({ client, from }: { client: Client; from?: Run }) {
         <div className="flex items-end gap-0.5 px-2 pb-2">
           <div className="flex min-w-0 flex-wrap items-center gap-0.5">
             {job === "craft" ? (
-              <Picker label="Mode" icon={MODE_ICONS[mode]} value={mode} options={MODES} onPick={(m) => setMode(m as Mode)} />
+              <Picker label="Mode" icon={MODE_ICONS[mode]} value={mode} options={MODES} onPick={(m) => setPicks({ ...picks, mode: m as Mode })} />
             ) : (
               <>
                 {test && (
@@ -222,13 +231,11 @@ function RunForm({ client, from }: { client: Client; from?: Run }) {
                   options={offered}
                   onPick={(id) => {
                     const next = id as Agent;
-                    setAgent(next);
-                    setModel(defaultModel(next));
-                    setEffort(EFFORTS[next].default);
+                    setPicks({ ...picks, agent: next, model: defaultModel(next), effort: EFFORTS[next].default });
                   }}
                 />
-                <Picker label="Model" icon={Cpu} value={model} options={MODELS[agent]} onPick={setModel} />
-                <Picker label="Effort" icon={Gauge} value={effort} options={Object.fromEntries(EFFORTS[agent].levels.map((l) => [l, `${l[0]!.toUpperCase()}${l.slice(1)} effort`]))} onPick={setEffort} />
+                <Picker label="Model" icon={Cpu} value={model} options={MODELS[agent]} onPick={(m) => setPicks({ ...picks, model: m })} />
+                <Picker label="Effort" icon={Gauge} value={effort} options={Object.fromEntries(EFFORTS[agent].levels.map((l) => [l, `${l[0]!.toUpperCase()}${l.slice(1)} effort`]))} onPick={(l) => setPicks({ ...picks, effort: l })} />
               </>
             )}
           </div>
