@@ -156,18 +156,21 @@ export function artboard(doc: Design, name: string, width = 390, height = 844, c
 }
 
 const right = (doc: Design) => Math.max(0, ...doc.boards.map(({ frame: f }) => f!.x + f!.width + 80));
-/** Copies of these layers. What links to a layer copied with it, or is an instance of it, follows the copy. */
+/** Copies of these layers, but of one inside another only with that. A copied link to, or instance of, a layer copied with it follows that copy; any other keeps the original. */
 export function duplicate(doc: Design, chosen: string[]) {
   let x = right(doc);
-  const ops = chosen.map((id, i) => {
-    const { node, parent, index } = locate(doc, id);
+  const all = [...new Set(chosen)].map((id) => locate(doc, id));
+  const inside = new Set(all.flatMap((f) => layers(f.node.children)));
+  const ops = all.filter((f) => !inside.has(f.node)).map(({ node, parent, index }, i, tops) => {
+    // An artboard goes after all the others, in the order given. Another layer goes right after its own, past the copies already put in before that.
+    const moved = tops.slice(0, i).filter((f) => f.parent === parent && (!parent || f.index < index)).length;
     const copy: Layer = JSON.parse(JSON.stringify(node));
     copy.name = cut(copy.name, 95) + " copy";
     if (copy.frame) {
       copy.frame.x = x;
       x += copy.frame.width + 80;
     }
-    return { type: "insert" as const, parent: parent?.id ?? null, index: parent ? index + 1 : doc.boards.length + i, node: copy };
+    return { type: "insert" as const, parent: parent?.id ?? null, index: (parent ? index + 1 : doc.boards.length) + moved, node: copy };
   });
   const copies = layers(ops.map((op) => op.node));
   const ids = new Map(copies.map((n) => [n.id, layerId()]));

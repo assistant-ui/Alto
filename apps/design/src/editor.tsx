@@ -173,10 +173,9 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
   async function copy() {
     if (!selected || lock || !current) return;
     const ops = duplicate(doc, current.siblings.map((n) => n.id).filter((id) => ids.includes(id)));
-    // Each goes right after its own, so the last goes in first.
-    if (!selected.frame) ops.reverse();
     if (await edit(ops)) {
       const duplicated = ops.map((op) => op.node.id);
+      if (!selected.frame) duplicated.reverse();
       if (ops[0]!.node.frame) center({ id: duplicated[0]! });
       picked.current = duplicated[0];
       select(duplicated);

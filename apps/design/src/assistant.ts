@@ -6,7 +6,7 @@ import { importPicture } from "./pictures";
 
 type Desk = { page: string; doc: Design; revision: number; selected?: string; write?: (changes: Op[], revision: number, request: string) => Promise<{ revision: number }> };
 type Action = { type: "artboard"; name: string; width?: number; height?: number; jsx?: string }
-  | { type: "append"; id: string; jsx: string } | { type: "duplicate"; id: string } | Op;
+  | { type: "append"; id: string; jsx: string } | { type: "duplicate"; id: string; ids?: undefined } | { type: "duplicate"; ids: string[] } | Op;
 
 const summary = (doc: unknown) => JSON.stringify(doc, (k, v) => k === "assets" ? Object.keys(v) : v);
 export class DesignAssistant extends Assistant {
@@ -27,7 +27,7 @@ export class DesignAssistant extends Assistant {
       tools: desk.write ? [
         tool({
           name: "edit_design",
-          description: 'Apply ordered actions. Use {type:"artboard",name,width,height,jsx} for a new screen, {type:"append",id,jsx} inside an existing container, {type:"duplicate",id} for a variant, {type:"style",id,style} to patch CSS, {type:"set",id,fields:{text}} to change words, {type:"convert",id,kind:"input"} to turn text into an input, {type:"move",id,parent,index} to move. Returns inserted IDs. ' + syntax,
+          description: 'Apply ordered actions. Use {type:"artboard",name,width,height,jsx} for a new screen, {type:"append",id,jsx} inside an existing container, {type:"duplicate",id} for a variant or {type:"duplicate",ids:[...]} for several, whose links to and instances of each other then follow the copies, {type:"style",id,style} to patch CSS, {type:"set",id,fields:{text}} to change words, {type:"convert",id,kind:"input"} to turn text into an input, {type:"move",id,parent,index} to move. Returns inserted IDs. ' + syntax,
           inputSchema: { type: "object", properties: { actions: { type: "array", items: { type: "object" } } }, required: ["actions"] },
           act: async ({ actions }: { actions: Action[] }) => {
             const write = here().write;
@@ -46,7 +46,7 @@ export class DesignAssistant extends Assistant {
                 case "append":
                   edits = nodes.map((node) => ({ type: "insert", parent: action.id, node }));
                   break;
-                case "duplicate": edits = duplicate(next, [action.id]); break;
+                case "duplicate": edits = duplicate(next, action.ids ?? [action.id]); break;
                 case "convert":
                 case "set":
                 case "move":
