@@ -9,7 +9,7 @@ import { personNow } from "../session";
 import { signOut, THIS_WINDOW, UNSAVED_ASK, WINDOW_LOCK } from "./sign-out";
 import { unsentOf, unsentOfLeaverGone } from "../../files/drafts/local-drafts";
 import { askSure } from "../../files/trash/delete-question";
-import { eraseOwn, openFrames } from "../../runtime/sandbox/erase";
+import { eraseEnded, eraseOwn, openFrames } from "../../runtime/sandbox/erase";
 import { sayWhile } from "../../shell/panels/say";
 import { SHELL_LOCK } from "../../shell/pwa";
 import { textHeld } from "../../shell/tabs/work";
@@ -18,17 +18,19 @@ import { noteSigningOut, notedHere } from "./signing-out";
 /**
  * Erases what the apps that ran here (`only`: these of them) keep for a person alone, up to `before`. The ids of those that
  * couldn't be reached. `user`: who signed out, where it is still theirs to lose: what the pages of their files kept here that
- * the files don't have goes too, in every app (files/drafts/local-drafts.ts unsentOfLeaverGone).
+ * the files don't have goes too, in every app (files/drafts/local-drafts.ts unsentOfLeaverGone). `ended`: their sign-in ended
+ * and nobody signed out (ended.ts): only the copies of what files have go at once, the rest once it is a day old, and only an
+ * erase page that knows of that is asked.
  */
-export async function forgetInApps(before: number, only?: readonly string[], user?: string): Promise<string[]> {
+export async function forgetInApps(before: number, only?: readonly string[], user?: string, ended = false): Promise<string[]> {
   const apps = (await listApps()).filter((app) => app.sandbox && (!only || only.includes(app.id)));
   /** Their note of having kept something, where no page said so again after `before`. */
   const gone = (note: NonNullable<InstalledApp["keepsUnsent"]>[number]) => typeof note !== "string" && note.user === user && note.at <= before;
-  const missed: string[] = user ? await unsentOfLeaverGone(user, before).catch(() => apps.map((app) => app.id)) : [];
+  const missed: string[] = user ? await unsentOfLeaverGone(user, before, ended).catch(() => apps.map((app) => app.id)) : [];
   // Three erase pages at a time (runtime/sandbox/erase.ts).
   await Promise.all(
     apps.map(async (app) => {
-      await eraseOwn(app, before).then(
+      await (ended ? eraseEnded : eraseOwn)(app, before).then(
         // What its pages kept of their unsent commands went with it: the app keeps none for them any more.
         // Off the list as it is stored now: somebody else may have been noted on it while this page was waited for. And
         // only a note from before they signed out: one they made since, signed in again, is of what the erase left there.

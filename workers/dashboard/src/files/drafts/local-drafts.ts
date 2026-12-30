@@ -95,13 +95,28 @@ export async function unsentOf(user: string, ms: number, gone?: AbortSignal): Pr
 /**
  * `user` signed out at `before`: what the pages of their files kept here goes. The ids of the apps where it couldn't be
  * reached: tried again. A file that never was made goes with what was kept of it: nobody else may make it. One that came
- * here after the sign-out is left alone: it is of a later sign-in of theirs.
+ * here after the sign-out is left alone: it is of a later sign-in of theirs. `old`: only where a page would read none of it
+ * any more (the erase page's unsentOf: a day); a file with something newer stays, and its app is among those to try again.
  */
-export async function unsentOfLeaverGone(user: string, before: number): Promise<string[]> {
-  const theirs = (await allLiveFiles()).filter((g) => keeping(user)(g) && g.createdAt <= before);
+export async function unsentOfLeaverGone(user: string, before: number, old = false): Promise<string[]> {
+  let theirs = (await allLiveFiles()).filter((g) => keeping(user)(g) && g.createdAt <= before);
   if (!theirs.length) return [];
-  const [{ eraseUnsent }, apps] = await Promise.all([import("../../runtime/sandbox/erase"), listApps()]);
+  const [{ eraseUnsent, unsentKept }, apps] = await Promise.all([import("../../runtime/sandbox/erase"), listApps()]);
   const missed = new Set<string>();
+  if (old) {
+    const read = new Set<string>();
+    await Promise.all(
+      [...new Set(theirs.map((g) => g.app))].map(async (id) => {
+        const app = apps.find((a) => a.id === id);
+        // Not known is not none.
+        const files = theirs.flatMap((g) => (g.app === id ? [g.id] : []));
+        const said = app && ((await unsentKept(app, files)) ?? files);
+        if (said?.length) missed.add(id);
+        for (const file of said ?? []) read.add(file);
+      }),
+    );
+    theirs = theirs.filter((g) => !read.has(g.id));
+  }
   const gone: string[] = [];
   await Promise.all(
     theirs.map(async (g) => {

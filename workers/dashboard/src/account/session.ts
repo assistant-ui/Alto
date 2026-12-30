@@ -169,6 +169,7 @@ export function loadAccount(force = false): Promise<Account> {
     if (loading !== run) return loading!;
     reading = false;
     readAt = Date.now();
+    reads++;
     set(next);
     clearTimeout(rereading);
     if (next.status === "unavailable" && next.unreachable) {
@@ -180,6 +181,10 @@ export function loadAccount(force = false): Promise<Account> {
   loading = run;
   return run;
 }
+
+let reads = 0;
+/** How often the sign-in was read and answered here. Not every change of the account is a read: a browser that becomes a guest's is said without one. */
+export const signInReads = (): number => reads;
 
 /** Calls `fn` each time the sign-in is read, until the page goes. */
 export const onAccountChanged = (fn: () => void): void => void listeners.add(fn);

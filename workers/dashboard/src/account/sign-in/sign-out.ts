@@ -3,6 +3,7 @@ import { forgetLeftDrafts } from "../../files/drafts/drafts-left";
 import { RETURN_ELSEWHERE, RETURN_HASH, PRESSED, TOLD, forgetPerson } from "./sign-in";
 import { forgetKept } from "../person-here";
 import { noteSigningOut, notedHere, onSigningOut, signOutNoted } from "./signing-out";
+import { forgetEnded, forgetHere, watchEnded } from "./ended";
 import { loadAccount, onAccountChanged, accountNow, personNow, beginSignOut } from "../session";
 import { END_SIGN_IN } from "../../../../../packages/protocol/src/cloud-headers";
 import { onAnyPrompt, refuseAll } from "../../runtime/permissions/prompt-kinds";
@@ -30,6 +31,8 @@ export function signOut() {
   leaves = true;
   // Before all else: whatever fails after this, the next page or another tab goes on with it.
   if (user) noteSigningOut({ user, by: Date.now() });
+  // Signed out, and not a sign-in that ended by itself (ended.ts).
+  forgetHere();
   cover();
   if (user) forgetLeftDrafts(user);
   // The apps' device keys go with the sign-in: one small IndexedDB clear, in long before the logout's answer
@@ -266,7 +269,7 @@ export function watchSignOut(quiet: Promise<void> = Promise.resolve()): void {
     look();
   });
 }
-/** As a page starts: does the rest of a sign-out. A sign-in that only ended leaves no mark. */
+/** As a page starts: does the rest of a sign-out, and of a sign-in that ended without one (ended.ts). */
 export const finishSignOut = (): void => {
   let ran = false;
   const go = () => {
@@ -274,7 +277,15 @@ export const finishSignOut = (): void => {
     if (ran || !inReach()) return;
     ran = true;
     void forgetLeft().catch(() => {});
+    void forgetEnded().catch(() => {});
   };
+  watchEnded(() => {
+    try {
+      return readLeft()?.at;
+    } catch {
+      return undefined;
+    }
+  });
   void loadAccount().then(go);
   // The sign-in is read again, soon after a read that found no network, too.
   onAccountChanged(go);

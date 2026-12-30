@@ -111,12 +111,13 @@ export const draftKey = (user: string | undefined, session: string) => user && `
 /**
  * Signed out, or somebody else signed in: they read nothing that was written to an agent here, sent or not. `but`: the
  * person whose words stay. The numbers stay, since no number is ever signed twice: one that was still under way is
- * passed over with the next command.
+ * passed over with the next command. `waits`: their sign-in ended and nobody signed out (account/sign-in/ended.ts): what
+ * didn't go out yet stays as it is, for them alone: words not sent, and commands without an answer.
  */
-export const forgetWords = async (but?: string): Promise<void> => {
+export const forgetWords = async (but?: string, waits = false): Promise<void> => {
   const isTheirs = (key: string) => but !== undefined && key.startsWith(`${but} `);
   try {
-    for (const key of Object.keys(localStorage)) if (key.startsWith(DRAFT) && !isTheirs(key.slice(DRAFT.length))) localStorage.removeItem(key);
+    for (const key of waits ? [] : Object.keys(localStorage)) if (key.startsWith(DRAFT) && !isTheirs(key.slice(DRAFT.length))) localStorage.removeItem(key);
   } catch {
     // Nothing was kept.
   }
@@ -126,7 +127,7 @@ export const forgetWords = async (but?: string): Promise<void> => {
       const chain = await read(at);
       const under = chain.sent.filter((s) => !isOver(s) || isGap(s));
       const answer = { state: "refused" as const, why: { code: ALTO_REFUSED, text: "" } };
-      await write(at, { ...chain, sent: under.map(({ command, n, at, own }) => ({ command, n, at, own: { event: "go on", missing: own.event === "go on" ? own.missing : [] }, data: null, signature: null, answer, hidden: true })) });
+      await write(at, { ...chain, sent: waits ? under : under.map(({ command, n, at, own }) => ({ command, n, at, own: { event: "go on", missing: own.event === "go on" ? own.missing : [] }, data: null, signature: null, answer, hidden: true })) });
     });
 };
 
