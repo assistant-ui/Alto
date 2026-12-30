@@ -10,6 +10,8 @@ export const MAX_OUTPUT_TOKENS = 128_000;
 const ADAPTIVE_ONLY = /^claude-(?:(?:opus|sonnet|haiku|fable|mythos)-5|opus-4-[78])(?!\d)/;
 /** Claude models that think adaptively too: the AI SDK sends `reasoning` there as adaptive thinking and an effort. */
 const ADAPTIVE = /^claude-(?:(?:opus|sonnet|haiku|fable|mythos)-5|opus-4-[678]|sonnet-4-6)(?!\d)/;
+/** Claude models that always think, and that the AI SDK takes for ones that needn't: it sends them the thinking "enabled" and "disabled" they refuse. */
+const ALWAYS_THINKS = /^claude-(?:mythos-5|(?:opus|sonnet)-5-6)(?!\d)/;
 /** The share of a model's most output the AI SDK gives `reasoning` as a thinking budget (mapReasoningToProviderBudget). */
 const REASONING_SHARE = new Map([["minimal", 0.02], ["low", 0.1], ["medium", 0.3], ["high", 0.6], ["xhigh", 0.9], ["max", 0.95]]);
 /** Anthropic's smallest thinking budget, and what the AI SDK gives thinking "enabled" without one. */
@@ -78,12 +80,29 @@ export function askedTokens(options: OutputOptions, model: string): number {
 }
 
 /**
+ * Asks a model that always thinks (ALWAYS_THINKS) only for what it takes, as the AI SDK does for the ones it knows, like
+ * Fable 5. A budget that isn't a number stays, for the SDK to refuse.
+ */
+function keepThinking(options: OutputOptions): void {
+  const { thinking, ...anthropic } = anthropicOptionsOf(options) ?? {};
+  const { type, budgetTokens = 0 } = isRecord(thinking) ? thinking : {};
+  if (type === "disabled") delete options.reasoning;
+  else if (thinking !== undefined) anthropic.thinking = type === "enabled" && Number.isFinite(budgetTokens) ? { type: "adaptive" } : thinking;
+  if (options.reasoning === "none") {
+    delete options.reasoning;
+    if (anthropic.effort === undefined) anthropic.effort = "low";
+  }
+  options.providerOptions = { ...(isRecord(options.providerOptions) ? options.providerOptions : {}), anthropic };
+}
+
+/**
  * Sets a call's output to `total` tokens at `model` (fitCall's maxOutputTokens, of costOf's asked): its answer, and
  * any thinking budget the provider adds on top, both cut in proportion, so what the provider is sent as max_tokens is
  * at most `total`. A budget cut under Anthropic's least is dropped (thinking "disabled"), the answer getting it all.
  * Uncut, a `reasoning` budget is left to the AI SDK, which gives it no more than askedTokens counted.
  */
 export function fitOutput(options: OutputOptions, model: string, total: number): void {
+  if (ALWAYS_THINKS.test(model)) keepThinking(options);
   const budget = thinkingBudget(options, model);
   const answer = answerTokens(options);
   if (!budget.tokens) {
