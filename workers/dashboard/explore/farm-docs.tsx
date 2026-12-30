@@ -8,6 +8,7 @@ import { defineDocs } from "@farming-labs/docs";
 import { withDocs } from "@farming-labs/farmjs/config";
 import type { FarmDocsPageProps } from "@farming-labs/farmjs";
 import { docPath, markdownPath, sections, type Doc } from "./doc-list.ts";
+import { DocIndex } from "./doc-index.tsx";
 import { writeWords } from "./words.ts";
 
 const UI = "alto:docs";
@@ -25,7 +26,8 @@ interface DocsBuild {
 export async function prerenderDocs({ out, site, index, articles, clientEntry, modules }: DocsBuild) {
   const byPath = new Map<string, Doc>(index.map((doc) => [docPath(doc), doc]));
 
-  const sidebar = sections(index).map(({ title, items }) => ({
+  const ordered = sections(index);
+  const sidebar = ordered.map(({ title, items }) => ({
     title,
     children: items.map(({ slug, title }) => ({ slug, title })),
   }));
@@ -33,26 +35,8 @@ export async function prerenderDocs({ out, site, index, articles, clientEntry, m
   function FarmDocsPage({ data }: FarmDocsPageProps) {
     if (data.url === "/docs")
       return (
-        <article className="ex-prose ex-static">
-          <h1>{data.title}</h1>
-          {data.tree.children.map(
-            (group) =>
-              group.type === "folder" && (
-                <section key={group.name}>
-                  <h2>{group.name}</h2>
-                  <ul>
-                    {group.children.map(
-                      (item) =>
-                        item.type === "page" && (
-                          <li key={item.url}>
-                            <a href={item.url}>{item.name}</a>
-                          </li>
-                        ),
-                    )}
-                  </ul>
-                </section>
-              ),
-          )}
+        <article className="ex-docs ex-static" lang="en">
+          <DocIndex sections={ordered} />
         </article>
       );
     const doc = byPath.get(data.url);

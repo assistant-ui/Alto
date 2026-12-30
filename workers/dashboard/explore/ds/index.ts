@@ -4,9 +4,9 @@
 // the active item (CommandPalette's `icon` and `preview`; .hs-palette-split), and its dialogs over the page (search, cookies) go in the element marked
 // data-ds-root where there is one, not <body>: in Alto's shell that is Explore's own, whose styles reach no further. Its dark colours are the page's own.
 // Its styles (tokens.css, bundle.css) are imported by the page that uses it: the landing page as they are, the shell's page scoped to itself.
-import "./react-global";
+import { host } from "./react-global.ts";
 import "./bundle.js";
 
 type DS = typeof import("./types");
-const ds = (window as unknown as { Alto: DS }).Alto;
+const ds = (host as unknown as { Alto: DS }).Alto;
 export const { NavBar, Footer, Button, Icon, IconSwap, IconButton, ListRow, Tooltip, Tabs, CodeBlock, AppExample, SegmentedControl, Message, SearchDialog, SearchField, Kbd } = ds;

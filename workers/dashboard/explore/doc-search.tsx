@@ -3,7 +3,8 @@ import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type 
 import { commitFirst, composing, escapes, shortcutKey } from "alto-ui/keys";
 import { destination, openSearch, results } from "./doc-matches";
 import { docIcon, plainPress } from "./doc-list";
-import { Button, Icon, IconButton, Kbd, SearchField } from "./ds";
+import { SearchButton } from "./doc-index";
+import { Button, Icon, IconButton, SearchField } from "./ds";
 
 type Match = ReturnType<typeof results>[number];
 
@@ -77,11 +78,7 @@ export function DocSearch({ go, open }: { go: (path: string) => void; open?: Ref
 
   return (
     <>
-      <button className="ex-find-docs" type="button" onClick={show} aria-haspopup="dialog" aria-keyshortcuts="/">
-        <Icon name="search-01" size={17} />
-        <span>Search docs</span>
-        <Kbd>/</Kbd>
-      </button>
+      <SearchButton onClick={show} />
       <dialog className="ex-doc-search" ref={dialog} aria-label="Search Alto docs" onClick={(e) => {
         if (e.target === e.currentTarget) e.currentTarget.close();
       }}>

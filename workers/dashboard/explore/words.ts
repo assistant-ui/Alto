@@ -4,6 +4,7 @@
 // docs are made with it when the landing page is built.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { EXPLORE_THEME } from "../startup.ts";
 
 export const escape = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -13,6 +14,7 @@ export function writeWords(out: string, name: string, { title, description, arti
   let own = page
     .replaceAll("<title>Alto</title>", () => `<title>${escape(title)} · Alto</title>`)
     .replace('<div id="root"></div>', () => `<div id="root"><main>${article}</main></div>`);
+  if (name === "docs" || name.startsWith("docs/")) own = own.replace("<head>", () => `<head><script>${EXPLORE_THEME}</script>`);
   if (modules?.length) own = own.replace("</head>", () => modules.map((src) => `<link rel="modulepreload" crossorigin href="/${escape(src)}">`).join("") + "</head>");
   if (description) own = own.replace(/(<meta (?:name|property)="(?:og:)?description" content=")[^"]*/g, (_, start: string) => start + escape(description)).replace(/(<meta property="og:title" content=")[^"]*/, (_, start: string) => start + escape(title));
   if (image) own = own.replace(/(<meta property="og:image" content=")[^"]*/, (_, start: string) => start + escape(image.url)).replace(/(<meta property="og:image:alt" content=")[^"]*/, (_, start: string) => start + escape(image.alt));

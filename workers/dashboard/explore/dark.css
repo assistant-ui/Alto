@@ -1,6 +1,7 @@
 /* The explore page's dark theme. The design system's tokens are light only, so these values are the page's own:
    the same roles as the design system's tokens, turned over. Set by <html data-theme> (setTheme). */
-[data-theme="dark"] {
+[data-theme="dark"],
+:scope.ex-opening:is(html[data-theme="dark"] *) {
   color-scheme: dark;
   --selection: color-mix(in oklab, oklch(70.7% 0.165 254.624) 25%, transparent);
   --ground: #111111;
@@ -52,17 +53,20 @@
   html:not([data-theme]) body {
     background: #111111;
   }
-  /* The first article and its code are readable before the reader loads, including without scripts. */
-  html:not([data-theme]):has(.ex-static) {
+  /* When scripts are off, neither the page nor the shell has set a theme. */
+  html:not([data-theme]):not([data-theme] *):has(.ex-static) {
     color-scheme: dark;
     --ground: #111111;
     --surface: #1a1a1a;
+    --surface-sunken: #141414;
     --fill: #242424;
     --line: #262626;
     --line-strong: #333333;
     --ink: #ededed;
     --ink-secondary: #c4c4c4;
     --ink-muted: #a0a0a0;
+    --accent-soft: #1c2a4a;
+    --accent-ink: #b8cdfa;
   }
   /* The privacy policy and the terms are read without the script too. */
   html:not([data-theme]) .ex-legal {

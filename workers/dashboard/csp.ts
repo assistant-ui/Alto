@@ -1,13 +1,13 @@
 // The dashboard page's Content-Security-Policy.
 
 import { sha256 } from "../../packages/app-bundle/src/swbn/digest";
-import { STARTUP } from "./startup";
+import { EXPLORE_THEME, STARTUP } from "./startup";
 import { ENTRY_RETRY } from "./entry-retry";
 import { REMOTE_BROKER_PATH } from "./src/runtime/dbat/broker-path";
 
-// Allow only the exact inline scripts the build put in index.html and explore/index.html.
+// Allow only the exact inline scripts in the shell, Explore and the prerendered docs.
 export const scriptHash = async (script: string): Promise<string> => `'sha256-${btoa(String.fromCharCode(...await sha256(new TextEncoder().encode(script))))}'`;
-const inline = (await Promise.all([ENTRY_RETRY, STARTUP].map(scriptHash))).join(" ");
+const inline = (await Promise.all([ENTRY_RETRY, STARTUP, EXPLORE_THEME].map(scriptHash))).join(" ");
 
 /**
  * `apps`: the app origins frames may load from. `issuer`: the accounts issuer

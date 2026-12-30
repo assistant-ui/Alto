@@ -1,5 +1,6 @@
 // The explore page's words, per language. The choice is kept in localStorage; with none, the browser's languages pick.
 import { CATEGORIES, OTHER_CATEGORY } from "./categories.ts";
+import { EXPLORE_THEME_KEY as THEME } from "../startup.ts";
 
 const en = {
   logIn: "Log in",
@@ -412,7 +413,6 @@ export function choose(code: string): void {
   } catch {}
 }
 
-const THEME = "alto:explore-theme";
 export type Theme = "light" | "dark";
 
 /** The theme picked here before, else the system's. */

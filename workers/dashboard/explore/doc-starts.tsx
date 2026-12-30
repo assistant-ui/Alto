@@ -1,5 +1,5 @@
 // Miniatures of the three projects. Each also has a text description in its link.
-import { Icon } from "./ds";
+import { Icon } from "./ds/index.ts";
 
 function Route() {
   return (

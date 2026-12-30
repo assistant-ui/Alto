@@ -12,8 +12,22 @@ export const SESSION_ANSWER_MS = 3_000;
 
 /** Where the shell keeps its Light / Dark choice; none is System. */
 export const THEME_KEY = "alto:theme";
+export const EXPLORE_THEME_KEY = "alto:explore-theme";
 /** Where the shell keeps Home's background; none is its default. */
 export const BACKGROUND_KEY = "alto:background";
+
+// The standalone docs and the shell each have their own saved theme. Apply it before the first paint.
+function firstTheme(key: string) {
+  return `{
+  let theme = null;
+  try {
+    theme = localStorage.getItem(${JSON.stringify(key)});
+  } catch {}
+  document.documentElement.dataset.theme = theme === "light" || theme === "dark" ? theme : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}`;
+}
+
+export const EXPLORE_THEME = firstTheme(EXPLORE_THEME_KEY);
 
 // The build inlines this before the modules.
 // Before all: where the browser blocks localStorage or sessionStorage (reading either throws), a stand-in that lasts as
@@ -61,13 +75,7 @@ try {
     }
   }
 } catch {}
-{
-  let theme = null;
-  try {
-    theme = localStorage.getItem(${JSON.stringify(THEME_KEY)});
-  } catch {}
-  document.documentElement.dataset.theme = theme === "light" || theme === "dark" ? theme : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-}
+${firstTheme(THEME_KEY)}
 {
   const changes = typeof BroadcastChannel === "function" ? new BroadcastChannel("alto-account") : undefined;
   if (changes) changes.onmessage = () => {

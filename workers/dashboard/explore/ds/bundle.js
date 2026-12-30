@@ -1,7 +1,8 @@
 /* @ds-bundle: {"format":4,"namespace":"Alto","components":[{"name":"Button"},{"name":"IconButton"},{"name":"SegmentedControl"},{"name":"Tabs"},{"name":"TabStrip"},{"name":"NavItem"},{"name":"SidebarSection"},{"name":"ThreadItem"},{"name":"AppShell"},{"name":"NavBar"},{"name":"Hero"},{"name":"Footer"},{"name":"Composer"},{"name":"SearchField"},{"name":"ResultList"},{"name":"Kbd"},{"name":"Menu"},{"name":"CommandPalette"},{"name":"Tooltip"},{"name":"Message"},{"name":"CodeBlock"},{"name":"ActivityLog"},{"name":"SuggestionRow"},{"name":"Tile"},{"name":"FileCard"},{"name":"ListRow"},{"name":"PlaceCard"},{"name":"RatingPin"},{"name":"Timeline"},{"name":"ProfileCard"},{"name":"Field"},{"name":"LoginForm"},{"name":"Gradient"},{"name":"ComponentPreview"},{"name":"AppExample"},{"name":"Showcase"},{"name":"AskAI"},{"name":"AppIcon"},{"name":"AppGrid"},{"name":"Avatar"},{"name":"StatusDot"},{"name":"Spinner"},{"name":"NumberPop"},{"name":"TextSwap"},{"name":"IconSwap"},{"name":"GooeyPlus"},{"name":"AvatarGroup"},{"name":"CardStack"},{"name":"TextField"},{"name":"SkeletonReveal"},{"name":"TextReveal"},{"name":"ShimmerText"},{"name":"OrganicShimmer"},{"name":"MorphMenu"},{"name":"Toast"},{"name":"LikeButton"},{"name":"LearnMore"},{"name":"Checkbox"},{"name":"Icon"}]} */
 import { shortcutKey } from "alto-ui/keys";
+import { host } from "./react-global.ts";
 
-(function () {
+(function (window) {
   'use strict';
   var React = window.React;
   var h = React.createElement;
@@ -1572,4 +1573,4 @@ import { shortcutKey } from "alto-ui/keys";
     Gradient: Gradient, ComponentPreview: ComponentPreview, AppExample: AppExample, Showcase: Showcase, AskAI: AskAI, AppIcon: AppIcon, AppGrid: AppGrid, FileIcon: FileIcon, NavBar: NavBar, Hero: Hero, Footer: Footer
   };
   window.Alto = Object.assign(window.Alto || {}, api);
-})();
+})(host);

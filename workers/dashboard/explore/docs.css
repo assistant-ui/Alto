@@ -196,15 +196,6 @@
 #root > main > .ex-static {
   margin-top: 60px;
 }
-.ex-static.ex-prose {
-  box-sizing: border-box;
-  min-width: 0;
-  width: 100%;
-  overflow-wrap: anywhere;
-  max-width: 744px;
-  margin: 0 auto;
-  container: docs / inline-size;
-}
 .ex-reader {
   --reader-inset: 40px;
   --footer-room: 88px;
