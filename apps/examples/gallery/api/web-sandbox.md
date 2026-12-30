@@ -12,7 +12,7 @@ A signed bundle carries a **decentralized identifier** (DID). A publisher can sp
 | `did:web` | `https://<host>/.well-known/did.json`, or `https://<host>/<path>/did.json` for a path such as `did:web:example.com:apps:reader`. | A public domain and continued hosting of the document. |
 | `did:plc` | `https://plc.directory/<did>`. Alto accepts a 24-character lowercase base32 identifier after the prefix. | Control of the PLC identity and its signing entry. |
 
-For web and PLC identities, the browser requests the document directly without credentials or redirects. Allow cross-origin reads with `Access-Control-Allow-Origin: *`, keep it within 64 KiB and serve it promptly. A first open needs the publisher to be reachable. The cloud also checks identities for builds it deploys.
+For web and PLC identities, the browser requests the document directly without credentials or redirects. Allow cross-origin reads with `Access-Control-Allow-Origin: *`, keep it within 64 KiB and serve it promptly. The app’s first open needs the publisher to be reachable, and so does the first open of each new release. The cloud also checks identities for builds it deploys.
 
 ### Signing keys & rotation
 
@@ -22,7 +22,7 @@ For `did:web` the document ID must match. Its `assertionMethod` can include sign
 
 To rotate a domain key, publish the new verification method before distributing builds that depend on it. Check an installed copy and a fresh install. A copy whose signer is no longer authorized can stop opening. Keep a working update path available.
 
-The current runtime can recheck keys after ten minutes. An already verified web or PLC copy can use a cached identity for **less than seven days** since its last successful check if the publisher can’t be reached. This doesn’t promise that the entire app or a hosted file works offline. If you see a publisher error, reconnect and retry before clearing storage.
+The current runtime can recheck keys after ten minutes. If the publisher can’t be reached, a web or PLC copy can still open the build it already checked, for **less than seven days** after its last successful check. A new release waits until the publisher answers. This doesn’t promise that the entire app or a hosted file works offline. If you see a publisher error, reconnect and retry before clearing storage.
 
 ### Update feeds & build floor
 
