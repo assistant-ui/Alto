@@ -1,6 +1,7 @@
 import { ArrowDown01Icon, ArrowUp01Icon, Search01Icon } from "@hugeicons/core-free-icons";
-import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useRef, type CSSProperties } from "react";
 import { composing, escapes } from "../input/keys";
+import { useGiveBack } from "./give-back";
 import { Icon } from "./icons";
 import { IconButton } from "./icon-button";
 import "./conversation-search.css";
@@ -11,28 +12,7 @@ export type SearchHit = { id: string; before: string; match: string; after: stri
 /** Finds words in a conversation. It says which of the `hits` is shown and how many there are, shows its line, and marks on a rail where each is. Enter and the arrows go to the next one, with Shift to the last. Put away with the keyboard in it, it gives that back to what had it before; `refocus`: to what instead, where that is gone, as a button is that opens out to this. */
 export function ConversationSearch({ label = "Find in conversation", value, hits, current, onChange, onCurrent, onClose, refocus }: { label?: string; value: string; hits: SearchHit[]; current: number; onChange: (value: string) => void; onCurrent: (index: number) => void; onClose?: () => void; refocus?: () => HTMLElement | null }) {
   const self = useRef<HTMLDivElement>(null);
-  // As it is first drawn: what opened it may go in the same draw.
-  const [had] = useState(() => {
-    // On a server nothing has it, and this shows nowhere.
-    if (typeof document === "undefined") return { el: null };
-    const el = document.activeElement as HTMLElement | null;
-    const picked = getSelection();
-    // A field keeps its caret by itself; in text that is written on the page it is the page's selection.
-    return { el, caret: el?.isContentEditable && picked?.rangeCount ? picked.getRangeAt(0).cloneRange() : undefined };
-  });
-  useLayoutEffect(() => {
-    const here = self.current!;
-    return () => {
-      if (!here.contains(document.activeElement)) return;
-      // Once the page is drawn without it, unless the app has put the keyboard somewhere.
-      queueMicrotask(() => {
-        if (document.activeElement !== document.body) return;
-        const back = had.el?.isConnected && had.el !== document.body;
-        (back ? had.el : refocus?.())?.focus({ preventScroll: true });
-        if (back && had.caret) getSelection()?.setBaseAndExtent(had.caret.startContainer, had.caret.startOffset, had.caret.endContainer, had.caret.endOffset);
-      });
-    };
-  }, []);
+  useGiveBack(self, refocus);
   const hit = hits[current];
   const step = (by: number) => hits.length > 0 && onCurrent((current + by + hits.length) % hits.length);
   return (

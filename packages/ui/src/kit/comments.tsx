@@ -7,6 +7,7 @@ import { commitFirst, composing, escapes } from "../input/keys";
 import { Avatar } from "./avatar";
 import { Confirm } from "./dialog";
 import { TooLong } from "./field";
+import { useGiveBack } from "./give-back";
 import { IconButton } from "./icon-button";
 import { Item, Menu, Pop } from "./menu";
 import { TALK_FIELD, UNSENT } from "./commenting";
@@ -38,10 +39,13 @@ export const CommentTime = ({ at, edited }: Pick<ThreadComment, "at" | "edited">
   </time>
 );
 
-/** Enter sends it, Shift Enter starts a line, Escape gives up, and it grows with its lines. `was`: the words it starts with. `most`: how many characters a comment has at most: one with more waits (TooLong). `readOnly`: for a person who may not send now, whose words stay. */
-export function CommentField({ label, was = "", focus, most, readOnly, onSend, onCancel }: { label: string; was?: string; focus?: boolean; most?: number; readOnly?: boolean; onSend: (text: string) => void; onCancel?: () => void }) {
+/** Enter sends it, Shift Enter starts a line, Escape gives up, and it grows with its lines. `was`: the words it starts with. `most`: how many characters a comment has at most: one with more waits (TooLong). `readOnly`: for a person who may not send now, whose words stay. `focus`: it starts with the keyboard, and gives it back as it goes. `refocus`: to what, where what had it is gone (useGiveBack). */
+export function CommentField({ label, was = "", focus, most, readOnly, refocus, onSend, onCancel }: { label: string; was?: string; focus?: boolean; most?: number; readOnly?: boolean; refocus?: () => HTMLElement | null; onSend: (text: string) => void; onCancel?: () => void }) {
   const [text, setText] = useState(was);
   const field = useRef<HTMLTextAreaElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  // Only one that opened with the keyboard. Not Reply: somebody else may delete the thread, and what is typed on would go in the page.
+  useGiveBack(focus ? form : undefined, refocus);
   useLayoutEffect(() => {
     const el = field.current!;
     el.style.height = "auto";
@@ -63,7 +67,7 @@ export function CommentField({ label, was = "", focus, most, readOnly, onSend, o
     setText("");
   };
   return (
-    <form className={TALK_FIELD} {...{ [UNSENT]: text.trim() && text.trim() !== was ? "" : undefined }} onSubmit={send}>
+    <form ref={form} className={TALK_FIELD} {...{ [UNSENT]: text.trim() && text.trim() !== was ? "" : undefined }} onSubmit={send}>
       <textarea
         ref={field}
         rows={1}
@@ -103,10 +107,11 @@ export function CommentThread({ comments, resolved, me, on, most, onReply, onRes
   const [editing, setEditing] = useState<string>();
   const [removing, setRemoving] = useState<string>();
   const thread = removing === comments[0]?.id;
+  const self = useRef<HTMLDivElement>(null);
   return (
-    <div className="talk" role="group" aria-label="Comments">
+    <div ref={self} className="talk" role="group" aria-label="Comments">
       {comments.map(({ id, by, mine, agent, at, edited, text, reactions = [] }, i) => (
-        <article key={id} className="talk-note">
+        <article key={id} className="talk-note" data-note={id}>
           <CommentFace by={by} agent={agent} />
           <div>
             <header>
@@ -135,7 +140,7 @@ export function CommentThread({ comments, resolved, me, on, most, onReply, onRes
                 )}
               </span>
             </header>
-            {editing === id ? <CommentField label="Comment" was={text} focus most={most} readOnly={!onEdit} onSend={(to) => (setEditing(undefined), onEdit!(id, to))} onCancel={() => setEditing(undefined)} /> : <p>{text}</p>}
+            {editing === id ? <CommentField label="Comment" was={text} focus most={most} readOnly={!onEdit} refocus={() => self.current?.querySelector<HTMLElement>(`[data-note="${CSS.escape(id)}"] [aria-label="More"]`) ?? null} onSend={(to) => (setEditing(undefined), onEdit!(id, to))} onCancel={() => setEditing(undefined)} /> : <p>{text}</p>}
             {reactions.length > 0 && (
               <div className="talk-given">
                 {reactions.map(({ emoji, count, mine }) => (
