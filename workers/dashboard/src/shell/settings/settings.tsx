@@ -25,7 +25,8 @@ import {
   type VoiceChoice,
 } from "../../runtime/capabilities/settings";
 import { VOICE_PROVIDERS } from "../../runtime/capabilities/voice";
-import { CAPABILITIES, PROVIDERS, type ProviderCapability } from "../../runtime/permissions/permissions";
+import { CAPABILITIES, PROVIDERS, refreshAccountGrants, type Capability, type ProviderCapability } from "../../runtime/permissions/permissions";
+import { PERMISSIONS } from "../../../../../packages/app-bundle/src/swbn/permissions";
 import {
   disconnect,
   finishConnect,
@@ -38,7 +39,7 @@ import {
   type CustomConnection,
   type SharedConnection,
 } from "../../account/connections/connections-account";
-import { appNamed, committedMoves } from "../../apps/updates/identities";
+import { appNamed, committedMoves, newestDid } from "../../apps/updates/identities";
 import { CHAT_ENTRY, EXPLORE_ENTRY } from "../../apps/catalog/public-apps";
 import { ROLES, canHoldRole, type RoleName, type RolesState } from "../../../../../packages/app-bundle/src/app-roles";
 import { forgetFileGrant, loadFileGrants, onFileGrantsChanged } from "../../agents/assistant/file-access";
@@ -912,9 +913,13 @@ function AssistantFiles() {
   );
 }
 
+/** How long App permissions waits for the committed moves before it lists an app that isn't here. */
+const MOVES_WAIT_MS = 5_000;
+
 function AppPermissions() {
   const { known: grants, unread } = useGrants();
-  const [apps, setApps] = useState<AppSummary[]>([]);
+  const [listed, setApps] = useState<AppSummary[]>();
+  const apps = listed ?? [];
   useEffect(() => {
     const load = () => void listApps().then(setApps);
     load();
@@ -928,12 +933,35 @@ function AppPermissions() {
       if (named.length) setPushNames((had) => ({ ...had, ...Object.fromEntries(named) }));
     });
   }, [grants]);
-  // An app that moved to another DID has its account grants under both: one app, listed once.
+  // An app that moved to another DID has its account grants under both: one app, listed once. This device's record says so
+  // where the move ran here.
   const here = new Set([EARLIER_CHAT, ...apps.flatMap((a) => [a.bundleId, ...movedFromOf(a), ...(a.moving ? [a.moving.to] : [])])]);
+  // The committed moves say it anywhere else: a browser that had the app only since, or doesn't have it. The account is
+  // read again after them, so that it has every move they list.
+  const { status } = useAccount();
+  const strangers = listed ? Object.keys(grants).filter((did) => !here.has(did)) : [];
+  const [moves, setMoves] = useState<Awaited<ReturnType<typeof committedMoves>>>();
+  const unknown = !moves && strangers.length > 0;
+  useEffect(() => {
+    if (!unknown) return;
+    const none = () => setMoves((was) => was ?? new Map());
+    void committedMoves().then(async (read) => (await refreshAccountGrants(), read)).then(setMoves, none);
+    // With no answer soon, each DID is listed as it is.
+    setTimeout(none, MOVES_WAIT_MS);
+  }, [unknown]);
+  /**
+   * Whether another row says all that `did` was allowed: that of the DID its app has now. What the account keeps is one
+   * answer for both; what this device keeps has to be the same.
+   */
+  const saidByAnother = (did: string) => {
+    const at = newestDid(did, moves);
+    const now = apps.find((a) => newestDid(a.bundleId, moves) === at)?.bundleId ?? at;
+    return now !== did && Object.entries(grants[did]!).every(([cap, answer]) => (status === "signed-in" && PERMISSIONS[cap as Capability].kept === "account") || grants[now]?.[cap as Capability] === answer);
+  };
   // An app removed from this device (or never on it) keeps its grants: the account's still serve it (its pushes, its
   // AI), so they're listed by DID, under the name its notifications were allowed with when there is one.
-  const away = Object.keys(grants)
-    .filter((did) => !here.has(did))
+  const away = (moves ? strangers : [])
+    .filter((did) => !saidByAnother(did))
     .map((did) => ({ id: did, bundleId: did, name: pushNames[did] ?? did, away: true }));
   const asked = [...(grants[EARLIER_CHAT] ? [{ id: EARLIER_CHAT, bundleId: EARLIER_CHAT, name: "Developer's assistant" }] : []), ...apps.filter((a) => grants[a.bundleId]), ...away];
   return (
@@ -942,7 +970,7 @@ function AppPermissions() {
         <h2 id="app-permissions">App permissions</h2>
       </header>
       {unread.length > 0 && <p className={settingsHint}>Can't read these from your Alto account right now: {unread.map((cap) => CAPABILITIES[cap].label).join(", ")}.</p>}
-      {asked.length === 0 && unread.length === 0 ? (
+      {asked.length === 0 && unread.length === 0 && !unknown ? (
         <p className={settingsHint}>No app has asked for a permission yet.</p>
       ) : (
         asked.map((a) => (
