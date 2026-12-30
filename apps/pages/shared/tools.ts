@@ -11,7 +11,7 @@ const INLINE = "Inline Markdown: **bold**, *italic*, <u>underline</u>, ~~struck~
 export const GUIDE = `A page of writing: a title, an icon and a cover if it has them, and blocks in order (${KINDS.join(", ")}). read gives them. edit changes them by block id: put adds or replaces whole blocks, place moves them, remove deletes them. A block's text is inline Markdown; write a list as one block per row. A page with files is a sandbox page: its files are code (React components and CSS) that every example block on it draws from, so a design system is written as a document with its components live in it. A page can also be a skill (skill): a way of doing something, written down for agents. Its title is the skill's name, skill says what it does and when to use it, and its blocks are how.`;
 
 /** A block, as edit takes it. */
-export const BLOCK = {
+const BLOCK = {
   type: "object",
   properties: {
     id: { type: "string", description: "1 to 64 letters, digits, - or _. Make one up for a new block." },

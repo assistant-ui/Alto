@@ -6,7 +6,7 @@ import { Assistant, tagged, tooling, WHOLE, type Change, type Job, type May, typ
 import { strayField } from "alto-ui/agent-blocks";
 import { notDone } from "alto-ui/as-seen";
 import { apply, fileRevs, metadataOf, readEdit, revOf, revsOf, same, SOLIDS, unreadIn, type Block, type Comment, type Edit, type Page, type PageLook } from "../shared/doc";
-import { BLOCK, EDIT, GUIDE, READ } from "../shared/tools";
+import { EDIT, GUIDE, READ } from "../shared/tools";
 import { wordList } from "./words";
 import type { Editor } from "./editor";
 
@@ -113,9 +113,10 @@ function saidOf(edit: Edit, before: Page, made = true): string {
 /** An edit it sent, over the page as it is now: it reads what is there first, so nothing of it is laid together with an older one. */
 function ownEdit(input: unknown, page: Page): Edit {
   const { from, filesFrom, ...sent } = (typeof input === "object" && input ? input : {}) as Record<string, unknown>;
-  const stray = strayField(sent, BLOCK.properties);
+  const edit = readEdit(sent, page);
+  const stray = strayField(sent, edit, EDIT.parameters.properties);
   if (stray) throw new Error(stray);
-  return readEdit(sent, page);
+  return edit;
 }
 
 /** `loses` has to be said of each: false for a setting, which is as easily set back. */

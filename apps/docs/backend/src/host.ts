@@ -85,6 +85,14 @@ const BLOCK = {
   },
   required: ["id", "type"],
 } as const;
+/** What edit takes. */
+const FIELDS = {
+  title: { type: "string" },
+  put: { type: "array", items: BLOCK },
+  place: { type: "array", items: { type: "object", properties: { id: { type: "string" }, after: { type: ["string", "null"] } }, required: ["id", "after"] } },
+  remove: { type: "array", items: { type: "string" } },
+  revs: { type: "object", additionalProperties: { type: "string" }, description: "The rev of each block in remove, by its id." },
+};
 
 const DocsHost = resource((file: DocsFile) => {
   const [state] = useStatewireState<State>(() => file.doc.read());
@@ -118,7 +126,7 @@ const DocsHost = resource((file: DocsFile) => {
     } catch {
       return undefined;
     }
-    const stray = strayField(sent as Edit, BLOCK.properties);
+    const stray = strayField(sent as Edit, edit, FIELDS);
     if (stray) throw new StatewireReject(stray, { code: "invalid" });
     const mark = (sent as Edit).put?.flatMap((b) => b.marks ?? []).find((m) => !MARKS.includes(m));
     if (mark !== undefined) throw new StatewireReject(`There is no mark ${JSON.stringify(mark)}. Nothing of the edit was done. The marks are ${MARKS.join(", ")}.`, { code: "invalid" });
@@ -141,13 +149,7 @@ const DocsHost = resource((file: DocsFile) => {
         description: `Changes the document. put: blocks that are new or changed, whole (a new one goes last unless place names it). place: where blocks go, one after another, each after another block's id or first (null). remove: ids. A block that has words is replaced or removed only as you read it: with its rev in put, and in revs, by id, for those of remove. Where somebody has changed one since, nothing of the edit is done, and the refusal has what it says now, with its rev. A rev with a block that somebody has deleted since is refused too. A document holds at most ${MAX.blocks} blocks of ${MAX.text} characters, ${MAX.chars} in all. Answers how many blocks it has, and by id the new revs of those it put.`,
         parameters: {
           type: "object",
-          properties: {
-            title: { type: "string" },
-            put: { type: "array", items: BLOCK },
-            place: { type: "array", items: { type: "object", properties: { id: { type: "string" }, after: { type: ["string", "null"] } }, required: ["id", "after"] } },
-            remove: { type: "array", items: { type: "string" } },
-            revs: { type: "object", additionalProperties: { type: "string" }, description: "The rev of each block in remove, by its id." },
-          },
+          properties: FIELDS,
         },
         execute: async (sent, { caller }) => {
           const edit = asRead(sent);

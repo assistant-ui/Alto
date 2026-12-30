@@ -22,7 +22,7 @@ import { readFilter, StatewireReject, useStatewireCommands, useStatewireState, t
 import { useEffect, useState } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { addComment, apply, editComment, keptBlock, MAX, metadataOf, PEER_COLORS, readWhere, reactComment, readComment, readEdit, removeComment, resolveComment, fileRevs, mediaOf, revOf, revsOf, unreadIn, type Block, type Comment, type CommentInput, type Edit, type Page, type PageLook, type Where } from "../../shared/doc";
-import { BLOCK, COMMENT, EDIT, GUIDE, READ, RESOLVE } from "../../shared/tools";
+import { COMMENT, EDIT, GUIDE, READ, RESOLVE } from "../../shared/tools";
 import { strayField } from "alto-ui/agent-blocks";
 import { notDone } from "alto-ui/as-seen";
 import { isOneLine, oneLine } from "alto-ui/one-line";
@@ -291,7 +291,7 @@ const PagesHost = resource((file: PagesFile) => {
     } catch {
       return undefined;
     }
-    const stray = strayField(sent as Edit, BLOCK.properties);
+    const stray = strayField(sent as Edit, edit, EDIT.parameters.properties);
     if (stray) throw new StatewireReject(stray, { code: "invalid" });
     const unread = unreadIn(state, edit, sent);
     if (unread.length) throw new StatewireReject(notDone(...unread), { code: "stale" });
