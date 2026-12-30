@@ -2,7 +2,7 @@
 // (apps/install/release-key.ts). For an app or draft whose key is here it saves it; for a draft, and for a key file opened where
 // app files are (apps/install/drop-to-install.tsx), it opens one.
 import { saveName } from "alto-ui/save-name";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { AppSummary } from "../apps/records/model";
 import type { DevApp } from "./dev-store";
 import { giveReleaseKey } from "./dev-apps";
@@ -13,6 +13,7 @@ import { cleanText } from "../../../../packages/protocol/src/shown-name";
 import { keyState } from "../apps/install/signing";
 import { Dialog, dialogActions } from "../components/dialog";
 import { FileInput } from "../components/file-input";
+import { QuotedName } from "../components/file-name";
 import { ghostButton } from "../components/button";
 import { appFieldError, nameField, sheetLook } from "../components/looks";
 
@@ -142,12 +143,13 @@ export default function ReleaseKeyDialog({ app, draft, file: given, others = [],
     </button>
   );
 
-  let heading = "Open a release key";
+  let heading: ReactNode = "Open a release key";
   let body;
   if (asking) {
     const { app: name, place, yes } = asking;
     const replace = place.ask === "replace";
-    heading = replace ? `Replace the release key of the draft “${place.name}”?` : `Is the draft “${place.name}” ${name}'s source?`;
+    const draft = <QuotedName>{place.name ?? "App"}</QuotedName>;
+    heading = replace ? <>Replace the release key of the draft {draft}?</> : <>Is the draft {draft} <QuotedName>{name}</QuotedName>'s source?</>;
     body = (
       <>
         <p className={text}>{replace ? `Its updates then go to ${name}. The app it made here stays, without updates. If you may want to update that one again, save its key first.` : `Alto can't tell. With this key, what is in the draft will go out to everyone who has ${name} when you send the next update.`}</p>

@@ -33,6 +33,7 @@ import { hostLabel } from "../../files/location";
 import { folderNames, type HomeFile } from "../../files/listing/entries";
 import { openHomeFile } from "../../files/opening/open-file";
 import { unlisted } from "../../files/listing/tree";
+import { quotedName } from "../../../../../packages/protocol/src/shown-name";
 
 /** The most it lists, and a new tab's page: enough to pick from; more of the name finds the rest. */
 export const SHOWN = 50;
@@ -188,7 +189,7 @@ export function goTo(to: Exclude<Where, { customize: true }>, navigate: ReturnTy
 /** The words where a name finds nothing: none while something is on its way, which may yet have it. */
 export function NothingFound({ search: { typed, waiting, partly } }: { search: Pick<ReturnType<typeof useFound>, "typed" | "waiting" | "partly"> }) {
   if (waiting) return null;
-  return partly ? <p>Nothing found so far for “{typed}”.</p> : <p>Nothing here is called “{typed}”. Search looks at names, not at what's in files.</p>;
+  return partly ? <p>Nothing found so far for {quotedName(typed, 80)}.</p> : <p>Nothing here is called {quotedName(typed, 80)}. Search looks at names, not at what's in files.</p>;
 }
 
 /** The result the keys are on, and what is being opened: only the newest pick counts, till the words change or the page goes. */

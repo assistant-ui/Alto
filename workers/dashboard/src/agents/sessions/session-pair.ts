@@ -6,6 +6,7 @@ import { CLOUD, SIGN_IN_ENDED, parseLiveWorkerId } from "../../../../../packages
 import { sessionHosts } from "../../runtime/live-workers/saved-hosts";
 import { cloudWord } from "../../runtime/live-workers/hosts";
 import { ShellError } from "../../platform/telemetry/shell-error";
+import { quotedName } from "../../../../../packages/protocol/src/shown-name";
 
 /**
  * Two sessions that go together, one on each of two of the person's servers, so an agent can have files of both: the
@@ -280,7 +281,7 @@ export async function endBoth(of: Placed): Promise<void> {
         if (there instanceof Error) throw there;
         return there && endOne(there);
       })
-      .catch((e: Error & { code?: string }) => window.alert(`The part of “${of.session.name}” ${place} may still be running, with what is open there: ${noAnswer(e)} Once it can be reached, end it on its own page, in Settings under Agents.`));
+      .catch((e: Error & { code?: string }) => window.alert(`The part of ${quotedName(of.session.name, 80)} ${place} may still be running, with what is open there: ${noAnswer(e)} Once it can be reached, end it on its own page, in Settings under Agents.`));
   }
   await endOne(of).catch((e: Error & { code?: string }) => {
     throw new Error(`This session may still be running: ${noAnswer(e)}${e instanceof PairError ? "" : " End it again."}`);

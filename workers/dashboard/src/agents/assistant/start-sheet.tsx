@@ -5,6 +5,7 @@
 // one and when it ended, and has no folder to pick: the agent works where the last one did.
 import { useEffect, useRef, useState } from "react";
 import { AppIcon } from "../../components/app-icon";
+import { QuotedName } from "../../components/file-name";
 import { Dialog, dialogActions } from "../../components/dialog";
 import { errorLine, noticeLine } from "../../components/looks";
 import { useArmed } from "../../components/use-armed";
@@ -74,7 +75,9 @@ export function StartSheetDialog({ sheet }: { sheet: StartSheet }) {
       </p>
       {goesOn && (
         <p className={noticeLine}>
-          “{goesOn.name}”: this conversation ended on {endedOn(goesOn.ended)}. The agent will remember everything it read there.{goesOn.folder && ` It works in ${goesOn.folder}.`}
+          <span>
+            <QuotedName max={80}>{goesOn.name}</QuotedName>: this conversation ended on {endedOn(goesOn.ended)}. The agent will remember everything it read there.{goesOn.folder && ` It works in ${goesOn.folder}.`}
+          </span>
         </p>
       )}
       <p className={noticeLine}>Your {goesOn ? "next" : "first"} words{how && ` (${how})`}{long && `, ${sheet.text.length.toLocaleString("en-US")} characters in ${lines.toLocaleString("en-US")} ${lines === 1 ? "line" : "lines"}: scroll to read them all`}:</p>

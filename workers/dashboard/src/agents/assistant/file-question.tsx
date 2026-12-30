@@ -3,17 +3,12 @@
 import { Fragment, type ReactNode } from "react";
 import { AltoFace } from "../../components/alto-face";
 import { AppIcon } from "../../components/app-icon";
+import { QuotedName } from "../../components/file-name";
 import { Dialog, dialogActions, dialogActionsMany } from "../../components/dialog";
 import { noticeLine } from "../../components/looks";
 import { useArmed } from "../../components/use-armed";
-import { plainName } from "../../../../../packages/protocol/src/shown-name";
 import { answerFileQuestion, type Answer, type FileQuestion } from "./file-access";
 
-/**
- * A file's name in Alto's sentence. Whoever shares a file can call it what reads as Alto's own words, so it is an element of its own, on a
- * ground of its own, which ends where the page ends it whatever stands in it. The marks say so to who has it read out, and none in the name closes them.
- */
-const Name = ({ children }: { children: string }) => <bdi className="px-1 py-px rounded-xs font-medium box-decoration-clone [background:color-mix(in_srgb,currentColor_10%,transparent)]">“{plainName(children.replace(/\p{Quotation_Mark}/gu, "'"), 40)}”</bdi>;
 /**
  * Names in a sentence: “Trip”, “Trip” and “Budget”, “Trip”, “Budget” and 3 more. `unnamed`: the last is no name (AssistantAsk). Those are said
  * in Alto's own words, and never as part of a count: how many they are isn't known.
@@ -21,7 +16,7 @@ const Name = ({ children }: { children: string }) => <bdi className="px-1 py-px 
 function Names({ all, unnamed }: { all: string[]; unnamed?: true }) {
   const names = [...new Set(unnamed ? all.slice(0, -1) : all)];
   const shown = names.length > (unnamed ? 2 : 3) ? names.slice(0, 2) : names;
-  const said: ReactNode[] = shown.map((name) => <Name>{name}</Name>);
+  const said: ReactNode[] = shown.map((name) => <QuotedName>{name}</QuotedName>);
   if (unnamed) said.push("other files");
   else if (shown.length < names.length) said.push(`${names.length - shown.length} more`);
   return said.map((one, i) => (
@@ -36,7 +31,7 @@ export function FileQuestionDialog({ question: { id, file, yes, always, viewer, 
   const armed = useArmed();
   const answer = (how?: Answer) => (!how || armed) && answerFileQuestion(id, how);
   const read = from.length > 0 && <Names all={from} unnamed={unnamed} />;
-  const name = file && <Name>{file.name}</Name>;
+  const name = file && <QuotedName>{file.name}</QuotedName>;
   const heading = !file ? <>Let Alto make an app from {read}?</> : sends ? <>Let Alto do this in {name}?</> : both ? <>Let Alto work in {name} and in {read} together?</> : yes ? <>Let Alto work in {name}?</> : <>Let Alto go on in {name}?</>;
   // Each flag has its own sentence, so that none drops another's: four at most.
   const words: ReactNode[] = !file

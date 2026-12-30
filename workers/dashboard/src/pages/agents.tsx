@@ -93,6 +93,7 @@ import { iconTile, monogramTile, switchToggle, agentsError, agentsEmpty, homeLoo
 import { useCloudSignIn } from "../account/identity/host-accounts";
 import { ownCloudTree } from "../files/listing/own-cloud";
 import { Name } from "../components/file-name";
+import { quotedName } from "../../../../packages/protocol/src/shown-name";
 
 const agentsOpenLook = "agents-open flex flex-wrap gap-2 items-center mt-3 [&_:is(input,_select)]:min-w-0 [&_:is(input,_select)]:[flex:1_1_160px] [&_:is(input,_select)]:py-1.5 [&_:is(input,_select)]:px-2.5 [&_:is(input,_select)]:border [&_:is(input,_select)]:border-input-line [&_:is(input,_select)]:rounded-sm [&_:is(input,_select)]:bg-transparent [&_:is(input,_select)]:text-inherit [&_:is(input,_select)]:[font-family:inherit] [&_:is(input,_select)]:text-[length:inherit] [&_:is(input,_select)]:[font-weight:inherit] [&_:is(input,_select)]:[font-style:inherit] [&_:is(input,_select)]:leading-[inherit]";
 
@@ -961,7 +962,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
         : otherError
           ? `Its part ${inPlace(s.pair.host)} may go on, with what is open there: ${noAnswer(otherError)} Alto tries to end it too, and says so if it can't. `
           : `Its part ${inPlace(s.pair.host)} ends too${where || s.pair.host === CLOUD ? "" : " and can't be put back"}. `;
-      if (!confirm(`End "${s.name}"? ${stops} ${both}${then}`)) return;
+      if (!confirm(`End ${quotedName(s.name, 80)}? ${stops} ${both}${then}`)) return;
       await endBoth({ where, session: s });
       dropCloudTreeCache();
       goFromHere("/agents");
@@ -969,7 +970,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
   };
   const putBack = () => void act(async () => (await restoreSession(id), dropCloudTreeCache(), getSession(where, id)));
   const purge = () => {
-    const { title, text } = goesForGood([{ title: `"${s.name}"`, session: true, onHost: traced }]);
+    const { title, text } = goesForGood([{ title: quotedName(s.name, 80), session: true, onHost: traced }]);
     if (confirm(`${title} ${text}`)) void act(async () => (await purgeSession(id, s.trashed, { pressed: true }), dropCloudTreeCache(), goFromHere("/agents")));
   };
   /** What is open in this session and the one that goes with it. */
@@ -1263,7 +1264,7 @@ function SessionLogins({ where, s, logins, act }: { where: string; s: AgentSessi
   }, [where, adding, listed]);
   const others = all?.filter((l) => !logins.some((x) => x.id === l.id)) ?? [];
   const remove = (l: SessionLogin) => {
-    if (confirm(`Take ${l.agent} off "${s.name}"? Its agents here are disconnected.`)) void act(() => setSessionLogin(where, s.id, l.id, false));
+    if (confirm(`Take ${l.agent} off ${quotedName(s.name, 80)}? Its agents here are disconnected.`)) void act(() => setSessionLogin(where, s.id, l.id, false));
   };
   return (
     <section className={agentsBlock} aria-labelledby="logins">
@@ -1976,7 +1977,7 @@ function OpenRow({ session, f, app, ended, everywhere, conns, onRenewed, onClose
           {everywhere && (
             <p className={agentsEmpty}>
               Applies to this connection in every session.
-              {twins.length > 0 && ` Not to ${twins.map((c) => `"${c.label}"`).join(", ")}, which ${twins.length === 1 ? "goes" : "go"} to the same address.`}
+              {twins.length > 0 && ` Not to ${twins.map((c) => quotedName(c.label)).join(", ")}, which ${twins.length === 1 ? "goes" : "go"} to the same address.`}
             </p>
           )}
         </div>

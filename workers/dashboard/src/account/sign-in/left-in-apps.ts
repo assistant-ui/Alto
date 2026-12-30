@@ -15,6 +15,7 @@ import { sayWhile } from "../../shell/panels/say";
 import { SHELL_LOCK } from "../../shell/pwa";
 import { textHeld } from "../../shell/tabs/work";
 import { noteSigningOut, notedHere } from "./signing-out";
+import { quotedName } from "../../../../../packages/protocol/src/shown-name";
 
 /**
  * Clears what people left on this device alone, in all three places of it: their words to agents, what the pages of their files
@@ -111,7 +112,7 @@ async function leftWords(user: string, gone: AbortSignal): Promise<{ kept: boole
   if (!kept.length && !unknown.length) return undefined;
   const apps = await listApps();
   const named = (files: typeof kept) => {
-    const names = files.map((g) => `“${liveFileTitle(g, apps.find((a) => a.id === g.app))}”`);
+    const names = files.map((g) => quotedName(liveFileTitle(g, apps.find((a) => a.id === g.app))));
     return names.length === 1 ? names[0]! : names.length === 2 ? `${names[0]} and ${names[1]}` : `${names[0]} and ${names.length - 1} more files`;
   };
   const it = (files: typeof kept) => (files.length === 1 ? "it" : "them");

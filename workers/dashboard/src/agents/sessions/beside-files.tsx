@@ -12,7 +12,7 @@ import { fileName } from "../../../../../packages/protocol/src/shown-name";
 import { ghostButton } from "../../components/button";
 import { agentsHint } from "../../components/looks";
 import { ownCloudTree } from "../../files/listing/own-cloud";
-import { Name } from "../../components/file-name";
+import { Name, QuotedName } from "../../components/file-name";
 
 /** A file another one lists (a workspace's board), as its own host names it to the person. Only what they tick is opened. */
 export interface Beside {
@@ -162,7 +162,7 @@ export function BesideTicks({ read, files, where, paired, ticked, onTick }: { re
                 <span className="font-medium"><Name>{nameOf(file)}</Name></span>
                 <span className="block text-muted-foreground text-ui [overflow-wrap:anywhere]">
                   {owner ? `${owner === "someone else" ? "Someone else's" : `@${owner}'s`}, shared with you` : "Yours"} · {shownAt(file, where)} · {role === "viewer" ? "can view" : "can edit"}
-                  {listedAs && <span className="block text-foreground">Listed here as “{listedAs}”.</span>}
+                  {listedAs && <span className="block text-foreground">Listed here as <QuotedName max={80}>{listedAs}</QuotedName>.</span>}
                 </span>
               </span>
             </label>
@@ -175,7 +175,7 @@ export function BesideTicks({ read, files, where, paired, ticked, onTick }: { re
       ))}
       {picked && at && !paired && (
         <p className={agentsHint}>
-          {read.joins ? `Your session “${read.joins.name}” in Alto's cloud has ${other.length === 1 ? "it" : "one of them"} open already, so it joins this one.` : `For what is ${inPlace(at)}, Alto starts a session there that goes with this one.`} You see both here as one.
+          {read.joins ? <>Your session <QuotedName max={80}>{read.joins.name}</QuotedName> in Alto's cloud has {other.length === 1 ? "it" : "one of them"} open already, so it joins this one.</> : `For what is ${inPlace(at)}, Alto starts a session there that goes with this one.`} You see both here as one.
         </p>
       )}
       {read.barred > 0 && <p className={agentsHint}>{read.barred === 1 ? "1 more can't be opened: it isn't" : `${read.barred} more can't be opened: they aren't`} yours or shared with you.</p>}

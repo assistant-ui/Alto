@@ -44,7 +44,7 @@ import { CHAT_ENTRY, EXPLORE_ENTRY } from "../../apps/catalog/public-apps";
 import { ROLES, canHoldRole, type RoleName, type RolesState } from "../../../../../packages/app-bundle/src/app-roles";
 import { forgetFileGrant, loadFileGrants, onFileGrantsChanged } from "../../agents/assistant/file-access";
 import { loadRoles, onRolesChanged, setRoleHolder } from "../../account/roles-account";
-import { shownName } from "../../../../../packages/protocol/src/shown-name";
+import { quotedName, shownName } from "../../../../../packages/protocol/src/shown-name";
 import { NoticesHere } from "../notices/notices";
 import { type SettingsPane, SETTINGS_FINDS, type SettingsFind } from "./panes";
 import { seekIn } from "./seek";
@@ -115,7 +115,7 @@ export function SettingsDialog({ pane, setting, onPane, onClose }: { pane: Setti
           </span>
         </button>
       ))}
-      {!found.length && <p className="find-note m-0 p-2.5 text-(color:--find-ink-2)">No setting is called “{typed}”.</p>}
+      {!found.length && <p className="find-note m-0 p-2.5 text-(color:--find-ink-2)">No setting is called {quotedName(typed, 80)}.</p>}
     </nav>
   );
   const shown = (
