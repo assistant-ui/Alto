@@ -22,8 +22,8 @@ function cleanLink(link: string) {
  * Split at these marks only before an HTTP(S) scheme.
  * With /iu, even httpſ:// would match.
  */
-const linkEnd =
-  /[\s\u200b\u2060\p{Bidi_Control}<>"“”«»‹›`|\\＜＞]|(?!\p{ASCII})[\p{Ps}\p{Pe}\p{Terminal_Punctuation}]|['’](?![\p{L}\p{N}])|(?:[,;•‣◦▪●·]|([—–…])\1?)(?=[Hh][Tt][Tt][Pp][Ss]?:\/\/)/u;
+const linkMark =
+  /[()[\]{}\s\u200b\u2060\p{Bidi_Control}<>"“”«»‹›`|＜＞]|(?!\p{ASCII})[\p{Ps}\p{Pe}\p{Terminal_Punctuation}]|['’](?![\p{L}\p{N}])|(?:[,;•‣◦▪●·]|([—–…])\1?)(?=[Hh][Tt][Tt][Pp][Ss]?:\/\/)|\\(?<escaped>[!-/:-@[-`{-~])?/gu;
 const quoteBeforeProse = /’(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])/u;
 
 export function links(text: string): string[] {
@@ -31,19 +31,22 @@ export function links(text: string): string[] {
   const found: string[] = [];
   const start = /https?:\/\//gi;
   for (let at = start.exec(source); at; at = start.exec(source)) {
+    const before = source.slice(0, at.index);
+    const inline = (before.endsWith("<") ? before.slice(0, -1) : before).trimEnd().endsWith("](");
     let link = source.slice(at.index);
-    const end = link.search(linkEnd);
-    if (end >= 0) link = link.slice(0, end);
-    // A bracket that closes nothing in the link belongs to the text around it.
     const open: string[] = [];
-    for (let i = 0; i < link.length; i++) {
-      const char = link[i]!;
+    for (const mark of link.matchAll(linkMark)) {
+      // Escaped punctuation in a Markdown destination can't open or close a pair.
+      if (inline && mark.groups!.escaped) continue;
+      const char = mark[0];
       if (char === "(") open.push(")");
       else if (char === "[") open.push("]");
       else if (char === "{") open.push("}");
-      else if ((char === ")" || char === "]" || char === "}") && open.pop() !== char) link = link.slice(0, i);
+      else if (open.pop() !== char) {
+        link = link.slice(0, mark.index);
+        break;
+      }
     }
-    const before = source.slice(Math.max(0, at.index - 2), at.index);
     if (before.endsWith("‘")) {
       // A bare host ends at the first ’. A path like O’Reilly can contain one.
       const first = link.indexOf("’");
@@ -52,7 +55,8 @@ export function links(text: string): string[] {
     }
     start.lastIndex = at.index + link.length;
     // Alone, or between brackets made for it, a link is whole. In a sentence the punctuation at its end isn't the link's.
-    if (link !== source && before !== "](" && !before.endsWith("<")) {
+    if (inline) link = link.replace(/\\(.)/g, "$1");
+    else if (link !== source && !before.endsWith("<")) {
       const ends = before.endsWith("_") || before.endsWith("~") ? ".,;:!?*…_~" : ".,;:!?*…";
       let length = link.length;
       while (length && ends.includes(link[length - 1]!)) length--;

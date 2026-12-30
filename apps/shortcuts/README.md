@@ -41,6 +41,8 @@ query parameters and fragments. A link ends at either mark in a non-ASCII bracke
 `（）`, `「」`, `『』`, `【】`, `《》`, `〈〉`, `［］`, `〔〕`, `〖〗`, `｛｝` or `＜＞`.
 Both `https://a.test/［官网］` and `https://a.test/《书》` give `https://a.test/`.
 Balanced `()`, `[]` and `{}` stay in the link, as in `https://[::1]/a(b)`.
+In a Markdown link, `[Guide](https://a.test/a\(v2\))` gives `https://a.test/a(v2)`.
+In plain text, a backslash ends the link.
 A link ends at non-ASCII terminal punctuation, including the Arabic comma (`،`), semicolon (`؛`) and
 question mark (`؟`), the Urdu full stop (`۔`) and the Hindi danda (`।`).
 Curly single quotes can enclose a link or a whole sentence. `见‘https://a.test/O’Reilly’中文`,
