@@ -64,6 +64,17 @@ function sameLine(was: string, now: string, from: number, to: number): number | 
   return at >= 0 && once(`\n${was}\n`, line) >= 0 ? at + from - start : undefined;
 }
 
+/** `typed`'s change of `base` (`d`), where it is within one line, put in that line of `now` (sameLine), at `at`. */
+function inSameLine(base: string, typed: string, now: string, d: ReturnType<typeof stretch>) {
+  // Lines put in between two others go with the one above, as after Enter at its end; where that is gone, with the one below.
+  const above = d.from === d.to && typed[d.toB - 1] === "\n" && base[d.from - 1] === "\n" ? [{ from: d.from - 1, to: d.to - 1, toB: d.toB - 1 }] : [];
+  for (const one of [...above, d]) {
+    const at = sameLine(base, now, one.from, one.to);
+    if (at !== undefined) return { text: now.slice(0, at) + typed.slice(one.from, one.toB) + now.slice(at + one.to - one.from), at, d: one };
+  }
+  return undefined;
+}
+
 type Rebased = { lost?: undefined; text: string; move: (offset: number) => number; lines?: true } | { lost: true };
 
 /**
@@ -75,22 +86,22 @@ type Rebased = { lost?: undefined; text: string; move: (offset: number) => numbe
  */
 export function rebase(base: string, mine: string, theirs: string): Rebased {
   const m = stretch(base, mine);
-  const merged = (text: string, at = m.from): Rebased => {
+  const merged = (text: string, at = m.from, { from, toB } = m): Rebased => {
     const d = stretch(mine, text);
-    return { text, move: (i: number) => (i >= m.from && i <= m.toB ? at + i - m.from : i >= d.to ? i + d.toB - d.to : Math.min(i, d.toB)) };
+    return { text, move: (i: number) => (i >= from && i <= toB ? at + i - from : i >= d.to ? i + d.toB - d.to : Math.min(i, d.toB)) };
   };
   if (theirs === base || mine === base) return merged(theirs === base ? mine : theirs);
   // The same change on both sides (this page's own save read back before it answered): once, not twice.
   if (theirs === mine) return merged(mine);
   const t = stretch(base, theirs);
   // Typed in a line the other left whole, wherever it stands now: it goes in that line.
-  const lineOf = (now: string, d: typeof m, typed: string) => (typed.slice(d.from, d.toB).includes("\n") ? undefined : sameLine(base, now, d.from, d.to));
-  const [mineIn, theirsIn] = [lineOf(theirs, m, mine), lineOf(mine, t, theirs)];
-  if (mineIn !== undefined) return merged(theirs.slice(0, mineIn) + mine.slice(m.from, m.toB) + theirs.slice(mineIn + m.to - m.from), mineIn);
-  if (theirsIn !== undefined) {
-    const end = theirsIn + t.to - t.from;
-    const by = t.toB - t.to;
-    return { text: mine.slice(0, theirsIn) + theirs.slice(t.from, t.toB) + mine.slice(end), move: (i) => (i <= theirsIn ? i : Math.max(theirsIn, i >= end ? i + by : Math.min(i, end + by))) };
+  const mineIn = inSameLine(base, mine, theirs, m);
+  if (mineIn) return merged(mineIn.text, mineIn.at, mineIn.d);
+  const theirsIn = inSameLine(base, theirs, mine, t);
+  if (theirsIn) {
+    const { text, at, d } = theirsIn;
+    const [end, by] = [at + d.to - d.from, d.toB - d.to];
+    return { text, move: (i) => (i <= at ? i : Math.max(at, i >= end ? i + by : Math.min(i, end + by))) };
   }
   // What they did letter by letter: with more than one change of theirs, right before and after the typing, say, the stretch says too little.
   // `added`: only where they took nothing out, as letters that happen to be the same in what they took out and put in would cut their words.
