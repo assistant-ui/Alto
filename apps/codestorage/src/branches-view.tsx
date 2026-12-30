@@ -11,11 +11,14 @@ import { going, head, showAt } from "./committed";
 import { go, goTo } from "./navigation";
 import { render } from "./render";
 import { local, repo, server } from "./repository";
-import { fail, say } from "./say";
+import { fail, say, waitFor } from "./say";
 import { branch, canWrite, setIsFile, setPath, setView } from "./state";
 import { BADGE, Box, Dot, Empty, Grow, ITEM, LIST, META, PAGE, PAGE_TITLE, summary, TOOLBAR } from "./ui";
 
 // --- Branches
+
+/** No answer came, so the server may have done it or not: what it refuses comes as one of these two. */
+const lost = (e: unknown) => !!server && !(e instanceof CloudError || e instanceof MovedError);
 
 export async function branchesView(): Promise<ReactNode> {
   const def = await repo.defaultBranch();
@@ -70,24 +73,31 @@ export async function branchesView(): Promise<ReactNode> {
             </Button>
             <ConfirmButton
               ask="Delete?"
-              onConfirm={() =>
+              onConfirm={() => {
+                const answered = waitFor(`delete ${b}`, `Deleting ${b}…`);
+                if (!answered) return;
                 void (async () => {
                   const here = () => branch === b || going === b;
                   // Read first: with `b` gone, the page has to be at another.
                   const tip = here() ? await repo.head(def) : undefined;
+                  let done = `Deleted ${b}.`;
+                  const unlessGone = async (e: unknown) => {
+                    if (!lost(e) || (await server!.headNow(b).catch(() => "unread"))) throw e;
+                    done = `No answer came. ${b} isn't there now.`;
+                  };
                   try {
-                    await (server ? server.deleteBranch(b) : local!.deleteBranch(b, top?.oid));
+                    await (server ? server.deleteBranch(b).catch(unlessGone) : local!.deleteBranch(b, top?.oid));
                   } catch (e) {
                     // As git branch -d: commits no other branch or tag has would go with it, and nothing brings them back.
                     if (!(e instanceof CloudError && e.code === "unmerged")) throw e;
-                    if (!(await confirm({ title: showMarks(`Delete ${b}?`), text: "Some of its commits may be on no other branch or tag. Those can't be brought back.", action: "Delete" }))) return;
-                    await server!.deleteBranch(b, top?.oid);
+                    if (!(await confirm({ title: showMarks(`Delete ${b}?`), text: "Some of its commits may be on no other branch or tag. Those can't be brought back.", action: "Delete" }))) return say("");
+                    await server!.deleteBranch(b, top?.oid).catch(unlessGone);
                   }
                   if (here()) {
                     showAt(def, tip, b);
                     if (going === def) await goTo(def);
                   }
-                  say(`Deleted ${b}.`);
+                  say(done);
                   await render();
                 })()
                   .catch((e) => {
@@ -96,7 +106,8 @@ export async function branchesView(): Promise<ReactNode> {
                     return render();
                   })
                   .catch(fail)
-              }
+                  .finally(answered);
+              }}
             >
               Delete
             </ConfirmButton>
@@ -129,6 +140,8 @@ export async function branchesView(): Promise<ReactNode> {
               const name = (e.currentTarget.elements.namedItem("name") as HTMLInputElement).value.trim();
               if (!name || !head) return;
               if (branch !== on) return say(`Not made: you went to ${branch} meanwhile.`);
+              const answered = waitFor("branch", `Making ${name}…`);
+              if (!answered) return;
               try {
                 await repo.createBranch(name, head);
                 say(`Made ${name} from ${on}.`);
@@ -136,7 +149,11 @@ export async function branchesView(): Promise<ReactNode> {
                 await render();
               } catch (e) {
                 // The store's reason, in its own words (this page's, or the server's answer).
-                say(errorText(e));
+                if (!lost(e) || !(await server!.headNow(name).catch(() => undefined))) return say(errorText(e));
+                say(`No answer came. ${name} is there now.`);
+                await render();
+              } finally {
+                answered();
               }
             }}
           >
