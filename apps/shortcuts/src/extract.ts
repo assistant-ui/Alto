@@ -296,6 +296,7 @@ const amounts = new RegExp(String.raw`(?:${price}|${amount})(?![\ufe0f\u20e3])`,
 const phoneOrAmount = new RegExp(`(?<phone>${phone})|${amounts.source}`, "gu");
 const phoneAt = new RegExp(phone, "uy");
 const phoneHyphen = new RegExp(`[${hyphenChars}]`);
+const negativeStart = new RegExp(`^(?:${currencySymbol}${space}?)?[−${hyphenChars}]`, "u");
 const amountMark = new RegExp(String.raw`[%‰\p{Sc}${fractions}]|${exponent}$|${mixed}$`, "u");
 // Cents distinguish “+1.234.567,89” and “+1 234 567,50” (with U+202F or U+00A0) from phone numbers.
 const withCents = /^\+(?:[\d.]+[.,]|\d{1,3}(?:[\u00a0\u202f]\d{3})+,)\d{1,2}$/;
@@ -311,6 +312,7 @@ const isoTime = new RegExp(String.raw`^(?:[01]\d|2[0-3]):${minutesAndSeconds}${o
 // A range can take the country code in “12–+49 30 1234567”. Check at the plus in the original text.
 function phoneInRange(match: RegExpExecArray) {
   const [range] = match;
+  if (negativeStart.test(range)) return;
   for (let dash = range.indexOf("–+"); dash >= 0; dash = range.indexOf("–+", dash + 2)) {
     phoneAt.lastIndex = match.index + dash + 1;
     const candidate = phoneAt.exec(match.input);

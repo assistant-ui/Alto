@@ -117,6 +117,8 @@ It keeps fractions (`1/2`, `1⁄2`, `⅝`) and mixed numbers (`4⅜`, `1 1/2`, `
 It keeps ranges such as `.5–.75`, `1 1/2–2 1/2` and `2e-6–3e-4` as one item each.
 Ranges like `10%–20%` and `1‰–2‰` also stay whole. A space in `10% 20%` separates two items.
 After an en dash, the second number can have its own sign, as in `-10–-5` and `−10–+5`.
+If the first number is negative, as in `−10–+5` or `€−10–+5`, the `+` stays with the range
+even when more digits follow. For example, `−10–+5 2026-12-30` gives `−10–+5` and `2026-12-30`.
 An international phone number keeps its `+` after an en dash. `Room 12–+49 30 1234567` gives
 `12` and `+49 30 1234567`. A price range such as `-1 200–+1 000 000 €` stays whole.
 After a space, only proper fractions with no leading zeros and a denominator of 2, 3, 4, 5, 6, 8 or 16
