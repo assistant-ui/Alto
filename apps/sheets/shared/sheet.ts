@@ -7,7 +7,7 @@
 //
 // Formulas: numbers, "text", TRUE and FALSE; references (B3, $B$3), ranges (A1:B9, A:A, A2:A, 2:5); + - * / ^ (power),
 // & (joins text), = <> < > <= >=, a % after a number; and SUM, AVERAGE, MIN, MAX, COUNT, SUMIF, COUNTIF, IF, AND,
-// OR, NOT, ABS, ROUND, NPV, IRR, PMT, CONCAT. Errors show in the cell: #REF! (a reference off the sheet, or a circular one), #DIV/0!,
+// OR, NOT, ABS, ROUND, ROUNDUP, ROUNDDOWN, NPV, IRR, PMT, CONCAT. Errors show in the cell: #REF! (a reference off the sheet, or a circular one), #DIV/0!,
 // #NAME? (an unknown function or name), #VALUE! (text where a number goes), #NUM!, #N/A (the wrong number of
 // arguments), #ERROR! (a formula that can't be read) and #CALC! (more calculation than one run does: MAX_WORK). Each
 // comes with a sentence saying why.
@@ -1048,18 +1048,23 @@ function compare(a: Exclude<Value, SheetError>, b: Exclude<Value, SheetError>): 
   return difference(Number(x), Number(y));
 }
 
-/** Rounds half away from zero, by decimal digits as written (1.005 to 2 places is 1.01), the first 15 unless the places go past them. */
-function round(n: number, digits: number): number {
+/**
+ * Rounds by decimal digits as written (1.005 to 2 places is 1.01): ROUNDUP away from zero, ROUNDDOWN toward it, ROUND to
+ * the nearer, half away from zero. It goes by the first 15 digits, or by all where the last one kept is the 15th or past it.
+ */
+function round(n: number, digits: number, way: "ROUND" | "ROUNDUP" | "ROUNDDOWN" = "ROUND"): number {
   if (!Number.isFinite(n)) return n;
-  const d = Math.trunc(digits);
-  if (Math.abs(n) * 10 ** d < 1e15) n = to15Digits(n);
+  // Rounding up to 1e400 is as much too large as to any more.
+  const d = Math.max(Math.trunc(digits), -400);
+  if (Math.abs(n) * 10 ** d < 1e14) n = to15Digits(n);
   const [mantissa, exponent] = Math.abs(n).toExponential().split("e");
   const decimal = mantissa!.replace(".", "");
   const keep = Number(exponent) + 1 + d;
-  if (keep < 0 || n === 0) return 0;
+  if (n === 0) return 0;
   if (keep >= decimal.length) return n;
-  // Include the first discarded digit. The resulting integer can exceed Number.MAX_SAFE_INTEGER.
-  const rounded = (BigInt(decimal.slice(0, keep + 1)) + 5n) / 10n;
+  // The discarded digits are never all zeros: toExponential() ends in none. The resulting integer can exceed Number.MAX_SAFE_INTEGER.
+  const away = way === "ROUNDUP" || (way === "ROUND" && decimal[keep]! >= "5");
+  const rounded = BigInt(decimal.slice(0, Math.max(keep, 0))) + (away ? 1n : 0n);
   return Number(`${n < 0 ? -rounded : rounded}e${-d}`);
 }
 
@@ -1077,6 +1082,8 @@ const ARITY: Record<string, [number, number]> = {
   NOT: [1, 1],
   ABS: [1, 1],
   ROUND: [1, 2],
+  ROUNDUP: [1, 2],
+  ROUNDDOWN: [1, 2],
   NPV: [2, 255],
   IRR: [1, 2],
   PMT: [3, 5],
@@ -1879,12 +1886,14 @@ function call(name: string, args: Node[], run: Run): Value {
       const n = toNumber(scalar(args[0]!, run));
       return n instanceof SheetError ? n : Math.abs(n);
     }
-    case "ROUND": {
+    case "ROUND":
+    case "ROUNDUP":
+    case "ROUNDDOWN": {
       const n = toNumber(scalar(args[0]!, run));
       if (n instanceof SheetError) return n;
       const d = args[1] ? toNumber(scalar(args[1], run)) : 0;
       if (d instanceof SheetError) return d;
-      return round(n, d);
+      return round(n, d, name);
     }
     case "NPV": {
       const rate = toNumber(scalar(args[0]!, run));

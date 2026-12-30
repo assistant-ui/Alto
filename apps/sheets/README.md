@@ -66,11 +66,11 @@ The page and the worker use the same formula engine in `shared/sheet.ts`. Agents
 
 Start with `=`. Use numbers, `"text"`, `TRUE`, `FALSE`, references (`B3`, `$B$3`) and ranges (`A1:C9`, `A:C`, `2:5`). Use `+ - * / ^` for arithmetic, `&` to join text, `%` after a number and `= <> < > <= >=` to compare values.
 
-Two numbers below 1e15 are equal when they agree to 15 significant digits, so `=0.1+0.2=0.3` gives `TRUE`. From 1e15 on, all digits count, which keeps whole numbers of up to 9007199254740991 apart. Number criteria in `SUMIF` and `COUNTIF` compare the same way. `ROUND` and the two-decimal formats go by those 15 digits too: `=ROUND(8.5*1.15,2)` gives `9.78`.
+Two numbers below 1e15 are equal when they agree to 15 significant digits, so `=0.1+0.2=0.3` gives `TRUE`. From 1e15 on, all digits count, which keeps whole numbers of up to 9007199254740991 apart. Number criteria in `SUMIF` and `COUNTIF` compare the same way. `ROUND`, `ROUNDUP`, `ROUNDDOWN` and the two-decimal formats go by those 15 digits too, unless they keep 15 or more: `=ROUND(8.5*1.15,2)` gives `9.78` and `=ROUNDUP(0.1+0.2,1)` gives `0.3`.
 
 Sheets applies `%` to the number you type before rounding it. Both `1e310%` and `=1e310%` give `1e308`. `=2e310%` is still too large and gives `#NUM!`.
 
-Functions include `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `SUMIF`, `COUNTIF`, `IF`, `AND`, `OR`, `NOT`, `ABS`, `ROUND`, `NPV`, `IRR`, `PMT`, `CONCAT` and `CONCATENATE`. Only the selected branch of `IF` contributes dependencies. In B1, `=IF(FALSE,B1,42)` gives `42` and `=IF(TRUE,B1,42)` gives `#REF!`.
+Functions include `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `SUMIF`, `COUNTIF`, `IF`, `AND`, `OR`, `NOT`, `ABS`, `ROUND`, `ROUNDUP`, `ROUNDDOWN`, `NPV`, `IRR`, `PMT`, `CONCAT` and `CONCATENATE`. Only the selected branch of `IF` contributes dependencies. In B1, `=IF(FALSE,B1,42)` gives `42` and `=IF(TRUE,B1,42)` gives `#REF!`.
 
 `SUM` and `SUMIF` can add up amounts that cancel even if a subtotal is too large. `=SUM(1e308,1e308,1,-1e308,-1e308)` gives `1`. With the same numbers, `AVERAGE` gives `0.2` and `NPV` at a zero rate gives `1`. `=AVERAGE(1e308,1e308)` gives `1e308` even though the sum is too large to show.
 
