@@ -69,15 +69,17 @@ const LIST_CHARS = 80_000;
 const CARD_CHARS = 100;
 
 const SINCE = /^(\d+)([mhdw])$/;
+/** A date, or a time with Z or an offset: Date.parse reads a time with neither as UTC here. */
+const WHEN = /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2}))?$/i;
 const UNIT = { m: 60e3, h: 3600e3, d: 86400e3, w: 604800e3 } as const;
 
-/** `since` as list takes it (the CLI's --since): 30m, 2h, 3d, 1w, or a date or time Date.parse reads. Undefined when it is neither. */
+/** `since` as list takes it (the CLI's --since): 30m, 2h, 3d, 1w, a date (2026-12-01, from midnight UTC) or a time with Z or an offset. Undefined for any other text. */
 function sinceOf(when: string): number | undefined {
   const now = Date.now();
   const rel = SINCE.exec(when.trim());
   if (rel) return now - Number(rel[1]) * UNIT[rel[2] as keyof typeof UNIT];
   const at = Date.parse(when);
-  return Number.isNaN(at) || !realDate(when) ? undefined : at;
+  return Number.isNaN(at) || !WHEN.test(when.trim()) || !realDate(when) ? undefined : at;
 }
 
 /** A date as written is a real one: Date.parse moves 2027-02-29 to March 1 and 2027-04-31 to May 1, which is refused. */
@@ -93,10 +95,10 @@ function realDate(when: string): boolean {
 function untilArg(until: unknown): { at?: number } | { error: string } {
   if (until === undefined || typeof until === "number") return { at: until };
   const at = typeof until === "string" ? untilOf(until) : undefined;
-  return at === undefined ? { error: `until is 30m, 2h, 3d, 1w or a date (2026-12-01), not ${String(until).slice(0, 40)}.` } : { at };
+  return at === undefined ? { error: `until is 30m, 2h, 3d, 1w, a date (2026-12-01) or a time with Z or an offset (2026-12-01T09:00Z), not ${String(until).slice(0, 40)}.` } : { at };
 }
 
-/** `until` as mark takes it (the CLI's --until): 30m, 2h, 3d, 1w from now, or a date or time Date.parse reads. */
+/** `until` as mark takes it (the CLI's --until): 30m, 2h, 3d, 1w from now, or a date or time as sinceOf reads one. */
 function untilOf(when: string): number | undefined {
   const now = Date.now();
   const rel = SINCE.exec(when.trim());
@@ -238,7 +240,7 @@ const HarvestHost = resource((file: HarvestFile) => {
             source: { type: "string", enum: SOURCES, description: "Only items of this source (review includes older items with no source)." },
             key: { type: "string", description: "Only the item of this case (ER-12)." },
             card: { type: "string", description: "Only items posted with this card." },
-            since: { type: "string", description: "Only items that arrived since: 30m, 2h, 3d, 1w, or a date or time (2026-11-20)." },
+            since: { type: "string", description: "Only items that arrived since: 30m, 2h, 3d, 1w, a date (2026-11-20, from midnight UTC) or a time with Z or an offset (2026-11-20T09:00Z)." },
             changedSince: { type: "string", description: "Only items whose status changed since (on the page or by an agent), in the same words as since." },
             before: { type: "integer", description: "A page's next: the items older than it." },
           },
@@ -247,7 +249,7 @@ const HarvestHost = resource((file: HarvestFile) => {
         execute: ({ id, from: start, status, source, key, card, since, changedSince, before }) => {
           const when = (name: string, v: string | undefined) => {
             const at = v === undefined ? undefined : sinceOf(v);
-            if (v !== undefined && at === undefined) throw new Error(`${name} is 30m, 2h, 3d, 1w or a date (2026-11-20), not ${v.slice(0, 40)}.`);
+            if (v !== undefined && at === undefined) throw new Error(`${name} is 30m, 2h, 3d, 1w, a date (2026-11-20) or a time with Z or an offset (2026-11-20T09:00Z), not ${v.slice(0, 40)}.`);
             return at;
           };
           const from = when("since", since);
@@ -271,7 +273,7 @@ const HarvestHost = resource((file: HarvestFile) => {
             status: { type: "string", enum: STATES },
             note: { type: "string", description: "Why, in a sentence or two (up to 500 characters). Needed for every status but in-progress." },
             links: { type: "array", items: { type: "string" }, description: "Where it happened: a PR, a commit, a card." },
-            until: { type: "string", description: "snoozed (needed) and park (optional) only: when it comes back to New, 30m, 2h, 3d or 1w from now, or a date or time (2026-12-01T09:00Z)." },
+            until: { type: "string", description: "snoozed (needed) and park (optional) only: when it comes back to New, 30m, 2h, 3d or 1w from now, a date (2026-12-01, at midnight UTC) or a time with Z or an offset (2026-12-01T09:00Z)." },
           },
           required: ["id", "status"],
         },
