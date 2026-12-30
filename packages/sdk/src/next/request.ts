@@ -1,9 +1,12 @@
 // The request a route handler is answering, for `next/headers` (headers.ts).
 //
 // Where the runtime gives AsyncLocalStorage as a global (an app's server in the
-// Alto cloud does), each handler runs in its own context, as in Next: whatever
-// it starts reads its own request, also after it returned, and handlers run
-// side by side.
+// Alto cloud does), each handler runs in its own context, as in Next, and
+// handlers run side by side. What a handler starts reads its own request, also
+// after it returned: a stream's start(), a timer, after(). A stream's pull()
+// and cancel() don't: the runtime calls them for whoever reads the stream,
+// outside the handler's context, so there it throws (but in a pull() made as
+// the handler builds the stream).
 //
 // A page has no AsyncLocalStorage. There, once a module has imported
 // next/headers, handlers answer one at a time: while one runs, the request is
@@ -116,7 +119,7 @@ export function current(what: string): Answering {
   const now = stored ? stored.getStore() : answering;
   if (!now) {
     throw new Error(
-      `${what}() from next/headers has no request to read here. Call it in a route handler, not as a module loads. Where Alto runs the handler in a page, also call it before the handler returns (not in after(), or in a stream once the Response is returned), and not in a handler that was already running when next/headers was first imported.`,
+      `${what}() from next/headers has no request to read here. Call it in a route handler, and use what it gave in a stream's pull() or cancel(): the runtime calls those for the stream's reader, without the request. A module has none as it loads. Where Alto runs the handler in a page, also call it before the handler returns (not in after(), a timer or a stream's start() once the Response is returned), and not in a handler that was already running when next/headers was first imported.`,
     );
   }
   return now;

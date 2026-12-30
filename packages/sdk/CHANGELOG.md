@@ -25,7 +25,9 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   own context, as in Next. A page has none, so where the handlers run in the page (a site's embed, a tab of its own)
   they answer one at a time once one imports `next/headers`: each waits until the one before it has returned its
   Response. There, call both before the handler returns: later, in a stream or in `after()`, they throw, or read the
-  request of a handler that runs at that moment. An app that doesn't import `next/headers` runs as before.
+  request of a handler that runs at that moment. Don't call them in a stream's `pull()` or `cancel()`, in the cloud
+  either: those run for the stream's reader, without the request, and they throw. Read them in the handler and use the
+  values in the stream. An app that doesn't import `next/headers` runs as before.
 - `withAlto`: a route handler that imports `next/og` stops the build with the route, the file and what to do: have Next
   make the picture at build time, with an `opengraph-image` file or `dynamic = "force-static"`. Before, the build ended
   with `Could not resolve "node:stream"`. Any other `next/*` module that a handler imports, but `next/server`,
