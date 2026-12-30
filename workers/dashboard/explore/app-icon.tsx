@@ -13,7 +13,7 @@ export function AppIcon({ did, name, icon: given, size = 40 }: { did?: string; n
     <img className="ex-appicon" src={icon} alt="" width={size} height={size} draggable={false} />
   ) : (
     <span className="ex-appicon ex-appicon-letter" style={{ width: size, height: size, fontSize: size * 0.45 }} aria-hidden>
-      {name.charAt(0).toUpperCase()}
+      {[...name.trim()][0]?.toUpperCase() ?? "?"}
     </span>
   );
 }

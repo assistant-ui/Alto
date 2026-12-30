@@ -6,7 +6,7 @@ import { Icon, type AnyIcon } from "./icons";
 export function Avatar({ name, image, size = 24, icon }: { name?: string; image?: string; size?: number; icon?: AnyIcon }) {
   const [failed, setFailed] = useState<string>();
   const words = (name ?? "").trim().split(/\s+/).filter(Boolean);
-  const initials = [...(words.length > 1 ? `${[...words[0]!][0]}${[...words.at(-1)!][0]}` : (words[0] ?? "?").slice(0, 2))].join("").toUpperCase();
+  const initials = (words.length > 1 ? `${[...words[0]!][0]}${[...words.at(-1)!][0]}` : [...(words[0] ?? "?")].slice(0, 2).join("")).toUpperCase();
   return (
     <span className="avatar" style={{ width: size, height: size, fontSize: `calc(${size}px * var(--initials, 0.42))` }} translate="no" aria-hidden>
       {/* Google's pictures refuse a request that carries a referrer. */}
