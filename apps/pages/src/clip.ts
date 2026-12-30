@@ -223,7 +223,7 @@ function cellsOf(line: string): string[] {
 const ruled = (line: string) => /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$/.test(line) && line.includes("-") && line.includes("|");
 
 // A Unicode line or paragraph separator belongs to the words, even just after the space following a marker.
-const ROW = /^([^\S\u2028\u2029]*)(?:([-*+])|(\d+)[.)])[^\S\u2028\u2029]+(?:\[([ xX])\](?:[^\S\u2028\u2029]+|$))?([^\r\n]*)$/;
+const ROW = /^([^\S\u2028\u2029]*)(?:([-*+])|(\d+)[.)])[^\S\u2028\u2029]+(?:\[([ \txX])\](?:[^\S\u2028\u2029]+|$))?([^\r\n]*)$/;
 /**
  * A dotted date would lose its first number as a list item, also with words or a time after it ("2026. 12. 29. 14:00").
  * A whole date after the marker belongs to the item ("1. 2026. 12. 29.", "1. 29. 12. 2026"): it has its year in full,
@@ -497,7 +497,7 @@ export function toText(blocks: Loose[]): string {
           (_, line: string) =>
             `\n${indent}${b.kind === "number" ? "   " : "  "}${endsItem(line) ? "\\" : ""}${line}`,
         );
-        if (b.kind !== "todo") text = text.replace(/^([^\S\n]*)(\[[ xX]\])(?=\s|$)/, "$1\\$2");
+        if (b.kind !== "todo") text = text.replace(/^([^\S\n]*)(\[[ \txX]\])(?=\s|$)/, "$1\\$2");
         if (b.kind === "number") text = text.replace(OPENING_NUMBER, "$1\\.");
       } else if (b.kind === "h1" || b.kind === "h2" || b.kind === "h3") {
         text = headingText(protectNumber(text), "write");
