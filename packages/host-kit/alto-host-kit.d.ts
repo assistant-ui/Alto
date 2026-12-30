@@ -389,7 +389,7 @@ export interface HostFile extends LiveWorkerEntry {
   app: AppRef;
   /** A share link of the user's own file works now (the cloud's list alone). */
   link?: true;
-  /** The user's own file: somebody gave it its name (the cloud's list alone). */
+  /** Somebody gave the file its name, not its app's title or Alto's number (the cloud's list alone). */
   named?: true;
 }
 export interface CloudSide {
@@ -846,7 +846,7 @@ export interface DbatClaims {
   /** `sub` is the person's id in this app alone, never the account's. */
   own?: true;
   origin: string;
-  /** Kit 76: it went to a page that only shows a file: its calls run as a viewer's at most, and only read. Unlike x-alto-role-cap, the page can't leave it out. */
+  /** Kit 76: it went to a page that only shows a file: run its calls as a viewer's at most; the app's code gets that role, and what it then does is the app's to hold. Unlike x-alto-role-cap, the page can't leave it out. */
   cap?: "viewer";
   scope: "app";
   iat: number;

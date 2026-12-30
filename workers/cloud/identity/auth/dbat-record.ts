@@ -123,7 +123,7 @@ export interface DbatClaims {
   own?: true;
   /** The origin the broker handed it to: the app's. */
   origin: string;
-  /** It went to a page that only shows a file (Requester.cap): its calls run as a viewer's at most, and only read. */
+  /** It went to a page that only shows a file (Requester.cap): a host runs its calls as a viewer's at most, and the app's code gets that role. Only Alto's cloud also holds what it does for the caller to reading. */
   cap?: "viewer";
   scope: "app";
   iat: number;
