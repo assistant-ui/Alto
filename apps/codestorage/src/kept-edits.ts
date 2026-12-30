@@ -1,10 +1,12 @@
+import { forget } from "alto-ui/kept";
 import { bytesOf, own } from "./changes";
 import { id } from "./repository";
 import { branch, path, setIsFile, setPath } from "./state";
 
 /** The files being edited and their text, kept for the person alone (alto-ui/own-kept) until Done or Cancel: a repository's together, the last one typed in first. */
 type KeptEdit = { branch: string; path: string; was: string; text: string };
-export const editKey = () => `codestorage:edit:${id}`;
+const editKeyOf = (repo: string) => `codestorage:edit:${repo}`;
+export const editKey = () => editKeyOf(id);
 /** One alone is from before there were several (Dec 28, 2026). None is left after January 28, 2027 (alto-ui/kept KEEP_DAYS). */
 export type KeptEdits = KeptEdit | KeptEdit[];
 export const listOf = (kept: KeptEdits | undefined) => [kept ?? []].flat();
@@ -23,10 +25,13 @@ export const keepEdit = (on: string, p: string, edit?: Omit<KeptEdit, "branch" |
   });
 /** A new file being written in the folder `dir` on the branch `on`, kept as an edit is. */
 type KeptNew = { name: string; text: string };
-const newKey = (on: string, dir: string) => `codestorage:new:${id}:${on}:${dir}`;
+const newKeysOf = (repo: string) => `codestorage:new:${repo}:`;
+const newKey = (on: string, dir: string) => `${newKeysOf(id)}${on}:${dir}`;
 export const keptNew = (on: string, dir: string) => own.kept<KeptNew>(newKey(on, dir));
 /** None: it is done with. */
 export const keepNew = (on: string, dir: string, file?: KeptNew) => own.keep(newKey(on, dir), file);
+/** Drops all of these of the repository `repo`, whoever's: the person deleted it. */
+export const forgetEdits = (repo: string) => forget((key) => key.endsWith(` ${editKeyOf(repo)}`) || key.includes(` ${newKeysOf(repo)}`));
 /** Goes to the file last typed in, unless they have gone to another one. An edit of a file that isn't there now waits for it. */
 export async function reopen(): Promise<boolean> {
   const at = path;

@@ -4,7 +4,7 @@ import { type RepoFs } from "../shared/fs";
 import { Repo } from "../shared/git";
 import { bringIn, MoveFailed } from "./move";
 import { ServerRepo } from "./server";
-import { deleteRepo, getMeta, hasRepo, openFs, putMeta } from "./store";
+import { branchKey, deleteRepo, getMeta, hasRepo, openFs, putMeta } from "./store";
 import { followStaged, saveStaged, setAdopted } from "./changes";
 import { readOpenWeb } from "./clone-view";
 import { show } from "./committed";
@@ -103,7 +103,7 @@ async function start() {
   const names = await repo.branches();
   let remembered: string | null = null;
   try {
-    remembered = localStorage.getItem(`codestorage:branch:${id}`);
+    remembered = localStorage.getItem(branchKey(id));
   } catch {
     /* none */
   }

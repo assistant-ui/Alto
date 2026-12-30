@@ -3,6 +3,7 @@ import { listing } from "./folder-view";
 import { render } from "./render";
 import { id } from "./repository";
 import { say } from "./say";
+import { branchKey } from "./store";
 import { branch, setCreating, setEditing, setIsFile, setPath, setRaw, setShownCommit, setSource, setView, type View } from "./state";
 
 /** The file or folder Commits lists the history of. */
@@ -78,7 +79,7 @@ export async function goTo(next: string) {
   await show(next);
   if (branch !== next) return;
   try {
-    localStorage.setItem(`codestorage:branch:${id}`, next);
+    localStorage.setItem(branchKey(id), next);
   } catch {
     /* remembered for this visit only */
   }

@@ -31,6 +31,7 @@ import { CommitBar } from "./commit-bar";
 import { head } from "./committed";
 import { Header, Notice, Someones } from "./header";
 import { UploadAsk } from "./import-export";
+import { forgetEdits } from "./kept-edits";
 import { setScroller, showAgain } from "./navigation";
 import { Broken, render } from "./render";
 import { nameFile } from "./repo-name";
@@ -95,7 +96,10 @@ function Opening({ failed }: { failed?: string }) {
 }
 
 alto.onLiveFileRemoved(async (ids) => {
-  for (const gone of ids) await deleteRepo(gone).catch(() => {});
+  for (const gone of ids) {
+    await deleteRepo(gone);
+    forgetEdits(gone);
+  }
 });
 
 // Another tab of this origin saved: this repository (reload it), or named one (the list).
