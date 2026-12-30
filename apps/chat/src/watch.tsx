@@ -154,6 +154,7 @@ function Box({ host, thread, hosts = [host], onElsewhere, favorites, onFavor, of
       className="chat-composer"
       docked
       held={box.going}
+      queues
       hints={[`Write to ${agent?.name ?? "the agent"}`]}
       onSend={send}
       onStop={thread.can.interrupt ? () => void agents.interrupt(host.id, thread.id).catch(tell) : undefined}

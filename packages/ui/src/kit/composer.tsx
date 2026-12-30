@@ -21,12 +21,12 @@ export type ComposerFile = { id: string; name: string; icon?: AnyIcon; image?: s
  * empty one says, one after another. `onFiles`: files can be added, dropped and pasted. `tools`: the ones picked for this
  * message. `onDictate`: a microphone, and `listening` while it hears: for how long and, where that is known, how loud, 0 to 1. `onVoice`: a
  * spoken conversation, in the place of Send while there is nothing to send. `onStop`: there while an answer comes, and
- * stops it. `tray`: what it is asked with, each a `TrayButton`, and `trayEnd` at its far end, such as a `UsageRing`; `docked`: over the field, for one at the foot of a talk.
+ * stops it. `queues`: what is written meanwhile can be sent too, and Stop then stands beside Send. `tray`: what it is asked with, each a `TrayButton`, and `trayEnd` at its far end, such as a `UsageRing`; `docked`: over the field, for one at the foot of a talk.
  * `field`: the app's own in place of the plain one, such as a `TagField`, with the same `text`; it calls for `onSend` on Enter itself.
  * `add`: in place of the plus that adds files, such as a `Menu` whose trigger has `data-plus`, a plus that turns while its
  * menu is open. `held`: it can't be sent now, whatever is in it.
  */
-export function Composer({ label = "Message", text, hints = NO_HINTS, files = [], tools = [], listening, tray, trayEnd, docked, field: own, add, held, inert, ref, className, onText, onSend, onStop, onFiles, onRemoveFile, onRemoveTool, onDictate, onVoice }: {
+export function Composer({ label = "Message", text, hints = NO_HINTS, files = [], tools = [], listening, tray, trayEnd, docked, field: own, add, held, inert, ref, className, onText, onSend, onStop, onFiles, onRemoveFile, onRemoveTool, onDictate, onVoice, queues }: {
   label?: string;
   text: string;
   hints?: string[];
@@ -39,6 +39,7 @@ export function Composer({ label = "Message", text, hints = NO_HINTS, files = []
   field?: ReactNode;
   add?: ReactNode;
   held?: boolean;
+  queues?: boolean;
   inert?: boolean;
   ref?: Ref<HTMLFormElement>;
   className?: string;
@@ -60,6 +61,7 @@ export function Composer({ label = "Message", text, hints = NO_HINTS, files = []
   const [dropping, setDropping] = useState(false);
   const empty = !text.trim() && !files.some((f) => !f.problem);
   const ready = !held && !empty && !files.some((f) => f.waiting);
+  const beside = queues && !empty;
   useLayoutEffect(() => {
     const el = field.current;
     if (!el) return;
@@ -73,7 +75,7 @@ export function Composer({ label = "Message", text, hints = NO_HINTS, files = []
   useNewest(words, text, !!own && !!listening);
   const send = (e?: FormEvent) => {
     e?.preventDefault();
-    if (ready && !onStop) onSend();
+    if (ready && (!onStop || queues)) onSend();
   };
   const holds = (e: DragEvent) => !!onFiles && e.dataTransfer.types.includes("Files");
   const strip = tray && (
@@ -145,9 +147,8 @@ export function Composer({ label = "Message", text, hints = NO_HINTS, files = []
           <ComposerTools tools={tools} onRemove={onRemoveTool} />
           {listening && <Waves {...listening} />}
           {onDictate && <IconButton swap icon={listening ? StopIcon : Mic01Icon} label={listening ? "Stop dictation" : "Dictate"} className={listening && "is-hearing"} onClick={onDictate} />}
-          {onStop ? (
-            <IconButton icon={StopIcon} label="Stop" size={12} className="send is-stop" onClick={onStop} />
-          ) : empty && onVoice && !listening ? (
+          {onStop && <IconButton icon={StopIcon} label="Stop" size={12} className={beside ? undefined : "send is-stop"} onClick={onStop} />}
+          {onStop && !beside ? null : empty && onVoice && !listening ? (
             <IconButton icon={AudioWave01Icon} label="Start voice" className="send" onClick={onVoice} />
           ) : (
             <IconButton type="submit" icon={ArrowUp02Icon} label="Send" className="send" disabled={!ready} />
