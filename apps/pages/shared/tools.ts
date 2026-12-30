@@ -32,7 +32,6 @@ export const READ = {
   parameters: { type: "object", properties: {} },
 };
 
-const UNUSED = "As read gives it. Not used.";
 /** What adding a comment takes, and what settling a thread does: the same for the file's MCP server and the page's assistant. */
 export const COMMENT = {
   description: `Adds a comment beside the page, for the people on it: a new thread, about the page or about some words of it, or an answer in a thread. It changes nothing on the page itself. The same comment sent twice is added once. Answers how many comments the page has.`,
@@ -45,12 +44,6 @@ export const COMMENT = {
       block: { type: "string", description: "For a new thread about some words: the id of the block they are in." },
       quote: { type: "string", description: `For a new thread about some words: those words, as the block has them, at most ${COMMENTS.quote} characters.` },
       from: { type: "integer", description: "How far into the block's words the quote begins, where they have it more than once." },
-      author: { type: "string", description: UNUSED },
-      agent: { type: "boolean", description: UNUSED },
-      at: { type: "integer", description: UNUSED },
-      edited: { type: "integer", description: UNUSED },
-      resolved: { type: "boolean", description: UNUSED },
-      reactions: { type: "object", description: UNUSED },
     },
     required: ["id", "text"],
     additionalProperties: false,
