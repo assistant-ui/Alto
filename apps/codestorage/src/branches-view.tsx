@@ -10,7 +10,7 @@ import { Avatar, When, whoOf } from "./ui";
 import { going, head, showAt } from "./committed";
 import { go, goTo } from "./navigation";
 import { render } from "./render";
-import { repo, server } from "./repository";
+import { local, repo, server } from "./repository";
 import { fail, say } from "./say";
 import { branch, canWrite, setIsFile, setPath, setView } from "./state";
 import { BADGE, Box, Dot, Empty, Grow, ITEM, LIST, META, PAGE, PAGE_TITLE, summary, TOOLBAR } from "./ui";
@@ -76,18 +76,12 @@ export async function branchesView(): Promise<ReactNode> {
                   // Read first: with `b` gone, the page has to be at another.
                   const tip = here() ? await repo.head(def) : undefined;
                   try {
-                    await repo.deleteBranch(b);
+                    await (server ? server.deleteBranch(b) : local!.deleteBranch(b, top?.oid));
                   } catch (e) {
                     // As git branch -d: commits no other branch or tag has would go with it, and nothing brings them back.
                     if (!(e instanceof CloudError && e.code === "unmerged")) throw e;
                     if (!(await confirm({ title: showMarks(`Delete ${b}?`), text: "Some of its commits may be on no other branch or tag. Those can't be brought back.", action: "Delete" }))) return;
-                    try {
-                      await server!.deleteBranch(b, top?.oid);
-                    } catch (e) {
-                      if (!(e instanceof MovedError)) throw e;
-                      say(`Not deleted: somebody changed ${b} meanwhile.`);
-                      return render();
-                    }
+                    await server!.deleteBranch(b, top?.oid);
                   }
                   if (here()) {
                     showAt(def, tip, b);
@@ -95,7 +89,13 @@ export async function branchesView(): Promise<ReactNode> {
                   }
                   say(`Deleted ${b}.`);
                   await render();
-                })().catch(fail)
+                })()
+                  .catch((e) => {
+                    if (!(e instanceof MovedError)) throw e;
+                    say(`Not deleted: somebody changed ${b} meanwhile.`);
+                    return render();
+                  })
+                  .catch(fail)
               }
             >
               Delete

@@ -444,8 +444,10 @@ export class Repo extends DurableObject<Env> {
       if (parts[1] === (await repo.defaultBranch())) return error(409, "default", "Make another branch the default first.");
       // As git branch -d: a deleted branch isn't made again by its id, so one whose commits may be on no other ref goes
       // only when asked again, with the commit it is at. An old page says `force=1` in its place, which names none.
-      const expect = q("expect") || undefined;
-      if (!expect && (await this.#reach.mayLose(repo, `refs/heads/${parts[1]}`, turn))) {
+      const named = q("expect");
+      // None named: the one it is at now. One that moves while its commits are looked for stays.
+      const expect = named || (await repo.head(parts[1]));
+      if (!named && (await this.#reach.mayLose(repo, `refs/heads/${parts[1]}`, turn))) {
         return error(409, "unmerged", `${parts[1]} may have commits on no other branch or tag. Reload the page to delete it.`);
       }
       await repo.deleteBranch(parts[1], expect);
