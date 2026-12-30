@@ -35,6 +35,7 @@ import { SignedOut, deviceHeaders, unstoppable } from "./auth.ts";
 import { configDir, readJson, writeJson } from "./config.ts";
 import { defaultCredentialsFile } from "aui-auth/cli";
 import { Refused, answerOf, hostOrigin, personalSignIn, type Out } from "./host.ts";
+import { shellWord } from "./shell.ts";
 import { signedInSite } from "./site.ts";
 
 const ROUTE = "/api/cloud/cli/agents";
@@ -72,7 +73,7 @@ async function call(place: Place, path: string, method = "GET", body?: unknown):
   let auth: Record<string, string>;
   if (place.personal) {
     const headers = await (await sessionsLogin(host)).headers(method, to);
-    if (!headers) throw new SignedOut(host, `Not signed in to ${host} for agent sessions. Run: alto session login --host ${host}`);
+    if (!headers) throw new SignedOut(host, `Not signed in to ${host} for agent sessions. Run: alto session login --host ${shellWord(host)}`);
     auth = headers;
   } else auth = await deviceHeaders(host, method, to);
   const res = await fetch(to, {
@@ -80,10 +81,10 @@ async function call(place: Place, path: string, method = "GET", body?: unknown):
     headers: { ...auth, accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
-  if (place.personal && res.status === 401) throw new SignedOut(host, `${host} no longer takes this machine's sign-in for sessions. Run: alto session login --host ${host}`);
+  if (place.personal && res.status === 401) throw new SignedOut(host, `${host} no longer takes this machine's sign-in for sessions. Run: alto session login --host ${shellWord(host)}`);
   if (place.personal && res.status === 403) {
     const answer = (await res.clone().json().catch(() => null)) as { error?: unknown } | null;
-    if (answer?.error === "scope") throw new SignedOut(host, `This machine's sign-in on ${host} may not use agent sessions. Run: alto session login --host ${host}`);
+    if (answer?.error === "scope") throw new SignedOut(host, `This machine's sign-in on ${host} may not use agent sessions. Run: alto session login --host ${shellWord(host)}`);
   }
   return answerOf(host, res);
 }
@@ -168,7 +169,7 @@ async function accessToken(key: string, id: string): Promise<string> {
 }
 
 /** The command that connects again, for a grant's key. */
-const connectHint = (key: string, id: string) => (key === id ? `alto session connect ${id}` : `alto session connect ${id} --host ${key.slice(0, key.indexOf(" "))}`);
+const connectHint = (key: string, id: string) => (key === id ? `alto session connect ${id}` : `alto session connect ${id} --host ${shellWord(key.slice(0, key.indexOf(" ")))}`);
 
 async function refresh(key: string, id: string): Promise<string> {
   const all = grants();
@@ -244,7 +245,7 @@ export async function sessionCommand(argv: string[], io: Out): Promise<number> {
     }
     case "new": {
       const { session } = (await call(at, "", "POST", pos[0] ? { name: pos.join(" ") } : { tz: Intl.DateTimeFormat().resolvedOptions().timeZone })) as { session: View };
-      io.out(json ? JSON.stringify({ session }) : `${line(session)}\n${at.personal ? `Open connections in it in Alto's Settings, under Agents; connect this machine: alto session connect ${session.id} --host ${host}` : `Open files in it: alto session open ${session.id} <address> [--as <alias>]`}`);
+      io.out(json ? JSON.stringify({ session }) : `${line(session)}\n${at.personal ? `Open connections in it in Alto's Settings, under Agents; connect this machine: alto session connect ${shellWord(session.id)} --host ${shellWord(host)}` : `Open files in it: alto session open ${shellWord(session.id)} <address> [--as <alias>]`}`);
       return 0;
     }
     case "open": {
@@ -278,7 +279,7 @@ export async function sessionCommand(argv: string[], io: Out): Promise<number> {
         all[grantKey(at, id)] = { url: made.url, refresh: made.refresh_token, ...(tokenEndpoint && { tokenEndpoint }) };
         writeJson(grantsFile(), all);
       });
-      io.out(`Connected this machine to ${made.url}.\nharness-launcher: "headersCommand": "alto session headers ${id}${at.personal ? ` --host ${at.host}` : ""}"`);
+      io.out(`Connected this machine to ${made.url}.\nharness-launcher: "headersCommand": ${JSON.stringify(`alto session headers ${id}${at.personal ? ` --host ${shellWord(at.host)}` : ""}`)}`);
       return 0;
     }
     case "headers": {

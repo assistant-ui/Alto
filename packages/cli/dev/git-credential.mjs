@@ -8,6 +8,7 @@ import { unstoppable } from "../src/auth.ts";
 import { configDir } from "../src/config.ts";
 import { DEFAULT_SITE, OLD_SITE } from "../src/site.ts";
 import { printable } from "../src/remote.ts";
+import { shellWord } from "../src/shell.ts";
 import { LOOPBACK_HOSTS, canOpenBrowser, openInBrowser, sameSecret } from "./loopback.mjs";
 import { mkdirPrivate, readJson, writePrivate } from "./private-files.mjs";
 
@@ -102,7 +103,7 @@ function gitTarget(cred, pinned) {
     return undefined;
   }
   if (origin !== pinned) return undefined;
-  if (!path) throw new GitError(`git didn't say which repository on ${host} it wants. Run alto git-setup ${origin}, which sets credential.useHttpPath.`);
+  if (!path) throw new GitError(`git didn't say which repository on ${host} it wants. Run alto git-setup ${shellWord(origin)}, which sets credential.useHttpPath.`);
   const segments = path.split("/").filter(Boolean);
   if (segments.length < 2 || segments.some((s) => s === "." || s === "..")) return undefined;
   // alto-os.com's repositories are the same ones, and its OAuth names each by the older address: one sign-in for both.

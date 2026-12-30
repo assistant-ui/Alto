@@ -18,6 +18,7 @@ import { ALTO_INSTALL, ALTO_INSTALL_ONCE } from "./connect.ts";
 import { alto, edition, installedDir } from "./edition.ts";
 import { namedFor } from "./join.ts";
 import { CLI_CONTRACT } from "./protocol.ts";
+import { quoted, shellWord } from "./shell.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** The folder this process's own code is in. */
@@ -101,7 +102,7 @@ export const SWITCH = `${ALTO_INSTALL_ONCE} && { alto help | grep -q "^alto: the
  */
 export function updateCommand(cliDir = CLI_DIR): string {
   const install = installOf(cliDir);
-  if (install.kind === "checkout") return `git -C ${install.root} pull && ${alto() ? `pnpm -C ${cliDir} build` : join(cliDir, "scripts/install.sh")}`;
+  if (install.kind === "checkout") return `git -C ${shellWord(install.root)} pull && ${alto() ? `pnpm -C ${shellWord(cliDir)} build` : shellWord(join(cliDir, "scripts/install.sh"))}`;
   if (install.kind === "npm") return `${edition.cli} update`;
   return alto() ? ALTO_INSTALL : `${ALTO_INSTALL_ONCE} && alto setup`;
 }
@@ -117,7 +118,7 @@ export function reinstallCommand(cliDir = CLI_DIR): string {
   if (install.kind === "checkout") return updateCommand(cliDir);
   if (!alto()) return SWITCH;
   if (install.kind !== "npm") return ALTO_INSTALL;
-  return basename(install.prefix) === "alto-cli" ? `rm -rf '${install.prefix}' && ${ALTO_INSTALL}` : "npm i -g --allow-remote=all 'https://alto-os.com/alto-cli.tgz'";
+  return basename(install.prefix) === "alto-cli" ? `rm -rf ${quoted(install.prefix)} && ${ALTO_INSTALL}` : "npm i -g --allow-remote=all 'https://alto-os.com/alto-cli.tgz'";
 }
 
 /** What this CLI's own lines call it. */

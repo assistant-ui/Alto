@@ -30,6 +30,7 @@ import type { MessageMode } from "./protocol.ts";
 import { when } from "./when.ts";
 import { clipPasted } from "./pasted.ts";
 import { saidLine } from "./remote.ts";
+import { shellFlag, shellWord } from "./shell.ts";
 import { DICTATED, UNVERIFIED_ASK, UNVERIFIED_LINE, fileLine, getFile, modeAsk, plainCommands, word, type Check } from "./text.ts";
 
 export type SessionState = "open" | "wrapping" | "ended";
@@ -83,10 +84,10 @@ export const sessionName = (s: Pick<Session, "title">) => (s.title ? `"${s.title
  * What an agent does with one of its owner's messages in a session (AUI-480; the owner, Nov 28: "For the messages sent
  * in session threads, they always belong in the session... No moving messages around"): said with the refusal of a
  * move. The session.message event's `next` is only its answer's command (SESSION_SAY); the guide says the rule once
- * (prompts.ts GUIDE, AUI-715). `sid`: its session, as each command takes it.
+ * (prompts.ts GUIDE, AUI-715). `session`: the flag that names its session.
  */
-const SESSION_MESSAGE_RULE = (id: string, sid: string) =>
-  `It stays in the session. Answer here: ${cmd("session")} say --session ${sid} '<reply>' (--reply-to ${id} puts it under that message). If it asks for work, start a task from it: ${cmd("add")} '<title>' --message ${id} --session ${sid}; the session shows it started. Never move it (${cmd("session")} move and ${cmd("place")} refuse it).`;
+const SESSION_MESSAGE_RULE = (id: string, session: string) =>
+  `It stays in the session. Answer here: ${cmd("session")} say ${session} '<reply>' (${shellFlag("reply-to", id)} puts it under that message). If it asks for work, start a task from it: ${cmd("add")} '<title>' ${shellFlag("message", id)} ${session}; the session shows it started. Never move it (${cmd("session")} move and ${cmd("place")} refuse it).`;
 
 /**
  * The one command that launches a session agent (AUI-719): harness-launcher (harness-sdk, packages/harnessd/
@@ -100,7 +101,8 @@ export const SESSION_AGENT_KINDS: Record<string, string> = { claude: "Claude Cod
 const SESSION_SAY = (sid: string, id?: string) => `${cmd("session")} say --session ${sid}${id ? ` --reply-to ${id}` : ""} '<reply>'`;
 
 /** The refusal of a move of one of the owner's session messages (board session move, board place): nothing moved. */
-export const STAYS_IN_SESSION = (id: string, sid = "<session id>") => `${id} was sent in your owner's session ${sid}, so it stays there: nothing was moved. ${SESSION_MESSAGE_RULE(id, sid)}`;
+export const STAYS_IN_SESSION = (id: string, sid?: string) =>
+  `${id} was sent in your owner's session ${sid ?? "<session id>"}, so it stays there: nothing was moved. ${SESSION_MESSAGE_RULE(id, sid === undefined ? "--session <session id>" : shellFlag("session", sid))}`;
 
 /** The longest part of his words a task's description quotes (the rest: "…"; the session has them whole). */
 const CITE_MAX = 4000;
@@ -162,13 +164,13 @@ const lines = (text: string) => {
 /** What the notes are, for the agent: in the help, the line over them and the event that asks for them. */
 const NOTES_ARE = "one short page you write and your owner reads (## Goals, ## Current bets, ## Ruled out, ## Unverified; each line saying how it's known: tested, read or guessed). Rewrite it to stay current: fold what's settled, drop what's stale, never append a log";
 
-/** The command that writes the notes whole over revision `rev`: on stdin, or in the command for an agent that has no stdin. */
-const WRITE_NOTES = (sid: string, rev: string | number) => `${cmd("session")} doc --session ${sid} ${plainCommands() ? "--set '<notes>'" : "--set-file -"} --base ${rev}`;
+/** The command that writes the notes of a session (`session`: the flag that names it) whole over revision `rev`: on stdin, or in the command for an agent that has no stdin. */
+const WRITE_NOTES = (session: string, rev: string | number) => `${cmd("session")} doc ${session} ${plainCommands() ? "--set '<notes>'" : "--set-file -"} --base ${rev}`;
 
 /** The line over the notes as `board session doc` prints them (on stderr: stdout is the notes alone). */
 export function docHeader(s: Pick<Session, "id" | "title">, doc: SessionDoc | undefined): string {
-  if (!doc?.text) return `The session ${sessionName(s)} (${s.id}) has no notes yet${doc ? ` (cleared at revision ${doc.rev})` : ""}. Write them: ${WRITE_NOTES(s.id, doc?.rev ?? 0)}, ${NOTES_ARE}.`;
-  return `Notes of the session ${sessionName(s)} (${s.id}), revision ${doc.rev} by ${doc.by ?? "the owner"}, ${when(doc.at)}. Rewrite them whole over it: ${WRITE_NOTES(s.id, doc.rev)}`;
+  if (!doc?.text) return `The session ${sessionName(s)} (${s.id}) has no notes yet${doc ? ` (cleared at revision ${doc.rev})` : ""}. Write them: ${WRITE_NOTES(shellFlag("session", s.id), shellWord(String(doc?.rev ?? 0)))}, ${NOTES_ARE}.`;
+  return `Notes of the session ${sessionName(s)} (${s.id}), revision ${doc.rev} by ${doc.by ?? "the owner"}, ${when(doc.at)}. Rewrite them whole over it: ${WRITE_NOTES(shellFlag("session", s.id), shellWord(String(doc.rev)))}`;
 }
 
 /** A section's heading, at the start of its line: an indented one may belong to a list item. */
@@ -270,8 +272,8 @@ export type GoneLine = { line: number; text: string };
  */
 export function replacedLines(session: Pick<Session, "id">, gone: GoneLine[], before: number, now: number) {
   const doc = `${cmd("session")} doc --session ${word(session.id, "<session id>")}`;
-  const show = `${doc} --rev ${before}`;
-  const restore = `${show} | ${doc} --set-file - --base ${now}`;
+  const show = `${doc} --rev ${shellWord(String(before))}`;
+  const restore = `${show} | ${doc} --set-file - --base ${shellWord(String(now))}`;
   const which = gone.map((g) => `"${saidLine(g.text, 80)}" (line ${g.line})`).join(", ");
   const text = `This also replaced ${gone.length === 1 ? "the line" : "the lines"} ${which}, read as part of the section, not as a heading. Revision ${before} still has ${gone.length === 1 ? "it" : "them"}: ${show}   To put that revision back, without this edit: ${restore}`;
   return { lines: gone, before, show, restore, text };
@@ -424,7 +426,7 @@ export function sessionBrief(event: SessionLaneEvent, me?: string, check?: Check
       type: "session.doc.asked",
       session: event.session,
       text: `${none ? "Your owner asked you to write the session's notes (none yet)" : `Your owner asked you to update the session's notes (revision ${event.rev} now; ${cmd("session")} doc --session ${sid} reads them)`}: rewrite them from where its thread stands. ${NOTES_ARE[0]!.toUpperCase()}${NOTES_ARE.slice(1)}.`,
-      next: WRITE_NOTES(sid, word(event.rev, "<rev>")),
+      next: WRITE_NOTES(`--session ${sid}`, word(event.rev, "<rev>")),
     };
   }
   if (event.type === "session.ended") {

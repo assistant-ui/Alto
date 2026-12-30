@@ -4,7 +4,8 @@ import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { parseDid } from "../../app-bundle/src/swbn/identity.ts";
 import { MINT_HOST, MintRefused, signSecretsWithMint } from "./mint-client.ts";
-import { SignedOut } from "../src/auth.ts";
+import { SignedOut, loginCommand } from "../src/auth.ts";
+import { shellWord } from "../src/shell.ts";
 import { DEFAULT_SITE, OLD_SITE, signedInSite } from "../src/site.ts";
 import { die, misuse, pathArg, serverLine } from "./arguments.mjs";
 import { findBuilt, pack } from "./build-output.mjs";
@@ -81,7 +82,7 @@ export async function secrets(target, opts) {
   if (key && opts.mint) die("alto secrets signs with --key or through --mint, not both.");
   // The secrets are for the app's DID, its manifest's: never the key's by default when there is no build to read it from.
   const built = findBuilt(dir);
-  if (!built && !(opts.did)) die(`alto secrets found no build of ${dir} to read the app's DID from its manifest: build it (alto pack ${target}), or name the DID with --did.`);
+  if (!built && !(opts.did)) die(`alto secrets found no build of ${dir} to read the app's DID from its manifest: build it (alto pack ${shellWord(target)}), or name the DID with --did.`);
   const declared = built ? declaredDid(wbnManifest(pack(built, true).bytes)) : undefined;
   if (!key && opts.did && declared && opts.did !== declared) die(`The manifest's alto.did is ${declared} but --did is ${opts.did}.`);
   const did = key ? resolveDid(opts.did, key, declared) : (opts.did ?? declared);
@@ -137,7 +138,7 @@ async function mintSecretsSig(payload, mint) {
   try {
     return await signSecretsWithMint(payload, mint);
   } catch (e) {
-    if (e instanceof SignedOut) die(`alto secrets without --key signs through Mint at ${mint}: sign in there first (alto login ${mint}), or pass --key.`);
+    if (e instanceof SignedOut) die(`alto secrets without --key signs through Mint at ${mint}: sign in there first (${loginCommand(mint)}), or pass --key.`);
     if (e instanceof MintRefused && e.code === "not-held") die(`${e.message} Pass --key <keyfile> to sign with your own.`);
     die(`Mint at ${mint} didn't sign the secrets: ${e.message}`);
   }

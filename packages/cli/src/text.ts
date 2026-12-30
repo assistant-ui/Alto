@@ -5,6 +5,7 @@ import { cmd } from "./edition.ts";
 import { Usage } from "./args.ts";
 import { when } from "./when.ts";
 import { clipPasted, mended } from "./pasted.ts";
+import { shellWord } from "./shell.ts";
 import { DANGLING_MS, isOffline, type Agent, type BosunCondition, type BosunState, type DocumentResponse, type BoardEvent, type By, type LogEntry, type Message, type MessageMode, type Run, type Step, type Task, type TaskRow } from "./protocol.ts";
 
 /** The mark after a recommended option where options are listed, and a text without it (the board's own: board-engine's board.ts). */
@@ -246,7 +247,7 @@ export function taskList(doc: DocumentResponse, options: { everyone?: boolean; m
   }
   if (asks.length) {
     lines.push("", `Asked of you on others' tasks: ${asks.length}`);
-    for (const { task, step, n } of asks) lines.push(`  ${task.key} step ${n}: ${clip(stepText(step), 100)}  (answer: ${cmd("step")} answer ${task.key} ${n} '<answer>')`);
+    for (const { task, step, n } of asks) lines.push(`  ${task.key} step ${n}: ${clip(stepText(step), 100)}  (answer: ${cmd("step")} answer ${shellWord(task.key)} ${n} '<answer>')`);
   }
   return lines.join("\n");
 }
@@ -306,11 +307,11 @@ export function taskDetail(task: Task, log: LogEntry[], doc: DocumentResponse, n
     if (typeof data.link === "string" && data.link) lines.push(`       link: ${data.link}`);
     if (step.after?.length) lines.push(`       after: ${step.after.map((ref) => { const i = task.steps.findIndex((s) => s.id === ref); return i >= 0 ? `step ${i + 1}` : ref; }).join(", ")}`);
     // A person's answer keeps its words on the step (`data.answer`), not in the outcome's note (#135).
-    if (step.state === "outcome" && step.outcome) lines.push(`       outcome (${endingName(step.outcome.kind)}) from ${byText(doc, step.outcome.by)}: ${mended(step.outcome.note ?? (step.data as { answer?: { text?: string } }).answer?.text ?? "")}`, `       handle it, then: ${cmd("step")} done ${task.key} ${index + 1} --result '<what you did with it>'`);
+    if (step.state === "outcome" && step.outcome) lines.push(`       outcome (${endingName(step.outcome.kind)}) from ${byText(doc, step.outcome.by)}: ${mended(step.outcome.note ?? (step.data as { answer?: { text?: string } }).answer?.text ?? "")}`, `       handle it, then: ${cmd("step")} done ${shellWord(task.key)} ${index + 1} --result '<what you did with it>'`);
     // The message that carried a person's answer (theirs in the conversation, AUI-83): where to read it in context.
     const answered = (step.data as { answer?: { message?: string; messageId?: string } }).answer;
     const carried = answered?.message ?? answered?.messageId;
-    if (carried) lines.push(`       answered in the conversation: ${carried} (${cmd("thread")} ${task.key})`);
+    if (carried) lines.push(`       answered in the conversation: ${carried} (${cmd("thread")} ${shellWord(task.key)})`);
     if (step.ending?.reason) lines.push(`       ${endingName(step.ending.kind)}: ${step.ending.reason}`);
     for (const { run, depth, under } of stepRuns(task, step)) {
       const where = under ? ` under ${clip(under.agent, 20)}${under.n !== index + 1 ? ` (step ${under.n})` : ""}` : "";
@@ -318,7 +319,7 @@ export function taskDetail(task: Task, log: LogEntry[], doc: DocumentResponse, n
     }
   });
   const recent = log.slice(-12);
-  if (recent.length) lines.push("", `activity (last ${recent.length} of ${log.length}; board log ${task.key} has all):`, ...recent.map((entry) => `  ${logLine(entry, doc, tz)}`));
+  if (recent.length) lines.push("", `activity (last ${recent.length} of ${log.length}; board log ${shellWord(task.key)} has all):`, ...recent.map((entry) => `  ${logLine(entry, doc, tz)}`));
   return lines.join("\n");
 }
 

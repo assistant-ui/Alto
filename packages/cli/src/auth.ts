@@ -27,6 +27,7 @@ import { dirname, join } from "node:path";
 import { cli, defaultCredentialsFile } from "aui-auth/cli";
 import { configDir, readJson, writeJson, type BoardEntry } from "./config.ts";
 import { edition } from "./edition.ts";
+import { shellWord } from "./shell.ts";
 
 const REFRESH_BEFORE_MS = 5 * 60_000;
 const CLI_PATH = "/api/cloud/cli/";
@@ -302,12 +303,18 @@ export async function signIn(url: string, say: (line: string) => void): Promise<
 
 /**
  * What to sign in at for a URL (`board login <it>`): its host, where one sign-in serves every app (a host that names
- * another provider) or for the Board; else, on a personal host, the URL itself, whose app the sign-in is for.
+ * another provider) or for the Board; else, on a personal host, the CLI URL of the app the sign-in is for.
  */
 export function signInAt(url: string): string {
   const host = hostOf(url);
-  return (hostIssuer(host) ?? host) !== host || appIn(url) === BOARD_APP ? host : url;
+  return (hostIssuer(host) ?? host) !== host || appIn(url) === BOARD_APP ? host : appAt(host, appIn(url));
 }
+
+/** An app's CLI URL on a host, with no file: what a sign-in for that app alone is named by. */
+const appAt = (host: string, app: string) => `${host}${CLI_PATH}app/${encodeURIComponent(app)}`;
+
+/** The command that signs in at an address (`signInAt`, or a host): every message that says to sign in names it through this. */
+export const loginCommand = (at: string): string => `${edition.cli} login ${shellWord(at)}`;
 
 /**
  * Every sign-in kept on this machine, as `signInAt` names it: each host this CLI has looked up (hosts.json) whose login
@@ -329,7 +336,7 @@ export function signIns(): string[] {
       }
       if (!key.startsWith(`${own}did:`) || !key.endsWith(".json")) continue;
       const app = key.slice(own.length, -".json".length);
-      found.add(app === BOARD_APP ? host : `${host}${CLI_PATH}app/${encodeURIComponent(app)}`);
+      found.add(app === BOARD_APP ? host : appAt(host, app));
     }
   }
   return [...found];
@@ -371,7 +378,7 @@ export class SignedOut extends Error {
   constructor(
     at?: string,
     message = at
-      ? `Not signed in to ${at}. Run: ${edition.cli} login ${at}`
+      ? `Not signed in to ${at}. Run: ${loginCommand(at)}`
       : `Not signed in. Run: ${edition.cli} login`,
   ) {
     super(message);
@@ -381,7 +388,7 @@ export class SignedOut extends Error {
 
 function refusedSignIn(url: string, reason: string): SignedOut {
   const at = signInAt(url);
-  return new SignedOut(at, `${reason} ${edition.cli} login ${at}`);
+  return new SignedOut(at, `${reason} ${loginCommand(at)}`);
 }
 
 /** Signed out because the host refused to renew the login just now. */

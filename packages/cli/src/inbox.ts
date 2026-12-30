@@ -21,6 +21,7 @@ import { boards, configDir, readJson, writeJson, type BoardEntry } from "./confi
 import type { MessageMode } from "./protocol.ts";
 import { when } from "./when.ts";
 import { printable } from "./remote.ts";
+import { shellWord } from "./shell.ts";
 import { UNVERIFIED_ASK, modeAsk, word, type Check } from "./text.ts";
 import { forAnother, isSessionEvent, sessionBrief, type SessionLaneEvent } from "./session.ts";
 
@@ -64,7 +65,7 @@ export function followPersonal(entry: BoardEntry, to: { url?: string }): BoardEn
   // Only to a host this machine knows already (review 2084): one it has signed in to, or one of its attached boards'.
   // Anywhere else is the person's to choose: said, and not followed.
   if (!knownHost(url)) {
-    process.stderr.write(`${printable(`Your workspace says it moved to ${url}, a host this machine doesn't know: not followed. If you moved it there, attach it: ${cmd("workspace")} attach ${url}`)}\n`);
+    process.stderr.write(`${printable(`Your workspace says it moved to ${url}, a host this machine doesn't know: not followed. If you moved it there, attach it: ${cmd("workspace")} attach ${shellWord(url)}`)}\n`);
     return undefined;
   }
   // A workspace on this machine (a dev server's) keeps the person it signs in as; any other signs in as a host's does.
