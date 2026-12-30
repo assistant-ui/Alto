@@ -63,8 +63,8 @@ export interface AssistantLine {
 /** A browser counts presses within 6 s as one, so a turn begun by a second one only holds after: until then it is asked for again. */
 const PRESS_AGAIN_MS = 700;
 const PRESS_TRIES = 11;
-/** How long Alto has to say what is in front. One that never does is from before this, or another shell: it lets the assistant work in no file. */
-const SHELL_MS = 3_000;
+/** How long Alto has to answer the assistant's page at all. One that never does is from before this, or another shell. */
+const SHELL_MS = 10_000;
 
 const words = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -118,25 +118,17 @@ export const experimentalAssistant = (line: AssistantLine, refused: (e: Refusal)
       listen();
       line.say(say(id));
     });
-  /** Whether Alto answers here at all: asked once. */
-  let answering: Promise<boolean> | undefined;
-  const answers = () => {
-    if (front !== undefined) return Promise.resolve(true);
-    return (answering ??= new Promise<boolean>((ok) => {
-      const end = (heard: boolean) => (watchers.delete(yes), clearTimeout(late), ok(heard));
-      const yes = () => end(true);
-      const late = setTimeout(() => end(false), SHELL_MS);
+  /** Alto answers here, which it did once it said what is in front. Where it doesn't in time, late or never, nobody can ask the person, so a conversation goes no further. */
+  const answered = () =>
+    new Promise<void>((resolve, reject) => {
+      if (front !== undefined) return resolve();
+      const end = (then: () => void) => (watchers.delete(yes), clearTimeout(late), then());
+      const yes = () => end(resolve);
+      const late = setTimeout(() => end(() => reject(refused({ code: "unavailable", message: "Alto didn't answer whether this conversation may go on to that. Try again, with it open in Alto." }))), SHELL_MS);
       watchers.add(yes);
       listen();
       line.say({ watch: true });
-    }));
-  };
-  /** Whether Alto is there to ask. Where it isn't, a conversation that worked in files, or may have, goes no further: nobody can ask the person. */
-  const here = async (worked: boolean | undefined) => {
-    if (await answers()) return true;
-    if (worked) throw refused({ code: "unavailable", message: "Alto can't be asked here what this conversation has read. Open it in Alto to go on." });
-    return false;
-  };
+    });
   const inFront = ({ id: of, key, app, file, tools, starters }: OfferInFront): FrontOffer => ({
     key,
     app,
@@ -211,12 +203,12 @@ export const experimentalAssistant = (line: AssistantLine, refused: (e: Refusal)
     },
     /**
      * For the assistant, each time before a conversation makes or changes an app (alto.drafts): an app can send what is in it anywhere, so
-     * where the conversation called a tool in a file, Alto asks the person, once for what was read by then. Rejects as they said no.
+     * where the conversation called a tool in a file, Alto asks the person, once for what was read by then. Rejects as they said no, and where Alto doesn't answer.
      * `message`: the assistant's name for the answer it is writing, the same as it gave begin(): a no holds for all of that answer.
      */
-    making: async (chat: string, { signal, worked, message }: { signal?: AbortSignal } & Worked & For = {}): Promise<void> => void ((await here(worked)) && (await ask((id) => ({ making: id, chat, ...(worked && { worked }), ...(message && { message }) }), signal))),
-    /** For the assistant, each time before what was said in a conversation goes to another, as its copy or linked there: that one has then read what the first had. `worked`: of the first; `toWorked`: of the other. Telling the same again changes nothing. */
-    copied: async (from: string, to: string, { worked, toWorked }: Worked & { toWorked?: boolean } = {}): Promise<void> => void ((await here(worked || toWorked)) && (await ask((id) => ({ copied: id, from, to, ...(worked && { worked }), ...(toWorked && { toWorked }) })))),
+    making: async (chat: string, { signal, worked, message }: { signal?: AbortSignal } & Worked & For = {}): Promise<void> => (await answered(), void (await ask((id) => ({ making: id, chat, ...(worked && { worked }), ...(message && { message }) }), signal))),
+    /** For the assistant, each time before what was said in a conversation goes to another, as its copy or linked there: that one has then read what the first had. `worked`: of the first; `toWorked`: of the other. Telling the same again changes nothing. Rejects where Alto doesn't answer: then what was said goes nowhere. */
+    copied: async (from: string, to: string, { worked, toWorked }: Worked & { toWorked?: boolean } = {}): Promise<void> => (await answered(), void (await ask((id) => ({ copied: id, from, to, ...(worked && { worked }), ...(toWorked && { toWorked }) })))),
   };
 };
 
