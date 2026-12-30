@@ -4,6 +4,7 @@
 import { cut } from "../../../../packages/protocol/src/cut";
 import { GoogleError, type GoogleAccount, type GoogleApp } from "../../../shared/google/account";
 import { googleCalendar } from "../../../shared/google/clients";
+import { wordsOf } from "./words";
 
 /** What Calendar reads of Google. The primary calendar's id is the account's address. */
 export const GOOGLE_CALENDAR: GoogleApp = {
@@ -37,6 +38,7 @@ const MAX_EVENTS = 250;
 
 function toEvent(e: Record<string, any>): CalendarEvent {
   const allDay = !!e.start?.date && !e.start?.dateTime;
+  const description = typeof e.description === "string" ? wordsOf(e.description) : "";
   return {
     id: String(e.id),
     summary: typeof e.summary === "string" ? e.summary : "(No title)",
@@ -44,7 +46,7 @@ function toEvent(e: Record<string, any>): CalendarEvent {
     end: String(e.end?.dateTime ?? e.end?.date ?? ""),
     allDay,
     ...(typeof e.location === "string" && { location: e.location }),
-    ...(typeof e.description === "string" && { description: e.description.length > 4000 ? `${cut(e.description, 4000)}…\n(The rest is in Google Calendar.)` : e.description }),
+    ...(description && { description: description.length > 4000 ? `${cut(description, 4000)}…\n(The rest is in Google Calendar.)` : description }),
     ...(typeof e.htmlLink === "string" && e.htmlLink.startsWith("https://") && { link: e.htmlLink }),
   };
 }
