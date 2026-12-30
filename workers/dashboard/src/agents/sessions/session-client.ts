@@ -27,6 +27,8 @@ export interface SessionFile {
   /** Opened to view only: the session relays its reading tools alone, whatever the switches say. */
   viewing?: true;
   off: string[];
+  /** Its server lists more tools than a session takes: `tools` are the first of them. */
+  moreTools?: true;
   readOnlyTools: string[];
   alias: string;
   name: string;

@@ -1887,7 +1887,7 @@ function OpenRow({ session, f, app, ended, everywhere, conns, onRenewed, onClose
           </span>
         ) : (
           <span className={agentsItemMeta}>
-            {f.kind ? hostOf(f.url ?? "") : from ?? `opened by ${f.by ?? "you"}`}{place && !signedOut ? ` · ${place}` : ""} · {on === f.tools.length && !selected ? `${on} tools` : `${on} of ${f.tools.length} tools`}
+            {f.kind ? hostOf(f.url ?? "") : from ?? `opened by ${f.by ?? "you"}`}{place && !signedOut ? ` · ${place}` : ""} · {on === f.tools.length && !selected ? `${on} tools` : `${on} of ${f.tools.length} tools`}{f.moreTools ? ` · its first ${f.tools.length}: it lists more` : ""}
           </span>
         )}
         {!ended && (

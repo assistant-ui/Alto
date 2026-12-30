@@ -301,6 +301,8 @@ export interface OpenFile {
   own?: true;
   /** The agent that opened it (files.open), by its name; none: the person did. */
   by?: string;
+  /** Its server lists more tools than a session takes: `tools` are its first MAX_TOOLS, as the page and files.list say. */
+  moreTools?: true;
   /** Back from Trash with its session (restore), and not asked its events since: nothing else reaches it before that (#askEvents). */
   unasked?: true;
   /** The file it was opened with (its `lw`), which lists it: closing that one closes it too. */
@@ -487,6 +489,7 @@ export class SessionCore {
         off: f.off ?? [],
         ...(f.selected !== undefined && { selected: f.selected }),
         tools: f.tools.map((t) => t.name),
+        ...(f.moreTools ? { moreTools: true as const } : {}),
         readOnlyTools: f.tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name),
         events: f.events.map((e) => e.name),
       })),
@@ -562,9 +565,10 @@ export class SessionCore {
     const tooMany = { error: "too-many", message: `A session has at most ${MAX_FILES} files and connections open.`, status: 409 };
     if (files.length >= MAX_FILES) return tooMany;
     let tools: UpTool[];
+    let more: boolean;
     let events: UpEvent[];
     try {
-      tools = await this.#listTools(draft);
+      ({ tools, more } = await this.#listTools(draft));
       events = await this.#askEvents(draft);
     } catch (e) {
       // A connection's MCP session made while listing goes with the open that failed.
@@ -590,7 +594,7 @@ export class SessionCore {
       return no;
     }
     // A viewer's file, whoever opens it (the person, or an agent's files.open): no tool is listed that its role would be refused.
-    const file: OpenFile = { ...draft, ...(draft.role === "viewer" && { viewing: true as const }), tools, events: events.map((e) => ({ name: e.name, ...(e.description ? { description: e.description } : {}), ...(e.payloadSchema ? { payloadSchema: e.payloadSchema } : {}) })) };
+    const file: OpenFile = { ...draft, ...(draft.role === "viewer" && { viewing: true as const }), ...(more && { moreTools: true as const }), tools, events: events.map((e) => ({ name: e.name, ...(e.description ? { description: e.description } : {}), ...(e.payloadSchema ? { payloadSchema: e.payloadSchema } : {}) })) };
     // Even an agent already connected must see the chosen limits from the first listing.
     if (access !== undefined) {
       const refusal = setAccess(file, access);
@@ -667,12 +671,13 @@ export class SessionCore {
    * The tools a file's or connection's MCP server lists now, as the session relays them: every page of its list, on past
    * an empty one, without the names an earlier page had (a server may ignore the cursor). The whole listing has one
    * budget (everyPage): MAX_TOOLS tools and as many pages, MAX_ANSWER of kept tools in total, as one answer may be, and
-   * LIST_MS for all its pages. Past the size or the time it fails, in words the page shows: a part of the tools that
-   * nobody is told is a part would leave an agent without tools it is said to have.
+   * LIST_MS for all its pages. Past the size or the time it fails, in words the page shows. A server with more than
+   * MAX_TOOLS tools is likely an honest big one: its first MAX_TOOLS are kept, and `more` says so, which the open file
+   * keeps (moreTools) for the person's page and for files.list, where an agent reads what is open.
    */
-  async #listTools(f: OpenFile): Promise<UpTool[]> {
+  async #listTools(f: OpenFile): Promise<{ tools: UpTool[]; more: boolean }> {
     try {
-      return await everyPage<UpTool>(
+      const { items, more } = await everyPage<UpTool>(
         async (cursor) => {
           const page = (await this.#rpc(f, "tools/list", cursor === undefined ? {} : { cursor })) as { tools?: UpTool[]; nextCursor?: unknown };
           return { items: Array.isArray(page?.tools) ? page.tools : [], next: page?.nextCursor };
@@ -681,6 +686,7 @@ export class SessionCore {
         // A file's own wait_for_events isn't relayed: the session pushes every open file's events itself (file.event).
         (t, kept) => typeof t?.name === "string" && /^[A-Za-z0-9_.-]{1,95}$/.test(t.name) && t.name !== "wait_for_events" && !kept.some((x) => x.name === t.name),
       );
+      return { tools: items, more };
     } catch (e) {
       if (!(e instanceof ListOver)) throw e;
       const who = f.kind ? f.app : f.name;
@@ -704,9 +710,10 @@ export class SessionCore {
     if (off !== undefined && was === undefined) return { error: "old-page", message: "Reload Alto, then set it again: off comes with was, the tools that were off.", status: 409 };
     if (off !== undefined && (!names(off) || !names(was))) return badAccess();
     let tools = opened.tools;
+    let more = opened.moreTools === true;
     if (input.refresh === true) {
       try {
-        tools = await this.#listTools(opened);
+        ({ tools, more } = await this.#listTools(opened));
       } catch (e) {
         return { error: "no-mcp", message: noTools(opened, e), status: 409 };
       }
@@ -715,6 +722,8 @@ export class SessionCore {
     const f = this.#live() ? this.#file(alias) : undefined;
     if (!f || f.at !== opened.at) return false;
     const next: OpenFile = { ...f, tools };
+    if (more) next.moreTools = true;
+    else delete next.moreTools;
     if (access !== undefined) {
       const before = was as { at?: unknown; readOnly?: unknown; off?: unknown; selected?: unknown } | null;
       if (!before || before.at !== f.at || before.readOnly !== (f.readOnly === true) || !sameNames(before.off, f.off ?? [])) return staleAccess();
@@ -1675,7 +1684,7 @@ export class SessionCore {
     if (name === "wait_for_events" && cc) return textResult(await this.#wait(args, signal, g.id));
     if (name === "files.list") {
       // The tools its switches leave on, as tools/list lists them (visible).
-      const files = this.#files().map((f) => ({ alias: f.alias, name: f.name, app: f.app, role: f.role, ...(f.kind ? { kind: f.kind } : {}), tools: visible(f).map((t) => t.name), events: f.events.map((e) => e.name) }));
+      const files = this.#files().map((f) => ({ alias: f.alias, name: f.name, app: f.app, role: f.role, ...(f.kind ? { kind: f.kind } : {}), tools: visible(f).map((t) => t.name), ...(f.moreTools ? { note: moreNote(f) } : {}), events: f.events.map((e) => e.name) }));
       // A place without files (a host's session opens connections only) has none to offer.
       const place = this.#place.files;
       return textResult(place && this.#meta()!.agentsOpen === true ? { files, available: await this.#available(place) } : { files });
@@ -1697,7 +1706,7 @@ export class SessionCore {
       if (this.#files().some((f) => !f.kind && f.app === input.app && f.lw === input.lw)) return textResult("This file is open in this session already.", true);
       const r = await this.#open(m.owner, { ...input, by: g.name, at: Date.now(), tools: [], events: [] }, undefined, may, true);
       if ("error" in r) return textResult(r.message, true);
-      return textResult({ alias: r.file.alias, name: r.file.name, role: r.file.role, tools: visible(r.file).map((t) => `${r.file.alias}.${t.name}`) });
+      return textResult({ alias: r.file.alias, name: r.file.name, role: r.file.role, tools: visible(r.file).map((t) => `${r.file.alias}.${t.name}`), ...(r.file.moreTools ? { note: moreNote(r.file) } : {}) });
     }
     if (name === "files.open") return textResult("This session opens connections only.", true);
     if (name === "files.close") {
@@ -1909,6 +1918,9 @@ const rowOf = (r: Record<string, unknown>): CallRow => ({
   ms: r.ms as number,
   detail: r.detail as string,
 });
+
+/** What an agent is told of a file or connection whose server lists more tools than a session takes. */
+const moreNote = (f: OpenFile) => `${f.tools.length} of its tools are here; it lists more.`;
 
 /** Why a file's or connection's tools couldn't be listed. */
 function noTools(f: OpenFile, e: unknown): string {

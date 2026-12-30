@@ -1219,6 +1219,7 @@ export declare class SessionCore {
       off: string[];
       selected?: string[];
       tools: string[];
+      moreTools?: true;
       readOnlyTools: string[];
       events: string[];
     }[];

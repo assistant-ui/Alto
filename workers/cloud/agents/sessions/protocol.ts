@@ -343,14 +343,15 @@ export class ListOver extends Error {
  * Every page of a list a server gives page by page, under one budget for the whole of it: a limit that held for each
  * request alone would be had once per page. `ask`: one page, from the cursor the page before gave. `keep`: whether an
  * item is kept, beside those kept so far. It ends with any server: at `limits.items` items, after as many pages, or at a
- * cursor it gave before. It throws ListOver when the kept items, as JSON, pass `limits.bytes` in total, or when the
- * pages together take longer than `limits.ms`; a page still on its way then is left to its own request's limit.
+ * cursor it gave before. `more`: it ended there and the server had more to give, so the caller says that these are a
+ * part. It throws ListOver when the kept items, as JSON, pass `limits.bytes` in total, or when the pages together take
+ * longer than `limits.ms`; a page still on its way then is left to its own request's limit.
  */
 export async function everyPage<T>(
   ask: (cursor: string | undefined) => Promise<{ items: T[]; next?: unknown }>,
   limits: { items: number; bytes: number; ms: number },
   keep: (item: T, kept: T[]) => boolean,
-): Promise<T[]> {
+): Promise<{ items: T[]; more: boolean }> {
   const kept: T[] = [];
   const asked = new Set<string | undefined>();
   const until = Date.now() + limits.ms;
@@ -363,15 +364,16 @@ export async function everyPage<T>(
     let late: ReturnType<typeof setTimeout> | undefined;
     const page = await Promise.race([ask(cursor), new Promise<never>((_, over) => (late = setTimeout(() => over(new ListOver("time")), left)))]).finally(() => clearTimeout(late));
     for (const item of page.items) {
-      if (kept.length >= limits.items) break;
       if (!keep(item, kept)) continue;
+      if (kept.length >= limits.items) return { items: kept, more: true };
       bytes += JSON.stringify(item).length;
       if (bytes > limits.bytes) throw new ListOver("size");
       kept.push(item);
     }
     cursor = typeof page.next === "string" ? page.next : undefined;
   } while (cursor !== undefined && !asked.has(cursor) && asked.size < limits.items && kept.length < limits.items);
-  return kept;
+  // Stopped with a page still to ask for: full, or as many pages as it reads.
+  return { items: kept, more: cursor !== undefined && !asked.has(cursor) };
 }
 
 /** An answer's text, at most `max` bytes of it as they arrive (its length may not be declared); undefined past that. `signal`: stops an answer that never ends, which throws. */
