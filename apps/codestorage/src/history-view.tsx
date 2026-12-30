@@ -1,7 +1,7 @@
 import { Button, cn } from "alto-ui";
 import { Copy, GitCommitHorizontal, X } from "lucide-react";
 import { type ReactNode } from "react";
-import { madeBy, type Commit } from "../shared/history";
+import { madeBy, madeThere, type Commit } from "../shared/history";
 import { Boundary } from "alto-ui/boundary";
 import { showMarks } from "alto-ui/hidden-marks";
 import { Avatar, dayOf, When, whoOf } from "./ui";
@@ -73,7 +73,7 @@ export async function historyView(): Promise<ReactNode> {
     );
   const days: { day: string; commits: Commit[] }[] = [];
   for (const c of log) {
-    const day = dayOf(madeBy(c).time);
+    const day = dayOf(madeThere(c));
     if (days.at(-1)?.day !== day) days.push({ day, commits: [] });
     days.at(-1)!.commits.push(c);
   }
@@ -81,7 +81,7 @@ export async function historyView(): Promise<ReactNode> {
     <section aria-label="Commits" className={PAGE}>
       {top}
       {days.map(({ day, commits }) => (
-        <div key={day} className="grid gap-2">
+        <div key={commits[0]!.oid} className="grid gap-2">
           <h3 className="flex items-center gap-2 text-meta font-medium text-muted-foreground">
             <GitCommitHorizontal className="size-4" />
             {`Commits on ${day}`}
