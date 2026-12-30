@@ -1,10 +1,10 @@
 // Find by name, the one way the Files app's search and the shell's quick open (⌘K) match a file: its name contains
-// what was typed, with case and accents not counting. A file is found by its name as it shows too, with its app's ending
-// ("Saturday route.canvas"). Names only, never what's in a file.
+// what was typed, with case, accents, kinds of space and wide letters not counting. A file is found by its name as it
+// shows too, with its app's ending ("Saturday route.canvas"). Names only, never what's in a file.
 
-/** Lowercase, without accents ("Café" → "cafe"), so either is found by typing the other. */
+/** Lowercase, without accents ("Café" → "cafe"), each character in its plain form ("Ｑ３" → "q3", a no-break space → a space), and spaces in a row as one. A line's end stays. */
 const fold = (s: string) =>
-  s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replaceAll("ς", "σ");
+  s.normalize("NFKD").replace(/\p{M}/gu, "").replace(/ +/g, " ").trim().toLowerCase().replaceAll("ς", "σ");
 
 const wordChar = /[\p{L}\p{N}]/u;
 
@@ -14,7 +14,7 @@ const wordChar = /[\p{L}\p{N}]/u;
  * into it matches as its start does; one that begins with it, or with it less its dot, comes after every match of a name (3).
  */
 export function nameMatch(name: string, query: string, ending = ""): number | undefined {
-  return rank(fold(name), fold(query.trim()), ending);
+  return rank(fold(name), fold(query), ending);
 }
 
 function rank(n: string, q: string, ending = ""): number | undefined {
@@ -32,7 +32,7 @@ function rank(n: string, q: string, ending = ""): number | undefined {
 
 /** The items whose name has `query` in it, best match first; equal ones keep their order. All of them for an empty query. `ending`: what an item shows after its name (nameMatch). */
 export function findByName<T>(items: readonly T[], query: string, name: (item: T) => string, ending?: (item: T) => string | undefined): T[] {
-  const q = fold(query.trim());
+  const q = fold(query);
   if (!q) return [...items];
   const matches: T[][] = [[], [], [], []];
   for (const item of items) {
