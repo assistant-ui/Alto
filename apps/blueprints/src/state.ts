@@ -1,4 +1,4 @@
-// The screen currently shown in Blueprints and the routes opened onto it, kept reply drafts (alto-ui/own-kept), and live
+// The screen currently shown in Blueprints and the routes opened onto it, kept drafts of replies and notes (alto-ui/own-kept), and live
 // refreshes when the file changes: rows that come in above keep the one you're reading in place (keepPlace), and nothing replaces the screen
 // while you write or an action is on its way.
 import { errorText } from "alto-ui/error-text";
@@ -62,7 +62,7 @@ export function openRoutes() {
   void show();
 }
 
-/** The file open here, and the person's own (alto-ui/own-kept), for what's kept of a reply, by proposal. */
+/** The file open here, and the person's own (alto-ui/own-kept), for what's kept of a reply, by proposal, and of a note on a hunch. */
 let fileId = "";
 let own!: Own;
 const askKey = (proposal: number) => `blueprints:ask:${fileId}:${proposal}`;
@@ -72,11 +72,27 @@ export function clearAsk(proposal: number, sent: Asking | undefined) {
   if (draft && draft.kind === sent?.kind && draft.text === sent.text) own.keep(key, undefined);
 }
 
+/** A note typed on a hunch and not saved, by its review and `at` (noteOf). `carried`: these words came along from the answer before, and nobody typed them here. */
+type Draft = { text: string; carried?: true };
+const noteKey = (review: number, at: string) => `blueprints:note:${fileId}:${review}:${at}`;
+export const keptNote = (review: number, at: string) => own.kept<Draft>(noteKey(review, at));
+export const keepNote = (review: number, at: string, draft?: Draft) => own.keep(noteKey(review, at), draft?.text.trim() ? draft : undefined);
+/** Counts the sign-outs: after one, a review's notes start over. */
+let signOuts = 0;
+export const signedOut = () => signOuts;
+
 export function initKept(id: string) {
   fileId = id;
   own = ownKept({
-    left: () => shown?.name === "blueprint" && setShown(withKept({ ...shown, asking: undefined })),
-    known: (_, now) => shown?.name === "blueprint" && shown.front && !now.has(askKey(shown.front.proposal.id)) && own.kept(askKey(shown.front.proposal.id)) !== undefined && setShown(withKept({ ...shown, asking: undefined })),
+    left: () => {
+      signOuts++;
+      if (shown?.name === "blueprint") setShown(withKept({ ...shown, asking: undefined }));
+      if (shown?.name === "review") setShown({ ...shown });
+    },
+    known: (_, now) => {
+      if (shown?.name === "blueprint" && shown.front && !now.has(askKey(shown.front.proposal.id)) && own.kept(askKey(shown.front.proposal.id)) !== undefined) setShown(withKept({ ...shown, asking: undefined }));
+      if (shown?.name === "review") setShown({ ...shown });
+    },
   });
 }
 

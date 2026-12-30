@@ -11,7 +11,7 @@ import type { Answer, Evidence, Hunch, Miss, Review } from "../backend/src/revie
 import { inline } from "./markdown";
 import { call, Colophon, Header, isOwner, Lede, Link, plural, post, Row, Screen, Section, Tag, Time } from "./page";
 import { shortRef } from "./review-list";
-import { thisVisit, refresh, setShown } from "./state";
+import { keepNote, keptNote, thisVisit, refresh, setShown, signedOut } from "./state";
 import { TooLong } from "./too-long";
 
 type Shown = { review: Review; answers: Answer[]; misses: Miss[]; principles: string[] };
@@ -71,8 +71,15 @@ const noteOf = (hunch: Hunch, agree: boolean) => `${hunch.id} ${agree}`;
 
 /** /r/<id>: Verify, then Compare. */
 export function ReviewScreen({ data }: { data: ReviewData }) {
-  /** The hunch whose note field is open, the answer it goes with (the one just sent, before the review reads it back) and the note it opened with, and what's typed and not saved, by noteOf. */
+  /** The hunch whose note field is open, the answer it goes with (the one just sent, before the review reads it back) and the note it opened with, and what's typed on this page and not saved, by noteOf. A note that came along, or was typed before, is only in keptNote. */
   const [{ noting, typed }, setNotes] = useState<{ noting?: { hunch: string; agree: boolean; was?: string }; typed: Readonly<Record<string, string | undefined>> }>({ typed: {} });
+  /** Signed out: no note of theirs stays on the page. */
+  const person = signedOut();
+  const [by, setBy] = useState(person);
+  if (by !== person) {
+    setBy(person);
+    setNotes({ typed: {} });
+  }
   /** The hunch whose answer is on its way (its buttons show it, nothing spins). */
   const [sending, setSending] = useState<string>();
   const [problem, setProblem] = useState<{ hunch: string; text: string }>();
@@ -100,10 +107,17 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
       const keep = note ?? (said?.agree === agree ? said.note : undefined);
       await post(`/reviews/${id}/answer`, { hunch: h.id, agree, ...(keep && { note: keep }) });
       setSending(undefined);
-      // A disagreement opens its note field, with the note of the answer before it; a saved note closes it, unless more was typed meanwhile (kept, not lost).
+      // Signed out meanwhile: what follows keeps no note of theirs.
+      if (person !== signedOut()) return;
+      // A disagreement opens its note field, with the note of the answer before it; a saved note closes it, unless other words were typed meanwhile (kept, not lost).
       const at = noteOf(h, agree);
+      const draft = keptNote(id, at);
+      // The answer before it is replaced, and its note with it: that is a draft now, unless one was typed under this answer.
+      const carried = note === undefined && !agree && said?.agree && (draft ? draft.carried : !typed[at]?.trim()) ? said.note : undefined;
+      if (carried) keepNote(id, at, { text: carried, carried: true });
+      if (note !== undefined && (draft?.text.trim() ?? note) === note) keepNote(id, at);
       setNotes((now) => {
-        if (note === undefined && !agree) return { ...now, noting: { hunch: h.id, agree, was: said?.note } };
+        if (note === undefined && !agree) return { noting: { hunch: h.id, agree, was: said?.note }, typed: carried ? { ...now.typed, [at]: undefined } : now.typed };
         if (note !== undefined && (now.typed[at]?.trim() ?? note) !== note) return now;
         return { noting: now.noting?.hunch === h.id ? undefined : now.noting, typed: note === undefined ? now.typed : { ...now.typed, [at]: undefined } };
       });
@@ -151,8 +165,11 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
   function noteField(h: Hunch, said: Answer | undefined) {
     const { agree, was = "" } = noting!;
     const at = noteOf(h, agree);
-    const text = typed[at] ?? was;
-    const skip = () => setNotes({ typed: { ...typed, [at]: undefined } });
+    const text = typed[at] ?? keptNote(id, at)?.text ?? was;
+    const skip = () => {
+      keepNote(id, at);
+      setNotes({ typed: { ...typed, [at]: undefined } });
+    };
     const label = agree === false ? "Why? One line, optional." : "A note, one line.";
     return (
       <form
@@ -169,7 +186,10 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
           enterKeyHint="done"
           value={text}
           className="h-control-lg"
-          onChange={(e) => setNotes({ noting, typed: { ...typed, [at]: e.target.value } })}
+          onChange={(e) => {
+            keepNote(id, at, { text: e.target.value });
+            setNotes({ noting, typed: { ...typed, [at]: e.target.value } });
+          }}
           onKeyDown={(e) => escapes(e) && skip()}
         />
         <TooLong text={text} most={MAX_ANSWER_NOTE} />
