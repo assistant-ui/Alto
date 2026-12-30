@@ -58,10 +58,10 @@ export function hunksOf(la: string[], lb: string[]): Hunk[] {
   return hunks;
 }
 
-/** Where `b` differs from `a`, line by line, in characters (hunksOf). */
-export function lineHunks(a: string, b: string): Hunk[] {
-  const la = linesOf(a);
-  const lb = linesOf(b);
+/** Where `b` differs from `a`, line by line or by what else `split` makes of them, in characters (hunksOf). */
+export function lineHunks(a: string, b: string, split: (text: string) => string[] = linesOf): Hunk[] {
+  const la = split(a);
+  const lb = split(b);
   const offsets = (lines: string[]) => {
     const at = [0];
     for (const line of lines) at.push(at.at(-1)! + line.length);
