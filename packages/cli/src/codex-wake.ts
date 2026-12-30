@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/codex-wake.ts: change it there, then pnpm -C packages/cli sync:board.
+// A copy of assistant-ui/inbox packages/cli/src/codex-wake.ts: change it there, then pnpm -C packages/cli sync:board.
 /**
  * `board codex`: Codex, with the board's events put into its thread, so an idle Codex agent hears the board the way a
  * Claude Code session hears it from the plugin's monitor. A prototype (AUI-256), beside the Codex plugin, which it

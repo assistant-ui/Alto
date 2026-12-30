@@ -1,4 +1,4 @@
-// The Board module (`alto board …`) is the Board CLI's code: assistant-ui/board `packages/cli`, copied here at one
+// The Board module (`alto board …`) is the Board CLI's code: assistant-ui/inbox `packages/cli`, copied here at one
 // commit of the Board's main. This copies its src (but the tests, and the files each CLI has its own of: OWN), three of its
 // docs (DOCS) and its README (as docs/board-cli.md), each naming its source, and writes board.json: the commit and
 // each copy's SHA-256. Change them in the Board, then run this. Where the two CLIs differ, the code asks
@@ -17,6 +17,8 @@ import { dirname, join, relative, resolve } from "node:path";
 
 const cli = resolve(import.meta.dirname, "..");
 const MANIFEST = join(cli, "board.json");
+/** Where the Board CLI's code is, as each copy and board.json name it. */
+const SOURCE = "assistant-ui/inbox packages/cli";
 
 /**
  * What the Alto CLI keeps of its own: which CLI this is (edition.ts), its sign-in (the Board copies it from here) and
@@ -40,8 +42,8 @@ function placeOf(path) {
 
 const header = (place, path) =>
   place.endsWith(".md")
-    ? `<!-- A copy of assistant-ui/board packages/cli/${path}: change it there, then pnpm -C packages/cli sync:board. -->\n`
-    : `// A copy of assistant-ui/board packages/cli/${path}: change it there, then pnpm -C packages/cli sync:board.\n`;
+    ? `<!-- A copy of ${SOURCE}/${path}: change it there, then pnpm -C packages/cli sync:board. -->\n`
+    : `// A copy of ${SOURCE}/${path}: change it there, then pnpm -C packages/cli sync:board.\n`;
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 function writeChanged(path, text) {
   if (existsSync(path) && readFileSync(path, "utf8") === text) return;
@@ -58,7 +60,7 @@ if (process.argv[2] === "--verify") {
   const here = new Set(git("ls-tree", "-r", "--name-only", at, "--", "packages/cli/src", "packages/cli/docs").split("\n").filter(Boolean).map((p) => p.slice("packages/cli/".length)));
   const { files } = JSON.parse(read("board.json"));
   const edited = Object.entries(files).filter(([place, hash]) => !here.has(place) || sha256(read(place)) !== hash);
-  const stray = [...here].filter((place) => /\.(ts|md)$/.test(place) && !(place in files) && read(place).split("\n", 1)[0].includes("A copy of assistant-ui/board packages/cli/"));
+  const stray = [...here].filter((place) => /\.(ts|md)$/.test(place) && !(place in files) && read(place).split("\n", 1)[0].includes(`A copy of ${SOURCE}/`));
   if (edited.length || stray.length) {
     console.error(
       `The Board module was changed here: ${[...edited.map(([p]) => `${p} isn't as sync:board wrote it`), ...stray.map((p) => `${p} says it is a copy but board.json doesn't name it`)].join(", ")}. Change it in the Board (packages/cli), then pnpm -C packages/cli sync:board.`,
@@ -132,5 +134,5 @@ for (const [place, text] of copies) {
 }
 // A file the Board no longer has goes here too (but one this CLI now keeps of its own).
 for (const place of Object.keys(before)) if (!(place in files) && !OWN.has(place)) rmSync(join(cli, place), { force: true });
-writeChanged(MANIFEST, `${JSON.stringify({ board: "assistant-ui/board packages/cli", commit, files }, null, 2)}\n`);
+writeChanged(MANIFEST, `${JSON.stringify({ board: SOURCE, commit, files }, null, 2)}\n`);
 console.log(`The Board module copied from the Board ${commit.slice(0, 12)}: ${Object.keys(files).length} files.`);

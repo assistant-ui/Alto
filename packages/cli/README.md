@@ -137,7 +137,7 @@ again from the site's URL (above, Install).
 
 ## The Board module
 
-The Board module is a copy of the Board CLI's code (assistant-ui/board `packages/cli`): its `src` (but the tests, and the files this CLI has its own of:
+The Board module is a copy of the Board CLI's code (assistant-ui/inbox `packages/cli`): its `src` (but the tests, and the files this CLI has its own of:
 `edition.ts`, which says this is the Alto CLI; `auth.ts`, the sign-in, which the Board copies from here with its `pnpm sync:alto`; `self-update.ts` and `release.ts`,
 how this CLI updates), three of its docs (`docs/contract.md`, what it needs from a board, plus the Codex and Antigravity
 integration notes) and its README

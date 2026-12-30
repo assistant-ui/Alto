@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/pasted.ts: change it there, then pnpm -C packages/cli sync:board.
+// A copy of assistant-ui/inbox packages/cli/src/pasted.ts: change it there, then pnpm -C packages/cli sync:board.
 /**
  * The pasted parts of a person's message as an agent reads them: each between PASTED_OPEN and PASTED_CLOSE, what they
  * typed outside. The page keeps the parts as runs of the text (`pasted`, as it keeps dictated ones: board-ui's
