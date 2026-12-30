@@ -24,7 +24,7 @@ A website embed provides fewer services than Alto. For example, `@alto-os/shell`
 
 | Message | Purpose |
 | --- | --- |
-| `alto:hello` | Request startup context. The sandbox can make a preliminary request. An SDK can flag that it acknowledges deleted files. |
+| `alto:hello` | Request startup context. The sandbox can make a preliminary request, which says with `secrets` that its page passes a frame’s `dbat.secret` on to the broker. An SDK can flag that it acknowledges deleted files. |
 | `alto:hello:reply` | Return the checked identity and available context. This can include version, build, the active file (`grain`), removed file IDs, space reserved for the shell and embed details. |
 | `alto:removed-done` | Acknowledge IDs after the app has cleaned up removed local files. |
 | `alto:painted` | The frame reports its initial paint. A shell can have a fallback if the signal never arrives. |

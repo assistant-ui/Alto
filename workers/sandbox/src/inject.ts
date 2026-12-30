@@ -108,7 +108,9 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   // DBAT: a shell that says which of its frames only show a file gives this frame a secret with each host's broker it
   // names (`dbat.secret`, in its hello or its alto:dbat-broker answer). The broker hands out no token for a window it
   // has no secret from, so each goes on to that broker here, before the app's own ask: to frames on the host's origin
-  // only, and again when that host's broker says it is ready (one framed anew). Never logged or stored.
+  // only, and again when that host's broker says it is ready (one framed anew). Never logged or stored. The hello below
+  // says that this page does so (`secrets`), so a shell can tell it from a page loaded before the script did.
+  let passesSecrets = false;
   try {
     const secrets: Record<string, string> = Object.create(null);
     const give = (to: Window, host: string) => {
@@ -129,6 +131,7 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
         for (let i = 0; i < beside.length; i++) if (beside[i] !== window) give(beside[i]!, host);
       } else if (d?.type === "dbat:ready" && e.source && e.source !== window.parent && secrets[e.origin] !== undefined) give(e.source as Window, e.origin);
     });
+    passesSecrets = true;
   } catch {
     // The app's page runs without it: a broker that wants a secret gives it no token.
   }
@@ -151,7 +154,7 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
       window.addEventListener("message", onHello);
     });
     Object.defineProperty(window, "alto:hello", { value: bootHello, configurable: true });
-    post({ type: "alto:hello", id: bootHelloId, preflight: true });
+    post({ type: "alto:hello", id: bootHelloId, preflight: true, ...(passesSecrets && { secrets: true }) });
   } catch {
     // Defined already.
   }
