@@ -14,15 +14,8 @@ import { folderAsk, type DeletePrompt } from "./delete-question";
 
 export type AskFolder = (question: Pick<DeletePrompt, "title" | "text" | "action" | "files">) => Promise<string[] | undefined>;
 
-export async function deleteFolder(id: string, ask: AskFolder, erase: Parameters<typeof deleteFile>[1]): Promise<void> {
-  // Its host says whether it is empty: that needs no app's store to answer.
-  try {
-    await driveChange({ op: "rmdir", id });
-    return notifyLiveFilesChanged();
-  } catch (e) {
-    if (!(e instanceof CloudError && e.code === "not-empty")) throw e;
-  }
-  // Read afresh, and whole: what the question doesn't show is not deleted.
+/** What is in a folder. Read afresh, and whole: what the question doesn't show is not deleted. */
+async function contentsOf(id: string) {
   dropCloudTreeCache();
   const tree = await loadFileTree([]);
   if (tree.states.has(CLOUD)) throw filesUnread();
@@ -34,6 +27,18 @@ export async function deleteFolder(id: string, ask: AskFolder, erase: Parameters
   for (const d of going) going.push(...own.filter((x) => x.parent === d.id));
   const inside = new Map(going.map((d) => [d.id, d]));
   const files = tree.files.filter((f) => f.host === CLOUD && f.liveWorker && f.folder && inside.has(f.folder)).sort((a, b) => byName(a.title, b.title));
+  return { folder, going, inside, files, own };
+}
+
+export async function deleteFolder(id: string, ask: AskFolder, erase: Parameters<typeof deleteFile>[1]): Promise<void> {
+  // Its host says whether it is empty: that needs no app's store to answer.
+  try {
+    await driveChange({ op: "rmdir", id });
+    return notifyLiveFilesChanged();
+  } catch (e) {
+    if (!(e instanceof CloudError && e.code === "not-empty")) throw e;
+  }
+  const { folder, going, inside, files, own } = await contentsOf(id);
   const gone = async () => {
     await driveChange({ op: "rmdir", id, all: true });
     notifyLiveFilesChanged();
@@ -56,14 +61,17 @@ export async function deleteFolder(id: string, ask: AskFolder, erase: Parameters
   };
   const over = sayWhile(`Deleting ${folder.name}…`, () => stop.abort());
   try {
+    // One moved out while the question was up is no longer the folder's: it stays where it is.
+    const now = new Set((await contentsOf(id)).files.map((f) => f.key));
+    const left = files.filter((f) => now.has(f.key));
     // What stays first: if one can't move, nothing is deleted. A draft isn't in the folder until it is saved.
-    for (const f of files) {
+    for (const f of left) {
       if (ticked.includes(f.key) || f.draft) continue;
       stopped();
       await driveChange({ op: "move", app: f.app.bundleId, id: f.liveWorker, folder: folder.parent });
     }
     const still: string[] = [];
-    for (const f of files) {
+    for (const f of left) {
       if (!ticked.includes(f.key)) continue;
       stopped();
       await deleteFile(f, erase).catch(() => still.push(f.title));
