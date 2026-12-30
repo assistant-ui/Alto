@@ -10,10 +10,11 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 What changes:
 
-1. A pack may hold fewer files than yesterday. `alto-sdk pack`, `pack()` and `alto()` now leave out what git ignores in
+1. A pack may hold fewer files than with 0.0.13. `alto-sdk pack`, `pack()` and `alto()` now leave out what git ignores in
    every folder they pack, with or without a `package.json`: by the folder's own `.gitignore` files, by those above it
-   up to the repository's top, by `.git/info/exclude` and by your own ignore file. A build's output keeps all its
-   files: a folder that a rule above names (`dist`, `dist/*`), or that a build packs itself. More names that say keys
+   up to the repository's top, by `.git/info/exclude` and by your own ignore file. In a build's output (a
+   folder that a rule above names, such as `dist` or `dist/*`, or one that a build packs itself) the rules above it
+   don't count; its own `.gitignore` files and the rules on keys and secrets do. More names that say keys
    or secrets stay out whatever a `.gitignore` says, and so does a file that holds a private key. A folder called
    `secrets` or `credentials` stays out whole from every folder you name yourself, a `dist` too; an output that
    `alto()` or `withAlto` packs keeps it. The pack says what it left out, by name: read that once after
@@ -47,6 +48,8 @@ Everything that changed:
 - In Safari, a file that an app saves (a link with `download`) is no longer lost now and then. Such a download could
   fail, more often the longer the person took to say where to save the file. This holds for every app, whatever version
   it is built with.
+- `cloudTransport`: while a draft made without an account has to wait, the retrying connection has `code:
+  "guest-fast"` (a moment) or `"guest-pages"` (until one of its pages goes), so a page can say that and not "Offline".
 - `alto.experimental.hosts` is out of the types: it is private to Alto's own Chat, and any other app is refused.
 - `alto-sdk pack`, `pack()` and `alto()` warn when a script of the page starts by importing a package by name
   (`@alto-os/sdk`, say) and the page has no import map: no browser can load that script. The app packed without a word,
