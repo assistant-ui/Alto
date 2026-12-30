@@ -8,6 +8,10 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 ## Unreleased
 
+- `alto({ server })`: in an app of several pages, each page that Vite builds can call the app's server as `index.html`
+  does. Before, on any other page a request to one of the server's routes waited a minute and ended in a 504. This takes
+  a new build of the app with this version. An HTML file in `public/` still can't call the server: Vite copies it as it
+  is.
 - In Firefox, what takes longer than a minute to load now arrives: the scripts that a page or a web worker starts with,
   a file of the app's bundle (a model, a WebAssembly build, a video) that one of them reads or a link with `download`
   saves, and the rest of a big bundle after its first open, which is then kept for use offline. For an app from a web

@@ -64,7 +64,7 @@ export interface AltoPluginOptions {
    * module whose default export is `{ fetch(request, env) }` (a WinterTC module; it may use import.meta.glob and the
    * app's aliases); `routes` are the paths it answers, Next-style ("/api/chat", "/api/items/[id]", "/docs/[...slug]"),
    * 1 to 256. `vite build` bundles it into _alto/server.js, declares it as the manifest's alto.server, and puts a
-   * small script in the page. Inside Alto, the app's requests to those paths then go to its server in the Alto
+   * small script in every page it builds. Inside Alto, the app's requests to those paths then go to its server in the Alto
    * cloud. Outside Alto (embedded in a site, or in a tab of its own) the app's page runs the same module, with an
    * empty `env`. Every file of a bundle is public, the server's too: secrets go in `alto secrets`, never in its code.
    */
@@ -143,11 +143,12 @@ export function alto({ out, manifest: writeManifest = true, server }: AltoPlugin
       // "pre" runs as the build reads the page, before generateBundle; later orders run in Vite's own generateBundle.
       order: "pre",
       handler(html, ctx) {
-        if (ctx.path !== "/index.html") return;
-        const missing = manifestFor(html);
-        generated = missing?.source;
+        // Alto reads the app's manifest from index.html alone.
+        const index = ctx.path === "/index.html";
+        const missing = index ? manifestFor(html) : undefined;
+        if (index) generated = missing?.source;
         const tags = missing ? [{ tag: "link", attrs: { rel: "manifest", href: missing.href }, injectTo: "head" as const }] : [];
-        // The page answers the server's routes where Alto has no cloud for it (built only: `vite` has no Alto).
+        // Every page: the service worker hands a request for the server to the page that made it (built only: `vite` has no Alto).
         if (server && !ctx.server) tags.push({ tag: "script", attrs: { type: "module" } as never, children: `import ${JSON.stringify(PAGE_ID)};`, injectTo: "head-prepend" as never } as never);
         return tags;
       },
