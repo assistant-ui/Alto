@@ -20,12 +20,14 @@ Packs an app's folder into an unsigned Alto bundle (.wbn): every file in it,
 served at its path, with <dir>/index.html as the app's page.
 
   <dir>         The folder to pack: a build's output (dist), or a site's own
-                folder as it is ("."). Dot files and folders, files that hold
-                secrets (.env, *.pem, *.key, credentials.json...), the bundle
-                --out names, and node_modules at the top always stay out. A
-                folder with a package.json (a project) also leaves out
-                package.json, lockfiles, every node_modules and what its
-                .gitignore files ignore.
+                folder as it is ("."). Dot files and folders, what a name says
+                holds secrets (.env, *.pem, *.key, credentials.json...), a
+                small file that holds a private key, the bundle --out names,
+                node_modules at the top and what git ignores always stay out.
+                A folder that is itself ignored (dist) is a build's output:
+                the rules above it don't count inside it. A folder with a
+                package.json (a project) also leaves out package.json,
+                lockfiles and every node_modules.
   --out <file>  Where to write it (default dist/app.wbn). "[hash]" in the name
                 becomes the first 12 hex digits of the bundle's SHA-256.
   -h, --help    Show this help.

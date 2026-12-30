@@ -46,7 +46,8 @@ export interface PackResult {
  * bundle gets a default /manifest.webmanifest (defaultManifest's name, and package.json's description and icons found).
  * Where the page doesn't link the manifest, the page in the bundle does: an app is signed only with it. The folder stays as it is.
  * Warns on the console when a script of the page imports a package by name, which no browser can load, and says there
- * what it left out for its name or by a .gitignore; a page that asks for such a file fails the pack (packNotes).
+ * what it left out for its name, for the key it holds or as git ignores it; a page whose script or stylesheet tag
+ * loads such a file fails the pack, and any other tag that does is a line (packNotes).
  */
 export async function pack(options: PackOptions): Promise<PackResult> {
   const { dir, out } = options;
