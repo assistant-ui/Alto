@@ -62,6 +62,7 @@ export function Pins({ threads, onOpen, matrix, size, names, me, talk }: { threa
           >
             {(close) => (
               <CommentThread
+                keep={thread.id}
                 comments={comments}
                 resolved={thread.resolved}
                 me={(me && names[me]) || {}}
