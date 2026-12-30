@@ -59,7 +59,7 @@ const hostLogin = (host: string, notice?: (line: string) => void) => personalSig
 
 /** A device sign-in on a personal host for host actions (`scope`), kept in `file`. */
 export async function personalSignIn(host: string, scope: string, file: string, notice?: (line: string) => void) {
-  const issuer = hostIssuer(host) ?? (await discoverIssuer(host));
+  const issuer = hostIssuer(host) ?? (await discoverIssuer(host, fetch, false));
   if (issuer !== host) throw new Usage(`${host} signs in through ${issuer}. Host actions only work on a personal host, one that signs you in itself (like Alto on a Mac).`);
   return keptSignIn({ issuer: host, clientId: host, app: host, audience: host, scope, file, fetch: signInFetch(host, fetch, undefined, notice) });
 }

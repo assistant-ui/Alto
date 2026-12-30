@@ -80,24 +80,36 @@ export function tokenRoute(url: string): string {
   return `${at >= 0 ? url.slice(0, at) : hostOf(url)}${CLI_PATH}token`;
 }
 
-/** The issuer a host names (RFC 9728), or the host itself when it names none. Checked again at each sign-in. */
-export async function discoverIssuer(host: string, fetcher: typeof fetch = fetch): Promise<string> {
+/**
+ * The issuer a host names (RFC 9728), or the host itself when it names none. Checked again at each sign-in, which stops
+ * after two tries without an answer. For a sign-in already kept (`signingIn` false) it tries once, and then takes the
+ * host for this call alone.
+ */
+export async function discoverIssuer(host: string, fetcher: typeof fetch = fetch, signingIn = true): Promise<string> {
+  const ask = () => fetcher(`${host}/.well-known/oauth-protected-resource`, { headers: { accept: "application/json" } }).catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))));
+  const unanswered = (response: Error | Response) => response instanceof Error || response.status >= 500 || [408, 425, 429].includes(response.status);
+  let response = await ask();
+  if (unanswered(response)) {
+    if (!signingIn) return host;
+    await pause(REFRESH_RETRY_MS);
+    response = await ask();
+    if (unanswered(response)) throw new Error(`No answer from ${host} about who signs people in (${lostWhy(response)}), so no sign-in was started. Try again.`);
+  }
   let issuer = host;
   try {
-    const response = await fetcher(`${host}/.well-known/oauth-protected-resource`, { headers: { accept: "application/json" } });
-    if (response.ok && (response.headers.get("content-type") ?? "").includes("json")) {
+    if (response instanceof Response && response.ok && (response.headers.get("content-type") ?? "").includes("json")) {
       const named = ((await response.json()) as { authorization_servers?: unknown }).authorization_servers;
       const first = Array.isArray(named) && typeof named[0] === "string" ? new URL(named[0]) : undefined;
       if (first && (first.protocol === "https:" || (first.protocol === "http:" && isLoopback(first.href)))) issuer = first.origin;
     }
   } catch {
-    // No answer, or not JSON: the host is its own provider.
+    // Not JSON: the host is its own provider.
   }
   saveHostIssuer(host, issuer);
   return issuer;
 }
 
-/** How long a renewal that got no answer waits before its one retry. */
+/** How long a renewal, or a sign-in's `discoverIssuer`, that got no answer waits before its one retry. */
 const REFRESH_RETRY_MS = 1000;
 /** The token endpoint's answers that end a login: the refresh token itself was refused. */
 const REFUSALS = new Set(["invalid_grant", "invalid_token", "access_denied"]);
@@ -242,7 +254,7 @@ export function keptSignIn(options: Parameters<typeof cli>[0]): ReturnType<typeo
  */
 export async function auth(url: string, fetcher: typeof fetch = fetch, sleep?: (ms: number) => Promise<void>, notice?: (line: string) => void) {
   const host = hostOf(url);
-  const issuer = hostIssuer(host) ?? (await discoverIssuer(host, fetcher));
+  const issuer = hostIssuer(host) ?? (await discoverIssuer(host, fetcher, false));
   const options = { issuer, clientId: host, app: host, fetch: signInFetch(host, fetcher, sleep, notice), ...(sleep && { sleep }) };
   if (issuer !== host) return keptSignIn({ ...options, audience: host });
   // A personal host: its own provider, one sign-in per app.
