@@ -9,14 +9,17 @@
 // other caller with owner or editor is an agent, and may edit, propose, revise, reply and withdraw, never decide.
 //
 //   Signed in, through Alto (the page, an agent's CLI token, a host's own calls):
-//     GET  /blueprints                        { blueprints, waiting, back, removed }: each blueprint (no text); what
-//                                             waits for the owner, oldest first (proposals, and edits he hasn't looked
-//                                             at); what went back to its author with his comment; the removed ones
+//     GET  /blueprints                        { blueprints, waiting, waitingMore, back, backMore, removed }: each
+//                                             blueprint (no text); what waits for the owner, the oldest 200 (proposals,
+//                                             and edits he hasn't looked at); what went back to its author with his
+//                                             comment, the newest 100; the removed ones. waitingMore, backMore: whether
+//                                             there are others
 //     GET  /blueprints/<id>[?version=n]       { blueprint, text, version, constraints, open, history }: open changes
 //                                             with how each would land now (landing: baseText, merged or null for a
 //                                             conflict). The owner's or an editor's read without a version is a
 //                                             use, which the gardener's schedule counts.
-//     GET  /proposals[?status=&blueprint=]    newest first; open ones unless a status (or all) is named
+//     GET  /proposals[?status=&blueprint=]    { proposals, more }: the newest 100; open ones unless a status (or all) is
+//                                             named. more: whether there are older ones
 //     GET  /proposals/<id>                    { proposal, notes, landing, diff, seen, since? }: diff is unified, from the
 //                                             text before to the text it makes (or from its base, in conflict); seen,
 //                                             the revision the owner last looked at; since, a proposal's diff from that
@@ -41,8 +44,8 @@
 //     POST /proposals/<id>/comment { revision?, text }              the owner in person: back to its author
 //     POST /blueprints/<id>/code { code }                           the code it describes (an agent)
 //     POST /blueprints/<id>/garden { garden }                       the gardener's record of its last look (an agent)
-//     GET  /reviews[?blueprint=]              { reviews, trust }: hunch reviews, newest first, and trust per
-//                                             principle over its last reviews
+//     GET  /reviews[?blueprint=]              { reviews, more, trust }: the newest 200 hunch reviews, whether there
+//                                             are older ones, and trust per principle over its last reviews
 //     GET  /reviews/<id>                      { review, answers, misses, principles }: principles are the philosophy's
 //     POST /reviews { subject, philosophy, summary, hunches, needsSimon?, by? }   an agent files its review
 //     POST /reviews/<id>/answer { hunch, agree, note? }              the owner in person: agree or disagree with a verdict
@@ -191,7 +194,11 @@ export class Blueprints extends DurableObject<Env> {
     };
 
     const summary = (p: Proposal) => this.#summary(p);
-    if (path === "/blueprints" && method === "GET") return json({ blueprints: store.list(), waiting: store.waiting().map(summary), back: store.proposals({ status: "returned" }).proposals.map(summary), removed: store.removed() });
+    if (path === "/blueprints" && method === "GET") {
+      const waiting = store.waiting();
+      const back = store.proposals({ status: "returned" });
+      return json({ blueprints: store.list(), waiting: waiting.rows.map(summary), waitingMore: waiting.more, back: back.rows.map(summary), backMore: back.more, removed: store.removed() });
+    }
     if (path === "/constraints" && method === "GET") return json({ constraints: store.constraints(url.searchParams.get("blueprint") ?? undefined) });
     if (path === "/constraints" && method === "POST") {
       writer();
@@ -207,8 +214,8 @@ export class Blueprints extends DurableObject<Env> {
     if (path === "/proposals" && method === "GET") {
       const s = url.searchParams.get("status") ?? "open";
       if (s !== "open" && s !== "all" && !(STATUSES as readonly string[]).includes(s)) return fail(400, "bad-status", `status is open, all or one of ${STATUSES.join(", ")}.`);
-      const { proposals: list, more } = store.proposals({ status: s as Status, blueprint: url.searchParams.get("blueprint") ?? undefined });
-      return json({ proposals: list.map(summary), more });
+      const { rows, more } = store.proposals({ status: s as Status, blueprint: url.searchParams.get("blueprint") ?? undefined });
+      return json({ proposals: rows.map(summary), more });
     }
     if (path === "/reviews" && method === "GET") {
       const blueprint = url.searchParams.get("blueprint") ?? undefined;
@@ -269,7 +276,7 @@ export class Blueprints extends DurableObject<Env> {
       const blueprint = store.get(id);
       if (!blueprint) {
         // A blueprint that waits for its first version: only its proposals.
-        const open = store.proposals({ status: "open", blueprint: id }).proposals;
+        const open = store.proposals({ status: "open", blueprint: id }).rows;
         if (!open.length) return fail(404, "not-found", `No blueprint ${id}.`);
         return json({ blueprint: null, id, constraints: [], open: open.map((p) => this.#view(p)), history: [] });
       }
@@ -288,7 +295,7 @@ export class Blueprints extends DurableObject<Env> {
         ...(v !== null && version > 1 && { previous: store.versionText(id, version - 1) }),
         ...(!blueprint.text && { removed: true }),
         constraints: store.constraints(id),
-        open: store.proposals({ status: "open", blueprint: id }).proposals.map((p) => this.#view(p)),
+        open: store.proposals({ status: "open", blueprint: id }).rows.map((p) => this.#view(p)),
         history: store.history(id),
         reviews: this.#reviews.countFor(id),
         ...(blueprint.garden && { garden: blueprint.garden }),

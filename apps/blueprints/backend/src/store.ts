@@ -57,8 +57,16 @@ const READS_DAYS = 7;
 const DAY = 86_400_000;
 /** How many proposals a list answers at most, the newest. */
 export const MOST_PROPOSALS = 100;
+/** How many of the changes that wait for the owner a list answers at most, the oldest. */
+const MOST_WAITING = 200;
 
 const json = (v: unknown) => JSON.stringify(v);
+
+/** At most `most` rows of a query (without its LIMIT), read by `of`, and whether there are more. */
+export function upTo<T>(sql: Sql, most: number, of: (row: Record<string, unknown>) => T, query: string, ...args: unknown[]): { rows: T[]; more: boolean } {
+  const rows = sql(`${query} LIMIT ?`, ...args, most + 1);
+  return { rows: rows.slice(0, most).map(of), more: rows.length > most };
+}
 
 /** What waits for the owner: a proposal to decide, or an edit he hasn't looked at. */
 const WAITING = `(status = 'pending' OR (edit = 1 AND status = 'applied'))`;
@@ -151,7 +159,7 @@ export class Store {
   }
 
   /** The newest MOST_PROPOSALS (by when it last moved), and whether there are more; open ones (pending, returned) unless a status is named. */
-  proposals({ status, blueprint }: { status?: Status | "open" | "all"; blueprint?: string } = {}): { proposals: Proposal[]; more: boolean } {
+  proposals({ status, blueprint }: { status?: Status | "open" | "all"; blueprint?: string } = {}): { rows: Proposal[]; more: boolean } {
     const where: string[] = [];
     const args: unknown[] = [];
     const s = status ?? "open";
@@ -164,13 +172,12 @@ export class Store {
       where.push("blueprint = ?");
       args.push(blueprint);
     }
-    const rows = this.#sql(`SELECT * FROM proposals ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY updated DESC, id DESC LIMIT ?`, ...args, MOST_PROPOSALS + 1);
-    return { proposals: rows.slice(0, MOST_PROPOSALS).map(proposalOf), more: rows.length > MOST_PROPOSALS };
+    return upTo(this.#sql, MOST_PROPOSALS, proposalOf, `SELECT * FROM proposals ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY updated DESC, id DESC`, ...args);
   }
 
-  /** What waits for Simon, oldest first, as he goes through it: proposals to decide, and edits he hasn't looked at. */
-  waiting(limit = 200): Proposal[] {
-    return this.#sql(`SELECT * FROM proposals WHERE ${WAITING} ORDER BY updated, id LIMIT ?`, Math.max(1, Math.min(500, limit))).map(proposalOf);
+  /** The oldest MOST_WAITING of what waits for Simon, as he goes through it (proposals to decide, and edits he hasn't looked at), and whether there are more. */
+  waiting(): { rows: Proposal[]; more: boolean } {
+    return upTo(this.#sql, MOST_WAITING, proposalOf, `SELECT * FROM proposals WHERE ${WAITING} ORDER BY updated, id`);
   }
 
   notes(proposal: number): Note[] {

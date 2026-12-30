@@ -19,7 +19,7 @@
 // Agents file reviews (owner or editor, never the owner in person); only the owner in person answers and adds
 // misses. A review is kept as filed; the owner's answers and misses are its own rows.
 import type { Sql } from "./schema";
-import type { Store } from "./store";
+import { upTo, type Store } from "./store";
 import { Refusal } from "./validate";
 import { answerOf, initReviewsSchema, missOf, reviewOf, type Answer, type Body, type Miss, type Review, type ReviewSummary, type Trust } from "./reviews-schema";
 import { computeTrust } from "./reviews-trust";
@@ -57,14 +57,11 @@ export class Reviews {
 
   /** The newest MOST_REVIEWS, with the owner's counts, and whether there are more; one philosophy's, if named. */
   list(blueprint?: string): { reviews: ReviewSummary[]; more: boolean } {
-    const limit = MOST_REVIEWS + 1;
-    const rows = blueprint ? this.#sql(`SELECT * FROM reviews WHERE blueprint = ? ORDER BY id DESC LIMIT ?`, blueprint, limit) : this.#sql(`SELECT * FROM reviews ORDER BY id DESC LIMIT ?`, limit);
-    const more = rows.length > MOST_REVIEWS;
-    const reviews = rows.slice(0, MOST_REVIEWS).map(reviewOf);
+    const { rows: reviews, more } = upTo(this.#sql, MOST_REVIEWS, reviewOf, `SELECT * FROM reviews ${blueprint ? "WHERE blueprint = ? " : ""}ORDER BY id DESC`, ...(blueprint ? [blueprint] : []));
     if (!reviews.length) return { reviews: [], more };
     // The same reviews by a subquery, not one bound id each: Durable Objects' SQLite takes at most 100 bound values.
     const these = blueprint ? `SELECT id FROM reviews WHERE blueprint = ? ORDER BY id DESC LIMIT ?` : `SELECT id FROM reviews ORDER BY id DESC LIMIT ?`;
-    const bound = blueprint ? [blueprint, limit] : [limit];
+    const bound = blueprint ? [blueprint, MOST_REVIEWS] : [MOST_REVIEWS];
     const answers = new Map<number, Answer[]>();
     for (const a of this.#sql(`SELECT review, hunch, agree FROM review_answers WHERE review IN (${these})`, ...bound)) {
       const list = answers.get(Number(a.review)) ?? [];

@@ -40,7 +40,7 @@ function tagOf(p: Summary): string | undefined {
 // The list.
 
 function ListScreen({ s }: { s: Extract<Shown, { name: "list" }> }) {
-  const { blueprints, waiting, back, removed, reviews, more } = s;
+  const { blueprints, waiting, waitingMore, back, backMore, removed, reviews, more } = s;
   const unjudged = reviews.filter((r) => r.waiting);
   const titles = new Map(blueprints.map((b) => [b.id, b.title]));
   const change = (p: Summary, meta: string) => {
@@ -92,7 +92,12 @@ function ListScreen({ s }: { s: Extract<Shown, { name: "list" }> }) {
     );
   return (
     <Screen header={<Header title={<AppName />} />}>
-      {waiting.length > 0 && <Section title="Waiting for you">{waiting.map((p) => change(p, `${p.edit ? ` · version ${p.version}` : ""}${p.revision > 1 ? " · revised" : ""}`))}</Section>}
+      {waiting.length > 0 && (
+        <Section title="Waiting for you">
+          {waiting.map((p) => change(p, `${p.edit ? ` · version ${p.version}` : ""}${p.revision > 1 ? " · revised" : ""}`))}
+          {waitingMore && <Quiet className="my-2">{`Only the oldest ${waiting.length} are here.`}</Quiet>}
+        </Section>
+      )}
       {group("Philosophy", blueprints.filter((b) => b.kind === "philosophy"))}
       {group("Specs", blueprints.filter((b) => b.kind === "spec"))}
       {!blueprints.length && !removed.length && <Quiet>No blueprints yet. Agents write specs and propose philosophies here.</Quiet>}
@@ -107,6 +112,7 @@ function ListScreen({ s }: { s: Extract<Shown, { name: "list" }> }) {
       {back.length > 0 && (
         <Section title="Sent back with your comment" quiet>
           {back.map((p) => change(p, ` · waits for ${p.by}`))}
+          {backMore && <Quiet className="my-2">{`Only the newest ${back.length} are here.`}</Quiet>}
         </Section>
       )}
       {removed.length > 0 && (
