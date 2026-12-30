@@ -104,6 +104,8 @@ export function warmSandboxOrigin(keepOrigin: string): void {
   root.append(iframe);
 }
 
+/** How long a document that loaded has to answer as one with Alto's script in it, which answers at once, before it counts as one without (onPageLeft). */
+const NO_SCRIPT_MS = 1000;
 /** How often in a row a frame may answer that its origin holds no app, before it is an error (createSandboxFrame). */
 const MAX_EMPTY = 4;
 /** The error then, in words for any page that frames an app (@alto-os/shell too): the browser's doing only where the files were gone. */
@@ -150,6 +152,13 @@ export interface SandboxFrameOptions {
   onStuck: (error: BootErrorData & { code: StuckCode }, reason: EmptyReason | "unknown") => void;
   /** Fired on every iframe load event (before onAppLoad). */
   onDocumentLoad?: () => void;
+  /**
+   * The page the frame had is gone, and what it had open with this one can end: the next page said so before anything of
+   * the app's ran there (alto:hello with preflight), or a document loaded that has no script of Alto's in it (the app's
+   * own PDF, picture or text file, a page the frame refused): asked at its load, it doesn't answer in NO_SCRIPT_MS. Not
+   * on every load: a page's own calls can start before its load event, and its hello may come after it.
+   */
+  onPageLeft?: () => void;
   /** Fired when the app's own document finishes loading (direct open or after alto:loaded). */
   onAppLoad?: () => void;
   /** Why the app may not open a page now (alto:open-external), asked as its message comes; undefined when it may. */
@@ -202,6 +211,10 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
   let expectAppLoad = false;
   let disposed = false;
   let empties = 0;
+  /** The document that loaded last was asked whether Alto's script is in it (alto:use, which that answers at once): the ask's id, and its wait, which runs out as onPageLeft. */
+  let asked = "";
+  let asks = 0;
+  let noScript: ReturnType<typeof setTimeout> | undefined;
   /** The boot URL the caller opened last, whether its stale refusal reopened it already, and each open's turn. */
   let bootUrl: string | undefined;
   let staleRetried = false;
@@ -243,8 +256,22 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
     parent?.insertBefore(iframe, next);
   };
 
+  /** The caller points the frame elsewhere: what the page before said or didn't is over, and the caller ends what it held. */
+  const pointed = () => {
+    clearTimeout(noScript);
+    asked = "";
+  };
+
   const onLoad = () => {
     if (disposed) return;
+    // A document without Alto's script may have taken the page's place: nothing said so, and nothing will. Not told by
+    // its hello, which comes by another way than its load, before or after it. The boot page is no page of the app's.
+    pointed();
+    if (doc === "app" && options.onPageLeft) {
+      asked = `left-${++asks}`;
+      post({ type: "alto:use", id: asked });
+      noScript = setTimeout(() => ((asked = ""), !disposed && options.onPageLeft?.()), NO_SCRIPT_MS);
+    }
     options.onDocumentLoad?.();
     if (doc === "navigating") {
       doc = "boot";
@@ -324,6 +351,9 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
       }
     }
 
+    // Alto's script is in the document that loaded: a page of the app's, which said so itself.
+    if (type === "alto:use:reply" && asked && data.id === asked) return pointed();
+
     if (type === "alto:empty") {
       if (doc !== "app") return;
       expectAppLoad = false;
@@ -348,6 +378,8 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
 
     // The app runs.
     empties = 0;
+    // Alto's script says it first on each page of the app's, one the app itself loads again too.
+    if (type === "alto:hello" && data.preflight === true) options.onPageLeft?.();
     options.onMessage?.(type, data, event, post);
   };
 
@@ -373,6 +405,7 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
     openDirect(url, opts) {
       if (disposed) return;
       opens++;
+      pointed();
       bootUrl = undefined;
       doc = "app";
       readyWaits = false;
@@ -385,6 +418,7 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
     openBoot(url, opts) {
       if (disposed) return;
       opens++;
+      pointed();
       bootUrl = url;
       staleRetried = false;
       readyBoot = 0;
@@ -399,6 +433,7 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
     clear(src) {
       if (disposed) return;
       opens++;
+      pointed();
       bootUrl = undefined;
       doc = "app";
       readyWaits = false;
@@ -409,6 +444,7 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
     dispose() {
       if (disposed) return;
       disposed = true;
+      clearTimeout(noScript);
       unwatchScheme();
       offPinch();
       window.removeEventListener("message", onMessage);

@@ -34,6 +34,9 @@ Everything that changed:
   microphone go and stops its AI calls. Before, `alto.voice.transcribe` went on listening until the app restarted or its
   tab was closed, as no page was left to call its `stop()`, and a model's answer ran to its end. This holds for every
   app, whatever version it is built with.
+- The same when the page gives way to a document that is no page of the app's: its own PDF, picture or text file, or an
+  address the frame doesn't load. A page that starts listening or a call before its `load` event keeps it. This holds
+  for every app, whatever version it is built with.
 - `withAlto` and `alto({ server })`: in Firefox, an answer that a route streams for longer than 30 seconds arrives
   whole. If the page made no other request meanwhile, Firefox stopped Alto's service worker, and the reader got a normal
   end in the middle of the answer, with no error: a model's answer broke off mid-sentence. Calls to the AI gateway's

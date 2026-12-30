@@ -139,8 +139,9 @@ export interface LoadOptions {
   /** The app's page moved (its alto:location). */
   onLocation?: (path: string) => void;
   /**
-   * The app's page went: the loader pointed the frame elsewhere (booted it again, cleared it). What this page held for
-   * it (its ports) can end.
+   * The app's page went: the loader pointed the frame elsewhere (booted it again, cleared it), or the page gave way
+   * by itself, to its next page or to a document that is no page of the app's. What this page held for it (its ports)
+   * can end.
    */
   onUnload?: () => void;
   /**
@@ -717,6 +718,7 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
       }
     },
     onNeedBundle: () => sendBundle(),
+    onPageLeft: unload,
     onBootLoaded: (data) => {
       landAt = undefined;
       recheckKeys = false;

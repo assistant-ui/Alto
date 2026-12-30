@@ -123,7 +123,7 @@ export function frameBoot(
     saveApp: typeof updateApp;
     onApp(next: InstalledApp): void;
   },
-  page: Pick<SandboxFrameOptions, "colorScheme" | "flags" | "onDocumentLoad" | "onAppLoad" | "refuseOpen" | "openExternal" | "onMessage">,
+  page: Pick<SandboxFrameOptions, "colorScheme" | "flags" | "onDocumentLoad" | "onAppLoad" | "onPageLeft" | "refuseOpen" | "openExternal" | "onMessage">,
 ) {
   const { startPath, persist, picture, liveFile, early, signal, visibility, clearBadge, resetPorts, saveApp, onApp, onIdentity, onError: shown } = options;
   const replaceApp = (next: InstalledApp) => {

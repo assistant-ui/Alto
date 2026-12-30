@@ -10,6 +10,9 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 - When the app's page goes away by itself (a link to the app's next page, `location.href`, `location.reload()`), its AI
   calls end: the `signal` your `services.ai` gets aborts, as when the app restarts or you destroy the embed. Such a call
   ran to its end, at your site's cost, with nobody left to read the answer.
+- They end too when the page gives way to a document that is no page of the app's: its own PDF, picture or text file,
+  or an address the frame doesn't load. And for an app shown inside another app: the call went up to the page above,
+  where nothing ended it when the inner page went or you destroyed the embed.
 
 ## 0.0.14
 

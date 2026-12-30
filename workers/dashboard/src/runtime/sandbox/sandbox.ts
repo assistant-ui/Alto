@@ -622,8 +622,6 @@ export function launch(
     presses.hear(event);
     post = visibility.track(data.id, post);
     if (type === "alto:pressed") maySwap = true;
-    // Alto's agent on each page says it before anything of the app's runs.
-    if (type === "alto:hello" && data.preflight === true) (capabilities.newPage(), offers?.newPage());
     if (sdkRequest(type)) return answerSdk(event, post);
     switch (type) {
       case "alto:content":
@@ -916,6 +914,8 @@ export function launch(
       visibility.documentLoaded();
     },
     onAppLoad: visibility.loaded,
+    // The page before is gone, whether the next is the app's or not (onPageLeft).
+    onPageLeft: () => (capabilities.newPage(), offers?.newPage()),
     ...(picture && { flags: PICTURE_FLAGS }),
     refuseOpen: () => {
       if (picture) return NOT_IN_PICTURE;

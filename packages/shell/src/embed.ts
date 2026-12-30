@@ -213,6 +213,24 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
     for (const close of cleanups.splice(0)) close();
   };
   const abort = new AbortController();
+  /**
+   * Opens the AI call the app's page sent on `port`, and answers how to stop it. Nested, the call goes up as this page's
+   * own, so Alto (or the site on top) asks and meters it: to this page's parent, whichever origin it is, which holds this
+   * page's frame for as long as the page lives. Over a port of this page's, relayed: a port tells nobody that its other
+   * end is gone, so the stop says it above.
+   */
+  const openAi = (port: MessagePort, app: EmbeddedApp): (() => void) => {
+    if (!nested) return serveAiPort(port, live.services?.ai, () => allowed(app, "ai"), budgetOf(app));
+    const { port1: up, port2: theirs } = new MessageChannel();
+    port.onmessage = (e) => up.postMessage(e.data);
+    up.onmessage = (e) => port.postMessage(e.data);
+    window.parent.postMessage({ type: "alto:ai" }, "*", [theirs]);
+    return () => {
+      up.postMessage({ op: "abort" });
+      up.close();
+      port.close();
+    };
+  };
   /** The frame's allow as the site set it: this app's features go on top, and come off on destroy(), so an app shown next in it starts from the site's. */
   const ownAllow = iframe.allow;
   // Nested: this page is an app's own, in a sandbox, so the page above is its shell (Alto, or a site that embeds it).
@@ -334,8 +352,6 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
       const declaresClipboard = !!declared?.includes("clipboard-read");
       switch (type) {
         case "alto:hello": {
-          // The sandbox's script says it first on each page of the app's, one the app itself loads again too.
-          if (data.preflight === true) left();
           // A site's frame: no file, no shell chrome (markSpace 0), and the app can tell where it runs (alto.onSite).
           const reply = { type: "alto:hello:reply", id, did: current.id, ...(current.name !== "This app" && { name: current.name }), ...(current.release ?? { version: "0" }), site: true };
           // An app on this page's own app (nested) has no broker here: its token is its shell's to give, above.
@@ -355,11 +371,7 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
           return;
         case "alto:ai": {
           const port = event.ports[0];
-          if (!port) return;
-          // Nested: the call goes up as this page's own, so Alto (or the site on top) asks and meters it.
-          // To this page's parent, whichever origin it is: it holds this page's frame for as long as the page lives.
-          if (nested) window.parent.postMessage({ type: "alto:ai" }, "*", [port]);
-          else cleanups.push(serveAiPort(port, live.services?.ai, () => allowed(current, "ai"), budgetOf(current)));
+          if (port) cleanups.push(openAi(port, current));
           return;
         }
         case "alto:permission": {
