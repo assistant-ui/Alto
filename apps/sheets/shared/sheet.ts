@@ -341,7 +341,7 @@ export function textOf(v: Exclude<Value, SheetError>): string {
   return v === null ? "" : typeof v === "number" ? general(v) : typeof v === "boolean" ? (v ? "TRUE" : "FALSE") : v;
 }
 
-/** What a cell shows: its value in its format; a cell that isn't a formula shows its number as it was typed. */
+/** The full text before fitting it to the column. An unformatted number keeps its spelling as typed. */
 export function display(cell: Cell | undefined, value: Value): string {
   if (value instanceof SheetError) return value.code;
   if (typeof value === "number") {

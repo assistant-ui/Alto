@@ -200,11 +200,51 @@ function optimistic(draft: State, command: Statewire.Command<Commands>) {
   applyChanges(draft.cells, plan.changes);
 }
 
+// Measured once in the page: a canvas knows no tabular digits, and to measure each cell would slow scrolling.
+function numberWidths(weight: number) {
+  const sample = document.createElement("span");
+  sample.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font-size:13px;font-variant-numeric:tabular-nums;font-weight:${weight}`;
+  const chars = [..."0123456789.,$%+-eE…"].map((char) => {
+    const span = document.createElement("span");
+    span.textContent = char;
+    sample.append(span);
+    return span;
+  });
+  document.body.append(sample);
+  const widths = Object.fromEntries(chars.map((span) => [span.textContent, span.getBoundingClientRect().width]));
+  sample.remove();
+  return widths;
+}
+
+/** A number as it fits its column, never cut so that it reads as another: ### when it can't. */
+function fitNumber(text: string, width: number, widths: Record<string, number>) {
+  const room = width - 11; // 4px left, 6px right and the right border.
+  const fits = (part: string) => [...part].reduce((sum, char) => sum + (widths[char] ?? 13), 0) <= room;
+  if (fits(text)) return text;
+  const [, power, percent] = /^(-?\d(?:\.\d+)?e[+-]?\d+)(%?)$/i.exec(text) ?? [];
+  if (power) {
+    for (let digits = 14; digits >= 0; digits--) {
+      const shorter = Number(power).toExponential(digits) + percent;
+      if (fits(shorter)) return shorter;
+    }
+    return "###";
+  }
+  // The styles cut decimals, with an ellipsis. Whole digits and a % at the end can't go.
+  const dot = text.indexOf(".");
+  return dot > 0 && !text.endsWith("%") && fits(`${text.slice(0, dot + 1)}…`) ? text : "###";
+}
+
 /**
  * The rows in view: each cell's text as it shows, a number to the right, an error in red with why in the footer; the row
  * numbers of the selected rows (`on`, first and last) lit.
  */
-const Rows = memo(function Rows({ first, last, cells, values, on }: { first: number; last: number; cells: Cells; values: Values; on: [number, number] }) {
+const Rows = memo(function Rows({ first, last, cells, values, lefts, on }: { first: number; last: number; cells: Cells; values: Values; lefts: number[]; on: [number, number] }) {
+  const [widths, setWidths] = useState<Record<string, number>[]>();
+  useLayoutEffect(() => {
+    const measure = () => setWidths([numberWidths(400), numberWidths(500)]);
+    measure();
+    if (document.fonts.status === "loading") void document.fonts.ready.then(measure);
+  }, []);
   const rows = [];
   for (let r = first; r <= last; r++) {
     const tds = [];
@@ -217,13 +257,14 @@ const Rows = memo(function Rows({ first, last, cells, values, on }: { first: num
       }
       const v = values(key);
       const error = v instanceof SheetError;
+      const text = display(cell, v);
       tds.push(
         <td
           key={c}
           className={cx(typeof v === "number" && "num", (typeof v === "boolean" || error) && "mid", cell.bold && "bold", error && "err")}
           aria-description={error ? v.message : undefined}
         >
-          {display(cell, v)}
+          {typeof v === "number" && widths ? fitNumber(text, lefts[c + 1]! - lefts[c]!, widths[cell.bold ? 1 : 0]) : text}
         </td>,
       );
     }
@@ -686,7 +727,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     return typeof v === "string" ? asText(text) : text;
   }
 
-  /** The selection, as it shows without numbers being tried, onto the clipboard; a cut empties it. */
+  /** Copy the full formatted values, without numbers being tried. A cut empties the selection. */
   function copyOut(e: ClipboardEvent, cut: boolean) {
     if (waits()) {
       // The selection shown is from before the rows moved: neither the clipboard nor the cells are touched.
@@ -1341,7 +1382,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
                 ))}
               </tr>
             </thead>
-            <Rows first={first} last={last} cells={trial.cells} values={trial.values} on={rowsOn} />
+            <Rows first={first} last={last} cells={trial.cells} values={trial.values} lefts={lefts} on={rowsOn} />
           </table>
           {(sel.r1 !== sel.r2 || sel.c1 !== sel.c2) && <div className="sheet-sel" style={rectOf(sel)} />}
           <div className="sheet-active" style={rectOf({ r1: active.r, c1: active.c, r2: active.r, c2: active.c })} />
