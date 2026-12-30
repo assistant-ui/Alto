@@ -109,7 +109,7 @@ function RunForm({ client, from }: { client: Client; from?: Run }) {
   // Start from: Run again starts from the same base, a repository at the very commit the run fetched. It keeps the base
   // itself while the box's words stay the same, so a ref or folder the box can't write (outside GitHub) carries over.
   // An empty setup, which an agent can ask for, stays: the base's bakeoff.json isn't run then.
-  const sameBase: RunBase | undefined = from?.base && ("run" in from.base ? { run: from.base.run, ...(from.base.setup?.length === 0 && { setup: [] }) } : { url: from.base.url, ...((from.base.commit ?? from.base.ref) && { ref: from.base.commit ?? from.base.ref }), ...(from.base.path && { path: from.base.path }) });
+  const sameBase: RunBase | undefined = from?.base && { ...("run" in from.base ? { run: from.base.run } : { url: from.base.url, ...((from.base.commit ?? from.base.ref) && { ref: from.base.commit ?? from.base.ref }), ...(from.base.path && { path: from.base.path }) }), ...(from.base.setup?.length === 0 && { setup: [] }) };
   const fromBase = sameBase ? baseText(sameBase) : "";
   const [baseWords, setBaseWords] = useState(left?.base ?? fromBase);
   // The base's setup: one shell command line, run before the agent starts; empty, the base's own (its bakeoff.json).
