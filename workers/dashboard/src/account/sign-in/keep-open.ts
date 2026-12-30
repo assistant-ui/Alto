@@ -115,10 +115,20 @@ async function owes(): Promise<boolean> {
   );
   return textHeld() || pages.some((page) => owing.has(page));
 }
+/** How long until they are asked again: each asking may have an app save. */
+const ASK_AGAIN_MS = 5_000;
+let asking = false;
 async function untilSaved(): Promise<void> {
-  while (kept && accountNow().status === "signed-in") {
-    if (!(await owes())) return (kept = void kept?.());
-    await new Promise((again) => setTimeout(again, 1_000));
+  // Once, however often the sign-in is read meanwhile.
+  if (asking) return;
+  asking = true;
+  try {
+    while (kept && accountNow().status === "signed-in") {
+      if (!(await owes())) return (kept = void kept?.());
+      await new Promise((again) => setTimeout(again, ASK_AGAIN_MS));
+    }
+  } finally {
+    asking = false;
   }
 }
 
