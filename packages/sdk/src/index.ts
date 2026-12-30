@@ -288,6 +288,15 @@ const agents = {
     return (await ask("alto:agents-start", { ...pageFile(), ...(opts.name !== undefined ? { name: opts.name } : {}), ...(opts.brief !== undefined ? { brief: opts.brief } : {}), ...(opts.provider !== undefined ? { provider: opts.provider } : {}), ...(opts.model !== undefined ? { model: opts.model } : {}), ...(opts.effort !== undefined ? { effort: opts.effort } : {}) }, PERSON_MS)).session;
   },
   /**
+   * Experimental: it may change or go without notice. Whether start() has anything to offer this person: they have a
+   * host that runs agents (online or not), or may connect one. For everybody else its sheet has nothing to pick, so an
+   * app can leave its button out. The app's first call of alto.agents asks the person to allow it, this one too: call it
+   * where they are about to use agents, not as the page loads.
+   */
+  async canStart(): Promise<boolean> {
+    return (await ask("alto:agents-can-start", pageFile(), PERSON_MS)).can;
+  },
+  /**
    * Opens this file in one of the person's live sessions (as editor at most), and its agent hears this file's MCP
    * events as well as what it heard. A session that has this file open already (list()) joins at once. Any other only
    * through Alto's picker, where the person picks one of their live sessions (`id` picked first); the app never sees

@@ -26,6 +26,8 @@ What changes:
 
 Everything that changed:
 
+- `alto.agents.canStart()`, experimental: whether the person has a host that runs agents, or may connect one. An app can
+  leave out its button for `alto.agents.start` where Alto's sheet would have nothing to pick.
 - `withAlto`: a route handler can use `NextRequest` and `NextResponse` from `next/server` as in Next:
   `request.nextUrl.clone()`, all of `request.cookies`, and `cookies` on an answer, also on one from
   `NextResponse.json()` or `NextResponse.redirect()`. Before, `clone()` and an answer's `cookies.set()` ended in a 500,

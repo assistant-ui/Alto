@@ -32,6 +32,7 @@ export interface ShellRequests {
   "alto:dbat-build": { sender: "sdk" };
   "alto:dbat-connect": { sender: "sdk" };
   "alto:agents-start": { sender: "sdk" };
+  "alto:agents-can-start": { sender: "sdk" };
   "alto:agents-list": { sender: "sdk" };
   "alto:agents-end": { sender: "sdk" };
   "alto:agents-attach": { sender: "sdk" };

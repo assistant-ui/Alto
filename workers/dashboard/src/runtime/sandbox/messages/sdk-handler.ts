@@ -293,6 +293,7 @@ export async function cloudRequest(
       showFor(current, msg, liveFile?.id);
       return {};
     case "alto:agents-start":
+    case "alto:agents-can-start":
     case "alto:agents-list":
     case "alto:agents-end":
     case "alto:agents-attach":
