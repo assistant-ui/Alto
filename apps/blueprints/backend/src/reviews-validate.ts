@@ -8,7 +8,8 @@ export const MAX_MISSES = 20;
 export const MAX_ANSWER_NOTE = 300;
 export const MAX_BODY = 100_000;
 
-const PATH = /^[\w.@+\-/[\]()]{1,300}$/;
+/** A file's path, in any script: no space at its ends, and no character that draws nothing (\p{L} and \p{M} have some). */
+const PATH = /^(?! )(?!.*\p{Default_Ignorable_Code_Point})[\p{L}\p{N}\p{M}_.@+\-/[\]() $&]+(?<! )$/u;
 const SHA = /^[0-9a-f]{7,40}$/;
 const RANGE = /^[0-9a-f]{7,40}(?:\.\.[0-9a-f]{7,40})?$/;
 const HUNCH_ID = /^h\d{1,3}$/;
@@ -114,7 +115,7 @@ function evidenceOf(v: unknown, at: string): Evidence {
   const out: Evidence = { text: reviewText(e.text, `${at}.text`, 300, { line: true })! };
   if (e.path !== undefined) {
     const path = typeof e.path === "string" ? e.path.replace(/^\.?\//, "") : "";
-    if (!PATH.test(path) || path.split("/").includes("..")) badReview("bad-review", `${at}.path is a file from the repo's root.`);
+    if (path.length > 300 || !PATH.test(path) || path.split("/").includes("..")) badReview("bad-review", `${at}.path is a file from the repo's root.`);
     out.path = path;
   }
   if (e.line !== undefined) {
