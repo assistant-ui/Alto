@@ -32,6 +32,7 @@ import { WorkspaceClient, actorOfUrl, findWorkspace, workspaceText, type Project
 import { compareWorkspaces, exportWorkspace, importWorkspace, markMoved, moveClient } from "./workspace-move.ts";
 import { datesText, startOf as dayStart, withNamedDates, type Moved } from "./dates.ts";
 import { STAYS_IN_SESSION, citeQuote, docHeader, replacedLines, sessionName, sessionText, sessionsText, severalOpen, withSection, type GoneLine, type OpenSession, type Session, type SessionDoc, type SessionMessage, type SessionView } from "./session.ts";
+import { VIEW_HELP, viewRefusal } from "./view.ts";
 import { filePlaces, findAttachment } from "./attachment.ts";
 import { NO_WORKSPACE } from "./places.ts";
 import { readSecret, redact, redactPlaces, redactedText } from "./redact.ts";
@@ -236,8 +237,10 @@ Write (and the board's own commands below: file, claim, start and finish a task;
   board reply <KEY|message id> [<text>] [--attach <path>[,<path>…]]
                                        Post in a task's conversation (as this agent, inside a session); a message id
                                        replies to that message. --attach: files on it (a screenshot, a PDF), each
-                                       uploaded first; the text may be left out when there are files. The Inbox is no
-                                       conversation: place a message there first (board place), then reply on its task.
+                                       uploaded first. With files you may leave out the text, except for views.
+                                       ${VIEW_HELP}
+                                       The Inbox is no conversation: place a message there first (board place), then
+                                       reply on its task.
   board redact <message id> --text-file <path>|- [--board <PREFIX> | --board INBOX]
                                        A secret pasted into a message by mistake (a token, a sign-in code), taken out
                                        of every copy the board keeps (the workspace's, for a session's message): it
@@ -2578,6 +2581,8 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       if (args.flags.attach === true) throw new Usage("Name the files: --attach <path>[,<path>…]");
       const paths = (flag(args, "attach") ?? "").split(",").map((p) => p.trim()).filter(Boolean);
       const text = paths.length ? args._.slice(1).join(" ") : need(args._.slice(1).join(" "), "the reply's text");
+      const refusal = viewRefusal(text, paths);
+      if (refusal) throw new Usage(refusal);
       // Every file is checked before anything is sent: a missing or too large one stops the reply, not half of it.
       const sizes = paths.map((path) => {
         try {
