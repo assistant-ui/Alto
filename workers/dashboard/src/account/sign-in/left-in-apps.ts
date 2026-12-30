@@ -7,7 +7,8 @@ import { WORK_MS, workIn, workOf, type Work } from "../../apps/updates/saved-wor
 import { liveFileTitle } from "../../files/livefile/names";
 import { personNow } from "../session";
 import { signOut, THIS_WINDOW, UNSAVED_ASK, WINDOW_LOCK } from "./sign-out";
-import { unsentOf, unsentOfLeaverGone } from "../../files/drafts/local-drafts";
+import { unsentOf, unsentOfFilesGone } from "../../files/drafts/local-drafts";
+import { inCloud, type LiveFile } from "../../files/livefile/records";
 import { askSure } from "../../files/trash/delete-question";
 import { eraseEnded, eraseOwn, openFrames } from "../../runtime/sandbox/erase";
 import { sayWhile } from "../../shell/panels/say";
@@ -16,25 +17,40 @@ import { textHeld } from "../../shell/tabs/work";
 import { noteSigningOut, notedHere } from "./signing-out";
 
 /**
- * Erases what the apps that ran here (`only`: these of them) keep for a person alone, up to `before`. The ids of those that
- * couldn't be reached. `user`: who signed out, where it is still theirs to lose: what the pages of their files kept here that
- * the files don't have goes too, in every app (files/drafts/local-drafts.ts unsentOfLeaverGone). `ended`: their sign-in ended
- * and nobody signed out (ended.ts): only the copies of what files have go at once, the rest once it is a day old, and only an
- * erase page that knows of that is asked.
+ * Clears what people left on this device alone, in all three places of it: their words to agents, what the pages of their files
+ * keep that the files don't have, and what apps keep for a person. This is the one way to clear it, so that nobody who does
+ * forgets a place. `spared`: the people whose words and files stay; an app's own storage names no people (the erase page), and
+ * goes by time alone.
+ *   "signed-out"  somebody pressed Sign out, at `before`: all of it, at once.
+ *   "ended"       a sign-in ended by itself, at `before` (ended.ts): only the copies of what files have, and what was sent
+ *                 to agents and answered.
+ *   "day"         a day after that: the rest, once it is a day old.
+ *   "signed-in"   somebody signed in: words, and drafts others took. An app clears its own of others as it opens for them
+ *                 (alto-ui/own-kept), and a file that isn't made yet is nobody else's to see (records.ts whose).
+ * `again`: the apps that couldn't be reached the last time; the words went then. `missed`: those that couldn't be now.
  */
-export async function forgetInApps(before: number, only?: readonly string[], user?: string, ended = false): Promise<string[]> {
-  const apps = (await listApps()).filter((app) => app.sandbox && (!only || only.includes(app.id)));
-  /** Their note of having kept something, where no page said so again after `before`. */
-  const gone = (note: NonNullable<InstalledApp["keepsUnsent"]>[number]) => typeof note !== "string" && note.user === user && note.at <= before;
-  const missed: string[] = user ? await unsentOfLeaverGone(user, before, ended).catch(() => apps.map((app) => app.id)) : [];
+export function forgetUnsent(when: "signed-out" | "ended" | "day" | "signed-in", spared: readonly string[], before = Date.now(), again?: readonly string[]): { words: Promise<void>; missed: Promise<string[]> } {
+  const words = again ? Promise.resolve() : import("../../agents/sessions/agent-commands").then((m) => m.forgetWords(spared, when === "ended")).catch(() => {});
+  return { words, missed: forgetInFiles(when, spared, before, again) };
+}
+
+async function forgetInFiles(when: Parameters<typeof forgetUnsent>[0], spared: readonly string[], before: number, only?: readonly string[]): Promise<string[]> {
+  const here = personNow();
+  // A made file on a host of somebody's own is shown to everybody on this device: nothing of others stays with it.
+  const stays = (g: LiveFile) => spared.includes(g.of ?? "") && (g.of === here || !!g.unmade || inCloud(g));
+  const goes = (g: LiveFile) => !stays(g) && g.createdAt <= before && !(when === "signed-in" && g.unmade);
+  const apps = when === "signed-in" ? [] : (await listApps()).filter((app) => app.sandbox && (!only || only.includes(app.id)));
+  const missed = when === "ended" ? [] : await unsentOfFilesGone(goes, when === "day").catch(() => apps.map((app) => app.id));
+  /** An app's note of having kept something for one of them, where no page said so again after `before`. */
+  const gone = (note: NonNullable<InstalledApp["keepsUnsent"]>[number]) => typeof note !== "string" && !spared.includes(note.user) && note.at <= before;
   // Three erase pages at a time (runtime/sandbox/erase.ts).
   await Promise.all(
     apps.map(async (app) => {
-      await (ended ? eraseEnded : eraseOwn)(app, before).then(
+      await (when === "signed-out" ? eraseOwn : eraseEnded)(app, before).then(
         // What its pages kept of their unsent commands went with it: the app keeps none for them any more.
         // Off the list as it is stored now: somebody else may have been noted on it while this page was waited for. And
         // only a note from before they signed out: one they made since, signed in again, is of what the erase left there.
-        () => (user ? updateApp(app.id, { keepsUnsent: (noted) => noted?.filter((note) => !gone(note)) }, { when: (stored) => !!stored.keepsUnsent?.some(gone) }) : undefined),
+        () => (when === "ended" ? undefined : updateApp(app.id, { keepsUnsent: (noted) => noted?.filter((note) => !gone(note)) }, { when: (stored) => !!stored.keepsUnsent?.some(gone) })),
         () => missed.push(app.id),
       );
     }),

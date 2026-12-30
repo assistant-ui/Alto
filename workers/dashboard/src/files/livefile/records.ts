@@ -44,8 +44,8 @@ export interface LiveFile {
   /** A draft made without an account (guest.ts): this browser's alone, until somebody signs in here or it is deleted. */
   guest?: true;
   /**
-   * It was one, or began in its page (`unmade`), and is `of`'s now: its pages may keep here what the file doesn't have yet. That
-   * goes as `of` signs out, who is told of it first (account/sign-in/left-in-apps.ts), and once somebody else signs in.
+   * It was one, or began in its page (`unmade`), and is `of`'s now: its pages may keep here what the file doesn't have yet. When
+   * that goes: account/sign-in/left-in-apps.ts forgetUnsent. As `of` signs out they are told of it first.
    */
   drafted?: true;
   /**

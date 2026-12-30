@@ -408,8 +408,7 @@ function start() {
     watchSignOut();
     finishSignOut();
     // Somebody is signed in: what others before them wrote here and didn't send goes, but for those who have a day for it.
-    onPerson((user) => void import("./agents/sessions/agent-commands").then((m) => m.forgetWords([user, ...whoseUnsentStays()])).catch(() => {}));
-    onPerson((user) => void import("./files/drafts/local-drafts").then((m) => m.draftsOfOthersGone(user, whoseUnsentStays())).catch(() => {}));
+    onPerson((user) => void import("./account/sign-in/left-in-apps").then((m) => m.forgetUnsent("signed-in", [user, ...whoseUnsentStays()])).catch(() => {}));
     // Signed in: each app's AI grant and limit made here reach the account, and a copy of its AI key goes from this device.
     void loadAccount().then((a) => {
       if (a.status === "signed-in") void syncAi();

@@ -3,7 +3,7 @@ import { listApps } from "../../apps/records/store";
 import { LIVE_FILES, done, req, store } from "../../platform/storage/db";
 import { say } from "../../shell/panels/say";
 import { driveChange } from "../listing/cloud-cache";
-import { type LiveFile, notifyLiveFilesChanged, allLiveFiles, inCloud } from "../livefile/records";
+import { type LiveFile, notifyLiveFilesChanged, allLiveFiles } from "../livefile/records";
 
 /** The LiveWorkers of the drafts made without an account that are open in this page: at its address, beside that, or in a frame that runs. */
 export async function openDrafts(): Promise<string[]> {
@@ -99,13 +99,14 @@ export async function unsentOf(user: string, ms: number, gone?: AbortSignal): Pr
 }
 
 /**
- * `user` signed out at `before`: what the pages of their files kept here goes. The ids of the apps where it couldn't be
- * reached: tried again. A file that never was made goes with what was kept of it: nobody else may make it. One that came
- * here after the sign-out is left alone: it is of a later sign-in of theirs. `old`: only where a page would read none of it
- * any more (the erase page's unsentOf: a day); a file with something newer stays, and its app is among those to try again.
+ * What the pages of the files that `goes` names kept here goes: of drafts people took, and of files that began in their page.
+ * The ids of the apps where it couldn't be reached: tried again. A file that never was made goes with what was kept of it:
+ * nobody else may make it. `old`: only where a page would read none of it any more (the erase page's unsentOf: a day); a
+ * file with something newer stays, and its app is among those to try again.
  */
-export async function unsentOfLeaverGone(user: string, before: number, old = false): Promise<string[]> {
-  let theirs = (await allLiveFiles()).filter((g) => keeping(user)(g) && g.createdAt <= before);
+export async function unsentOfFilesGone(goes: (g: LiveFile) => boolean, old = false): Promise<string[]> {
+  const keeps = (g: LiveFile) => (!!g.drafted || (!!g.unmade && !!g.of)) && goes(g);
+  let theirs = (await allLiveFiles()).filter(keeps);
   if (!theirs.length) return [];
   const [{ eraseUnsent, unsentKept }, apps] = await Promise.all([import("../../runtime/sandbox/erase"), listApps()]);
   const missed = new Set<string>();
@@ -133,28 +134,13 @@ export async function unsentOfLeaverGone(user: string, before: number, old = fal
   );
   const files = await store("readwrite", LIVE_FILES);
   for (const g of (await req(files.getAll())) as LiveFile[]) {
-    if (!gone.includes(g.id) || !keeping(user)(g)) continue;
+    if (!gone.includes(g.id) || !keeps(g)) continue;
     if (g.unmade) files.delete(g.id);
     else files.put({ ...g, drafted: undefined });
   }
   await done(files.transaction);
   notifyLiveFilesChanged();
   return [...missed];
-}
-
-/**
- * `user` signed in: what was kept here of drafts that others took to their own account goes, but for that of `but` in the
- * cloud. A file on a host of somebody's own is shown to everybody on this device, so nothing of others stays with it.
- */
-export async function draftsOfOthersGone(user: string, but: readonly string[]): Promise<void> {
-  const isOthers = (g: LiveFile) => !!g.drafted && g.of !== user && !(but.includes(g.of ?? "") && inCloud(g));
-  const files = await store("readonly", LIVE_FILES);
-  const theirs = ((await req(files.getAll())) as LiveFile[]).filter(isOthers);
-  if (!theirs.length) return;
-  await unsentGone(theirs);
-  const now = await store("readwrite", LIVE_FILES);
-  for (const g of (await req(now.getAll())) as LiveFile[]) if (isOthers(g)) now.put({ ...g, drafted: undefined });
-  await done(now.transaction);
 }
 
 /** These drafts leave this device: they were deleted, or another account has them. */

@@ -149,16 +149,13 @@ export async function forgetEnded(): Promise<void> {
 
 /** One pass for one of them. Not before it is read who is here now. */
 async function pass(key: string, it: Ended): Promise<void> {
-  const now = personNow();
-  if (now === undefined) return;
+  if (personNow() === undefined) return;
   const last = isDue(it);
   // The last pass begins anew, whatever the first one didn't reach.
   const { apps: only, tries: before } = last === !!it.day ? it : { apps: undefined, tries: 0 };
-  // What was written to agents, once in each pass: at first only what was sent and answered.
-  const words = only ? undefined : import("../../agents/sessions/agent-commands").then((m) => (last ? m.forgetWords(whoseUnsentStays()) : m.forgetWords(here(), true))).catch(() => {});
-  // What pages of their files kept of files still to be made, and the apps' notes of it: with the last pass, and theirs to keep where they are signed in again.
-  const user = last && now !== it.user ? it.user : undefined;
-  const [, apps] = await Promise.all([words, import("./left-in-apps").then((m) => m.forgetInApps(it.at, only, user, true))]);
+  const { forgetUnsent } = await import("./left-in-apps");
+  const { words, missed } = last ? forgetUnsent("day", whoseUnsentStays(), it.at, only) : forgetUnsent("ended", here(), it.at, only);
+  const [apps] = await Promise.all([missed, words]);
   // Their sign-in has ended again since: that is noted in its place.
   if (read<Ended>(key)?.at !== it.at) return;
   // The network went meanwhile: no try either.
