@@ -178,13 +178,16 @@ const sameHeading = (a: string, b: string) => a.trim().toLowerCase() === b.trim(
 const FENCE = /^ {0,3}((?:(?:[-*+]|\d{1,9}[.)]) {1,4})*)(`{3,}(?=[^`]*$)|~{3,})/;
 
 /**
- * Which lines a fenced code block has, its fences too: a # there is no heading. A fence left unclosed is refused through
- * `unclosed` (its index, the line): the block that lacks its end may be one further up, which took a later block's fence
- * for it and the headings between them for code, so none of the pairs can be trusted. Fences that all pair up are read
- * as Markdown reads them, also where whoever wrote them forgot one.
+ * Which lines a fenced code block has, its fences too: a # there is no heading. Where a block lacks its end, it takes a
+ * later one's, and the headings between them read as code. So this refuses through `refuse` (why, naming the lines, the
+ * first of them numbered `first`) when a fence is left unclosed, or when a block holds a fence as long as its own that can
+ * only open one, by the language after it or the list item before it (a longer fence around it says it is meant). One
+ * end forgotten shows as one of the two; several can cancel out (two bare fences, each without its end, read as one
+ * block).
  */
-function inCode(lines: string[], unclosed: (index: number, line: string) => Usage): boolean[] {
+function inCode(lines: string[], first: number, refuse: (why: string) => Usage): boolean[] {
   let end = -1;
+  const line = (i: number) => `line ${first + i} (${saidLine(lines[i]!.trim(), 80)})`;
   return lines.map((l, i) => {
     if (i <= end) return true;
     const [, item, fence] = FENCE.exec(l) ?? [];
@@ -192,7 +195,12 @@ function inCode(lines: string[], unclosed: (index: number, line: string) => Usag
     // Closed by as many of the same or more, alone on their line, up to three spaces past the list item's marker.
     const close = new RegExp(`^ {0,${item!.length + 3}}${fence}${fence[0]}*\\s*$`);
     end = lines.findIndex((c, j) => j > i && close.test(c));
-    if (end < 0) throw unclosed(i, l);
+    if (end < 0) throw refuse(`the fence on ${line(i)} is never closed, or a block above it isn't`);
+    const opening = lines.findIndex((c, j) => {
+      const o = j > i && j < end && FENCE.exec(c);
+      return !!o && o[2]!.startsWith(fence) && !!(o[1] || c.slice(o[0].length).trim());
+    });
+    if (opening >= 0) throw refuse(`the block that opens on ${line(i)} holds another block's opening fence on ${line(opening)}, so its end, or that of a block above it, seems to be missing`);
     return true;
   });
 }
@@ -201,12 +209,13 @@ function inCode(lines: string[], unclosed: (index: number, line: string) => Usag
  * The notes with one section's words replaced (`board session doc --edit-section`): the lines under its heading (up to
  * the next heading as high or higher) become `body`; a heading not there yet goes at the end (## heading); an empty
  * body takes the section out, heading and all. The other sections stay as they are, empty lines too; there is one
- * empty line where the edit joins two parts. A code block left unclosed, in the notes or the new words: refused (Usage).
+ * empty line where the edit joins two parts. A code block that seems to lack its end (inCode), in
+ * the notes or the new words: refused (Usage).
  */
 export function withSection(text: string, heading: string, body: string): string {
   const name = heading.trim().replace(/^#+\s*/, "");
   const lines = text ? text.split("\n") : [];
-  const code = inCode(lines, (i, l) => new Usage(`The code blocks in the notes don't pair up: the fence on line ${i + 1} (${saidLine(l.trim(), 80)}) is never closed, or a block above it isn't, so where a section ends can't be told. Nothing was written. Close it and write the notes whole: ${cmd("session")} doc --set-file <path>|- --base <rev>.`));
+  const code = inCode(lines, 1, (why) => new Usage(`The code blocks in the notes don't pair up: ${why}. Where a section ends can't be told, so nothing was written. Close the block (or, when it is meant to hold that fence, give it longer fences) and write the notes whole: ${cmd("session")} doc --set-file <path>|- --base <rev>.`));
   const at = lines.findIndex((l, i) => {
     const h = !code[i] && HEADING.exec(l);
     return !!h && sameHeading(h[2]!, name);
@@ -215,7 +224,7 @@ export function withSection(text: string, heading: string, body: string): string
   const words = full.trim();
   const given = words.split("\n");
   const first = full.slice(0, full.indexOf(words)).split("\n").length;
-  const givenCode = inCode(given, (i, l) => new Usage(`The code blocks in the section's new lines don't pair up: the fence on their line ${first + i} (${saidLine(l.trim(), 80)}) is never closed, or a block above it isn't, and the sections after it would become code. Nothing was written. Close it and run this again.`));
+  const givenCode = inCode(given, first, (why) => new Usage(`The code blocks in the section's new lines don't pair up: ${why}. Nothing was written. Close the block (or, when it is meant to hold that fence, give it longer fences) and run this again.`));
   if (at < 0) return words ? `${text.trimEnd()}${text.trim() ? "\n\n" : ""}## ${name}\n${words}` : text;
   const level = HEADING.exec(lines[at]!)![1]!.length;
   let end = lines.findIndex((l, i) => i > at && !code[i] && (HEADING.exec(l)?.[1]!.length ?? 7) <= level);
