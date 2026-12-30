@@ -127,7 +127,7 @@ export async function listFiles(exports: CloudExports, user: string, accountHand
     const app = { did, src: bundleUrl(listed.did, listed.hash) };
     // Someone else's: its name and its address; which of their folders it is in stays theirs.
     let namesUnread = false;
-    const theirs = new Map<string, { title?: string; path?: string; nameGap?: "title" | "path" }>();
+    const theirs = new Map<string, { title?: string; path?: string; named?: true; nameGap?: "title" | "path" }>();
     const owners = new Map<string, { app: string; id: string }[]>();
     for (const { owner, id } of liveWorkers) {
       if (!owner || owner === user) continue;
@@ -148,7 +148,7 @@ export async function listFiles(exports: CloudExports, user: string, accountHand
         }
         for (const d of got) {
           const path = d && pathOf(theirHandle ?? null, d.path);
-          if (d) theirs.set(d.id, { title: d.name, ...(path ? { path } : {}), ...(theirHandle === undefined && { nameGap: "path" as const }) });
+          if (d) theirs.set(d.id, { title: d.name, ...(d.named ? { named: true as const } : {}), ...(path ? { path } : {}), ...(theirHandle === undefined && { nameGap: "path" as const }) });
         }
       }),
     );
