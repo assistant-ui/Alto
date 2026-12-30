@@ -2,6 +2,7 @@ import { withoutBom } from "../../shared/bom";
 import { MAX, type Block } from "../shared/doc";
 
 const HEADINGS = { "#": "h1", "##": "h2", "###": "h3" } as const;
+const BLANK_LINE = /^[ \t]*$/;
 
 /**
  * The blocks of a pasted Markdown list, with the heading over it if it has one. Only where all of the text is that, so
@@ -13,9 +14,9 @@ export function pasteList(text: string, above?: Block["type"]): Block[] | undefi
   if (heading) {
     if (!heading[2]?.trim()) return;
     items.shift();
-    if (items[0] === "") items.shift();
+    if (items[0]?.match(BLANK_LINE)) items.shift();
   }
-  if (items.at(-1) === "") items.pop();
+  if (items.at(-1)?.match(BLANK_LINE)) items.pop();
   if (!items.length) return;
 
   const list: Block[] = [];
