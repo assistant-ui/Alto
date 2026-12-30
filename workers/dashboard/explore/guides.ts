@@ -253,15 +253,15 @@ export function docs(files: boolean | "downloads" = true): Plugin {
     },
     async writeBundle(_, bundle) {
       if (files !== true || !pending || !bundle["explore/index.html"]) return;
-      const library = await pending;
+      const { index, articles } = await pending;
       const output = Object.values(bundle);
       const entry = output.find((file) => file.type === "chunk" && file.isEntry && file.name === "index");
       if (entry?.type !== "chunk") throw new Error("docs: missing Explore entry script");
       const chunk = output.find((file) => file.type === "chunk" && file.facadeModuleId === reader);
       // The entry already requests its own dependencies. Start the reader and its other imports alongside it.
       const modules = chunk?.type === "chunk" ? [chunk.fileName, ...chunk.imports.filter((name) => name !== entry.fileName && !entry.imports.includes(name))] : [];
-      const { prerenderDocs } = await import("./farm-docs.tsx");
-      prerenderDocs({ out, ...library, modules });
+      const { prerenderDocs } = await import("./prerender-docs.tsx");
+      prerenderDocs({ out, index, articles, modules });
     },
   };
 }
