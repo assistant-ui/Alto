@@ -416,7 +416,7 @@ export class Repo extends DurableObject<Env> {
     }
     if (method === "POST" && parts[0] === "upload" && parts.length === 3) return this.#uploads.handle(request, repo, parts[1], parts[2], caller.user);
     if (method === "POST" && path === "/commit") {
-      const body = (await request.json()) as { branch?: unknown; expect?: unknown; message?: unknown; author?: Author; changes?: Record<string, unknown> };
+      const body = (await request.json()) as { branch?: unknown; expect?: unknown; message?: unknown; author?: Author; changes?: Record<string, unknown>; timezoneOffset?: unknown };
       if (typeof body.branch !== "string" || typeof body.message !== "string" || !body.author?.name || !body.author.email || !body.changes) {
         return error(400, "bad-request", "Send { branch, expect, message, author, changes }.");
       }
@@ -426,7 +426,10 @@ export class Repo extends DurableObject<Env> {
         changes.set(p, v === null ? null : { oid: v });
       }
       const expect = body.expect === null || typeof body.expect === "string" ? (body.expect as string | null) : undefined;
-      const oid = await repo.commit({ branch: body.branch, message: body.message, author: { name: String(body.author.name), email: String(body.author.email) }, changes, expect });
+      // An older page sends none. No zone is more than 14 hours from UTC.
+      const zone = body.timezoneOffset;
+      const timezoneOffset = typeof zone === "number" && Number.isInteger(zone) && Math.abs(zone) <= 14 * 60 ? zone : undefined;
+      const oid = await repo.commit({ branch: body.branch, message: body.message, author: { name: String(body.author.name), email: String(body.author.email) }, changes, expect, timezoneOffset });
       return json({ oid });
     }
     if (method === "POST" && path === "/branch") {

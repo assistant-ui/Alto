@@ -376,9 +376,10 @@ export class Repo<F extends GitFs = GitFs> {
 
   /**
    * Commits `changes` on top of `branch` (its first commit if it has none) and moves the branch there. `expect`: the
-   * commit the changes were made on (null: none yet); a branch that moved since throws MovedError.
+   * commit the changes were made on (null: none yet); a branch that moved since throws MovedError. `timezoneOffset`: the
+   * author's (Date's getTimezoneOffset), where this runs in another zone.
    */
-  async commit({ branch, message, author, changes, expect }: { branch: string; message: string; author: Author; changes: Changes; expect?: string | null }): Promise<string> {
+  async commit({ branch, message, author, changes, expect, timezoneOffset }: { branch: string; message: string; author: Author; changes: Changes; expect?: string | null; timezoneOffset?: number }): Promise<string> {
     const text = message.trim();
     if (!text) throw new Error("Write a commit message.");
     const parent = await this.head(branch);
@@ -392,7 +393,7 @@ export class Repo<F extends GitFs = GitFs> {
     }
     const tree = (await this.writeTree(base, split, "")) ?? (await this.putTree([]));
     const now = Date.now();
-    const who = { name: author.name, email: author.email, timestamp: Math.floor(now / 1000), timezoneOffset: new Date(now).getTimezoneOffset() };
+    const who = { name: author.name, email: author.email, timestamp: Math.floor(now / 1000), timezoneOffset: timezoneOffset ?? new Date(now).getTimezoneOffset() };
     const oid = await git.writeCommit({
       fs: this.fs,
       gitdir: GITDIR,
