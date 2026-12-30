@@ -4,8 +4,8 @@
 for everyone on the file and for their agents. A line of `---` with a blank line before it starts the next slide, as in
 Marp and reveal.js; without the blank line it is a setext heading, as in any Markdown, and inside a fenced code block it
 is code. An h1 (`# Title` or `Title` over `===`) with up to two short lines of plain text makes a centered title slide.
-`1.2 million users` counts as a subtitle. An image in the heading or subtitle keeps the slide left-aligned,
-as does a numbered list (`1. First`) or a footnote.
+`1.2 million users` and `| Q4 report` both count as subtitles. A table, a numbered list (`1. First`), a footnote
+or an image in the heading or subtitle keeps the slide left-aligned.
 
 - **The page** (`src/main.tsx`) marks a thumbnail "Too long" if its content is too wide or too tall. Edit shows the Markdown
   beside the slide the caret is in; Present, one slide filling the frame (arrows, Space, Page Up and Down, Home, End,

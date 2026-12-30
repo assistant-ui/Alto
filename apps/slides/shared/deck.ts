@@ -216,10 +216,8 @@ export function isTitle(slide: string): boolean {
   let lines = 0;
   for (const block of body) {
     if (block.type !== "paragraph") return false;
-    for (const line of block.raw.trimEnd().split("\n")) {
-      if (++lines > 2 || /^ {0,3}\|/.test(line)) return false;
-    }
-    if (hasInlineImage(block.text)) return false;
+    lines += block.raw.trimEnd().split("\n").length;
+    if (lines > 2 || hasInlineImage(block.text)) return false;
   }
   return true;
 }
