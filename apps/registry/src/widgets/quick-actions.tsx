@@ -2,6 +2,7 @@ import { BubbleChatIcon, Call02Icon, CallEnd01Icon, Cancel01Icon, Mic01Icon, Mic
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import { useEffect, useState, type CSSProperties } from "react";
 import { Critter, type CritterName } from "alto-ui/kit";
+import { escapes } from "alto-ui/keys";
 import "./widget.css";
 import "./quick-actions.css";
 
@@ -81,7 +82,7 @@ export default function QuickActions({ name = "Iggy", contact, critter = "orb", 
               close();
             }}
           >
-            <input autoFocus value={text} placeholder={`Message ${name}`} aria-label={`Message ${name}`} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Escape" && close()} />
+            <input autoFocus value={text} placeholder={`Message ${name}`} aria-label={`Message ${name}`} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => escapes(e) && close()} />
             <button type="button" aria-label="Close" title="Close" onClick={close}>
               <HugeiconsIcon icon={Cancel01Icon} size={16} />
             </button>

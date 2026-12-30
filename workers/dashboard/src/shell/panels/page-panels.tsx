@@ -8,6 +8,7 @@ import { useKept } from "../../platform/storage/use-kept";
 import { IconButton } from "../../components/button";
 import { Icon, type IconName } from "../../components/icon";
 import { UnderPanel, useIsMobile } from "../../components/panels";
+import { escapes } from "alto-ui/keys";
 import { Strip } from "alto-ui/kit/strip";
 import { barFocus, choicePill, flatBar, switchToggle } from "../../components/looks";
 
@@ -152,7 +153,7 @@ export function PanelCard({ panels, about, items }: { panels: OfPage; about: Pan
           tabIndex={-1}
           onKeyDown={(e) => {
             // A dialog or a menu opened from it has the first Escape.
-            if (e.key !== "Escape" || e.defaultPrevented || (e.target as Element).closest("dialog, [popover]")) return;
+            if (!escapes(e) || e.defaultPrevented || (e.target as Element).closest("dialog, [popover]")) return;
             e.preventDefault();
             panels.close();
           }}
