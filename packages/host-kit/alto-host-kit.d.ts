@@ -345,6 +345,8 @@ export interface LiveWorkerHostRequest {
   body?: ArrayBuffer;
   signal?: AbortSignal;
 }
+/** Hears `true` right before the request that makes a file goes out, `false` when the app's build has to go up first. Throws to send nothing. */
+export type Sending = (now: boolean) => void;
 /** An app its host serves: its hash, and its bytes once a host asks for them (workers/dashboard/src/apps/install/cloud-bundles.ts). */
 export interface LazyBundle {
   hash: string;
@@ -370,7 +372,7 @@ export interface LiveWorkerHost {
   readonly id: string;
   readonly alwaysOn?: boolean;
   readonly localNetwork?: boolean;
-  create(app: HostedApp, name: string, opts?: { home?: boolean | "if-free" }): Promise<{ id: string }>;
+  create(app: HostedApp, name: string, opts?: { home?: boolean | "if-free"; sending?: Sending }): Promise<{ id: string }>;
   list(app: HostedApp, signal?: AbortSignal): Promise<LiveWorkerEntry[]>;
   files(signal?: AbortSignal): Promise<HostFile[]>;
   askAgain(): void;
@@ -393,7 +395,7 @@ export interface HostFile extends LiveWorkerEntry {
   named?: true;
 }
 export interface CloudSide {
-  fetch(path: string, init: { method: string; headers?: Headers; body?: ArrayBuffer; signal?: AbortSignal }): Promise<Response>;
+  fetch(path: string, init: { method: string; headers?: Headers; body?: ArrayBuffer; signal?: AbortSignal; sending?: Sending }): Promise<Response>;
   signedIn(): Promise<boolean>;
   declared(): Promise<boolean>;
   link(id: string): Promise<string>;
@@ -405,7 +407,7 @@ export declare function createLiveWorker(
   app: HostedApp,
   name: string,
   cloud: CloudSide,
-  opts?: { home?: boolean | "if-free"; host?: string; headers?: Headers; signal?: AbortSignal; title?: string; folder?: string; draft?: boolean; exact?: boolean; named?: boolean; once?: string },
+  opts?: { home?: boolean | "if-free"; host?: string; headers?: Headers; signal?: AbortSignal; title?: string; folder?: string; draft?: boolean; exact?: boolean; named?: boolean; once?: string; sending?: Sending },
 ): Promise<Response>;
 
 // --- The shell's host client (workers/dashboard/src/runtime/live-workers/host-client.ts)
@@ -458,7 +460,7 @@ export declare class LiveWorkerHostClient implements LiveWorkerHost {
   localNetwork: boolean;
   constructor(config: { url: string; token: string; key: CryptoKeyPair }, deps?: { fetch?: typeof fetch });
   readonly origin: string;
-  create(app: HostedApp, name: string, opts?: { home?: boolean | "if-free" }): Promise<{ id: string }>;
+  create(app: HostedApp, name: string, opts?: { home?: boolean | "if-free"; sending?: Sending }): Promise<{ id: string }>;
   list(app: HostedApp, signal?: AbortSignal): Promise<LiveWorkerEntry[]>;
   files(signal?: AbortSignal): Promise<HostFile[]>;
   askAgain(): void;

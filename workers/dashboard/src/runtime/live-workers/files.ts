@@ -1,6 +1,6 @@
 import type { BackendApp, FileApp } from "../backend/app";
 import { actorCall, refusal } from "./calls";
-import { createLiveWorker, type LiveWorkerEntry } from "./hosts";
+import { createLiveWorker, type LiveWorkerEntry, type Sending } from "./hosts";
 import { cloudSide } from "../backend/cloud";
 import { dropWarmedInfo } from "../backend/warm-info";
 import { dropLiveWorkersCache } from "./cache";
@@ -94,13 +94,13 @@ export async function forkStep(app: FileApp, id: string, body: { app?: string; h
   return { id: out.id, title: out.title ?? "" };
 }
 
-/** A new LiveWorker of this app on the default host, made by the shell (`home`: its home file there; `draft`: unsaved draft; `once`: createLiveWorker). Throws the host's refusal. */
+/** A new LiveWorker of this app on the default host, made by the shell (`home`: its home file there; `draft`: unsaved draft; `once`: createLiveWorker; `sending`: Sending). Throws the host's refusal. */
 export async function newLiveWorker(
   app: BackendApp,
   name: string,
-  { home = false, host, title, folder, draft = false, exact = false, named = false, once }: { home?: boolean | "if-free"; host?: string; title?: string; folder?: string; draft?: boolean; exact?: boolean; named?: boolean; once?: string } = {},
+  { home = false, host, title, folder, draft = false, exact = false, named = false, once, sending }: { home?: boolean | "if-free"; host?: string; title?: string; folder?: string; draft?: boolean; exact?: boolean; named?: boolean; once?: string; sending?: Sending } = {},
 ): Promise<LiveWorkerEntry & { host: string }> {
-  const res = await createLiveWorker(app, name, cloudSide(app), { home, host, title, folder, draft, exact, named, once });
+  const res = await createLiveWorker(app, name, cloudSide(app), { home, host, title, folder, draft, exact, named, once, sending });
   const body = (await res.json().catch(() => null)) as (LiveWorkerEntry & { host: string; error?: string; message?: string }) | null;
   if (!res.ok || !body) throw refusal(res, body);
   dropLiveWorkersCache(app.did);

@@ -3,7 +3,7 @@ import { CloudError } from "../../platform/cloud/request";
 import { guestOf, appProof, appToken, loadAccount } from "../../account/session";
 import { early } from "../../account/early";
 import { noAnswer } from "../../platform/cloud/refusal";
-import { cloudWord, type CloudSide } from "../live-workers/hosts";
+import { cloudWord, type CloudSide, type Sending } from "../live-workers/hosts";
 import { deviceId } from "../../account/account-resource";
 import { DEVICE_HEADER, SHELL_CALL_HEADER } from "../../../../../packages/protocol/src/cloud-headers";
 import { shellOnlyCall } from "../../../../../packages/protocol/src/shell-calls";
@@ -76,10 +76,10 @@ async function clientHeaders(app: BackendApp, h: Headers) {
 }
 
 /** Sends one handle request to the cloud with the app's token and build. */
-export async function sendToCloud(app: BackendApp, url: URL, method: string, headers: Headers, body: ArrayBuffer | undefined, signal: AbortSignal) {
+export async function sendToCloud(app: BackendApp, url: URL, method: string, headers: Headers, body: ArrayBuffer | undefined, signal: AbortSignal, sending?: Sending) {
   const h = new Headers(headers);
   await clientHeaders(app, h);
-  const go = (fresh = false) => signedFetch(app.did, method, url, { headers: h, body, signal }, fresh);
+  const go = (fresh = false) => (sending?.(true), signedFetch(app.did, method, url, { headers: h, body, signal }, fresh));
   try {
     // Signed out: say so before uploading the bundle for nothing; signed in, mint the token and check the bundle in parallel.
     const path = url.pathname.slice(BASE.length);
@@ -95,6 +95,7 @@ export async function sendToCloud(app: BackendApp, url: URL, method: string, hea
       const said = (await res.clone().json().catch(() => null)) as { error?: string; hash?: string } | null;
       const hash = await buildOf(app);
       if (said?.error === "bundle-unknown" && (said.hash || hash) === hash) {
+        sending?.(false);
         forgetUploaded(app.did, hash);
         await ensureUploaded(app.did, uploadOf(app));
         res = await go();
@@ -114,7 +115,7 @@ export async function sendToCloud(app: BackendApp, url: URL, method: string, hea
 export function cloudSide(app: BackendApp): CloudSide {
   return {
     fetch: (path, init) =>
-      sendToCloud(app, backendUrl(path)!, init.method, init.headers ?? new Headers(), init.body, init.signal ?? new AbortController().signal),
+      sendToCloud(app, backendUrl(path)!, init.method, init.headers ?? new Headers(), init.body, init.signal ?? new AbortController().signal, init.sending),
     signedIn: async () => (await loadAccount()).status === "signed-in",
     declared: async () => declares(app),
     link: async (id) => liveWorkerLink(app.did, id, await buildOf(app)),

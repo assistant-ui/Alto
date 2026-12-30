@@ -9,7 +9,7 @@
 import { getApp, listApps } from "../../apps/records/store";
 import type { InstalledApp } from "../../apps/records/model";
 import { CLOUD, CLOUD_NAME, parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
-import { askHostsAgain, liveWorkerHosts, defaultLiveWorkerHost, type LiveWorkerEntry } from "../../runtime/live-workers/hosts";
+import { askHostsAgain, liveWorkerHosts, defaultLiveWorkerHost, type LiveWorkerEntry, type Sending } from "../../runtime/live-workers/hosts";
 import { backendApp } from "../../runtime/backend/app";
 import { onPersonHere, personHere } from "../../account/person-here";
 import { createLiveFile, mustBeHere } from "../livefile/create";
@@ -18,6 +18,7 @@ import { appManifest } from "../../apps/bundles/manifest";
 import { mayListFiles } from "../../apps/catalog/public-apps";
 import { dropTryFile } from "../trying/try-list";
 import { CloudError } from "../../platform/cloud/request";
+import { noAnswer } from "../../platform/cloud/refusal";
 import { loadAccount } from "../../account/session";
 import { filesUnread } from "../listing/unread";
 import { type CloudFolder, filesOfApp, WHOLE } from "../listing/cloud-tree";
@@ -186,14 +187,14 @@ function marksHome(app: Pick<InstalledApp, "home">, classes: readonly string[], 
   return !!app.home && cls === classes[0] && !files.some((f) => f.home && parseLiveWorkerId(f.id)?.host === host);
 }
 
-/** A new file of the app on `host`: of `kind`, else its first declared LiveWorker class, named and placed when the host keeps names (the cloud). `exact`: a person typed the name, so a taken one is refused, not numbered. */
-export async function newOnHost(app: InstalledApp, host: string, kind?: string, { name, folder, exact, once }: { name?: string; folder?: string; exact?: boolean; once?: string } = {}): Promise<string> {
+/** A new file of the app on `host`: of `kind`, else its first declared LiveWorker class, named and placed when the host keeps names (the cloud). `exact`: a person typed the name, so a taken one is refused, not numbered. `once`: createLiveWorker's. */
+export async function newOnHost(app: InstalledApp, host: string, kind?: string, { name, folder, exact, once, sending }: { name?: string; folder?: string; exact?: boolean; once?: string; sending?: Sending } = {}): Promise<string> {
   const classes = classesOf(app);
   const cls = kind ?? classes[0];
   if (!cls) throw new CloudError("no-class", `${app.name} has no files on hosts.`);
   const home = app.home ? marksHome(app, classes, cls, host, (await workersOnHost(backendApp(app), host)) ?? []) : false;
   // New makes a file: never the home file there is, whatever an older list said (home "if-free").
-  return (await newLiveWorker(backendApp(app), cls, { host, ...(home && { home: "if-free" as const }), ...(name ? { title: name } : {}), ...(folder ? { folder } : {}), ...(exact && { exact }), ...(once && { once }) })).id;
+  return (await newLiveWorker(backendApp(app), cls, { host, ...(home && { home: "if-free" as const }), ...(name ? { title: name } : {}), ...(folder ? { folder } : {}), ...(exact && { exact }), ...(once && { once }), sending })).id;
 }
 
 /** What the dialog browses: the cloud's folders and each file's name and folder there; signed out, none (and `signedIn` false). Throws filesUnread while the cloud can't be read. `did`: the one app whose files it is about. */
@@ -205,7 +206,10 @@ export async function pickTree(did?: string): Promise<{ folders: CloudFolder[]; 
 
 /** Saves a draft into `folder` under `name`, in the cloud, the one host that has drafts. */
 export async function saveOnHost(app: InstalledApp, liveWorker: string, { name, folder }: { name: string; folder: string }): Promise<{ name: string; folder: string }> {
-  const res = await driveChange({ op: "save", app: app.bundleId, id: liveWorker, name, folder });
+  const res = await driveChange({ op: "save", app: app.bundleId, id: liveWorker, name, folder }).catch((e: unknown) => {
+    // Out of reach, or cut off: fetch's own words differ by browser.
+    throw e instanceof TypeError ? new CloudError("unreachable", noAnswer("once")) : e;
+  });
   // Saved from its app's sandbox: the person's file now.
   dropTryFile(liveWorker);
   dropCloudTreeCache();

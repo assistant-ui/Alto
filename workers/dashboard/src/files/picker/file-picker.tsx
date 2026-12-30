@@ -7,6 +7,7 @@ import { folderPicture } from "alto-ui/folder";
 import { hereNow } from "../../apps/catalog/other-apps";
 import { AppIcon } from "../../components/app-icon";
 import { CloudError } from "../../platform/cloud/request";
+import { limited } from "../../platform/cloud/answer-limit";
 import { ChoiceField, field, fieldInput, fieldLabel, fieldProblem, invalid, shake } from "../../components/choice-field";
 import { HostIcon } from "../../components/glyph";
 import { Icon } from "../../components/icon";
@@ -14,7 +15,7 @@ import type { InstalledApp } from "../../apps/records/model";
 import { useAccount } from "../../account/session";
 import { signIn } from "../../account/sign-in/sign-in";
 import { ConfirmDialog } from "../../components/home-sheets";
-import { isServerHost, type LiveWorkerEntry } from "../../runtime/live-workers/hosts";
+import { isServerHost, type LiveWorkerEntry, type Sending } from "../../runtime/live-workers/hosts";
 import { CLOUD, parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
 import { hostInSentence, hostLabel } from "../location";
 import {
@@ -121,7 +122,8 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
   /** New folder was picked: its dialog is over this one. */
   const [making, setMaking] = useState(false);
   const [active, setActive] = useState(0);
-  const [busy, setBusy] = useState(false);
+  /** What was pressed is on its way, "asked" once its request is out: Cancel then no longer stops it. */
+  const [busy, setBusy] = useState<false | "starting" | "asked">(false);
   const [error, setError] = useState<string | null>(null);
   /** The name is taken `at` that place, till either changes. */
   const [refused, setRefused] = useState<{ why: string; at: typeof place }>();
@@ -269,46 +271,85 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
   const toggle = (id: string) => setChosen((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]));
 
   const keepsNames = place === null || place.host === CLOUD;
-  const create = async (at = place) => {
-    if (!app || !at || busy) return;
-    setBusy(true);
+  /** The last press of Create or Save: what an earlier one is still told is no longer said. */
+  const turn = useRef(0);
+  /**
+   * Does what was pressed, `work`, which ends in answer(). Until its request goes out (`sending`) nothing is made, however long the
+   * app's build takes to go up, and Cancel stops it. From then on the dialog waits, for as long as a change is waited for:
+   * then it says so and lets go. The request isn't stopped: its answer, while the dialog is still open and nothing else was pressed,
+   * counts as it would have before.
+   */
+  const press = (from: string, may: string, work: (sending: Sending) => Promise<void>, refused?: (e: CloudError) => boolean) => {
+    const mine = ++turn.current;
+    const waits = () => mine === turn.current && !answered.current;
+    const late = () => new CloudError("unreachable", `${from === CLOUD ? "The Alto cloud" : from} didn't answer. ${may} all the same: look in Library before you try again.`);
+    let over = false;
+    let heard: (() => void) | undefined;
+    const fail = (e: unknown) => {
+      if (!waits()) return;
+      if (over || !(e instanceof CloudError && refused?.(e))) setError(why(e));
+      over = true;
+      setBusy(false);
+    };
+    setBusy("starting");
     setError(null);
     setRefused(undefined);
-    try {
-      const folder = keepsFolders(at.host) ? at.folder : "";
-      const named = name.trim() || app.name;
-      // One that only the person's other devices had comes here with its first file.
-      const of = await hereNow(app);
-      if (of !== app) setApp(of);
-      const id = await newOnHost(of, at.host, kind, { name: named, exact: renamed && !!name.trim(), ...(folder ? { folder } : {}) });
-      remember(at);
-      // The naming rule of where the file was made (Create on server makes it on the server while the device shows).
-      answer([id], at.host === CLOUD ? named : undefined, true, undefined, of);
-    } catch (e) {
-      if (e instanceof CloudError && e.code === "name-taken") {
+    void work((now) => {
+      heard?.();
+      if (!waits()) throw new CloudError("cancelled", "The dialog was closed.");
+      if (over) return;
+      setBusy(now ? "asked" : "starting");
+      if (now) limited("change", late, () => new Promise<void>((done) => (heard = done))).catch(fail);
+    })
+      .catch(fail)
+      .finally(() => heard?.());
+  };
+
+  /** What the cloud makes a file under, for the same file again: pressed anew after no answer, it finds the one there is, if any, and makes no second. */
+  const under = useRef({ file: "", once: "" });
+  const create = (at = place) => {
+    if (!app || !at || busy) return;
+    const folder = keepsFolders(at.host) ? at.folder : "";
+    const named = name.trim() || app.name;
+    const file = JSON.stringify([app.bundleId, at.host, folder, named]);
+    if (under.current.file !== file) under.current = { file, once: crypto.randomUUID() };
+    const { once } = under.current;
+    press(
+      at.host,
+      "Your file may be there",
+      async (sending) => {
+        // One that only the person's other devices had comes here with its first file.
+        const of = await hereNow(app);
+        if (of !== app) setApp(of);
+        const id = await newOnHost(of, at.host, kind, { name: named, exact: renamed && !!name.trim(), ...(folder ? { folder } : {}), once, sending });
+        remember(at);
+        // The naming rule of where the file was made (Create on server makes it on the server while the device shows).
+        answer([id], at.host === CLOUD ? named : undefined, true, undefined, of);
+      },
+      (e) => {
+        // Made before, and in Trash since: the next press makes another.
+        if (e.code === "exists") under.current.file = "";
+        if (e.code !== "name-taken") return false;
         // Where it was to go: the dialog may have moved there as this began (createOnServer).
         setRefused({ why: e.message, at });
         shake(nameField.current!.parentElement!);
         nameField.current!.select();
-      } else setError(why(e));
-      setBusy(false);
-    }
+        return true;
+      },
+    );
   };
 
-  const saveExisting = async () => {
-    if (!app || !place || !pick.save || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const folder = keepsFolders(place.host) ? place.folder : "";
-      const named = name.trim() || app.name;
-      const saved = await saveOnHost(app, pick.save.liveWorker, { name: named, folder });
+  const saveExisting = () => {
+    const { save } = pick;
+    if (!app || !place || !save || busy) return;
+    const folder = keepsFolders(place.host) ? place.folder : "";
+    const named = name.trim() || app.name;
+    press(place.host, "Your file may be saved", async (sending) => {
+      sending(true);
+      const saved = await saveOnHost(app, save.liveWorker, { name: named, folder });
       remember();
-      answer([pick.save.liveWorker], saved.name, false, saved.folder);
-    } catch (e) {
-      setError(why(e));
-      setBusy(false);
-    }
+      answer([save.liveWorker], saved.name, false, saved.folder);
+    });
   };
 
   // alto.placement "server" and a device picked: a warning, and Create on server (the default) or Create here anyway.
@@ -325,7 +366,7 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
     const last = lastPlace(app.bundleId);
     const to = { host: server, folder: last?.host === server && keepsFolders(server) && known.has(last.folder) ? last.folder : "" };
     go(to);
-    void create(to);
+    create(to);
   };
 
   const onListKey = (e: KeyboardEvent) => {
@@ -443,7 +484,7 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
         heading={heading}
         icon={pick.app && <AppIcon name={pick.app.name} icon={pick.app.icon} appKey={pick.app.key} />}
         tabIndex={-1}
-        onCancel={(e) => busy && e.preventDefault()}
+        onCancel={(e) => busy === "asked" && e.preventDefault()}
         onClose={() => answer(null)}
         onKeyDown={(e) => {
           if (e.target !== ref.current || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
@@ -456,10 +497,10 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
             className="picker-fields flex flex-col gap-4"
             onSubmit={(e) => {
               e.preventDefault();
-              if (mode === "save") return void saveExisting();
+              if (mode === "save") return saveExisting();
               if (pending) return;
               if (server) createOnServer();
-              else void create();
+              else create();
             }}
           >
             {!pick.app && (
@@ -565,7 +606,7 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
                 {appName} works best on a server. Agents can only reach it while <span className="picker-nowrap whitespace-nowrap">{device}</span> is awake, and services like ChatGPT can't reach it at all.
               </p>
               {server && (
-                <button type="button" className={ghostButton} disabled={busy} onClick={() => void create()}>
+                <button type="button" className={ghostButton} disabled={!!busy} onClick={() => create()}>
                   Create here anyway
                 </button>
               )}
@@ -594,17 +635,17 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
           <button
             type="button"
             className="ghost"
-            disabled={busy}
+            disabled={busy === "asked"}
             onClick={() => ref.current?.close()}
           >
             Cancel
           </button>
           {mode === "save" ? (
-            <button type="button" disabled={busy || !app || !place} onClick={() => void saveExisting()}>
+            <button type="button" disabled={!!busy || !app || !place} onClick={saveExisting}>
               {busy ? "Saving…" : "Save"}
             </button>
           ) : mode === "new" ? (
-            <button type="button" disabled={busy || !app || !place || pending} onClick={() => (server ? createOnServer() : void create())}>
+            <button type="button" disabled={!!busy || !app || !place || pending} onClick={() => (server ? createOnServer() : create())}>
               {busy ? "Creating…" : server || pending ? "Create on server" : "Create"}
             </button>
           ) : (
