@@ -13,6 +13,7 @@ import { CLOUD, parseLiveWorkerId } from "../../../../../packages/protocol/src/l
 import { onPersonHere, onlyPersonHere, personHere, personKnown } from "../../account/person-here";
 import { signingIn } from "../../account/sign-in/sign-in";
 import { tabMemo } from "../../shell/tabs/tab-memo";
+import { getTabPath } from "../../shell/tabs/tabs";
 import { listingCurrent } from "../../runtime/live-workers/cache";
 import { cloudTree, WHOLE } from "../listing/cloud-tree";
 
@@ -83,7 +84,8 @@ export interface LiveFile {
 const liveFilesMemo = tabMemo("live-files", async () => {
   const all = (await req((await store("readonly", LIVE_FILES)).getAll())) as LiveFile[];
   // Once in a page, and before the list is shown: what it changes is read again (tabMemo).
-  await (unnamed ??= import("./drop-blank").then((m) => m.unnameBlanks(all)).catch(() => {}));
+  const some = () => all.some((g) => g.kind === "local" && !g.actor && (g.title || getTabPath(g.id)));
+  await (unnamed ??= some() ? import("./drop-blank").then((m) => m.unnameBlanks(all)).catch(() => {}) : Promise.resolve());
   return all;
 });
 let unnamed: Promise<void> | undefined;

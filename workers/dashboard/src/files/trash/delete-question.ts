@@ -3,7 +3,7 @@
 // deletes a file (alto.files.delete: the Files app any file, another app one of its own), so no
 // app has to know, or guess, whether Delete trashes a file, deletes it for good or only takes it off the person's list.
 
-import { deleteKind } from "./actions";
+import { deleteKind } from "./delete-kind";
 import { promptQueue } from "../../runtime/permissions/prompt-queue";
 import { shownName } from "../../../../../packages/protocol/src/shown-name";
 import { DEVICE } from "../location";

@@ -15,18 +15,10 @@ import { say } from "../../shell/panels/say";
 import { type FileHost, DEVICE, hostLabel } from "../location";
 import { type HomeFile, savedName } from "../listing/entries";
 import { fileApp } from "../file-app";
+import { deleteKind } from "./delete-kind";
 import { type TrashFile, noteRestored } from "./entries";
 import { fileName } from "../../../../../packages/protocol/src/shown-name";
 import { callByDid } from "../../runtime/live-workers/calls";
-
-/** What Delete does to a file: "trash" (the cloud), "delete" (for good: another host, this device), or "remove" (only from Files here). */
-export function deleteKind(f: HomeFile): "trash" | "delete" | "remove" {
-  if (!f.liveWorker || f.workspace) return "delete";
-  if (f.role && f.role !== "owner") return "remove";
-  // Without an account there is no Trash.
-  if (f.liveFile?.guest) return "delete";
-  return f.host === CLOUD ? "trash" : "delete";
-}
 
 /** Whether the shell is signed in to a file's host. */
 async function signedInTo(host: FileHost): Promise<boolean> {

@@ -48,10 +48,10 @@ const keepComponentNames: Plugin = {
 /** What the page of an app by itself starts with. */
 const inMini = startsWith(path.join(import.meta.dirname, "app/index.html"));
 /**
- * What it loads on demand, soon after its start: files of their own too, each with what it needs besides. In the window's
+ * What it loads on demand, soon after its start or at a first ask: files of their own too, each with what it needs besides. In the window's
  * (`shell`), or on what is there, asking for one would load all of the window.
  */
-const askedInMini = Object.entries({ blanks: "files/livefile/drop-blank", chats: "lib/old-chats" }).map(([name, part]) => ({ name, has: startsWith(path.join(import.meta.dirname, `src/${part}.ts`)) }));
+const askedInMini = Object.entries({ blanks: "files/livefile/drop-blank", lists: "files/app-scope", chats: "lib/old-chats", installs: "apps/install/app-install", uploads: "runtime/sandbox/upload-files" }).map(([name, part]) => ({ name, has: startsWith(path.join(import.meta.dirname, `src/${part}.ts`)) }));
 
 // A function, so each start of the server makes its own plugins. Vite restarts it when a file this config imports changes
 // (the explore page's guides, say), and Node keeps every version of the config it has loaded: plugins in it would keep the old

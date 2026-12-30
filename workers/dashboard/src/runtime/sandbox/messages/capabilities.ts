@@ -4,7 +4,6 @@ import { CloudError } from "../../../platform/cloud/request";
 import { loadAccount } from "../../../account/session";
 import { cloudWord } from "../../live-workers/hosts";
 import type { LiveFile } from "../../../files/livefile/records";
-import { findOwnFile } from "../../../files/app-scope";
 import { modelAnswers } from "../../../apps/drafts/draft-writes";
 import { PROVIDER_REFUSALS } from "../../../../../cloud/integrations/connections/connections";
 import { UNREACHABLE } from "../../capabilities/ai-budget";
@@ -178,7 +177,7 @@ export function frameCapabilities({ appId, liveFile, started, currentApp, seen, 
         if (typeof msg.url !== "string") throw new ConnectionError("bad-request", "add({ url }): the server's https address.");
         // For a file's LiveWorker to use it: the file this frame runs, or the one of this app's files the page names.
         const liveWorker = typeof msg.liveWorker === "string" ? msg.liveWorker : liveFile?.actor;
-        const file = liveWorker ? await findOwnFile(a, (o) => o.file.liveWorker === liveWorker) : undefined;
+        const file = liveWorker ? await (await waited(import("../../../files/app-scope"))).findOwnFile(a, (o) => o.file.liveWorker === liveWorker) : undefined;
         if (liveWorker && !file) throw new ConnectionError("no-file", "That isn't one of this app's files you can open.");
         const wanted = { url: msg.url, ...(typeof msg.label === "string" ? { label: msg.label } : {}), ...(liveWorker ? { liveWorker } : {}) };
         // The person answered this very question already, on the key's own page, and Alto came back without this app's

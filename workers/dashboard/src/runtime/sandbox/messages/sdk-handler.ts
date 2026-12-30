@@ -15,20 +15,17 @@ import { findLiveWorkerLiveFile, getLiveFile, liveFilesOf, updateLiveFile, type 
 import { personHere } from "../../../account/person-here";
 import { isBlank } from "../../../files/livefile/blank";
 import { liveFileTitle } from "../../../files/livefile/names";
-import { loadTrash } from "../../../files/listing/tree";
-import { findOwnFile, linksFor, listOwn, loadOwnFiles, ownFolderId, recentOwn } from "../../../files/app-scope";
 import { accountNeeded, createFile, pickFiles, saveFile } from "../../../files/picker/picker";
 import { isBrowseApp, mayListFiles } from "../../../apps/catalog/public-apps";
 import { showFor } from "../../../apps/catalog/store-shown";
 import { askOwner } from "../../permissions/owner-prompts";
 import { askFolderGone, askGone } from "../../../files/trash/delete-question";
-import { addByDid, takeBundle } from "../../../apps/install/app-install";
 import { agentsCall, appDids, type AgentsWatch } from "../../../agents/sessions/agent-start";
 import { listDevApps } from "../../../developer/dev-store";
 import { OPEN_DRAFT, type DraftShown, OPEN_LIVE_FILE, FILL_BLANK, type BlankFilled, OPEN_AGENT_SESSION, OPEN_NEW_APP, OPEN_FORK, type ForkAsk, OPEN_SHARE, type ShareAsk, type SheetGate } from "../../../shell/shell-actions";
 import { NO_NEW_LINKS, liveFileUrl } from "../../../files/livefile/protocol";
 import { updateNow } from "../../../apps/updates/now";
-import { isUpload, STOP_UPLOAD, stopUpload, uploadFile, UPLOADING, uploadShare } from "../upload-files";
+import { isUpload, STOP_UPLOAD, UPLOADING } from "../upload-ask";
 import { type Press, unpressed } from "../../permissions/first-open";
 import { isTryFile } from "../../../files/trying/try-list";
 import { grantsOf, requestPermission } from "../../permissions/permissions";
@@ -51,7 +48,7 @@ import { getTabs } from "../../../shell/tabs/tabs";
 import { moveToHost } from "../../../files/move-to-host";
 import { newOf } from "../../../files/create";
 import { filesUnread } from "../../../files/listing/unread";
-import { waited } from "../../../platform/browser/stale-chunks";
+import { background, waited } from "../../../platform/browser/stale-chunks";
 
 /** Whether `liveWorker` is a file of this app's: the one it runs (`liveFile`), or another of its files the person has. */
 export const ownFile = async (appId: string, liveFile: LiveFile | undefined, liveWorker: string): Promise<boolean> =>
@@ -73,6 +70,10 @@ export function told(e: unknown): { error: string; message: string } {
 
 /** What the Files app's calls, and a change to one of an app's own files, are answered with (src/files/library.ts): read at the first of them, as few apps make one. */
 const library = () => waited(import("../../../files/library"));
+/** The same for what fewer pages ask, or none as it opens: the app's own files listed, an app added, an upload. */
+const ownFiles = () => waited(import("../../../files/app-scope"));
+const installs = () => waited(import("../../../apps/install/app-install"));
+const uploads = () => waited(import("../upload-files"));
 
 /** The app that asks, as Alto's question before something goes names it. */
 const askerOf = (app: InstalledApp) => ({ did: app.bundleId, appName: app.name, icon: app.icon, appKey: app.key, publisher: authorLine(app) });
@@ -117,6 +118,8 @@ export async function cloudRequest(
     // so a launch closed before the deletes ran hands them over again. An older SDK's hello takes them.
     const keep = preflight || msg.acks === true;
     const [current, removed] = await Promise.all([readCurrent(), keep ? peekRemoved(app.id) : takeRemoved(app.id)]);
+    // One that lists its files may do so as it opens: what does it is on its way by then. Not `waited`: nobody asked yet.
+    if (!picture && current.apis?.includes("files")) void background(import("../../../files/app-scope"));
     // Never drain removed files on `<head>` preflight: an app on an older SDK sends its own alto:hello after startup.
     if (preflight && removed.length) return { preflightSkipped: true };
     // A file on this device of an app with LiveWorkers moves to the person's host before the app learns which file it
@@ -251,12 +254,13 @@ export async function cloudRequest(
       // alto.files.links(): the person's files, apps and chats by name, once they allowed it; with `ask` false they aren't asked.
       if (msg.ask === false && !(await grantsOf(did)).names) throw new CloudError("not-asked", `${current.name} hasn't asked to see the names of your files.`);
       if (!(await requestPermission(current, "names"))) throw new CloudError("denied", `${current.name} isn't allowed to see the names of your files, apps and chats. Allow it in Settings or App info.`);
-      return { links: await linksFor(did) } satisfies Reply<"alto:files-links">;
+      return { links: await (await ownFiles()).linksFor(did) } satisfies Reply<"alto:files-links">;
     }
     case "alto:files-list":
     case "alto:files-recent": {
       // alto.files.list() and recent(): this app's own files the person can reach, what they are and where, never their
       // data, never another app's (src/files/app-scope.ts).
+      const { listOwn, loadOwnFiles, recentOwn } = await ownFiles();
       const { own, missing } = await loadOwnFiles(current);
       // One of the person's own hosts may be off for long: its files are left out. Without the cloud's it is no list.
       if (missing.includes(CLOUD)) throw filesUnread();
@@ -266,7 +270,7 @@ export async function cloudRequest(
     case "alto:files-open-address": {
       // alto.files.open(address): one of those, in its tab.
       const who = personHere();
-      const file = await findOwnFile(current, (o) => o.entry.address === msg.address);
+      const file = await (await ownFiles()).findOwnFile(current, (o) => o.entry.address === msg.address);
       // Another app's, one they can't reach, or nothing: the same answer.
       if (!file) throw new CloudError("no-file", "None of this app's files you can open is at that address.");
       own(await openHomeFile(file, who));
@@ -282,6 +286,7 @@ export async function cloudRequest(
     case "alto:install": {
       // alto.install(bundle): the app opens in a tab, or Alto asks first (src/apps/install/app-install.ts).
       // By its DID (`did`): the person's store asks Alto to add it.
+      const { addByDid, takeBundle } = await installs();
       return { app: msg.did !== undefined ? await addByDid(current, msg.did, msg.pressed === true, open, press) : await takeBundle(current, msg.bundle, msg.pressed === true, open) } satisfies Reply<"alto:install">;
     }
     // Alto's own Explore alone (store-lists.ts, which has everyone's list with it: read when it is asked for).
@@ -342,6 +347,7 @@ export async function cloudRequest(
       const files = mayListFiles(did);
       if (!files) {
         if (!["rename", "move", "delete", "share"].includes(String(msg.op))) throw new CloudError("forbidden", "Only the Files app changes other apps' files.");
+        const { findOwnFile, ownFolderId } = await ownFiles();
         const file = await findOwnFile(current, (o) => o.entry.address === msg.key);
         if (!file) throw new CloudError("no-file", "None of this app's files you can reach is at that address.");
         // No file is behind it: a name would be the app's word alone.
@@ -410,7 +416,7 @@ export async function cloudRequest(
       }
       if (typeof msg.key === "string" && msg.key.startsWith(IN_TRASH)) {
         const id = msg.key.slice(IN_TRASH.length);
-        const { trash, sessionsUnread } = await loadTrash();
+        const { trash, sessionsUnread } = await (await waited(import("../../../files/listing/tree"))).loadTrash();
         // Unread, it may be there: its page says what it can.
         if (!sessionsUnread && !trash.some((t) => t.session && t.key === id)) throw new CloudError("no-file", "That isn't in Trash any more.");
         window.dispatchEvent(new CustomEvent(OPEN_AGENT_SESSION, { detail: id }));
@@ -429,11 +435,11 @@ export async function cloudRequest(
       // Upload in Library. A drop is no press the browser tells of, so none is asked for: Library brings the bytes, and which app takes them is Alto's to say.
       if (isUpload(msg.key)) {
         if (!isBrowseApp(did)) throw new CloudError("forbidden", "Only Library uploads files.");
-        return { ...(await uploadFile(msg.key)) };
+        return { ...(await (await uploads()).uploadFile(msg.key)) };
       }
-      if (typeof msg.key === "string" && msg.key.startsWith(UPLOADING)) return { ...uploadShare(msg.key.slice(UPLOADING.length)) };
+      if (typeof msg.key === "string" && msg.key.startsWith(UPLOADING)) return { ...(await uploads()).uploadShare(msg.key.slice(UPLOADING.length)) };
       if (typeof msg.key === "string" && msg.key.startsWith(STOP_UPLOAD)) {
-        stopUpload(msg.key.slice(STOP_UPLOAD.length));
+        (await uploads()).stopUpload(msg.key.slice(STOP_UPLOAD.length));
         return {};
       }
       const key = typeof msg.key === "string" ? msg.key : "";

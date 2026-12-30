@@ -14,11 +14,8 @@ import { classesOf } from "../../files/picker/picker";
 import { CLOUD } from "../../../../../packages/protocol/src/live-workers";
 import { driveChange, dropCloudTreeCache } from "../../files/listing/cloud-cache";
 import { discardByDid } from "../live-workers/calls";
+import type { UploadAsk } from "./upload-ask";
 import { keptForm, wholeCharacters } from "../../../../../packages/protocol/src/file-names";
-
-/** What Library asks about one on its way by the id it gave it, before that. `uploads` in alto.files.all() says this shell has it. */
-export const UPLOADING = "uploading:";
-export const STOP_UPLOAD = "stop-upload:";
 
 const MARKDOWN = { did: "did:web:alto-os.com:apps:markdown", name: "Markdown" };
 const PREVIEW = { did: "did:web:alto-os.com:apps:preview", name: "Preview" };
@@ -124,18 +121,6 @@ const going = new Map<string, { share: number; stop: AbortController }>();
 /** How much of one is there, 0 to 1. */
 export const uploadShare = (id: string): { share: number } => ({ share: going.get(id)?.share ?? 0 });
 export const stopUpload = (id: string): void => going.get(id)?.stop.abort();
-
-/** Library's ask: a file of the person's, and where it goes. */
-export interface UploadAsk {
-  upload: string;
-  file: File;
-  host: string;
-  folder: string;
-}
-export const isUpload = (key: unknown): key is UploadAsk => {
-  const k = key as Partial<UploadAsk> | null;
-  return typeof k === "object" && !!k && typeof k.upload === "string" && k.file instanceof File && typeof k.host === "string" && typeof k.folder === "string";
-};
 
 /** Makes the file, and answers its key in alto.files.all(). */
 export async function uploadFile({ upload, file, host, folder }: UploadAsk): Promise<{ key: string }> {
