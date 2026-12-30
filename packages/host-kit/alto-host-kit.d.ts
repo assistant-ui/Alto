@@ -1136,7 +1136,7 @@ export interface SessionPlace {
   connections: {
     list(owner: string): Promise<{ id: string; label: string; url?: string }[]>;
     /** Kit 77: `by`: the agent whose call it is; none for the session's own, such as reading its tools and events. Ask whether it is still connected right before the request goes out. */
-    call(owner: string, connection: string, request: SessionConnectionRequest, by?: { grant: string }): Promise<{ ok: ConnectionAnswer } | { refused: string; message: string }>;
+    call(owner: string, connection: string, request: SessionConnectionRequest, by?: { session: string; grant: string }): Promise<{ ok: ConnectionAnswer } | { refused: string; message: string }>;
   };
   /** Absent: the session opens connections only. */
   files?: {
@@ -1312,12 +1312,16 @@ export interface CustomPlace {
   configured(): boolean;
   /** Never follows a redirect; throws ConnectionRefusal "host" for an address it won't reach. */
   egress(url: URL, init: RequestInit): Promise<Response>;
+  /** Kit 78: whether an agent (CustomCaller) is still connected to its session, asked where its call waited for the connection's sign-in. Absent: egress asks. */
+  connected?(agent: { session: string; grant: string }): Promise<boolean>;
 }
 export interface CustomCaller {
   app: string;
   declared: { custom?: boolean } | undefined;
   liveWorker?: string;
   by?: { id: string; name?: string };
+  /** Kit 78: an agent session's: the agent whose call it is. */
+  agent?: { session: string; grant: string };
 }
 export interface CustomInput {
   app: string;

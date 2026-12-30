@@ -72,7 +72,7 @@ export class AgentSession extends DurableObject<Env> {
       log,
       connections: {
         list: (owner) => exports.GithubAccount.getByName(owner).list(SESSION_CALLER, "custom"),
-        call: async (owner, connection, request) => textAnswer(await exports.GithubAccount.getByName(owner).call(SESSION_CALLER, connection, request, true)),
+        call: async (owner, connection, request, by) => textAnswer(await exports.GithubAccount.getByName(owner).call({ ...SESSION_CALLER, ...(by && { agent: by }) }, connection, request, true)),
       },
       files: {
         upstream: (f, message, session, signal) => upstream(exports, f, message, session, signal),
@@ -142,6 +142,10 @@ export class AgentSession extends DurableObject<Env> {
   /** Only the host that runs its agent says so (AgentbaseHost #sayApart). */
   keepApart(user: string, word: { rev: number; on: boolean }) {
     return this.#core.keepApart(user, word);
+  }
+  /** Whether the agent of `grant` is still connected: a connection asks that had to renew its sign-in first (connections/custom.ts). */
+  connected(grant: string) {
+    return this.#core.connected(grant);
   }
   setPinned(user: string, on: boolean) {
     return this.#core.setPinned(user, on);

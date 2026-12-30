@@ -79,7 +79,7 @@ export interface SessionPlace {
   connections: {
     list(owner: string): Promise<{ id: string; label: string; url?: string }[]>;
     /** `by`: the agent whose call it is; none for the session's own, such as reading its tools and events. */
-    call(owner: string, connection: string, request: SessionConnectionRequest, by?: { grant: string }): Promise<{ ok: ConnectionAnswer } | { refused: string; message: string }>;
+    call(owner: string, connection: string, request: SessionConnectionRequest, by?: { session: string; grant: string }): Promise<{ ok: ConnectionAnswer } | { refused: string; message: string }>;
   };
   /** Alto files: Cloud's app runners and Drive. Absent: the session opens connections only. */
   files?: {
@@ -1258,9 +1258,12 @@ export class SessionCore {
     if (!now || now.at !== f.at || !visible(now).some((t) => t.name === name)) throw new UpstreamError(`${f.alias}.${name} is no longer available in this session.`);
   }
 
+  connected(grant: string): boolean {
+    return this.#agents().get(grant) !== undefined;
+  }
   /** What a call waited for can outlast its agent's connection to the session. Asked again right before the call goes out. */
   #stillIn(by: { grant: string } | undefined) {
-    if (by && !this.#agents().get(by.grant)) throw new UpstreamError("This agent was disconnected from the session.");
+    if (by && !this.connected(by.grant)) throw new UpstreamError("This agent was disconnected from the session.");
   }
 
   /** One request to a file's MCP server, as its owner's agent in this session. */
@@ -1317,7 +1320,7 @@ export class SessionCore {
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18", ...(sid ? { "mcp-session-id": sid } : {}) },
       body: JSON.stringify(message),
     };
-    const r = await this.#place.connections.call(this.#meta()!.owner, f.connection!, request, by && { grant: by.grant });
+    const r = await this.#place.connections.call(this.#meta()!.owner, f.connection!, request, by && { session: this.#meta()!.id, grant: by.grant });
     if ("refused" in r) throw new UpstreamError(r.message);
     return r.ok;
   }

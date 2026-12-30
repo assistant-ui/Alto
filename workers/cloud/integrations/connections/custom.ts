@@ -66,6 +66,14 @@ export interface CustomPlace {
    * reaches public https hosts only.
    */
   egress(url: URL, init: RequestInit): Promise<Response>;
+  /** Whether `agent` is still connected to its session: asked where its call waited for the connection's sign-in. Absent: egress asks. */
+  connected?(agent: SessionAgent): Promise<boolean>;
+}
+
+/** An agent of a session (SessionCore), by its grant there. */
+export interface SessionAgent {
+  session: string;
+  grant: string;
 }
 
 /** Who calls through a connection: an app (by its DID, or SESSION_APP for agent sessions), and for a LiveWorker, its file. */
@@ -77,6 +85,8 @@ export interface CustomCaller {
   liveWorker?: string;
   /** With liveWorker: the person whose request the call is for, counted on a custom connection's uses (#noteUse). */
   by?: { id: string; name?: string };
+  /** With SESSION_APP: the agent whose call it is; none for the session's own. */
+  agent?: SessionAgent;
 }
 
 /** A custom connection to add: for an app, and for one of its files when a LiveWorker is to use it. */
@@ -528,8 +538,13 @@ export class CustomConnections {
       }
     };
     if (gone(row)) return sessionGone(req.method);
+    /** Renewing the sign-in can outlast the agent's connection to its session, which was asked before. */
+    const stillIn = async () => {
+      if (caller.agent && (await this.#place.connected?.(caller.agent)) === false) throw customRefusal("not-found", "This agent was disconnected from the session.");
+    };
     let by = row;
     const used = await this.#customAccess(by);
+    if (this.#customRow(id)?.secret?.iv !== row.secret?.iv) await stillIn();
     let res = await send(by, used);
     // A sign-in's token the server no longer takes: one refresh, then the person signs in again.
     if (res.status === 401 && row.auth === "oauth") {
@@ -542,7 +557,9 @@ export class CustomConnections {
       if (gone(now)) return sessionGone(req.method);
       by = now;
       // By the token, not by the row: a place may seal the same sign-in anew (CustomPlace open).
-      res = await send(by, await this.#customAccess(by, used));
+      const renewed = await this.#customAccess(by, used);
+      await stillIn();
+      res = await send(by, renewed);
       if (res.status === 401) {
         await res.body?.cancel().catch(() => {});
         throw this.#signInOver(by);
