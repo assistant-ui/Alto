@@ -4,7 +4,7 @@ import { getTabInfo } from "./tabs";
 import { workOfPage } from "../../apps/updates/saved-work";
 import { askSure } from "../../files/trash/delete-question";
 
-/** How long a tab that closes waits for its app's word: an app never holds a tab. */
+/** How long a tab that closes waits for its app's word: an app never holds a tab. One still saving by then is asked about, as one that says "not now". */
 const CLOSE_MS = 1000;
 
 /** Each open tab's frames: its app's, and those of other apps' pages it shows. A tab asleep, or one whose app is still loading, has none. */
@@ -23,7 +23,7 @@ const listed = (names: string[], more: string) => (names.length === 1 ? names[0]
 
 /**
  * What the question says, each tab by name. `unsent`: those whose page sent something that no host has taken yet.
- * `notNow`: those whose app says "not now" and that have nothing unsent, which says nothing of what is saved.
+ * `notNow`: those whose app says "not now", or is still at its answer, and that have nothing unsent, which says nothing of what is saved.
  */
 function question(unsent: string[], notNow: string[]): Parameters<typeof askSure>[0] {
   const one = unsent.length + notNow.length === 1;
@@ -35,14 +35,14 @@ function question(unsent: string[], notNow: string[]): Parameters<typeof askSure
   return { title, text: text.filter(Boolean).join(" "), action: "Close anyway" };
 }
 
-/** Which of the tabs `ids` may close: all at once where nothing in them is held or their apps don't say in a moment, else as the person says. */
+/** Which of the tabs `ids` may close: all at once where nothing in them is held, else as the person says. An app with a say that hasn't answered in CLOSE_MS holds its tab for the question; a page that doesn't answer at all holds none. */
 export async function mayClose(ids: readonly string[]): Promise<string[]> {
   const mine = ids.filter((id) => !asking.has(id));
   for (const id of mine) asking.add(id);
   try {
     const work = await Promise.all(mine.map((id) => Promise.all((framesOf.get(id)?.() ?? []).map((f) => workOfPage(f, CLOSE_MS)))));
     const unsent = mine.filter((_, i) => work[i]!.some((w) => w.unsent)).map((id) => getTabInfo(id)?.name ?? "a tab");
-    const notNow = mine.filter((_, i) => !work[i]!.some((w) => w.unsent) && work[i]!.some((w) => w.notNow)).map((id) => getTabInfo(id)?.name ?? "A tab");
+    const notNow = mine.filter((_, i) => !work[i]!.some((w) => w.unsent) && work[i]!.some((w) => w.notNow || w.busy)).map((id) => getTabInfo(id)?.name ?? "A tab");
     if (!unsent.length && !notNow.length) return mine;
     return (await askSure(question(unsent, notNow))) ? mine : [];
   } catch {

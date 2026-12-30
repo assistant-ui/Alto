@@ -129,8 +129,8 @@ Put it under the category Explore lists it in for the team, by what it is for: `
   `true` (all saved), `false` (not now, ask again) or nothing (Alto looks for itself, as without it). `true` speaks for
   every field, an open dialog's too (`apps/markdown/src/main.tsx`, `apps/community/src/main.tsx`). Alto asks the same
   before the person closes the tab: on `false` it asks them whether to close anyway, and it doesn't wait over a
-  second for the answer. Whatever the app answers, or if it doesn't in time, Alto also asks when it finds something the
-  page hasn't sent.
+  second for the answer: an app still saving by then counts as `false`. Whatever the app answers, Alto also asks when
+  it finds something the page hasn't sent.
 - A viewer: no controls that change the file, and the bar says "View only" (`useCanWrite`).
 - An empty file, the first thing New shows: one line on what goes here, beside the control that adds it. Opening it
   writes nothing (no seeded rows, no command sent), so Alto can hand a draft left blank out again.

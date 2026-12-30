@@ -7,24 +7,26 @@ import { hasLeft } from "../../runtime/sandbox/leave-frame";
 /**
  * What a page holds as it is about to go. `notNow`: its app says so (alto.onRestart's false), after `ms` to save.
  * `unsent`: the page sent something that no host has taken yet, whatever its app says. `known`: false where the page, or
- * an app that has a say, didn't answer (no answer, a late one, an error).
+ * an app that has a say, didn't answer (no answer, a late one, an error). `busy`: its app has a say and gave none in `ms`,
+ * on a page that answered just before: it is still at it, saving as likely as not.
  */
 export interface PageWork {
   notNow: boolean;
   unsent: boolean;
   known: boolean;
+  busy: boolean;
 }
 
 /** PageWork of the page in `frame`, whose app has `ms` to save and answer. */
 export async function workOfPage(frame: HTMLIFrameElement, ms: number): Promise<PageWork> {
   // No page is there: it was sent away, or never got one.
-  if (hasLeft(frame) || !frame.src) return { notNow: false, unsent: false, known: true };
+  if (hasLeft(frame) || !frame.src) return { notNow: false, unsent: false, known: true, busy: false };
   const first = await askUse(frame);
   const word = first?.asks ? await askRestart(frame, ms) : undefined;
   // What it sent as it saved. One whose app didn't answer isn't asked again.
   const now = word ? await askUse(frame) : first;
   const use = now ?? first;
-  return { notNow: word?.saved === false, unsent: use?.owes === "unsent" || use?.waiting === "unsent", known: !!now && (!first?.asks || (!!word && word.threw !== true)) };
+  return { notNow: word?.saved === false, unsent: use?.owes === "unsent" || use?.waiting === "unsent", known: !!now && (!first?.asks || (!!word && word.threw !== true)), busy: !!first?.asks && !word };
 }
 
 /** What is known of the work somewhere: all of it is saved, some of it isn't, or nobody there said (no answer, a late one, an error). */
