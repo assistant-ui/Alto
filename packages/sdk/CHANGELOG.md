@@ -16,6 +16,9 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   had arrived of a bundle's file was lost, so on a slow line it never came, however often the person tried. A link with
   `download` whose route redirects to another origin, which 0.0.14 still names as failing, now saves such a file too.
   This holds for every app, whatever version it is built with.
+- `cloudTransport`: an open page now sends its small ping every 10 seconds also while changes keep coming in from
+  others, not only while its file is quiet. A page that only watches a busy file is so told apart from one that is gone.
+  Nothing for you to change.
 
 ## 0.0.14
 
