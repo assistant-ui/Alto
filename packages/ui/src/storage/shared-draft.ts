@@ -3,7 +3,7 @@
 // from, so the file can lay it together too.
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type CompositionEvent, type FocusEvent } from "react";
 import { BOX, ownUndo } from "../input/own-undo";
-import { Base, lay, layInto, layOn, type Kept, type Save } from "../text/lay";
+import { Base, carried, lay, layInto, layOn, type Kept, type Save } from "../text/lay";
 import { kept, stretch } from "../text/rebase";
 import { onPageAway } from "./on-page-away";
 
@@ -76,7 +76,9 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
       if (at.field) {
         // Another value puts the caret at its end. It goes where it was, after the words if it is where they go.
         const { selectionStart: start, selectionEnd: end, selectionDirection, value } = at.field, { from, to, toB } = stretch(value, again);
-        const caret = end! < to ? Math.min(end!, from) : end! - to + toB;
+        // Between two places they go, it stays with the words around it. Where those are gone, it goes to the first place.
+        const between = carried(value, again, end!);
+        const caret = end! >= to ? end! - to + toB : end! <= from ? end! : between === toB ? from : between;
         // A selection never takes the words in: the next key would replace them. Where they go inside it, the caret goes to its end.
         const range = (start! < end! && kept(value, again, start!, end!)) || [caret, caret];
         at.field.value = again;
