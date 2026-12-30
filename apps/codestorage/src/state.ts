@@ -86,4 +86,5 @@ export function setNaming(on: boolean) {
   redraw();
 }
 
+/** For a part of a page that shows one value as it is now, not as the page was made: useSyncExternalStore(subscribe, () => description), and redraw() once it is set. */
 export const subscribe = (r: () => void) => (redraws.add(r), () => void redraws.delete(r));

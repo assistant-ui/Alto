@@ -9,6 +9,7 @@ import { openView } from "./navigation";
 import { render } from "./render";
 import { otherHost, server, worker } from "./repository";
 import { copy, fail, say, waitFor } from "./say";
+import { redraw, subscribe } from "./state";
 import { Box, BOX, BOX_BODY, IconButton, ITEM, LIST, META, NARROW, NOTE, PAGE_TITLE, POP_ITEM, POP_LABEL, POP_RULE } from "./ui";
 
 /** Open to git from the web (alto.requestOpenWeb()), and its address once it has one. */
@@ -16,13 +17,12 @@ export let openWeb: { url?: string; since: number } | null = null;
 type FreshToken = Pick<GitToken, "id" | "name"> & { token: string };
 /** The tokens just made, each shown once, the last answered first: more than one where an answer came late. The next request takes them away. */
 let fresh: FreshToken[] = [];
-const watching = new Set<() => void>();
 /** Shown at once, not with the page: that waits for the server, and stays as it was offline. */
 function setFresh(tokens: FreshToken[]) {
   fresh = tokens;
-  for (const redraw of watching) redraw();
+  redraw();
 }
-const useFresh = () => useSyncExternalStore((redraw) => (watching.add(redraw), () => void watching.delete(redraw)), () => fresh);
+const useFresh = () => useSyncExternalStore(subscribe, () => fresh);
 
 function FreshTokens() {
   return useFresh().map(({ id, name, token }) => (
