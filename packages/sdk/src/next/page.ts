@@ -223,7 +223,8 @@ export function install(): void {
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
     if (headers.get("rsc") === "1" && method === "GET") {
-      const base = url.pathname === "/" ? "/index" : url.pathname.replace(/\/$/, "");
+      // With the origin in front: a path that begins with "//" would name another host.
+      const base = location.origin + (url.pathname === "/" ? "/index" : url.pathname.replace(/\/$/, ""));
       const segment = headers.get("next-router-segment-prefetch");
       const res = await original(segment ? `${base}.segments${segment}.segment.rsc` : `${base}.rsc`);
       // No payload: the router then does a full page load, of this answer's own address. A new Response has none, so it

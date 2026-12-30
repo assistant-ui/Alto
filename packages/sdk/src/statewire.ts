@@ -141,7 +141,9 @@ export function statewireFile(host: () => Parameters<typeof serveHost>[0], env: 
     const url = new URL(request.url);
     const sub = url.pathname === "/mcp" ? "/mcp" : url.pathname.startsWith("/sw/") ? url.pathname.slice("/sw".length) : undefined;
     if (sub === undefined) return Response.json({ error: "not-found", message: "Not found." }, { status: 404 });
-    const res = await handler(new Request(new URL(`${sub}${url.search}`, url), request));
+    // Its path alone changes: resolved as an address, one that begins with "//" would name another host.
+    url.pathname = sub;
+    const res = await handler(new Request(url, request));
     return withSocket(res, request);
   };
 }

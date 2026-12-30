@@ -74,6 +74,8 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   `.rsc` (`/feed.xml.rsc`). A link to a page that isn't in the build, such as a slug that `generateStaticParams` left
   out, still opens the start page, now at the link's own address. A link from the App Router to a page in `pages/` no
   longer logs `Failed to fetch RSC payload`. This takes a new build of the app with this version.
+- `withAlto`: a client-side navigation or prefetch reads its page from the app's own address, whatever the link's path
+  looks like. This takes a new build of the app with this version.
 
 ## 0.0.15
 
