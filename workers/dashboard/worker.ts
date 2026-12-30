@@ -61,8 +61,28 @@ export { StoreFiles } from "./worker/store/store-files";
 
 export default {
   /** Every answer leaves here: whatever of the request's body nothing read is read first. */
-  fetch: (request: Request, env: Env, ctx: Ctx): Promise<Response> => leaving(request, () => answer(request, env, ctx)),
+  fetch: (request: Request, env: Env, ctx: Ctx): Promise<Response> => leaving(request, () => noted(request, () => answer(request, env, ctx))),
 };
+
+/**
+ * A request this Worker failed, as one line of its own (Cloudflare writes none per request here: wrangler.jsonc): it
+ * threw, or answered 5xx. Its method, its path with ids blanked, and the status or the error: nothing else of the
+ * request. Not a 503: that is the cloud's "try again", which the cloud's own log has.
+ */
+async function noted(request: Request, answer: () => Promise<Response>): Promise<Response> {
+  const line = (what: string) => {
+    const route = new URL(request.url).pathname.split("/").map((p) => (/\d/.test(p) || p.length > 24 ? ":id" : p)).join("/");
+    console.log(JSON.stringify({ src: "alto", event: "request-failed", message: `${what} ${request.method} ${route}` }));
+  };
+  try {
+    const res = await answer();
+    if (res.status >= 500 && res.status !== 503) line(String(res.status));
+    return res;
+  } catch (e) {
+    line(e instanceof Error ? `${e.name}: ${e.message.split("\n")[0]!.slice(0, 200)}` : "threw");
+    throw e;
+  }
+}
 
 async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
   const requestUrl = new URL(request.url);
