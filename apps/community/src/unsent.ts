@@ -76,7 +76,7 @@ function put<T>(at: string, all: Record<string, T>, stream: string, value?: T): 
   return to(all);
 }
 /** A new post being written, by its forum, kept as the drafts are. `id`: what it is posted under; while the file has a post with that id, posting it again makes no second one. */
-type Post = { title: string; tags: string[]; text: string; id: string; /** Changed after it was sent: the file may have it without that. */ later?: true };
+type Post = { title: string; tags: string[]; text: string; id: string; /** Changed after it was sent: the file may have it without that. The page it was sent from, whose later words the file takes (Saw). */ later?: string };
 const POST = () => `post:${file}:`;
 const postKey = (forum: string) => POST() + forum;
 /** Those in a dialog that is open here. They are this page's, whatever another window makes of the kept one. */
@@ -95,9 +95,11 @@ export function dropPost(forum: string, id: string) {
   delete open[forum];
   if (postOf(forum)?.id === id) own.keep(postKey(forum), undefined);
 }
-/** The words of every new post in `forum` that the file doesn't have: the open dialog's, the kept one, and those from before it was known whose page this is. `posted` says which ids the file has, or had. */
+/** Whether a kept post has words the file doesn't: `posted` says which ids it has, or had. */
+export const isUnsent = (p: Post, posted: Posted) => !!p.later || !posted(p.id);
+/** The words of every new post in `forum` that the file doesn't have: the open dialog's, the kept one, and those from before it was known whose page this is. */
 const postWords = (forum: string, posted: Posted) => {
-  const posts = [...(open[forum] ? [open[forum]] : []), ...own.every<Post>(postKey(forum))].filter((p) => p.later || !posted(p.id));
+  const posts = [...(open[forum] ? [open[forum]] : []), ...own.every<Post>(postKey(forum))].filter((p) => isUnsent(p, posted));
   return posts.filter((p, i) => posts.findIndex((q) => q.id === p.id) === i).map(wordsOf);
 };
 type Posted = (id: string) => boolean;

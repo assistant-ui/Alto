@@ -6,7 +6,8 @@ import { ago } from "alto-ui/ago";
 import { useEffect, useRef, useState } from "react";
 import { LIMITS, type Channel, type Thread } from "../shared/community";
 import { FormDialog, TagPicker } from "./form";
-import { dropPost, postOf, wordsOf, writePost } from "./unsent";
+import { saw } from "./saw";
+import { dropPost, isUnsent, postOf, wordsOf, writePost } from "./unsent";
 import { useMentionPicker, type Mentionable } from "./mentions";
 
 type Sort = "active" | "new";
@@ -105,12 +106,12 @@ export function TagList({ thread, tags }: { thread: Thread; tags: string[] }) {
 }
 
 /** Makes a post in a forum. One that fails keeps what was written, and goes under the same id when tried again. */
-export function PostDialog({ channel, threads, mentionable, onPost, onLost, onClose }: { channel: Channel; threads: Thread[]; mentionable: Mentionable[]; /** `as`: the id it goes under. */ onPost: (dialog: string, as: string, title: string, tags: string[], text: string) => Promise<boolean>; /** It failed, or nobody knows, once the person had closed the dialog: its words. */ onLost: (text: string) => void; onClose: () => void }) {
+export function PostDialog({ channel, threads, mentionable, onPost, onLost, onClose }: { channel: Channel; threads: Thread[]; mentionable: Mentionable[]; /** `as`: the id it goes under. `from`: the page it was first sent from. */ onPost: (dialog: string, as: string, from: string, title: string, tags: string[], text: string) => Promise<boolean>; /** It failed, or nobody knows, once the person had closed the dialog: its words. */ onLost: (text: string) => void; onClose: () => void }) {
   const dialog = useRef(crypto.randomUUID()).current;
-  // Empty when the list has a post with its id.
+  // Empty when the list has the post, as it was kept.
   const [was] = useState(() => {
     const post = postOf(channel.id);
-    return threads.some((t) => t.id === post?.id) ? undefined : post;
+    return post && isUnsent(post, (id) => threads.some((t) => t.id === id)) ? post : undefined;
   });
   const [title, setTitle] = useState(was?.title ?? "");
   const [tags, setTags] = useState(was?.tags ?? []);
@@ -120,12 +121,12 @@ export function PostDialog({ channel, threads, mentionable, onPost, onLost, onCl
   const mention = useMentionPicker(box, text, setText, mentionable);
   // It stays when this only goes as its forum does, which takes it (useSend).
   const words = wordsOf({ title, text });
-  // Changed, it is another draft, with an id of its own: another window may have read this one back. Sent from here it keeps its id: trying again may change that post.
-  const draft = useRef({ id: was?.id ?? crypto.randomUUID(), title, tags, text, later: was?.later, sent: false }).current;
+  // Changed, it is another draft, with an id of its own: another window may have read this one back. Sent from here it keeps its id: trying again may change that post. So does one that was changed after it was sent, posted as it was read back.
+  const draft = useRef({ id: was?.id ?? crypto.randomUUID(), title, tags, text, later: was?.later, from: was?.later ?? saw().page, sent: false }).current;
   useEffect(() => {
     const changed = draft.title !== title || draft.tags !== tags || draft.text !== text;
-    if (changed) Object.assign(draft, { title, tags, text, later: draft.sent || undefined }, !draft.sent && { id: crypto.randomUUID() });
-    writePost(channel.id, { title, tags, text, id: draft.id, ...(draft.later && { later: true as const }) }, changed);
+    if (changed) Object.assign(draft, { title, tags, text }, draft.sent ? { later: draft.from } : { later: undefined, from: saw().page, id: crypto.randomUUID() });
+    writePost(channel.id, { title, tags, text, id: draft.id, ...(draft.later && { later: draft.later }) }, changed);
   }, [title, tags, text]);
   const closed = useRef(false);
   const close = () => {
@@ -135,7 +136,7 @@ export function PostDialog({ channel, threads, mentionable, onPost, onLost, onCl
   };
   const post = async () => {
     draft.sent = true;
-    const posted = await onPost(dialog, draft.id, title, tags.filter((t) => channel.tags.includes(t)), text);
+    const posted = await onPost(dialog, draft.id, draft.from, title, tags.filter((t) => channel.tags.includes(t)), text);
     if (!posted && closed.current) onLost(words);
     return posted;
   };

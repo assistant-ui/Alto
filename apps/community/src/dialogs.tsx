@@ -259,7 +259,7 @@ export function CommunityDialogs({
           mentionable={mentionable}
           onClose={onCloseEditing}
           onLost={(text) => onLost("That post may not have gone through.", text)}
-          onPost={(dialog, as, title, tags, text) => tried(once(dialog, (id) => (sentHere(id), send.postNew(id, editing.channel.id, title, tags, text, saw())), { as }).then(({ id }) => onOpenThread(id)), problem)}
+          onPost={(dialog, as, from, title, tags, text) => tried(once(dialog, (id) => (sentHere(id), send.postNew(id, editing.channel.id, title, tags, text, { ...saw(), page: from })), { as }).then(({ id }) => onOpenThread(id)), problem)}
         />
       )}
       {editing?.what === "threadNew" && (
