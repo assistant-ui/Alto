@@ -143,18 +143,15 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
     if (missBusy || !text) return;
     setMissBusy(true);
     setMissProblem(undefined);
-    // Not kept while it is on its way: the page may be gone before the answer, and it would be there to add twice.
+    // What is sent stays in the field, whatever another window types meanwhile.
     setMiss(miss);
-    const drop = () => keptMiss(id)?.text.trim() === text && keepMiss(id);
-    drop();
     try {
       await post(`/reviews/${id}/miss`, { text, ...(picked && { principle: picked }) });
-      drop();
+      // Kept until here: if the answer is lost it may be added twice, which can be put right, and lost words can't.
+      if (keptMiss(id)?.text.trim() === text) keepMiss(id);
       if (missNow.current.text.trim() === text) setMiss(undefined);
       await readAgain(id);
     } catch (e) {
-      // Refused, it is a draft again. Where only the answer was lost, as a reload loses it too, it may be in the list.
-      if (!(e instanceof TypeError)) keepMiss(id, missNow.current);
       setMissProblem(errorText(e));
     }
     setMissBusy(false);
