@@ -1,4 +1,5 @@
 import { escapes } from "alto-ui/keys";
+import { tooLong } from "alto-ui/too-long";
 import { Button, cn, Input } from "alto-ui";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type { Facts, Item, Mark, State, Step } from "../backend/src/model";
@@ -122,22 +123,25 @@ function History({ steps }: { steps: Step[] }) {
 /** The reason field under an item's buttons: the triage goes once it says why (for fixed: where). */
 function ReasonForm({ to, note, sending, onNote, onSend, onCancel }: { to: State; note: string; sending: boolean; onNote: (note: string) => void; onSend: () => void; onCancel: () => void }) {
   const { question, button } = ASK[to]!;
+  // Counted as the host counts it (parseMark): a link as it is, a reason in its JSON.
+  const long = to === "fixed" ? tooLong(note.trim().length, 200, "save it") : tooLong(JSON.stringify(note.trim()).length - 2, 500, "save it");
   return (
     <form
       aria-label={question}
-      className="mt-1.5 ml-5.5 flex items-center gap-1"
+      className="mt-1.5 ml-5.5 flex flex-wrap items-center gap-1"
       onSubmit={(e) => {
         e.preventDefault();
-        if (note.trim() && !sending) onSend();
+        if (note.trim() && !long && !sending) onSend();
       }}
     >
-      <Input autoFocus aria-label={question} placeholder={question} maxLength={to === "fixed" ? 200 : 500} value={note} className="h-control flex-1" onChange={(e) => onNote(e.target.value)} onKeyDown={(e) => escapes(e) && onCancel()} />
-      <Button type="submit" variant="secondary" disabled={!note.trim() || sending}>
+      <Input autoFocus aria-label={question} placeholder={question} value={note} className="h-control min-w-0 flex-1" onChange={(e) => onNote(e.target.value)} onKeyDown={(e) => escapes(e) && onCancel()} />
+      <Button type="submit" variant="secondary" disabled={!note.trim() || !!long || sending}>
         {button}
       </Button>
       <Button type="button" variant="ghost" className="text-muted-foreground" onClick={onCancel}>
         Cancel
       </Button>
+      {long && <p role="status" className="basis-full text-meta text-destructive">{long}</p>}
     </form>
   );
 }
