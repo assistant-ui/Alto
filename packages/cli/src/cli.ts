@@ -606,7 +606,7 @@ const AFTER_ATTACH = alto()
   ? `Next: start Claude Code. With the alto plugin (alto setup puts it in Claude Code), every session
 follows this board from its start. Any other agent: tell it to run "alto skill" and follow what it prints.`
   : `Next:
-  In Claude Code:  claude plugin marketplace add assistant-ui/board && claude plugin install board@agentbase
+  In Claude Code:  claude plugin marketplace add assistant-ui/inbox && claude plugin install board@agentbase
                    (from a checkout: claude plugin marketplace add <checkout> && claude plugin install board@agentbase)
   In Codex:        ${cmd("install")} codex   (the plugin, on, its hooks trusted; --codex-home <dir> for another home)
   In Antigravity:  ${cmd("install")} antigravity   (the plugin, on, for its app, IDE and CLI)
@@ -2890,7 +2890,7 @@ async function onBoardOrUnknown(command: string, argv: string[], args: Args, io:
 /** `board install codex`: the board plugin in Codex with its hooks trusted (codex.ts); `board install antigravity` (antigravity.ts). */
 async function installCommand(io: Out, args: Args): Promise<number> {
   // The Alto CLI ships neither plugin (the Antigravity plugin's folder, the Codex marketplace of a Board checkout).
-  if (alto()) throw new Usage(`The Alto CLI sets up Claude Code only (alto setup). ${cmd("install")} codex and antigravity run from a checkout of assistant-ui/board.`);
+  if (alto()) throw new Usage(`The Alto CLI sets up Claude Code only (alto setup). ${cmd("install")} codex and antigravity run from a checkout of assistant-ui/inbox.`);
   const [harness, ...rest] = args._;
   if (harness === "antigravity" && !rest.length) {
     try {

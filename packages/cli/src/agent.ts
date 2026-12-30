@@ -451,7 +451,7 @@ export async function runAgent(rest: string[], io: Out, options: AgentOptions): 
       // The Board CLI, allowlisted here but the plugin not installed: the development channel, and what would take the dialog away. (The Alto CLI has no allowlist route to advise.)
       if (!alto() && channelAllowlisted(options.managedDir))
         io.err(
-          `${cmd("agent")} --channels: this machine's managed settings allowlist ${CHANNEL_PLUGIN_ID}, but Claude Code doesn't have it installed, so it's the development channel (a confirmation at the start). To use the allowlist: claude plugin marketplace add assistant-ui/board; claude plugin install ${CHANNEL_PLUGIN_ID} && claude plugin disable ${CHANNEL_PLUGIN_ID} (${cmd("agent")} turns it on for its own runs only).`,
+          `${cmd("agent")} --channels: this machine's managed settings allowlist ${CHANNEL_PLUGIN_ID}, but Claude Code doesn't have it installed, so it's the development channel (a confirmation at the start). To use the allowlist: claude plugin marketplace add assistant-ui/inbox; claude plugin install ${CHANNEL_PLUGIN_ID} && claude plugin disable ${CHANNEL_PLUGIN_ID} (${cmd("agent")} turns it on for its own runs only).`,
         );
     }
   }

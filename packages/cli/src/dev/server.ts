@@ -111,7 +111,7 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<De
   try {
     app = (await import(BOARD_APP)) as BoardApp;
   } catch (error) {
-    throw new Error(`The board app is not here to run (${error instanceof Error ? error.message.split("\n")[0] : String(error)}). A local board needs the Board's checkout (assistant-ui/board, pnpm install there; the Alto CLI's copy of this has no board app beside it) and Node 22.18 or later.`);
+    throw new Error(`The board app is not here to run (${error instanceof Error ? error.message.split("\n")[0] : String(error)}). A local board needs the Board's checkout (assistant-ui/inbox, pnpm install there; the Alto CLI's copy of this has no board app beside it) and Node 22.18 or later.`);
   }
   const people = new Map<string, Profile>();
   let alarm: NodeJS.Timeout | undefined;

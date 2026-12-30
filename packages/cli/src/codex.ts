@@ -48,7 +48,7 @@ export function findCodex(env: NodeJS.ProcessEnv = process.env, app: string | un
 /** The checkout this CLI runs from: its root holds the marketplace (`.agents/plugins/marketplace.json`). */
 function checkoutRoot(): string {
   const root = fileURLToPath(new URL("../../..", import.meta.url));
-  if (!existsSync(join(root, ".agents", "plugins", "marketplace.json"))) throw new CodexError(`This board CLI isn't running from a checkout of assistant-ui/board (no .agents/plugins/marketplace.json in ${root}).`);
+  if (!existsSync(join(root, ".agents", "plugins", "marketplace.json"))) throw new CodexError(`This board CLI isn't running from a checkout of assistant-ui/inbox (no .agents/plugins/marketplace.json in ${root}).`);
   return resolve(root);
 }
 
