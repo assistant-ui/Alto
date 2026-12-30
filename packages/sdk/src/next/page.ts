@@ -11,11 +11,14 @@
 //   (/_alto/server.js, `export default { fetch }`).
 // - Requests to the Vercel AI Gateway with Alto's key, from that module
 //   running here, reach this page the same way and go to the shell's AI.
+// - A page in a frame of the app's own (workers/sandbox/src/frame-policy.md)
+//   hands both up to the page around it: only the app's top page has the shell.
 // - The router's RSC requests (header `rsc: 1`) get the prerendered
 //   payloads, so client navigation works between static pages.
 // @alto-os/sdk loads on first use: it reads the document when it starts.
 import { AI_GATEWAY_HOST, ALTO_GATEWAY_KEY, gatewayError } from "../../../protocol/src/ai-gateway.ts";
 import { SERVER_REDIRECT_HEADER } from "../../../protocol/src/cloud-headers.ts";
+import { parentOrigin } from "../page/parent-origin.ts";
 
 const client = () => import("../index.ts");
 
@@ -186,14 +189,29 @@ async function answer(m: Relayed, port: MessagePort): Promise<void> {
   }
 }
 
+type Page = Window & typeof globalThis & { "alto:server-fetch"?: MessageChannel };
+
+/**
+ * Where a page takes requests from the app's own pages in its frames. Only pages of this origin reach it, and a request
+ * waits in it for a page whose script hasn't run yet (a Vite app's is a module). That page's own constructor makes it: a
+ * channel of the frame's would end with the frame.
+ */
+const fromFrames = (page: Page) => (page["alto:server-fetch"] ??= new page.MessageChannel());
+
+/** Answers a request from the service worker or a frame, or hands it up: only the app's top page has the shell. */
+function take(e: MessageEvent<Relayed | null>): void {
+  const [port] = e.ports;
+  if (e.data?.type !== "alto:server-fetch" || !port) return;
+  if (parentOrigin() === location.origin) fromFrames(window.parent as Page).port1.postMessage(e.data, [port]);
+  else void answer(e.data, port);
+}
+
 export function install(): void {
   const sw = navigator.serviceWorker;
-  sw?.addEventListener("message", (e: MessageEvent) => {
-    const m = e.data as Relayed | null;
-    if (m?.type === "alto:server-fetch" && e.ports[0]) void answer(m, e.ports[0]);
-  });
+  sw?.addEventListener("message", take);
   // Messages from the service worker wait until the page says it listens.
   sw?.startMessages();
+  fromFrames(window).port2.onmessage = take;
 
   const original = window.fetch.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {

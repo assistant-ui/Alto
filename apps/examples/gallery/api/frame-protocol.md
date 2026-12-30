@@ -89,7 +89,7 @@ For the available options and refusal codes, see [Permissions, AI and voice](#/s
 | `alto:share-sheet` | Ask Alto to show sharing controls for the file. |
 | `alto:share-file` | Retrieve the live text link of a file that has one. No new link is made: any other file gets `no-new-links`. Treat the URL as private. |
 | `alto:storage` | Ask for additional storage for the current file. |
-| `alto:server-fetch` | The service worker hands an app server request to the page runtime over a port. This is separate from a hosted file’s backend. |
+| `alto:server-fetch` | The service worker hands an app server request to the page runtime over a port. When an app frames one of its own pages, that page’s runtime passes the request up to the page around it. This is separate from a hosted file’s backend. |
 
 The role can change while an app is open. Enforce permissions where the data is written. [Live file reference](#/sdk-files) · [Backend choices](#/backends).
 
