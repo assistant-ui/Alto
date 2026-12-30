@@ -400,8 +400,9 @@ export async function commit(typed?: { name: HTMLInputElement; email: HTMLInputE
     // One of them changed again, here or there, was changed on this commit: at the next, nobody else has changed it since.
     for (const [p, blob] of blobs) if (changes.has(p)) bases.set(p, blob);
     await saveStaged(blobs);
-    moveTo(oid ?? tip);
-    say(oid ? `Committed ${oid.slice(0, 7)} to ${branch}.` : `${branch} has your changes already.`);
+    // They may have gone to another branch meanwhile: the page stays at that one's head.
+    if (branch === at) moveTo(oid ?? tip);
+    say(oid ? `Committed ${oid.slice(0, 7)} to ${at}.` : `${at} has your changes already.`);
     await render();
   } catch (e) {
     fail(e);
