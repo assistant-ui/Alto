@@ -18,6 +18,9 @@ import { BADGE, IconButton, NOTE } from "./ui";
 
 // --- Code: About, beside the root
 
+/** The description as last read: shown where it can't be read now. */
+let known = "";
+
 export function About({ readmePath }: { readmePath?: string }) {
   const at = head;
   const [desc, setDesc] = useState<string>();
@@ -25,7 +28,7 @@ export function About({ readmePath }: { readmePath?: string }) {
   const [activity, setActivity] = useState<Activity | null>();
   const [langs, setLangs] = useState<LanguageBytes[] | null>();
   useEffect(() => {
-    void repo.description().then(setDesc, () => setDesc(""));
+    void repo.description().then((d) => setDesc((known = d)), () => setDesc(known));
     if (!at) return;
     void repo.activity(at).then(setActivity, () => setActivity(null));
     void repo.languages(at).then(setLangs, () => setLangs(null));
