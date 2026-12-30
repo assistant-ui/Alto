@@ -96,7 +96,7 @@ import {
 } from "../shared/sheet";
 import { asInput, asText, parseRows } from "./csv";
 import { createHistory, type Step } from "./history";
-import { useRowMoves } from "./rows";
+import { GONE, useRowMoves } from "./rows";
 import { TryPanel, useTrying } from "./try";
 
 /** A row's height, the column letters' row, and the row numbers' column, in CSS pixels. */
@@ -393,7 +393,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     followCorner((a) => ({ ...a, r: rowAfter(a.r, since) ?? a.r }));
   }, [moves.n]);
 
-  const { waits, hold, sendRows, dropped } = useRowMoves({
+  const { waits, hold, forget, sendRows, sendSort, dropped } = useRowMoves({
     moves,
     commands,
     selectRange,
@@ -608,15 +608,15 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   }
 
   function sort(descending: boolean) {
-    if (hold({ do: "sort", descending }) || !commit()) return;
+    if (hold({ do: "sort", descending }, true) || !commit()) return;
     const g = sortArea(cells, sel, active.c)?.g;
     if (!g || !canEdit || !Object.keys(sorting(cells, g, active.c, descending)).length) return;
-    track(commands.sort(rangeText(g), colName(active.c), descending, moves.n).then((done): Step => ({ kind: "sort", range: done.range, before: done.before, rows: done.rows, n: done.moves })));
+    track(sendSort(g, active.c, descending));
   }
 
   /** The rows menu: as many rows as are selected, put in above or below them, or those rows deleted. */
   function rowsAt(where: "above" | "below" | "delete") {
-    if (hold({ do: "rows", where }, sel)) return;
+    if (hold({ do: "rows", where }, true, sel)) return;
     const n = sel.r2 - sel.r1 + 1;
     if (where === "above") moveRows(sel.r1, n);
     else if (where === "below") moveRows(sel.r2 + 1, n);
@@ -649,17 +649,20 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     } else if (w.do === "text") addText(w.text);
     else if (w.do === "press") {
       const p = here(w.p, w.n);
-      if (p) pressCell(p, w.shift);
+      if (!p) return forget(GONE);
+      pressCell(p, w.shift);
       // The button is long up again.
       dragging.current = pointingDrag.current = false;
     } else if (w.do === "tap") {
       const p = here(w.p, w.n);
-      if (p) tapCell(p);
+      if (!p) return forget(GONE);
+      tapCell(p);
     } else if (w.do === "edit") startEdit();
     else if (w.do === "header") {
       const row = w.at.r === undefined ? undefined : here({ r: w.at.r, c: 0 }, w.n);
       if (w.at.r === undefined) headerCell(w.at, w.shift);
-      else if (row) headerCell({ r: row.r }, w.shift);
+      else if (!row) return forget(GONE);
+      else headerCell({ r: row.r }, w.shift);
     } else if (w.do === "goto") {
       // The range as it was named then: its rows where they are now, if they are still together.
       const since = movesSince(moves, w.n);
