@@ -267,16 +267,15 @@ function Notes({ worker }: { worker: LiveWorker }) {
               </ul>
               <div className="add" data-empty={!state.notes.length || undefined}>
                 {!state.notes.length && <h2>{canEdit ? "What's on your mind?" : "No notes yet"}</h2>}
-                {canEdit && (
-                  <AskBar
-                    label="Write a note"
-                    action="Add"
-                    add={<PictureButton label="Add a picture" multiple onPick={addPictures} />}
-                    onSpeak={canDictate ? speak : undefined}
-                    hearing={hearing}
-                    onSend={(text) => run(() => once("add", (id) => commands.add(text, id)))}
-                  />
-                )}
+                <AskBar
+                  label="Write a note"
+                  action="Add"
+                  add={<PictureButton label="Add a picture" multiple onPick={addPictures} />}
+                  onSpeak={canDictate ? speak : undefined}
+                  hearing={hearing}
+                  onSend={(text) => run(() => once("add", (id) => commands.add(text, id)))}
+                  readOnly={!canEdit}
+                />
               </div>
             </main>
           )}
