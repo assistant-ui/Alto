@@ -35,7 +35,9 @@ export function carriedIds(was: string[][], now: string[][], ids: Ids): Ids {
   const byRow = () => ({ rows: kept(...rows, ids.rows), columns: ids.columns });
   const byColumn = () => ({ rows: ids.rows, columns: kept(...columns, ids.columns) });
   if (!tall || !wide) return wide ? byRow() : tall ? byColumn() : freshIds(now);
-  if (rows[0].filter((line, r) => line !== rows[1][r]).length < 2) return ids;
+  const cells = now.flat();
+  // Words changed in one cell: nothing moves without two that change.
+  if (was.flat().filter((cell, i) => cell !== cells[i]).length < 2) return ids;
   const swapped = ([a, b]: readonly [string[], string[]]) => [...a].sort().join() === [...b].sort().join();
   if (swapped(rows)) return byRow();
   if (swapped(columns)) return byColumn();
