@@ -247,10 +247,11 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
     const from: ById = new Map(all.map((i) => [i.id, i]));
     const box = union(of.map((i) => boundsOf(i, from)));
     const made = copies(of, from, at.x - box.x - box.w / 2, at.y - box.y - box.h / 2, top()).map((i) => (i.kind === "image" ? { ...i, image: names.get(i.image)! } : i));
-    run({ add: made });
-    // The next paste of it lands a step further.
-    clip.current = { id, items: made, times: 0 };
+    const taken = run({ add: made });
+    // The next paste of it lands a step further. After a refusal it brings its pictures again: the board may not have them.
+    const clipped = (clip.current = { id, items: made, times: 0 });
     setSel(made.map((i) => i.id));
+    if (!(await taken) && clip.current === clipped) clip.current = undefined;
   }
   /** Puts pasted words on the board and picks them: in one text at `at`, or in as many as they need side by side, in the order they are read. `into`: the item they were pasted into and don't fit. */
   function addWords(text: string, at: Pt, into?: { blank: boolean }) {

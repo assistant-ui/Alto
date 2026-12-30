@@ -48,8 +48,9 @@ export class Store {
     this.#sql(`INSERT OR IGNORE INTO images (id, data) VALUES (?, ?)`, id, data);
   }
 
+  /** In the order they were stored. */
   imageIds(): string[] {
-    return this.#sql(`SELECT id FROM images`).map((r) => String(r.id));
+    return this.#sql(`SELECT id FROM images ORDER BY rowid`).map((r) => String(r.id));
   }
 
   removeImage(id: string): void {

@@ -218,9 +218,9 @@ const CanvasHost = resource((file: CanvasFile) => {
       const kept = file.board.imageIds();
       if (kept.includes(id)) return { id };
       if (kept.length >= MAX_IMAGES) {
-        // Those no item shows any more make room first: they were kept so that an undo could bring their item back.
+        // The oldest that no item shows makes room, one just sent whose item isn't added yet too: they are kept so that an undo can bring their item back.
         const shown = new Set(state.items.flatMap((i) => (i.kind === "image" ? [i.image] : [])));
-        const unused = kept.filter((k) => !shown.has(k));
+        const unused = kept.filter((k) => !shown.has(k)).slice(0, kept.length - MAX_IMAGES + 1);
         if (!unused.length) throw new StatewireReject(`A board keeps at most ${MAX_IMAGES} pictures. Remove some first.`, { code: "full" });
         for (const k of unused) file.board.removeImage(k);
       }
