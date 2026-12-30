@@ -187,6 +187,8 @@ function leaveToSignIn(path: string, pressed: boolean) {
   // Of a sign-in before this one.
   if (!step) unmarked(url);
   if (!step) keepReturn(path);
+  // A sign-in begun in this tab itself, after the one it was opened for was given up: it stays.
+  if (!step) besideOver();
   const back = step ? url.pathname + url.search : marked(url, pressed);
   if (ownJar()) handOff(back);
   else leave(`/api/auth/login?return=${encodeURIComponent(back)}`);
@@ -194,12 +196,12 @@ function leaveToSignIn(path: string, pressed: boolean) {
 
 /** In a tab that was opened for a sign-in alone (keep-open.ts): who it is for. It outlasts the way through accounts. */
 export const BESIDE = "alto:sign-in-beside";
-/** Whether this tab was opened for the sign-in of `user`, who is signed in now: asked once. For somebody else it is a tab like any other. */
-export function besideOver(user: string): boolean {
+/** Whether this tab was opened for the sign-in of `user`, who is signed in now (none: nobody): asked once. For anybody else it is a tab like any other. */
+export function besideOver(user?: string): boolean {
   try {
     const beside = sessionStorage.getItem(BESIDE);
     sessionStorage.removeItem(BESIDE);
-    return beside === user;
+    return !!user && beside === user;
   } catch {
     return false;
   }

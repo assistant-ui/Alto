@@ -4,7 +4,7 @@ import { RETURN_ELSEWHERE, RETURN_HASH, PRESSED, TOLD, beforeSignIn, besideOver,
 import { forgetKept } from "../person-here";
 import { noteSigningOut, notedHere, onSigningOut, signOutNoted } from "./signing-out";
 import { forgetEnded, forgetHere, watchEnded } from "./ended";
-import { loadAccount, onAccountChanged, accountNow, personNow, personOfPage, beginSignOut } from "../session";
+import { loadAccount, onAccountChanged, accountNow, othersHere, personNow, personOfPage, beginSignOut } from "../session";
 import { END_SIGN_IN } from "../../../../../packages/protocol/src/cloud-headers";
 import { onAnyPrompt, refuseAll } from "../../runtime/permissions/prompt-kinds";
 import { appsLeave, goWithoutFrames } from "../../runtime/sandbox/leave-frame";
@@ -81,17 +81,19 @@ let covered: ReturnType<typeof cover> | undefined;
 /**
  * Says `text` over all of Alto, from the moment it signs out until the page goes, or while somebody else is signed in (keep-open.ts), until
  * `off`: what was theirs is out of sight, and nothing under it can be typed in or pressed. A dialog of the browser's own, not
- * React's, so that no part of Alto that fails takes it along.
+ * React's, so that no part of Alto that fails takes it along. Styled here, inline: an app by itself starts without Alto's
+ * stylesheet, and a cover has to cover. Alto's notices don't show over it (tailwind.css).
  */
 export function cover(text: string): { words: HTMLElement; off: () => void } {
   const it = document.createElement("dialog");
-  it.className = "sign-out-cover m-0 p-0 border-0 w-full h-full max-w-none max-h-none outline-none bg-background text-muted-foreground text-ui leading-ui";
+  it.className = "sign-out-cover";
+  it.style.cssText = "margin:0;padding:0;border:0;width:100%;height:100%;max-width:none;max-height:none;outline:none;background:var(--bg,var(--mini-ground,Canvas));color:var(--muted,var(--kit-ink-2,CanvasText));font:13px/18px var(--font-sans,system-ui,-apple-system,sans-serif)";
   it.setAttribute("aria-label", text);
   it.setAttribute("closedby", "none");
   const middle = it.appendChild(document.createElement("div"));
-  middle.className = "h-full px-4 flex flex-col gap-4 items-center justify-center text-center";
+  middle.style.cssText = "box-sizing:border-box;height:100%;padding:0 16px;display:flex;flex-direction:column;gap:16px;align-items:center;justify-content:center;text-align:center";
   const words = middle.appendChild(document.createElement("p"));
-  words.className = "m-0 max-w-90";
+  words.style.cssText = "margin:0;max-width:360px";
   words.setAttribute("role", "status");
   words.textContent = text;
   // Escape: a browser without closedby closes it.
@@ -167,7 +169,8 @@ function keepAtSignIn(): void {
     return true;
   });
   void loadAccount().then((now) => {
-    if (now.status !== "signed-in" || !besideOver(now.user.id)) return;
+    // Not known who: this may still be that sign-in's page. Nobody: it was given up, and the tab is one like any other.
+    if (now.status === "unavailable" || !besideOver(now.status === "signed-in" ? now.user.id : undefined)) return;
     // The other tabs have to hear of the sign-in first.
     setTimeout(() => {
       window.close();
@@ -208,8 +211,9 @@ function answerUnsaved(): void {
     const ask = e.data?.ask;
     if (typeof ask !== "string" || e.data.from === THIS_WINDOW) return;
     // `unsaved` is for one of the version before, which hears nothing else: not known is a yes to it, so it asks too.
+    // One closed to them (keep-open.ts) holds nothing of whoever signs out, and goes on waiting for its own person.
     void import("./left-in-apps")
-      .then((m) => m.workHere())
+      .then((m) => (othersHere() ? "saved" : m.workHere()))
       .catch(() => "unknown" as const)
       .then((work) => others.postMessage({ answer: ask, work, unsaved: work !== "saved" }));
   };

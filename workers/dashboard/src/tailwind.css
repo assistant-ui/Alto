@@ -810,3 +810,8 @@ textarea:focus-visible:where(:not(.explore-page *)) {
 :is(dialog, [popover], [role="menu"], [role="listbox"]) {
   -webkit-app-region: no-drag;
 }
+
+/* Nothing of Alto's shows over the page of a sign-out, or of somebody else's (sign-out.ts cover): a toast is in the browser's top layer too, and may name a file. */
+:root:has(.sign-out-cover) [popover] {
+  display: none !important;
+}

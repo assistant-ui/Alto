@@ -5,6 +5,7 @@ import { SESSION_ANSWER_MS } from "../../startup";
 import { GUEST_ID_HEADER } from "../../../../packages/protocol/src/cloud-headers";
 import type { GuestMade, GuestMake, GuestRefusal } from "../../../../packages/protocol/src/guest-calls";
 import { pressedHere } from "./sign-in/sign-in";
+import { signOutNoted } from "./sign-in/signing-out";
 import { signedInFetch, CloudError, cloudAnswer } from "../platform/cloud/request";
 import { claimOpen } from "../files/drafts/cloud-drafts";
 import { dropCloudTreeCache } from "../files/listing/cloud-cache";
@@ -78,7 +79,11 @@ function tell<T extends unknown[]>(all: Iterable<(...said: T) => void>, ...said:
     }
   }
 }
+let byPress = false;
+/** Whether whoever was here last pressed Sign out, in any tab, until somebody is signed in again: what is theirs goes from every tab then. After a sign-in that only ended it may stay for them. */
+export const leftByPress = (): boolean => byPress;
 function holdForSignOut() {
+  byPress = true;
   say("signing-out");
   forgetTokens();
   clearTimeout(signingOut);
@@ -94,7 +99,8 @@ function endHold() {
 }
 if (accountChannel) {
   accountChannel.onmessage = (e: MessageEvent<{ user?: unknown; signingOut?: unknown; guest?: unknown }>) => {
-    if (e.data?.signingOut === true) return holdForSignOut();
+    // Closed to whoever signs out there, it is none of theirs: its apps would drop what they hold for their own person.
+    if (e.data?.signingOut === true) return others ? undefined : holdForSignOut();
     if (typeof e.data?.guest === "string") return beGuest(e.data.guest, false);
     const user = e.data?.user;
     if (typeof user !== "string" && user !== null) return;
@@ -126,7 +132,11 @@ function set(next: Account) {
   if (here !== undefined && personNow() !== here) forgetTokens();
   if (now !== undefined && was !== now) accountChannel?.postMessage({ user: now });
   tell(listeners);
-  if (now) firstHere ??= now;
+  if (now) {
+    firstHere ??= now;
+    // Not by a read that still finds the sign-in that ends.
+    if (signingOut === undefined && signOutNoted()?.user !== now) byPress = false;
+  }
   // Until a sign-out is over, a read may still find the sign-in that ends. For another person this page starts again,
   // and its apps never hear of them.
   if (now !== undefined && signingOut === undefined && (!now || now === firstHere)) say(now ? "signed-in" : "signed-out");

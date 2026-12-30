@@ -9,6 +9,7 @@ import type { Work } from "../../apps/updates/saved-work";
 import { pillButton } from "../../components/button";
 import { askSure } from "../../files/trash/delete-question";
 import { goWithoutFrames } from "../../runtime/sandbox/leave-frame";
+import { ownPage } from "../../mini/apps";
 import { sayWhile } from "../../shell/panels/say";
 import { accountNow, loadAccount, onAccountChanged, onOther, personOfPage, signedInAgain } from "../session";
 import { workHere } from "./left-in-apps";
@@ -116,7 +117,7 @@ function close(): void {
     over.words.textContent = `Someone else is signed in to Alto now, and ${work === "unsaved" ? "the last changes in this tab aren't saved" : "Alto couldn't check whether the last changes in this tab are saved"}. Only the person who made them can save them: once they sign in again in another tab, this one goes on.`;
     const button = document.createElement("button");
     button.type = "button";
-    button.className = pillButton;
+    button.className = ownPage() ? "solid-btn" : pillButton;
     button.textContent = "Go on without saving";
     button.onclick = go;
     over.words.after(button);

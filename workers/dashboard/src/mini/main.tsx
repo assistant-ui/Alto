@@ -6,7 +6,7 @@
 import { createRoot } from "react-dom/client";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import "./mini.css";
-import { type Account, accountNow, appToken, isUnread, loadAccount, onSignIn, personOfPage, signOutUnderWay, UNREAD_WORDS, useAccount } from "../account/session";
+import { type Account, accountNow, appToken, isUnread, leftByPress, loadAccount, onSignIn, personOfPage, signOutUnderWay, UNREAD_WORDS, useAccount } from "../account/session";
 import { early } from "../account/early";
 import { startOverForNextPerson } from "../account/identity/next-person";
 import { finishSignOut, watchSignOut } from "../account/sign-in/sign-out";
@@ -154,7 +154,7 @@ function Mini({ first, whose, known }: { first?: Open; whose?: string; known?: P
   }, []);
   useEffect(() => void (document.title = title && title !== app.name ? `${title} · ${app.name}` : app.name), [title]);
   // Their sign-in ended by itself: the file stays under what is said, as they may have written since, and goes on once they are back.
-  const ended = !!open && !!owner && owner === personOfPage() && !seeker && account.status !== "loading" && noted === undefined && !signOutUnderWay();
+  const ended = !!open && !!owner && owner === personOfPage() && !seeker && account.status !== "loading" && noted === undefined && !leftByPress();
   const signedOut = account.status === "signed-out" || (account.status === "unavailable" && (!account.unreachable || noted !== undefined));
   return (
     <div className="mini">
