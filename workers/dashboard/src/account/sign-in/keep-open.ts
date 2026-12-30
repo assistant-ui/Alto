@@ -5,11 +5,13 @@
 // Somebody else may sign in there. This page is not theirs: it isn't told of them (session.ts onOther), so no app here gets a
 // token of theirs, and nothing on it can be seen or pressed. With work that isn't saved it waits for the person it
 // is of, or till whoever is here says that it may go.
+import { UNSENT_MS } from "../../../../../packages/ui/src/storage/kept-names";
 import type { Work } from "../../apps/updates/saved-work";
 import { pillButton } from "../../components/button";
 import { askSure } from "../../files/trash/delete-question";
 import { goWithoutFrames } from "../../runtime/sandbox/leave-frame";
 import { ownPage } from "../../mini/apps";
+import { startWork } from "../../shell/tabs/work";
 import { sayWhile } from "../../shell/panels/say";
 import { accountNow, loadAccount, onAccountChanged, onOther, personOfPage, signedInAgain } from "../session";
 import { workHere } from "./left-in-apps";
@@ -37,8 +39,10 @@ export async function signInKeeping(leave: () => void): Promise<void> {
     });
     if (closed) return;
     if (work === "saved") return leave();
+    // Out of sight while they sign in in the other tab, this page would load again for a new version of Alto (pwa.ts).
+    keep();
     // Signed in again meanwhile, in another tab: the apps only have to connect.
-    if (now.status === "signed-in") return signedInAgain();
+    if (now.status === "signed-in") return signedInAgain(), void untilSaved();
     await beside(leave, work);
   } finally {
     looking = false;
@@ -85,6 +89,21 @@ async function beside(leave: () => void, work: Work): Promise<void> {
   if ((await askSure({ title: "Sign in without saving?", text: `${lost} ${how}`, action: "Sign in" })) && !closed) leave();
 }
 
+/** Ends that this page counts as at work: once what it held is saved, or its person's day is over, as for all they didn't send (ended.ts). It holds a new version back in every tab of this browser till then. */
+let kept: (() => void) | undefined;
+function keep(): void {
+  if (kept) return;
+  const end = startWork();
+  const day = setTimeout(() => (kept = void kept?.()), UNSENT_MS);
+  kept = () => (clearTimeout(day), end());
+}
+async function untilSaved(): Promise<void> {
+  while (kept && accountNow().status === "signed-in") {
+    if ((await look()) !== "unsaved") return (kept = void kept?.());
+    await new Promise((again) => setTimeout(again, 1_000));
+  }
+}
+
 let watching = false;
 /** From the first press on: whoever signs in next may be somebody else. */
 function watch(): void {
@@ -95,6 +114,7 @@ function watch(): void {
     if (accountNow().status !== "signed-in") return;
     closed?.();
     closed = undefined;
+    void untilSaved();
   });
 }
 

@@ -10,7 +10,7 @@ import { type Account, accountNow, appToken, isUnread, leftByPress, loadAccount,
 import { early } from "../account/early";
 import { startOverForNextPerson } from "../account/identity/next-person";
 import { finishSignOut, watchSignOut } from "../account/sign-in/sign-out";
-import { onSigningOut, signOutNoted } from "../account/sign-in/signing-out";
+import { onSigningOut, signingOutFor, signOutNoted } from "../account/sign-in/signing-out";
 import { backInTab } from "../account/back";
 import { tellArrived } from "../account/sign-in/arrived";
 import { personHere } from "../account/person-here";
@@ -153,8 +153,9 @@ function Mini({ first, whose, known }: { first?: Open; whose?: string; known?: P
     return () => window.removeEventListener(OPEN_HERE, other);
   }, []);
   useEffect(() => void (document.title = title && title !== app.name ? `${title} · ${app.name}` : app.name), [title]);
-  // Their sign-in ended by itself: the file stays under what is said, as they may have written since, and goes on once they are back.
-  const ended = !!open && !!owner && owner === personOfPage() && !seeker && account.status !== "loading" && noted === undefined && !leftByPress();
+  // Their sign-in ended by itself: the file stays under what is said, as they may have written since, and goes on once they are back. Somebody
+  // else's sign-out takes nothing from them.
+  const ended = !!open && !!owner && owner === personOfPage() && !seeker && account.status !== "loading" && !signingOutFor(owner) && !leftByPress();
   const signedOut = account.status === "signed-out" || (account.status === "unavailable" && (!account.unreachable || noted !== undefined));
   return (
     <div className="mini">

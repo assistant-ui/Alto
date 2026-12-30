@@ -12,7 +12,7 @@
 // another person in their place makes it certain. A wrong answer costs copies that are read again, and nothing unsent.
 import { UNSENT_MS } from "../../../../../packages/ui/src/storage/kept-names";
 import { accountNow, loadAccount, onAccountChanged, personNow, signInReads, signOutUnderWay } from "../session";
-import { signOutNoted } from "./signing-out";
+import { signingOutFor } from "./signing-out";
 
 /** Who was last read as signed in on this device, and when. `gone`: when nobody was first read since. */
 const HERE = "alto-signed-in";
@@ -77,13 +77,13 @@ export function watchEnded(pressed: () => number | undefined): void {
     clearTimeout(again);
     const now = accountNow();
     const here = read<Here>(HERE);
-    const signedOut = here && ((pressed() ?? 0) >= here.at || signOutNoted()?.user === here.user);
+    const signedOut = here && ((pressed() ?? 0) >= here.at || signingOutFor(here.user));
     if (now.status === "signed-in") {
       const user = now.user.id;
       // Somebody else is in their place, and nobody signed out in between.
       if (here && here.user !== user && !signedOut) ended(here.user);
       // Not while they sign out: the page of the sign-out has dropped it.
-      if (!signOutUnderWay() && signOutNoted()?.user !== user) write(HERE, { user, at: Date.now() });
+      if (!signOutUnderWay() && !signingOutFor(user)) write(HERE, { user, at: Date.now() });
       return;
     }
     // Only its own answer, and only with a network: a page that answers in Alto's place (a hotel's) is no sign-out.

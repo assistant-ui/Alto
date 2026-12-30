@@ -5,7 +5,7 @@ import { SESSION_ANSWER_MS } from "../../startup";
 import { GUEST_ID_HEADER } from "../../../../packages/protocol/src/cloud-headers";
 import type { GuestMade, GuestMake, GuestRefusal } from "../../../../packages/protocol/src/guest-calls";
 import { pressedHere } from "./sign-in/sign-in";
-import { signOutNoted } from "./sign-in/signing-out";
+import { signingOutFor } from "./sign-in/signing-out";
 import { signedInFetch, CloudError, cloudAnswer } from "../platform/cloud/request";
 import { claimOpen } from "../files/drafts/cloud-drafts";
 import { dropCloudTreeCache } from "../files/listing/cloud-cache";
@@ -135,7 +135,7 @@ function set(next: Account) {
   if (now) {
     firstHere ??= now;
     // Not by a read that still finds the sign-in that ends.
-    if (signingOut === undefined && signOutNoted()?.user !== now) byPress = false;
+    if (signingOut === undefined && !signingOutFor(now)) byPress = false;
   }
   // Until a sign-out is over, a read may still find the sign-in that ends. For another person this page starts again,
   // and its apps never hear of them.
