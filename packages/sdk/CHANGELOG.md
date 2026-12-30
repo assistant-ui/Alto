@@ -33,7 +33,8 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   no error. The cloud gives it up to 30 seconds after the response is over. A function now starts there once the
   response is over, as in Next, so it can read what the handler or its stream set. It started at once before, and still
   does when `after()` is called later than the handler (in its stream, or in other `after()` work) and in a page (a site's
-  embed, a tab of its own). In a page the work runs while that page is open.
+  embed, a tab of its own). In a page the work runs while that page is open. In the cloud, an answer
+  of a handler that gives `after()` a function has a `Content-Length` only if the handler set one.
 - `withAlto`: a route handler that imports `next/og` stops the build with the route, the file and what to do: have Next
   make the picture at build time, with an `opengraph-image` file or `dynamic = "force-static"`. Before, the build ended
   with `Could not resolve "node:stream"`. Any other `next/*` module that a handler imports, but `next/server`,

@@ -94,6 +94,18 @@ export function takeTurns(): void {
   turns = true;
 }
 
+/**
+ * A stream to pass an answer's body through. The cloud's runtime sends Content-Length only for a body whose length it
+ * knows, so one the headers name is told to it. With a Content-Encoding the header counts other bytes than the body's:
+ * a fetched answer's body is read decoded.
+ */
+function sameLength(headers: Headers): TransformStream<Uint8Array, Uint8Array> {
+  const { FixedLengthStream } = globalThis as { FixedLengthStream?: new (length: number) => TransformStream<Uint8Array, Uint8Array> };
+  const length = headers.get("content-length");
+  if (FixedLengthStream && length && /^\d+$/.test(length) && !headers.has("content-encoding")) return new FixedLengthStream(Number(length));
+  return new TransformStream();
+}
+
 /** Runs a handler for `request`, the one next/headers reads in it. */
 export async function answer<T>(request: Request, run: () => Promise<T>): Promise<T> {
   if (stored) {
@@ -116,7 +128,7 @@ export async function answer<T>(request: Request, run: () => Promise<T>): Promis
         return answered;
       }
       // Over once its reader has read the body, given it up, or been told that it broke off.
-      const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+      const { readable, writable } = sameLength(answered.headers);
       answered.body.pipeTo(writable).then(over, over);
       return new Response(readable, answered) as T;
     });
