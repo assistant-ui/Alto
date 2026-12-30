@@ -234,7 +234,7 @@ const host = resource((store: Store) => {
       duplicate: tool({
         description: "Copy a subtree with new IDs. Places an artboard to the right. Returns inserted IDs and revision.",
         parameters: { type: "object", properties: { page, revision, id }, required: ["revision", "id"] },
-        execute: ({ page, revision, id }, { caller }) => commands.as(caller).edit(revision, [duplicate(doc(page), id)], uid(), true, page),
+        execute: ({ page, revision, id }, { caller }) => commands.as(caller).edit(revision, duplicate(doc(page), [id]), uid(), true, page),
       }),
       apply: tool({
         description: 'One undoable batch of up to 200 edits. Each is {type:"style",id,style}, {type:"set",id,fields}, {type:"move",id,parent,index}, {type:"remove",id}, {type:"insert",parent,node}, {type:"token",key,value}, {type:"data",values}, {type:"convert",id,kind:"text"|"button"|"input"} or {type:"font",family,weight:"500",value:"data:font/woff2;base64,..."} (null to remove). A node matches get_tree. Optional request is a stable retry ID. Returns inserted IDs and revision.',

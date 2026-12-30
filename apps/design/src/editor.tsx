@@ -172,19 +172,9 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
   const create = (s: typeof sizes[number]) => void add([artboard(doc, s.name, s.width, s.height)], null);
   async function copy() {
     if (!selected || lock || !current) return;
-    const chosen = current.siblings.filter((n) => ids.includes(n.id));
-    const ops = chosen.map((n) => duplicate(doc, n.id));
-    if (selected.frame) {
-      let x = ops[0]!.node.frame!.x;
-      // Artboards copied together link to each other's copies.
-      const copies = new Map(chosen.map((n, i) => [n.id, ops[i]!.node.id]));
-      for (const n of layers(ops.map((op) => op.node))) if (n.to) n.to = copies.get(n.to) ?? n.to;
-      for (const [i, op] of ops.entries()) {
-        op.node.frame!.x = x;
-        x += op.node.frame!.width + 80;
-        op.index = doc.boards.length + i;
-      }
-    } else ops.reverse();
+    const ops = duplicate(doc, current.siblings.map((n) => n.id).filter((id) => ids.includes(id)));
+    // Each goes right after its own, so the last goes in first.
+    if (!selected.frame) ops.reverse();
     if (await edit(ops)) {
       const duplicated = ops.map((op) => op.node.id);
       if (ops[0]!.node.frame) center({ id: duplicated[0]! });
