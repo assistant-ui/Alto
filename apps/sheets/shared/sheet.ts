@@ -662,8 +662,9 @@ export function shift(input: string, dr: number, dc: number): string {
  * -count rows from `at` deleted: each reference follows the cells it names, $ or not, as in other spreadsheets. A
  * range takes in rows inserted inside it and loses the deleted ones; a reference to a cell deleted, or a range
  * deleted whole, becomes #REF!, and so does a cell pushed off the sheet (a range's end stops at its last row).
+ * `only`: just these rows follow (fixedRows), and the others stay as written.
  */
-function rowsMoved(input: string, at: number, count: number): string {
+function rowsMoved(input: string, at: number, count: number, only?: Set<number>): string {
   if (!isFormula(input) || !count) return input;
   let toks: Token[];
   try {
@@ -683,11 +684,12 @@ function rowsMoved(input: string, at: number, count: number): string {
   const text = (e: End, r: number | undefined) => `${e.c === undefined ? "" : `${e.ac ? "$" : ""}${colName(e.c)}`}${r === undefined ? "" : `${e.ar ? "$" : ""}${r + 1}`}`;
   let out = "";
   let from = 0;
-  for (const t of toks) {
+  for (const [i, t] of toks.entries()) {
     if (t.t !== "ref" || !onSheet(t)) continue;
+    const stays = (e: End) => !!only && e.r !== undefined && !only.has(2 * i + (e === t.b ? 1 : 0));
     let moved: string;
     if (!t.b) {
-      const r = row(t.a.r!);
+      const r = stays(t.a) ? t.a.r : row(t.a.r!);
       if (r === t.a.r) continue;
       moved = r === undefined ? "#REF!" : text(t.a, r);
     } else if (t.a.r === undefined && t.b.r === undefined) {
@@ -698,8 +700,8 @@ function rowsMoved(input: string, at: number, count: number): string {
       const [ra, rb] = [t.a.r ?? MAX_ROWS - 1, t.b.r ?? MAX_ROWS - 1];
       const [lo, hi] = [Math.min(ra, rb), Math.max(ra, rb)];
       const [nlo, nhi] = [row(lo, "lo"), row(hi, "hi")];
-      const gone = nlo === undefined || (count < 0 && lo >= at && hi <= last);
-      const top = (e: End, r: number) => (e.r === undefined ? undefined : r === lo ? nlo : nhi);
+      const gone = !stays(t.a) && !stays(t.b) && (nlo === undefined || (count < 0 && lo >= at && hi <= last));
+      const top = (e: End, r: number) => (e.r === undefined || stays(e) ? e.r : r === lo ? nlo : nhi);
       const [a, b] = [top(t.a, ra), top(t.b, rb)];
       if (!gone && a === t.a.r && b === t.b.r) continue;
       moved = gone ? "#REF!" : `${text(t.a, a)}:${text(t.b, b)}`;
@@ -889,10 +891,32 @@ export function keysAfter<T>(byKey: Record<string, T>, since: RowMove[]): Record
   return out;
 }
 
-/** A formula after `since`: its references follow the rows inserted and deleted, as the sheet's own formulas did. A sort leaves it, as it leaves the formulas outside it. */
-export function inputAfter(input: string, since: RowMove[]): string {
-  for (const m of since) if (!("to" in m)) input = rowsMoved(input, m.at, m.count);
+/** A formula after `since`: its references follow the rows inserted and deleted, as the sheet's own formulas did. A sort leaves it, as it leaves the formulas outside it. `only`: rowsMoved's. */
+export function inputAfter(input: string, since: RowMove[], only?: Set<number>): string {
+  for (const m of since) if (!("to" in m)) input = rowsMoved(input, m.at, m.count, only);
   return input;
+}
+
+/**
+ * The same for a copied formula, before shift: only its rows fixed with $ follow. `own`: what was copied with it, where
+ * that is pasted in the rows it had. The copy of one of its cells is in the same row there, so A$1 reads that and stays.
+ */
+export function copiedAfter(input: string, since: RowMove[], own?: Range): string {
+  return since.length ? inputAfter(input, since, fixedRows(input, own)) : input;
+}
+
+/** The rows fixed with $ in a formula but for those of `own`'s cells, each by its token's place there (a move keeps it): twice that, and one more for a range's second end. */
+function fixedRows(input: string, own?: Range): Set<number> {
+  const out = new Set<number>();
+  if (!isFormula(input)) return out;
+  try {
+    tokenize(input.slice(1)).forEach((t, i) => {
+      if (t.t === "ref") [t.a, t.b].forEach((e, j) => e?.ar && !(own && !e.ac && e.c !== undefined && inRange(own, e.r!, e.c)) && out.add(2 * i + j));
+    });
+  } catch {
+    // It can't be read, so it stays as it is (rowsMoved).
+  }
+  return out;
 }
 
 /**
