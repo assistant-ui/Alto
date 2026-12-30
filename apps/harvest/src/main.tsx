@@ -34,6 +34,12 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   return body as T;
 }
 
+/** The field that is open: an item's, for the state it would go to. */
+type Field = Omit<Asking, "note">;
+/** What is typed under an item: a reason, and Fixed's link. */
+type Typed = { reason?: string; link?: string };
+const fieldOf = (to: State) => (to === "fixed" ? "link" : "reason");
+
 function Harvest({ startProblem }: { startProblem?: string }) {
   const [start] = useState(savedView);
   const [source, setSource] = useState<Source>(start.source);
@@ -48,8 +54,8 @@ function Harvest({ startProblem }: { startProblem?: string }) {
   /** Items read whole (their whole text and history), on opening one. */
   const [whole, setWhole] = useState<ReadonlyMap<string, Item>>(new Map());
   const [failed, setFailed] = useState<ReadonlyMap<string, string>>(new Map());
-  /** The item whose reason field is open, the state it would go to, and what's typed so far. */
-  const [asking, setAsking] = useState<Asking>();
+  /** The open field, and what's typed so far, by item. */
+  const [{ asking, typed }, setForm] = useState<{ asking?: Field; typed: Readonly<Record<string, Typed>> }>({ typed: {} });
   const shown = useRef({ source, view });
   /** How many pages of the tab are wanted, the one Older is reading too: a reload reads as many, so Older's items stay. */
   const pages = useRef(1);
@@ -163,8 +169,12 @@ function Harvest({ startProblem }: { startProblem?: string }) {
         return failedAs(item.id, errorText(e));
       }
       failedAs(item.id);
-      // The field closes only if it still holds what was sent: words typed since stay.
-      setAsking((a) => (a?.id === item.id && a.to === to && a.note.trim() === (note ?? "") ? undefined : a));
+      // The field closes, and what was typed there goes, only if it still holds what was sent and no other button of the item was pressed: words typed since stay.
+      setForm((f) => {
+        const { [item.id]: was, ...others } = f.typed;
+        const here = f.asking?.id === item.id;
+        return was?.[fieldOf(to)]?.trim() !== note || (here && f.asking?.to !== to) ? f : { asking: here ? undefined : f.asking, typed: others };
+      });
       // It is saved: a list that can't be read again is said above it.
       await load(shown.current.source, shown.current.view).catch((e: unknown) => setProblem(errorText(e)));
     } finally {
@@ -173,11 +183,13 @@ function Harvest({ startProblem }: { startProblem?: string }) {
     }
   }
 
-  /** A button asks why first, and keeps a reason typed under another one; Fixed asks for a link. Pressing the state it is in puts it back in New. */
+  /** A button asks why first, with what was typed for it before. Pressing the state it is in puts it back in New. */
   function choose(item: Item, state: State) {
     const to: State = item.state === state ? "new" : state;
-    setAsking((a) => (a?.id === item.id && a.to === to ? undefined : { id: item.id, to, note: a?.id === item.id && a.to !== "fixed" && to !== "fixed" ? a.note : "" }));
+    setForm((f) => ({ ...f, asking: f.asking?.id === item.id && f.asking.to === to ? undefined : { id: item.id, to } }));
   }
+  const type = ({ id, to }: Field, text: string, closing?: true) =>
+    setForm((f) => ({ asking: closing ? undefined : f.asking, typed: { ...f.typed, [id]: { ...f.typed[id], [fieldOf(to)]: text } } }));
 
   const toggle = (id: string) =>
     setOpen((s) => {
@@ -191,7 +203,7 @@ function Harvest({ startProblem }: { startProblem?: string }) {
 
   const renderItem = (item: Item) => {
     const isOpen = open.has(item.id);
-    const itemAsking = asking?.id === item.id ? asking : undefined;
+    const itemAsking = asking?.id === item.id ? { ...asking, note: typed[item.id]?.[fieldOf(asking.to)] ?? "" } : undefined;
     return (
       <ItemRow
         key={item.id}
@@ -205,9 +217,9 @@ function Harvest({ startProblem }: { startProblem?: string }) {
         onToggle={toggle}
         onLoadWhole={(id) => void loadWhole(id)}
         onChoose={choose}
-        onAskingNote={(note) => setAsking((a) => (a ? { ...a, note } : a))}
+        onAskingNote={(note) => asking && type(asking, note)}
         onSend={(it, to, note) => void triage(it, to, note)}
-        onCancelAsking={() => setAsking(undefined)}
+        onCancelAsking={() => asking && type(asking, "", true)}
       />
     );
   };
