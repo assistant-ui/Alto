@@ -26,6 +26,8 @@ import { fileToEmbed } from "./embed-file";
 import { told } from "./messages/sdk-handler";
 import { launch, type LaunchHandlers, type AccessProblem, type LaunchOptions } from "./sandbox";
 import { fileShown } from "../../files/opening/open-file";
+import { keepsFilesOnHosts } from "../../files/create";
+import { beginsInPage } from "../../files/drafts/guest-files";
 import { findFile } from "../../files/listing/tree";
 import { resolvePath } from "../../files/listing/cloud-tree";
 
@@ -405,6 +407,11 @@ export async function showFileIn(box: HTMLElement, appId: string, liveFile: Live
     return () => {};
   }
   if (!drawn(app.bundleId)) {
+    on.fail(NOT_DRAWN);
+    return () => {};
+  }
+  // A file on this device alone, of an app that keeps its files on hosts, holds nothing to draw: its page would ask for a file.
+  if (liveFile?.kind === "local" && !liveFile.actor && !liveFile.actors && !liveFile.live && keepsFilesOnHosts(app) && !(liveFile.unmade && beginsInPage(app))) {
     on.fail(NOT_DRAWN);
     return () => {};
   }
