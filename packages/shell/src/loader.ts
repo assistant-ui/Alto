@@ -53,6 +53,8 @@ import { readBundleMeta } from "./bundle-meta.ts";
 import { BASE_FRAME_ALLOW, frameAllow, readManifest, type FramePermission } from "../../app-bundle/src/swbn/manifest.ts";
 import { type ColorSchemePreference } from "./color-scheme.ts";
 import { checkHostedHead, watchKeys, createSandboxFrame, confirmTrust, directOpenUrl, READY_TIMEOUT_MS, watchBoot } from "./sandbox-frame.ts";
+import { SEALED_FLAGS } from "../../../workers/sandbox/src/config.ts";
+import { claimSealed, eraseSealed, publisherOf } from "./sealed.ts";
 
 export { EmbedError, type TrustStore } from "./copies.ts";
 
@@ -107,6 +109,8 @@ export interface LoadOptions {
   trustStore?: TrustStore;
   /** The sandbox origin template, with `{key}` for the app's label (EmbedOptions.sandbox). */
   sandbox?: string;
+  /** The app reaches no server, or doesn't open (EmbedOptions.unstable_network). */
+  unstable_network?: "none";
   /** This page's salt (keepSalt): the app runs on its salted origin. Not for an app from a URL. */
   salt?: string;
   /** Light or dark for the app's page (the frame's CSS color-scheme). Default "system". */
@@ -461,6 +465,14 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
   let copy: { id: string; salt?: string } | undefined;
   const pinned = isUrl(src) ? src : undefined;
   const wantDid = "did" in src ? src.did : undefined;
+  const sealed = options.unstable_network === "none";
+  /** The sealed address this embed has, for as long as its frame may show the app. */
+  let claim: Promise<{ label: string; free: () => void }> | undefined;
+  const unclaim = () => void claim?.then(({ free }) => free(), () => {});
+  const sealedAs = (label: string) => (claim ??= claimSealed(label)).then((c) => c.label);
+  /** The app's DID document, read here for its sealed boot page. */
+  let publisher: Awaited<ReturnType<typeof publisherOf>>;
+  const published = () => (publisher ? { publisher } : {});
   let cacheKey: string | undefined;
   let checkedSalt: string | undefined;
 
@@ -498,7 +510,9 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
     if (!destroyed) options.onUnload?.();
   };
 
-  const allowFor = (permissions?: FramePermission[]) => {
+  // A browser's own voice service hears a sealed app's microphone and sends it on.
+  const allowFor = (permissions?: FramePermission[]) => (sealed ? allowOf(permissions).split(";").filter((f) => !/microphone|speech/i.test(f)).join(";") : allowOf(permissions));
+  const allowOf = (permissions?: FramePermission[]) => {
     if (typeof options.allow === "string") return options.allow;
     if (options.allow) return options.allow(permissions);
     const extra = frameAllow(permissions, () => false);
@@ -627,7 +641,7 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
   const sendBundleNow = () => {
     if (!bundle || !("bytes" in bundle)) return;
     const bytes = bundle.bytes.slice(0);
-    if (bundle.signed) frame.post({ type: "alto:load", bundle: bytes, trust, ...keyed(), ...landing() }, [bytes]);
+    if (bundle.signed) frame.post({ type: "alto:load", bundle: bytes, trust, ...published(), ...keyed(), ...landing() }, [bytes]);
     else frame.post({ type: "alto:load-url", bundle: bytes, url: bundle.id, ...landing() }, [bytes]);
   };
 
@@ -640,7 +654,7 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
     }
     if ("bytes" in bundle) {
       // `bundleHash` pins the build: `hash` is only the label the copy keeps it under, which the app's code can write.
-      frame.post({ type: "alto:open", hash: bundle.hash, bundleHash: bundle.build, ...trusted(), ...keyed(), ...rechecked(), ...landing() });
+      frame.post({ type: "alto:open", hash: bundle.hash, bundleHash: bundle.build, ...trusted(), ...published(), ...keyed(), ...rechecked(), ...landing() });
       return;
     }
     // As Alto opens an app its host serves: pinned to the build this page read.
@@ -650,6 +664,8 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
   const frame = createSandboxFrame(iframe, {
     colorScheme: options.colorScheme ?? "system",
     openExternal: options.openExternal,
+    // An address can carry anything the app puts in it.
+    ...(sealed && { flags: SEALED_FLAGS, refuseOpen: () => ({ error: "unavailable", message: "This site keeps this app to itself, so it can't open links." }) }),
     onBootReady: () => {
       stopSilent?.();
       if (bundle) openInBoot();
@@ -808,6 +824,8 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
       earlyState = undefined;
       const startEarly = async (did: string, permissions?: FramePermission[]) => {
         if (!reading || stale() || !matchesDid(did) || !parseDid(did) || earlyState?.did === did) return;
+        // A sealed one's address is claimed once the app is known for certain.
+        if (sealed) return;
         const early = await copyOf(did, options.sandbox, checkedSalt).catch(() => undefined);
         if (!reading || stale() || !early || earlyState?.did === did) return;
         earlyState = { origin: early.origin, did, key: early.key, permissions, ready: false };
@@ -823,7 +841,8 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
       }
       if (stale()) return;
       // A late alto:ready opens whatever is in bundle. Keep the candidate private until its DID and origin are checked.
-      const candidate = await openBundle(src, abort.signal, fetcher, startEarly, cached, cacheKey).finally(() => {
+      if (sealed && isRemote(src)) throw new EmbedError("bad-url", "An app from a URL needs its server, so unstable_network can't be \"none\" for it.");
+      const candidate = await (sealed && !isRemote(src) ? loadBundle(isUrl(src) ? src.url : src.bytes, abort.signal, fetcher) : openBundle(src, abort.signal, fetcher, startEarly, cached, cacheKey)).finally(() => {
         reading = false;
       });
       if (stale()) return;
@@ -831,7 +850,10 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
       if (pinned?.hash && "build" in candidate && candidate.build !== pinned.hash) throw new EmbedError("wrong-build", `This bundle is another build than ${pinned.hash.slice(0, 12)}….`);
       // Only a signed app takes the salt (takesSalt, which copyOf applies).
       const salt = checkedSalt;
-      const { origin, boot, key } = await copyOf(candidate.id, options.sandbox, salt);
+      if (sealed && candidate.signed) publisher = await publisherOf(candidate.id);
+      const { origin, boot, key } = await copyOf(candidate.id, options.sandbox, salt, sealed ? sealedAs : undefined);
+      // Claimed as this embed went.
+      if (destroyed) unclaim();
       if (stale()) return;
       bundle = candidate;
       bootUrl = boot;
@@ -874,10 +896,11 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
     checkedSalt = isRemote(src) ? undefined : checkSalt(options.salt);
     const srcUrl = pinned ? checkUpdateUrl(new URL(pinned.url, location.href).href) : undefined;
     const cachedUrl = typeof srcUrl === "object" ? srcUrl.href : undefined;
-    cacheKey = cachedUrl && pinned ? cacheKeyOf(cachedUrl, pinned) : undefined;
+    // A sealed one opens from its boot page alone, which looks at the browser first: nothing is kept for a direct open.
+    cacheKey = cachedUrl && pinned && !sealed ? cacheKeyOf(cachedUrl, pinned) : undefined;
     const cached = cacheKey ? readEmbedCache(cacheKey) : undefined;
     // A URL of one build opens directly only if that build is the one the sandbox stored.
-    if (cachedUrl && cached?.primaryPath && matchesDid(cached.did) && (!pinned?.hash || pinned.hash === cached.hash)) {
+    if (!sealed && cachedUrl && cached?.primaryPath && matchesDid(cached.did) && (!pinned?.hash || pinned.hash === cached.hash)) {
       const url = cachedUrl;
       // Offline-first direct open: launch immediately from the sandbox's verified local copy (0 network requests),
       // then check the bundle's 64 KiB head in the background so newer builds are picked up on the next open.
@@ -943,7 +966,9 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
       unload();
       frame.clear(null);
       loadedAllow = "";
-      await eraseCopy(copy.id, options.sandbox, copy.salt);
+      const { id, salt } = copy;
+      if (claim) await eraseSealed((await claim).label, !destroyed, (as) => eraseCopy(id, options.sandbox, salt, as));
+      else await eraseCopy(id, options.sandbox, salt);
     },
     destroy() {
       destroyed = true;
@@ -954,6 +979,8 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
       abort.abort();
       frame.clear(null);
       frame.dispose();
+      // Only after frame.clear took the frame out of the page: the address is then nobody's, and free for the next.
+      unclaim();
       iframe.allow = ownAllow;
     },
   };

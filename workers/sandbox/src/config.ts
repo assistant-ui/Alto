@@ -127,6 +127,7 @@ export function originLabel(hostname: string): string | undefined {
  * share an address. The hyphen keeps it from ever being an app's label itself, as a companion's does.
  */
 const SEALED_LABEL = /^([a-z2-7]{52})-sealed[1-9]?$/;
+export const sealedLabel = (label: string, nth: number) => `${label}-sealed${nth || ""}`;
 /** Whether an app on `hostname` reaches no server. */
 export const sealedHost = (hostname: string) => SEALED_LABEL.test(hostLabel(hostname) ?? "");
 /** A sealed frame's sandbox flags, on the frame and in its pages' policy: no window of its own to open. */

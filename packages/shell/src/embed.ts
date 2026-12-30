@@ -28,6 +28,7 @@
 //                 host's DBAT broker is with `unstable_dbat`
 //   app  -> host  alto:error-report { report }   filed to `forwardErrors`, when set
 //   app  -> host  alto:open-settings, alto:voice
+//   With unstable_network: "none" (sealed.ts) the app runs on a sealed address, and alto:open-external is refused.
 //   app  -> host  alto:experimental-site   what the site offers of its own (tools.ts)
 //   host -> frame alto:pinch-in { x, y, deltaY, deltaMode }  a trackpad pinch
 //                 Chrome gave this page instead of the app (forwardFramePinch)
@@ -92,6 +93,16 @@ export interface EmbedOptions {
    * page new, empty copies. Not for an app from a URL. Off by default.
    */
   salt?: string;
+  /**
+   * Experimental. "none": the app reaches no server, only this page, through what `services` offers it. Chrome 159 and later hold it to that
+   * (by Connection-Allowlist; Edge has the same engine, not tested). In a browser that can't, the app doesn't open and `onError` gets
+   * "network-not-limited" (or "network-not-checked", where a look at the browser didn't come off: offline, say); embed it without this
+   * option to run it there all the same. It runs on an address of its own, with
+   * storage apart from the same app without the limit, and apart for each copy open at once. It opens no links or windows and has
+   * no microphone, and an app from a URL can't be opened so. What your own tools, `forwardErrors` and onLog pass on is
+   * yours to see to, and other frames on your page can take messages from it. Missing: the app may reach any server.
+   */
+  unstable_network?: "none";
   services?: Services;
   permissions?: Permissions;
   /**
@@ -153,7 +164,7 @@ export interface EmbedOptions {
 }
 
 /** What embedApp's handle can change without reloading the app. */
-export type LiveOptions = Omit<EmbedOptions, "src" | "did" | "sandbox" | "spendStore" | "trustStore" | "salt">;
+export type LiveOptions = Omit<EmbedOptions, "src" | "did" | "sandbox" | "spendStore" | "trustStore" | "salt" | "unstable_network">;
 
 export interface Embed {
   /** Swaps services, permissions or callbacks; the app keeps running. */
@@ -162,7 +173,8 @@ export interface Embed {
   destroy(): void;
   /**
    * Erases this page's copy of the app: what it stored and the sandbox's copy of its bundle. The frame goes blank
-   * first; embed it again to start over. Rejects before the app's bundle has checked out (no copy to name yet).
+   * first; embed it again to start over. Rejects before the app's bundle has checked out (no copy to name yet). With
+   * `unstable_network`, every copy this site has of the app; rejects with "still-open" when one of them is open elsewhere and kept its data.
    */
   erase(): Promise<void>;
 }
@@ -187,6 +199,8 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
   let live: LiveOptions = options;
   // Before anything starts: a spendLimit that isn't one throws here, as it does in update().
   let spendLimit = pageSpendLimit(options.spendLimit);
+  const sealed = options.unstable_network === "none";
+  if (options.unstable_network !== undefined && !sealed) throw new TypeError('unstable_network is "none", or left out.');
   const cleanups: (() => void)[] = [];
   /** Answers given to prompts in this embed; a reload asks again. */
   const answered = new Map<Capability, boolean>();
@@ -198,7 +212,8 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
   const ownAllow = iframe.allow;
   // Nested: this page is an app's own, in a sandbox, so the page above is its shell (Alto, or a site that embeds it).
   // Any other page framed by a site keeps its calls: the site above it is nobody it trusts.
-  const nested = window.parent !== window && ownSandbox() !== undefined;
+  // A sealed app's calls stop here: this page answers them, or nobody.
+  const nested = !sealed && window.parent !== window && ownSandbox() !== undefined;
 
   // The app's error reports, held and sent as Alto's shell sends its own; `host` is the
   // URL each was filed for. The site's own sendBeacon and keepalive fetches share the page's keepalive budget, which
@@ -300,6 +315,7 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
     trustStore: options.trustStore,
     sandbox: options.sandbox,
     salt: options.salt,
+    unstable_network: options.unstable_network,
     colorScheme: options.colorScheme ?? "system",
     allow: allowFor,
     onReady: (app) => live.onVerified?.(app),
@@ -322,7 +338,8 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
           // A site's frame: no file, no shell chrome (markSpace 0), and the app can tell where it runs (alto.onSite).
           const reply = { type: "alto:hello:reply", id, did: current.id, ...(current.name !== "This app" && { name: current.name }), ...(current.release ?? { version: "0" }), site: true };
           // An app on this page's own app (nested) has no broker here: its token is its shell's to give, above.
-          const broker = nested ? undefined : live.unstable_dbat;
+          // Nor has a sealed one: a token is for a server of the app's.
+          const broker = nested || sealed ? undefined : live.unstable_dbat;
           if (!broker) post(reply);
           else void brokerHello(broker).then((dbat) => !destroyed && post({ ...reply, ...(dbat && { dbat }) }));
           return;

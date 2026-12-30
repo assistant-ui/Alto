@@ -1,15 +1,12 @@
-// Not in use yet: the shell's half (`unstable_network` in packages/shell, and its lock that keeps two open copies off one address) isn't
-// in the repository. Until it is, whoever frames sealed copies has to keep them apart itself.
-//
 // A sealed copy (config.ts sealedHost): an app that reaches its own address and the page around it, and no server. A site asks for
-// one with unstable_network: "none" (packages/shell). Its host name alone says so, to the sandbox's server
+// one with unstable_network: "none" (packages/shell/src/embed.ts). Its host name alone says so, to the sandbox's server
 // (worker.ts) and to the service worker (sw.ts): both put `seal` on every answer they give there. Nothing stored decides it, since the app can
 // write everything its origin stores.
 //
 // What holds it is the browser: `Connection-Allowlist` (https://wicg.github.io/connection-allowlists/) lets no fetch, navigation, worker, WebRTC,
 // WebTransport or name lookup of the answer's page leave for another origin. A page of the address without the header would be a way out, as a page of the same origin
 // can use its window: so no page there frames one (frame-src) or opens one (sandbox, without allow-popups). Cloudflare answers some paths of every
-// address itself (/cdn-cgi/), without our headers. And no two open copies share an address: one
+// address itself (/cdn-cgi/), without our headers. And no two open copies share an address (packages/shell/src/sealed.ts): one
 // could send its own frame to such a page and the other use it.
 //
 // A browser that doesn't know the header lets everything through, so the boot page runs nothing before it has seen the

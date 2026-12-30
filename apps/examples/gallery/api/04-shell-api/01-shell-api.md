@@ -28,7 +28,7 @@ export function Counter() {
 }
 ```
 
-Use a client component. Changes to `src`, `did`, `salt` or `sandbox` start a new embed. The component compares a URL by its text, a remote by its URL and start path, and bytes by object identity. Keep byte arrays stable across renders. To change either store, remount the component with a different React `key`.
+Use a client component. Changes to `src`, `did`, `salt`, `sandbox` or `unstable_network` start a new embed. The component compares a URL by its text, a remote by its URL and start path, and bytes by object identity. Keep byte arrays stable across renders. To change either store, remount the component with a different React `key`.
 
 ## embedApp
 
@@ -57,12 +57,12 @@ export function mountCounter(iframe, status) {
 
 - With no `onPermissionRequest` callback, `embedApp` denies [permission requests](#/embed-options/handle-permissions) set to `"prompt"`.
 - `update(options)` **replaces** the current `LiveOptions`. Pass every live setting you still need. Omitted properties return to their defaults.
-- `await erase()` unloads the frame and asks the sandbox to clear this copy’s local data. Confirm with the person first. It can fail with `not-ready` before the app has been identified. It leaves hosted files and your site’s own stores alone.
+- `await erase()` unloads the frame and asks the sandbox to clear this copy’s local data. Confirm with the person first. It can fail with `not-ready` before the app has been identified. With `unstable_network` it clears every copy your site has of the app. If one is open elsewhere, that copy keeps its data and `erase()` fails with `still-open`. It leaves hosted files and your site’s own stores alone.
 - `destroy()` releases listeners and pending work, flushes queued reports and blanks the iframe. Call it on unmount, including after an erase. It leaves the iframe element in the page.
 
 ## Fixed options
 
-These six settings belong to one embed. To change them, destroy it and create another.
+These seven settings belong to one embed. To change them, destroy it and create another.
 
 | Option | Value |
 | --- | --- |
@@ -70,6 +70,7 @@ These six settings belong to one embed. To change them, destroy it and create an
 | `did` | The full ID from your [signed release](#/distribute), such as `did:web:example.com:apps:reader`. A different signing identity fails with `wrong-app`. Omit `did` for a remote website. |
 | `sandbox` | Sandbox origin template containing `{key}`. Most sites can omit it. |
 | `salt` | A stable private value for a signed copy. See [copy origins](02-shell-loader.md#copyorigin). |
+| `unstable_network` | Experimental. `"none"` [keeps the app from other servers](#/embed-an-app/keep-the-app-from-other-servers), or doesn’t open it. |
 | `trustStore` | Where the site remembers app identity and update history. See [trust](02-shell-loader.md#trust). |
 | `spendStore` | Where the page keeps AI usage estimates. See [spending](03-shell-services.md#spending). |
 
@@ -120,6 +121,10 @@ For a bundle, `app.release?.version` is a string (`"0"` when omitted). Compare b
 | `bad-signature`, `bad-identity` | Use a known good release and inspect the publisher’s packaging step. |
 | `no-sandbox` | Check your page’s own address first. It has to be on HTTPS, or on `http://localhost` or `http://127.0.0.1`. If your page’s frame policy blocks the sandbox, the message names the address to add. Otherwise check connectivity. |
 | `storage-blocked` | The browser gives the app’s frame no storage, as some do with third-party cookies blocked. The message tells the visitor how to allow it. `<AltoApp>` shows it. |
+| `network-not-limited` | You passed `unstable_network: "none"`, and this browser can’t keep an app from other servers. Chrome 159 and later can. |
+| `network-not-checked` | The same option, but the browser couldn’t be checked. This happens offline or on a very slow connection. Try again. |
+| `framed` | Your page is in a frame of another site. An app with `unstable_network` opens only where your own pages are around it. |
+| `too-many` | Ten copies of an app with `unstable_network` are open on your site already, in all tabs together. |
 | `not-kept` | The browser window doesn’t keep the app’s files, as some private windows do. Try a normal window. |
 | `not-opened` | The app was started four times and didn’t come up. Reload the page. If it stays, check the bundle and its signature. |
 

@@ -21,6 +21,14 @@ export interface AltoAppProps extends Omit<EmbedOptions, "src"> {
 }
 
 const LABELS: Record<Capability, string> = { ai: "use AI", clipboard: "read your clipboard" };
+/** The errors a visitor can do something about, in words for them. */
+const SHOWN: Partial<Record<string, string>> = {
+  [STORAGE_BLOCKED]: STORAGE_BLOCKED_MESSAGE,
+  "network-not-limited": "This browser can't keep this app from other servers, so it isn't opened here. A current Chrome can.",
+  "network-not-checked": "This app couldn't be checked, so it isn't opened. Look at your connection, then try again.",
+  framed: "This app doesn't open inside another site's page. Open this page by itself.",
+  "too-many": "This app is open too often on this site. Close it in another place or tab, then try again.",
+};
 /** How long Allow waits after the question shows, so a click meant for the app can't land on it. */
 const ALLOW_DELAY_MS = 600;
 
@@ -35,9 +43,9 @@ const srcKey = (src: EmbedOptions["src"]) =>
  * question over the frame. `colorScheme` ("light", "dark", default
  * "system") is the app's light or dark; pass the site's theme to have the
  * app follow it. Changing services, permissions, colorScheme or callbacks
- * doesn't reload the app. Changing `src`, `did`, `sandbox` or `salt` does.
+ * doesn't reload the app. Changing `src`, `did`, `sandbox`, `salt` or `unstable_network` does.
  */
-export function AltoApp({ src, did, sandbox, salt, className, style, title, ...live }: AltoAppProps) {
+export function AltoApp({ src, did, sandbox, salt, unstable_network, className, style, title, ...live }: AltoAppProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const embed = useRef<Embed | null>(null);
   const [app, setApp] = useState<EmbeddedApp>();
@@ -97,7 +105,7 @@ export function AltoApp({ src, did, sandbox, salt, className, style, title, ...l
     setApp(undefined);
     setLoaded(false);
     setError(undefined);
-    const e = embedApp(iframe, { ...latest.current, src, did, sandbox, salt });
+    const e = embedApp(iframe, { ...latest.current, src, did, sandbox, salt, unstable_network });
     embed.current = e;
     return () => {
       e.destroy();
@@ -108,7 +116,7 @@ export function AltoApp({ src, did, sandbox, salt, className, style, title, ...l
       });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a URL or an app from a URL by what it names, not the object
-  }, [srcKey(src), did, sandbox, salt, tries]);
+  }, [srcKey(src), did, sandbox, salt, unstable_network, tries]);
 
   const answer = (yes: boolean) => {
     prompt?.answer(yes);
@@ -134,8 +142,7 @@ export function AltoApp({ src, did, sandbox, salt, className, style, title, ...l
       )}
       {error && (
         <div role="alert" style={{ ...overlay, flexDirection: "column", gap: 12 }}>
-          {/* A browser setting the visitor can change: this package's own words for it. */}
-          <p style={{ maxWidth: 420, margin: 0 }}>{error.code === STORAGE_BLOCKED ? STORAGE_BLOCKED_MESSAGE : "This app couldn't load."}</p>
+          <p style={{ maxWidth: 420, margin: 0 }}>{SHOWN[error.code] ?? "This app couldn't load."}</p>
           <button type="button" onClick={() => setTries((n) => n + 1)}>
             Try again
           </button>

@@ -66,6 +66,7 @@ In production an app usually runs at `https://<label>.apps.auiusercontent.com`. 
 | `<label>` | The app’s service worker, bundle and browser storage for one copy |
 | `appos-keep` | A separate store for a site’s salt |
 | `<label>-companion` | An optional separate origin for code such as editor extensions |
+| `<label>-sealed` | An experimental copy that reaches no server. A second copy open at once gets `-sealed1`, and so on. |
 
 ### Unsalted origins
 
@@ -82,6 +83,10 @@ The parent derives a value for that app and sends it to the sandbox during boot.
 ### Backup salt origin (`appos-keep`)
 
 Alto saves a salt locally and asks the separate keep origin to remember it. `alto:keep-salt` and `alto:salt` are the request and answer. A site can use [`keepSalt`](#/shell-loader/copyorigin) to recover an existing value if the browser retained it. It can’t recover deleted files or browser data.
+
+### Sealed origins
+
+A site can ask for an app that reaches no server (`unstable_network`). It then runs on a sealed origin with storage of its own. Every answer there carries `Connection-Allowlist: (response-origin)`, a policy against framing its own pages and one against opening windows. The boot page takes only `alto:open`, `alto:load`, `alto:load-url` and `alto:erase` there. It runs nothing until it has seen the browser enforce the header. Otherwise it replies with `alto:error` and code `network-not-limited`, or `network-not-checked` if it couldn’t check, for example offline. It can’t read a publisher’s DID document there, so the parent sends it as `publisher` with `alto:open` and `alto:load`. There is no companion, proof or quick open.
 
 ### Companion origins
 
@@ -176,6 +181,7 @@ Keep these paths out of app routes. The sandbox handles the entire `/__alto/` pr
 | `/__alto/handed/` | Serve an attachment once by ID. An unused ID expires after ten seconds. |
 | `/__alto/not-saved` | Signal a failed download to the browser. Check the app’s console for the original path and error. |
 | `/__alto/assets/` and `/__alto/fonts/` | Sandbox scripts and fonts |
+| `/__alto/probe.js` | Ask in a worker whether a sealed origin is kept from other servers |
 | `/__alto/companion` and `/__alto/companion-relay.js` | Start a companion and forward its bundle |
 | `/__alto/carry.html` | Transfer a copy’s data during a move |
 | `/__alto/erase.html` and `/__alto/clear` | Remove a copy and clear site data |

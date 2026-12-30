@@ -10,6 +10,8 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 - `<AltoApp>` has a **Try again** button when the app couldn't load. It opens the app anew.
 - When the page's own Content-Security-Policy blocks the sandbox, `onError` gets `"no-sandbox"` at once, and its message
   names what to add to `frame-src`. It came after 15 seconds and named no reason.
+- Experimental: `unstable_network: "none"` keeps the app from every server but its own address. Chrome 159 and later hold it to that; in a
+  browser that can't, the app doesn't open and `onError` gets `"network-not-limited"`.
 
 ## 0.0.12
 

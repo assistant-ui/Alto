@@ -99,10 +99,10 @@ export function copyId(app: string | URL | { remote: string | URL }): string {
 }
 
 /** The origin of the copy of `id` (copyId) in a frame of `parent`: salted with `salt` where it takes one (takesSalt). */
-async function originOf(id: string, parent: string, sandbox: string | undefined, salt: string | undefined): Promise<{ origin: string; key?: string }> {
+async function originOf(id: string, parent: string, sandbox: string | undefined, salt: string | undefined, as = (label: string) => Promise.resolve(label)): Promise<{ origin: string; key?: string }> {
   const key = salt && takesSalt(id) ? await copyKey(salt, id) : undefined;
   const label = key ? await labelInChain(id, await chainOf(parent, key)) : await labelIn(id, parent);
-  return { origin: sandboxOrigin(templateOf(sandbox), label), key };
+  return { origin: sandboxOrigin(templateOf(sandbox), await as(label)), key };
 }
 
 /**
@@ -118,11 +118,12 @@ export async function copyOrigin(app: string | URL | { remote: string | URL }, o
 
 /**
  * Where `id` runs for this page: its origin, its boot page's URL, and (with a salt) the app's copy key (`key`) to pass
- * in boot/erase postMessage commands. A salted origin is one the app can prove is its own (labelInChain).
+ * in boot/erase postMessage commands. A salted origin is one the app can prove is its own (labelInChain). `as`: the label it
+ * runs on in place of its own (sealed.ts).
  */
-export async function copyOf(id: string, sandbox: string | undefined, salt: string | undefined): Promise<{ origin: string; boot: string; key?: string }> {
+export async function copyOf(id: string, sandbox: string | undefined, salt: string | undefined, as?: (label: string) => Promise<string>): Promise<{ origin: string; boot: string; key?: string }> {
   checkPage(sandbox);
-  const { origin, key } = await originOf(id, location.origin, sandbox, salt);
+  const { origin, key } = await originOf(id, location.origin, sandbox, salt, as);
   return { origin, boot: `${origin}${BOOT_PATH}`, ...(key ? { key } : {}) };
 }
 
@@ -199,8 +200,8 @@ const hiddenBoot = (url: string, start: (post: (msg: unknown, transfer?: Transfe
   hiddenBootFrame(url, start, until, { timeoutMs: HIDDEN_TIMEOUT_MS, makeError: (code, message) => new EmbedError(code, message) }).done;
 
 /** Erases this page's copy of the app `id`: its data and the sandbox's stored bundle. */
-export async function eraseCopy(id: string, sandbox?: string, salt?: string): Promise<void> {
-  const { boot, key } = await copyOf(id, sandbox, checkSalt(salt));
+export async function eraseCopy(id: string, sandbox?: string, salt?: string, as?: (label: string) => Promise<string>): Promise<void> {
+  const { boot, key } = await copyOf(id, sandbox, checkSalt(salt), as);
   await hiddenBoot(boot, (post) => post({ type: "alto:erase", id, ...(key ? { key } : {}) }), ["alto:erased"]);
 }
 
