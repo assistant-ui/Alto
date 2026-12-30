@@ -33,13 +33,21 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   file back only when it matches the name's case. A line with a bracket that never closes, or with a `[:name:]` git
   doesn't know, stops the pack with its line number: git ignores nothing by such a line. Look at what a bundle packed
   before holds if your `.gitignore` has such rules.
-- `alto-sdk pack`, `pack()` and `alto()` leave out more files whose name says keys or secrets, whatever a `.gitignore`
-  says: a private key (`*.p8` too), a password store or list (`*.kdbx`, `htpasswd`), an environment file (`env.local`,
-  `*.env`), a file named for secrets or credentials (`secrets.yaml`, `credentials`, `serviceAccountKey.json`,
-  `*-firebase-adminsdk-*.json`, `client_secret_*.json`), `kubeconfig`, `*.tfstate` and `*.tfvars`. They say what
-  they left out: such files by name, a `.gitignore`'s by their number. A file whose name may say a secret and that an
-  app may ship on purpose goes in and is named: `token.json`, `auth.json`, `*.asc`, `*.gpg`, `*.sqlite`, `*.sql`. When a
-  page of the app asks for a file that was left out, the pack fails and names it: the app would break.
+- `alto-sdk pack`, `pack()` and `alto()` leave out more of what a name says holds keys or secrets, whatever a `.gitignore` says: a private key
+  (`*.p8` too), a password store or list (`*.kdbx`, `htpasswd`), an environment file (`env.local`, `*.env`), a file
+  or a folder named for secrets or credentials (`secrets.yaml`, `credentials`, `*.secrets.json`), a cloud account's or
+  a service account's keys (`accessKeys.csv`, `rootkey.csv`, `serviceAccountKey.json`, `*-firebase-adminsdk-*.json`,
+  `client_secret_*.json`), `kubeconfig`, `*.tfstate`, `*.tfvars`, and a copy of any of them (`.bak`, `.old`, `.orig`).
+  A file of up to 64 KB that holds a private key stays out whatever its name. A file whose name may say a secret and
+  that an app may ship on purpose goes in and is named: `token.json`, `auth.json`, `*.asc`, `*.gpg`, `*.sqlite`,
+  `*.db`, `*.sql`, `*.ovpn`, `wp-config.php` and a few more.
+- What git ignores stays out of every folder they pack, with or without a `package.json`: by the folder's own
+  `.gitignore` files, by those above it up to the repository's top, by `.git/info/exclude` and by your own ignore
+  file. A folder that is itself ignored from above (`dist`, `build`, `out`) is a build's output: the rules above it
+  don't count inside it, and a line says so.
+- They say what they left out: by name what a name or a file's own text left out, by number what git ignores.
+  The pack fails when a page's script or stylesheet tag loads a file that was left out, since that page would
+  break; for a picture or any other file a tag loads it says so and packs.
 
 ## 0.0.13
 

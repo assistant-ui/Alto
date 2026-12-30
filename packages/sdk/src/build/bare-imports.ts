@@ -1,9 +1,8 @@
 // What a hand-written page can't load: a module imported by its package's name, with no import map to say where it is.
 // pack() warns of it, since the page then stays as its HTML is, and only the browser's console says why. Node only.
 
-/** Each script of a page: its attributes and its text. One that is never closed goes to the page's end, as in a browser. */
-const SCRIPT = /<script\b([^<>]*)>([^]*?)(?:<\/script>|$)/gi;
-const TYPE = /\btype\s*=\s*["']?(\w+)/i;
+import { attribute, pageTags } from "../../../app-bundle/src/page-tags.ts";
+
 const IMPORT = /(?:(?:import|export)\b[^'"`;()]*?\bfrom|import)\s*["']([^"'\n]+)["']/y;
 
 /** Where the code at or after `at` goes on, past blanks, semicolons and comments. */
@@ -32,7 +31,7 @@ function* starting(code: string) {
 
 /** The first import by name that the page `html` reaches from its module scripts: which file has it, and the name. `text` reads a file of the bundle. */
 export function bareImport(html: string, text: (path: string) => string | undefined): { file: string; name: string } | undefined {
-  const scripts = [...html.replace(/<!--[^]*?(?:-->|$)/g, "").matchAll(SCRIPT)].map(([, attributes, inline]) => ({ attributes, inline, type: TYPE.exec(attributes)?.[1]?.toLowerCase() }));
+  const scripts = pageTags(html).filter((tag) => tag.name === "script").map(({ attributes, text }) => ({ attributes, inline: text ?? "", type: attribute(attributes, "type")?.toLowerCase() }));
   if (scripts.some(({ type }) => type === "importmap")) return undefined;
   const seen = new Set<string>();
   const within = (code: string, path: string): { file: string; name: string } | undefined => {
@@ -53,8 +52,8 @@ export function bareImport(html: string, text: (path: string) => string | undefi
   };
   for (const { attributes, inline, type } of scripts) {
     if (type !== "module") continue;
-    const src = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(attributes);
-    const found = src ? load(src[1] ?? src[2] ?? src[3], "/index.html") : within(inline, "/index.html");
+    const src = attribute(attributes, "src");
+    const found = src !== undefined ? load(src, "/index.html") : within(inline, "/index.html");
     if (found) return found;
   }
   return undefined;

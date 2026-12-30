@@ -82,7 +82,7 @@ export async function secrets(target, opts) {
   // The secrets are for the app's DID, its manifest's: never the key's by default when there is no build to read it from.
   const built = findBuilt(dir);
   if (!built && !(opts.did)) die(`alto secrets found no build of ${dir} to read the app's DID from its manifest: build it (alto pack ${target}), or name the DID with --did.`);
-  const declared = built ? declaredDid(wbnManifest(pack(built, true))) : undefined;
+  const declared = built ? declaredDid(wbnManifest(pack(built, true).bytes)) : undefined;
   if (!key && opts.did && declared && opts.did !== declared) die(`The manifest's alto.did is ${declared} but --did is ${opts.did}.`);
   const did = key ? resolveDid(opts.did, key, declared) : (opts.did ?? declared);
   if (!key && !parseDid(did)) die(`"${did}" is not a supported DID.`);

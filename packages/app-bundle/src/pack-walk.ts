@@ -2,8 +2,10 @@
 // `alto-sdk pack`, and `mint deploy` all read it with this (packedFolder), so one
 // folder packs into one bundle whichever command packed it.
 // Node only. Imports carry .ts so Node can run this file with type stripping.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { pageLoads } from "./page-tags.ts";
 
 /**
  * The bundle path of `file` under `root`, as packFiles takes it: a URL path, so a literal "%", "?" or "#" in a name is
@@ -28,20 +30,33 @@ export function isBuildOutput(root: string, named: string = root): boolean {
  * folder here (readdir describes the link, not its target), so none leads out of `dir` (a pnpm install is all links).
  * A node_modules is an install and stays out, except below the top of a build's output (`built`), where it is a
  * library the app serves as files (the Code app's workbench). In a project folder packed as it is (`alto-sdk pack .`),
- * any node_modules is an install, a subproject's too, and what only the project needs stays out as well: package.json,
- * lockfiles, and what its .gitignore files ignore (each applies to its folder, as git reads them). Files that hold keys
- * or secrets by their name (SECRET_FILE) stay out everywhere, whatever a .gitignore says: a project folder packed as it
- * is would publish them. Their names say what they are: a private key (id_rsa, *.pem, *.key, *.p8), a key store, a
- * password store or list (*.kdbx, htpasswd), an environment file (.env, env.local, *.env), a file named for secrets or
- * credentials, a service account's key, a cloud's or cluster's settings (wrangler.toml, kubeconfig, *.tfstate, *.tfvars).
+ * any node_modules is an install, a subproject's too, and what only the project needs stays out as well: package.json
+ * and lockfiles. What git ignores stays out of every folder (packedFolder says which rules count).
+ *
+ * Files and folders that hold keys or secrets by their name (secretName) stay out everywhere, whatever a .gitignore
+ * says: a folder packed as it is would publish them. Their names say what they are: a private key (id_rsa, *.pem,
+ * *.key, *.p8), a key store, a password store or list (*.kdbx, htpasswd), an environment file (.env, env.local, *.env),
+ * a file or folder named for secrets or credentials, a cloud account's or a service account's keys, a cloud's or
+ * cluster's settings (wrangler.toml, kubeconfig, *.tfstate, *.tfvars), and a copy of any of them (.bak, .old, .orig).
  * A file whose name may say a secret and that an app may as well ship on purpose (MAYBE_SECRET: design tokens, a public
  * key, a database) goes in, and the pack names it (packNotes).
  */
 const SECRET_FILE =
-  /^(?:id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?|.+\.(?:pem|key|p8|p12|pfx|jks|keystore|ppk|kdbx|env|tfvars)|.+\.tfvars\.json|.+\.tfstate(?:\.backup)?|secrets?\.(?:json|ya?ml|toml|ini|txt|xml|properties|conf|cfg)|credentials?(?:\.(?:json|ya?ml|toml|ini|txt|csv|xml))?|service[-_]?account(?:[-_]?key)?\.json|.+-firebase-adminsdk-.+\.json|client_secret.*\.json|wrangler\.(?:toml|json|jsonc)|kubeconfig|\.?htpasswd|\.dev\.vars|\.env|\.env\..+|env\.(?:local|development|production|staging|test)(?:\.local)?|\.npmrc|\.netrc)$/i;
+  /^(?:id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?|.+\.(?:pem|key|p8|p12|pfx|jks|keystore|ppk|kdbx|env|tfvars)|.+\.tfvars\.json|.+\.tfstate(?:\.backup)?|secrets?\.(?:json|ya?ml|toml|ini|txt|xml|properties|conf|cfg)|.+\.secrets?\.json|credentials?(?:\.(?:json|ya?ml|toml|ini|txt|csv|xml))?|.*credentials\.csv|accesskeys\.csv|rootkey\.csv|service[-_]?account(?:[-_]?key)?\.json|.+-firebase-adminsdk-.+\.json|client_secret.*\.json|wrangler\.(?:toml|json|jsonc)|kubeconfig|\.?htpasswd|\.dev\.vars|\.env|\.env\..+|env\.(?:local|development|production|staging|test)(?:\.local)?|\.npmrc|\.netrc)$/i;
+const SECRET_FOLDER = /^(?:secrets?|credentials?)$/i;
+
+/** Whether a file's or a folder's name says keys or secrets; a copy's name (.bak, .old, .orig) says what its original's does. */
+const secretName = (name: string, folder: boolean) => (folder ? SECRET_FOLDER.test(name) : SECRET_FILE.test(name.replace(/(?:\.(?:bak|old|orig))+$/i, "")));
 
 /** Names that may say a secret, in files an app may ship on purpose: they are packed, and named. */
-const MAYBE_SECRET = /^(?:token\.json|auth\.json|.+\.(?:asc|gpg|sqlite3?|sql))$/i;
+const MAYBE_SECRET = /^(?:token\.json|auth\.json|wp-config\.php|sentry\.properties|keystore\.properties|local\.settings\.json|.+\.(?:asc|gpg|sqlite3?|db|sql|sql\.gz|ovpn))$/i;
+
+/**
+ * What a file holds that is a private key whatever its name: a PEM block with its key in it (not the two words alone,
+ * which a library's code may have), or JSON's "private_key" with a value. Looked for in files up to MAX_READ.
+ */
+const HOLDS_KEY = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----(?:\\[rn]|[A-Za-z0-9+\/=\s]){64,}|"private_key"\s*:\s*"[^"]{32,}"/;
+const MAX_READ = 64 * 1024;
 
 /** What a project folder keeps for its package manager, not for the app. */
 const PROJECT_FILE = /^(?:package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.(?:yaml|json)|yarn\.lock|bun\.lockb?)$/;
@@ -146,10 +161,17 @@ function unreadable(glob: string): boolean {
  * Whether the gitignore pattern `glob` matches `text` whole, byte by byte, as git matches a path: `?` is one byte and
  * `*` any run of them, neither a "/"; a run of stars with a "/" or an end on both sides also crosses "/" (and `**` before a "/"
  * may match nothing); a bracket is one byte (bracket); `\` takes the next byte as it is. `anyCase`: as git matches
- * where it doesn't mind the case, which is ASCII's alone.
+ * where it doesn't mind the case, which is ASCII's alone. `failed`: its own memory, across the tries a star makes.
  */
-function globMatches(glob: string, text: string, anyCase: boolean, g = 0, t = 0): boolean {
+function globMatches(glob: string, text: string, anyCase: boolean, g = 0, t = 0, failed = new Set<number>()): boolean {
   const low = (c: string) => (anyCase && isUpper(c) ? c.toLowerCase() : c);
+  // After a star the rest is tried at each place of the name. A place of the pattern with a place of the name that
+  // didn't match once never will: remembered, so a line of many stars costs their number times the name's length, no more.
+  const rest = (after: number, at: number) => {
+    const key = after * (text.length + 1) + at;
+    if (failed.has(key)) return false;
+    return globMatches(glob, text, anyCase, after, at, failed) || (failed.add(key), false);
+  };
   for (; g < glob.length; g++, t++) {
     let c = glob[g];
     if (c === "*") {
@@ -157,10 +179,10 @@ function globMatches(glob: string, text: string, anyCase: boolean, g = 0, t = 0)
       while (glob[g + 1] === "*") g++;
       const after = g + 1;
       const bounded = g > start && (start === 0 || glob[start - 1] === "/") && (after === glob.length || glob[after] === "/" || (glob[after] === "\\" && glob[after + 1] === "/"));
-      if (bounded && glob[after] === "/" && globMatches(glob, text, anyCase, after + 1, t)) return true;
+      if (bounded && glob[after] === "/" && rest(after + 1, t)) return true;
       if (after === glob.length) return bounded || !text.includes("/", t);
       for (; t < text.length; t++) {
-        if (globMatches(glob, text, anyCase, after, t)) return true;
+        if (rest(after, t)) return true;
         if (!bounded && text[t] === "/") return false;
       }
       return false;
@@ -184,13 +206,12 @@ function globMatches(glob: string, text: string, anyCase: boolean, g = 0, t = 0)
 }
 
 /**
- * The rules of the .gitignore in `dir`, if it has one. As in git, a byte order mark at the file's start is skipped. A
- * line with a bracket that isn't one stops the pack: git lets such a rule ignore nothing, and whoever wrote it meant
- * some file to stay out.
+ * The rules of the .gitignore in `dir`, if it has one, or of another ignore `file` whose patterns are relative to `dir`. As in git, a byte order mark at the file's start is skipped. A
+ * line with a bracket that isn't one is no rule, as in git, and is kept in `left.unreadable`, which stops the pack
+ * (packNotes): whoever wrote it meant some file to stay out.
  */
-function ignoreRules(dir: string): IgnoreRule[] {
-  const file = join(dir, ".gitignore");
-  if (!existsSync(file)) return [];
+function ignoreRules(dir: string, left: LeftOut, file = join(dir, ".gitignore")): IgnoreRule[] {
+  if (!existsSync(file) || !statSync(file).isFile()) return [];
   return readFileSync(file, "utf8").replace(/^\ufeff/, "").split(/\r?\n/).flatMap((line, n) => {
     // Spaces at a line's end don't count, unless a "\\" stands before them; a tab there is part of the pattern.
     let p = line.replace(/(?<!\\) +$/, "");
@@ -204,7 +225,7 @@ function ignoreRules(dir: string): IgnoreRule[] {
     p = p.replace(/^\//, "");
     if (!p) return [];
     const glob = bytes(p);
-    if (unreadable(glob)) throw new Error(`${file}, line ${n + 1}: "${line.trim()}" has a bracket that never closes, or a [:name:] that git doesn't know, so git ignores nothing by it. Correct the line or take it out: the pack doesn't guess what it should leave out.`);
+    if (unreadable(glob)) return (left.unreadable ??= `${file}, line ${n + 1}: "${line.trim()}" has a bracket that never closes, or a [:name:] that git doesn't know, so git ignores nothing by it. Correct the line or take it out: the pack doesn't guess what it should leave out.`), [];
     return [{ base: dir, glob, anchored, negate, dirOnly }];
   });
 }
@@ -226,29 +247,82 @@ function ignored(rules: IgnoreRule[], path: string, isDir: boolean): boolean {
   return out || outAnyCase;
 }
 
-/** What a pack left out that somebody might miss, as paths in the folder: files left out for their names, and what a .gitignore ignores (a folder as one, with "/" after it). */
+/**
+ * What a pack left out that somebody might miss, as paths in the folder (a folder as one, with "/" after it): what was
+ * left out for its name, what a file holds, and what git ignores.
+ */
 export interface LeftOut {
   named: string[];
+  holds: string[];
   ignored: string[];
+  /** The first ignore line that can't be read, in words: git ignores nothing by it, and the pack stops (packNotes). */
+  unreadable?: string;
+  /** The packed folder is itself ignored by a rule above it: a build's output, in which the rules above it don't count. */
+  output?: true;
 }
 
-function packWalk(dir: string, built: boolean, left: LeftOut, root = dir, rules: IgnoreRule[] = []): string[] {
+function packWalk(dir: string, built: boolean, left: LeftOut, rules: IgnoreRule[], root = dir): string[] {
   const top = dir === root;
   const said = (path: string) => relative(root, path).split(sep).join("/");
-  if (!built) rules = [...rules, ...ignoreRules(dir)];
+  rules = [...rules, ...ignoreRules(dir, left)];
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     if (top && e.name === ".vite" && e.isDirectory()) {
       const vite = join(dir, e.name);
       return readdirSync(vite, { withFileTypes: true }).filter((f) => f.name === "appos-startup.json" && f.isFile()).map((f) => join(vite, f.name));
     }
     const path = join(dir, e.name);
-    // Secret files first, dot names among them (.env, .npmrc): then every other dot name (.aws/ and its credentials too).
-    if (e.isFile() && SECRET_FILE.test(e.name)) return left.named.push(said(path)), [];
+    const folder = e.isDirectory();
+    // Secret names first, dot names among them (.env, .npmrc): then every other dot name (.aws/ and its credentials too).
+    if ((folder || e.isFile()) && secretName(e.name, folder)) return left.named.push(said(path) + (folder ? "/" : "")), [];
     if (e.name.startsWith(".") || (e.name === "node_modules" && (top || !built))) return [];
     if (!built && e.isFile() && PROJECT_FILE.test(e.name)) return [];
-    if (!built && ignored(rules, path, e.isDirectory())) return left.ignored.push(said(path) + (e.isDirectory() ? "/" : "")), [];
-    return e.isDirectory() ? packWalk(path, built, left, root, rules) : e.isFile() ? [path] : [];
+    if (ignored(rules, path, folder)) return left.ignored.push(said(path) + (folder ? "/" : "")), [];
+    return folder ? packWalk(path, built, left, rules, root) : e.isFile() ? [path] : [];
   });
+}
+
+/** The person's own ignore file, as git finds it: core.excludesFile of their git config, else git's default place. */
+function ownIgnoreFile(): string {
+  const home = homedir();
+  const config = process.env.XDG_CONFIG_HOME || join(home, ".config");
+  for (const file of [join(home, ".gitconfig"), join(config, "git", "config")]) {
+    const named = existsSync(file) ? /^\s*excludesfile\s*=\s*"?([^"\n]+?)"?\s*$/im.exec(readFileSync(file, "utf8"))?.[1] : undefined;
+    if (named) return named.startsWith("~/") ? join(home, named.slice(2)) : resolve(home, named);
+  }
+  return join(config, "git", "ignore");
+}
+
+/**
+ * The rules git has for `root` from above it: the person's own ignore file, the repository's .git/info/exclude (a
+ * worktree's is its repository's) and the .gitignore of each folder from the repository's top down to the one that
+ * holds `root`. None outside a repository. When one of them ignores `root` itself or a folder it is in (dist, build,
+ * out), `root` is a build's output that somebody named on purpose: then none of them counts inside it, and
+ * `left.output` says so. Its own .gitignore files count either way (packWalk reads them).
+ */
+function rulesAbove(root: string, left: LeftOut): IgnoreRule[] {
+  let top = root;
+  while (!existsSync(join(top, ".git"))) {
+    if (dirname(top) === top) return [];
+    top = dirname(top);
+  }
+  const above: LeftOut = { named: [], holds: [], ignored: [] };
+  let git = join(top, ".git");
+  if (statSync(git).isFile()) {
+    // A worktree's .git names its own folder, which names the repository's.
+    const own = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(git, "utf8"))?.[1];
+    git = own ? resolve(top, own) : git;
+    const common = join(git, "commondir");
+    if (existsSync(common)) git = resolve(git, readFileSync(common, "utf8").trim());
+  }
+  let rules = [...ignoreRules(top, above, ownIgnoreFile()), ...ignoreRules(top, above, join(git, "info", "exclude"))];
+  const down = relative(top, root).split(sep).filter(Boolean);
+  for (let dir = top, i = 0; i < down.length; i++) {
+    rules = [...rules, ...ignoreRules(dir, above)];
+    dir = join(dir, down[i]!);
+    if (ignored(rules, dir, true)) return (left.output = true), [];
+  }
+  left.unreadable ??= above.unreadable;
+  return rules;
 }
 
 /** The page at `file`, as a pack takes it: Alto reads one as UTF-8 (its title, its links), so one saved as UTF-16 comes as that, its byte order mark too. */
@@ -264,50 +338,54 @@ export interface Packed {
   left: LeftOut;
 }
 
-/** The files a pack of `root` takes, read, each at its path in the bundle, index.html by readPage; `keep` leaves some out. With what it left out: every command that packs says it with packNotes. */
+/**
+ * The files a pack of `root` takes, read, each at its path in the bundle, index.html by readPage; `keep` leaves some
+ * out. What git ignores stays out, in a project folder and in any other: by the folder's own .gitignore files, and by
+ * the rules above it (rulesAbove). A file that holds a private key stays out whatever its name (HOLDS_KEY). With what
+ * it left out: every command that packs says it with packNotes.
+ */
 export function packedFolder(root: string, built: boolean, keep: (file: string) => boolean = () => true): Packed {
-  const left: LeftOut = { named: [], ignored: [] };
-  const files = packWalk(root, built, left)
+  const left: LeftOut = { named: [], holds: [], ignored: [] };
+  root = resolve(root);
+  const files = packWalk(root, built, left, rulesAbove(root, left))
     .filter(keep)
-    .map((file) => {
+    .flatMap((file) => {
       const path = packPath(root, file);
-      return { path, body: path === "/index.html" ? readPage(file) : new Uint8Array(readFileSync(file)) };
+      const body = path === "/index.html" ? readPage(file) : new Uint8Array(readFileSync(file));
+      if (body.length <= MAX_READ && HOLDS_KEY.test(Buffer.from(body.buffer, body.byteOffset, body.length).toString("latin1"))) return left.holds.push(relative(root, file).split(sep).join("/")), [];
+      return [{ path, body }];
     });
   return { files, left };
 }
 
-/** What a page's tags name of the bundle's own files: src, href and the like, as paths in the bundle. */
-function asked(html: string, at: string): string[] {
-  const found: string[] = [];
-  for (const m of html.matchAll(/\s(?:src|href|poster|data)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) {
-    const ref = (m[1] ?? m[2] ?? m[3] ?? "").trim();
-    if (!ref || /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(ref)) continue;
-    try {
-      found.push(decodeURIComponent(new URL(ref, `http://x${at}`).pathname).slice(1));
-    } catch {}
-  }
-  return found;
-}
-
 /**
- * What a pack says of what it left out, the same from every command: `lines` to print, and `error` when a page of the
- * bundle asks for a file that was left out, since the app would break. Files left out for their names are named one by
- * one; a .gitignore's are counted; node_modules and dot names aren't said. A file packed though its name may say a
- * secret is named too.
+ * What a pack says of what it left out, the same from every command: `lines` to print, and `error` when the pack
+ * can't go on. What was left out for its name or for the key it holds is named one by one; what git ignores is
+ * counted; node_modules and dot names aren't said. A file packed though its name may say a secret is named too. It stops for a .gitignore line it
+ * can't read, and for a script or a stylesheet that a page's own tag loads and that was left out: that page breaks.
+ * Anything else a tag loads and that was left out (a picture, an icon) is a line: the page works without it.
  */
 export function packNotes({ files, left }: Packed): { lines: string[]; error?: string } {
   const lines: string[] = [];
   const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+  if (left.output) lines.push("This folder is itself ignored by a .gitignore above it, so it is packed as a build's output: the rules above it don't count inside it.");
   if (left.named.length) lines.push(`Left out for ${left.named.length === 1 ? "its name, which says" : "their names, which say"} keys or secrets: ${left.named.join(", ")}.`);
+  if (left.holds.length) lines.push(`Left out for what ${left.holds.length === 1 ? "it holds" : "they hold"}, a private key: ${left.holds.join(", ")}.`);
   const folders = left.ignored.filter((f) => f.endsWith("/")).length;
-  if (left.ignored.length) lines.push(`Left out by .gitignore: ${[left.ignored.length - folders && count(left.ignored.length - folders, "file"), folders && count(folders, "folder")].filter(Boolean).join(" and ")}.`);
+  if (left.ignored.length) lines.push(`Left out as git ignores ${left.ignored.length === 1 ? "it" : "them"}: ${[left.ignored.length - folders && count(left.ignored.length - folders, "file"), folders && count(folders, "folder")].filter(Boolean).join(" and ")}.`);
   const maybe = files.map((f) => f.path.slice(1)).filter((f) => MAYBE_SECRET.test(f.split("/").pop()!));
   if (maybe.length) lines.push(`Packed, though ${maybe.length === 1 ? "its name" : "their names"} may say a secret: ${maybe.join(", ")}. Whoever opens the app can read what its bundle holds.`);
+  if (left.unreadable) return { lines, error: left.unreadable };
   for (const page of files.filter((f) => /\.html?$/i.test(f.path))) {
-    for (const ref of asked(new TextDecoder().decode(page.body), page.path)) {
-      const named = left.named.includes(ref);
-      if (!named && !left.ignored.some((out) => (out.endsWith("/") ? ref.startsWith(out) : ref === out))) continue;
-      return { lines, error: `${page.path.slice(1)} asks for ${ref}, which the pack left out ${named ? "for its name, which says keys or secrets" : "as a .gitignore ignores it"}: the app would break. ${named ? "Give the file another name, if it holds no secret." : "Take it out of the .gitignore, if the app needs it."}` };
+    for (const { path, needed } of pageLoads(new TextDecoder().decode(page.body), page.path)) {
+      const among = (out: string[]) => out.some((o) => (o.endsWith("/") ? path.startsWith(o) : path === o));
+      const named = among(left.named);
+      const holds = among(left.holds);
+      if (!named && !holds && !among(left.ignored)) continue;
+      const why = named ? "for its name, which says keys or secrets" : holds ? "as it holds a private key" : "as git ignores it";
+      const then = named ? "Give it another name, if it holds no secret." : holds ? "Take the key out of it." : "Take it out of the .gitignore, if the app needs it.";
+      if (needed) return { lines, error: `${page.path.slice(1)} loads ${path}, which the pack left out ${why}: the page would break. ${then}` };
+      lines.push(`${page.path.slice(1)} loads ${path}, which the pack left out ${why}: it will be missing there. ${then}`);
     }
   }
   return { lines };
