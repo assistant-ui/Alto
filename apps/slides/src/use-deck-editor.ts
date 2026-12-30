@@ -1,8 +1,8 @@
 // Live deck editing state: rebase over remote edits, SentSaves tracking, caret preservation, and conflict/agent restore.
 import { errorText } from "alto-ui/error-text";
-import { lay, layDocument } from "alto-ui/lay";
+import { heardBehind, lay, typedBehind, type Behind } from "alto-ui/lay";
 import { onPageAway } from "alto-ui/on-page-away";
-import { kept, stretch } from "alto-ui/rebase";
+import { kept } from "alto-ui/rebase";
 import { SentSaves } from "alto-ui/saves";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { flushSync } from "react-dom";
@@ -25,9 +25,6 @@ type DeckConnection = {
   status: string;
   reconnect: () => void;
 };
-
-/** Where a caret in `was` is in `now`. */
-const caretIn = (was: string, now: string, at: number) => kept(was, now, at, at)![0];
 
 /** Keeps the Markdown deck editor synced with the LiveWorker, handling rebases, SentSaves, caret restoration, and conflict recovery. */
 export function useDeckEditor({
@@ -91,11 +88,8 @@ export function useDeckEditor({
   // focus, selection and scroll carried over below; not while an input method composes, which a new box would end.
   const box = useRef({ key: 0, focused: false, scroll: 0 });
   const composing = useRef(false);
-  /**
-   * The text box's text while a change waits for that composition to end: `text` has the change, and what is typed is laid
-   * over it. `move`: from an offset in the text box to `text`, through each change as it came.
-   */
-  const behind = useRef<{ box: string; text: string; move: (offset: number) => number }>(undefined);
+  /** What the text box waits with for that composition to end, once a change came. */
+  const behind = useRef<Behind>(undefined);
   const shown = useRef(text);
   const [, redraw] = useState(0);
   const shownBox = editor.current;
@@ -225,15 +219,7 @@ export function useDeckEditor({
     const b = behind.current;
     if (!b) edit(value);
     // The input event that ends a composition may say nothing new.
-    else if (value !== b.box) {
-      const { from, to, toB } = stretch(b.box, value);
-      const theirs = mine.current ?? text;
-      const [next, both] = [layDocument(b.box, value, theirs), lay(b.box, value, theirs)];
-      const typedTo = (i: number) => (both.text === next ? both.move(i) : caretIn(value, next, i));
-      const move = (i: number) => (i > from && i <= toB ? typedTo(i) : caretIn(b.text, next, b.move(i > toB ? i - toB + to : i)));
-      behind.current = { box: value, text: next, move };
-      edit(next);
-    }
+    else if (value !== b.box) edit((behind.current = typedBehind(b, value, b.box, value, mine.current ?? text)).text);
     clearTimeout(timer.current);
     timer.current = setTimeout(save, SAVE_MS);
     track();
@@ -264,9 +250,8 @@ export function useDeckEditor({
   useLayoutEffect(() => {
     const b = behind.current;
     if (!b) return;
-    const heard = moveCaret.current ?? ((i: number) => caretIn(b.text, text, i));
+    if (b.text !== text) behind.current = heardBehind(b, text, moveCaret.current);
     moveCaret.current = undefined;
-    if (b.text !== text) behind.current = { ...b, text, move: (i) => heard(b.move(i)) };
   }, [text]);
 
   // Someone else's change replaces the editor's text: the caret stays on the text it was on, not at the end. A merge

@@ -1,6 +1,6 @@
 // Two people's changes to one text, in one text (a dump, a sticky, a note on a board): what each of them wrote stays.
 // What becomes of the words both changed is decided here alone (lay). And how a field shows it while somebody types in it.
-import { holds, rebase, stretch } from "./rebase";
+import { holds, kept, rebase, stretch } from "./rebase";
 
 /**
  * `mine`, changed from `base`, over the file as it is now (`theirs`): both changes (alto-ui/rebase). Where both changed
@@ -88,6 +88,27 @@ export function layDocument(base: string, mine: string, theirs: string): string 
     }
   }
   return lay(base, mine, theirs).text;
+}
+
+/** Where a caret in `was` is in `now`. */
+const caretIn = (was: string, now: string, at: number) => kept(was, now, at, at)![0];
+
+/**
+ * What a text box waits with while an input method composes in it, once somebody else changed the document: any change to
+ * the box would end the composition. `box`: what it says. `text`: the document, with their change. `move`: from an
+ * offset in the box to `text`, through each change as it came.
+ */
+export type Behind = { box: string; text: string; move: (offset: number) => number };
+
+/** Somebody else's change made the document `text`. `b`: what the box waits with already; `move`: where the caller knows better than `kept` where a place went. */
+export const heardBehind = (b: Behind, text: string, move = (i: number) => caretIn(b.text, text, i)): Behind => ({ ...b, text, move: (i) => move(b.move(i)) });
+
+/** The box says `box` now. `mine`, from `head` on in it, was changed from `base`, and goes in `theirs`. */
+export function typedBehind(b: Behind, box: string, base: string, mine: string, theirs: string, head = 0): Behind {
+  const { from, to, toB } = stretch(b.box, box);
+  const [text, both] = [layDocument(base, mine, theirs), lay(base, mine, theirs)];
+  const typedTo = (i: number) => (both.text === text ? both.move(i - head) : caretIn(box, text, i));
+  return { box, text, move: (i) => (i > from && i <= toB ? typedTo(i) : caretIn(b.text, text, b.move(i > toB ? i - toB + to : i))) };
 }
 
 /**
