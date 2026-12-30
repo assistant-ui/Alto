@@ -326,8 +326,7 @@ function needsSave(): boolean {
 }
 
 function forceSave(): Promise<boolean> {
-  // Held: the person chose their version over the lines someone else changed.
-  host.clearHeld();
+  host.keepMine();
   return flush(true);
 }
 

@@ -6,6 +6,7 @@ import { keys } from "alto-ui/kit/tip";
 import { type MoveIn, type MoveWords, type Part } from "alto-ui/move-in";
 import { onPageBack } from "alto-ui/on-page-away";
 import { layDocument } from "alto-ui/lay";
+import { mergeLines } from "alto-ui/merge-lines";
 import { rebase } from "alto-ui/rebase";
 import { isRetryable } from "alto-ui/retry";
 import { SentSaves } from "alto-ui/saves";
@@ -45,8 +46,8 @@ export function createHostDoc(page: HostPage) {
   let saved = "";
   /** The saves on their way to the LiveWorker, and those nobody answered. */
   const saves = new SentSaves();
-  /** Someone else changed the lines the typing here changed too: nothing saves over theirs until Save (⌘S). */
-  let held = false;
+  /** Their text, when someone else changed the lines the typing here changed too: nothing saves over it until Save (⌘S). */
+  let held: string | undefined;
   /** When saves went out right after an answer, lately. */
   let again: number[] = [];
 
@@ -93,9 +94,9 @@ export function createHostDoc(page: HostPage) {
     const merged = rebase(base, text, doc.text);
     rev = doc.rev;
     saved = merged.lost ? base : doc.text;
-    held = !!merged.lost;
+    held = merged.lost ? doc.text : undefined;
     if (!merged.lost && merged.text !== text) page.applyText(text === base ? doc.text : layDocument(base, text, doc.text), base, doc.text);
-    if (held) return page.say(HELD, 0), false;
+    if (merged.lost) return page.say(HELD, 0), false;
     if (page.text() !== saved) return saveAgain();
     page.synced();
     return true;
@@ -190,10 +191,17 @@ export function createHostDoc(page: HostPage) {
       return worker;
     },
     get held() {
-      return held;
+      return held !== undefined;
     },
-    clearHeld() {
-      held = false;
+    /** Ends a conflict with what is typed here on the lines both changed. The rest of their change is kept. */
+    keepMine() {
+      if (held === undefined) return;
+      const text = page.text();
+      const both = mergeLines(saved, text, held).text;
+      saved = held;
+      held = undefined;
+      // What comes in here is the rest of their change alone.
+      if (both !== text) page.applyText(both, text, both);
     },
     hasUnsaved() {
       return !!worker && page.text() !== saved;
