@@ -1227,8 +1227,15 @@ export class Editor {
     const near = rest[Math.max(i - 1, 0)];
     this.choose([]);
     // What is cut is often pasted next, and code would take it as letters.
-    if (cutting && near && !worded(near)) return this.#rebuild(rest, rest[i] && worded(rest[i]) ? caret(rest[i].id, 0) : undefined);
-    this.#rebuild(rest, near && !SOLIDS.includes(near.kind) ? caret(near.id, i ? len(near) : 0) : undefined);
+    const holds = near && (cutting ? worded(near) : !SOLIDS.includes(near.kind));
+    this.#rebuild(rest, holds ? caret(near.id, i ? len(near) : 0) : this.#near(rest, i));
+  }
+
+  /** The caret in the block of words nearest a place between these blocks: at the start of the next one, else the end of the one before. */
+  #near(blocks: Block[], i: number): Sel | undefined {
+    const next = blocks.slice(i).find(worded);
+    const b = next ?? blocks.slice(0, i).findLast(worded);
+    return b && caret(b.id, next ? 0 : len(b));
   }
 
   /** A copy of each of these blocks, together under the last of them. Copies of blocks picked whole are what is picked then. */
@@ -1382,12 +1389,13 @@ export class Editor {
     this.#opts.onSelect();
   }
 
-  /** Lets go of the blocks picked, with the caret at the end of the last, or the start of the first with Up. With none the browser would type at the page's start. Escape skips Lexical's scroll into view. */
+  /** Lets go of the blocks picked, with the caret at the end of the last, or the start of the first with Up; near it (#near) where it holds none. With no caret the browser would type at the page's start. Escape skips Lexical's scroll into view. */
   #letGo(key?: string) {
     const up = key === "ArrowUp";
     const b = this.#block(up ? this.picks[0]! : this.picks.at(-1)!)!;
+    const sel = SOLIDS.includes(b.kind) ? this.#near(this.blocks, this.#index(b.id)) : caret(b.id, up ? 0 : len(b));
     this.choose([]);
-    this.#editor.update(() => void this.#select(caret(b.id, up ? 0 : len(b))), { discrete: true, tag: key === "Escape" ? SKIP_SCROLL_INTO_VIEW_TAG : undefined });
+    this.#editor.update(() => void (sel && this.#select(sel)), { discrete: true, tag: key === "Escape" ? SKIP_SCROLL_INTO_VIEW_TAG : undefined });
     if (key !== "Escape") this.#editor.focus();
   }
 
