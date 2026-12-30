@@ -16,12 +16,19 @@ const FORBID_ATTR = ["srcset", "formaction", "action", "background", "ping", "po
 const DATA_IMAGE = /^data:image\/(png|jpe?g|gif|webp|bmp|avif);base64,/i;
 const SAFE_LINK = /^(https?:|mailto:)/i;
 
-// ---- An email's CSS, as this browser's own parser reads it: what is kept is what it understood, whatever it was written as
+// ---- An email's CSS. What it promises:
+//
+// 1. Nothing in it makes this browser fetch: a declaration is read by the browser alone, and gets in only if every
+//    function in what the browser read is one of FUNCTIONS or an inline image.
+// 2. That doesn't rest on how the text is cut into rules and declarations (pieces): what gets in was judged after the
+//    cut, a new rule starts empty, and no text is parsed again. A wrong cut can only cost an email some of its look.
+// 3. What uses only those looks as the email wrote it, variables and later overrides included, and what is counted as
+//    not loaded could have fetched.
 
 /** The functions a value may use. Whatever takes an address (url, image-set, src, …) isn't one, nor what a browser adds later. */
 const FUNCTIONS = new Set(
   (
-    "rgb rgba hsl hsla hwb lab lch oklab oklch color color-mix light-dark var env calc min max clamp round mod rem abs sign " +
+    "attr rgb rgba hsl hsla hwb lab lch oklab oklch color color-mix light-dark var env calc min max clamp round mod rem abs sign " +
     "linear-gradient radial-gradient conic-gradient repeating-linear-gradient repeating-radial-gradient repeating-conic-gradient " +
     "-webkit-linear-gradient -webkit-radial-gradient -webkit-repeating-linear-gradient -webkit-repeating-radial-gradient -webkit-gradient from to color-stop " +
     "matrix matrix3d translate translatex translatey translatez translate3d scale scalex scaley scalez scale3d rotate rotatex rotatey rotatez rotate3d skew skewx skewy perspective " +
@@ -40,75 +47,135 @@ function quiet(value: string): boolean {
 /** Whether what is taken out could have fetched, and so counts as not loaded. */
 const fetches = (css: string) => /(?:url|image|image-set|src|cross-fade)\(|\\/i.test(css);
 
-/** The shorthands. One with a var() in it is one text, which its longhands don't tell. */
-const SHORTHANDS =
-  ("animation background background-position border border-block border-block-color border-block-end border-block-start border-block-style border-block-width " +
-    "border-bottom border-color border-image border-inline border-inline-color border-inline-end border-inline-start border-inline-style border-inline-width " +
-    "border-left border-radius border-right border-style border-top border-width column-rule columns container flex flex-flow font font-synthesis font-variant " +
-    "gap grid grid-area grid-column grid-row grid-template inset inset-block inset-inline list-style margin margin-block margin-inline mask offset outline " +
-    "overflow overscroll-behavior padding padding-block padding-inline place-content place-items place-self scroll-margin scroll-padding " +
-    "text-decoration text-emphasis transition -webkit-mask -webkit-text-stroke").split(" ");
+const CLOSERS: Record<string, string> = { "(": ")", "[": "]", "{": "}" };
+const BARE_URL = /url\(\s*(?![\s"'])/iy;
 
-/** Takes out of `style` what isn't quiet; answers how much of it could have fetched. A custom property is judged here, where it is set, so a var() brings nothing else in. */
-function quietStyle(style: CSSStyleDeclaration): number {
-  let removed = 0;
-  let unsaid = false;
-  for (const name of [...style]) {
-    const value = style.getPropertyValue(name);
-    if (!value.trim() && !name.startsWith("--")) unsaid = true;
-    else if (!quiet(value)) {
-      style.removeProperty(name);
-      if (fetches(value)) removed++;
+/** Where what starts at `i` ends: a comment, a string, an escape, an address without quotes, or one character. */
+function after(css: string, i: number): number {
+  const c = css[i]!;
+  if (c === "\\") return i + 2;
+  if (c === "/" && css[i + 1] === "*") {
+    const end = css.indexOf("*/", i + 2);
+    return end < 0 ? css.length : end + 2;
+  }
+  BARE_URL.lastIndex = i;
+  const quoted = c === '"' || c === "'";
+  if (!quoted && !((c === "u" || c === "U") && BARE_URL.test(css))) return i + 1;
+  const end = quoted ? c : ")";
+  let at = quoted ? i + 1 : BARE_URL.lastIndex;
+  while (at < css.length && css[at] !== end && !(quoted && "\n\r\f".includes(css[at]!))) at += css[at] === "\\" ? 2 : 1;
+  return at + 1;
+}
+
+/** CSS cut at its own semicolons and blocks: `head{block}`, or `head` alone. */
+function pieces(css: string): { head: string; block?: string }[] {
+  const all: { head: string; block?: string }[] = [];
+  const closers: string[] = [];
+  let start = 0;
+  let first = -1;
+  let open = -1;
+  const cut = (end: number, block?: string) => {
+    all.push({ head: css.slice(start, open < 0 ? end : open), block });
+    start = end + 1;
+    first = open = -1;
+  };
+  for (let i = 0; i < css.length; ) {
+    const next = after(css, i);
+    const c = css[i]!;
+    if (first < 0 && next === i + 1 && c.trim()) first = i;
+    if (next !== i + 1) {
+      // A string, a comment: nothing to cut at.
+    } else if (closers.length && c === closers.at(-1)) {
+      closers.pop();
+      if (!closers.length && open >= 0) cut(i, css.slice(open + 1, i));
+    } else if (!closers.length && c === ";") cut(i);
+    else if (Object.hasOwn(CLOSERS, c)) {
+      // A custom property's value may have braces of its own.
+      if (c === "{" && !closers.length && !css.startsWith("--", first)) open = i;
+      closers.push(CLOSERS[c]!);
     }
+    i = next;
   }
-  if (unsaid) removed += quietShorthands(style);
-  // What is left is looked at once more: Chromium takes no custom property out beside an `all`.
-  if (!quiet(style.cssText)) {
-    if (fetches(style.cssText)) removed++;
-    style.cssText = "";
-  }
-  return removed;
+  if (open >= 0) cut(css.length, css.slice(open + 1));
+  else if (start < css.length) cut(css.length);
+  return all;
 }
 
-/** The same for the shorthands with a var() in them, whose longhands say nothing. */
-function quietShorthands(style: CSSStyleDeclaration): number {
+type Said = { name: string; value: string; priority: string };
+const alone = document.createElement("i").style;
+
+/** What this browser makes of a declaration by itself, as far as it is quiet, and whether something that could fetch is left out. */
+function judged(text: string): { said: Said[]; removed: boolean } {
+  alone.cssText = text;
+  const said: Said[] = [];
+  const read = alone.cssText;
+  const take = (name: string) => {
+    const value = alone.getPropertyValue(name);
+    const custom = name.startsWith("--");
+    if ((!value.trim() && !custom) || !quiet(value)) return false;
+    // An empty value would take the property out.
+    said.push({ name, value: value || " ", priority: alone.getPropertyPriority(name) });
+    return true;
+  };
+  // As written first: only a shorthand itself says what a var() in it is.
+  const name = read.slice(0, read.indexOf(":"));
+  if (!name.startsWith("--") && take(name)) alone.removeProperty(name);
+  let all = true;
+  for (const name of [...alone]) if (!take(name)) all = false;
+  return { said, removed: !all && fetches(read) };
+}
+
+/** Puts declarations into a clean style, in their order and the !important ones last; answers how many could have fetched and are left out. */
+function quietStyle(style: CSSStyleDeclaration, declarations: string[]): number {
+  const all = declarations.filter((d) => d.trim()).map(judged);
+  const said = all.flatMap((d) => d.said);
+  for (const d of [...said.filter((d) => !d.priority), ...said.filter((d) => d.priority)]) style.setProperty(d.name, d.value, d.priority);
+  return all.filter((d) => d.removed).length;
+}
+
+type Rule = CSSRule & { style?: CSSStyleDeclaration; keyText?: string; readonly cssRules?: CSSRuleList; insertRule?(rule: string, at: number): number; appendRule?(rule: string): void; deleteRule?(at: number | string): void };
+/** The rules with a style of their own or other rules in them that are kept. Any other (a font, @import, @property) isn't. */
+const KEPT = ["CSSStyleRule", "CSSKeyframeRule", "CSSMediaRule", "CSSSupportsRule", "CSSLayerBlockRule", "CSSContainerRule", "CSSKeyframesRule"];
+/** Rules inside rules: no email needs more, and the stack has an end. */
+const DEEPEST = 12;
+
+/** An empty rule at the end of `parent`, if this browser knows it by this head. */
+function emptyRule(parent: Rule | CSSStyleSheet, head: string): { rule?: Rule; known: boolean } {
+  const rules = parent.cssRules;
+  if (!rules) return { known: false };
+  const before = rules.length;
+  try {
+    if ("appendRule" in parent) parent.appendRule!(`${head}{}`);
+    else parent.insertRule!(`${head}{}`, before);
+  } catch {
+    // Not a rule here.
+  }
+  if (rules.length === before) return { known: false };
+  const rule = rules[rules.length - 1] as Rule;
+  if (KEPT.includes(rule.constructor.name) && !rule.style?.length && !rule.cssRules?.length) return { rule, known: true };
+  parent.deleteRule!(rule.keyText ?? before);
+  return { known: true };
+}
+
+/** Puts what is in `css` into an empty sheet or rule; answers how much could have fetched and is left out. */
+function quietRules(parent: Rule | CSSStyleSheet, css: string, depth = 0, styled = false): number {
   let removed = 0;
-  const texts = SHORTHANDS.map((name) => ({ name, value: style.getPropertyValue(name), priority: style.getPropertyPriority(name) })).filter(({ value }) => /(?:var|env)\(/i.test(value));
-  // One that a later longhand changed in part has no text any more, and goes.
-  for (const name of [...style]) if (!name.startsWith("--") && !style.getPropertyValue(name).trim()) style.removeProperty(name);
-  for (const { name, value, priority } of texts) {
-    if (quiet(value)) style.setProperty(name, value, priority);
-    else if (fetches(value)) removed++;
+  const declarations: string[] = [];
+  // In a @media inside a rule, declarations stand alone, too.
+  const own = "style" in parent;
+  for (const { head, block } of pieces(css)) {
+    if (block === undefined) {
+      if (own || styled) declarations.push(head);
+      // What stands alone among rules is @import, or names no address.
+      else if (head.includes("@") && (fetches(head) || /@import/i.test(head))) removed++;
+      continue;
+    }
+    const { rule, known } = depth < DEEPEST ? emptyRule(parent, head) : { known: true };
+    if (rule) removed += quietRules(rule, block, depth + 1, own || styled);
+    else if (known && fetches(block)) removed++;
   }
-  return removed;
-}
-
-type Rules = { readonly cssRules: CSSRuleList; deleteRule?(at: number | string): void };
-/** The rules with a style of their own, and the ones that hold others. Any other (a font, @import, @property) goes. */
-const STYLED = ["CSSStyleRule", "CSSKeyframeRule", "CSSNestedDeclarations"];
-const HOLDERS = ["CSSMediaRule", "CSSSupportsRule", "CSSLayerBlockRule", "CSSContainerRule", "CSSKeyframesRule"];
-
-function quietRules(rules: Rules): number {
-  let removed = 0;
-  for (let i = rules.cssRules.length - 1; i >= 0; i--) {
-    const rule = rules.cssRules[i]!;
-    const kind = rule.constructor.name;
-    const styled = STYLED.includes(kind);
-    if (styled) removed += quietStyle((rule as CSSStyleRule).style);
-    if (!styled && !HOLDERS.includes(kind)) {
-      if (fetches(rule.cssText)) removed++;
-      rules.deleteRule!(i);
-    } else if ("cssRules" in rule) removed += quietRules(rule as unknown as Rules);
-  }
-  return removed;
-}
-
-/** A <style> as a sheet with nothing in it that fetches. The sheet itself is used, never written out and read again. */
-function quietSheet(css: string, media: string): { sheet: CSSStyleSheet; removed: number } {
-  const sheet = new CSSStyleSheet({ media });
-  sheet.replaceSync(css);
-  // The parser leaves @import out by itself.
-  return { sheet, removed: quietRules(sheet) + (css.match(/@import/gi)?.length ?? 0) };
+  const style = declarations.length ? (own ? parent.style : emptyRule(parent, "&").rule?.style) : undefined;
+  return removed + (style ? quietStyle(style, declarations) : 0);
 }
 
 export interface SafeMail {
@@ -142,14 +209,15 @@ export function safeMailHtml(raw: string): SafeMail | undefined {
     }
   }
   for (const el of frag.querySelectorAll<HTMLElement>("[style]")) {
-    blocked += quietStyle(el.style);
-    el.setAttribute("style", el.style.cssText);
+    const css = el.getAttribute("style")!;
+    el.removeAttribute("style");
+    blocked += quietStyle(el.style, pieces(css).map((p) => (p.block === undefined ? p.head : "")));
   }
   const sheets: CSSStyleSheet[] = [];
   for (const style of [...frag.querySelectorAll("style")]) {
-    const q = quietSheet(style.textContent ?? "", style.media);
-    blocked += q.removed;
-    sheets.push(q.sheet);
+    const sheet = new CSSStyleSheet({ media: style.media });
+    blocked += quietRules(sheet, style.textContent ?? "");
+    sheets.push(sheet);
     style.remove();
   }
   for (const a of [...frag.querySelectorAll("a, area")]) {
