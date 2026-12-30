@@ -50,19 +50,27 @@ export function setDraft(stream: string, text: string) {
 }
 type Typed = "edit" | "post";
 /** What is in a box of its own until it is saved: words typed over a message, and a new post's, which are their forum's. */
-const typed: Record<Typed, Drafts> = { edit: {}, post: {} };
+const typed: Record<Typed, Record<string, Words>> = { edit: {}, post: {} };
+/** `told`: what of them the notice of a deletion had, so a save of just that has nothing to add when it is refused. */
+export type Words = { text?: string; told?: string };
 /** Everything the person wrote on this page that the file doesn't have, by the channel or thread it is in. */
 export const unsent = {
   /** The messages on their way. */
   sending: [] as { stream: string; text: string }[],
   /** What such a box says now; nothing once it was saved or given up. */
-  type(kind: Typed, stream: string, text = "") {
-    if (text) typed[kind][stream] = text;
+  type(kind: Typed, stream: string, words?: Words) {
+    if (words?.text) typed[kind][stream] = words;
     else delete typed[kind][stream];
+  },
+  /** Words typed over a message that were saved, or said. Those over another one there since stay. */
+  edited(stream: string, words: Words) {
+    if (typed.edit[stream] === words) delete typed.edit[stream];
   },
   /** The words in a stream that is gone, once: they go with it. */
   take(stream: string): string {
-    const words = [...unsent.sending.filter((m) => m.stream === stream).map((m) => m.text), draftOf(stream), typed.edit[stream] ?? "", typed.post[stream] ?? ""];
+    const boxes = [typed.edit[stream], typed.post[stream]].filter((w) => !!w);
+    for (const w of boxes) w.told = w.text;
+    const words = [...unsent.sending.filter((m) => m.stream === stream).map((m) => m.text), draftOf(stream), ...boxes.map((w) => w.text ?? "")];
     unsent.sending = unsent.sending.filter((m) => m.stream !== stream);
     setDraft(stream, "");
     unsent.type("edit", stream);
@@ -70,7 +78,7 @@ export const unsent = {
     return words.filter((t) => t.trim()).join("\n");
   },
   /** All of it, for somebody who was removed. */
-  all: (): string[] => [...unsent.sending.map((m) => m.text), ...Object.values(drafts), ...Object.values(typed.edit), ...Object.values(typed.post)].filter((t) => t.trim()),
+  all: (): string[] => [...unsent.sending.map((m) => m.text), ...Object.values(drafts), ...[...Object.values(typed.edit), ...Object.values(typed.post)].map((w) => w.text ?? "")].filter((t) => t.trim()),
 };
 // Drafts from before Dec 28, 2026, each under "<file>:<person>:<stream>". None is left after January 28, 2027 (alto-ui/kept).
 const OLDER = `${KEPT}${OWN}draft `;
