@@ -221,10 +221,12 @@ const listDate = String.raw`(?:${isoDate}|\d{4}/${monthNumber}/${day}|(?:${month
 const hours = String.raw`(?:[01]?\d|2[0-3])`;
 const minutes = String.raw`[0-5]\d`;
 const minutesAndSeconds = String.raw`${minutes}(?::[0-5]\d(?:[.,]\d+)?)?`;
-// After seconds the comma can start a fraction, so only a date or time on the right can separate the items.
+const bareTime = `${hours}:${minutes}`;
+const listTime = `${hours}:${minutesAndSeconds}`;
+const timeRange = `${listTime}${space}*${rangeDash}${space}*${bareTime}`;
 const listComma = new RegExp(
-  String.raw`(?<=(?<!\d[.:/]?)(?:${listDate}|${hours}:${minutes})),` +
-    String.raw`|,(?=(?:${listDate}|${hours}:${minutesAndSeconds})(?![.:/]?\d))`,
+  String.raw`(?<=(?<!\d[.:/]?)(?:${listDate}|${timeRange})),` +
+    String.raw`|,(?=(?:${listDate}|${listTime})(?![.:/]?\d))`,
 );
 // In “€100 200⅜€”, backing up over the fraction would join the two prices as “€100 200”.
 const groupEnd = `[${fractions}]?(?!${digit})`;
@@ -388,14 +390,21 @@ function phonesAndAmounts(text: string) {
   return found.sort((a, b) => a[0] - b[0]).map(([, value]) => value);
 }
 
+// A group of three after the comma can continue a scale (“1:10,000,000”). In “9:30,1,200” the 1 starts a new amount.
+const groupedAfterTime = String.raw`(?:\d{1,3}[${spaceChars}.'’]|\d{1,2},)\d{3}(?!\d)`;
+const amountAfterTime = new RegExp(
+  String.raw`(?<=(?<!\d[.:/]?)${bareTime}),(?=${groupedAfterTime}|${digit}+${numberEnd}${space}?[%‰\p{Sc}](?!\d))`,
+  "u",
+);
+
 // The same between timestamps. Even a malformed timestamp can otherwise give us its minutes or offset.
 function numbers(text: string) {
   const found: string[] = [];
   let start = 0;
-  // Split first so the extractor sees the whole price in “9:30,1 200 €”.
+  // Split dates and times first so a later price can't split the lap time in “1:23,45,29.12.2026,5 €”.
   function collect(end: number) {
     for (const item of text.slice(start, end).split(listComma)) {
-      found.push(...phonesAndAmounts(item));
+      for (const part of item.split(amountAfterTime)) found.push(...phonesAndAmounts(part));
     }
   }
   for (const match of text.matchAll(timestamp)) {

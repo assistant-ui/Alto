@@ -130,9 +130,11 @@ In `030 123 4567,1e5,2e3`, it returns `030 123 4567`, `1e5` and `2e3`.
 A decimal comma in `1,5e3` stays in the number.
 Dates stay whole with ordinary (`2026-12-29`), typographic (`2026‐12‐29`) or nonbreaking (`2026‑12‑29`) hyphens.
 A comma before or after a full date (`2026-12-29`, `12/30/2026` or `29.12.2026`) separates items,
-even without a space. The same holds before a time or after hours and minutes, including at
-either end of a time range. For example, `2026-12-29,9:30,5` gives three items and
-`9:00-10:00,11:00-12:00` gives two ranges.
+even without a space. The same holds before a time or after a time range.
+For example, `9:00-10:00,11:00-12:00` gives two ranges.
+After hours and minutes, a currency symbol or grouping can mark a new amount, as in `9:30,1 200 €`.
+Digits alone stay with the time, so `2026-12-29,9:30,5` gives `2026-12-29` and `9:30,5`.
+Map scales such as `1:50,000` and `1:10,000,000` and lap times such as `1:23,45` stay whole.
 After seconds, the comma stays with the fraction in `23:59:07,500` unless a date or time follows.
 In `2026-12 200 €`, it returns `2026-12` and `200 €`.
 A leading currency symbol or a three-digit group that starts with `0` keeps the range whole,
