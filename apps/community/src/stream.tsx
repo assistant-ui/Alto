@@ -121,6 +121,17 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
     unsent.type(place.id);
     typed.current = {};
   };
+  /**
+   * The person is done with it: with the focus in the edit field still, or on what holds it (Safari gives a pressed button none),
+   * they type on in the composer. Not in one with something to send, which a second Enter would, nor with a finger, as the keyboard would come up.
+   */
+  const doneEditing = (id: string) => {
+    const [row, at] = [rowOf(id), document.activeElement];
+    const edit = row?.querySelector(".edit");
+    const box = row?.closest(".stream")!.querySelector<HTMLTextAreaElement>(".composer textarea");
+    if (box && !box.value && !box.form!.querySelector(".uploads") && matchMedia("(pointer: fine)").matches && edit && (edit.contains(at) || at?.contains(edit))) box.focus({ preventScroll: true });
+    stopEditing();
+  };
   // The message being changed was deleted: what was typed over it stays.
   useEffect(() => {
     if (!editing || !gone) return;
@@ -376,9 +387,9 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
                         // Changed somewhere else since: the next save is over what it says now.
                         if (!saved) setEditing((e) => e && { ...e, at: version() });
                         // What was typed since stays.
-                        else if (mine.text === was) stopEditing();
+                        else if (mine.text === was) doneEditing(m.id);
                       }}
-                      onCancelEdit={() => stopEditing()}
+                      onCancelEdit={() => doneEditing(m.id)}
                       onDelete={() => onDelete(m)}
                       onCopy={() => onCopy(m.text)}
                       onReact={(emoji, on) => onReact(m, emoji, on)}
