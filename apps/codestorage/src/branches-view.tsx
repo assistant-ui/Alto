@@ -116,12 +116,14 @@ export async function branchesView(): Promise<ReactNode> {
             onSubmit={async (e) => {
               e.preventDefault();
               const name = (e.currentTarget.elements.namedItem("name") as HTMLInputElement).value.trim();
-              if (!name || !head) return;
+              // Taken before the wait: a commit answered or another branch opened meanwhile changes both.
+              const [at, from] = [head, branch];
+              if (!name || !at) return;
               try {
-                await repo.createBranch(name, head);
-                say(`Made ${name} from ${branch}.`);
+                await repo.createBranch(name, at);
+                say(`Made ${name} from ${from}.`);
                 setBranch(name);
-                moveTo(head);
+                moveTo(at);
                 await render();
               } catch (e) {
                 // The store's reason, in its own words (this page's, or the server's answer).
