@@ -3,7 +3,7 @@ import { tool, type StatewireMcp } from "statewire/mcp";
 import { markOf, mayGo, notDone } from "alto-ui/as-seen";
 import type { McpCommands } from "../../../shared/mcp";
 import { endsOf, middle, turn, type Pt } from "../../shared/geometry";
-import { COLORS, fieldsOf, FILLS, KINDS, settle, SHAPES, type Item, type Patch, type Settings, type State } from "../../shared/board";
+import { COLORS, fieldsOf, FILLS, KINDS, settle, SHAPES, type Item, type Kind, type Patch, type Settings, type State } from "../../shared/board";
 import type { Commands } from "./host";
 
 /**
@@ -62,6 +62,11 @@ export function canvasMcpTools({
     });
     if (stale.length) throw new StatewireReject(notDone(...stale.map(({ id, rev, text }) => ({ what: `Item ${id}`, named: rev, now: markOf(text), text }))), { code: "stale" });
   };
+  /** Refuses a field that items of its kind don't have: it would be left out without a word, and the agent believe it done. */
+  const known = (kind: Kind | undefined, sent: object, done: "added" | "changed") => {
+    const strange = kind && Object.keys(sent).find((key) => key !== "rev" && key !== "kind" && !fieldsOf(kind).includes(key));
+    if (strange) throw new StatewireReject(`A ${kind} has no ${strange}. Nothing was ${done}. Its fields are ${fieldsOf(kind).join(", ")}.`, { code: "invalid" });
+  };
   return {
     list: tool({
       description: "The board: its items, lowest in the pile first, and its settings. An item with words has a rev, which change and remove ask for. A pen stroke comes with the count of its points instead of the points; get answers them.",
@@ -80,6 +85,7 @@ export function canvasMcpTools({
       parameters: { type: "object", properties: { items: { type: "array", items: ITEM } }, required: ["items"] },
       execute: async ({ items }, { caller }) => {
         const named = (Array.isArray(items) ? items : []).map((item) => ({ ...(item as object), id: (item as { id?: string } | null)?.id ?? crypto.randomUUID() }));
+        for (const item of named as Item[]) known(KINDS.find((kind) => kind === item.kind), item, "added");
         const done = commands.as(caller).add(named as Item[]);
         // Of the words it sent alone: under an id that was there already, others may stand, which it hasn't read.
         const revs = Object.fromEntries((named as { id: string; text?: unknown }[]).flatMap(({ id, text }) => (typeof text === "string" && text && state.items.some((i) => i.id === id && "text" in i && i.text === text) ? [[id, markOf(text)]] : [])));
@@ -95,12 +101,7 @@ export function canvasMcpTools({
       annotations: { idempotentHint: true },
       execute: async ({ changes }, { caller }) => {
         const all = (Array.isArray(changes) ? changes : []) as (Patch & { rev?: unknown })[];
-        // Unknown ones would be left out without a word, and the agent believe them done.
-        for (const c of all) {
-          const kind = c && state.items.find((i) => i.id === c.id)?.kind;
-          const strange = kind && Object.keys(c).find((key) => key !== "rev" && key !== "kind" && !fieldsOf(kind).includes(key));
-          if (strange) throw new StatewireReject(`A ${kind} has no ${strange}. Nothing was changed. Its fields are ${fieldsOf(kind).join(", ")}.`, { code: "invalid" });
-        }
+        for (const c of all) known(c && state.items.find((i) => i.id === c.id)?.kind, c, "changed");
         const rewritten = all.filter((c) => c && "text" in c);
         asRead(rewritten);
         const done = commands.as(caller).change(Array.isArray(changes) ? all.map((c) => (c && typeof c === "object" ? (({ rev: _, ...patch }) => patch as Patch)(c) : c)) : (changes as Patch[]));
