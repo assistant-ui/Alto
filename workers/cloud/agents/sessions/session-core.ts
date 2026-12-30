@@ -1919,8 +1919,11 @@ const rowOf = (r: Record<string, unknown>): CallRow => ({
   detail: r.detail as string,
 });
 
-/** What an agent is told of a file or connection whose server lists more tools than a session takes. */
-const moreNote = (f: OpenFile) => `${f.tools.length} of its tools are here; it lists more.`;
+/**
+ * What an agent is told of a file or connection whose server lists more tools than a session takes. True beside any
+ * part of them: the agent is shown only those its role and the switches leave it.
+ */
+const moreNote = (f: OpenFile) => `Only the first ${f.tools.length} tools this server lists were read; the ones here are those you may use.`;
 
 /** Why a file's or connection's tools couldn't be listed. */
 function noTools(f: OpenFile, e: unknown): string {
