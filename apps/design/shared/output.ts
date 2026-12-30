@@ -18,6 +18,9 @@ export function fontRules(doc: Design) {
   return wrapFallback + fontParts(doc).join("");
 }
 
+/** A list of families, with quotes around each that has a word no CSS name may be (the 3 of Source Sans 3): without them the whole list is invalid. */
+const quoted = (list: string) => list.replace(/(?:"[^"]*"|'[^']*'|\([^)]*\)|[^,])+/g, (item) => /["'()]/.test(item) || !/(?:^|\s)(?:-?\d|-(?:\s|$))/.test(item) ? item : item.replace(item.trim(), '"$&"'));
+
 function index(doc: Design) {
   return new Map(layers(doc.boards).map((node) => [node.id, node]));
 }
@@ -57,10 +60,10 @@ export function resolve(doc: Design, root: Layer, preview?: Extract<Op, { type: 
     }
     if (style.backdropFilter) style.WebkitBackdropFilter = style.backdropFilter;
     if (typeof style.fontFamily === "string") {
-      const first = style.fontFamily.split(",")[0]!.trim();
-      const name = first.replace(/^['"]|['"]$/g, "");
-      // Without quotes a word that starts with a digit (Source Sans 3) makes the whole list invalid.
-      if (Object.hasOwn(doc.fonts, name)) style.fontFamily = '"Design ' + name + '", ' + (first === name ? style.fontFamily.replace(name, '"$&"') : style.fontFamily);
+      const name = style.fontFamily.split(",")[0]!.trim().replace(/^['"]|['"]$/g, "").normalize();
+      // An embedded font may be named like a CSS word (Default, inherit), so its name always gets quotes.
+      if (Object.hasOwn(doc.fonts, name)) style.fontFamily = '"Design ' + name + '", ' + style.fontFamily.trim().replace(/^[^"',]*[^"',\s]/, '"$&"');
+      style.fontFamily = quoted(style.fontFamily);
     }
     if ((style.width || style.display === "flex") && style.position !== "absolute") style.maxWidth ??= "100%";
     if (n.kind === "button") style.whiteSpace ??= "normal";

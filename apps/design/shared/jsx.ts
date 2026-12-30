@@ -209,7 +209,7 @@ export function parseSource(jsx: string, doc?: Design) {
     const split = face.lastIndexOf(" ");
     const value = resources.assets?.[String(ref)];
     if (split < 1 || typeof value !== "string" || !value.startsWith("data:font/woff2;")) throw new Error("Missing font data.");
-    const family = face.slice(0, split), weight = face.slice(split + 1);
+    const family = face.slice(0, split).normalize(), weight = face.slice(split + 1);
     const existing = doc?.fonts[family]?.[weight];
     if (!existing) fonts.push({ type: "font", family, weight, value });
     else if (doc!.assets[existing] !== value) throw new Error("A different font already exists for " + face + ".");
