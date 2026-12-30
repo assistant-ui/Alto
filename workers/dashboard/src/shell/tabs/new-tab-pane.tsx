@@ -45,7 +45,7 @@ import { folderPin, pinnedThings, usePinned } from "../sidebar/pinned";
 import { failed, say } from "../panels/say";
 import { useNewTabLinks } from "./new-tab-links";
 import { NEW_TAB_ID } from "./tab-ids";
-import { closeTab, getTabs, setTabInfo } from "./tabs";
+import { closeTab, setTabInfo, useTabs } from "./tabs";
 import { Loads } from "../../components/skeleton-reveal";
 import { useFiles } from "../../files/listing/use-files";
 import { useKept } from "../../platform/storage/use-kept";
@@ -93,11 +93,11 @@ const Section = ({ name, more, children }: { name: string; more?: { label: strin
 
 const tileOf = (h: Hit): Thing => ({ key: h.key, name: h.name, ours: isOurs(h), picture: <HitIcon icon={h.icon} />, open: h.open });
 
-const Tiles = ({ things, onPick }: { things: Thing[]; onPick: (open: Thing["open"]) => void }) => (
+const Tiles = ({ things, onPick }: { things: Thing[]; onPick: (thing: Thing) => void }) => (
   <ul className="list-none m-0 p-0 grid grid-cols-[repeat(auto-fill,minmax(96px,1fr))] gap-1 [--icon:56px]">
     {things.map((t) => (
       <li key={t.key}>
-        <Tile thing={t} onPick={() => onPick(t.open)} />
+        <Tile thing={t} onPick={() => onPick(t)} />
       </li>
     ))}
   </ul>
@@ -142,11 +142,9 @@ export function NewTabPane({ active, side }: { active: boolean; side?: boolean }
   /**
    * This tab becomes what was picked, where it is. A file or an app takes its tab and the URL; a page of the
    * shell is gone to, and this tab is put away; a pane of
-   * Settings opens over it, and Customize beside it. Nothing to open (the person said not now) leaves the page.
+   * Settings opens over it, and Customize beside it.
    */
-  const go = (to: Where | undefined) => {
-    // Closed while it was looked up: nothing opens in its place.
-    if (!to || !getTabs().includes(NEW_TAB_ID)) return;
+  const go = (to: Where) => {
     if ("customize" in to) return openMore("customize");
     if ("settings" in to) return goTo(to, navigate);
     if ("path" in to) {
@@ -155,9 +153,6 @@ export function NewTabPane({ active, side }: { active: boolean; side?: boolean }
     }
     become(NEW_TAB_ID, to.tab, navigate);
   };
-  const pick = (open: () => Promise<Where | undefined>) => void open().then(go, failed);
-  /** Library, at a place of its own. */
-  const browse = (at: string) => pick(async () => { const tab = await openBrowse(at); return tab && { tab }; });
 
   const navOpen = useContext(NavOpen);
   const customize = useContext(CustomizeSlot);
@@ -192,13 +187,9 @@ export function NewTabPane({ active, side }: { active: boolean; side?: boolean }
   const search = useFound(!chat && query.trim() ? query : undefined, tree);
   const { typed, missing, found } = search;
   const lists = !chat && !!typed;
-  // The words searched for now: other ones, or none, since Enter, and the page stays with them. None once it is gone: a new tab opened since has words of its own.
-  const now = useRef<string>(undefined);
-  useLayoutEffect(() => {
-    now.current = chat ? undefined : query;
-    return () => void (now.current = undefined);
-  }, [query, chat]);
-  const { shown: hits, pick: on, setPicked, opening, open, move } = useSelection(lists ? found : [], "new-tab-found", (to) => void (now.current === query && go(to)), failed);
+  // Closed, the page stays a moment longer (AppHost): it has no words from then on.
+  const here = useTabs().includes(NEW_TAB_ID);
+  const { shown: hits, pick: on, setPicked, opening, open, move } = useSelection(here && !chat ? query : undefined, lists ? found : [], "new-tab-found", go, failed);
   // Search picked behind the plus has what there is to go to on the page, where the page itself has what was pinned and used.
   const goes = !!use && !chat;
   const of = (group: Hit["group"]) => (goes ? found.filter((h) => h.group === group) : []);
@@ -208,7 +199,7 @@ export function NewTabPane({ active, side }: { active: boolean; side?: boolean }
   // A few things to say, others each time they are asked for.
   const [turn, setTurn] = useState(0);
   const ideas = useMemo(() => (chat ? someIdeas(IDEAS) : []), [chat, turn]);
-  const ready = chat ? !!query.trim() : !!hits[on] && !opening;
+  const ready = chat ? !!query.trim() : !!hits[on];
   const send = () => {
     if (!ready) return;
     hearing?.drop();
@@ -475,7 +466,7 @@ export function NewTabPane({ active, side }: { active: boolean; side?: boolean }
           <>
             {openable.length > 0 && (
               <Section name="Apps">
-                <Tiles things={openable.map(tileOf)} onPick={pick} />
+                <Tiles things={openable.map(tileOf)} onPick={open} />
               </Section>
             )}
             {places.length > 0 && (
@@ -483,7 +474,7 @@ export function NewTabPane({ active, side }: { active: boolean; side?: boolean }
                 <ul className="list-none m-0 p-0 grid grid-cols-2 @min-[480px]:grid-cols-3 gap-2 [--icon:16px]">
                   {places.map((h) => (
                     <li key={h.key} className="min-w-0 grid">
-                      <button type="button" className={`${card} min-w-0 h-11 flex items-center gap-2.5 px-3 rounded-[14px]`} onClick={() => pick(h.open)}>
+                      <button type="button" className={`${card} min-w-0 h-11 flex items-center gap-2.5 px-3 rounded-[14px]`} onClick={() => void open(h)}>
                         <HitIcon icon={h.icon} />
                         <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap"><FileName name={h.name} ours={isOurs(h)} /></span>
                       </button>
@@ -518,12 +509,12 @@ export function NewTabPane({ active, side }: { active: boolean; side?: boolean }
             )}
             {!chat && !goes && shows.pinned && pinned.length > 0 && (
               <Section name="Pinned">
-                <Tiles things={pinned} onPick={pick} />
+                <Tiles things={pinned} onPick={open} />
               </Section>
             )}
             {!chat && !goes && shows.recents && recents.length > 0 && (
-              <Section name="Recents" more={{ label: "View all", onClick: () => browse("/?recents") }}>
-                <FileCards files={recents} live={active} onOpen={(file) => pick(async () => ({ tab: await openHomeFile(file) }))} />
+              <Section name="Recents" more={{ label: "View all", onClick: () => void open({ key: "recents", open: async () => { const tab = await openBrowse("/?recents"); return tab && { tab }; } }) }}>
+                <FileCards files={recents} live={active} onOpen={(file) => void open({ key: file.key, open: async () => ({ tab: await openHomeFile(file) }) })} />
               </Section>
             )}
           </>
