@@ -35,8 +35,9 @@ export const isTime = (ms: number | undefined): ms is number => ms !== undefined
 export const whoOf = (a: { name: string; email: string }) => showMarks(a.name || a.email) || "Unknown author";
 const UNKNOWN = "unknown date";
 
-export const fullDate = (ms: number | undefined) => (isTime(ms) ? new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : UNKNOWN);
-export const dayOf = (ms: number | undefined) => (isTime(ms) ? new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : UNKNOWN);
+export const fullDate = (ms: number | undefined, timeZone?: string) => (isTime(ms) ? new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", timeZone }) : UNKNOWN);
+/** The date of what a clock said (madeThere): the same day for every reader. */
+export const dayOf = (ms: number | undefined) => (isTime(ms) ? new Date(ms).toLocaleDateString(undefined, { timeZone: "UTC", year: "numeric", month: "short", day: "numeric" }) : UNKNOWN);
 
 /** A relative time with the exact one on hover. */
 export function When({ ms }: { ms?: number }) {

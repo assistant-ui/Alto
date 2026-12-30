@@ -30,8 +30,7 @@ export async function insightsView(): Promise<ReactNode> {
       </div>
     );
   const [act, langs] = await Promise.all([repo.activity(head), repo.languages(head)]);
-  const first = act.contributors.reduce((m, p) => Math.min(m, p.first ?? Infinity), Infinity);
-  const last = act.contributors.reduce((m, p) => Math.max(m, p.last ?? 0), 0);
+  const { first, last } = act;
   const tile = (label: string, value: string, note?: ReactNode) => (
     <div className={cn(PANEL, "grid gap-0.5")}>
       <span className="text-meta font-medium text-muted-foreground">{label}</span>
@@ -45,8 +44,8 @@ export async function insightsView(): Promise<ReactNode> {
       <div className="grid grid-cols-4 gap-3 max-md:grid-cols-2">
         {tile("Commits", `${act.commits.toLocaleString("en")}${act.more ? "+" : ""}`, showMarks(`on ${branch}`))}
         {tile("Contributors", act.contributors.length.toLocaleString("en"), "by email")}
-        {tile("First commit", Number.isFinite(first) ? dayOf(first) : "–", isTime(first) ? ago(first) : "")}
-        {tile("Latest commit", isTime(last) && last ? ago(last) : "–", last ? fullDate(last) : "")}
+        {tile("First commit", first ? dayOf(first.there) : "–", isTime(first?.time) ? ago(first.time) : "")}
+        {tile("Latest commit", isTime(last?.time) ? ago(last.time) : "–", last ? fullDate(last.there, "UTC") : "")}
       </div>
       <Box head={<strong className="font-medium">Commits over time</strong>}>
         <div className={BOX_BODY}>
