@@ -1,6 +1,7 @@
 // Undo and Redo in a field that more than one person writes in. The browser's own steps say where in the text each change
 // was, and go on saying it once somebody else has changed the text: they then put words where nobody typed them. Here a
 // step is what its person took out and put in, and moves with each change of somebody else's, so it takes back theirs alone.
+// What starts an Undo differs between Chromium, Safari and Firefox: a change here is tried in all three.
 // The steps are the page's, as the browser's are: after the last one in a field, Undo goes on in the field before.
 import { hunksOf } from "../text/line-hunks";
 import { stretch, wordsOf } from "../text/rebase";
@@ -158,14 +159,14 @@ class Field<El extends HTMLElement = any> {
   }
 }
 
-/** One Undo, or Redo. */
-function press(back: boolean) {
+/** One Undo, or Redo. Whether there was a step for it. */
+function press(back: boolean): boolean {
   const [from, to] = back ? [undos, redos] : [redos, undos];
   while (from.length && !from.at(-1)!.field.el.isConnected) from.pop();
   // Not in a field out of sight, such as another tab's: its steps wait there.
   const at = from.findLastIndex(({ field: { el } }) => el.isConnected && el.getClientRects().length);
   const step = from[at];
-  if (!step || !step.field.words.editable(step.field.el)) return;
+  if (!step || !step.field.words.editable(step.field.el)) return false;
   from.splice(at, 1);
   run = undefined;
   const { field } = step;
@@ -181,7 +182,7 @@ function press(back: boolean) {
   }
   to.push({ field, edits: undone });
   // Somebody else has taken all of it out already.
-  if (text === was) return;
+  if (text === was) return true;
   field.text = text;
   writing = true;
   try {
@@ -190,6 +191,7 @@ function press(back: boolean) {
   } finally {
     writing = false;
   }
+  return true;
 }
 
 function listen() {
@@ -197,17 +199,28 @@ function listen() {
   let composes = false;
   window.addEventListener("compositionstart", () => void (composes = true), true);
   window.addEventListener("compositionend", () => void (composes = false), true);
-  // After the page's own keys, which may have an Undo of their own.
-  window.addEventListener("keydown", (e) => {
-    if (e.defaultPrevented || composes || composing(e) || e.altKey || !(MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) || !fields.has(e.target!)) return;
-    const key = shortcutKey(e);
-    if (key !== "z" && (key !== "y" || MAC || e.shiftKey)) return;
-    e.preventDefault();
-    press(key === "z" && !e.shiftKey);
-  });
+  const key = (e: KeyboardEvent) => {
+    if (e.defaultPrevented || composes || composing(e) || e.altKey || !(MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) return;
+    const pressed = shortcutKey(e);
+    if (pressed !== "z" && (pressed !== "y" || MAC || e.shiftKey)) return;
+    const el = e.target as HTMLElement;
+    const here = fields.has(el);
+    // With the focus in no field it goes on in the last one: Firefox starts no Undo of its own there. Another field has its own.
+    if (!here && (el.isContentEditable || el.matches?.("input, textarea"))) return;
+    if (press(pressed === "z" && !e.shiftKey) || here) e.preventDefault();
+  };
+  // After the page's own keys, which may have an Undo of their own (Design's canvas): put last at each key, as a page may add its later.
+  window.addEventListener(
+    "keydown",
+    () => {
+      window.removeEventListener("keydown", key);
+      window.addEventListener("keydown", key);
+    },
+    true,
+  );
   let asked = false;
   const history = (e: Event) => /^history(Undo|Redo)$/.exec((e as InputEvent).inputType)?.[1];
-  // The browser's own, from its Edit menu, or with the focus elsewhere, where the page has no Undo of its own: the step here is taken instead.
+  // The browser's own, from its Edit menu or from another field: the step here is taken instead.
   window.addEventListener(
     "beforeinput",
     (e) => {
