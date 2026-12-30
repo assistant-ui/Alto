@@ -27,6 +27,31 @@ const SLEPT_MS = 5_000;
 const ACCESS_CHANGED = 4403;
 
 const SUBPROTOCOL = "statewire.v1";
+/**
+ * The attach's first frame also goes with the dial, as one more subprotocol (FIRST and the frame, base64url), so a file's
+ * half that reads it there (statewire-serve.ts withSocket) answers with the file's state as the socket opens: one trip to
+ * the file less on every opening. Off unless an app of Alto's own sets `on`, which imports this file to do so: no entry
+ * of the package has it. Only a frame of FIRST_MOST bytes at most that sends no command goes so; it is sent on the socket
+ * as ever, and a half that took it from the dial drops that one. An older half, or a host that passes no such
+ * subprotocol on, answers the frame on the socket: as without this.
+ * The frame holds Statewire's versions and the app's context (useStatewire's `context`, setContext). A header may be kept
+ * in a request log, so a context holds ids and versions, never content or anything about a person.
+ */
+export const firstWithDial = { on: false };
+const FIRST = "statewire.first.";
+/** The dial's header grows by a third more than this, to about 2.7 KB, beside the app's token. */
+const FIRST_MOST = 2000;
+/** Where a page notes that a dial with the frame didn't open and one without it did: no frame goes with a dial of this app in this browser for FIRST_OFF_MS. */
+const FIRST_OFF = "alto:first-with-dial-off";
+const FIRST_OFF_MS = 24 * 3600_000;
+function firstOff(now?: true): boolean {
+  try {
+    if (now) localStorage.setItem(FIRST_OFF, String(Date.now()));
+    return Date.now() - Number(localStorage.getItem(FIRST_OFF) ?? 0) < FIRST_OFF_MS;
+  } catch {
+    return false;
+  }
+}
 const LEASE = "Statewire-Lease";
 const CLIENT_ID = "Statewire-Client-Id";
 /** The attach's headers that are HTTP's own; the rest go in the socket's first frame. */
@@ -44,6 +69,8 @@ interface Door {
   failed: number;
   /** No socket before this time (epoch ms). */
   retryAt: number;
+  /** A dial that carried the first frame didn't open: none carries it again while the page lives (a network or a host that takes no header so long). */
+  plain: boolean;
 }
 const doors = new Map<string, Door>();
 /** The open sockets, by the lease their stream answered with. */
@@ -63,7 +90,7 @@ function later(door: Door) {
 /** StatewireHttp's fetch for `liveWorker`, `sub` under it: "/sw/stream" or "/sw/frames". */
 export function statewireFetch(liveWorker: LiveWorker): Send {
   let door = doors.get(liveWorker.path);
-  if (!door) doors.set(liveWorker.path, (door = { http: false, silent: false, access: false, failed: 0, retryAt: 0 }));
+  if (!door) doors.set(liveWorker.path, (door = { http: false, silent: false, access: false, failed: 0, retryAt: 0, plain: false }));
   const at = door;
   return async (sub, init) => {
     if (!sub.startsWith("/sw/stream")) {
@@ -111,9 +138,9 @@ async function postFrame(liveWorker: LiveWorker, sub: string, init: RequestInit)
 }
 
 /** A socket to the file's Statewire host, not open yet; undefined on a host that carries none. */
-async function dial(liveWorker: LiveWorker, door: Door, client: string): Promise<WebSocket | undefined> {
+async function dial(liveWorker: LiveWorker, door: Door, client: string, first?: string): Promise<WebSocket | undefined> {
   try {
-    return await backend.connect(`${liveWorker.path}/sw/ws?client=${encodeURIComponent(client)}`, [SUBPROTOCOL]);
+    return await backend.connect(`${liveWorker.path}/sw/ws?client=${encodeURIComponent(client)}`, [SUBPROTOCOL, ...(first ? [FIRST + first] : [])]);
   } catch (e) {
     if (!(e instanceof CloudError && e.code === "unsupported")) throw e;
     door.http = true;
@@ -130,7 +157,13 @@ async function attach(liveWorker: LiveWorker, door: Door, init: RequestInit): Pr
   const headers = new Headers(init.headers);
   const { signal } = init;
   // Thrown on: the host wants the person first, or there is none to ask. HTTP would only ask them the same again.
-  const ws = await dial(liveWorker, door, headers.get(CLIENT_ID) ?? "");
+  const own = Object.fromEntries([...headers].filter(([k]) => !HTTP_ONLY.has(k)));
+  const body = init.body ? (JSON.parse(init.body as string) as { cmd?: unknown }) : {};
+  const frame = JSON.stringify({ headers: own, ...body });
+  // With the dial too (firstWithDial), where it is short and sends no command.
+  const bytes = firstWithDial.on && !door.plain && body.cmd === undefined && !firstOff() ? new TextEncoder().encode(frame) : undefined;
+  const early = bytes && bytes.byteLength <= FIRST_MOST ? btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "") : undefined;
+  const ws = await dial(liveWorker, door, headers.get(CLIENT_ID) ?? "", early);
   if (!ws) return undefined;
   const drop = () => ws.close();
   if (signal?.aborted) return drop(), undefined;
@@ -140,10 +173,11 @@ async function attach(liveWorker: LiveWorker, door: Door, init: RequestInit): Pr
     drop();
     // Cancelled by Statewire (the page left, or dials anew): no word on the host.
     if (!signal?.aborted) later(door);
+    // It may have been the long header: the next dial goes without, and says which it was (untilSocket).
+    if (!signal?.aborted && early) door.plain = true;
     return undefined;
   }
-  const own = Object.fromEntries([...headers].filter(([k]) => !HTTP_ONLY.has(k)));
-  ws.send(JSON.stringify({ headers: own, ...(init.body ? (JSON.parse(init.body as string) as object) : {}) }));
+  ws.send(frame);
 
   const sentAt = Date.now();
   const first = await new Promise<string | undefined>((answer) => {
@@ -198,6 +232,8 @@ function untilSocket(liveWorker: LiveWorker, door: Door, res: Response): Respons
         ws?.close();
         if (ended || door.http) return;
         if (!yes) return later(door), wait();
+        // A socket without the frame is answered where one with it didn't open: it was the frame. Not again for a day.
+        if (door.plain) firstOff(true);
         door.retryAt = 0;
         door.silent = false;
         stop();

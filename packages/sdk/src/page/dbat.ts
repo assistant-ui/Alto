@@ -199,6 +199,8 @@ const BEARER_PROTOCOL = "alto.bearer.";
 const APP_PROTOCOL = "alto";
 /** An app's own subprotocol: a token, not the platform's. */
 const OWN_PROTOCOL = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/;
+/** The one longer subprotocol: cloudTransport's first frame with its dial (statewire-socket.ts firstWithDial), 2,000 bytes as base64url. */
+const FIRST_FRAME = /^statewire\.first\.[A-Za-z0-9_-]{1,2668}$/;
 
 /**
  * A WebSocket to the app's backend, straight from this origin with the app's token: the token in a subprotocol
@@ -208,7 +210,7 @@ const OWN_PROTOCOL = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/;
 export async function directSocket(b: DirectBackend, path: string, protocols: readonly string[]): Promise<WebSocket> {
   const url = backendUrlAt(b.host, path);
   if (!url) throw new TypeError(`backend.connect takes a path like "/actor/<id>/x", not ${JSON.stringify(path)}.`);
-  const own = protocols.filter((p) => typeof p === "string" && OWN_PROTOCOL.test(p) && !p.startsWith(APP_PROTOCOL));
+  const own = protocols.filter((p) => typeof p === "string" && (OWN_PROTOCOL.test(p) || FIRST_FRAME.test(p)) && !p.startsWith(APP_PROTOCOL));
   if (own.length !== protocols.length) throw new TypeError("backend.connect: subprotocols are tokens, and alto… is the platform's.");
   const [token, hash] = await Promise.all([b.token(false), b.build(false).catch(() => undefined)]);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
