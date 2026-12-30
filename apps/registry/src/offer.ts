@@ -19,10 +19,10 @@ const STARTERS: Record<Mode, string[]> = {
 const NOTHING = { type: "object", properties: {} };
 
 /**
- * Offers it what `desk` has, until the function it answers is called. `ready`: Alto said that the assistant works here (onReady). Until
- * then nothing that writes is offered: a component is code, and only an Alto that says so asks the person about that (`writes`).
+ * Offers it what `desk` has, until the function it answers is called. Only once Alto said that the assistant works here (onReady): a component
+ * is code, and only an Alto that says so asks the person about that (`writes`).
  */
-export function offerComponents(desk: () => Desk, mode: Mode, ready: boolean): () => void {
+export function offerComponents(desk: () => Desk, mode: Mode): () => void {
   /** The version of each component it has read: what it changes is a change to that one. */
   const seen = new Map<string, number>();
   /** The person's draft as it read it last: what they typed since stays. */
@@ -39,7 +39,7 @@ export function offerComponents(desk: () => Desk, mode: Mode, ready: boolean): (
     return open;
   };
   const guide = mode === "read" ? "" : codeGuide();
-  const own = toolsOf(page, seen, () => {}).filter((tool) => ready || tool.name === "read").map(({ name, description = "", inputSchema, execute }): OfferedTool => {
+  const own = toolsOf(page, seen, () => {}).map(({ name, description = "", inputSchema, execute }): OfferedTool => {
     const about = {
       name: NAMES[name]!,
       ...(name === "read" && { writes: "nothing" as const }),

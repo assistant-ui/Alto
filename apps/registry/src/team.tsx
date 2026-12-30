@@ -175,7 +175,7 @@ export function Team({ worker }: { worker: LiveWorker }) {
   const mode: Mode = editing ? "write" : canEdit ? "add" : "read";
   const known = !!state;
   const altos = useAltoReady();
-  useEffect(() => (known ? offerComponents(() => assistant.desk, mode, altos) : undefined), [known, mode, altos, assistant]);
+  useEffect(() => (known && altos ? offerComponents(() => assistant.desk, mode) : undefined), [known, mode, altos, assistant]);
   // What it added comes into view: it stands last, and the page may be anywhere.
   const here = !editing && !!added && !!state?.components.some((c) => c.id === added);
   useEffect(() => {
