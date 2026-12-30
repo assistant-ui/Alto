@@ -60,7 +60,7 @@ import { MintRefused, MintUnreachable, mintHeaders, signWithMint, type MintSigne
 import { packFiles } from "../../../packages/app-bundle/src/pack.ts";
 import { innerBundle } from "../../../packages/app-bundle/src/swbn/integrity.ts";
 import { bundleMcpListingError } from "../../../packages/app-bundle/src/swbn/mcp-listing.ts";
-import { isBuildOutput, packedFolder } from "../../../packages/app-bundle/src/pack-walk.ts";
+import { isBuildOutput, packedFolder, packNotes } from "../../../packages/app-bundle/src/pack-walk.ts";
 // @ts-expect-error: plain JS, no types
 import { crashText, logFailure } from "../../../packages/cli/bin/failure-log.js";
 
@@ -181,7 +181,13 @@ function findBuild(target: string): { bytes: Uint8Array; from: string; folder: s
     if (existsSync(join(path, packed))) return { bytes: readFileSync(join(path, packed)), from: join(path, packed), folder: path };
   }
   for (const dir of [join(path, "dist"), path]) {
-    if (existsSync(join(dir, "index.html"))) return { bytes: packFiles(packedFolder(dir, isBuildOutput(dir, path))), from: `${dir} (packed here)`, folder: path };
+    if (existsSync(join(dir, "index.html"))) {
+      const packed = packedFolder(dir, isBuildOutput(dir, path));
+      const notes = packNotes(packed);
+      for (const line of notes.lines) console.error(line);
+      if (notes.error) die(notes.error);
+      return { bytes: packFiles(packed.files), from: `${dir} (packed here)`, folder: path };
+    }
   }
   return die(`${target} has no build: no .wbn, no dist/app.wbn, and no index.html in it or its dist/. Build your app first.`);
 }

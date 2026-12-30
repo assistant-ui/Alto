@@ -30,11 +30,18 @@ export function isBuildOutput(root: string, named: string = root): boolean {
  * library the app serves as files (the Code app's workbench). In a project folder packed as it is (`alto-sdk pack .`),
  * any node_modules is an install, a subproject's too, and what only the project needs stays out as well: package.json,
  * lockfiles, and what its .gitignore files ignore (each applies to its folder, as git reads them). Files that hold keys
- * or secrets by their name (SECRET_FILE: id_rsa, *.pem, *.key, secrets.json, credentials.json, wrangler.toml, .env and
- * the like) stay out everywhere: a project folder packed as it is would publish them.
+ * or secrets by their name (SECRET_FILE) stay out everywhere, whatever a .gitignore says: a project folder packed as it
+ * is would publish them. Their names say what they are: a private key (id_rsa, *.pem, *.key, *.p8), a key store, a
+ * password store or list (*.kdbx, htpasswd), an environment file (.env, env.local, *.env), a file named for secrets or
+ * credentials, a service account's key, a cloud's or cluster's settings (wrangler.toml, kubeconfig, *.tfstate, *.tfvars).
+ * A file whose name may say a secret and that an app may as well ship on purpose (MAYBE_SECRET: design tokens, a public
+ * key, a database) goes in, and the pack names it (packNotes).
  */
 const SECRET_FILE =
-  /^(?:id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?|.+\.(?:pem|key|p12|pfx|jks|keystore|ppk)|(?:secrets?|credentials?|service-account|client_secret)\.json|wrangler\.(?:toml|json|jsonc)|\.dev\.vars|\.env|\.env\..+|\.npmrc|\.netrc)$/i;
+  /^(?:id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?|.+\.(?:pem|key|p8|p12|pfx|jks|keystore|ppk|kdbx|env|tfvars)|.+\.tfvars\.json|.+\.tfstate(?:\.backup)?|secrets?\.(?:json|ya?ml|toml|ini|txt|xml|properties|conf|cfg)|credentials?(?:\.(?:json|ya?ml|toml|ini|txt|csv|xml))?|service[-_]?account(?:[-_]?key)?\.json|.+-firebase-adminsdk-.+\.json|client_secret.*\.json|wrangler\.(?:toml|json|jsonc)|kubeconfig|\.?htpasswd|\.dev\.vars|\.env|\.env\..+|env\.(?:local|development|production|staging|test)(?:\.local)?|\.npmrc|\.netrc)$/i;
+
+/** Names that may say a secret, in files an app may ship on purpose: they are packed, and named. */
+const MAYBE_SECRET = /^(?:token\.json|auth\.json|.+\.(?:asc|gpg|sqlite3?|sql))$/i;
 
 /** What a project folder keeps for its package manager, not for the app. */
 const PROJECT_FILE = /^(?:package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.(?:yaml|json)|yarn\.lock|bun\.lockb?)$/;
@@ -42,102 +49,151 @@ const PROJECT_FILE = /^(?:package\.json|package-lock\.json|npm-shrinkwrap\.json|
 interface IgnoreRule {
   /** The folder of the .gitignore that holds it: its patterns match paths relative to it. */
   base: string;
-  /** The pattern minding the case, as git reads it on Linux, and not minding it, as on a Mac and on Windows (core.ignorecase). */
-  re: RegExp;
-  anyCase: RegExp;
+  /** The pattern, as bytes (a character per byte): git matches bytes, so "?" is one byte of a name, not one letter. */
+  glob: string;
+  /** It has a "/" before its end, so it matches the path from the .gitignore's folder; without one, a name at any depth. */
+  anchored: boolean;
   negate: boolean;
   dirOnly: boolean;
 }
 
-/** The named classes a bracket may hold ([[:digit:]]), as git has them, each as the inside of a regex class. */
-const NAMED_CLASS: Record<string, string> = {
-  alnum: "a-zA-Z0-9",
-  alpha: "a-zA-Z",
-  blank: " \\t",
-  cntrl: "\\x00-\\x1f\\x7f",
-  digit: "0-9",
-  graph: "\\x21-\\x7e",
-  lower: "a-z",
-  print: "\\x20-\\x7e",
-  punct: "!-\\/:-@\\[-`{-~",
-  space: " \\t\\n\\v\\f\\r",
-  upper: "A-Z",
-  xdigit: "0-9A-Fa-f",
+/** A text as its UTF-8 bytes, a character per byte. */
+const bytes = (text: string) => Buffer.from(text, "utf8").toString("latin1");
+const isUpper = (c: string) => c >= "A" && c <= "Z";
+const isLower = (c: string) => c >= "a" && c <= "z";
+const isDigit = (c: string) => c >= "0" && c <= "9";
+
+/** The named classes a bracket may hold ([[:digit:]]), as git has them. */
+const NAMED_CLASS: Record<string, (c: string, anyCase: boolean) => boolean> = {
+  alnum: (c) => isUpper(c) || isLower(c) || isDigit(c),
+  alpha: (c) => isUpper(c) || isLower(c),
+  blank: (c) => c === " " || c === "\t",
+  cntrl: (c) => c < " " || c === "\x7f",
+  digit: isDigit,
+  graph: (c) => c > " " && c < "\x7f",
+  lower: isLower,
+  print: (c) => c >= " " && c < "\x7f",
+  punct: (c) => c > " " && c < "\x7f" && !isUpper(c) && !isLower(c) && !isDigit(c),
+  space: (c) => c === " " || (c >= "\t" && c <= "\r"),
+  upper: (c, anyCase) => isUpper(c) || (anyCase && isLower(c)),
+  xdigit: (c) => isDigit(c) || (c >= "a" && c <= "f") || (c >= "A" && c <= "F"),
 };
 
 /**
- * The bracket that opens at `glob[at]`, read as git reads one: `!` or `^` first negates; a `]` right after that is a
- * member, not the end; `\` takes the next character as it is; `a-z` is a range; `[:name:]` is a named class. A bracket never matches "/". Its regex source and where it ends; undefined when
- * it never closes or names a class git doesn't know, which makes the whole pattern match nothing.
+ * The bracket that opens at `glob[at]`, read as git reads one, against the byte `c`: where it ends, and whether `c` is
+ * in it. `!` or `^` first negates; a `]` right after that is a member, not the end; `\` takes the next byte as it is;
+ * `a-z` is a range; `[:name:]` is a named class, when a `:` stands right before the next `]`. Undefined when it isn't
+ * one: it never closes, or names a class git doesn't know. Git then lets the whole pattern match nothing.
  */
-function bracketSource(glob: string, at: number): { re: string; end: number } | undefined {
-  const member = (c: string) => c.replace(/[\\\]\[^-]/g, "\\$&");
+function bracket(glob: string, at: number, c: string, anyCase: boolean): { end: number; has: boolean } | undefined {
   let i = at + 1;
   const negate = glob[i] === "!" || glob[i] === "^";
   if (negate) i++;
-  let inside = "";
+  let has = false;
+  // Its start, for a range: none after a named class or a range.
+  let from: string | undefined;
   for (let first = true; ; first = false) {
-    let c = glob[i];
-    if (c === undefined) return undefined;
-    if (c === "]" && !first) break;
-    if (c === "[" && glob[i + 1] === ":") {
-      const close = glob.indexOf(":]", i + 2);
-      // Without its ":]" it is a "[" like any other member.
-      if (close >= 0) {
-        const named = NAMED_CLASS[glob.slice(i + 2, close)];
-        if (named === undefined) return undefined;
-        inside += named;
-        i = close + 2;
-        continue;
-      }
-    }
-    if (c === "\\" && (c = glob[++i]) === undefined) return undefined;
-    if (glob[i + 1] === "-" && glob[i + 2] !== undefined && glob[i + 2] !== "]") {
-      let to = glob[(i += 2)];
+    let m = glob[i];
+    if (m === undefined) return undefined;
+    if (m === "]" && !first) break;
+    if (m === "\\") {
+      if ((m = glob[++i]) === undefined) return undefined;
+      if (c === m) has = true;
+      from = m;
+    } else if (m === "-" && from !== undefined && glob[i + 1] !== undefined && glob[i + 1] !== "]") {
+      let to = glob[++i];
       if (to === "\\" && (to = glob[++i]) === undefined) return undefined;
-      // A range that runs backwards holds its first character alone.
-      inside += c <= to ? `${member(c)}-${member(to)}` : member(c);
-    } else inside += member(c);
+      if (c >= from && c <= to) has = true;
+      else if (anyCase && isLower(c) && c.toUpperCase() >= from && c.toUpperCase() <= to) has = true;
+      from = undefined;
+    } else if (m === "[" && glob[i + 1] === ":") {
+      const close = glob.indexOf("]", i + 2);
+      if (close < 0) return undefined;
+      if (close > i + 2 && glob[close - 1] === ":") {
+        const named = NAMED_CLASS[glob.slice(i + 2, close - 1)];
+        if (!named) return undefined;
+        if (named(c, anyCase)) has = true;
+        i = close;
+        from = undefined;
+      } else {
+        // Without its ":]" it is a "[" like any other member.
+        if (c === "[") has = true;
+        from = "[";
+      }
+    } else {
+      if (c === m) has = true;
+      from = m;
+    }
     i++;
   }
-  return { re: negate ? `[^/${inside}]` : inside ? `(?!/)[${inside}]` : "(?!)", end: i };
+  return { end: i, has: has !== negate && c !== "/" };
+}
+
+/** Whether `glob` has a bracket that isn't one (bracket), whatever it is matched against. */
+function unreadable(glob: string): boolean {
+  for (let i = 0; i < glob.length; i++) {
+    if (glob[i] === "\\") i++;
+    else if (glob[i] === "[") {
+      const read = bracket(glob, i, "a", false);
+      if (!read) return true;
+      i = read.end;
+    }
+  }
+  return false;
 }
 
 /**
- * A gitignore glob (no leading "/", no trailing "/") as a regex source: `*` and `?` stop at "/", `**` crosses it, a
- * bracket is bracketSource's. Undefined for a pattern that matches nothing in git (a bracket that isn't one).
+ * Whether the gitignore pattern `glob` matches `text` whole, byte by byte, as git matches a path: `?` is one byte and
+ * `*` any run of them, neither a "/"; a run of stars with a "/" or an end on both sides also crosses "/" (and `**` before a "/"
+ * may match nothing); a bracket is one byte (bracket); `\` takes the next byte as it is. `anyCase`: as git matches
+ * where it doesn't mind the case, which is ASCII's alone.
  */
-function globSource(glob: string): string | undefined {
-  let re = "";
-  for (let i = 0; i < glob.length; i++) {
-    const c = glob[i];
-    if (c === "\\" && i + 1 < glob.length) re += glob[++i].replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
-    else if (c === "*" && glob[i + 1] === "*") {
-      // Any run of stars longer than one is `**`.
-      let after = i + 2;
-      while (glob[after] === "*") after++;
-      const slashBefore = i === 0 || glob[i - 1] === "/";
-      if (slashBefore && glob[after] === "/") (re += "(?:.*/)?"), (i = after);
-      else if (slashBefore && after === glob.length) (re += ".*"), (i = after - 1);
-      else (re += "[^/]*"), (i = after - 1);
-    } else if (c === "*") re += "[^/]*";
-    else if (c === "?") re += "[^/]";
-    else if (c === "[") {
-      const bracket = bracketSource(glob, i);
-      if (!bracket) return undefined;
-      re += bracket.re;
-      i = bracket.end;
-    } else re += c.replace(/[.+^${}()|\/\]]/g, "\\$&");
+function globMatches(glob: string, text: string, anyCase: boolean, g = 0, t = 0): boolean {
+  const low = (c: string) => (anyCase && isUpper(c) ? c.toLowerCase() : c);
+  for (; g < glob.length; g++, t++) {
+    let c = glob[g];
+    if (c === "*") {
+      const start = g;
+      while (glob[g + 1] === "*") g++;
+      const after = g + 1;
+      const bounded = g > start && (start === 0 || glob[start - 1] === "/") && (after === glob.length || glob[after] === "/" || (glob[after] === "\\" && glob[after + 1] === "/"));
+      if (bounded && glob[after] === "/" && globMatches(glob, text, anyCase, after + 1, t)) return true;
+      if (after === glob.length) return bounded || !text.includes("/", t);
+      for (; t < text.length; t++) {
+        if (globMatches(glob, text, anyCase, after, t)) return true;
+        if (!bounded && text[t] === "/") return false;
+      }
+      return false;
+    }
+    const at = text[t];
+    if (at === undefined) return false;
+    if (c === "?") {
+      if (at === "/") return false;
+    } else if (c === "[") {
+      const read = bracket(glob, g, low(at), anyCase);
+      if (!read?.has) return false;
+      g = read.end;
+    } else {
+      // A byte after a backslash is taken as it is, its case too: where git doesn't mind the case, an escaped capital matches nothing.
+      if (c === "\\") {
+        if ((c = glob[++g]) === undefined || low(at) !== c) return false;
+      } else if (low(at) !== low(c)) return false;
+    }
   }
-  return re;
+  return t === text.length;
 }
 
-/** The rules of the .gitignore in `dir`, if it has one. As in git, a byte order mark at the file's start is skipped. */
+/**
+ * The rules of the .gitignore in `dir`, if it has one. As in git, a byte order mark at the file's start is skipped. A
+ * line with a bracket that isn't one stops the pack: git lets such a rule ignore nothing, and whoever wrote it meant
+ * some file to stay out.
+ */
 function ignoreRules(dir: string): IgnoreRule[] {
   const file = join(dir, ".gitignore");
   if (!existsSync(file)) return [];
-  return readFileSync(file, "utf8").replace(/^\ufeff/, "").split(/\r?\n/).flatMap((line) => {
-    let p = line.replace(/(?<!\\)\s+$/, "");
+  return readFileSync(file, "utf8").replace(/^\ufeff/, "").split(/\r?\n/).flatMap((line, n) => {
+    // Spaces at a line's end don't count, unless a "\\" stands before them; a tab there is part of the pattern.
+    let p = line.replace(/(?<!\\) +$/, "");
     if (!p || p.startsWith("#")) return [];
     const negate = p.startsWith("!");
     if (negate) p = p.slice(1);
@@ -147,10 +203,9 @@ function ignoreRules(dir: string): IgnoreRule[] {
     const anchored = p.includes("/");
     p = p.replace(/^\//, "");
     if (!p) return [];
-    const source = globSource(p);
-    if (source === undefined) return [];
-    const whole = `^${anchored ? "" : "(?:.*/)?"}${source}$`;
-    return [{ base: dir, re: new RegExp(whole), anyCase: new RegExp(whole, "i"), negate, dirOnly }];
+    const glob = bytes(p);
+    if (unreadable(glob)) throw new Error(`${file}, line ${n + 1}: "${line.trim()}" has a bracket that never closes, or a [:name:] that git doesn't know, so git ignores nothing by it. Correct the line or take it out: the pack doesn't guess what it should leave out.`);
+    return [{ base: dir, glob, anchored, negate, dirOnly }];
   });
 }
 
@@ -163,25 +218,36 @@ function ignored(rules: IgnoreRule[], path: string, isDir: boolean): boolean {
   let outAnyCase = false;
   for (const r of rules) {
     if (r.dirOnly && !isDir) continue;
-    const at = relative(r.base, path).split(sep).join("/");
-    if (r.re.test(at)) out = !r.negate;
-    if (r.anyCase.test(at)) outAnyCase = !r.negate;
+    const at = bytes(relative(r.base, path).split(sep).join("/"));
+    const name = r.anchored ? at : at.slice(at.lastIndexOf("/") + 1);
+    if (globMatches(r.glob, name, false)) out = !r.negate;
+    if (globMatches(r.glob, name, true)) outAnyCase = !r.negate;
   }
   return out || outAnyCase;
 }
 
-function packWalk(dir: string, built: boolean, top = true, rules: IgnoreRule[] = []): string[] {
+/** What a pack left out that somebody might miss, as paths in the folder: files left out for their names, and what a .gitignore ignores (a folder as one, with "/" after it). */
+export interface LeftOut {
+  named: string[];
+  ignored: string[];
+}
+
+function packWalk(dir: string, built: boolean, left: LeftOut, root = dir, rules: IgnoreRule[] = []): string[] {
+  const top = dir === root;
+  const said = (path: string) => relative(root, path).split(sep).join("/");
   if (!built) rules = [...rules, ...ignoreRules(dir)];
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     if (top && e.name === ".vite" && e.isDirectory()) {
       const vite = join(dir, e.name);
       return readdirSync(vite, { withFileTypes: true }).filter((f) => f.name === "appos-startup.json" && f.isFile()).map((f) => join(vite, f.name));
     }
-    // Secret files first, dot names among them (.env, .npmrc): then every other dot name (.aws/ and its credentials too).
-    if ((e.isFile() && SECRET_FILE.test(e.name)) || e.name.startsWith(".") || (e.name === "node_modules" && (top || !built))) return [];
     const path = join(dir, e.name);
-    if (!built && ((e.isFile() && PROJECT_FILE.test(e.name)) || ignored(rules, path, e.isDirectory()))) return [];
-    return e.isDirectory() ? packWalk(path, built, false, rules) : e.isFile() ? [path] : [];
+    // Secret files first, dot names among them (.env, .npmrc): then every other dot name (.aws/ and its credentials too).
+    if (e.isFile() && SECRET_FILE.test(e.name)) return left.named.push(said(path)), [];
+    if (e.name.startsWith(".") || (e.name === "node_modules" && (top || !built))) return [];
+    if (!built && e.isFile() && PROJECT_FILE.test(e.name)) return [];
+    if (!built && ignored(rules, path, e.isDirectory())) return left.ignored.push(said(path) + (e.isDirectory() ? "/" : "")), [];
+    return e.isDirectory() ? packWalk(path, built, left, root, rules) : e.isFile() ? [path] : [];
   });
 }
 
@@ -192,12 +258,57 @@ export function readPage(file: string): Uint8Array {
   return utf16 ? new TextEncoder().encode(`\ufeff${new TextDecoder(utf16).decode(body)}`) : body;
 }
 
-/** The files a pack of `root` takes, read, each at its path in the bundle, index.html by readPage; `keep` leaves some out. */
-export function packedFolder(root: string, built: boolean, keep: (file: string) => boolean = () => true): { path: string; body: Uint8Array }[] {
-  return packWalk(root, built)
+/** A pack's files, each at its path in the bundle, and what it left out (LeftOut). */
+export interface Packed {
+  files: { path: string; body: Uint8Array }[];
+  left: LeftOut;
+}
+
+/** The files a pack of `root` takes, read, each at its path in the bundle, index.html by readPage; `keep` leaves some out. With what it left out: every command that packs says it with packNotes. */
+export function packedFolder(root: string, built: boolean, keep: (file: string) => boolean = () => true): Packed {
+  const left: LeftOut = { named: [], ignored: [] };
+  const files = packWalk(root, built, left)
     .filter(keep)
     .map((file) => {
       const path = packPath(root, file);
       return { path, body: path === "/index.html" ? readPage(file) : new Uint8Array(readFileSync(file)) };
     });
+  return { files, left };
+}
+
+/** What a page's tags name of the bundle's own files: src, href and the like, as paths in the bundle. */
+function asked(html: string, at: string): string[] {
+  const found: string[] = [];
+  for (const m of html.matchAll(/\s(?:src|href|poster|data)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) {
+    const ref = (m[1] ?? m[2] ?? m[3] ?? "").trim();
+    if (!ref || /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(ref)) continue;
+    try {
+      found.push(decodeURIComponent(new URL(ref, `http://x${at}`).pathname).slice(1));
+    } catch {}
+  }
+  return found;
+}
+
+/**
+ * What a pack says of what it left out, the same from every command: `lines` to print, and `error` when a page of the
+ * bundle asks for a file that was left out, since the app would break. Files left out for their names are named one by
+ * one; a .gitignore's are counted; node_modules and dot names aren't said. A file packed though its name may say a
+ * secret is named too.
+ */
+export function packNotes({ files, left }: Packed): { lines: string[]; error?: string } {
+  const lines: string[] = [];
+  const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+  if (left.named.length) lines.push(`Left out for ${left.named.length === 1 ? "its name, which says" : "their names, which say"} keys or secrets: ${left.named.join(", ")}.`);
+  const folders = left.ignored.filter((f) => f.endsWith("/")).length;
+  if (left.ignored.length) lines.push(`Left out by .gitignore: ${[left.ignored.length - folders && count(left.ignored.length - folders, "file"), folders && count(folders, "folder")].filter(Boolean).join(" and ")}.`);
+  const maybe = files.map((f) => f.path.slice(1)).filter((f) => MAYBE_SECRET.test(f.split("/").pop()!));
+  if (maybe.length) lines.push(`Packed, though ${maybe.length === 1 ? "its name" : "their names"} may say a secret: ${maybe.join(", ")}. Whoever opens the app can read what its bundle holds.`);
+  for (const page of files.filter((f) => /\.html?$/i.test(f.path))) {
+    for (const ref of asked(new TextDecoder().decode(page.body), page.path)) {
+      const named = left.named.includes(ref);
+      if (!named && !left.ignored.some((out) => (out.endsWith("/") ? ref.startsWith(out) : ref === out))) continue;
+      return { lines, error: `${page.path.slice(1)} asks for ${ref}, which the pack left out ${named ? "for its name, which says keys or secrets" : "as a .gitignore ignores it"}: the app would break. ${named ? "Give the file another name, if it holds no secret." : "Take it out of the .gitignore, if the app needs it."}` };
+    }
+  }
+  return { lines };
 }

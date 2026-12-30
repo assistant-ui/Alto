@@ -16,7 +16,7 @@ import { packedBundleError } from "../../app-bundle/src/swbn/manifest.ts";
 import { readWbn } from "../../app-bundle/src/swbn/wbn.ts";
 import { bareImport } from "./build/bare-imports.ts";
 import { defaultManifest } from "./build/default-manifest.ts";
-import { isBuildOutput, packedFolder } from "../../app-bundle/src/pack-walk.ts";
+import { isBuildOutput, packedFolder, packNotes } from "../../app-bundle/src/pack-walk.ts";
 
 export interface PackOptions {
   /**
@@ -44,14 +44,20 @@ export interface PackResult {
  * "[hash]" of it) stays out, so a folder packs into itself again unchanged. With no web app manifest in the folder, the
  * bundle gets a default /manifest.webmanifest (defaultManifest's name, and package.json's description and icons found).
  * Where the page doesn't link the manifest, the page in the bundle does: an app is signed only with it. The folder stays as it is.
- * Warns on the console when a script of the page imports a package by name, which no browser can load.
+ * Warns on the console when a script of the page imports a package by name, which no browser can load, and says there
+ * what it left out for its name or by a .gitignore; a page that asks for such a file fails the pack (packNotes).
  */
 export async function pack({ dir, out }: PackOptions): Promise<PackResult> {
   const root = resolve(dir);
   const target = resolve(out);
   const [before, after] = target.split("[hash]");
   const own = (f: string) => (after === undefined ? f === target : f.length === target.length + 6 && f.startsWith(before) && f.endsWith(after) && /^[0-9a-f]{12}$/.test(f.slice(before.length, -after.length || undefined)));
-  const files = packedFolder(root, isBuildOutput(root), (f) => !own(f));
+  const packed = packedFolder(root, isBuildOutput(root), (f) => !own(f));
+  const { files } = packed;
+  // Before anything is added to the files: what was left out, and a page that asks for one of them.
+  const notes = packNotes(packed);
+  for (const line of notes.lines) console.warn(`alto: ${line}`);
+  if (notes.error) throw new Error(notes.error);
   const page = files.find((f) => f.path === "/index.html");
   const text = (path: string) => {
     const f = files.find((f) => f.path === path);

@@ -24,8 +24,18 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
   lost, and what it ignores was in the bundle, which everybody who opens the app can read.
 - They also read brackets in a `.gitignore` as git does: a named class such as `[[:digit:]]`, a `]` first in a bracket
   (`z[]].txt`), and a range that runs backwards (`foo-[9-0].txt`), which stopped the pack with an error. A run of more
-  than two stars is read as `**`, and a rule matches whatever the case, as git has it on a Mac and on Windows (`BUILD/`
-  leaves out `build/`). Look at what a bundle packed before holds if your `.gitignore` has such rules.
+  than two stars is read as `**`. Git minds the case of a rule on Linux and not on a Mac or on Windows, so a file stays
+  out when either reading ignores it: `BUILD/` leaves out `build/`, and a `!` rule brings a file back only when it
+  matches the name's case. A line with a bracket that never closes, or with a `[:name:]` git doesn't know, stops the
+  pack with its line number: git ignores nothing by such a line. Look at what a bundle packed before holds if your
+  `.gitignore` has such rules.
+- `alto sign`, `pack`, `push`, `publish` and `dev` leave out more files whose name says keys or secrets, whatever a
+  `.gitignore` says: a private key (`*.p8` too), a password store or list (`*.kdbx`, `htpasswd`), an environment file (`env.local`,
+  `*.env`), a file named for secrets or credentials (`secrets.yaml`, `credentials`, `serviceAccountKey.json`,
+  `*-firebase-adminsdk-*.json`, `client_secret_*.json`), `kubeconfig`, `*.tfstate` and `*.tfvars`. They say what
+  they left out: such files by name, a `.gitignore`'s by their number. A file whose name may say a secret and that an
+  app may ship on purpose goes in and is named: `token.json`, `auth.json`, `*.asc`, `*.gpg`, `*.sqlite`, `*.sql`. When a
+  page of the app asks for a file that was left out, the command stops and names it: the app would break.
 - Packing a folder stops when the manifest's `alto.actors` or `alto.server` names a `main` that isn't in it. The
   deploy refused it before.
 - `alto publish` says where to add a missing `version`, also when Vite or Next.js wrote the manifest.

@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, join, relative, resolve } from "node:path";
 import { packFiles } from "../../app-bundle/src/pack.ts";
-import { packedFolder, readPage } from "../../app-bundle/src/pack-walk.ts";
+import { packedFolder, packNotes, readPage } from "../../app-bundle/src/pack-walk.ts";
 import { die, typedIn } from "./arguments.mjs";
 
 /** A Next.js app: its build runs with Alto's adapter, which writes <distDir>/cache/alto/. */
@@ -148,8 +148,12 @@ export function slotFor(dir, manifest) {
 
 /** Packs a folder into a .wbn with the app's own packer (packages/app-bundle/src/pack.ts). `built`: `root` is a build's output (appRoot). */
 export function pack(root, built) {
-  const files = packedFolder(root, built);
+  const packed = packedFolder(root, built);
+  const { files } = packed;
   console.error(`Packing ${files.length} files from ${relative(typedIn, root) || "."}`);
+  const notes = packNotes(packed);
+  for (const line of notes.lines) console.error(line);
+  if (notes.error) die(notes.error);
   // packFiles returns its own fresh array. Nobody writes to it afterward, so the Buffer can share it.
   const bytes = packFiles(files);
   return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
