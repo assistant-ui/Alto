@@ -175,9 +175,9 @@ export class Store {
     return upTo(this.#sql, MOST_PROPOSALS, proposalOf, `SELECT * FROM proposals ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY updated DESC, id DESC`, ...args);
   }
 
-  /** The oldest MOST_WAITING of what waits for Simon, as he goes through it (proposals to decide, and edits he hasn't looked at), and whether there are more. */
-  waiting(): { rows: Proposal[]; more: boolean } {
-    return upTo(this.#sql, MOST_WAITING, proposalOf, `SELECT * FROM proposals WHERE ${WAITING} ORDER BY updated, id`);
+  /** The oldest MOST_WAITING of what waits for Simon, as he goes through it (proposals to decide, and edits he hasn't looked at), and whether there are more; one blueprint's, if named. */
+  waiting(blueprint?: string): { rows: Proposal[]; more: boolean } {
+    return upTo(this.#sql, MOST_WAITING, proposalOf, `SELECT * FROM proposals WHERE ${WAITING} ${blueprint ? "AND blueprint = ? " : ""}ORDER BY updated, id`, ...(blueprint ? [blueprint] : []));
   }
 
   notes(proposal: number): Note[] {
