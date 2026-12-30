@@ -199,7 +199,7 @@ const host = resource((store: Store) => {
       }),
       create_artboard: tool({
         description: "Add an artboard at the right with optional JSX children. Defaults to 390 by 844. Returns inserted IDs and revision.",
-        parameters: { type: "object", properties: { page, ...resources, revision, name: { type: "string" }, width: { type: "integer" }, height: { type: "integer" }, jsx: { type: "string" } }, required: ["revision", "name"] },
+        parameters: { type: "object", properties: { page, ...resources, revision, name: { type: "string" }, width: { type: "integer" }, height: { type: "integer" }, jsx: { type: "string" } }, required: ["revision", "name"], additionalProperties: false },
         execute: async ({ page, revision, name, width, height, jsx, tokens, pictures }, { caller }) => {
           const source = jsx ? parseSource(jsx, doc(page)) : { nodes: [], tokens: {}, fonts: [] };
           const ops = await imported(caller, revision, page, source.nodes, { ...source.tokens, ...tokens }, pictures as Record<string, string>);

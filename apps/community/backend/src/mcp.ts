@@ -26,6 +26,9 @@ const PLACE = {
   at: { type: "integer", description: "When it was written (ms)." },
   mentionsYou: { type: "boolean" },
 } as const;
+const UNUSED = "As the message's event gives it. Not used.";
+/** send and react refuse a name they don't know, but what a message's event says of it may come along. */
+const BESIDES = { session: { type: "string", description: UNUSED }, at: { type: "integer", description: UNUSED }, mentionsYou: { type: "boolean", description: UNUSED } } as const;
 
 export function useCommunityMcp({ file, state, reaches, agentOf, within, siblings, live, channelOf, threadOf, orderOf }: CommunityDeps, commands: McpCommands<Commands, "send" | "threadNew" | "threadEdit" | "edit" | "delete" | "react">) {
   const nameOf = (id: string) => state.agents.find((a) => a.id === id)?.name ?? state.members.find((m) => m.id === id)?.name ?? id;
@@ -145,7 +148,7 @@ export function useCommunityMcp({ file, state, reaches, agentOf, within, sibling
       }),
       send: tool({
         description: `Writes a message in a channel (its id or name), or in a thread or post of it, in Markdown, up to ${LIMITS.chars.toLocaleString("en")} characters: { channel, thread?: the thread's or post's id (a forum needs one), text, replyTo?: the message it answers, id?: your own id for it, so a retry adds nothing }. Answers its id.`,
-        parameters: { type: "object", properties: { channel: { type: "string" }, thread: { type: "string" }, text: { type: "string" }, replyTo: { type: "string" }, id: { type: "string" } }, required: ["channel", "text"] },
+        parameters: { type: "object", properties: { channel: { type: "string" }, thread: { type: "string" }, text: { type: "string" }, replyTo: { type: "string" }, id: { type: "string" }, ...BESIDES }, required: ["channel", "text"], additionalProperties: false },
         execute: ({ channel, thread, text, replyTo, id }, { caller }) => commands.as(caller).send(channelOf(channel).id, id ?? crypto.randomUUID(), text, replyTo, undefined, thread),
       }),
       thread: tool({
@@ -185,7 +188,7 @@ export function useCommunityMcp({ file, state, reaches, agentOf, within, sibling
       }),
       react: tool({
         description: `Puts one emoji on a message, as you: { id: the message's, emoji }. on: false takes yours off again. A message takes at most ${LIMITS.reactions} different ones.`,
-        parameters: { type: "object", properties: { id: { type: "string" }, emoji: { type: "string" }, on: { type: "boolean" } }, required: ["id", "emoji"] },
+        parameters: { type: "object", properties: { id: { type: "string" }, emoji: { type: "string" }, on: { type: "boolean" }, channel: { type: "string", description: UNUSED }, thread: { type: "string", description: UNUSED }, ...BESIDES }, required: ["id", "emoji"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: ({ id, emoji, on }, { caller }) => commands.as(caller).react(id, emoji, on ?? true),
       }),

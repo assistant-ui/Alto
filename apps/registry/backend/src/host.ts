@@ -71,7 +71,7 @@ const FIELDS = {
   files: {
     type: "array",
     description: `Its code: React, in TypeScript or JavaScript, with CSS files if it has any. Files import each other by relative paths. ${EXAMPLE} is optional and isn't installed: JSX that uses what the files export, such as <Button>Save</Button>, to show it. An icon is one .svg file by itself.`,
-    items: { type: "object", properties: { path: { type: "string", description: "Such as button.tsx." }, text: { type: "string" } }, required: ["path", "text"] },
+    items: { type: "object", properties: { path: { type: "string", description: "Such as button.tsx." }, text: { type: "string" } }, required: ["path", "text"], additionalProperties: false },
   },
 } as const;
 
@@ -160,12 +160,12 @@ const RegistryHost = resource((store: Store) => {
       }),
       add: tool({
         description: "Adds a component. Answers the name it installs as, made from its title, and its version.",
-        parameters: { type: "object", properties: FIELDS, required: ["title", "files"] },
+        parameters: { type: "object", properties: { ...FIELDS, name: { type: "string", description: "As read gives it. Not used: the title makes the name." }, version: { type: "integer", description: "As read gives it. Not used." } }, required: ["title", "files"], additionalProperties: false },
         execute: ({ title, about, files }, { caller }) => commands.as(caller).add(crypto.randomUUID(), { title, about: about ?? "", files: files as Draft["files"] }),
       }),
       save: tool({
         description: "Replaces a component's title, note and all its files. Send the version read gave you: it is refused where somebody saved it since. Answers the new version. Its name stays.",
-        parameters: { type: "object", properties: { name: { type: "string" }, version: { type: "integer" }, ...FIELDS }, required: ["name", "version", "title", "files"] },
+        parameters: { type: "object", properties: { name: { type: "string" }, version: { type: "integer" }, ...FIELDS }, required: ["name", "version", "title", "files"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: ({ name, version, title, about, files }, { caller }) => {
           const was = named(name);
