@@ -60,14 +60,16 @@ export async function newFile(app: InstalledApp, host?: string): Promise<string>
   await loadAccount();
   const who = personHere();
   const once = host === undefined || host === CLOUD ? await onceOf(app) : undefined;
+  let made: { id: string };
   try {
-    return await liveFileForLiveWorker(app, (await newLiveWorker(backendApp(app), cls, { host, ...(once && { once }) })).id, "new", undefined, who);
+    made = await newLiveWorker(backendApp(app), cls, { host, ...(once && { once }) });
   } catch (e) {
     if (e instanceof CloudError && e.code === "signed-out" && keepsFilesOnHosts(app)) return startId(app.id);
     // No host to make it on (signed out of the cloud, or no cloud here): a file on this device, and the app says why.
     if (e instanceof CloudError && (e.code === "signed-out" || e.code === "no-cloud")) return (await newLiveFile(app, beginsInPage(app))).id;
     return begunInstead(app, e, { once, who });
   }
+  return liveFileForLiveWorker(app, made.id, "new", undefined, who);
 }
 
 /** Where New makes a file: the host the person last made or picked one of the app's files on, else the default; this device for an app without LiveWorkers or a host. */
