@@ -38,9 +38,11 @@ function asText(o: Output): string {
   }
   if (o.kind === "writeup")
     return [o.title, ...o.items].filter(Boolean).join("\n\n");
-  return o.items
+  const list = o.items
     .map((i) => `- ${o.kind === "stickies" ? untagged(i).text : i}`)
     .join("\n");
+  // The line over the bullets says what they don't repeat. Notes show no title.
+  return o.kind === "bullets" && o.title ? `${o.title}\n\n${list}` : list;
 }
 
 const COLOURS_KEY = "braindump-colours";
