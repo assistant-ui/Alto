@@ -22,6 +22,9 @@ export const forgetLong = (file: string) => forget((key) => key.endsWith(` ${lon
 /** How long after the last change the dump is saved. */
 const SAVE_AFTER_MS = 500;
 
+/** `text` with a `phrase` at its end, as a word of its own. */
+const withPhrase = (text: string, phrase: string) => (text && phrase && !/\s$/.test(text) ? `${text} ${phrase}` : text + phrase);
+
 /** Keeps the textarea in sync with the file (`lay` over remote edits) and saves changes after a short pause. */
 export function useDumpSync({
   file,
@@ -35,9 +38,17 @@ export function useDumpSync({
   commands: Source["commands"];
   onProblem: (problem: string | undefined) => void;
 }) {
-  const [text, setText] = useState("");
-  /** What is in the box. */
+  /** What is in the box (`typed`), and the phrases said that wait to go in after it (`said`), as `waits` has them. */
+  const [{ typed, said }, draw] = useState({ typed: "", said: "" });
+  const waits = useRef("");
+  /** The dump: what is in the box, then the phrases that wait. */
+  const text = withPhrase(typed, said);
   const latest = useRef("");
+  const put = useCallback((typed: string, said = "") => {
+    waits.current = said;
+    latest.current = withPhrase(typed, said);
+    draw({ typed, said });
+  }, []);
   /** The file's text this page last took or saved, which the box is changed from, and its revision. */
   const base = useRef<{ text: string; rev?: number }>({ text: "" });
   /** The save on its way. One at a time: until it is answered, whose text the file has can't be told. */
@@ -53,8 +64,14 @@ export function useDumpSync({
   const box = useRef<HTMLTextAreaElement>(null);
   /** How many times a change from the file (another person's, or this one's other window's) changed the box. */
   const heard = useRef(0);
-  /** Whether words are being composed in the box (Japanese, Chinese, an accent), and the file's text that came meanwhile: the box isn't touched until they are. */
+  /**
+   * Whether words are being composed in the box (Korean, Japanese, Chinese, an accent), and the file's text that came
+   * meanwhile: the box isn't touched until they are (`rest`). Nor while the mouse is down, when it is the press that
+   * ended them (`ended`): the box would grow, and the button pressed move away before the click.
+   */
   const composing = useRef(false);
+  const ended = useRef(false);
+  const pressed = useRef(false);
   const held = useRef<{ text: string; rev?: number }>(undefined);
   const problemRef = useRef(onProblem);
   problemRef.current = onProblem;
@@ -73,9 +90,8 @@ export function useDumpSync({
       // Words picked that changed are picked no more: typing would take out what isn't seen yet.
       if (document.activeElement === el) el.setSelectionRange(next.slice(from, to) === value.slice(start, end) ? from : to, to);
     }
-    latest.current = next;
-    setText(next);
-  }, []);
+    put(next);
+  }, [put]);
 
   /** The file's text, first or as somebody else changed it: what was changed here and isn't saved is laid over it (lay). */
   const hear = useCallback((theirs: string, rev: number | undefined) => {
@@ -182,38 +198,73 @@ export function useDumpSync({
 
   /** What is typed: the box has it already. */
   const change = useCallback((next: string) => {
-    latest.current = next;
-    setText(next);
+    put(next, waits.current);
     changed();
-  }, [changed]);
+  }, [put, changed]);
 
-  /** A finished phrase from the microphone, added to the end of the dump. */
+  /** A finished phrase from the microphone, added to the end of the dump: at once in what is saved, in the box once nothing is composed there. */
   const appendPhrase = useCallback(
     (phrase: string) => {
       const said = phrase.trim();
       if (!said) return;
-      const before = latest.current;
-      const next = before && !/\s$/.test(before) ? `${before} ${said}` : before + said;
-      // Who writes at the end goes on after it.
-      fill(next, (offset) => (offset < before.length ? offset : next.length));
+      if (composing.current) put(box.current!.value, withPhrase(waits.current, said));
+      else {
+        const before = latest.current;
+        const next = withPhrase(before, said);
+        // Who writes at the end goes on after it.
+        fill(next, (offset) => (offset < before.length ? offset : next.length));
+      }
       changed();
     },
-    [fill, changed],
+    [put, fill, changed],
   );
 
-  const onCompositionStart = useCallback(() => {
-    composing.current = true;
-  }, []);
-
-  const onCompositionEnd = useCallback((e: CompositionEvent<HTMLTextAreaElement>) => {
-    // At once, not in a timer: the next word may begin with the same key. The box has the finished word already.
-    composing.current = false;
-    if (e.currentTarget.value !== latest.current) change(e.currentTarget.value);
+  /** Nothing is composed or pressed any more: what waited goes in the box. */
+  const rest = useCallback(() => {
+    composing.current = ended.current = false;
+    // The caret stays before the phrases: a Korean word is composed a syllable at a time, and its next one belongs to it.
+    if (waits.current) fill(latest.current);
     const now = held.current;
     held.current = undefined;
     if (now && !saving.current && !unsure.current) hear(now.text, now.rev);
     hearNewest();
-  }, [change, hear, hearNewest]);
+  }, [fill, hear, hearNewest]);
+  useEffect(() => {
+    let soon: ReturnType<typeof setTimeout>;
+    const down = () => {
+      clearTimeout(soon);
+      pressed.current = true;
+    };
+    // After the click, which comes right behind.
+    const up = () => {
+      clearTimeout(soon);
+      soon = setTimeout(() => {
+        pressed.current = false;
+        if (ended.current) rest();
+      });
+    };
+    // A drag and a context menu may keep the mouseup to themselves.
+    const ups = ["mouseup", "dragend", "contextmenu"];
+    addEventListener("mousedown", down, true);
+    for (const name of ups) addEventListener(name, up, true);
+    return () => {
+      clearTimeout(soon);
+      removeEventListener("mousedown", down, true);
+      for (const name of ups) removeEventListener(name, up, true);
+    };
+  }, [rest]);
 
-  return { box, text, latest, heard, fill, change, changed, appendPhrase, save, onCompositionStart, onCompositionEnd };
+  const onCompositionStart = useCallback(() => {
+    composing.current = true;
+    ended.current = false;
+  }, []);
+
+  const onCompositionEnd = useCallback((e: CompositionEvent<HTMLTextAreaElement>) => {
+    // At once, not in a timer: the next word may begin with the same key. The box has the finished word already.
+    if (withPhrase(e.currentTarget.value, waits.current) !== latest.current) change(e.currentTarget.value);
+    ended.current = true;
+    if (!pressed.current) rest();
+  }, [change, rest]);
+
+  return { box, text, typed, said, latest, heard, fill, change, changed, appendPhrase, save, onCompositionStart, onCompositionEnd };
 }

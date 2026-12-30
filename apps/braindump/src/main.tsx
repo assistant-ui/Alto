@@ -177,7 +177,7 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
             ref={sync.box}
             aria-label="Dump"
             placeholder={canEdit ? "What's on your mind?" : undefined}
-            value={sync.text}
+            value={sync.typed}
             aria-invalid={!!long || undefined}
             disabled={!state}
             readOnly={!canEdit}
@@ -186,9 +186,9 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
             onCompositionEnd={sync.onCompositionEnd}
           />
           {long && <p role="status" className="px-5 pt-1 pb-2 text-meta text-destructive">{long}</p>}
-          {voice.partial && (
+          {(sync.said || voice.partial) && (
             <p className="px-5 pb-2 text-[17px] leading-7 text-muted-foreground">
-              {voice.partial}
+              {[sync.said, voice.partial].filter(Boolean).join(" ")}
             </p>
           )}
           <footer className="dump-foot">
