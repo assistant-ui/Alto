@@ -53,10 +53,10 @@ export function onAppServer(base: string, target: URL): boolean {
 /**
  * A GET of `url` on the app's server at `base`, in the browser: CORS, no cookies, no referrer, and not off that server
  * (a redirect elsewhere is refused). Alto reads the app's manifest with it, and the app's service
- * worker each of its files. Rejects with a message that says what is wrong.
+ * worker each of its files. Rejects with a message that says what is wrong. `signal` ends it.
  */
-export async function fetchOnAppServer(base: string, url: URL, accept?: string): Promise<Response> {
-  const res = await fetch(url.href, { mode: "cors", credentials: "omit", referrerPolicy: "no-referrer", ...(accept ? { headers: { accept } } : {}) }).catch(() => {
+export async function fetchOnAppServer(base: string, url: URL, accept?: string, signal?: AbortSignal): Promise<Response> {
+  const res = await fetch(url.href, { mode: "cors", credentials: "omit", referrerPolicy: "no-referrer", signal, ...(accept ? { headers: { accept } } : {}) }).catch(() => {
     throw new Error(`Couldn't read ${url.href}. You may be offline or the server is down. If not, the app's server must send ${REMOTE_CORS_HEADER}.`);
   });
   if (!onAppServer(base, new URL(res.url || url.href))) {

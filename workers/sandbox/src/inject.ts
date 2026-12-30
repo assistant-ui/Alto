@@ -569,9 +569,18 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     const type = (e.data as { type?: unknown } | null)?.type;
     if (type === "alto:gone") post({ type: "alto:gone" });
     if (type === "alto:stream-ended") streamReport();
-    // While this page answers a request for the worker (relayToPage), its word keeps Firefox from ending the worker.
+    // While the worker reads or sends something (stayUp in sw/answers.ts), this page's word keeps Firefox from ending it.
     if (type === "alto:keep-alive") (e.source as ServiceWorker | null)?.postMessage({ type });
   });
+  // No page hears its worker before DOMContentLoaded, which waits for the page's own scripts, and those may be what the
+  // worker still reads: until then a page in Firefox sends the word unasked.
+  if (navigator.userAgent.includes("Firefox/")) {
+    const unasked = setInterval(() => {
+      if (document.readyState === "complete") clearInterval(unasked);
+      else navigator.serviceWorker?.controller?.postMessage({ type: "alto:keep-alive" });
+    }, 15_000);
+    afterDomReady(() => clearInterval(unasked));
+  }
 
   // The shell takes the app to a route after boot: { type: "alto:navigate",
   // path }, from any parent that may open the app (embedders too). A step in

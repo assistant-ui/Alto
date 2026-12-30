@@ -33,7 +33,7 @@ import { AI_GATEWAY_HOST } from "../../../packages/protocol/src/ai-gateway";
 import { seal, stopped, type Hold } from "./sealed";
 import { getDb, APP_ORIGIN, LABEL, SEALED, labelFor, originProof, remoteApp } from "./sw/origin";
 import { sourceFor, ranged, rangeApp } from "./sw/range-app";
-import { type Asker, serveRemote, isDocument, serve, text, relayToPage, asFile, emptyPage } from "./sw/answers";
+import { type Asker, stayUp, passOn, serveRemote, isDocument, serve, text, relayToPage, asFile, emptyPage } from "./sw/answers";
 import { COMPANION_PAGE, companionPage, keepCompanionPages, refreshBoot, serveBootFile } from "./sw/boot-cache";
 
 declare const self: ServiceWorkerGlobalScope;
@@ -382,7 +382,7 @@ self.addEventListener("fetch", (event) => {
   // An app with alto.server: its route handlers (any method) and its model calls go to its page.
   const maybeServer = request.mode !== "navigate" && (same ? !url.pathname.startsWith(RESERVED_PREFIX) : url.hostname === AI_GATEWAY_HOST);
   if (maybeServer && (!isGet || !same)) {
-    event.respondWith(forServer(url).then((yes) => (yes ? relayToPage(event) : fetch(request))));
+    event.respondWith(stayUp(forServer(url).then((yes) => (yes ? relayToPage(event) : fetch(request).then(passOn))), event.clientId));
     return;
   }
   if (!same || !isGet) return;
@@ -417,7 +417,9 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  const answer = maybeServer ? toServer(url).then((yes) => (yes ? relayToPage(event) : serveApp(event, url))) : serveApp(event, url).then(asFile);
+  const answer = maybeServer
+    ? stayUp(toServer(url).then((yes) => (yes ? relayToPage(event) : serveApp(event, url))), event.clientId)
+    : stayUp(serveApp(event, url)).then(asFile);
   if (event.clientId) {
     reading.set(event.clientId, (reading.get(event.clientId) ?? 0) + 1);
     const read = () => {
@@ -679,7 +681,7 @@ self.addEventListener("message", (event) => {
     if (!(event.source && "type" in event.source && event.source.type === "window")) return;
     const port = event.ports[0];
     event.waitUntil(
-      saveFile(event, event.source.id, data.url).then(
+      stayUp(saveFile(event, event.source.id, data.url), event.source.id).then(
         (file) => port?.postMessage(file),
         (error) => port?.postMessage({ error: String(error) } satisfies SavedFile),
       ),
@@ -726,7 +728,7 @@ self.addEventListener("message", (event) => {
     const fetchStream = data.fetch === true;
     const port = event.ports[0];
     event.waitUntil(
-      (async () => {
+      stayUp((async () => {
         let streaming: Promise<number> | undefined;
         try {
           const database = await getDb();
@@ -757,7 +759,7 @@ self.addEventListener("message", (event) => {
         } catch {
           port?.postMessage(false);
         }
-      })(),
+      })()),
     );
     return;
   }

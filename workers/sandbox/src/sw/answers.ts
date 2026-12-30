@@ -11,6 +11,7 @@ import { APP_ORIGIN } from "./origin";
 declare const self: ServiceWorkerGlobalScope;
 
 const COMPANION_ORIGIN = APP_ORIGIN ? undefined : companionOrigin(self.location.origin);
+const FIREFOX = self.navigator.userAgent.includes("Firefox/");
 let cachedAgent: { parent: string | null; script: string } | undefined;
 
 /**
@@ -25,6 +26,47 @@ function agent(parent: string | null): string {
   return cachedAgent.script;
 }
 
+/** Answers whose body is still on its way, each with the promise that ends once it is sent or its reader stopped. */
+const sending = new WeakMap<Response, Promise<void>>();
+
+/**
+ * Keeps this worker up until `work` is done and the answer it gives, if it gives one, is sent (sending). Firefox ends a
+ * worker 30 s after its last event, or 60 s with one still open, in the middle of whatever it reads or sends. Its own
+ * requests and a port's messages are no events, but a message from a page is one, so this origin's pages are asked for it
+ * (inject.ts). All of them are: the one that waits may be a web worker or a frame in the page, and those don't answer.
+ * `client`: who waits for the work. Once it is gone, nobody does.
+ */
+export function stayUp<T>(work: Promise<T>, client?: string): Promise<T> {
+  let open = true;
+  const done = () => {
+    open = false;
+    clearInterval(asking);
+  };
+  const asking = setInterval(async () => {
+    // Looked up each time: a page can go without this worker hearing of it, and a message to one in Chrome's
+    // back-forward cache, which neither call finds, would drop it from there. The first call isn't waited for: for a web
+    // worker it answers only once that has started, and the work may be a script it starts with.
+    if (client) void self.clients.get(client).then((found) => found || done());
+    const pages = await self.clients.matchAll({ type: "window" });
+    if (open) for (const page of pages) page.postMessage({ type: "alto:keep-alive" });
+  }, 15_000);
+  work.then((answer) => sending.get(answer as Response)).then(done, done);
+  return work;
+}
+
+/**
+ * A server's answer, passed on to a page as it arrives. In Firefox its body goes through this worker, which so knows how
+ * long that takes (stayUp). Not in WebKit, which never says that the reader of such a body stopped: the server would go
+ * on sending. Firefox says so, but goes on with the request until `stop` ends it.
+ */
+export function passOn(res: Response, stop?: AbortController): Response {
+  if (!FIREFOX || !res.body || NULL_BODY.has(res.status)) return res;
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const answer = new Response(readable, res);
+  sending.set(answer, res.body.pipeTo(writable).catch(() => stop?.abort()));
+  return answer;
+}
+
 /** Who asks for a file: a fetch event, or a page that saves one (saveFile). */
 export type Asker = Pick<FetchEvent, "request" | "clientId" | "resultingClientId" | "waitUntil">;
 
@@ -35,9 +77,10 @@ export type Asker = Pick<FetchEvent, "request" | "clientId" | "resultingClientId
  */
 export async function serveRemote(app: RemoteMeta, url: URL, parent: string | null, save = false): Promise<Response> {
   const upstream = new URL(url.pathname + url.search, app.base);
+  const stop = new AbortController();
   let res: Response;
   try {
-    res = await fetchOnAppServer(app.base, upstream);
+    res = await fetchOnAppServer(app.base, upstream, undefined, stop.signal);
   } catch (error) {
     return text(502, `Alto: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -49,7 +92,7 @@ export async function serveRemote(app: RemoteMeta, url: URL, parent: string | nu
     const page = withAgent(await res.text(), type, headers, { source: agent(parent) });
     return new Response(page.html, { status, headers: page.headers });
   }
-  return new Response(res.body, { status, headers });
+  return passOn(new Response(res.body, { status, headers }), stop);
 }
 
 /**
@@ -98,19 +141,10 @@ export async function relayToPage(event: Asker): Promise<Response> {
   return new Promise<Response>((resolve) => {
     let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
     let settled = false;
-    let open = true;
-    // Firefox ends a worker 30 s after its last event, or 60 s with one still open, and the reader of an answer it was
-    // streaming sees a normal end. The port's messages are no events, but a message from the page to its worker is one:
-    // the page's agent is asked for it for as long as the request is open.
-    const asking = setInterval(async () => {
-      // Looked up each time: the page can go without this worker hearing of it, and a message to one in Chrome's
-      // back-forward cache would drop it from there.
-      const page = await self.clients.get(client.id);
-      if (page && open && !request.signal?.aborted) page.postMessage({ type: "alto:keep-alive" });
-      else clearInterval(asking);
-    }, 15_000);
+    let sent!: () => void;
+    const whole = new Promise<void>((done) => (sent = done));
     const close = () => {
-      open = false;
+      sent();
       port1.close();
     };
     const stream = new ReadableStream<Uint8Array>({
@@ -122,10 +156,7 @@ export async function relayToPage(event: Asker): Promise<Response> {
     });
     // For a page that doesn't listen: one that does says "ack" at once, and its handler may take longer. A page built
     // with an SDK from before that word has this minute for its answer.
-    const timer = setTimeout(() => {
-      open = false;
-      finish(text(504, "Alto: the app's page did not answer."));
-    }, 60_000);
+    const timer = setTimeout(() => finish(text(504, "Alto: the app's page did not answer.")), 60_000);
     const finish = (res: Response) => {
       clearTimeout(timer);
       if (!settled) resolve(res);
@@ -137,7 +168,9 @@ export async function relayToPage(event: Asker): Promise<Response> {
       if (m.op === "ack") clearTimeout(timer);
       else if (m.op === "head") {
         const status = m.status && m.status >= 200 && m.status <= 599 ? m.status : 502;
-        finish(new Response(NULL_BODY.has(status) ? null : stream, { status, statusText: m.statusText, headers: m.headers }));
+        const answer = new Response(NULL_BODY.has(status) ? null : stream, { status, statusText: m.statusText, headers: m.headers });
+        sending.set(answer, whole);
+        finish(answer);
       } else if (m.op === "chunk" && m.data) controller?.enqueue(new Uint8Array(m.data));
       else if (m.op === "end") {
         controller?.close();

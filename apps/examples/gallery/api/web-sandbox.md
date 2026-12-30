@@ -131,7 +131,11 @@ The page checks its other requests itself before it sends [`alto:blank`](#/frame
 
 ### A request for the app’s server
 
-The service worker hands a request for one of the app’s server routes to the page with [`alto:server-fetch`](#/frame-protocol/backend-and-live-files). Until the answer is complete, it also sends the page `alto:keep-alive` every 15 seconds, and the page’s script sends it back. Without that, Firefox stops a worker 30 seconds after its last event and the answer breaks off. The message has no other fields. An app that listens to its service worker can ignore it.
+The service worker hands a request for one of the app’s server routes to the page with [`alto:server-fetch`](#/frame-protocol/backend-and-live-files).
+
+### A slow file or answer
+
+Firefox stops a service worker 30 seconds after its last event, or after 60 seconds if one is still open, even in the middle of a file. So while the worker reads or sends something the app waits for, or loads the rest of a newly opened bundle, it sends the app’s pages `alto:keep-alive` every 15 seconds. The page’s script sends it back, which counts as an event. A page can’t hear the worker until its own scripts have loaded. Until then, a page in Firefox sends `alto:keep-alive` every 15 seconds without being asked. The message has no other fields. An app that listens to its service worker can ignore it.
 
 ### Download a file from an app
 

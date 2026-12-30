@@ -6,6 +6,17 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 0.0.1 still had `appos()`, `withAppOS` (with `AppOSPluginOptions` and `AppOSNextOptions`) and the `appos:` messages,
 `x-appos-*` headers and `/__appos/` paths; 0.0.2 renamed them.
 
+## Unreleased
+
+- In Firefox, what takes longer than a minute to load now arrives: the scripts that a page or a web worker starts with,
+  a file of the app's bundle (a model, a WebAssembly build, a video) that one of them reads or a link with `download`
+  saves, and the rest of a big bundle after its first open, which is then kept for use offline. For an app from a web
+  address, so does an answer that its server takes longer than a minute to begin or 30 seconds to send. So does a call
+  to the AI gateway's address from an app without a server. Firefox stopped Alto's service worker in the middle. What
+  had arrived of a bundle's file was lost, so on a slow line it never came, however often the person tried. A link with
+  `download` whose route redirects to another origin, which 0.0.14 still names as failing, now saves such a file too.
+  This holds for every app, whatever version it is built with.
+
 ## 0.0.14
 
 What changes:
