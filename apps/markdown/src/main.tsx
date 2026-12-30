@@ -54,10 +54,10 @@ document.addEventListener("keydown", (e) => {
 
 document.addEventListener("dragover", (e) => e.preventDefault());
 document.addEventListener("drop", (e) => {
-  const file = e.dataTransfer?.files[0];
-  if (!file) return;
+  const files = e.dataTransfer?.files;
+  if (!files?.[0]) return;
   e.preventDefault();
-  void importFile(file);
+  void importFile(files[0], files.length > 1);
 });
 
 function Markdown() {
@@ -117,8 +117,8 @@ function Markdown() {
       )}
       {v.unread && (
         <div className="shrink-0 px-4 pt-3">
-          <Notice tone="problem" title="Nothing was imported" onClose={closeUnread}>
-            {v.unread}
+          <Notice tone="problem" title={v.unread.title} onClose={closeUnread}>
+            {v.unread.why}
           </Notice>
         </div>
       )}
