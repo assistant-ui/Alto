@@ -4,6 +4,7 @@
 // Where both changed the same words, both versions stand, one below the other (alto-ui/lay-blocks).
 import { bothCells, eitherWay, layBlocks, overfills, type Blocks } from "alto-ui/lay-blocks";
 import { markOf } from "alto-ui/as-seen";
+import { layLine } from "alto-ui/lay";
 import { isOneLine } from "alto-ui/one-line";
 import { rebase } from "alto-ui/rebase";
 
@@ -28,6 +29,8 @@ export type Doc = { title: string; blocks: Record<string, Block>; order: string[
 
 export type Edit = {
   title?: string;
+  /** The title as it was where `title` was changed. What somebody else changed in it since stays; without it, `title` wins whole. */
+  titleFrom?: string;
   /** Blocks that are new or changed, whole. A new one goes last unless `place` names it. */
   put?: Block[];
   /** Where blocks go, one after another: after that block, or first (null). One whose `after` is gone stays where it is. */
@@ -85,6 +88,8 @@ export function readEdit(input: unknown, doc: Doc): Edit {
   if (e.title !== undefined) {
     if (typeof e.title !== "string" || e.title.length > MAX.title || !isOneLine(e.title)) throw new Error(`A title is one line of at most ${MAX.title} characters.`);
     edit.title = e.title;
+    if (typeof e.titleFrom === "string") edit.titleFrom = e.titleFrom;
+    if (titleAfter(doc, edit).length > MAX.title) throw new Error(`Someone else is writing the title too. Together it is over ${MAX.title} characters.`);
   }
   const put = list(e.put, "put").map(block);
   const place = list(e.place, "place").map((p) => {
@@ -141,9 +146,12 @@ export const BLOCKS: Blocks<Block> = {
   },
 };
 
+/** The title after an edit that has one, with what somebody else changed in it since (titleFrom). */
+const titleAfter = (doc: Pick<Doc, "title">, { title, titleFrom }: Edit): string => (titleFrom === undefined ? title! : layLine(titleFrom, title!, doc.title).text);
+
 /** Makes the edit in `doc`, in place, and answers the ids of the blocks it changed or took away. A page lays its own over what the file has with this too. */
 export function apply(doc: Doc, edit: Edit): Set<string> {
-  if (edit.title !== undefined) doc.title = edit.title;
+  if (edit.title !== undefined) doc.title = titleAfter(doc, edit);
   return layBlocks(doc, edit, BLOCKS);
 }
 

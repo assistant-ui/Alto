@@ -8,6 +8,10 @@
 //   parent -> page    alto:erase-unsent { id, key?, file } only what pages of live file `file` keep that its file doesn't have
 //                      (packages/ui/src/storage/begun.ts), here and in the pages open on it. A type of its own: a page from before
 //                      it leaves it unanswered, where it would take a narrower alto:erase for a whole one
+//   parent -> page    alto:erase-unsent-until { id, key?, file, before, pages } the same, but only what was kept up to `before` (ms),
+//                      when somebody signed out: answered with `kept`, whether something newer is there. `pages`: those open on the
+//                      file now are to keep nothing more. A type of its own, for a page whose alto:ready names it: an older one
+//                      would erase what they wrote since
 //   parent -> page    alto:erase-own { id, key?, before } only what the app's pages keep here for a person alone
 //                      (packages/ui/src/storage/own-kept.ts), up to `before` (ms), when they signed out: whoever signs in since keeps theirs
 //   parent -> page    alto:erase-ended { id, key?, before } as a sign-in ended that nobody asked to end, at `before`: the copies of
@@ -29,7 +33,7 @@ import { copyOf, eraseCopy } from "./erase-copy";
 import { frameParent } from "./frame-policy";
 
 /** What this page takes. */
-const ASKED = ["alto:erase", "alto:erase-unsent", "alto:erase-own", "alto:erase-ended", "alto:unsent"];
+const ASKED = ["alto:erase", "alto:erase-unsent", "alto:erase-unsent-until", "alto:erase-own", "alto:erase-ended", "alto:unsent"];
 const label = originLabel(location.hostname);
 let busy = false;
 
@@ -49,7 +53,12 @@ addEventListener("message", (event) => {
       throw Object.assign(new Error(`This origin isn't ${origin}'s copy of that app.`), { code: "not-yours" });
     }
     if (type === "alto:unsent") return { type: "alto:unsent-kept", files: unsentOf((event.data as { files?: unknown }).files) };
-    if (type === "alto:erase-unsent") return eraseUnsent((event.data as { file?: unknown }).file);
+    if (type === "alto:erase-unsent") return void eraseUnsent((event.data as { file?: unknown }).file);
+    if (type === "alto:erase-unsent-until") {
+      const { file, before, pages } = event.data as { file?: unknown; before?: unknown; pages?: unknown };
+      if (typeof before !== "number") throw new Error("Until when?");
+      return { type: "alto:erased", kept: eraseUnsent(file, before, pages === true) };
+    }
     if (type === "alto:erase-own" || type === "alto:erase-ended") return eraseOwn((event.data as { before?: unknown }).before, type === "alto:erase-ended");
     await eraseCopy((step) => reply({ type: "alto:erase-step", step }));
   })().then(
@@ -81,13 +90,28 @@ function unsentOf(files: unknown): string[] {
   return files.filter((file): file is string => typeof file === "string" && !!file && keys.some((key) => (key.startsWith(unsentKey(file)) || commands(file)(key)) && kept(key)));
 }
 
-function eraseUnsent(file: unknown) {
+/** Whether something is left: what was kept after `before`. A time later than now is none, as in eraseOwn. */
+function eraseUnsent(file: unknown, before = Infinity, tellPages = true): boolean {
   if (typeof file !== "string" || !file) throw new Error("Which file?");
-  // The pages first: one that goes now would keep it again.
-  const pages = new BroadcastChannel(BEGUN_CHANNEL);
-  pages.postMessage({ file, over: true });
-  pages.close();
-  for (const key of Object.keys(localStorage)) if (key.startsWith(unsentKey(file))) localStorage.removeItem(key);
+  if (tellPages) {
+    // The pages first: one that goes now would keep it again.
+    const pages = new BroadcastChannel(BEGUN_CHANNEL);
+    pages.postMessage({ file, over: true });
+    pages.close();
+  }
+  let newer = false;
+  for (const key of Object.keys(localStorage)) {
+    if (!key.startsWith(unsentKey(file))) continue;
+    let at: unknown;
+    try {
+      at = (JSON.parse(localStorage.getItem(key)!) as { at?: unknown }).at;
+    } catch {
+      // Not written whole: nobody can read it either.
+    }
+    if (typeof at === "number" && at > before && at <= Date.now()) newer = true;
+    else localStorage.removeItem(key);
+  }
+  return newer;
 }
 
 /**

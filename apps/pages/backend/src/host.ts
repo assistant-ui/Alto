@@ -21,10 +21,11 @@ import { Here, type OpenIn } from "alto-ui/here-host";
 import { readFilter, StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useEffect, useState } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
+import { elsewhere } from "../../../shared/mcp";
 import { addComment, editComment, keptBlock, MAX, metadataOf, PEER_COLORS, readWhere, reactComment, readComment, readEdit, removeComment, resolveComment, fileRevs, mediaOf, revOf, revsOf, unreadIn, type Block, type Comment, type CommentInput, type Edit, type Page, type PageLook, type Where } from "../../shared/doc";
 import { applyWithComments } from "../../shared/comments";
 import { COMMENT, EDIT, GUIDE, READ, RESOLVE } from "../../shared/tools";
-import { strayField } from "alto-ui/agent-blocks";
+import { missingIn, strayField } from "alto-ui/agent-blocks";
 import { notDone } from "alto-ui/as-seen";
 import { isOneLine, oneLine } from "alto-ui/one-line";
 import { GIVING, isSeen, type Named, type Seen } from "../../shared/named";
@@ -312,17 +313,18 @@ const PagesHost = resource((file: PagesFile) => {
         annotations: { idempotentHint: true },
         execute: async (sent, { caller }) => {
           const edit = asRead(sent);
+          const missing = edit && missingIn(state.blocks, edit);
           const done = commands.as(caller).edit(sent as Edit);
           // Before anything is waited for: another call may change them.
           const revs = edit && revsOf(state, edit);
-          return { ...(await done), ...revs };
+          return { ...(await done), ...missing, ...revs };
         },
       }),
-      comment: tool({
+      comment: elsewhere({ resolved: "resolve_comment settles a thread, or opens it again." }, tool({
         ...COMMENT,
         annotations: { idempotentHint: true },
         execute: (comment, { caller }) => commands.as(caller).comment(comment as CommentInput),
-      }),
+      })),
       resolve_comment: tool({
         ...RESOLVE,
         annotations: { idempotentHint: true },

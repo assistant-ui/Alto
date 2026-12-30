@@ -1,5 +1,5 @@
 import { resolveShape, shapeJsx, type Shape } from "./vector";
-import { drawnValue, layers, roundedWidth, shownText, type Design, type Layer, type Op, type Style } from "./model";
+import { drawnValue, firstFamily, layers, roundedWidth, shownText, type Design, type Layer, type Op, type Style } from "./model";
 
 export type View = { instance?: boolean; vector?: Shape; id: string; kind: Exclude<Layer["kind"], "instance">; style: Style; text: string; fill?: string; src?: string; input?: string; to?: string; children: View[] };
 
@@ -60,7 +60,7 @@ export function resolve(doc: Design, root: Layer, preview?: Extract<Op, { type: 
     }
     if (style.backdropFilter) style.WebkitBackdropFilter = style.backdropFilter;
     if (typeof style.fontFamily === "string") {
-      const name = style.fontFamily.split(",")[0]!.trim().replace(/^['"]|['"]$/g, "").normalize();
+      const name = firstFamily(style.fontFamily);
       // An embedded font may be named like a CSS word (Default, inherit), so its name always gets quotes.
       if (Object.hasOwn(doc.fonts, name)) style.fontFamily = '"Design ' + name + '", ' + style.fontFamily.trim().replace(/^[^"',]*[^"',\s]/, '"$&"');
       style.fontFamily = quoted(style.fontFamily);

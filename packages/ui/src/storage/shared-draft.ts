@@ -3,7 +3,8 @@
 // from, so the file can lay it together too.
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type CompositionEvent, type FocusEvent } from "react";
 import { BOX, ownUndo } from "../input/own-undo";
-import { Base, carriedBy, lay, layInto, layOn, type Kept, type Save } from "../text/lay";
+import { Base, carried, lay, layInto, layLine, layOn, type Kept, type Save } from "../text/lay";
+import { oneLine } from "../text/one-line";
 import { kept, stretch } from "../text/rebase";
 import { onPageAway } from "./on-page-away";
 
@@ -22,9 +23,10 @@ const PAUSE_MS = 600;
  * `code`: a code file's text. It is saved as it was typed, with the spaces and lines around it, and one save at a time:
  * what is typed while one is on its way goes with the next, over what the file answered. Two at once would each be laid
  * over somebody else's words on their own, and one word typed in between could end up in two places.
+ * `line`: it is one line, a title: a line break pasted in it is a space, and the file lays it with layLine too.
  * `over`: is given a function that answers what the field's words are changed from, whenever it is asked.
  */
-export function useSharedDraft(value: string, save: (text: string, from: string) => Promise<Kept>, { required = false, code = false, over }: { required?: boolean; code?: boolean; over?: { current?: () => string } } = {}) {
+export function useSharedDraft(value: string, save: (text: string, from: string) => Promise<Kept>, { required = false, code = false, line = false, over }: { required?: boolean; code?: boolean; line?: boolean; over?: { current?: () => string } } = {}) {
   /** What the field shows while somebody is in it, or while it has words the file hasn't; the file's own else. */
   const [draft, setDraft] = useState<string>();
   const [, drawAgain] = useState(0);
@@ -46,7 +48,7 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
     const { from, later } = at.base.heard(at.file);
     const over = at.last?.text === from ? at.last.from : undefined;
     at.last = undefined;
-    const text = at.field ? layInto(at.field, from, at.field.value, at.file, later, over) : (over === undefined ? lay(from, at.text, at.file, false, later) : layOn(over, from, at.text, at.file)).text;
+    const text = at.field ? layInto(at.field, from, at.field.value, at.file, later, over, line) : (line ? layLine(from, at.text, at.file) : over === undefined ? lay(from, at.text, at.file, false, later) : layOn(over, from, at.text, at.file)).text;
     at.undo?.heard();
     put(text);
   };
@@ -74,12 +76,12 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
     for (const sent of at.failed.splice(0)) {
       if (!at.base.failed(sent, at.file)) continue;
       // The file's words were heard without them, and so the field's are too by now.
-      const again = lay(sent.from, sent.text, at.text).text;
+      const again = (line ? layLine : lay)(sent.from, sent.text, at.text).text;
       if (at.field) {
         // Another value puts the caret at its end. It goes where it was, after the words if it is where they go.
         const { selectionStart: start, selectionEnd: end, selectionDirection, value } = at.field, { from, to, toB } = stretch(value, again);
-        // Between two places they go, it stays with the words around it. Where those are gone, it goes to the first place.
-        const caret = end! >= to ? end! - to + toB : end! <= from ? end! : (carriedBy(value, again, end!) ?? from);
+        // Between two places they go, it stays with the words around it.
+        const caret = end! >= to ? end! - to + toB : end! <= from ? end! : carried(value, again, end!);
         // A selection never takes the words in: the next key would replace them. Where they go inside it, the caret goes to its end.
         const range = (start! < end! && kept(value, again, start!, end!)) || [caret, caret];
         at.field.value = again;
@@ -135,7 +137,7 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
     onChange: (e: ChangeEvent<Field>) => {
       hold();
       at.typed = true;
-      put(e.target.value);
+      put(line ? oneLine(e.target.value) : e.target.value);
       clearTimeout(at.pause);
       at.pause = setTimeout(() => void latest.current.commit(), PAUSE_MS);
     },

@@ -1,6 +1,7 @@
 import type { StorageUse } from "../../../../cloud/files/storage/person-storage";
 import { cloudJson, readSoon } from "../../platform/cloud/request";
 import { dropCloudTreeCache } from "../../files/listing/cloud-cache";
+import { likeAnId } from "../../../../../packages/protocol/src/handles";
 
 /** The person's handle, claimed the first time; null signed out. */
 export async function myHandle(): Promise<string | null> {
@@ -12,6 +13,9 @@ export async function setMyHandle(handle: string): Promise<string> {
   dropCloudTreeCache();
   return next;
 }
+
+/** What to know before a handle in the form of an id is changed: nobody can take it again, its own person neither. Undefined for any other. */
+export const noWayBack = (handle: string): string | undefined => (likeAnId(handle) ? "You can change your handle once in 30 days, but never back to this one: handles like it are no longer given out." : undefined);
 
 /** What the person's files take in the Alto cloud, in bytes, and the most they may (null: no limit), and the same of the builds they uploaded (none from a cloud a version behind). */
 export const myStorage = (): Promise<StorageUse & { builds?: StorageUse }> => cloudJson("/storage");

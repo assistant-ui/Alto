@@ -4,7 +4,7 @@ import type { Unread } from "../storage/as-seen";
 import { fromTable } from "./from-table";
 
 /** What an agent sends beside the edit itself: the rev each block of `put` was read at, and `revs` for the ids of `remove`. */
-type Sent = { put?: unknown; place?: unknown; revs?: unknown } | null | undefined;
+type Sent = { put?: unknown; place?: unknown; look?: unknown; revs?: unknown } | null | undefined;
 const recordOf = (value: unknown): Record<string, unknown> => (typeof value === "object" && value ? (value as Record<string, unknown>) : {});
 
 /**
@@ -34,16 +34,26 @@ export function unreadBlocks<B extends { id: string }>(
 }
 
 const says = (value: unknown): boolean => (typeof value === "string" || Array.isArray(value) ? value.length > 0 : value === true || (typeof value === "number" && value > 0));
+type Items = { items: { properties: object } };
+function unknownField(name: string, value: unknown, fields: object) {
+  const wrong = Object.keys(recordOf(value)).find((key) => !Object.hasOwn(fields, key));
+  if (wrong !== undefined) return `${name} has no ${JSON.stringify(wrong)}. Nothing of the edit was done. Its fields are ${Object.keys(fields).join(", ")}.`;
+}
+
 /**
- * What of an edit an agent `sent` would be left out though it says something, in words for it: a name that an edit or a
- * block doesn't have, or a value of one that its kind doesn't take. A place with no `after` is one too: it would go
- * first. `edit` is what was made of it, and `fields` are those the tool takes.
+ * What of an edit an agent `sent` would be left out: an unknown name in the edit, look, a place or a block,
+ * or a value the block's kind doesn't take. A place without `after` would go first.
+ * `edit` is what was made of it, and `fields` are those the tool takes.
  */
-export function strayField(sent: Sent, edit: { put?: readonly object[] }, fields: { put: { items: { properties: object } } }): string | undefined {
-  const [ours, blocks] = [Object.keys(fields), Object.keys(fields.put.items.properties)];
-  const wrong = Object.keys(recordOf(sent)).find((key) => !ours.includes(key));
-  if (wrong !== undefined) return `An edit has no ${JSON.stringify(wrong)}. Nothing of the edit was done. Its fields are ${ours.join(", ")}.`;
-  if (Array.isArray(sent?.place) && sent.place.some((p) => recordOf(p).after === undefined)) return "Each of place needs after: another block's id, or null for first. Nothing of the edit was done.";
+export function strayField(sent: Sent, edit: { put?: readonly object[] }, fields: { put: Items; place: Items; look?: { properties: object } }): string | undefined {
+  const wrong = unknownField("An edit", sent, fields) ?? (fields.look && unknownField("look", sent?.look, fields.look.properties));
+  if (wrong) return wrong;
+  for (const p of Array.isArray(sent?.place) ? sent.place : []) {
+    const stray = unknownField("A place", p, fields.place.items.properties);
+    if (stray) return stray;
+    if (recordOf(p).after === undefined) return "Each of place needs after: another block's id, or null for first. Nothing of the edit was done.";
+  }
+  const blocks = Object.keys(fields.put.items.properties);
   const made = (edit.put ?? []).map(recordOf);
   for (const b of Array.isArray(sent?.put) ? sent.put.map(recordOf) : []) {
     const stray = Object.keys(b).find((key) => !blocks.includes(key));
@@ -54,6 +64,13 @@ export function strayField(sent: Sent, edit: { put?: readonly object[] }, fields
     if (lost) return `Block ${b.id} was sent as a ${b.kind ?? b.type}, which doesn't take that ${lost}. Nothing of the edit was done. Leave the ${lost} out, or send another ${b.kind ? "kind" : "type"} of block.`;
   }
   return undefined;
+}
+
+/** The ids an edit takes away or places that are neither in the document nor in its `put`, for its answer: asked before the edit is made. */
+export function missingIn(blocks: Readonly<Record<string, unknown>>, { put = [], place = [], remove = [] }: { put?: readonly { id: string }[]; place?: readonly { id: string; after: string | null }[]; remove?: readonly string[] }): { missing?: string[] } {
+  const named = new Set([...remove, ...place.flatMap(({ id, after }) => (after === null ? [id] : [id, after]))]);
+  const missing = [...named].filter((id) => !Object.hasOwn(blocks, id) && !put.some((b) => b.id === id));
+  return missing.length ? { missing } : {};
 }
 
 /** The revs of the blocks an edit put there, by id, for its answer: with them an agent can change its own again. None for one that isn't as it was sent. */

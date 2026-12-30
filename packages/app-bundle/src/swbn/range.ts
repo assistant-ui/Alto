@@ -19,7 +19,7 @@ import { bundlePaths, rangeAnswer } from "./range-response.ts";
 
 export * from "./range-source.ts";
 export * from "./range-head.ts";
-export { batchFiles, batchRead, BATCH_BYTES, BATCH_FILES, type BatchRead } from "./range-batch.ts";
+export { batchFiles, batchRead, type BatchRead } from "./range-batch.ts";
 export * from "./range-response.ts";
 
 /** Where checked bytes are kept between reads (the service worker's Cache Storage). */
@@ -95,14 +95,11 @@ export class RangeBundle {
   readonly source: RangeSource;
   readonly head: RangeHead;
   readonly cache?: ByteCache;
-  /** Where the host answers one: files this bundle lacks, read in one request (BatchRead). */
-  readonly batch?: BatchRead;
 
   constructor(source: RangeSource, head: RangeHead, cache?: ByteCache, batch?: BatchRead) {
     this.source = source;
     this.head = head;
     this.cache = cache;
-    this.batch = batch;
     if (batch) this.#batchMiss = batchMisses(batch, () => this.#cacheReads > 0);
   }
 

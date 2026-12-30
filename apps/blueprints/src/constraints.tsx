@@ -7,17 +7,17 @@ import { inline } from "./markdown";
 import { isOwner, post } from "./page";
 import { blueprintShown, type BlueprintShown } from "./routes";
 import { TooLong } from "./too-long";
-import { currentShown, thisVisit, patch, refresh, setShown } from "./state";
+import { currentShown, patch, refresh, setShown } from "./state";
 
 /** A constraint made, changed or removed by you, at once; then the blueprint read again. */
 async function saveRule(id: string, r: { id?: number; text?: string; remove?: boolean; was?: string }) {
   const cur = currentShown();
-  const sent = cur?.name === "blueprint" ? cur.rule : undefined;
-  // Gone elsewhere meanwhile (Back, another blueprint, even back here anew): that page, and any draft on it, stay.
-  const onScreen = thisVisit();
+  if (cur?.name !== "blueprint" || cur.page.id !== id || cur.front) return;
+  const sent = cur.rule;
+  // A trip to History and back can leave this very page on screen. A new visit has its own page.
   const here = () => {
-    const s = onScreen();
-    return s?.name === "blueprint" && s.page.id === id && !s.front && s.busy ? s : undefined;
+    const s = currentShown();
+    return s?.name === "blueprint" && s.page === cur.page && s.busy ? s : undefined;
   };
   /** A rule you began since, having cancelled this one: it stays. */
   const begun = (s: BlueprintShown) => (s.rule === sent ? undefined : s.rule);

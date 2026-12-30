@@ -8,6 +8,7 @@ import { asSeen, notDone } from "alto-ui/as-seen";
 import { Once } from "alto-ui/once-host";
 import { StatewireReject, useStatewireCommands, useStatewireState } from "statewire/host";
 import { tool, useMcpServer } from "statewire/mcp";
+import { elsewhere } from "../../../shared/mcp";
 import { draftOf, EXAMPLE, MAX, nameFor, sizeOf, type Component, type Draft } from "../../shared/item";
 
 export type State = { components: Component[] };
@@ -158,11 +159,11 @@ const RegistryHost = resource((store: Store) => {
           return component;
         },
       }),
-      add: tool({
+      add: elsewhere({ name: "The title makes the name. To change a component that is here, use save.", version: "add always adds a component. save changes one that is here." }, tool({
         description: "Adds a component. Answers the name it installs as, made from its title, and its version.",
-        parameters: { type: "object", properties: { ...FIELDS, name: { type: "string", description: "As read gives it. Not used: the title makes the name." }, version: { type: "integer", description: "As read gives it. Not used." } }, required: ["title", "files"], additionalProperties: false },
+        parameters: { type: "object", properties: FIELDS, required: ["title", "files"], additionalProperties: false },
         execute: ({ title, about, files }, { caller }) => commands.as(caller).add(crypto.randomUUID(), { title, about: about ?? "", files: files as Draft["files"] }),
-      }),
+      })),
       save: tool({
         description: "Replaces a component's title, note and all its files. Send the version read gave you: it is refused where somebody saved it since. Answers the new version. Its name stays.",
         parameters: { type: "object", properties: { name: { type: "string" }, version: { type: "integer" }, ...FIELDS }, required: ["name", "version", "title", "files"], additionalProperties: false },

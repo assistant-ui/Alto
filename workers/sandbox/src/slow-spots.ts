@@ -20,11 +20,11 @@ import type { PerfReport } from "../../../packages/protocol/src/perf-reports.ts"
  * what React committed in them (`react`: the components updates started at and why, and the ones rendered most).
  *
  * Kept free of imports and of anything outside it: an app's page runs it stringified (inject.ts), the shell as it is
- * (error-filing.ts), which also asks what it answers: whether the page was away in a span, its largest paint so far, and
+ * (error-filing.ts), which also asks what it answers: whether the page was away in a span, its largest paint so far, the frame limit and
  * the device ("desktop chromium"). workers/dashboard/src/platform/telemetry/timing-watch.ts counts the fast ones too, by the same rules: what the
  * two share is answered from here, never copied.
  */
-export function watchSlowSpots(emit: (report: Record<string, unknown>) => void, work?: (start: number, end: number) => unknown): { wasAway: (start: number, end: number) => boolean; largestPaint: () => { ms: number; route: string; target?: string } | undefined; device: `${"desktop" | "phone"} ${"chromium" | "webkit" | "gecko" | "other"}` } {
+export function watchSlowSpots(emit: (report: Record<string, unknown>) => void, work?: (start: number, end: number) => unknown): { maxFrameMs: number; wasAway: (start: number, end: number) => boolean; largestPaint: () => { ms: number; route: string; target?: string } | undefined; device: `${"desktop" | "phone"} ${"chromium" | "webkit" | "gecko" | "other"}` } {
   // A frame past this is a clock that ran on while the machine slept or the page was away unseen, not a frame drawn.
   const MAX_FRAME_MS = 30_000;
   const urlShape = (u: string) => (/^(data|blob):/i.test(u) ? `${u.split(":", 1)[0]}:` : u.split(/[?#]/, 1)[0]);
@@ -324,5 +324,5 @@ export function watchSlowSpots(emit: (report: Record<string, unknown>) => void, 
   for (const ev of ["pointerdown", "keydown"]) window.addEventListener(ev, () => void (lcpDone = true), { capture: true, passive: true, once: true });
   document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && tellVitals());
   window.addEventListener("pagehide", tellVitals);
-  return { wasAway, largestPaint: () => lcp, device: `${form} ${engine}` };
+  return { maxFrameMs: MAX_FRAME_MS, wasAway, largestPaint: () => lcp, device: `${form} ${engine}` };
 }

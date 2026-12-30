@@ -14,9 +14,9 @@
 //                                             and edits he hasn't looked at); what went back to its author with his
 //                                             comment, the newest 100; the removed ones. waitingMore, backMore: whether
 //                                             there are others
-//     GET  /blueprints/<id>[?version=n]       { blueprint, text, version, constraints, open, history }: open changes
-//                                             with how each would land now (landing: baseText, merged or null for a
-//                                             conflict). The owner's or an editor's read without a version is a
+//     GET  /blueprints/<id>[?version=n]       { blueprint, text, version, constraints, open, waiting, waitingMore, history }:
+//                                             open changes with how each would land now (landing: baseText, merged or
+//                                             null for a conflict); waiting, waitingMore: as above, of this one. The owner's or an editor's read without a version is a
 //                                             use, which the gardener's schedule counts.
 //     GET  /proposals[?status=&blueprint=]    { proposals, more }: the newest 100; open ones unless a status (or all) is
 //                                             named. more: whether there are older ones
@@ -274,11 +274,13 @@ export class Blueprints extends DurableObject<Env> {
       }
       if (method !== "GET") return fail(405, "method", "GET.");
       const blueprint = store.get(id);
+      const { rows, more: waitingMore } = store.waiting(id);
+      const waiting = rows.map(summary);
       if (!blueprint) {
         // A blueprint that waits for its first version: only its proposals.
         const open = store.proposals({ status: "open", blueprint: id }).rows;
         if (!open.length) return fail(404, "not-found", `No blueprint ${id}.`);
-        return json({ blueprint: null, id, constraints: [], open: open.map((p) => this.#view(p)), history: [] });
+        return json({ blueprint: null, id, constraints: [], open: open.map((p) => this.#view(p)), waiting, waitingMore, history: [] });
       }
       const v = url.searchParams.get("version");
       const version = v === null ? blueprint.version : Number(v);
@@ -296,6 +298,8 @@ export class Blueprints extends DurableObject<Env> {
         ...(!blueprint.text && { removed: true }),
         constraints: store.constraints(id),
         open: store.proposals({ status: "open", blueprint: id }).rows.map((p) => this.#view(p)),
+        waiting,
+        waitingMore,
         history: store.history(id),
         reviews: this.#reviews.countFor(id),
         ...(blueprint.garden && { garden: blueprint.garden }),

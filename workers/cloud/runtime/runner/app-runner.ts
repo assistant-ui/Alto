@@ -26,7 +26,7 @@ import { GUEST, GUEST_COST, GUEST_NO_MS, GUEST_SLICE_MS, askAgainAt, isGuest, ne
 import { refusedNoticeKey, storageNoticeKey } from "../../files/storage/storage-warning";
 import { overlap } from "../overlap";
 import { DAY_OVER, DRAFT_PAGES_FULL } from "../../../../packages/protocol/src/guest-calls";
-import { HAND_OVER, HOLDS_KEYS, NO_ASK, NOT_ASKED, NOT_LEFT, STILL, acceptedNotice, agentsNotice, declinedNotice, handedNotice, leftNotice, no, stoppedNotice, tookBackNotice, willingNotice, yoursNotice, type Declined, type HandOver, type HandOverLook, type Handed, type Left, type No } from "../../files/sharing/hand-over";
+import { HAND_OVER, HOLDS_KEYS, NO_ASK, NOT_ASKED, NOT_LEFT, OFF, STILL, acceptedNotice, agentsNotice, declinedNotice, handOverOn, handedNotice, leftNotice, no, stoppedNotice, tookBackNotice, willingNotice, yoursNotice, type Declined, type HandOver, type HandOverLook, type Handed, type Left, type No } from "../../files/sharing/hand-over";
 import { appNoticeKey, noticeRecipient, noticeText } from "../../push";
 import { CHANGED_SINCE, withMade, type AdminLook, type AdminMade, type AdminRefusal, type AdminRole, type AdminSet } from "../../identity/accounts/admin-changes";
 import { FACET_BUDGET, FacetBudget } from "./facet-budget";
@@ -3853,9 +3853,10 @@ export class AppRunner extends DurableObject<Env> {
     await Promise.all([this.#sayHandOver(h.from, h.to, (f, who) => stoppedNotice(f, who, "It couldn't be taken over. It's still yours.")), this.#sayHandOver(h.to, h.from, (f, who) => stoppedNotice(f, who, r.message))]);
   }
 
-  /** The ask `id` that `user` accepted is carried out. */
+  /** The ask `id` that `user` accepted is carried out, unless none is any more (OFF): the switch is the way back, also for what was accepted before. */
   #takeOver(user: string, id: string, keepOpen: boolean): Promise<{ ok: true } | No> {
     return this.#give(user, id, keepOpen, () => {
+      if (!handOverOn(this.env)) return OFF;
       const h = this.#handOver();
       return h?.id === id && h.to === user ? this.#cantHandOver() : NO_ASK;
     });

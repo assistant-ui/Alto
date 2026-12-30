@@ -87,7 +87,6 @@ export const DRAW = {
         items: {
           type: "object",
           properties: {
-            id: { type: "string", description: "As info gives it. Not used." },
             kind: { type: "string", enum: MARKS },
             points: { ...POINTS, description: "[x, y] each." },
             color: { type: "string", description: `${COLORS}. Red unless given.` },

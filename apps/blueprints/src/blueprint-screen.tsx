@@ -134,13 +134,13 @@ function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly 
   const kicker = "text-meta font-medium text-muted-foreground";
   if (!front) {
     // Reading it whole: what waits for you here is one tap away, and so is a version that came in since.
-    const here = waiting.filter((w) => w.blueprint === data.id);
+    const here = data.waiting ?? waiting.filter((w) => w.blueprint === data.id);
     if (here.length) {
       const first = here[0]!;
       return (
         <div className={sheet}>
           <div>
-            <p className={kicker}>{here.length === 1 ? "A change waits for you" : `${here.length} changes wait for you`}</p>
+            <p className={kicker}>{here.length === 1 ? "A change waits for you" : `${here.length}${data.waitingMore ? "+" : ""} changes wait for you`}</p>
             <p>{first.reason}</p>
           </div>
           <div>

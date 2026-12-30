@@ -23,11 +23,12 @@ import { pathProblem, SANDBOX, type SandboxFile } from "../../shared/sandbox/fil
 import { revsAfter, unreadBlocks } from "alto-ui/agent-blocks";
 import { markOf, mayGo, type Unread } from "alto-ui/as-seen";
 import { REACTIONS, TABLE } from "alto-ui/file-rules";
-import { lay } from "alto-ui/lay";
+import { lay, layLine } from "alto-ui/lay";
 import { isOneLine, oneLine } from "alto-ui/one-line";
 import { bothCells, eitherWay, layBlocks, overfills, type Blocks } from "alto-ui/lay-blocks";
-import { rebase, stretch } from "alto-ui/rebase";
-import { fromMarkdown, plain } from "./inline";
+import { hunksOf, lineHunks, type Hunk } from "alto-ui/line-hunks";
+import { rebase, stretch, wordsOf } from "alto-ui/rebase";
+import { BIT, colorOf, fromMarkdown, isTag, MARKS, plain, toMarkdown, type Run } from "./inline";
 
 export const KINDS = ["text", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "callout", "code", "math", "sandbox", "app", "grid", "example", "media", "table", "divider"] as const;
 export type Kind = (typeof KINDS)[number];
@@ -154,6 +155,8 @@ export const skillName = (title: string): string =>
 
 export type Edit = {
   title?: string;
+  /** The title as it was where `title` was changed. What somebody else changed in it since stays (apply); without it, `title` wins whole. */
+  titleFrom?: string;
   /** "" takes it away. */
   icon?: string;
   /** "" takes it away. */
@@ -372,6 +375,9 @@ function fileAfter(page: Pick<Page, "files">, edit: Edit, path: string): string 
   return mine === null ? now : lay(from, mine, now).text;
 }
 
+/** The title after an edit that has one, with what somebody else changed in it since (titleFrom). */
+const titleAfter = (page: Pick<Page, "title">, { title, titleFrom }: Edit): string => (titleFrom === undefined ? title! : layLine(titleFrom, title!, page.title).text);
+
 /** What an edit of `files` was made over (Edit.filesFrom), of the page's files as they were. */
 export const filesFrom = (files: Record<string, unknown>, was: Record<string, string>): Record<string, string> =>
   Object.fromEntries(Object.keys(files).flatMap((path) => (was[path] === undefined ? [] : [[path, was[path]]])));
@@ -533,6 +539,8 @@ export function readEdit(input: unknown, page: Page): Edit {
   if (e.title !== undefined) {
     if (typeof e.title !== "string" || e.title.length > MAX.title || !isOneLine(e.title)) throw new Error(`A title is one line of at most ${MAX.title} characters.`);
     edit.title = e.title;
+    if (typeof e.titleFrom === "string") edit.titleFrom = e.titleFrom;
+    if (titleAfter(page, edit).length > MAX.title) throw new Error(`Someone else is writing the title too. Together it is over ${MAX.title} characters.`);
   }
   if (e.icon !== undefined) {
     if (typeof e.icon !== "string" || (e.icon && !EMOJI.test(e.icon) && !GLYPH.test(e.icon))) throw new Error('An icon is one emoji, or a glyph by its name, as "glyph:rocket".');
@@ -621,7 +629,7 @@ export const MAX_LINK = 2000;
  * agents and other apps write them. Pages wrote a "(" as it is and its ")" as "%29" until Dec 2026, also a "(" with no
  * ")" at all: where a space or another link comes before every pair is closed, the link ends at the first ")". What else
  * marks words (*, ==, [) is found in addresses too, and ends none. The page reads and writes links with this
- * (inline.ts), and two people's changes are laid together with it (below).
+ * (inline.ts).
  */
 export function linkEnd(text: string, start: number): number {
   let depth = 0;
@@ -640,52 +648,14 @@ export function linkEnd(text: string, start: number): number {
   return first < 0 ? text.indexOf(")", start) : first;
 }
 
-/** What marks a block's inline Markdown, or (1) a character written plainly, which is none. A link's end is as far as its "](". */
-const MARKS = /(\\[\s\S])|\*+|~~|==|`|<\/?(?:u|color|bg)(?: \w+)?>|\[|\]\(/g;
-/** The marks in a block's inline Markdown, a link's end with its address, and where each starts. */
-function marksIn(text: string): { index: number; mark: string; plain?: string }[] {
-  const out: { index: number; mark: string; plain?: string }[] = [];
-  let to = 0;
-  for (const { 0: mark, 1: plain, index } of text.matchAll(MARKS)) {
-    // Inside a link's address.
-    if (index < to) continue;
-    const end = mark === "](" ? linkEnd(text, index + 2) : index + mark.length - 1;
-    if (end < 0) continue;
-    to = end + 1;
-    out.push({ index, mark: text.slice(index, to), ...(plain && { plain }) });
-  }
-  return out;
-}
-function unmarked(text: string): string {
-  let out = "";
-  let at = 0;
-  for (const { index, mark, plain } of marksIn(text)) {
-    out += text.slice(at, index) + (plain ?? "");
-    at = index + mark.length;
-  }
-  return out + text.slice(at);
-}
-/** The marks of `marked` on `words`, which somebody changed meanwhile. Undefined where the words they were on are gone. */
-function remarked(marked: string, words: string): string | undefined {
-  const d = stretch(unmarked(marked), words);
-  if (d.to > d.from && d.toB === d.from) return undefined;
-  let out = "";
-  let written = 0;
-  let at = 0;
-  let last = 0;
-  for (const { index, mark, plain } of marksIn(marked)) {
-    if (plain) continue;
-    at += index - last;
-    last = index + mark.length;
-    const to = at <= d.from ? at : at >= d.to ? at + d.toB - d.to : d.toB;
-    out += words.slice(written, to) + mark;
-    written = to;
-  }
-  return out + words.slice(written);
-}
-
 /** The words of a block's inline Markdown as the page reads them. */
 const read = (text: string) => plain(fromMarkdown(text));
+/** Whether the page reads every letter in `text` that `mine` and `now` kept or added, each changed from `from`. */
+function allThere(text: string, from: string, mine: string, now: string): boolean {
+  const [all, was, my, their] = [text, from, mine, now].map(read) as [string, string, string, string];
+  const count = (words: string, ch: string) => words.split(ch).length;
+  return [...new Set(my + their)].every((ch) => count(all, ch) >= count(my, ch) + count(their, ch) - count(was, ch));
+}
 /** Each line of a block's inline Markdown as the page reads it: its words, and the marks on each letter. */
 function linesRead(text: string): { words: string; marks: number[] }[] {
   const runs = fromMarkdown(text);
@@ -701,6 +671,119 @@ function pairUp(text: string, mine: string, now: string): boolean {
   const had = new Map<string, number[]>();
   for (const { words, marks } of [...linesRead(mine), ...linesRead(now)]) had.set(words, had.get(words)?.map((m, i) => m & marks[i]!) ?? marks);
   return linesRead(text).every(({ words, marks }) => had.get(words)?.every((m, i) => (m & marks[i]!) === m));
+}
+
+/** What a letter has besides itself: each mark, then its link, its color and the color it stands on. */
+type Dress = readonly (string | undefined)[];
+const looksOf = (text: string): Dress[] =>
+  fromMarkdown(text).flatMap((run) => new Array<Dress>(run.text.length).fill([...MARKS.map((mark) => (run.marks & BIT[mark] ? mark : undefined)), run.href, run.color, run.bg]));
+/** What all of `looks` have. */
+const shared = (looks: Dress[]): Dress => (looks[0] ?? []).map((had, k) => (looks.every((look) => look[k] === had) ? had : undefined));
+/** Where a text differs from another: `inWord`, in letters of one word. `first` to `last`: the words that may as well be the ones taken out, as one of the two "Sam" in "Sam and Sam". */
+type Apart = Hunk & { first: number; last: number; inWord?: true };
+/**
+ * Where `b` differs from `a`, word by word: two words that share a letter are still two words. One that somebody only wrote
+ * in, or that stays mostly the same ("plan" to "plans"), is the same word, and differs in the letters that changed. Another
+ * number is another one.
+ */
+function wordsApart(a: string, b: string): Apart[] {
+  const [wa, wb] = [wordsOf(a), wordsOf(b)];
+  const d = stretch(wa, wb);
+  const offsets = (words: string[]) => words.reduce((at, word) => (at.push(at.at(-1)! + word.length), at), [0]);
+  const [oa, ob] = [offsets(wa), offsets(wb)];
+  return hunksOf(wa.slice(d.from, d.to), wb.slice(d.from, d.toB)).map((h) => {
+    let [first, last] = [h.from + d.from, h.to + d.from];
+    const at = { from: oa[first]!, to: oa[last]!, fromB: ob[h.fromB + d.from]!, toB: ob[h.toB + d.from]! };
+    if (h.to > h.from && h.toB > h.fromB) {
+      const [was, now] = [a.slice(at.from, at.to), b.slice(at.fromB, at.toB)];
+      let { from, to, toB } = stretch(was, now);
+      const put = from === to;
+      if ((put || 2 * (from + was.length - to) > Math.max(was.length, now.length)) && !/^\p{N}+$/u.test(was)) {
+        // What is put before or after a word is the word's: the letter it comes to is counted in.
+        if (put && from === was.length) from--;
+        else if (put && !from) [to, toB] = [1, toB + 1];
+        return { from: at.from + from, to: at.from + to, fromB: at.fromB + from, toB: at.fromB + toB, first: at.from + from, last: at.from + (put ? from : to), inWord: true };
+      }
+    } else if (h.to > h.from) {
+      const n = last - first;
+      while (first && wa[first - 1] === wa[first - 1 + n]) first--;
+      while (last < wa.length && wa[last] === wa[last - n]) last++;
+    }
+    return { ...at, first: oa[first]!, last: oa[last]! };
+  });
+}
+/** The looks of a text's letters on those of another, `apart` from it: a letter put in place of others has what they all had, and one put between two what both have. */
+function lookOn(looks: Dress[], apart: Hunk[]): Dress[] {
+  const out: Dress[] = [];
+  let at = 0;
+  for (const h of apart) {
+    out.push(...looks.slice(at, h.from));
+    const there = h.to > h.from ? looks.slice(h.from, h.to) : [looks[h.from - 1] ?? [], looks[h.from] ?? []];
+    out.push(...new Array<Dress>(h.toB - h.fromB).fill(shared(there)));
+    at = h.to;
+  }
+  return out.concat(looks.slice(at));
+}
+/** Whether `text` still has each mark, link and color that `side` put on its words since `from`, and a word it put it on. A space may go without. */
+function dressed(text: string, from: string, side: string): boolean {
+  const [words, all] = [read(side), read(text)];
+  const before = lookOn(looksOf(from), wordsApart(read(from), words));
+  const put = looksOf(side).map((look, i) => look.map((had, k) => (had !== before[i]?.[k] ? had : undefined)));
+  if (!put.some((look) => look.some(Boolean))) return true;
+  const looks = looksOf(text);
+  const apart = wordsApart(words, all);
+  if (!lookOn(put, apart).every((look, i) => !all[i]!.trim() || look.every((had, k) => had === undefined || had === looks[i]![k]))) return false;
+  const gone = new Set<number>();
+  for (const h of apart) for (let i = h.first; i < h.last; i++) gone.add(i);
+  for (let k = 0; k < MARKS.length + 3; k++) {
+    for (let i = 0, end = 0; i < put.length; i = Math.max(end, i + 1)) {
+      if (put[i]![k] === undefined) continue;
+      for (end = i; put[end]?.[k] === put[i]![k]; ) end++;
+      const on = words.slice(i, end);
+      // A person or a day tagged is the words it was put on: on others it is somebody else, or another day.
+      if (k === MARKS.length && isTag(put[i]![k]) && apart.some((h) => (h.inWord || h.last > h.first) && h.from < end && h.to > i)) return false;
+      // Of words that others took the place of, it was on some letters only: nothing says on which it is now.
+      if (apart.some((h) => h.last > h.first && h.toB > h.fromB && h.from < end && h.to > i && (h.from < i || h.to > end))) return false;
+      // Of words, a word stays, not just the comma between them.
+      const says = /[\p{L}\p{N}]/u.test(on) ? /[\p{L}\p{N}]/u : /\S/;
+      if (says.test(on) && !says.test(on.split("").filter((_, n) => !gone.has(i + n)).join(""))) return false;
+    }
+  }
+  return true;
+}
+/** Whether each mark, link and color in `text` is on a word that `mine` or `now` has it on. */
+function placed(text: string, mine: string, now: string): boolean {
+  const [my, their] = [mine, now].map((side) => lookOn(looksOf(side), wordsApart(read(side), read(text)))) as [Dress[], Dress[]];
+  return looksOf(text).every((look, i) => look.every((has, k) => has === undefined || has === my[i]?.[k] || has === their[i]?.[k]));
+}
+/**
+ * The words of `words`, which is `mine` or `now`, with what each of the two changed in how they look since `from`: marks, links and
+ * colors. The other one says the same, or what `from` does. On a word both wrote, what either has stays: one typed anew is no mark
+ * taken away. Undefined where both put another link or color on a letter.
+ */
+function dress(words: string, from: string, mine: string, now: string): string | undefined {
+  const said = read(words);
+  const [was, my, their] = [from, mine, now].map((text) => lookOn(looksOf(text), wordsApart(read(text), said))) as [Dress[], Dress[], Dress[]];
+  const anew = new Set<number>();
+  if (read(mine) === read(now)) for (const h of lineHunks(read(from), said, wordsOf)) for (let i = h.fromB; i < h.toB; i++) anew.add(i);
+  const runs: Run[] = [];
+  for (const [i, ch] of said.split("").entries()) {
+    // The second half of an emoji is as its first.
+    const last = runs.at(-1);
+    if (last && /[\uDC00-\uDFFF]/.test(ch)) {
+      last.text += ch;
+      continue;
+    }
+    const look: (string | undefined)[] = [];
+    for (let k = 0; k < MARKS.length + 3; k++) {
+      const [had, a, b] = [was[i]?.[k], my[i]?.[k], their[i]?.[k]];
+      if (a !== had && b !== had && a !== b && a && b) return undefined;
+      look.push(anew.has(i) && (!a || !b) ? (a ?? b) : a === had ? b : b === had ? a : (a ?? b));
+    }
+    const [href, color, bg] = look.slice(MARKS.length);
+    runs.push({ text: ch, marks: MARKS.reduce((sum, mark, k) => sum + (look[k] ? BIT[mark] : 0), 0), href, color: colorOf(color), bg: colorOf(bg) });
+  }
+  return toMarkdown(runs);
 }
 
 /** A sandbox's files, changed twice from `from`: file by file. Undefined where both changed the same words of one, or one changed a file the other took away. */
@@ -750,12 +833,15 @@ function both(kind: Kind, from: string, mine: string, now: string): string | und
     case "todo":
     case "quote":
     case "callout": {
+      // Where one of them only marked the words (bold, a link), the page still reads the other's; where both say the same, that.
+      const alike = read(mine) === read(now);
+      const words = alike || read(mine) === read(from) ? now : read(now) === read(from) ? mine : undefined;
+      const stands = (text: string) => dressed(text, from, mine) && dressed(text, from, now) && placed(text, mine, now);
+      const fits = (text: string) => (words === undefined ? allThere(text, from, mine, now) : read(text) === read(words));
       const laid = rebase(from, mine, now);
-      const [was, my, their] = [from, mine, now].map(unmarked) as [string, string, string];
-      // Where one of them only marked the words (bold, a link), the page still reads the other's.
-      const words = my === was ? now : their === was ? mine : undefined;
-      if (!laid.lost && (laid.lines ? pairUp(laid.text, mine, now) : words === undefined || read(laid.text) === read(words))) return laid.text;
-      return my === their ? mine : my === was ? remarked(mine, their) : their === was ? remarked(now, my) : undefined;
+      if (!laid.lost && (!laid.lines || pairUp(laid.text, mine, now)) && ((laid.lines && !alike) || fits(laid.text)) && stands(laid.text)) return laid.text;
+      const marked = words === undefined ? undefined : dress(words, from, mine, now);
+      return marked !== undefined && fits(marked) && stands(marked) ? marked : undefined;
     }
     default:
       return kind satisfies never;
@@ -789,7 +875,8 @@ export const BLOCKS: Blocks<Block> = {
  * this too, so both sides come to the same page.
  */
 export function apply(page: Page, edit: Edit): Set<string> {
-  if (edit.title !== undefined && edit.title !== page.title) page.title = edit.title;
+  const title = edit.title === undefined ? page.title : titleAfter(page, edit);
+  if (title !== page.title) page.title = title;
   if (edit.icon !== undefined && edit.icon !== page.icon) page.icon = edit.icon;
   if (edit.cover !== undefined && edit.cover !== page.cover) page.cover = edit.cover;
   if (edit.coverMotion !== undefined && edit.coverMotion !== page.coverMotion) page.coverMotion = edit.coverMotion;

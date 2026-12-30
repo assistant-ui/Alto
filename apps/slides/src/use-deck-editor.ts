@@ -1,6 +1,6 @@
 // Live deck editing state: rebase over remote edits, SentSaves tracking, caret preservation, and conflict/agent restore.
 import { errorText } from "alto-ui/error-text";
-import { changedLines, heardWaiting, lay, typedWaiting, type Waiting } from "alto-ui/lay";
+import { heardWaiting, lay, typedWaiting, type Waiting } from "alto-ui/lay";
 import { onPageAway } from "alto-ui/on-page-away";
 import { kept } from "alto-ui/rebase";
 import { SentSaves } from "alto-ui/saves";
@@ -9,7 +9,7 @@ import { flushSync } from "react-dom";
 import { StatewireSendError } from "statewire";
 import type { Commands, State } from "../backend/src/host";
 import { lf, slideAt, split } from "../shared/deck";
-import { conflicts, lineRanges, rebase, restore, shiftRanges, type Range } from "./merge";
+import { conflicts, inMoved, lineRanges, rebase, restore, shiftRanges, type Range } from "./merge";
 
 const SAVE_MS = 400;
 
@@ -221,23 +221,10 @@ export function useDeckEditor({
     const b = behind.current;
     if (!b) edit(value);
     // The input event that ends a composition may say nothing new.
-    else if (value !== b.box) edit((behind.current = step(b, value)).text);
+    else if (value !== b.box) edit((behind.current = typedWaiting(b, value)).text);
     clearTimeout(timer.current);
     timer.current = setTimeout(save, SAVE_MS);
     track();
-  }
-
-  /** Once a line goes below someone else's, keep composing in it. A letter of the syllable may be in their line too. */
-  function step(b: Waiting, value: string): Waiting {
-    const [head, end] = changedLines(b.box, value);
-    const tail = value.length - end;
-    // Before settle runs, the next input may already be on another line.
-    if (head < b.head || tail < b.tail) b = { ...b, over: b.box, theirs: b.text, head: 0, tail: 0 };
-    const next = typedWaiting(b, value);
-    const line = value.slice(head, end);
-    if (next.text !== `${b.theirs.trimEnd()}\n\n${line}`) return next;
-    const at = next.text.length - line.length;
-    return { ...next, over: line, theirs: next.text, head, tail, move: (i) => (i >= head && i <= end ? at + i - head : next.move(i)) };
   }
 
   /** The change that waited for a composition to end, in a fresh text box. */
@@ -388,9 +375,10 @@ export function useDeckEditor({
       (r) => {
         if (r.rev !== byAgent?.rev) return;
         // Typing not saved yet stays, over the restored deck; in the lines that are restored, below it.
-        const merged = mine.current === undefined ? undefined : lay(base.current.text, mine.current, lf(r.text));
+        const [was, now] = [base.current.text, lf(r.text)];
+        const merged = mine.current === undefined ? undefined : (inMoved(was, mine.current, now) ?? lay(was, mine.current, now));
         if (merged) moveCaret.current = merged.move;
-        flushSync(() => edit(merged?.text ?? lf(r.text)));
+        flushSync(() => edit(merged?.text ?? now));
         save();
       },
       (e: unknown) => setProblem(errorText(e)),

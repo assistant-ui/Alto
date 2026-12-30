@@ -8,7 +8,7 @@
   z-index: 20;
   transition: right 300ms var(--ease);
 }
-/* It has answered meanwhile: a dot. It is working: a spinner in the dot's place. */
+/* It has answered meanwhile: a dot, on the bubble and on the folded line. It is working: a spinner in the dot's place. */
 .chat-news {
   position: absolute;
   top: 0;
@@ -27,6 +27,11 @@
   width: 13px;
   height: 13px;
   background: var(--surface);
+}
+/* On the round end of the line. */
+.chat > .chat-news {
+  top: 2px;
+  right: 2px;
 }
 /* The kit's ring, small. */
 .chat-spin {

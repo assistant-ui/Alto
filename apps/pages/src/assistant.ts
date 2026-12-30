@@ -3,7 +3,7 @@
 // each change is drawn at once, marked as the assistant's until they accept it (flagged.tsx), and is theirs to undo.
 import type { LanguageModelTool, LiveWorkerProfile } from "@alto-os/sdk";
 import { Assistant, tagged, tooling, WHOLE, type Change, type Job, type May, type Part, type Turn } from "alto-ui/assistant";
-import { strayField } from "alto-ui/agent-blocks";
+import { missingIn, strayField } from "alto-ui/agent-blocks";
 import { notDone } from "alto-ui/as-seen";
 import { apply, fileRevs, metadataOf, readEdit, revOf, revsOf, same, SOLIDS, unreadIn, type Block, type Comment, type Edit, type Page, type PageLook } from "../shared/doc";
 import { EDIT, GUIDE, READ } from "../shared/tools";
@@ -112,7 +112,7 @@ function saidOf(edit: Edit, before: Page, made = true): string {
 
 /** An edit it sent, over the page as it is now: it reads what is there first, so nothing of it is laid together with an older one. */
 function ownEdit(input: unknown, page: Page): Edit {
-  const { from, filesFrom, ...sent } = (typeof input === "object" && input ? input : {}) as Record<string, unknown>;
+  const { from, filesFrom, titleFrom, ...sent } = (typeof input === "object" && input ? input : {}) as Record<string, unknown>;
   const edit = readEdit(sent, page);
   const stray = strayField(sent, edit, EDIT.parameters.properties);
   if (stray) throw new Error(stray);
@@ -176,6 +176,7 @@ const ASKED: { [K in keyof Required<Edit>]: (to: Required<Edit>[K], before: Page
   // Not in an edit of its own (ownEdit).
   from: () => ({ lines: [], loses: false }),
   filesFrom: () => ({ lines: [], loses: false }),
+  titleFrom: () => ({ lines: [], loses: false }),
 };
 const both = ([before, after]: [Page, Page], said: (page: Page) => string): [string, string] => [said(before), said(after)];
 
@@ -259,7 +260,7 @@ function toolsOf(desk: () => Desk, did: (part: Part) => void, may: (change: Chan
         if (unread.length) throw new Error(notDone(...unread));
         editor.edit(edit, before, seen);
         const after = Object.fromEntries(editor.held.map((b) => [b.id, b]));
-        return { said: saidOf(edit, before), answer: { blocks: editor.held.length, ...revsOf({ blocks: after, files: { ...before.files, ...edit.files } as Record<string, string> }, { put: edit.put, files: Object.fromEntries(Object.entries(edit.files ?? {}).filter(([, text]) => text !== null)) }) } };
+        return { said: saidOf(edit, before), answer: { blocks: editor.held.length, ...missingIn(before.blocks, edit), ...revsOf({ blocks: after, files: { ...before.files, ...edit.files } as Record<string, string> }, { put: edit.put, files: Object.fromEntries(Object.entries(edit.files ?? {}).filter(([, text]) => text !== null)) }) } };
       } catch (e) {
         did({ did: "Couldn't change the page", failed: true });
         throw e;

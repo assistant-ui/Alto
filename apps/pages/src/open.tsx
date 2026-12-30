@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { useFirstContent } from "../../shared/first-content";
 import type { State } from "../backend/src/host";
-import { dropCopy, keepsCopy, onLeft, readCopy, type Copy } from "./kept-copy";
+import { dropCopy, keepsCopy, onBack, onLeft, readCopy, type Copy } from "./kept-copy";
 import type { Template } from "./templates";
 import { shapeOf, Wait, type Shape } from "./wait";
 
@@ -22,22 +22,33 @@ function App() {
   const [shape, setShape] = useState<Shape>();
   /** Each time the file is asked for: as the page starts, and again while a kept copy shows in its place. */
   const [turn, setTurn] = useState(0);
+  const again = useCallback(() => setTurn((n) => n + 1), []);
   useEffect(() => {
     let current = true;
-    const off = onLeft(() => {
+    const offLeft = onLeft(() => {
       current = false;
-      setShown((now) => now?.worker || now?.template ? now : { problem: now?.problem ?? "Sign in again to open this page." });
+      setShown((now) => ({ problem: now?.problem ?? "Sign in again to open this page." }));
     });
+    const offBack = onBack(() => {
+      if (!current) again();
+    });
+    const off = () => {
+      offLeft();
+      offBack();
+    };
     void start((file) => current && setShape(shapeOf(file))).then(
-      (next) => current && setShown(next),
+      (next) => {
+        if (!current) return;
+        if (next.worker || next.template) off();
+        setShown(next);
+      },
       (error) => current && setShown({ problem: errorText(error) }),
     );
     return () => {
       current = false;
       off();
     };
-  }, [turn]);
-  const again = useCallback(() => setTurn((n) => n + 1), []);
+  }, [turn, again]);
   const view = shown?.view;
   const away = !!shown?.copy;
   useFirstContent(away ? "offline" : shown?.problem ? "failed" : shown?.template && settled ? "read-only" : undefined);

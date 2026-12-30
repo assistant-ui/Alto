@@ -64,6 +64,8 @@ const MAKE = kind(solid(Wrench01Icon, { full: [0] }), "#8a5a2b", "bare");
 const TEST = kind(solid(TestTube01Icon, { soft: [2] }), "#15a34a", "bare");
 const LOCK = kind(LOCKED, "#64748b", "shield");
 const SETTINGS = kind(solid(Settings01Icon, { soft: [0], full: [1] }), "#64748b", "bare");
+const MARKDOWN = mark(MarkdownMark, "#2563a8");
+const TEXT = mark(TextMark, "#475569");
 const OTHER = kind(undefined, "#7b8794", "page");
 /** Files known by their names, before their extensions. The first that fits counts. */
 const NAMED: [RegExp, Kind][] = [
@@ -126,9 +128,12 @@ const NAMED: [RegExp, Kind][] = [
   [/^robots\.txt$/, kind(solid(Robot01Icon, { soft: [4, 1], full: [2, 3] }), "#64748b", "bare")],
   // React itself, as every app here carries it.
   [/^alto-react-/, REACT],
+];
+/** Documents known by their names, whatever follows, as in LICENSE-MIT, NOTICES or README.de.md: but not where the extension is another kind's, as history.ts's is. */
+const DOCUMENTS: [RegExp, Kind][] = [
   [/^(un)?licen[cs]e/i, kind(solid(Legal01Icon, { full: [0, 1, 3] }), "#a16207", "bare")],
   [/^security(\.|$)/i, kind(Tick02Icon, "#15803d", "shield")],
-  [/^(changelog|history)(\.|$)/i, kind(CLOCK, "#0f8f8a", "bare")],
+  [/^(changelog|history)(\W|_|$)/i, kind(CLOCK, "#0f8f8a", "bare")],
   [/^(readme|notice|contributing|authors)/i, kind(BOOK, "#2b7fd4", "bare")],
 ];
 /** Every other file, by its extensions. */
@@ -237,8 +242,8 @@ const KINDS: [string, Kind][] = [
   ["safetensors gguf onnx pt pth", mark(HuggingFaceLogo)],
   ["geojson gpx kml shp", kind(solid(MapsIcon, { soft: [0] }), "#2f9e44", "bare")],
   // Documents
-  ["md markdown mdx", mark(MarkdownMark, "#2563a8")],
-  ["txt text rst adoc org", mark(TextMark, "#475569")],
+  ["md markdown mdx", MARKDOWN],
+  ["txt text rst adoc org", TEXT],
   ["pdf", kind("PDF", "#dc2626", "page")],
   ["doc docx", kind("W", "#2b5fc0", "page")],
   ["odt rtf", mark(TextMark, "#2b5fc0")],
@@ -291,8 +296,10 @@ const KINDS: [string, Kind][] = [
 const BY_EXTENSION = new Map(KINDS.flatMap(([extensions, kind]) => extensions.split(" ").map((extension) => [extension, kind] as const)));
 function kindOf(path: string): Kind {
   const name = path.split("/").at(-1)!;
-  const named = NAMED.find(([names]) => names.test(name))?.[1];
-  return named ?? (name.includes(".") ? BY_EXTENSION.get(name.split(".").at(-1)!.toLowerCase()) : undefined) ?? OTHER;
+  const known = (names: [RegExp, Kind][]) => names.find(([one]) => one.test(name))?.[1];
+  const extension = name.includes(".") ? BY_EXTENSION.get(name.split(".").at(-1)!.toLowerCase()) : undefined;
+  const document = !extension || extension === MARKDOWN || extension === TEXT ? known(DOCUMENTS) : undefined;
+  return known(NAMED) ?? document ?? extension ?? OTHER;
 }
 
 /** How large a file's icon and a folder's are drawn, matching the file tree's styles. */

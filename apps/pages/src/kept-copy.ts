@@ -23,8 +23,8 @@ export const keepsCopy = (file: LiveFile | undefined): string | undefined => {
   return typeof key === "string" && key ? key : undefined;
 };
 
-/** Calls `fn` as the person signs out: what the page shows of a copy goes. */
-export const onLeft = kept.onLeft;
+/** Call `fn` as the person signs out, when what the page shows of a copy goes, and once somebody is signed in again. */
+export const { onLeft, onBack } = kept;
 /** The copy kept under `key`, if any. */
 export const readCopy = <T>(key: string): Promise<Copy<T> | undefined> => kept.get<T>(key);
 

@@ -13,7 +13,7 @@
 /** Roles the platform assigns. The app decides what each may do. */
 export const ROLES = ["owner", "editor", "viewer"] as const;
 export type Role = (typeof ROLES)[number];
-/** Roles an owner can grant (v1: no ownership transfer). */
+/** Roles an owner can grant. Whose the file is changes only by handing it over (workers/cloud/files/sharing/hand-over.ts). */
 export type GrantRole = Exclude<Role, "owner">;
 
 export const isRole = (r: unknown): r is Role => typeof r === "string" && (ROLES as readonly string[]).includes(r);

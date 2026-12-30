@@ -6,6 +6,7 @@
 // The number, the hash and the signed command are kept on this device in one step, under a lock all tabs share, before
 // anything is sent. A reload or another tab sends the same signed command again; no number is ever signed twice. What the
 // computer answered comes back through Alto, which could say so of a command it kept: the page words it that way.
+import { DRAFT, forgetDrafts } from "./agent-drafts";
 import { cleanText } from "../../../../../packages/protocol/src/shown-name";
 import { sign } from "@statewire/signature";
 import { randomId } from "../../../../cloud/b64";
@@ -104,7 +105,6 @@ const make = async (at: string, session: string, host: string, { event, ...own }
   return sent;
 };
 
-const DRAFT = "alto-agent-draft ";
 /** Where a person's unsent words to a session's agent, or to a new one on a host, are kept (use-kept.ts); none before it is known who they are. */
 export const draftKey = (user: string | undefined, session: string) => user && `${DRAFT}${user} ${session}`;
 
@@ -112,22 +112,21 @@ export const draftKey = (user: string | undefined, session: string) => user && `
  * Signed out, or somebody else signed in: they read nothing that was written to an agent here, sent or not. `but`: the
  * people whose words stay. The numbers stay, since no number is ever signed twice: one that was still under way is
  * passed over with the next command. `waits`: their sign-in ended and nobody signed out (account/sign-in/ended.ts): what
- * didn't go out yet stays as it is, for them alone: words not sent, and commands without an answer.
+ * didn't go out yet stays as it is, for them alone: words not sent, and commands without an answer. `before`: somebody signed
+ * out then: only commands from before go, whoever's, and the words not sent went as they pressed (agent-drafts.ts).
  */
-export const forgetWords = async (but: readonly string[] = [], waits = false): Promise<void> => {
+export const forgetWords = async (but: readonly string[] = [], waits = false, before?: number): Promise<void> => {
+  if (!waits && before === undefined) forgetDrafts(but);
   const isTheirs = (key: string) => but.some((user) => key.startsWith(`${user} `));
-  try {
-    for (const key of waits ? [] : Object.keys(localStorage)) if (key.startsWith(DRAFT) && !isTheirs(key.slice(DRAFT.length))) localStorage.removeItem(key);
-  } catch {
-    // Nothing was kept.
-  }
+  const isNewer = ({ at }: Sent) => before !== undefined && at > before && at <= Date.now();
   const keys = await run("readonly", (s) => s.getAllKeys());
   for (const at of (keys as string[]).filter((key) => !isTheirs(key)))
     await navigator.locks.request(`alto-agent-commands ${at}`, async () => {
       const chain = await read(at);
-      const under = chain.sent.filter((s) => !isOver(s) || isGap(s));
+      const under = chain.sent.filter((s) => isNewer(s) || !isOver(s) || isGap(s));
       const answer = { state: "refused" as const, why: { code: ALTO_REFUSED, text: "" } };
-      await write(at, { ...chain, sent: waits ? under : under.map(({ command, n, at, own }) => ({ command, n, at, own: { event: "go on", missing: own.event === "go on" ? own.missing : [] }, data: null, signature: null, answer, hidden: true })) });
+      const emptied = ({ command, n, at, own }: Sent): Sent => ({ command, n, at, own: { event: "go on", missing: own.event === "go on" ? own.missing : [] }, data: null, signature: null, answer, hidden: true });
+      await write(at, { ...chain, sent: waits ? under : under.map((s) => (isNewer(s) ? s : emptied(s))) });
     });
 };
 

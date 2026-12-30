@@ -38,7 +38,7 @@ import { parseLiveWorkerId } from "../../../../packages/protocol/src/live-worker
 import { deleteSession, removeHost } from "../../agents/sessions/agentbase";
 import { SESSION_APP } from "../../agents/sessions/protocol";
 import { personStore } from "../../town";
-import type { No } from "../../files/sharing/hand-over";
+import { handOverOn, type No } from "../../files/sharing/hand-over";
 import type { StoreAbout } from "../../apps/store/app-store";
 import type { About } from "./handles";
 import { readShut } from "../recovery/restore";
@@ -192,7 +192,7 @@ export class Operator extends WorkerEntrypoint<Env> {
         if (!PARTS.includes(at.part)) return fail("bad-request", "No such part.", 400);
         if (b!.abuse === true) await this.#dir.closingAbuse(user);
         const abuse = ((await this.#dir.closingOf(user)) as Closing | null)?.abuse !== false;
-        const r = await this.#run(user, ids, at, unlist, by, skip, this.env.ALTO_HAND_OVER === "1" && !abuse);
+        const r = await this.#run(user, ids, at, unlist, by, skip, handOverOn(this.env) && !abuse);
         log("closing-run", { part: at.part, did: r.did.length, ...(r.failed.length ? { failed: r.failed.length } : {}) });
         return json(r);
       }
@@ -330,7 +330,7 @@ export class Operator extends WorkerEntrypoint<Env> {
       if ("ask" in look && look.ask) f.handOver = look.ask.due === undefined ? "waits" : "accepted";
       else if ("error" in look) f.handOver = "unknown";
       const to = "ask" in look && look.ask?.due !== undefined ? look.ask.to : "whenGone" in look && look.whenGone && "to" in look.whenGone ? look.whenGone.to : undefined;
-      if (to && this.env.ALTO_HAND_OVER === "1") f.passes = ((await this.#dir.handleOf(to)) as string | null) ?? to;
+      if (to && handOverOn(this.env)) f.passes = ((await this.#dir.handleOf(to)) as string | null) ?? to;
       if (f.passes && !("ask" in look && look.ask?.due !== undefined) && "whenGone" in look && look.whenGone && "byLink" in look.whenGone) f.byLink = true;
     });
     const published: Plan["published"] = [];

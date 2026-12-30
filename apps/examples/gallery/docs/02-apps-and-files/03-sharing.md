@@ -67,9 +67,26 @@ If you [opened the file to the web](#if-a-file-is-open-to-the-web), close that a
 
 On a file someone else owns, choose **Leave** to give up your access. Your saved edits stay in the file. To come back, you’ll need access again from the owner or a working link.
 
-**Can I transfer ownership?** Alto Cloud keeps you as the owner of the original and any [duplicate](04-copies-and-trash.md#make-a-working-copy) you make. An editor can’t take over the file. In Community, the next organizer can [bring the conversation into a new file](../02-projects/05-community.md#hand-the-conversation-to-a-new-owner).
+## Hand a file over
 
-If the group needs a board after you [close your account](../04-help/02-your-data.md#close-your-account), ask a teammate to start a new board in their account. For a route, they can [add the original map and mark the stops](../02-projects/01-canvas-board.md#add-a-map) with the old board open beside it. Have them invite the group and check the new board together. The original link still opens the old board.
+Leaving a team, or closing your account? Hand the file to someone who is already on it. Everyone else keeps their role, and invite links go on working.
+
+1. In **Share**, open the role beside that person and choose **Hand over file…**.
+2. Read what goes along, then choose **Hand over**. They get everything in the file, also what only you could see.
+3. They see it on **Home** and choose **Look…**, then **Take over**.
+
+The file is theirs **a day after they accept**. Until then it stays yours, and either of you can stop it: you with **Take back** in **Share**, they with **Look…** on **Home**. From then on it counts toward their storage and they decide who is on it. You stay as an editor. Only they can hand it back.
+
+**What changes?**
+
+- **Its address** starts with the new owner’s handle. People on the file still get there by the old one until your account is deleted. If you’re closing it, send them the new address before that.
+- **Agents connected to the file** are taken off and have to be connected again. One that has it open in an agent session goes on, with the role its person has. Git needs the new address.
+- **Connections you added** come off, and invites nobody answered end.
+- **Access from the open web** ends, webhook addresses too, unless the new owner keeps the file open to the web.
+
+**What if I close my account without handing it over?** A file with an editor on it goes to an editor who can take it: people you added come first, then people who joined by a link, whoever has been on it longest. It is closed to the web, its share links are replaced, and they can pass it on to the next editor. Under **Close account** you see who that is for each file, and can choose **Delete instead**. An editor who declined the file is left out, unless they choose **I’d take it after all** in **Share** within a week; you can still hand it to them. If no editor can take it, the file is deleted with your account, and so are files in Trash and files that can’t be handed over.
+
+**Can’t hand it over?** Files that may hold your sign-in or keys stay yours, such as those of Mail, Calendar and AI Gateway. If the other person declined, you can ask them again after a week, or once they choose **I’d take it after all** in **Share**.
 
 ## If a file is open to the web
 

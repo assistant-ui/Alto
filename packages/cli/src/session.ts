@@ -204,8 +204,9 @@ function inCode(text: string[], first: number, refuse: (why: string) => Usage): 
     if (i <= end) return true;
     const [, item, fence] = FENCE.exec(l) ?? [];
     if (!fence) return false;
-    // Closed by as many of the same or more, alone on their line, up to three spaces past the list item's marker.
-    const close = new RegExp(`^ {0,${item!.length + 3}}${fence}${fence[0]}*\\s*$`);
+    // In a list item the three spaces count from where its words start.
+    const indent = item ? l.indexOf(fence) : 0;
+    const close = new RegExp(`^ {0,${indent + 3}}${fence}${fence[0]}*\\s*$`);
     end = lines.findIndex((c, j) => j > i && close.test(c));
     if (end < 0) throw refuse(`the fence on ${line(i)} is never closed, or a block above it isn't`);
     const opening = lines.findIndex((c, j) => {
@@ -213,7 +214,7 @@ function inCode(text: string[], first: number, refuse: (why: string) => Usage): 
       return !!o && o[2]!.startsWith(fence) && !!(o[1] || c.slice(o[0].length).trim());
     });
     if (opening >= 0) throw refuse(`the block that opens on ${line(i)} holds another block's opening fence on ${line(opening)}, so its end, or that of a block above it, seems to be missing (if it is meant to hold that fence, give it longer ones)`);
-    const outside = item ? lines.findIndex((c, j) => j > i && j < end && !!c.trim() && c.search(/\S/) < item.length) : -1;
+    const outside = item ? lines.findIndex((c, j) => j > i && j < end && !!c.trim() && c.search(/\S/) < indent) : -1;
     if (outside >= 0) throw refuse(`the block that opens in the list item on ${line(i)} goes on past the item, to ${line(outside)}, so its end seems to be missing (if that line is the block's, indent it as the item's words)`);
     return true;
   });

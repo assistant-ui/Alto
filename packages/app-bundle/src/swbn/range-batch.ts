@@ -8,31 +8,25 @@ import { BundleRangeError, KeptSource, type RangeSource } from "./range-source.t
  * in the order asked, back to back; the offsets are the files' in the bundle's signed list. Trusted no more than a
  * range read: each file is checked against the list before it is used.
  */
-export type BatchRead = (entries: FileEntry[]) => Promise<Uint8Array[]>;
+export type BatchRead = (entries: FileEntry[], received?: (index: number, bytes: Uint8Array) => void) => Promise<Uint8Array[]>;
 
 /** Most files in one batch request, and most bytes. */
-export const BATCH_FILES = 256;
-export const BATCH_BYTES = 16 * 1024 * 1024;
+const BATCH_FILES = 256;
+const BATCH_BYTES = 16 * 1024 * 1024;
 /** Files closer than this in the bundle are read in one range, gap and all. */
 const PREFETCH_GAP = 64 * 1024;
 /** The host assembles a whole answer before sending it. Keep shared requests small. */
 const SHARED_BYTES = 1024 * 1024;
 const STALL_MS = 60_000;
 
-const fits = (count: number, bytes: number) => count <= BATCH_FILES && bytes <= (count === 1 ? BATCH_BYTES : SHARED_BYTES);
-
-function batchLength(entry: FileEntry) {
-  if (entry.length > BATCH_BYTES) throw new BundleRangeError(`${entry.path} is too big for one request.`, "fetch");
-  return entry.length;
-}
-
-type Reading = (entries: FileEntry[], received?: (index: number, bytes: Uint8Array) => void) => Promise<Uint8Array[]>;
+const fits = (count: number, bytes: number) => count <= BATCH_FILES && bytes <= SHARED_BYTES;
 
 /** Collect concurrent misses for one bundle. Each file goes to its own check as soon as it is whole. */
-export function batchMisses(read: Reading, pendingCacheReads?: () => boolean) {
+export function batchMisses(read: BatchRead, pendingCacheReads?: () => boolean) {
   let group: { entries: FileEntry[]; bytes: number; ready: ((bytes: Uint8Array) => void)[]; result: Promise<Uint8Array[]> } | undefined;
   return async (entry: FileEntry) => {
-    if (batchLength(entry) >= SHARED_BYTES) return (await read([entry]))[0]!;
+    if (entry.length > BATCH_BYTES) throw new BundleRangeError(`${entry.path} is too big for one request.`, "fetch");
+    if (entry.length >= SHARED_BYTES) return (await read([entry]))[0]!;
     if (!group || !fits(group.entries.length + 1, group.bytes + entry.length)) {
       const entries: FileEntry[] = [];
       const ready: ((bytes: Uint8Array) => void)[] = [];
@@ -58,11 +52,8 @@ export function batchMisses(read: Reading, pendingCacheReads?: () => boolean) {
 
 /** A BatchRead from the batch URL of a bundle (`url`, then ?at=). */
 export function batchRead(url: string, fetcher: typeof fetch = (input, init) => fetch(input, init)): BatchRead {
-  const read: Reading = async (entries, received) => {
-    if (!entries.length) return [];
-    const size = entries.reduce((total, e) => total + batchLength(e), 0);
-    if (!fits(entries.length, size)) return Promise.all(entries.map(batchMisses(read)));
-
+  return async (entries, received) => {
+    const size = entries.reduce((total, e) => total + e.length, 0);
     const controller = new AbortController();
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     const stall = () => {
@@ -108,7 +99,6 @@ export function batchRead(url: string, fetcher: typeof fetch = (input, init) => 
       clearTimeout(timer);
     }
   };
-  return read;
 }
 
 /**

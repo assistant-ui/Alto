@@ -94,7 +94,7 @@ export const COMPONENTS: Pieces = [
   ["emoji-picker", "Emoji picker", "An emoji for a page, a list or a folder, from a button that shows the one it has."],
   ["folder-look", "Folder look", "A folder's color and icon, chosen under a picture of it. Arrow keys move through each row."],
   ["data-table", "Table", "Things of one kind to read across, with no lines. Press a heading to sort by it, and again to turn it around. On a phone the names stay as the rest goes sideways.", "bar"],
-  ["app-table", "Apps table", "Every app in the App Store by its mark: what it is for, its kind, who made it and what it needs. Press a heading to sort by it.", "bar"],
+  ["app-table", "Apps table", "Apps by their marks: what each is for, its kind, who made it and what it needs. Press a heading to sort by it.", "bar"],
   ["edit-table", "Table to type in", "A small table people write by hand. Press a cell for its row's and column's menus, and Tab past the last cell for a new row."],
   ["outline", "Outline", "A long page's headings, a dash each at its edge. Point at them for their names.", "layout"],
   ["thread-summary", "Thread summary", "What a conversation came to: what it made, what it read, what it used. On the page, or from a button."],

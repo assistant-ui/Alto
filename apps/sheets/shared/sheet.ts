@@ -1509,17 +1509,8 @@ class Sum {
 
   /** Discount the subtotal and its rounding errors by one period, without raising the rate to a large power. */
   discount(by: number) {
-    if (by === 1) return;
-    const next = this.#sum * by;
-    if (Math.abs(this.#sum) < 2 ** -1022 || Math.abs(next) < 2 ** -1022) {
-      // Apply the discount in the original units when scaling would round away a tiny payment.
-      const amount = (this.#sum * SUM_SCALE + this.#correction) * by;
-      this.#sum = this.#correction = 0;
-      this.add(amount);
-    } else {
-      this.#sum = next;
-      this.#correction *= by;
-    }
+    this.#sum *= by;
+    this.#correction *= by;
     this.#rest *= by;
   }
 

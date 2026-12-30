@@ -19,6 +19,7 @@ export default function ServiceToFile() {
   const [far, setFar] = useState(0);
   const [theirs, setTheirs] = useState(false);
   const run = useRef(0);
+  const dragging = useRef(false);
   const now = useRef(far);
   now.current = far;
 
@@ -47,6 +48,7 @@ export default function ServiceToFile() {
     return () => clearTimeout(wait);
   }, [seen, theirs]);
 
+  const value = far * 100;
   const file = far > 0.5;
   const take = (to: 0 | 1) => (setTheirs(true), go(to));
   return (
@@ -62,18 +64,26 @@ export default function ServiceToFile() {
           <span aria-hidden={file}>The app is on their server, behind their sign-in, for as long as you pay.</span>
           <span aria-hidden={!file}>The app is a file, and it’s yours. Keep it, send it, change it.</span>
         </p>
-        <div className="service-to-file-slide">
+        <div className="service-to-file-slide" onPointerDownCapture={(e) => {
+          if (e.isPrimary && !e.button && (e.target as Element).closest(".scrubber")) dragging.current = true;
+        }}>
           <button type="button" aria-pressed={!file} onClick={() => take(0)}>SaaS</button>
           <Scrubber
             bare
             label="From SaaS to SaaF"
-            value={Math.round(far * 100)}
+            value={value}
+            format={(v) => v.toFixed(0)}
             onChange={(to) => {
               cancelAnimationFrame(run.current);
               setTheirs(true);
-              setFar(to / 100);
+              // A key or a screen reader steps toward one end, even halfway through a slide.
+              setFar(dragging.current ? to / 100 : to > value ? 1 : 0);
             }}
-            onEnd={(to) => go(to > 50 ? 1 : 0)}
+            onEnd={(to) => {
+              if (!dragging.current) return;
+              dragging.current = false;
+              go(to > 50 ? 1 : 0);
+            }}
           />
           <button type="button" aria-pressed={file} onClick={() => take(1)}>SaaF</button>
         </div>

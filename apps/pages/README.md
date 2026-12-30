@@ -234,6 +234,12 @@ holds no words and no block puts nothing in, and what is selected stays.
 | Code, math | as plain text | as plain text | as their text | as their text |
 | A cell of a table or grid | the cell's own field takes it as text | the same | the same | the same |
 
+A table pasted from a spreadsheet or web page as HTML is one table block. Empty cells stay empty, and a merged
+cell's words go in its top left cell. A caption is a line above the table. Line breaks and paragraphs in a cell
+start new lines. Pages reads a one-column table or one with a heading, list, picture or another table in a cell as
+page layout. If a table exceeds 200 rows or 20 columns, the whole paste is refused. A cell holds plain words: bold
+and links in it are lost.
+
 After a block that holds no caret (a table, a rule, a picture), the caret is at the start of the words that follow,
 or on a new empty line where none do. One line of plain text is typed in as it is, and an address alone is a link.
 Plain text dropped from another window is typed in line by line, not read as Markdown. A quote or a callout pasted with a
