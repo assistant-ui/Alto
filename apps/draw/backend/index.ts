@@ -124,6 +124,9 @@ const BoardHost = resource((store: Strokes) => {
     return () => clearTimeout(timer);
   }, [state]);
   const commands = useStatewireCommands({
+    me() {
+      return this.caller.auth!;
+    },
     draw(sent: Stroke) {
       const me = writer(this);
       const stroke = strokeOf(sent);
