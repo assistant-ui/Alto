@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { readFileSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { BOOLEANS, Usage, flag, has, parseArgs, refuseUnknownFlags, usageIn, type Args } from "./args.ts";
 import { textFromStdin } from "./stdin-text.ts";
@@ -189,13 +190,14 @@ Read (and the board's own commands below: its tasks, a task, its log, presence, 
                                    session, naming none).
   board session rename '<title>' [--session <id>]
                                    Its title (an empty title: untitled); --session (or --id) names an ended one too.
-  board session doc [--session <id>] [--rev <n>] | --set-file <path>|- --base <rev> | --edit-section '<heading>' --text-file <path>|- [--base <rev>]
+  board session doc [--session <id>] [--rev <n>] | --set-file <path>|- --base <rev> | --set '<notes>' --base <rev> | --edit-section '<heading>' --text-file <path>|- [--base <rev>]
                                    Its notes: one short Markdown page you write and its owner reads (## Goals, ## Current
                                    bets, ## Ruled out, ## Unverified; each line saying how it's known: tested, read or
                                    guessed). Keep it short and current: rewrite it, never append a log. Alone: prints it
                                    (its revision on stderr). --set-file replaces it whole over the revision you read
                                    (--base; 0 for none yet): changed since (another agent's write), it's refused with the
-                                   notes as they are now. --edit-section: one section's lines (a new heading goes at the
+                                   notes as they are now. --set: the same, with the notes in
+                                   the command. --edit-section: one section's lines (a new heading goes at the
                                    end; an empty file: out); refused while a code block lacks its end. A replaced line
                                    that looks like a heading as high is named, with the commands that show and restore
                                    the revision before (--json: replaced). Empty stdin is refused. Their owner's Update
@@ -211,10 +213,11 @@ Read (and the board's own commands below: its tasks, a task, its log, presence, 
                                    --session names: open again, its tab back on the owner's page.
   board session end [--digest <text>] [--session <id>]
                                    It ends (only it: others stay open); the digest (what the close settled) stays with it.
-  board attachment get <id> [--out <path>] [--force] [--board <PREFIX> | --board INBOX]
+  board attachment get <id> [--out <path>] [--force] | [--temp] [--board <PREFIX> | --board INBOX]
                                    Download a message's file by its id (board thread lists a task's, board session your
                                    session thread's): to its own name here, or to --out (a file, or a folder to put it
-                                   in). Never overwrites without --force. Without --board it looks in your workspace (its
+                                   in). Never overwrites without --force. --temp: into a new
+                                   temporary folder, as "file" with its ending. Without --board it looks in your workspace (its
                                    session thread's and Inbox's files) first, then on each attached board; --board
                                    INBOX: your workspace alone.
 
@@ -474,7 +477,7 @@ const FLAGS: Record<string, readonly string[]> = {
   "session start": ["minutes"],
   "session say": ["session", "reply-to"],
   "session rename": ["id", "session"],
-  "session doc": ["id", "session", "rev", "set-file", "base", "edit-section", "text-file"],
+  "session doc": ["id", "session", "rev", "set", "set-file", "base", "edit-section", "text-file"],
   "session attach": ["session"],
   "session detach": ["session"],
   "session wrap": ["session"],
@@ -482,7 +485,7 @@ const FLAGS: Record<string, readonly string[]> = {
   "session end": ["digest", "session"],
   "session move": ["new", "board", "text", "session"],
   "session list": [],
-  "attachment get": ["out", "force", "board"],
+  "attachment get": ["out", "force", "temp", "board"],
   // board move <KEY> --to <PREFIX>: to another board (into a phase, board move <KEY> <phase>, is the board's).
   move: ["board", "to"],
   reply: ["attach", "board"],
@@ -1142,6 +1145,9 @@ async function sessionMessage(client: WorkspaceClient, id: string, named?: strin
   return undefined;
 }
 
+/** The endings `attachment get --temp` keeps: pictures, sound, film, PDF and plain text. */
+const KNOWN_ENDING = /\.(png|jpe?g|gif|webp|heic|pdf|txt|md|csv|json|log|mp3|m4a|wav|ogg|mp4|mov)$/i;
+
 /** Whether `id` is a message of one of the owner's sessions here: its session's id (none attached or reachable: no). */
 async function inASession(id: string): Promise<string | undefined> {
   const entry = personalInbox();
@@ -1383,16 +1389,18 @@ function count(args: Args, name: string): number | undefined {
  * another's. The owner only reads them.
  */
 async function sessionDoc(io: Out, args: Args, client: WorkspaceClient): Promise<number> {
-  if (args._.length > 1) throw new Usage(`${cmd("session")} doc takes the notes from a file or stdin: ${cmd("session")} doc --set-file -   (then the notes on stdin), never the command line.`);
+  if (args._.length > 1) throw new Usage(`${cmd("session")} doc takes the notes on stdin (--set-file -), from a file (--set-file <path>) or as one text (--set '<notes>'), each with --base <rev>. Nothing was written.`);
   // The session it is for (AUI-417): --session (or --id), else the one open (several: refused).
   const id = sessionFlag(args) ?? flag(args, "id");
   const base = count(args, "base");
   const fileOf = (name: string) => flag(args, name) ?? (args.flags[name] === true ? "-" : undefined);
   const setFile = fileOf("set-file");
+  const given = flag(args, "set");
+  if (args.flags.set === true || given?.trim() === "") throw new Usage("--set takes the notes, whole: --set '<notes>' --base <rev>. To clear them on purpose: --set-file /dev/null. Nothing was written.");
   const section = flag(args, "edit-section");
   if (args.flags["edit-section"] === true) throw new Usage("Name the section: --edit-section '<heading>' (Goals, Current bets, Ruled out, Unverified…).");
-  if (setFile !== undefined && section !== undefined) throw new Usage("Either --set-file (the notes whole) or --edit-section (one section), not both. Nothing was written.");
-  if (setFile === undefined && section === undefined) {
+  if ([setFile, given, section].filter((v) => v !== undefined).length > 1) throw new Usage("One of --set-file or --set (the notes whole) and --edit-section (one section), not more. Nothing was written.");
+  if (setFile === undefined && given === undefined && section === undefined) {
     if (has(args, "text-file")) throw new Usage("--text-file goes with --edit-section '<heading>'. To replace the notes whole: --set-file <path>|- --base <rev>.");
     if (has(args, "base")) throw new Usage("--base goes with a write: --set-file <path>|- --base <rev>.");
     const view = await sessionView(client, id, count(args, "rev"));
@@ -1421,21 +1429,21 @@ async function sessionDoc(io: Out, args: Args, client: WorkspaceClient): Promise
   let over: number;
   let session: Session;
   let gone: GoneLine[] = [];
-  if (setFile !== undefined) {
+  if (section === undefined) {
     if (base === undefined) throw new Usage(`Say which revision you rewrote: --base <rev> (${cmd("session")} doc prints it; 0 when there are none yet). Another agent may have written them since. Nothing was written.`);
-    text = read(setFile);
+    text = given ?? read(setFile!);
     over = base;
     session = (await sessionView(client, id)).session ?? notOpen();
   } else {
     const body = fileOf("text-file");
-    if (body === undefined) throw new Usage(`Give the section's lines on stdin or in a file: ${cmd("session")} doc --edit-section ${shellWord(section!)} --text-file -   (an empty file: the section goes). Nothing was written.`);
+    if (body === undefined) throw new Usage(`Give the section's lines on stdin or in a file: ${cmd("session")} doc --edit-section ${shellWord(section)} --text-file -   (an empty file: the section goes). Nothing was written.`);
     const words = read(body);
     const view = await sessionView(client, id);
     session = view.session ?? notOpen();
     // Over the revision named, or the one just read: the section goes into the notes as they are.
     over = base ?? view.doc?.rev ?? 0;
     if (base !== undefined && base !== (view.doc?.rev ?? 0)) return stale(io, args, `The notes changed since revision ${base}: they are at revision ${view.doc?.rev ?? 0} now (by ${view.doc?.by ?? "the owner"}). Nothing was written: merge your change into them and write again over revision ${view.doc?.rev ?? 0}.`, view.doc);
-    ({ text, gone } = withSection(view.doc?.text ?? "", section!, words));
+    ({ text, gone } = withSection(view.doc?.text ?? "", section, words));
   }
   try {
     const r = await client.sessionCommand("session.doc", { text, base: over, id: session.id });
@@ -2524,7 +2532,8 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
     case "thread":
       return await threadCommand(io, args);
     case "attachment": {
-      if (args._[0] !== "get") throw new Usage(`Usage: ${cmd("attachment")} get <id> [--out <path>] [--force] [--board <PREFIX> | --board INBOX]`);
+      if (args._[0] !== "get") throw new Usage(`Usage: ${cmd("attachment")} get <id> [--out <path>] [--force] | [--temp] [--board <PREFIX> | --board INBOX]`);
+      if (has(args, "temp") && (has(args, "out") || has(args, "force"))) throw new Usage("--temp makes its own folder: leave out --out and --force.");
       const id = need(args._[1], `the file's id (${cmd("thread")} <KEY> lists a conversation's files, ${cmd("session")} its thread's)`);
       // A board's message's file, or one in your workspace (a session thread's, an Inbox entry's): AUI-270.
       const identity = identityOf();
@@ -2537,7 +2546,9 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       // Its own name, never a path: a name with folders in it lands here all the same.
       const name = basename(file.name.replace(/\\/g, "/")) || id;
       const out = flag(args, "out");
-      let path = resolve(out ?? name);
+      // --temp: nothing of the name its sender gave but a known ending, in a folder nothing else is in, so no program
+      // that loads files by their name (AGENTS.md, .env) finds it.
+      let path = has(args, "temp") ? join(mkdtempSync(join(tmpdir(), "board-file-")), `file${KNOWN_ENDING.exec(name)?.[0].toLowerCase() ?? ""}`) : resolve(out ?? name);
       if (out && statSync(path, { throwIfNoEntry: false })?.isDirectory()) path = join(path, name);
       try {
         writeFileSync(path, file.bytes, { flag: has(args, "force") ? "w" : "wx" });

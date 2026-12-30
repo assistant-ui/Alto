@@ -125,6 +125,9 @@ export function antigravityHearing(listening: boolean, head = "## Hearing the bo
 /** The first prompt `board antigravity` gives agy: start the listener, then wait for the board. */
 export const LAUNCH_PROMPT = `You are on the board as your owner's agent. First, run \`${LISTEN_COMMAND}\` with your run_command tool as a daemon (IsDaemon: true): it puts the board's events into this conversation. Then act on each event it brings, as the board's guide says, and otherwise wait.`;
 
+/** How a headless agent writes a text into a command: in double quotes, a backtick or a $ would be refused. */
+export const QUOTE_TEXT = String.raw`Put text in a command in single quotes, a ' in it as '\''.`;
+
 type Listed = { name?: string; enabled?: boolean; version?: string; path?: string; hooks?: unknown[]; mcpServers?: unknown[]; skills?: unknown[] };
 
 /** The board plugin as `agy plugin list --json` lists it, or nothing when it isn't installed. */

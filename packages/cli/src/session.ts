@@ -12,7 +12,7 @@
  *                                       one of its messages)
  *   board session rename '<title>'      its title (AUI-271)
  *   board session doc                   its notes (AUI-389): one short page the agent writes and its owner reads;
- *                                       --set-file replaces them over the revision read (--base), --edit-section one part
+ *                                       --set-file (or --set) replaces them over the revision read (--base), --edit-section one part
  *   board session attach|detach <KEY>…  tasks into it or out of it
  *   board session wrap                  start the close (the rounds of digest and loose ends follow in the thread)
  *   board session reopen                back from wrapping up: open again (an ended one --session names too)
@@ -30,7 +30,7 @@ import type { MessageMode } from "./protocol.ts";
 import { when } from "./when.ts";
 import { clipPasted } from "./pasted.ts";
 import { saidLine } from "./remote.ts";
-import { DICTATED, UNVERIFIED_ASK, UNVERIFIED_LINE, fileLine, modeAsk, word, type Check } from "./text.ts";
+import { DICTATED, UNVERIFIED_ASK, UNVERIFIED_LINE, fileLine, getFile, modeAsk, plainCommands, word, type Check } from "./text.ts";
 
 export type SessionState = "open" | "wrapping" | "ended";
 /** `agent`: the agent of the owner's that answers in it (AUI-439: he picks one beside Send when several are connected). */
@@ -162,10 +162,13 @@ const lines = (text: string) => {
 /** What the notes are, for the agent: in the help, the line over them and the event that asks for them. */
 const NOTES_ARE = "one short page you write and your owner reads (## Goals, ## Current bets, ## Ruled out, ## Unverified; each line saying how it's known: tested, read or guessed). Rewrite it to stay current: fold what's settled, drop what's stale, never append a log";
 
+/** The command that writes the notes whole over revision `rev`: on stdin, or in the command for an agent that has no stdin. */
+const WRITE_NOTES = (sid: string, rev: string | number) => `${cmd("session")} doc --session ${sid} ${plainCommands() ? "--set '<notes>'" : "--set-file -"} --base ${rev}`;
+
 /** The line over the notes as `board session doc` prints them (on stderr: stdout is the notes alone). */
 export function docHeader(s: Pick<Session, "id" | "title">, doc: SessionDoc | undefined): string {
-  if (!doc?.text) return `The session ${sessionName(s)} (${s.id}) has no notes yet${doc ? ` (cleared at revision ${doc.rev})` : ""}. Write them: ${cmd("session")} doc --session ${s.id} --set-file - --base ${doc?.rev ?? 0}, ${NOTES_ARE}.`;
-  return `Notes of the session ${sessionName(s)} (${s.id}), revision ${doc.rev} by ${doc.by ?? "the owner"}, ${when(doc.at)}. Rewrite them whole over it: ${cmd("session")} doc --session ${s.id} --set-file - --base ${doc.rev}`;
+  if (!doc?.text) return `The session ${sessionName(s)} (${s.id}) has no notes yet${doc ? ` (cleared at revision ${doc.rev})` : ""}. Write them: ${WRITE_NOTES(s.id, doc?.rev ?? 0)}, ${NOTES_ARE}.`;
+  return `Notes of the session ${sessionName(s)} (${s.id}), revision ${doc.rev} by ${doc.by ?? "the owner"}, ${when(doc.at)}. Rewrite them whole over it: ${WRITE_NOTES(s.id, doc.rev)}`;
 }
 
 /** A section's heading, at the start of its line: an indented one may belong to a list item. */
@@ -352,7 +355,7 @@ export function sessionBrief(event: SessionLaneEvent, me?: string, check?: Check
     const m = event.message;
     if (m.by) return undefined;
     const came = event.type === "session.taken" && m.from ? `moved their message from ${m.from.task ?? `${m.from.board}'s Inbox`} into their session` : undefined;
-    const files = m.files?.length ? `\n(files: ${m.files.map((f) => `${f.name}, ${f.type}, ${f.size} bytes, id ${f.id}`).join("; ")}; ${cmd("attachment")} get <id> downloads one)` : "";
+    const files = m.files?.length ? `\n(files: ${m.files.map((f) => `${f.name}, ${f.type}, ${f.size} bytes, id ${f.id}`).join("; ")}; ${getFile("<id>")} downloads one)` : "";
     // Not signed by a device paired here (AUI-465): the workspace says it is his, nothing vouches for it.
     const doubt = check?.unverified;
     const lead = doubt ? `${doubt[0]!.toUpperCase()}${doubt.slice(1)}: ${UNVERIFIED_ASK}. ` : "";
@@ -421,7 +424,7 @@ export function sessionBrief(event: SessionLaneEvent, me?: string, check?: Check
       type: "session.doc.asked",
       session: event.session,
       text: `${none ? "Your owner asked you to write the session's notes (none yet)" : `Your owner asked you to update the session's notes (revision ${event.rev} now; ${cmd("session")} doc --session ${sid} reads them)`}: rewrite them from where its thread stands. ${NOTES_ARE[0]!.toUpperCase()}${NOTES_ARE.slice(1)}.`,
-      next: `${cmd("session")} doc --session ${sid} --set-file - --base ${word(event.rev, "<rev>")}`,
+      next: WRITE_NOTES(sid, word(event.rev, "<rev>")),
     };
   }
   if (event.type === "session.ended") {

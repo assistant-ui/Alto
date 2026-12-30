@@ -13,6 +13,11 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
   `board …` and, for `events`, `inbox`, `dismiss` and `agent adopt`, `alto …`. Other commands need settings of your own
   (`--settings`). Antigravity refused every `alto` one, also the first it is told to run,
   `alto board antigravity listen`, which brings it the board's events.
+- That agent can also write a session's notes, end a session, open a message's file and finish a task with review steps.
+  Its events name a form of each command it can run.
+- `alto board session doc --set '<notes>' --base <rev>` takes the notes in the command, beside `--set-file`.
+- `alto board attachment get <id> --temp` downloads a file into a new temporary folder, as `file` with its ending (none
+  for a kind it doesn't know). It stays there until the system clears its temporary folder.
 - `alto board session doc --edit-section` changes only that section of the notes. Before, it took a `#` line in a code
   block for a heading, so an edit could cut the block apart or drop the sections after it, and two or more empty lines
   became one anywhere in the notes. What an edit dropped is still in the revision before it (`--rev`). When a code block

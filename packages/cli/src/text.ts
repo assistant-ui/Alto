@@ -550,7 +550,7 @@ function messageBrief(base: Omit<Brief, "text">, data: Record<string, any>, name
         : full.length > MESSAGE_TEXT
           ? `${cmd("thread")} ${word(key, "<KEY>")}`
           : files.length
-            ? `${cmd("attachment")} get ${word(files[0]!.id, "<file id>")}, then ${cmd("reply")} ${word(key, "<KEY>")} '<reply>'`
+            ? `${getFile(word(files[0]!.id, "<file id>"))}, then ${cmd("reply")} ${word(key, "<KEY>")} '<reply>'`
             : // Unverified words never record an answer of the owner's: anyone's, they answer nothing for them.
               answers && !doubt
               ? `${cmd("step")} answer ${word(key, "<KEY>")} ${n} '<their answer>', or ${cmd("reply")} ${word(key, "<KEY>")} '<reply>'`
@@ -626,6 +626,15 @@ function bosunNext(kind: string, data: Record<string, any>, key: string | undefi
  * one plain word, else the placeholder (AUI-465: a hacked board's id could carry a shell's `;`, quotes or a flag).
  */
 export const word = (v: unknown, otherwise: string): string => (typeof v === "string" && /^[A-Za-z0-9_][A-Za-z0-9_.:#-]{0,79}$/.test(v) ? v : typeof v === "number" && Number.isInteger(v) ? String(v) : otherwise);
+
+/**
+ * Its agent runs the board's commands alone, each with its text in it: none reads stdin or names a file (`board
+ * antigravity --headless` sets it: antigravity-wake.ts headlessSettings). A command written for it takes that form.
+ */
+export const plainCommands = () => globalThis.process?.env?.BOARD_PLAIN_COMMANDS === "1";
+
+/** The command that downloads a file: for an agent of plain commands, into a new temporary folder. */
+export const getFile = (id: string) => `${cmd("attachment")} get ${id}${plainCommands() ? " --temp" : ""}`;
 
 /**
  * An event as an agent reads it: one sentence and the command that follows from it. Under 500 characters as JSON, but
