@@ -19,7 +19,7 @@ import { sha256Hex } from "../../../../../packages/app-bundle/src/swbn/digest";
 import { plainName } from "../../../../../packages/protocol/src/shown-name";
 import { plainly } from "../../lib/plainly";
 import { OWN_ASSISTANT, isAltoApp } from "../../../../../packages/app-bundle/src/app-roles";
-import { loadAccount } from "../../account/session";
+import { loadAccount, personNow } from "../../account/session";
 import { assistantRole, type Front } from "./assistant";
 import { CANT_CHECK, mayMake, mayWorkIn, noteCopy } from "./file-access";
 
@@ -148,11 +148,11 @@ export function frameOffers({ app, file, started, post, tell, open, over }: { ap
     const [by, roles] = await Promise.all([app(), loadRoles()]);
     if (over.aborted || !isAltoApp(by.bundleId)) return;
     const now = !!file && !file.live && roles?.files === true && assistantRole.now()?.did === OWN_ASSISTANT;
-    // While the account can't be read, what it said last stands.
-    if (now === ready || (!roles && ready !== undefined)) return;
+    // While the account can't be read, what it said last stands. With nobody signed in, it is no.
+    if (now === ready || (!roles && ready !== undefined && personNow() !== null)) return;
     post({ type: "alto:experimental-assistant", ready: (ready = now) });
   };
-  /** From its first offer on, as that changes too: in Settings, or on another device. */
+  /** From when it listens or offers something, as that changes too: in Settings, or on another device. */
   const follow = () => {
     if (following) return void tellReady();
     following = true;
@@ -161,8 +161,9 @@ export function frameOffers({ app, file, started, post, tell, open, over }: { ap
     void tellReady();
   };
   return {
-    async hear(m: Partial<Record<"offer" | "answer" | "output" | "error" | "open", unknown>> | FromOffering) {
+    async hear(m: Partial<Record<"offer" | "answer" | "output" | "error" | "open" | "listen", unknown>> | FromOffering) {
       if ("open" in m) return open(m.open === "toggle");
+      if ("listen" in m) return follow();
       if ("answer" in m) {
         const call = typeof m.answer === "string" ? running.get(m.answer) : undefined;
         if (!call) return;
