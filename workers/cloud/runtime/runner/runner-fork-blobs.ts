@@ -33,10 +33,15 @@ export async function copyForkBlobs(destination: ForkDestination, from: Fork["fr
   let { after, part = 0, of } = meta.forking!.blobs ?? {};
   // Not once another call has finished the fork: it would be one under way again.
   const keep = () => destination.forking(from) && destination.keep(meta, after, part, of);
+  /** The blob under way isn't copied after all: what there is of it goes, as it never gets a row here that names it. */
+  const giveUp = async (key: string | undefined) => {
+    if (key !== undefined) await mine.dropParts(key, part);
+    part = 0;
+  };
   for (;;) {
     const page: (BlobInfo & { first?: string })[] = await source.platformForkBlobIndex(after, 50);
     // The blob the last call stopped in went or was replaced (a new `at`): none of its parts are the next one's.
-    if (part && (of?.key !== page[0]?.key || of?.at !== page[0]?.at)) part = 0;
+    if (part && (of?.key !== page[0]?.key || of?.at !== page[0]?.at)) await giveUp(of?.key);
     if (!page.length) return { done: true };
     for (const info of page) {
       let gone = false;
@@ -57,7 +62,7 @@ export async function copyForkBlobs(destination: ForkDestination, from: Fork["fr
         if (!destination.forking(from) || destination.purging()) return null;
         await mine.adoptPart(info.key, part, bytes);
       }
-      if (gone) await mine.dropParts(info.key, part);
+      if (gone) await giveUp(info.key);
       else mine.adopt(info);
       after = { at: info.at, key: info.key };
       part = 0;
