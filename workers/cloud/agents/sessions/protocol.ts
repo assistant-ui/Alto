@@ -459,13 +459,28 @@ function refsHold(schema: Record<string, unknown>): boolean {
   return [...new Set(refs)].every(holds);
 }
 
+/** A tool's `_meta` entry with its positional arguments, as toolport's command lines read it: the one entry passed on. */
+const POSITIONALS = "toolport/args";
+const isPositional = (args: unknown, schema: Record<string, unknown>): boolean => {
+  // The arguments as toolport reads them: a oneOf's or anyOf's over the schema's own.
+  const properties: Record<string, unknown> = Object.assign({}, ...[schema, schema.oneOf, schema.anyOf].flat().map((s) => (isRecord(s) && isRecord(s.properties) ? s.properties : {})));
+  return (
+    Array.isArray(args) &&
+    new Set(args).size === args.length &&
+    args.every((name, i) => {
+      const p = typeof name === "string" && Object.hasOwn(properties, name) ? properties[name] : undefined;
+      return isRecord(p) && (i === args.length - 1 || ![p.type].flat().includes("array"));
+    })
+  );
+};
+
 /**
  * What a server says of a tool, as every MCP client takes it. Many read the list whole: one tool they can't read, and they
  * refuse all of them (the MCP SDK's client does, Codex and Antigravity for some faults), those of every other open file
  * too. So a faulty part is mended or left out, and the tool stays: its server checks the arguments all the same.
  * `faults`: what was wrong, for its developer.
  */
-export function readableTool(t: { title?: unknown; inputSchema?: unknown; outputSchema?: unknown; annotations?: unknown }) {
+export function readableTool(t: { title?: unknown; inputSchema?: unknown; outputSchema?: unknown; annotations?: unknown; _meta?: unknown }) {
   const faults: string[] = [];
   const input = objectSchema(t.inputSchema ?? {});
   if (t.inputSchema === undefined || t.inputSchema === null) faults.push("has no inputSchema");
@@ -480,11 +495,16 @@ export function readableTool(t: { title?: unknown; inputSchema?: unknown; output
   const said = isRecord(t.annotations) ? Object.entries(t.annotations) : [];
   const kept = said.filter(([k, v]) => (k === "title" ? typeof v === "string" : !k.endsWith("Hint") || typeof v === "boolean"));
   if (kept.length < said.length || (t.annotations && !isRecord(t.annotations))) faults.push("has annotations of the wrong type");
+  // Which arguments a command line gives without their names, in order. A CLI made from the tools fails on a list that isn't so.
+  const args = isRecord(t._meta) ? t._meta[POSITIONALS] : undefined;
+  const positional = args === undefined || isPositional(args, input.schema);
+  if (!positional) faults.push(`its ${POSITIONALS} aren't names of its arguments, each once, with an array only at the end`);
   return {
     ...(title ? { title } : {}),
     inputSchema: input.schema,
     ...(output && !output.fault ? { outputSchema: output.schema } : {}),
     ...(kept.length ? { annotations: Object.fromEntries(kept) } : {}),
+    ...(positional && Array.isArray(args) && args.length ? { _meta: { [POSITIONALS]: args } } : {}),
     faults,
   };
 }

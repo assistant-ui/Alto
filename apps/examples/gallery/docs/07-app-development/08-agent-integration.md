@@ -94,6 +94,8 @@ Starting a session gives the page a session ID. If the app needs an answer it ca
 
 A session names tools with the file’s **alias**. A file called *Spring fair* might appear as `spring-fair.report`, even if the LiveWorker class is `Reviews`. A second file can have a suffix like `-2`. Use the session’s list of files and tools to identify the right one. The class name and MCP server name can both differ.
 
+An agent on a connected host calls your tools from a command line. List the arguments it can give without a name in the tool’s `_meta`, such as `"toolport/args": ["key", "text"]`. Each has to be a property of the tool’s input schema, and only the last can be an array.
+
 1. When `alto.agents.start` returns a session, record its `id` in the file as a pending review. A cancelled request returns `null`.
 2. Have `report` run a command with `commands.as(caller)`. In the command, check `canWrite(this)` and match `this.caller.claims.session?.id` to the review. Never use a session ID from the tool’s input to identify the caller.
 3. Validate the answer and save it before replying. Return the saved result on a retry. Show it as text for a person to check. The agent may have read what other people wrote in the file, so check anything the answer names before your app acts on it.
