@@ -25,15 +25,24 @@ function insert(el: HTMLTextAreaElement, more: string) {
   el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
 }
 
-/** One step in: a tab where more of the file's lines begin with one than with spaces (Go, a Makefile), else two spaces. */
-const indentOf = (text: string) => ((text.match(/^\t/gm)?.length ?? 0) > (text.match(/^ {2}/gm)?.length ?? 0) ? "\t" : "  ");
+/**
+ * What Tab types at `at` in the file `name`: a tab where more of its lines begin with one than with spaces, else two
+ * spaces. Where no line is indented yet its name tells (Go, a Makefile). In a Makefile a recipe takes nothing but a tab:
+ * only a line that begins with spaces already goes on with them.
+ */
+function indentOf(name: string, text: string, at: number) {
+  const [make, go] = [/(^|\/)(GNU)?makefile$|\.mk$/i.test(name), /\.go$/i.test(name)];
+  if (make) return /^ /.test(text.slice(text.lastIndexOf("\n", at - 1) + 1, at)) ? "  " : "\t";
+  const [tabs, spaces] = [/^\t/gm, /^ {2}/gm].map((line) => text.match(line)?.length ?? 0);
+  return tabs! > spaces! || (go && !spaces) ? "\t" : "  ";
+}
 
-/** The keys that type something else in code, for a code textarea's onKeyDown: Tab goes one step in, as the file's lines do, not to the next field, and after Enter the new line starts where this one does. Not while an input method composes, whose keys they are then. */
-export function codeKey(e: KeyboardEvent<HTMLTextAreaElement>) {
+/** The keys that type something else in code, for the onKeyDown of a textarea with the file `name`: Tab goes one step in, as the file's lines do, not to the next field, and after Enter the new line starts where this one does. Not while an input method composes, whose keys they are then. */
+export function codeKey(e: KeyboardEvent<HTMLTextAreaElement>, name: string) {
   const el = e.currentTarget;
   if ((e.key !== "Tab" && e.key !== "Enter") || el.readOnly || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || composing(e) || commitFirst(e)) return;
   e.preventDefault();
-  insert(el, e.key === "Tab" ? indentOf(el.value) : `\n${/^[ \t]*/.exec(el.value.slice(el.value.lastIndexOf("\n", el.selectionStart - 1) + 1, el.selectionStart))![0]}`);
+  insert(el, e.key === "Tab" ? indentOf(name, el.value, el.selectionStart) : `\n${/^[ \t]*/.exec(el.value.slice(el.value.lastIndexOf("\n", el.selectionStart - 1) + 1, el.selectionStart))![0]}`);
 }
 
 /**

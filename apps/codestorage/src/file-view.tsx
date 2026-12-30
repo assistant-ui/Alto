@@ -55,6 +55,7 @@ function CodeBlock({ text: written, html }: { text: string; html?: string }) {
 
 /** A text box for a file: ⌘S keeps it, Tab and Enter indent as in the other code editors (alto-ui/use-code-text). */
 export function Editor({
+  name,
   text,
   label,
   placeholder,
@@ -63,6 +64,8 @@ export function Editor({
   autoFocus = true,
   ref,
 }: {
+  /** The file's: how it is indented goes by it (codeKey). */
+  name: string;
   text: string;
   label: string;
   placeholder?: string;
@@ -85,7 +88,7 @@ export function Editor({
         if ((e.metaKey || e.ctrlKey) && shortcutKey(e) === "s") {
           e.preventDefault();
           void onDone(e.currentTarget.value);
-        } else codeKey(e);
+        } else codeKey(e, name);
       }}
     />
   );
@@ -190,6 +193,7 @@ async function fileBox(at: string | undefined, p: string, data: Uint8Array | nul
       >
         {hasMarks(left?.text ?? text) && <Marks>{"This has hidden characters that change the order it reads in. They can't be shown while you edit it."}</Marks>}
         <Editor
+          name={p}
           ref={(e) => {
             area = e;
             if (e && began.get(e)?.path !== p) began.set(e, { path: p, text: left?.was ?? text.replace(/\r\n?/g, "\n") });

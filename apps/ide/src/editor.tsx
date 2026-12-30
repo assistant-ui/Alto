@@ -49,7 +49,7 @@ export function Editor({ path, text: file, readOnly, hidden, taken, onType }: { 
               e.currentTarget.scrollTop = 0;
               e.currentTarget.scrollLeft = 0;
             }}
-            onKeyDown={codeKey}
+            onKeyDown={(e) => codeKey(e, path)}
           />
         </div>
       </div>

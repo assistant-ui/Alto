@@ -19,7 +19,10 @@ export function NewFile({ dir }: { dir: string }) {
   const area = useRef<HTMLTextAreaElement>(null);
   // The branch it was opened on, and what was left there before Done or Cancel.
   const [{ on, left }] = useState(() => ({ on: branch, left: keptNew(branch, dir) }));
+  /** The name typed so far. */
+  const [named, setNamed] = useState(left?.name ?? "");
   const keep = () => {
+    setNamed(name.current!.value);
     const file = { name: name.current!.value, text: area.current!.value };
     keepNew(on, dir, file.name || file.text ? file : undefined);
   };
@@ -86,7 +89,7 @@ export function NewFile({ dir }: { dir: string }) {
           </>
         }
       >
-        <Editor ref={area} autoFocus={false} text={left?.text ?? ""} label="New file contents" placeholder="What goes in it" onInput={keep} onDone={(text) => create(text).catch(fail)} />
+        <Editor ref={area} name={named} autoFocus={false} text={left?.text ?? ""} label="New file contents" placeholder="What goes in it" onInput={keep} onDone={(text) => create(text).catch(fail)} />
       </Box>
     </div>
   );

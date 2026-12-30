@@ -181,7 +181,7 @@ export function Editor({ appId, path, content, flush, discard, readOnly }: {
                   e.preventDefault();
                   void save();
                 }
-                codeKey(e);
+                codeKey(e, path);
               }}
             />
           </div>

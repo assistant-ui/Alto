@@ -113,7 +113,7 @@ export function CodeField({ path, text, dark, canEdit, hint, focus, draft, onTyp
           spellCheck={false}
           autoCapitalize="off"
           autoCorrect="off"
-          onKeyDown={codeKey}
+          onKeyDown={(e) => codeKey(e, path)}
         />
       </div>
     </div>
