@@ -109,7 +109,7 @@ export function unchecked(text: string): string[] {
       // Another item left of the fence's ends it. The code itself, and its closing fence, people also leave at the margin.
       if (indent < fence.indent && listPrefix.test(line)) fence = undefined;
       else {
-        const marker = /^\s*(`{3,}|~{3,})\s*$/.exec(line)?.[1];
+        const marker = /^\s*(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1];
         // Four extra spaces make even a closing fence literal.
         if (marker?.startsWith(fence.marker) && indent - fence.from < 4) fence = undefined;
         continue;

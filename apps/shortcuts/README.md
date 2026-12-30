@@ -32,7 +32,7 @@ It accepts tabs and Unicode spaces, including nonbreaking spaces, after bullets 
 Like **Split text**, it treats Unicode line and paragraph separators as line breaks. It skips checked tasks
 and fenced code, including examples inside list items and quotes. A fence indented four or more
 columns past the text around the block stays inside it; where the opening fence is that deep itself,
-count from the opening fence.
+count from the opening fence. Only ASCII spaces and tabs may follow a closing fence on the same line.
 
 **Save links** keeps punctuation in paths such as `https://a.test/p—q`. It finds HTTP(S) links
 separated by just a comma, semicolon, bullet (`•`, `‣`, `◦`, `▪` or `●`), middle dot (`·`),
