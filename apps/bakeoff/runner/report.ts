@@ -304,16 +304,16 @@ export async function copyRuns(
     // trace isn't in get's default; a file from before traces answers none, and one from before include answers all.
     const { run, log, files, commits, trace = [] } = await from.call<{ run: Run } & Partial<Detail> & Omit<Detail, "trace">>("get", { id: listed.id, include: ["log", "files", "commits", "trace"] });
     await to.call("copy", { id: run.id, run, commits });
-    await inBatches(log, (batch) => to.call("copy", { id: run.id, log: batch }));
+    await inBatches(log, (batch) => to.call("copy", { id: run.id, log: batch, ticket: randomUUID() }));
     await inBatches(files, (batch) => to.call("copy", { id: run.id, files: batch }));
-    await inBatches(trace, (batch) => to.call("copy", { id: run.id, trace: batch }));
+    await inBatches(trace, (batch) => to.call("copy", { id: run.id, trace: batch, ticket: randomUUID() }));
     if (run.app) {
       const data = Buffer.from(await appOf(run.id)).toString("base64");
       for (let part = 0; part * LIMITS.appPart < data.length; part++) {
         await to.call("copy", { id: run.id, app: { part, data: data.slice(part * LIMITS.appPart, (part + 1) * LIMITS.appPart) } });
       }
     }
-    await to.call("copy", { id: run.id, end: true });
+    await to.call("copy", { id: run.id, end: true, ticket: randomUUID() });
     copied.push(run.id);
     tell(`Run ${run.id}: copied (${plural(log.length, "entry")}, ${plural(files.length, "file")}${run.app ? `, its app` : ""}).`);
   }

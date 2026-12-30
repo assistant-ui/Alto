@@ -99,9 +99,9 @@ export type Commands = {
 /**
  * A piece of a run copied from another file (copy): the run itself first (as `get` answers it there, with its
  * commits), then any of its output (each entry with its time), its files and its app's bundle (base64, part by part),
- * then end.
+ * then end. `ticket`: with log, trace or end, new for each piece and the same when it is sent again.
  */
-export type Piece = { run?: Run; commits?: Commit[]; log?: Entry[]; files?: File[]; trace?: TraceChunk[]; app?: { part: number; data: string }; end?: boolean };
+export type Piece = { ticket?: string; run?: Run; commits?: Commit[]; log?: Entry[]; files?: File[]; trace?: TraceChunk[]; app?: { part: number; data: string }; end?: boolean };
 
 /** The LiveWorker's blob storage (env.alto.blobs), as far as the host uses it. */
 export interface Blobs {
@@ -384,35 +384,45 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       owner(this, "copies runs in");
       if (!Number.isSafeInteger(id) || id < 1) reject("id is a run's id.", "bad-run");
       if (!piece || typeof piece !== "object") reject("A piece is { run?, commits?, log?, files?, trace?, app?, end? }.", "bad-run");
+      /** Does a part of the piece, once for its ticket. */
+      const once = (part: "log" | "trace" | "end", work: () => void) =>
+        file.once.do(piece.ticket === undefined ? undefined : `copy:${id}:${part}:${text(piece.ticket, 100, "A copy's ticket")}`, piece[part] ?? null, () => (work(), true), () => reject("That ticket was another piece's.", "bad-ticket"));
       let run: Run;
       if (piece.run !== undefined) {
         run = file.runs.copyIn(copiedRun(id, piece.run), cleanCommits(piece.commits ?? []));
         show(run);
       } else {
         run = runOf(id);
-        if (!file.runs.copying(run.id)) reject(`Run ${run.id} isn't being copied in.`, "not-copying");
+        if (!file.runs.copying(run.id)) {
+          once("end", () => reject(`Run ${run.id} isn't being copied in.`, "not-copying"));
+          return { run };
+        }
       }
       if (piece.log !== undefined) {
-        const entries = cleanEntries(run.id, piece.log);
-        file.runs.append(
-          run.id,
-          entries.map((e, i) => ({ ...e, at: whole(piece.log![i]!.at, "An entry's at") })),
-        );
+        once("log", () => {
+          const entries = cleanEntries(run.id, piece.log);
+          file.runs.append(
+            run.id,
+            entries.map((e, i) => ({ ...e, at: whole(piece.log![i]!.at, "An entry's at") })),
+          );
+        });
       }
       if (piece.files !== undefined) putFiles(run.id, piece.files);
       if (piece.trace !== undefined) {
-        const chunks = cleanChunks(piece.trace);
-        const recorded = file.runs.traceRecordChars(run.id);
-        const size = (record: boolean) => chunks.reduce((n, c) => n + (isRecord(c.path) === record ? c.text.length : 0), 0);
-        traceRoom(file.runs.traceChars(run.id) - recorded, size(false));
-        traceRoom(recorded, size(true), true);
-        file.runs.addTrace(run.id, chunks);
+        once("trace", () => {
+          const chunks = cleanChunks(piece.trace);
+          const recorded = file.runs.traceRecordChars(run.id);
+          const size = (record: boolean) => chunks.reduce((n, c) => n + (isRecord(c.path) === record ? c.text.length : 0), 0);
+          traceRoom(file.runs.traceChars(run.id) - recorded, size(false));
+          traceRoom(recorded, size(true), true);
+          file.runs.addTrace(run.id, chunks);
+        });
       }
       if (piece.app !== undefined) {
         if (!run.app) reject(`Run ${run.id} has no app.`, "no-app");
         await putApp(run.id, piece.app?.part, piece.app?.data);
       }
-      if (piece.end === true) show((run = file.runs.endCopy(run.id)));
+      if (piece.end === true) once("end", () => show((run = file.runs.endCopy(run.id))));
       if (mounted.has(run.id)) remount(run.id, file.runs.detail(run.id));
       return { run };
     },

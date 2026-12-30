@@ -295,6 +295,7 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
         trace: { type: "array", items: { type: "object", properties: { path: { type: "string" }, text: { type: "string" } }, required: ["path", "text"] } },
         app: { type: "object", properties: { part: { type: "integer" }, data: { type: "string" } }, required: ["part", "data"] },
         end: { type: "boolean" },
+        ticket: { type: "string", description: "With log, trace or end: new for each call, the same when it is sent again after a lost answer, so nothing is added twice." },
       },
       required: ["id"],
     },
