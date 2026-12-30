@@ -2,6 +2,7 @@
 // for a copy of whole blocks and for Copy as Markdown. What is pasted with its HTML is Lexical's to read (editor.ts).
 import { TABLE } from "alto-ui/file-rules";
 import { withoutBom } from "../../shared/bom";
+import { columns } from "../../shared/columns";
 import { formatRows } from "../../shared/format-rows";
 import {
   pathProblem,
@@ -47,12 +48,6 @@ export function filesOf(text: string): SandboxFile[] {
   } catch {
     return [{ path: "index.html", text: "" }];
   }
-}
-
-function columns(indent: string) {
-  let width = 0;
-  for (const char of indent) width += char === "\t" ? 4 - (width % 4) : 1;
-  return width;
 }
 
 /**

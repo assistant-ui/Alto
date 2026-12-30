@@ -9,6 +9,7 @@ import { Lexer, type Token, type Tokens } from "marked";
 import { cut } from "../../../packages/protocol/src/cut";
 import { withoutBom } from "../../shared/bom";
 import { cjkReading } from "../../shared/cjk-bold";
+import { tabWidth } from "../../shared/columns";
 import { headingWords } from "../../shared/heading-words";
 
 interface Slide {
@@ -38,7 +39,10 @@ const CLOSE = /^( *)(`{3,}|~{3,})[ \t]*$/;
 const BREAK = /^---[ \t]*$/;
 
 /** `line` with its tabs as spaces: Markdown counts indentation in columns, including the space after a list marker. */
-const columns = (line: string) => (line.includes("\t") ? line.split("\t").reduce((left, right) => left + " ".repeat(4 - (left.length % 4)) + right) : line);
+const expandTabs = (line: string) =>
+  line.includes("\t")
+    ? line.split("\t").reduce((left, right) => left + " ".repeat(tabWidth(left.length)) + right)
+    : line;
 
 /** The code fence open after `line`, given the one open before it (undefined: none). */
 function fenceAfter(fence: Fence | undefined, line: string, item = 0): Fence | undefined {
@@ -65,7 +69,7 @@ function fenceAfter(fence: Fence | undefined, line: string, item = 0): Fence | u
  */
 function closesIn(item: number, fence: Fence, lines: readonly string[], at: number): boolean {
   for (let i = at; i < lines.length; i++) {
-    const text = columns(lines[i]!);
+    const text = expandTabs(lines[i]!);
     const start = text.search(/[^ ]/);
     if (start < item && (ITEM.test(text) || OPEN.test(text))) return false;
     if (!fenceAfter(fence, text)) return start >= item;
@@ -101,7 +105,7 @@ function read(deck: string): { slides: Slide[]; open: boolean } {
   for (const [i, line] of all.entries()) {
     const next = Math.min(at + line.length + 1, deck.length);
     if (line.trim()) {
-      const text = columns(line);
+      const text = expandTabs(line);
       const start = text.search(/[^ ]/);
       // In an open fence, only one that can't close it tells that the item is over: people don't always indent the code in one.
       if (fence && start < (items[0] ?? 0) && OPEN.test(text) && fenceAfter(fence, text)) fence = undefined;

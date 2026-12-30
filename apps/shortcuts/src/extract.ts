@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { columns } from "../../shared/columns.ts";
 import type { Step } from "../shared/model.ts";
 
 const tracking = /^(?:utm_.+|gclid|dclid|fbclid|msclkid|gbraid|wbraid|mc_cid|mc_eid|igshid|ttclid)$/i;
@@ -67,12 +68,6 @@ export function links(text: string): string[] {
     if (!url.username && !url.password) found.push(cleanLink(link));
   }
   return found;
-}
-
-function columns(prefix: string) {
-  let width = 0;
-  for (const char of prefix) width += char === "\t" ? 4 - (width % 4) : 1;
-  return width;
 }
 
 const listMarker = String.raw`(?:[-*+]|\d{1,9}[.)])(?:\s{1,4}|$)`;
