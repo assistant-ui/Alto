@@ -1,4 +1,4 @@
-import { createElement, useLayoutEffect, useRef, type FocusEvent, type KeyboardEvent, type Ref } from 'react';
+import { createElement, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type Ref } from 'react';
 import { carried, lay } from 'alto-ui/lay';
 
 export interface DocEditableProps {
@@ -61,6 +61,8 @@ export function DocEditable({ as = 'div', value, onChange, placeholder, readOnly
   /* What the element shows: `value`, but for a word being composed, when what someone else writes waits. */
   const shown = useRef(value);
   const composing = useRef(false);
+  /* Goes up to show `value` again though it is the same. */
+  const [again, showAgain] = useState(0);
   const show = () => {
     const el = ref.current;
     if (!el || composing.current) return;
@@ -89,7 +91,7 @@ export function DocEditable({ as = 'div', value, onChange, placeholder, readOnly
     el.focus({ preventScroll: true });
     const words = el.firstChild ?? el;
     window.getSelection()?.setBaseAndExtent(words, carried(was, value, at[0]), words, carried(was, value, at[1]));
-  }, [value, as]);
+  }, [value, as, again]);
 
   return createElement(as, {
     ref: (el: HTMLElement | null) => {
@@ -106,7 +108,7 @@ export function DocEditable({ as = 'div', value, onChange, placeholder, readOnly
     'data-placeholder': placeholder,
     'data-empty': value === '' ? '' : undefined,
     spellCheck: true,
-    onInput: (event: { currentTarget: HTMLElement }) => {
+    onInput: (event: { currentTarget: HTMLElement; nativeEvent: InputEvent }) => {
       const el = event.currentTarget;
       /* A browser leaves a lone <br> in an emptied element; the model holds "". */
       const text = wordsIn(el);
@@ -114,11 +116,14 @@ export function DocEditable({ as = 'div', value, onChange, placeholder, readOnly
       const words = shown.current === value ? text : lay(shown.current, text, value, true).text;
       shown.current = text;
       onChange?.(words);
+      /* The end of a composition in Firefox: what someone else wrote meanwhile is the value already, and still to be shown. */
+      if (!composing.current && event.nativeEvent.inputType === 'insertCompositionText' && words === value) showAgain((n) => n + 1);
     },
     onCompositionStart: () => (composing.current = true),
     onCompositionEnd: () => {
       composing.current = false;
-      show();
+      /* Firefox tells of the last of it only after this, by an input event. */
+      if (ref.current && wordsIn(ref.current) === shown.current) show();
     },
     onKeyDown,
     onFocus,
