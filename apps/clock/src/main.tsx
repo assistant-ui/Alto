@@ -84,9 +84,18 @@ const Cities = memo(function Cities({ minute, here }: { minute: number; here: nu
   const left = Object.keys(CITIES).filter((z) => !zones.includes(z));
   const [pick, setPick] = useState("");
   const choice = left.includes(pick) ? pick : (left[0] ?? "");
+  // Another window changed them, or the browser's storage was cleared (no key).
   useEffect(() => {
-    localStorage.setItem(KEY, JSON.stringify(zones));
-  }, [zones]);
+    const changed = (e: StorageEvent) => (e.key === KEY || e.key === null) && setZones(load());
+    addEventListener("storage", changed);
+    return () => removeEventListener("storage", changed);
+  }, []);
+  /** Changes what is kept now, not what this window last saw. */
+  const change = (to: (kept: string[]) => string[]) => {
+    const next = to(load());
+    setZones(next);
+    localStorage.setItem(KEY, JSON.stringify(next));
+  };
 
   return (
     <section className="cities">
@@ -104,7 +113,7 @@ const Cities = memo(function Cities({ minute, here }: { minute: number; here: nu
                   <p>{apart(there, here)}</p>
                 </div>
                 <span className="city-time">{time.format(at)}</span>
-                <button type="button" className="icon-button" aria-label={`Remove ${CITIES[z]}`} data-tip="Remove city" onClick={() => setZones(zones.filter((x) => x !== z))}>
+                <button type="button" className="icon-button" aria-label={`Remove ${CITIES[z]}`} data-tip="Remove city" onClick={() => change((kept) => kept.filter((x) => x !== z))}>
                   <HugeiconsIcon icon={Cancel01Icon} size={16} strokeWidth={1.5} />
                 </button>
               </li>
@@ -119,7 +128,7 @@ const Cities = memo(function Cities({ minute, here }: { minute: number; here: nu
           className="add"
           onSubmit={(e) => {
             e.preventDefault();
-            if (choice) setZones([...zones, choice]);
+            if (choice) change((kept) => [...kept.filter((z) => z !== choice), choice]);
           }}
         >
           <Select value={choice} onValueChange={(z) => z && setPick(z)} items={left.map((z) => ({ value: z, label: CITIES[z]! }))}>
