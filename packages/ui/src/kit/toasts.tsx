@@ -5,7 +5,6 @@ import { useEffect, useRef, useState, type HTMLAttributes, type PointerEvent as 
 import { cx } from "./cx";
 import { Icon } from "./icons";
 import { keep } from "./keep";
-import { DRAFT_ANSWER } from "../../../protocol/src/guest-calls";
 
 /** Whether the page reaches its file (useStatewire's `connection`): offline, it says so, and Try again once it stopped. */
 export type Connection = { reconnect: () => void } & ({ degraded: false } | { degraded: true; status: "retrying" | "stopped"; reason?: string; code?: string; message?: string });
@@ -67,7 +66,7 @@ export function Toasts({ connection, canEdit = true, toasts = NONE, at = "50%", 
   // and no Try again. Any other refusal keeps both.
   const noAccess = !!connection?.degraded && connection.status === "stopped" && connection.code === "not-member";
   // A draft made without an account that has to wait a moment (cloudTransport names it): it isn't offline.
-  const paused = !!connection?.degraded && connection.status === "retrying" && connection.code === DRAFT_ANSWER.wait;
+  const paused = !!connection?.degraded && connection.status === "retrying" && connection.code === "guest-fast";
   const node = useRef<HTMLDivElement>(null);
   // A toast that is closed stays a moment, where it was, to fade out.
   const [shown, setShown] = useState<(Toast & { leaving?: number })[]>(toasts);

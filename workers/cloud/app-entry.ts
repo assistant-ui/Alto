@@ -32,7 +32,7 @@ import type { KeysRefusal } from "./apps/store/app-builds";
 import { sessionOfPath, sessionPath, sessionTokenFits } from "./agents/sessions/protocol";
 import { AGENT_REFUSED } from "./names";
 import { GUEST_NO_MS, askAgainAt, guestMay, isGuest, nextDay } from "./files/guests/guest-id";
-import { DAY_OVER } from "../../packages/protocol/src/guest-calls";
+import { DAY_OVER, DRAFT_ANSWER } from "../../packages/protocol/src/guest-calls";
 import { guestApp } from "./files/guests/guest";
 import { readableRedirect } from "./runtime/network/server-redirect";
 import { type Call, signedOut, withoutParams, withoutPlatformHeaders } from "./runtime/requests";
@@ -184,7 +184,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
         if (more) shutUntil.delete(key);
         else shutUntil.set(key, { ...shut, until });
       }
-      if (until) return fail("guest-day", DAY_OVER, 429, { until: Math.max(until, Date.now() + 5_000) });
+      if (until) return fail(DRAFT_ANSWER.day, DAY_OVER, 429, { until: Math.max(until, Date.now() + 5_000) });
     }
     if (target.kind === "whoami") return json({ user: await this.#idIn(app, claims.sub), app: claims.aud });
     if (target.kind === "agree") {
@@ -322,10 +322,10 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     if (guest && res.status === 429 && target.kind === "actor") {
       const said = (await res.clone().json().catch(() => null)) as { error?: unknown; until?: unknown; needs?: unknown } | null;
       if (shutUntil.size >= 10_000) shutUntil.clear();
-      if (said?.error === "guest-day" && typeof said.until === "number") {
+      if (said?.error === DRAFT_ANSWER.day && typeof said.until === "number") {
         shutUntil.set(`${claims.sub} ${target.name}`, { until: said.until, needs: typeof said.needs === "number" ? said.needs : 0, day: nextDay() });
         // Without what it needs, which is ours to know.
-        res = fail("guest-day", DAY_OVER, 429, { until: said.until });
+        res = fail(DRAFT_ANSWER.day, DAY_OVER, 429, { until: said.until });
       }
     }
     if (res.status !== 201) await unmake();

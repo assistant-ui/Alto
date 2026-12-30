@@ -14,6 +14,26 @@ const { backendModules, serverModules, CLOUD_BACKEND, COMPATIBILITY_DATE, COMPAT
   stdin: { contents: `export * from "./workers/cloud/runtime.ts"; export { FIRST_ORIGIN, KEPT_HEADERS, withoutKeys } from "./workers/cloud/runtime/network/egress.ts"; export { isOldObject } from "./workers/cloud/runtime/runner/runner-reset.ts";`, resolveDir: process.cwd() },
 });
 
+// overlap() goes into alto.js as text (workers/cloud/runtime/overlap.ts). The Worker's bundler keeps names: a function it
+// wraps for that (an arrow function as a property, say) calls a helper the text doesn't carry, and every socket event of a
+// draft made without an account would throw. So its text, as a build that keeps names gives it, has to run alone.
+{
+  const { build } = await import("esbuild-wasm");
+  const { outputFiles } = await build({ entryPoints: ["workers/cloud/runtime/overlap.ts"], bundle: true, write: false, format: "esm", keepNames: true, logLevel: "error" });
+  const text = String((await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString("base64")}`)).overlap);
+  let why = text.includes("__name") ? "it calls the bundler's __name" : undefined;
+  try {
+    const meter = new Function(`return (${text})`)()(() => 5);
+    if (meter.begin() !== false || meter.end() !== 0 || meter.since() !== undefined) why ??= "it doesn't count";
+  } catch (e) {
+    why ??= e instanceof Error ? e.message : String(e);
+  }
+  if (why) {
+    console.error(`overlap() doesn't run as text (workers/cloud/runtime/overlap.ts): ${why}`);
+    process.exit(1);
+  }
+}
+
 // An app as a deploy stores it: one Durable Object class, which alto.js wraps and re-exports.
 const app = `import { DurableObject } from "cloudflare:workers";\nexport class App extends DurableObject {}\n`;
 const sources = backendModules(app, ["App"], { ...CLOUD_BACKEND, storageBytes: 1 });

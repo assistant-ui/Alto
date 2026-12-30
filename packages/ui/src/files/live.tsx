@@ -5,7 +5,6 @@ import { alto, type LiveWorker } from "@alto-os/sdk"
 import { Button } from "../controls/button"
 import { cn } from "../controls/cn"
 import { useWhyStopped } from "../kit/waiting"
-import { DRAFT_ANSWER } from "../../../protocol/src/guest-calls"
 
 // A LiveWorker file's page: whether the person may change it, and how its live connection is. Pages pass Statewire's
 // `connection` (useStatewire's); the shape here is the part they read, so this module needs no Statewire of its own.
@@ -69,7 +68,7 @@ function Offline({ connection, unsaved, className }: { connection: Connection; u
   return (
     <p role="status" className={cn("flex items-center gap-2 text-meta text-muted-foreground", className)}>
       <span className="min-w-0 flex-1">
-        {noAccess ? "You don't have access to this file. What's here stays until you leave." : stopped ? (unsaved ? "Disconnected. Changes aren't saved." : "Disconnected.") : connection.code === DRAFT_ANSWER.wait ? "Changes are paused for a moment. Keep this tab open so they save." : unsaved ? "Offline. Keep this tab open so changes save." : "Offline, reconnecting…"}
+        {noAccess ? "You don't have access to this file. What's here stays until you leave." : stopped ? (unsaved ? "Disconnected. Changes aren't saved." : "Disconnected.") : connection.code === "guest-fast" ? "Changes are paused for a moment. Keep this tab open so they save." : unsaved ? "Offline. Keep this tab open so changes save." : "Offline, reconnecting…"}
       </span>
       {stopped && !noAccess && (
         <Button variant="outline" size="xs" onClick={() => connection.reconnect()}>
