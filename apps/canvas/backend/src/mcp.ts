@@ -82,21 +82,29 @@ export function canvasMcpTools({
       execute: ({ ids }) => ({ items: state.items.filter((i) => (ids as string[]).includes(i.id)).map(withRev) }),
     }),
     add: tool({
-      description: "Puts items on the board. Each needs its kind; the rest is filled in when left out: an id, a place at the board's middle, a usual size and look, and the top of the pile. To join two items, add a line with from and to as their ids. Answers the ids, in the order sent, and as revs, by id, the rev of each whose words are on the board as you sent them, which change and remove ask for. kept: ids that were taken by an item unlike yours, which stays as it is; yours wasn't added. Read it with get, and only if yours is another item, add yours again under another id. A line you sent with from or to as such an id is joined to the item that was there: then change its from or to as well, to yours.",
+      description: "Puts items on the board. Each needs its kind; the rest is filled in when left out: an id, a place at the board's middle, a usual size and look, and the top of the pile. To join two items, add a line with from and to as their ids. Answers the ids added or already there as sent, in order, and revs by id for their words, which change and remove ask for. If a different item, there or among yours, has an id you sent, yours and any lines you sent with that id as from or to are left out. kept lists all the ids left out. Read the existing item with get before adding yours under a new id.",
       parameters: { type: "object", properties: { items: { type: "array", items: ITEM } }, required: ["items"] },
       execute: async ({ items }, { caller }) => {
-        const named = (Array.isArray(items) ? items : []).map((item) => ({ ...(item as object), id: (item as { id?: string } | null)?.id ?? crypto.randomUUID() }));
-        for (const item of named as Item[]) known(KINDS.find((kind) => kind === item.kind), item, "added");
-        const done = commands.as(caller).add(named as Item[]);
-        // Of the words it sent alone: under an id that was there already, others may stand, which it hasn't read.
-        const revs = Object.fromEntries((named as { id: string; text?: unknown }[]).flatMap(({ id, text }) => (typeof text === "string" && text && state.items.some((i) => i.id === id && "text" in i && i.text === text) ? [[id, markOf(text)]] : [])));
-        // Compared as the board would keep it, what wasn't sent filled in. A height is then the page's to fit to the words, a place in the pile the board's.
-        const kept = (named as Item[]).flatMap((item) => {
-          const there = state.items.find((i) => i.id === item.id);
-          return there && JSON.stringify(itemOf({ ...item, h: item.h ?? there.h, z: item.z ?? there.z })) !== JSON.stringify(itemOf(there)) ? [item.id] : [];
-        });
+        const named = (Array.isArray(items) ? items : []).map((item) => ({ ...(item as object), id: (item as { id?: string } | null)?.id ?? crypto.randomUUID() })) as Item[];
+        const taken = new Set<string>();
+        for (const [n, item] of named.entries()) {
+          known(KINDS.find((kind) => kind === item.kind), item, "added");
+          // Compare as the board keeps it. The page fits the height to the words and the board gives it a place in the pile.
+          const same = (i: Item) => i.id === item.id;
+          const there = state.items.find(same) ?? named.slice(0, n).find(same);
+          if (there && JSON.stringify(itemOf({ ...item, h: item.h ?? there.h, z: item.z ?? there.z })) !== JSON.stringify(itemOf(there))) taken.add(item.id);
+        }
+        const kept: string[] = [];
+        const adding: Item[] = [];
+        for (const item of named) {
+          const blocked = item.kind === "line" && ((item.from && taken.has(item.from)) || (item.to && taken.has(item.to)));
+          if (taken.has(item.id) || blocked) kept.push(item.id);
+          else adding.push(item);
+        }
+        const done = commands.as(caller).add(adding);
+        const revs = Object.fromEntries(adding.flatMap((item) => "text" in item && item.text && state.items.some((i) => i.id === item.id && "text" in i && i.text === item.text) ? [[item.id, markOf(item.text)]] : []));
         await done;
-        const ids = named.map((i) => i.id);
+        const ids = adding.map((i) => i.id);
         worked(caller, ids);
         return { ids, revs, ...(kept.length && { kept }) };
       },
