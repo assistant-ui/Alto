@@ -92,24 +92,23 @@ function ProviderKeys({ provider, keys, onChange }: { provider: Provider; /** Ev
 let worker: LiveWorker | undefined;
 
 function Gateway() {
+  /** None until they are first read. */
   const [keys, setKeys] = useState<SavedKey[]>();
   /** None until the counts are first read. */
   const [counted, setCounted] = useState<Usage[]>();
   const usage = counted ?? [];
   const [problem, setProblem] = useState<string>();
-  const load = useCallback(async () => {
-    try {
-      const [k, u] = await Promise.all([worker!.call<SavedKey[]>("keys"), worker!.call<Usage[]>("usage")]);
-      setKeys(k);
-      setCounted(u);
-      setProblem(undefined);
-    } catch (e) {
-      setProblem(errorText(e));
-    }
+  /** Why the calls couldn't be read, until they are. */
+  const [uncounted, setUncounted] = useState<string>();
+  const load = useCallback(() => {
+    const read = <T,>(method: string, set: (answer: T) => void, say: (problem?: string) => void) =>
+      worker!.call<T>(method).then((answer) => (set(answer), say()), (e: unknown) => say(errorText(e)));
+    void read("keys", setKeys, setProblem);
+    void read("usage", setCounted, setUncounted);
   }, []);
   // Read again when the person comes back: calls meanwhile rest keys and wake them.
   useEffect(() => {
-    void load();
+    load();
     window.addEventListener("focus", load);
     return () => window.removeEventListener("focus", load);
   }, [load]);
@@ -132,11 +131,12 @@ function Gateway() {
         for, or for a model AI Gateway can't match to a provider, Alto asks you before that first one answers instead. Change your answer in Alto Settings, under App permissions. With several keys for a provider, calls
         stay on one, and move to the next when it is refused or rate limited.
       </p>
-      {(Object.keys(PROVIDERS) as Provider[]).map((p) => (
-        <ProviderKeys key={p} provider={p} keys={keys ?? []} onChange={change} />
+      {keys && (Object.keys(PROVIDERS) as Provider[]).map((p) => (
+        <ProviderKeys key={p} provider={p} keys={keys} onChange={change} />
       ))}
       {problem && <p className="py-2 text-meta text-destructive">{problem}</p>}
       <h2 className="pt-6 pb-2 text-title">Calls, last 30 days</h2>
+      {uncounted && <p className="pb-2 text-meta text-destructive">{uncounted}</p>}
       {usage.length > 0 && <p className="pb-2 text-meta text-muted-foreground">Each day starts at midnight UTC, {clock(Date.parse(today))} here.</p>}
       {usage.length === 0 ? (
         counted && <p className="py-2 text-muted-foreground">No app has called through AI Gateway yet.</p>
