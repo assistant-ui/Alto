@@ -55,13 +55,13 @@ export class Reviews {
   }
 
   /** Newest first, with the owner's counts; one philosophy's, if named. */
-  list(blueprint?: string): ReviewSummary[] {
-    const rows = blueprint ? this.#sql(`SELECT * FROM reviews WHERE blueprint = ? ORDER BY id DESC LIMIT ?`, blueprint, LIST_LIMIT) : this.#sql(`SELECT * FROM reviews ORDER BY id DESC LIMIT ?`, LIST_LIMIT);
+  list(blueprint?: string, limit = LIST_LIMIT): ReviewSummary[] {
+    const rows = blueprint ? this.#sql(`SELECT * FROM reviews WHERE blueprint = ? ORDER BY id DESC LIMIT ?`, blueprint, limit) : this.#sql(`SELECT * FROM reviews ORDER BY id DESC LIMIT ?`, limit);
     const reviews = rows.map(reviewOf);
     if (!reviews.length) return [];
     // The same reviews by a subquery, not one bound id each: Durable Objects' SQLite takes at most 100 bound values.
     const these = blueprint ? `SELECT id FROM reviews WHERE blueprint = ? ORDER BY id DESC LIMIT ?` : `SELECT id FROM reviews ORDER BY id DESC LIMIT ?`;
-    const bound = blueprint ? [blueprint, LIST_LIMIT] : [LIST_LIMIT];
+    const bound = blueprint ? [blueprint, limit] : [limit];
     const answers = new Map<number, Answer[]>();
     for (const a of this.#sql(`SELECT review, hunch, agree FROM review_answers WHERE review IN (${these})`, ...bound)) {
       const list = answers.get(Number(a.review)) ?? [];
