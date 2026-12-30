@@ -13,8 +13,8 @@ What changes:
 1. Next.js route handlers do more of what they do in Next. `next/headers` and `next/cache` work, `redirect()` and
    `notFound()` answer, and work given to `after()` runs to its end in the Alto cloud. A handler that imports `next/og`
    still stops the build, which now says why and what to do. For all of this, build your app again.
-2. In a Vite app with a server and several pages, every page that Vite builds can call the server, but for one shown in
-   the app's own iframe. Build your app again for this too.
+2. In a Vite app with a server and several pages, every page that Vite builds can call the server. So can a page that
+   the app shows in a frame of its own, in Next.js apps as well. Build your app again for this too.
 3. In Firefox, files and answers that take longer than a minute arrive, in every app and without a new build.
 
 Everything that changed:
