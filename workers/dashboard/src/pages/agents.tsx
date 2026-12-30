@@ -251,6 +251,17 @@ function AgentsHead({ children }: { children?: ReactNode }) {
   );
 }
 
+/** Goes where an answer leads, unless the person left the page meanwhile: what they write elsewhere stays. */
+function useGoFromHere() {
+  const navigate = useNavigate();
+  const here = useRef(false);
+  useEffect(() => {
+    here.current = true;
+    return () => void (here.current = false);
+  }, []);
+  return (to: string) => void (here.current && navigate(to));
+}
+
 /** Where the page is: in Settings, which opens over it. */
 function Crumbs({ className = "" }: { className?: string }) {
   return (
@@ -533,7 +544,7 @@ function HostPage({ id }: { id: string }) {
   const { hosts, sessions, unread: unreadSessions } = now ?? {};
   const [failed, setError] = useState<string>();
   const error = failed ?? unread;
-  const navigate = useNavigate();
+  const goFromHere = useGoFromHere();
   const h = hosts?.find((x) => x.id === id);
   if (!hosts) return <AgentsHead>{error ? <p className={agentsError} role="alert">{error}</p> : null}</AgentsHead>;
   if (!h) return <AgentsHead><p className={agentsPageEmpty}>No such host. It may have been removed.</p></AgentsHead>;
@@ -555,7 +566,7 @@ function HostPage({ id }: { id: string }) {
             className={`${ghostButton} agents-item-action flex-none can-hover:[.agents-item_&]:opacity-0 can-hover:[.agents-item:is(:hover,_:focus-within)_&]:opacity-100 max-md:ml-auto`}
             onClick={() => {
               if (confirm(`Remove ${h.name} from your hosts? Its daemon stops connecting; agents running there keep running until stopped there.`))
-                void removeHost(h.id).then(() => navigate("/agents"), (e: Error) => setError(e.message));
+                void removeHost(h.id).then(() => goFromHere("/agents"), (e: Error) => setError(e.message));
             }}
           >
             Remove
@@ -568,7 +579,7 @@ function HostPage({ id }: { id: string }) {
         </p>
       </AgentsHead>
       {error && <p className={agentsError} role="alert">{error}</p>}
-      {h.online ? <StartOnHost host={h} /> : <p className={agentsEmpty}>Open {appsOn(h)} on {h.name} to start an agent here.</p>}
+      {h.online ? <StartOnHost host={h} go={goFromHere} /> : <p className={agentsEmpty}>Open {appsOn(h)} on {h.name} to start an agent here.</p>}
       <h2 className={agentsSection}>Sessions</h2>
       {sessions && here.length === 0 && <p className={agentsEmpty}>None running.</p>}
       {here.length > 0 && (
@@ -721,13 +732,12 @@ function CodeToCompare({ id, host }: { id: string; host: AgentbaseHostView }) {
 }
 
 /** Starts an agent on the host (Claude Code, or another it runs, picked here), in a folder of its own there unless one is named, with a first message. */
-function StartOnHost({ host }: { host: AgentbaseHostView }) {
+function StartOnHost({ host, go }: { host: AgentbaseHostView; go: (to: string) => void }) {
   const [prompt, setPrompt] = useState("");
   const [folder, setFolder] = useState("");
   const [picked, setPicked] = useState("claude");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const navigate = useNavigate();
   const runs = Object.keys(PROVIDER_NAMES).filter((kind) => !cantStart(host, { provider: kind }));
   const provider = runs.includes(picked) ? picked : (runs[0] ?? "claude");
   const [unconfirmed, setUnconfirmed] = useState(false);
@@ -747,7 +757,7 @@ function StartOnHost({ host }: { host: AgentbaseHostView }) {
     setUnconfirmed(false);
     try {
       const s = await startOnHost({ host: host.id, known: host, asksThere, provider, prompt, ...(folder.trim() ? { folder: folder.trim() } : {}) });
-      navigate(`/agents/${s.id}`);
+      go(`/agents/${s.id}`);
     } catch (err) {
       setError((err as Error).message);
       setUnconfirmed(err instanceof NotConfirmed);
@@ -857,7 +867,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
   };
   const account = useAccount();
   const user = account.status === "signed-in" ? account.user.id : "";
-  const navigate = useNavigate();
+  const goFromHere = useGoFromHere();
   const { now: agentbase } = useRead(listHosts, (hosts) => placements(hosts).get(id)?.session.state === "starting");
   const onHost = where ? undefined : placements(agentbase).get(id);
   const signs = onHost?.host.hello?.signs ? { id, host: onHost.host.id } : undefined;
@@ -943,13 +953,13 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
       if (!confirm(`End "${s.name}"? ${stops} ${both}${then}`)) return;
       await endBoth({ where, session: s });
       dropCloudTreeCache();
-      navigate("/agents");
+      goFromHere("/agents");
     });
   };
   const putBack = () => void act(async () => (await restoreSession(id), dropCloudTreeCache(), getSession(where, id)));
   const purge = () => {
     const { title, text } = goesForGood([{ title: `"${s.name}"`, session: true, onHost: traced }]);
-    if (confirm(`${title} ${text}`)) void act(async () => (await purgeSession(id, s.trashed, { pressed: true }), dropCloudTreeCache(), navigate("/agents")));
+    if (confirm(`${title} ${text}`)) void act(async () => (await purgeSession(id, s.trashed, { pressed: true }), dropCloudTreeCache(), goFromHere("/agents")));
   };
   /** What is open in this session and the one that goes with it. */
   const inBoth = [...(mine ?? s).files, ...(other?.session.files ?? [])];
