@@ -104,14 +104,16 @@ function Gateway() {
   const [unread, setUnread] = useState<string>();
   /** Why the calls couldn't be read, until they are. */
   const [uncounted, setUncounted] = useState<string>();
-  /** The latest read: an earlier one answering late is dropped. */
-  const reads = useRef(0);
+  /** The latest read of each: an earlier one answering late is dropped. A save or removal that answers counts as one of the keys. */
+  const keyReads = useRef(0);
+  const usageReads = useRef(0);
   const load = useCallback(() => {
-    const n = ++reads.current;
-    const read = <T,>(method: string, set: (answer: T) => void, say: (problem?: string) => void) =>
-      worker!.call<T>(method).then((answer) => n === reads.current && (set(answer), say()), (e: unknown) => n === reads.current && say(errorText(e)));
-    void read<SavedKey[]>("keys", (now) => (setKeys(now), setProblem(undefined)), setUnread);
-    void read("usage", setCounted, setUncounted);
+    const read = <T,>(reads: { current: number }, method: string, set: (answer: T) => void, say: (problem?: string) => void) => {
+      const n = ++reads.current;
+      void worker!.call<T>(method).then((answer) => n === reads.current && (set(answer), say()), (e: unknown) => n === reads.current && say(errorText(e)));
+    };
+    read<SavedKey[]>(keyReads, "keys", (now) => (setKeys(now), setProblem(undefined)), setUnread);
+    read(usageReads, "usage", setCounted, setUncounted);
   }, []);
   // Read again when the person comes back: calls meanwhile rest keys and wake them.
   useEffect(() => {
@@ -128,6 +130,8 @@ function Gateway() {
     } catch (e) {
       setProblem(errorText(e));
       return false;
+    } finally {
+      keyReads.current++;
     }
   };
   const again = { label: "Try again", run: load };
