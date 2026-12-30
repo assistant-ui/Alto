@@ -151,7 +151,7 @@ export function SharedFile({ worker, viewport, kept }: { worker: LiveWorker; vie
         told = moved;
         try {
           // A backend of an older build takes it as a command only.
-          if (getState()?.pages) setContext("default", { tab, ...p, moved });
+          if (getState()?.here) setContext("default", { tab, ...p, moved });
           else setMe((await commands.presence({ ...p, beat })).user);
         } catch (error) {
           console.error("[frame] presence failed:", error);
@@ -166,9 +166,9 @@ export function SharedFile({ worker, viewport, kept }: { worker: LiveWorker; vie
       send({ ...mine.current });
     };
   }, [commands, getState, setContext, tab]);
-  const said = state?.pages?.[tab]?.user;
-  // Kept once known: a page that comes back may miss from the list for a moment.
-  useEffect(() => void (said && setMe(said)), [said]);
+  const said = state?.here?.find((page) => page.id === tab)?.user;
+  // Kept once known: a page that comes back may miss from the list, or find its name taken.
+  useEffect(() => void (said && setMe((was) => was ?? said)), [said]);
   useEffect(() => {
     if (!editor || shownInside()) return;
     mine.current.selection = editor.getState().selection;
@@ -196,7 +196,7 @@ export function SharedFile({ worker, viewport, kept }: { worker: LiveWorker; vie
     };
     return <Workspace editor={editor} storage={viewport} kept={keepViewport} layer={<PresenceLayer worker={worker} onCursor={onCursor} />} notices={<Down />} />;
   }, [editor, viewport, worker, tell]);
-  const presence = useMemo(() => ({ presence: state?.presence ?? {}, me: said ?? me }), [state?.presence, said, me]);
+  const presence = useMemo(() => ({ presence: state?.presence ?? {}, me: me ?? said }), [state?.presence, said, me]);
   if (!workspace) {
     return (
       <Opening>
