@@ -14,7 +14,7 @@ import { DBAT_TOKEN_S } from "../../identity/auth/dbat-record";
 import { fileName } from "../../../../packages/protocol/src/shown-name";
 import { instanceName } from "../../routing";
 import { declares } from "../../../../packages/app-bundle/src/swbn/manifest";
-import { GrantError, liveWorkerId, parseLiveWorkerId, applyGrant, grantsFrom, isGrantRole, rolesOf, trashExpired, type GrantRole, type Grants, type Role } from "../../../../packages/protocol/src/live-workers";
+import { GrantError, liveWorkerId, parseLiveWorkerId, applyGrant, byPerson, grantsFrom, isGrantRole, rolesOf, trashExpired, type GrantRole, type Grants, type Role } from "../../../../packages/protocol/src/live-workers";
 import { AgentGrants, PREFIX as AGENT_PREFIX, isRefusal, type AgentGrant, type AgentView, type Refusal as AgentRefusal } from "../../files/sharing/agent-grants";
 import { capRole, clientHeader, type ClientKind, type Via as OAuthVia } from "../../identity/oauth/oauth";
 import { LIMITS_ACL, addedByName, linkForKey, linkKey, linkState, linkUntil, liveLinks, makeLink, type AccessEvent, type AccessType, type Link, type Via } from "../../files/sharing/acl";
@@ -177,7 +177,7 @@ const INVITE_MS = 30 * 86400_000;
  * A file's side of its invites (AppRunner #invites): by person, with the handle its owner typed for them (`typed`), if
  * they typed one. Who the person is, the file never looks up: the owner sees what they typed until it is accepted.
  */
-type InviteRecords = Record<string, { role: GrantRole; at: number; expiresAt: number; typed?: string }>;
+type InviteRecord = { role: GrantRole; at: number; expiresAt: number; typed?: string };
 
 /** What a file's grant store answers an agent's token request (AppRunner platformAgentRedeem, platformAgentRefresh). */
 type AgentTokens = { user: string; role: Role; via: OAuthVia; resource: string; refresh: string };
@@ -534,6 +534,10 @@ export class AppRunner extends DurableObject<Env> {
   #grants(): Grants {
     const meta = this.#meta();
     return grantsFrom(meta?.owner ?? "", this.#kv.get<Record<string, GrantRole>>("grants"));
+  }
+  /** A row that has something of each person, by their account (byPerson). */
+  #ofPeople<T>(key: string): Record<string, T> {
+    return byPerson(this.#kv.get<Record<string, T>>(key));
   }
   #setGrants(g: Grants) {
     this.#kv.put("grants", g.grants);
@@ -1512,7 +1516,7 @@ export class AppRunner extends DurableObject<Env> {
       const meta = this.#meta();
       if (!meta || meta.purging) return false;
       if (meta.owner === from) {
-        const { [from]: _, ...ids } = this.#kv.get<Record<string, string>>("ids") ?? {};
+        const { [from]: _, ...ids } = this.#ofPeople<string>("ids");
         this.#kv.put("ids", { ...ids, [to]: id });
         this.#kv.put("meta", { ...meta, owner: to });
         // What the draft didn't use of the day.
@@ -1624,7 +1628,7 @@ export class AppRunner extends DurableObject<Env> {
     let knew = false;
     const links = Object.entries(this.#kv.get<Record<string, Link>>("links") ?? {});
     if (links.some(([, l]) => l.by === user)) this.#kv.put("links", Object.fromEntries(links.map(([id, l]) => [id, l.by === user ? { ...l, by: "" } : l])));
-    if (user in (this.#kv.get<InviteRecords>("invites") ?? {})) {
+    if (user in this.#ofPeople("invites")) {
       await this.#endInvite(meta, user);
       knew = true;
     }
@@ -1638,7 +1642,7 @@ export class AppRunner extends DurableObject<Env> {
     // They can save nothing more by now.
     if (await this.#forgetPrivate(user)) knew = true;
     for (const key of ["profiles", "profile-lookups", "ever", "grant-via", "join-cap", "ids", "hand-links", "hand-declined"]) {
-      const { [user]: was, ...rest } = this.#kv.get<Record<string, unknown>>(key) ?? {};
+      const { [user]: was, ...rest } = this.#ofPeople<unknown>(key);
       if (was === undefined) continue;
       this.#kv.put(key, rest);
       knew = true;
@@ -1699,7 +1703,7 @@ export class AppRunner extends DurableObject<Env> {
 
   /** The id in the app of everybody the app ever heard of here, by account: one from before apps had ids of their own has the account's. Nobody is looked up. */
   #appIds(): Record<string, string> {
-    return { ...Object.fromEntries((this.#kv.get<string[]>("old-people") ?? []).map((u) => [u, u])), ...this.#kv.get<Record<string, string>>("ids") };
+    return byPerson({ ...Object.fromEntries((this.#kv.get<string[]>("old-people") ?? []).map((u) => [u, u])), ...this.#kv.get<Record<string, string>>("ids") });
   }
 
   async #forgetRows(forget: (copier: CopierStub) => Promise<{ rows: number; left: number }>): Promise<number> {
@@ -3084,14 +3088,14 @@ export class AppRunner extends DurableObject<Env> {
     return this.#kv.get<number>("acl-rev") ?? 0;
   }
   #vias() {
-    return this.#kv.get<Record<string, Via>>("grant-via") ?? {};
+    return this.#ofPeople<Via>("grant-via");
   }
   /**
    * Each person the owner removed or lowered: the most a share link gives them back (#join), null for nothing. It
    * stays until the owner makes them an editor, so a key they read while they had more doesn't undo the owner's change.
    */
   #joinCaps() {
-    return this.#kv.get<Record<string, "viewer" | null>>("join-cap") ?? {};
+    return this.#ofPeople<"viewer" | null>("join-cap");
   }
   /**
    * The calls under way that may share the file, each with whom was taken off since it began, on the file or not: a share
@@ -3112,7 +3116,7 @@ export class AppRunner extends DurableObject<Env> {
   }
   /** Everyone who ever held a role here, with when they first did: people() answers for them. The privacy policy names this record: what is kept, who sees it and for how long changes there too. */
   #ever() {
-    return this.#kv.get<Record<string, number>>("ever") ?? {};
+    return this.#ofPeople<number>("ever");
   }
   #linkSecret() {
     let s = this.#kv.get<string>("link-secret");
@@ -3259,12 +3263,12 @@ export class AppRunner extends DurableObject<Env> {
     const { role, via } = given;
     const g = this.#grants();
     const was = g.grants[user];
-    const grants = { ...g.grants };
+    const grants = byPerson(g.grants);
     if (role === null) delete grants[user];
     else grants[user] = role;
     this.#setGrants({ owner: g.owner, grants });
     // In, by whichever way, or taken off: an invite they had waiting is over.
-    const { [user]: invite, ...invites } = this.#kv.get<InviteRecords>("invites") ?? {};
+    const { [user]: invite, ...invites } = this.#ofPeople<InviteRecord>("invites");
     const spent = invite !== undefined;
     if (spent) this.#kv.put("invites", invites);
     // Out: being on it again later doesn't bring the ask back.
@@ -3302,16 +3306,16 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /** The invites waiting on their people (#membersCall), past INVITE_MS left out, and those of people who are on the file. */
-  #invites(): InviteRecords {
+  #invites(): Record<string, InviteRecord> {
     const now = Date.now();
-    const all = this.#kv.get<InviteRecords>("invites") ?? {};
+    const all = this.#ofPeople<InviteRecord>("invites");
     const { grants } = this.#grants();
     // Field by field: one from before Dec 30, 2026 has the person's name and handle beside these.
-    return Object.fromEntries(
+    return byPerson(Object.fromEntries(
       Object.entries(all)
         .filter(([who, i]) => i.expiresAt > now && !(who in grants))
         .map(([who, { role, at, expiresAt, typed }]) => [who, { role, at, expiresAt, ...(typed ? { typed } : {}) }]),
-    );
+    ));
   }
 
   /**
@@ -3412,7 +3416,7 @@ export class AppRunner extends DurableObject<Env> {
 
   /** Ends every invite of this file, and the ask to take it over, here and in each person's Home: the file was deleted. */
   async #endAllInvites(meta: Meta) {
-    const all = this.#kv.get<InviteRecords>("invites") ?? {};
+    const all = this.#ofPeople<InviteRecord>("invites");
     this.#kv.delete("invites");
     this.#dropHandOver(meta);
     await Promise.all(Object.keys(all).map((who) => this.ctx.exports.Inbox.getByName(who).removeInvite(meta.app, this.#id(meta)).catch(() => {})));
@@ -3425,7 +3429,7 @@ export class AppRunner extends DurableObject<Env> {
 
   /** Ends `who`'s invite on both sides: here and in their Home. */
   async #endInvite(meta: Meta, who: string) {
-    const all = this.#kv.get<InviteRecords>("invites") ?? {};
+    const all = this.#ofPeople<InviteRecord>("invites");
     if (who in all) {
       delete all[who];
       this.#kv.put("invites", all);
@@ -3562,7 +3566,7 @@ export class AppRunner extends DurableObject<Env> {
     const was = this.#grants().grants[who];
     if (role !== null && !(role === "viewer" && was === "editor")) return [];
     const via = this.#vias()[who]?.via;
-    const seen = this.#kv.get<Record<string, string[]>>("hand-links")?.[who];
+    const seen = this.#ofPeople<string[]>("hand-links")[who];
     return Object.values(this.#kv.get<Record<string, Link>>("links") ?? {}).filter((l) => ((l.id === via && !left) || seen?.includes(l.id)) && l.revokedAt === undefined && (role === null || l.role === "editor"));
   }
 
@@ -3716,7 +3720,7 @@ export class AppRunner extends DurableObject<Env> {
 
   /** Whether `user`, still on the file, declined it less than HAND_OVER.declinedMs ago. */
   #declined(user: string): true | undefined {
-    const at = this.#kv.get<Record<string, number>>("hand-declined")?.[user];
+    const at = this.#ofPeople<number>("hand-declined")[user];
     return at !== undefined && Date.now() < at + HAND_OVER.declinedMs && this.#grants().grants[user] ? true : undefined;
   }
 
@@ -3725,7 +3729,7 @@ export class AppRunner extends DurableObject<Env> {
     if (await this.#shut()) return no("restoring", RESTORING, 503);
     const meta = this.#meta();
     if (!meta || !this.#isHere() || !this.#declined(user)) return NO_ASK;
-    const { [user]: _, ...rest } = this.#kv.get<Record<string, number>>("hand-declined") ?? {};
+    const { [user]: _, ...rest } = this.#ofPeople<number>("hand-declined");
     this.#kv.put("hand-declined", rest);
     await this.#sayHandOver(meta.owner, user, willingNotice);
     return { ok: true };
@@ -3901,7 +3905,7 @@ export class AppRunner extends DurableObject<Env> {
    */
   #heirs(not: readonly string[] = []): string[] {
     if (this.#kv.get("hand-none") || this.#cantHandOver()) return [];
-    const declined = this.#kv.get<Record<string, number>>("hand-declined") ?? {};
+    const declined = this.#ofPeople<number>("hand-declined");
     const ever = this.#ever();
     const vias = this.#vias();
     return Object.entries(this.#grants().grants)
@@ -4032,7 +4036,7 @@ export class AppRunner extends DurableObject<Env> {
       ...(left ? { left: left.why } : {}),
       ...(named ? { name: named.name, named: named.named === true } : {}),
       connections: Object.keys(bound).filter((c) => bound[c] === from),
-      invited: Object.keys(kv.get<InviteRecords>("invites") ?? {}),
+      invited: Object.keys(this.#ofPeople("invites")),
       agents: this.#agents().revokeAll(),
     };
     kv.put("handed", [...(kv.get<Handed[]>("handed") ?? []), handed]);
@@ -4313,7 +4317,7 @@ export class AppRunner extends DurableObject<Env> {
     const meta = this.#meta()!;
     const current = await this.#profiles();
     const have = new Set(current.map((p) => p.id));
-    const known = this.#kv.get<Record<string, Profile>>("profiles") ?? {};
+    const known = this.#ofPeople<Profile>("profiles");
     const gone = Object.keys(this.#ever())
       .filter((u) => !have.has(u) && u !== meta.owner)
       .map((id) => ({ id, role: null, ...(known[id]?.name ? { name: known[id].name } : {}), ...(cleanImage(known[id]?.image) ? { image: cleanImage(known[id]?.image) } : {}) }));
@@ -5360,7 +5364,7 @@ export class AppRunner extends DurableObject<Env> {
   /** Notes a member's name and avatar from their token, when they changed. */
   #seen(user: string, profile: Profile | undefined) {
     if (!profile) return;
-    const all = this.#kv.get<Record<string, Profile>>("profiles") ?? {};
+    const all = this.#ofPeople<Profile>("profiles");
     const prev = all[user];
     const name = cleanName(profile.name);
     const image = cleanImage(profile.image);
@@ -5391,15 +5395,15 @@ export class AppRunner extends DurableObject<Env> {
     const meta = this.#meta()!;
     const g = this.#grants();
     const ids = [meta.owner, ...Object.keys(g.grants)];
-    let known = this.#kv.get<Record<string, Profile>>("profiles") ?? {};
-    const looked = this.#kv.get<Record<string, number>>("profile-lookups") ?? {};
+    let known = this.#ofPeople<Profile>("profiles");
+    const looked = this.#ofPeople<number>("profile-lookups");
     const now = Date.now();
     const missing = ids.filter((u) => !isGuest(u) && !known[u] && (looked[u] ?? 0) < now - LIMITS.profileLookupMs).slice(0, 20);
     if (missing.length) {
       const found = await Promise.all(
         missing.map((u) => (this.ctx.exports.Inbox.getByName(u).profile() as Promise<Profile | null>).catch(() => null)),
       );
-      known = { ...(this.#kv.get<Record<string, Profile>>("profiles") ?? {}) };
+      known = this.#ofPeople<Profile>("profiles");
       const nextLooked: Record<string, number> = {};
       for (const u of ids) if (looked[u]) nextLooked[u] = looked[u];
       missing.forEach((u, i) => {

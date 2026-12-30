@@ -68,14 +68,21 @@ export function parseHostLiveWorkerId(id: unknown): Omit<LiveWorkerRef, "host"> 
   return i > 0 && CLASS_RE.test(ref.name) && KEY_RE.test(ref.key) ? ref : undefined;
 }
 
-/** Who holds what in one LiveWorker: the owner, plus grants. */
+/**
+ * What there is of each person, by their id: a copy of `entries` that has these alone. A plain object also has what every
+ * object has, so `in` and a look by an id find something under names nobody put there.
+ * It can be stored and sent as JSON, but no call to another Durable Object takes it: spread it into a plain one for that.
+ */
+export const byPerson = <T>(entries?: Readonly<Record<string, T>>): Record<string, T> => Object.assign(Object.create(null), entries);
+
+/** Who holds what in one LiveWorker: the owner, plus grants (byPerson). */
 export interface Grants {
   owner: string;
   grants: Record<string, GrantRole>;
 }
 
 export function grantsFrom(owner: string, stored: Record<string, GrantRole> | undefined): Grants {
-  const grants: Record<string, GrantRole> = {};
+  const grants = byPerson<GrantRole>();
   for (const [u, r] of Object.entries(stored ?? {})) if (u !== owner && isGrantRole(r)) grants[u] = r;
   return { owner, grants };
 }
@@ -83,7 +90,7 @@ export function grantsFrom(owner: string, stored: Record<string, GrantRole> | un
 /** The roles of `user`, or [] when they hold none. */
 export function rolesOf(g: Grants, user: string): Role[] {
   if (user === g.owner) return ["owner"];
-  const r = Object.hasOwn(g.grants, user) ? g.grants[user] : undefined;
+  const r = g.grants[user];
   return r ? [r] : [];
 }
 
@@ -106,7 +113,7 @@ export function applyGrant(g: Grants, by: string, user: unknown, role: unknown, 
   const who = typeof user === "string" ? user.trim() : "";
   if (!who || who.length > 200 || /\s/.test(who)) throw new GrantError("bad-user", "Send { user: <user id> }.");
   if (who === g.owner) throw new GrantError("bad-user", "The owner already has every role.");
-  const grants = { ...g.grants };
+  const grants = byPerson(g.grants);
   if (role === null) delete grants[who];
   else if (!isGrantRole(role)) throw new GrantError("bad-role", 'role is "editor" or "viewer".');
   else {
