@@ -293,7 +293,7 @@ function Images({ worker }: { worker: LiveWorker }) {
         onReplace={() => picker.current?.click()}
         onOriginal={() => (leave(), void run(toOriginal))}
         onVersion={(id) => (leave(), void run(async () => (await shownOf(wire, own).to(id), swapped(own, picture!.id, id))))}
-        onForget={() => void run(async () => (await commands.forget(), history.clear()))}
+        onForget={(saw) => void run(async () => (await commands.forget(saw), history.clear()))}
         run={run}
         say={say}
       />
