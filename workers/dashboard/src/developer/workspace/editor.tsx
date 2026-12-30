@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { shortcutKey } from "alto-ui/keys";
+import { useCodeText } from "alto-ui/use-code-text";
 import { writeFile } from "../dev-apps";
 import { shown } from "./file-paths";
 
@@ -32,7 +33,6 @@ export function Editor({ appId, path, content, flush, discard, readOnly }: {
       stale = true;
     };
   }, [path]);
-  const painted = useMemo(() => paint?.(draft), [paint, draft]);
 
   // Follow writes from elsewhere (an agent) unless there are unsaved edits.
   useEffect(() => {
@@ -76,7 +76,9 @@ export function Editor({ appId, path, content, flush, discard, readOnly }: {
     pending.current = text;
     timer.current = window.setTimeout(() => void save(text), AUTOSAVE_MS);
   };
-  const lines = useMemo(() => Array.from({ length: draft.split("\n").length }, (_, i) => i + 1).join("\n"), [draft]);
+  const { area, text, type, ...composition } = useCodeText(draft, readOnly, edit);
+  const painted = useMemo(() => paint?.(text), [paint, text]);
+  const lines = useMemo(() => Array.from({ length: text.split("\n").length }, (_, i) => i + 1).join("\n"), [text]);
 
   // The text in colour, with a see-through textarea laid exactly over it, both in one scroller: the textarea does the
   // typing, the selection and undo, and what shows is the coloured copy under it. A last line break has a line after
@@ -93,20 +95,22 @@ export function Editor({ appId, path, content, flush, discard, readOnly }: {
         </div>
         <div className="dev-edit-text relative flex-1 [&>pre]:m-0 [&>pre]:py-3 [&>pre]:pr-8 [&>pre]:pl-0 [&>pre]:[border:none] [&>pre]:rounded-none [&>pre]:[font-family:inherit] [&>pre]:text-[length:inherit] [&>pre]:[font-weight:inherit] [&>pre]:[font-style:inherit] [&>pre]:leading-[inherit] [&>pre]:tracking-[normal] [&>pre]:[font-variant-ligatures:none] [&>pre]:[tab-size:2] [&>pre]:whitespace-pre [&>textarea]:m-0 [&>textarea]:py-3 [&>textarea]:pr-8 [&>textarea]:pl-0 [&>textarea]:[border:none] [&>textarea]:rounded-none [&>textarea]:[font-family:inherit] [&>textarea]:text-[length:inherit] [&>textarea]:[font-weight:inherit] [&>textarea]:[font-style:inherit] [&>textarea]:leading-[inherit] [&>textarea]:tracking-[normal] [&>textarea]:[font-variant-ligatures:none] [&>textarea]:[tab-size:2] [&>textarea]:whitespace-pre [&>pre]:text-foreground [&>textarea]:absolute [&>textarea]:inset-0 [&>textarea]:w-full [&>textarea]:h-full [&>textarea]:[outline:none] [&>textarea]:resize-none [&>textarea]:overflow-hidden [&>textarea]:bg-transparent [&>textarea]:text-transparent [&>textarea]:caret-foreground [&>pre_span]:[font-weight:inherit]!">
           {painted === undefined ? (
-            <pre translate="no" aria-hidden>{`${draft}\n`}</pre>
+            <pre translate="no" aria-hidden>{`${text}\n`}</pre>
           ) : (
             // Shiki's HTML, which escapes the text it colours.
             <pre translate="no" aria-hidden dangerouslySetInnerHTML={{ __html: `${painted}\n` }} />
           )}
           <textarea
+            ref={area}
             aria-label={readOnly ? shown(path) : `Edit ${shown(path)}`}
             readOnly={readOnly}
             spellCheck={false}
             autoCapitalize="off"
             autoCorrect="off"
             wrap="off"
-            value={draft}
-            onChange={(e) => edit(e.target.value)}
+            value={text}
+            onChange={(e) => type(e.target.value)}
+            {...composition}
             // A key can scroll the field itself a few pixels; it's the scroller round both that scrolls.
             onScroll={(e) => {
               e.currentTarget.scrollTop = 0;
@@ -122,7 +126,7 @@ export function Editor({ appId, path, content, flush, discard, readOnly }: {
                 e.preventDefault();
                 const el = e.currentTarget;
                 el.setRangeText("  ", el.selectionStart, el.selectionEnd, "end");
-                edit(el.value);
+                type(el.value);
               }
             }}
           />
