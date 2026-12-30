@@ -25,7 +25,8 @@ export let raw = false;
 export let source = false;
 export let naming = false;
 export let editingAuthor = false;
-export let editingDescription = false;
+/** The description's box is open: true, or what was written in it. */
+export let editingDescription: boolean | string = false;
 /** Changes that no person's name is on are here (staged.ts): "ask" whether they are theirs, "no" once they said they aren't. */
 let someones: "ask" | "no" | undefined;
 /** The commit Commits shows, if one. */

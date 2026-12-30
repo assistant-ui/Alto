@@ -1,6 +1,6 @@
 import { Button, cn, Textarea } from "alto-ui";
 import { BookOpen, Cloud, GitBranch, History, Laptop, Pencil, Users } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { commitFirst, composing, escapes } from "alto-ui/keys";
 import { type Activity, type LanguageBytes } from "../shared/history";
 import { ContributorsList, LanguageBar } from "./insights";
@@ -13,32 +13,30 @@ import { openHistory, openView } from "./navigation";
 import { render } from "./render";
 import { repo, server } from "./repository";
 import { fail } from "./say";
-import { branchNames, canWrite, description, editingDescription, setDescription, setEditingDescription } from "./state";
+import { branchNames, canWrite, description, editingDescription, redraw, setDescription, setEditingDescription, subscribe } from "./state";
 import { BADGE, IconButton, NOTE } from "./ui";
 
 // --- Code: About, beside the root
 
 export function About({ readmePath }: { readmePath?: string }) {
   const at = head;
-  const [desc, setDesc] = useState<string>();
-  const [editingDesc, setEditingDesc] = useState(editingDescription);
+  const desc = useSyncExternalStore(subscribe, () => description);
+  const editingDesc = useSyncExternalStore(subscribe, () => editingDescription);
   const [activity, setActivity] = useState<Activity | null>();
   const [langs, setLangs] = useState<LanguageBytes[] | null>();
   useEffect(() => {
-    void repo.description().then(setDesc, () => setDesc(description));
     if (!at) return;
     void repo.activity(at).then(setActivity, () => setActivity(null));
     void repo.languages(at).then(setLangs, () => setLangs(null));
   }, [at]);
-  const edit = (on: boolean) => (setEditingDescription(on), setEditingDesc(on));
-  const save = async (box: HTMLTextAreaElement) => {
-    const text = box.value;
+  const edit = (on: boolean) => (setEditingDescription(on), redraw());
+  const save = async (text: string) => {
+    setEditingDescription(text);
     try {
       setDescription(await repo.setDescription(text));
-      setDesc(description);
-      setEditingDescription(false);
-      // One written in, or opened again, while it was sent stays open.
-      if (box.isConnected && box.value === text) setEditingDesc(false);
+      // A box written in, or opened again, while it was sent stays open.
+      if (editingDescription === text) setEditingDescription(false);
+      redraw();
       await render();
     } catch (e) {
       fail(e);
@@ -52,14 +50,14 @@ export function About({ readmePath }: { readmePath?: string }) {
       <section className="grid gap-3">
         <div className="flex items-center justify-between">
           <h2 className="text-title">About</h2>
-          {canWrite && <IconButton icon={Pencil} label="Edit the description" onClick={() => edit(true)} />}
+          {canWrite && <IconButton icon={Pencil} label="Edit the description" onClick={() => editingDesc === false && edit(true)} />}
         </div>
-        {editingDesc ? (
+        {editingDesc !== false ? (
           <form
             className="grid gap-2"
             onSubmit={(e) => {
               e.preventDefault();
-              void save(e.currentTarget.elements.namedItem("description") as HTMLTextAreaElement);
+              void save((e.currentTarget.elements.namedItem("description") as HTMLTextAreaElement).value);
             }}
           >
             <Textarea
@@ -69,7 +67,8 @@ export function About({ readmePath }: { readmePath?: string }) {
               maxLength={350}
               rows={3}
               placeholder="What this repository is"
-              defaultValue={desc}
+              defaultValue={editingDesc === true ? desc : editingDesc}
+              onChange={(e) => setEditingDescription(e.target.value)}
               onKeyDown={(e) => {
                 if (composing(e)) return;
                 if (e.key === "Enter" && !e.shiftKey && !commitFirst(e)) {
@@ -88,7 +87,7 @@ export function About({ readmePath }: { readmePath?: string }) {
             </span>
           </form>
         ) : (
-          <p className="text-message">{(desc && showMarks(desc)) || <span className="text-muted-foreground">{desc === undefined ? "" : canWrite ? "No description yet." : "No description."}</span>}</p>
+          <p className="text-message">{(desc && showMarks(desc)) || <span className="text-muted-foreground">{canWrite ? "No description yet." : "No description."}</span>}</p>
         )}
         <ul className="grid gap-1.5">
           {readmePath && (
