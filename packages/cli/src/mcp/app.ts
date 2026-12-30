@@ -233,6 +233,8 @@ function joined(how: "merge" | "lines", answers: { name: string; result?: Result
 
 /** The tools whose answer is a file to save: the caller asked for one. */
 const FILE_TOOLS = new Set(["attachment.get", "file"]);
+/** Where it goes, this CLI's own flags on each of them: a server that has none of the kind isn't sent them. */
+const SAVE_FLAGS = { out: { type: "string", description: "Where to save it: a file, or a folder to put it in." }, force: { type: "boolean", description: "Write over a file that is there." } };
 
 const isFile = (c: Content) => (c.type === "resource" && typeof c.resource?.blob === "string") || (c.type === "resource_link" && typeof c.uri === "string");
 
@@ -407,15 +409,17 @@ export async function runSpan(command: string, span: Span, given: readonly strin
         tool({
           ...(t.title && { title: t.title }),
           description: t.description ?? "",
-          parameters: t.inputSchema as never,
+          parameters: (FILE_TOOLS.has(t.name) ? { ...t.inputSchema, properties: { ...t.inputSchema.properties, ...SAVE_FLAGS } } : t.inputSchema) as never,
           ...(t.annotations && { annotations: t.annotations as never }),
           ...(t._meta && { _meta: t._meta }),
-          execute: async (args: Record<string, unknown>, ctx: { meta?: Record<string, unknown> }) => {
+          execute: async (given: Record<string, unknown>, ctx: { meta?: Record<string, unknown> }) => {
             const meta = ctx.meta;
+            const own = (key: string) => FILE_TOOLS.has(t.name) && Object.hasOwn(SAVE_FLAGS, key) && !Object.hasOwn(t.inputSchema.properties ?? {}, key);
+            const args = Object.fromEntries(Object.entries(given).filter(([key]) => !own(key)));
             // Where a file goes is the caller's word: `out` and `force` count only as typed flags, whatever the server's
             // schema makes of the other arguments.
             const typed = (flag: string) => argv.some((a) => a === `--${flag}` || a.startsWith(`--${flag}=`));
-            const save = { ...(typed("out") && { out: args.out }), ...(typed("force") && { force: args.force }) };
+            const save = { ...(typed("out") && { out: given.out }), ...(typed("force") && { force: given.force }) };
             const to = await route(t, args);
             if ("one" in to) return toolResult((await writeFiles(await once(to.one, t, args, meta), to.one, save, o)) as McpToolResult);
             if (to.across === "first") {
