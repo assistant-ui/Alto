@@ -1,3 +1,4 @@
+import { shortcutKey } from "alto-ui/keys";
 import { type MouseEvent, type PointerEvent, type RefObject, useEffect, useRef, useState } from "react";
 import type { TimelinePoint } from "./build-timeline";
 import { edgeScrollSpeed } from "./edge-scroll";
@@ -192,7 +193,7 @@ export function usePointSelection(
       // Ctrl/Cmd+C copies the selected points, unless the keys are meant for a text field or selected text.
       const target = event.target as HTMLElement | null;
       const typing = !!target?.closest("input, textarea, [contenteditable='true']");
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "c" && !typing && !window.getSelection()?.toString()) {
+      if ((event.metaKey || event.ctrlKey) && shortcutKey(event) === "c" && !typing && !window.getSelection()?.toString()) {
         if (!selectedRef.current) return;
         event.preventDefault();
         onCopyRef.current();

@@ -7,6 +7,7 @@ import { highlight } from "alto-ui/highlight";
 import { beside } from "../shared/versions";
 import { Boundary } from "alto-ui/boundary";
 import { hasMarks, showMarks } from "alto-ui/hidden-marks";
+import { shortcutKey } from "alto-ui/keys";
 import { plural } from "./ui";
 import { BranchPicker } from "./branch-picker";
 import { bytesOf, changes, countEdit, put, stage, stageText, undo } from "./changes";
@@ -81,7 +82,7 @@ export function Editor({
       className="field-sizing-fixed min-h-[60vh] resize-y rounded-none border-0 px-4 py-3 font-mono text-meta leading-5 focus-visible:ring-0 dark:bg-transparent"
       onKeyDown={(e) => {
         const area = e.currentTarget;
-        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        if ((e.metaKey || e.ctrlKey) && shortcutKey(e) === "s") {
           e.preventDefault();
           void onDone(area.value);
         } else if (e.key === "Tab" && !e.shiftKey) {

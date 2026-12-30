@@ -1,6 +1,6 @@
 // Local search across titles, headings and the text under each heading. Keep the best passage per page.
 import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type Ref } from "react";
-import { commitFirst, composing, escapes } from "alto-ui/keys";
+import { commitFirst, composing, escapes, shortcutKey } from "alto-ui/keys";
 import { destination, openSearch, results } from "./doc-matches";
 import { docIcon, plainPress } from "./doc-list";
 import { Button, Icon, IconButton, Kbd, SearchField } from "./ds";
@@ -65,7 +65,7 @@ export function DocSearch({ go, open }: { go: (path: string) => void; open?: Ref
       // In the shell, Cmd/Ctrl+K belongs to Alto. The standalone docs use it for their own search.
       const inShell = dialog.current?.closest(".explore-page");
       const modified = event.metaKey || event.ctrlKey;
-      if (modified ? inShell || event.key.toLowerCase() !== "k" : event.key !== "/") return;
+      if (modified ? inShell || shortcutKey(event) !== "k" : event.key !== "/") return;
       if ((event.target as Element)?.closest?.("input, textarea, select, [contenteditable], [role=dialog], dialog")) return;
       if (!dialog.current?.parentElement?.getClientRects().length || document.querySelector("dialog[open], [aria-modal=true]")) return;
       event.preventDefault();

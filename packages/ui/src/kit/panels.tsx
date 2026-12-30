@@ -6,6 +6,7 @@ import { LayoutAlignBottomIcon, LayoutAlignLeftIcon, LayoutAlignRightIcon, Sideb
 import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { Group, Panel, Separator, usePanelRef, type Layout, type LayoutChangedMeta } from "react-resizable-panels";
+import { shortcutKey } from "../input/keys";
 import { keep, kept } from "../storage/kept";
 import { cx } from "./cx";
 import { IconButton } from "./icon-button";
@@ -196,8 +197,7 @@ export function Panels({ left, right, bottom, headers = {}, headerBorder = {}, g
       const focused = document.activeElement?.closest("[data-panels]");
       if (e.defaultPrevented || (focused !== mine && (inner || (focused && mine?.contains(focused))))) return;
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
-      // Some carry no key, such as the ones a browser sends as it fills in a form.
-      const side = (Object.keys(SIDES) as Side[]).find((one) => has(one) && SIDES[one].key === e.key?.toLowerCase());
+      const side = (Object.keys(SIDES) as Side[]).find((one) => has(one) && SIDES[one].key === shortcutKey(e));
       if (!side) return;
       e.preventDefault();
       toggle(side);

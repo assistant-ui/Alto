@@ -5,6 +5,7 @@
 // shell's own, under its header: Alto's sidebar, flat along the window's start, and the cards at its end.
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type Ref, type RefObject } from "react";
 import { Group, Panel, Separator, usePanelRef, type Layout, type LayoutChangedMeta } from "react-resizable-panels";
+import { shortcutKey } from "alto-ui/keys";
 import { IconButton } from "./button";
 import { besideDialog } from "./beside-dialog";
 import { useKept } from "../platform/storage/use-kept";
@@ -484,8 +485,7 @@ export function Panels({ right, bottom, headers = {}, names, sizes, keep, childr
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
-      // Some keydowns carry no key, such as the ones autofill sends.
-      const side = SIDES.find((side) => has[side] && PANELS[side].key === event.key?.toLowerCase());
+      const side = SIDES.find((side) => has[side] && PANELS[side].key === shortcutKey(event));
       if (!side) return;
       event.preventDefault();
       value.toggle(side);

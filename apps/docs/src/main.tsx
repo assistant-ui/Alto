@@ -6,6 +6,7 @@
 import "./styles.css";
 import { alto, type LiveWorker } from "@alto-os/sdk";
 import { errorText } from "alto-ui/error-text";
+import { shortcutKey } from "alto-ui/keys";
 import { Toasts } from "alto-ui/kit/toasts";
 import { carryCaret } from "alto-ui/lay-blocks";
 import { useCanWrite } from "alto-ui/live";
@@ -130,7 +131,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
   }
   /** The browser's own Undo doesn't know the paste: it would take back what was typed before it. What someone else changed stays. */
   function undoPaste(event: React.KeyboardEvent) {
-    if (event.key.toLowerCase() !== "z" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.target !== pasted.current?.under) return;
+    if (shortcutKey(event) !== "z" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.target !== pasted.current?.under) return;
     const from = pasted.current.list.filter((b) => JSON.stringify(state!.blocks[b.id]) === JSON.stringify(b));
     pasted.current = undefined;
     if (!from.length) return;

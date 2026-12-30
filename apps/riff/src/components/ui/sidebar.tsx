@@ -4,6 +4,7 @@ import * as React from "react"
 
 import { useIsMobile } from "../../hooks/use-mobile"
 import { Button, cn } from "alto-ui";
+import { shortcutKey } from "alto-ui/keys";
 import {
   Sheet,
   SheetContent,
@@ -98,7 +99,7 @@ function SidebarProvider({
     if (!keyboardShortcut) return
     const handleKeyDown = (event: KeyboardEvent) => {
       if (
-        event.key.toLowerCase() === keyboardShortcut &&
+        shortcutKey(event) === keyboardShortcut &&
         (event.metaKey || event.ctrlKey) &&
         !event.shiftKey &&
         !event.altKey

@@ -5,6 +5,7 @@ import { canMove, canRename, changeFile, newFileIn } from "../../files/change-fi
 import { deleteAsk, deleteGuards } from "../../files/trash/delete-question";
 import { LazyPart } from "../../components/error-boundary";
 import { folderPicture } from "alto-ui/folder";
+import { shortcutKey } from "alto-ui/keys";
 import { appPin, folderPin, pinnedThings, setPinned, usePinned } from "./pinned";
 import { useLocation, useNavigate } from "react-router";
 import { Sidebar, SidebarAccount, SidebarFold, SidebarFolder, SidebarGroup, SidebarItem, SidebarNote, SidebarSection, type RowPreview } from "alto-ui/kit/sidebar";
@@ -117,7 +118,7 @@ export function useNavSidebar(phone: boolean, away = false) {
   }, [open]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key?.toLowerCase() !== "b" || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.defaultPrevented) return;
+      if (shortcutKey(e) !== "b" || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.defaultPrevented) return;
       if (document.querySelector("dialog:modal")) return;
       e.preventDefault();
       if (!e.repeat) toggle();

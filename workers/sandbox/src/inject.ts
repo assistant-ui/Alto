@@ -267,7 +267,9 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   // page", which would save the shell's page. So is ⌘. or Ctrl+. (alto:assistant-key), which opens the person's assistant,
   // and does what the browser does with it where the shell has none. The last word goes to a listener added while the key is on its way, after every one of the app's own: they see
   // the key as it came.
-  const saveKey = (e: KeyboardEvent) => (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key?.toLowerCase() === "s";
+  // The S key with a letter of another script on it (ㄴ, ы) counts, as in alto-ui's shortcutKey, which can't be used here.
+  const saveKey = (e: KeyboardEvent) =>
+    (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key?.toLowerCase() === "s" || (e.code === "KeyS" && e.keyCode !== 229 && /^(?!\p{Script=Latin})\p{L}$/u.test(e.key)));
   // Shift may be down: some keyboards have the period there.
   const assistantKey = (e: KeyboardEvent) => (e.metaKey || e.ctrlKey) && !e.altKey && e.key === ".";
   const shellKey = (e: KeyboardEvent) => saveKey(e) || assistantKey(e);

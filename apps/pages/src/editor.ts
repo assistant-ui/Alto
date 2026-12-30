@@ -1259,7 +1259,7 @@ export class Editor {
       this.#editor.focus();
       return true;
     }
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") return this.choose(this.blocks.map((b) => b.id)), true;
+    if ((e.metaKey || e.ctrlKey) && shortcutKey(e) === "a") return this.choose(this.blocks.map((b) => b.id)), true;
     // Nothing is typed over them; the keys that copy and cut go on to their own events.
     return !(e.metaKey || e.ctrlKey) && e.key.length === 1;
   }

@@ -33,10 +33,11 @@ export function escapes(e: ImeKey): boolean {
 /**
  * The key a shortcut goes by, in lowercase: `key`, or, for one letter of another script (Korean, Russian, Greek…), the
  * letter in its place on a US keyboard. Latin letters (AZERTY, Dvorak), what Alt types (⌥P is π) and a key an input
- * method takes (composing) stay as they are.
+ * method takes (composing) stay as they are. "" for a keydown with no key, such as the ones a browser sends as it fills
+ * in a form.
  */
 export const shortcutKey = (e: Pick<KeyboardEvent, "key" | "code" | "keyCode" | "altKey">): string =>
-  ((!e.altKey && !composing(e) && /^(?!\p{Script=Latin})\p{L}$/u.test(e.key) && /^Key([A-Z])$/.exec(e.code)?.[1]) || e.key).toLowerCase();
+  ((!e.altKey && !composing(e) && /^(?!\p{Script=Latin})\p{L}$/u.test(e.key) && /^Key([A-Z])$/.exec(e.code)?.[1]) || e.key || "").toLowerCase();
 
 type CommitTarget = { addEventListener(type: "compositionend", fn: () => void, opts?: { once?: boolean }): void; removeEventListener(type: "compositionend", fn: () => void): void };
 

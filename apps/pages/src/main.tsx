@@ -84,7 +84,7 @@ import { AskField, type Asked } from "alto-ui/ask-field";
 import { Flag } from "alto-ui/flag";
 import { isBusy, useAssistant } from "alto-ui/assistant";
 import { setAssistantLook, useAssistantLook } from "alto-ui/assistant-look";
-import { commitFirst, composing } from "alto-ui/keys";
+import { commitFirst, composing, shortcutKey } from "alto-ui/keys";
 import { copyText } from "alto-ui/clipboard";
 import { errorText } from "alto-ui/error-text";
 import { nameMatch } from "alto-ui/find";
@@ -1667,7 +1667,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     const key = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
       if (e.key === "/") setCommands((open) => !open);
-      else if (e.key.toLowerCase() === "d" && !e.repeat) setDark(!isDark());
+      else if (shortcutKey(e) === "d" && !e.repeat) setDark(!isDark());
       else return;
       e.preventDefault();
     };

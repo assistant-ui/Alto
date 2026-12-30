@@ -2,7 +2,7 @@ import { byName } from "alto-ui/files";
 import { nameMatch } from "alto-ui/find";
 import { waited } from "../platform/browser/stale-chunks";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { commitFirst, composing, escapes } from "alto-ui/keys";
+import { commitFirst, composing, escapes, shortcutKey } from "alto-ui/keys";
 import { fromTable } from "alto-ui/from-table";
 import { useFoot } from "alto-ui/use-foot";
 import { AppIcon } from "../components/app-icon";
@@ -780,7 +780,7 @@ function Editor({ appId, path, content, flush, discard, readOnly }: {
             }}
             onKeyDown={(e) => {
               if (readOnly) return;
-              if ((e.metaKey || e.ctrlKey) && e.key === "s") {
+              if ((e.metaKey || e.ctrlKey) && (e.shiftKey ? e.key : shortcutKey(e)) === "s") {
                 e.preventDefault();
                 void save(draft);
               }

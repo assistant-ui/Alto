@@ -19,6 +19,7 @@ import { closeSide, isWide, openDraftBeside, openFromApp, pruneSide, setMain, si
 import { appManifest } from "./apps/bundles/manifest";
 import { BesidePageContext, CustomizeSlot, TellPanePanels, roomOf, type PanePanels } from "./shell/panels/page-panels";
 import { Menu, MenuItem, loadMenus } from "./components/menu";
+import { shortcutKey } from "alto-ui/keys";
 import { AgentDots } from "alto-ui/kit/agent-dots";
 import { Tooltip } from "./components/tooltip";
 import { TabMenu, showAgent } from "./shell/tabs/tab-menu";
@@ -273,7 +274,7 @@ export function Layout() {
   const [finding, setFinding] = useState(false);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.key !== "k" && e.key !== "K") || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.defaultPrevented) return;
+      if (shortcutKey(e) !== "k" || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.defaultPrevented) return;
       e.preventDefault();
       setFinding((was) => !was && !document.querySelector("dialog:modal"));
     };
@@ -304,7 +305,7 @@ export function Layout() {
   // app comes from its frame (alto:save-key).
   useEffect(() => {
     const onSaveKey = (e: KeyboardEvent) => {
-      if ((e.key !== "s" && e.key !== "S") || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.defaultPrevented) return;
+      if (shortcutKey(e) !== "s" || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.defaultPrevented) return;
       const tab = activeAppId(window.location.pathname);
       if (!tab) return;
       // Over a dialog (Save itself) and a start page too: never the browser's own "Save page".
@@ -318,7 +319,7 @@ export function Layout() {
   // gets: one pressed in an app's frame is the app's.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.key !== "d" && e.key !== "D") || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.repeat || e.defaultPrevented) return;
+      if (shortcutKey(e) !== "d" || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.repeat || e.defaultPrevented) return;
       const at = e.target instanceof Element ? e.target : null;
       if (at?.closest("input, textarea, select, [contenteditable]")) return;
       toggleTheme();
