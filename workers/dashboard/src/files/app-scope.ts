@@ -47,6 +47,9 @@ async function standIn(did: string, key: string): Promise<string> {
 /** A folder's path from its host's top ("Work/Plans"), "" at the top or for a folder it doesn't know. */
 const folderPath = (folders: readonly HostFolder[], id: string | undefined, host = CLOUD) => folderNames(folders, id, host).join("/");
 
+/** Which file an address was last given to an app for, by its key: a move or a rename changes the address, and the app may still have the old one (fileAt). */
+const given = new Map<string, string>();
+
 /**
  * The app's files the person can reach, from its Home files (appHomeFiles): its type (DID), and on a host only those a
  * host lists for them (a LiveWorker this device only remembers may be gone or no longer shared). No workspaces.
@@ -55,7 +58,7 @@ const folderPath = (folders: readonly HostFolder[], id: string | undefined, host
  */
 async function ownFiles(did: string, known: boolean, files: readonly HomeFile[], folders: readonly HostFolder[], origin: string): Promise<Own[]> {
   const reachable = files.filter((f) => f.app.bundleId === did && !f.workspace && !f.install && (!f.liveWorker || f.role !== undefined));
-  return Promise.all(
+  const own = await Promise.all(
     reachable.map(async (f) => ({
       file: f,
       entry: {
@@ -74,6 +77,8 @@ async function ownFiles(did: string, known: boolean, files: readonly HomeFile[],
       },
     })),
   );
+  for (const { entry, file } of own) given.set(entry.address, file.key);
+  return own;
 }
 
 /** A folder path as the app may write it ("/Work/Plans/"): its names, "/" between, as a folder tells them apart (nameKey). */
@@ -228,4 +233,10 @@ export async function findOwnFile(app: InstalledApp, is: (o: Own) => boolean): P
     };
     void loadOwnFiles(app, look).then(look).catch(reject);
   });
+}
+
+/** The app's own file at an address: the one that had it when the app was given it, also under another by now. Else the one that has it. */
+export async function fileAt(app: InstalledApp, address: unknown): Promise<HomeFile | undefined> {
+  const key = typeof address === "string" ? given.get(address) : undefined;
+  return (key !== undefined && (await findOwnFile(app, (o) => o.file.key === key))) || findOwnFile(app, (o) => o.entry.address === address);
 }

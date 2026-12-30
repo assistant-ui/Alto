@@ -270,7 +270,7 @@ export async function cloudRequest(
     case "alto:files-open-address": {
       // alto.files.open(address): one of those, in its tab.
       const who = personHere();
-      const file = await (await ownFiles()).findOwnFile(current, (o) => o.entry.address === msg.address);
+      const file = await (await ownFiles()).fileAt(current, msg.address);
       // Another app's, one they can't reach, or nothing: the same answer.
       if (!file) throw new CloudError("no-file", "None of this app's files you can open is at that address.");
       own(await openHomeFile(file, who));
@@ -347,8 +347,8 @@ export async function cloudRequest(
       const files = mayListFiles(did);
       if (!files) {
         if (!["rename", "move", "delete", "share"].includes(String(msg.op))) throw new CloudError("forbidden", "Only the Files app changes other apps' files.");
-        const { findOwnFile, ownFolderId } = await ownFiles();
-        const file = await findOwnFile(current, (o) => o.entry.address === msg.key);
+        const { fileAt, ownFolderId } = await ownFiles();
+        const file = await fileAt(current, msg.key);
         if (!file) throw new CloudError("no-file", "None of this app's files you can reach is at that address.");
         // No file is behind it: a name would be the app's word alone.
         if (msg.op === "rename" && file.liveFile && isBlank(current, file.liveFile)) throw new CloudError("no-file", "There is no file in it to name yet.");

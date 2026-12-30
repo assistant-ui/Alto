@@ -109,17 +109,10 @@ function Rename({ file, onClose }: { file: AppFile; onClose: () => void }) {
   const [from] = useState(file.name);
   const [name, setName] = useState(from);
   const [error, setError] = useState<string>();
-  const save = async (e: FormEvent) => {
+  const save = (e: FormEvent) => {
     e.preventDefault();
     if (!name.trim() || name.trim() === from) return onClose();
-    try {
-      // Moved or renamed since the list was read, the file has another address.
-      const { address } = (await alto.files.list()).find((one) => one.actor === file.actor) ?? file;
-      await alto.files.rename(address, name.trim(), { from });
-      onClose();
-    } catch (e) {
-      setError(errorText(e));
-    }
+    alto.files.rename(file.address, name.trim(), { from }).then(onClose, (e: unknown) => setError(errorText(e)));
   };
   return (
     <Dialog
