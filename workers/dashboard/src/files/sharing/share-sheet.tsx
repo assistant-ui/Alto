@@ -482,7 +482,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
                 {ROLE[inviteRole]}
               </MenuButton>
             </div>
-            <button type="submit" className={sharingSecondary} disabled={!who.trim()}>
+            <button type="submit" className={`${sharingSecondary} aria-disabled:opacity-50 aria-disabled:cursor-default`} disabled={!who.trim()} aria-disabled={busy || undefined}>
               Invite
             </button>
           </form>
@@ -523,11 +523,12 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
                       setOpen={setMenu}
                       name={`${name}'s role`}
                       label={`${name}'s role: ${ROLE[role]}`}
+                      busy={busy}
                       value={role}
                       choices={[
                         { value: "editor", label: "Editor", check: true },
                         { value: "viewer", label: "Viewer", check: true },
-                        ...(state.isOwner && state.handOver && !state.handOver.ask ? [{ value: "hand-over" as const, label: "Hand over file…", separator: true }] : []),
+                        ...(state.isOwner && state.handOver && !state.handOver.ask ? [{ value: "hand-over" as const, label: "Hand over file…", separator: true, asks: true }] : []),
                         { value: "remove", label: "Remove", danger: true, separator: true },
                       ]}
                       onPick={(v) => (v === "remove" ? remove(id) : v === "hand-over" ? setHanding(id) : setRole(id, v))}
@@ -646,6 +647,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
                 name="Link access"
                 label={`Link access: ${ACCESS[access]}`}
                 disabled={here}
+                busy={busy}
                 value={access}
                 choices={(["none", "viewer", "editor"] as const).map((v) => ({ value: v, label: ACCESS[v], check: true }))}
                 onPick={setAccess}
@@ -665,7 +667,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
       )}
       <form method="dialog" className={`${dialogActions} sharing-foot [&.sharing-foot]:m-0`}>
         <p className={sharingStatus} role="status">
-          {error ? "" : note}
+          {error ? "" : note || (busy && "Saving…")}
         </p>
         {error && (
           <p className={`${sharingStatus} [&.error]:text-danger error [.home-invited_&]:basis-full [.home-invited_&]:mt-0 [.home-invited_&]:mx-3 [.home-invited_&]:mb-2 [.home-invited_&]:text-ui`} role="alert">
@@ -710,6 +712,8 @@ interface Choice<T extends string> {
   danger?: boolean;
   /** A rule above it. */
   separator?: boolean;
+  /** It opens a question first, so it can be picked while a change is on its way too. */
+  asks?: boolean;
 }
 
 /** A button that opens a menu of choices (the shell's Menu), inside the sheet next to it. */
@@ -725,6 +729,7 @@ function MenuButton<T extends string>({
   align = "end",
   className = "",
   disabled,
+  busy,
   children,
 }: {
   id: string;
@@ -741,6 +746,8 @@ function MenuButton<T extends string>({
   className?: string;
   /** It shows what it is set to, and opens nothing. */
   disabled?: boolean;
+  /** A change is on its way: another picked now would be lost (`run`). */
+  busy?: boolean;
   children: ReactNode;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
@@ -772,7 +779,8 @@ function MenuButton<T extends string>({
             <Fragment key={c.value}>
               {c.separator && <MenuSeparator />}
               <MenuItem
-                danger={c.danger}
+                danger={c.danger && !busy}
+                disabled={busy && !c.asks}
                 checked={c.check ? c.value === value : undefined}
                 onClick={() => {
                   if (!c.check || c.value !== value) onPick(c.value);
