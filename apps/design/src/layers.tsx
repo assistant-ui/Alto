@@ -65,8 +65,13 @@ function Pages({ pageScroll, pages, page, manage, choose }: PagesProps) {
       <form className="design-form" onSubmit={async (e) => {
         e.preventDefault();
         if (saving || !draft.name.trim()) return;
+        const form = e.currentTarget;
         save(true);
-        if (await manage(draft.id, { type: draft.type, name: draft.name })) { setDraft(undefined); fold(false); }
+        if (await manage(draft.id, { type: draft.type, name: draft.name })) {
+          // Not another one, opened since.
+          if (form.isConnected) setDraft(undefined);
+          fold(false);
+        }
         save(false);
       }}>
         <TextField autoFocus label="Page name" value={draft.name} maxLength={100} onFocus={(e) => e.target.select()} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />

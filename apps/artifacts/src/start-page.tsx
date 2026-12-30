@@ -13,7 +13,7 @@ import { Panels, usePanels } from "alto-ui/kit/panels";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Artifact } from "../backend/src/host";
 import { cleanTitle, KINDS, titleProblem, type Kind } from "../shared/kinds";
-import { check, CreateMenu, fromFile, KIND, kindOf, NewArtifact, type Draft } from "./create";
+import { check, CreateMenu, fromFile, KIND, kindOf, NewArtifact, type Draft, type Making } from "./create";
 import { useFirstContent } from "../../shared/first-content";
 import { Picture } from "./frame";
 
@@ -233,7 +233,9 @@ export function Start() {
   const { artifacts, failed, reload } = useArtifacts(say);
   useFirstContent(artifacts ? (artifacts.length ? "ready" : "empty") : failed ? "failed" : undefined);
   const [looking, setLooking] = useState<Looking>({ tab: "all", view: "grid", query: "" });
-  const [making, setMaking] = useState<Kind>();
+  const [making, setMaking] = useState<Making>();
+  const shown = useRef(making);
+  shown.current = making;
   const [naming, setNaming] = useState<{ open: boolean; artifact?: Listed; name: string }>({ open: false, name: "" });
   const sending = useRef(false);
 
@@ -256,8 +258,8 @@ export function Start() {
   const open = (artifact: Listed) => void alto.files.open(artifact.file.address).catch(say);
   /** The file made for an artifact it wasn't confirmed to hold. */
   const begun = useRef<{ same: string; id: string }>(undefined);
-  /** A new file that holds `draft`, opened in its own tab. */
-  const make = (draft: Draft) =>
+  /** A new file that holds `draft`, opened in its own tab, unless another New is open by then than the `form` it was sent from. */
+  const make = (draft: Draft, form?: Making) =>
     once(async () => {
       check(draft);
       // The same one tried again goes in the file made for it before.
@@ -266,7 +268,8 @@ export function Start() {
       begun.current = { same, id };
       await (await alto.liveWorkers.open(id)).call("fill", draft.title, draft.kind, draft.html);
       begun.current = undefined;
-      setMaking(undefined);
+      if (form && shown.current && shown.current !== form) return;
+      if (form) setMaking(undefined);
       const made = (await alto.files.list()).find((f) => f.actor === id);
       if (!made) throw new Error(`${draft.title} was made, but didn't open. Find it in your files.`);
       await alto.files.open(made.address);
@@ -281,7 +284,7 @@ export function Start() {
       // The file and its artifact have one name.
       const named = await alto.files.rename(artifact.file.address, cleanTitle(name), { from: artifact.file.name });
       if (artifact.about) await artifact.worker?.call("rename", named);
-      setNaming((now) => ({ ...now, open: false }));
+      setNaming((now) => (now.artifact === artifact ? { ...now, open: false } : now));
     });
   };
 
@@ -297,7 +300,7 @@ export function Start() {
   const folder = looking.folder !== undefined && folders.includes(looking.folder) ? looking.folder : undefined;
   const menu = (artifact: Listed) => (
     <Menu label={artifact.file.name} align="end" trigger={<IconButton icon={MoreHorizontalIcon} label="More" />}>
-      <Item icon={Edit02Icon} onSelect={() => setNaming({ open: true, artifact, name: artifact.file.name })}>
+      <Item icon={Edit02Icon} onSelect={() => setNaming({ open: true, artifact: { ...artifact }, name: artifact.file.name })}>
         Rename
       </Item>
       {folders.length > 0 && (
@@ -338,10 +341,10 @@ export function Start() {
           look={(next) => setLooking((now) => ({ ...now, ...next }))}
           onOpen={open}
           menu={menu}
-          create={<CreateMenu onKind={setMaking} onFile={(file) => void fromFile(file).then(make, say)} />}
+          create={<CreateMenu onKind={(kind) => setMaking({ kind })} onFile={(file) => void fromFile(file).then(make, say)} />}
         />
       </Panels>
-      <NewArtifact kind={making} onClose={() => setMaking(undefined)} onMake={make} />
+      <NewArtifact making={making} onClose={() => setMaking(undefined)} onMake={(draft) => make(draft, making)} />
       <Dialog
         open={naming.open}
         onOpenChange={(next) => setNaming((now) => ({ ...now, open: next }))}

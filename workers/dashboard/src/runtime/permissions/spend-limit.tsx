@@ -139,7 +139,8 @@ function useSpent(did: string): number | Unread | undefined {
 export function AiSpendRow({ did, appName }: { did: string; appName: string }) {
   const limit = useLimit(did);
   const spent = useSpent(did);
-  const [editing, setEditing] = useState(false);
+  /** A new object each time it opens: a late answer closes only the one it was sent from. */
+  const [editing, setEditing] = useState<object>();
   if (limit === undefined || spent === undefined) return null;
   if (limit === "unread")
     return (
@@ -155,7 +156,7 @@ export function AiSpendRow({ did, appName }: { did: string; appName: string }) {
           <span className={settingsAside}>{limit === null ? " · No limit" : spent === "unread" ? ` ${formatLimit(limit)}` : ` of ${formatLimit(limit)}`}</span>
         </span>
         <span className={settingsSaved}>
-          <button type="button" className={ghostButton} onClick={() => setEditing((v) => !v)} aria-expanded={editing}>
+          <button type="button" className={ghostButton} onClick={() => setEditing((v) => (v ? undefined : {}))} aria-expanded={!!editing}>
             Change limit
           </button>
         </span>
@@ -166,7 +167,7 @@ export function AiSpendRow({ did, appName }: { did: string; appName: string }) {
             did={did}
             value={limit}
             label={`${shownName(appName, did)}'s AI spend limit`}
-            onDone={() => setEditing(false)}
+            onDone={() => setEditing((now) => (now === editing ? undefined : now))}
           />
         </li>
       )}

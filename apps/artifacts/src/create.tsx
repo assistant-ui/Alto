@@ -104,8 +104,14 @@ export function CreateMenu({ onKind, onFile }: { onKind: (kind: Kind) => void; o
   );
 }
 
-/** Create's form for an artifact of `kind`: its title and its HTML. Closed while there is no kind. `onMake`: whether it was made; what was refused stays in the form. */
-export function NewArtifact({ kind, onClose, onMake }: { kind: Kind | undefined; onClose: () => void; onMake: (draft: Draft) => Promise<boolean> }) {
+/** What Create's form is open for: a new object each time, so a late answer closes only the one it was sent from. */
+export type Making = { kind: Kind };
+
+/** Create's form for an artifact of `kind`: its title and its HTML. Closed without `making`. `onMake`: whether it was made; what was refused stays in the form. */
+export function NewArtifact({ making, onClose, onMake }: { making: Making | undefined; onClose: () => void; onMake: (draft: Draft) => Promise<boolean> }) {
+  const kind = making?.kind;
+  const shown = useRef(making);
+  shown.current = making;
   const [draft, setDraft] = useState({ title: "", html: "" });
   // The kind it was last opened for, so the title doesn't change while the dialog closes.
   const [last, setLast] = useState<Kind>("site");
@@ -135,7 +141,7 @@ export function NewArtifact({ kind, onClose, onMake }: { kind: Kind | undefined;
         onSubmit={(e: FormEvent) => {
           e.preventDefault();
           if (!ready || !kind) return;
-          void onMake({ ...draft, kind }).then((made) => made && setDraft({ title: "", html: "" }));
+          void onMake({ ...draft, kind }).then((made) => made && (!shown.current || shown.current === making) && setDraft({ title: "", html: "" }));
         }}
       >
         <label className="panel-named">

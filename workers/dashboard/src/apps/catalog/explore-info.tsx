@@ -280,7 +280,7 @@ export function ExploreInfo({ shown: { did, app: listed }, add, adding, onShow }
           )}
         </SkeletonReveal>
       </div>
-      {asked && <AskDialog ask={asked} onClose={() => setAsked(undefined)} />}
+      {asked && <AskDialog ask={asked} onClose={() => setAsked((now) => (now === asked ? undefined : now))} />}
       {question && (
         <ConfirmDialog
           title={question.title}

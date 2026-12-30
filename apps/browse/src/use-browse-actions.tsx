@@ -60,11 +60,11 @@ export function useBrowseActions({
   const [ask, setAsk] = useState<Ask>();
 
   /** What is on the page once something awaited is done. */
-  const now = useRef({ place, selected, query });
-  now.current = { place, selected, query };
+  const now = useRef({ place, selected, query, ask });
+  now.current = { place, selected, query, ask };
 
   const canRename = (entry: Entry) => !!index && (entry.kind === "folder" || (entry.kind === "file" && canRenameFile(index, entry.file)));
-  const asks = (a: Ask extends infer A ? (A extends Ask ? Omit<A, "n"> : never) : never) => setAsk({ ...a, n: ++asked } as Ask);
+  const asks = (a: Ask extends infer A ? (A extends Ask ? Omit<A, "n"> : never) : never) => (setAsk({ ...a, n: ++asked } as Ask), asked);
 
   /** Asks before these go for good (`all`: with Empty Trash). Only as they were shown: one put back and deleted again meanwhile stays. */
   const askForever = (files: TrashedFile[], failing: string, all = false) =>
@@ -315,7 +315,7 @@ export function useBrowseActions({
         // On a page that wouldn't show it, it says where it goes, and goes there.
         const there: Place = { at: "folder", host: keeps.id, folder: folderOn(keeps) };
         const here = place.at === "library" || samePlace(place, there);
-        asks({
+        const n = asks({
           kind: "name",
           title: here ? "New folder" : `New folder on ${keeps.label}`,
           value: "Untitled folder",
@@ -326,7 +326,7 @@ export function useBrowseActions({
               const { id } = await alto.files.folders.create(keeps.id, name, there.folder, look);
               made.current.ids.push(folderId(keeps.id, id));
               await load();
-              go(here ? place : there, folderId(keeps.id, id));
+              if (now.current.ask?.n === n) go(here ? place : there, folderId(keeps.id, id));
             } catch (e) {
               return errorText(e);
             }
@@ -386,5 +386,5 @@ export function useBrowseActions({
         : undefined,
   };
 
-  return { ask, closeAsk: () => setAsk(undefined), actions };
+  return { ask, closeAsk: () => setAsk((now) => (now === ask ? undefined : now)), actions };
 }

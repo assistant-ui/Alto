@@ -205,7 +205,7 @@ export function CommunityDialogs({
   heldBack: Set<string>;
   send: Send;
   once: ReturnType<typeof useOnce>;
-  save: (work: Promise<unknown>) => Promise<boolean>;
+  save: (work: Promise<unknown>, from?: { v?: number }) => Promise<boolean>;
   run: (work: Promise<unknown>) => Promise<boolean>;
   problem: (e: unknown) => void;
   deletePost: (t: Thread) => boolean | undefined;
@@ -246,7 +246,7 @@ export function CommunityDialogs({
   return (
     <>
       {editing?.what === "channel" && <ChannelDialog editing={editing} categories={categories} onClose={onCloseEditing} onDone={onOpenChannel} send={send} once={once} save={save} base={base} />}
-      {editing?.what === "agent" && <AgentDialog agent={editing.agent} channel={editing.channel} channels={ordered} send={send} sessions={sessions} problem={(e) => void save(Promise.reject(e))} base={base} onClose={onCloseEditing} />}
+      {editing?.what === "agent" && <AgentDialog agent={editing.agent} channel={editing.channel} channels={ordered} send={send} sessions={sessions} problem={(e) => void save(Promise.reject(e), base)} base={base} onClose={onCloseEditing} />}
       {editing?.what === "category" && <CategoryDialog category={editing.category} onClose={onCloseEditing} send={send} once={once} save={save} base={base} />}
       {editing?.what === "community" && <CommunityDialog name={state.community.name} about={state.community.about} removed={state.removed ?? {}} onBack={(id) => void run(send.unkick(id, saw()))} onClose={onCloseEditing} send={send} save={save} base={base} />}
       {editing?.what === "post" && (

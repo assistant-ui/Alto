@@ -87,7 +87,8 @@ function SessionView({ recording, writer }: { recording: Recording; writer: bool
   const pushSegments = useCallback((lines: Utterance[]) => session.addLines(lines), [session]);
   const setPartial = useCallback((value: Utterance | null) => session.setPartial(value), [session]);
   const vocabulary = useVocabulary();
-  const [vocabularyOpen, setVocabularyOpen] = useState(false);
+  /** A new object each time it opens: a late save closes only the dialog it came from. */
+  const [vocabularyOpen, setVocabularyOpen] = useState<object>();
   const { status, error, needsSettings, notice, startedAt, elapsed, level, start, stop, dismiss } = useTranscription(
     pushSegments,
     setPartial,
@@ -143,7 +144,7 @@ function SessionView({ recording, writer }: { recording: Recording; writer: bool
           <>
             <RecordingMenu
               onNew={() => void alto.newLiveFile().catch((e: unknown) => console.warn(e))}
-              onVocabulary={() => setVocabularyOpen(true)}
+              onVocabulary={() => setVocabularyOpen({})}
               onExport={() => setExporting({})}
               canExport={subjects.length > 0}
             />
@@ -247,7 +248,7 @@ function SessionView({ recording, writer }: { recording: Recording; writer: bool
           {...(exporting.points ? { points: exporting.points } : {})}
         />
       )}
-      <VocabularyDialog open={vocabularyOpen} terms={vocabulary.terms} onSave={vocabulary.save} onClose={() => setVocabularyOpen(false)} />
+      <VocabularyDialog open={!!vocabularyOpen} terms={vocabulary.terms} onSave={vocabulary.save} onClose={() => setVocabularyOpen((now) => (now === vocabularyOpen ? undefined : now))} />
     </>
   );
 }

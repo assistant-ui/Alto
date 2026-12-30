@@ -53,7 +53,8 @@ function NameMenu({ file, canEdit, run, items }: Open) {
   useEffect(load, [load]);
   const mine = files.find((one) => one.actor === file);
   const name = mine?.name ?? app;
-  const [naming, setNaming] = useState(false);
+  /** A new object each time it opens: a late answer closes only the dialog it was sent from. */
+  const [naming, setNaming] = useState<object>();
   return (
     <>
       <h1 className="sr-only">{name}</h1>
@@ -83,7 +84,7 @@ function NameMenu({ file, canEdit, run, items }: Open) {
         )}
         <Line />
         {canEdit && mine && (
-          <Item icon={PencilEdit02Icon} onSelect={() => setNaming(true)}>
+          <Item icon={PencilEdit02Icon} onSelect={() => setNaming({})}>
             Rename
           </Item>
         )}
@@ -98,7 +99,7 @@ function NameMenu({ file, canEdit, run, items }: Open) {
           </>
         )}
       </Menu>
-      {mine && naming && <Rename file={mine} onClose={() => (setNaming(false), load())} />}
+      {mine && naming && <Rename file={mine} onClose={() => (setNaming((now) => (now === naming ? undefined : now)), load())} />}
     </>
   );
 }

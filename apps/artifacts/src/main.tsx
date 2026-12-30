@@ -24,8 +24,7 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
 import type { Commands, State } from "../backend/src/host";
-import type { Kind } from "../shared/kinds";
-import { CreateMenu, fromFile, NewArtifact, type Draft } from "./create";
+import { CreateMenu, fromFile, NewArtifact, type Draft, type Making } from "./create";
 import { Running, useHtml } from "./frame";
 import { Start } from "./start-page";
 
@@ -41,7 +40,7 @@ function OneArtifact({ worker }: { worker: LiveWorker }) {
   const canEdit = useCanWrite(worker);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const say = (e: unknown) => setToasts([{ id: Date.now(), text: errorText(e), problem: true }]);
-  const [making, setMaking] = useState<Kind>();
+  const [making, setMaking] = useState<Making>();
   const sending = useRef(false);
   const artifact = state?.artifact ?? undefined;
   const page = useHtml(worker, artifact?.version, !!artifact);
@@ -71,7 +70,7 @@ function OneArtifact({ worker }: { worker: LiveWorker }) {
     setToasts([]);
     try {
       await once("make", (id, n) => commands.make(draft.title, draft.kind, draft.html, id, n), { lastWins: true });
-      setMaking(undefined);
+      setMaking((now) => (now === making ? undefined : now));
       return true;
     } catch (e) {
       say(e);
@@ -114,7 +113,7 @@ function OneArtifact({ worker }: { worker: LiveWorker }) {
         {!artifact ? (
           <div className="alone">
             <p>{canEdit ? "Nothing here yet. Make it with Create, or bring your agent in from Alto's top bar and ask it for something: what it makes shows up here." : "Nothing here yet."}</p>
-            {canEdit && <CreateMenu onKind={setMaking} onFile={(file) => void fromFile(file).then(make, say)} />}
+            {canEdit && <CreateMenu onKind={(kind) => setMaking({ kind })} onFile={(file) => void fromFile(file).then(make, say)} />}
           </div>
         ) : page.html === undefined && page.failed ? (
           <div className="alone" role="alert">
@@ -129,7 +128,7 @@ function OneArtifact({ worker }: { worker: LiveWorker }) {
           </SkeletonReveal>
         )}
       </Panels>
-      <NewArtifact kind={making} onClose={() => setMaking(undefined)} onMake={make} />
+      <NewArtifact making={making} onClose={() => setMaking(undefined)} onMake={make} />
       <Toasts connection={connection} canEdit={canEdit} toasts={toasts} onClose={(id) => setToasts((all) => all.filter((t) => t.id !== id))} />
     </>
   );

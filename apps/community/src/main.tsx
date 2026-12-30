@@ -111,11 +111,11 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
 
   const problem = (e: unknown) => setToasts([{ id: Date.now(), text: errorText(e), problem: true }]);
   /** As `run`, for the open dialog. Refused as somebody changed it since, it stays with what was typed, and saves over that the next time. */
-  const save = (work: Promise<unknown>) =>
+  const save = (work: Promise<unknown>, from = base.current) =>
     work.then(
       () => true,
       (e: unknown) => {
-        if (refusedAs(e) === "changed") base.current.v = version();
+        if (refusedAs(e) === "changed") from.v = version();
         problem(e);
         return false;
       },
@@ -399,10 +399,10 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
         run={run}
         problem={problem}
         deletePost={deletePost}
-        onCloseEditing={() => setEditing(undefined)}
+        onCloseEditing={() => setEditing((now) => (now === editing ? undefined : now))}
         onCloseDeleting={() => setDeleting(undefined)}
-        onOpenChannel={(id) => openChannel(id)}
-        onOpenThread={openThread}
+        onOpenChannel={(id) => base.current.of === editing && openChannel(id)}
+        onOpenThread={(id) => base.current.of === editing && openThread(id)}
       />
       <Toasts connection={connection} canEdit={canEdit} toasts={[...lost, ...toasts, ...mentionToasts]} onClose={(id) => (dismissLost(id), setToasts((all) => all.filter((t) => t.id !== id)), dismissMention(id))} />
     </Stopped>

@@ -77,6 +77,8 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
   const focusText = useRef<string>(undefined);
   const picked = useRef<string>(undefined);
   const [modal, open] = useState<ModalState>();
+  const opened = useRef(modal);
+  opened.current = modal;
   const [focus, center] = useState<{ id: string }>();
   const [removing, remove] = useState<{ ids: string[]; revision: number }>();
   const [jsx, setJsx] = useState("");
@@ -97,7 +99,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
   const chosen = selected ? [selected, ...others] : [];
   const ids = chosen.map((n) => n.id);
   const lock = current?.lock ?? others.find((n) => n.locked);
-  const close = () => open(undefined);
+  const close = () => open((now) => (now === modal ? undefined : now));
   const undo = !!me && state.undo === me;
   const redo = !!me && state.redo === me;
   function inspect(on: boolean) {
@@ -164,7 +166,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
       return false;
     }
     if (modal?.kind === "image" || modal?.kind === "jsx") close();
-    if (modal?.kind === "jsx") setJsx("");
+    if (modal?.kind === "jsx" && (opened.current === modal || opened.current?.kind !== "jsx")) setJsx("");
     return true;
   }
   const create = (s: typeof sizes[number]) => void add([artboard(doc, s.name, s.width, s.height)], null);
