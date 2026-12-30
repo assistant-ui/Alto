@@ -1,7 +1,7 @@
 // AppRunner: the Durable Object that runs one LiveWorker (a file of an app): its version gate, facet, sharing,
 // no-sign-in paths, connections, agents, blobs and storage. Moved out of worker.ts as it was.
 import { cut } from "../../../../packages/protocol/src/cut";
-import { GUEST_READ_MOST, GUEST_READING_ROWS, guestBudget, guestExit, guestFacet, guestRows, guestRequest, guestUnheard, guestUnsaidCpu, type GuestAccount } from "../../files/guests/account";
+import { GUEST_READ_MOST, GUEST_READING_ROWS, guestBudget, guestExit, guestFacet, guestRows, guestRequest, guestTaken, guestUnheard, guestUnsaidCpu, type GuestAccount, type GuestEnded } from "../../files/guests/account";
 import { pendingIndex, type Entry } from "../../files/drive/pending-index";
 import { appRunner, appStore, keptDid, publicDid, storageDid, type StorageDid } from "../../identity/did/did-alias";
 import { SESSION_ID } from "../../agents/sessions/protocol";
@@ -269,7 +269,7 @@ const GUEST_PAY_ROWS = 3;
 const GUEST_ANSWER_MS = 5_000;
 const today = () => Math.floor(Date.now() / 86_400_000);
 /** What a draft's facet answers as it is attached: what it counted (nth, rows changed, messages, rows billed, ms its sockets' events ran, since when one runs that isn't in them), and what the one before left as it ended itself. */
-type GuestAttached = { counts: [number, number, number, number, number?, number?]; overran?: number; ended?: { busy?: unknown; since?: unknown } };
+type GuestAttached = { counts: [number, number, number, number, number?, number?]; overran?: number; ended?: { busy?: unknown; since?: unknown; nth?: unknown; rows?: unknown } };
 /** A guest's use of their draft is written down this often at most. */
 const GUEST_SEEN_MS = 10 * 60_000;
 
@@ -1341,10 +1341,18 @@ export class AppRunner extends DurableObject<Env> {
       this.#guestWrote(nth, writes, heard, billed, busy, since);
       const exit = guestExit(a, was, overran, this.env.VERSION?.id);
       // It ended in the middle of something: what it computed last, it never said. A deploy's is nobody's.
-      const unsaid = exit && exit.kind !== "restarted" ? guestUnsaidCpu(was, typeof ended?.busy === "number" ? { busy: ended.busy, since: typeof ended.since === "number" ? ended.since : undefined } : undefined) : 0;
+      const num = (v: unknown) => (typeof v === "number" ? v : undefined);
+      const left: GuestEnded | undefined = typeof ended?.busy === "number" ? { busy: ended.busy, since: num(ended.since), nth: num(ended.nth), rows: num(ended.rows) } : undefined;
+      const unsaid = exit && exit.kind !== "restarted" ? guestUnsaidCpu(was, left) : 0;
+      // Ended with nothing running, and its isolate says what it had counted: it was taken from under its page, which is
+      // not the visitor's doing. Only what it hadn't said yet is charged, and it is no loss.
+      const taken = exit?.kind === "unreported" ? guestTaken(was, left) : undefined;
       if (exit?.kind === "large") await this.#guestLarge(exit.rows, unsaid);
       else if (exit?.kind === "restarted") log("guest-restarted", { app: this.#meta()?.app, deploy: exit.deploy });
-      else if (exit?.kind === "unreported") await this.#guestUnsaid(unsaid);
+      else if (taken !== undefined) {
+        if (taken) this.#guestSpend(taken);
+        log("guest-taken", { app: this.#meta()?.app, dollars: taken / 1e6 });
+      } else if (exit?.kind === "unreported") await this.#guestUnsaid(unsaid);
       await woken;
     } else this.#guestWrote(nth, writes, heard, billed, busy, since);
     this.#kv.put("guest-account", this.#guestAccount()!);

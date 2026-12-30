@@ -89,12 +89,27 @@ export function guestUnheard(was: GuestFacet | undefined): boolean {
 
 type Exit = { kind: "large"; rows?: number } | { kind: "restarted"; deploy: boolean } | { kind: "unreported" };
 
+/** What the facet before left in the app's isolate for the next one: the ms it had counted, since when an event ran in it, and, whoever ended it, which it was and the rows it was billed. */
+export interface GuestEnded {
+  busy: number;
+  since?: number;
+  nth?: number;
+  rows?: number;
+}
+/**
+ * A facet that ended with a page connected, no event running and its isolate kept: it was taken from outside, and what
+ * it had counted is known to the row. What of that it hadn't said yet; undefined when that can't be told.
+ */
+export function guestTaken(was: GuestFacet | undefined, ended: GuestEnded | undefined): number | undefined {
+  if (!was || !ended || ended.nth !== was.nth || ended.rows === undefined || ended.since !== undefined) return undefined;
+  return Math.max(0, ended.rows - was.billed) * GUEST_COST.row + Math.max(0, ended.busy - (was.busy ?? 0)) * GUEST_COST.cpu;
+}
 /**
  * What a facet that ended in the middle of something may have computed and not said. `ended`: what it left for the next one
  * as it ended itself, the ms it had counted and since when an event ran. Without that: one thread, for all the time since it
  * last said anything, and no longer than was paid for.
  */
-export function guestUnsaidCpu(was: GuestFacet | undefined, ended?: { busy: number; since?: number }): number {
+export function guestUnsaidCpu(was: GuestFacet | undefined, ended?: GuestEnded): number {
   if (!was) return 0;
   const said = was.said ?? was.at;
   const flat = (from: number) => Math.min(Math.max(0, Date.now() - from), GUEST_SLICE_MS) * GUEST_COST.cpu;

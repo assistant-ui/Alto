@@ -121,6 +121,9 @@ onListen(() => runs());
 const GUEST_SPARE_ROWS = __GUEST_SPARE_ROWS__;
 /** What the facet before this one had been billed and had computed as it ended itself in the middle of a command (state.undo), and since when an event of a socket ran in it. This isolate is one file's alone, and outlives its facets. */
 let overran;
+/** The object running in this isolate, and the one before it until the next is attached: what that one had counted when it ended. */
+let facetNow;
+let facetBefore;
 /** How long an attached facet runs its WebSockets' events before it asks its supervisor again whether it may (#whenAttached). */
 const ASK_MS = 60_000;
 /** How long a facet's prop room is good for once its host gave it: less than the 10 s a facet is idle before it hibernates. */
@@ -147,6 +150,8 @@ function wrap(Base, name) {
       realOf(ctx);
       const state = this.#state;
       state.env = env;
+      facetBefore = facetNow;
+      facetNow = state;
       socketEnded = () => this.#tellOpen();
       runs = () => this.#runs();
       // What it was given is used up: its supervisor hears it at once.
@@ -540,7 +545,11 @@ function wrap(Base, name) {
       this.#state.oauth.moved().catch(() => {});
       const last = overran;
       overran = undefined;
-      return this.#state.most === undefined ? true : { counts: this.#counts(), overran: last?.rows, ...(last ? { ended: { busy: last.busy, since: last.since } } : {}) };
+      // What the object before this one had counted, whoever ended it, and since when an event of a socket ran in it.
+      const was = facetBefore;
+      facetBefore = undefined;
+      const ended = was && was.nth !== undefined ? { nth: was.nth, rows: was.billed ?? 0, busy: was.busy ?? 0, since: was.meter?.since() } : last ? { busy: last.busy, since: last.since } : undefined;
+      return this.#state.most === undefined ? true : { counts: this.#counts(), overran: last?.rows, ...(ended ? { ended } : {}) };
     }
     // Why the file may not grow past SMALL_BYTES now (its owner's storage is full), or undefined once it may again.
     __altoFull(why) {
