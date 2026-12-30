@@ -440,6 +440,16 @@ const narrow = matchMedia("(max-width: 720px)");
 const newId = () => `b${Math.random().toString(36).slice(2, 12)}`;
 /** A template as an edit to a page with nothing on it: its name, its icon and its writing. */
 const fromTemplate = (t: Template): Edit => ({ title: t.name, icon: t.icon, ...(t.skill !== undefined && { skill: t.skill }), ...diff([], templateBlocks(t).map((b) => ({ id: newId(), ...b }))) });
+/**
+ * The title a page takes from the heading its Markdown starts with: its plain words. None where those would lose some
+ * of it: words past a title's length, or where a link goes, unless its words are the address.
+ */
+function titleOf(heading: string): string | undefined {
+  const runs = fromMarkdown(heading);
+  const title = oneLine(plain(runs));
+  const lost = runs.some((r) => r.href && !isTag(r.href) && r.href !== linkOf(r.text) && r.href !== `mailto:${r.text}`);
+  return lost || title.length > MAX.title ? undefined : title;
+}
 export const templateNamed = (name: string) => TEMPLATES.find((t) => t.name === name);
 
 /** What a page's cover is picked from, and under it whether the cover flows. */
@@ -1974,9 +1984,8 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     const made = fromText(text);
     if (!made.length) return say("That file has no writing in it.");
     const anew = fresh.current || !blank || !canEdit;
-    const first = made[0]!.kind === "h1" ? oneLine(plain(fromMarkdown(made[0]!.text))) : undefined;
-    // A heading too long to be the title stays on the page, whole.
-    const headed = first !== undefined && first.length <= MAX.title && (anew || !state.title) && made.length > 1;
+    const first = made[0]!.kind === "h1" ? titleOf(made[0]!.text) : undefined;
+    const headed = first !== undefined && (anew || !state.title) && made.length > 1;
     const title = headed ? first : cut(oneLine(picked.name.replace(/\.[^.]+$/, "")), MAX.title);
     const written = headed ? made.slice(1) : made;
     if (anew) return onMake({ title, ...diff([], written.map((b) => ({ id: newId(), ...b }))) });
