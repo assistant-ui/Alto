@@ -13,6 +13,7 @@ interface HostTile {
   count: number;
   size?: number;
   trash: boolean;
+  short: boolean;
 }
 
 const total = (files: IndexedFile[]) =>
@@ -22,8 +23,18 @@ export function hostTiles(index: FileIndex): HostTile[] {
   return index.hosts.map((h) => {
     const mine = index.files.filter((f) => f.host === h.id);
     const size = total(mine);
-    return { id: h.id, label: h.label, count: mine.length, ...(size !== undefined ? { size } : {}), trash: !!h.trash };
+    return { id: h.id, label: h.label, count: mine.length, ...(size !== undefined ? { size } : {}), trash: !!h.trash, short: isShort(index, h.id) };
   });
+}
+
+/** Whether the shell couldn't list all of a host's files: it marks the host, or names the cloud's apps that didn't answer (in no SDK type yet). */
+const isShort = (index: FileIndex & { silentDids?: string[] }, host: string) =>
+  index.hosts.some((h) => h.id === host && (h as { state?: string }).state === "unreachable") || (host === "cloud" && !!index.silentDids?.length);
+
+/** What to say when files on a host, or on any without `host`, couldn't be listed. */
+export function unlisted(index: FileIndex, host?: string): string | undefined {
+  const labels = index.hosts.filter((h) => (!host || h.id === host) && isShort(index, h.id)).map((h) => h.label);
+  return labels.length ? `Couldn't list all the files on ${new Intl.ListFormat("en").format(labels)}.` : undefined;
 }
 
 export type SortBy = "name" | "date";
