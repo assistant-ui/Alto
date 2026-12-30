@@ -9,7 +9,7 @@ import { directBackend, shellIsHome } from "./backend-direct.ts";
 import { liveWorkerPathOf, explain } from "./sheets.ts";
 
 /** Request bodies through the handle, like the cloud's own cap. */
-const MAX_BODY = 1024 * 1024;
+export const MAX_BODY = 1024 * 1024;
 
 // --- The shell's port: Alto's controls (controlCall) and what the shell hears of the app's own calls ("seen")
 

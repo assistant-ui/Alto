@@ -11,6 +11,7 @@
 // now and then. A person whose access changed (4403), or who was refused, is asked for over HTTP until it answers, since
 // only its answer says their role now (alto.onAccess).
 import { backend, CloudError, type LiveWorker } from "../index.ts";
+import { MAX_BODY } from "../page/backend.ts";
 
 /** How long a socket may take to open before its attach goes over HTTP: half of what Statewire gives a dial. */
 const OPEN_MS = 3_000;
@@ -67,7 +68,7 @@ export function statewireFetch(liveWorker: LiveWorker): Send {
   return async (sub, init) => {
     if (!sub.startsWith("/sw/stream")) {
       const lease = new Headers(init.headers).get(LEASE) ?? "";
-      return lease.startsWith("socket-") ? sendFrame(lease, init) : liveWorker.fetch(sub, init);
+      return lease.startsWith("socket-") ? sendFrame(lease, init) : postFrame(liveWorker, sub, init);
     }
     try {
       if (!at.http && !at.silent && !at.access && Date.now() >= at.retryAt) {
@@ -96,6 +97,17 @@ function sendFrame(lease: string, init: RequestInit): Response {
   if (ws?.readyState !== 1) return Response.json({ error: "stale-lease" }, { status: 423 });
   ws.send(init.body as string);
   return Response.json({});
+}
+
+/** One frame over HTTP, in halves where a request can't carry it whole: Statewire puts all the commands that wait in one. */
+async function postFrame(liveWorker: LiveWorker, sub: string, init: RequestInit): Promise<Response> {
+  const body = init.body as string;
+  if (new TextEncoder().encode(body).byteLength <= MAX_BODY) return liveWorker.fetch(sub, init);
+  const { cmd = [], ...rest } = JSON.parse(body) as { cmd?: unknown[] };
+  if (cmd.length < 2) return liveWorker.fetch(sub, init);
+  const half = cmd.length >> 1;
+  const res = await postFrame(liveWorker, sub, { ...init, body: JSON.stringify({ ...rest, cmd: cmd.slice(0, half) }) });
+  return res.ok ? postFrame(liveWorker, sub, { ...init, body: JSON.stringify({ cmd: cmd.slice(half) }) }) : res;
 }
 
 /** A socket to the file's Statewire host, not open yet; undefined on a host that carries none. */
