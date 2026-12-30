@@ -187,7 +187,7 @@ const phones = [
   String.raw`\+\d(?:${phoneSeparator}{0,2}\d){6,14}`,
   String.raw`\(\d{2,5}\)${space}?\d{2,}(?:${localSeparator}\d{2,})*`,
   String.raw`0\d{2,4}${space}\d{3,}(?:${localSeparator}\d{2,})*`,
-  String.raw`\d{3}[${hyphenChars}]\d{3}[${hyphenChars}]\d{4}`,
+  String.raw`(?:1[${hyphenChars}])?\d{3}[${hyphenChars}]\d{3}[${hyphenChars}]\d{4}`,
 ];
 const phone = String.raw`${notAdding}${phones[0]}(?!\d)|${phones[1]}|(?<![\p{L}\p{N}_.]|\d,)(?:${phones[2]}|${phones[3]}(?=,\d))`;
 const wholePhone = new RegExp(`^(?:${phones.join("|")})$`);
