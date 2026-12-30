@@ -110,20 +110,26 @@ export class AssistantFiles {
   }
 }
 
+/** What the person allowed of file `id` counts nowhere any more, for code neither: wherever it goes on to, they are asked about it again. */
+function again(talk: Chat, id: string) {
+  for (const yeses of [talk.went, (talk.coded ??= {})]) for (const [to, from] of Object.entries(yeses)) yeses[to] = from.filter((one) => one !== id);
+}
 /** Files nobody can name any more stand in `talk` for one more than before: where the person let it go on with the others, they are asked again. */
 function more(talk: Chat) {
   talk.reads[MORE] = OTHER_FILES;
   talk.unnamed = (talk.unnamed ?? 0) + 1;
-  for (const [to, from] of Object.entries(talk.went)) talk.went[to] = from.filter((id) => id !== MORE);
+  again(talk, MORE);
 }
 /**
  * `talk` has read file `id`. The one place that says whether a file it read is the person's alone: it is only while every read of it
- * found it so. Once others could open it, what it holds may be theirs, whatever becomes of the file. `name`: as it is called now. Returns whether that changed anything.
+ * found it so. Once others could open it, what it holds may be theirs, whatever becomes of the file, and a yes from before
+ * said nothing of theirs. `name`: as it is called now. Returns whether that changed anything.
  */
 function read(talk: Chat, id: string, name: string, alone: boolean): boolean {
   const was = talk.reads[id];
   const now = { name, alone: alone && (was?.alone ?? true) };
   if (was && was.name === now.name && was.alone === now.alone) return false;
+  if (was?.alone && !now.alone) again(talk, id);
   talk.reads[id] = now;
   return true;
 }
@@ -139,7 +145,9 @@ const answered = (talk: Chat, id: string, named: readonly string[]): boolean => 
 /** Keeps at most READS_MAX of what it read by name: the first ones count as files that others can open. */
 function fold(talk: Chat) {
   for (let ids = Object.keys(talk.reads); ids.length > READS_MAX; ids = Object.keys(talk.reads)) {
-    delete talk.reads[ids.find((id) => id !== MORE)!];
+    const first = ids.find((id) => id !== MORE)!;
+    delete talk.reads[first];
+    again(talk, first);
     more(talk);
   }
 }
@@ -236,10 +244,12 @@ export function decide(kept: Pick<AssistantFiles, "grants" | "put" | "talk" | "p
     kept.put(grants);
   }
   if (said.how) {
+    // One it read before may have others in it by now: what they allowed of it goes first, and then what they allow in this press comes.
+    if (talk.reads[file]) read(talk, file, name, now.alone);
     // The answer is for the files its question named: one read since is asked about, in both directions.
     const named = asked.news.filter(([id]) => answered(talk, id, said.named)).map(([id]) => id);
     talk.went[file] = [...new Set([...(talk.went[file] ?? []).filter((id) => before.some(([b]) => b === id)), ...named])];
-    const coded = (talk.coded?.[file] ?? []).filter((id) => !named.includes(id));
+    const coded = (talk.coded?.[file] ?? []).filter((id) => talk.went[file]!.includes(id) && !named.includes(id));
     talk.coded = { ...talk.coded, [file]: said.coded ? [...coded, ...named] : coded };
     // The way back too, said in the same press: only where the question offered it, and it named no code there.
     if (said.both && asked.both) for (const id of named) if (!talk.went[id]?.includes(file)) talk.went[id] = [...(talk.went[id] ?? []), file];
