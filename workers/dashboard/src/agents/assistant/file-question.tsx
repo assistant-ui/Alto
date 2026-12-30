@@ -14,7 +14,7 @@ const namesOf = (all: string[]) => {
   return shown.length > 1 ? `${shown.slice(0, -1).join(", ")} and ${shown.at(-1)}` : shown[0]!;
 };
 
-export function FileQuestionDialog({ question: { id, file, yes, always, viewer, shared, both, from, sends } }: { question: FileQuestion }) {
+export function FileQuestionDialog({ question: { id, file, yes, always, viewer, shared, both, from, sends, code } }: { question: FileQuestion }) {
   const armed = useArmed();
   const answer = (how?: Answer) => (!how || armed) && answerFileQuestion(id, how);
   const read = from.length > 0 && namesOf(from);
@@ -24,7 +24,7 @@ export function FileQuestionDialog({ question: { id, file, yes, always, viewer, 
       ? [`Let Alto do this in ${file.name}?`, "It can't be taken back, or goes beyond this file."]
       : [
           both ? `Let Alto work in ${file.name} and in ${read} together?` : yes ? `Let Alto work in ${file.name}?` : `Let Alto go on in ${file.name}?`,
-          // Each flag has its own sentence, so that none drops another's: three at most.
+          // Each flag has its own sentence, so that none drops another's: four at most.
           [
             yes && `It can read everything ${both ? `in ${file.name}` : "there"}${viewer ? "" : ", change what you can, and what it writes goes to the app"}.`,
             both
@@ -32,6 +32,7 @@ export function FileQuestionDialog({ question: { id, file, yes, always, viewer, 
                 ? `What Alto read in ${read} may end up in ${file.name}.`
                 : `${file.name} is shared: others see changes there at once, and what Alto read in ${read} may end up in it.`
               : [shared && !viewer && "Others may be able to open this file, and see a change at once.", read && `It has read ${read}, which may end up there.`].filter(Boolean).join(" "),
+            code && "It can write code there, and code can send what is in it anywhere.",
             both && `What others write in ${file.name} can influence what Alto does in ${read}.`,
           ].filter(Boolean).join(" "),
         ];

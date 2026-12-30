@@ -56,7 +56,7 @@ import { ownFile, told, cloudRequest } from "./messages/sdk-handler";
 import { framePorts } from "./messages/ports";
 import { frameCapabilities } from "./messages/capabilities";
 import { frameAccess } from "./messages/access";
-import { OWN_ASSISTANT } from "../../../../../packages/app-bundle/src/app-roles";
+import { OWN_ASSISTANT, isAltoApp } from "../../../../../packages/app-bundle/src/app-roles";
 import { frameWatches } from "./messages/watches";
 import { frameOffers, type AppOffer } from "../../agents/assistant/offers";
 import { DEVICE, hostLabel } from "../../files/location";
@@ -405,8 +405,12 @@ export function launch(
         started,
         post: (message) => frame.post(message),
         tell: onOffer,
-        // As the assistant's key (below): only a press in this very app opens it.
-        open: () => void presses.settled().then(() => (presses.now() ? showing(openChat) : undefined)).catch(() => {}),
+        // As the assistant's key (below): only a press in this very app opens it, or where the browser doesn't say
+        // (Safari, Firefox) any press while this app has the focus, which an app of any maker's can take itself: such an app can open or close the panel
+        // then, and no more, as a turn in it begins by its own press alone. With the panel open that frame has the focus, so one of Alto's own apps is
+        // believed that it was pressed.
+        open: (toggle) => void presses.settled().then(() => (presses.now() || (!TELLS_PRESS && (clickedIn(iframe) || (isAltoApp(app.bundleId) && presses.mayBePressed()))) ? showing(toggle ? toggleChat : openChat) : undefined)).catch(() => {}),
+        over: abort.signal,
       })
     : undefined;
   const watches = frameWatches(front, embed, liveFile, (message) => frame.post(message), abort.signal);
