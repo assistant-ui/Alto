@@ -2,6 +2,7 @@
 import { errorText } from "alto-ui/error-text";
 import { heardWaiting, lay, typedWaiting, type Waiting } from "alto-ui/lay";
 import { onPageAway } from "alto-ui/on-page-away";
+import { BOX, ownUndo } from "alto-ui/own-undo";
 import { kept } from "alto-ui/rebase";
 import { SentSaves } from "alto-ui/saves";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
@@ -85,10 +86,10 @@ export function useDeckEditor({
 
   const known = state && state.rev > base.current.rev ? lf(state.text) : base.current.text;
   const text = draft ?? known;
-  // A text box holds its own undo steps, which a change that isn't this person's typing (someone else's, a merge) would
-  // leave stale: Undo then Redo replayed them over the new text. Such a change gets a fresh text box (its key), the
-  // focus, selection and scroll carried over below; not while an input method composes, which a new box would end.
-  const box = useRef({ key: 0, focused: false, scroll: 0 });
+  /** Where the text box was scrolled to, as a change that isn't this person's typing is drawn in it. */
+  const scroll = useRef<number>(undefined);
+  /** Undo is the page's (alto-ui/own-undo): it takes back this person's words alone, and none that are stale. */
+  const undo = useRef<ReturnType<typeof ownUndo<HTMLTextAreaElement>>>(undefined);
   const composing = useRef(false);
   /** What the text box waits with for that composition to end, once a change came. */
   const behind = useRef<Waiting>(undefined);
@@ -102,7 +103,7 @@ export function useDeckEditor({
     behind.current = undefined;
   } else if (shownBox.value !== text) {
     if (composing.current || behind.current) boxText = behind.current?.box ?? shown.current;
-    else box.current = { key: box.current.key + 1, focused: document.activeElement === shownBox, scroll: shownBox.scrollTop };
+    else scroll.current = shownBox.scrollTop;
   }
   const parts = useMemo(() => split(text), [text]);
   const slides = useMemo(() => parts.map((p) => p.text), [parts]);
@@ -227,7 +228,7 @@ export function useDeckEditor({
     track();
   }
 
-  /** The change that waited for a composition to end, in a fresh text box. */
+  /** The change that waited for a composition to end, in the text box. */
   const settle = useRef(() => {});
   settle.current = () => {
     const t = editor.current;
@@ -267,18 +268,14 @@ export function useDeckEditor({
   useLayoutEffect(() => {
     const was = shown.current;
     shown.current = boxText;
+    undo.current?.heard();
+    if (editor.current && scroll.current !== undefined) editor.current.scrollTop = scroll.current;
+    scroll.current = undefined;
     const move = moveCaret.current;
     moveCaret.current = undefined;
     const t = editor.current;
     const [start, end] = selection.current;
     if (was === boxText && !move) return;
-    // A fresh text box (box above): where the last one was.
-    const fresh = box.current;
-    if (t && fresh.key && t.dataset.box !== String(fresh.key)) {
-      t.dataset.box = String(fresh.key);
-      t.scrollTop = fresh.scroll;
-      if (fresh.focused) t.focus({ preventScroll: true });
-    }
     const range: [number, number] | undefined =
       move && start === end ? [move(start), move(end)] : kept(was, boxText, start, end);
     // The selected text changed under it: typing goes nowhere until the person picks again.
@@ -310,7 +307,7 @@ export function useDeckEditor({
     const [start, end] = selection.current;
     moved.current = false;
     t.setSelectionRange(start, end);
-    if (!unpicked.current || !box.current.key) t.focus();
+    if (!unpicked.current) t.focus();
     track();
   }, [editing]);
 
@@ -318,7 +315,9 @@ export function useDeckEditor({
   function onFocus() {
     unpicked.current = false;
     const t = editor.current;
-    if (!moved.current || !t) return;
+    if (!t) return;
+    undo.current = ownUndo(t, BOX);
+    if (!moved.current) return;
     moved.current = false;
     t.setSelectionRange(...selection.current);
     track();
@@ -401,7 +400,6 @@ export function useDeckEditor({
     problem,
     refusal,
     editor,
-    boxKey: box.current.key,
     onInput,
     onFocus,
     // Only the person's own selection: setting the text while the focus is elsewhere moves the browser's.

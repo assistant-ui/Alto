@@ -90,9 +90,9 @@ function otherWord(base: string, theirs: string, at: number, before: boolean): b
   const changed = lineHunks(was, now, wordsOf).find(holding);
   if (!changed) return false;
   let end = 0;
-  const word = [...wordsOf(was).find((one) => (end += one.length) > at || (before && end === at))!];
+  const word = [...wordsOf(was).find((one) => (end += one.length) > at || (before && end === at))!.toLowerCase()];
   const kept = (other: string[]) => hunksOf(word, other).reduce((left, h) => left - (h.to - h.from), word.length);
-  return !wordsOf(now.slice(changed.fromB, changed.toB)).some((other) => kept([...other]) * 2 > Math.max(word.length, [...other].length));
+  return !wordsOf(now.slice(changed.fromB, changed.toB)).some((other) => kept([...other.toLowerCase()]) * 2 > Math.max(word.length, other.length));
 }
 
 /** Whether new typing in `mine` goes on in a word that somebody made another one in `theirs`: laid letter by letter it would join that. */
