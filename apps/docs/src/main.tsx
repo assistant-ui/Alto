@@ -10,6 +10,7 @@ import { shortcutKey } from "alto-ui/keys";
 import { Toasts } from "alto-ui/kit/toasts";
 import { carryCaret } from "alto-ui/lay-blocks";
 import { useCanWrite } from "alto-ui/live";
+import { MovedCaret } from "alto-ui/moved-caret";
 import { Sending } from "alto-ui/on-page-away";
 import { oneLine } from "alto-ui/one-line";
 import { cloudTransport } from "@alto-os/sdk/statewire";
@@ -186,6 +187,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
   return (
     <div className="os-root docs" onPaste={paste} onKeyDown={undoPaste}>
       <Toasts connection={connection} canEdit={canEdit} toasts={[]} onClose={() => {}} />
+      <MovedCaret />
       {editor}
     </div>
   );
