@@ -26,9 +26,9 @@ import { REACTIONS, TABLE } from "alto-ui/file-rules";
 import { lay, layLine } from "alto-ui/lay";
 import { isOneLine, oneLine } from "alto-ui/one-line";
 import { bothCells, eitherWay, layBlocks, overfills, type Blocks } from "alto-ui/lay-blocks";
-import { lineHunks, type Hunk } from "alto-ui/line-hunks";
-import { rebase, wordsOf } from "alto-ui/rebase";
-import { BIT, colorOf, fromMarkdown, MARKS, plain, toMarkdown, type Run } from "./inline";
+import { hunksOf, lineHunks, type Hunk } from "alto-ui/line-hunks";
+import { rebase, stretch, wordsOf } from "alto-ui/rebase";
+import { BIT, colorOf, fromMarkdown, isTag, MARKS, plain, toMarkdown, type Run } from "./inline";
 
 export const KINDS = ["text", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "callout", "code", "math", "sandbox", "app", "grid", "example", "media", "table", "divider"] as const;
 export type Kind = (typeof KINDS)[number];
@@ -679,11 +679,39 @@ const looksOf = (text: string): Dress[] =>
   fromMarkdown(text).flatMap((run) => new Array<Dress>(run.text.length).fill([...MARKS.map((mark) => (run.marks & BIT[mark] ? mark : undefined)), run.href, run.color, run.bg]));
 /** What all of `looks` have. */
 const shared = (looks: Dress[]): Dress => (looks[0] ?? []).map((had, k) => (looks.every((look) => look[k] === had) ? had : undefined));
-/** Where `b` differs from `a`, letter by letter in the lines that changed. */
-const lettersApart = (a: string, b: string): Hunk[] =>
-  lineHunks(a, b).flatMap((h) =>
-    lineHunks(a.slice(h.from, h.to), b.slice(h.fromB, h.toB), (text) => text.split("")).map((l) => ({ from: h.from + l.from, to: h.from + l.to, fromB: h.fromB + l.fromB, toB: h.fromB + l.toB })),
-  );
+/** Where a text differs from another: `inWord`, in letters of one word. `first` to `last`: the words that may as well be the ones taken out, as one of the two "Sam" in "Sam and Sam". */
+type Apart = Hunk & { first: number; last: number; inWord?: true };
+/**
+ * Where `b` differs from `a`, word by word: two words that share a letter are still two words. One that somebody only wrote
+ * in, or that stays mostly the same ("plan" to "plans"), is the same word, and differs in the letters that changed. Another
+ * number is another one.
+ */
+function wordsApart(a: string, b: string): Apart[] {
+  const [wa, wb] = [wordsOf(a), wordsOf(b)];
+  const d = stretch(wa, wb);
+  const offsets = (words: string[]) => words.reduce((at, word) => (at.push(at.at(-1)! + word.length), at), [0]);
+  const [oa, ob] = [offsets(wa), offsets(wb)];
+  return hunksOf(wa.slice(d.from, d.to), wb.slice(d.from, d.toB)).map((h) => {
+    let [first, last] = [h.from + d.from, h.to + d.from];
+    const at = { from: oa[first]!, to: oa[last]!, fromB: ob[h.fromB + d.from]!, toB: ob[h.toB + d.from]! };
+    if (h.to > h.from && h.toB > h.fromB) {
+      const [was, now] = [a.slice(at.from, at.to), b.slice(at.fromB, at.toB)];
+      let { from, to, toB } = stretch(was, now);
+      const put = from === to;
+      if ((put || 2 * (from + was.length - to) > Math.max(was.length, now.length)) && !/^\p{N}+$/u.test(was)) {
+        // What is put before or after a word is the word's: the letter it comes to is counted in.
+        if (put && from === was.length) from--;
+        else if (put && !from) [to, toB] = [1, toB + 1];
+        return { from: at.from + from, to: at.from + to, fromB: at.fromB + from, toB: at.fromB + toB, first: at.from + from, last: at.from + (put ? from : to), inWord: true };
+      }
+    } else if (h.to > h.from) {
+      const n = last - first;
+      while (first && wa[first - 1] === wa[first - 1 + n]) first--;
+      while (last < wa.length && wa[last] === wa[last - n]) last++;
+    }
+    return { ...at, first: oa[first]!, last: oa[last]! };
+  });
+}
 /** The looks of a text's letters on those of another, `apart` from it: a letter put in place of others has what they all had, and one put between two what both have. */
 function lookOn(looks: Dress[], apart: Hunk[]): Dress[] {
   const out: Dress[] = [];
@@ -696,24 +724,37 @@ function lookOn(looks: Dress[], apart: Hunk[]): Dress[] {
   }
   return out.concat(looks.slice(at));
 }
-/** Whether `text` still has each mark, link and color that `side` put on its words since `from`. A space may go without. */
+/** Whether `text` still has each mark, link and color that `side` put on its words since `from`, and a word it put it on. A space may go without. */
 function dressed(text: string, from: string, side: string): boolean {
   const [words, all] = [read(side), read(text)];
-  const before = lookOn(looksOf(from), lettersApart(read(from), words));
+  const before = lookOn(looksOf(from), wordsApart(read(from), words));
   const put = looksOf(side).map((look, i) => look.map((had, k) => (had !== before[i]?.[k] ? had : undefined)));
   if (!put.some((look) => look.some(Boolean))) return true;
   const looks = looksOf(text);
-  const apart = lettersApart(words, all);
+  const apart = wordsApart(words, all);
   if (!lookOn(put, apart).every((look, i) => !all[i]!.trim() || look.every((had, k) => had === undefined || had === looks[i]![k]))) return false;
-  // Nor are the words gone that it put one on.
-  return apart.every((h) => h.toB > h.fromB || put.slice(h.from, h.to).every((look, i) => !words[h.from + i]!.trim() || look.every((had, k) => had === undefined || goesOn(put, h, h.from + i, k))));
+  const gone = new Set<number>();
+  for (const h of apart) for (let i = h.first; i < h.last; i++) gone.add(i);
+  for (let k = 0; k < MARKS.length + 3; k++) {
+    for (let i = 0, end = 0; i < put.length; i = Math.max(end, i + 1)) {
+      if (put[i]![k] === undefined) continue;
+      for (end = i; put[end]?.[k] === put[i]![k]; ) end++;
+      const on = words.slice(i, end);
+      // A person or a day tagged is the words it was put on: on others it is somebody else, or another day.
+      if (k === MARKS.length && isTag(put[i]![k]) && apart.some((h) => (h.inWord || h.last > h.first) && h.from < end && h.to > i)) return false;
+      // Of words that others took the place of, it was on some letters only: nothing says on which it is now.
+      if (apart.some((h) => h.last > h.first && h.toB > h.fromB && h.from < end && h.to > i && (h.from < i || h.to > end))) return false;
+      // Of words, a word stays, not just the comma between them.
+      const says = /[\p{L}\p{N}]/u.test(on) ? /[\p{L}\p{N}]/u : /\S/;
+      if (says.test(on) && !says.test(on.split("").filter((_, n) => !gone.has(i + n)).join(""))) return false;
+    }
+  }
+  return true;
 }
-/** Whether what the letter at `i` was given goes on, past the hunk that took it. */
-function goesOn(put: Dress[], h: Hunk, i: number, k: number): boolean {
-  let [a, b] = [i, i];
-  while (a >= h.from && put[a]?.[k] === put[i]![k]) a--;
-  while (b < h.to && put[b]?.[k] === put[i]![k]) b++;
-  return (a < h.from && put[a]?.[k] === put[i]![k]) || (b >= h.to && put[b]?.[k] === put[i]![k]);
+/** Whether each mark, link and color in `text` is on a word that `mine` or `now` has it on. */
+function placed(text: string, mine: string, now: string): boolean {
+  const [my, their] = [mine, now].map((side) => lookOn(looksOf(side), wordsApart(read(side), read(text)))) as [Dress[], Dress[]];
+  return looksOf(text).every((look, i) => look.every((has, k) => has === undefined || has === my[i]?.[k] || has === their[i]?.[k]));
 }
 /**
  * The words of `words`, which is `mine` or `now`, with what each of the two changed in how they look since `from`: marks, links and
@@ -722,7 +763,7 @@ function goesOn(put: Dress[], h: Hunk, i: number, k: number): boolean {
  */
 function dress(words: string, from: string, mine: string, now: string): string | undefined {
   const said = read(words);
-  const [was, my, their] = [from, mine, now].map((text) => lookOn(looksOf(text), lettersApart(read(text), said))) as [Dress[], Dress[], Dress[]];
+  const [was, my, their] = [from, mine, now].map((text) => lookOn(looksOf(text), wordsApart(read(text), said))) as [Dress[], Dress[], Dress[]];
   const anew = new Set<number>();
   if (read(mine) === read(now)) for (const h of lineHunks(read(from), said, wordsOf)) for (let i = h.fromB; i < h.toB; i++) anew.add(i);
   const runs: Run[] = [];
@@ -795,7 +836,7 @@ function both(kind: Kind, from: string, mine: string, now: string): string | und
       // Where one of them only marked the words (bold, a link), the page still reads the other's; where both say the same, that.
       const alike = read(mine) === read(now);
       const words = alike || read(mine) === read(from) ? now : read(now) === read(from) ? mine : undefined;
-      const stands = (text: string) => dressed(text, from, mine) && dressed(text, from, now);
+      const stands = (text: string) => dressed(text, from, mine) && dressed(text, from, now) && placed(text, mine, now);
       const fits = (text: string) => (words === undefined ? allThere(text, from, mine, now) : read(text) === read(words));
       const laid = rebase(from, mine, now);
       if (!laid.lost && (!laid.lines || pairUp(laid.text, mine, now)) && ((laid.lines && !alike) || fits(laid.text)) && stands(laid.text)) return laid.text;
