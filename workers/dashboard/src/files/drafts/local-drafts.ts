@@ -102,10 +102,10 @@ export async function unsentOf(user: string, ms: number, gone?: AbortSignal): Pr
  * What the pages of the files that `goes` names kept here goes: of drafts people took, and of files that began in their page.
  * The ids of the apps where it couldn't be reached: tried again. A file that never was made goes with what was kept of it:
  * nobody else may make it. `old`: only where a page would read none of it any more (the erase page's unsentOf: a day); a
- * file with something newer stays, and its app is among those to try again. `press`: somebody signed out at `before`: what was
- * kept after that stays, and so does a file that was opened since (`pages`: erase.ts eraseUnsentUntil).
+ * file with something newer stays, and its app is among those to try again. `press`: somebody signed out then: what was
+ * kept after that stays, and so does a file that was opened since.
  */
-export async function unsentOfFilesGone(goes: (g: LiveFile) => boolean, old = false, press?: { before: number; pages: boolean }): Promise<string[]> {
+export async function unsentOfFilesGone(goes: (g: LiveFile) => boolean, old = false, press?: number): Promise<string[]> {
   const keeps = (g: LiveFile) => (!!g.drafted || (!!g.unmade && !!g.of)) && goes(g);
   let theirs = (await allLiveFiles()).filter(keeps);
   if (!theirs.length) return [];
@@ -130,13 +130,13 @@ export async function unsentOfFilesGone(goes: (g: LiveFile) => boolean, old = fa
     theirs.map(async (g) => {
       const app = apps.find((a) => a.id === g.app);
       if (!app) return void gone.push(g.id);
-      const erased = press ? eraseUnsentUntil(app, g.id, press.before, press.pages) : eraseUnsent(app, g.id);
+      const erased = press !== undefined ? eraseUnsentUntil(app, g.id, press) : eraseUnsent(app, g.id);
       await erased.then((newer) => void (newer || gone.push(g.id)), () => missed.add(g.app));
     }),
   );
   const files = await store("readwrite", LIVE_FILES);
   for (const g of (await req(files.getAll())) as LiveFile[]) {
-    if (!gone.includes(g.id) || !keeps(g) || (press && (g.openedAt ?? 0) > press.before)) continue;
+    if (!gone.includes(g.id) || !keeps(g) || (press !== undefined && (g.openedAt ?? 0) > press)) continue;
     if (g.unmade) files.delete(g.id);
     else files.put({ ...g, drafted: undefined });
   }

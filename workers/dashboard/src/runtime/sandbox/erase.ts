@@ -102,7 +102,7 @@ async function inTurn<T>(ask: () => Promise<T>, gone?: AbortSignal): Promise<T> 
  * Has the erase page of `app` remove some of what its origin keeps, as `what` says, and nothing else. `named`: only a page
  * whose alto:ready says that it takes this (`takes`); another is sent nothing, and it rejects.
  */
-async function eraseSome(app: Parameters<typeof eraseTarget>[0], what: { type: `alto:erase-${string}`; [key: string]: string | number | boolean }, named = false): Promise<{ kept?: unknown }> {
+async function eraseSome(app: Parameters<typeof eraseTarget>[0], what: { type: `alto:erase-${string}`; [key: string]: string | number }, named = false): Promise<{ kept?: unknown }> {
   const { url, key } = await eraseTarget(app, ERASE_PATH);
   return inTurn(() => {
     const { origin } = new URL(url);
@@ -122,10 +122,9 @@ export const eraseUnsent = async (app: Parameters<typeof eraseTarget>[0], file: 
 
 /**
  * The same, but only what they kept until `before`: somebody signed out then. Answers whether something newer is there and
- * stays. `pages`: those open on it now are to keep nothing more, as they go with the sign-out; later, they are of a sign-in
- * since. Rejects where the erase page doesn't say that it knows this: an older one would erase all of it.
+ * stays; a page open on it goes by that time too. Rejects where the erase page doesn't say that it knows this: an older one would erase all of it.
  */
-export const eraseUnsentUntil = async (app: Parameters<typeof eraseTarget>[0], file: string, before: number, pages: boolean): Promise<boolean> => (await eraseSome(app, { type: "alto:erase-unsent-until", file, before, pages }, true)).kept === true;
+export const eraseUnsentUntil = async (app: Parameters<typeof eraseTarget>[0], file: string, before: number): Promise<boolean> => (await eraseSome(app, { type: "alto:erase-unsent-until", file, before }, true)).kept === true;
 
 /**
  * Which of the live files `files` of `app` have something kept on this device by a page that their file doesn't have
