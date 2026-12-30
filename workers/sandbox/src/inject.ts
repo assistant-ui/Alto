@@ -400,6 +400,26 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   /** Where the page goes for a step of the shell's: its first report from there is that step. */
   let stepping: string | undefined;
   let from: [number, number] | undefined;
+  /**
+   * What a page leaves for the one its step goes to: that it comes by a step, and `from`. What it tells the shell as it
+   * goes (off) may arrive once it is gone, and the shell takes no message without a sender.
+   */
+  const STEP = "alto:step";
+  const word = (to?: string) => {
+    try {
+      const was = sessionStorage.getItem(STEP);
+      if (to) sessionStorage.setItem(STEP, JSON.stringify({ to, from }));
+      else if (was) sessionStorage.removeItem(STEP);
+      return was ? (JSON.parse(was) as { to?: string; from?: [number, number] }) : undefined;
+    } catch {
+      // Storage off: the message alone says it.
+    }
+  };
+  const came = word();
+  if (came?.to === location.href) {
+    stepping = came.to;
+    from = came.from;
+  }
   const leave = () => (from = [scrollX, scrollY]);
   /** Off to another page of the app's, which says where it is as it loads. */
   const off = (to: URL) => post({ type: "alto:location", path: to.pathname + to.search + to.hash, owned: true, leaving: true, from });
@@ -451,7 +471,10 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     steps.push(performance.now());
     leave();
     stepping = url.href;
-    if (!inPage) off(url);
+    if (!inPage) {
+      word(url.href);
+      off(url);
+    }
     return true;
   };
   if (nav) {
@@ -470,7 +493,10 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     });
     // The step is there: a #, or a page the app shows itself (intercept()).
     nav.addEventListener("currententrychange", () => {
-      if (location.href === stepping) where();
+      if (location.href !== stepping) return;
+      // The app shows it itself: no page comes that the word is for.
+      word();
+      where();
     });
   }
   // The app's own Back: Chromium lets no sandboxed frame move the page around it, whose steps these are.

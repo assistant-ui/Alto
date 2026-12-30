@@ -52,7 +52,7 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route, k
         else if (next.kind === "history" && next.path === now) next.phase = "leaving";
         return;
       }
-      if (next?.kind === "history" && active && here && here.path !== now && !step.push) {
+      if (next?.kind === "history" && active && here && here.path !== now && (loadedNow || !step.push)) {
         // Not yet where the step is. Chromium also puts a page back itself for a step, not always the step's own, and
         // the word to move may have gone to the page before it: asked where it is, it says it leaves if it has heard.
         if (loadedNow && next.tries < 2) {
@@ -72,7 +72,8 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route, k
       const was = at;
       const first = !was;
       // The app's own step to another page. To the same one, it is no step (as in the browser).
-      const push = step.push || (loadedNow && next?.kind === "frame" && now !== undefined && now !== here?.path);
+      // A page that loaded says it came by one (`push`), or the page before it did as it left. Back since then goes first.
+      const push = loadedNow ? (next ? next.kind === "frame" : step.push) && now !== undefined && now !== here?.path : step.push;
       const doc = (push && loadedNow ? undefined : first || loadedNow ? here?.doc : was.doc) ?? crypto.randomUUID();
       // Sent on as it loaded, the page says where it was, on hearing who owns its history, and before that whenever its
       // router moves: the address stays. Its next word is from where it was sent.
