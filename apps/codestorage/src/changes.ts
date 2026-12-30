@@ -266,7 +266,16 @@ export async function movedUnder(tip: string | undefined): Promise<Map<string, s
     if (!trees.has(dir)) trees.set(dir, tip === head ? committed(dir) : treeAt(tip, dir));
     return trees.get(dir)!;
   };
-  const now = await Promise.all([...changes.keys()].map(async (p) => [p, (await tree(parentDir(p))).get(baseName(p))?.oid ?? null] as const));
+  // Just as they are here, as from a commit whose answer was lost: they count as changed on `tip`.
+  const sent = new Map<string, string | null>();
+  const now = await Promise.all(
+    [...changes].map(async ([p, data]) => {
+      const oid = (await tree(parentDir(p))).get(baseName(p))?.oid ?? null;
+      if (tip && oid !== bases.get(p) && oid === (data && (await blobId(data)))) sent.set(p, oid);
+      return [p, oid] as const;
+    }),
+  );
+  for (const [p, oid] of sent) bases.set(p, oid);
   return new Map(now.filter(([p, oid]) => oid !== bases.get(p)));
 }
 
@@ -359,7 +368,9 @@ export async function commit(typed?: { name: HTMLInputElement; email: HTMLInputE
     // The changes go on `tip` only (expect): a path a commit since changed under them stops the commit, once. It then
     // counts as changed on `tip`, so committing again puts this version over theirs.
     const tip = await repo.head(branch);
+    const [staged, said] = [new Map(changes), message];
     const moved = await movedUnder(tip);
+    const on = new Map(bases);
     if (moved.size) {
       for (const [p, oid] of moved) bases.set(p, oid);
       draftSoon();
@@ -367,8 +378,8 @@ export async function commit(typed?: { name: HTMLInputElement; email: HTMLInputE
       say(`${named([...moved.keys()])} changed on ${branch} since your edit. Commit again to keep your version.`, 0);
       return void (await render());
     }
-    const [staged, said] = [new Map(changes), message];
-    const oid = await repo.commit({ branch, message: said, author, changes: staged, expect: tip ?? null });
+    const blobs = new Map(await Promise.all([...staged].map(async ([p, data]) => [p, data && (await blobId(data))] as const)));
+    const oid = tip && [...blobs].every(([p, blob]) => on.get(p) === blob) ? undefined : await repo.commit({ branch, message: said, author, changes: staged, expect: tip ?? null });
     own.keep(AUTHOR_KEY, author);
     setEditingAuthor(false);
     // What was staged or written meanwhile, here or in another window, isn't in it.
@@ -376,11 +387,10 @@ export async function commit(typed?: { name: HTMLInputElement; email: HTMLInputE
     if (message === said) message = "";
     setEditing(false);
     // One of them changed again, here or there, was changed on this commit: at the next, nobody else has changed it since.
-    const blobs = new Map(await Promise.all([...staged].map(async ([p, data]) => [p, data && (await blobId(data))] as const)));
     for (const [p, blob] of blobs) if (changes.has(p)) bases.set(p, blob);
     await saveStaged(blobs);
-    moveTo(oid);
-    say(`Committed ${oid.slice(0, 7)} to ${branch}.`);
+    moveTo(oid ?? tip);
+    say(oid ? `Committed ${oid.slice(0, 7)} to ${branch}.` : `${branch} has your changes already.`);
     await render();
   } catch (e) {
     fail(e);

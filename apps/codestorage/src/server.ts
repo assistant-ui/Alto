@@ -255,8 +255,7 @@ export class ServerRepo {
       }
     };
     await Promise.all(Array.from({ length: UPLOADS_AT_ONCE }, send));
-    const { oid } = await this.post<{ oid: string }>("/commit", { branch, expect, message, author, changes: files, timezoneOffset: new Date().getTimezoneOffset() });
-    this.reset();
+    const { oid } = await this.post<{ oid: string }>("/commit", { branch, expect, message, author, changes: files, timezoneOffset: new Date().getTimezoneOffset() }).finally(() => this.reset());
     return oid;
   }
 
