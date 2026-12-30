@@ -8,7 +8,9 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 ## Unreleased
 
 - With `unstable_network: "none"`, an app whose publisher withdrew its key is refused in an embed that is already open too,
-  and `onError` gets `"identity"`. The page had to be reloaded for that.
+  and `onError` gets `"identity"`. The page had to be reloaded for that. It counts for every copy your site has of the app.
+- If the URL serves another app by the time such an embed starts over, `onVerified` names that app, and it opens at an address
+  of its own. It didn't open.
 
 ## 0.0.13
 

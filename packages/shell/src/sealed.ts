@@ -3,8 +3,8 @@
 // publisher's document that the sandbox can't fetch there, and nothing of its own that would carry data out for the app.
 import { sealedLabel } from "../../../workers/sandbox/src/config.ts";
 import { browserDidFetch } from "../../app-bundle/src/swbn/did-fetch.ts";
-import { parseDid } from "../../app-bundle/src/swbn/identity.ts";
-import { EmbedError } from "./copies.ts";
+import { checkIdentity, IdentityError, parseDid } from "../../app-bundle/src/swbn/identity.ts";
+import { EmbedError, keepTrust, readTrust, type TrustStore } from "./copies.ts";
 
 /** As many as one page of a site, and its other tabs, may have open of one app. */
 const MOST = 10;
@@ -74,4 +74,29 @@ export async function publisherOf(id: string): Promise<{ url: string; status: nu
   const url = `/__alto/did?id=${encodeURIComponent(did.id)}`;
   const res = await browserDidFetch(url);
   return { url, status: res.status, body: await res.text() };
+}
+
+/** Whether `document` (publisherOf) lists none of `signers`. One that couldn't be read says nothing. */
+export const unlisted = (id: string, document: { status: number; body: string }) => (signers: string[]) =>
+  checkIdentity(id, signers, { fetcher: () => Promise.resolve(new Response(document.body, { status: document.status })) }).then(
+    () => false,
+    (error) => error instanceof IdentityError,
+  );
+
+/**
+ * A key its publisher withdrew counts at every sealed address of the app, not only where it was seen: the records this page keeps for
+ * the others would still open a copy there while the publisher can't be reached. `own` is this embed's origin, `gone` says
+ * whether a record's signers are withdrawn. Such a record is kept as expired, so the next open asks the publisher first.
+ */
+export async function expireWithdrawn(store: TrustStore, own: string, gone: (signers: string[]) => boolean | Promise<boolean>): Promise<void> {
+  const [, before, label, after] = /^(https?:\/\/)([a-z2-7]+)-sealed[1-9]?(\..*)$/.exec(own) ?? [];
+  if (!label) return;
+  await Promise.all(
+    Array.from({ length: MOST }, async (_, nth) => {
+      const copy = `${before}${sealedLabel(label, nth)}${after}`;
+      const trust = await readTrust(store, copy);
+      if (!trust.identity?.verifiedAt || !(await gone(trust.identity.signers))) return;
+      await keepTrust(store, copy, { ...trust, identity: { ...trust.identity, verifiedAt: 0 } });
+    }),
+  );
 }

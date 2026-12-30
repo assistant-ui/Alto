@@ -54,7 +54,7 @@ import { BASE_FRAME_ALLOW, frameAllow, readManifest, type FramePermission } from
 import { type ColorSchemePreference } from "./color-scheme.ts";
 import { checkHostedHead, watchKeys, createSandboxFrame, confirmTrust, directOpenUrl, READY_TIMEOUT_MS, watchBoot } from "./sandbox-frame.ts";
 import { SEALED_FLAGS } from "../../../workers/sandbox/src/config.ts";
-import { claimSealed, eraseSealed, publisherOf } from "./sealed.ts";
+import { claimSealed, eraseSealed, expireWithdrawn, publisherOf, unlisted } from "./sealed.ts";
 
 export { EmbedError, type TrustStore } from "./copies.ts";
 
@@ -468,8 +468,27 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
   const sealed = options.unstable_network === "none";
   /** The sealed address this embed has, for as long as its frame may show the app. */
   let claim: Promise<{ label: string; free: () => void }> | undefined;
+  /** The label of the app it is for. */
+  let claimedFor: string | undefined;
   const unclaim = () => void claim?.then(({ free }) => free(), () => {});
-  const sealedAs = (label: string) => (claim ??= claimSealed(label)).then((c) => c.label);
+  const sealedAs = (label: string) => {
+    if (claimedFor !== label) {
+      // The URL serves another app by now: it gets an address of its own, and the one before is free once its page is gone.
+      // Nothing here opens the old app after that: another embed may have its address, and the new one may get none.
+      if (claim) {
+        bundle = undefined;
+        copy = undefined;
+        stopChecking?.();
+        stopSilent?.();
+        frame.clear("about:blank");
+        unload();
+        unclaim();
+      }
+      claimedFor = label;
+      claim = claimSealed(label);
+    }
+    return claim!.then((c) => c.label);
+  };
   /** The app's DID document, for the boot page a sealed embed has open: read anew for each (openInBoot). */
   let publisher: Awaited<ReturnType<typeof publisherOf>>;
   const published = () => (publisher ? { publisher } : {});
@@ -618,6 +637,7 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
     stopChecking = watchKeys(trust, (next, revoked) => {
       void keepTrust(trustStore, trustOrigin, (trust = next));
       if (!revoked) return;
+      if (sealed) void expireWithdrawn(trustStore, trustOrigin, (signers) => signers.every((key) => next.identity!.signers.includes(key))).catch(() => {});
       recheckKeys = true;
       resetReveal();
       frame.clear("about:blank");
@@ -655,9 +675,15 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
     if (sealed && bundle?.signed) {
       // The publisher's list as it is now: it may have dropped a key since the app opened. One that can't be read goes as
       // that, and the sandbox then goes by the record it is sent, as it does where it reads the document itself.
-      const read = await publisherOf(bundle.id).catch(() => undefined);
+      const { id } = bundle;
+      const { origin } = frame;
+      const read = await publisherOf(id).catch(() => undefined);
+      if (read) await expireWithdrawn(trustStore, origin, unlisted(id, read)).catch(() => {});
+      // This page's record as it is kept now: another embed, or another tab, may have seen a key withdrawn meanwhile.
+      const kept = await readTrust(trustStore, origin);
       if (destroyed || page !== bootPages) return;
       publisher = read;
+      trust = kept;
     }
     openInBootNow();
   };
