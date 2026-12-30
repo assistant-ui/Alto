@@ -19,7 +19,7 @@ import { HitIcon, NothingFound, SHOWN, goTo, isOurs, useFound, useSelection, typ
 function useSearch(query: string, done: (to: Where) => void) {
   const [error, setError] = useState<string>();
   const { found, typed, missing, waiting, partly } = useFound(query, useFiles());
-  const selection = useSelection(found, "quick-open", done, (e) => setError(e instanceof Error ? e.message : String(e)));
+  const selection = useSelection(query, found, "quick-open", done, (e) => setError(e instanceof Error ? e.message : String(e)));
   const open = (h: Hit) => {
     setError(undefined);
     void selection.open(h);
