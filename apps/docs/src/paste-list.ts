@@ -9,8 +9,9 @@ const HEADINGS = { "#": "h1", "##": "h2", "###": "h3" } as const;
  */
 export function pasteList(text: string, above?: Block["type"]): Block[] | undefined {
   const items = withoutBom(text).split(/\r\n?|[\n\u2028\u2029]/, MAX.blocks + 2);
-  const heading = /^(#{1,3}) (.*\S.*)$/.exec(items[0]!);
+  const heading = /^(#{1,3})[ \t]+(.*)$/.exec(items[0]!);
   if (heading) {
+    if (!heading[2]?.trim()) return;
     items.shift();
     if (items[0] === "") items.shift();
   }
