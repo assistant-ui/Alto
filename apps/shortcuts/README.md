@@ -49,6 +49,8 @@ Balanced `()`, `[]` and `{}` stay in the link, as in `https://[::1]/a(b)`.
 **Clean links** undoes Markdown escapes in both the text and the destination of an inline link
 and in the destination of a reference definition. For example, `[Guide](https://a.test/a\(v2\))`
 gives `https://a.test/a(v2)`, and `[g]: https://a.test/a\_b` gives `https://a.test/a_b`.
+It drops sentence punctuation after a URL in the link text. For example,
+`[see https://a.test/foo, more](https://b.test/bar.)` gives `https://a.test/foo` and `https://b.test/bar.`.
 In `[https://a.test/a\_b](https://a.test/a_b)`, both links give the same address.
 **Save links** removes the duplicate.
 In Markdown destinations, **Clean links** reads character references once before removing tracking keys.

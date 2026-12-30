@@ -75,11 +75,12 @@ export function links(text: string): string[] {
       if (close >= 0) link = link.slice(0, close);
     }
     start.lastIndex = at.index + link.length;
-    // Alone, or between brackets made for it, a link is whole. In a sentence the punctuation at its end isn't the link's.
     if (markdown) {
       // An escaped ampersand in \&amp; can't start a character reference.
       link = link.replace(/\\(.)|[^\\]+/g, (part, escaped) => escaped ?? (destination ? named(part) : part));
-    } else if (link !== source && !before.endsWith("<")) {
+    }
+    // A URL in link text can end a sentence. In a destination the punctuation belongs to the URL.
+    if (!destination && link !== source && !before.endsWith("<")) {
       const ends = before.endsWith("_") || before.endsWith("~") ? ".,;:!?*…_~" : ".,;:!?*…";
       let length = link.length;
       while (length && ends.includes(link[length - 1]!)) length--;
