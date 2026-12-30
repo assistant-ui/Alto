@@ -69,6 +69,11 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   `appos.assistant-ui.workers.dev`. This holds for every app, whatever version it is built with, and needs no new build.
 - `alto.files.restore(key)` (the Files app and Library) answers the name the file has now, which is suffixed if another
   file took its own. An older Alto doesn't say.
+- `withAlto`: a `<Link>`, `router.push()` or `router.replace()` to a file in `public/`, or to a feed that a route
+  handler made at build time, opens that file. Before, it opened the app's start page, at an address that ended in
+  `.rsc` (`/feed.xml.rsc`). A link to a page that isn't in the build, such as a slug that `generateStaticParams` left
+  out, still opens the start page, now at the link's own address. A link from the App Router to a page in `pages/` no
+  longer logs `Failed to fetch RSC payload`. This takes a new build of the app with this version.
 
 ## 0.0.15
 

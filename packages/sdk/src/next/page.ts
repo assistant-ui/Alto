@@ -226,8 +226,9 @@ export function install(): void {
       const base = url.pathname === "/" ? "/index" : url.pathname.replace(/\/$/, "");
       const segment = headers.get("next-router-segment-prefetch");
       const res = await original(segment ? `${base}.segments${segment}.segment.rsc` : `${base}.rsc`);
-      // Anything else makes the router fall back to a full page load.
-      if (!res.ok) return res;
+      // No payload: the router then does a full page load, of this answer's own address. A new Response has none, so it
+      // loads the address it asked for, not the .rsc file's.
+      if (!res.ok) return new Response(res.body, res);
       return new Response(res.body, { status: 200, headers: { "content-type": "text/x-component" } });
     }
     return original(input, init);

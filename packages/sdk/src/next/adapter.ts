@@ -420,7 +420,9 @@ async function writeApp(
     return path;
   };
   for (const f of outputs.staticFiles) {
-    if (!f.filePath || f.pathname === "/500") continue;
+    // rsc-fallback.json is the `{}` Next gives as the .rsc of a page in pages/. The App Router logs an error over it,
+    // then loads the page. With no .rsc it just loads the page (page.ts).
+    if (!f.filePath || f.pathname === "/500" || f.filePath.endsWith("rsc-fallback.json")) continue;
     putBuilt(f.pathname, f.filePath);
   }
   const extensions = ctx.config.pageExtensions ?? ["tsx", "ts", "jsx", "js"];
