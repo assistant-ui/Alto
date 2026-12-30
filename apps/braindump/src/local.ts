@@ -1,4 +1,5 @@
 // Browser-local dump storage (signed out / on-device files) and moving local dumps into a LiveWorker file.
+import { leftOf } from "alto-ui/as-seen";
 import { below, layAgain } from "alto-ui/lay";
 import type { MoveIn, MoveWords } from "alto-ui/move-in";
 import { holds } from "alto-ui/rebase";
@@ -99,18 +100,18 @@ export function useLocalDump(storage: string): Source & { unkept?: string } {
         });
         return wrote!;
       },
-      add: async (kind, title, items, alone) => {
+      add: async (kind, title, items, alone, _once, _n, saw) => {
         // Made once: a change may be laid again over what another window wrote. Two windows can make one in the same
         // millisecond.
         const made = { id: Date.now() + Math.random(), kind, title, items, at: Date.now() };
-        change((s) => (s.outputs.some((o) => o.id === made.id) ? s : { ...s, outputs: [made, ...(alone ? [] : s.outputs)] }));
+        change((s) => (s.outputs.some((o) => o.id === made.id) ? s : { ...s, outputs: [made, ...(alone ? leftOf(s.outputs, saw) : s.outputs)] }));
       },
       remove: async (id) =>
         change((s) => ({
           ...s,
           outputs: s.outputs.filter((o) => o.id !== id),
         })),
-      clear: async () => change((s) => ({ ...s, outputs: [] })),
+      clear: async (_once, _n, saw) => change((s) => ({ ...s, outputs: leftOf(s.outputs, saw) })),
     };
   });
   const note = unkept && (unkept === "gone" ? goneNote : fullNote)("dump");
