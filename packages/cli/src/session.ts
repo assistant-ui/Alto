@@ -180,10 +180,10 @@ const FENCE = /^ {0,3}((?:(?:[-*+]|\d{1,9}[.)]) {1,4})*)(`{3,}(?=[^`]*$)|~{3,})/
 /**
  * Which lines a fenced code block has, its fences too: a # there is no heading. Where a block lacks its end, it takes a
  * later one's, and the headings between them read as code. So this refuses through `refuse` (why, naming the lines, the
- * first of them numbered `first`) when a fence is left unclosed, or when a block holds a fence as long as its own that can
- * only open one, by the language after it or the list item before it (a longer fence around it says it is meant). One
- * end forgotten shows as one of the two; several can cancel out (two bare fences, each without its end, read as one
- * block).
+ * first of them numbered `first`) when a fence is left unclosed; when a block holds a fence as long as its own that can
+ * only open one, by the language after it or the list item before it (a longer fence around it says it is meant); and
+ * when a block on a list item's line holds words indented less than the item's, where the item, and the block with it,
+ * is over. Several ends forgotten can cancel out (two bare fences, each without its end, read as one block).
  */
 function inCode(lines: string[], first: number, refuse: (why: string) => Usage): boolean[] {
   let end = -1;
@@ -200,7 +200,9 @@ function inCode(lines: string[], first: number, refuse: (why: string) => Usage):
       const o = j > i && j < end && FENCE.exec(c);
       return !!o && o[2]!.startsWith(fence) && !!(o[1] || c.slice(o[0].length).trim());
     });
-    if (opening >= 0) throw refuse(`the block that opens on ${line(i)} holds another block's opening fence on ${line(opening)}, so its end, or that of a block above it, seems to be missing`);
+    if (opening >= 0) throw refuse(`the block that opens on ${line(i)} holds another block's opening fence on ${line(opening)}, so its end, or that of a block above it, seems to be missing (if it is meant to hold that fence, give it longer ones)`);
+    const outside = item ? lines.findIndex((c, j) => j > i && j < end && !!c.trim() && c.search(/\S/) < item.length) : -1;
+    if (outside >= 0) throw refuse(`the block that opens in the list item on ${line(i)} goes on past the item, to ${line(outside)}, so its end seems to be missing (if that line is the block's, indent it as the item's words)`);
     return true;
   });
 }
@@ -215,7 +217,7 @@ function inCode(lines: string[], first: number, refuse: (why: string) => Usage):
 export function withSection(text: string, heading: string, body: string): string {
   const name = heading.trim().replace(/^#+\s*/, "");
   const lines = text ? text.split("\n") : [];
-  const code = inCode(lines, 1, (why) => new Usage(`The code blocks in the notes don't pair up: ${why}. Where a section ends can't be told, so nothing was written. Close the block (or, when it is meant to hold that fence, give it longer fences) and write the notes whole: ${cmd("session")} doc --set-file <path>|- --base <rev>.`));
+  const code = inCode(lines, 1, (why) => new Usage(`The code blocks in the notes don't pair up: ${why}. Where a section ends can't be told, so nothing was written. Close the block and write the notes whole: ${cmd("session")} doc --set-file <path>|- --base <rev>.`));
   const at = lines.findIndex((l, i) => {
     const h = !code[i] && HEADING.exec(l);
     return !!h && sameHeading(h[2]!, name);
@@ -224,7 +226,7 @@ export function withSection(text: string, heading: string, body: string): string
   const words = full.trim();
   const given = words.split("\n");
   const first = full.slice(0, full.indexOf(words)).split("\n").length;
-  const givenCode = inCode(given, first, (why) => new Usage(`The code blocks in the section's new lines don't pair up: ${why}. Nothing was written. Close the block (or, when it is meant to hold that fence, give it longer fences) and run this again.`));
+  const givenCode = inCode(given, first, (why) => new Usage(`The code blocks in the section's new lines don't pair up: ${why}. Nothing was written. Close the block and run this again.`));
   if (at < 0) return words ? `${text.trimEnd()}${text.trim() ? "\n\n" : ""}## ${name}\n${words}` : text;
   const level = HEADING.exec(lines[at]!)![1]!.length;
   let end = lines.findIndex((l, i) => i > at && !code[i] && (HEADING.exec(l)?.[1]!.length ?? 7) <= level);
