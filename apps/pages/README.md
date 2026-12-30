@@ -175,23 +175,3 @@ page or its comments change, once a second at most.
 
 Run it with `pnpm app:stub pages`. Release: `pnpm app publish pages` has Mint
 sign the next build and uploads it to the App Store.
-
-## Where a paste goes
-
-Whatever is pasted becomes blocks first: a copy made in Pages, Markdown, a picture's line, rich text from elsewhere,
-words selected in a page. One function then places them at the caret (`#putIn` in `src/editor.ts`), and Lexical draws
-what the blocks say, as it does for a drop or an agent's edit. What is selected is replaced. The caret's block is cut
-at the caret into two of its kind, and an empty half is left out.
-
-| Caret in | One piece of words | Several lines of words | List rows | Other blocks (table, rule, picture, heading, …) |
-|---|---|---|---|---|
-| A line of text, a heading | into its words | a line each, between the halves | between the halves, with their kind, levels and ticks | between the halves |
-| A list row, at the edge or set in | into its words | a row each, of its kind, at its level | rows from its level on, as deep as they were under each other, with their own kind and ticks | between the halves; the rows after them are drawn as any list that follows a block |
-| A quote, a callout | into its words | lines in it | between the halves | between the halves |
-| Code, math | as plain text | as plain text | as their text | as their text |
-| A cell of a table or grid | the cell's own field takes it as text | the same | the same | the same |
-
-After a heading, the half after the caret is a line of text. One line of plain text is typed in as it is.
-
-Before a change is drawn, the page compares what is drawn, in its order, with the rows it reads (`#check`), and refuses
-a change where they differ. No paste in the table comes to that.
