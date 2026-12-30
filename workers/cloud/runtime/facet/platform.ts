@@ -160,7 +160,7 @@ const mayLast = (answer) => {
   const length = apply(HEADERS_GET, answer.headers, ["content-length"]);
   return length === null ? !matches(JSON_TYPE, apply(HEADERS_GET, answer.headers, ["content-type"])) : +length > 1 << 20;
 };
-const JSON_TYPE = /^application\/([^;]+\+)?json/i;
+const JSON_TYPE = /^application\/([^;]+\+)?json\s*(;|$)/i;
 
 /**
  * The class the runtime makes a backend's object of. That object is the platform's: app code never holds it, so the
