@@ -1361,6 +1361,9 @@ function Thread({ chat, held, original, running, made, onProblem, onLink, at, pa
   );
 }
 
+/** What a browser shows as a picture and nothing else. */
+const PICTURES: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+
 /** A moved conversation's messages as they were. */
 interface Original {
   /** The messages it has: what was said since the move has no other form than the one shown. */
@@ -1370,15 +1373,15 @@ interface Original {
 }
 
 function Asked({ message, original, onLink }: { message: Extract<Message, { from: "person" }>; original?: Original; onLink?: (link: Linked) => void }) {
-  /** What was attached, as it was: a picture in its full size in a page of its own, anything else saved. */
+  /** What was attached, as it was: a picture in its full size in a page of its own, anything else saved: an SVG in a page of its own could run a script as Chat. */
   const open = (i: number) => {
     const page = window.open("", "_blank");
     original!.of(message.id).then(async (m) => {
       const part = (m.attachments ?? []).flatMap((a) => (a.content ?? []).filter((p) => (p.type === "image" && p.image.startsWith("data:")) || (p.type === "text" && p.text)))[i];
       const blob = part?.type === "image" ? await (await fetch(part.image)).blob() : new Blob([part?.type === "text" ? part.text : ""], { type: "text/plain" });
       const url = URL.createObjectURL(blob);
-      if (page) page.location.href = url;
-      else saveFile(url, message.files![i]!.name);
+      if (page && PICTURES.has(blob.type)) page.location.href = url;
+      else (page?.close(), saveFile(url, message.files![i]!.name));
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
     }).catch((e: unknown) => (page?.close(), original!.onProblem(e)));
   };
