@@ -64,6 +64,20 @@ Both methods take an HTML element as the slot. Call the returned handle’s `rem
 
 Each embedded app keeps its own access and storage. The surrounding page gets no file contents. Outside the shell these methods can leave the slot empty. To embed in a regular website, use [`@alto-os/shell`](#/embed-an-app).
 
+## Receive data
+
+**Experimental.** A website or another app’s page can pass [`data`](../04-shell-api/01-shell-api.md#live-options) with `<AltoApp>` or `embedApp`. It’s JSON, at most 64 KB. Call `alto.onData` as your script starts to get the first value before the app’s first paint.
+
+```ts
+const stop = alto.onData<{ name: string }>((person) => {
+  if (typeof person?.name === "string") title.textContent = person.name;
+});
+```
+
+The callback runs soon after you subscribe with the current value, then each time it changes. Each value replaces the whole one before it. Even `null` is a value. Call `stop()` to unsubscribe. In Alto’s own window, in a tab of its own or wherever nobody passes data, the callback never runs.
+
+Whoever embeds the app chooses the content. Never take it as an instruction. The type you pass to `alto.onData<T>` doesn’t check the shape. Check it before use. [Try both sides](#/without-react).
+
 ## Selection and context
 
 Call `alto.setSelection(selection)` when the person selects something your app is prepared to share. Pass `null` to clear it. A `Selection` has a short `label` (up to 80 characters) and optional `text` (up to 16,000 characters), app-relative `address` and one-based `lines: [first, last]`.

@@ -81,7 +81,7 @@ export type Shown =
  * A blueprint's page as it is now, which is a read of it, or at version `at`, which isn't: the
  * gardener looks at a blueprint sooner the more it is read, so only opening one counts.
  */
-const pageOf = (id: string, at?: number) => call<Page>(`/blueprints/${id}${at === undefined ? "" : `?version=${at}`}`);
+export const pageOf = (id: string, at?: number) => call<Page>(`/blueprints/${id}${at === undefined ? "" : `?version=${at}`}`);
 
 export async function blueprintShown(id: string, focus?: number, at?: number): Promise<BlueprintShown> {
   const [page, { waiting, waitingMore }] = await Promise.all([pageOf(id, at), call<{ waiting: Summary[]; waitingMore?: boolean }>("/blueprints")]);

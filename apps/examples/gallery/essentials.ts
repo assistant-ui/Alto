@@ -54,8 +54,8 @@ export const ESSENTIALS: Record<string, Record<string, readonly Essential[]>> = 
     "app/main.tsx": ['alto.reportError("notes-didnt-load", error);'],
   },
   "02-embedding/01-without-react": {
-    "host/src/host.ts": ["let options: LiveOptions = {", "const embed = embedApp(", "embed.update(options);", "embed.destroy();"],
-    "app/main.ts": ['const dark = matchMedia("(prefers-color-scheme: dark)");', 'dark.addEventListener("change", show);'],
+    "host/src/host.ts": [["data: candidates[0]", "},"], "const embed = embedApp(", "embed.update(options);", "update({ data })", "embed.destroy();"],
+    "app/main.ts": ["alto.onData<Candidate>", 'const dark = matchMedia("(prefers-color-scheme: dark)");', 'dark.addEventListener("change", show);'],
   },
   "02-embedding/02-inspect": {
     "host/src/host.tsx": ["loadBundle(SRC, abort.signal)", "if (running) return <AltoApp src={SRC}"],

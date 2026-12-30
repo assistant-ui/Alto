@@ -28,6 +28,7 @@ import { GivenTexts } from "alto-ui/given-texts";
 import type { Once } from "alto-ui/once-host";
 import { useEffect } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
+import { PieceEdits, PIECES } from "../../../shared/piece-edits";
 import { cleanTitle, htmlProblem, KINDS, MAX_CHARS, MAX_TITLE, titleProblem, type Kind, type Problem } from "../../shared/kinds";
 
 /** The artifact as the page lists it. `at`: when it was last written. `version`: names this text of its HTML, and no other. */
@@ -53,11 +54,14 @@ export class Store {
   readonly #sql: Sql;
   /** The HTML agents were given last. */
   readonly given: GivenTexts;
+  /** What agents change of it by piece. */
+  readonly edits: PieceEdits;
 
   constructor(sql: Sql) {
     this.#sql = sql;
     sql(`CREATE TABLE IF NOT EXISTS artifact (one INTEGER PRIMARY KEY CHECK (one = 1), title TEXT NOT NULL, kind TEXT NOT NULL, html TEXT NOT NULL, version TEXT NOT NULL, at INTEGER NOT NULL)`);
     this.given = new GivenTexts(sql, "html");
+    this.edits = new PieceEdits(sql);
   }
 
   /** The artifact; undefined while the file holds none. */
@@ -110,9 +114,6 @@ const CHANGED = {
   },
   required: ["title", "kind", "change"],
 } as const;
-
-/** How many times `piece` is in `text`, one after another. */
-const count = (text: string, piece: string) => text.split(piece).length - 1;
 
 /** Refuses a caller who may not change the file. A tool asks first too, so a viewer hears that and not what else is wrong. */
 function writer(who: StatewireHost.Ctx) {
@@ -264,22 +265,17 @@ const ArtifactsHost = resource((file: File) => {
         },
       }),
       edit: tool({
-        description: "Replaces one piece of the artifact's HTML as it is now: `old_text`, which is in it exactly once, becomes `new_text`. For a small change, in place of writing the whole of it again; it takes no version, and answers none: read has the one for a write after it.",
-        parameters: { type: "object", properties: { old_text: { type: "string" }, new_text: { type: "string" } }, required: ["old_text", "new_text"], additionalProperties: false },
-        execute: async ({ old_text, new_text }, { caller }) => {
+        description: "Replaces one piece of the artifact's HTML as it is now: `old_text`, which is in it exactly once, becomes `new_text`. For a small change, in place of writing the whole of it again; it takes no version, and answers none: read has the one for a write after it. The same edit sent again right after isn't made twice, and answers `already`.",
+        parameters: { type: "object", properties: PIECES, required: ["old_text", "new_text"], additionalProperties: false },
+        annotations: { idempotentHint: true },
+        execute: async (pieces, { caller }) => {
           writer({ caller } as StatewireHost.Ctx);
           const { artifact, page } = found();
-          if (typeof old_text !== "string" || !old_text || typeof new_text !== "string") throw new StatewireReject("Send old_text, the HTML to replace, and new_text, what it becomes.", { code: "empty" });
-          const times = count(page.html, old_text);
-          if (times !== 1) {
-            // Sent again after its answer was lost, the old text is gone and the new one is there: it is done already.
-            if (!times && new_text && count(page.html, new_text) === 1) return { edited: true };
-            throw new StatewireReject(times ? `old_text is in ${artifact.title} ${times} times. Send more of the HTML around it, so it is there once.` : `old_text isn't in ${artifact.title}. read answers its HTML.`, { code: times ? "ambiguous" : "not-found" });
-          }
-          const next = page.html.replace(old_text, () => new_text);
-          const written = await commands.as(caller).write(next, page.version);
-          file.store.given.give({ version: written.version, text: next });
-          return { edited: true };
+          return file.store.edits.edit({ name: artifact.title, text: page.html, version: page.version }, pieces, caller, async (next) => {
+            const { version } = await commands.as(caller).write(next, page.version);
+            file.store.given.give({ version, text: next });
+            return version;
+          });
         },
       }),
       rename: tool({

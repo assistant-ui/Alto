@@ -90,9 +90,9 @@ function otherWord(base: string, theirs: string, at: number, before: boolean): b
   const changed = lineHunks(was, now, wordsOf).find(holding);
   if (!changed) return false;
   let end = 0;
-  const word = [...wordsOf(was).find((one) => (end += one.length) > at || (before && end === at))!];
+  const word = [...wordsOf(was).find((one) => (end += one.length) > at || (before && end === at))!.toLowerCase()];
   const kept = (other: string[]) => hunksOf(word, other).reduce((left, h) => left - (h.to - h.from), word.length);
-  return !wordsOf(now.slice(changed.fromB, changed.toB)).some((other) => kept([...other]) * 2 > Math.max(word.length, [...other].length));
+  return !wordsOf(now.slice(changed.fromB, changed.toB)).some((other) => kept([...other.toLowerCase()]) * 2 > Math.max(word.length, other.length));
 }
 
 /** Whether new typing in `mine` goes on in a word that somebody made another one in `theirs`: laid letter by letter it would join that. */
@@ -270,8 +270,29 @@ export class Base {
 /** `text` below `own`, or in its place when that is blank; `own` as it is when it has it already. */
 export const below = (own: string, text: string) => (!text.trim() || has(own, text) ? own : own.trim() ? `${own.trimEnd()}\n\n${text}` : text);
 
-/** Where a caret at `at` in a text is once somebody else made it `now`: words they put in right there come after it. Where the words on both sides of it changed, it goes after what is there now. */
+/**
+ * Where a caret at `at` in a text is once somebody else made it `now` (placed), and in its own line. Where that is another
+ * line, and fewer than half the words of its line are in what changed, the line was written anew: the caret stays in there.
+ */
 export function carried(was: string, now: string, at: number): number {
+  const to = placed(was, now, at);
+  const changed = lineHunks(`${was}\n`, `${now}\n`);
+  const h = changed.find((h) => h.from <= at && at < h.to);
+  if (!h) return to;
+  const start = lines(was, at, at)[0];
+  const [old, anew] = [was.slice(h.from, h.to - 1).split("\n"), now.slice(h.fromB, Math.max(h.fromB, h.toB - 1)).split("\n")];
+  if (h.fromB === h.toB || old.length !== anew.length) return to;
+  const n = was.slice(h.from, start).split("\n").length - 1;
+  const from = anew.slice(0, n).reduce((sum, line) => sum + line.length + 1, h.fromB);
+  if (to >= from && to <= from + anew[n]!.length) return to;
+  const there = new Set(changed.flatMap((h) => wordsOf(now.slice(h.fromB, h.toB))));
+  const words = wordsOf(old[n]!).filter((word) => word.trim());
+  if (words.filter((word) => there.has(word)).length * 2 >= words.length) return to;
+  return from + placed(old[n]!, anew[n]!, at - start);
+}
+
+/** Where it is by the text around it: words they put in right there come after it. Where the words on both sides of it changed, it goes after what is there now. */
+function placed(was: string, now: string, at: number): number {
   const typed = rebase(was, `${was.slice(0, at)}\0${was.slice(at)}`, now);
   if (!typed.lost) return Math.min(typed.move(at), now.length);
   // Typing right beside words that went is lost too. A caret there stays by the word on its other side.

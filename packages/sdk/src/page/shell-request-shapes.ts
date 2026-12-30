@@ -13,14 +13,15 @@ type Target = { to?: string };
 type Shape = { data: object & { id?: never; type?: never }; reply: object };
 /** An app's own code sends it, with shapes the shell alone knows. */
 type Untyped = { untyped: true };
-type ForEveryName<T extends Record<ShellRequestName, Shape | { ops: Record<string, Shape> } | Untyped>> = T;
+type ForEveryName<T extends Record<ShellRequestName, Shape | { ops: Record<string, Shape> } | { tell: true } | Untyped>> = T;
 
 /**
  * What a frame sends with each request it asks Alto's shell (`data`) and what the shell answers (`reply`); one that
- * answers by its `op` has them under `ops`.
+ * answers by its `op` has them under `ops`. A `tell` has no id and expects no reply.
  */
 export type ShellRequestShapes = ForEveryName<{
   "alto:hello": { data: { acks?: true }; reply: Hello };
+  "alto:data": { tell: true };
   "alto:removed-done": { data: { ids: string[] }; reply: Record<string, never> };
   "alto:new-grain": { data: {}; reply: { file: string; kind: "local" | "cloud" } };
   "alto:open-grain": { data: { file: string }; reply: Record<string, never> };

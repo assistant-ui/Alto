@@ -32,7 +32,7 @@ The sandbox is a public utility (AUI-856): there are no trusted shells. Alto, no
 - **Reach another page's copy.** The label is bound to the page's origin as the browser names it: a page on another origin, same-site or not, is refused at boot, can't erase it, and the app's pages stop under it.
 - **Reach a salted copy without the salt** (or the app's key from it), or with either from another origin.
 - **Read or write the app's storage, or the other way round.** They are different origins.
-- **Answer a nested app's asks.** `@alto-os/shell` in a framed page never uses its own `permissions`, `services` or `onPermissionRequest`: B's `alto:permission` and `alto:ai` go up as A's own to A's parent, and on up to Alto, which asks the person in its own UI and meters the spend against A's limit. A hosting app that skips `@alto-os/shell` and answers B itself can only hand B what it has itself, which it could use directly anyway.
+- **Answer a nested app's asks.** When app A embeds B with `@alto-os/shell`, B's `alto:ai` and `alto:permission` for AI go up to A's parent as A's own. Alto asks the person in its own UI and meters the spend against A's limit. B's `alto:open-external` goes up the same way for links `externalUrl` allows, so the page opens outside A's sandbox. With `unstable_network: "none"` nothing goes up and links are refused. A hosting app that skips `@alto-os/shell` and answers B itself can only hand B what it has itself, which it could use directly anyway.
 
 ## An app's own frames
 

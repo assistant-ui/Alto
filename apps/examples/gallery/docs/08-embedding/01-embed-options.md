@@ -42,6 +42,18 @@ Refresh. You should see **Guest counter is ready.** Change `src` to a missing fi
 
 `colorScheme` can be `"light"`, `"dark"` or `"system"`. Inside the app, use `prefers-color-scheme` and CSS `color-scheme`. Your page can’t style individual elements inside the frame.
 
+## Pass data to the app
+
+Pass `data` to `<AltoApp>` or `embedApp` (experimental). Give it at most 64 KB of JSON. Only share data you trust the app to see.
+
+```jsx
+<AltoApp src="/candidate.wbn" data={candidate} onHeight={setHeight} style={{ height }} />
+```
+
+Inside the app, call [`alto.onData`](#/app-sdk/receive-data) as the script starts. The first value arrives before the app’s first paint. Change `data` to replace the whole value. The app keeps running.
+
+The app reports its content height to `onHeight` in CSS pixels. Let the body fit its contents so the frame can shrink too. [Try it without React](#/without-react).
+
 ## Handle permissions
 
 A website can grant `ai` and `clipboard`. The default embed has no Alto file, LiveWorker or voice service. Inside your app, use `await alto.onSite()` to recognize a website embed. For features such as dictation, show your own controls on the website or offer a way to open the app in Alto.
@@ -59,7 +71,7 @@ With a custom prompt, `onPermissionRequest({ capability, app })` returns a boole
 
 ## Update or remove a frame
 
-The React component updates the theme, services, permissions and callbacks without reloading the app. Changing `src`, `did`, `sandbox` or `salt` can start it again.
+The React component updates the theme, data, services and callbacks without reloading the app. Taking away clipboard access or changing `src`, `did`, `sandbox`, `salt` or `unstable_network` can start it again.
 
 With `embedApp(iframe, options)`, keep the returned handle.
 

@@ -3,7 +3,7 @@
 import { languageOf, readerOf, readTo, runsOf, type Colors } from "alto-ui/code-colors";
 import { useRefusedCaret } from "alto-ui/refused-caret";
 import { useSharedDraft } from "alto-ui/shared-draft";
-import { codeKey } from "alto-ui/use-code-text";
+import { codeKey, useCodeText } from "alto-ui/use-code-text";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 
 /** A text with its colors, as far as they are known. */
@@ -47,8 +47,11 @@ export function SharedCode({ text, onSave, ...props }: { path: string; text: str
 }
 
 /** `hint`: what an empty one shows. `focus`: it opens with the keyboard in it, after what is there. `draft`: the field's own words (SharedCode). */
-export function CodeField({ path, text, dark, canEdit, hint, focus, draft, onType }: { path: string; text: string; dark: boolean; canEdit: boolean; hint?: string; focus?: boolean; draft?: ReturnType<typeof useSharedDraft>; onType?: (text: string) => void }) {
-  const field = useRef<HTMLTextAreaElement>(null);
+export function CodeField({ path, text: file, dark, canEdit, hint, focus, draft, onType }: { path: string; text: string; dark: boolean; canEdit: boolean; hint?: string; focus?: boolean; draft?: ReturnType<typeof useSharedDraft>; onType?: (text: string) => void }) {
+  // Without a draft what is typed goes to `onType`, and what others write goes around the caret, or waits for a word being composed.
+  const { area, text: typed, type, forget: _, ...own } = useCodeText(file, !canEdit, onType ?? (() => {}));
+  const drafted = useRef<HTMLTextAreaElement>(null);
+  const [field, text] = draft ? [drafted, file] : [area, typed];
   useRefusedCaret(field);
   // With a draft the field has its own text, which React doesn't set: a key that comes before React has drawn the last one
   // would have it put the text before back, and the caret at the end. What others write the draft puts in itself (layInto),
@@ -108,7 +111,7 @@ export function CodeField({ path, text, dark, canEdit, hint, focus, draft, onTyp
           className="sandbox-text"
           placeholder={hint}
           aria-label={path}
-          {...(draft ? { ...draft, value: undefined, defaultValue: first } : { value: text, onChange: (e: ChangeEvent<HTMLTextAreaElement>) => onType?.(e.target.value) })}
+          {...(draft ? { ...draft, value: undefined, defaultValue: first } : { ...own, value: text, onChange: (e: ChangeEvent<HTMLTextAreaElement>) => type(e.target.value) })}
           readOnly={!canEdit}
           wrap="off"
           spellCheck={false}

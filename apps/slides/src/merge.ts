@@ -42,7 +42,7 @@ export function inMoved(was: string, mine: string, now: string) {
 
 /**
  * Merge separate runs of lines so a change between two edits stays and a shared change goes in once. On the same
- * line two people may still have changed different words. Where even those clash, or the typing goes on in a word that is another by now, the typing wins on that line.
+ * line two people may still have changed different words. Where even those clash, or the typing goes on in a word that is another by now, both lines stay, the typing below; the typing wins where that would make other slides.
  * Where slides only changed places, the typing goes along with its own.
  */
 export function rebase(was: string, mine: string, now: string) {
@@ -52,6 +52,10 @@ export function rebase(was: string, mine: string, now: string) {
   if (clash && !joinsOther(was, mine, now)) {
     const typed = rebaseText(was, mine, now);
     if (!typed.lost) return typed;
+  }
+  if (clash) {
+    const both = mergeLines(was, mine, now, true).text;
+    if (split(both).length === Math.max(split(text).length, split(now).length)) return { text: both, lost: undefined, move: undefined };
   }
   // The selection through a change of whole lines goes by `kept` (alto-ui/rebase).
   return { text, lost: clash, move: undefined };

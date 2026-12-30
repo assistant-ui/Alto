@@ -172,6 +172,12 @@ export function checkChanges(cells: Cells, raw: unknown, expected?: Snapshot): {
       problems.push(`${at} changed while this edit was on its way. Check the sheet and try again.`);
       continue;
     }
+    const given = isRecord(value) ? value.input : value;
+    // The JSON it came in has lost its digits already: 1234567890123456789 arrives as 1234567890123456800.
+    if (Number.isInteger(given) && !Number.isSafeInteger(given)) {
+      problems.push(`${at}: a whole number past ${Number.MAX_SAFE_INTEGER} can lose digits when it is sent as a number. Send it as text, in quotes.`);
+      continue;
+    }
     let change: Change;
     if (value === null) change = { input: "" };
     else if (typeof value === "string") change = { input: value };
@@ -284,9 +290,12 @@ function percentage(mantissa: string, exponent?: string): number {
   return Number(`${mantissa}e${BigInt(exponent?.slice(1) ?? 0) - 2n}`);
 }
 
+/** How a number is spelled, typed or shown: its sign, $, digits, power of ten and %. */
+export const NUMBER = /^([+-]?)(\$?)(\d{1,3}(?:,\d{3})+(?:\.\d*)?|\d+(?:\.\d*)?|\.\d+)([eE][+-]?\d+)?(%?)$/;
+
 /** A number as people type it: 12, -1.5, 1,234.5, 1e3, 12%, $5. Undefined for text that isn't one. */
 export function parseNumber(text: string): number | undefined {
-  const m = /^([+-]?)(\$?)(\d{1,3}(?:,\d{3})+(?:\.\d*)?|\d+(?:\.\d*)?|\.\d+)([eE][+-]?\d+)?(%?)$/.exec(text.trim());
+  const m = NUMBER.exec(text.trim());
   if (!m) return undefined;
   const mantissa = m[3]!.replaceAll(",", "");
   const n = m[5] ? percentage(mantissa, m[4]) : Number(mantissa + (m[4] ?? ""));
@@ -2196,20 +2205,29 @@ export function insertingRows(sheet: Sheet, row: unknown, count: unknown, seen: 
 
 export const WRITTEN_IN = "Someone has written in the inserted rows since, so undo would delete that. Delete the rows yourself if they should go.";
 export const READ_SINCE = "A formula reads the inserted rows now, so undo would break it. Delete the rows yourself if they should go.";
+export const READ_AGAIN = "A formula written since reads those rows, so redo would break it. Delete the rows yourself if they should go.";
 
-/** Undo removes inserted rows only while they are empty and no formula breaks without them. Redo removes only rows that are still as the undo restored them. */
-export function deletingRows(sheet: Sheet, row: unknown, count: unknown, seen: unknown, ifEmpty?: unknown, expected?: unknown): Plan & { move: RowMove; at: number; count: number } {
+/**
+ * Undo removes inserted rows only while they are empty and no formula breaks without them. Redo removes only rows that
+ * are still as the undo restored them, and breaks only the formulas the delete broke before (`mend`), as they were.
+ */
+export function deletingRows(sheet: Sheet, row: unknown, count: unknown, seen: unknown, ifEmpty?: unknown, expected?: unknown, mend?: unknown): Plan & { move: RowMove; at: number; count: number } {
   const [from, n] = rowsOf(row, count, true);
   const since = sinceSeen(sheet, seen);
   const g = rangeAfter({ r1: from, c1: 0, r2: from + n - 1, c2: 0 }, since) ?? refuse(MOVED, "moved");
   if (ifEmpty === true && Object.keys(inRows(sheet.cells, g.r1, g.r2)).length) return refuse(WRITTEN_IN, "changed");
   const broken = (input: string) => input.split("#REF!").length;
-  if (ifEmpty === true && Object.values(deletedRows(sheet.cells, g.r1, n).mend).some((m) => broken(m.now) > broken(m.was))) return refuse(READ_SINCE, "changed");
+  const unnamed = (known: Record<string, unknown>) => {
+    const was = new Map(Object.entries(known).map(([key, m]) => [addrAfter(key, since), isRecord(m) && typeof m.was === "string" && inputAfter(m.was, since)]));
+    return Object.entries(deletedRows(sheet.cells, g.r1, n).mend).some(([key, m]) => broken(m.now) > broken(m.was) && was.get(key) !== m.was);
+  };
+  if (ifEmpty === true && unnamed({})) return refuse(READ_SINCE, "changed");
   // Left out, also as the null the wire puts in the place of an argument left out before another.
   if (expected !== undefined && expected !== null) {
     const restored = isRecord(expected) && cellsAfter(expected, since);
     if (!restored || !sameRows(sheet.cells, g, restored)) return refuse("Those rows changed after they were restored. Check them before deleting them again.", "changed");
   }
+  if (isRecord(mend) && unnamed(mend)) return refuse(READ_AGAIN, "changed");
   const moved = movingRows(sheet.cells, g.r1, -n);
   if ("problem" in moved) return refuse(moved.problem);
   return { changes: moved.changes, move: { at: g.r1, count: -n }, at: g.r1, count: n };
@@ -2239,8 +2257,9 @@ export function deletedRows(cells: Cells, at: number, count: number): { gone: Ce
  * formula the delete changed (`mend`) reads them again, if it is still as the delete left it. Rows moved since the
  * delete (`seen`: the count it answered) are followed: the rows go back between the rows they were between, and
  * `gone` and `mend`, written before those moves, are read as if the rows had been there through them (withRows).
+ * Answers `mend` as it is now: the formulas that read the rows again.
  */
-export function restoringRows(sheet: Sheet, row: unknown, count: unknown, gone: unknown, mend: unknown, seen: unknown): Plan & { move: RowMove; at: number; count: number } {
+export function restoringRows(sheet: Sheet, row: unknown, count: unknown, gone: unknown, mend: unknown, seen: unknown): Plan & { move: RowMove; at: number; count: number; mend: Mend } {
   // As many rows as a delete takes: all of them, from row 1.
   const [from, n] = rowsOf(row, count, true);
   const since = sinceSeen(sheet, seen);
@@ -2258,15 +2277,19 @@ export function restoringRows(sheet: Sheet, row: unknown, count: unknown, gone: 
     if (!p || p.r < from || p.r >= from + n || !isRecord(cell) || typeof cell.input !== "string") return refuse(`${JSON.stringify(key)} isn't a cell of the rows deleted.`);
     raw[addr(at + p.r - from, p.c)] = whole({ ...cell, input: inputAfter(cell.input, through) });
   }
+  const mended: Mend = {};
   for (const [key, m] of Object.entries(mend)) {
     const p = parseAddr(key);
     const to = p && (p.r < from || p.r >= from + n) ? rowAfter(p.r, through) : undefined;
     if (!p || to === undefined || !isRecord(m) || typeof m.now !== "string" || typeof m.was !== "string") continue;
     const there = addr(to, p.c);
-    if (next[there]?.input === inputAfter(m.now, through)) raw[there] = { ...(raw[there] as Change | undefined), input: inputAfter(m.was, through) };
+    const [now, was] = [inputAfter(m.now, through), inputAfter(m.was, through)];
+    if (next[there]?.input !== now) continue;
+    raw[there] = { ...(raw[there] as Change | undefined), input: was };
+    mended[there] = { now, was };
   }
   // The delete this takes back, when `seen` is the count that delete made: together they leave no trace (movesSince).
   const del = moveNumbered(sheet.moves, seen);
   const back = del && !("to" in del) && del.at === from && del.count === -n ? { back: seen as number } : {};
-  return { changes: checked(sheet, raw), move: { at, count: n, ...back }, at, count: n };
+  return { changes: checked(sheet, raw), move: { at, count: n, ...back }, at, count: n, mend: mended };
 }

@@ -1,7 +1,7 @@
 import { type BrokerInfo } from "./dbat.ts";
 import { ask, tell } from "./shell-ask.ts";
 import { type LiveFile } from "./files.ts";
-import { type EmbeddedSelection, shownBy } from "./embed.ts";
+import { type EmbeddedSelection, shownBy, listenForData } from "./embed.ts";
 
 export interface Hello {
   did: string;
@@ -26,6 +26,8 @@ export interface Hello {
   selection?: EmbeddedSelection | null;
   /** A site runs this frame (@alto-os/shell's embed), not Alto (alto.onSite). */
   site?: true;
+  /** JSON the page embedding this app gave it (alto.onData). */
+  data?: unknown;
   /** Where the host's DBAT broker is (backend.token()): its frame name in the shell and the host's origin. */
   dbat?: BrokerInfo;
 }
@@ -55,6 +57,7 @@ export const getHello = () =>
       if (h.removed?.length) void deliverRemoved(removedListeners, h.removed);
       removedSeen = h.removed ?? [];
       if (h.embedded) shownBy(h.selection ?? null);
+      if (h.site || "data" in h) listenForData(h);
       return h;
     },
     (e) => ((hello = undefined), Promise.reject(e)),

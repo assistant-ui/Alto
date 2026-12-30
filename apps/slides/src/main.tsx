@@ -158,13 +158,12 @@ function Deck({ worker }: { worker: LiveWorker }) {
             </div>
           </section>
           <textarea
-            key={ed.boxKey}
             ref={ed.editor}
             onCompositionStart={ed.onCompositionStart}
             onCompositionEnd={ed.onCompositionEnd}
             aria-label="Deck"
             spellCheck
-            defaultValue={ed.boxText}
+            value={ed.boxText}
             onChange={ed.onInput}
             onFocus={ed.onFocus}
             onSelect={ed.onSelect}
