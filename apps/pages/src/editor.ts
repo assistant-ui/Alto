@@ -13,6 +13,7 @@
 //
 // Each row's element is marked (#dress) with the block's id and kind, which styles.css draws by and main.tsx finds
 // blocks by.
+import { TABLE } from "alto-ui/file-rules";
 import { isName } from "alto-ui/kit/sign-menu";
 import { $createCodeNode, $isCodeNode, CodeNode } from "@lexical/code";
 import { $createHorizontalRuleNode, $isHorizontalRuleNode, HorizontalRuleNode } from "@lexical/extension";
@@ -49,6 +50,7 @@ import {
   ElementNode,
   FORMAT_TEXT_COMMAND,
   INDENT_CONTENT_COMMAND,
+  isBlockDomNode,
   mergeRegister,
   OUTDENT_CONTENT_COMMAND,
   PASTE_COMMAND,
@@ -59,6 +61,7 @@ import {
   SKIP_SCROLL_INTO_VIEW_TAG,
   UNDO_COMMAND,
   type BaseSelection,
+  type DOMConversionMap,
   type LexicalEditor,
   type LexicalNode,
   type NodeKey,
@@ -68,7 +71,7 @@ import {
   type TextFormatType,
 } from "lexical";
 import { withoutBom } from "../../shared/bom";
-import { apply, block, BLOCKS, CODES, diff, emptyPage, filesFrom, lineBreaks, LISTS, lookOf, MAX, readEdit, same, sameLook, SOLIDS, type Block, type Edit, type Kind, type Look, type Page, type PageLook } from "../shared/doc";
+import { apply, block, BLOCKS, CODES, diff, emptyPage, filesFrom, lineBreaks, LISTS, lookOf, MAX, readEdit, same, sameLook, SOLIDS, tableText, type Block, type Edit, type Kind, type Look, type Page, type PageLook } from "../shared/doc";
 import { fromText, isMarkdownPaste, MEDIA_LINE, toHtml, toPlain, toText, type Loose } from "./clip";
 import { BIT, colorOf, dateOf, fromMarkdown, inAlto, isTag, length, linkAt, linkOf, pageOf, plain, slice, tidy, toMarkdown, type Color, type Mark, type Run } from "../shared/inline";
 
@@ -106,6 +109,48 @@ const FORMATS: [Mark, TextFormatType][] = [
 const DRAWN = ["table", "sandbox", "app", "grid", "example", "media"] as const;
 type Drawn = (typeof DRAWN)[number];
 const isDrawn = (kind: unknown): kind is Drawn => DRAWN.some((k) => k === kind);
+
+/** The clipboard's elements aren't drawn, so innerText would lose the breaks. */
+function cellText(cell: HTMLTableCellElement) {
+  let text = "";
+  const line = () => {
+    if (text && !/\n *$/.test(text)) text += "\n";
+  };
+  const read = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) text += node.textContent!.replace(/\s+/g, " ");
+    else if (node.nodeName === "BR") text += "\n";
+    else if (node instanceof HTMLElement && !node.matches("style,script")) {
+      const block = isBlockDomNode(node);
+      if (block) line();
+      node.childNodes.forEach(read);
+      if (block) line();
+    }
+  };
+  cell.childNodes.forEach(read);
+  return text.replace(/ +/g, " ").replace(/ *\n */g, "\n").trim();
+}
+
+/** An HTML table as a table block; one that is too big has no text, and #pasted refuses it. One that only lays out a page is Lexical's, which reads its words. */
+function readTable(table: HTMLTableElement) {
+  if (table.parentElement?.closest("table") || table.querySelector("h1,h2,h3,h4,h5,h6,ul,ol,dl,img,table")) return null;
+  const all = [...table.rows];
+  if (all.length > TABLE.rows) return all.some((tr) => tr.cells.length > 1) ? { node: new TableNode("table") } : null;
+  const rows = all.map((): string[] => []);
+  /** The columns a cell starts in: a last one that is only covered ("colspan=100") is none. */
+  let wide = 0;
+  for (const [i, row] of rows.entries())
+    for (const cell of all[i]!.cells) {
+      let col = 0;
+      while (row[col] !== undefined) col++;
+      if (col >= TABLE.columns) return { node: new TableNode("table") };
+      wide = Math.max(wide, col + 1);
+      // What a merged cell covers is empty. A rowSpan of 0 goes to the end.
+      for (const under of rows.slice(i, cell.rowSpan ? i + cell.rowSpan : undefined)) for (let c = col; c < Math.min(col + cell.colSpan, TABLE.columns); c++) under[c] ??= "";
+      row[col] = cellText(cell);
+    }
+  return wide > 1 ? { node: new TableNode("table", tableText(rows.map((row) => Array.from({ length: wide }, (_, c) => row[c] ?? "")))) } : null;
+}
+
 /** Whether a copy, a cut or a drag is being written to the clipboard. */
 let copying = false;
 /**
@@ -118,6 +163,9 @@ class TableNode extends DecoratorNode<null> {
   __text: string;
   static getType() {
     return "pages-drawn";
+  }
+  static importDOM(): DOMConversionMap<HTMLTableElement> {
+    return { table: () => ({ conversion: readTable }) };
   }
   static clone(node: TableNode) {
     return new TableNode(node.__kind, node.__text, node.__key);
@@ -1781,9 +1829,10 @@ export class Editor {
     const spot = this.#spot(selection);
     if (!spot) return false;
     const blocks = $pasted(nodes);
+    if (blocks.some((b) => b.kind === "table" && !b.text)) return this.#opts.onProblem(new Error(`This table is too big for a page: ${TABLE.rows} rows and ${TABLE.columns} columns at most.`)), true;
     // Nothing to put in: nothing goes, what is selected neither.
     if (nothing(blocks)) return true;
-    if (CODES.includes(spot.blocks[spot.i]!.kind)) selection.insertRawText(blocks.map((b) => plain(runsOf(b))).join("\n"));
+    if (CODES.includes(spot.blocks[spot.i]!.kind)) selection.insertRawText(blocks.map((b) => (b.kind === "table" ? toPlain([b]) : plain(runsOf(b)))).join("\n"));
     else this.#putIn(blocks, spot);
     return true;
   }
