@@ -65,7 +65,7 @@ export function withSocket(res: Response, request?: Request): Response {
     // One that sends a command is the socket's to carry, as the page's half has it.
     if (frame && (JSON.parse(frame) as { cmd?: unknown }).cmd === undefined) early = frame;
   } catch {
-    // Not read: it comes on the socket.
+    // Not read: it comes on the socket. So too a page's try of the length alone, which is no frame (statewire-socket.ts untilSocket).
   }
   server.addEventListener("message", (ev) => {
     const again = early !== undefined && ev.data === early;

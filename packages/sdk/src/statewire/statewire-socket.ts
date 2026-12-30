@@ -41,7 +41,7 @@ export const firstWithDial = { on: false };
 const FIRST = "statewire.first.";
 /** The dial's header grows by a third more than this, to about 2.7 KB, beside the app's token. */
 const FIRST_MOST = 2000;
-/** Where a page notes that a dial with the frame didn't open and one without it did: no frame goes with a dial of this app in this browser for FIRST_OFF_MS. */
+/** Where a page notes that a dial as long as one with the frame doesn't open here, while a plain one does: no frame goes with a dial of this app in this browser for FIRST_OFF_MS. */
 const FIRST_OFF = "alto:first-with-dial-off";
 const FIRST_OFF_MS = 24 * 3600_000;
 function firstOff(now?: true): boolean {
@@ -69,8 +69,8 @@ interface Door {
   failed: number;
   /** No socket before this time (epoch ms). */
   retryAt: number;
-  /** A dial that carried the first frame didn't open: none carries it again while the page lives (a network or a host that takes no header so long). */
-  plain: boolean;
+  /** A dial that carried the first frame didn't open: how long that frame was in it. None carries one until a dial as long has opened (untilSocket). 0: none failed. */
+  plain: number;
 }
 const doors = new Map<string, Door>();
 /** The open sockets, by the lease their stream answered with. */
@@ -90,7 +90,7 @@ function later(door: Door) {
 /** StatewireHttp's fetch for `liveWorker`, `sub` under it: "/sw/stream" or "/sw/frames". */
 export function statewireFetch(liveWorker: LiveWorker): Send {
   let door = doors.get(liveWorker.path);
-  if (!door) doors.set(liveWorker.path, (door = { http: false, silent: false, access: false, failed: 0, retryAt: 0, plain: false }));
+  if (!door) doors.set(liveWorker.path, (door = { http: false, silent: false, access: false, failed: 0, retryAt: 0, plain: 0 }));
   const at = door;
   return async (sub, init) => {
     if (!sub.startsWith("/sw/stream")) {
@@ -150,19 +150,21 @@ async function dial(liveWorker: LiveWorker, door: Door, client: string, first?: 
 
 /**
  * The attach over a socket, answered as the event stream StatewireHttp reads. Undefined when it is to go over HTTP: no
- * socket opened, or the host refused the person on it. Nothing of the attach ran then, so none of its commands runs
- * twice. Once the frame is out and the socket ends unanswered, it throws: Statewire sends what it holds by its rules.
+ * socket opened, or the host refused the person on it. No command of the attach ran then, so none runs twice: a frame
+ * that went with the dial (firstWithDial) may have attached the page at the file before the page gave up on the socket,
+ * but such a frame carries no command. Once the frame is out on the socket and it ends unanswered, it throws: Statewire
+ * sends what it holds by its rules.
  */
 async function attach(liveWorker: LiveWorker, door: Door, init: RequestInit): Promise<Response | undefined> {
   const headers = new Headers(init.headers);
   const { signal } = init;
-  // Thrown on: the host wants the person first, or there is none to ask. HTTP would only ask them the same again.
   const own = Object.fromEntries([...headers].filter(([k]) => !HTTP_ONLY.has(k)));
   const body = init.body ? (JSON.parse(init.body as string) as { cmd?: unknown }) : {};
   const frame = JSON.stringify({ headers: own, ...body });
   // With the dial too (firstWithDial), where it is short and sends no command.
   const bytes = firstWithDial.on && !door.plain && body.cmd === undefined && !firstOff() ? new TextEncoder().encode(frame) : undefined;
   const early = bytes && bytes.byteLength <= FIRST_MOST ? btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "") : undefined;
+  // Thrown on: the host wants the person first, or there is none to ask. HTTP would only ask them the same again.
   const ws = await dial(liveWorker, door, headers.get(CLIENT_ID) ?? "", early);
   if (!ws) return undefined;
   const drop = () => ws.close();
@@ -173,8 +175,9 @@ async function attach(liveWorker: LiveWorker, door: Door, init: RequestInit): Pr
     drop();
     // Cancelled by Statewire (the page left, or dials anew): no word on the host.
     if (!signal?.aborted) later(door);
-    // It may have been the long header: the next dial goes without, and says which it was (untilSocket).
-    if (!signal?.aborted && early) door.plain = true;
+    // It may have been the long header, or only a host that was slow to start: the next dial goes without, and a plain
+    // socket that is answered then tries the length alone, to tell the two apart (untilSocket).
+    if (!signal?.aborted && early) door.plain = early.length;
     return undefined;
   }
   ws.send(frame);
@@ -232,8 +235,17 @@ function untilSocket(liveWorker: LiveWorker, door: Door, res: Response): Respons
         ws?.close();
         if (ended || door.http) return;
         if (!yes) return later(door), wait();
-        // A socket without the frame is answered where one with it didn't open: it was the frame. Not again for a day.
-        if (door.plain) firstOff(true);
+        // A socket without the frame is answered where one with it didn't open. Was it the frame's length, or only a host
+        // slow to start? One more dial says: as long as that one, with nothing in it that reads as a frame. Answered: it
+        // wasn't the length, and the next attach carries its frame again. Not answered: no frame with a dial for a day.
+        if (door.plain) {
+          const long = await dial(liveWorker, door, crypto.randomUUID(), "A".repeat(door.plain)).catch(() => undefined);
+          const through = !!long && (await opens(long)) && (await answers(long));
+          long?.close();
+          if (ended || door.http) return;
+          if (through) door.plain = 0;
+          else firstOff(true);
+        }
         door.retryAt = 0;
         door.silent = false;
         stop();
