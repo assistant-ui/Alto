@@ -78,7 +78,7 @@ function SummaryView({ s, onAgain, busy, unsaved, onSave }: { s: Saved; onAgain?
             GitHub <ArrowUpRight className="size-3.5" aria-hidden />
           </a>
         </div>
-        <p className="mt-1 text-[15px] leading-snug font-medium">{s.title}</p>
+        <p className="mt-1 text-[15px] leading-snug font-medium break-words">{s.title}</p>
       </header>
       <div className="px-5 py-5 sm:px-6">
         <Markdown key={s.key} text={s.markdown} />

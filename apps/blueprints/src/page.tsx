@@ -127,7 +127,7 @@ const Foot = createContext<HTMLElement | null>(null);
 export function Page({ children }: { children: ReactNode }) {
   const [foot, setFoot] = useState<HTMLElement | null>(null);
   return (
-    <div className="flex min-h-dvh flex-col text-body">
+    <div className="flex min-h-dvh flex-col text-body break-words">
       <Foot value={foot}>{children}</Foot>
       <footer className="sticky bottom-0 z-10 bg-background pb-[env(safe-area-inset-bottom)]">
         <div ref={setFoot} className="border-t empty:hidden" />

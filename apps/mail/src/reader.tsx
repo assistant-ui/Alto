@@ -25,7 +25,7 @@ export const nameOf = (from: string) => from.replace(/<[^>]*>/, "").replace(/"/g
 // ---- A message's body
 
 /** An email as the text that came with it. */
-const Words = ({ text }: { text?: string }) => <pre className="whitespace-pre-wrap font-sans text-body [overflow-wrap:anywhere]">{text || "(No text)"}</pre>;
+const Words = ({ text }: { text?: string }) => <pre className="whitespace-pre-wrap font-sans text-body">{text || "(No text)"}</pre>;
 
 /** The email's HTML in a shadow root: its styles stay inside, and nothing in it can load or run. Its text, where the HTML shows nothing. */
 function MailHtml({ html, text }: { html: string; text?: string }) {
@@ -120,7 +120,7 @@ export function Reader({ worker, id, onOpen, onBack }: { worker: LiveWorker; id:
   const { message: shown, problem } = useMessage(worker, id);
   const m = shown?.message;
   return (
-    <article className="min-w-0 flex-1 overflow-y-auto px-gutter pb-10">
+    <article className="min-w-0 flex-1 overflow-y-auto px-gutter pb-10 [overflow-wrap:anywhere]">
       <div className="sticky top-0 z-[1] flex items-center gap-2 bg-background py-2 md:hidden">
         <Button variant="ghost" size="sm" onClick={onBack}>
           Back
@@ -129,7 +129,7 @@ export function Reader({ worker, id, onOpen, onBack }: { worker: LiveWorker; id:
       {!m && <p className="py-6 text-center text-muted-foreground">{problem ?? "Opening…"}</p>}
       {m && (
         <>
-          <h2 className="pt-4 text-title [overflow-wrap:anywhere]">{m.subject || "(No subject)"}</h2>
+          <h2 className="pt-4 text-title">{m.subject || "(No subject)"}</h2>
           <div className="py-3 text-meta text-muted-foreground">
             <p className="text-body text-foreground">{m.from}</p>
             {m.to && <p>To {m.to}</p>}
