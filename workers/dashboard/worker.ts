@@ -66,8 +66,8 @@ export default {
 };
 
 /**
- * Alto's own routes by their fixed starts, the longer first: what the line of a failed request names it by. Anything
- * else is an agent session's MCP server ("session-mcp"), a file's address ("file") or a page: a name from this list holds nothing a person wrote.
+ * Alto's own routes by their fixed starts, the longer first. A failed request's line names the route
+ * without anything a person wrote.
  */
 const ROUTES = [
   "/api/cloud/app/", "/api/cloud/cli", "/api/cloud/agentbase/", "/api/cloud/hook/", "/api/cloud/secrets/", "/api/cloud/store/", "/api/cloud/files/", "/api/cloud/bundles/",
@@ -82,7 +82,8 @@ const ROUTES = [
 async function noted(request: Request, answer: () => Promise<Response>): Promise<Response> {
   const line = (what: string) => {
     const { pathname } = new URL(request.url);
-    const route = ROUTES.find((r) => pathname.startsWith(r)) ?? (sessionOfPath(pathname) ? "session-mcp" : parseResourcePath(pathname, "") ? "file" : "page");
+    const route = ROUTES.find((r) => pathname.startsWith(r)) ??
+      (SITE_VIDEO.test(pathname) ? "/static/video/" : WHATS_NEW_FILE.test(pathname) ? "/whats-new/" : sessionOfPath(pathname) ? "session-mcp" : parseResourcePath(pathname, "") ? "file" : "page");
     console.log(JSON.stringify({ src: "alto", event: "request-failed", message: `${what} ${request.method} ${route}` }));
   };
   try {
