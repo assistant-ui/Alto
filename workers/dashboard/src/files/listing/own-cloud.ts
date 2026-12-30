@@ -96,11 +96,27 @@ export async function appListing(app: BackendApp, got?: (part: AppListing) => vo
   };
   const now = () => ({ hosts, answered: new Map(answered), tree: cloud?.tree });
   const stale = () => cloud && !cloud.current();
-  // Keep what was shown through a write. Once the other hosts are in, ask just the cloud again.
+  let again: Promise<void> | undefined;
+  const tell = got && (() => {
+    if (stale()) {
+      // A write overtook the cloud's answer: it is asked again beside the other hosts, and its files stay as they were
+      // meanwhile, unless they are another person's.
+      if (changes !== personChanges()) {
+        cloud = undefined;
+        answered.delete(CLOUD);
+      }
+      again ??= read().then(() => {
+        again = undefined;
+        got(now());
+      });
+    }
+    got(now());
+  });
   await asTheyCome([
     read(),
     ...lists.map((l) => l.entries.then((entries) => void answered.set(l.host, entries))),
-  ], got && (() => !stale() && got(now())));
+  ], tell);
+  await again;
   if (stale()) await read();
   return now();
 }
