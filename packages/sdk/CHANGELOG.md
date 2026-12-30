@@ -6,6 +6,11 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 0.0.1 still had `appos()`, `withAppOS` (with `AppOSPluginOptions` and `AppOSNextOptions`) and the `appos:` messages,
 `x-appos-*` headers and `/__appos/` paths; 0.0.2 renamed them.
 
+## Unreleased
+
+- `statewireFile` leaves it to Statewire to let a page go that is far behind: update `statewire` to 0.38.8 together with
+  the SDK. Such a page now hears what became of up to 4,096 changes it made meanwhile, not only of the newest 256.
+
 ## 0.0.17
 
 What changes:
