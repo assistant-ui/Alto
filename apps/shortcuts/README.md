@@ -46,7 +46,11 @@ query parameters and fragments. A link ends at either mark in a non-ASCII bracke
 `（）`, `「」`, `『』`, `【】`, `《》`, `〈〉`, `［］`, `〔〕`, `〖〗`, `｛｝` or `＜＞`.
 Both `https://a.test/［官网］` and `https://a.test/《书》` give `https://a.test/`.
 Balanced `()`, `[]` and `{}` stay in the link, as in `https://[::1]/a(b)`.
-In a Markdown link, `[Guide](https://a.test/a\(v2\))` gives `https://a.test/a(v2)`.
+**Clean links** undoes Markdown escapes in both the text and the destination of an inline link
+and in the destination of a reference definition. For example, `[Guide](https://a.test/a\(v2\))`
+gives `https://a.test/a(v2)`, and `[g]: https://a.test/a\_b` gives `https://a.test/a_b`.
+In `[https://a.test/a\_b](https://a.test/a_b)`, both links give the same address.
+**Save links** removes the duplicate.
 In plain text, a backslash ends the link.
 A link ends at non-ASCII terminal punctuation, including the Arabic comma (`،`), semicolon (`؛`) and
 question mark (`؟`), the Urdu full stop (`۔`) and the Hindi danda (`।`).
@@ -117,8 +121,11 @@ It keeps numbers such as `2.5e-8` and `6.022e23` in scientific notation.
 In `030 123 4567,1e5,2e3`, it returns `030 123 4567`, `1e5` and `2e3`.
 A decimal comma in `1,5e3` stays in the number.
 Dates stay whole with ordinary (`2026-12-29`), typographic (`2026‐12‐29`) or nonbreaking (`2026‑12‑29`) hyphens.
-Even without a space, `2026-12-29,12/30/2026` gives two dates and `9:30,8:45` gives two times.
-The comma in `23:59:07,500` stays with the fractional seconds.
+A comma before or after a full date (`2026-12-29`, `12/30/2026` or `29.12.2026`) separates items,
+even without a space. The same holds before a time or after hours and minutes, including at
+either end of a time range. For example, `2026-12-29,9:30,5` gives three items and
+`9:00-10:00,11:00-12:00` gives two ranges.
+After seconds, the comma stays with the fraction in `23:59:07,500` unless a date or time follows.
 In `2026-12 200 €`, it returns `2026-12` and `200 €`.
 A leading currency symbol or a three-digit group that starts with `0` keeps the range whole,
 as in `€2000-10 500`, `2000-12 000 €` and `2000-12 050 €`.

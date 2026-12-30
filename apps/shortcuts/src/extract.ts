@@ -42,14 +42,20 @@ export function links(text: string): string[] {
   const source = text.trim();
   const found: string[] = [];
   const start = /https?:\/\//gi;
+  const labelChar = String.raw`(?:\\.|[^\n\\[\]])`;
+  const definition = new RegExp(String.raw`(?:^|\n) {0,3}\[${labelChar}+\]:[ \t]*(?:\n[ \t]*)?$`);
+  const textStart = new RegExp(String.raw`(?<!\\)\[${labelChar}*$`);
+  const textEnd = new RegExp(String.raw`^${labelChar}*\]\(`);
   for (let at = start.exec(source); at; at = start.exec(source)) {
     const before = source.slice(0, at.index);
-    const inline = (before.endsWith("<") ? before.slice(0, -1) : before).trimEnd().endsWith("](");
+    const prefix = before.endsWith("<") ? before.slice(0, -1) : before;
+    const destination = prefix.trimEnd().endsWith("](") || definition.test(prefix);
+    const label = textStart.test(before);
     let link = source.slice(at.index);
     const open: string[] = [];
     for (const mark of link.matchAll(linkMark)) {
-      // Escaped punctuation in a Markdown destination can't open or close a pair.
-      if (inline && mark.groups!.escaped) continue;
+      // Look past escaped brackets to find the end of a possible Markdown link label.
+      if ((destination || label) && mark.groups!.escaped) continue;
       const char = mark[0];
       if (char === "(") open.push(")");
       else if (char === "[") open.push("]");
@@ -59,6 +65,8 @@ export function links(text: string): string[] {
         break;
       }
     }
+    const markdown = destination || (label && textEnd.test(source.slice(at.index + link.length)));
+    if (label && !markdown) link = link.split("\\", 1)[0]!;
     if (before.endsWith("‘")) {
       // A bare host ends at the first ’. A path like O’Reilly can contain one.
       const first = link.indexOf("’");
@@ -67,7 +75,7 @@ export function links(text: string): string[] {
     }
     start.lastIndex = at.index + link.length;
     // Alone, or between brackets made for it, a link is whole. In a sentence the punctuation at its end isn't the link's.
-    if (inline) link = link.replace(/\\(.)/g, "$1");
+    if (markdown) link = link.replace(/\\(.)/g, "$1");
     else if (link !== source && !before.endsWith("<")) {
       const ends = before.endsWith("_") || before.endsWith("~") ? ".,;:!?*…_~" : ".,;:!?*…";
       let length = link.length;
@@ -205,12 +213,15 @@ const rangeDash = `[–${hyphenChars}]`;
 const rangeSeparator = `(?:–${priceSign}|${rangeDash})`;
 const dateStart = String.raw`\d{4}[${hyphenChars}]\d{2}[${hyphenChars}]`;
 const isoDate = String.raw`${dateStart}\d{2}`;
-const listDate = String.raw`(?:${isoDate}|\d{4}/${monthNumber}/${day}|(?:${monthNumber}/${day}|${day}/${monthNumber})/\d{4})`;
-const minutesAndSeconds = String.raw`[0-5]\d(?::[0-5]\d(?:[.,]\d+)?)?`;
-const listTime = String.raw`(?:[01]?\d|2[0-3]):${minutesAndSeconds}`;
-// Match the comma first so we only look back over fractional seconds at a possible separator.
-const commaBetween = (item: string) => `,(?<=(?:^|,)${item},)(?=${item}(?:,|$))`;
-const betweenDatesOrTimes = new RegExp(`${commaBetween(listDate)}|${commaBetween(listTime)}`);
+const listDate = String.raw`(?:${isoDate}|\d{4}/${monthNumber}/${day}|(?:${monthNumber}/${day}|${day}/${monthNumber})/\d{4}|${day}\.${monthNumber}\.\d{4})`;
+const hours = String.raw`(?:[01]?\d|2[0-3])`;
+const minutes = String.raw`[0-5]\d`;
+const minutesAndSeconds = String.raw`${minutes}(?::[0-5]\d(?:[.,]\d+)?)?`;
+// After seconds the comma can start a fraction, so only a date or time on the right can separate the items.
+const listComma = new RegExp(
+  String.raw`(?<=(?<!\d[.:/]?)(?:${listDate}|${hours}:${minutes})),` +
+    String.raw`|,(?=(?:${listDate}|${hours}:${minutesAndSeconds})(?![.:/]?\d))`,
+);
 // In “€100 200⅜€”, backing up over the fraction would join the two prices as “€100 200”.
 const groupEnd = `[${fractions}]?(?!${digit})`;
 // A plus right after a number (its last digit, %, ‰ or currency symbol, or a bracket that holds one number and no
@@ -347,20 +358,27 @@ function phonesAndAmounts(text: string) {
     splitAtComma();
   }
   collectAmounts(rest.length);
-  return found.sort((a, b) => a[0] - b[0]).flatMap(([, value]) => value.split(betweenDatesOrTimes));
+  return found.sort((a, b) => a[0] - b[0]).map(([, value]) => value);
 }
 
 // The same between timestamps. Even a malformed timestamp can otherwise give us its minutes or offset.
 function numbers(text: string) {
   const found: string[] = [];
   let start = 0;
+  // Split first so the extractor sees the whole price in “9:30,1 200 €”.
+  function collect(end: number) {
+    for (const item of text.slice(start, end).split(listComma)) {
+      found.push(...phonesAndAmounts(item));
+    }
+  }
   for (const match of text.matchAll(timestamp)) {
     const [value, prefix, date, time] = match;
-    found.push(...phonesAndAmounts(text.slice(start, match.index)));
+    collect(match.index);
     if (!prefix && z.regexes.date.test(date.replace(/\D/g, "-")) && isoTime.test(time)) found.push(value);
     start = match.index + value.length;
   }
-  return found.concat(phonesAndAmounts(text.slice(start)));
+  collect(text.length);
+  return found;
 }
 
 /**
