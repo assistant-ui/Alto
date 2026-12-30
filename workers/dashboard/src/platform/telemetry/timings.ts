@@ -6,7 +6,7 @@
 // app's folder), its part, the kind of device and of connection, and the shell's build. Never a path, an id, a name, an
 // app of anyone else's, or who: anything else is dropped by the reader (readTimings).
 //
-// The wire (POST /api/cloud/shell-timings, or GUEST_TIMINGS signed out): { version, device, desktop?, net, rows: [Timing] }, at
+// The wire (POST /api/cloud/shell-timings, or GUEST_TIMINGS signed out): { version, device, net, rows: [Timing] }, at
 // most MAX_TIMINGS_BYTES → 202 { kept }. Each request is one "shell-timings" line in the Worker's log, which nomOS adds
 // up by day and build (`nomos perf shell`).
 //
@@ -53,7 +53,7 @@ const readPlace = (v: unknown): string | undefined => {
   return PAGES.includes(v) ? v : undefined;
 };
 
-export const DEVICES = ["desktop chromium", "desktop webkit", "desktop gecko", "desktop other", "phone chromium", "phone webkit", "phone gecko", "phone other"] as const;
+export const DEVICES = ["app chromium", "desktop chromium", "desktop webkit", "desktop gecko", "desktop other", "phone chromium", "phone webkit", "phone gecko", "phone other"] as const;
 /** The browser's own guess of its connection's round trip: under 75 ms, under 200, or more. */
 export const NETS = ["near", "mid", "far", "unknown"] as const;
 
@@ -69,7 +69,6 @@ export interface Timing {
 }
 export interface Timings {
   version?: string;
-  desktop?: true;
   device: (typeof DEVICES)[number];
   net: (typeof NETS)[number];
   rows: Timing[];
@@ -126,7 +125,7 @@ export function readTimings(raw: Uint8Array | undefined): Timings | undefined {
     const r = readRow(raw);
     return r && (had[r.what] = (had[r.what] ?? 0) + r.n) <= MOST[r.what] ? [r] : [];
   });
-  return { ...(version && { version }), ...(body.desktop === true && { desktop: true }), device: body.device, net: body.net, rows };
+  return { ...(version && { version }), device: body.device, net: body.net, rows };
 }
 
 /** Them as a log line's fields: the rows as one text, so the log keeps no field for each step. */
