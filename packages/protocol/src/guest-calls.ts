@@ -57,5 +57,15 @@ export interface GuestRefusal {
   hash?: string;
 }
 
+/**
+ * What a draft's file answers a call it doesn't take, by `error`. Its readers name the code from here (the runner that
+ * says it; cloudTransport, alto-ui's begun and its queue, and Alto's shell that read it), so one that changes names them.
+ *   day    nothing more today: read-only, then shut (429)
+ *   wait   it used more than it was given for the moment: soon again (429)
+ *   again  Alto can't tell just now: soon again (503)
+ */
+export const DRAFT_ANSWER = { day: "guest-day", wait: "guest-fast", again: "try-again" } as const;
+export type DraftAnswer = (typeof DRAFT_ANSWER)[keyof typeof DRAFT_ANSWER];
+
 /** All a day gives to people without an account is given: a draft is read-only, then shut, until there is more or the day is over. */
 export const DAY_OVER = "Alto has given all it can today to people without an account. Sign in to keep your work and go on.";

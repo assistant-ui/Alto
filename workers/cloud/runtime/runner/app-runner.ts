@@ -23,7 +23,7 @@ import { NotReached, SCHEDULE_LIMITS, Schedules } from "../schedules/schedules";
 import { GUEST, GUEST_COST, GUEST_NO_MS, GUEST_SLICE_MS, askAgainAt, isGuest, nextDay } from "../../files/guests/guest-id";
 import { refusedNoticeKey, storageNoticeKey } from "../../files/storage/storage-warning";
 import { overlap } from "../overlap";
-import { DAY_OVER } from "../../../../packages/protocol/src/guest-calls";
+import { DAY_OVER, DRAFT_ANSWER } from "../../../../packages/protocol/src/guest-calls";
 import { HAND_OVER, HOLDS_KEYS, NO_ASK, NOT_ASKED, NOT_LEFT, STILL, acceptedNotice, agentsNotice, declinedNotice, handedNotice, leftNotice, no, stoppedNotice, tookBackNotice, willingNotice, yoursNotice, type Declined, type HandOver, type HandOverLook, type Handed, type Left, type No } from "../../files/sharing/hand-over";
 import { appNoticeKey, noticeRecipient, noticeText } from "../../push";
 import { CHANGED_SINCE, withMade, type AdminLook, type AdminMade, type AdminRefusal, type AdminRole, type AdminSet } from "../../identity/accounts/admin-changes";
@@ -1076,20 +1076,20 @@ export class AppRunner extends DurableObject<Env> {
       if (now) return now;
     }
     const account = this.#guestAccount();
-    if (account?.day !== today()) return fail("try-again", "Alto was interrupted. Try again.", 503);
+    if (account?.day !== today()) return fail(DRAFT_ANSWER.again, "Alto was interrupted. Try again.", 503);
     if (account.state !== "open") call.cap = "viewer";
     if (account.state === "closed") {
       const { over, least } = guestBudget(account);
       const until = over ? nextDay() : Math.min((account.no ?? Date.now()) + GUEST_NO_MS, nextDay());
-      return fail("guest-day", DAY_OVER, 429, { until: askAgainAt(until), needs: Math.ceil(least) });
+      return fail(DRAFT_ANSWER.day, DAY_OVER, 429, { until: askAgainAt(until), needs: Math.ceil(least) });
     }
     // What isn't a page's command has no beginning to be refused at: an agent's call, or one of a method.
     if (account.state === "open" && account.left < guestBudget(account).need && (call.target.call === "_rpc" || (call.target.path === "/mcp" && call.target.call === undefined))) {
-      return fail("guest-fast", GUEST_FAST, 429);
+      return fail(DRAFT_ANSWER.wait, GUEST_FAST, 429);
     }
     // It computed far more than it holds, and was given no more since (#guestOver): its page waits, and asks again.
-    if (account.state === "open" && account.left < -GUEST_COST.hold) return fail("guest-fast", GUEST_FAST, 429);
-    return paid ? undefined : fail("try-again", "Alto was interrupted. Try again.", 503);
+    if (account.state === "open" && account.left < -GUEST_COST.hold) return fail(DRAFT_ANSWER.wait, GUEST_FAST, 429);
+    return paid ? undefined : fail(DRAFT_ANSWER.again, "Alto was interrupted. Try again.", 503);
   }
 
   /** Today's account of the draft, or an earlier day's: kept each time it is given more, and as the draft goes to rest. */

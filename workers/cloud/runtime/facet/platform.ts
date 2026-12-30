@@ -113,12 +113,9 @@ const GUEST_BURST_ROWS = 250;
 const GUEST_BURST_MESSAGES = 2_000;
 /** A draft that computed this long, in ms, says so, whether or not it wrote a row. */
 const GUEST_TELL_BUSY = 100;
+// The runner's own function, as text (runtime/overlap.ts).
+const overlap = __OVERLAP__;
 /** App code begins to run for an event of a socket the app accepted itself (#runs). */
-// The runner's own function, as text (runtime/overlap.ts). __name: what a bundler that keeps names wraps functions in.
-const overlap = (() => {
-  const __name = (fn) => fn;
-  return __OVERLAP__;
-})();
 let runs = () => undefined;
 onListen(() => runs());
 const GUEST_SPARE_ROWS = __GUEST_SPARE_ROWS__;

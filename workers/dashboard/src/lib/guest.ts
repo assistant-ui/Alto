@@ -28,6 +28,8 @@ export const isGuestApp = (did: string): boolean => did === CANVAS_ENTRY.id || d
 
 /** How long a draft lasts, in words. */
 export const DRAFT_LASTS = "Deleted 24 hours after it was last open. Anyone using this browser can open it.";
+/** Over a draft that has had its day (the cloud's answer "guest-day", or one that is only read). */
+export const DRAFT_DAY_OVER = "No more changes without an account today. Sign in to keep going.";
 export const DRAFT_GONE = "Drafts made without an account are deleted 24 hours after they were last open.";
 
 /** Why the cloud made no draft, by the live file it was for: said over its page (AppPane), with Sign in, until it is made. */

@@ -3,8 +3,8 @@ import { accountNow, onAccount } from "../../../account/session";
 import { personHere, personKnown } from "../../../account/person-here";
 import type { Role } from "../../../../../../packages/protocol/src/live-workers";
 import type { LiveFile } from "../../../files/livefile/records";
-import { tellRefused } from "../../../lib/guest";
-import { DAY_OVER } from "../../../../../../packages/protocol/src/guest-calls";
+import { DRAFT_DAY_OVER, tellRefused } from "../../../lib/guest";
+import { DRAFT_ANSWER } from "../../../../../../packages/protocol/src/guest-calls";
 import type { FramePost } from "../../../../../../packages/shell/src/sandbox-frame";
 import type { EmbedOf } from "../embeds";
 import type { LaunchHandlers, AccessProblem } from "../sandbox";
@@ -90,7 +90,7 @@ export function frameAccess({ liveFile, embed, onAccess, onRestart, startNow, po
       return;
     }
     // The day's end for a draft made without an account: read-only first, then shut. Its page keeps what it has.
-    if (liveFile?.guest && access.liveWorker === liveFile.actor && (access.day || access.role)) tellRefused(liveFile.id, access.day || access.role === "viewer" ? { code: "guest-day", message: DAY_OVER } : undefined);
+    if (liveFile?.guest && access.liveWorker === liveFile.actor && (access.day || access.role)) tellRefused(liveFile.id, access.day || access.role === "viewer" ? { code: DRAFT_ANSWER.day, message: DRAFT_DAY_OVER } : undefined);
     const own = !!access.liveWorker && [liveFile?.actor, ...(liveFile?.actors ?? [])].includes(access.liveWorker);
     if (access.day) {
       // The file answers: whatever was said over it, or was about to be, goes, as with any answer of its own.

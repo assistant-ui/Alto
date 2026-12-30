@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type HTMLAttributes, type PointerEvent as 
 import { cx } from "./cx";
 import { Icon } from "./icons";
 import { keep } from "./keep";
+import { DRAFT_ANSWER } from "../../../protocol/src/guest-calls";
 
 /** Whether the page reaches its file (useStatewire's `connection`): offline, it says so, and Try again once it stopped. */
 export type Connection = { reconnect: () => void } & ({ degraded: false } | { degraded: true; status: "retrying" | "stopped"; reason?: string; code?: string; message?: string });
@@ -65,6 +66,8 @@ export function Toasts({ connection, canEdit = true, toasts = NONE, at = "50%", 
   // Its host says this person is no longer on the file (cloudTransport names it): nothing connects again, so no "Offline"
   // and no Try again. Any other refusal keeps both.
   const noAccess = !!connection?.degraded && connection.status === "stopped" && connection.code === "not-member";
+  // A draft made without an account that has to wait a moment (cloudTransport names it): it isn't offline.
+  const paused = !!connection?.degraded && connection.status === "retrying" && connection.code === DRAFT_ANSWER.wait;
   const node = useRef<HTMLDivElement>(null);
   // A toast that is closed stays a moment, where it was, to fade out.
   const [shown, setShown] = useState<(Toast & { leaving?: number })[]>(toasts);
@@ -139,8 +142,8 @@ export function Toasts({ connection, canEdit = true, toasts = NONE, at = "50%", 
               ? { text: "You don't have access to this file", detail: "What's here stays until you leave" }
               : {
                   busy: !stopped,
-                  text: stopped ? "Disconnected" : "Offline",
-                  detail: stopped ? "Changes aren't saved" : canEdit ? "Keep this tab open so changes save" : "Connecting again",
+                  text: stopped ? "Disconnected" : paused ? "Changes are paused for a moment" : "Offline",
+                  detail: stopped ? "Changes aren't saved" : paused ? "Keep this tab open so they save" : canEdit ? "Keep this tab open so changes save" : "Connecting again",
                   action: stopped ? { label: "Try again", run: () => connection.reconnect() } : undefined,
                 }
           }

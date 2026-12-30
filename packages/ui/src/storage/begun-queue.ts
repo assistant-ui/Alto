@@ -4,6 +4,7 @@ import { brokeOver, carriedOut, refusedAs } from "../text/error-text";
 import { shownInside } from "../files/here";
 import { since, type Thing, type Things } from "../text/since";
 import { UNSENT, UNSENT_MS, unsentKey } from "./kept-names";
+import { DRAFT_ANSWER } from "../../../protocol/src/guest-calls";
 
 /** One command of a page's to its file. */
 export interface Sent {
@@ -245,7 +246,7 @@ class Queue<S> {
         // The line came back as a reader's, and carries no role: the file's answer does, to this page and to Alto.
         if (why === "forbidden") this.askRole();
         if (this.full || why === "forbidden") this.pause(READ_ONLY_MS);
-        else if (why === "unavailable" || why === "guest-fast" || carriedOut(e) !== undefined) this.pause(AGAIN_MS);
+        else if (why === "unavailable" || why === DRAFT_ANSWER.wait || carriedOut(e) !== undefined) this.pause(AGAIN_MS);
         else if (!direct && CHANGED.has(why ?? "") && this.holdAgain(sent)) return undefined;
         else {
           this.done();

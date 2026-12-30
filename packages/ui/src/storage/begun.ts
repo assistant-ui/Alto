@@ -22,6 +22,7 @@ import type { Connection, Toast } from "../kit/toasts";
 import { allKey, device, leaveIn, leftOf, PARTS, tab, TELL_MS, unsentKeys, useQueue, type Sent } from "./begun-queue";
 import { BEGUN_CHANNEL } from "./kept-names";
 import { onPageBack } from "./on-page-away";
+import { DRAFT_ANSWER } from "../../../protocol/src/guest-calls";
 
 export { leftOf, PARTS, useQueue, type Sent };
 
@@ -62,7 +63,7 @@ function resting(worker: Pick<LiveWorker, "info">) {
       refused = false;
       // Statewire says no more than 429: the file says why. Over for the day, or too much asked in a minute.
       const why = await worker.info().then(() => undefined, (e: unknown) => (e instanceof CloudError ? e : new CloudError("", "")));
-      dayOver = why?.code === "guest-day";
+      dayOver = why?.code === DRAFT_ANSWER.day;
       if (!why) return;
       const until = typeof why.details?.until === "number" ? why.details.until - Date.now() : 0;
       await new Promise<void>((done) => {
@@ -82,7 +83,8 @@ function resting(worker: Pick<LiveWorker, "info">) {
 let dayOver = false;
 /**
  * Opens LiveWorker `id`. The cloud may not be able to tell for a moment what a draft made without an account may do
- * ("try-again"): nothing is wrong with it then, so it is asked again, and nothing said until that lasts. `draft`: draftOf.
+ * ("try-again"), or the draft has to wait a moment ("guest-fast"): nothing is wrong with it then, so it is asked again,
+ * and nothing said until that lasts. `draft`: draftOf.
  */
 export async function openFile(id: string, draft: string | undefined): Promise<LiveWorker> {
   const until = Date.now() + TELL_MS;
@@ -90,7 +92,7 @@ export async function openFile(id: string, draft: string | undefined): Promise<L
     try {
       return await alto.liveWorkers.open(id);
     } catch (e) {
-      if (!draft || !(e instanceof CloudError) || e.code !== "try-again" || Date.now() + wait > until) throw e;
+      if (!draft || !(e instanceof CloudError) || (e.code !== DRAFT_ANSWER.again && e.code !== DRAFT_ANSWER.wait) || Date.now() + wait > until) throw e;
       // Not all pages at once: whoever can't tell may have too much to do.
       await new Promise((done) => setTimeout(done, wait * (0.5 + Math.random())));
     }
