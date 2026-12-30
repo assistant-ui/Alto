@@ -42,14 +42,15 @@ function client(token: string, signal?: AbortSignal) {
     "user-agent": "pr-summary",
     "x-github-api-version": "2022-11-28",
   };
+  /** A rate limit is temporary, as a 429, a 403 or GraphQL's 200: said apart from a 4xx about the file itself. */
+  const limited = (res: Response, text: string) => res.status === 429 || ([200, 403].includes(res.status) && (res.headers.get("x-ratelimit-remaining") === "0" || /rate limit/i.test(text)));
   async function get<T>(path: string, accept?: string): Promise<T> {
     // Calls through Alto can finish after Stop. Don't start another page or batch with their result.
     signal?.throwIfAborted();
     const res = await fetch(path.startsWith("http") ? path : API + path, { signal, headers: accept ? { ...headers, accept } : headers });
     if (!res.ok) {
       const text = (await res.text()).slice(0, 200);
-      // A rate limit is temporary, whatever its status: said apart from a 4xx about the file itself.
-      if (res.status === 429 || (res.status === 403 && (res.headers.get("x-ratelimit-remaining") === "0" || /rate limit/i.test(text)))) {
+      if (limited(res, text)) {
         throw new Error(`GitHub rate limit (${res.status}) for ${path}: ${text}`);
       }
       throw new Error(`GitHub ${res.status} for ${path}: ${text}`);
@@ -69,8 +70,19 @@ function client(token: string, signal?: AbortSignal) {
   async function graphql<T>(query: string, variables: Record<string, unknown>): Promise<T> {
     signal?.throwIfAborted();
     const res = await fetch(`${API}/graphql`, { method: "POST", signal, headers, body: JSON.stringify({ query, variables }) });
-    const body = (await res.json()) as { data?: T; errors?: unknown };
-    if (!res.ok || !body.data) throw new Error(`GitHub GraphQL ${res.status}: ${JSON.stringify(body.errors).slice(0, 200)}`);
+    const text = await res.text();
+    let body: { data?: T; errors?: { message: string }[]; message?: string } = {};
+    try {
+      body = JSON.parse(text);
+    } catch {
+      // A page of HTML, or nothing: the status is all it says.
+    }
+    // GraphQL can return errors alongside partial data.
+    if (!res.ok || body.errors || !body.data) {
+      const said = (body.errors?.map((e) => e.message).join(" ") ?? body.message ?? "").slice(0, 200);
+      if (limited(res, said || text)) throw new Error(`GitHub rate limit (${res.status}) for /graphql: ${said}`);
+      throw new Error(`GitHub couldn't read the issues this pull request closes (HTTP ${res.status})${said && `: ${said}`}`);
+    }
     return body.data;
   }
   return { get, all, graphql };
