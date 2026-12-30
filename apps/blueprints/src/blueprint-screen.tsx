@@ -218,7 +218,7 @@ function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly 
           {p.revision > 1 ? ` · revision ${p.revision}` : ""}
           {" · "}
           {add || del ? <LineCounts add={add} del={del} /> : "no line changes"}
-          {waiting.length > 1 && at >= 0 ? ` · ${at + 1} of ${waiting.length} waiting` : ""}
+          {waiting.length > 1 && at >= 0 ? ` · ${at + 1} of ${waiting.length}${s.waitingMore ? "+" : ""} waiting` : ""}
         </p>
         {front.since && (
           <p className="mt-1.5 text-sm">

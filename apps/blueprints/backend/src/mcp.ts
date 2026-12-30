@@ -215,8 +215,8 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
         parameters: { type: "object", properties: {} },
         annotations: { readOnlyHint: true },
         execute: () => {
-          const { proposals, more } = file.store.proposals({ status: "open" });
-          return { blueprints: file.store.list().map(({ version: _v, ...bp }) => bp), open: proposals.map(bare), more };
+          const { rows, more } = file.store.proposals({ status: "open" });
+          return { blueprints: file.store.list().map(({ version: _v, ...bp }) => bp), open: rows.map(bare), more };
         },
       }),
       read_blueprint: tool({
@@ -226,7 +226,7 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
         execute: ({ id: name, version }, { caller }) =>
           run(() => {
             const bp = file.store.get(name);
-            const open = file.store.proposals({ status: "open", blueprint: name }).proposals.map(bare);
+            const open = file.store.proposals({ status: "open", blueprint: name }).rows.map(bare);
             if (!bp) {
               if (open.length) return { id: name, version: 0, text: "", open, history: [] };
               throw new Refusal(404, "not-found", `No blueprint ${name}.`);
@@ -244,8 +244,8 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
         parameters: { type: "object", properties: { status: { type: "string", enum: ["open", "all", ...STATUSES] }, blueprint: { type: "string" } } },
         annotations: { readOnlyHint: true },
         execute: ({ status, blueprint }) => {
-          const { proposals, more } = file.store.proposals({ status: (status ?? "open") as Status, blueprint });
-          return { proposals: proposals.map(bare), more };
+          const { rows, more } = file.store.proposals({ status: (status ?? "open") as Status, blueprint });
+          return { proposals: rows.map(bare), more };
         },
       }),
       read_proposal: tool({
