@@ -17,7 +17,7 @@ import { carriedOut, errorText, refusedAs } from "alto-ui/error-text";
 import { Flag } from "alto-ui/flag";
 import { useHere, useProfiles } from "alto-ui/here";
 import { AskBar, Confirm, Skeleton, SkeletonReveal, Toasts, useNarrow, Waiting, type Toast } from "alto-ui/kit";
-import { lay } from "alto-ui/lay";
+import { lay, type Kept } from "alto-ui/lay";
 import { useCanWrite } from "alto-ui/live";
 import { useOnce } from "alto-ui/once";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -83,9 +83,16 @@ function Notes({ worker }: { worker: LiveWorker }) {
   // A command is first sent by the page that made it, as "enqueue". One kept from before comes as "reload" or "reconnect".
   const [transport] = useState(() => cloudTransport<State, Commands>(worker, { onFlush: ({ commands, reason }) => void (reason === "enqueue" && commands.forEach(({ id }) => made.add(id))) }));
   const [toasts, setToasts] = useState<Toast[]>([]);
-  /** The changes of a page before this one that the file refused: each stays until the person closes it or copies its words, whatever else the page says meanwhile. */
+  /** The changes of a page before this one that the file refused, and words that went in a new note (write): each stays until the person closes it or copies its words, whatever else the page says meanwhile. */
   const [refused, setRefused] = useState<Toast[]>([]);
   const late = useRef({ count: 0 }).current;
+  /** Says it until the person closes it, with the words that aren't in the file to copy. */
+  const sayRefused = (text: string, words?: string) => {
+    const said: Toast = { id: -++late.count, problem: true, text };
+    // Pressed, the notice closes: where the copy fails it comes back.
+    if (words) said.action = { label: "Copy your words", run: () => void copyText(words).then(() => setToasts([{ id: Date.now(), text: "Copied", good: true }]), () => setRefused((all) => [...all, said])) };
+    setRefused((all) => [...all, said]);
+  };
   const { state, getState, commands, connection, outbox, setContext } = useStatewire<State | undefined, Commands>({
     transport,
     optimistic,
@@ -96,10 +103,7 @@ function Notes({ worker }: { worker: LiveWorker }) {
       // hands them over one after another and keeps none once this has returned.
       if (status !== "settled" || failure?.fate !== "rejected" || (id && made.has(id))) return;
       const words = method === "change" ? params[1] : method === "add" ? params[0] : "";
-      const said: Toast = { id: -++late.count, problem: true, text: `A change you made before you left couldn't be saved. ${failure.message ?? ""}`.trim() };
-      // Pressed, the notice closes: where the copy fails it comes back.
-      if (words) said.action = { label: "Copy your words", run: () => void copyText(words).then(() => setToasts([{ id: Date.now(), text: "Copied", good: true }]), () => setRefused((all) => [...all, said])) };
-      setRefused((all) => [...all, said]);
+      sayRefused(`A change you made before you left couldn't be saved. ${failure.message ?? ""}`.trim(), words);
     },
   });
   const once = useOnce(outbox);
@@ -156,11 +160,52 @@ function Notes({ worker }: { worker: LiveWorker }) {
       putting.set(note.id, after);
       await sent.finally(() => putting.get(note.id) === after && putting.delete(note.id));
     });
+  /** The notes removed on this page: words still on their way to one go with it. */
+  const taken = useRef(new Set<number>()).current;
+  const take = async (id: number, saw: Saw) => {
+    taken.add(id);
+    // One that wasn't refused may still go through.
+    await commands.remove(id, saw).catch((e: unknown) => {
+      if (refusedAs(e)) taken.delete(id);
+      throw e;
+    });
+  };
   const remove = (note: Note) =>
     run(async () => {
       const [before, { text, picture = null }] = [putting.get(note.id), now(note)];
-      await commands.remove(note.id, { text, picture: before ? await before : picture });
+      await take(note.id, { text, picture: before ? await before : picture });
     });
+  /** The new note of each that somebody removed while words were written in it here. */
+  const instead = useRef(new Map<number, Promise<{ id: number }>>()).current;
+  /** Writes in a note. Where somebody removed it meanwhile, the words written here go in a new one, and the caret with them unless its person is somewhere else by now. */
+  const write = async (note: Note, text: string, from: string): Promise<Kept> => {
+    let below: true | undefined;
+    const kept = await run(async () => {
+      try {
+        ({ below } = await commands.change(note.id, text, from));
+      } catch (e) {
+        if (refusedAs(e) !== "not-found" || taken.has(note.id) || !text) throw e;
+        const adds = instead.get(note.id);
+        const made = adds && (await adds.catch(() => undefined));
+        if (made) return void (await commands.change(made.id, text, from));
+        // Nothing was written since the last save.
+        if (text === from.trim()) throw e;
+        const adding = once(`instead:${note.id}`, (id) => commands.add(text, id));
+        instead.set(note.id, adding);
+        const added = await adding.catch((why: unknown) => sayRefused(`Someone removed that note while you wrote in it, and your words couldn't go in a new one. ${errorText(why)}`, text));
+        if (!added) return;
+        const { id } = added;
+        setRefused((all) => [...all, { id: -++late.count, text: "Someone removed that note while you wrote in it. Your words are in a new one." }]);
+        requestAnimationFrame(() => {
+          const field = document.querySelector<HTMLTextAreaElement>(`[data-id="${id}"] > textarea`);
+          if (!field || document.activeElement !== document.body) return;
+          field.focus();
+          field.setSelectionRange(field.value.length, field.value.length);
+        });
+      }
+    });
+    return kept && below ? "below" : kept;
+  };
 
   /** Takes back what the assistant wrote. What somebody wrote in a note since stays, and so does a note it added that has some. */
   const unwrite = () => {
@@ -171,7 +216,7 @@ function Notes({ worker }: { worker: LiveWorker }) {
           const [wrote, was] = [flags.get(note.id)!, now(note).text];
           const { text, left } = takenBack(wrote, was);
           const [first] = wrote;
-          if (first!.from === undefined && text === first!.to) return void (await commands.remove(note.id, { text: was, picture: null }));
+          if (first!.from === undefined && text === first!.to) return await take(note.id, { text: was, picture: null });
           if (text !== was) await commands.change(note.id, text, was);
           if (left || first!.from === undefined) throw new Error("Somebody has written in what the assistant wrote, so that stays.");
         }),
@@ -258,11 +303,7 @@ function Notes({ worker }: { worker: LiveWorker }) {
                     flagged={canEdit && flags.has(note.id)}
                     by={note.by && { ...names[note.by.user], agent: note.by.agent, me: note.by.user === me }}
                     canEdit={canEdit}
-                    onChange={async (text, from) => {
-                      let below: true | undefined;
-                      const kept = await run(async () => void (below = (await commands.change(note.id, text, from)).below));
-                      return kept && below ? "below" : kept;
-                    }}
+                    onChange={(text, from) => write(note, text, from)}
                     onPicture={(pick, more) => {
                       void putPicture(note, pick);
                       if (more) setToasts([{ id: Date.now(), text: "A note holds one picture, so the others were left out" }]);
