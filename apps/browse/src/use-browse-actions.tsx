@@ -5,7 +5,7 @@ import { customLimitText } from "alto-ui/app-info/says";
 import { copyText } from "alto-ui/clipboard";
 import { errorText } from "alto-ui/error-text";
 import { canRename as canRenameFile, goesForGood, isDraft, pathTo } from "alto-ui/files";
-import { folderPicture } from "alto-ui/folder";
+import { folderChange, folderPicture } from "alto-ui/folder";
 import { Icon } from "alto-ui/kit";
 import { typedDollars } from "alto-ui/typed-number";
 import { useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
@@ -155,10 +155,12 @@ export function useBrowseActions({
         field: had ? { kind: "folder", look: had } : { kind: "plain" },
         action: had ? "Save" : "Rename",
         done: async (name, look = {}) => {
-          if (name === was && (look.color ?? "") === (had?.color ?? "") && (look.icon ?? "") === (had?.icon ?? "")) return undefined;
+          const change = folderChange({ name: was, ...had }, { name, ...look });
+          if (!Object.keys(change).length) return undefined;
           try {
             if (entry.kind === "file") await alto.files.rename(entry.file.key, name, { from: was });
-            else if (entry.kind === "folder") await alto.files.folders.rename(entry.folder.host, entry.folder.id, name, look);
+            // Without a name, which the SDK's type doesn't allow for, the folder keeps the one it has.
+            else if (entry.kind === "folder") await alto.files.folders.rename(entry.folder.host, entry.folder.id, change.name!, change);
           } catch (e) {
             return errorText(e);
           }
