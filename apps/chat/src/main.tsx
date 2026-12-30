@@ -506,7 +506,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
       const at = named();
       if (chat !== open) {
         // Its conversation is none after all: what was written there meanwhile goes to the new one's box too.
-        putBack("new", mine.kept(`text:${chat}`) ?? "", attached.get(chat) ?? [], mine.kept(`links:${chat}`) ?? []);
+        boxGoes(chat);
         // They may have gone to another one meanwhile, and be writing there.
         if (at === chat) go(undefined);
       }
