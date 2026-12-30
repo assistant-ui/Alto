@@ -1470,7 +1470,9 @@ export class Editor {
       return true;
     }
     const blocks = copied(data);
-    if (blocks?.length) {
+    // In a row that is set in, only list rows go in as blocks: anything else arrives as its words, as text does.
+    const setIn = $isListItemNode(row) && $isListItemNode(row.getParent()?.getParent());
+    if (blocks?.length && !(setIn && blocks.some((b) => !LISTS.includes(b.kind)))) {
       e.preventDefault();
       s.insertNodes($nodes(blocks));
       return true;
