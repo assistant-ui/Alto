@@ -1647,10 +1647,16 @@ function pmt(rate: number, periods: number, pv: number, fv: number, early: boole
   if (fv === 0 && periods === (early ? 1 : -1)) return -pv * periods;
   // Reversing the periods exchanges the starting and ending balances.
   if (periods < 0) [pv, fv] = [-fv, -pv];
-  const adjusted = rate / (early ? 1 + rate : 1);
+  const timing = early ? 1 + rate : 1;
+  const adjusted = rate / timing;
   if (pv === -fv) return -pv * adjusted;
-  const scale = Number.isFinite(pv + fv) ? 1 : 2;
   const n = Math.abs(periods);
+  if (n === 1 && rate > 0) {
+    // Add the interest before discounting, since 110 / 1.1 falls just short of 100.
+    const payment = -fv - (pv + pv * rate);
+    if (Number.isFinite(payment)) return payment / timing;
+  }
+  const scale = Number.isFinite(pv + fv) ? 1 : 2;
   const log = Math.log1p(rate);
   const power = n * log;
   if (power === 0) return (-(pv / scale + fv / scale) / n) * scale;
