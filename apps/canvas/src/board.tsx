@@ -7,7 +7,7 @@ import { composing, shortcutKey } from "alto-ui/keys";
 import { Confirm, Toasts, useNarrow, type Connection, type Toast } from "alto-ui/kit";
 import { useTemplateAsked } from "alto-ui/templates";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { MAX_CHARS, MAX_ITEMS, type Item, type Kind, type LiveBox, type Presence, type Settings, type Shape, type State } from "../shared/board";
+import { MAX_CHARS, MAX_IMAGES, MAX_ITEMS, type Item, type Kind, type LiveBox, type Presence, type Settings, type Shape, type State } from "../shared/board";
 import type { Commands } from "../backend/src/host";
 import { R, align, boundsOf, distribute, union, type ById, type Edge, type Pt } from "../shared/geometry";
 import { GenerateDialog, useAiBoard } from "./ai-board";
@@ -15,7 +15,7 @@ import { useBoardGestures } from "./gestures";
 import { useBoardHistory } from "./history";
 import type { OnLong, Pictures } from "./items";
 import { count, pieces, tooLong } from "./long-text";
-import { copies, newId, restack, settle } from "./ops";
+import { copied, copies, COPIED, type Copied, newId, restack, settle } from "./ops";
 import type { Other } from "./overlay";
 import { pictureOf } from "./pictures";
 import { useBoardPresence } from "./presence";
@@ -194,13 +194,18 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
     setSel(made.map((i) => i.id));
   }
   /** What was copied, and how many times it was pasted since: each lands a step further. */
-  const clip = useRef<{ items: Item[]; times: number }>(undefined);
+  const clip = useRef<{ id: string; items: Item[]; times: number }>(undefined);
   const onCopy = useEvent((e: ClipboardEvent) => {
     if (elsewhere(e.target) || !picked.length) return;
     e.preventDefault();
     // Lines joined to what isn't copied let go; the copy's ids are its own, so pasting twice makes two sets.
-    clip.current = { items: copies(picked, byId, 0, 0, 0), times: 0 };
+    const id = newId();
+    const items = copies(picked, byId, 0, 0, 0);
+    clip.current = { id, items, times: 0 };
     e.clipboardData?.setData("text/plain", picked.flatMap((i) => (hasWords(i) ? [(i as { text: string }).text] : [])).join("\n"));
+    // For another board, which has none of its pictures.
+    const images = picked.flatMap((i) => (i.kind === "image" ? [[i.image, root.current!.querySelector<HTMLImageElement>(`[data-id="${i.id}"] img`)?.src]] : []));
+    e.clipboardData?.setData(COPIED, JSON.stringify({ id, items, images: Object.fromEntries(images) }));
     if (e.type === "cut" && canEdit) actions.remove();
   });
   const onPaste = useEvent((e: ClipboardEvent) => {
@@ -211,11 +216,42 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
     const r = rect();
     const at = toBoard(r.left + r.width / 2, r.top + r.height / 2);
     if (files.length) return void addPictures(files, at);
-    const text = e.clipboardData?.getData("text/plain") ?? "";
+    const text = (e.clipboardData?.getData("text/plain") ?? "").replace(/\r\n?/g, "\n");
     const mine = clip.current;
-    if (mine && (!text || text === mine.items.flatMap((i) => (hasWords(i) ? [(i as { text: string }).text] : [])).join("\n"))) return paste(mine.items, 24 * ++mine.times);
-    addWords(text.replace(/\r\n?/g, "\n"), { x: at.x - 120, y: at.y });
+    const those = copied(e.clipboardData);
+    if (those && those.id !== mine?.id) return void pasteFrom(those, text, at);
+    if (mine && (those || !text || text === mine.items.flatMap((i) => (hasWords(i) ? [(i as { text: string }).text] : [])).join("\n"))) return paste(mine.items, 24 * ++mine.times);
+    addWords(text, { x: at.x - 120, y: at.y });
   });
+  /** Puts what was copied on another board, or before this page was opened again, on this one around `at`, with its pictures. `text`: its words, for when the items don't fit or a picture is refused. */
+  async function pasteFrom({ id, items: all, images }: Copied, text: string, at: Pt) {
+    const of = all.filter((i) => i.kind !== "image" || images[i.image]);
+    if (of.length < all.length) flash("A picture hadn't loaded when it was copied, so it was left out.");
+    if (!of.length) return;
+    if (full(of.length)) return addWords(text, { x: at.x - 120, y: at.y });
+    /** Its pictures by their names here: a new one each, or the same where the board shows that picture already. */
+    const names = new Map<string, string>();
+    const shown = new Set(items.flatMap((i) => (i.kind === "image" ? [i.image] : [])));
+    try {
+      for (const image of new Set(of.flatMap((i) => (i.kind === "image" ? [i.image] : [])))) names.set(image, shown.has(image) && (await pictures(image)) === images[image] ? image : newId());
+      const fresh = [...names].filter(([image, name]) => image !== name);
+      if (fresh.length && shown.size + fresh.length > MAX_IMAGES) throw new Error(`A board keeps at most ${MAX_IMAGES} pictures. Remove some first.`);
+      for (const [image, name] of fresh) {
+        const data = images[image]!;
+        await keepPicture(name, pictureMax && data.length > pictureMax ? (await pictureOf(await (await fetch(data)).blob(), pictureMax)).data : data);
+      }
+    } catch (e) {
+      addWords(text, { x: at.x - 120, y: at.y });
+      return flash(errorText(e));
+    }
+    const from: ById = new Map(all.map((i) => [i.id, i]));
+    const box = union(of.map((i) => boundsOf(i, from)));
+    const made = copies(of, from, at.x - box.x - box.w / 2, at.y - box.y - box.h / 2, top()).map((i) => (i.kind === "image" ? { ...i, image: names.get(i.image)! } : i));
+    run({ add: made });
+    // The next paste of it lands a step further.
+    clip.current = { id, items: made, times: 0 };
+    setSel(made.map((i) => i.id));
+  }
   /** Puts pasted words on the board and picks them: in one text at `at`, or in as many as they need side by side, in the order they are read. `into`: the item they were pasted into and don't fit. */
   function addWords(text: string, at: Pt, into?: { blank: boolean }) {
     if (!text.trim()) return;
