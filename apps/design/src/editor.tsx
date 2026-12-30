@@ -76,6 +76,8 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
   const [space, hold] = useState(false);
   const focusText = useRef<string>(undefined);
   const picked = useRef<string>(undefined);
+  // An edit answered on another page selects nothing there.
+  useEffect(() => () => void (picked.current = undefined), []);
   const [modal, open] = useState<ModalState>();
   const opened = useRef(modal);
   opened.current = modal;
@@ -139,7 +141,23 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
     if (!current?.parent || current.node.kind !== "box" || !current.node.children.length || lock) return;
     const { parent, index, node } = current;
     const ops: Op[] = node.children.map((n, i) => ({ type: "move", id: n.id, parent: parent.id, index: index + i }));
-    if (await edit([...ops, { type: "remove", id: node.id }])) pick(node.children[0]!.id, true);
+    await editTo([...ops, { type: "remove", id: node.id }], node.children[0]!.id);
+  }
+  /** Selects `id`, which `ops` leaves, while the edit is pending. If the edit can't be done here, the selection stays. */
+  async function editTo(ops: Op[], id: string) {
+    const saved = edit(ops);
+    try {
+      apply(doc, ops);
+    } catch {
+      return;
+    }
+    picked.current = id;
+    select([id]);
+    const done = await saved;
+    if (picked.current !== id) return;
+    if (!done) select(ids);
+    // Open already, it may have been closed since.
+    else if (!right) pick(id, true);
   }
   async function png() {
     const node = selected ?? board;
@@ -311,7 +329,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
     </div>}
     {left && <LayerList pageScroll={pageScroll} pages={state.pages} page={state.page} manage={canEdit ? manage : undefined}
       choose={(id) => { if (narrow) showLayers(false); choose(id); }} doc={doc} chosen={ids} width={leftRoom ? leftRoom - 16 : 264} size={setLeft} pick={reveal} edit={canEdit ? edit : undefined} close={() => showLayers(false)} library={library} insert={(node) => void add([node])} />}
-    {properties && selected && <Inspector node={selected} doc={doc} edit={edit} select={reveal}
+    {properties && selected && <Inspector node={selected} doc={doc} edit={edit} editTo={editTo} select={reveal}
       selected={chosen} canEdit={canEdit} lock={lock} width={rightRoom ? rightRoom - 16 : 296} size={setRight}
       group={() => void group()} ungroup={() => void ungroup()} picture={() => chooseImage(selected)}
       savePng={() => void run(png)} code={() => open({ kind: "code" })} close={() => inspect(false)} duplicate={() => void copy()} remove={askRemove} library={library} />}
