@@ -7,7 +7,8 @@ import { highlight } from "alto-ui/highlight";
 import { beside } from "../shared/versions";
 import { Boundary } from "alto-ui/boundary";
 import { hasMarks, showMarks } from "alto-ui/hidden-marks";
-import { commitFirst, composing, shortcutKey } from "alto-ui/keys";
+import { shortcutKey } from "alto-ui/keys";
+import { codeKey } from "alto-ui/use-code-text";
 import { plural } from "./ui";
 import { BranchPicker } from "./branch-picker";
 import { bytesOf, changes, countEdit, put, stage, stageText, undo } from "./changes";
@@ -52,7 +53,7 @@ function CodeBlock({ text: written, html }: { text: string; html?: string }) {
   );
 }
 
-/** A text box for a file: ⌘S keeps it, Tab types a tab. */
+/** A text box for a file: ⌘S keeps it, Tab and Enter indent as in the other code editors (alto-ui/use-code-text). */
 export function Editor({
   text,
   label,
@@ -81,15 +82,10 @@ export function Editor({
       placeholder={placeholder}
       className="field-sizing-fixed min-h-[60vh] resize-y rounded-none border-0 px-4 py-3 font-mono text-meta leading-5 focus-visible:ring-0 dark:bg-transparent"
       onKeyDown={(e) => {
-        const area = e.currentTarget;
         if ((e.metaKey || e.ctrlKey) && shortcutKey(e) === "s") {
           e.preventDefault();
-          void onDone(area.value);
-        } else if (e.key === "Tab" && !e.shiftKey && !composing(e) && !commitFirst(e)) {
-          e.preventDefault();
-          // As typed, so Undo takes it back; setRangeText where the browser has no insertText.
-          if (!document.execCommand("insertText", false, "\t")) area.setRangeText("\t", area.selectionStart, area.selectionEnd, "end");
-        }
+          void onDone(e.currentTarget.value);
+        } else codeKey(e);
       }}
     />
   );
