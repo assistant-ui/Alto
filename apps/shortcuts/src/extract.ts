@@ -45,13 +45,14 @@ export function links(text: string): string[] {
   const start = /https?:\/\//gi;
   const labelChar = String.raw`(?:\\.|[^\n\\[\]])`;
   const definition = new RegExp(String.raw`(?:^|\n) {0,3}\[${labelChar}+\]:[ \t]*(?:\n[ \t]*)?$`);
-  const textStart = new RegExp(String.raw`(?<!\\)\[${labelChar}*$`);
+  // Pairs of backslashes leave the opening bracket unescaped.
+  const textStart = new RegExp(String.raw`(?<!\\)(?:\\\\)*(\[${labelChar}*)$`);
   const textEnd = new RegExp(String.raw`^${labelChar}*\]\(`);
   for (let at = start.exec(source); at; at = start.exec(source)) {
     const before = source.slice(0, at.index);
     const prefix = before.endsWith("<") ? before.slice(0, -1) : before;
     const destination = prefix.trimEnd().endsWith("](") || definition.test(prefix);
-    const label = textStart.test(before);
+    const label = textStart.exec(before)?.[1];
     let link = source.slice(at.index);
     const open: string[] = [];
     for (const mark of link.matchAll(linkMark)) {
@@ -66,7 +67,10 @@ export function links(text: string): string[] {
         break;
       }
     }
-    const markdown = destination || (label && textEnd.test(source.slice(at.index + link.length)));
+    // Use the original boundaries before escapes and character references shorten the URL.
+    const after = source.slice(at.index + link.length);
+    const markdown = destination || (label && textEnd.test(after));
+    const wholeLabel = label === "[" && after.startsWith("](");
     if (label && !markdown) link = link.split("\\", 1)[0]!;
     if (before.endsWith("‘")) {
       // A bare host ends at the first ’. A path like O’Reilly can contain one.
@@ -79,8 +83,7 @@ export function links(text: string): string[] {
       // An escaped ampersand in \&amp; can't start a character reference.
       link = link.replace(/\\(.)|[^\\]+/g, (part, escaped) => escaped ?? named(part));
     }
-    // A URL in link text can end a sentence. In a destination the punctuation belongs to the URL.
-    if (!destination && link !== source && !before.endsWith("<")) {
+    if (!destination && !wholeLabel && link !== source && !before.endsWith("<")) {
       const ends = before.endsWith("_") || before.endsWith("~") ? ".,;:!?*…_~" : ".,;:!?*…";
       let length = link.length;
       while (length && ends.includes(link[length - 1]!)) length--;
