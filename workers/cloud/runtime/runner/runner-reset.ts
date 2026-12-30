@@ -16,6 +16,11 @@
 export const RUNNER_RESET = "x-alto-runner-reset";
 /** RUNNER_RESET's value when none of the app's code ran for the request (CallUnrun). */
 const UNRUN = "unrun";
+/**
+ * On a webhook delivery to a runner: its body is wanted back, should the app never get it (toWebhook). On the answer: this
+ * is that body, of so many bytes.
+ */
+export const DELIVERY_BACK = "x-alto-delivery-back";
 /** How long such a call waits before it goes again: the object it found starts anew (AppRunner #startAnew). */
 const UNRUN_WAIT_MS = 400;
 
@@ -99,6 +104,25 @@ export function resetAnswer(method: string, unrun = false): Response {
   const res = cutAnswer(method, unrun);
   res.headers.set(RUNNER_RESET, unrun ? UNRUN : "1");
   return res;
+}
+
+/**
+ * A webhook delivery to an AppRunner, by `send`. Its sender may not send it twice (GitHub doesn't by itself), so one the
+ * app never got goes once more. The edge keeps no body for that, which anyone could make it do for any address: the
+ * runner, which reads it only once it knows the address and its rate, gives it back.
+ */
+export async function toWebhook(send: (headers: Headers, body: BodyInit | null) => Promise<Response>, request: Request, headers: Headers): Promise<Response> {
+  headers.set(DELIVERY_BACK, "1");
+  const res = await send(headers, request.body);
+  const bytes = res.headers.get(DELIVERY_BACK);
+  if (bytes === null) return res;
+  const body = await res.arrayBuffer().catch(() => undefined);
+  // The object ended before all of it was back.
+  if (body?.byteLength !== Number(bytes)) return cutAnswer(request.method, true);
+  await new Promise((go) => setTimeout(go, UNRUN_WAIT_MS));
+  const again = new Headers(headers);
+  for (const k of [DELIVERY_BACK, "content-length", "transfer-encoding"]) again.delete(k);
+  return send(again, body);
 }
 
 /**

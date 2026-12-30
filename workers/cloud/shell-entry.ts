@@ -17,7 +17,7 @@ import { DISCORD_GATE, DISCORD_GATE_LISTED, discordAccess, discordBegin, discord
 import { liveFileRoute } from "./files/live/livefile";
 import { relayRoute } from "./agents/relay/relay";
 import { RESTORING } from "./identity/recovery/restore";
-import { cutAnswer, isRestart, toRunner } from "./runtime/runner/runner-reset";
+import { cutAnswer, isRestart, toRunner, toWebhook } from "./runtime/runner/runner-reset";
 import { leaving, objectBody, readJson, readRequestCapped } from "./platform/bodies";
 import { aiRoute } from "./ai/routes";
 import { pickHolder } from "./roles";
@@ -780,11 +780,13 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       headers.delete("x-alto-call");
       headers.set("x-alto-hook", hook[3]);
       const kept = await storageDid(this.ctx.exports, did);
-      return toRunner(
-        () => appRunner(this.ctx.exports, kept, target),
-        () => new Request(`https://runner.invalid/_hook${url.search}`, { method: "POST", headers, body: request.body }),
-        { whole: false },
-      );
+      const send = (headers: Headers, body: BodyInit | null) =>
+        toRunner(
+          () => appRunner(this.ctx.exports, kept, target),
+          () => new Request(`https://runner.invalid/_hook${url.search}`, { method: "POST", headers, body }),
+          { whole: false },
+        );
+      return toWebhook(send, request, headers);
     }
     // Alto as the OAuth server for agents (workers/cloud/identity/oauth/routes.ts): the public endpoints need no
     // sign-in; the consent page's calls check it themselves.
