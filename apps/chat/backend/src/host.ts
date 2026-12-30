@@ -28,8 +28,8 @@ export type Commands = {
   mark(chat: string, as: { title?: string; pinned?: boolean; archived?: boolean }): void;
   /** Stars a model with where it runs, or takes its star off: one of a place, provider and model, so a starred one gets the effort it is starred with now. */
   favor(what: Favorite, on: boolean): void;
-  /** A copy of one as it is now, `as` its id, to go on another way from there. Both are about the same draft. */
-  fork(chat: string, as: string): void;
+  /** A copy of one as it is now, `as` its id, to go on another way from there. Both are about the same draft. Answers the newest turn it was copied with (Saw), null for none. */
+  fork(chat: string, as: string): { turn: string | null };
   /** One that went on since it was seen stays. */
   remove(chat: string, saw?: Saw): void;
   /** Takes along a conversation from Alto's own chat, in as many calls as its messages need: it is there once `last` came. One that is there already gets the messages it doesn't have, at its end. */
@@ -134,7 +134,7 @@ export class Store {
 
   /** The turns after `turn`, all of them where it isn't known. */
   turnsAfter(chat: string, turn: string | null): string[] {
-    return this.#sql(`SELECT turn FROM turns WHERE chat = ? AND n > coalesce((SELECT n FROM turns WHERE chat = ? AND turn = ?), 0)`, chat, chat, turn).map((r) => String(r.turn));
+    return this.#sql(`SELECT turn FROM turns WHERE chat = ? AND n > coalesce((SELECT n FROM turns WHERE chat = ? AND turn = ?), 0) ORDER BY n`, chat, chat, turn).map((r) => String(r.turn));
   }
 
   /** What was said in `chat`, and its turns, in `as` too. */
@@ -276,14 +276,18 @@ const ChatHost = resource(({ store, originals }: { store: Store; originals: Orig
       writer(this);
       there(chat);
       if (!isId(as)) throw refuse("bad-id", "A conversation has an id.");
-      // Asked again, as its answer was lost.
-      if (state.chats.some((c) => c.id === as)) return;
+      // Asked again, as its answer was lost: what the two have in common. One may have gone on since.
+      if (state.chats.some((c) => c.id === as)) {
+        const there = new Set(store.turnsAfter(chat, null));
+        return { turn: store.turnsAfter(as, null).findLast((t) => there.has(t)) ?? null };
+      }
       if (state.chats.length >= MAX_CHATS) throw refuse("full", `Chat keeps ${MAX_CHATS} conversations. Delete some to start another.`);
       const { title, made, turn } = state.chats.find((c) => c.id === chat)!;
       const head: Head = { id: as, title, at: Date.now(), rev: 1, named: true, forked: true, ...(made && { made: { ...made } }), ...(turn && { turn }) };
       store.copy(chat, as);
       store.keep(head);
       state.chats = [head, ...state.chats];
+      return { turn: turn ?? null };
     },
     remove(chat: string, saw?: Saw) {
       writer(this);
