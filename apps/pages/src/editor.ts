@@ -1803,6 +1803,15 @@ export class Editor {
     this.#editor.focus();
   }
 
+  /** Picks the block with no text of its own that is at this height of the window, if one is. */
+  pickAt(y: number) {
+    const b = this.blocks.find((one) => {
+      const box = SOLIDS.includes(one.kind) ? this.el(one.id)?.getBoundingClientRect() : undefined;
+      return !!box && box.top <= y && y <= box.bottom;
+    });
+    if (b) this.choose([b.id]);
+  }
+
   /** A press on a to-do's box ticks it, and one on a rule picks it. Any press lets go of the blocks picked whole. */
   #press(e: MouseEvent) {
     this.choose([]);

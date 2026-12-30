@@ -1318,6 +1318,8 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   /** The block under the pointer, and where its grip goes. */
   const [grip, setGrip] = useState<{ id: string; top: number; left: number }>();
   const [gripOpen, setGripOpen] = useState(false);
+  /** Where the mouse last went down: a drag of the text that ends beside it is a click there too. */
+  const pressed = useRef<EventTarget>(null);
   /** A block being dragged by its grip: where it would land. */
   const [drop, setDrop] = useState<{ id: string; after: string | null; top: number; left: number; width: number }>();
   const lastBox = useRef<DOMRect>(undefined);
@@ -1992,6 +1994,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
           else if (canEdit && !coding && (e.target === e.currentTarget || e.target === root.current!.parentElement)) band.onPointerDown(e);
         }}
         onMouseDown={(e) => {
+          pressed.current = e.target;
           if (coding) return;
           // A press beside the column is a press in the text nearest to it, and one under the last block a press at its end.
           if (e.target !== e.currentTarget && e.target !== root.current!.parentElement) return;
@@ -2000,6 +2003,11 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
           e.preventDefault();
           if (e.clientY > column.bottom) editor?.focus(true);
           else editor?.press(e.clientX, e.clientY, e.detail);
+        }}
+        onClick={(e) => {
+          // A click on a picture or a file's icon, or beside any block drawn whole, picks it: a finger has no grip to delete it by.
+          const on = e.target as HTMLElement;
+          if (!coding && on === pressed.current && (on === e.currentTarget || on === root.current!.parentElement || on.closest(".drawn-media :is(img, .media-icon)"))) editor?.pickAt(e.clientY);
         }}
       >
         <article className={project ? "sheet is-project" : "sheet"} data-view={coding ? "code" : undefined} style={{ "--preview": device && `${device}px` } as CSSProperties}>
