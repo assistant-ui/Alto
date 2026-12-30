@@ -643,6 +643,8 @@ export class Editor {
     root.addEventListener("mousedown", (e) => this.#press(e), on);
     root.addEventListener("click", (e) => this.#click(e), on);
     root.addEventListener("dblclick", () => this.#twice(), on);
+    // A composition can't be kept out, as other typing is.
+    root.addEventListener("compositionstart", () => this.picks.length && this.#letGo(), { ...on, capture: true });
     root.addEventListener("compositionend", () => setTimeout(() => this.#waiting && this.set(this.#waiting)), on);
     this.#off = mergeRegister(
       registerRichText(editor),
@@ -868,8 +870,8 @@ export class Editor {
   #dress() {
     /** The number the next numbered row gets, for each depth. */
     const counts: number[] = [];
-    if (this.picks.some((id) => !this.#keys.has(id))) this.picks = this.picks.filter((id) => this.#keys.has(id));
     const chosen = new Set(this.picks);
+    if (chosen.size) this.picks = this.blocks.filter((b) => chosen.has(b.id)).map((b) => b.id);
     const flagged = new Set(this.flagged?.runs.flat());
     for (const b of this.blocks) {
       const depth = b.indent ?? 0;
@@ -1215,13 +1217,15 @@ export class Editor {
   }
 
   /** Deletes these blocks. The caret goes to the end of the one before them. */
-  remove(ids: string[]) {
+  remove(ids: string[], cutting = false) {
     const chosen = new Set(ids);
     const i = this.blocks.findIndex((b) => chosen.has(b.id));
     if (i < 0 || !this.#editable) return;
     const rest = this.blocks.filter((b) => !chosen.has(b.id));
     const near = rest[Math.max(i - 1, 0)];
     this.choose([]);
+    // What is cut is often pasted next, and code would take it as letters.
+    if (cutting && near && !worded(near)) return this.#rebuild(rest, rest[i] && worded(rest[i]) ? caret(rest[i].id, 0) : undefined);
     this.#rebuild(rest, near && !SOLIDS.includes(near.kind) ? caret(near.id, i ? len(near) : 0) : undefined);
   }
 
@@ -1376,19 +1380,20 @@ export class Editor {
     this.#opts.onSelect();
   }
 
+  /** Lets go of the blocks picked, with the caret at the end of the last, or the start of the first with Up. With none the browser would type at the page's start. Escape skips Lexical's scroll into view. */
+  #letGo(key?: string) {
+    const up = key === "ArrowUp";
+    const b = this.#block(up ? this.picks[0]! : this.picks.at(-1)!)!;
+    this.choose([]);
+    this.#editor.update(() => void this.#select(caret(b.id, up ? 0 : len(b))), { discrete: true, tag: key === "Escape" ? SKIP_SCROLL_INTO_VIEW_TAG : undefined });
+    if (key !== "Escape") this.#editor.focus();
+  }
+
   /** A key while blocks are picked. True: it was about them. */
   #pickedKey(e: KeyboardEvent): boolean {
     const ids = this.picks;
-    if (e.key === "Escape") return this.choose([]), true;
     if (e.key === "Backspace" || e.key === "Delete") return this.remove(ids), true;
-    if (e.key === "Enter" || e.key === "ArrowUp" || e.key === "ArrowDown") {
-      const up = e.key === "ArrowUp";
-      const b = this.#block(up ? ids[0]! : ids.at(-1)!)!;
-      this.choose([]);
-      this.#editor.update(() => void this.#select(caret(b.id, up ? 0 : len(b))), { discrete: true });
-      this.#editor.focus();
-      return true;
-    }
+    if (e.key === "Escape" || e.key === "Enter" || e.key === "ArrowUp" || e.key === "ArrowDown") return this.#letGo(e.key), true;
     if ((e.metaKey || e.ctrlKey) && shortcutKey(e) === "a") return this.choose(this.blocks.map((b) => b.id)), true;
     // Nothing is typed over them; the keys that copy and cut go on to their own events.
     return !(e.metaKey || e.ctrlKey) && e.key.length === 1;
@@ -1756,9 +1761,7 @@ export class Editor {
     e.clipboardData.setData("text/plain", toText(rows));
     e.clipboardData.setData("text/html", toHtml(rows));
     e.clipboardData.setData(COPIED, JSON.stringify(rows));
-    if (!cutting) return;
-    this.choose([]);
-    this.#rebuild(this.blocks.filter((b) => !chosen.has(b.id)));
+    if (cutting) this.remove(this.picks, true);
   }
 
   /** A place in the page from one in its elements, as the browser gives a press. */
