@@ -23,6 +23,7 @@ import { useOnce } from "alto-ui/once";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
+import { firstWithDial } from "../../../packages/sdk/src/statewire/statewire-socket.ts";
 import { openAppFile } from "../../shared/open-file";
 import type { Commands, State } from "../backend/src/host";
 import { sameNote, type Saw } from "../shared/saw";
@@ -32,6 +33,10 @@ import { Bar } from "./bar";
 import { useMoves } from "./moves";
 import { offerNotes, type Desk } from "./offer";
 import { filesOf, NoteCard, PictureButton, small, type Note, type Pick } from "./note";
+
+// The file's notes come as its socket opens: one trip to the file less on every opening. What goes with the dial is
+// Statewire's versions and this page's context, which is a tab's random id alone (alto-ui/here).
+firstWithDial.on = true;
 
 /** What the chat's Suggestions button offers to ask, by what is on the wall. */
 const SUGGESTED = {
