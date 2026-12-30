@@ -72,11 +72,12 @@ const addressIn = (url: URL) => {
   return parts.length >= 2 && !["api", "a", "apps"].includes(parts[0]!) && !url.search && !url.hash ? `${url.origin}/${parts.join("/")}` : undefined;
 };
 
-/** `--since 14d` (days or hours ago) or a date: the time in ms. */
+/** `--since 14d` (days or hours ago) or a date (its start on this machine's clock): the time in ms. */
 function sinceOf(text: string): number {
   const m = /^(\d+)([dh])$/.exec(text);
   if (m) return Date.now() - Number(m[1]) * (m[2] === "d" ? 86_400_000 : 3_600_000);
-  const t = Date.parse(text);
+  // JavaScript reads a date alone as UTC midnight; with a time and no zone, as local.
+  const t = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(text) ? `${text}T00:00` : text);
   if (!Number.isFinite(t)) die(`--since is like 14d, 12h or 2026-11-20, not ${JSON.stringify(text)}.`, 2);
   return t;
 }
