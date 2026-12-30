@@ -69,7 +69,7 @@ import {
 } from "lexical";
 import { withoutBom } from "../../shared/bom";
 import { apply, block, BLOCKS, CODES, diff, emptyPage, filesFrom, lineBreaks, LISTS, lookOf, MAX, readEdit, same, sameLook, SOLIDS, type Block, type Edit, type Kind, type Look, type Page, type PageLook } from "../shared/doc";
-import { fromText, isMarkdownPaste, MEDIA_LINE, toHtml, toText, type Loose } from "./clip";
+import { fromText, isMarkdownPaste, MEDIA_LINE, toHtml, toPlain, toText, type Loose } from "./clip";
 import { BIT, colorOf, dateOf, fromMarkdown, inAlto, isTag, length, linkAt, linkOf, pageOf, plain, slice, tidy, toMarkdown, type Color, type Mark, type Run } from "./inline";
 
 /** A place in the page: how far into a block's text. */
@@ -106,6 +106,8 @@ const FORMATS: [Mark, TextFormatType][] = [
 const DRAWN = ["table", "sandbox", "app", "grid", "example", "media"] as const;
 type Drawn = (typeof DRAWN)[number];
 const isDrawn = (kind: unknown): kind is Drawn => DRAWN.some((k) => k === kind);
+/** Whether a copy, a cut or a drag is being written to the clipboard. */
+let copying = false;
 /**
  * A table's or a sandbox's row in Lexical's tree: one node with no caret in it, as a rule is, that holds the block's
  * text (a table's rows, doc.ts's tableText; a sandbox's files, its sandboxText). Its element is only the room the
@@ -149,8 +151,16 @@ class TableNode extends DecoratorNode<null> {
   isInline() {
     return false;
   }
+  /** Its text in a copy for other apps, as exportDOM. Lexical reads this at each edit too: it says a line then, and reads no table. */
   getTextContent() {
-    return "\n";
+    if (!copying) return "\n";
+    // Lexical starts a line for a row of words after it, but not for this one.
+    return (this.getPreviousSibling() ? "\n" : "") + toPlain([{ kind: this.getKind(), text: this.getText() }]);
+  }
+  exportDOM() {
+    const element = document.createElement("div");
+    element.innerHTML = toHtml([{ kind: this.getKind(), text: this.getText() }]);
+    return { element };
   }
   decorate() {
     return null;
@@ -645,6 +655,8 @@ export class Editor {
     root.addEventListener("copy", (e) => this.#copy(e, false), { ...on, capture: true });
     root.addEventListener("cut", (e) => this.#copy(e, true), { ...on, capture: true });
     root.addEventListener("paste", (e) => this.#under(e), { ...on, capture: true });
+    const copies = ["copy", "cut", "dragstart"];
+    for (const type of copies) root.addEventListener(type, () => (copying = true), { ...on, capture: true });
     root.addEventListener("mousedown", (e) => this.#press(e), on);
     root.addEventListener("click", (e) => this.#click(e), on);
     root.addEventListener("dblclick", () => this.#twice(), on);
@@ -669,6 +681,8 @@ export class Editor {
     );
     editor.update(() => this.#build([START]), { tag: REMOTE, discrete: true });
     editor.setRootElement(root);
+    // After Lexical's own, which it has just put on the root.
+    for (const type of copies) root.addEventListener(type, () => (copying = false), on);
     // The first row has its element only now: it is dressed here, or an empty page's line would never say what it is for.
     this.#dress();
     this.editable(true);
@@ -1713,6 +1727,8 @@ export class Editor {
       s.insertRawText(data.getData("text/plain"));
       return true;
     }
+    // A copy made here says which blocks it has. Its text is for other apps: a table of one address isn't a link.
+    if (data.getData("application/x-lexical-editor").includes(`"type":"${TableNode.getType()}"`)) return false;
     const raw = lineBreaks(data.getData("text/plain"));
     const text = withoutBom(raw);
     const href = /^https?:\/\/\S+$/.test(text.trim()) ? linkOf(text.trim()) : undefined;
