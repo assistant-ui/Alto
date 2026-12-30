@@ -114,6 +114,11 @@ export function AltoMenu({ anchor, side, sideOffset, align = "end", onClose, hel
   const navigate = useNavigate();
   // The address of the person's page, asked for as the menu opens, so that a press goes there at once.
   const page = useRef<Promise<string | null>>(null);
+  const openPage = () => {
+    const at = window.location.href;
+    // Gone elsewhere before the address came: they stay there.
+    void (page.current ?? myHandle()).catch(myHandle).then((handle) => handle && window.location.href === at && navigate(`/${handle}`)).catch(failed);
+  };
   const inCloud = cloud.status === "signed-in";
   useEffect(() => void loadVideo().catch(() => {}), []);
   const news = useNews();
@@ -132,7 +137,7 @@ export function AltoMenu({ anchor, side, sideOffset, align = "end", onClose, hel
           }
           description={first.email ? <Name>{first.email}</Name> : first.hostLabel}
           // An account on another host has no page here.
-          onClick={first.host === CLOUD ? () => void (page.current ?? myHandle()).catch(myHandle).then((handle) => handle && navigate(`/${handle}`)).catch(failed) : () => openSettings("accounts")}
+          onClick={first.host === CLOUD ? openPage : () => openSettings("accounts")}
         >
           <Name>{first.label}</Name>
         </MenuItem>

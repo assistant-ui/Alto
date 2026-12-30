@@ -251,15 +251,18 @@ function AgentsHead({ children }: { children?: ReactNode }) {
   );
 }
 
-/** Goes where an answer leads, unless the person left the page meanwhile: what they write elsewhere stays. */
+/**
+ * Goes where an answer leads, unless the person left the page meanwhile: what they write elsewhere stays.
+ * A page they left is still mounted until the next one has loaded, so the address has to be its own too.
+ */
 function useGoFromHere() {
   const navigate = useNavigate();
-  const here = useRef(false);
+  const here = useRef<string>(undefined);
   useEffect(() => {
-    here.current = true;
-    return () => void (here.current = false);
+    here.current = window.location.pathname;
+    return () => void (here.current = undefined);
   }, []);
-  return (to: string) => void (here.current && navigate(to));
+  return (to: string) => void (here.current === window.location.pathname && navigate(to));
 }
 
 /** Where the page is: in Settings, which opens over it. */

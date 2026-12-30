@@ -10,6 +10,7 @@ import { Panels } from "../components/panels";
 import { getApp, listApps, onAppsChanged } from "../apps/records/store";
 import type { AppSummary, InstalledApp } from "../apps/records/model";
 import { loadCatalog, loadUnpublished, useStoreAccess, useUnpublishedAccess, type CatalogApp } from "../apps/catalog/catalog";
+import { say } from "../shell/panels/say";
 import { setTabInfo } from "../shell/tabs/tabs";
 import { createDevApp, forkToDraft, zipToDraft } from "../developer/dev-apps";
 import { newFile } from "../files/create";
@@ -158,6 +159,16 @@ export function Dev() {
       setStatus(`Could not fork ${app.name}: ${e instanceof Error ? e.message : String(e)}`);
     }
   };
+  const zipDraft = async (file: File) => {
+    const at = window.location.href;
+    try {
+      const draft = await zipToDraft(file);
+      if (window.location.href === at) navigate(`/dev/${draft.id}`);
+      else say(`Added ${draft.name} to App drafts`);
+    } catch (e) {
+      setStatus(`Could not add ${file.name}: ${(e as Error).message}`);
+    }
+  };
   const infoApp = info && homeApps.find((a) => a.id === info);
 
   const toggleMenu = (anchor: HTMLElement, what: { kind: "add" } | { kind: "home"; id: string }) =>
@@ -279,7 +290,7 @@ export function Dev() {
             <AppFileDialog
               kind="zip"
               onClose={() => setZipping(false)}
-              onFile={(file) => void zipToDraft(file).then((draft) => navigate(`/dev/${draft.id}`), (e: Error) => setStatus(`Could not add ${file.name}: ${e.message}`))}
+              onFile={(file) => void zipDraft(file)}
             />
           </LazyPart>
         )}
