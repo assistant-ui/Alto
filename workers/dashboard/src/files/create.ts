@@ -1,4 +1,5 @@
 import { CLOUD } from "../../../../packages/protocol/src/live-workers";
+import { loadAccount } from "../account/session";
 import { personHere } from "../account/person-here";
 import type { InstalledApp } from "../apps/records/model";
 import { backendApp } from "../runtime/backend/app";
@@ -56,14 +57,16 @@ const onceOf = async (app: InstalledApp): Promise<string | undefined> => (begins
 export async function newFile(app: InstalledApp, host?: string): Promise<string> {
   const cls = app.remote ? undefined : firstClass(app);
   if (!cls) return (await newLiveFile(app)).id;
+  await loadAccount();
+  const who = personHere();
   const once = host === undefined || host === CLOUD ? await onceOf(app) : undefined;
   try {
-    return await liveFileForLiveWorker(app, (await newLiveWorker(backendApp(app), cls, { host, ...(once && { once }) })).id, "new");
+    return await liveFileForLiveWorker(app, (await newLiveWorker(backendApp(app), cls, { host, ...(once && { once }) })).id, "new", undefined, who);
   } catch (e) {
     if (e instanceof CloudError && e.code === "signed-out" && keepsFilesOnHosts(app)) return startId(app.id);
     // No host to make it on (signed out of the cloud, or no cloud here): a file on this device, and the app says why.
     if (e instanceof CloudError && (e.code === "signed-out" || e.code === "no-cloud")) return (await newLiveFile(app, beginsInPage(app))).id;
-    return begunInstead(app, e, { once });
+    return begunInstead(app, e, { once, who });
   }
 }
 
@@ -87,14 +90,16 @@ export async function newOf(app: InstalledApp): Promise<string | null> {
     const blank = await takeBlank(app);
     if (blank) return found(blank);
     let made: { id: string };
+    await loadAccount();
+    const who = personHere();
     const once = await onceOf(app);
     try {
       made = await newLiveWorker(backendApp(app), classesOf(app)[0], { host: CLOUD, draft: true, title: "Untitled", ...(once && { once }) });
     } catch (e) {
-      return found(await begunInstead(app, e, { title: "Untitled", once }));
+      return found(await begunInstead(app, e, { title: "Untitled", once, who }));
     }
     dropCloudTreeCache();
-    const id = await liveFileForLiveWorker(app, made.id, "new", "Untitled");
+    const id = await liveFileForLiveWorker(app, made.id, "new", "Untitled", who);
     noteDraft(id);
     return found(id);
   }
