@@ -1,4 +1,4 @@
-import type { Agent, Attachment, AuthorKind, Category, Channel, Community, Mention, Message, Pin, Reaction, State, Thread } from "../../shared/community";
+import { NEW_NAME, type Agent, type Attachment, type AuthorKind, type Category, type Channel, type Community, type Mention, type Message, type Pin, type Reaction, type State, type Thread } from "../../shared/community";
 
 export type Sql = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
 
@@ -10,7 +10,6 @@ export const SEED = {
 };
 /** The same as they are kept, in their order. */
 const FIRST = Object.values(SEED).map((c, pos) => ({ ...c, category: null, pos, slow: 0 }));
-const NEW_NAME = "New community";
 /** What a community from before 0.0.7 says of #help: a channel of messages there, and it stays one. */
 const HELP_WAS = { topic: "Ask a question, and answer one.", welcome: "- **#help** is for questions: ask, and reply to answer one." };
 const HELP_IS = "- **#help** is for questions: make a post to ask, and answer someone else's.";

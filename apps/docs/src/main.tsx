@@ -16,7 +16,9 @@ import { cloudTransport } from "@alto-os/sdk/statewire";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
+import { cut } from "../../../packages/protocol/src/cut";
 import { openAppFile } from "../../shared/open-file";
+import { typedName } from "../../shared/typed-name";
 import { apply, BLOCKS, diff, MAX, readEdit, type Block, type Edit } from "../shared/doc";
 import type { Commands, State } from "../backend/src/host";
 import { DocEditor } from "./base/doc-editor";
@@ -87,6 +89,15 @@ function Doc({ worker }: { worker: LiveWorker }) {
     // Not where an edit made here in the same draw has already put it in another block.
     if (to && to.id !== caret.id && (caretNow() ?? caret).id === caret.id) putCaret(to);
   });
+  // A document with nothing in it yet starts with the name its file was given, in New say.
+  const shown = useRef(state);
+  shown.current = state;
+  useEffect(() => {
+    const blank = () => !!shown.current && !shown.current.title && !shown.current.order.length;
+    if (!blank() || !canEdit) return;
+    void typedName(worker.id).then((name) => name && blank() && send({ title: cut(oneLine(name), MAX.title) })).catch(() => {});
+    // Only as the page opens: a title taken out later stays out.
+  }, [!state]);
   if (!state) return null;
 
   const headings = blocks.flatMap((b): DocOutlineHeading[] => (b.type in LEVELS && b.text?.trim() ? [{ id: b.id, text: b.text, level: LEVELS[b.type as keyof typeof LEVELS] }] : []));

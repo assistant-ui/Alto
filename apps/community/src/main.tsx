@@ -20,8 +20,10 @@ import { useOnce } from "alto-ui/once";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type StatewireClient } from "statewire";
+import { cut } from "../../../packages/protocol/src/cut";
+import { typedName } from "../../shared/typed-name";
 import type { Commands } from "../backend/src/host";
-import { LIMITS, type Message, type State, type Thread } from "../shared/community";
+import { LIMITS, NEW_NAME, type Message, type State, type Thread } from "../shared/community";
 import { useAgents } from "./agents";
 import { Bar, ChannelStart, ThreadHead, ThreadPanel, ThreadStart } from "./bar";
 import { downloadCopy, importCopy } from "./copy";
@@ -32,7 +34,7 @@ import { ForumView } from "./forum";
 import type { Documents } from "./history";
 import { MemberList, rankOf } from "./members";
 import { optimistic, setOptimisticSelf } from "./optimistic";
-import { clock, drawn, saw, version } from "./saw";
+import { clock, drawn, now, saw, version } from "./saw";
 import { ChannelList, CommunityMenu } from "./sidebar";
 import { StreamView } from "./stream";
 import { keepDrafts, openDrafts, unsent, type Answered } from "./unsent";
@@ -82,6 +84,9 @@ const lastShown = () => {
   }
 };
 
+/** How long after a community was made it still takes its file's name: its first open. */
+const STARTS_MS = 60_000;
+
 function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, connection, live }: { worker: LiveWorker; state: State; send: Send; outbox: StatewireClient.Outbox; documents?: Documents; me?: string; canEdit: boolean; connection: Connection; live: boolean }) {
   drawn(state);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -129,6 +134,12 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
   const mentions = (me ? state.mentions[me] : Object.values(state.mentions)[0]) ?? [];
   // The community's name is the file's, set at each open. Only the name: Alto keeps it as what the file is called.
   useEffect(() => void alto.setTitle(state.community.name).catch(() => {}), [state.community.name]);
+  // One made just now (its first open made it) starts with the name its file was given in New. After that the two go their own ways.
+  useEffect(() => {
+    if (!me || rank !== "owner" || state.community.name !== NEW_NAME || now() - state.community.at > STARTS_MS) return;
+    const seen = saw();
+    void typedName(worker.id).then((name) => name && send.communityEdit({ name: cut(name, LIMITS.communityName) }, seen)).catch(() => {});
+  }, [me]);
   // The unread mentions, on Alto's tab; none once this view goes (removed from the community).
   useEffect(() => {
     alto.setBadge(mentions.length);
