@@ -322,7 +322,14 @@ const PagesHost = resource((file: PagesFile) => {
       resolve_comment: tool({
         ...RESOLVE,
         annotations: { idempotentHint: true },
-        execute: (thread, { caller }) => commands.as(caller).resolve(thread as { id: string; resolved: boolean }),
+        execute: async (thread, { caller }) => {
+          const { id } = thread as { id: string };
+          const first = state.comments.find((c) => c.id === id);
+          const done = await commands.as(caller).resolve(thread as { id: string; resolved: boolean });
+          if (!first) throw new StatewireReject(`There is no comment ${id} on the page. Nothing was done.`, { code: "missing" });
+          if (first.parent) throw new StatewireReject(`Comment ${id} is an answer. Nothing was done. Its thread's first comment is ${first.parent}.`, { code: "invalid" });
+          return done;
+        },
       }),
     },
     events: { changed },
