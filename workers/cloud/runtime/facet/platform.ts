@@ -575,7 +575,7 @@ function wrap(Base, name) {
       // What the object before this one had counted, whoever ended it, and since when an event of a socket ran in it.
       const was = facetBefore;
       facetBefore = undefined;
-      const ended = was && was.nth !== undefined ? { nth: was.nth, rows: was.billed ?? 0, busy: was.busy ?? 0, since: was.meter?.since() } : last ? { busy: last.busy, since: last.since } : undefined;
+      const ended = was && was.nth !== undefined ? { nth: was.nth, rows: was.billed ?? 0, writes: was.writes ?? 0, heard: was.heard ?? 0, busy: was.busy ?? 0, since: was.meter?.since() } : last ? { busy: last.busy, since: last.since } : undefined;
       return this.#state.most === undefined ? true : { counts: this.#counts(), overran: last?.rows, ...(ended ? { ended } : {}) };
     }
     // Why the file may not grow past SMALL_BYTES now (its owner's storage is full), or undefined once it may again.

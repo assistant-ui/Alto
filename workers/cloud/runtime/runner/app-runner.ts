@@ -268,8 +268,8 @@ const GUEST_PAY_ROWS = 3;
 /** How long a draft's facet has for saying what it counted, or whether it is open, before it is ended. */
 const GUEST_ANSWER_MS = 5_000;
 const today = () => Math.floor(Date.now() / 86_400_000);
-/** What a draft's facet answers as it is attached: what it counted (nth, rows changed, messages, rows billed, ms its sockets' events ran, since when one runs that isn't in them), and what the one before left as it ended itself. */
-type GuestAttached = { counts: [number, number, number, number, number?, number?]; overran?: number; ended?: { busy?: unknown; since?: unknown; nth?: unknown; rows?: unknown } };
+/** What a draft's facet answers as it is attached: what it counted (nth, rows changed, messages, rows billed, ms its sockets' events ran, since when one runs that isn't in them), and what the one before left, whoever ended it (`overran`: the rows it was billed as it ended itself). */
+type GuestAttached = { counts: [number, number, number, number, number?, number?]; overran?: number; ended?: { busy?: unknown; since?: unknown; nth?: unknown; rows?: unknown; writes?: unknown; heard?: unknown } };
 /** A guest's use of their draft is written down this often at most. */
 const GUEST_SEEN_MS = 10 * 60_000;
 
@@ -1327,15 +1327,28 @@ export class AppRunner extends DurableObject<Env> {
    * The facet answered as it was attached. Another one than before, which this runner didn't end: that one may have been idle,
    * which is nothing, or it ended itself in the middle of a command that needed more than the draft held. The
    * new one says so (`overran`), unless its isolate went too: then a call that failed with it does, or that it had only just
-   * started. Else, were a page still connected to it, or did a call fail as it went, it wasn't idle, and what it wrote last
-   * isn't known (#guestUnsaid).
+   * started. Else, were a page still connected to it, or did a call fail as it went, it wasn't idle. Where its isolate is
+   * still there and says that no socket event ran in it, it was taken from outside, and what it had counted is known
+   * (guestTaken). Where not, what it wrote last isn't known (#guestUnsaid).
    */
   async #guestAttached({ counts, overran, ended }: GuestAttached): Promise<void> {
     const [nth, writes, heard, billed, busy, since] = counts;
     // Just made, it has no account yet, and its first rows are the making's (GUEST_COST.make).
-    const a = (this.#guestAccountNow ??= this.#guestAccount() ?? { day: 0, state: "open", spent: 0, left: 0, asked: 0, items: writes });
+    let a = (this.#guestAccountNow ??= this.#guestAccount() ?? { day: 0, state: "open", spent: 0, left: 0, asked: 0, items: writes });
     const was = a.facet;
     if (was?.nth !== nth) {
+      // What the one before left in the app's isolate, and how it ended: looked at while it is still the one counted.
+      const num = (v: unknown) => (typeof v === "number" ? v : undefined);
+      const left: GuestEnded | undefined = typeof ended?.busy === "number" ? { busy: ended.busy, since: num(ended.since), nth: num(ended.nth), rows: num(ended.rows), writes: num(ended.writes), heard: num(ended.heard) } : undefined;
+      const exit = guestExit(a, was, overran, this.env.VERSION?.id);
+      // It ended in the middle of something: what it computed last, it never said. A deploy's is nobody's.
+      const unsaid = exit && exit.kind !== "restarted" ? guestUnsaidCpu(was, left) : 0;
+      // Ended with no socket event running, and its isolate says what it had counted: it was taken from under its page,
+      // which is not the visitor's doing. Its last word is counted as any other, and it is no loss.
+      const taken = exit?.kind === "unreported" && guestTaken(was, left);
+      if (taken) this.#guestWrote(was!.nth, left!.writes, left!.heard, left!.rows, left!.busy);
+      // As it is now: that may have closed it.
+      a = this.#guestAccount() ?? a;
       a.facet = guestFacet(nth, this.env.VERSION?.id);
       if (!a.day) Object.assign(a.facet, { writes, heard, billed, busy });
       // Time nobody paid for counts from now. One started without a page's call has as long as a call's.
@@ -1348,22 +1361,13 @@ export class AppRunner extends DurableObject<Env> {
         woken.catch(() => {});
       }
       this.#guestWrote(nth, writes, heard, billed, busy, since);
-      const exit = guestExit(a, was, overran, this.env.VERSION?.id);
-      // It ended in the middle of something: what it computed last, it never said. A deploy's is nobody's.
-      const num = (v: unknown) => (typeof v === "number" ? v : undefined);
-      const left: GuestEnded | undefined = typeof ended?.busy === "number" ? { busy: ended.busy, since: num(ended.since), nth: num(ended.nth), rows: num(ended.rows) } : undefined;
-      const unsaid = exit && exit.kind !== "restarted" ? guestUnsaidCpu(was, left) : 0;
-      // Ended with nothing running, and its isolate says what it had counted: it was taken from under its page, which is
-      // not the visitor's doing. Only what it hadn't said yet is charged, and it is no loss.
-      const taken = exit?.kind === "unreported" ? guestTaken(was, left) : undefined;
       if (exit?.kind === "large") await this.#guestLarge(exit.rows, unsaid);
       else if (exit?.kind === "restarted") log("guest-restarted", { app: this.#meta()?.app, deploy: exit.deploy });
-      else if (taken !== undefined) {
-        if (taken) this.#guestSpend(taken);
+      else if (taken) {
         // No loss, so it isn't in what raises that alert: it has its own, once a day for each draft.
         const now = this.#guestAccount()!;
         now.taken = (now.taken ?? 0) + 1;
-        log("guest-taken", { app: this.#meta()?.app, taken: now.taken, dollars: taken / 1e6 });
+        log("guest-taken", { app: this.#meta()?.app, taken: now.taken });
         if (now.taken === GUEST_COST.losses + 1) log("guest-taken-error", { message: `A draft of somebody without an account had its inner object taken from under its page more than ${GUEST_COST.losses} times a day: something of ours or of Cloudflare's ends it` });
       } else if (exit?.kind === "unreported") await this.#guestUnsaid(unsaid);
       await woken;

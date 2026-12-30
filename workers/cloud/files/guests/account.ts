@@ -97,18 +97,19 @@ export interface GuestEnded {
   since?: number;
   nth?: number;
   rows?: number;
+  writes?: number;
+  heard?: number;
 }
 /**
- * A facet that ended with a page connected, no event running and its isolate kept: it was taken from outside, and what
- * it had counted is known to the row. What of that it hadn't said yet; undefined when that can't be told.
+ * Whether a facet that ended with a page connected was taken from outside: no event of a socket ran in it, and its isolate
+ * was kept, so what it had counted is known to the row (`ended`, the same facet's). A call that ran in it then is timed by
+ * the runner, which made it.
  */
-export function guestTaken(was: GuestFacet | undefined, ended: GuestEnded | undefined): number | undefined {
-  if (!was || !ended || ended.nth !== was.nth || ended.rows === undefined || ended.since !== undefined) return undefined;
-  return Math.max(0, ended.rows - was.billed) * GUEST_COST.row + Math.max(0, ended.busy - (was.busy ?? 0)) * GUEST_COST.cpu;
-}
+export const guestTaken = (was: GuestFacet | undefined, ended: GuestEnded | undefined): boolean =>
+  !!was && !!ended && ended.nth === was.nth && ended.rows !== undefined && ended.since === undefined;
 /**
- * What a facet that ended in the middle of something may have computed and not said. `ended`: what it left for the next one
- * as it ended itself, the ms it had counted and since when an event ran. Without that: one thread, for all the time since it
+ * What a facet that ended in the middle of something may have computed and not said. `ended`: what it left for the next one,
+ * whoever ended it, the ms it had counted and since when an event ran. Without that: one thread, for all the time since it
  * last said anything, and no longer than was paid for.
  */
 export function guestUnsaidCpu(was: GuestFacet | undefined, ended?: GuestEnded): number {
