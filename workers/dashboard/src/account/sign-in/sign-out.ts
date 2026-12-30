@@ -78,11 +78,12 @@ export function signOut() {
 }
 const SIGN_OUT_PUSH_MS = 1_500;
 let covered: ReturnType<typeof cover> | undefined;
+const ALONE = ":is(dialog, [popover]):not(.sign-out-cover) { display: none !important } @media print { body > :not(.sign-out-cover) { display: none !important } }";
 /**
  * Says `text` over all of Alto, from the moment it signs out until the page goes, or while somebody else is signed in (keep-open.ts), until
  * `off`: what was theirs is out of sight, and nothing under it can be typed in or pressed. A dialog of the browser's own, not
  * React's, so that no part of Alto that fails takes it along. Styled here, inline: an app by itself starts without Alto's
- * stylesheet, and a cover has to cover. Alto's notices don't show over it (tailwind.css).
+ * stylesheet, and a cover has to cover. No dialog or notice shows over it, and nothing under it is in a print or a PDF.
  */
 export function cover(text: string): { words: HTMLElement; off: () => void } {
   const it = document.createElement("dialog");
@@ -90,6 +91,7 @@ export function cover(text: string): { words: HTMLElement; off: () => void } {
   it.style.cssText = "margin:0;padding:0;border:0;width:100%;height:100%;max-width:none;max-height:none;outline:none;background:var(--bg,var(--mini-ground,Canvas));color:var(--muted,var(--kit-ink-2,CanvasText));font:13px/18px var(--font-sans,system-ui,-apple-system,sans-serif)";
   it.setAttribute("aria-label", text);
   it.setAttribute("closedby", "none");
+  it.appendChild(document.createElement("style")).textContent = ALONE;
   const middle = it.appendChild(document.createElement("div"));
   middle.style.cssText = "box-sizing:border-box;height:100%;padding:0 16px;display:flex;flex-direction:column;gap:16px;align-items:center;justify-content:center;text-align:center";
   const words = middle.appendChild(document.createElement("p"));
@@ -97,13 +99,16 @@ export function cover(text: string): { words: HTMLElement; off: () => void } {
   words.setAttribute("role", "status");
   words.textContent = text;
   // Escape: a browser without closedby closes it.
-  it.addEventListener("close", () => it.isConnected && it.showModal());
+  it.addEventListener("close", () => it.isConnected && !it.open && it.showModal());
+  // One opened later, hidden as it is, would take every press from this one: back on top.
+  const later = new MutationObserver((all) => all.some(({ target }) => target !== it && target instanceof HTMLDialogElement && target.open) && (it.close(), it.showModal()));
+  later.observe(document, { attributes: true, attributeFilter: ["open"], subtree: true });
   document.body.append(it);
   it.showModal();
   // Nobody can answer what is asked under it, now or while this page goes.
   refuseAll();
   const ask = onAnyPrompt(refuseAll);
-  return { words, off: () => (ask(), it.remove()) };
+  return { words, off: () => (ask(), later.disconnect(), it.remove()) };
 }
 const END_MS = 5_000;
 /** Ends Alto's own sign-in: where the page goes to end accounts' as well, or undefined with no answer in END_MS. */

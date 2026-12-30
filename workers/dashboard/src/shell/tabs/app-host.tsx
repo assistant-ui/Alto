@@ -21,11 +21,14 @@ import { closeSide, sideNow } from "../windows/windows";
 import { useOpenings } from "./opening";
 import { allLiveFiles, filesOfOthers, listLiveFiles, onLiveFilesChanged } from "../../files/livefile/records";
 import { isBuiltinId } from "./tab-ids";
-import { leftByPress, personNow, useAccount } from "../../account/session";
+import { leftByPress, othersHere, personNow, useAccount } from "../../account/session";
 import { unsavedTabs } from "./close-ask";
 import { tabInfoOf } from "./tab-info";
 import { SideWindow } from "../windows/side-window";
 import { TabPane } from "./tab-pane";
+
+/** The tabs whose file was cleared from this device while the page was closed to somebody else: what is written there is nowhere else, so they stay for their person, to copy. */
+const goneMeanwhile = new Set<string>();
 
 /**
  * Open tabs' panes. Only active, side-window, start-page, and recently used
@@ -71,6 +74,8 @@ export function AppHost({ side, children }: { side?: string; /** Drawn over the 
         const others = held?.size ? new Set([...gone].filter((id) => !held.has(id))) : gone;
         const byFile = new Map(liveFiles.map((g) => [g.id, g]));
         const here = new Set(all.map((g) => g.id));
+        // Somebody else is here, and this page waits for its own person (sign-in/keep-open.ts): it stays as they left it.
+        if (othersHere()) return tabs.forEach((t) => !isBuiltinId(t) && !here.has(t) && goneMeanwhile.add(t));
         const side = sideNow();
         if (side && others.has(side)) closeSide();
         const byApp = new Map(apps.map((a) => [a.id, a]));
@@ -78,6 +83,7 @@ export function AppHost({ side, children }: { side?: string; /** Drawn over the 
           if (isBuiltinId(t)) continue;
           const g = byFile.get(t);
           if (!g) {
+            if (goneMeanwhile.has(t)) continue;
             if (!here.has(t)) closeTab(t);
             else if (others.has(t)) putTabAway(t);
             else continue;
