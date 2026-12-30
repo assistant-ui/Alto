@@ -9,6 +9,8 @@
 3. As the owner, choose **Share** or open the community name above the channels and choose **Invite people**. [Invite volunteers as Editors](../02-apps-and-files/03-sharing.md#invite-someone) so they can reply. Ask them to **Accept** on Home.
 4. Open **#general** and send a question, such as *Is anyone bringing a map?* Ask someone who joined to reply there.
 
+Today’s messages show just the time in your time zone. **Yesterday** means the previous calendar day, even when the clocks change. Older messages show the date and time, including the year for messages from earlier years.
+
 ## Who can post?
 
 | Role in Community | What they can do |

@@ -1,10 +1,12 @@
-/** A local calendar day, with the year when it falls outside this one. */
-function dayOf(day: number, today: Date): string {
-  if (day === today.getTime()) return "Today";
+/** The local day of a timestamp, with the year when it falls outside this one. */
+export function dayOf(at: number, now = Date.now()): string {
+  const date = new Date(at);
+  const today = new Date(now);
+  const day = date.setHours(0, 0, 0, 0);
+  if (day === today.setHours(0, 0, 0, 0)) return "Today";
   const year = today.getFullYear();
   const yesterday = new Date(year, today.getMonth(), today.getDate() - 1);
   if (day === yesterday.getTime()) return "Yesterday";
-  const date = new Date(day);
   return date.toLocaleDateString(undefined, {
     month: "short",
     day: "numeric",
@@ -16,8 +18,7 @@ export type DayGroup<T> = { day: number; label: string; items: T[] };
 
 /** Group by local midnight, newest first. Only the heading depends on the locale. */
 export function byDay<T>(items: readonly T[], at: (item: T) => number): DayGroup<T>[] {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const now = Date.now();
   const days = new Map<number, T[]>();
   for (const item of [...items].sort((a, b) => at(b) - at(a))) {
     const day = new Date(at(item)).setHours(0, 0, 0, 0);
@@ -25,5 +26,5 @@ export function byDay<T>(items: readonly T[], at: (item: T) => number): DayGroup
     if (group) group.push(item);
     else days.set(day, [item]);
   }
-  return Array.from(days, ([day, items]) => ({ day, label: dayOf(day, today), items }));
+  return Array.from(days, ([day, items]) => ({ day, label: dayOf(day, now), items }));
 }
