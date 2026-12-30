@@ -3,6 +3,7 @@ import { tooLong } from "alto-ui/too-long";
 import { Button, cn, Input } from "alto-ui";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type { Facts, Item, Mark, State, Step } from "../backend/src/model";
+import { LINK_CHARS, NOTE_CHARS, noteLength } from "../shared/limits";
 
 /** How a mark reads: "Fixed: <note>". */
 const MARKED: Record<State, string> = { new: "Reopened", "in-progress": "In progress", snoozed: "Snoozed", park: "Parked", kill: "Killed", fixed: "Fixed", invalid: "Invalid", "needs-owner": "Needs you" };
@@ -123,8 +124,7 @@ function History({ steps }: { steps: Step[] }) {
 /** The reason field under an item's buttons: the triage goes once it says why (for fixed: where). */
 function ReasonForm({ to, note, sending, onNote, onSend, onCancel }: { to: State; note: string; sending: boolean; onNote: (note: string) => void; onSend: () => void; onCancel: () => void }) {
   const { question, button } = ASK[to]!;
-  // Counted as the host counts it (parseMark): a link as it is, a reason in its JSON.
-  const long = to === "fixed" ? tooLong(note.trim().length, 200, "save it") : tooLong(JSON.stringify(note.trim()).length - 2, 500, "save it");
+  const long = to === "fixed" ? tooLong(note.trim().length, LINK_CHARS, "save it") : tooLong(noteLength(note.trim()), NOTE_CHARS, "save it");
   return (
     <form
       aria-label={question}
