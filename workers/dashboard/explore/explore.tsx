@@ -276,7 +276,7 @@ export function Explore({ shell, catalog }: { shell?: ShellPage; catalog?: InShe
         )}
         {page === "explore" ? (
           directory ? (
-            <directory.Apps apps={apps} t={t} open={open} onDetails={showDetails} beside={catalog && { open: catalog.detailed }} added={added} adding={adding} menu={catalog?.menu} catalog={catalog?.store?.catalog} link={linkTo} />
+            <directory.Apps apps={apps} t={t} lang={lang} open={open} onDetails={showDetails} beside={catalog && { open: catalog.detailed }} added={added} adding={adding} menu={catalog?.menu} catalog={catalog?.store?.catalog} link={linkTo} />
           ) : directory === undefined && <div className="ex-explore" role="status">{STORE_NAME}<span aria-busy="true" /></div>
         ) : page === "docs" ? (
           <ErrorBoundary

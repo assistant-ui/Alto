@@ -20,7 +20,7 @@ export function rebase(was: string, mine: string, now: string) {
 
 /** The words of a slide, each once, to tell which slide it became. */
 const words = (slide: string) => {
-  const lower = slide.normalize("NFC").toLowerCase();
+  const lower = slide.normalize("NFC").toLowerCase().replaceAll("ς", "σ");
   return new Set(lower.match(/[\p{L}\p{M}\p{N}]+/gu));
 };
 

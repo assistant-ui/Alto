@@ -61,12 +61,12 @@ export interface AltoPluginOptions {
   manifest?: boolean;
   /**
    * The app's server, as withAlto makes one of a Next app's route handlers. `main`, relative to the Vite root, is a
-   * module whose default export is `{ fetch(request) }` (a WinterTC module; it may use import.meta.glob and the app's
-   * aliases); `routes` are the paths it answers, Next-style ("/api/chat", "/api/items/[id]", "/docs/[...slug]"), 1 to
-   * 256. `vite build` bundles it into _alto/server.js, declares it as the manifest's alto.server, and puts a
+   * module whose default export is `{ fetch(request, env) }` (a WinterTC module; it may use import.meta.glob and the
+   * app's aliases); `routes` are the paths it answers, Next-style ("/api/chat", "/api/items/[id]", "/docs/[...slug]"),
+   * 1 to 256. `vite build` bundles it into _alto/server.js, declares it as the manifest's alto.server, and puts a
    * small script in the page. Inside Alto, the app's requests to those paths then go to its server in the Alto
-   * cloud, or, where there is none (signed out, or embedded in a site), to the same module run in the app's page.
-   * Every file of a bundle is public, the server's too: secrets go in `alto secrets`, never in its code.
+   * cloud. Outside Alto (embedded in a site, or in a tab of its own) the app's page runs the same module, with an
+   * empty `env`. Every file of a bundle is public, the server's too: secrets go in `alto secrets`, never in its code.
    */
   server?: { main: string; routes: string[] };
 }
@@ -195,7 +195,8 @@ export function alto({ out, manifest: writeManifest = true, server }: AltoPlugin
 
 /**
  * Bundles the app's server into `outDir`/_alto/server.js with Vite (the app's aliases and defines, import.meta.glob),
- * one module with nothing to import, and declares it, with its routes, as the manifest's alto.server.
+ * one module with nothing to import, and declares it, with its routes, as the manifest's alto.server. Outside Alto the
+ * app's page runs that file, and a page has no `process`: the first line makes one there, and leaves the cloud's alone.
  */
 async function buildServer(config: ResolvedConfig, server: { main: string; routes: string[] }, outDir: string): Promise<void> {
   const { build } = await import("vite");
@@ -209,7 +210,7 @@ async function buildServer(config: ResolvedConfig, server: { main: string; route
     mode: config.mode,
     logLevel: "warn",
     resolve: { alias: config.resolve.alias },
-    define: config.define,
+    define: { "process.env.NODE_ENV": JSON.stringify("production"), ...config.define },
     publicDir: false,
     build: {
       outDir: dirname(file),
@@ -217,7 +218,7 @@ async function buildServer(config: ResolvedConfig, server: { main: string; route
       copyPublicDir: false,
       minify: config.build.minify,
       lib: { entry, formats: ["es"], fileName: () => "server.js" },
-      rolldownOptions: { output: { codeSplitting: false } },
+      rolldownOptions: { output: { codeSplitting: false, banner: `globalThis.process??={env:{NODE_ENV:"production"}};` } },
     },
   });
   const manifestFile = linkedManifest(outDir);

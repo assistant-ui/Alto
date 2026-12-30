@@ -11,6 +11,9 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
   with `unstable_tool`: a zod (or other Standard Schema) `inputSchema` and `outputSchema`, `needsPress` for one that takes
   the person's press in the app, and `execute`, whose `shown` holds the ids this app was shown. `unstable_ToolError` tells
   the app why not. An app reaches only what is named there.
+- Brokers for two hosts (`unstable_dbatBroker`) each have a frame name of their own, also when the second is made before
+  the first one's host has answered. Both were `dbat` then, so apps reached only the one whose host answered first: token
+  asks to the other failed after two minutes.
 
 ## 0.0.11
 

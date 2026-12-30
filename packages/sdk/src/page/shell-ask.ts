@@ -84,10 +84,18 @@ export function ask<T>(
 /** Where Alto's agent on the page finds mayRestart (workers/sandbox/src/inject.ts). */
 export const ON_RESTART = "alto:on-restart";
 export const restartListeners = new Set<() => boolean | void | Promise<boolean | void>>();
-/** Every listener's word on a restart (alto.onRestart): false when one says so, true when all do, else nothing. */
+/** When a "not now" goes out though another listener is still saving: after the 3 s that Update gives it, well before the 10 s that Alto waits (workers/dashboard/src/apps/updates/build-moves.ts). */
+const NOT_NOW_MS = 5000;
+/** Every listener's word on a restart (alto.onRestart): false when one says so, though another throws or isn't done; true when all do, else nothing. */
 export async function mayRestart(): Promise<boolean | undefined> {
-  const said = await Promise.all([...restartListeners].map(async (fn) => fn()));
-  return said.includes(false) ? false : said.length > 0 && said.every((s) => s === true) ? true : undefined;
+  const late = new Promise((go) => setTimeout(go, NOT_NOW_MS));
+  const asked = [...restartListeners].map(async (fn) => fn());
+  // Known as soon as one says false, else once all are done.
+  const no = await Promise.any(asked.map(async (word) => (await word) === false || Promise.reject())).catch(() => false);
+  if (no) return Promise.race([Promise.allSettled(asked), late]).then(() => false);
+  // All are done: what one threw is thrown here.
+  const said = await Promise.all(asked);
+  return said.length > 0 && said.every((s) => s === true) ? true : undefined;
 }
 
 /** Tells the shell something it doesn't answer (alto:badge). Outside a shell, nothing. */

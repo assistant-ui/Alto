@@ -40,7 +40,7 @@ export function serve(table: { pathname: string; load: () => Promise<RouteModule
   const routes = [...table].sort((a, b) => byPriority(a.pathname, b.pathname)).map((r) => ({ match: compile(r.pathname), load: r.load, only: r.only && new Set(r.only), mod: undefined as Promise<RouteModule> | undefined }));
 
   return {
-    /** `secrets`: the cloud's env for this app (its server secrets); none in the page. */
+    /** `secrets`: the cloud's env for this app (its server secrets); empty in the page. */
     async fetch(request: Request, secrets?: Record<string, unknown>): Promise<Response> {
       if (secrets) {
         for (const [k, v] of Object.entries(secrets)) if (typeof v === "string") g.process!.env![k] = v;

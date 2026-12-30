@@ -40,7 +40,8 @@ export async function render() {
     setPage({ place: "moved", node: <Moved /> });
     return redraw();
   }
-  await Promise.all([readHeader(), readBar()]);
+  // Offline, the header stays as it was: what was read before still opens.
+  await Promise.all([readHeader().catch(() => {}), readBar()]);
   let node: ReactNode;
   try {
     node = await (view === "code"

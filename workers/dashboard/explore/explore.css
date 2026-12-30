@@ -173,20 +173,13 @@ main {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-/* The title and what it is, and at the row's end the shell's search. */
+/* The title, and at the row's end the date and the Explore app's search. */
 .ex-explore-head {
   display: flex;
-  align-items: end;
-  justify-content: space-between;
+  align-items: center;
   gap: var(--space-16);
 }
-.ex-explore-intro {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  min-width: 0;
-}
-/* The title and the line under it are set as the shell's Agents page has them. */
+/* The title, and the date across from it, are set as the shell's Agents page has its title and line. */
 .ex-explore h1 {
   margin: 0;
   font-size: 22px;
@@ -194,8 +187,8 @@ main {
   font-weight: 450;
   letter-spacing: -0.02em;
 }
-.ex-explore-intro p {
-  margin: 0;
+.ex-explore-head p {
+  margin: 0 0 0 auto;
   color: var(--ink-muted);
   font-size: 13px;
   line-height: 1.5;

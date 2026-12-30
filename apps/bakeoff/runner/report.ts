@@ -11,7 +11,7 @@ import { cut, plural } from "./stream-parse.ts";
 
 /** How often the output goes to the file while the agent (or Craft Anything) runs. */
 export const FLUSH_MS = 2_000;
-/** How long a run that is over waits for a file that doesn't answer, to take the last of its output and its end. */
+/** How long a run that is over waits for a file that doesn't answer, to take what is left to send and its end. */
 const END_MS = 2 * 60_000;
 /** One piece of a trace file, in UTF-8 bytes as JSON: a batch of one stays under the cap. */
 const TRACE_PIECE_BYTES = 600 * 1024;
@@ -214,6 +214,26 @@ export function output(file: Pick<Bakeoff, "call">, id: number, redact: (text: s
         await file.call("log", { id, entries: [{ kind: "note", text: cut(redact(`${lost} ${lost === 1 ? "entry" : "entries"} of the agent's output didn't reach this run: the file refused ${lost === 1 ? "it" : "them"} (${why}).`), LIMITS.entry) }], ticket: randomUUID() }).catch(() => {});
       }
     }).catch((e: unknown) => void say(`Run ${id}: couldn't send output: ${e instanceof Error ? e.message : String(e)}`)));
+  /** Until when `last` and `finish` wait for a file that doesn't answer: one time for both, until the file answers `last`. */
+  let until: number | undefined;
+  /** `file` for what goes to it once the agent has ended: a call that gets no answer is sent again, until `until`. */
+  const last: Pick<Bakeoff, "call"> = {
+    async call<T>(name: string, args: Record<string, unknown>) {
+      for (;; await sleep(FLUSH_MS)) {
+        try {
+          const answer = await file.call<T>(name, args);
+          until = undefined;
+          return answer;
+        } catch (error) {
+          if (error instanceof Refused) until = undefined;
+          if (error instanceof Refused || error instanceof SignedOut) throw error;
+          until ??= Date.now() + END_MS;
+          if (Date.now() > until) throw error;
+          say(`Run ${id}: ${name} got no answer, again in ${FLUSH_MS} ms: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+    },
+  };
   /** Whether the file took the end. */
   const finish = async (end: { status: "done" | "failed"; commits: Commit[]; error?: string }): Promise<boolean> => {
     const omitted = end.commits.length - LIMITS.commits;
@@ -225,7 +245,7 @@ export function output(file: Pick<Bakeoff, "call">, id: number, redact: (text: s
     let commits = end.commits.slice(-LIMITS.commits).map((c) => ({ ...c, subject: cut(redact(c.subject), LIMITS.subject) }));
     let confirm = false;
     let withoutCommits = false;
-    for (const until = Date.now() + END_MS; ; await sleep(FLUSH_MS)) {
+    for (until ??= Date.now() + END_MS; ; await sleep(FLUSH_MS)) {
       await flush();
       const late = Date.now() > until;
       if ((unsure || pending.length) && !late && !signedOut) continue;
@@ -253,7 +273,7 @@ export function output(file: Pick<Bakeoff, "call">, id: number, redact: (text: s
       }
     }
   };
-  return { pending, flush, finish, model: (said: string) => void (model = said) };
+  return { pending, flush, last, finish, model: (said: string) => void (model = said) };
 }
 
 /**

@@ -8,6 +8,8 @@ import { withoutPictures } from "alto-ui/markdown-pictures";
 import { headingIds } from "../../shared/heading-id";
 import { cutHeading, headingWords } from "../../shared/heading-words";
 
+const withoutBom = (source: string) => source.replace(/^\uFEFF/, "");
+
 const escape = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -62,7 +64,7 @@ export function render(source: string): string | undefined {
     },
   });
   try {
-    const html = md.parse(source, { async: false });
+    const html = md.parse(withoutBom(source), { async: false });
     return htmlTooMuch(html) ? undefined : html;
   } catch {
     // marked ran out of stack.
@@ -73,7 +75,7 @@ export function render(source: string): string | undefined {
 /** The document's title: the first H1 it begins with or soon has, as plain text, if it has one. Only that heading's text is read inline. */
 export function titleOf(source: string): string | undefined {
   // Read as the document is typed, on the page: only as much of it as is quick to read.
-  const { text } = withoutPictures(source);
+  const { text } = withoutPictures(withoutBom(source));
   let read = text;
   for (const length of [10_000, 4000, 1000]) {
     if (isQuick(read)) break;

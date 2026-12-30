@@ -100,7 +100,7 @@ function Explore() {
           )}
         </p>
       )}
-      <Apps apps={apps} t={t} open={add} onDetails={(app) => void show(app)} beside={{ open: beside }} link={link} added={added} adding={adding} end={<IconButton icon="search-01" label={t.searchAlto} onClick={() => setFinding(true)} />} />
+      <Apps apps={apps} t={t} lang={detected} open={add} onDetails={(app) => void show(app)} beside={{ open: beside }} link={link} added={added} adding={adding} end={<IconButton icon="search-01" label={t.searchAlto} onClick={() => setFinding(true)} />} />
       <SearchDialog
         label={t.searchAlto}
         placeholder={t.searchAlto}

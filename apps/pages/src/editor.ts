@@ -63,7 +63,7 @@ import {
   type TextFormatType,
 } from "lexical";
 import { apply, BLOCKS, CODES, diff, emptyPage, filesFrom, LISTS, lookOf, MAX, readEdit, same, sameLook, SOLIDS, type Block, type Edit, type Kind, type Look, type Page, type PageLook } from "../shared/doc";
-import { fromText, MEDIA_LINE, toHtml, toText, type Loose } from "./clip";
+import { fromText, isQuotedNoteLink, MEDIA_LINE, toHtml, toText, type Loose } from "./clip";
 import { BIT, colorOf, dateOf, fromMarkdown, inAlto, isTag, length, linkAt, linkOf, pageOf, plain, slice, tidy, toMarkdown, type Color, type Mark, type Run } from "./inline";
 
 /** A place in the page: how far into a block's text. */
@@ -1452,7 +1452,10 @@ export class Editor {
       return true;
     }
     // A picture copied from a page is a line of Markdown, whatever comes with it.
-    if (!MEDIA_LINE.test(text) && (data.types.some((type) => type !== "text/plain") || !text.includes("\n"))) return false;
+    if (!MEDIA_LINE.test(text)) {
+      if (data.types.some((type) => type !== "text/plain")) return false;
+      if (!text.includes("\n") && !isQuotedNoteLink(text)) return false;
+    }
     let pasted: Loose[];
     try {
       pasted = fromText(text);

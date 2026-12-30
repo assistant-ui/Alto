@@ -28,10 +28,11 @@ function cleanLink(link: string) {
 
 /**
  * Only ASCII brackets can pair up inside a link. Unicode counts ＜ and ＞ as math symbols.
- * A comma or semicolon separates links only before an HTTP(S) scheme. With /iu, even httpſ:// would match.
+ * Commas, semicolons, em and en dashes and ellipses can occur in paths. Split only before an HTTP(S) scheme.
+ * With /iu, even httpſ:// would match.
  */
 const linkEnd =
-  /[\s\u200b<>"“”«»‹›`|\\。，、；：！？＜＞]|(?!\p{ASCII})[\p{Ps}\p{Pe}]|['’](?![\p{L}\p{N}])|[,;](?=[Hh][Tt][Tt][Pp][Ss]?:\/\/)/u;
+  /[\s\u200b<>"“”«»‹›`|\\。，、；：！？＜＞]|(?!\p{ASCII})[\p{Ps}\p{Pe}]|['’](?![\p{L}\p{N}])|[,;—–…](?=[Hh][Tt][Tt][Pp][Ss]?:\/\/)/u;
 
 function links(text: string): string[] {
   const source = text.trim();
@@ -50,9 +51,16 @@ function links(text: string): string[] {
       else if (char === "{") open.push("}");
       else if ((char === ")" || char === "]" || char === "}") && open.pop() !== char) link = link.slice(0, i);
     }
+    const before = source.slice(Math.max(0, at.index - 2), at.index);
+    if (before.endsWith("‘")) {
+      // Include the delimiter linkEnd found. The last ’ before another opening quote keeps O’Reilly whole.
+      const quoted = source.slice(at.index, at.index + link.length + 1);
+      const nextOpen = quoted.indexOf("‘");
+      const close = quoted.lastIndexOf("’", nextOpen < 0 ? quoted.length : nextOpen);
+      if (close >= 0) link = link.slice(0, close);
+    }
     start.lastIndex = at.index + link.length;
     // Alone, or between brackets made for it, a link is whole. In a sentence the punctuation at its end isn't the link's.
-    const before = source.slice(Math.max(0, at.index - 2), at.index);
     if (link !== source && before !== "](" && !before.endsWith("<")) {
       const ends = before.endsWith("_") || before.endsWith("~") ? ".,;:!?*…_~" : ".,;:!?*…";
       let length = link.length;
@@ -180,28 +188,35 @@ const groupEnd = `[${fractions}]?(?!${digit})`;
 // phone number. After “1)” or “(Room 12)” it may.
 const notAdding = String.raw`(?<![\d%‰\p{Sc}]|\([+−-]?\p{Sc}?[ \u00a0\u202f]?\d[\d.,' \u00a0\u202f]*[%‰\p{Sc}]?\))`;
 // Phone numbers: “+44 20 7946 0958”, “(030) 123 4567” and “030 123 4567”.
-const phones = [String.raw`\+\d(?:[ ()./-]{0,2}\d){6,14}`, String.raw`\(\d{2,5}\) ?\d{2,}(?:[ -]\d{2,})*`, String.raw`0\d{2,4} \d{3,}(?:[ -]\d{2,})*`];
+const phoneSeparator = String.raw`[ \u00a0\u202f()./-]`;
+const phones = [
+  String.raw`\+\d(?:${phoneSeparator}{0,2}\d){6,14}`,
+  String.raw`\(\d{2,5}\)[ \u00a0\u202f]?\d{2,}(?:[ \u00a0\u202f-]\d{2,})*`,
+  String.raw`0\d{2,4}[ \u00a0\u202f]\d{3,}(?:[ \u00a0\u202f-]\d{2,})*`,
+];
 const phone = String.raw`${notAdding}${phones[0]}(?!\d)|${phones[1]}|(?<![\p{L}\p{N}_.,])${phones[2]}`;
 const wholePhone = new RegExp(`^(?:${phones.join("|")})$`);
 // Where one ends: before a last group that is an amount by the % or currency after it (“+49 30 1234567 5 €”, “… 12,50 €”,
 // “… 1 200 €”). A comma after a long group is the next value of a list, not a decimal.
-const lastGroup = /[ ()./-]*\d+\)?$/;
+const lastGroup = new RegExp(String.raw`${phoneSeparator}*\d+\)?$`);
 const endsInPairs = /\b\d{2}\D+\d{2}$/;
 const endsInThrees = /\b\d{3}\D+\d{3}$/;
 const amountAhead = new RegExp(
-  String.raw`^[ ()./-]*(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d{1,3},\d{2}(?!\d)|\d+)(?:\.\d+)*${groupEnd}[ \u00a0\u202f]?[%‰\p{Sc}](?![ \u00a0\u202f]?[+−-]?\d)`,
+  String.raw`^${phoneSeparator}*(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d{1,3},\d{2}(?!\d)|\d+)(?:\.\d+)*${groupEnd}[ \u00a0\u202f]?[%‰\p{Sc}](?![ \u00a0\u202f]?[+−-]?\d)`,
   "u",
 );
 const numberStart = String.raw`(?<![\p{L}\p{M}\p{N}_]|\d[.,])`;
-const firstDigits = String.raw`(?:(?<![\p{L}\p{N}.])\.)?${numberStart}${digit}+`;
+// A second slash keeps the date in “12 01/02/2026” separate from the 12.
+const mixed = String.raw`${numberStart}\d+\p{Zs}+\d+[/\u2044]\d+(?![\d/\u2044])`;
+const firstDigits = String.raw`(?:${mixed}|(?:(?<![\p{L}\p{N}.])\.)?${numberStart}${digit}+)`;
 const numberSuffix = String.raw`(?:[eE][+−-]?\d+|,[-–]{1,2}(?![\p{L}\p{N}]))?`;
-const numberEnd = String.raw`(?:[.,:/\u2044'’–-]${digit}+|[\u00a0\u202f]\d{3}${groupEnd})*${numberSuffix}`;
+// Leave a following area code with “030 123 4567”, while still accepting “€1 000 000”.
+const areaCode = String.raw`0[1-9]\d[ \u00a0\u202f](?!\d{4}-\d{2}-\d{2})(?:\d{3}[ \u00a0\u202f-])?\d{4}`;
+const numberEnd = String.raw`(?:[.,:/\u2044'’\u2010\u2011–-]${digit}+|[\u00a0\u202f](?!${areaCode})\d{3}${groupEnd})*${numberSuffix}`;
 const plain = `${firstDigits}${numberEnd}`;
 const currencyPrefix = String.raw`(?:(?<![\p{L}\p{N}_])[A-Z]{1,3})?\p{Sc}[ \u00a0\u202f]?[+−-]?`;
 const currencySuffix = String.raw`[ \u00a0\u202f]?\p{Sc}(?!\d)`;
 // An ordinary space can separate two numbers. Only a currency symbol makes “1 200” one price.
-// Leave a following area code with “030 123 4567”, while still accepting “€1 000 000”.
-const areaCode = String.raw`0[1-9]\d (?!\d{4}-\d{2}-\d{2})(?:\d{3}[ -])?\d{4}`;
 const groups = String.raw`\d{1,3}(?:[ \u00a0\u202f](?!${areaCode})\d{3})+${groupEnd}`;
 const grouped = numberStart + groups;
 // “1 200–1 500”, and “800–1 200”, where the 1 alone would be less than the 800. In “€5–10 200” the 200 may be another number.
@@ -236,7 +251,7 @@ function phonesAndAmounts(text: string) {
     const at = match.index;
     // What is no phone number after all is read again from its second character on, for one inside it.
     phoneOrAmount.lastIndex = at + 1;
-    if (withCents.test(match[0] + (/^,\d{1,2}(?![\d.,:]| \d)/.exec(text.slice(at + match[0].length))?.[0] ?? ""))) continue;
+    if (withCents.test(match[0] + (/^,\d{1,2}(?![\d.,:]|[ \u00a0\u202f]\d)/.exec(text.slice(at + match[0].length))?.[0] ?? ""))) continue;
     let value = match[0];
     for (let last; value && (last = lastGroup.exec(value)); ) {
       const before = value.slice(0, last.index);
@@ -252,7 +267,7 @@ function phonesAndAmounts(text: string) {
           // a space can start an amount (“… 56 78 12,50”). In “+34 612 345 678,42” the phone still needs
           // its last three digits, unless a currency or percent sign makes the amount clear (“678,5 €”).
           const decimalComma = endsInPairs.test(value)
-            ? digits >= 10 && endsInPairs.test(before) && last[0].startsWith(" ")
+            ? digits >= 10 && endsInPairs.test(before) && /^[ \u00a0\u202f]/.test(last[0])
             : digits >= 10 || !endsInThrees.test(value) || amountAhead.test(after.slice(1));
           if (decimalComma) value = before;
         }
@@ -298,9 +313,9 @@ const emailLocal = String.raw`${emailStart}(?!\.)${emailPart}(?:['’]${emailPar
 const punycodePrefix = "[Xx][Nn]--";
 const emailSuffix = String.raw`(?:(?!${punycodePrefix})(?:\p{L}${marks}){2,}|${punycodePrefix}[A-Za-z0-9-]*[A-Za-z0-9])`;
 const emailDomain = String.raw`(?:${letter()}(?:-*${letter()})*\.)+${emailSuffix}`;
-// A period, Markdown underscores and trailing dashes can end an address. Look past them so
-// good.co-.com and good.co.-bad.com never yield just good.co.
-const emailEnd = String.raw`(?!_*(?:\._*)?(?:-[._-]*)?[\p{L}\p{M}\p{N}@])`;
+// Periods, Markdown underscores and trailing dashes can end an address. Look past them so
+// good.co..bad.com, good.co-.com and good.co.-bad.com never yield just good.co.
+const emailEnd = String.raw`(?!_*(?:\.+_*)?(?:-[._-]*)?[\p{L}\p{M}\p{N}@])`;
 const mentionName = String.raw`${notAfter("_.@/")}@${letter("_")}(?:[.-]*${letter("_")})*`;
 const mentionLabel = String.raw`(?:${letter()}|-)+`;
 const patterns = {

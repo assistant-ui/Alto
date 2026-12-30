@@ -297,7 +297,7 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, claude: Cl
   const redact = redactor({ ANTHROPIC_API_KEY: key, ANTHROPIC_AUTH_TOKEN: token });
   const dir = runDir(run);
   mkdirSync(dir, { recursive: true });
-  const { pending, flush, finish } = output(file, run.id, redact);
+  const { pending, flush, last, finish } = output(file, run.id, redact);
   const ticker = setInterval(() => void flush(), FLUSH_MS);
   const client = new Client({ name: "bakeoff-runner", version: pkg.version });
   let sandbox: Sandbox | undefined;
@@ -441,14 +441,14 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, claude: Cl
     try {
       const built = await box.built();
       if (built.more) pending.push({ kind: "note", text: `The app has ${built.more} more files than Bakeoff keeps (${LIMITS.files}).` });
-      await sendFiles(file, run.id, built.files, built.removed, redact);
+      await sendFiles(last, run.id, built.files, built.removed, redact);
       commits = built.commits;
     } catch (e) {
       pending.push({ kind: "note", text: `Bakeoff couldn't read the app's files: ${e instanceof Error ? e.message : String(e)}` });
     }
     if (!failed) {
       try {
-        const app = await box.sign(file, run.id, shown?.name || "App", redact);
+        const app = await box.sign(last, run.id, shown?.name || "App", redact);
         pending.push({ kind: "note", text: `Packed and signed ${app.name} as ${app.did}, with a key made for this run and thrown away after.` });
       } catch (e) {
         failed = cut(`Bakeoff couldn't pack the app: ${e instanceof Error ? e.message : String(e)}`, LIMITS.error);

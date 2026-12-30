@@ -27,7 +27,7 @@ export interface HostPage {
   id: () => string;
   text: () => string;
   setText: (next: string) => void;
-  applyText: (next: string) => void;
+  applyText: (next: string, base: string, theirs: string) => void;
   setEditing: (on: boolean) => void;
   say: (next: string, ms?: number) => void;
   waits: () => boolean;
@@ -93,7 +93,7 @@ export function createHostDoc(page: HostPage) {
     rev = doc.rev;
     saved = merged.lost ? base : doc.text;
     held = !!merged.lost;
-    if (!merged.lost && merged.text !== text) page.applyText(merged.text);
+    if (!merged.lost && merged.text !== text) page.applyText(merged.text, base, doc.text);
     if (held) return page.say(HELD, 0), false;
     if (page.text() !== saved) return saveAgain();
     page.synced();

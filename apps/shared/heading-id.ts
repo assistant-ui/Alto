@@ -1,11 +1,10 @@
 // A Markdown heading's id as GitHub gives it, so a contents list written for GitHub works:
 // "Q & A" is q--a, "Node.js" nodejs, "🚀 Launch" -launch.
+import { named } from "./named";
 
 const slug = (text: string) =>
-  text
+  named(text.replace(/<[^<>]+>/g, ""))
     .toLowerCase()
-    .replace(/<[^<>]+>/g, "")
-    .replace(/&[a-z#0-9]+;/g, "")
     .replace(/[^\p{L}\p{M}\p{N}\s_-]+/gu, "")
     .replace(/\s/g, "-") || "section";
 

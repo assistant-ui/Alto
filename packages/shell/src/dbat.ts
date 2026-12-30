@@ -72,9 +72,12 @@ const LOAD_WAIT_MS = 5_000;
 const HIDDEN = "position:fixed;width:0;height:0;border:0;visibility:hidden";
 const SHOWN = "position:fixed;left:0;right:0;bottom:0;width:100%;height:56px;border:0;z-index:2147483647;background:Canvas;color-scheme:light dark";
 
-/** A frame name no other frame of this page has: "dbat" (the spec's), else "dbat-2", "dbat-3", … */
+/** Each broker's frame, from when the broker is made until it is destroyed: it joins the page only once the host answered. */
+const brokerFrames = new Set<HTMLIFrameElement>();
+
+/** A frame name no other frame of this page has, nor another broker: "dbat" (the spec's), else "dbat-2", "dbat-3", … */
 function freeName(): string {
-  const taken = new Set([...document.querySelectorAll("iframe")].map((f) => f.name));
+  const taken = new Set([...document.querySelectorAll("iframe"), ...brokerFrames].map((f) => f.name));
   for (let i = 1; ; i++) {
     const name = i === 1 ? "dbat" : `dbat-${i}`;
     if (!taken.has(name)) return name;
@@ -106,6 +109,7 @@ export function unstable_dbatBroker(options: DbatBrokerOptions): DbatBroker {
   const name = freeName();
   const frame = document.createElement("iframe");
   frame.name = name;
+  brokerFrames.add(frame);
   frame.title = "Alto";
   frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-storage-access-by-user-activation");
   // The host may be on the person's own network (a home server on a tailnet): its own page may reach it.
@@ -179,6 +183,7 @@ export function unstable_dbatBroker(options: DbatBrokerOptions): DbatBroker {
       destroyed = true;
       window.removeEventListener("message", onMessage);
       frame.remove();
+      brokerFrames.delete(frame);
       loaded();
     },
   };

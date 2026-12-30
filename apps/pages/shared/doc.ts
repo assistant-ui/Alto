@@ -404,6 +404,7 @@ export const GRID = { cells: 48, across: 3, name: 80 };
 /** One of a grid's boxes: its name, and its HTML, which is drawn with the kit's styles. */
 export type Cell = { name: string; html: string };
 const isCell = (c: unknown): c is [string, string] => Array.isArray(c) && c.length === 2 && typeof c[0] === "string" && typeof c[1] === "string";
+const gridName = (name: string) => oneLine(name).replace(/`/g, " ");
 /** A grid's rows of cells from its text: a list of rows, each a list of [name, html] pairs, as JSON. Throws, in words for whoever wrote it, when it isn't one. */
 export function gridRows(text: string): Cell[][] {
   let list: unknown;
@@ -416,10 +417,10 @@ export function gridRows(text: string): Cell[][] {
     throw new Error(`A grid's text is its rows as JSON, each a list of up to ${GRID.across} [name, html] pairs, at most ${GRID.cells} in all: [[["Button","<button class=solid-btn>Create</button>"],["Field","<label class=field><input></label>"]]].`);
   const long = list.flat().find(([name]) => name.length > GRID.name);
   if (long) throw new Error(`A grid box's name is at most ${GRID.name} characters, and this one has ${long[0].length}: ${[...long[0]].slice(0, 30).join("")}…`);
-  return list.map((row) => row.map(([name, html]) => ({ name, html })));
+  return list.map((row) => row.map(([name, html]) => ({ name: gridName(name), html })));
 }
 /** A grid's text from its rows: how the page keeps it, with no empty row. A name is one line, with no backtick, as a fence says it in Markdown (src/clip.ts). */
-export const gridText = (rows: readonly (readonly Cell[])[]): string => JSON.stringify(rows.filter((row) => row.length).map((row) => row.map((c) => [c.name.replace(/[\n`]/g, " ").slice(0, GRID.name), c.html])));
+export const gridText = (rows: readonly (readonly Cell[])[]): string => JSON.stringify(rows.filter((row) => row.length).map((row) => row.map((c) => [gridName(c.name).slice(0, GRID.name), c.html])));
 
 /** A block as the page keeps it, from what a caller sent: only what its kind holds, so two that look alike are alike. */
 export function block(input: unknown): Block {

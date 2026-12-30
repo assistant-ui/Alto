@@ -14,7 +14,8 @@ export interface LinkedPage {
   id: () => string;
   text: () => string;
   setText: (next: string) => void;
-  applyText: (next: string) => void;
+  /** `next`: what was typed here over `base`, laid over `theirs`. */
+  applyText: (next: string, base: string, theirs: string) => void;
   nameFile: () => void;
   message: () => string;
   say: (next: string, ms?: number) => void;
@@ -82,7 +83,7 @@ export function createLinkedDoc(page: LinkedPage, deviceSaveMs: number) {
     const next = text === base ? theirs : lay(base, text, theirs).text;
     there = theirs;
     sent = undefined;
-    if (next !== text) page.applyText(next);
+    if (next !== text) page.applyText(next, base, theirs);
     copyHere();
     if (unsent() && !page.waits() && reached()) void page.flush(true);
   }

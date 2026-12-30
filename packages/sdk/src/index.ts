@@ -704,7 +704,8 @@ export const alto = {
    * when it covers all the person wrote, in an open dialog too. Alto asks only when nobody is using the page: while they
    * type, drag or record, or a call runs, it waits whatever the app says. It may ask several times, so `fn` can run
    * again. The person can always press Update: `fn` then gets a moment to save, and the page goes whatever it answers.
-   * Several listeners: all must say true. Returns how to stop listening. Outside Alto, `fn` is never called.
+   * Several listeners: all must say true, and one false keeps the page though another throws or takes too long. Returns
+   * how to stop listening. Outside Alto, `fn` is never called.
    */
   onRestart(fn: () => boolean | void | Promise<boolean | void>): () => void {
     const listener = () => fn();

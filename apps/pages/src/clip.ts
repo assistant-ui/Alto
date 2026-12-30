@@ -144,6 +144,25 @@ const sandboxFences = (files: SandboxFile[]) =>
 /** GitHub's kinds of note that are a callout of a color: a callout of another color, or of none, is a plain NOTE there. */
 const NOTES: [string, Color][] = [["TIP", "green"], ["IMPORTANT", "purple"], ["WARNING", "yellow"], ["CAUTION", "red"]];
 
+/** A label followed immediately by "(" belongs to an inline link, even at the start of a quote. */
+function noteAt(text: string) {
+  const mark = /^\[!(\w+)\]/.exec(text);
+  if (!mark) return;
+  const label = mark[1]!.toUpperCase();
+  const color = NOTES.find(([kind]) => kind === label)?.[1];
+  if (label !== "NOTE" && !color) return;
+  const rest = text.slice(mark[0].length);
+  if (rest.startsWith("(")) return { kind: "link" as const };
+  return { kind: "callout" as const, color, body: rest.trimStart() };
+}
+
+/** Copy as Markdown can put just one quoted link on the clipboard, without a trailing newline. */
+export function isQuotedNoteLink(line: string) {
+  if (!line.startsWith(">")) return false;
+  const text = line.replace(/^>\s?/, "");
+  return noteAt(text)?.kind === "link" && !!fromMarkdown(text)[0]?.href;
+}
+
 /** A table's rows, or one empty cell where its text can't be read. */
 export function rowsOf(text: string): string[][] {
   try {
@@ -160,19 +179,19 @@ export function mediaIn(text: string): Media | undefined {
     return undefined;
   }
 }
+const CELL_BREAK = /\r\n?|\n/g;
 /** Read escapes in one pass so literal break tags and whitespace references stay text. */
-const cellEscape = (direction: "read" | "write") =>
-  (part: string, code: string | undefined, at: number, cell: string) => {
-    const value = code ? String.fromCodePoint(Number(code)) : "\n";
-    if (code && (!/\s/.test(value) || (at > 0 && at + part.length < cell.length))) return part;
-    if (direction === "write") return "\\" + part;
-    return part.startsWith("\\") ? part.slice(1) : value;
-  };
+const cellEscape = (direction: "read" | "write") => (part: string, code: string | undefined, at: number, cell: string) => {
+  const value = code ? String.fromCodePoint(Number(code)) : "\n";
+  if (code && (!/\s/.test(value) || (at > 0 && at + part.length < cell.length))) return part;
+  if (direction === "write") return "\\" + part;
+  return part.startsWith("\\") ? part.slice(1) : value;
+};
 /** Protect just the outermost whitespace on each side from trim(). */
 const toCell = (words: string) =>
   words
-    .replace(/[\\|]|<br[^\S\n]*\/?>|&#(\d{1,5});/gi, cellEscape("write"))
-    .replace(/\n/g, "<br>")
+    .replace(/[\\|]|<br[^\S\r\n]*\/?>|&#(\d{1,5});/gi, cellEscape("write"))
+    .replace(CELL_BREAK, "<br>")
     .replace(/^\s|\s$/g, (space) => "&#" + space.charCodeAt(0) + ";");
 const fromCell = (cell: string) =>
   cell
@@ -306,12 +325,10 @@ export function fromText(text: string): Loose[] {
       }
     }
     if (!line.trim()) continue;
-    // A callout: a quote whose first line is a note's mark, [!NOTE], with the quote's lines after it.
-    const note = /^>\s?\[!(\w+)\]\s*(.*)$/.exec(line);
-    const label = note?.[1]?.toUpperCase();
-    const color = label && NOTES.find(([kind]) => kind === label)?.[1];
-    if (note && (label === "NOTE" || color)) {
-      const said = note[2] ? [note[2]] : [];
+    const note = line.startsWith(">") ? noteAt(line.replace(/^>\s?/, "")) : undefined;
+    if (note?.kind === "callout") {
+      const { body, color } = note;
+      const said = body ? [body] : [];
       let j = i + 1;
       for (; j < lines.length && /^>/.test(lines[j]!); j++) said.push(lines[j]!.replace(/^>\s?/, ""));
       add({ ...loose("callout", fromMarkdown(said.join("\n"), "each")), ...(color && { color }) }, i);
@@ -426,10 +443,7 @@ export function toText(blocks: Loose[]): string {
       const indent = indents[i]!;
       let text = b.text;
       if (b.kind === "quote" || b.kind === "callout") {
-        if (b.kind === "quote") {
-          const label = /^\[!(\w+)\]/.exec(text)?.[1]?.toUpperCase();
-          if (label === "NOTE" || NOTES.some(([kind]) => kind === label)) text = "\\" + text;
-        }
+        if (b.kind === "quote" && noteAt(text)?.kind === "callout") text = "\\" + text;
         text = text.split("\n").map(protectNumber).join("\n> ");
       } else if (LISTS.includes(b.kind)) {
         text = protectNumber(text).replace(
@@ -512,7 +526,7 @@ export function toHtml(blocks: Loose[]): string {
     }
     shut(0);
     if (b.kind === "divider") out += "<hr>";
-    else if (b.kind === "table") out += `<table>${rowsOf(b.text).map((row, i) => `<tr>${row.map((cell) => `<t${i ? "d" : "h"}>${safe(cell).replace(/\n/g, "<br>")}</t${i ? "d" : "h"}>`).join("")}</tr>`).join("")}</table>`;
+    else if (b.kind === "table") out += `<table>${rowsOf(b.text).map((row, i) => `<tr>${row.map((cell) => `<t${i ? "d" : "h"}>${safe(cell).replace(CELL_BREAK, "<br>")}</t${i ? "d" : "h"}>`).join("")}</tr>`).join("")}</table>`;
     else if (b.kind === "sandbox") out += filesOf(b.text).map((f, _, all) => `${all.length > 1 ? `<p><code>${safe(f.path)}</code></p>` : ""}<pre><code>${safe(f.text)}</code></pre>`).join("");
     else if (b.kind === "grid") out += gridIn(b.text).flat().map((c) => `<p>${safe(c.name)}</p><pre><code>${safe(c.html)}</code></pre>`).join("");
     else if (b.kind === "media") out += `<p>${safe(mediaIn(b.text)?.name ?? "")}</p>`;

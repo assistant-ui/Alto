@@ -120,7 +120,10 @@ export function bounds(keys: Iterable<string>): Range | undefined {
 
 const codePointWidth = (code: number) => (code > 0xffff ? 2 : 1);
 
-/** Count Unicode code points without making an array of a whole input, which may be too long. */
+/**
+ * Count Unicode code points without making an array of a whole input, which may be too long. A formula's function counts
+ * only a text that is charged to its run: one it was given (Run's `at`), or one it made, through counted().
+ */
 function characters(text: string): number {
   if (text.length < 2) return text.length;
   const first = text.search(/[\uD800-\uDBFF]/);
@@ -1369,7 +1372,7 @@ function scalar(n: Node, run: Run): Value {
       return v instanceof SheetError ? v : shiftDecimal(v, -2);
     }
     case "bin":
-      return binary(n.op, scalar(n.a, run), scalar(n.b, run));
+      return binary(n.op, scalar(n.a, run), scalar(n.b, run), run);
     case "call": {
       // Every cell it reads has its value by now (evaluate computes them first), so its result stands for the run.
       const key = keyOf(n);
@@ -1387,12 +1390,12 @@ const textTooLong = () =>
     `A text result can have at most ${MAX_INPUT} characters. Join fewer cells.`,
   );
 
-function binary(op: string, a: Value, b: Value): Value {
+function binary(op: string, a: Value, b: Value, run: Run): Value {
   if (a instanceof SheetError) return a;
   if (b instanceof SheetError) return b;
   if (op === "&") {
     const text = textOf(a) + textOf(b);
-    return text.length > MAX_INPUT && characters(text) > MAX_INPUT ? textTooLong() : text;
+    return text.length > MAX_INPUT && characters(counted(text, run)) > MAX_INPUT ? textTooLong() : text;
   }
   if (BINARY[op] === 1) {
     const d = compare(a, b);
@@ -1845,7 +1848,12 @@ function call(name: string, args: Node[], run: Run): Value {
       if (!payments.length) return new SheetError("#VALUE!", "NPV has no payments to add up: its cells are empty, or text.");
       if (rate === -1) return new SheetError("#DIV/0!", "NPV at a rate of -100% divides by zero.");
       // The first payment is a period from now.
-      return worth(payments, rate)[0] / (1 + rate);
+      const factor = 1 + rate;
+      const sum = worth(payments, rate)[0];
+      if (Number.isFinite(sum) || Math.abs(factor) < 1) return sum / factor;
+      // A subtotal can overflow before it's discounted. Scale by a power of two to leave room for every payment.
+      const scale = 2 ** Math.ceil(Math.log2(payments.length));
+      return (worth(payments.map((n) => n / scale), rate)[0] / factor) * scale;
     }
     case "IRR": {
       const payments = numbers(args.slice(0, 1), run, true);

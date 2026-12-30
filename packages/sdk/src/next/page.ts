@@ -19,7 +19,8 @@ import { SERVER_REDIRECT_HEADER } from "../../../protocol/src/cloud-headers.ts";
 
 const client = () => import("../index.ts");
 
-type Server = { fetch(request: Request): Promise<Response> };
+/** `env`: the app's settings. They stay in the cloud, so here it is empty. */
+type Server = { fetch(request: Request, env: Record<string, never>): Promise<Response> };
 
 interface Relayed {
   type: "alto:server-fetch";
@@ -64,7 +65,7 @@ function redirectOf(res: Response): Response | undefined {
 /** A route handler request: the app's server Worker in the cloud inside Alto, else the module in this page. */
 async function serverFetch(request: Request, signal: AbortSignal): Promise<Response> {
   const { CloudError, backend } = await client();
-  if (!(await inShell())) return (await local()).fetch(request);
+  if (!(await inShell())) return (await local()).fetch(request, {});
   const url = new URL(request.url);
   const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.clone().arrayBuffer();
   const headers = new Headers(request.headers);
