@@ -95,9 +95,11 @@ export function dropPost(forum: string, id: string) {
   delete open[forum];
   if (postOf(forum)?.id === id) own.keep(postKey(forum), undefined);
 }
-/** The new posts' words in `forum` that the file doesn't have: `posted` says which ids it has, or had. */
-const postWords = (posts: (Post | undefined)[], posted: Posted) =>
-  [...new Map(posts.flatMap((p) => (p && (p.later || !posted(p.id)) ? [[p.id, wordsOf(p)] as const] : []))).values()];
+/** The words of every new post in `forum` that the file doesn't have: the open dialog's, the kept one, and those from before it was known whose page this is. `posted` says which ids the file has, or had. */
+const postWords = (forum: string, posted: Posted) => {
+  const posts = [...(open[forum] ? [open[forum]] : []), ...own.every<Post>(postKey(forum))];
+  return posts.filter((p, i) => (p.later || !posted(p.id)) && posts.findIndex((q) => q.id === p.id) === i).map(wordsOf);
+};
 type Posted = (id: string) => boolean;
 /** Words typed over a message until they are saved, by the stream it is in. */
 const typed: Record<string, Words> = {};
@@ -120,10 +122,9 @@ export const unsent = {
   take(stream: string, posted: Posted): string {
     const edit = typed[stream];
     if (edit) edit.told = edit.text;
-    const posts: Post[] = [];
-    // One from before it was known whose page this is comes after this page's own (alto-ui/own-kept).
-    for (let post; (post = postOf(stream)); dropPost(stream, post.id)) posts.push(post);
-    const words = [...unsent.sending.filter((m) => m.stream === stream).map((m) => m.text), draftOf(stream), edit?.text ?? "", ...postWords(posts, posted)];
+    const words = [...unsent.sending.filter((m) => m.stream === stream).map((m) => m.text), draftOf(stream), edit?.text ?? "", ...postWords(stream, posted)];
+    // Each one dropped lets the next come (alto-ui/own-kept).
+    for (let post; (post = postOf(stream)); ) dropPost(stream, post.id);
     unsent.sending = unsent.sending.filter((m) => m.stream !== stream);
     setDraft(stream, "", undefined);
     unsent.type(stream);
@@ -131,8 +132,8 @@ export const unsent = {
   },
   /** All of it, for somebody who was removed. */
   all(posted: Posted): string[] {
-    const posts = [...new Set([...Object.keys(open), ...own.keys(POST())])].map(postOf);
-    return [...unsent.sending.map((m) => m.text), ...Object.values(drafts), ...Object.values(typed).map((w) => w.text ?? ""), ...postWords(posts, posted)].filter((t) => t.trim());
+    const forums = [...new Set([...Object.keys(open), ...own.keys(POST())])];
+    return [...unsent.sending.map((m) => m.text), ...Object.values(drafts), ...Object.values(typed).map((w) => w.text ?? ""), ...forums.flatMap((forum) => postWords(forum, posted))].filter((t) => t.trim());
   },
 };
 // Drafts from before Dec 28, 2026, each under "<file>:<person>:<stream>". None is left after January 28, 2027 (alto-ui/kept).

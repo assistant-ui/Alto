@@ -31,6 +31,8 @@ export type Own = {
   change<T>(key: string, to: (was: T | undefined, there: T | undefined) => T | undefined, now?: "now"): void;
   /** As alto-ui/kept's. */
   keep(key: string, value: unknown, now?: "now"): void;
+  /** All there is under a key: what `kept` answers, then what waits for that to be dropped. Nothing changes by it, and the page doesn't show it by that. */
+  every<T>(key: string): T[];
   /** Who it is, for what an app keeps elsewhere: their host and their id there, or "nobody". Undefined until it is known, and while they sign out. */
   who(): string | undefined;
   /** The keys that start with `prefix` and have something of theirs, without it: from before too, once it is known who it is. */
@@ -114,6 +116,7 @@ function open() {
       seen.add(key);
       change(at + key, to, now);
     },
+    every: <T>(key: string) => [here.get(key), ...(at ? [kept<unknown>(at + key), ...later(key)] : [])].filter((value) => value !== undefined) as T[],
     keys: (prefix) => {
       const has = [...here].flatMap(([key, value]) => (value !== undefined && key.startsWith(prefix) ? [key.slice(prefix.length)] : []));
       if (at) has.push(...keysOf(at + prefix), ...keysOf(at + LATER + prefix));
