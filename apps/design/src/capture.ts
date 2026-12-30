@@ -21,7 +21,7 @@ export async function snapshot(element: HTMLElement, fonts: string) {
   }
   // offsetWidth is rounded, and a line of text as wide as the layer needs all of it. Inline text can have a width it isn't drawn with.
   const inline = clone.style.display === "inline" && !element.clientWidth;
-  const size = (whole: number, own: string) => whole && (inline ? whole + 1 : Math.max(whole, Math.ceil(parseFloat(own) || 0)));
+  const size = (whole: number, own: string) => whole && (inline ? whole + 1 : Math.max(whole, Math.round(parseFloat(own) || 0)));
   const width = size(element.offsetWidth ?? element.clientWidth, clone.style.width), height = size(element.offsetHeight ?? element.clientHeight, clone.style.height);
   if (!width || !height) throw new Error("Select a visible layer for the screenshot.");
   // Never inline: in a line of text a small one would sit lower, with its bottom cut off.
