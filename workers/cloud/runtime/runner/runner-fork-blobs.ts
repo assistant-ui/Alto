@@ -46,7 +46,8 @@ export async function copyForkBlobs(destination: ForkDestination, from: Fork["fr
     for (const info of page) {
       let gone = false;
       // Replaced there after it was copied: the new one's parts would go over those the row here names.
-      if (mine.head(info.key)) part = info.parts;
+      const had = mine.head(info.key);
+      if (had) part = info.parts;
       for (; part < info.parts; part++) {
         if (budget-- <= 0) {
           of = { at: info.at, key: info.key };
@@ -61,6 +62,12 @@ export async function copyForkBlobs(destination: ForkDestination, from: Fork["fr
         // Given up meanwhile (#purge).
         if (!destination.forking(from) || destination.purging()) return null;
         await mine.adoptPart(info.key, part, bytes);
+      }
+      if (!gone && !had) {
+        // Replaced there while it was copied: the parts here may be of both. The new one comes later in the list.
+        const [now]: BlobInfo[] = await source.platformForkBlobIndex(after, 1);
+        gone = now?.key !== info.key || now.at !== info.at;
+        if (!destination.forking(from) || destination.purging()) return null;
       }
       if (gone) await giveUp(info.key);
       else mine.adopt(info);
