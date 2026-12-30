@@ -183,7 +183,8 @@ export function Team({ worker }: { worker: LiveWorker }) {
           once={once}
           connection={connection}
           onDraw={(open) => void (assistant.desk = { ...assistant.desk, open })}
-          onClose={() => setEditing(undefined)}
+          // A save or a remove may be answered once another one is open: that one stays.
+          onClose={() => setEditing((now) => (now === editing ? undefined : now))}
         />
         <Ask assistant={assistant} mode="write" components={state.components} />
       </>
