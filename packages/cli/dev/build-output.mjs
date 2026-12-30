@@ -21,9 +21,13 @@ function nextBuilt(dir) {
   }
 }
 
+/**
+ * Runs one of a build's commands. What it prints is progress, so all of it goes to stderr: stdout is for results, which
+ * programs read (alto dev --json's lines).
+ */
 function run(cmd, args, cwd, env) {
   console.error(`$ ${[cmd, ...args].join(" ")}`);
-  execFileSync(cmd, args, { cwd, stdio: ["ignore", "inherit", "inherit"], env: env ? { ...process.env, ...env } : undefined });
+  execFileSync(cmd, args, { cwd, stdio: ["ignore", 2, 2], env: env ? { ...process.env, ...env } : undefined });
 }
 
 let adapterPath;
