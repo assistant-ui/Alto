@@ -147,7 +147,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
     setMiss(miss);
     try {
       await post(`/reviews/${id}/miss`, { text, ...(picked && { principle: picked }) });
-      // Kept until here: if the answer is lost it may be added twice, which can be put right, and lost words can't.
+      // Kept until here: the answer may be lost, and the same words added again are still one.
       if (keptMiss(id)?.text.trim() === text) keepMiss(id);
       if (missNow.current.text.trim() === text) setMiss(undefined);
       await readAgain(id);
