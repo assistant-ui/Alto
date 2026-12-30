@@ -9,7 +9,7 @@ import { VerifyError } from "../../../packages/app-bundle/src/swbn/verify-error.
  * Keeps the floor of the publisher's document as `identity` read it just now, never one from the parent's Trust (asTrust
  * drops it), in the origin's own record first (`raise`: store.ts raiseFloor), so it holds for every later open and only
  * goes up. Then refuses `release` below it with code "below-floor": the shell moves the app to its newest build
- * (workers/dashboard/src/runtime/sandbox/sandbox.ts).
+ * (workers/dashboard/src/runtime/sandbox/frame-boot.ts).
  */
 export async function keepFloor(raise: (floor: number) => Promise<unknown>, identity: VerifiedIdentity, release?: Release): Promise<void> {
   if (identity.floor === undefined) return;
