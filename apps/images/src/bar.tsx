@@ -5,6 +5,7 @@ import { agoShort } from "alto-ui/ago";
 import { FileBar } from "alto-ui/file-bar";
 import type { HerePerson } from "alto-ui/here";
 import { Confirm, Icon, IconButton, Item, Line, Menu, Sub, type Toast } from "alto-ui/kit";
+import { saveName } from "alto-ui/save-name";
 import { useState } from "react";
 import type { State } from "../backend/src/host";
 import type { Look, Mark, Size } from "../shared/picture";
@@ -57,7 +58,7 @@ export function ImageBar({ worker, state, picture, shown, look, size, marks, cle
   const download = async (wish: Wish) => {
     const files = await alto.files.list().catch(() => []);
     const name = files.find((one) => one.actor === worker.id)?.name ?? bare(picture!.name);
-    saved(await out(wish), `${name || "Picture"}.${wish.kind === "jpeg" ? "jpg" : wish.kind}`);
+    saved(await out(wish), saveName(name, wish.kind === "jpeg" ? ".jpg" : `.${wish.kind}`, "Picture"));
   };
   const copy = async (wish: Pick<Wish, "by" | "marks">) => {
     try {
