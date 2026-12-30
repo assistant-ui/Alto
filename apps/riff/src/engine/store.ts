@@ -13,6 +13,7 @@
 // this page heard since added on top (useRecording). A save that fails otherwise shows, and is tried again while it may
 // still go through.
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { alto } from "@alto-os/sdk";
 import { errorText } from "alto-ui/error-text";
 import { isRetryable } from "alto-ui/retry";
 import type { SessionState, Utterance } from "../../shared/protocol";
@@ -31,6 +32,8 @@ const HEARD_MS = 30;
 const RETRY_MS = 2000;
 /** up to this; it never gives up while the page is open. */
 const MAX_RETRY_MS = 60_000;
+/** How long Alto waits for a save as its tab closes: it has a second for the whole answer (alto.onRestart). */
+const SETTLE_MS = 500;
 
 /** Why the last save didn't go through, and whether Riff tries it again on its own. */
 export type SaveError = { message: string; retrying: boolean };
@@ -194,6 +197,13 @@ export class Recording {
     saves.postMessage(this.id);
   }
 
+  /** Saves what isn't saved yet, for Alto before the page goes. False: some of it still isn't, after SETTLE_MS at most. */
+  async settled(): Promise<boolean> {
+    if (this.saveTimer) await Promise.race([this.save(), new Promise((late) => setTimeout(late, SETTLE_MS))]);
+    // A stale copy saves no more: the newer one takes its place.
+    return this.stale || (!this.saveTimer && !this.saving && !this.saveError);
+  }
+
   private setSaveError(error: SaveError | null) {
     if (!error && !this.saveError) return;
     this.saveError = error;
@@ -279,11 +289,13 @@ export function useRecording(writer: boolean): Recording | "failed" | undefined 
     const flush = () => void opened?.save();
     // The network or the page coming back tries a failed save again at once.
     const resave = () => document.visibilityState === "visible" && opened?.saveError?.retrying && flush();
+    const offRestart = alto.onRestart(async () => ((await opened?.settled()) === false ? false : undefined));
     window.addEventListener("pagehide", flush);
     window.addEventListener("online", resave);
     document.addEventListener("visibilitychange", resave);
     return () => {
       live = false;
+      offRestart();
       saves.removeEventListener("message", follow);
       window.removeEventListener("pagehide", flush);
       window.removeEventListener("online", resave);
