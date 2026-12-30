@@ -335,6 +335,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     const sent = event === PLACE ? await host.place(user, id, one).catch(() => undefined) : await host.command(user, id, one);
     if (sent === undefined) return fail("try-again", "Alto is updating: try again in a minute.", 503);
     if (typeof sent === "object") return fail("shared", `Others can open or write into ${sent.shared.join(", ")}. Close it in this session first.`, 409);
+    if (sent === "taken") return fail("taken", "This session has another command by that id already.", 409);
     if (sent === "full") return fail("too-many", "Too much waits for this host already. Send it again once it is connected.", 409);
     return sent ? json({ sent: true }) : fail("no-session", "No such session, or it ended.", 404);
   }

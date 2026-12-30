@@ -589,7 +589,7 @@ export class AgentbaseHost extends DurableObject<Env> {
   /** Notes the conversation of a session that goes from here. */
   #noteEnded(s: HostSession | undefined) {
     if (!isConversation(s?.conversation)) return;
-    if (this.#isApart(s!)) this.#notePrivate(s!.conversation!);
+    if (this.#isApart(s!)) this.#kv.put(`private:${s!.conversation!}`, true);
     const ended = this.#kv.get<Record<string, { conversation: string; at: number }>>("ended") ?? {};
     const kept = Object.entries({ ...ended, [s!.id]: { conversation: s!.conversation!, at: Date.now() } }).filter(([, e]) => e.at > Date.now() - ENDED_KEPT_MS);
     this.#kv.put("ended", Object.fromEntries(kept.slice(-ENDED_KEPT)));
@@ -652,7 +652,7 @@ export class AgentbaseHost extends DurableObject<Env> {
     const no = this.#cantResume(owner, s);
     if (no) return no;
     // Said to the new session before its agent is asked for, and before anything of it is kept here: cut off in between, there is no agent.
-    const apart: Told | undefined = Object.hasOwn(this.#privates(), s.conversation) ? { rev: 1, on: true, told: true } : undefined;
+    const apart: Told | undefined = this.#isPrivate(s.conversation) ? { rev: 1, on: true, told: true } : undefined;
     if (apart) {
       const heard = await this.#sayApart(owner, s.id, apart).catch(() => undefined);
       if (heard === undefined) return { error: "try-again", message: "Alto is updating: try again in a minute.", status: 503 };
@@ -746,24 +746,19 @@ export class AgentbaseHost extends DurableObject<Env> {
   #isApart(s: HostSession): boolean {
     return !!s.placed || !!s.private || this.#placing(s.id).length > 0 || this.commands(s.id).some((c) => c.event === PLACE && c.answer?.state !== "refused");
   }
-  /**
-   * The conversations that may hold what an agent read on its person's own server, with when that was noted last: whichever
-   * session goes on in one is apart. Kept as long as one that ended may go on from here.
-   */
-  #privates() {
-    return this.#kv.get<Record<string, number>>("private") ?? {};
-  }
-  #notePrivate(conversation: string) {
-    this.#kv.put("private", { ...Object.fromEntries(Object.entries(this.#privates()).filter(([, at]) => at > Date.now() - ENDED_KEPT_MS)), [conversation]: Date.now() });
+  /** Whether a conversation may hold what an agent read on its person's own server: whichever session is in it is apart, for good. */
+  #isPrivate(conversation: string | undefined): boolean {
+    return conversation !== undefined && this.#kv.get(`private:${conversation}`) !== undefined;
   }
   /** Notes whether session `id` is apart, in the same write as what changed it. None: it never was. */
   #noteApart(id: string): Told | undefined {
     const s = this.#sessions()[id];
     const was = this.#kv.get<Told>(`apart:${id}`);
     // It may leave that conversation for another one.
-    if ((s?.private || s?.placed) && isConversation(s.conversation) && !Object.hasOwn(this.#privates(), s.conversation)) this.#notePrivate(s.conversation);
+    if ((s?.private || s?.placed) && isConversation(s.conversation) && !this.#isPrivate(s.conversation)) this.#kv.put(`private:${s.conversation}`, true);
     const on = !!s && this.#isApart(s);
-    if (!s || on === (was?.on ?? false)) return was;
+    // One noted before Dec 30, 2026 is a text and says neither: it is noted anew.
+    if (!s || (was ? on === was.on : !on)) return was;
     const now: Told = { rev: (was?.rev ?? 0) + 1, on };
     this.#kv.put(`apart:${id}`, now);
     // Cut off before the session heard it, it is told then.
@@ -808,7 +803,7 @@ export class AgentbaseHost extends DurableObject<Env> {
    * Takes a PLACE for a session's agent. The session is apart from here on, noted in one write with the word itself, and
    * hears so before the host gets that. `shared`: files open there that others can open too, so the word is dropped.
    */
-  async place(owner: string, id: string, c: Asked): Promise<boolean | "full" | { shared: string[] }> {
+  async place(owner: string, id: string, c: Asked): Promise<boolean | "full" | "taken" | { shared: string[] }> {
     if (this.#host()?.owner !== owner || !Object.hasOwn(this.#sessions(), id)) return false;
     const placing = `placing:${id}:${c.command}:${randomId(8)}`;
     this.#kv.put(placing, true);
@@ -827,14 +822,16 @@ export class AgentbaseHost extends DurableObject<Env> {
     }
   }
   /** Takes a command for a session's agent and passes it on: now, once the agent has started, or on the host's next connect. The same one again goes again. A PLACE goes by place. */
-  command(owner: string, id: string, c: Asked): boolean | "full" {
+  command(owner: string, id: string, c: Asked): boolean | "full" | "taken" {
     const h = this.#host();
     if (!h || h.owner !== owner || !Object.hasOwn(this.#sessions(), id) || c.event === PLACE) return false;
     return this.#take(id, c);
   }
-  #take(id: string, c: Asked): boolean | "full" {
+  /** `taken`: another word has that name, and an answer names no more than that. */
+  #take(id: string, c: Asked): boolean | "full" | "taken" {
     const all = this.commands(id);
-    const had = all.find((one) => one.command === c.command && one.event === c.event);
+    const had = all.find((one) => one.command === c.command);
+    if (had && had.event !== c.event) return "taken";
     // Sent again after a refusal, such as one that waits for a missing one: asked again, and answered as the computer has it.
     // A PLACE has no answer until then: refused before, it may be taken now (#isApart).
     const one: SessionCommand = { ...c, at: had?.at ?? Date.now(), ...(had?.answer && c.event !== PLACE ? { answer: had.answer } : {}) };
@@ -1153,9 +1150,10 @@ export class AgentbaseHost extends DurableObject<Env> {
     this.#kv.put("pending", this.#pending().filter((p) => !(p.id === id && (isStart(p) || state === "ended"))));
     const sessions = this.#sessions();
     if (!Object.hasOwn(sessions, id)) return false;
-    // Private once, private for good: also where a computer's older build, or one that doesn't know yet, says nothing of it.
+    const conversation = str(m.conversation, 64);
+    // Private once, private for good, the session and the conversation: also where a computer's older build, or one that doesn't know yet, says nothing of it.
     const { placed: _, ...was } = sessions[id]!;
-    const s: HostSession = { ...was, ...(m.placed === true && { placed: true as const }), ...(m.private === true && { private: true as const }) };
+    const s: HostSession = { ...was, ...(m.placed === true && { placed: true as const }), ...((m.private === true || this.#isPrivate(conversation)) && { private: true as const }) };
     // Its agent ended here, so the session ends in Alto and goes to Trash. It is this host's until that is done: one cut
     // off in between ends when the daemon says so again, on its next connect.
     if (state === "ended") {
@@ -1166,7 +1164,6 @@ export class AgentbaseHost extends DurableObject<Env> {
       const why = m.why === "restarted" ? m.why : undefined;
       if (owner) this.ctx.waitUntil((this.#turns.get(id) ?? Promise.resolve()).then(() => this.#end(id, owner, true, why)).then(() => this.#changed()));
     } else {
-      const conversation = str(m.conversation, 64);
       // It goes on, in a session begun since the person took it out: that is newer than their word.
       const hidden = this.#hidden();
       if (conversation && hidden[conversation] && hidden[conversation].at < s.at) this.#kv.put("hidden", Object.fromEntries(Object.entries(hidden).filter(([c]) => c !== conversation)));

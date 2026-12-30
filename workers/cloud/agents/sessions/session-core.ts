@@ -112,8 +112,11 @@ export interface Turn {
 
 /** Why an agent gets nothing of a file others can open, while it is also on its person's own server. */
 const APART = "Other people can open this too. This conversation has used the own server of the person you work for, or is about to, so nothing goes between it and what others can open. The person can use this with an agent they start anew.";
-/** As the host that runs its agent said it last: `rev` orders its words, `on` whether it is, `from` the last event before it was. */
-type Apart = { rev: number; on: boolean; from: number };
+/**
+ * As the host that runs its agent said it last: `rev` orders its words, `on` whether it is, `from` the last event before it was.
+ * One from before Dec 30, 2026 has neither `rev` nor `on`: it is, until the host's next word.
+ */
+type Apart = { rev?: number; on?: boolean; from: number };
 
 /** The files' events and the relayed calls the lane keeps, as statewire keeps per event, and their size in all. */
 const KEPT = 1000;
@@ -796,7 +799,7 @@ export class SessionCore {
     if (!m || m.owner !== user) return null;
     // First, so what is opened or shared while the files are asked is refused, not missed.
     const was = this.#kv.get<Apart>("apart");
-    if (!was || rev > was.rev) this.#kv.put("apart", { rev, on, from: on && was?.on ? was.from : this.#head() } satisfies Apart);
+    if (was?.rev === undefined || rev > was.rev) this.#kv.put("apart", { rev, on, from: (on ? this.#apart()?.from : undefined) ?? this.#head() } satisfies Apart);
     if (m.ended !== undefined) return null;
     const files = on ? this.#files() : [];
     const alone = await Promise.all(files.map((f) => this.#isAlone(f)));
@@ -804,7 +807,7 @@ export class SessionCore {
   }
   #apart(): Apart | undefined {
     const apart = this.#kv.get<Apart>("apart");
-    return apart?.on ? apart : undefined;
+    return apart?.on === false ? undefined : apart;
   }
   async #isAlone(f: OpenFile): Promise<boolean> {
     if (f.kind) return false;
