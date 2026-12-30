@@ -22,7 +22,10 @@ export async function snapshot(element: HTMLElement, fonts: string) {
   const width = element.offsetWidth ?? element.clientWidth, height = element.offsetHeight ?? element.clientHeight;
   if (!width || !height) throw new Error("Select a visible layer for the screenshot.");
   // Never inline: in a line of text a small one would sit lower, with its bottom cut off.
-  const display = clone.style.display.replace(/^inline-?/, "") || "block";
+  let display = clone.style.display.replace(/^inline-?/, "") || "block";
+  // In a row or a grid, or placed freely, a block has its children's margins inside, as an inline-block has.
+  const inside = clone.style.display === "inline-block" || /absolute|fixed/.test(clone.style.position) || /flex|grid/.test(getComputedStyle(element.parentElement ?? element).display);
+  if (display === "block" && inside) display = "flow-root";
   Object.assign(clone.style, { display, position: "relative", inset: "auto", margin: "0", width: width + "px", height: height + "px", maxWidth: "none", maxHeight: "none" });
   const source = xmlText(new XMLSerializer().serializeToString(clone));
   // WebKit can be done decoding this SVG before a large picture in its HTML is ready to draw. With the same picture in an <image> first, unseen, it is.
