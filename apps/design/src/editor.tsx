@@ -322,7 +322,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
     </div>}
     {left && <LayerList pageScroll={pageScroll} pages={state.pages} page={state.page} manage={canEdit ? manage : undefined}
       choose={(id) => { if (narrow) showLayers(false); choose(id); }} doc={doc} chosen={ids} width={leftRoom ? leftRoom - 16 : 264} size={setLeft} pick={reveal} edit={canEdit ? edit : undefined} close={() => showLayers(false)} library={library} insert={(node) => void add([node])} />}
-    {properties && selected && <Inspector key={selected.id} node={selected} doc={doc} edit={edit} select={reveal}
+    {properties && selected && <Inspector node={selected} doc={doc} edit={edit} select={reveal}
       selected={chosen} canEdit={canEdit} lock={lock} width={rightRoom ? rightRoom - 16 : 296} size={setRight}
       group={() => void group()} ungroup={() => void ungroup()} picture={() => chooseImage(selected)}
       savePng={() => void run(png)} code={() => open({ kind: "code" })} close={() => inspect(false)} duplicate={() => void copy()} remove={askRemove} library={library} />}
