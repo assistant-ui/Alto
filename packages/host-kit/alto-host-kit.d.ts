@@ -1222,6 +1222,8 @@ export declare class SessionCore {
       selected?: string[];
       tools: string[];
       moreTools?: true;
+      /** What is wrong with its tools as its server describes them, a line a tool: they are listed without the faulty parts. */
+      toolFaults: string[];
       readOnlyTools: string[];
       events: string[];
     }[];

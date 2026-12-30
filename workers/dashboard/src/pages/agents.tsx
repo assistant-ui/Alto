@@ -1948,6 +1948,16 @@ function OpenRow({ session, f, app, ended, everywhere, conns, onRenewed, onClose
               );
             })}
           </div>
+          {!!f.toolFaults?.length && (
+            <div className={agentsEmpty}>
+              Some of these aren't described as MCP asks. Agents get them without the faulty parts. For {f.kind ? "the server's" : "the app's"} developer:
+              <ul className="list-disc m-0 pl-5">
+                {f.toolFaults.map((t) => (
+                  <li key={t}>{t}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           <p className={agentsEmpty}>
             Agents call these as <code>{f.alias}.&lt;tool&gt;</code>
             {f.events.length ? `, and hear its ${f.events.length} ${f.events.length === 1 ? "event" : "events"}` : ""}.

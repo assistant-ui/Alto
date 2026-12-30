@@ -33,7 +33,7 @@ import { sha256B64, newSecret, type ClientKind, type Via } from "../../identity/
 import type { Role } from "../../../../packages/protocol/src/live-workers";
 import type { ConnectionAnswer } from "../../integrations/connections/connections";
 import { AGENT_REFUSED } from "../../names";
-import { MCP_VERSIONS, SESSION_EVENTS, STATIC_SUFFIX, aliasFrom, aliasRefusal, fileId, MAX_FILES, PAIR_MARK, closesWith, listerOf, logDetail, occurrenceFor, passedOn, rpcAnswerOf, seqOf, splitTool, textUpTo, toolFilter, everyPage, ListOver, type EndedWhy, type LaneRow } from "./protocol";
+import { MCP_VERSIONS, SESSION_EVENTS, STATIC_SUFFIX, aliasFrom, aliasRefusal, fileId, MAX_FILES, PAIR_MARK, closesWith, listerOf, logDetail, occurrenceFor, passedOn, rpcAnswerOf, seqOf, splitTool, textUpTo, toolFilter, everyPage, ListOver, readableTool, type EndedWhy, type LaneRow } from "./protocol";
 
 /** A Durable Object's SQLite as the session uses it (ctx.storage.sql; on Node, the host kit's durable-sql.ts). */
 export interface SessionSql {
@@ -258,7 +258,8 @@ const keptChannel = (aliases: string[]): string[] | string => (aliases.length ==
 
 interface UpTool {
   name: string;
-  title?: string;
+  /** As its server sent them, which may be anything (readableTool). */
+  title?: unknown;
   description?: string;
   inputSchema?: unknown;
   outputSchema?: unknown;
@@ -490,6 +491,7 @@ export class SessionCore {
         ...(f.selected !== undefined && { selected: f.selected }),
         tools: f.tools.map((t) => t.name),
         ...(f.moreTools ? { moreTools: true as const } : {}),
+        toolFaults: faultsOf(f.tools),
         readOnlyTools: f.tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name),
         events: f.events.map((e) => e.name),
       })),
@@ -1548,14 +1550,10 @@ export class SessionCore {
       }] : []),
     ];
     const files = this.#files().flatMap((f) =>
-      visible(f).map((t) => ({
-        name: `${f.alias}.${t.name}`,
-        ...(t.title ? { title: t.title } : {}),
-        description: `[${f.alias}: ${f.name}] ${t.description ?? ""}`.trim(),
-        inputSchema: t.inputSchema ?? { type: "object" },
-        ...(t.outputSchema ? { outputSchema: t.outputSchema } : {}),
-        ...(t.annotations ? { annotations: t.annotations } : {}),
-      })),
+      visible(f).map((t) => {
+        const { faults: _, ...readable } = readableTool(t);
+        return { name: `${f.alias}.${t.name}`, description: `[${f.alias}: ${f.name}] ${t.description ?? ""}`.trim(), ...readable };
+      }),
     );
     const wait = {
       name: "wait_for_events",
@@ -1684,7 +1682,7 @@ export class SessionCore {
     if (name === "wait_for_events" && cc) return textResult(await this.#wait(args, signal, g.id));
     if (name === "files.list") {
       // The tools its switches leave on, as tools/list lists them (visible).
-      const files = this.#files().map((f) => ({ alias: f.alias, name: f.name, app: f.app, role: f.role, ...(f.kind ? { kind: f.kind } : {}), tools: visible(f).map((t) => t.name), ...(f.moreTools ? { note: moreNote(f) } : {}), events: f.events.map((e) => e.name) }));
+      const files = this.#files().map((f) => ({ alias: f.alias, name: f.name, app: f.app, role: f.role, ...(f.kind ? { kind: f.kind } : {}), tools: visible(f).map((t) => t.name), ...noteOf(f), events: f.events.map((e) => e.name) }));
       // A place without files (a host's session opens connections only) has none to offer.
       const place = this.#place.files;
       return textResult(place && this.#meta()!.agentsOpen === true ? { files, available: await this.#available(place) } : { files });
@@ -1706,7 +1704,7 @@ export class SessionCore {
       if (this.#files().some((f) => !f.kind && f.app === input.app && f.lw === input.lw)) return textResult("This file is open in this session already.", true);
       const r = await this.#open(m.owner, { ...input, by: g.name, at: Date.now(), tools: [], events: [] }, undefined, may, true);
       if ("error" in r) return textResult(r.message, true);
-      return textResult({ alias: r.file.alias, name: r.file.name, role: r.file.role, tools: visible(r.file).map((t) => `${r.file.alias}.${t.name}`), ...(r.file.moreTools ? { note: moreNote(r.file) } : {}) });
+      return textResult({ alias: r.file.alias, name: r.file.name, role: r.file.role, tools: visible(r.file).map((t) => `${r.file.alias}.${t.name}`), ...noteOf(r.file) });
     }
     if (name === "files.open") return textResult("This session opens connections only.", true);
     if (name === "files.close") {
@@ -1924,6 +1922,21 @@ const rowOf = (r: Record<string, unknown>): CallRow => ({
  * part of them: the agent is shown only those its role and the switches leave it.
  */
 const moreNote = (f: OpenFile) => `Only the first ${f.tools.length} tools this server lists were read; the ones here are those you may use.`;
+
+/** What is wrong with these tools as their server describes them, a line a tool that names it, for its developer (readableTool). */
+const faultsOf = (tools: UpTool[]): string[] => tools.flatMap((t) => (({ faults }) => (faults.length ? [`${t.name}: ${faults.join("; ")}`] : []))(readableTool(t)));
+
+/** What an agent is told beside a file's or connection's tools: that there are more, and which are described wrong. It may be its developer's. */
+function noteOf(f: OpenFile): { note?: string } {
+  const faults = faultsOf(visible(f));
+  const notes = [
+    ...(f.moreTools ? [moreNote(f)] : []),
+    ...(faults.length ? [`Its server describes some tools in a way that isn't MCP's, for its developer to mend. They are listed without the faulty parts. ${faults.slice(0, MAX_FAULTS).join(". ")}.${faults.length > MAX_FAULTS ? ` And ${faults.length - MAX_FAULTS} more.` : ""}`] : []),
+  ];
+  return notes.length ? { note: notes.join(" ") } : {};
+}
+/** So many faulty tools are named to an agent. */
+const MAX_FAULTS = 10;
 
 /** Why a file's or connection's tools couldn't be listed. */
 function noTools(f: OpenFile, e: unknown): string {

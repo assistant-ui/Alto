@@ -376,6 +376,86 @@ export async function everyPage<T>(
   return { items: kept, more: cursor !== undefined && !asked.has(cursor) };
 }
 
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * A tool's schema as MCP has it: type "object", with properties that are schemas and a list of required names. `fault`:
+ * what isn't so in the one given, which `schema` leaves out. One that is for something else than an object is all left out.
+ * A property that is true or false, which is a JSON Schema too, is said as an object, since not every client takes it.
+ */
+function objectSchema(given: unknown): { schema: Record<string, unknown>; fault?: string } {
+  const type = isRecord(given) ? given.type : undefined;
+  if (!isRecord(given) || (type !== undefined && type !== "object" && !(Array.isArray(type) && type.includes("object")))) return { schema: { type: "object" }, fault: `isn't a JSON Schema with type "object"` };
+  const { properties, required, ...rest } = given;
+  const faults: string[] = [];
+  if (type !== "object") faults.push(`lacks type: "object"`);
+  const schema: Record<string, unknown> = { ...rest, type: "object" };
+  if (isRecord(properties)) {
+    const entries = Object.entries(properties);
+    if (entries.some(([, p]) => !isRecord(p) && typeof p !== "boolean")) faults.push("has a property that isn't a JSON Schema");
+    schema.properties = Object.fromEntries(entries.map(([name, p]) => [name, isRecord(p) ? p : p === false ? { not: {} } : {}]));
+  } else if (properties !== undefined) faults.push("has properties that aren't an object");
+  if (Array.isArray(required) && required.every((r) => typeof r === "string")) schema.required = required;
+  else if (required !== undefined) faults.push("has a required that isn't a list of names");
+  return { schema, ...(faults.length ? { fault: faults.join(" and ") } : {}) };
+}
+
+/** Whether each $ref in a schema points to something in it. One with names of its own ($id, $anchor) isn't judged. */
+function refsHold(schema: Record<string, unknown>): boolean {
+  const refs: string[] = [];
+  const left: unknown[] = [schema];
+  while (left.length) {
+    const at = left.pop();
+    if (typeof at !== "object" || at === null) continue;
+    const { $id, $anchor, $ref } = at as { $id?: unknown; $anchor?: unknown; $ref?: unknown };
+    if (typeof $id === "string" || typeof $anchor === "string") return true;
+    if (typeof $ref === "string") refs.push($ref);
+    for (const v of Object.values(at)) left.push(v);
+  }
+  const holds = (ref: string) => {
+    if (ref === "#") return true;
+    if (!ref.startsWith("#/")) return false;
+    let at: unknown = schema;
+    try {
+      for (const key of decodeURIComponent(ref.slice(2)).split("/")) at = Object.entries(at as object).find(([k]) => k === key.replaceAll("~1", "/").replaceAll("~0", "~"))?.[1];
+    } catch {
+      return false;
+    }
+    return at !== undefined;
+  };
+  return [...new Set(refs)].every(holds);
+}
+
+/**
+ * What a server says of a tool, as every MCP client takes it. Many read the list whole: one tool they can't read, and they
+ * refuse all of them (the MCP SDK's client does, Codex and Antigravity for some faults), those of every other open file
+ * too. So a faulty part is mended or left out, and the tool stays: its server checks the arguments all the same.
+ * `faults`: what was wrong, for its developer.
+ */
+export function readableTool(t: { title?: unknown; inputSchema?: unknown; outputSchema?: unknown; annotations?: unknown }) {
+  const faults: string[] = [];
+  const input = objectSchema(t.inputSchema ?? {});
+  if (t.inputSchema === undefined || t.inputSchema === null) faults.push("has no inputSchema");
+  else if (input.fault) faults.push(`its inputSchema ${input.fault}`);
+  const output = t.outputSchema ? objectSchema(t.outputSchema) : undefined;
+  // Clients hold the tool's answers to it, so it is given only as its server meant it. The SDK's 1.x client also reads its
+  // $refs with the list, and refuses the list for one that leads nowhere.
+  if (output && !output.fault && !refsHold(output.schema)) output.fault = "has a $ref to nothing in it";
+  if (output?.fault) faults.push(`its outputSchema ${output.fault}`);
+  const title = typeof t.title === "string" ? t.title : undefined;
+  if (t.title && title === undefined) faults.push("its title isn't text");
+  const said = isRecord(t.annotations) ? Object.entries(t.annotations) : [];
+  const kept = said.filter(([k, v]) => (k === "title" ? typeof v === "string" : !k.endsWith("Hint") || typeof v === "boolean"));
+  if (kept.length < said.length || (t.annotations && !isRecord(t.annotations))) faults.push("has annotations of the wrong type");
+  return {
+    ...(title ? { title } : {}),
+    inputSchema: input.schema,
+    ...(output && !output.fault ? { outputSchema: output.schema } : {}),
+    ...(kept.length ? { annotations: Object.fromEntries(kept) } : {}),
+    faults,
+  };
+}
+
 /** An answer's text, at most `max` bytes of it as they arrive (its length may not be declared); undefined past that. `signal`: stops an answer that never ends, which throws. */
 export async function textUpTo(res: Response, max: number, signal?: AbortSignal): Promise<string | undefined> {
   if (!res.body) return "";

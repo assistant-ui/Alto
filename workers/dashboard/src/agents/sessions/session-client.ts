@@ -29,6 +29,8 @@ export interface SessionFile {
   off: string[];
   /** Its server lists more tools than a session takes: `tools` are the first of them. */
   moreTools?: true;
+  /** What is wrong with its tools as its server describes them, a line a tool, for its developer. Absent on older servers. */
+  toolFaults?: string[];
   readOnlyTools: string[];
   alias: string;
   name: string;
