@@ -80,6 +80,8 @@ function Images({ worker }: { worker: LiveWorker }) {
     );
   const history = useHistory(went, () => say({ text: "Someone has changed that since", detail: "It stays as they left it." }));
   const tools = useTools(picture?.id, state?.look.cut, history.clear);
+  /** The thread whose popup is open. */
+  const [reading, setReading] = useState<string>();
   const { tool, draft, pen, brush, picked, live, stroke, writing, place, part, showing, pins, own, leave } = tools;
 
   // The picture
@@ -162,7 +164,9 @@ function Images({ worker }: { worker: LiveWorker }) {
 
   const touched = !!state && (JSON.stringify(state.look) !== JSON.stringify(PLAIN) || strokes.length > 0 || marks.length > 0);
   const open = threads.filter((one) => !one.resolved);
-  const pinned = tool === "comment" ? (showing === "open" ? open : threads.filter((one) => one.resolved)) : !tool && pins ? open : [];
+  const settled = tool === "comment" && showing === "resolved";
+  // The open one stays when somebody else resolves it, or opens it again: a reply may be half written in it.
+  const pinned = tool === "comment" || (!tool && pins) ? threads.filter((one) => one.resolved === settled || one.id === reading) : [];
   const drawn = live && marks.some(({ id }) => id === live.id) ? marks.map((one) => (one.id === live.id ? live : one)) : marks;
   const cropping = tool === "crop" && !!shown;
   const beside = place && frame && at(matrix, place.x + (place.w ?? 0), place.y);
@@ -217,6 +221,7 @@ function Images({ worker }: { worker: LiveWorker }) {
                 {place && <Part place={place} matrix={matrix} size={size} drawn />}
                 <Pins
                   threads={pinned}
+                  onOpen={(id, to) => setReading((now) => (to ? id : now === id ? undefined : now))}
                   matrix={matrix}
                   size={size}
                   names={names}
