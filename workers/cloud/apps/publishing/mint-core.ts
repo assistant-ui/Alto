@@ -156,7 +156,7 @@ export function restamp(wbn: Uint8Array, stamp: { did: string; build: number; fe
     // Not JSON.
   }
   if (!manifestAt || !manifest) throw new MintError("no-manifest", 'The bundle has no app manifest: the file its index page links (<link rel="manifest">).');
-  const name = typeof manifest.name === "string" && manifest.name.trim() ? manifest.name.trim().slice(0, 60) : undefined;
+  const name = typeof manifest.name === "string" && manifest.name.trim() ? cut(manifest.name.trim(), 60) : undefined;
   if (!name) throw new MintError("no-name", "The app's manifest needs a name.");
   const fields = { ...platformFields(manifest) };
   const replacedDid = typeof fields.did === "string" && fields.did !== stamp.did ? fields.did : undefined;

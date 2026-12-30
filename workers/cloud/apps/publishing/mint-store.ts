@@ -21,6 +21,7 @@
 // whoever holds it, so Mint signs that app's .wbn as it is, with no restamp (mintSign). One object per DID ("k:<did>"),
 // the key sealed with the cloud's at-rest secret (ai-keys.ts); only its owner and the accounts they share it with sign.
 import { appStore, movedTo, storageDid } from "../../identity/did/did-alias";
+import { cut } from "../../../../packages/protocol/src/cut";
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { FormatError, parseAppHead, signatures, signBundle, webCryptoSigner, innerBundle } from "../../../../packages/app-bundle/src/swbn/integrity";
 import { resignedLayout } from "../../../../packages/app-bundle/src/swbn/sections";
@@ -353,7 +354,7 @@ export class MintStore extends DurableObject<MintEnv> {
   async #deploy(user: string, app: unknown, bytes: Uint8Array, note?: unknown, town: string | null = null, once: string | null = null) {
     this.#store(user);
     const slug = checkSlug("app", app);
-    const text = typeof note === "string" ? note.replace(/\s+/g, " ").trim().slice(0, MAX_NOTE) : "";
+    const text = typeof note === "string" ? cut(note.replace(/\s+/g, " ").trim(), MAX_NOTE) : "";
     const sql = this.ctx.storage.sql;
     // The build number is taken before anything awaits, so two deploys at once never share one.
     const now = Date.now();
