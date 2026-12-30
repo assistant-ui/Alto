@@ -229,7 +229,7 @@ const ArtifactsHost = resource((file: File) => {
       }),
       make: tool({
         description: `Gives an empty file its artifact: its title (up to ${MAX_TITLE} characters), its kind and its HTML, one document of up to ${MAX_CHARS} characters. Answers its version. A file that holds another already keeps that, and says so without its version: read it, then write or edit changes it.`,
-        parameters: { type: "object", properties: { title: { type: "string" }, kind: { type: "string", enum: KINDS }, html: { type: "string" } }, required: ["title", "kind", "html"] },
+        parameters: { type: "object", properties: { title: { type: "string" }, kind: { type: "string", enum: KINDS }, html: { type: "string" } }, required: ["title", "kind", "html"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: async ({ title, kind, html }, { caller }) => {
           const answer = await commands.as(caller).make(title, kind as Kind, html);
@@ -241,7 +241,7 @@ const ArtifactsHost = resource((file: File) => {
       }),
       write: tool({
         description: `Replaces the artifact's whole HTML. \`version\`: the one read, make or write answered for the HTML you changed. Lines changed since then by someone else are kept, and the answer is then \`merged\`, with the \`html\` the artifact has now. Refused, with its HTML and version, when they changed the same lines as you: make your change in that HTML and write again. Up to ${MAX_CHARS} characters. Answers the new version.`,
-        parameters: { type: "object", properties: { html: { type: "string" }, version: { type: "string" } }, required: ["html"] },
+        parameters: { type: "object", properties: { html: { type: "string" }, version: { type: "string" } }, required: ["html"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: async ({ html, version }, { caller }) => {
           writer({ caller } as StatewireHost.Ctx);
@@ -265,7 +265,7 @@ const ArtifactsHost = resource((file: File) => {
       }),
       edit: tool({
         description: "Replaces one piece of the artifact's HTML as it is now: `old_text`, which is in it exactly once, becomes `new_text`. For a small change, in place of writing the whole of it again; it takes no version, and answers none: read has the one for a write after it.",
-        parameters: { type: "object", properties: { old_text: { type: "string" }, new_text: { type: "string" } }, required: ["old_text", "new_text"] },
+        parameters: { type: "object", properties: { old_text: { type: "string" }, new_text: { type: "string" } }, required: ["old_text", "new_text"], additionalProperties: false },
         execute: async ({ old_text, new_text }, { caller }) => {
           writer({ caller } as StatewireHost.Ctx);
           const { artifact, page } = found();
@@ -284,7 +284,7 @@ const ArtifactsHost = resource((file: File) => {
       }),
       rename: tool({
         description: `Gives the artifact another title, up to ${MAX_TITLE} characters.`,
-        parameters: { type: "object", properties: { title: { type: "string" } }, required: ["title"] },
+        parameters: { type: "object", properties: { title: { type: "string" } }, required: ["title"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: ({ title }, { caller }) => commands.as(caller).rename(title),
       }),

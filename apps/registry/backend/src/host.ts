@@ -177,7 +177,7 @@ const RegistryHost = resource((store: Store) => {
       }),
       remove: tool({
         description: "Removes a component by its name, for everyone on the file. Send the version read, add or save gave you: it is refused where somebody saved it since, with what it is now. One already gone answers as removed.",
-        parameters: { type: "object", properties: { name: { type: "string" }, version: { type: "integer" } }, required: ["name", "version"] },
+        parameters: { type: "object", properties: { name: { type: "string" }, version: { type: "integer" } }, required: ["name", "version"], additionalProperties: false },
         annotations: { destructiveHint: true, idempotentHint: true },
         execute: async ({ name, version }, { caller }) => {
           const there = state.components.find((c) => c.name === name);

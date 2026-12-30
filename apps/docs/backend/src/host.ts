@@ -84,6 +84,8 @@ const BLOCK = {
     marks: { type: "array", items: { type: "string", enum: [...MARKS] }, description: "Marks on the whole block." },
   },
   required: ["id", "type"],
+  // strayField refuses another name, in words of its own.
+  additionalProperties: true,
 } as const;
 /** What edit takes. */
 const FIELDS = {
@@ -150,6 +152,7 @@ const DocsHost = resource((file: DocsFile) => {
         parameters: {
           type: "object",
           properties: FIELDS,
+          additionalProperties: false,
         },
         execute: async (sent, { caller }) => {
           const edit = asRead(sent);

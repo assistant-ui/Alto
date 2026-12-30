@@ -432,7 +432,7 @@ const SheetsHost = resource((file: SheetsFile) => {
         parameters: {
           type: "object",
           properties: {
-            cells: { type: "object", description: 'By address: { "A1": "Item", "B1": "Price", "B4": { "input": "=SUM(B2:B3)", "bold": true, "format": "currency" } }.' },
+            cells: { type: "object", additionalProperties: true, description: 'By address: { "A1": "Item", "B1": "Price", "B4": { "input": "=SUM(B2:B3)", "bold": true, "format": "currency" } }.' },
             moves: MOVES_PARAM,
           },
           required: ["cells"],

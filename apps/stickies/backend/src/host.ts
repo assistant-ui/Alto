@@ -196,9 +196,9 @@ const StickiesHost = resource((file: StickiesFile) => {
           return { ...(await commands.as(caller).add(crypto.randomUUID(), (color as Color | undefined) ?? "yellow", at.x, at.y, text ?? "")), rev: markOf(text ?? "") };
         },
       })),
-      write: tool({
+      write: elsewhere({ color: "paint changes a sticky's color.", x: "move changes its place.", y: "move changes its place." }, tool({
         description: `Replaces a sticky's text, by its id, with up to ${MAX_CHARS} characters. rev: the one list, add or write answered for the text you change; a blank one needs none. Refused where somebody has written on it since, with what it says now. Answers its id and new rev.`,
-        parameters: { type: "object", properties: { id: { type: "string" }, text: { type: "string" }, rev: { type: "string" } }, required: ["id", "text"] },
+        parameters: { type: "object", properties: { id: { type: "string" }, text: { type: "string" }, rev: { type: "string" } }, required: ["id", "text"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: async ({ id, text, rev }, { caller }) => {
           asRead(id, rev, text);
@@ -207,22 +207,22 @@ const StickiesHost = resource((file: StickiesFile) => {
           const now = state.notes.find((n) => n.id === id);
           return { ...(await done), ...(now?.text === text && { rev: markOf(text) }) };
         },
-      }),
+      })),
       paint: tool({
         description: "Changes a sticky's color, by its id. Answers its id.",
-        parameters: { type: "object", properties: { id: { type: "string" }, color: { type: "string", enum: COLORS } }, required: ["id", "color"] },
+        parameters: { type: "object", properties: { id: { type: "string" }, color: { type: "string", enum: COLORS } }, required: ["id", "color"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: ({ id, color }, { caller }) => commands.as(caller).paint(id, color as Color),
       }),
       move: tool({
         description: `Moves a sticky, by its id, so its top left corner is x and y pixels from the board's (a sticky is 208 wide; y is ${TOP} at least). Answers its id.`,
-        parameters: { type: "object", properties: { id: { type: "string" }, x: { type: "integer" }, y: { type: "integer" } }, required: ["id", "x", "y"] },
+        parameters: { type: "object", properties: { id: { type: "string" }, x: { type: "integer" }, y: { type: "integer" } }, required: ["id", "x", "y"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: ({ id, x, y }, { caller }) => commands.as(caller).move(id, x, y),
       }),
       remove: tool({
         description: "Takes a sticky down, by its id. It is gone for everyone on the board. rev: the one list, add or write answered for it; a blank one needs none. Refused where somebody has written on it since, with what it says now.",
-        parameters: { type: "object", properties: { id: { type: "string" }, rev: { type: "string" } }, required: ["id"] },
+        parameters: { type: "object", properties: { id: { type: "string" }, rev: { type: "string" } }, required: ["id"], additionalProperties: false },
         annotations: { destructiveHint: true, idempotentHint: true },
         execute: ({ id, rev }, { caller }) => {
           asRead(id, rev);

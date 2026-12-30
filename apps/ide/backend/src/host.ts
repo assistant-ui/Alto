@@ -214,7 +214,7 @@ const IdeHost = resource((project: Project) => {
       }),
       write: tool({
         description: `Makes the file at a path, or replaces the whole text of the one there. \`version\`: the one read or write answered for the text you changed; a new file has none. Lines changed since then by someone else are kept, and the answer is then \`merged\`, with the \`text\` the file has now. Refused, with the file's text and version, when they changed the same lines as you: make your change in that text and write again. Up to ${MAX_CHARS} characters, ${MAX_FILES} files. Answers its path and new version.`,
-        parameters: { type: "object", properties: { path: { type: "string" }, text: { type: "string" }, version: { type: "string" } }, required: ["path", "text"] },
+        parameters: { type: "object", properties: { path: { type: "string" }, text: { type: "string" }, version: { type: "string" } }, required: ["path", "text"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: async ({ path, text, version }, { caller }) => {
           const file = at(path);
@@ -244,7 +244,7 @@ const IdeHost = resource((project: Project) => {
       }),
       rename: tool({
         description: "Moves the file at `from` to the path `to`, where no file is. Answers its new path.",
-        parameters: { type: "object", properties: { from: { type: "string" }, to: { type: "string" } }, required: ["from", "to"] },
+        parameters: { type: "object", properties: { from: { type: "string" }, to: { type: "string" } }, required: ["from", "to"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: async ({ from, to }, { caller }) => {
           const file = at(from);
@@ -256,7 +256,7 @@ const IdeHost = resource((project: Project) => {
       }),
       remove: tool({
         description: "Removes the file at a path, for everyone on the project. `version`: the one read or write answered for it; only an empty file goes without. Refused where somebody has changed the file since, with the text and version it has now.",
-        parameters: { type: "object", properties: { path: { type: "string" }, version: { type: "string" } }, required: ["path"] },
+        parameters: { type: "object", properties: { path: { type: "string" }, version: { type: "string" } }, required: ["path"], additionalProperties: false },
         annotations: { destructiveHint: true, idempotentHint: true },
         execute: async ({ path, version }, { caller }) => {
           const file = at(path);

@@ -341,7 +341,7 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
       }),
       set_garden: tool({
         description: "The gardener's own record of its last look at a blueprint (what it read, when, at which commit), as an object it shapes itself; read_blueprint answers it with the text as it is now. Replaces what was set. Never part of the text.",
-        parameters: { type: "object", properties: { id: { type: "string", description: "The blueprint's id (harvest)." }, garden: { type: "object" } }, required: ["id", "garden"], additionalProperties: false },
+        parameters: { type: "object", properties: { id: { type: "string", description: "The blueprint's id (harvest)." }, garden: { type: "object", additionalProperties: true } }, required: ["id", "garden"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: ({ id: name, garden }, { caller }) => commands.as(caller).setGarden(name, garden),
       }),

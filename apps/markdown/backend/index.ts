@@ -98,7 +98,7 @@ export class Doc extends DurableObject<Env> {
           }),
           write: tool({
             description: `Replaces the whole text, up to ${MAX_BYTES / 1024} KB. The call itself is at most 1 MB, and quotes and line breaks take twice the room in it. rev is the revision read answered: once the document has moved past it, the write is refused (conflict), so read again. Answers the new revision.`,
-            parameters: { type: "object", properties: { text: { type: "string" }, rev: { type: "integer" } }, required: ["text", "rev"] },
+            parameters: { type: "object", properties: { text: { type: "string" }, rev: { type: "integer" } }, required: ["text", "rev"], additionalProperties: false },
             annotations: { destructiveHint: true },
             execute: ({ text, rev }, { caller }) => {
               if (!canWrite(rolesOf(caller))) throw new StatewireReject("Only the document's owner and editors change it.", { code: "forbidden" });

@@ -34,8 +34,8 @@ const id = { type: "string", description: "Layer ID from get_tree." } as const;
 const revision = { type: "integer", description: "Current revision from get_tree or the last successful write." } as const;
 const read = { readOnlyHint: true } as const;
 const resources = {
-  tokens: { type: "object", description: "Paper variable names mapped to literal values, with or without leading --. Existing tokens win." },
-  pictures: { type: "object", description: "Optional inline image data keyed by Paper layer ID. Otherwise open the file in Design to import Paper images." },
+  tokens: { type: "object", additionalProperties: true, description: "Paper variable names mapped to literal values, with or without leading --. Existing tokens win." },
+  pictures: { type: "object", additionalProperties: true, description: "Optional inline image data keyed by Paper layer ID. Otherwise open the file in Design to import Paper images." },
 } as const;
 const source = { type: "object", properties: { page, id, offset: { type: "integer" }, revision }, required: ["id"] } as const;
 function chunk(jsx: string, current: number, offset = 0, expected?: number) {
@@ -223,7 +223,7 @@ const host = resource((store: Store) => {
       }),
       update_styles: tool({
         description: "Patch only named inline styles. Use camelCase keys and null to clear. Returns revision.",
-        parameters: { type: "object", properties: { page, revision, id, style: { type: "object" } }, required: ["revision", "id", "style"], additionalProperties: false },
+        parameters: { type: "object", properties: { page, revision, id, style: { type: "object", additionalProperties: true } }, required: ["revision", "id", "style"], additionalProperties: false },
         execute: ({ page, revision, id, style }, { caller }) => commands.as(caller).edit(revision, [{ type: "style", id, style: style as Record<string, string | number | null> }], uid(), true, page),
       }),
       set_text: tool({
@@ -241,7 +241,7 @@ const host = resource((store: Store) => {
       }),
       apply: tool({
         description: 'One undoable batch of up to 200 edits. Each is {type:"style",id,style}, {type:"set",id,fields}, {type:"move",id,parent,index}, {type:"remove",id}, {type:"insert",parent,node}, {type:"token",key,value}, {type:"data",values}, {type:"convert",id,kind:"text"|"button"|"input"} or {type:"font",family,weight:"500",value:"data:font/woff2;base64,..."} (null to remove). A node matches get_tree. Optional request is a stable retry ID. Returns inserted IDs and revision.',
-        parameters: { type: "object", properties: { page, revision, ops: { type: "array", items: { type: "object" } }, request: { type: "string" } }, required: ["revision", "ops"], additionalProperties: false },
+        parameters: { type: "object", properties: { page, revision, ops: { type: "array", items: { type: "object", additionalProperties: true } }, request: { type: "string" } }, required: ["revision", "ops"], additionalProperties: false },
         annotations: { destructiveHint: true },
         execute: ({ page, revision, ops, request }, { caller }) => commands.as(caller).edit(revision, ops as Op[], request ?? uid(), true, page),
       }),
