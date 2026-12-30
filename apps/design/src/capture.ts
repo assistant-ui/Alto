@@ -13,6 +13,8 @@ export async function snapshot(element: HTMLElement, fonts: string) {
     node.style.cssText = [...style].filter((k) => !k.startsWith("--")).map((k) => k + ":" + style.getPropertyValue(k)).join(";");
     node.style.animation = "none";
     node.style.transition = "none";
+    // Copied as a colour, this one would paint a placeholder like typed text.
+    node.style.webkitTextFillColor = "currentcolor";
   }
   const width = element.offsetWidth ?? element.clientWidth, height = element.offsetHeight ?? element.clientHeight;
   if (!width || !height) throw new Error("Select a visible layer for the screenshot.");
