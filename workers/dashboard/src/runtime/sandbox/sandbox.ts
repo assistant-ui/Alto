@@ -39,7 +39,7 @@ import { declares, notDeclared } from "../../../../../packages/app-bundle/src/sw
 import { mayAct, RATE_LIMITED, isShellAction, type SheetGate } from "../../shell/shell-actions";
 import { askInstead } from "../capabilities/ai-instead";
 import { onThemeChanged, theme } from "../../shell/theme";
-import type { FramePost } from "../../../../../packages/shell/src/sandbox-frame";
+import { secretGoes, type FramePost } from "../../../../../packages/shell/src/sandbox-frame";
 import type { StoreBoot } from "../../apps/install/store-boot";
 import type { BlankError } from "../../../../sandbox/src/blank";
 import { ask as askKept, askKey, keep, keepKey } from "../../platform/storage/kept";
@@ -523,7 +523,7 @@ export function launch(
       const shares = (msg.type === "alto:share-sheet" && !msg.actor) || msg.type === "alto:share-file";
       const actor = shares ? await moveIn() : undefined;
       if (!actor) {
-        const said = await cloudRequest(app, liveFile, msg, gate, embed, currentApp, onOpenFile, watches.agents, looked, press, picture, event.source ? { frame: event.source as Window, origin: event.origin } : undefined);
+        const said = await cloudRequest(app, liveFile, msg, gate, embed, currentApp, onOpenFile, watches.agents, looked, press, picture, event.source ? { frame: event.source as Window, origin: event.origin, secretGoes: () => secretGoes(iframe) } : undefined);
         if (msg.type !== "alto:hello") return said;
         const file = said.grain as Record<string, unknown> | undefined;
         const kept = file && (await keptCopy?.());

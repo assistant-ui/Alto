@@ -202,6 +202,25 @@ const staleBootPage = (url: string, boot: number | undefined) => new URL(url, lo
 const STALE_RETRY_MS = 1000;
 
 /**
+ * Asked as a secret of the frame's would go to the page in `iframe` (dbat.ts, FrameOf), and only then: whether that
+ * page said, in its first hello, that it passes one on (`secrets`: the sandbox's script does, in a page its service
+ * worker served since it learned to). A page that didn't would keep the secret to itself, and the host's broker hands a
+ * window without one no token: so the frame is loaded once more, as the caller opened it, and the answer (no) waits
+ * until then, so that page asks no broker meanwhile. Once for each frame, whatever its pages send; after that a page
+ * without the word gets no secret at once, and its app says that it can't reach its file.
+ *
+ * The word decides this and nothing else. An app's own code can send that hello too: it gets its own frame's secret,
+ * which says nothing about what its token may do, or leaves it out and gets no token.
+ */
+export const secretGoes = (iframe: HTMLIFrameElement): Promise<boolean> => secretAsks.get(iframe)?.() ?? Promise.resolve(false);
+const secretAsks = new WeakMap<HTMLIFrameElement, () => Promise<boolean>>();
+/**
+ * How long after such an ask the frame is loaded again: the origin's service worker has the script that says the word
+ * by then. A browser looks for a newer worker only about a second after a page's load, and takes it a moment later.
+ */
+const SECRETS_RETRY_MS = 4000;
+
+/**
  * Mounts the shared sandbox iframe lifecycle onto `iframe`: sandbox attributes, color-scheme, pinch forwarding,
  * AUI-874 boot-page gating, direct-open + alto:empty fallback, and alto:open-external. A stale boot page's refusal
  * (staleBootPage) isn't the caller's: the frame opens that boot URL once more, and the fresh page's alto:ready calls
@@ -223,6 +242,15 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
   let bootUrl: string | undefined;
   let staleRetried = false;
   let opens = 0;
+  /** The URL the caller opened straight into the app last (openDirect), when that was its last open. */
+  let directUrl: string | undefined;
+  /**
+   * Whether the document in the frame said `secrets` in its first hello (secretGoes): each such hello's own word, and
+   * none once the caller opens something else. And whether the frame was loaded once more for a page that didn't,
+   * which nothing a page sends, and no later open, sets back.
+   */
+  let saysSecrets = false;
+  let loadedAgain = false;
 
   const flags = options.flags ?? SANDBOX_FLAGS;
   iframe.setAttribute("sandbox", flags);
@@ -265,6 +293,35 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
     clearTimeout(noScript);
     asked = "";
   };
+
+  /** Opens what the caller opened last once more, `ms` later, unless it opened something else meanwhile or `unless` says so then. */
+  const openAgain = (ms: number, unless?: () => boolean) => {
+    const boot = bootUrl;
+    const url = boot ?? directUrl;
+    const turn = opens;
+    return new Promise<void>((done) =>
+      setTimeout(() => {
+        if (url !== undefined && !disposed && turn === opens && !unless?.()) {
+          saysSecrets = false;
+          doc = boot === undefined ? "app" : "navigating";
+          readyWaits = false;
+          expectAppLoad = boot === undefined;
+          renew(url);
+        }
+        done();
+      }, ms),
+    );
+  };
+  /** secretGoes for this frame. While the second load waits, every ask waits with it; a page that said the word meanwhile (the app loaded its own again) stays. */
+  let again: Promise<boolean> | undefined;
+  const asksSecret = (): Promise<boolean> => {
+    if (again) return again;
+    if (disposed || saysSecrets || loadedAgain) return Promise.resolve(!disposed && saysSecrets);
+    loadedAgain = true;
+    const wait = (again = openAgain(SECRETS_RETRY_MS, () => saysSecrets).then(() => !disposed && saysSecrets)).finally(() => (again = undefined));
+    return wait;
+  };
+  secretAsks.set(iframe, asksSecret);
 
   const onLoad = () => {
     if (disposed) return;
@@ -329,16 +386,7 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
         case "alto:error":
           if (bootUrl && !staleRetried && staleBootPage(bootUrl, readyBoot)) {
             staleRetried = true;
-            const url = bootUrl;
-            const turn = opens;
-            // Unless the caller opened something else meanwhile.
-            setTimeout(() => {
-              if (disposed || turn !== opens) return;
-              doc = "navigating";
-              readyWaits = false;
-              expectAppLoad = false;
-              renew(url);
-            }, STALE_RETRY_MS);
+            void openAgain(STALE_RETRY_MS);
             return;
           }
           // The browser's refusal in this page's own words: the frame's are the app's to write.
@@ -384,6 +432,8 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
     empties = 0;
     // Alto's script says it first on each page of the app's, one the app itself loads again too.
     if (type === "alto:hello" && data.preflight === true) {
+      // Whether this page passes a secret on: its own word, which an app can send too, so only secretGoes reads it.
+      saysSecrets = data.secrets === true;
       // A page of the app's, by its own word: nothing waits for the answer of the document that loaded before it.
       pointed();
       options.onPageLeft?.();
@@ -415,6 +465,8 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
       opens++;
       pointed();
       bootUrl = undefined;
+      directUrl = url;
+      saysSecrets = false;
       doc = "app";
       readyWaits = false;
       expectAppLoad = true;
@@ -428,6 +480,8 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
       opens++;
       pointed();
       bootUrl = url;
+      directUrl = undefined;
+      saysSecrets = false;
       staleRetried = false;
       readyBoot = 0;
       doc = "navigating";
@@ -443,6 +497,8 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
       opens++;
       pointed();
       bootUrl = undefined;
+      directUrl = undefined;
+      saysSecrets = false;
       doc = "app";
       readyWaits = false;
       expectAppLoad = false;
@@ -452,6 +508,7 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
     dispose() {
       if (disposed) return;
       disposed = true;
+      if (secretAsks.get(iframe) === asksSecret) secretAsks.delete(iframe);
       clearTimeout(noScript);
       unwatchScheme();
       offPinch();

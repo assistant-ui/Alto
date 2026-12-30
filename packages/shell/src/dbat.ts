@@ -73,10 +73,15 @@ export interface DbatBroker {
 const hellos = new WeakMap<DbatBroker, (to?: FrameOf) => Promise<BrokerHello | undefined>>();
 export const brokerHello = (broker: DbatBroker, to?: FrameOf) => hellos.get(broker)?.(to) ?? Promise.resolve(undefined);
 
-/** One of this page's app frames: its window, and the origin its page is on (the only one messages to it name). */
+/**
+ * One of this page's app frames: its window, and the origin its page is on (the only one messages to it name).
+ * `secretGoes`: asked only as a secret would go to it, whether its page passes one on (sandbox-frame.ts secretGoes);
+ * a page that doesn't gets none, and so no token.
+ */
 export interface FrameOf {
   frame: Window;
   origin: string;
+  secretGoes: () => Promise<boolean>;
 }
 export interface BrokerHello {
   frame: string;
@@ -251,7 +256,10 @@ export function unstable_dbatBroker(options: DbatBrokerOptions): DbatBroker {
   hellos.set(broker, async (to) => {
     await Promise.race([loadedOnce, new Promise((done) => setTimeout(done, LOAD_WAIT_MS))]);
     if (destroyed || !answered || !frame.isConnected) return undefined;
-    return { frame: name, host, ...(options.shows && to && { secret: frameSecret(to) }) };
+    // Only a page that passes its secret on gets one (secretGoes waits while such a frame loads again).
+    const passes = !!options.shows && !!to && (await to.secretGoes());
+    if (destroyed || !frame.isConnected) return undefined;
+    return { frame: name, host, ...(passes && to && { secret: frameSecret(to) }) };
   });
   return broker;
 }
