@@ -25,7 +25,8 @@ const header = (p: Part | undefined, name: string) => p?.headers?.find((h) => h.
 /** Gmail's base64url body, decoded in the part's charset (UTF-8 when it names none Workers know). */
 function decodeBody(data: string, contentType: string | undefined): string {
   const bin = atob(data.replace(/-/g, "+").replace(/_/g, "/"));
-  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   const charset = /charset="?([^";\s]+)/i.exec(contentType ?? "")?.[1] ?? "utf-8";
   try {
     return new TextDecoder(charset).decode(bytes);
@@ -34,22 +35,44 @@ function decodeBody(data: string, contentType: string | undefined): string {
   }
 }
 
-/** The message's text and HTML bodies (the first of each that isn't a file), and its files. */
+/** `original`: another message is in it whole, as the one a delivery failure is about. */
+type Bodies = { text?: string; html?: string; original?: boolean };
+
+/** Plain text as HTML, for a message whose other parts are HTML. */
+const asHtml = (text = "") => `<div style="white-space:pre-wrap">${text.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</div>`;
+
+/** What parts say one after another, `glue` between them, or `line` on either side of an original. */
+const joined = (parts: Bodies[], said: (b: Bodies) => string | undefined, glue: string, line: string) =>
+  parts
+    .filter((b) => said(b) !== undefined)
+    .map((b, i, all) => (i ? (b.original || all[i - 1]!.original ? line : glue) : "") + said(b))
+    .join("");
+
+/** The message's text and HTML bodies, and its files. Words can come in several parts, as with a file put between two paragraphs. */
 function bodiesOf(root: Part | undefined) {
-  let text: string | undefined;
-  let html: string | undefined;
   const attachments: MailMessage["attachments"] = [];
-  const walk = (p: Part) => {
+  const walk = (p: Part): Bodies => {
     const type = (p.mimeType ?? "").toLowerCase();
     if (p.filename) {
       attachments.push({ filename: p.filename, ...(p.mimeType && { mimeType: p.mimeType }), ...(typeof p.body?.size === "number" && { size: p.body.size }) });
-      return;
+      return {};
     }
-    if (p.body?.data && type === "text/plain" && text === undefined) text = decodeBody(p.body.data, header(p, "Content-Type"));
-    else if (p.body?.data && type === "text/html" && html === undefined) html = decodeBody(p.body.data, header(p, "Content-Type"));
-    for (const c of p.parts ?? []) walk(c);
+    if (p.body?.data && type === "text/plain") return { text: decodeBody(p.body.data, header(p, "Content-Type")) };
+    if (p.body?.data && type === "text/html") return { html: decodeBody(p.body.data, header(p, "Content-Type")) };
+    const parts = (p.parts ?? []).map(walk).filter((b) => b.text !== undefined || b.html !== undefined);
+    const original = type === "message/rfc822" || parts.some((b) => b.original);
+    const text = parts.find((b) => b.text !== undefined)?.text;
+    const html = parts.find((b) => b.html !== undefined)?.html;
+    // The same words in other forms (alternative), or a body and what it uses (related): the first of each.
+    if (parts.length < 2 || /^multipart\/(alternative|related)$/.test(type)) return { text, html, original };
+    // Under any other type (mixed, report, signed), every part with words, in order.
+    return {
+      text: text === undefined ? undefined : joined(parts, (b) => b.text, "\n", "\n\n----------\n\n"),
+      html: html === undefined ? undefined : joined(parts, (b) => b.html ?? asHtml(b.text), "", "<hr>"),
+      original,
+    };
   };
-  if (root) walk(root);
+  const { text, html } = root ? walk(root) : {};
   return { text, html, attachments };
 }
 
