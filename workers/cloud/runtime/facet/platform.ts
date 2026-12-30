@@ -442,11 +442,9 @@ function wrap(Base, name) {
         state.toldBilled = state.billed;
         state.toldBusy = state.busy;
         const p = state.platform;
-        // Last: the rows since the last word that count for the file's date (__altoDated). Unknown counts as some.
-        const dated = this.__altoDated();
-        const since = state.dated === undefined ? 1 : dated - state.dated;
-        state.dated = dated;
-        if (p && typeof p.changed === "function") p.changed(state.writes, state.heard, state.billed, state.nth, this.#size(), state.busy, state.meter?.since(), since).catch(() => {});
+        // Last: the rows since they were last told that count for the file's date (#datedSince). Unknown counts as some.
+        const dated = this.#datedSince() ?? 1;
+        if (p && typeof p.changed === "function") p.changed(state.writes, state.heard, state.billed, state.nth, this.#size(), state.busy, state.meter?.since(), dated).catch(() => {});
       };
       const wait = (state.told ?? 0) + (guest ? TELL_GUEST_MS : TELL_CHANGED_MS) - Date.now();
       if (wait <= 0 || burst) return tell();
@@ -476,7 +474,8 @@ function wrap(Base, name) {
     /** Hears the messages of the sockets the app accepted itself while it answered the request store is of. */
     #hear(store) {
       this.#state.writes = this.__altoWrites();
-      this.#state.dated = this.__altoDated();
+      // Where the date's count starts, the first time alone: a later request leaves what waits to be told.
+      this.#state.dated ??= this.__altoDated();
       const accepted = acceptedSockets();
       for (let i = 0; i < accepted.length; i++) {
         const inAccept = own(accepted[i], 1);
@@ -753,6 +752,19 @@ function wrap(Base, name) {
     }
     __altoDated() {
       return this.__altoWrites() - (this.#state.own ?? 0);
+    }
+    // The rows that count for the date since they were last told, and told with this: state.dated is the count as last
+    // told, kept here alone and moved here alone. Undefined the first time, when nothing was told yet.
+    #datedSince() {
+      const state = this.#state;
+      const now = this.__altoDated();
+      const since = state.dated === undefined ? undefined : now - state.dated;
+      state.dated = now;
+      return since;
+    }
+    // The same for the supervisor, as it dates a request's rows (the runner's #noteChange, #changesFirst): 0 the first time.
+    __altoDatedSince() {
+      return this.#datedSince() ?? 0;
     }
     // The same in a guest's draft, and the rows Cloudflare bills for them (workers/cloud/files/guests/guest-id.ts GUEST_COST).
     __altoBilled() {

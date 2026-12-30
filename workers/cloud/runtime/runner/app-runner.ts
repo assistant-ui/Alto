@@ -359,8 +359,6 @@ export class AppRunner extends DurableObject<Env> {
   #upgrading?: { bundleHash: string; run: Promise<void> };
   /** The rows the running facet had written at the last call that may write; a change AppStore hasn't heard yet, and when it last did (#noteChange). */
   #changes?: number;
-  /** The facet's count for the file's date (its __altoDated), as last read: for #changedAt alone, and for nothing that protects. */
-  #dated?: number;
   #changedAt?: number;
   #updatedNoted = 0;
   #updatedTimer?: ReturnType<typeof setTimeout>;
@@ -2858,14 +2856,13 @@ export class AppRunner extends DurableObject<Env> {
       if (typeof n !== "number" || n === this.#changes) return;
       const seen = this.#changes;
       this.#changes = n;
-      // The date's own count. A facet from before it has none, and a guest's draft is dated by all it writes: both as ever.
-      const dated: unknown = guest ? undefined : await this.#withFacet((facet) => facet.__altoDated()).catch(() => undefined);
-      const was = this.#dated;
-      this.#dated = typeof dated === "number" ? dated : undefined;
       // Unknown before (#changesFirst couldn't read it), or the facet started again with nothing written since.
       if (seen === undefined || (n < seen && n === 0)) return;
-      // Rows were written, and only Statewire's own note of a page's commands: the file is as it was.
-      if (typeof dated === "number" && dated === was) return;
+      // The rows that count for the date since the facet last told them (its __altoDatedSince, which keeps that count):
+      // none, and only Statewire's own note of a page's commands was written. A facet from before it has no such
+      // count, and a guest's draft is dated by all it writes: both as ever. For the date alone.
+      const dated: unknown = guest ? undefined : await this.#withFacet((facet) => facet.__altoDatedSince()).catch(() => undefined);
+      if (dated === 0) return;
       this.#changedAt = Date.now();
       this.#tellUpdated();
     })().catch(() => {});
@@ -2932,8 +2929,12 @@ export class AppRunner extends DurableObject<Env> {
     if (this.#changes !== undefined) return;
     const n: unknown = await this.#withFacet((facet) => facet.__altoWrites()).catch(() => null);
     if (typeof n === "number") this.#changes = n;
-    const dated: unknown = await this.#withFacet((facet) => facet.__altoDated()).catch(() => null);
-    if (typeof dated === "number") this.#dated = dated;
+    // The date's count starts here too. Rows a socket wrote that nobody was told of yet are dated now.
+    const dated: unknown = await this.#withFacet((facet) => facet.__altoDatedSince()).catch(() => null);
+    if (typeof dated === "number" && dated > 0) {
+      this.#changedAt = Date.now();
+      this.#tellUpdated();
+    }
   }
 
   /**
