@@ -9,8 +9,13 @@ export type Piece<T> = { now: () => T; to: (is: T) => Promise<unknown> };
 export type Change = Piece<unknown> & { is: unknown };
 export const change = <T>(part: Piece<T>, is: T): Change => ({ ...part, is }) as Change;
 
-/** What one step did, part by part. `undone`: it was taken back, and can be done again. */
-type Step = { parts: (Piece<unknown> & { before: unknown; after: unknown })[]; undone?: boolean };
+/**
+ * What one step did, part by part. `n`: its place, later ones have a higher one. `undone`: it was taken back, and the latest
+ * place there was then: it can be done again until the file takes a later step, and not while one is on its way.
+ */
+type Step = { n: number; parts: (Piece<unknown> & { before: unknown; after: unknown })[]; undone?: number };
+const undoable = (steps: Step[]) => steps.findLast((one) => one.undone === undefined);
+const redoable = (steps: Step[], taken: number) => steps.find(({ undone }) => undone !== undefined && undone >= taken && !steps.some(({ n }) => n > undone));
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 const MOST = 200;
@@ -23,8 +28,10 @@ export type Went = "taken" | "refused" | "unsent";
 
 /** `run` sends a command, says why where it couldn't, and answers how it went. `stays`: says that a part of a step was left as it is. */
 export function useHistory(run: (work: () => Promise<unknown>) => Promise<Went>, stays: () => void): History {
-  /** In the order they were made; those undone come last. What is on its way counts as done: the page shows it at once, and the file takes one after the other. */
+  /** In the order they were made. What is on its way counts as done: the page shows it at once, and the file takes one after the other. */
   const list = useRef<Step[]>([]);
+  /** The place of the last step made, and of the last the file took. */
+  const places = useRef({ made: 0, taken: 0 }).current;
   const [, drawn] = useState(0);
   const told = useRef({ run, stays });
   told.current = { run, stays };
@@ -35,7 +42,7 @@ export function useHistory(run: (work: () => Promise<unknown>) => Promise<Went>,
     };
     const without = (step: Step) => list.current.filter((one) => one !== step);
     const go = (back: boolean) => {
-      const step = back ? list.current.findLast((one) => !one.undone) : list.current.find((one) => one.undone);
+      const step = back ? undoable(list.current) : redoable(list.current, places.taken);
       if (!step) return;
       const [was, will] = back ? (["after", "before"] as const) : (["before", "after"] as const);
       // A part that somebody else has changed since is theirs now, and no longer of this step.
@@ -43,7 +50,8 @@ export function useHistory(run: (work: () => Promise<unknown>) => Promise<Went>,
       if (left.length < step.parts.length) told.current.stays();
       step.parts = left;
       if (!left.length) return set(without(step));
-      step.undone = back;
+      const had = step.undone;
+      step.undone = back ? places.made : undefined;
       drawn((n) => n + 1);
       // One that couldn't be sent is still there to try again; one the file refuses would be refused each time, and is
       // let go, so that the steps under it can be reached.
@@ -51,36 +59,32 @@ export function useHistory(run: (work: () => Promise<unknown>) => Promise<Went>,
         .run(() => Promise.all(left.map((part) => part.to(part[will]))))
         .then((went) => {
           if (went === "refused") return set(without(step));
-          if (went === "unsent") step.undone = !back;
+          if (went === "unsent") step.undone = had;
           drawn((n) => n + 1);
         });
     };
-    /** A new step: what was undone can't be done again. Answers the way back, where the file doesn't take it. */
     const made = (parts: Step["parts"]) => {
-      const step: Step = { parts };
-      const undone = list.current.filter((one) => one.undone);
-      set([...list.current.filter((one) => !one.undone), step].slice(-MOST));
-      return () => {
-        const last = list.current.at(-1) === step;
-        set(last ? [...without(step), ...undone] : without(step));
-      };
+      const step: Step = { n: ++places.made, parts };
+      set([...list.current, step].slice(-MOST));
+      return step;
     };
     return {
       does: async (changes: Change[]) => {
         const parts = changes.filter(({ now, is }) => !same(now(), is)).map(({ now, to, is }) => ({ now, to, before: now(), after: is }));
         if (!parts.length) return;
         const sent = Promise.all(parts.map((part) => part.to(part.after)));
-        const never = made(parts);
+        const step = made(parts);
         await sent.catch((e: unknown) => {
-          never();
+          set(without(step));
           throw e;
         });
+        places.taken = Math.max(places.taken, step.n);
       },
-      did: <T>(part: Piece<T>, before: T, after: T) => void made([{ ...(part as Piece<unknown>), before, after }]),
+      did: <T>(part: Piece<T>, before: T, after: T) => void (places.taken = made([{ ...(part as Piece<unknown>), before, after }]).n),
       clear: () => set([]),
       undo: () => go(true),
       redo: () => go(false),
     };
-  }, []);
-  return { ...actions, undo: list.current.some((one) => !one.undone) ? actions.undo : undefined, redo: list.current.some((one) => one.undone) ? actions.redo : undefined };
+  }, [places]);
+  return { ...actions, undo: undoable(list.current) ? actions.undo : undefined, redo: redoable(list.current, places.taken) ? actions.redo : undefined };
 }
