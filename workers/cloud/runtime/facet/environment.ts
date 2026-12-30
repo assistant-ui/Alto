@@ -147,6 +147,10 @@ function makeConnections(platform) {
       }
       const r = await call("github", GITHUB_API + "/repos/" + owner + "/" + repo);
       if (r.ok.status !== 200) {
+        // A rate limit is a 403 too, and says nothing of the person's access.
+        if (r.ok.status === 429 || (r.ok.status === 403 && (r.ok.headers["x-ratelimit-remaining"] === "0" || /rate limit/i.test(r.ok.body)))) {
+          throw codedError("github", "GitHub's rate limit was reached. Try again in a few minutes.");
+        }
         if ([301, 302, 307, 403, 404].includes(r.ok.status)) return null;
         throw codedError("github", "GitHub answered " + r.ok.status + " for " + owner + "/" + repo + ".");
       }
