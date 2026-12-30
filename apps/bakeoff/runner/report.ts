@@ -170,6 +170,18 @@ export async function sendTrace(file: Pick<Bakeoff, "call">, id: number, reads: 
   });
 }
 
+/** Errors the file itself writes when ending a run (cancel, or a runner's next claim abandoning it). */
+const SERVER_STOP_ERRORS = new Set(["Stopped.", "Cancelled.", "The runner stopped during this run."]);
+const sameCommits = (a: readonly Commit[] | undefined, b: readonly Commit[]) =>
+  Array.isArray(a) && a.length === b.length && a.every((c, i) => c.sha === b[i]?.sha && c.subject === b[i]?.subject && c.by === b[i]?.by);
+const matchesEnd = (run: Run, kept: readonly Commit[] | undefined, end: { status: "done" | "failed"; error?: string }, commits: readonly Commit[]) => {
+  if (run.status !== end.status || run.error !== end.error || !sameCommits(kept, commits)) return false;
+  // On a legacy host without finish tickets, a failure with no commits and a server-stop error (or no error)
+  // cannot be told apart from a concurrent cancel or abandon.
+  if (end.status === "failed" && !commits.length && (!end.error || SERVER_STOP_ERRORS.has(end.error))) return false;
+  return true;
+};
+
 /**
  * A run's output on its way to the file: entries pushed to `pending` go at each `flush`, one send at a time, in order,
  * each redacted (its text, title and call) and cut to what an entry holds, up to what a run keeps (with the model the
@@ -243,33 +255,42 @@ export function output(file: Pick<Bakeoff, "call">, id: number, redact: (text: s
       pending.push({ kind: "note", text });
     }
     let commits = end.commits.slice(-LIMITS.commits).map((c) => ({ ...c, subject: cut(redact(c.subject), LIMITS.subject) }));
-    let confirm = false;
-    let withoutCommits = false;
+    let ticket: string | undefined = randomUUID();
+    /** A previous finish attempt failed without an answer: a legacy host without finish tickets may already have taken it. */
+    let uncertain = false;
+    /** The last finish attempt was refused: check whether the run is still running (for ticket/commit fallback) or ended. */
+    let refused: Refused | undefined;
     for (until ??= Date.now() + END_MS; ; await sleep(FLUSH_MS)) {
       await flush();
       const late = Date.now() > until;
       if ((unsure || pending.length) && !late && !signedOut) continue;
       try {
-        if (confirm) {
-          // The file may already have taken the end. Only a run it still has running can be finished again.
-          const { run } = await file.call<{ run: Run }>("get", { id, include: [] });
-          if (run.status !== "running") return run.status === end.status;
-          confirm = false;
-          if (withoutCommits) {
+        if (refused) {
+          const { run, commits: kept } = await file.call<{ run: Run; commits?: Commit[] }>("get", { id, include: ["commits"] });
+          if (run.status !== "running") return uncertain && matchesEnd(run, kept, end, commits);
+          uncertain = false;
+          const reason = refused;
+          refused = undefined;
+          if (ticket && (/\bticket\b/i.test(reason.message) || !commits.length)) {
+            ticket = undefined;
+          } else if (commits.length) {
             pending.push({ kind: "note", text: `The file refused the end with its ${plural(commits.length, "commit")}. Finishing without them.` });
             commits = [];
-            withoutCommits = false;
+            if (ticket) ticket = randomUUID();
             await flush();
+          } else {
+            return false;
           }
         }
-        await file.call("finish", { id, ...end, commits });
+        await file.call("finish", { id, ...end, commits, ...(ticket && { ticket }) });
         return true;
       } catch (error) {
-        const over = late || error instanceof SignedOut || (error instanceof Refused && (confirm || !commits.length));
+        const retryableRefusal = error instanceof Refused && !refused && (uncertain || commits.length > 0 || ticket !== undefined);
+        const over = late || error instanceof SignedOut || (error instanceof Refused && !retryableRefusal);
         say(`Run ${id}: couldn't finish (${end.error ?? end.status})${over ? "" : `, again in ${FLUSH_MS} ms`}: ${error instanceof Error ? error.message : String(error)}`);
         if (over) return false;
-        if (error instanceof Refused) withoutCommits = true;
-        confirm = true;
+        if (error instanceof Refused) refused = error;
+        else if (!refused) uncertain = true;
       }
     }
   };

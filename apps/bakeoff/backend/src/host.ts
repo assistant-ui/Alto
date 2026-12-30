@@ -51,7 +51,7 @@
 //                                                    and stop: true once it's cancelled
 //              add_image { id, name, part, data }    the runner: a picture a craft run's check took, base64, part by
 //                                                    part, served at /runs/<id>/images/<name>
-//              finish { id, status, commits, error? }   the runner: the run ends
+//              finish { id, status, commits, error?, ticket? }   the runner: the run ends
 //              copy { id, run?, commits?, log?, files?, trace?, app?, end? }   the owner: a run of another file
 //                                                    of theirs, as it was there, in pieces under 1 MB: first the run
 //                                                    (its id, times and commits), then its output, files, trace and app's
@@ -92,7 +92,7 @@ export type Commands = {
   log(id: number, entries: Omit<Entry, "at">[], model?: string, ticket?: string, commit?: string, setup?: SetupRan[]): { entries: number; stop?: true };
   addFiles(id: number, files: File[], removed?: string[]): { files: number };
   addTrace(id: number, parts: TracePart[]): { chars: number };
-  finish(id: number, status: "done" | "failed", commits: Commit[], error?: string): Run;
+  finish(id: number, status: "done" | "failed", commits: Commit[], error?: string, ticket?: string): Run;
   copy(id: number, piece: Piece): { run: Run };
 };
 
@@ -131,20 +131,20 @@ const BakeoffHost = resource((file: BakeoffFile) => {
   useEffect(() => file.events.attach({ queued: emit }), [file, emit]);
 
   const { runOf, cleanEntries, putFiles, cleanChunks, traceRoom, isRecord, putTrace, putBlob, putApp, cleanReport, cleanCommits, copiedRun, cleanBase, cleanRan, cleanCraft } = createIngest(file);
-  const running = (id: unknown) => {
-    const run = runOf(id);
+  const running = (run: Run) => {
     return run.status === "running" ? run : reject(`Run ${run.id} is ${run.status}, not running.`, "not-running");
   };
   /**
-   * A running run the caller claimed: only the runner whose claim took it reports on it, though any editor may run runs.
+   * A run the caller claimed: only the runner whose claim took it reports on it, though any editor may run runs.
    * A run claimed before claimants were kept has none, so the runner on it when this shipped still finishes it.
    */
-  const claimed = (ctx: StatewireHost.Ctx, id: unknown) => {
+  const reported = (ctx: StatewireHost.Ctx, id: unknown) => {
     writer(ctx, "report on runs");
-    const run = running(id);
+    const run = runOf(id);
     const claimant = file.runs.claimant(run.id);
     return claimant === undefined || claimant === ctx.caller.auth ? run : reject(`Run ${run.id} is another runner's.`, "forbidden");
   };
+  const claimed = (ctx: StatewireHost.Ctx, id: unknown) => running(reported(ctx, id));
   /** The caller, with room for one more run: so many queued of theirs at once, and so many unfinished in the file. */
   const author = (ctx: StatewireHost.Ctx) => {
     const { queued, open } = file.runs.counts(ctx.caller.auth!);
@@ -265,7 +265,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
     answer(id: number, card: string, answer: Answer, once?: string, n?: number) {
       writer(this, "answer runs' questions");
       if (!file.once.newest(once, n)) reject("A later answer came first.", "overtaken");
-      const run = running(id);
+      const run = running(runOf(id));
       const progress = file.runs.progress(run.id);
       const at = progress?.cards.findIndex((c) => c.id === card) ?? -1;
       const asked = progress?.cards[at] ?? reject(`Run ${run.id} isn't waiting on ${String(card)}.`, "not-found");
@@ -307,8 +307,14 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       const run = claimed(this, id);
       if (!run.craft) reject(`Run ${run.id} isn't a craft run.`, "not-craft");
       if (typeof name !== "string" || !IMAGE_NAME.test(name)) reject("An image's name is letters, digits, dots and dashes, ending in .png, .jpg or .webp.", "bad-image");
-      if (!file.runs.addImage(run.id, name, CRAFT_LIMITS.images)) reject(`A run keeps at most ${CRAFT_LIMITS.images} images.`, "full");
-      return { size: await putBlob(imageKey(run.id, name), imageType(name), CRAFT_LIMITS.image, part, data) };
+      const known = file.runs.hasImage(run.id, name);
+      if (!known && file.runs.images(run.id).length >= CRAFT_LIMITS.images) reject(`A run keeps at most ${CRAFT_LIMITS.images} images.`, "full");
+      const size = await putBlob(imageKey(run.id, name), imageType(name), CRAFT_LIMITS.image, part, data);
+      if (!file.runs.addImage(run.id, name, CRAFT_LIMITS.images)) {
+        if (!known && part === 0) await file.blobs()?.delete(imageKey(run.id, name)).catch(() => {});
+        reject(`A run keeps at most ${CRAFT_LIMITS.images} images.`, "full");
+      }
+      return { size };
     },
     claim(runner: string, agents: Agent[], kinds: Kind[] = ["build"], on: Place = "local", ticket?: string) {
       writer(this, "run runs");
@@ -370,15 +376,25 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       if (app) show(file.runs.setApp(run.id, { name: app.name.trim() || "App", did: app.did, size }));
       return { size };
     },
-    finish(id: number, status: "done" | "failed", commits: Commit[], error?: string) {
-      const run = claimed(this, id);
+    finish(id: number, status: "done" | "failed", commits: Commit[], error?: string, ticket?: string) {
+      const run = reported(this, id);
       if (status !== "done" && status !== "failed") reject("A run finishes done or failed.", "bad-status");
       const clean = cleanCommits(commits);
       if (error !== undefined) text(error, LIMITS.error, "An error");
-      const done = file.runs.finish(run.id, status, clean, error);
-      show(done);
-      if (mounted.has(run.id)) remount(run.id, file.runs.detail(run.id));
-      return done;
+      if (ticket !== undefined && !text(ticket, 100, "A finish's ticket").trim()) reject("A finish's ticket can't be empty.", "bad-ticket");
+      file.once.do(
+        ticket === undefined ? undefined : `finish:${run.id}:${ticket}`,
+        { caller: this.caller.auth, status, commits: clean, error: error ?? null },
+        () => {
+          running(run);
+          const done = file.runs.finish(run.id, status, clean, error);
+          show(done);
+          if (mounted.has(run.id)) remount(run.id, file.runs.detail(run.id));
+          return true;
+        },
+        () => reject("That ticket was another finish's.", "bad-ticket"),
+      );
+      return runOf(run.id);
     },
     async copy(id: number, piece: Piece) {
       owner(this, "copies runs in");

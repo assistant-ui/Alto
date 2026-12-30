@@ -1,7 +1,6 @@
 // The explore page's directory, after the design system's Explore and Catalog: "Today" and the date, then every app the store lists
 // by name, as catalog rows under their categories, and Alto's video at the end. A press on an app opens its details in a
 // sheet. Search is in the bar above.
-import { KindIcon } from "alto-ui/kit/file-kind";
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import type { App } from "./app-details";
 import { AppIcon } from "./app-icon";
@@ -9,6 +8,8 @@ import { IconButton, ListRow, Tooltip } from "./ds";
 import type { Strings } from "./strings";
 import { VideoCard } from "./video-card";
 import { newDid } from "../app-moves";
+
+export type Catalog = { href: string; icon: ReactNode };
 
 /** A link to one of Alto's pages by its path: a page of the shell's or the landing page's own, or, in the Explore app, a tab of the browser. */
 type LinkTo = (path: string) => { href: string; onClick?: (e: MouseEvent) => void; target?: "_blank" };
@@ -27,7 +28,7 @@ type Shows = { t: Strings; open: (app: App) => void; onDetails: (app: App) => vo
  * `catalog`: where the list itself is, as data, for whoever may read it: the last row under Coding.
  * `link`: a link to one of Alto's pages: the docs', a row under Coding. `lang`: the language `t` is in, for the date.
  */
-export function Apps({ apps, lang, end, catalog, link, ...shows }: Shows & { apps: App[]; lang: string; end?: ReactNode; catalog?: string; link: LinkTo }) {
+export function Apps({ apps, lang, end, catalog, link, ...shows }: Shows & { apps: App[]; lang: string; end?: ReactNode; catalog?: Catalog; link: LinkTo }) {
   const { t } = shows;
   const sorted = [...apps].sort((a, b) => a.name.localeCompare(b.name));
   const shelves = [
@@ -61,7 +62,7 @@ function useDate(lang: string): string {
 }
 
 /** Apps under a heading. */
-function Rows({ id, label, apps, docs, catalog, ...shows }: Shows & { id: string; label: string; apps: App[]; docs?: ReturnType<LinkTo>; catalog?: string }) {
+function Rows({ id, label, apps, docs, catalog, ...shows }: Shows & { id: string; label: string; apps: App[]; docs?: ReturnType<LinkTo>; catalog?: Catalog }) {
   return (
     <section className="ex-explore-section" aria-labelledby={id}>
       <h2 id={id}>{label}</h2>
@@ -78,8 +79,8 @@ function Rows({ id, label, apps, docs, catalog, ...shows }: Shows & { id: string
         {/* The list itself, as the file Alto reads it from. */}
         {catalog && (
           <li className="ex-row">
-            <a className="ex-row-open" aria-label="catalog.json" href={catalog} target="_blank" rel="noreferrer" />
-            <ListRow title={<span translate="no">catalog.json</span>} description={shows.t.catalogText} media={<span className="ex-fileicon"><KindIcon path="catalog.json" /></span>} />
+            <a className="ex-row-open" aria-label="catalog.json" href={catalog.href} target="_blank" rel="noreferrer" />
+            <ListRow title={<span translate="no">catalog.json</span>} description={shows.t.catalogText} media={<span className="ex-fileicon">{catalog.icon}</span>} />
           </li>
         )}
       </ul>

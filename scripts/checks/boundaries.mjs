@@ -105,10 +105,11 @@ function dashboardTarget(file, spec) {
 const loadedBy = new Map([...dashboardLoads.keys()].filter((file) => file.startsWith(dashboard + "/explore/")).map((file) => [file]));
 for (const file of loadedBy.keys()) {
   for (const spec of dashboardLoads.get(file) ?? []) {
-    if (spec === "virtual:react-template") {
+    if (spec === "virtual:react-template" || spec === "alto-ui/kit/file-kind") {
       const path = [spec];
       for (let at = file; at; at = loadedBy.get(at)) path.unshift(at);
-      console.error("The landing page's build can't load the shell's React template: " + path.join(" -> "));
+      const what = spec === "virtual:react-template" ? "the shell's React template" : "the shell's file icons";
+      console.error(`The landing page's build can't load ${what}: ` + path.join(" -> "));
       process.exitCode = 1;
     }
     const target = dashboardTarget(file, spec);

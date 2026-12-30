@@ -117,10 +117,12 @@ export const createIngest = (file: BakeoffFile) => {
   /**
    * A part of a blob, base64, of at most `max` bytes in all: the first replaces, each next appends. Answers its size so
    * far. Every part but the last is whole (LIMITS.appPart characters), so part n goes on n whole parts: one the blob
-   * holds already (sent again after a lost answer) is skipped, and one with a part missing before it is refused. A key's
-   * puts run one at a time (this file's one instance holds `writing`), so a resend that comes while the first send's
-   * write is still going waits for it, then sees its size: the check and the append are never split by another put.
+   * holds already (sent again after a lost answer) is skipped, and one with a part missing before it or past `max` bytes
+   * is refused before writing. A key's puts run one at a time (this file's one instance holds `writing`), so a resend
+   * that comes while the first send's write is still going waits for it, then sees its size: the check and the append
+   * are never split by another put.
    */
+  const PART_BYTES = (LIMITS.appPart * 3) / 4;
   const writing = new Map<string, Promise<unknown>>();
   const putBlob = (key: string, type: string, max: number, part: unknown, data: unknown): Promise<number> => {
     const run = (writing.get(key) ?? Promise.resolve()).catch(() => {}).then(() => putBlobNow(key, type, max, part, data));
@@ -129,17 +131,26 @@ export const createIngest = (file: BakeoffFile) => {
     return run;
   };
   const putBlobNow = async (key: string, type: string, max: number, part: unknown, data: unknown): Promise<number> => {
-    if (!Number.isSafeInteger(part) || (part as number) < 0 || (part as number) > max / ((LIMITS.appPart * 3) / 4)) reject("part counts from 0.", "bad-part");
+    if (!Number.isSafeInteger(part) || (part as number) < 0 || (part as number) * PART_BYTES > max) reject("part counts from 0.", "bad-part");
     if (typeof data !== "string" || data.length > LIMITS.appPart || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) reject(`data is base64 of at most ${LIMITS.appPart} characters.`, "bad-part");
     const blobs = file.blobs() ?? reject("This host keeps no files for runs.", "no-blobs");
-    const bytes = Uint8Array.from(atob(data as string), (c) => c.charCodeAt(0));
-    if ((part as number) > 0 && blobs.head) {
-      const start = (part as number) * ((LIMITS.appPart * 3) / 4);
-      const has = (await blobs.head(key))?.size ?? 0;
-      if (has > start) return has;
-      if (has < start) reject(`It holds ${has} bytes: send the parts before part ${part as number} first.`, "bad-part");
+    let bytes: Uint8Array;
+    try {
+      bytes = Uint8Array.from(atob(data as string), (c) => c.charCodeAt(0));
+    } catch {
+      return reject("The part isn't valid base64.", "bad-part");
     }
-    const { size } = await blobs.put(key, bytes, { type, append: (part as number) > 0 });
+    const n = part as number;
+    const start = n * PART_BYTES;
+    if (start + bytes.byteLength > max) reject(`It is at most ${max} bytes.`, "too-big");
+    if (n > 0 && blobs.head) {
+      const has = (await blobs.head(key))?.size ?? 0;
+      if (has > max) reject(`It is at most ${max} bytes.`, "too-big");
+      if (has >= start + bytes.byteLength) return has;
+      if (has > start) reject(`It holds ${has} bytes, not ${start}: start over from part 0.`, "bad-part");
+      if (has < start) reject(`It holds ${has} bytes: send the parts before part ${n} first.`, "bad-part");
+    }
+    const { size } = await blobs.put(key, bytes, { type, append: n > 0 });
     if (size > max) reject(`It is at most ${max} bytes.`, "too-big");
     return size;
   };

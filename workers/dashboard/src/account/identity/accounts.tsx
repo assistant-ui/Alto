@@ -294,6 +294,22 @@ function CustomHost() {
 function AccountSettings({ account: a, isDefault }: { account: ShellAccount; isDefault: boolean }) {
   const { said, copy } = useCopy(a.id ?? "");
   const inCloud = a.host === CLOUD;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<{ action: "default" | "remove"; message: string }>();
+  const change = async (action: "default" | "remove") => {
+    if (busy) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      if (action === "default") await setDefaultHost(a.host);
+      else await removeHost(a.host);
+    } catch (e) {
+      const why = action === "default" ? "Couldn't change the default account." : "Couldn't sign out on this device.";
+      setError({ action, message: `${why} ${words(e)}` });
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <div className="grid gap-6">
       <SettingsSection>
@@ -310,21 +326,23 @@ function AccountSettings({ account: a, isDefault }: { account: ShellAccount; isD
           {isDefault ? (
             <Badge>Default</Badge>
           ) : (
-            <Button outlined onClick={() => void setDefaultHost(a.host)}>
+            <Button outlined disabled={busy} onClick={() => void change("default")}>
               Make default
             </Button>
           )}
         </SettingsRow>
+        {error?.action === "default" && <Problem>{error.message}</Problem>}
       </SettingsSection>
       {inCloud && <StorageMeters />}
       {inCloud ? <CloudAgents /> : <AgentSignIns host={a.host} />}
       {inCloud && <AllowedShells />}
       <SettingsSection>
         <SettingsRow label="Sign out" about="On this device. Your files stay in your account.">
-          <Button outlined onClick={() => (inCloud ? signOutPressed() : void removeHost(a.host))}>
+          <Button outlined disabled={!inCloud && busy} onClick={() => (inCloud ? signOutPressed() : void change("remove"))}>
             Sign out
           </Button>
         </SettingsRow>
+        {error?.action === "remove" && <Problem>{error.message}</Problem>}
         {inCloud && <CloseAccount />}
       </SettingsSection>
     </div>

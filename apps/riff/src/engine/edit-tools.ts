@@ -1,13 +1,13 @@
 import type { LanguageModelPromptOptions, LanguageModelTool } from "@alto-os/sdk";
 
 /** One step of a prompt's tool loop, as stopWhen gets it. */
-export type LanguageModelStep = Parameters<NonNullable<LanguageModelPromptOptions["stopWhen"]>>[0];
+type LanguageModelStep = Parameters<NonNullable<LanguageModelPromptOptions["stopWhen"]>>[0];
 import { z } from "zod";
 import { PointStateSchema, SubjectStatusSchema } from "../../shared/protocol.ts";
 import type { Session } from "./session.ts";
 import { applyEdit, EditError, type FileEdit, tidyText, unescapeQuotesIn } from "./subjects-file.ts";
 
-/** A response whose edits fail is rolled back and retried; after this many failed responses the run gives up. */
+/** A response with several failures spends one retry. */
 const MAX_FAILED_BATCHES = 3;
 /** Points older than this (seconds before the latest transcript) are part of the record and can no longer be edited. */
 const EDITABLE_POINT_SECONDS = 45;
@@ -51,8 +51,7 @@ export function editTools(session: Session, runId: string, fallbackAt: number, o
   let snapshot: string | null = null;
   let failed = false;
   let failedBatches = 0;
-  let gaveUp = false;
-  /** A batch was rolled back and the model asked to send it again; a later response resolves it. */
+  /** The last response included a rejected edit or a call the SDK could not run. */
   let retrying = false;
 
   const reject = (message: string) => {
@@ -96,25 +95,13 @@ export function editTools(session: Session, runId: string, fallbackAt: number, o
     failed = false;
     return bad;
   };
-  /** Stops when `done` says so, but never right after a failed batch, unless it has failed too often. */
-  const stopWhen =
-    (done: (step: LanguageModelStep) => boolean) =>
-    (step: LanguageModelStep) => {
-      if (!endBatch()) {
-        retrying = false;
-        return done(step);
-      }
-      retrying = true;
-      failedBatches++;
-      gaveUp = failedBatches >= MAX_FAILED_BATCHES;
-      return gaveUp;
-    };
-  /**
-   * Throws when the run ended on failed edits, or with a rolled-back batch the model never sent again, so its transcript
-   * stays unprocessed and the next run retries it.
-   */
+  const stopWhen = (limit: number) => (step: LanguageModelStep) => {
+    retrying = endBatch() || step.calls.some((call) => call.error !== undefined);
+    if (retrying) failedBatches++;
+    return step.index + 1 >= limit || failedBatches >= MAX_FAILED_BATCHES || (!retrying && step.calls.some((call) => call.name === "stop"));
+  };
   const assertApplied = () => {
-    if (gaveUp || retrying) throw new Error("The model's edits didn't apply.");
+    if (retrying) throw new Error("The model's edits didn't apply.");
   };
 
   const tools = {

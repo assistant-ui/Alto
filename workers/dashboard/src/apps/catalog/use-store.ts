@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { KindIcon } from "alto-ui/kit/file-kind";
+import { createElement, useEffect, useMemo, useState } from "react";
 import { copyOf } from "../../../app-moves";
 import type { InShell } from "../../../explore/explore";
 import type { App } from "../../../explore/app-details";
@@ -59,7 +60,7 @@ export function useStore(add: ReturnType<typeof useAdding>["add"]): (NonNullable
   return {
     coming,
     more,
-    catalog: catalog && "/apps/catalog.json",
+    catalog: catalog && { href: "/apps/catalog.json", icon: createElement(KindIcon, { path: "catalog.json" }) },
     copy: ({ did }) => copyOf(mine, did),
     has: ({ did }) => !!copyOf(mine, did),
     add: (app) => void add(app, () => install(app)),

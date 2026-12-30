@@ -118,11 +118,15 @@ const OLD_SPEND_KEY = "appos-host:ai-spend";
 
 // One per page, shared by every store object: an embed that mounts again keeps today's spend.
 let spendMemory: string | null = null;
+/** The UTC day localStorage didn't take it (full, or refused): it counts that day, until a later write succeeds. */
+let unstoredDay: string | undefined;
 
-/** localStorage, or memory for this page load when the browser refuses it. */
+/** localStorage, or memory for this page load when it is full or the browser refuses it. */
 export function browserSpendStore(): SpendStore {
   return {
     get() {
+      // Before localStorage, which can still be read when it is full.
+      if (unstoredDay === utcDay()) return spendMemory;
       try {
         return localStorage.getItem(SPEND_KEY) ?? localStorage.getItem(OLD_SPEND_KEY);
       } catch {
@@ -133,8 +137,10 @@ export function browserSpendStore(): SpendStore {
       spendMemory = value;
       try {
         localStorage.setItem(SPEND_KEY, value);
+        unstoredDay = undefined;
       } catch {
-        // Private mode or blocked storage: the limit holds for this page load.
+        // Full storage, private mode or blocked storage: the limit holds for this page load.
+        unstoredDay = utcDay();
       }
     },
   };

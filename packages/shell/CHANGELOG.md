@@ -14,6 +14,8 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 - Brokers for two hosts (`unstable_dbatBroker`) each have a frame name of their own, also when the second is made before
   the first one's host has answered. Both were `dbat` then, so apps reached only the one whose host answered first: token
   asks to the other failed after two minutes.
+- An app's `spendLimit` also holds where a visitor's `localStorage` for your site is full: what the page couldn't store
+  still counts while it is open. It didn't, so the app could spend past the limit for as long as the page stayed open.
 
 ## 0.0.11
 

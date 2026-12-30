@@ -5,7 +5,7 @@ import { DEFAULT_SPEAKER_NAME, type Segment, type Utterance } from "../../shared
 import { formatSegments } from "../format.ts";
 import { modelCall } from "./pricing.ts";
 import type { Session } from "./session.ts";
-import { editTools, type LanguageModelStep } from "./edit-tools.ts";
+import { editTools } from "./edit-tools.ts";
 import { SUBJECTS_PATH } from "./subjects-file.ts";
 
 type Effort = "low" | "medium" | "high";
@@ -70,7 +70,6 @@ const stopTool = (description: string): LanguageModelTool => ({
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
   execute: () => "Stopped, unless another call in this response failed; then fix it and call stop again.",
 });
-const calledStop = (step: LanguageModelStep) => step.calls.some((call) => call.name === "stop");
 
 /** The new transcript, with the words still being spoken marked as such. */
 function formatNew(pending: Segment[], partial: Utterance | null) {
@@ -194,7 +193,7 @@ export class Updater {
     const done = follow(session, runId, next, modelId, "updater");
     let lastInput: number;
     try {
-      await next.prompt(parts.join("\n\n"), { stopWhen: edits.stopWhen((step) => step.index + 1 >= 12 || calledStop(step)) });
+      await next.prompt(parts.join("\n\n"), { stopWhen: edits.stopWhen(12) });
       edits.assertApplied();
       done.assertWhole();
     } catch (error) {
@@ -297,7 +296,7 @@ export async function runReorganize(session: Session, runId: string, reason: str
           ],
         },
       ],
-      { stopWhen: edits.stopWhen((step) => step.index + 1 >= (instruction ? 16 : 8) || calledStop(step)) },
+      { stopWhen: edits.stopWhen(instruction ? 16 : 8) },
     );
     done.assertWhole();
   } finally {

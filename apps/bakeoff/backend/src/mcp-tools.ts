@@ -277,10 +277,11 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
         status: { type: "string", enum: ["done", "failed"] },
         commits: { type: "array", items: { type: "object", properties: { sha: { type: "string" }, subject: { type: "string" }, by: { type: "string", enum: ["agent", "runner"] } }, required: ["sha", "subject", "by"] } },
         error: { type: "string" },
+        ticket: { type: "string", description: "New for each finish, the same when it is sent again after a lost answer: the same end comes back." },
       },
       required: ["id", "status", "commits"],
     },
-    execute: ({ id, status, commits, error }, { caller }) => commands.as(caller).finish(id, status as "done" | "failed", commits as Commit[], error),
+    execute: ({ id, status, commits, error, ticket }, { caller }) => commands.as(caller).finish(id, status as "done" | "failed", commits as Commit[], error, ticket as string | undefined),
   }),
   copy: tool({
     description: `For the file's owner, moving runs from another file of theirs (on another host, say): copies one ended run in as it was there, in pieces under 1 MB each. First { id, run, commits }, the run and its commits as get answers them there (its id, times, runner and app kept); then any number of { id, log } (entries with their at), { id, files }, { id, trace } (its pieces in order) and { id, app: { part, data } } (the app's bundle, base64 in parts of at most ${LIMITS.appPart} characters from part 0); then { id, end: true }. A run of that id here already is refused.`,

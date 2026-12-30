@@ -76,7 +76,7 @@ function actFor(where: string): Act | undefined {
  * it was last seen waiting, each second; a longer gap than GAP_MS is a computer that slept while the page's clock ran on.
  * `awaits`: its frame showed, and its content may still come, until `till`; it is seen waiting as long.
  */
-let open: { where: string; start: number; drift: number; last: number; over: boolean; lookup?: number; awaits?: { stages: OpenStages; place: string; till: number } } | undefined;
+let open: { where: string; start: number; drift: number; last: number; over: boolean; lookup?: number; resumed?: true; awaits?: { stages: OpenStages; place: string; till: number } } | undefined;
 let beat: ReturnType<typeof setInterval> | undefined;
 const GAP_MS = 10_000;
 /** How long after its frame showed an app's content is waited for: what comes later isn't counted. */
@@ -92,8 +92,8 @@ const beats = () => {
     if (open.awaits && now >= open.awaits.till) pending(open.awaits.till, "timeout");
   }, 1000);
 };
-const waiting = (start: number, from: number, where: string, lookup?: number) => {
-  open = { where, start, lookup, drift: from, last: performance.now(), over: false };
+const waiting = (start: number, from: number, where: string, by?: { lookup?: number; resumed?: true }) => {
+  open = { where, start, ...by, drift: from, last: performance.now(), over: false };
   beats();
 };
 const end = () => {
@@ -137,7 +137,7 @@ export function asked(id: string): void {
   if (open && !open.over && open.where === id) return;
   if (!by) return;
   leave(by.at);
-  waiting(by.at, by.drift, id, by.lookup);
+  waiting(by.at, by.drift, id, { lookup: by.lookup });
 }
 
 /**
@@ -149,7 +149,7 @@ function begins(where: string): void {
   const by = actFor(where);
   if (by) {
     leave(by.at);
-    waiting(by.at, by.drift, where, by.lookup);
+    waiting(by.at, by.drift, where, { lookup: by.lookup });
   } else if (open && !open.over) open.where = where;
   else {
     // It went on by itself: nobody left the content still to come there.
@@ -226,7 +226,7 @@ export function shown(where: string, app?: { did: string; ready: number; stages:
       if (ms === undefined || (!o.start && !app)) return;
       if (!app) return rows.add("page", where.startsWith("/") ? placeOf(where) : tabPlace(where), undefined, ms);
       const place = appPlace(app.did);
-      const kind = !o.start ? "open-load" : app.ready < o.start ? "switch" : "open";
+      const kind = !o.start ? "open-load" : !o.resumed && app.ready < o.start ? "switch" : "open";
       rows.add(kind, place, undefined, ms);
       if (kind === "switch") return;
       const { reading, record, prepared, launch, path } = app.stages;
@@ -272,7 +272,7 @@ export function refused(where: string, asks?: "sign-in" | "press"): void {
 
 /** Pressing Open after a prompt starts a new wait on the same tab. */
 export function resumeOpen(where: string): void {
-  if (open?.where === where && open.over && !open.awaits && where === here()) waiting(performance.now(), drift(), where);
+  if (open?.where === where && open.over && !open.awaits && where === here()) waiting(performance.now(), drift(), where, { resumed: true });
 }
 
 /** An input this long is a clock that ran on (MAX_FRAME_MS). */
