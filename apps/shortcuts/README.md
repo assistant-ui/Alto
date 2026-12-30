@@ -136,6 +136,8 @@ A comma before or after a full date (`2026-12-29`, `12/30/2026` or `29.12.2026`)
 even without a space. The same holds before a time or after a time range.
 For example, `9:00-10:00,11:00-12:00` gives two ranges.
 After hours and minutes, a currency symbol or grouping can mark a new amount, as in `9:30,1 200 €`.
+The comma in `9:30,555-123-4567`, `9:30,1-555-123-4567` or `9:30,1e5` separates the time from
+the phone number or the number in scientific notation.
 Digits alone stay with the time, so `2026-12-29,9:30,5` gives `2026-12-29` and `9:30,5`.
 Map scales such as `1:50,000` and `1:10,000,000` and lap times such as `1:23,45` stay whole.
 After seconds, the comma stays with the fraction in `23:59:07,500` unless a date or time follows.
