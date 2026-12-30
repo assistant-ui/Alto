@@ -5,6 +5,7 @@
 import { Marked, type Token } from "marked";
 import { htmlTooMuch } from "alto-ui/markdown-limits";
 import { withoutBom } from "../../shared/bom";
+import { cjkBold } from "../../shared/cjk-bold";
 import { headingIds } from "../../shared/heading-id";
 
 export { titleOf } from "../shared/title";
@@ -30,7 +31,7 @@ export function render(source: string): string | undefined {
   const nextId = headingIds();
   /** A link's text is being rendered: an image in it can't be a link of its own. */
   let inLink = false;
-  const md = new Marked({
+  const md = new Marked(cjkBold, {
     gfm: true,
     renderer: {
       html({ text }) {

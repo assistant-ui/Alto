@@ -7,6 +7,7 @@ import { markOf } from "alto-ui/as-seen";
 import { isQuick, tooMuch } from "alto-ui/markdown-limits";
 import { Lexer, type Token, type Tokens } from "marked";
 import { cut } from "../../../packages/protocol/src/cut";
+import { cjkReading } from "../../shared/cjk-bold";
 import { headingWords } from "../../shared/heading-words";
 
 interface Slide {
@@ -131,7 +132,7 @@ export const split = (deck: string): Slide[] => (deck.trim() ? read(deck).slides
 
 /** A slide's blocks as Markdown has them, and the reader, which knows the addresses named under the text. None for more than the page draws. */
 function blocksOf(slide: string): { reader: Lexer; blocks: Token[] } {
-  const reader = new Lexer({ gfm: true });
+  const reader = new Lexer(cjkReading);
   return { reader, blocks: tooMuch(slide) ? [] : reader.blockTokens(slide) };
 }
 
