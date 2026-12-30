@@ -421,7 +421,7 @@ const SheetsHost = resource((file: SheetsFile) => {
     tools: {
       read: tool({
         description: `The cells in a range (${RANGE_HELP}; left out, every used cell): each one's input, its computed value, the text it shows where that differs, and an error's reason. At most ${READ_CELLS} cells a read, in whole rows: \`next\` is the rest. \`used\` is the range the sheet's cells are in. \`moves\` counts the times rows were inserted, deleted or sorted: pass it to write, clear, insert_rows and delete_rows, so a change meant for the cells you read isn't made on others.`,
-        parameters: { type: "object", properties: { range: { type: "string" } } },
+        parameters: { type: "object", properties: { range: { type: "string" }, moves: { type: "integer", description: "As read gives it. Not used." } }, additionalProperties: false },
         annotations: { readOnlyHint: true },
         execute: ({ range }) => ({ ...readCells(state.cells, range, kept), moves: state.moves.n }),
       }),
@@ -434,23 +434,24 @@ const SheetsHost = resource((file: SheetsFile) => {
             moves: MOVES_PARAM,
           },
           required: ["cells"],
+          additionalProperties: false,
         },
         execute: ({ cells, moves }, { caller }) => commands.as(caller).write(cells as Record<string, unknown>, undefined, seenBy(moves), true),
       }),
       clear: tool({
         description: `Empties every cell in a range (${RANGE_HELP}): input, bold and format. Answers how many it cleared, and \`moves\`.`,
-        parameters: { type: "object", properties: { range: { type: "string" }, moves: MOVES_PARAM }, required: ["range"] },
+        parameters: { type: "object", properties: { range: { type: "string" }, moves: MOVES_PARAM }, required: ["range"], additionalProperties: false },
         annotations: { destructiveHint: true, idempotentHint: true },
         execute: ({ range, moves }, { caller }) => commands.as(caller).clear(range, seenBy(moves)),
       }),
       insert_rows: tool({
         description: `Inserts empty rows before row \`row\` (1 to ${MAX_ROWS}): \`count\` of them, 1 if left out. The cells from that row down move down, and every formula's references follow the cells they name, as in other spreadsheets. Refused if it would push cells past row ${MAX_ROWS}. Answers how many cells changed, the \`row\` they went in before, and \`moves\`.`,
-        parameters: { type: "object", properties: { row: { type: "integer" }, count: { type: "integer" }, moves: MOVES_PARAM }, required: ["row"] },
+        parameters: { type: "object", properties: { row: { type: "integer" }, count: { type: "integer" }, moves: MOVES_PARAM }, required: ["row"], additionalProperties: false },
         execute: ({ row, count, moves }, { caller }) => commands.as(caller).insertRows(row, count, seenBy(moves)),
       }),
       delete_rows: tool({
         description: `Deletes \`count\` rows (1 if left out) from row \`row\`, their cells with them; the cells under them move up. A formula's reference to a deleted cell becomes #REF!, and a range loses the rows deleted. Answers how many cells changed, the \`row\` they were deleted from, and \`moves\`.`,
-        parameters: { type: "object", properties: { row: { type: "integer" }, count: { type: "integer" }, moves: MOVES_PARAM }, required: ["row"] },
+        parameters: { type: "object", properties: { row: { type: "integer" }, count: { type: "integer" }, moves: MOVES_PARAM }, required: ["row"], additionalProperties: false },
         annotations: { destructiveHint: true },
         execute: async ({ row, count, moves }, { caller }) => {
           // The rows' cells are the page's to keep for its undo; an agent that wants them reads them first.
