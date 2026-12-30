@@ -138,7 +138,7 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
   useEffect(() => {
     if (!me || rank !== "owner" || state.community.name !== NEW_NAME || now() - state.community.at > STARTS_MS) return;
     const seen = saw();
-    void typedName(worker.id).then((name) => name && send.communityEdit({ name: cut(name, LIMITS.communityName) }, seen)).catch(() => {});
+    void typedName(worker.id).then((name) => (name ? send.communityEdit({ name: cut(name, LIMITS.communityName) }, seen) : undefined)).catch(() => {});
   }, [me, rank]);
   // The unread mentions, on Alto's tab; none once this view goes (removed from the community).
   useEffect(() => {
