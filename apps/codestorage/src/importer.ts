@@ -4,7 +4,6 @@
 // would refuse or that isn't the project: .git/, __MACOSX/, .DS_Store.
 import { unzipSync } from "fflate";
 import { zipName } from "alto-ui/zip-name";
-import { keptForm } from "../../../packages/protocol/src/file-names";
 import { cleanPath } from "../shared/git";
 
 /** What one import may unpack. */
@@ -27,10 +26,7 @@ function collect(entries: Iterable<[string, Uint8Array]>, keepTop = false): Map<
     const path = cleanPath(raw);
     if (path) out.set(path, data);
   }
-  // Names composed, as Alto keeps them: a Mac hands them out decomposed. With both forms of one path, each file stays as it came.
-  const files = keepTop ? out : dropTop(out);
-  const composed = new Map([...files].map(([p, d]) => [keptForm(p), d]));
-  return composed.size === files.size ? composed : files;
+  return keepTop ? out : dropTop(out);
 }
 
 export function filesFromZip(bytes: Uint8Array): Map<string, Uint8Array> {

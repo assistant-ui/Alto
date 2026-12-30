@@ -8,7 +8,9 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "alto-ui";
+import { keptForm } from "../../../packages/protocol/src/file-names";
 import { filesFromPick, filesFromZip, nameFrom } from "./importer";
+import { type Entry } from "../shared/git";
 import { beside, same } from "../shared/versions";
 import { showMarks } from "alto-ui/hidden-marks";
 import { changes, draftSoon, message, put, setMessage } from "./changes";
@@ -65,15 +67,16 @@ async function copyPath(p: string, taken: Map<string, Uint8Array>): Promise<stri
   return beside(p, "copy", { has: (next) => taken.has(next) || changes.get(next) != null || there.has(baseName(next)) });
 }
 
-/** Where the uploaded `p` goes in `into`: under the decomposed name the repository has for a file or folder, if it has only that one. */
+/** Where the uploaded `p` goes in `into`: each file or folder on it under the name the repository has, the uploaded form first, then the composed one, then any other; a new one composed. */
 async function placeOf(p: string, into: string): Promise<string> {
   const names = p.split("/");
   let at = into;
   for (const [i, name] of names.entries()) {
-    const old = name.normalize("NFD");
-    const there = old === name ? undefined : await committed(at);
-    const has = there && !there.has(name) && there.get(old)?.type === (i < names.length - 1 ? "tree" : "blob");
-    at = `${at ? `${at}/` : ""}${has ? old : name}`;
+    const kept = keptForm(name);
+    const there = /[^\0-\x7f]/.test(name) ? await committed(at) : undefined;
+    const fits = (e?: Entry) => e?.type === (i < names.length - 1 ? "tree" : "blob");
+    const had = there && (fits(there.get(name)) ? name : fits(there.get(kept)) ? kept : [...there.values()].find((e) => fits(e) && keptForm(e.name) === kept)?.name);
+    at = `${at ? `${at}/` : ""}${had ?? kept}`;
   }
   return at;
 }
@@ -85,7 +88,7 @@ async function stageFiles(files: Map<string, Uint8Array>, into: string, label: s
     return false;
   }
   const placed = new Map(await Promise.all([...files].map(async ([p, data]) => [await placeOf(p, into), data] as const)));
-  // Two that would be one file each keep their own name.
+  // Two that would be one file: every file keeps the name it came with.
   const at = placed.size === files.size ? placed : new Map([...files].map(([p, data]) => [into ? `${into}/${p}` : p, data]));
   const clash = [...at].filter(([p, data]) => {
     const had = changes.get(p);
