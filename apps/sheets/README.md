@@ -88,7 +88,7 @@ Text comparisons ignore case, including in `SUMIF` and `COUNTIF`. With `5 µg` (
 
 After one period at 10%, a loan of 100 has grown to 110. Leaving the full 110 outstanding makes the payment exactly zero, so `=IF(PMT(10%,1,100,-110),"Charge","Skip")` gives `Skip`. The same holds for a balance with cents. At 9%, 53 grows to 57.77, so `=PMT(9%,1,53,-57.77)` gives `0`.
 
-`PMT` discounts a balance in steps when the full growth factor is too large or too small. For example, `=PMT(100%,1024,0,1e308)` gives about `-0.55627` even though `2^1024` is too large to show.
+`PMT` compares the balances at the same precision as `=`. Both `=PMT(8%,2,100,-116.64)` and `=PMT(-1%,1,12,-11.88)` give `0`. Leaving one cent less outstanding makes the payment nonzero.
 
 `NPV` keeps small payments when larger ones cancel after discounting. `=NPV(100%,-1e17,4,4e17)` gives `1`, the value of the second payment today.
 
