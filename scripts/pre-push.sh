@@ -72,6 +72,8 @@ while read -r _ local_sha remote_ref remote_sha; do
   node scripts/check-exports.mjs "$local_sha" & track_check
   node scripts/checks/boundaries.mjs "$local_sha" & track_check
   node scripts/checks/file-names.mjs "$local_sha" & track_check
+  # The lockfile has one copy of Statewire, toolport and tap: with two, what a page gives one never reaches the other.
+  node scripts/checks/one-copy.mjs "$local_sha" & track_check
   # No comment or doc still names a file this push renames or deletes.
   node scripts/checks/old-names.mjs "$remote_sha" "$local_sha" & track_check
   # No file this push changes has two doc comments in a row: the first has lost what it describes.
