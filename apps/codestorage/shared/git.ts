@@ -506,9 +506,9 @@ export class Repo<F extends GitFs = GitFs> {
     await this.fs.flush();
   }
 
-  /** `expect`: the commit it was at when its deletion was asked for. One that moved since stays: MovedError. */
-  async deleteBranch(name: string, expect?: string) {
-    if (expect && ((await this.head(name)) ?? expect) !== expect) throw new MovedError(name);
+  /** `expect`: the commit it was at when its deletion was asked for (undefined: no such branch). One that moved since stays: MovedError. */
+  async deleteBranch(name: string, expect: string | undefined) {
+    if (((await this.head(name)) ?? expect) !== expect) throw new MovedError(name);
     await git.deleteBranch({ fs: this.fs, gitdir: GITDIR, ref: name });
     await this.fs.flush();
   }
