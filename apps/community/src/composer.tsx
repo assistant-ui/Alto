@@ -2,10 +2,10 @@ import { ArrowUp02Icon, Attachment01Icon, Cancel01Icon } from "@hugeicons/core-f
 import { commitFirst, composing, escapes } from "alto-ui/keys";
 import { IconButton, TooLong } from "alto-ui/kit";
 import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
-import { LIMITS, type Message } from "../shared/community";
+import { LIMITS } from "../shared/community";
 import { UploadTray, type Upload } from "./files";
 import { useMentionPicker, type Mentionable } from "./mentions";
-import { draftOf, setDraft } from "./unsent";
+import { draftOf, setDraft, type Answered } from "./unsent";
 
 /** What a stream is to the view: its id, what it is called, and what its empty composer says. `slow`: its channel's slow mode, by the channel. */
 export type Place = { id: string; label: string; hint: string; slow: { channel: string; seconds: number } };
@@ -69,7 +69,7 @@ export function Composer({ place, returned, mentionable, replying, replyName, re
   place: Place;
   returned: number;
   mentionable: Mentionable[];
-  replying?: Message;
+  replying?: Answered;
   replyName: string;
   /** The name of the agent it answers, which hears of it only if it is mentioned: so the reply starts with that. */
   replyAgent?: string;
@@ -99,10 +99,14 @@ export function Composer({ place, returned, mentionable, replying, replyName, re
   useEffect(() => {
     if (text === same.current) return;
     same.current = text;
-    setDraft(place.id, text);
+    setDraft(place.id, text, replying);
   }, [place.id, text]);
   // A message put back is in the draft by now.
-  useEffect(() => setText((same.current = draftOf(place.id))), [returned]);
+  useEffect(() => {
+    setText((same.current = draftOf(place.id)));
+    // Gone with a sign-out: what they answered goes along.
+    if (text && !same.current) onCancelReply();
+  }, [returned]);
   useEffect(() => {
     if (!replying) return;
     box.current?.focus();
