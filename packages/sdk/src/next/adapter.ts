@@ -115,16 +115,18 @@ function routeSource(projectDir: string, sourcePage: string, extensions: string[
   return undefined;
 }
 
-/** Source files ApiUses reads: the app's own code, not node_modules, dot folders (.next), builds or public/. */
+/** The app's own code, not node_modules, dot folders (.next), builds or public/. */
 const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const NOT_SOURCE = new Set(["node_modules", "dist", "out", "build", "public"]);
+const isSourceFolder = (name: string) => !name.startsWith(".") && !NOT_SOURCE.has(name);
+const isSourceFile = (name: string) => SOURCE.test(name) && !name.endsWith(".d.ts");
 function sourceFiles(dir: string, skip: string, found: string[] = []): string[] {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     if (found.length >= 20_000) break;
     const path = join(e.parentPath ?? dir, e.name);
     if (e.isDirectory()) {
-      if (!e.name.startsWith(".") && !NOT_SOURCE.has(e.name) && path !== skip) sourceFiles(path, skip, found);
-    } else if (e.isFile() && SOURCE.test(e.name) && !e.name.endsWith(".d.ts")) found.push(path);
+      if (isSourceFolder(e.name) && path !== skip) sourceFiles(path, skip, found);
+    } else if (e.isFile() && isSourceFile(e.name)) found.push(path);
   }
   return found;
 }
@@ -133,8 +135,6 @@ function sourceFiles(dir: string, skip: string, found: string[] = []): string[] 
 interface NextUses {
   /** Files that import revalidatePath or revalidateTag. */
   revalidating: Set<string>;
-  /** Files that use .cookies with next/server or import cookies from next/headers. */
-  cookies: Set<string>;
   /** Files that import a next/* module Alto doesn't replace and doesn't know to work, with those modules. */
   other: Map<string, Set<string>>;
 }
@@ -157,11 +157,10 @@ const nextShims = (uses: NextUses, projectDir: string): Plugin => ({
   name: "alto-next-shims",
   setup(b) {
     const nextDir = dirname(realpathSync(createRequire(join(projectDir, "package.json")).resolve("next/package.json"))) + sep;
-    const imports = async (importer: string, names: RegExp) => names.test(await uncommented(readFileSync(importer, "utf8"), importer));
-    b.onResolve({ filter: /^next\/server(\.js)?$/ }, async ({ importer }) => {
-      if (await imports(importer, /\.cookies\b/)) uses.cookies.add(importer);
-      return { path: "next/server", namespace: "alto-next-server" };
-    });
+    b.onResolve({ filter: /^next\/server(\.js)?$/ }, () => ({
+      path: "next/server",
+      namespace: "alto-next-server",
+    }));
     b.onLoad({ filter: /.*/, namespace: "alto-next-server" }, () => ({
       contents: [
         `export * from ${JSON.stringify(sibling("server"))};`,
@@ -174,13 +173,11 @@ const nextShims = (uses: NextUses, projectDir: string): Plugin => ({
     // Next compiled the parser for Node: it reads __dirname as it loads, which neither a Worker nor a page has.
     b.onLoad({ filter: /[\\/]next[\\/]dist[\\/]compiled[\\/]ua-parser-js[\\/]/ }, ({ path }) => ({ contents: `var __dirname = "/";${readFileSync(path, "utf8")}` }));
     b.onResolve({ filter: /^next\/cache(\.js)?$/ }, async ({ importer }) => {
-      if (await imports(importer, /\brevalidate(Path|Tag)\b/)) uses.revalidating.add(importer);
+      const code = await uncommented(readFileSync(importer, "utf8"), importer);
+      if (/\brevalidate(Path|Tag)\b/.test(code)) uses.revalidating.add(importer);
       return { path: sibling("cache") };
     });
-    b.onResolve({ filter: /^next\/headers(\.js)?$/ }, async ({ importer }) => {
-      if (await imports(importer, /\bcookies\b/)) uses.cookies.add(importer);
-      return { path: sibling("headers") };
-    });
+    b.onResolve({ filter: /^next\/headers(\.js)?$/ }, () => ({ path: sibling("headers") }));
     b.onResolve({ filter: /^next\// }, ({ path, importer }) => {
       // Next's own files import each other by these names too.
       if (WORKS.test(path) || importer.startsWith(nextDir)) return undefined;
@@ -201,6 +198,31 @@ const uncommented: Uncommented = async (code, file) => {
   if (!loader) return code;
   return transform(code, { loader, jsx: "preserve", minifyWhitespace: true, legalComments: "none", logLevel: "silent" }).then((r) => r.code, () => code);
 };
+
+// Literal text doesn't read cookies. A template with an expression can.
+const COMMENTS_AND_STRINGS =
+  /\/\/.*|\/\*[^]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\$]|\$(?!\{))*`/g;
+
+/** esbuild drops imports used only as types before onResolve, and uncommented drops them too. */
+function importsServerType(source: string): boolean {
+  const code = source.replace(COMMENTS_AND_STRINGS, (text) =>
+    /^["']next\/server(\.js)?["']$/.test(text) ? text : " ",
+  );
+  return /\b(from|import\s*\()\s*["']/.test(code);
+}
+
+async function usesCookies(file: string, imports: { original?: string }[]): Promise<boolean> {
+  const source = readFileSync(file, "utf8");
+  if (!source.includes("cookies")) return false;
+  const modules = imports.map(({ original }) => original?.replace(/\.js$/, ""));
+  const headers = modules.includes("next/headers");
+  const server =
+    modules.includes("next/server") ||
+    (source.includes("next/server") && importsServerType(source));
+  if (!headers && !server) return false;
+  const code = (await uncommented(source, file)).replace(COMMENTS_AND_STRINGS, " ");
+  return (headers && /\bcookies\b/.test(code)) || (server && /\.cookies\b/.test(code));
+}
 
 /** What the adapter uses of @assistant-ui/x-generative-compiler. */
 interface GenerativeCompiler {
@@ -494,7 +516,7 @@ async function writeApp(
       `export default serve([${routes.map((r) => `{ pathname: ${JSON.stringify(r.pathname)}${r.only ? `, only: ${JSON.stringify(r.only)}` : ""}, load: ${r.only?.length === 0 ? "() => Promise.reject()" : `() => import(${JSON.stringify(r.file)})`} }`).join(", ")}]);`,
     ].join("\n");
     const tsconfig = join(projectDir, "tsconfig.json");
-    const uses: NextUses = { revalidating: new Set(), cookies: new Set(), other: new Map() };
+    const uses: NextUses = { revalidating: new Set(), other: new Map() };
     const named = (file: string) => relative(projectDir, file).split(sep).join("/");
     const files = (set: Iterable<string>) => listed([...set].map(named).sort());
     /** "a.ts imports next/og; b.ts imports next/image and next/link", for the files of `uses.other` that `pick` takes. */
@@ -552,9 +574,20 @@ async function writeApp(
     if (uses.revalidating.size) {
       warnings.push(`${files(uses.revalidating)}: revalidatePath and revalidateTag do nothing in Alto. A page stays as it was built until the app's next update; have it fetch what changes from a route handler.`);
     }
-    if (uses.cookies.size) {
+    const cookies = new Set<string>();
+    const dist = resolve(ctx.distDir) + sep;
+    // The entry is generated from stdin. Its path in the metafile depends on the working directory.
+    const entries = new Set(Object.values(built.metafile.outputs).map((o) => o.entryPoint));
+    for (const [path, input] of Object.entries(built.metafile.inputs)) {
+      if (entries.has(path) || !isSourceFile(path)) continue;
+      const file = resolve(path);
+      if (!file.startsWith(projectDir + sep) || file.startsWith(dist)) continue;
+      if (!named(file).split("/").slice(0, -1).every(isSourceFolder)) continue;
+      if (await usesCookies(file, input.imports)) cookies.add(file);
+    }
+    if (cookies.size) {
       warnings.push(
-        `${files(uses.cookies)}: Alto sends an app's server no cookies and keeps none from it. A cookie set with request.cookies or response.cookies from next/server or with cookies() from next/headers lasts for that request only. Keep what must last in a file backend.`,
+        `${files(cookies)}: Alto sends an app's server no cookies and keeps none from it. A cookie set with request.cookies or response.cookies from next/server or with cookies() from next/headers lasts for that request only. Keep what must last in a file backend.`,
       );
     }
     if (others(untried)) {
