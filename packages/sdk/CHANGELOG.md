@@ -15,6 +15,10 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   page's own request and for a link with `download`. Such a link still fails there if its route redirects to another
   origin, the file takes longer than about a minute and the page makes no other request. This holds for every app,
   whatever version it is built with.
+- In Firefox, `fetch` with `keepalive: true` to the app's own address, a route or a file of its bundle, is answered as
+  in other browsers. It ended in a 404: a route of the app that takes Sentry's reports (`tunnel`) or PostHog's events
+  (`api_host`) missed those from Firefox, and a save that an app sent so as its tab was hidden was lost. A call made
+  just as the page leaves can still be lost there. This holds for every app, whatever version it is built with.
 - `alto.experimental.hosts` is out of the types: it is private to Alto's own Chat, and any other app is refused.
 - `alto-sdk pack`, `pack()` and `alto()` warn when a script of the page starts by importing a package by name
   (`@alto-os/sdk`, say) and the page has no import map: no browser can load that script. The app packed without a word,

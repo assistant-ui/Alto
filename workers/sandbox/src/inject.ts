@@ -6,6 +6,7 @@ import { watchUse } from "./in-use.ts";
 import { watchBlank } from "./blank.ts";
 import { downloadsScript } from "./downloads.ts";
 import { atLinkClick } from "./link-click.ts";
+import { keepaliveScript } from "./keepalive.ts";
 import type { EmptyMessage } from "../../../packages/protocol/src/empty-reason.ts";
 
 // A small script the service worker puts at the top of every HTML document
@@ -726,11 +727,12 @@ export const companionRelayScript = (app: string) => `(${companionRelay.toString
 
 /**
  * The agent, for an origin opened for `parent` (none recorded: null), and with `companion` (the app's companion origin)
- * the companionResponder, as one script's source. The links to the app's files (downloads.ts) come with it.
+ * the companionResponder, as one script's source. The links to the app's files (downloads.ts) come with it, and before it
+ * what Firefox needs for a fetch with `keepalive` (keepalive.ts).
  */
 export function agentSource(parent: string | null, companion?: string): string {
   const agent = `(${altoAgent.toString()})(${JSON.stringify(parent)}, (raw) => (${checkAppPath.toString()})(raw, ${JSON.stringify(RESERVED_PREFIX)}), ${JSON.stringify(FRAME_TOKEN_KEY)}, ${watchSlowSpots.toString()}, ${watchPageReports.toString()}, ${watchUse.toString()}, ${watchBlank.toString()}, ${atLinkClick.toString()});`;
   // After the agent, which throws on a page it stops: that page answers nobody.
   const responder = companion ? `(${companionResponder.toString()})(${JSON.stringify(companion)}, ${JSON.stringify(COMPANION_PATH)});` : "";
-  return agent + downloadsScript() + responder;
+  return keepaliveScript() + agent + downloadsScript() + responder;
 }
