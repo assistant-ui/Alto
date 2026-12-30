@@ -88,15 +88,17 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route, k
       // The address named another page while the app launched: it goes there, and the address stays.
       const landed = loadedNow && !push && here?.path === now;
       const asked = (first || landed) && at && active ? moveFor(id, stepNow(), at, side) : undefined;
+      // Back or Forward loaded the page again: it goes to where it was scrolled.
+      const scroll = landed && next ? scrolls.get(stepKey) : undefined;
       // A page that just loaded hasn't heard yet whether the shell owns its history: before a move, which it takes by that.
       const tellsOwner = step.owned !== undefined && step.owned !== active;
       if (tellsOwner)
-        iframe.contentWindow?.postMessage({ type: "alto:own-history", own: active, pages: true, ...(landed && next && { scroll: scrolls.get(stepKey) }) }, origin);
+        iframe.contentWindow?.postMessage({ type: "alto:own-history", own: active, pages: true, scroll }, origin);
       if (asked) {
         const load = otherLoad(asked, { doc });
         handoff = tellsOwner && !load ? "owner" : "page";
         if (load) coming = { kind: "history", path: asked.path, load, tries: 0 };
-        iframe.contentWindow?.postMessage({ type: "alto:navigate", path: asked.path, state: asked.state, load, own: true }, origin);
+        iframe.contentWindow?.postMessage({ type: "alto:navigate", path: asked.path, state: asked.state, load, own: true, scroll }, origin);
       } else return showInUrl(id, at, navigate, push, side);
     };
   }
