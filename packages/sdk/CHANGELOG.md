@@ -27,6 +27,12 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   error, a link that opens the start page. With `cacheComponents`, a page Next built nothing of is now named as a
   dynamic page. A `basePath`, which leaves no page at `/`, still stops the build, but the error now names it. Before, it
   was `An app needs an index.html at its root`. The bundles themselves don't change.
+- `alto-sdk pack` and `pack()` stop for a site built for a sub-path, such as `/repo/` on GitHub Pages: they name the
+  path that `index.html` loads, and say to build the site with `/` as its base path. `withAlto` does the same for an
+  `assetPrefix` such as `/cdn`. Any other script or stylesheet that a page loads and the bundle doesn't have is a note,
+  and the pack goes on: one whose name has another case, one in `node_modules`, or the tag of Vercel's analytics.
+  Before, nothing was said, and the app could open as a blank page. A page's `<base href>` now counts, also for the
+  files that the pack left out.
 
 ## 0.0.16
 

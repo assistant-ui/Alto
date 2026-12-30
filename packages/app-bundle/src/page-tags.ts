@@ -27,21 +27,37 @@ export function attribute(attributes: string, name: string): string | undefined 
 const LOADS: Record<string, string[]> = { script: ["src"], img: ["src"], source: ["src"], audio: ["src"], video: ["src", "poster"], track: ["src"], iframe: ["src"], embed: ["src"], object: ["data"] };
 const LINK_LOADS = /^(?:stylesheet|modulepreload|preload|icon|apple-touch-icon|manifest)$/i;
 
+/** A file that a page's tag asks the bundle for, there or not (pageLoads). */
+export interface PageLoad {
+  /** Its path without the first "/". */
+  path: string;
+  /** The path a browser asks for: escaped, with the first "/". */
+  url: string;
+  /** The page isn't itself without it, a script or a stylesheet; a picture or an icon that is missing leaves the page working. */
+  needed: boolean;
+}
+
 /**
- * The files of the bundle that the tags of the page at `at` (its path in the bundle) load, as paths without the first
- * "/". `needed`: the page isn't itself without it, a script or a stylesheet; a picture or an icon that is missing
- * leaves the page working.
+ * The files that the tags of the page at `at` (its path in the bundle) ask the bundle for. The page's first <base href>
+ * counts for the tags after it, as in a browser.
  */
-export function pageLoads(html: string, at: string): { path: string; needed: boolean }[] {
-  const loads: { path: string; needed: boolean }[] = [];
+export function pageLoads(html: string, at: string): PageLoad[] {
+  const loads: PageLoad[] = [];
+  const page = `https://bundle.invalid${at}`;
+  let base: string | undefined;
   for (const tag of pageTags(html)) {
+    const href = tag.name === "base" ? attribute(tag.attributes, "href") : undefined;
+    if (href !== undefined) base ??= URL.canParse(href, page) ? new URL(href, page).href : page;
     const rel = tag.name === "link" ? (attribute(tag.attributes, "rel") ?? "").trim().split(/\s+/) : [];
     const names = tag.name === "link" ? (rel.some((r) => LINK_LOADS.test(r)) ? ["href"] : []) : (LOADS[tag.name] ?? []);
     for (const name of names) {
       const ref = attribute(tag.attributes, name)?.trim();
       if (!ref || /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(ref)) continue;
       try {
-        loads.push({ path: decodeURIComponent(new URL(ref, `https://bundle.invalid${at}`).pathname).slice(1), needed: tag.name === "script" || rel.some((r) => /^stylesheet$/i.test(r)) });
+        const { host, pathname } = new URL(ref, base ?? page);
+        // A <base href> may name another host.
+        if (host !== "bundle.invalid") continue;
+        loads.push({ path: decodeURIComponent(pathname).slice(1), url: pathname, needed: tag.name === "script" || rel.some((r) => /^stylesheet$/i.test(r)) });
       } catch {}
     }
   }

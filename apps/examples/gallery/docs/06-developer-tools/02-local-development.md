@@ -127,7 +127,7 @@ Already sent the browser version? Keep updating it from the [original draft](../
 ## Use an existing project
 
 - **Vite.** Add `alto()` to your current plugins. Set `alto({ out: "dist/reader.wbn" })` for another output name. Keep the bundle outside any directory you’ll pack again.
-- **Plain HTML or another bundler.** Run `npx alto-sdk pack site --out dist/app.wbn` with the SDK installed. Replace `site` with the folder containing the built `index.html`.
+- **Plain HTML or another bundler.** Run `npx alto-sdk pack site --out dist/app.wbn` with the SDK installed. Replace `site` with the folder containing the built `index.html`. If that was built for a sub-path, such as `/repo/` on GitHub Pages, build it with `/` as its base path first.
 - **Next.js.** Use the [Next.js adapter](04-nextjs-app.md) for a project that builds pages and route handlers.
 
 ## If the preview won’t open

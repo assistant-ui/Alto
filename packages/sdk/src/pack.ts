@@ -15,6 +15,7 @@ export type { PackOptions, PackResult };
  * Packs `dir` into a .wbn at `out`. `/index.html` is also served at `/`, the primary URL. The bundle `out` names (any
  * "[hash]" of it) stays out, so a folder packs into itself again unchanged. With no web app manifest in the folder, the
  * bundle gets a default /manifest.webmanifest. Where the page doesn't link the manifest, the page in the bundle does.
- * The folder stays as it is. What it left out comes back as `notes`, for you to print.
+ * The folder stays as it is. What it left out, and what a page loads that it doesn't have, comes back as `notes`, for you
+ * to print.
  */
 export const pack = (options: PackOptions): Promise<PackResult> => packApp(options, true);

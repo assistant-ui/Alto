@@ -35,7 +35,8 @@ export interface PackResult {
   manifest?: Record<string, unknown>;
   /**
    * What the pack noticed, a sentence each, for whoever runs it to print: what it left out for its name, for the
-   * private key it holds or as git ignores it, and what went in though its name may say a secret. Empty for none.
+   * private key it holds or as git ignores it, what went in though its name may say a secret, and which script or
+   * stylesheet a page loads that the bundle doesn't have. Empty for none.
    */
   notes: string[];
 }
@@ -46,8 +47,10 @@ export interface PackResult {
  * bundle gets a default /manifest.webmanifest (defaultManifest's name, and package.json's description and icons found).
  * Where the page doesn't link the manifest, the page in the bundle does: an app is signed only with it. The folder stays as it is.
  * Warns on the console when a script of the page imports a package by name, which no browser can load. What it left
- * out for its name, for the key it holds or as git ignores it comes back as `notes` (packNotes); a page whose script or
- * stylesheet tag loads such a file fails the pack, and the error has the notes up to there as its `notes`. `named`: somebody named `dir` by hand (packedFolder).
+ * out for its name, for the key it holds or as git ignores it comes back as `notes` (packNotes), and so does a script or
+ * a stylesheet that a page loads and the bundle doesn't have. A page whose script or stylesheet tag loads a file that was
+ * left out fails the pack, and so does an index.html built for a sub-path; the error has the notes up to there as its
+ * `notes`. `named`: somebody named `dir` by hand (packedFolder).
  */
 export async function packApp({ dir, out }: PackOptions, named: boolean): Promise<PackResult> {
   const root = resolve(dir);
@@ -56,7 +59,7 @@ export async function packApp({ dir, out }: PackOptions, named: boolean): Promis
   const own = (f: string) => (after === undefined ? f === target : f.length === target.length + 6 && f.startsWith(before) && f.endsWith(after) && /^[0-9a-f]{12}$/.test(f.slice(before.length, -after.length || undefined)));
   const packed = packedFolder(root, isBuildOutput(root), (f) => !own(f), named);
   const { files } = packed;
-  // Before anything is added to the files: what was left out, and a page that asks for one of them.
+  // Before anything is added to the files: what was left out, and what a page asks for that isn't among them.
   const notes = packNotes(packed);
   // What it noticed up to there goes with the error (`notes`), for whoever prints the reason to print first.
   if (notes.error) throw Object.assign(new Error(notes.error), { notes: notes.lines });

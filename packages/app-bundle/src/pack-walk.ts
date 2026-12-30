@@ -5,7 +5,13 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { pageLoads } from "./page-tags.ts";
+import { compile } from "../../sdk/src/next/routes.ts";
+import { normalizePath } from "./pack.ts";
+import { pageLoads, type PageLoad } from "./page-tags.ts";
+import { findManifestAt } from "./swbn/boot-manifest.ts";
+import { parseServer } from "./swbn/manifest.ts";
+import { platformFields } from "./swbn/platform-key.ts";
+import { bundlePaths } from "./swbn/range-response.ts";
 
 /**
  * The bundle path of `file` under `root`, as packFiles takes it: a URL path, so a literal "%", "?" or "#" in a name is
@@ -537,11 +543,14 @@ export function packedFolder(root: string, built: boolean, keep: (file: string) 
 }
 
 /**
- * What a pack says of what it left out, the same from every command: `lines` to print, and `error` when the pack
- * can't go on. What was left out for its name or for the key it holds is named one by one; what git ignores is
- * counted; node_modules and dot names aren't said. A file packed though its name may say a secret is named too. It stops for a .gitignore line it
- * can't read, and for a script or a stylesheet that a page's own tag loads and that was left out: that page breaks.
- * Anything else a tag loads and that was left out (a picture, an icon) is a line: the page works without it.
+ * What a pack says of what it left out, and of what its pages load and it doesn't have, the same from every command:
+ * `lines` to print, and `error` when the pack can't go on. What was left out for its name or for the key it holds is
+ * named one by one; what git ignores is counted; node_modules and dot names aren't said. A file packed though its name
+ * may say a secret is named too. It stops for a .gitignore line it can't read, and for a script or a stylesheet that a
+ * page's own tag loads and that was left out: that page breaks. Anything else a tag loads and that was left out (a
+ * picture, an icon) is a line: the page works without it. A script or a stylesheet that the bundle just doesn't have is
+ * a line: the page may do without it, as without its host's analytics. But it stops when the bundle has index.html's
+ * without the first part or parts of the path: a site built for a sub-path (/repo/ on GitHub Pages) opens blank.
  */
 export function packNotes({ files, left }: Packed): { lines: string[]; error?: string } {
   const lines: string[] = [];
@@ -562,17 +571,48 @@ export function packNotes({ files, left }: Packed): { lines: string[]; error?: s
   if (maybe.length) lines.push(`Packed, though ${maybe.length === 1 ? "its name" : "their names"} may say a secret: ${some(maybe)}. Whoever opens the app can read what its bundle holds.`);
   if (left.unreadable) return { lines, error: left.unreadable };
   if (left.page) return { lines, error: `index.html was left out, as git ignores it by ${left.page}. An app needs its page: change that rule, or add a line "!index.html" after it.` };
+  const among = (out: string[], path: string) => out.some((o) => (o.endsWith("/") ? path.startsWith(o) : path === o));
+  const leftOut = (path: string) => [left.named, left.holds, left.ignored].some((out) => among(out, path));
+  const pages: { page: string; loads: PageLoad[] }[] = [];
   for (const page of files.filter((f) => /\.html?$/i.test(f.path))) {
-    for (const { path, needed } of pageLoads(new TextDecoder().decode(page.body), page.path)) {
-      const among = (out: string[]) => out.some((o) => (o.endsWith("/") ? path.startsWith(o) : path === o));
-      const named = among(left.named);
-      const holds = among(left.holds);
-      if (!named && !holds && !among(left.ignored)) continue;
+    const loads = pageLoads(new TextDecoder().decode(page.body), page.path);
+    pages.push({ page: page.path.slice(1), loads });
+    for (const { path, needed } of loads) {
+      if (!leftOut(path)) continue;
+      const named = among(left.named, path);
+      const holds = among(left.holds, path);
       const why = named ? "for its name, which says keys or secrets" : holds ? "as it holds a private key" : "as git ignores it";
       const then = named ? "Give it another name, if it holds no secret." : holds ? "Take the key out of it." : "Take it out of the .gitignore, if the app needs it.";
       if (needed) return { lines, error: `${page.path.slice(1)} loads ${path}, which the pack left out ${why}: the page would break. ${then}` };
       lines.push(`${page.path.slice(1)} loads ${path}, which the pack left out ${why}: it will be missing there. ${then}`);
     }
   }
+  // What the bundle doesn't have, asked as the sandbox asks (workers/sandbox/src/sw.ts): for a file, then for a route of the app's server.
+  const bundle = new Map(files.map((f) => [normalizePath(f.path), f.body]));
+  const find = (url: string) => bundlePaths(url, false, undefined, false).find((path) => bundle.has(path));
+  const read = (path: string) => bundle.get(path) && new TextDecoder().decode(bundle.get(path));
+  const server = parseServer(platformFields(findManifestAt(read, "/index.html")?.manifest)?.server);
+  const routes = "error" in server ? [] : server.routes.map(compile);
+  const missing = ({ path, url }: PageLoad) => !leftOut(path) && !find(url) && !routes.some((route) => route(url));
+  /** The sub-path that `url` is made for: the folder has its file without that. */
+  const subPath = (url: string) => {
+    for (let i = url.indexOf("/", 1); i > 0 && i < url.length - 1; i = url.indexOf("/", i + 1)) {
+      const file = find(url.slice(i));
+      // A page's tag that loads the file by its own address means two of one name: Vercel's /_vercel/insights/script.js, the site's script.js.
+      // A preload doesn't: SvelteKit's prerendered pages preload by relative addresses what its fallback page asks /repo/ for.
+      const two = file && pages.some(({ loads }) => loads.some((l) => l.needed && find(l.url) === file));
+      if (file ? !two : leftOut(decodeURIComponent(url.slice(i + 1)))) return decodeURIComponent(url.slice(0, i + 1));
+    }
+  };
+  for (const { path, url, needed } of pages.find(({ page }) => page === "index.html")?.loads.filter(missing) ?? []) {
+    // A preload counts here: SvelteKit's page has no other tag for its scripts. An install (node_modules) is no sub-path.
+    const base = (needed || /\.(?:m?js|css)$/i.test(url)) && !url.includes("/node_modules/") && subPath(url);
+    if (base) return { lines, error: `index.html loads /${path}, which the bundle doesn't have: the site was built for ${base}, but an Alto bundle serves the app from its root. Build it with "/" as its base path and no asset prefix.` };
+  }
+  const lacks = new Map<string, Set<string>>();
+  for (const { page, loads } of pages) {
+    for (const load of loads) if (load.needed && missing(load)) lacks.set(load.path, (lacks.get(load.path) ?? new Set<string>()).add(page));
+  }
+  for (const [path, on] of lacks) lines.push(`${some([...on])} ${on.size === 1 ? "loads" : "load"} /${path}, which the bundle doesn't have: it will be missing there.`);
   return { lines };
 }
