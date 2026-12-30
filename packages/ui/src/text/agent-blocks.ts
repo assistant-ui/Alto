@@ -66,6 +66,13 @@ export function strayField(sent: Sent, edit: { put?: readonly object[] }, fields
   return undefined;
 }
 
+/** The ids an edit takes away or places that are neither in the document nor in its `put`, for its answer: asked before the edit is made. */
+export function missingIn(blocks: Readonly<Record<string, unknown>>, { put = [], place = [], remove = [] }: { put?: readonly { id: string }[]; place?: readonly { id: string; after: string | null }[]; remove?: readonly string[] }): { missing?: string[] } {
+  const named = new Set([...remove, ...place.flatMap(({ id, after }) => (after === null ? [id] : [id, after]))]);
+  const missing = [...named].filter((id) => !Object.hasOwn(blocks, id) && !put.some((b) => b.id === id));
+  return missing.length ? { missing } : {};
+}
+
 /** The revs of the blocks an edit put there, by id, for its answer: with them an agent can change its own again. None for one that isn't as it was sent. */
 export const revsAfter = <B extends { id: string }>(blocks: Readonly<Record<string, B>>, edit: { put?: readonly B[] }, revOf: (block: B) => string): Record<string, string> =>
   Object.fromEntries((edit.put ?? []).flatMap((sent) => (Object.hasOwn(blocks, sent.id) && revOf(blocks[sent.id]!) === revOf(sent) ? [[sent.id, revOf(sent)]] : [])));

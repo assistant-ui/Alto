@@ -3,7 +3,7 @@
 // each change is drawn at once, marked as the assistant's until they accept it (flagged.tsx), and is theirs to undo.
 import type { LanguageModelTool, LiveWorkerProfile } from "@alto-os/sdk";
 import { Assistant, tagged, tooling, WHOLE, type Change, type Job, type May, type Part, type Turn } from "alto-ui/assistant";
-import { strayField } from "alto-ui/agent-blocks";
+import { missingIn, strayField } from "alto-ui/agent-blocks";
 import { notDone } from "alto-ui/as-seen";
 import { apply, fileRevs, metadataOf, readEdit, revOf, revsOf, same, SOLIDS, unreadIn, type Block, type Comment, type Edit, type Page, type PageLook } from "../shared/doc";
 import { EDIT, GUIDE, READ } from "../shared/tools";
@@ -260,7 +260,7 @@ function toolsOf(desk: () => Desk, did: (part: Part) => void, may: (change: Chan
         if (unread.length) throw new Error(notDone(...unread));
         editor.edit(edit, before, seen);
         const after = Object.fromEntries(editor.held.map((b) => [b.id, b]));
-        return { said: saidOf(edit, before), answer: { blocks: editor.held.length, ...revsOf({ blocks: after, files: { ...before.files, ...edit.files } as Record<string, string> }, { put: edit.put, files: Object.fromEntries(Object.entries(edit.files ?? {}).filter(([, text]) => text !== null)) }) } };
+        return { said: saidOf(edit, before), answer: { blocks: editor.held.length, ...missingIn(before.blocks, edit), ...revsOf({ blocks: after, files: { ...before.files, ...edit.files } as Record<string, string> }, { put: edit.put, files: Object.fromEntries(Object.entries(edit.files ?? {}).filter(([, text]) => text !== null)) }) } };
       } catch (e) {
         did({ did: "Couldn't change the page", failed: true });
         throw e;
