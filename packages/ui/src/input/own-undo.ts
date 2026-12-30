@@ -200,24 +200,41 @@ function listen() {
   window.addEventListener("compositionend", () => void (composes = false), true);
   // After the page's own keys, which may have an Undo of their own.
   window.addEventListener("keydown", (e) => {
-    if (e.defaultPrevented || composes || composing(e) || e.altKey || !(MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) || !fields.has(e.target!)) return;
+    if (e.defaultPrevented || composes || composing(e) || e.altKey || !(MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) return;
     const key = shortcutKey(e);
     if (key !== "z" && (key !== "y" || MAC || e.shiftKey)) return;
+    const back = key === "z" && !e.shiftKey;
+    // With the focus in no field, it goes on in the last one, as the browser's does.
+    const el = e.target as HTMLElement;
+    if (!fields.has(el) && (el.isContentEditable || el.matches?.("input, textarea") || !(back ? undos : redos).length)) return;
     e.preventDefault();
-    press(key === "z" && !e.shiftKey);
+    press(back);
   });
+  const history = (e: Event) => /^history(Undo|Redo)$/.exec((e as InputEvent).inputType)?.[1];
+  // The browser's own, from its Edit menu or from another field: the step here is taken instead.
+  window.addEventListener(
+    "beforeinput",
+    (e) => {
+      const how = history(e);
+      if (!how || composes || !fields.has(e.target!)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      press(how === "Undo");
+    },
+    true,
+  );
   // Before the page hears of it.
   window.addEventListener(
     "input",
     (e) => {
       const field = !writing && fields.get(e.target!);
       if (!field) return;
-      const how = (e as InputEvent).inputType;
-      if (how !== "historyUndo" && how !== "historyRedo") return field.typed(how);
-      // The browser's own, from its Edit menu or from another field: what it did goes, and the step here is taken instead.
+      const how = history(e);
+      if (!how || composes) return field.typed((e as InputEvent).inputType);
+      // Chromium doesn't ask first where a page or an extension starts it: what it did goes.
       e.stopImmediatePropagation();
       if (field.words.read(field.el) !== field.text) field.words.write(field.el, field.text, field.text.length);
-      press(how === "historyUndo");
+      press(how === "Undo");
     },
     true,
   );
