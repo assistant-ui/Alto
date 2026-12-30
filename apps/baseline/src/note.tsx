@@ -20,7 +20,7 @@ export type Pick = File | string;
 export const small = async (pick: Pick) => (typeof pick === "string" ? pick : pictureOf(pick, { side: 800, asIs: 100_000, most: 180_000 }));
 /** The files somebody pasted or dropped, if any: the browser then does nothing with them itself. */
 export function filesOf(e: ClipboardEvent | DragEvent): File[] {
-  // A table's words go in a text box: beside the notes they have nowhere to go.
+  // Words copied with a picture of them go in a text box: beside the notes they have nowhere to go.
   const files = !("clipboardData" in e) ? [...e.dataTransfer.files] : e.target instanceof HTMLTextAreaElement ? pastedFiles(e) : [...e.clipboardData.files];
   if (files.length) (e.preventDefault(), e.stopPropagation());
   return files;
