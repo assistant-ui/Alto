@@ -10,6 +10,7 @@ import { shortcutKey } from "alto-ui/keys";
 import { Toasts } from "alto-ui/kit/toasts";
 import { carryCaret } from "alto-ui/lay-blocks";
 import { useCanWrite } from "alto-ui/live";
+import { Sending } from "alto-ui/on-page-away";
 import { oneLine } from "alto-ui/one-line";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -66,8 +67,8 @@ function Doc({ worker }: { worker: LiveWorker }) {
   const [saving, setSaving] = useState(0);
   const [problem, setProblem] = useState<string>();
   // Every edit goes to the file as it is made. A name being typed in the bar isn't one yet: Alto looks for itself.
-  const unsent = useRef(0);
-  useEffect(() => alto.onRestart(() => (unsent.current ? false : document.activeElement instanceof HTMLInputElement ? undefined : true)), []);
+  const [sending] = useState(() => new Sending());
+  useEffect(() => alto.onRestart(async () => ((await sending.settled()) ? (document.activeElement instanceof HTMLInputElement ? undefined : true) : false)), []);
   /** How many edits the file refused, and the block of the last one, shown again once the editor is drawn anew. */
   const [refused, setRefused] = useState({ times: 0, block: "" });
   const [outline, setOutline] = useState(true);
@@ -103,14 +104,14 @@ function Doc({ worker }: { worker: LiveWorker }) {
       return setProblem(errorText(e));
     }
     if (!Object.keys(edit).length) return;
-    setSaving(++unsent.current);
-    commands
-      .edit(edit)
+    sending
+      .add(commands.edit(edit))
       .then(
         () => setProblem(undefined),
         (e: unknown) => setProblem(errorText(e)),
       )
-      .finally(() => setSaving(--unsent.current));
+      .finally(() => setSaving(sending.size));
+    setSaving(sending.size);
   }
 
   const visible = blocks.length ? blocks : START;

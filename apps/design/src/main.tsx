@@ -8,6 +8,7 @@ import { errorText } from "alto-ui/error-text";
 import { useHere } from "alto-ui/here";
 import { ShimmerText, Skeleton, SkeletonReveal, Toasts, Waiting, type Toast } from "alto-ui/kit";
 import { useCanWrite } from "alto-ui/live";
+import { Sending } from "alto-ui/on-page-away";
 import { Unsaved } from "alto-ui/unsaved";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
@@ -97,8 +98,8 @@ function File({ worker }: { worker: LiveWorker }) {
   const working = useAssistant(assistant, (a) => a.turns.some(isBusy));
   const [toasts, say] = useState<Toast[]>([]);
   const [unsaved, keep] = useState<{ text: string; why: string }>();
-  const pending = useRef(0);
-  useEffect(() => onRestart(() => pending.current || unsaved ? false : undefined), [unsaved]);
+  const [sending] = useState(() => new Sending());
+  useEffect(() => onRestart(() => sending.size || unsaved ? false : undefined, () => sending.settled()), [unsaved]);
   useEffect(() => {
     alto.setSelection(selected ? { label: selected.name, text: selected.text.slice(0, 1000) } : null);
   }, [active, selected?.name, selected?.text]);
@@ -125,13 +126,8 @@ function File({ worker }: { worker: LiveWorker }) {
     }
   }
   async function send(revision: number, changes: Change, request: string, generated = false, target = page) {
-    pending.current++;
-    try {
-      if (Array.isArray(changes)) checkSize(changes);
-      return await commands.edit(revision, changes, request, generated, target);
-    } finally {
-      pending.current--;
-    }
+    if (Array.isArray(changes)) checkSize(changes);
+    return sending.add(commands.edit(revision, changes, request, generated, target));
   }
   const edit = (changes: Op[] | "undo" | "redo", revision = getState()!.revision) => run(async () => {
     try {

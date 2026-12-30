@@ -100,6 +100,7 @@ import { Float, menuKey, SignRows } from "alto-ui/kit/sign-menu";
 import { isDark, setDark, useDark } from "alto-ui/kit/theme";
 import { useCanWrite } from "alto-ui/live";
 import { useMarquee } from "alto-ui/marquee";
+import { Sending } from "alto-ui/on-page-away";
 import { oneLine } from "alto-ui/one-line";
 import { useTemplateAsked } from "alto-ui/templates";
 import { Fragment, lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useSyncExternalStore } from "react";
@@ -2757,7 +2758,7 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
   const page = useRef(state);
   page.current = state;
   // Every edit goes to the file as it is made: the page restarts once none is on its way.
-  const unsent = useRef(0);
+  const [sending] = useState(() => new Sending());
   /** Its files that this person took away last, not brought back since. */
   const leaving = useRef(new Set<string>());
   /** One at a time: a second press while a copy is being made makes no second copy, and Alto doesn't restart the page meanwhile. */
@@ -2769,7 +2770,7 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
       return held && held.blob && (held.share !== undefined || held.problem);
     });
   // A comment being written is only in its field: Alto looks for itself.
-  useEffect(() => onRestart(() => (unsent.current || unsaved.size || busy.current || uploading() ? false : commenting() ? undefined : true)), []);
+  useEffect(() => onRestart(() => (sending.size || unsaved.size || busy.current || uploading() ? false : commenting() ? undefined : true), () => sending.settled()), []);
 
   const settled = !!state || connection.degraded;
   useFirstContent(state ? (canEdit ? "editable" : "read-only") : connection.degraded ? "degraded" : undefined);
@@ -2795,9 +2796,8 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
     }
     if (!Object.keys(edit).length) return true;
     for (const [path, text] of Object.entries(edit.files ?? {})) text === null ? leaving.current.add(path) : leaving.current.delete(path);
-    unsent.current++;
-    return commands
-      .edit(edit)
+    return sending
+      .add(commands.edit(edit))
       .then(
         () => {
           const stays = Object.keys(edit.files ?? {}).filter((path) => edit.files![path] === null && leaving.current.has(path) && getState()?.files?.[path] !== undefined);
@@ -2805,8 +2805,7 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
           return true;
         },
         (e: unknown) => (said(errorText(e)), false),
-      )
-      .finally(() => unsent.current--);
+      );
   }
 
   /** A change to the comments, sent to the file: one it refuses says why. */
