@@ -93,7 +93,8 @@ export function NumberField({
       cancelled.current = false;
       return;
     }
-    const parsed = Number.parseFloat(typed);
+    // 1,200 is twelve hundred, and 1,5 one and a half, as in the kit's NumberField.
+    const parsed = Number.parseFloat(typed.replace(/,(?=\d{3}(?!\d))/g, "").replace(",", "."));
     if (typed !== shown.current && Number.isFinite(parsed) && parsed !== value) onCommit(clamp(parsed));
   };
 
