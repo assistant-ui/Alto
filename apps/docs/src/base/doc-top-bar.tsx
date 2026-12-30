@@ -40,7 +40,7 @@ export interface DocTopBarProps {
   /** Called by the back button and by "All docs" in the page menu. Left out, neither is shown. */
   onHome?: () => void;
   /** Called with the new title when a rename is confirmed. Left out, the page menu has no Rename. */
-  onRename?: (title: string) => void;
+  onRename?: (title: string, from: string) => void;
   /** Called by "Duplicate page". Left out, the row is not shown. */
   onDuplicate?: () => void;
   /** Called by "Download". Left out, the row is not shown. */
@@ -83,7 +83,9 @@ export interface DocTopBarProps {
   className?: string;
 }
 
-function RenameField({ title, icon, onDone }: { title: string; icon?: DocPageIcon; onDone: (next: string | null) => void }) {
+function RenameField({ title, icon, onDone }: { title: string; icon?: DocPageIcon; onDone: (next?: string, from?: string) => void }) {
+  /* As the field opened: the title may be another by the time it is left. */
+  const [from] = useState(title);
   const [draft, setDraft] = useState(title);
   const field = useRef<HTMLInputElement>(null);
   const settled = useRef(false);
@@ -100,7 +102,8 @@ function RenameField({ title, icon, onDone }: { title: string; icon?: DocPageIco
   const finish = (save: boolean) => {
     if (settled.current) return;
     settled.current = true;
-    onDone(save ? draft.trim() : null);
+    if (save && draft !== from) onDone(draft.trim(), from);
+    else onDone();
   };
 
   return (
@@ -206,9 +209,9 @@ export function DocTopBar({
             <RenameField
               title={title}
               icon={icon}
-              onDone={(next) => {
+              onDone={(next, from) => {
                 setRenaming(false);
-                if (next != null && next !== title) onRename?.(next);
+                if (next !== undefined && from !== undefined) onRename?.(next, from);
               }}
             />
           ) : (

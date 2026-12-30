@@ -167,7 +167,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
       header={
         <DocTopBar
           title={state.title}
-          onRename={canEdit ? (title) => send({ title: oneLine(title), titleFrom: state.title }) : undefined}
+          onRename={canEdit ? (title, titleFrom) => send({ title: oneLine(title), titleFrom }) : undefined}
           status={problem ?? (!canEdit ? "View only" : saving ? "Saving" : "Saved")}
           outlineOpen={outline}
           onOutlineOpenChange={roomy && headings.length ? setOutline : undefined}
