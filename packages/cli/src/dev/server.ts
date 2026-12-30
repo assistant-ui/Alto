@@ -1,4 +1,3 @@
-// A copy of assistant-ui/inbox packages/cli/src/dev/server.ts: change it there, then pnpm -C packages/cli sync:board.
 /**
  * `board dev-server`: a board on this machine. It is the board app's own engine and HTTP handler (apps/board, loaded
  * as `board-app/node`), served on loopback, in memory or in a SQLite file. Only the caller differs from the cloud:

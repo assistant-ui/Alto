@@ -1,4 +1,3 @@
-// A copy of assistant-ui/inbox packages/cli/src/cli.ts: change it there, then pnpm -C packages/cli sync:board.
 import { spawn } from "node:child_process";
 import { readFileSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { basename, join, resolve } from "node:path";

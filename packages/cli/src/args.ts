@@ -1,4 +1,3 @@
-// A copy of assistant-ui/inbox packages/cli/src/args.ts: change it there, then pnpm -C packages/cli sync:board.
 import { cmd } from "./edition.ts";
 
 /**

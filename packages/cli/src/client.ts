@@ -1,4 +1,3 @@
-// A copy of assistant-ui/inbox packages/cli/src/client.ts: change it there, then pnpm -C packages/cli sync:board.
 /**
  * The board over HTTP: every call is one request to the actor's `/api/board/…` (docs/contract.md).
  * `x-board-agent` and `x-board-session` name the agent; the member is the sign-in's.

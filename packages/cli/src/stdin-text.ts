@@ -1,4 +1,3 @@
-// A copy of assistant-ui/inbox packages/cli/src/stdin-text.ts: change it there, then pnpm -C packages/cli sync:board.
 /**
  * `-` in place of a text is that text read from stdin: `board note KEY - < note.txt`, `board step done KEY 2 --result -`,
  * `board reply KEY -`, `board session say -`. So a long text, or one with quotes, never has to pass through a shell's

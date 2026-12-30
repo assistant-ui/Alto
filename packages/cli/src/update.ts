@@ -1,4 +1,3 @@
-// A copy of assistant-ui/inbox packages/cli/src/update.ts: change it there, then pnpm -C packages/cli sync:board.
 /**
  * Whether this CLI is current enough for a board. It says the CLI contract it speaks on every request
  * (x-board-cli-contract, protocol.ts CLI_CONTRACT); a board refuses one below its own with 426 update-required, which

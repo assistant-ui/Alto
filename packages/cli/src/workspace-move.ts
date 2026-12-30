@@ -1,4 +1,3 @@
-// A copy of assistant-ui/inbox packages/cli/src/workspace-move.ts: change it there, then pnpm -C packages/cli sync:board.
 /**
  * A workspace moved whole to another host (AUI-1092; apps/board/src/actor/workspace-move.ts is the workspace's side):
  *

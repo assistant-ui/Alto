@@ -1,4 +1,3 @@
-// A copy of assistant-ui/inbox packages/cli/src/protocol.ts: change it there, then pnpm -C packages/cli sync:board.
 /**
  * The parts of the `board` protocol this client reads and writes (the target schema: tasks, steps, agents, events,
  * commands, refusals). Only target-schema shapes: nothing here reads the older card shape.

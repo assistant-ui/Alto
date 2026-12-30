@@ -1,4 +1,3 @@
-// A copy of assistant-ui/inbox packages/cli/src/session-compare.ts: change it there, then pnpm -C packages/cli sync:board.
 /**
  * A lane read from its board, compared row by row with what its agent's Alto session brings (session-lane.ts,
  * `compare`), before the session takes over. Counted in `session-compare.json` beside boards.json, by board, with the

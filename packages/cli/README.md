@@ -137,26 +137,20 @@ again from the site's URL (above, Install).
 
 ## The Board module
 
-The Board module is a copy of the Board CLI's code (assistant-ui/inbox `packages/cli`): its `src` (but the tests, and the files this CLI has its own of:
-`edition.ts`, which says this is the Alto CLI; `auth.ts`, the sign-in, which the Board copies from here with its `pnpm sync:alto`; `self-update.ts` and `release.ts`,
-how this CLI updates), three of its docs (`docs/contract.md`, what it needs from a board, plus the Codex and Antigravity
-integration notes) and its README
-(`docs/board-cli.md`, which says what the module does: where it says `board`, read `alto board`). That manual is the
-Board CLI's, so in the Alto edition read it with these changes: the config folder is `~/.config/alto`
-(`ALTO_CONFIG_DIR`), updates come from the Alto site (above, Install; not npm), a session follows the attached boards
-from its start (no dormant sessions, no `board:connect` skill), and its install lines are this README's. Each copy names its source path. `board.json` records the Board commit and each file's SHA-256. Where the two CLIs differ (the
-config folder, updates, every session following the boards, the agent inbox's Stop hold, the replay), the code asks
-`src/edition.ts`.
+The Board module (`alto board …`, and the top-level commands `src/edition.ts` names) is the Board's commands: this
+package is where they are changed. `docs/contract.md` says what it needs from a board, `docs/board-cli.md` what the
+module does (written for the `board` command: where it says `board`, read `alto board`; the config folder is
+`~/.config/alto` (`ALTO_CONFIG_DIR`), updates come from the Alto site (above, Install; not npm), a session follows the
+attached boards from its start (no dormant sessions, no `board:connect` skill), and the install lines are this
+README's).
 
-Change that code in the Board (its tests run there, against the Board's engine, the Alto CLI's ways too:
-`src/alto-edition.test.ts`), then copy it here at the Board's main:
-
-```sh
-pnpm -C packages/cli sync:board     # BOARD_REPO: a Board checkout, default ~/code/board; or name a Board commit
-```
-
-The Board's CI fails on its main while this copy isn't its `packages/cli` (`scripts/sync-board.mjs --check`), and Alto's
-pre-push hook refuses a push to main while a copied file was edited here (`--verify`, against `board.json`).
+The Board CLI (`board`, assistant-ui/inbox `packages/cli`) still runs a copy of this code, which its `pnpm sync:alto`
+takes from here at one commit of main: its `src` (but `edition.ts`, `self-update.ts` and `release.ts`, which each CLI
+has its own of, and `pasted.ts`, which the Board's engine writes), the three docs and that manual. Where the two CLIs
+differ (the config folder, updates, every session following the boards, the agent inbox's Stop hold, the replay), the
+code asks `src/edition.ts`; keep both ways working until the Board CLI is gone. A line the code prints names a
+Board command through `cmd()` there, which the pre-push hook checks (`scripts/checks/cli-hints.mjs`; `--fix` rewrites).
+`pnpm sync:board`, which copied the code here from the Board until Dec 30, 2026, only says where edits go now.
 
 ## Develop
 
