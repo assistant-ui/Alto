@@ -212,13 +212,16 @@ export class Reviews {
     return { answer, complete };
   }
 
-  /** A hunch the owner had that the review didn't: one line, and its principle if any. It counts against trust. */
+  /** A hunch the owner had that the review didn't: one line, and its principle if any. It counts against trust, once: added again (an answer lost), the one there answers. */
   miss(id: number, o: { text: unknown; principle?: unknown; by: string }): Miss {
     const now = Date.now();
     const review = this.get(id) ?? fail404();
     const line = reviewText(o.text, "The hunch", MAX_ANSWER_NOTE, { line: true })!;
     const principle = reviewText(o.principle, "Its principle", 160, { optional: true, line: true })?.replace(/\.$/, "");
-    if (this.misses(id).length >= MAX_MISSES) throw new Refusal(429, "too-many", `A review keeps at most ${MAX_MISSES} missed hunches.`);
+    const misses = this.misses(id);
+    const there = misses.find((m) => m.text === line && m.principle === principle);
+    if (there) return there;
+    if (misses.length >= MAX_MISSES) throw new Refusal(429, "too-many", `A review keeps at most ${MAX_MISSES} missed hunches.`);
     const n = Number(this.#sql(`SELECT coalesce(max(n), 0) AS n FROM (SELECT n FROM review_misses WHERE review = ? UNION ALL SELECT n FROM review_misses_taken WHERE review = ?)`, id, id)[0]?.n ?? 0) + 1;
     this.#sql(`INSERT INTO review_misses (review, n, text, principle, by, at) VALUES (?, ?, ?, ?, ?, ?)`, id, n, line, principle ?? null, o.by, now);
     this.#sql(`UPDATE reviews SET updated = ? WHERE id = ?`, now, id);
