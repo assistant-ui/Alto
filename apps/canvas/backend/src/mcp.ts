@@ -46,10 +46,13 @@ export function canvasMcpTools({
   state,
   worked,
   commands,
+  sent,
 }: {
   state: State;
   worked: (caller: StatewireHost.Caller, ids: string[], at?: Pt) => void;
   commands: McpCommands<Commands, "add" | "change" | "remove" | "settings">;
+  /** The list an agent sent, or the command's own refusal: asked for before anything here goes through it. */
+  sent: <T>(caller: StatewireHost.Caller, does: string, list: unknown, what: string) => T[];
 }) {
   /**
    * An agent's change of items' words, or their removal: only over the words it read, each by its rev; one that isn't as it
@@ -85,14 +88,15 @@ export function canvasMcpTools({
       description: "Puts items on the board. Each needs its kind; the rest is filled in when left out: an id, a place at the board's middle, a usual size and look, and the top of the pile. To join two items, add a line with from and to as their ids. Answers the ids added or already there as sent, in order, and revs by id for their words, which change and remove ask for. If a different item, there or among yours, has an id you sent, yours and any lines you sent with that id as from or to are left out. kept lists all the ids left out. Read the existing item with get before adding yours under a new id.",
       parameters: { type: "object", properties: { items: { type: "array", items: ITEM } }, required: ["items"] },
       execute: async ({ items }, { caller }) => {
-        const named = (Array.isArray(items) ? items : []).map((item) => ({ ...(item as object), id: (item as { id?: string } | null)?.id ?? crypto.randomUUID() })) as Item[];
+        const named = sent(caller, "add to it", items, "the items").map((item) => ({ ...(item as object), id: (item as { id?: string } | null)?.id ?? crypto.randomUUID() })) as Item[];
+        const first = new Map(state.items.map((i) => [i.id, i]));
         const taken = new Set<string>();
-        for (const [n, item] of named.entries()) {
+        for (const item of named) {
           known(KINDS.find((kind) => kind === item.kind), item, "added");
           // Compare as the board keeps it. The page fits the height to the words and the board gives it a place in the pile.
-          const same = (i: Item) => i.id === item.id;
-          const there = state.items.find(same) ?? named.slice(0, n).find(same);
-          if (there && JSON.stringify(itemOf({ ...item, h: item.h ?? there.h, z: item.z ?? there.z })) !== JSON.stringify(itemOf(there))) taken.add(item.id);
+          const there = first.get(item.id);
+          if (!there) first.set(item.id, item);
+          else if (JSON.stringify(itemOf({ ...item, h: item.h ?? there.h, z: item.z ?? there.z })) !== JSON.stringify(itemOf(there))) taken.add(item.id);
         }
         const kept: string[] = [];
         const adding: Item[] = [];
@@ -114,11 +118,11 @@ export function canvasMcpTools({
       parameters: { type: "object", properties: { changes: { type: "array", items: { type: "object", description: "The item's id, and the fields to change: any that list shows of it.", properties: { id: { type: "string" }, x: { type: "number" }, y: { type: "number" }, text: { type: "string", description: "Its new words. Send rev with them." }, rev: { type: "string", description: "The item's, as you read it." } }, required: ["id"] } } }, required: ["changes"] },
       annotations: { idempotentHint: true },
       execute: async ({ changes }, { caller }) => {
-        const all = (Array.isArray(changes) ? changes : []) as (Patch & { rev?: unknown })[];
+        const all = sent<Patch & { rev?: unknown }>(caller, "change it", changes, "the changes");
         for (const c of all) known(c && state.items.find((i) => i.id === c.id)?.kind, c, "changed");
         const rewritten = all.filter((c) => c && "text" in c);
         asRead(rewritten);
-        const done = commands.as(caller).change(Array.isArray(changes) ? all.map((c) => (c && typeof c === "object" ? (({ rev: _, ...patch }) => patch as Patch)(c) : c)) : (changes as Patch[]));
+        const done = commands.as(caller).change(all.map((c) => (c && typeof c === "object" ? (({ rev: _, ...patch }) => patch as Patch)(c) : c)));
         // Before anything is waited for: another call may change them.
         const revs = Object.fromEntries(rewritten.flatMap(({ id, text }) => state.items.flatMap((i) => (i.id === id && "text" in i && typeof i.text === "string" && i.text === text ? [[id, markOf(i.text)]] : []))));
         const made = await done;
@@ -130,12 +134,13 @@ export function canvasMcpTools({
       description: "Takes items off the board, by their ids. They are gone for everyone on it. revs: for each item with words, by its id, the rev list, get, add or change answered for it. Where somebody has changed the words of one since, the whole call is refused, with what it says now.",
       parameters: { type: "object", properties: { ids: { type: "array", items: { type: "string" } }, revs: { type: "object" } }, required: ["ids"] },
       annotations: { destructiveHint: true, idempotentHint: true },
-      execute: async ({ ids, revs }, { caller }) => {
-        asRead((Array.isArray(ids) ? ids : []).map((id) => ({ id: id as string, rev: (revs as Record<string, unknown> | undefined)?.[id as string] })));
-        const at = Array.isArray(ids) ? tipOf(ids, state.items) : undefined;
+      execute: async ({ ids: list, revs }, { caller }) => {
+        const ids = sent<string>(caller, "remove from it", list, "the ids");
+        asRead(ids.map((id) => ({ id, rev: (revs as Record<string, unknown> | undefined)?.[id] })));
+        const at = tipOf(ids, state.items);
         // The lines joined to them let go, at once with it: nothing is waited for between what was read and the remove.
-        const change = Array.isArray(ids) ? settle({ remove: ids as string[] }, state.items, new Map(state.items.map((i) => [i.id, i]))).change : undefined;
-        const [removed] = await Promise.all([commands.as(caller).remove(ids as string[]), change && commands.as(caller).change(change)]);
+        const { change } = settle({ remove: ids }, state.items, new Map(state.items.map((i) => [i.id, i])));
+        const [removed] = await Promise.all([commands.as(caller).remove(ids), change && commands.as(caller).change(change)]);
         worked(caller, [], at);
         return removed;
       },
