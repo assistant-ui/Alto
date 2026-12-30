@@ -360,6 +360,7 @@ export function TryPanel({ trial, cells, values, active, canEdit, onKeep, onBack
   const [typing, setTyping] = useState<Element>();
   const onFocus = (e: FocusEvent) => {
     if (e.target.matches("input[type=text], input:not([type])") && matchMedia("(pointer: coarse)").matches) setTyping(e.target.closest(".try-num") ?? undefined);
+    look();
   };
   const [, look] = useReducer((n: number) => n + 1, 0);
   // Whatever ended the typing: another control, the field gone, the numbers on their way.
