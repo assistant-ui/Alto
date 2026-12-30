@@ -2186,7 +2186,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
             onClose={closeCard}
             card={
               about ? (
-                canEdit && <Composer onSend={(text) => (onComment({ id: newId(), text, ...about }), setAbout(undefined))} onClose={closeCard} />
+                <Composer readOnly={!canEdit} onSend={(text) => (onComment({ id: newId(), text, ...about }), setAbout(undefined))} onClose={closeCard} />
               ) : (
                 opened && (
                   <Thread

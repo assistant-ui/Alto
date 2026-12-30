@@ -77,7 +77,7 @@ export function Pins({ threads, matrix, size, names, me, talk }: { threads: read
 
 const WIDTH = 264;
 /** A comment before it is sent: its pin, and the field beside it. `x`, `y`: in the stage, which has `room`. */
-export function NewComment({ x, y, room, me, onSend, onCancel }: { x: number; y: number; room: Size; me: Who; onSend: (text: string) => void; onCancel: () => void }) {
+export function NewComment({ x, y, room, me, readOnly, onSend, onCancel }: { x: number; y: number; room: Size; me: Who; readOnly: boolean; onSend: (text: string) => void; onCancel: () => void }) {
   const beside = x + 40 + WIDTH < room.w - 8 ? x + 40 : x - WIDTH - 8;
   return (
     <div data-own>
@@ -85,7 +85,7 @@ export function NewComment({ x, y, room, me, onSend, onCancel }: { x: number; y:
         <CommentFace by={me} />
       </div>
       <div className="card new-comment" style={{ width: WIDTH, left: Math.max(8, Math.min(room.w - WIDTH - 8, beside)), top: Math.max(48, Math.min(room.h - 180, y - 40)) }}>
-        <CommentField label="Comment" focus most={MAX_TEXT} onSend={onSend} onCancel={onCancel} />
+        <CommentField label="Comment" focus most={MAX_TEXT} readOnly={readOnly} onSend={onSend} onCancel={onCancel} />
       </div>
     </div>
   );
