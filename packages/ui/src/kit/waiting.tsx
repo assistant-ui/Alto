@@ -42,7 +42,8 @@ export function Waiting({ worker, connection, what }: { worker: Pick<LiveWorker,
     );
   return (
     <div className="alone" role="alert">
-      <p>{stopped ? (why ?? `The ${what} didn't open.`) : `Can't reach this ${what}. Trying again...`}</p>
+      {/* A draft made without an account takes a few pages at once (cloudTransport names the answer): this one is one too many. */}
+      <p>{stopped ? (why ?? `The ${what} didn't open.`) : connection.code === "guest-pages" ? `This ${what} is open in too many tabs. Close one, and it opens here.` : `Can't reach this ${what}. Trying again...`}</p>
       <button type="button" className="outline-btn" onClick={() => connection.reconnect()}>
         Try again
       </button>
