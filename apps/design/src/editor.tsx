@@ -74,6 +74,8 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
   const [rightWidth, setRight] = useState(296);
   const [hand, pan] = useState(false);
   const [space, hold] = useState(false);
+  /** While Space is held: whether the pointer was pressed since. */
+  const dragged = useRef<boolean>(undefined);
   const focusText = useRef<string>(undefined);
   const picked = useRef<string>(undefined);
   /** Tab was the last key, with no press of the pointer since: Enter is for the button it led to. Once pressed, that button, which Enter presses again. */
@@ -230,9 +232,14 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
   }, [selected?.id, properties]);
   useEffect(() => {
     const change = () => resize(innerWidth);
-    const release = (e: KeyboardEvent) => { if (e.code === "Space") hold(false); };
-    const blur = () => hold(false);
-    const press = () => { tabbed.current = false; };
+    const release = (e: KeyboardEvent) => {
+      if (e.code !== "Space") return;
+      // It was for the drag, not for the button that has the focus.
+      if (dragged.current) e.preventDefault();
+      blur();
+    };
+    const blur = () => { dragged.current = undefined; hold(false); };
+    const press = () => { tabbed.current = false; if (dragged.current === false) dragged.current = true; };
     addEventListener("resize", change);
     addEventListener("keyup", release);
     addEventListener("blur", blur);
@@ -247,7 +254,13 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
       const mod = event.metaKey || event.ctrlKey;
       const k = shortcutKey(event);
       if (escapes(event)) { if (hand) pan(false); else pick(); return; }
-      if (event.code === "Space" && !mod && !(event.target as Element)?.closest?.("button")) { event.preventDefault(); hold(true); return; }
+      if (event.code === "Space" && !mod) {
+        // Let go without a drag, it presses the button that has the focus.
+        if (!(event.target as Element)?.closest?.("button")) event.preventDefault();
+        dragged.current ??= false;
+        hold(true);
+        return;
+      }
       if (mod && k === "b") { event.preventDefault(); toggleLayers(); return; }
       if (mod && k === "i" && selected) { event.preventDefault(); inspect(!right); return; }
       if (!mod && !event.altKey && !event.repeat) {
