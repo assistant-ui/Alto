@@ -399,6 +399,7 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
         run={run}
         problem={problem}
         deletePost={deletePost}
+        onLost={keepLost}
         onCloseEditing={() => setEditing((now) => (now === editing ? undefined : now))}
         onCloseDeleting={() => setDeleting(undefined)}
         onOpenChannel={(id) => base.current.of === editing && openChannel(id)}

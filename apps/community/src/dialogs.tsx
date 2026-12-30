@@ -187,6 +187,7 @@ export function CommunityDialogs({
   run,
   problem,
   deletePost,
+  onLost,
   onCloseEditing,
   onCloseDeleting,
   onOpenChannel,
@@ -209,6 +210,8 @@ export function CommunityDialogs({
   run: (work: Promise<unknown>) => Promise<boolean>;
   problem: (e: unknown) => void;
   deletePost: (t: Thread) => boolean | undefined;
+  /** What the person wrote has no place any more: what happened, and their words. */
+  onLost: (what: string, text: string) => void;
   onCloseEditing: () => void;
   onCloseDeleting: () => void;
   onOpenChannel: (id: string) => void;
@@ -254,6 +257,7 @@ export function CommunityDialogs({
           channel={state.channels.find((c) => c.id === editing.channel.id) ?? editing.channel}
           mentionable={mentionable}
           onClose={onCloseEditing}
+          onLost={(text) => onLost("That post may not have gone through.", text)}
           onPost={(dialog, title, tags, text) => tried(once(dialog, (id) => (sentHere(id), send.postNew(id, editing.channel.id, title, tags, text, saw()))).then(({ id }) => onOpenThread(id)), problem)}
         />
       )}
