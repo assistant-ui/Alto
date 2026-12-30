@@ -612,7 +612,8 @@ function bosunNext(kind: string, data: Record<string, any>, key: string | undefi
       return `${cmd("show")} ${key}`;
     case "bosun.unreplied":
       if (!key || key === INBOX) return `${cmd("place")} ${word(data.message, "<message id>")} <KEY> (or --new '<title>'), then ${cmd("reply")} <KEY> '<your reply>'`;
-      return data.case === "pass_on" ? `${cmd("show")} ${key}` : `${cmd("reply")} ${key} '<your reply>'`;
+      if (data.case === "pass_on") return `${cmd("show")} ${key}`;
+      return `${data.wroteSince === true ? `${cmd("thread")} ${key} (an agent wrote since: it may be done), then ` : ""}${cmd("reply")} ${key} '<your reply>'`;
     case "bosun.untracked":
       if (data.case === "step_gone" || data.case === "past_step") return key ? `${cmd("run")} end ${key} --result '<where it stands>'` : `${cmd("tasks")}`;
       if (data.case === "pr") return typeof data.card === "string" && word(data.card, "") ? `${cmd("step")} add ${word(data.card, "<KEY>")} '<its title>' --type pr --ref ${ref}` : `${cmd("add")} '<title>' --start, then ${cmd("step")} add <KEY> '<its title>' --type pr --ref ${ref}`;
