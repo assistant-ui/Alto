@@ -53,6 +53,12 @@ const SUGGESTED = {
 /** The widest the chat's panel is made. */
 const MOST = 480;
 
+/** The field the person is in, if any, with what it says and where the caret is. */
+function field() {
+  const el = document.activeElement as HTMLTextAreaElement | null;
+  return el?.matches("textarea, input") ? { el, at: `${el.value} ${el.selectionStart} ${el.selectionEnd}` } : undefined;
+}
+
 /** A moved note is where it was let go at once, before the file answers, and a changed one says what was typed. */
 function optimistic(draft: State, command: Statewire.Command<Commands>) {
   if (command.method === "move") draft.notes = place(draft.notes, ...command.params);
@@ -181,6 +187,7 @@ function Notes({ worker }: { worker: LiveWorker }) {
    */
   const addPictures = (picks: Pick[]) =>
     void run(async () => {
+      const from = field();
       const pictures = await Promise.all(picks.map(small));
       let key = `pictures:${pictures.join()}`;
       // Picked again while the first is still on its way, it is meant twice.
@@ -191,7 +198,12 @@ function Notes({ worker }: { worker: LiveWorker }) {
         for (const [i, picture] of pictures.entries()) note = await commands.add("", `${id}/${i}`, picture);
         return note;
       }).finally(() => sending.delete(key));
-      if (picks.length === 1) requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-id="${last!.id}"] > textarea`)?.focus());
+      if (picks.length !== 1) return;
+      requestAnimationFrame(() => {
+        // They may be writing elsewhere by now: the caret stays there.
+        const now = field();
+        if (!now || (now.el === from?.el && now.at === from.at)) document.querySelector<HTMLElement>(`[data-id="${last!.id}"] > textarea`)?.focus();
+      });
     });
 
   const moves = useMoves(state?.notes ?? [], (id, under) => void run(() => commands.move(id, under)));
