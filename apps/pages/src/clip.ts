@@ -206,17 +206,21 @@ const toCell = (words: string) =>
     .replace(CELL_BREAK, "<br>")
     .replace(/^\s|\s$/g, (space) => "&#" + space.charCodeAt(0) + ";");
 const fromCell = (cell: string) => cell.trim().replace(CELL_READ, cellEscape("read"));
+function nextBar(line: string, start = 0): number {
+  for (let i = start; i < line.length; i++) {
+    if (line[i] === "\\") i++;
+    else if (line[i] === "|") return i;
+  }
+  return -1;
+}
 /** A line of a Markdown table as its cells: split at the bars that aren't escaped, without the bars at its ends. */
 function cellsOf(line: string): string[] {
   const row = line.trim();
   const cells: string[] = [];
   let start = row.startsWith("|") ? 1 : 0;
-  for (let i = start; i < row.length; i++) {
-    if (row[i] === "\\") i++;
-    else if (row[i] === "|") {
-      cells.push(fromCell(row.slice(start, i)));
-      start = i + 1;
-    }
+  for (let i; (i = nextBar(row, start)) !== -1; ) {
+    cells.push(fromCell(row.slice(start, i)));
+    start = i + 1;
   }
   if (start < row.length) cells.push(fromCell(row.slice(start)));
   return cells;
@@ -363,7 +367,7 @@ export function fromText(text: string): Loose[] {
     out.push(made);
   };
   const lines = lineBreaks(withoutBom(text)).split("\n");
-  const startsTable = (i: number) => lines[i]!.includes("|") && ruled(lines[i + 1] ?? "");
+  const startsTable = (i: number) => nextBar(lines[i]!) !== -1 && ruled(lines[i + 1] ?? "");
   /** The line that closes the math opened at line `i`; -1 where none does. */
   const mathEnd = (i: number) => lines.findIndex((l, j) => j > i && MATH_FENCE.test(l));
   /** Whether a block starts at line `i`: a fence or math that never closes, or a picture that can't be read, is only words. */
@@ -423,7 +427,7 @@ export function fromText(text: string): Loose[] {
     if (startsTable(i)) {
       const rows = [cellsOf(line)];
       let j = i + 2;
-      for (; j < lines.length && lines[j]!.includes("|") && !opens(j); j++) rows.push(cellsOf(lines[j]!));
+      for (; j < lines.length && nextBar(lines[j]!) !== -1 && !opens(j); j++) rows.push(cellsOf(lines[j]!));
       if (rows.length > TABLE.rows || rows.some((row) => row.length > TABLE.columns)) {
         throw new Error(
           `Split the table starting on line ${i + 1}. Each table can have up to ${TABLE.rows} rows and ${TABLE.columns} columns.`,
