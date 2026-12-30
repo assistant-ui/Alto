@@ -322,7 +322,7 @@ const SlidesHost = resource((file: SlidesFile) => {
       }),
       set_slide: tool({
         description: "Replaces one slide's Markdown, by its number (1 is the first) and the rev read answered for that slide. Refused where another slide stands there by now, or this one has changed: the refusal has what is there, with its rev. Answers the slide's new rev, as slide_rev.",
-        parameters: { type: "object", properties: { slide: { type: "integer" }, rev: { type: "string" }, markdown: { type: "string" } }, required: ["slide", "rev", "markdown"] },
+        parameters: { type: "object", properties: { slide: { type: "integer" }, rev: { type: "string" }, markdown: { type: "string" }, title: { type: "string", description: "As read gives it. Not used." } }, required: ["slide", "rev", "markdown"], additionalProperties: false },
         execute: async ({ slide, rev, markdown }, { caller }) => {
           asRead(slide, rev, markdown);
           const done = commands.as(asAgent(caller)).setSlide(slide, markdown);
@@ -334,7 +334,7 @@ const SlidesHost = resource((file: SlidesFile) => {
       }),
       add_slide: tool({
         description: "Adds a slide after slide `after` (0 puts it first; left out, it goes last). Answers its number, and its rev as slide_rev.",
-        parameters: { type: "object", properties: { markdown: { type: "string" }, after: { type: "integer" } }, required: ["markdown"] },
+        parameters: { type: "object", properties: { markdown: { type: "string" }, after: { type: "integer" } }, required: ["markdown"], additionalProperties: false },
         execute: async ({ markdown, after }, { caller }) => {
           const done = commands.as(asAgent(caller)).addSlide(markdown, after);
           const revs = slideRevs(split(state.text), state.rev);

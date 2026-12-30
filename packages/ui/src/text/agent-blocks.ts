@@ -4,7 +4,7 @@ import type { Unread } from "../storage/as-seen";
 import { fromTable } from "./from-table";
 
 /** What an agent sends beside the edit itself: the rev each block of `put` was read at, and `revs` for the ids of `remove`. */
-type Sent = { put?: unknown; revs?: unknown } | null | undefined;
+type Sent = { put?: unknown; place?: unknown; revs?: unknown } | null | undefined;
 const recordOf = (value: unknown): Record<string, unknown> => (typeof value === "object" && value ? (value as Record<string, unknown>) : {});
 
 /**
@@ -36,13 +36,14 @@ export function unreadBlocks<B extends { id: string }>(
 const says = (value: unknown): boolean => (typeof value === "string" || Array.isArray(value) ? value.length > 0 : value === true || (typeof value === "number" && value > 0));
 /**
  * What of an edit an agent `sent` would be left out though it says something, in words for it: a name that an edit or a
- * block doesn't have, or a value of one that its kind doesn't take. `edit` is what was made of it, and `fields` are
- * those the tool takes.
+ * block doesn't have, or a value of one that its kind doesn't take. A place with no `after` is one too: it would go
+ * first. `edit` is what was made of it, and `fields` are those the tool takes.
  */
 export function strayField(sent: Sent, edit: { put?: readonly object[] }, fields: { put: { items: { properties: object } } }): string | undefined {
   const [ours, blocks] = [Object.keys(fields), Object.keys(fields.put.items.properties)];
   const wrong = Object.keys(recordOf(sent)).find((key) => !ours.includes(key));
   if (wrong !== undefined) return `An edit has no ${JSON.stringify(wrong)}. Nothing of the edit was done. Its fields are ${ours.join(", ")}.`;
+  if (Array.isArray(sent?.place) && sent.place.some((p) => recordOf(p).after === undefined)) return "Each of place needs after: another block's id, or null for first. Nothing of the edit was done.";
   const made = (edit.put ?? []).map(recordOf);
   for (const b of Array.isArray(sent?.put) ? sent.put.map(recordOf) : []) {
     const stray = Object.keys(b).find((key) => !blocks.includes(key));

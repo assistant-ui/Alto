@@ -32,6 +32,7 @@ export const READ = {
   parameters: { type: "object", properties: {} },
 };
 
+const UNUSED = "As read gives it. Not used.";
 /** What adding a comment takes, and what settling a thread does: the same for the file's MCP server and the page's assistant. */
 export const COMMENT = {
   description: `Adds a comment beside the page, for the people on it: a new thread, about the page or about some words of it, or an answer in a thread. It changes nothing on the page itself. The same comment sent twice is added once. Answers how many comments the page has.`,
@@ -43,8 +44,16 @@ export const COMMENT = {
       parent: { type: "string", description: "For an answer: the id of the first comment of the thread it answers." },
       block: { type: "string", description: "For a new thread about some words: the id of the block they are in." },
       quote: { type: "string", description: `For a new thread about some words: those words, as the block has them, at most ${COMMENTS.quote} characters.` },
+      from: { type: "integer", description: "How far into the block's words the quote begins, where they have it more than once." },
+      author: { type: "string", description: UNUSED },
+      agent: { type: "boolean", description: UNUSED },
+      at: { type: "integer", description: UNUSED },
+      edited: { type: "integer", description: UNUSED },
+      resolved: { type: "boolean", description: UNUSED },
+      reactions: { type: "object", description: UNUSED },
     },
     required: ["id", "text"],
+    additionalProperties: false,
   },
 };
 export const RESOLVE = {
@@ -83,9 +92,10 @@ export const EDIT = {
           numbers: { type: ["boolean", "null"] },
           center: { type: ["boolean", "null"] },
         },
+        additionalProperties: false,
       },
       put: { type: "array", items: BLOCK },
-      place: { type: "array", items: { type: "object", properties: { id: { type: "string" }, after: { type: ["string", "null"] } }, required: ["id", "after"] } },
+      place: { type: "array", items: { type: "object", properties: { id: { type: "string" }, after: { type: ["string", "null"] } }, required: ["id", "after"], additionalProperties: false } },
       remove: { type: "array", items: { type: "string" } },
       revs: { type: "object", additionalProperties: { type: "string" }, description: "The rev of each block in remove, by its id." },
       fileRevs: { type: "object", additionalProperties: { type: "string" }, description: "The rev of each file in files that is there already, by its path, as read or edit answered it." },
