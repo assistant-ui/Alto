@@ -13,13 +13,10 @@ import { go, openHistory, openView } from "./navigation";
 import { render } from "./render";
 import { repo, server } from "./repository";
 import { fail } from "./say";
-import { branchNames, canWrite, editingDescription, setEditingDescription } from "./state";
+import { branchNames, canWrite, description, editingDescription, setDescription, setEditingDescription } from "./state";
 import { BADGE, IconButton, NOTE } from "./ui";
 
 // --- Code: About, beside the root
-
-/** The description as last read: shown where it can't be read now. */
-let known = "";
 
 export function About({ readmePath }: { readmePath?: string }) {
   const at = head;
@@ -28,7 +25,7 @@ export function About({ readmePath }: { readmePath?: string }) {
   const [activity, setActivity] = useState<Activity | null>();
   const [langs, setLangs] = useState<LanguageBytes[] | null>();
   useEffect(() => {
-    void repo.description().then((d) => setDesc((known = d)), () => setDesc(known));
+    void repo.description().then(setDesc, () => setDesc(description));
     if (!at) return;
     void repo.activity(at).then(setActivity, () => setActivity(null));
     void repo.languages(at).then(setLangs, () => setLangs(null));
@@ -36,7 +33,7 @@ export function About({ readmePath }: { readmePath?: string }) {
   const edit = (on: boolean) => (setEditingDescription(on), setEditingDesc(on));
   const save = async (text: string) => {
     try {
-      await repo.setDescription(text);
+      setDescription(await repo.setDescription(text));
       setEditingDescription(false);
       await render();
     } catch (e) {

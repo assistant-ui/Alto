@@ -9,6 +9,8 @@ export let meta: RepoMeta;
 export let branch = DEFAULT_BRANCH;
 export let branchNames: string[] = [];
 export let defaultBranch = DEFAULT_BRANCH;
+/** As last read or saved: About shows it where it can't be read now. */
+export let description = "";
 /** A viewer of a shared repository reads it only. */
 export let canWrite = true;
 export let view: View = "code";
@@ -48,6 +50,7 @@ export const setMeta = (next: typeof meta) => void (meta = next);
 export const setShownBranch = (next: typeof branch) => void (branch = next);
 export const setBranchNames = (next: typeof branchNames) => void (branchNames = next);
 export const setDefaultBranch = (next: typeof defaultBranch) => void (defaultBranch = next);
+export const setDescription = (next: typeof description) => void (description = next);
 export const setCanWrite = (next: typeof canWrite) => void (canWrite = next);
 export const setView = (next: typeof view) => void (view = next);
 export const setPath = (next: typeof path) => void (path = next);

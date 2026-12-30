@@ -18,7 +18,7 @@ import { NewFile } from "./new-file";
 import { reposView } from "./repos-view";
 import { repo } from "./repository";
 import { say } from "./say";
-import { branch, creating, editing, isFile, meta, path, redraw, setBar, setBranchNames, setDefaultBranch, setPage, shownCommit, started, view } from "./state";
+import { branch, creating, editing, isFile, meta, path, redraw, setBar, setBranchNames, setDefaultBranch, setDescription, setPage, shownCommit, started, view } from "./state";
 import { Empty, NOTE, PAGE, PAGE_TITLE } from "./ui";
 
 async function codeView(): Promise<ReactNode> {
@@ -69,6 +69,7 @@ async function readHeader() {
   setDefaultBranch(await repo.defaultBranch());
   if (!names.includes(branch)) names.push(branch);
   setBranchNames(names.sort());
+  setDescription(await repo.description());
 }
 
 const Moved = () => (
