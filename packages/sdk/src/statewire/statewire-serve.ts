@@ -20,11 +20,6 @@ interface CfServerSocket {
 }
 
 /**
- * How much may wait for a page that takes its updates slower than they come, in bytes, besides as much as the state it
- * started with: until then, reading on is less than starting over, and a large file still opens on a slow line.
- */
-const MAX_WAITING = 4 * 1024 * 1024;
-/**
  * Before the attach's first frame where the page sent it with the dial (statewire-socket.ts firstWithDial): Statewire gets
  * it as the socket is accepted, by the same way as one that comes on the socket, so who may attach is checked before
  * anything is answered, as ever.
@@ -32,18 +27,9 @@ const MAX_WAITING = 4 * 1024 * 1024;
 const FIRST = "statewire.first.";
 /** The longest such subprotocol: 2,000 bytes as base64url, with FIRST before them. */
 const FIRST_MOST = 2684;
-/** What a page too far behind is told last: to attach again. */
-const FELL_BEHIND = JSON.stringify({ fin: { reason: "reconnect", code: "client-fell-behind" } });
-/** How long such a page may take nothing in before its socket is closed from here: a large message counts once it is through. */
-const STILL_MS = 120_000;
 
 /**
  * A Statewire handler's answer as a LiveWorker gives it: an attach over a WebSocket completed, any other as it came.
- * A page that is too far behind (MAX_WAITING) hears nothing more but that it is to attach again, and gets the state as it
- * is by then. It reads that after all that waits for it, so until it closes the socket itself its commands are still
- * taken, and the new attach has the newest 256 answers. Statewire has the same limit, but takes no more commands once it is
- * reached: an edit would be lost with a tab closed meanwhile. So it hears only that something waits, for which it keeps
- * the answers longer than its 30 s, and not how much.
  */
 export function withSocket(res: Response, request?: Request): Response {
   const up = upgradeOf(res);
@@ -73,36 +59,12 @@ export function withSocket(res: Response, request?: Request): Response {
     early = undefined;
     if (!again) onMessage?.({ data: ev.data });
   });
-  let still: ReturnType<typeof setInterval> | undefined;
-  server.addEventListener("close", (ev) => {
-    clearInterval(still);
-    onClose?.(ev);
-  });
-  // The size of the first message, the whole state, and of all so far.
-  let first = 0;
-  let sent = 0;
+  server.addEventListener("close", (ev) => onClose?.(ev));
   up.attach({
-    send: (data) => {
-      if (still) return;
-      const waiting = server.bufferedAmount;
-      const updates = sent - waiting < first ? waiting - first : waiting;
-      if (updates > MAX_WAITING + first) {
-        server.send(FELL_BEHIND);
-        let left = Infinity;
-        still = setInterval(() => {
-          if (server.bufferedAmount < left) return void (left = server.bufferedAmount);
-          clearInterval(still);
-          // Statewire closes the socket then.
-          onClose?.();
-        }, STILL_MS);
-        return;
-      }
-      server.send(data);
-      sent += server.bufferedAmount - waiting;
-      first ||= sent;
-    },
+    send: (data) => server.send(data),
+    // By this Statewire lets a page go that is far behind.
     get bufferedAmount() {
-      return server.bufferedAmount > 0 ? 1 : 0;
+      return server.bufferedAmount;
     },
     close: (code, reason) => {
       try {
