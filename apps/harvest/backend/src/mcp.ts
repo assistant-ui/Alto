@@ -123,12 +123,19 @@ const ITEM = {
     size: { type: "integer", description: "The whole text's length in characters." },
     note: { type: "string", description: "Its last mark's note." },
     links: { type: "array", items: { type: "string" }, description: "Its last mark's links." },
+    updated: { type: "string", description: "When it was last posted again (ISO 8601)." },
     changed: { type: "string", description: "When its status last changed (ISO 8601); none while it was never triaged." },
     changedBy: { type: "string", enum: ["page", "agent", "harvest"], description: "Who last changed its status: a person on the page, an agent, or Harvest itself (back to New)." },
     until: { type: "string", description: "When it goes back to New by itself (ISO 8601): in-progress, an hour after its last mark; snoozed, at the snooze's end; park, at its end when it has one." },
   },
   required: ["id", "created", "status", "text", "size"],
 } as const;
+/** What list and marked say of an item that mark has no use for: it may come along, and is no mistake. */
+const LISTED = Object.fromEntries(
+  Object.entries({ ...ITEM.properties, history: { type: "array", items: { type: "object" } }, from: { type: "string" } })
+    .filter(([name]) => !["id", "status", "note", "links", "until"].includes(name))
+    .map(([name, schema]) => [name, { ...schema, description: "As list gives it. Not used." }]),
+);
 
 /** The file's Statewire host: the page's state, its commands, and its MCP server. */
 const HarvestHost = resource((file: HarvestFile) => {
@@ -274,8 +281,10 @@ const HarvestHost = resource((file: HarvestFile) => {
             note: { type: "string", description: "Why, in a sentence or two (up to 500 characters). Needed for every status but in-progress." },
             links: { type: "array", items: { type: "string" }, description: "Where it happened: a PR, a commit, a card." },
             until: { type: "string", description: "snoozed (needed) and park (optional) only: when it comes back to New, 30m, 2h, 3d or 1w from now, a date (2026-12-01, at midnight UTC) or a time with Z or an offset (2026-12-01T09:00Z)." },
+            ...(LISTED as {}),
           },
           required: ["id", "status"],
+          additionalProperties: false,
         },
         annotations: { idempotentHint: true },
         execute: ({ id, status, note, links, until }, { caller }) => {
