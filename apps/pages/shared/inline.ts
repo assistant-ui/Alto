@@ -6,7 +6,7 @@ export const MARKS = ["bold", "italic", "underline", "strike", "code", "highligh
 export type Mark = (typeof MARKS)[number];
 export const BIT: Record<Mark, number> = { bold: 1, italic: 2, underline: 4, strike: 8, code: 16, highlight: 32 };
 
-import { COLORS, lineBreaks, linkEnd, MAX_LINK, type Color } from "./doc";
+import { codeEnd, COLORS, lineBreaks, linkEnd, MAX_LINK, type Color } from "./doc";
 
 /** The colors words can be written in, and stand on: a name each (doc.ts), which the page draws in its own light and dark (styles.css). */
 export { COLORS, type Color };
@@ -150,15 +150,10 @@ function tokens(md: string, outside?: Outside): Token[] {
       i += 2;
     } else if (ch === "`") {
       // A code's words are plain, but for a backslash before a backtick or another backslash.
-      let s = "";
-      let j = i + 1;
-      for (; j < md.length && md[j] !== "`"; j++) {
-        if (md[j] === "\\" && (md[j + 1] === "`" || md[j + 1] === "\\")) j++;
-        s += md[j];
-      }
-      if (j < md.length && s) out.push({ t: "code", s });
-      else text(md.slice(i, j + 1));
-      i = j + 1;
+      const end = codeEnd(md, i);
+      if (end > i + 1) out.push({ t: "code", s: md.slice(i + 1, end).replace(/\\([`\\])/g, "$1") });
+      else text(md.slice(i, end < 0 ? undefined : end + 1));
+      i = end < 0 ? md.length : end + 1;
     } else if (ch === "*") {
       const n = md[i + 1] === "*" ? 2 : 1;
       // It opens before a word and closes after one: "2 * 3" is a star.

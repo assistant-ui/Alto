@@ -640,6 +640,19 @@ export function linkEnd(text: string, start: number): number {
   return first < 0 ? text.indexOf(")", start) : first;
 }
 
+/**
+ * Where the code whose first backtick is at `start` ends: the next backtick with no backslash before it, or -1. Nothing
+ * else in it marks words. One right after the first is no code: the two are text, and with no end so is all the rest.
+ * Read by the page and by what lays two people's changes together, as linkEnd is.
+ */
+export function codeEnd(text: string, start: number): number {
+  for (let i = start + 1; i < text.length; i++) {
+    if (text[i] === "`") return i;
+    if (text[i] === "\\" && (text[i + 1] === "`" || text[i + 1] === "\\")) i++;
+  }
+  return -1;
+}
+
 /** What marks a block's inline Markdown, or (1) a character written plainly, which is none. A link's end is as far as its "](". */
 const MARKS = /(\\[\s\S])|\*+|~~|==|`|<\/?(?:u|color|bg)(?: \w+)?>|\[|\]\(/g;
 /** The marks in a block's inline Markdown, a link's end with its address, and where each starts. */
@@ -647,8 +660,15 @@ function marksIn(text: string): { index: number; mark: string; plain?: string }[
   const out: { index: number; mark: string; plain?: string }[] = [];
   let to = 0;
   for (const { 0: mark, 1: plain, index } of text.matchAll(MARKS)) {
-    // Inside a link's address.
+    // Inside a link's address or code.
     if (index < to) continue;
+    if (mark === "`") {
+      const end = codeEnd(text, index);
+      if (end < 0) break;
+      to = end + 1;
+      if (end > index + 1) out.push({ index, mark }, { index: end, mark });
+      continue;
+    }
     const end = mark === "](" ? linkEnd(text, index + 2) : index + mark.length - 1;
     if (end < 0) continue;
     to = end + 1;
@@ -686,6 +706,12 @@ function remarked(marked: string, words: string): string | undefined {
 
 /** The words of a block's inline Markdown as the page reads them. */
 const read = (text: string) => plain(fromMarkdown(text));
+/** Whether the page reads every letter in `text` that `mine` and `now` kept or added, each changed from `from`. */
+function allThere(text: string, from: string, mine: string, now: string): boolean {
+  const [all, was, my, their] = [text, from, mine, now].map(read) as [string, string, string, string];
+  const count = (words: string, ch: string) => words.split(ch).length;
+  return [...new Set(my + their)].every((ch) => count(all, ch) >= count(my, ch) + count(their, ch) - count(was, ch));
+}
 /** Each line of a block's inline Markdown as the page reads it: its words, and the marks on each letter. */
 function linesRead(text: string): { words: string; marks: number[] }[] {
   const runs = fromMarkdown(text);
@@ -751,11 +777,16 @@ function both(kind: Kind, from: string, mine: string, now: string): string | und
     case "quote":
     case "callout": {
       const laid = rebase(from, mine, now);
-      const [was, my, their] = [from, mine, now].map(unmarked) as [string, string, string];
       // Where one of them only marked the words (bold, a link), the page still reads the other's.
-      const words = my === was ? now : their === was ? mine : undefined;
-      if (!laid.lost && (laid.lines ? pairUp(laid.text, mine, now) : words === undefined || read(laid.text) === read(words))) return laid.text;
-      return my === their ? mine : my === was ? remarked(mine, their) : their === was ? remarked(now, my) : undefined;
+      const words = read(mine) === read(from) ? now : read(now) === read(from) ? mine : undefined;
+      const fits = (text: string) => (words === undefined ? allThere(text, from, mine, now) : read(text) === read(words));
+      if (!laid.lost && (laid.lines ? pairUp(laid.text, mine, now) : fits(laid.text))) return laid.text;
+      if (words === undefined) return undefined;
+      const [was, my, their] = [from, mine, now].map(unmarked) as [string, string, string];
+      const marked = my === their ? mine : my === was ? remarked(mine, their) : their === was ? remarked(now, my) : undefined;
+      if (marked !== undefined && fits(marked)) return marked;
+      // Both only marked them: one's marks stay.
+      return fits(mine) && fits(now) ? mine : undefined;
     }
     default:
       return kind satisfies never;
