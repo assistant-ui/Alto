@@ -166,12 +166,13 @@ function noteAt(text: string) {
   return { kind: "callout" as const, color, body: rest.trimStart() };
 }
 
-const isQuotedLine = (line: string) => line.startsWith(">");
+const QUOTE = /^ {0,3}>(\s?)/;
 
 /** A single line can be a comparison like ">50%" even when copied with its final newline. */
 export function isMarkdownPaste(text: string) {
   const newline = text.indexOf("\n");
-  if (isQuotedLine(text) && (newline === -1 || newline === text.length - 1)) return /^>[ \t]/.test(text);
+  const quote = QUOTE.exec(text);
+  if (quote && (newline === -1 || newline === text.length - 1)) return quote[1] === " " || quote[1] === "\t";
   return newline !== -1;
 }
 
@@ -326,7 +327,7 @@ function paragraph(line: string, direction: "read" | "write"): string {
   const words = line.replace(/^(\s*\d*)\\(?=[.)#>+_!$|:-])/, "$1");
   if (direction === "read" && words === line) return line;
   const row = ROW.exec(words);
-  const marker = row ? words !== line || !dated(row) : HEAD.test(words) || words.startsWith(">") || DIVIDER.test(words) ||
+  const marker = row ? words !== line || !dated(row) : HEAD.test(words) || QUOTE.test(words) || DIVIDER.test(words) ||
     FENCE.test(words) || MATH_FENCE.test(words) || EQUATION.test(words) || MEDIA_LINE.test(words) || (words.includes("|") && ruled(words));
   if (!marker) return line;
   return direction === "read" ? words : line.replace(/^(\s*\d*)/, "$1\\");
@@ -387,12 +388,13 @@ export function fromText(text: string): Loose[] {
     }
     const trimmed = trimParagraph(line);
     if (!trimmed) continue;
-    const note = isQuotedLine(line) ? noteAt(line.replace(/^>\s?/, "")) : undefined;
+    const quote = QUOTE.test(line);
+    const note = quote ? noteAt(line.replace(QUOTE, "")) : undefined;
     if (note?.kind === "callout") {
       const { body, color } = note;
       const said = body ? [body] : [];
       let j = i + 1;
-      for (; j < lines.length && isQuotedLine(lines[j]!); j++) said.push(lines[j]!.replace(/^>\s?/, ""));
+      for (; j < lines.length && QUOTE.test(lines[j]!); j++) said.push(lines[j]!.replace(QUOTE, ""));
       add({ ...loose("callout", fromMarkdown(said.join("\n"), { numbers: "each" })), ...(color && { color }) }, i);
       i = j - 1;
       continue;
@@ -451,10 +453,10 @@ export function fromText(text: string): Loose[] {
       const more = { checked: row[4]?.toLowerCase() === "x", indent: Math.floor(indent.length / 2) };
       for (const made of held(kind, words, "text", more)) add(made, i);
       i = j - 1;
-    } else if (isQuotedLine(line)) {
+    } else if (quote) {
       const said: string[] = [];
       let j = i;
-      for (; j < lines.length && isQuotedLine(lines[j]!); j++) said.push(lines[j]!.replace(/^>\s?/, ""));
+      for (; j < lines.length && QUOTE.test(lines[j]!); j++) said.push(lines[j]!.replace(QUOTE, ""));
       for (const made of held("quote", said, "quote")) add(made, i);
       i = j - 1;
     } else add(loose("text", fromMarkdown(trimParagraph(paragraph(line, "read")), {})), i);

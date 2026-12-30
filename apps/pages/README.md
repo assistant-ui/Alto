@@ -63,7 +63,11 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   by whitespace or the end of the line, so `[x]word` and links stay intact.
   If a bullet or numbered item starts with one of these markers,
   Pages escapes the opening bracket (`1. \[x] Draft`) so the item keeps
-  its bullet or number on import. Every line of a quote starts with `> `.
+  its bullet or number on import.
+  On import or paste, each line of a quote or callout can have up to three
+  spaces before the `>`. Four spaces or a tab before the `>` keep it literal.
+  When you copy or download Markdown, Pages starts each quoted line with
+  `> ` and escapes a paragraph like `  > q` as `  \> q` so it stays text.
   When you paste one line of plain text, with or without a final line break,
   Pages reads it as a quote only if the opening `>` is followed by a space
   or tab. Comparisons like `>= 3` and `>50%` stay plain text, and a final line
