@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { shortcutKey } from "alto-ui/keys";
 import { Notice } from "alto-ui/kit/notice";
 import { mergeLines } from "alto-ui/merge-lines";
@@ -13,6 +13,9 @@ const AUTOSAVE_MS = 400;
 
 /** What is typed, over `base`, the file's text it was changed from. Saved, it stays until the file is heard after that. `theirs`: the file's text, where someone else changed the same lines since. */
 type Edit = { text: string; base: string; theirs?: string };
+
+/** Where each file was left, by its app and path: the editor is a new one for each file that shows. */
+const places = new Map<string, { top: number; left: number; start: number; end: number }>();
 
 /** With the line ends a textarea has. */
 const lf = (text: string) => text.replace(/\r\n?/g, "\n");
@@ -111,6 +114,20 @@ export function Editor({ appId, path, content, flush, discard, readOnly }: {
     timer.current = window.setTimeout(() => void save(), AUTOSAVE_MS);
   };
   const { area, text, type, ...composition } = useCodeText(edit?.text ?? content, readOnly, onType);
+  const scroller = useRef<HTMLDivElement>(null);
+  /** Heard as it scrolls: by the time another file shows, the list of files may have hidden this one, and a hidden one reads as at its top. */
+  const scrolled = useRef({ top: 0, left: 0 });
+  // Back where the file was left. One that got shorter meanwhile stops at the nearest place it still has, as a browser does.
+  useLayoutEffect(() => {
+    const field = area.current!;
+    const file = `${appId} ${path}`;
+    const was = places.get(file);
+    if (was) {
+      field.setSelectionRange(was.start, was.end);
+      scroller.current!.scrollTo((scrolled.current = was));
+    }
+    return () => void places.set(file, { ...scrolled.current, start: field.selectionStart, end: field.selectionEnd });
+  }, [appId, path]);
   const painted = useMemo(() => paint?.(text), [paint, text]);
   const lines = useMemo(() => Array.from({ length: text.split("\n").length }, (_, i) => i + 1).join("\n"), [text]);
 
@@ -129,7 +146,7 @@ export function Editor({ appId, path, content, flush, discard, readOnly }: {
       {/* The text beside its line numbers, in one scroller; lines don't wrap, so the two stay level. The text shows in
           colour (Shiki's spans, each with its own colour: src/developer/highlight.ts) under a see-through textarea that does
           the typing. The two share every measure, or the caret drifts from the text. */}
-      <div className="dev-edit flex-1 min-h-0 overflow-auto [scrollbar-width:thin] not-italic font-normal text-caption leading-[18px] font-mono">
+      <div ref={scroller} onScroll={(e) => (scrolled.current = { top: e.currentTarget.scrollTop, left: e.currentTarget.scrollLeft })} className="dev-edit flex-1 min-h-0 overflow-auto [scrollbar-width:thin] not-italic font-normal text-caption leading-[18px] font-mono">
         <div className="dev-edit-rows flex w-max min-w-full min-h-full">
           {/* The numbers stay at the edge while a long line is scrolled along. */}
           <div className="dev-gutter sticky left-0 z-1 flex-none min-w-11 py-3 pr-3 pl-2 bg-background text-right whitespace-pre text-placeholder select-none" aria-hidden>
