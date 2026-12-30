@@ -165,7 +165,7 @@ function Deck({ worker }: { worker: LiveWorker }) {
             onCompositionEnd={ed.onCompositionEnd}
             aria-label="Deck"
             spellCheck
-            value={ed.text}
+            defaultValue={ed.boxText}
             onChange={ed.onInput}
             onFocus={ed.onFocus}
             onSelect={ed.onSelect}
