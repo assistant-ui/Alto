@@ -8,7 +8,7 @@ import { downloadBundle } from "./import-export";
 import { openView } from "./navigation";
 import { render } from "./render";
 import { otherHost, server, worker } from "./repository";
-import { copy, fail, say } from "./say";
+import { copy, fail, say, waitFor } from "./say";
 import { Box, BOX, BOX_BODY, IconButton, ITEM, LIST, META, NARROW, NOTE, PAGE_TITLE, POP_ITEM, POP_LABEL, POP_RULE } from "./ui";
 
 /** Open to git from the web (alto.requestOpenWeb()), and its address once it has one. */
@@ -196,12 +196,19 @@ export async function cloneView(): Promise<ReactNode> {
         className="flex gap-2"
         onSubmit={async (e) => {
           e.preventDefault();
-          const input = e.currentTarget.elements.namedItem("token") as HTMLInputElement;
+          const name = (e.currentTarget.elements.namedItem("token") as HTMLInputElement).value.trim() || "git";
+          const answered = waitFor("token", `Making ${name}…`);
+          if (!answered) return;
           try {
-            freshToken = (await server!.createToken(input.value.trim() || "git")).token;
+            freshToken = (await server!.createToken(name)).token;
+            say(`Made ${name}.`);
             await render();
           } catch (err) {
             fail(err);
+            // It may be made all the same, with its answer lost: listed, it can be revoked. Offline, the page stays as it was.
+            if (await server!.tokens().catch(() => undefined)) await render();
+          } finally {
+            answered();
           }
         }}
       >
