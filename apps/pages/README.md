@@ -115,9 +115,11 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   item, code fence, equation or picture) ends the table even if it contains a
   `|`. A row like `Plan | May` needs no outer bars. To keep
   `# Plan` in the first cell, write `| # Plan | May |`.
-  A line like `a\|b` stays a paragraph even just above `--- | ---` or just
-  below a table. In `a\\|b`, the two backslashes stand for one literal
-  backslash and the bar separates the cells.
+  A header needs an unescaped bar, so `a\|b` above `--- | ---` stays a
+  paragraph. In the body, `a\|b` makes one cell containing `a|b` if a row
+  with an unescaped bar follows in the same table. Otherwise it stays a
+  paragraph below the table. In `a\\|b`, the two backslashes stand for one
+  literal backslash and the bar separates the cells.
 - **Plain-text tables.** In a `.txt` download, tabs separate cells and spaces
   stay as written. Pages quotes cells that contain a tab, line break or double
   quote. For example, `"Yes"` becomes `"""Yes"""`. Pages writes a row with

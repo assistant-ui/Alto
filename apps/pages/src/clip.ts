@@ -425,7 +425,12 @@ export function fromText(text: string): Loose[] {
     if (startsTable(i)) {
       const rows = [cellsOf(line)];
       let j = i + 2;
-      for (; j < lines.length && nextBar(lines[j]!) !== -1 && !opens(j); j++) rows.push(cellsOf(lines[j]!));
+      // Wait for a row with an unescaped bar so trailing prose like "just a\|b" stays outside the table.
+      for (let at = j; at < lines.length && lines[at]!.includes("|") && !opens(at); at++) {
+        if (nextBar(lines[at]!) === -1) continue;
+        if (at > j && startsTable(at)) break;
+        while (j <= at) rows.push(cellsOf(lines[j++]!));
+      }
       if (rows.length > TABLE.rows || rows.some((row) => row.length > TABLE.columns)) {
         throw new Error(
           `Split the table starting on line ${i + 1}. Each table can have up to ${TABLE.rows} rows and ${TABLE.columns} columns.`,
