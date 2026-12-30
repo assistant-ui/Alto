@@ -401,25 +401,27 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   let stepping: string | undefined;
   let from: [number, number] | undefined;
   /**
-   * What a page leaves for the one its step goes to: that it comes by a step, and `from`. What it tells the shell as it
-   * goes (off) may arrive once it is gone, and the shell takes no message without a sender.
+   * What a page leaves for the next one in its frame as it goes, whoever sends it on (Chromium takes the frame Back or
+   * Forward by itself, and the page hears nothing): the step it goes to (`to`), if it is one, and `from`. What it tells
+   * the shell then (off) may arrive once it is gone, and the shell takes no message without a sender.
    */
-  const STEP = "alto:step";
-  const word = (to?: string) => {
-    try {
-      const was = sessionStorage.getItem(STEP);
-      if (to) sessionStorage.setItem(STEP, JSON.stringify({ to, from }));
-      else if (was) sessionStorage.removeItem(STEP);
-      return was ? (JSON.parse(was) as { to?: string; from?: [number, number] }) : undefined;
-    } catch {
-      // Storage off: the message alone says it.
-    }
-  };
-  const came = word();
-  if (came?.to === location.href) {
-    stepping = came.to;
-    from = came.from;
+  const LEFT = "alto:left";
+  try {
+    const left = JSON.parse(sessionStorage.getItem(LEFT) ?? "null") as { to?: string; from?: [number, number] } | null;
+    if (left) sessionStorage.removeItem(LEFT);
+    if (left?.to === location.href) stepping = left.to;
+    from = left?.from;
+  } catch {
+    // Storage off: the message alone says it.
   }
+  window.addEventListener("pagehide", () => {
+    if (!shellHistory) return;
+    try {
+      sessionStorage.setItem(LEFT, JSON.stringify({ to: stepping, from: [scrollX, scrollY] }));
+    } catch {
+      // As above.
+    }
+  });
   const leave = () => (from = [scrollX, scrollY]);
   /** Off to another page of the app's, which says where it is as it loads. */
   const off = (to: URL) => post({ type: "alto:location", path: to.pathname + to.search + to.hash, owned: true, leaving: true, from });
@@ -471,10 +473,7 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     steps.push(performance.now());
     leave();
     stepping = url.href;
-    if (!inPage) {
-      word(url.href);
-      off(url);
-    }
+    if (!inPage) off(url);
     return true;
   };
   if (nav) {
@@ -493,10 +492,7 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     });
     // The step is there: a #, or a page the app shows itself (intercept()).
     nav.addEventListener("currententrychange", () => {
-      if (location.href !== stepping) return;
-      // The app shows it itself: no page comes that the word is for.
-      word();
-      where();
+      if (location.href === stepping) where();
     });
   }
   // The app's own Back: Chromium lets no sandboxed frame move the page around it, whose steps these are.

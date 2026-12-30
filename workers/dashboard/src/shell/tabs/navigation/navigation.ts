@@ -35,8 +35,9 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route, k
       const loadedNow = step.loaded === undefined ? step.owned === false : step.loaded === true;
       const here = stepHere(id);
       const next = coming;
-      // On its way to a step, only the page it was on says how far that was scrolled.
-      const scrolled = leftKey ?? (next?.kind === "history" ? undefined : stepKey);
+      // On its way to a step, only the page it was on says how far that was scrolled, or the page that loads next does for
+      // it. That one says it also as a tab opens again, where it is of no step here.
+      const scrolled = leftKey ?? (next?.kind === "history" || (loadedNow && !step.push) ? undefined : stepKey);
       leftKey = undefined;
       if (step.from && scrolled && active) {
         // The newest 200: a step made again goes last.
