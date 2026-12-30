@@ -31,7 +31,7 @@ type ToolDockProps = {
 };
 
 export function ToolDock({ tools, shown, look, savedCut, size, chosen, sizeNow, openCount, totalThreads, hasStrokes, working, slow, busy, onColor, onSize, onRemove, onKeepBackground, onMake, onDone }: ToolDockProps) {
-  const { tool, pen, brush, showing, place, pick, setHand, changeBrush, setDraft, setShowing, setPlace, leave } = tools;
+  const { tool, pen, brush, showing, place, pick, setHand, changeBrush, setDraft, setSize, setShowing, setPlace, leave } = tools;
   const gone = shown.painted.gone ?? 0;
   const note = (() => {
     // How the two that start on the picture work, until they were used.
@@ -65,7 +65,7 @@ export function ToolDock({ tools, shown, look, savedCut, size, chosen, sizeNow, 
       ) : tool === "erase" ? (
         <EraseOptions brush={brush} onBrush={changeBrush} onDone={leave} />
       ) : tool === "resize" ? (
-        <ResizeOptions look={look} full={shown.full} size={size} onSize={(size) => setDraft({ size })} onDone={onDone} onCancel={leave} />
+        <ResizeOptions look={look} full={shown.full} size={size} onSize={setSize} onDone={onDone} onCancel={leave} />
       ) : tool === "adjust" ? (
         <AdjustOptions shown={shown} look={look} onColor={(color) => setDraft({ color })} onDone={onDone} onCancel={leave} />
       ) : tool === "make" ? (

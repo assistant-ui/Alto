@@ -54,6 +54,12 @@ export function useTools(pictureId: string | undefined, cut: Cut | null | undefi
     if (own.current !== pictureId) clearHistory();
     own.current = pictureId;
   }, [pictureId]);
+  // Its field takes what is typed as it goes too, and by then the tool may be left.
+  const inHand = useRef(tool);
+  inHand.current = tool;
+  const setSize = (size: Look["size"]) => {
+    if (inHand.current === "resize") setDraft({ size });
+  };
   const setHand = (change: Partial<Pen>) => {
     if (change.hand) setPicked(undefined);
     const next = { ...pen, ...change };
@@ -67,7 +73,7 @@ export function useTools(pictureId: string | undefined, cut: Cut | null | undefi
     keep("brush", next);
   };
 
-  return { tool, draft, setDraft, pen, brush, picked, setPicked, live, setLive, stroke, setStroke, writing, setWriting, place, setPlace, part, setPart, showing, setShowing, pins, setPins, own, leave, pick, setHand, changeBrush };
+  return { tool, draft, setDraft, setSize, pen, brush, picked, setPicked, live, setLive, stroke, setStroke, writing, setWriting, place, setPlace, part, setPart, showing, setShowing, pins, setPins, own, leave, pick, setHand, changeBrush };
 }
 
 export type Tools = ReturnType<typeof useTools>;

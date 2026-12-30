@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { commitFirst, composing, escapes } from "../input/keys";
 import { typedNumber } from "../text/typed-number";
@@ -15,7 +15,7 @@ export function selectAll(e: MouseEvent<HTMLInputElement>) {
 
 /**
  * A number in a field, with its unit after it and, with `options`, a menu of the usual ones. What is typed is taken on
- * Enter and when the field is left; up and down arrows step it (by ten with Shift). `value` undefined: there is none, or several.
+ * Enter and when the field is left or goes; up and down arrows step it (by ten with Shift). `value` undefined: there is none, or several.
  */
 export function NumberField({ label: own, value, unit, min = 0, max = 10_000, options, before, readOnly, onChange }: {
   label?: string;
@@ -31,13 +31,21 @@ export function NumberField({ label: own, value, unit, min = 0, max = 10_000, op
   const label = useName(own);
   const shown = value === undefined ? "" : String(Math.round(value * 100) / 100);
   const [draft, setDraft] = useState<string>();
+  // The same, for a field that goes before the next draw: what is typed is taken once.
+  const held = useRef(draft);
+  const put = (next?: string) => setDraft((held.current = next));
   const input = useRef<HTMLInputElement>(null);
   const take = (text: string) => {
     // What is around a number may be a unit; text that isn't one changes nothing.
     const n = Number(typedNumber(text).replace(/^[^\d.-]+|[^\d.]+$/g, "") || NaN);
-    setDraft(undefined);
+    put(undefined);
     if (Number.isFinite(n) && text !== shown) onChange(Math.min(max, Math.max(min, n)));
   };
+  const latest = useRef(take);
+  latest.current = take;
+  useEffect(() => () => {
+    if (held.current !== undefined) latest.current(held.current);
+  }, []);
   const onKeyDown = (e: KeyboardEvent) => {
     if (composing(e) || (e.key === "Enter" && commitFirst(e))) return;
     if (e.key === "Enter") {
@@ -45,14 +53,14 @@ export function NumberField({ label: own, value, unit, min = 0, max = 10_000, op
       input.current?.select();
     } else if (escapes(e)) {
       // Gone before the field is left, which takes what is typed.
-      flushSync(() => setDraft(undefined));
+      flushSync(() => put(undefined));
       // In a popup the key goes on, and closes that.
       if (input.current?.closest("[popover]")) return;
       input.current?.blur();
     } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
       // With no value, or several, there is nothing to step from.
       if (text && !readOnly) onChange(Math.min(max, Math.max(min, (Number(text) || 0) + (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1))));
-      setDraft(undefined);
+      put(undefined);
     } else return;
     e.preventDefault();
     e.stopPropagation();
@@ -70,7 +78,7 @@ export function NumberField({ label: own, value, unit, min = 0, max = 10_000, op
         value={text}
         placeholder="—"
         style={unit && text ? { flex: "none", width: `${text.length + 0.2}ch` } : undefined}
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => put(e.target.value)}
         onMouseDown={selectAll}
         onFocus={(e) => e.target.select()}
         onBlur={() => draft !== undefined && take(draft)}
