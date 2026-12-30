@@ -82,8 +82,10 @@ export const GUEST_COST = {
   losses: 20,
   /** Making one, and deleting it: some 50 rows. */
   make: 100,
-  /** The first use of a draft on a day starts its Dynamic Worker. */
+  /** A Dynamic Worker started: the first use of a draft on a day, and each other build its code is loaded under that day (the app's, or the runtime's with a deploy). Paid before it is loaded. */
   start: 2_000,
+  /** So many of them a draft may have in a day, then it is closed: a page takes a new one only as it loads again or a deploy cuts it off. */
+  starts: 20,
   /**
    * A second awake: 128 MB at $12.50 per million GB-s, twice, for the runner and the app inside it, which are billed each for
    * itself. While a page is only open the runner sleeps, and it is half of this (measured Dec 28, 2026). Counted in full
