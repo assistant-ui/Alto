@@ -7,6 +7,10 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 
 ## Unreleased
 
+- Experimental. `<AltoApp>` and `embedApp` take `data` (up to 64 KB of JSON) and `onHeight`. Change the data without
+  reloading the app and follow the height of its content.
+- When one app embeds another, the outer app asks its shell to open the inner app's links. Pages such as GitHub
+  and sign-in pages could fail to open in a popup that inherited the outer app's sandbox.
 - `<AltoApp>` shows an app at its first paint, also while an image in it still loads. In Chrome and Firefox every app came
   1.5 s after its page had loaded, with "Loading…" standing there meanwhile. In Firefox, as in Safari, the first paint is
   the first text or image: an app that draws on a canvas alone still comes 1.5 s after its load.

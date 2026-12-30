@@ -1,6 +1,7 @@
 /** Every request an app's frame asks Alto's shell, by the `type` of its message, and who sends it: @alto-os/sdk, an app's own code, or only builds from before the SDK dropped it. */
 export interface ShellRequests {
   "alto:hello": { sender: "sdk" };
+  "alto:data": { sender: "sdk" };
   "alto:removed-done": { sender: "sdk" };
   "alto:new-grain": { sender: "sdk" };
   "alto:open-grain": { sender: "sdk" };

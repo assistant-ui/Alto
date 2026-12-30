@@ -52,7 +52,7 @@ const HIGHLIGHTS: Record<string, string[]> = {
   hello: ["app/vite.config.ts"],
   nextjs: ["app/next.config.ts"],
   pack: ["app/package.json"],
-  "without-react": ["host/src/host.ts"],
+  "without-react": ["host/src/host.ts", "app/main.ts"],
   "error-reports": ["host/api/reports.ts"],
   ai: ["host/src/host.tsx", "app/main.tsx"],
   "ai-gateway": ["host/src/host.tsx", "host/api/ai.ts"],
