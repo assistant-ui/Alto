@@ -1917,8 +1917,10 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   const chooseFile = (anew: boolean) => ((fresh.current = anew), chooser.current?.click());
   async function bring(picked: File | undefined) {
     if (!picked) return;
-    if (picked.size > MAX.chars) return say("That file is too long for one page.");
-    const made = fromText(await textOf(picked));
+    // The limit counts characters, and one takes at most three bytes, with a mark of three before them all.
+    const text = picked.size > 3 * MAX.chars + 3 ? undefined : await textOf(picked);
+    if (text === undefined || text.length > MAX.chars) return say("That file is too long for one page.");
+    const made = fromText(text);
     if (!made.length) return say("That file has no writing in it.");
     const anew = fresh.current || !blank || !canEdit;
     const headed = (anew || !state.title) && made[0]!.kind === "h1" && made.length > 1;

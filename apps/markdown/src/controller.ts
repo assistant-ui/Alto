@@ -18,6 +18,8 @@ const SAVE_MS = 400;
 const DEVICE_SAVE_MS = 30;
 /** A save that failed (no space left, offline, say) is tried again this much later, or at once by Save. */
 const RETRY_MS = 5000;
+/** What a document on a host holds, in UTF-8 (the backend's MAX_BYTES): an import fits there once it moves. */
+const MAX_BYTES = 900 * 1024;
 
 let id = "dev";
 let text = "";
@@ -277,14 +279,16 @@ const noNew = (e: unknown) =>
 export const setUnread = (why: string) => ((unread = why), redraw());
 
 export async function importFile(file: File) {
-  // What a document on a host holds (the backend's MAX_BYTES), so it fits there once it moves.
-  if (file.size > 900 * 1024) return say("That file is over 900 KB.");
+  const tooBig = `${file.name} has more text than the ${MAX_BYTES / 1024} KB a document holds.`;
+  // Not worth reading: UTF-16, its mark aside, takes at most twice the bytes of UTF-8.
+  if (file.size > 2 * MAX_BYTES + 2) return setUnread(tooBig);
   let incoming: string;
   try {
     incoming = await textOf(file);
   } catch (e) {
     return setUnread(errorText(e));
   }
+  if (new TextEncoder().encode(incoming).length > MAX_BYTES) return setUnread(tooBig);
   setUnread("");
   await place(incoming);
 }
