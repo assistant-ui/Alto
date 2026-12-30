@@ -17,7 +17,6 @@ import { ADD_PAUSED, addCancelled, mayAdd } from "../../../shell/shell-actions";
 import { ConnectionError, addedSince, connectionCall, connectionList, loadCloudProvider, removeConnection, requestConnection } from "../../../account/connections/connections-account";
 import { askInstead } from "../../capabilities/ai-instead";
 import type { FramePost } from "../../../../../../packages/shell/src/sandbox-frame";
-import type { Press } from "../../permissions/first-open";
 import type { ShellRequestOpReply as OpReply, ShellRequestReply as Reply } from "../../../../../../packages/sdk/src/page/shell-request-shapes";
 import { mustDeclare } from "./sdk-requests";
 import { CHUNK_FAILED, waited } from "../../../platform/browser/stale-chunks";
@@ -123,10 +122,10 @@ export function frameCapabilities({ appId, liveFile, started, currentApp, seen, 
     ports.data(() => (hostLines === own && (hostLines = undefined), own.end()));
     return (hostLines = own);
   }
-  async function hosts(data: Record<string, unknown>, post: FramePost, press: Promise<Press | undefined>) {
+  async function hosts(data: Record<string, unknown>, post: FramePost) {
     const own = hostLines ?? openHosts(post);
     try {
-      (await own.lines).hear(data, press);
+      (await own.lines).hear(data);
     } catch {
       // It didn't load, or the app never started: the next ask tries again.
       if (hostLines === own) hostLines = undefined;

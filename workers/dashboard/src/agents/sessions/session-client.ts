@@ -15,6 +15,7 @@ import { signHide, signResume, signStart, thisDevice, type ThisDevice } from "..
 import type { HostSessionView, HostView as AgentbaseHostView } from "../../../../cloud/agents/sessions/agentbase";
 import { appOn, resumeAsSent, startAsSent, type EndedWhy, type HostResume, type HostStart } from "../../../../cloud/agents/sessions/protocol";
 import { ShellError } from "../../platform/telemetry/shell-error";
+import { personNow } from "../../account/session";
 
 export interface SessionFile {
   /** One of the person's connections, not a file: its id and server. */
@@ -305,7 +306,20 @@ export interface TraceRow {
 
 /** `mayAdd`: whether the person may connect another (workers/cloud/agents/sessions/agentbase.ts mayAddHost). */
 export const readHosts = () => call<{ hosts: AgentbaseHostView[]; mayAdd?: boolean }>(undefined, "/hosts");
-export const listHosts = async () => (await readHosts()).hosts;
+/** The person's hosts as they were read last, and by which read: one that was overtaken changes nothing. */
+let known: { user: string; read: number; hosts: AgentbaseHostView[] } | undefined;
+let hostReads = 0;
+export const listHosts = async () => {
+  const [user, read] = [personNow(), ++hostReads];
+  const { hosts } = await readHosts();
+  if (user && user === personNow() && (known?.user !== user || known.read < read)) known = { user, read, hosts };
+  return hosts;
+};
+/**
+ * The same with no request, for what mustn't wait: as this page read them last, which it does at every change while
+ * something watches them (onSessionsChanged). What isn't so any more by now, the cloud and the host itself refuse.
+ */
+export const knownHosts = (): AgentbaseHostView[] => (known && known.user === personNow() ? known.hosts : []);
 export const removeHost = async (id: string) => void (await call(undefined, `/hosts/${encodeURIComponent(id)}`, { method: "DELETE", asked: "closing" }));
 /** Where an agent works when no folder is picked, for an empty folder field: a new folder in the host's first, by its end when it is long. */
 export const newFolderIn = (host: AgentbaseHostView | undefined): string => {

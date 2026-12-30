@@ -89,7 +89,7 @@ export class Press {
  * was pressed and the panel stands beside an app, so that no frame is the only one in sight. Looser than a Press: the
  * browser's word is for the whole page, so a press in the app beside it counts as well. That is no way in for that app,
  * which can't begin a turn: only the assistant's own page does, as the person sends it a message. It is a kind of its own,
- * so that nothing else takes it for a press: no signing, no opening of an app, no line to a host.
+ * so that nothing else takes it for a press: no signing, no opening of an app.
  */
 export class TurnPress {
   readonly began: number;

@@ -1,7 +1,7 @@
 // Experimental, and off: the agents on the person's own computers, to read and write to from Chat. Alto's shell gives
 // Chat, as the person's assistant, their computers and a line to one, on which Statewire Query answers "agents"
 // (what can be started there), "threads" (the conversations there) and "thread": one of them by its id, a document that grows as the agent writes.
-// Starting one, writing to it and stopping it are calls to the shell, which checks the person's own press and signs:
+// Starting one, writing to it and stopping it are calls to the shell, which signs, for Alto's own Chat alone:
 // Chat never signs, and never confirms anything itself. Alto gives it only where it is switched on (agents-alto.ts), and for
 // everybody else nothing here shows. On the dev server a page whose address asks for it (?agents=made-up) has a made-up one (agents-made-up.ts).
 //
@@ -331,7 +331,7 @@ export function useRemote(hosts: Host[]): Remote[] {
   return hosts.flatMap((host) => (all[host.id] ?? []).filter((thread) => !(thread.status === "ended" && host.hidden?.includes(thread.id))).map((thread) => ({ host, thread })));
 }
 
-/** The calls, each from the person's own press. */
+/** The calls, each as the person asks for it, and never otherwise: Alto takes Chat's word for that. */
 export const agents: Pick<Source, "start" | "send" | "interrupt" | "set"> & Required<Pick<Source, "hide" | "resume">> = {
   hide: async (...how) => (await source!).hide!(...how),
   resume: async (...how) => (await source!).resume!(...how),
