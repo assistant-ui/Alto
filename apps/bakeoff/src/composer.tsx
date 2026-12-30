@@ -69,7 +69,7 @@ const turns = new Set<() => void>();
 const startAgain = () => (turn++, turns.forEach((fn) => fn()));
 export const useTurn = () => useSyncExternalStore((fn) => (turns.add(fn), () => turns.delete(fn)), () => turn);
 const composerKey = (from?: number) => `bakeoff:new-run:${fileId}:${from ?? "new"}`;
-type KeptRun = { prompt: string; job: Job; target: string; base?: string; test?: Test };
+type KeptRun = { prompt: string; job: Job; target: string; base?: string; setup?: string; test?: Test };
 
 export function initDrafts(id: string) {
   fileId = id;
@@ -83,7 +83,7 @@ export const dropDraft = (run: number) => own.keep(composerKey(run), undefined);
  * run, a web address to study and the mode; it runs here, `on`) and the send button. While it's empty, Bakeoff's tests
  * (shared/runs.ts TESTS) and example prompts to start from; a test fills in its prompt and base, and the run is labeled with it.
  */
-export const NewRun = (props: { client: Client; from?: Run }) => <RunForm key={useTurn()} {...props} />;
+export const NewRun = (props: { client: Client; from?: Run }) => <RunForm key={`${useTurn()} ${props.from?.id}`} {...props} />;
 function RunForm({ client, from }: { client: Client; from?: Run }) {
   const offered = offeredAgents(client.state?.agents);
   const first = (from && from.agent in offered ? from.agent : (Object.keys(offered)[0] as Agent)) ?? "claude-code";
@@ -103,7 +103,8 @@ function RunForm({ client, from }: { client: Client; from?: Run }) {
   const fromBase = sameBase ? baseText(sameBase) : "";
   const [baseWords, setBaseWords] = useState(left?.base ?? fromBase);
   // The base's setup: one shell command line, run before the agent starts; empty, the base's own (its bakeoff.json).
-  const [setupWords, setSetupWords] = useState(from?.base?.setup?.join(" && ") ?? "");
+  const fromSetup = from?.base?.setup?.join(" && ") ?? "";
+  const [setupWords, setSetupWords] = useState(left?.setup ?? fromSetup);
   const [test, setTest] = useState<Test | undefined>(left ? left.test : from?.test);
   const [mode, setMode] = useState<Mode>(from?.craft?.mode ?? "clean");
   const on: RunsOn = "local";
@@ -119,9 +120,11 @@ function RunForm({ client, from }: { client: Client; from?: Run }) {
   const sent = useRef(false);
   useEffect(() => {
     if (sent.current) return;
-    const typed = prompt !== (from?.prompt ?? "") || target !== (from?.craft?.target ?? "") || baseWords !== fromBase;
-    own.keep(key, typed && (prompt.trim() || target.trim() || baseWords.trim()) ? { prompt, job, target, base: baseWords, ...(test && { test }) } : undefined);
-  }, [key, prompt, job, target, baseWords, test]);
+    // Without a base its box isn't shown, and it goes with no run.
+    const setup = baseWords.trim() && setupWords !== fromSetup ? { setup: setupWords } : undefined;
+    const typed = prompt !== (from?.prompt ?? "") || target !== (from?.craft?.target ?? "") || baseWords !== fromBase || !!setup;
+    own.keep(key, typed && (prompt.trim() || target.trim() || baseWords.trim()) ? { prompt, job, target, base: baseWords, ...setup, ...(test && { test }) } : undefined);
+  }, [key, prompt, job, target, baseWords, setupWords, test]);
   // An agent no runner runs any more (its runner came back without it) waits for another pick, never a stuck run.
   const gone = job === "build" && !(agent in offered);
   // One run per send: a second click or ⌘↵ while it's on its way doesn't queue another.
