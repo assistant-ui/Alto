@@ -67,6 +67,10 @@ export function Find({ root, blocks, el, onClose }: { root: { current: HTMLEleme
   const places = useRef<Place[]>([]);
   /** The person asked for another one: the page goes to it. What somebody else writes meanwhile moves nothing. */
   const going = useRef(false);
+  /** The hit it shows, to stay on when others come or go above it. When it is gone, the one that has its number is shown, or the last. */
+  const shown = useRef<string>(undefined);
+  /** The hit the person went to: gone and back, as when a letter in it is typed again, it is shown again, unless the one shown for it was stayed on. */
+  const went = useRef<string>(undefined);
   const self = useRef<HTMLDivElement>(null);
   const at = Math.min(current, Math.max(0, hits.length - 1));
   usePlaced(root, () => {
@@ -88,7 +92,15 @@ export function Find({ root, blocks, el, onClose }: { root: { current: HTMLEleme
         if (row) inBlock(row, like, cells.get(block.id)).forEach(({ place, ...hit }, n) => (places.current.push(place), next.push({ ...hit, id: `${block.id} ${n}`, at: i / Math.max(1, blocks.length - 1) })));
       });
     }
-    const on = places.current[Math.min(current, places.current.length - 1)];
+    let now = Math.min(current, next.length - 1);
+    const stays = next.findIndex((hit) => hit.id === shown.current);
+    if (!going.current && stays >= 0 && stays !== now && next[now]!.id !== went.current) {
+      setCurrent({ current: (now = stays) });
+      if (shown.current !== went.current) went.current = undefined;
+    }
+    shown.current = next[now]?.id;
+    if (going.current) went.current = shown.current;
+    const on = places.current[now];
     if (typeof Highlight !== "undefined" && CSS.highlights) {
       const mark = (name: string, ranges: Place[]) => CSS.highlights.set(name, Object.assign(new Highlight(...ranges.filter((p) => p instanceof Range)), { priority: 1 }));
       mark(MARK, places.current.filter((p) => p !== on));
