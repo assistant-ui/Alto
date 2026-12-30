@@ -107,8 +107,6 @@ const KEYS_RETRY_MS = 60_000;
 const KEYS_UNASKED_MS = 5 * KEYS_RETRY_MS;
 /** How long after its start, or a WebSocket's, an app is looked at (AppRunner #lookLater). */
 const LOOK_LATER_MS = 5_000;
-/** How long a look whether the app is in memory waits for its word (AppRunner #inMemory). */
-const LOOK_MS = 10_000;
 /** A page's WebSocket is over by then: its token's life, the minute that is taken past its end (facet/environment.ts SKEW_MS), and one for clocks that differ. */
 const PAGE_SOCKET_MS = DBAT_TOKEN_S * 1000 + 2 * 60_000;
 /** How long schedules wait before a build that may not run is asked about again, and at most before one that doesn't start is tried again (alarm). */
@@ -4403,10 +4401,10 @@ export class AppRunner extends DurableObject<Env> {
   /**
    * Closes the WebSockets whose token has run out, and wakes the file when the next one's does ("sockets-until"). A wake
    * set for an earlier end stays, so a socket that ends later writes nothing.
-   * due: that wake has come. "sockets-asleep" says what was open at the last look. 0, no hibernatable socket: those the
-   * app accepted itself went with it, if it is no longer in memory. Only hibernatable ones: the nearest's end,
-   * and until then only the keys are asked. null: both, and the app is asked, which starts one that is
-   * no longer in memory: once, since what it answers then isn't null.
+   * due: that wake has come. "sockets-asleep" says what was open at the last look. Only hibernatable ones: the
+   * nearest's end, and until then only the keys are asked. Otherwise (0: none, null: others too) the app is asked, as any
+   * call asks it, which starts one that is no longer in memory: once, as nobody has used it then, and it is ended again.
+   * There is no asking without that: a start that fails ends an app that runs, where the runtime asks for one anyway.
    * Such a wake is set while the app is in memory, sockets or none (#lookLater). One that finds the app unused (the
    * facet's #unusedAt) and nobody on the way to it ends it, as its own timers would keep it there for good: it starts
    * anew at the next call.
@@ -4421,10 +4419,6 @@ export class AppRunner extends DurableObject<Env> {
     if (meta && isGuest(meta.owner)) return this.#guestDue();
     let next: unknown = null;
     const hibernated = due ? this.#kv.get<number | null>("sockets-asleep") : undefined;
-    if (hibernated === 0 && !(await this.#inMemory())) {
-      this.#kv.delete("keys-unasked");
-      return void this.#kv.delete("sockets-until");
-    }
     let asking = false;
     const ended = this.#ended;
     try {
@@ -4486,32 +4480,6 @@ export class AppRunner extends DurableObject<Env> {
   platformLateSocket(): void {
     this.#budget.charge();
     this.ctx.waitUntil(this.#closeExpired());
-  }
-
-  /** Whether the app is in memory, asked without starting it. Calls that come meanwhile wait, as for the copier (#facetWith). */
-  async #inMemory(): Promise<boolean> {
-    while (this.#copying) await this.#copying.catch(() => {});
-    let starts = false;
-    const look = (async () => {
-      try {
-        const facet = this.ctx.facets.get("app", () => {
-          starts = true;
-          throw new Error(FACET_RESTARTED);
-        });
-        await within(LOOK_MS, facet.__altoOpen());
-      } catch {
-        // It would have started, or it doesn't answer now: then it is in memory.
-      }
-      // The runtime keeps a facet that failed to start, and asks no later start for its class.
-      if (starts) this.#endFacet(FACET_RESTARTED);
-    })();
-    this.#copying = look;
-    try {
-      await look;
-    } finally {
-      if (this.#copying === look) this.#copying = undefined;
-    }
-    return !starts;
   }
 
   /** Wakes the file by "sockets-until" (alarm). Without one it does nothing. */
