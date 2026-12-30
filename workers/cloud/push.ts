@@ -110,7 +110,7 @@ export function noticeRecipient(file: { owner: string; members: Record<string, u
 }
 
 /**
- * A notice's words as plain text: no control characters and none that turn the text's direction around, so what an app
+ * A notice's words, or what an app tells an agent (agents/sessions/session-core.ts), as plain text: no control characters and none that turn the text's direction around, so what an app
  * sends stays in its own line. `lines`: line breaks stay (a body's).
  */
 export function noticeText(text: string, lines = false): string {

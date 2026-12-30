@@ -94,6 +94,8 @@ Starting a session gives the page a session ID. If the app needs an answer it ca
 
 A session names tools with the file’s **alias**. A file called *Spring fair* might appear as `spring-fair.report`, even if the LiveWorker class is `Reviews`. A second file can have a suffix like `-2`. Use the session’s list of files and tools to identify the right one. The class name and MCP server name can both differ.
 
+Say how your tools fit together in your MCP server’s `instructions`, in up to 4,000 characters. Alto keeps them when the file opens in a session, and again when the person checks for new tools. An agent reads them in the session’s list of files as your app’s words, with the app’s address beside them. Like a tool’s description, they don’t give an agent permission for anything.
+
 An agent on a connected host calls your tools from a command line. List the arguments it can give without a name in the tool’s `_meta`, such as `"toolport/args": ["key", "text"]`. Each has to be a property of the tool’s input schema, and only the last can be an array.
 
 1. When `alto.agents.start` returns a session, record its `id` in the file as a pending review. A cancelled request returns `null`.

@@ -1108,6 +1108,8 @@ export interface OpenFile {
   by?: string;
   /** Its server lists more tools than a session takes: `tools` are the first of them. */
   moreTools?: true;
+  /** What its app says of using its tools (its MCP server's `instructions`). */
+  about?: string;
   unasked?: true;
   with?: string;
   touched?: true;
