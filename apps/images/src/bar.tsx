@@ -44,13 +44,14 @@ type ImageBarProps = {
   onReplace: () => void;
   onOriginal: () => void;
   onVersion: (id: string) => void;
-  onForget: () => void;
+  /** `saw`: the version that was shown when this was asked. */
+  onForget: (saw: string) => void;
   run: (work: () => Promise<unknown>) => Promise<boolean>;
   say: (toast: Omit<Toast, "id">) => () => void;
 };
 
 export function ImageBar({ worker, state, picture, shown, look, size, marks, clear, canEdit, busy, touched, cropping, people, history, zoom, pins, onPins, onReplace, onOriginal, onVersion, onForget, run, say }: ImageBarProps) {
-  const [forgetting, setForgetting] = useState(false);
+  const [forgetting, setForgetting] = useState<string>();
 
   const out = (wish: Wish) => fileOf(shown!.painted, look, shown!.full, wish.marks ? marks : [], wish);
   const download = async (wish: Wish) => {
@@ -101,7 +102,7 @@ export function ImageBar({ worker, state, picture, shown, look, size, marks, cle
                         </Item>
                       ))}
                       <Line />
-                      <Item icon={Delete02Icon} danger disabled={busy} onSelect={() => setForgetting(true)}>
+                      <Item icon={Delete02Icon} danger disabled={busy} onSelect={() => setForgetting(picture.id)}>
                         Delete the others
                       </Item>
                     </Sub>
@@ -157,7 +158,7 @@ export function ImageBar({ worker, state, picture, shown, look, size, marks, cle
           )
         }
       />
-      <Confirm open={forgetting} onOpenChange={setForgetting} title="Delete the other versions?" action="Delete" onAction={onForget}>
+      <Confirm open={!!forgetting} onOpenChange={() => setForgetting(undefined)} title="Delete the other versions?" action="Delete" onAction={() => onForget(forgetting!)}>
         They go for everyone, with the edits, markup and comments on them. The picture that shows now stays.
       </Confirm>
     </>
