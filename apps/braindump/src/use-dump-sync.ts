@@ -45,6 +45,8 @@ export function useDumpSync({
   newest.current = state;
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const box = useRef<HTMLTextAreaElement>(null);
+  /** How many times a change from the file (another person's, or this one's other window's) changed the box. */
+  const heard = useRef(0);
   /** Whether words are being composed in the box (Japanese, Chinese, an accent), and the file's text that came meanwhile: the box isn't touched until they are. */
   const composing = useRef(false);
   const held = useRef<{ text: string; rev?: number }>(undefined);
@@ -78,6 +80,7 @@ export function useDumpSync({
     const both = lay(base.current.text, latest.current, theirs);
     base.current = { text: theirs, rev };
     if (both.text !== latest.current) {
+      heard.current++;
       fill(both.text, both.move);
     }
     if (both.text !== theirs) soon.current();
@@ -206,5 +209,5 @@ export function useDumpSync({
     hearNewest();
   }, [change, hear, hearNewest]);
 
-  return { box, text, latest, fill, change, changed, appendPhrase, save, onCompositionStart, onCompositionEnd };
+  return { box, text, latest, heard, fill, change, changed, appendPhrase, save, onCompositionStart, onCompositionEnd };
 }

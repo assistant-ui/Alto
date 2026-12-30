@@ -134,8 +134,17 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
 
   /** Start over: an empty box and no result. */
   async function clear() {
-    // Those there are now: one that comes while this is on its way stays.
+    // Those there are as it asks: one that comes meanwhile, or while this is on its way, stays.
     const saw = newest.current?.outputs.map((o) => o.id) ?? [];
+    const heard = sync.heard.current;
+    if (!(await confirm({ title: "Clear this dump?", text: "The text and what Format made of it can't come back.", action: "Clear" }))) return;
+    if (sync.latest.current && sync.heard.current !== heard) {
+      const why = "Somebody changed the dump since, so it stays.";
+      setProblem(why);
+      // A save that waits would take the words away as it succeeds.
+      await sync.save();
+      return setProblem((now) => now ?? why);
+    }
     setCleared((before) => [...before, ...saw]);
     voice.stop();
     sync.fill("");
@@ -210,13 +219,7 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
                       className="rounded-full text-muted-foreground max-sm:px-2"
                       disabled={busy}
                       title="Clear"
-                      onClick={async () =>
-                        (await confirm({
-                          title: "Clear this dump?",
-                          text: "The text and what Format made of it can't come back.",
-                          action: "Clear",
-                        })) && void clear()
-                      }
+                      onClick={() => void clear()}
                     >
                       <X className="sm:hidden" />
                       <span className="max-sm:sr-only">Clear</span>
