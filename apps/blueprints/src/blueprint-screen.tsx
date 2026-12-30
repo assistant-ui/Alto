@@ -39,6 +39,11 @@ function nextOf(was: Summary[], now: Summary[], id: number): Summary | undefined
   const at = was.findIndex((w) => w.id === id);
   return (at < 0 ? [] : was.slice(at + 1)).map((w) => now.find((x) => x.id === w.id)).find(Boolean) ?? now.find((w) => w.id !== id);
 }
+/** What you go through after change `id`: the file's, or this blueprint's own where the file's list is cut before the next one. */
+function orderOf({ page, waiting, waitingMore }: BlueprintShown, id: number): { rows: Summary[]; more?: boolean } {
+  const cut = waitingMore && !waiting.slice(0, -1).some((w) => w.id === id);
+  return cut && page.waiting?.some((w) => w.id === id) ? { rows: page.waiting, more: page.waitingMore } : { rows: waiting, more: waitingMore };
+}
 const open = (p: Pick<Summary, "blueprint" | "id">) => go(`/b/${p.blueprint}?p=${p.id}`, true);
 
 /** A decision on the change in front, then the next change that waits for you (or the list, once nothing does). */
@@ -46,6 +51,7 @@ async function act(p: Proposal, path: string, body: unknown) {
   const cur = currentShown();
   if (cur?.name !== "blueprint") return;
   const was = cur.waiting;
+  const { rows } = orderOf(cur, p.id);
   const id = cur.page.id;
   /** Still on this change: gone elsewhere meanwhile (Back, another change), its answer moves and replaces nothing. */
   const onScreen = thisVisit();
@@ -62,8 +68,9 @@ async function act(p: Proposal, path: string, body: unknown) {
       (r) => r.waiting,
       () => was.filter((w) => w.id !== p.id),
     );
-    if (!here()) return;
-    const next = nextOf(was, waiting, p.id);
+    const s = here();
+    if (!s) return;
+    const next = nextOf(rows, rows === was ? waiting : (s.page.waiting ?? []), p.id) ?? nextOf(was, waiting, p.id);
     if (next) open(next);
     else go("/", true);
   } catch (e) {
@@ -164,8 +171,9 @@ function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly 
     );
   }
   const p = front.proposal;
-  const at = waiting.findIndex((w) => w.id === p.id);
-  const next = at >= 0 && waiting.length > 1 ? nextOf(waiting, waiting, p.id) : undefined;
+  const { rows, more } = orderOf(s, p.id);
+  const at = rows.findIndex((w) => w.id === p.id);
+  const next = at >= 0 ? (nextOf(rows, rows, p.id) ?? nextOf(waiting, waiting, p.id)) : undefined;
   const fresh = p.base === 0 && p.status === "pending" && p.kind !== "constraint";
   const conflict = front.conflict && !fresh;
   const { add, del } = tally(lines);
@@ -218,7 +226,7 @@ function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly 
           {p.revision > 1 ? ` · revision ${p.revision}` : ""}
           {" · "}
           {add || del ? <LineCounts add={add} del={del} /> : "no line changes"}
-          {waiting.length > 1 && at >= 0 ? ` · ${at + 1} of ${waiting.length}${s.waitingMore ? "+" : ""} waiting` : ""}
+          {rows.length > 1 && at >= 0 ? ` · ${at + 1} of ${rows.length}${more ? "+" : ""} waiting` : ""}
         </p>
         {front.since && (
           <p className="mt-1.5 text-sm">
