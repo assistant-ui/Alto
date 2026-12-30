@@ -1104,6 +1104,8 @@ export interface OpenFile {
   viewing?: true;
   own?: true;
   by?: string;
+  /** Its server lists more tools than a session takes: `tools` are the first of them. */
+  moreTools?: true;
   unasked?: true;
   with?: string;
   touched?: true;
