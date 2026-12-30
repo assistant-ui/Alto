@@ -50,12 +50,28 @@ export function fileKept(id: string, worker: LiveWorker): Kept {
   let last: Items | undefined;
   /** The file's revision `last` is: each save is made from it. */
   let rev = 0;
+  /** The last save, until it is known whether the file has it: its answer may be all that was lost. */
+  let sent: { version: string; base: number; next: Items } | undefined;
+  /** Whether the file has `save`, which is then what the next is made from. */
+  const settle = async (save: NonNullable<typeof sent>) => {
+    const now = await worker.call<{ rev: number; version?: string }>("read");
+    const has = now.version === save.version;
+    // Past `base` by another save: this copy is old, and the file refuses what is made from it.
+    if (!has && now.rev !== save.base) throw new NewerCopy();
+    sent = undefined;
+    if (has) {
+      last = save.next;
+      rev = now.rev;
+    }
+    return has;
+  };
   let saving = Promise.resolve();
   return {
     heard: worker.id,
     async load() {
       // A save already on its way was made from the copy before this one, so it goes (or is refused) first.
       await saving.catch(() => {});
+      sent = undefined;
       // A save that lands while the parts are read answers null: read again.
       for (let tries = 0; tries < 5; tries++) {
         const head = await worker.call<{ rev: number; lines: number; runs: string[]; createdAt?: number }>("read");
@@ -83,20 +99,22 @@ export function fileKept(id: string, worker: LiveWorker): Kept {
     },
     save(rec) {
       const run = async () => {
+        if (sent) await settle(sent);
         const next = toItems(rec.state);
         const ops = diff(last, next);
         if (!ops.length) return;
         const version = crypto.randomUUID();
         const sends = batches(ops);
         const base = rev;
+        const mine = (sent = { version, base, next });
         let saved: { rev: number } | null = null;
         try {
           for (const [b, batch] of sends.entries()) saved = await worker.call<{ rev: number } | null>("save", version, b, sends.length, batch, rec.createdAt, base);
         } catch (e) {
-          // Refused, or cut off, once the file is past `base`: this copy is old, and the file refuses it every time.
-          if ((await worker.call<{ rev: number }>("read")).rev !== base) throw new NewerCopy();
-          throw e;
+          if (!(await settle(mine))) throw e;
+          return;
         }
+        sent = undefined;
         last = next;
         rev = saved!.rev;
       };
