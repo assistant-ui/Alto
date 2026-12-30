@@ -12,6 +12,7 @@
 // only its answer says their role now (alto.onAccess).
 import { backend, CloudError, type LiveWorker } from "../index.ts";
 import { MAX_BODY } from "../page/backend.ts";
+import { DRAFT_DISPLACED } from "../../../protocol/src/guest-calls.ts";
 
 /** How long a socket may take to open before its attach goes over HTTP: half of what Statewire gives a dial. */
 const OPEN_MS = 3_000;
@@ -25,6 +26,8 @@ const PONG_MS = 20_000;
 const SLEPT_MS = 5_000;
 /** The platform's close when the person's access to the file changed (__altoCloseUser). */
 const ACCESS_CHANGED = 4403;
+/** What the page's stream ends with when a newer page took its place on a draft (DRAFT_DISPLACED.close): Statewire stops, and dials again only when asked. */
+export const DISPLACED = "displaced";
 
 const SUBPROTOCOL = "statewire.v1";
 /**
@@ -345,6 +348,7 @@ function streamOf(ws: WebSocket, first: string, lease: string, door: Door): Read
       ws.onmessage = (e) => message(e.data);
       ws.onclose = (e) => {
         if (e.code === ACCESS_CHANGED) door.access = true;
+        if (e.code === DRAFT_DISPLACED.close && !ended) say(`data: ${JSON.stringify({ fin: { reason: "gone", message: DISPLACED } })}\n\n`);
         finish();
       };
       message(first);

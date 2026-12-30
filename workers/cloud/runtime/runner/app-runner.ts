@@ -950,7 +950,7 @@ export class AppRunner extends DurableObject<Env> {
     if (write) await this.#changesFirst();
     // A draft takes a few pages at once: one more waits until one goes.
     const guestFull = () => isGuest(user) && (this.#guestAccount()?.facet?.sockets ?? 0) + this.#open.size >= GUEST.pages;
-    if (request.headers.get("upgrade") !== null && guestFull()) return draftFail("guest-pages", DRAFT_PAGES_FULL, 429);
+    if (request.headers.get("upgrade") !== null && guestFull() && !(await this.#guestDisplace())) return draftFail("guest-pages", DRAFT_PAGES_FULL, 429);
     let res: Response | "over";
     try {
       res = await this.#fetchIn(url, request.method, headers, body, stillAllowed);
@@ -965,7 +965,7 @@ export class AppRunner extends DurableObject<Env> {
     if (write || isGuest(user)) this.#noteChange();
     // Hibernatable WebSockets it opened end with its token by a wake (#closeExpired).
     if (isGuest(user)) {
-      if (isLongLived(res) && res.status !== 101 && guestFull()) {
+      if (isLongLived(res) && res.status !== 101 && guestFull() && !(await this.#guestDisplace())) {
         drop(res);
         return draftFail("guest-pages", DRAFT_PAGES_FULL, 429);
       }
@@ -1247,6 +1247,26 @@ export class AppRunner extends DurableObject<Env> {
   #guestOver() {
     const a = this.#guestAccount();
     if (a?.state === "open" && a.left < -GUEST_COST.hold && isGuest(this.#meta()?.owner ?? "")) this.#endFacet(FACET_RESTARTED);
+  }
+  /**
+   * A draft has all its pages connected, and one more comes: the newest wins. The socket that has been silent the longest
+   * goes (the facet's __altoDisplace); with no socket, the oldest stream. False: nothing could be taken.
+   */
+  async #guestDisplace(): Promise<boolean> {
+    const a = this.#guestAccount();
+    if (a?.facet?.sockets) {
+      const nth = a.facet.nth;
+      const went: unknown = await this.#asked((facet) => facet.__altoDisplace(), GUEST_ANSWER_MS).catch(() => false);
+      if (went === true) {
+        // As the facet will say too (platformGuestOpen): the place is free for the call that waits.
+        const now = this.#guestAccount();
+        if (now?.facet?.nth === nth && now.facet.sockets > 0) now.facet.sockets--;
+        return true;
+      }
+    }
+    const [oldest] = this.#open;
+    oldest?.();
+    return !!oldest;
   }
   /** Wakes the draft when its paid time is over ("sockets-until"), and at midnight one that is only read. */
   async #guestAlarm(): Promise<void> {

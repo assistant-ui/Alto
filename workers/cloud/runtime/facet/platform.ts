@@ -121,6 +121,10 @@ onListen(() => runs());
 const GUEST_SPARE_ROWS = __GUEST_SPARE_ROWS__;
 /** The sockets a draft made without an account takes at once. */
 const GUEST_PAGES = __GUEST_PAGES__;
+/** The platform's close of a draft's socket whose place a newer page took (__altoDisplace). */
+const DISPLACED = 4409;
+/** When each socket the app accepted last said anything: a page that is there pings every few seconds. */
+const heardAt = new WeakMap();
 let draftFull = () => false;
 onFull(() => draftFull());
 /** What the facet before this one had been billed and had computed as it ended itself in the middle of a command (state.undo), and since when an event of a socket ran in it. This isolate is one file's alone, and outlives its facets. */
@@ -477,7 +481,8 @@ function wrap(Base, name) {
         const inAccept = own(accepted[i], 1);
         if (inAccept(current) !== store) continue;
         const ws = own(accepted[i], 0);
-        apply(WS_LISTEN, ws, ["message", () => this.#wrote()]);
+        heardAt.set(ws, DATE_NOW());
+        apply(WS_LISTEN, ws, ["message", () => (heardAt.set(ws, DATE_NOW()), this.#wrote())]);
         // After the event: a socket whose other side went without a word still says it is open while its close is told.
         const ended = () => apply(SET_TIMEOUT, globalThis, [() => this.#tellOpen(), 0]);
         apply(WS_LISTEN, ws, ["close", ended]);
@@ -590,6 +595,27 @@ function wrap(Base, name) {
     __altoMay(may, need) {
       this.#state.may = may;
       this.#state.need = need;
+    }
+    /**
+     * A draft made without an account has all its pages connected, and one more comes: the socket that has been silent the
+     * longest goes (DISPLACED), so a page that vanished without a word holds no place. Its page, if it is there, says so
+     * and doesn't come back by itself. What it sent before this ran, ran. False: there is no socket to close.
+     */
+    __altoDisplace() {
+      if (this.#unattached()) return UNATTACHED_ANSWER;
+      const accepted = acceptedSockets();
+      let oldest;
+      for (let i = 0; i < accepted.length; i++) {
+        const ws = own(accepted[i], 0);
+        if (apply(WS_STATE, ws, []) !== 1) continue;
+        if (!oldest || (heardAt.get(ws) ?? 0) < (heardAt.get(oldest) ?? 0)) oldest = ws;
+      }
+      if (!oldest) return false;
+      try {
+        apply(WS_CLOSE, oldest, [DISPLACED, "displaced"]);
+      } catch {}
+      this.#tellOpen();
+      return true;
     }
     // Whether a WebSocket is open here.
     __altoOpen() {

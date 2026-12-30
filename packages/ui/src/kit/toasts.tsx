@@ -68,6 +68,8 @@ export function Toasts({ connection, canEdit = true, toasts = NONE, at = "50%", 
   // A draft made without an account that has to wait a moment (cloudTransport names it): it isn't offline.
   const paused = !!connection?.degraded && connection.status === "retrying" && connection.code === "guest-fast";
   // Or for one of its other pages to go: it takes a few at once.
+  // A newer page took this one's place on such a draft: it goes on here when asked.
+  const elsewhere = !!connection?.degraded && connection.status === "stopped" && connection.code === "guest-displaced";
   const crowded = !!connection?.degraded && connection.status === "retrying" && connection.code === "guest-pages";
   const node = useRef<HTMLDivElement>(null);
   // A toast that is closed stays a moment, where it was, to fade out.
@@ -143,9 +145,9 @@ export function Toasts({ connection, canEdit = true, toasts = NONE, at = "50%", 
               ? { text: "You don't have access to this file", detail: "What's here stays until you leave" }
               : {
                   busy: !stopped,
-                  text: stopped ? "Disconnected" : paused ? "Changes are paused for a moment" : crowded ? "Open in too many tabs" : "Offline",
-                  detail: stopped ? "Changes aren't saved" : paused ? "Keep this tab open so they save" : crowded ? "Close one, and this one goes on" : canEdit ? "Keep this tab open so changes save" : "Connecting again",
-                  action: stopped ? { label: "Try again", run: () => connection.reconnect() } : undefined,
+                  text: elsewhere ? "Open in another tab" : stopped ? "Disconnected" : paused ? "Changes are paused for a moment" : crowded ? "Open in too many tabs" : "Offline",
+                  detail: elsewhere ? "Changes made here wait" : stopped ? "Changes aren't saved" : paused ? "Keep this tab open so they save" : crowded ? "Close one, and this one goes on" : canEdit ? "Keep this tab open so changes save" : "Connecting again",
+                  action: stopped ? { label: elsewhere ? "Go on here" : "Try again", run: () => connection.reconnect() } : undefined,
                 }
           }
         />

@@ -33,6 +33,8 @@ export function useWhyStopped(worker: Pick<LiveWorker, "info">, connection: { de
 export function Waiting({ worker, connection, what }: { worker: Pick<LiveWorker, "info">; connection: Connection; what: string }) {
   const stopped = connection.degraded && connection.status === "stopped";
   const why = useWhyStopped(worker, connection);
+  // A newer page took this one's place on a draft made without an account (cloudTransport names it).
+  const elsewhere = stopped && connection.code === "guest-displaced";
   if (!connection.degraded)
     return (
       <div className="alone" role="status">
@@ -43,9 +45,9 @@ export function Waiting({ worker, connection, what }: { worker: Pick<LiveWorker,
   return (
     <div className="alone" role="alert">
       {/* A draft made without an account takes a few pages at once (cloudTransport names the answer): this one is one too many. */}
-      <p>{stopped ? (why ?? `The ${what} didn't open.`) : connection.code === "guest-pages" ? `This ${what} is open in too many tabs. Close one, and it opens here.` : `Can't reach this ${what}. Trying again...`}</p>
+      <p>{elsewhere ? `This ${what} is open in another tab.` : stopped ? (why ?? `The ${what} didn't open.`) : connection.code === "guest-pages" ? `This ${what} is open in too many tabs. Close one, and it opens here.` : `Can't reach this ${what}. Trying again...`}</p>
       <button type="button" className="outline-btn" onClick={() => connection.reconnect()}>
-        Try again
+        {elsewhere ? "Go on here" : "Try again"}
       </button>
     </div>
   );

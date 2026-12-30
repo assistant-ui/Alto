@@ -66,9 +66,11 @@ export interface GuestRefusal {
  *   day    nothing more today: read-only, then shut (429)
  *   wait   it used more than it was given for the moment: soon again (429)
  *   again  Alto can't tell just now: soon again (503)
- *   pages  as many pages are connected to it as it takes: once one goes (429)
+ *   pages  as many pages are connected to it as it takes, and none could give its place to this one: once one goes (429)
  */
 export const DRAFT_ANSWER = { day: "guest-day", wait: "guest-fast", again: "try-again", pages: "guest-pages" } as const;
+/** A draft's page whose place a newer page took: its socket's close code, and what cloudTransport names the stopped connection. */
+export const DRAFT_DISPLACED = { close: 4409, code: "guest-displaced" } as const;
 /** What the one page too many is told. */
 export const DRAFT_PAGES_FULL = "This draft is open in too many tabs. Close one and try again.";
 export type DraftAnswer = (typeof DRAFT_ANSWER)[keyof typeof DRAFT_ANSWER];

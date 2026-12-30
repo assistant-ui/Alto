@@ -4,8 +4,8 @@ import { type Statewire } from "statewire";
 import { StatewireHttp } from "statewire/http";
 import { type LiveWorker } from "../page/live-workers.ts";
 import { reportError } from "../page/report-error.ts";
-import { DRAFT_ANSWER } from "../../../protocol/src/guest-calls.ts";
-import { statewireFetch } from "./statewire-socket.ts";
+import { DRAFT_ANSWER, DRAFT_DISPLACED } from "../../../protocol/src/guest-calls.ts";
+import { DISPLACED, statewireFetch } from "./statewire-socket.ts";
 
 type HttpOptions = Parameters<typeof StatewireHttp>[0];
 
@@ -56,10 +56,13 @@ export function cloudTransport<TState = unknown, TCommands extends Commands = Co
       if (connection.status === "stopped" && connection.reason === "forbidden" && removed) (connection as { code?: string }).code = "not-member";
       // The same for a draft that waits: its page says so instead of "Offline".
       if (connection.status === "retrying" && waits) (connection as { code?: string }).code = waits;
+      // A newer page took this one's place on a draft: it says so, and goes on only when asked to.
+      const displaced = connection.status === "stopped" && connection.reason === "gone" && connection.message === DISPLACED;
+      if (displaced) (connection as { code?: string }).code = DRAFT_DISPLACED.code;
       options.onChange?.(connection);
       // Why it stopped, in fixed words only: the reason, and the HTTP status when that is what Statewire says. A file
       // deleted while its page was open ends so, and is no error; nor is one whose owner took this person off it.
-      if (connection.status === "stopped" && !(deleted && connection.message === "HTTP 404") && !(removed && connection.reason === "forbidden"))
+      if (connection.status === "stopped" && !displaced && !(deleted && connection.message === "HTTP 404") && !(removed && connection.reason === "forbidden"))
         reportError("stream-stopped", `${connection.reason}${/^HTTP \d{3}$/.test(connection.message ?? "") ? ` (${connection.message})` : ""}`);
     },
   } as HttpOptions);
