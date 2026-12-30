@@ -24,11 +24,14 @@ export function agoShort(ms: number): string {
   return DAY.format(ms);
 }
 
-/** "5 minutes ago", "yesterday", "last week": how long ago `ms` (a time in ms) was; under a minute, "just now". */
+/** "5 minutes ago", "yesterday", "last week": how long ago `ms` (a time in ms) was; under 45 seconds, "just now". Days are counted by the calendar here. */
 export function ago(ms: number): string {
-  const s = Math.round((ms - Date.now()) / 1000);
+  const now = Date.now();
+  const s = Math.round((ms - now) / 1000);
   const a = Math.abs(s);
   if (a < 45) return "just now";
   const [unit, size] = UNITS.find(([, , below]) => a < below)!;
+  // Rounded, as a day the clocks change on has 23 or 25 hours. In one of 25, something 24 hours away can be "today".
+  if (unit === "day") return RELATIVE.format(Math.round((new Date(ms).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86400_000), unit);
   return RELATIVE.format(Math.round(s / size) || Math.sign(s), unit);
 }
