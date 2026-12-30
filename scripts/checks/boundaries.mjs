@@ -56,6 +56,7 @@ const modules = [...files.keys()].filter((file) => {
   return !file.startsWith("apps/") || appModule.test(file);
 });
 const imports = new Map();
+const dashboardLoads = new Map();
 for (const [file, source] of readSources(files, modules, 64 << 20)) {
   const { module, errors } = parseSync(file, source);
   if (errors.length) throw new Error(file + ": " + errors[0].message);
@@ -69,14 +70,15 @@ for (const [file, source] of readSources(files, modules, 64 << 20)) {
     for (const entry of entries) if (entry.moduleRequest && !entry.isType) dependencies.add(entry.moduleRequest.value);
   }
   // Cycles follow static imports only. UI also checks dynamic imports against its boundary.
-  if (file.startsWith(dashboard + "/")) {
-    imports.set(file, dependencies);
-    continue;
-  }
-  if (file.startsWith(ui + "/src/")) imports.set(file, new Set(dependencies));
+  const inDashboard = file.startsWith(dashboard + "/");
+  if (inDashboard || file.startsWith(ui + "/src/")) imports.set(file, new Set(dependencies));
   for (const { moduleRequest } of module.dynamicImports) {
     const name = source.slice(moduleRequest.start, moduleRequest.end);
     if (/^(['"`])[^'"`]+\1$/.test(name) && !name.includes("${")) dependencies.add(name.slice(1, -1));
+  }
+  if (inDashboard) {
+    dashboardLoads.set(file, dependencies);
+    continue;
   }
   for (const spec of dependencies) {
     const reason = violation(file, spec);
@@ -96,6 +98,21 @@ function dashboardTarget(file, spec) {
     for (const ext of [".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx"]) {
       if (imports.has(dir + ext)) return dir + ext;
     }
+  }
+}
+
+// The landing page is a build of its own, without the shell's virtual:react-template. A dynamic import fails that build too.
+const loadedBy = new Map([...dashboardLoads.keys()].filter((file) => file.startsWith(dashboard + "/explore/")).map((file) => [file]));
+for (const file of loadedBy.keys()) {
+  for (const spec of dashboardLoads.get(file) ?? []) {
+    if (spec === "virtual:react-template") {
+      const path = [spec];
+      for (let at = file; at; at = loadedBy.get(at)) path.unshift(at);
+      console.error("The landing page's build can't load the shell's React template: " + path.join(" -> "));
+      process.exitCode = 1;
+    }
+    const target = dashboardTarget(file, spec);
+    if (target && !loadedBy.has(target)) loadedBy.set(target, file);
   }
 }
 
