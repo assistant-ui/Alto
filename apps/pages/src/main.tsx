@@ -506,12 +506,14 @@ const WHEN = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle
  * or a comma adds what is typed (a comma however it comes, a paste of several too), and Backspace in the empty field
  * takes the last one off. A tag's own cross, which takes it off, shows under the pointer (styles.css).
  */
-function Tags({ tags, canEdit, onChange }: { tags: string[]; canEdit: boolean; onChange: (tags: string[]) => void }) {
+function Tags({ tags, canEdit, onChange, onProblem }: { tags: string[]; canEdit: boolean; onChange: (tags: string[]) => void; onProblem: (text: string) => void }) {
   const [text, setText] = useState("");
   const add = (typed = text) => {
     const next = [...tags];
-    for (const tag of oneLine(typed).split(",").map((t) => t.trim().slice(0, MAX.tag))) if (tag && !next.includes(tag) && next.length < MAX.tags) next.push(tag);
+    const left: string[] = [];
+    for (const tag of oneLine(typed).split(",").map((t) => t.trim())) if (tag && !next.includes(tag)) (tag.length <= MAX.tag && next.length < MAX.tags ? next : left).push(tag);
     if (next.length > tags.length) onChange(next);
+    if (left.length) onProblem(`A page holds ${MAX.tags} tags of up to ${MAX.tag} characters. ${left.length} left out: ${cut(left.join(", "), 100)}`);
     setText("");
   };
   return (
@@ -526,15 +528,21 @@ function Tags({ tags, canEdit, onChange }: { tags: string[]; canEdit: boolean; o
           )}
         </span>
       ))}
-      {canEdit && tags.length < MAX.tags && (
+      {canEdit && (tags.length < MAX.tags || text) && (
         <label className="tag-add">
           <Icon name={Add01Icon} size={12} />
           <input
             aria-label="Add a tag"
             placeholder="Add tag"
             value={text}
-            maxLength={MAX.tag}
+            // Off while a pasted piece over it is in the field: nothing could be typed there, not even over a selection.
+            maxLength={text.length > MAX.tag ? undefined : MAX.tag}
+            onPaste={(e) => {
+              // maxLength is one tag's, and would cut a paste of several: it is off until that is in (onChange).
+              if (e.clipboardData.getData("text/plain").includes(",")) e.currentTarget.removeAttribute("maxlength");
+            }}
             onChange={(e) => {
+              if (text.length <= MAX.tag) e.target.maxLength = MAX.tag;
               // What comes after the last comma is still being typed: it stays in the field.
               const at = e.target.value.lastIndexOf(",");
               if (at < 0) return setText(e.target.value);
@@ -2224,7 +2232,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
                     {state.created > 0 && <time dateTime={new Date(state.created).toISOString()}>{WHEN.format(state.created)}</time>}
                   </p>
                 )}
-                <Tags tags={state.tags} canEdit={canEdit} onChange={(tags) => send({ tags })} />
+                <Tags tags={state.tags} canEdit={canEdit} onChange={(tags) => send({ tags })} onProblem={say} />
                 {canEdit && <IconButton icon={Cancel01Icon} label="Hide details" className="details-hide" onClick={() => send({ details: false })} />}
               </div>
             )}
