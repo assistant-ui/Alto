@@ -1,3 +1,5 @@
+import { FILES_CACHE, SCRIPTS_CACHE } from "./config.ts";
+
 /**
  * The service worker that serves the app (sw.ts) is Alto's, none of the app's. So the app's own code doesn't find it and
  * can't remove it, as on its own site, where nothing is registered. Many an app unregisters the worker it finds as it
@@ -29,5 +31,63 @@ function hideWorker() {
   });
 }
 
-/** hideWorker, as a script. */
-export const hideWorkerScript = () => `(${hideWorker.toString()})();`;
+/**
+ * Some apps delete every cache on startup. The worker would lose its checked files on its next start, when it
+ * needs them to open the app offline. Like hideWorker, this runs only in app pages. Reading window.caches itself
+ * can throw when storage is blocked.
+ */
+function hideCaches(reserved: string[]) {
+  if (!window.CacheStorage) return;
+  const storage = CacheStorage.prototype;
+  const { keys, has } = storage;
+  const visible = (names: string[]) => names.filter((name) => !reserved.includes(name));
+  storage.keys = new Proxy(keys, { apply: (target, self) => target.call(self).then(visible) });
+
+  const byName = <T>(method: (name: string) => Promise<T>, missing: () => T) =>
+    new Proxy(method, {
+      async apply(target, self, args) {
+        if (!args.length) return Reflect.apply(target, self, args);
+        // Convert once, as the browser does. A name can be an object with its own toString.
+        const name = `${args[0]}`;
+        if (!reserved.includes(name)) return target.call(self, name);
+        await has.call(self, name); // Keep the browser's errors without opening or deleting the cache.
+        return missing();
+      },
+    });
+  storage.has = byName(has, () => false);
+  storage.delete = byName(storage.delete, () => false);
+  storage.open = byName(storage.open, () => {
+    throw new DOMException("Alto reserves this cache. Choose a different name.", "SecurityError");
+  });
+
+  storage.match = new Proxy(storage.match, {
+    async apply(target, self, args) {
+      const [input, options] = args;
+      if (!args.length || (options != null && Object(options) !== options)) {
+        return Reflect.apply(target, self, args);
+      }
+      // Convert a URL once. Pass a Request through, even one from another frame, without taking its body.
+      const isRequest = Object.prototype.toString.call(input) === "[object Request]";
+      const request = isRequest ? input : `${input}`;
+      const { ignoreMethod, ignoreSearch, ignoreVary, cacheName } = options ?? {};
+      const match = (name: string) =>
+        target.call(self, request, { ignoreMethod, ignoreSearch, ignoreVary, cacheName: name });
+      // Search in creation order. A named match, unlike open(), won't recreate a cache deleted in the meantime.
+      const names = visible(cacheName === undefined ? await keys.call(self) : [`${cacheName}`]);
+      if (!names.length) {
+        // Ask the browser for a miss. With no such cache, WebKit ignores an invalid URL and other browsers reject it.
+        await match(crypto.randomUUID());
+        return undefined;
+      }
+      for (const name of names) {
+        const hit = await match(name);
+        if (hit) return hit;
+      }
+      return undefined;
+    },
+  });
+}
+
+/** The worker and its caches, hidden before any of the app's own scripts run. */
+export const hideWorkerScript = () =>
+  `(${hideWorker.toString()})();(${hideCaches.toString()})(${JSON.stringify([FILES_CACHE, SCRIPTS_CACHE])});`;

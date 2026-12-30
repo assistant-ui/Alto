@@ -4,12 +4,8 @@ import { checkUpdateUrl, devUpdateOrigins } from "../../../packages/app-bundle/s
 import { batchRead, cacheKeys, fileKey, type BatchRead, type ByteCache, type FileEntry, type RangeHead } from "../../../packages/app-bundle/src/swbn/range";
 import { equal, hex } from "../../../packages/app-bundle/src/swbn/digest";
 import { bundleFilesUrl } from "../../../packages/protocol/src/bundle-url";
+import { FILES_CACHE, SCRIPTS_CACHE } from "./config.ts";
 
-/**
- * Checked bytes, one cache for the origin's app, keyed by their hash (range.ts fileKey): a new build reads only the
- * files this device hasn't kept from the builds before it.
- */
-const FILES_CACHE = "appos-files"; // stored under its name from before the Alto rename, so it stays
 /** Where keepOnly last left the cache: the build it kept. */
 const KEPT_KEY = "kept";
 /** Put in first, to see whether the cache keeps what it is given (cacheStorageBytes keeping). */
@@ -17,7 +13,10 @@ const PROBE_KEY = "probe";
 
 const cacheUrl = (key: string) => `${location.origin}/__alto/range-cache/${key}`;
 
-/** Checked bytes in Cache Storage (FILES_CACHE). */
+/**
+ * Checked bytes, one cache for the origin's app, keyed by their hash (range.ts fileKey): a new build reads only the
+ * files this device hasn't kept from the builds before it.
+ */
 export function cacheStorageBytes(): ByteCache {
   const name = FILES_CACHE;
   let opened: Promise<Cache> | undefined;
@@ -93,14 +92,6 @@ export async function migrateRangeCache(): Promise<void> {
   for (const name of (await caches.keys()).filter((n) => n.startsWith(OLD_PREFIX))) await caches.delete(name);
 }
 
-/**
- * The app's scripts as this origin's own responses, by URL (AUI-913): Chromium keeps a script's compiled code with a
- * Cache Storage entry whose response URL is the script's, and an answer of this origin's service worker is one. So the
- * boot page puts each script in with cache.addAll (primeScripts), which the service worker answers from the checked
- * bytes it keeps, with no request out; the service worker then answers the script with that very entry (cachedScript),
- * once its bytes are checked again. A script a new build didn't change keeps its entry, and its compiled code.
- */
-const SCRIPTS_CACHE = "appos-scripts"; // stored under its name from before the Alto rename, so it stays
 /** Cache.keys() exposes the signed file key without reading the script or changing its response URL. */
 const SCRIPT_KEY = "X-Alto-File-Key";
 
@@ -112,8 +103,10 @@ export function isScript(e: FileEntry): boolean {
 }
 
 /**
- * Puts the build's locally available scripts in SCRIPTS_CACHE. Only from a page this origin's service worker
- * controls: its answer is the entry, and cachedScript checks the bytes again on use.
+ * Puts the build's locally available scripts in SCRIPTS_CACHE. Chromium keeps compiled code with a Cache Storage
+ * entry whose response URL is the script's (AUI-913). So only a boot page the worker controls calls cache.addAll.
+ * The worker answers from the checked bytes it keeps, with no request out. A script a new build didn't change keeps
+ * its entry and its compiled code. The worker checks the bytes again on use (cachedScript).
  */
 export async function primeScripts(head: RangeHead): Promise<void> {
   if (!navigator.serviceWorker?.controller || !(await caches.has(FILES_CACHE))) return;
