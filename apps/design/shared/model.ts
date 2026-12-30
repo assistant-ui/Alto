@@ -131,7 +131,7 @@ export function locate(doc: Design, id: string) {
 
 /** The text a layer shows: the shared data it is bound to, or its own. An instance without either shows its component's. */
 export function shownText(doc: Design, n: Layer, source = n.source ? locate(doc, n.source).node : n) {
-  const bind = n.bind ?? source.bind;
+  const bind = n.bind ?? (n.text ? undefined : source.bind);
   return bind ? doc.data[bind]! : n.text || source.text;
 }
 
