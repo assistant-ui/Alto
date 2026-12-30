@@ -602,8 +602,8 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     // While the worker reads or sends something (stayUp in sw/answers.ts), this page's word keeps Firefox from ending it.
     if (type === "alto:keep-alive") (e.source as ServiceWorker | null)?.postMessage({ type });
   });
-  // No page hears its worker before DOMContentLoaded, which waits for the page's own scripts, and those may be what the
-  // worker still reads: until then a page in Firefox sends the word unasked.
+  // The app's page may not hear its worker until DOMContentLoaded, which waits for scripts the worker may still be
+  // reading. Until then the page sends the word unasked in Firefox.
   if (navigator.userAgent.includes("Firefox/")) {
     const unasked = setInterval(() => {
       if (document.readyState === "complete") clearInterval(unasked);
@@ -746,19 +746,9 @@ function companionResponder(companion: string, path: string) {
  * free of imports: it is stringified.
  */
 function companionRelay(app: string) {
-  // A startup script can hold up DOMContentLoaded. Send the word unasked until then or until the worker gets through.
-  let unasked: number | undefined;
-  if (navigator.userAgent.includes("Firefox/") && document.readyState === "loading") {
-    unasked = window.setInterval(
-      () => navigator.serviceWorker.controller?.postMessage({ type: "alto:keep-alive" }),
-      15_000,
-    );
-    window.addEventListener("DOMContentLoaded", () => clearInterval(unasked), { once: true });
-  }
   navigator.serviceWorker.addEventListener("message", (e) => {
     const type = (e.data as { type?: unknown } | null)?.type;
     if (type === "alto:keep-alive") {
-      clearInterval(unasked);
       (e.source as ServiceWorker | null)?.postMessage({ type });
       return;
     }
