@@ -10,7 +10,7 @@ import { mayRestart } from "alto-ui/restart";
 import { errorText } from "alto-ui/error-text";
 import { FileBar } from "alto-ui/file-bar";
 import { shownInside, useHere, useProfiles } from "alto-ui/here";
-import { IconButton, ShimmerText, Skeleton, SkeletonReveal, Toasts, Waiting, type Toast } from "alto-ui/kit";
+import { IconButton, kept, ShimmerText, Skeleton, SkeletonReveal, Toasts, Waiting, type Toast } from "alto-ui/kit";
 import { useCanWrite } from "alto-ui/live";
 import { PART } from "alto-ui/original";
 import { templateOnCard } from "alto-ui/templates";
@@ -162,6 +162,14 @@ function Images({ worker }: { worker: LiveWorker }) {
     does: canEdit ? { edit: changeLook, paint, unpaint, mark, unmark, make: async (words, change, shape) => generate({ words, from: change ? toChange() : undefined, ...(shape && { shape: shapeOf(shape) }) }), comment: (where, text) => commands.comment(where, crypto.randomUUID(), text, true) } : undefined,
   };
 
+  // A reply to a thread that was deleted goes with it, and those of a version that is gone. Another version's threads aren't known here.
+  useEffect(() => {
+    for (const id of state ? kept.keys() : []) {
+      const [of, thread] = id.split(" ");
+      if (of === picture?.id ? !threads.some((one) => one.id === thread) : !state!.versions.some((one) => one.id === of)) kept.delete(id);
+    }
+  }, [threads, state?.versions]);
+
   const touched = !!state && (JSON.stringify(state.look) !== JSON.stringify(PLAIN) || strokes.length > 0 || marks.length > 0);
   const open = threads.filter((one) => !one.resolved);
   const settled = tool === "comment" && showing === "resolved";
@@ -220,6 +228,7 @@ function Images({ worker }: { worker: LiveWorker }) {
                 {part && <Part place={part} matrix={matrix} size={size} drawn />}
                 {place && <Part place={place} matrix={matrix} size={size} drawn />}
                 <Pins
+                  picture={picture.id}
                   threads={pinned}
                   onOpen={(id, to) => setReading((now) => (to ? id : now === id ? undefined : now))}
                   matrix={matrix}

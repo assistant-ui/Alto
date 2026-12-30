@@ -89,7 +89,7 @@ import { copyText } from "alto-ui/clipboard";
 import { errorText } from "alto-ui/error-text";
 import { nameMatch } from "alto-ui/find";
 import { shownInside } from "alto-ui/here";
-import { Avatar, commenting, Confirm, Dialog, Fold, Icon, IconButton, Item, keep, keys, LikeButton, Line, Menu, Notice, Panel, Pop, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Sub, Switch, Tip, Toasts, useBack, useNarrow, Waiting, type AnyIcon, type Toast } from "alto-ui/kit";
+import { Avatar, commenting, Confirm, Dialog, Fold, Icon, IconButton, Item, keep, kept, keys, LikeButton, Line, Menu, Notice, Panel, Pop, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Sub, Switch, Tip, Toasts, useBack, useNarrow, Waiting, type AnyIcon, type Toast } from "alto-ui/kit";
 import { Bg } from "alto-ui/kit/bg";
 import "alto-ui/kit/mark-space";
 import { BgChoice } from "alto-ui/kit/bg-choice";
@@ -2778,8 +2778,13 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
       const held = b.kind === "media" && files.get(mediaIn(b.text)?.id ?? "");
       return held && held.blob && (held.share !== undefined || held.problem);
     });
-  // A comment being written is only in its field: Alto looks for itself.
-  useEffect(() => onRestart(() => (sending.size || unsaved.size || busy.current || uploading() ? false : commenting() ? undefined : true), () => sending.settled()), []);
+  // A comment being written is only on this page, and its field may be gone: Alto's own look lets go of such words after a while.
+  useEffect(() => onRestart(() => (sending.size || unsaved.size || busy.current || uploading() || commenting() ? false : true), () => sending.settled()), []);
+
+  // A reply to a thread that was deleted goes with it.
+  useEffect(() => {
+    if (state) for (const id of kept.keys()) if (!state.comments.some((c) => c.id === id)) kept.delete(id);
+  }, [state?.comments]);
 
   const settled = !!state || connection.degraded;
   useFirstContent(state ? (canEdit ? "editable" : "read-only") : connection.degraded ? "degraded" : undefined);

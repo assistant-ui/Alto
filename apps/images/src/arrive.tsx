@@ -3,7 +3,7 @@ import { Upload04Icon } from "@hugeicons/core-free-icons";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { onRestart } from "alto-ui/restart";
 import { formatSize } from "alto-ui/files";
-import { Icon, IconButton, ImageGeneration, type Toast } from "alto-ui/kit";
+import { commenting, Icon, IconButton, ImageGeneration, type Toast } from "alto-ui/kit";
 import { MAX_BYTES, PART } from "alto-ui/original";
 import { upload } from "alto-ui/original-parts";
 import { useTemplateAsked } from "alto-ui/templates";
@@ -135,8 +135,8 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
   });
   const going = useRef(busy);
   going.current = busy;
-  // One on its way is lost if the page starts again.
-  useEffect(() => onRestart(() => (going.current ? false : undefined)), []);
+  // One on its way is lost if the page starts again, and so is a comment being written.
+  useEffect(() => onRestart(() => (going.current || commenting() ? false : undefined)), []);
   const take = (files: Iterable<File>) => {
     if (!canEdit || busy) return;
     const { file, more, other } = pictureIn(files);
