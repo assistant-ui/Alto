@@ -35,7 +35,7 @@ import { optimistic, setOptimisticSelf } from "./optimistic";
 import { clock, drawn, saw, version } from "./saw";
 import { ChannelList, CommunityMenu } from "./sidebar";
 import { StreamView } from "./stream";
-import { keepDrafts, openDrafts, unsent } from "./unsent";
+import { keepDrafts, openDrafts, unsent, type Answered } from "./unsent";
 import { useMentions } from "./use-mentions";
 import { useSend } from "./use-send";
 
@@ -250,7 +250,7 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
     onAttach: (files: File[]) => uploads.add(id, files),
     onRetryUpload: (u: Parameters<typeof uploads.retry>[0]) => (setToasts([]), void uploads.retry(u)),
     onRemoveUpload: uploads.remove,
-    onSend: (text: string, replyTo?: string) => sendMessage(channel!.id, id, text, replyTo),
+    onSend: (text: string, replyTo?: Answered) => sendMessage(channel!.id, id, text, replyTo),
     onArrived: arrived,
     onRetry: post,
     onEdit: (m: Message, text: string, at?: number) => run(send.edit(m.id, text, saw(at))),

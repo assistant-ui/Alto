@@ -66,7 +66,7 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
   onAttach: (files: File[]) => void;
   onRetryUpload: (u: Upload) => void;
   onRemoveUpload: (u: Upload) => void;
-  onSend: (text: string, replyTo?: string) => void;
+  onSend: (text: string, replyTo?: Answered) => void;
   onRetry: (p: Pending) => void;
   /** `at`: State's count as its words were taken into the box. */
   onEdit: (m: Message, text: string, at?: number) => Promise<boolean>;
@@ -409,7 +409,7 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
         <Composer key={place.id} place={place} returned={returned} mentionable={mentionable} replying={replying} replyName={replying ? nameOf(replying.author) : ""} replyAgent={replyAgent} onCancelReply={() => reply()} uploads={uploads} dropping={dropping} onAttach={onAttach} onRetryUpload={onRetryUpload} onRemoveUpload={onRemoveUpload} onSend={(text) => {
           foot.toFoot();
           search.current.over = true;
-          onSend(text, replying?.id);
+          onSend(text, replying);
           reply();
         }} />
       ) : (

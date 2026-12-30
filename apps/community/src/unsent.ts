@@ -55,7 +55,7 @@ function read() {
 }
 export const draftOf = (stream: string) => drafts[stream] ?? "";
 export const replyOf = (stream: string): Answered | undefined => (replies[stream]?.text === draftOf(stream) ? replies[stream] : undefined);
-export function setDraft(stream: string, text: string, to?: Answered) {
+export function setDraft(stream: string, text: string, to: Answered | undefined) {
   drafts = put(key(), drafts, stream, text);
   setReply(stream, to);
 }
@@ -97,7 +97,7 @@ export const unsent = {
     for (const w of boxes) w.told = w.text;
     const words = [...unsent.sending.filter((m) => m.stream === stream).map((m) => m.text), draftOf(stream), ...boxes.map((w) => w.text ?? "")];
     unsent.sending = unsent.sending.filter((m) => m.stream !== stream);
-    setDraft(stream, "");
+    setDraft(stream, "", undefined);
     unsent.type("edit", stream);
     unsent.type("post", stream);
     return words.filter((t) => t.trim()).join("\n");
@@ -148,7 +148,7 @@ export function olderDrafts(me: string) {
       if (taken.has(at)) continue;
       taken.add(at);
       const stream = at.slice(theirs.length);
-      setDraft(stream, both(olderAt(at), draftOf(stream)));
+      setDraft(stream, both(olderAt(at), draftOf(stream)), replyOf(stream));
     }
     // Only once they are kept under their new name: else again as it is known whose that is (known).
     if (mine.length && keepDrafts()) for (const at of mine) localStorage.removeItem(at);

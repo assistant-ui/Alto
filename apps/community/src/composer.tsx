@@ -5,13 +5,13 @@ import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } 
 import { LIMITS } from "../shared/community";
 import { UploadTray, type Upload } from "./files";
 import { useMentionPicker, type Mentionable } from "./mentions";
-import { draftOf, setDraft, type Answered } from "./unsent";
+import { draftOf, replyOf, setDraft, type Answered } from "./unsent";
 
 /** What a stream is to the view: its id, what it is called, and what its empty composer says. `slow`: its channel's slow mode, by the channel. */
 export type Place = { id: string; label: string; hint: string; slow: { channel: string; seconds: number } };
 
 /** A message on its way: shown at once, under its stream's newest, until the file has it. */
-export type Pending = { id: string; channel: string; thread?: string; text: string; replyTo?: string; files?: Upload[]; at: number; status: "sending" | "sent" | "failed" };
+export type Pending = { id: string; channel: string; thread?: string; text: string; replyTo?: Answered; files?: Upload[]; at: number; status: "sending" | "sent" | "failed" };
 
 /** A message's words being changed: Enter saves, Escape leaves them. `blank`: they may all go, as its files stay. */
 export function EditField({ text, blank, onTyped, onSave, onCancel }: { text: string; blank: boolean; /** What is in the box, once it isn't the message's own words; undefined as it is saved or cancelled. */ onTyped: (text: string | undefined) => void; onSave: (text: string) => Promise<void>; onCancel: () => void }) {
@@ -58,10 +58,10 @@ function useSlow(channel: string, slow: number): number {
   return left;
 }
 
-/** Puts a message's words back in its stream's composer, before what was typed since. It never went, so slow mode doesn't count it. */
+/** Puts a message's words back in its stream's composer, before what was typed since: a reply still, to what those answer if they do. It never went, so slow mode doesn't count it. */
 export function putBack(p: Pending) {
   const stream = p.thread ?? p.channel;
-  setDraft(stream, [p.text, draftOf(stream)].filter(Boolean).join("\n"));
+  setDraft(stream, [p.text, draftOf(stream)].filter(Boolean).join("\n"), replyOf(stream) ?? p.replyTo);
   sentAt.delete(p.channel);
 }
 
