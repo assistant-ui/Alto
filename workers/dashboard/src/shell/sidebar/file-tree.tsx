@@ -3,7 +3,7 @@
 // folder of the person's own is dragged into another, or out to the top.
 import { lazy, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { byName, moveTargets } from "alto-ui/files";
-import { folderPicture, type FolderLook } from "alto-ui/folder";
+import { folderChange, folderPicture, type FolderLook } from "alto-ui/folder";
 import { SidebarFolder, SidebarItem, SidebarNote } from "alto-ui/kit/sidebar";
 import { IconButton } from "../../components/button";
 import { LazyPart } from "../../components/error-boundary";
@@ -64,7 +64,7 @@ export function MoveTo({ folders, at = TOP, except, onPick }: { folders: readonl
 export function useFolderAsk(folders: readonly HostFolder[], made: (parent: string) => void) {
   const [asked, ask] = useState<{ folder?: HostFolder; parent: string }>();
   const save = (name: string, look: FolderLook) =>
-    asked!.folder ? changeFolder({ op: "folder", id: asked!.folder.id, name, ...look }) : changeFolder({ op: "mkdir", name, parent: asked!.parent, ...look }).then(() => made(asked!.parent));
+    asked!.folder ? changeFolder({ op: "folder", id: asked!.folder.id, ...folderChange(asked!.folder, { name, ...look }) }) : changeFolder({ op: "mkdir", name, parent: asked!.parent, ...look }).then(() => made(asked!.parent));
   return {
     ask,
     dialog: asked && (

@@ -386,7 +386,7 @@ alto.files.folders.create = async (host, name, parent = "", { color, icon } = {}
 };
 alto.files.folders.rename = async (host, id, name, look = {}) => {
   const d = folderOf(host, id);
-  d.name = name;
+  if (name !== undefined) d.name = name;
   if (look.color !== undefined) d.color = look.color || undefined;
   if (look.icon !== undefined) d.icon = look.icon || undefined;
   return { ...d };
