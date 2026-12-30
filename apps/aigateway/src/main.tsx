@@ -42,7 +42,7 @@ function ProviderKeys({ provider, keys, onChange }: { provider: Provider; /** Ev
   const save = (e: FormEvent) => {
     e.preventDefault();
     const key = draft.trim();
-    if (key) void onChange(() => worker!.call<SavedKey[]>("setKey", provider, key)).then((ok) => ok && setDraft(""));
+    if (key) void onChange(() => worker!.call<SavedKey[]>("setKey", provider, key)).then((ok) => ok && setDraft((now) => (now === draft ? "" : now)));
   };
   return (
     <div className="border-b py-1.5">
