@@ -23,6 +23,7 @@ import { CLI_VERSION } from "./update.ts";
 import { Refused, refusedByCaller, type Out } from "./host.ts";
 import { APPS, COMMANDS, groupHelp } from "./commands.ts";
 import { markInUse, startUpdate, updateNews } from "./self-update.ts";
+import { shellWord } from "./shell.ts";
 import { DEV_COMMANDS, DEV_HELP, runDevTool } from "./dev-tool.ts";
 import { callDirect, callTool, followOverMcp, readLane, toolCaps } from "./mcp/lane.ts";
 
@@ -227,7 +228,7 @@ export async function alto(given: string[], io: Out = std): Promise<number> {
     return 1;
   }
   if (!OWN.has(command)) {
-    io.err(`alto: unknown command ${JSON.stringify(command).slice(0, 80)}. An app's commands go by its name (alto board ${command} …). alto help lists the rest.`);
+    io.err(`alto: unknown command ${JSON.stringify(command).slice(0, 80)}. An app's commands go by its name (alto board ${shellWord(command)} …). alto help lists the rest.`);
     return 2;
   }
   return afterAttach(await board(argv, io), io, command);
