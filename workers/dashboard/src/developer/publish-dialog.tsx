@@ -131,7 +131,7 @@ export default function PublishDialog({ app, onClose }: { app: Pick<AppSummary, 
     </p>
   );
   const close = (label: string) => (
-    <button type="button" className="ghost" onClick={() => dialog.current?.close()}>
+    <button type="button" className="ghost" disabled={!!doing} onClick={() => dialog.current?.close()}>
       {label}
     </button>
   );
