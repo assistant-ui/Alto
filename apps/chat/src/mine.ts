@@ -25,8 +25,10 @@ export const leaves = () => (leavings++, going.clear(), sending.clear(), look())
 export type Sending = Sent & { at?: number };
 const NONE: readonly Sending[] = [];
 const sending = new Map<string, readonly Sending[]>();
-/** Words that couldn't be sent, as they were put back into a box: the next of them go after these. */
-const returned = new Map<string, string>();
+/** Words that couldn't be sent and are in a box again, in the order they were sent, which may not be the order they came back in. */
+const returned = new Map<string, readonly { place: number; text: string }[]>();
+/** How many were sent: a message's place among them. */
+let places = 0;
 const joined = (...all: string[]) => all.filter((one) => one.trim()).join("\n\n");
 
 /** Whose words go off with a new agent in their conversation, once the person says yes. */
@@ -59,6 +61,7 @@ export function boxOf(host: string, thread: string) {
     take() {
       const message: Sent = { id: crypto.randomUUID(), text: read().trim() };
       const then = leavings;
+      const place = places++;
       returned.delete(key);
       sending.set(key, [...under(), message]);
       write("");
@@ -69,11 +72,14 @@ export function boxOf(host: string, thread: string) {
         /** It couldn't be sent: the words are in the box again, before what was written since. False: they stand in the conversation all the same, or are nobody's any more. */
         back() {
           if (then !== leavings || !landed([message.id])) return false;
-          const before = returned.get(key) ?? "";
           const now = read();
-          const words = before && now.startsWith(before) ? joined(before, message.text) : message.text;
-          returned.set(key, words);
-          write(joined(words, now.startsWith(before) ? now.slice(before.length).trimStart() : now));
+          const all = returned.get(key) ?? [];
+          const before = joined(...all.map(({ text }) => text));
+          // Changed since by the person: they stay as they are now.
+          const kept = now === before || now.startsWith(`${before}\n\n`) ? all : [];
+          const back = [...kept, { place, text: message.text }].sort((a, b) => a.place - b.place);
+          returned.set(key, back);
+          write(joined(...back.map(({ text }) => text), kept.length ? now.slice(before.length).trimStart() : now));
           return true;
         },
       };
