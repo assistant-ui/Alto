@@ -3,7 +3,7 @@
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { copyText } from "alto-ui";
 import { changedLines, heardBehind, layDocument, typedBehind, type Behind } from "alto-ui/lay";
-import { onPageAway, onSaveKey } from "alto-ui/on-page-away";
+import { onPageAway, onSaveKey, settled } from "alto-ui/on-page-away";
 import { kept, rebase } from "alto-ui/rebase";
 import { currentFile } from "../../shared/open-file";
 import { titleOf } from "../shared/title";
@@ -30,11 +30,11 @@ let retryTimer: ReturnType<typeof setTimeout> | undefined;
 const waits = () => !!(saveTimer || retryTimer);
 const retryIn = (ms: number) => void (retryTimer ??= setTimeout(() => void flush(), ms));
 /** Whether anything here isn't yet where the document is kept: the page then never says that it's saved, nor lets Alto restart it. */
-const unsent = () => (linked.live ? linked.unsent() : waits() || !!writes || unstored || host.held);
+const unsent = () => (linked.live ? linked.unsent() : waits() || !!writes.size || unstored || host.held);
 let statusTimer: ReturnType<typeof setTimeout> | undefined;
 let lastTitle: string | undefined;
 /** Writes on their way (flush). */
-let writes = 0;
+const writes = new Set<Promise<boolean>>();
 /** The text couldn't be stored, or its host refused it: only this page has it. */
 let unstored = false;
 /** Why the file refused the text, in its words, until a save goes through: only this page has the last changes, and it says so over the document. */
@@ -206,11 +206,12 @@ async function flush(now = false): Promise<boolean> {
   clearTimeout(saveTimer);
   clearTimeout(retryTimer);
   saveTimer = retryTimer = undefined;
-  writes++;
+  const writing = write();
+  writes.add(writing);
   try {
-    return await write();
+    return await writing;
   } finally {
-    writes--;
+    writes.delete(writing);
   }
 }
 
@@ -346,7 +347,7 @@ onPageAway(flush, () => {
 });
 // Alto wants to restart the page: what is typed is saved first.
 alto.onRestart(async () => {
-  await flush();
+  await Promise.all([flush(), settled(Promise.allSettled(writes))]);
   return !unsent();
 });
 

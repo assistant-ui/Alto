@@ -14,6 +14,12 @@ export function onPageAway(save: () => void, leave = save, first = false): () =>
   };
 }
 
+/** How long an app waits for a save already on its way as Alto asks (alto.onRestart): a tab closing has a second for the whole answer. */
+const SETTLE_MS = 500;
+
+/** Waits until the save on its way is over, for SETTLE_MS at most. What is saved by then, the app knows. */
+export const settled = (saving: Promise<unknown> | undefined) => Promise.race([saving, new Promise((late) => setTimeout(late, SETTLE_MS))]);
+
 /** Coming back to the page (from another tab, or from Alto beside or over it): runs once when both events fire together. */
 export function onPageBack(back: () => void): () => void {
   let hidden = document.visibilityState !== "visible";

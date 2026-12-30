@@ -15,6 +15,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { alto } from "@alto-os/sdk";
 import { errorText } from "alto-ui/error-text";
+import { settled } from "alto-ui/on-page-away";
 import { isRetryable } from "alto-ui/retry";
 import type { SessionState, Utterance } from "../../shared/protocol";
 import { deviceKept, finished, type Heard, heardId, type Kept, loadHeard, NewerCopy, tx } from "./kept.ts";
@@ -32,8 +33,6 @@ const HEARD_MS = 30;
 const RETRY_MS = 2000;
 /** up to this; it never gives up while the page is open. */
 const MAX_RETRY_MS = 60_000;
-/** How long Alto waits for a save as its tab closes: it has a second for the whole answer (alto.onRestart). */
-const SETTLE_MS = 500;
 
 /** Why the last save didn't go through, and whether Riff tries it again on its own. */
 export type SaveError = { message: string; retrying: boolean };
@@ -196,14 +195,14 @@ export class Recording {
     saves.postMessage(this.id);
   }
 
-  /** Saves what isn't saved yet, after the save on its way, for Alto before the page goes. False: some of it still isn't, after SETTLE_MS at most. */
+  /** Saves what isn't saved yet, after the save on its way, for Alto before the page goes. False: some of it still isn't, after half a second at most. */
   async settled(): Promise<boolean> {
     const was = this.stale;
     const flush = async () => {
       await this.saving?.catch(() => {});
       if (this.saveTimer) await this.save();
     };
-    await Promise.race([flush(), new Promise((late) => setTimeout(late, SETTLE_MS))]);
+    await settled(flush());
     // A stale copy saves no more: the newer one takes its place, though not yet if this wait found it.
     return this.stale ? was : !this.saveTimer && !this.saving && !this.saveError;
   }

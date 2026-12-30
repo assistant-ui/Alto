@@ -1,4 +1,4 @@
-import { onPageAway } from "alto-ui/on-page-away";
+import { onPageAway, settled } from "alto-ui/on-page-away";
 import { AppName } from "alto-ui/app-name";
 import { Toasts } from "alto-ui/kit/toasts";
 import { useUnkeptNote } from "alto-ui/shared-kept";
@@ -86,6 +86,8 @@ function useAutosave(editor: Editor, storage: Storage, kept: Kept, onGone: () =>
     let saved = kept(editor.getState());
     /** What a write confirmed: the storage holds this, from this tab. */
     let confirmed = saved;
+    /** The last write, which settles after those before it. */
+    let writing: Promise<void> | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     /** Whether that save is for a change to the design, not only to where it is looked at. */
     let drawn = false;
@@ -106,7 +108,7 @@ function useAutosave(editor: Editor, storage: Storage, kept: Kept, onGone: () =>
       // Only the viewport moved: the document saved there (maybe another tab's, newer than this one) stays.
       const patch = !!storage.patch && changed.length === 1 && changed[0] === "viewport";
       const write = patch ? storage.patch!({ viewport: now.viewport }) : storage.save(json, leaving);
-      await write.then(
+      writing = write.then(
         () => {
           // Writes settle in the order they started; a patch confirms only the viewport.
           confirmed = patch ? { ...confirmed, viewport: now.viewport } : now;
@@ -124,6 +126,7 @@ function useAutosave(editor: Editor, storage: Storage, kept: Kept, onGone: () =>
           saved = confirmed;
         },
       );
+      await writing;
     };
     const unsubscribe = editor.subscribe(() => {
       const now = kept(editor.getState());
@@ -136,7 +139,7 @@ function useAutosave(editor: Editor, storage: Storage, kept: Kept, onGone: () =>
     });
     const offAway = onPageAway(() => void flush(), () => void flush(true));
     const offRestart = alto.onRestart(async () => {
-      await flush();
+      await Promise.all([flush(), settled(writing)]);
       return !sameKept(confirmed, kept(editor.getState())) ? false : typing() ? undefined : true;
     });
     return () => {
