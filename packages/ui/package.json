@@ -49,6 +49,7 @@
     "./error-text": "./src/text/error-text.ts",
     "./file-bar": "./src/files/file-bar.tsx",
     "./file-rules": "./src/files/file-rules.ts",
+    "./file-text": "./src/files/file-text.ts",
     "./files": "./src/files/files.ts",
     "./own-picture": "./src/markdown/own-picture.ts",
     "./places": "./src/storage/places.ts",

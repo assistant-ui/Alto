@@ -87,6 +87,7 @@ import { useAssistantLook } from "alto-ui/assistant-look";
 import { commitFirst, composing, shortcutKey } from "alto-ui/keys";
 import { copyText } from "alto-ui/clipboard";
 import { errorText } from "alto-ui/error-text";
+import { textOf } from "alto-ui/file-text";
 import { nameMatch } from "alto-ui/find";
 import { shownInside } from "alto-ui/here";
 import { Avatar, commenting, Confirm, Dialog, Fold, Icon, IconButton, Item, keep, keys, LikeButton, Line, Menu, Notice, Panel, Pop, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Sub, Switch, Tip, Toasts, useBack, useNarrow, Waiting, type AnyIcon, type Toast } from "alto-ui/kit";
@@ -1917,7 +1918,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   async function bring(picked: File | undefined) {
     if (!picked) return;
     if (picked.size > MAX.chars) return say("That file is too long for one page.");
-    const made = fromText(await picked.text());
+    const made = fromText(await textOf(picked));
     if (!made.length) return say("That file has no writing in it.");
     const anew = fresh.current || !blank || !canEdit;
     const headed = (anew || !state.title) && made[0]!.kind === "h1" && made.length > 1;

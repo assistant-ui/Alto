@@ -27,6 +27,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { errorText } from "alto-ui/error-text";
 import { FileBar } from "alto-ui/file-bar";
+import { textOf } from "alto-ui/file-text";
 import { useHere } from "alto-ui/here";
 import { commitFirst, composing, escapes, shortcutKey } from "alto-ui/keys";
 import { cx, Icon, IconButton, Item, Menu, Toasts, useNarrow, Waiting } from "alto-ui/kit";
@@ -752,7 +753,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     if (waits()) return setProblem("Your rows are still on their way to the file, so the CSV wasn't imported. Import it again in a moment.");
     if (!commit()) return;
     if (file.size > MAX_FILE_BYTES) return setProblem(`That file is ${(file.size / 1e6).toFixed(1)} MB; a sheet takes a CSV of up to ${MAX_FILE_BYTES / 1e6} MB.`);
-    const rows = parseRows(await file.text(), ",");
+    const rows = parseRows(await textOf(file), ",");
     const h = rows.length;
     const w = rows.reduce((max, row) => Math.max(max, row.length), 0);
     if (!h || !w) return setProblem("That file has no rows.");

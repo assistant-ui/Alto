@@ -2,6 +2,8 @@
 // cross-tab sync, import placement, and host/link lifecycle for Markdown.
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { copyText } from "alto-ui";
+import { errorText } from "alto-ui/error-text";
+import { textOf } from "alto-ui/file-text";
 import { heardWaiting, typedWaiting, type Waiting } from "alto-ui/lay";
 import { onPageAway, onSaveKey, settled } from "alto-ui/on-page-away";
 import { kept } from "alto-ui/rebase";
@@ -41,6 +43,8 @@ let unstored = false;
 let refusal = "";
 /** The last try failed for a while, and goes again by itself. */
 let retrying = false;
+/** Why the last file wasn't imported, until it is closed or another is. */
+let unread = "";
 /** False for a viewer of a file on a host (Page says, following role changes): the text is theirs to read only. */
 let writable = true;
 /** Looks again for what this device keeps for the file (Markdown). */
@@ -64,10 +68,10 @@ let composing = false;
 let composed: ReturnType<typeof setTimeout> | undefined;
 let behind: Waiting | undefined;
 /** What the page shows. A new object on every change, which redraws it. */
-let view = { text, editing, started, message, failed, box, worker: undefined as LiveWorker | undefined, linked: false, refusal, retrying };
+let view = { text, editing, started, message, failed, box, worker: undefined as LiveWorker | undefined, linked: false, refusal, retrying, unread };
 const redraws = new Set<() => void>();
 function redraw() {
-  view = { text, editing, started, message, failed, box, worker: host.worker, linked: !!linked.live, refusal, retrying };
+  view = { text, editing, started, message, failed, box, worker: host.worker, linked: !!linked.live, refusal, retrying, unread };
   for (const r of redraws) r();
 }
 
@@ -270,10 +274,19 @@ async function place(incoming: string) {
 const noNew = (e: unknown) =>
   say(e instanceof CloudError && e.code !== "no-shell" ? `No new document could be made. ${e.message}` : "Open Markdown from Alto to make new documents.", 4000);
 
+export const setUnread = (why: string) => ((unread = why), redraw());
+
 export async function importFile(file: File) {
   // What a document on a host holds (the backend's MAX_BYTES), so it fits there once it moves.
   if (file.size > 900 * 1024) return say("That file is over 900 KB.");
-  await place(await file.text());
+  let incoming: string;
+  try {
+    incoming = await textOf(file);
+  } catch (e) {
+    return setUnread(errorText(e));
+  }
+  setUnread("");
+  await place(incoming);
 }
 
 export async function newDocument() {

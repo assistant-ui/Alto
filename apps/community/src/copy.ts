@@ -1,5 +1,6 @@
 // The community as a file on the person's computer (backend/src/copy.ts): downloading its copy, and bringing one in.
 import type { LiveWorker } from "@alto-os/sdk";
+import { textOf } from "alto-ui/file-text";
 import { fileName } from "../shared/community";
 import { FORMAT, LISTS, PARTS_CHARS, type CopyPart } from "../shared/copy-format";
 import { saveBlob } from "./files";
@@ -18,9 +19,10 @@ const PART_CHARS = 200_000;
 /** Brings the copy in `file` into this new community: part by part, and the community takes them all at the end, or none. */
 export async function importCopy(send: Send, file: File): Promise<void> {
   if (file.size > PARTS_CHARS * 4) throw new Error("That file is too large to be a copy of a community.");
+  const text = await textOf(file);
   let copy: Record<string, unknown> | undefined;
   try {
-    copy = JSON.parse(await file.text()) as Record<string, unknown>;
+    copy = JSON.parse(text) as Record<string, unknown>;
   } catch {}
   if (copy?.format !== FORMAT) throw new Error("That file isn't a copy of a community. Pick one that Download a copy made.");
   if (copy.version !== 1) throw new Error("That copy was made by a newer Community. Update this one first.");

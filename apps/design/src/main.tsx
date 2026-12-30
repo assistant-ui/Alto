@@ -20,6 +20,7 @@ import type { Viewport } from "../../shared/viewport";
 import { download } from "./project";
 import { DesignAssistant } from "./assistant";
 import { FileBar } from "alto-ui/file-bar";
+import { textOf } from "alto-ui/file-text";
 import { elementOf } from "./canvas";
 import { snapshot } from "./capture";
 import { fontRules } from "../shared/output";
@@ -148,7 +149,7 @@ function File({ worker }: { worker: LiveWorker }) {
   });
   const importPages = (file: File) => run(async () => {
     if (file.size > 64000000) throw new Error("Choose a design file up to 64 MB.");
-    const data = JSON.parse(await file.text());
+    const data = JSON.parse(await textOf(file));
     const pages = data?.pages ?? [{ name: file.name.replace(/\.json$/i, ""), design: data }];
     if (!Array.isArray(pages) || !pages.length || pages.length + (state!.pages[0]!.slot || state!.pages.length > 1 ? state!.pages.length : 0) > 100) throw new Error("This file holds up to 100 pages.");
     const validated = pages.map(({ name, design }) => {

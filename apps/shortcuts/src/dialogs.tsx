@@ -1,4 +1,5 @@
 import { errorText as message } from "alto-ui/error-text";
+import { textOf } from "alto-ui/file-text";
 import { Confirm, Dialog, keys } from "alto-ui/kit";
 import { useRef, useState, type RefObject } from "react";
 import { change } from "../shared/edit";
@@ -67,7 +68,7 @@ export function ShortcutDialogs({
   async function importShortcut(file: File) {
     try {
       if (file.size > MAX_BYTES) throw new Error("Choose a shortcut under 100 KB.");
-      const [imported] = readShortcuts([JSON.parse(await file.text())]);
+      const [imported] = readShortcuts([JSON.parse(await textOf(file))]);
       await append({ ...imported!, id: crypto.randomUUID() });
     } catch (e) {
       report({ id: Date.now(), text: e instanceof SyntaxError ? "Choose a .shortcut.json file exported by Shortcuts." : message(e), problem: true });

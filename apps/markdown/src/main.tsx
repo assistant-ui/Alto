@@ -8,6 +8,7 @@
 import "./styles.css";
 import { cn, Button } from "alto-ui";
 import { shortcutKey } from "alto-ui/keys";
+import { Notice } from "alto-ui/kit/notice";
 import { useCanWrite } from "alto-ui/live";
 import { isQuick, tooMuch, unkerned } from "alto-ui/markdown-limits";
 import { withoutPictures } from "alto-ui/markdown-pictures";
@@ -29,6 +30,7 @@ import {
   setComposing,
   setEditing,
   setMoveAgain,
+  setUnread,
   setWritable,
   share,
   subscribe,
@@ -39,6 +41,7 @@ import { MOVE_WORDS } from "./host-doc";
 import { render } from "./render";
 
 let picker: HTMLInputElement | null = null;
+const closeUnread = () => setUnread("");
 // The same function every time, so React calls it only as the element comes and goes.
 const pickerRef = (el: HTMLInputElement | null) => void (picker = el);
 
@@ -110,6 +113,13 @@ function Markdown() {
       {v.refusal && (
         <div className="shrink-0 px-4 pt-3">
           <Unsaved why={v.refusal} text={getText} name={`${titleOf(getText()) ?? "Document"}.md`} next={canEdit && !v.retrying} />
+        </div>
+      )}
+      {v.unread && (
+        <div className="shrink-0 px-4 pt-3">
+          <Notice tone="problem" title="Nothing was imported" onClose={closeUnread}>
+            {v.unread}
+          </Notice>
         </div>
       )}
       <main className="flex min-h-0 flex-1 flex-col overflow-auto">

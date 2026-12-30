@@ -1705,14 +1705,17 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
   }, []);
 
   const add = async (list: Iterable<File>) => {
+    const refused: string[] = [];
     for (const file of list) {
       try {
         const one = await attach(file);
         change([...(attached.get(chat) ?? []), one]);
       } catch (e) {
-        onProblem(e);
+        refused.push(errorText(e));
       }
     }
+    // In one, as the next one said takes the place of the last.
+    if (refused.length) onProblem(new Error(refused.join(" ")));
   };
   // The "@" menu, over the box: what is picked is a tag in the words, and goes with the message while it is there.
   const form = useRef<HTMLFormElement>(null);

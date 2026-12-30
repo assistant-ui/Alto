@@ -1,5 +1,6 @@
 import { alto, type Linkable } from "@alto-os/sdk";
 import { errorText } from "alto-ui/error-text";
+import { textOf } from "alto-ui/file-text";
 import { ChoiceField, Dialog, Field, FileInput, Item, Menu, Notice, Segments, TextField } from "alto-ui/kit";
 import { useState } from "react";
 import { tokenValue, type Design, type Layer, type Op } from "../shared/model";
@@ -98,7 +99,7 @@ export function Library({ doc, node, edit, close, start }: {
         </div>
       </> : <>
         <p>Import values for text and labels. Everyone with this design can read the imported values. Import again to refresh matching fields.</p>
-        <FileInput label="JSON data" accept={[".json","application/json"]} maxSize={150000} value={[]} disabled={busy} onChange={([file]) => file && void load(async () => setPending(flatten(JSON.parse(await file.text()))))} />
+        <FileInput label="JSON data" accept={[".json","application/json"]} maxSize={150000} value={[]} disabled={busy} onChange={([file]) => file && void load(async () => setPending(flatten(JSON.parse(await textOf(file)))))} />
         {files ? <Menu label="Alto files" trigger={<button className="outline-btn">Choose a file</button>}>
           {files.map((f) => <Item key={f.url} onSelect={() => setPending({ fileName: f.name, fileApp: f.app.name })}>{f.name}</Item>)}
         </Menu> : <button className="outline-btn" disabled={busy} onClick={() => void load(async () => {

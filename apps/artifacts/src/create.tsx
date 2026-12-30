@@ -1,5 +1,6 @@
 // Artifact kind metadata, local file conversion, and Create menu / dialog for Artifacts.
 import { Add01Icon, ChartHistogramIcon, DashboardSquare01Icon, File02Icon, GameController03Icon, Globe02Icon, Image01Icon, LayoutTable01Icon, Presentation01Icon, PuzzleIcon, Upload01Icon, Video01Icon } from "@hugeicons/core-free-icons";
+import { textOf } from "alto-ui/file-text";
 import { type AnyIcon, Dialog, Icon, Item, Line, Menu } from "alto-ui/kit";
 import { useRef, useState, type FormEvent } from "react";
 import type { Artifact } from "../backend/src/host";
@@ -53,10 +54,10 @@ export async function fromFile(file: File): Promise<Draft> {
   const title = [...cleanTitle(file.name.replace(/\.[^.]+$/, "") || file.name)].slice(0, MAX_TITLE).join("").trim();
   const type = file.type;
   let made: { kind: Kind; html: string };
-  if (type === "text/html" || /\.html?$/i.test(file.name)) made = { kind: "site", html: await file.text() };
+  if (type === "text/html" || /\.html?$/i.test(file.name)) made = { kind: "site", html: await textOf(file) };
   else if (type.startsWith("image/")) made = { kind: "image", html: around(title, `<img alt="${escaped(title)}" src="${await dataUrl(file)}">`, "img{max-width:100%;max-height:100%}") };
   else if (type.startsWith("video/")) made = { kind: "video", html: around(title, `<video controls src="${await dataUrl(file)}"></video>`, "body{background:#000}video{max-width:100%;max-height:100%}") };
-  else if (type.startsWith("text/") || type === "application/json" || /\.(md|txt|csv|json)$/i.test(file.name)) made = { kind: "doc", html: around(title, `<pre>${escaped(await file.text())}</pre>`, "body{display:block}pre{margin:0;padding:24px;font:13px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}") };
+  else if (type.startsWith("text/") || type === "application/json" || /\.(md|txt|csv|json)$/i.test(file.name)) made = { kind: "doc", html: around(title, `<pre>${escaped(await textOf(file))}</pre>`, "body{display:block}pre{margin:0;padding:24px;font:13px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}") };
   else throw new Error(`${file.name} isn't a page, a picture, a video or text. Those are what an artifact can be made from.`);
   if (made.html.length > MAX_CHARS) throw new Error(`${file.name} is too big for an artifact: a picture or a video fits up to about 370 KB, and a page or text up to 500 KB.`);
   return { title, ...made };
