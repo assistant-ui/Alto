@@ -17,7 +17,7 @@ function hash(text: string): number {
 /** A person's initials in a circle tinted by who they are. */
 export function Avatar({ name, email, size = 20 }: { name: string; email: string; size?: number }) {
   const words = name.trim().split(/\s+/).filter(Boolean);
-  const initials = (words.length > 1 ? words[0]![0]! + words[words.length - 1]![0]! : (words[0] ?? email ?? "?").slice(0, 2)).toUpperCase() || "?";
+  const initials = (words.length > 1 ? [...words[0]!][0]! + [...words[words.length - 1]!][0]! : [...(words[0] ?? email ?? "?")].slice(0, 2).join("")).toUpperCase() || "?";
   return (
     <span
       aria-hidden

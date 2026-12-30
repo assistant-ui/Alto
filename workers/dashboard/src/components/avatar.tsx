@@ -17,7 +17,7 @@ export function Avatar({ label, image, small = false, text }: { label: string; i
         // Google's avatars refuse requests that carry a referrer.
         <img src={src} alt="" draggable={false} referrerPolicy="no-referrer" onError={() => setFailed(src)} />
       ) : (
-        (text ?? (label.slice(0, 1) || "?")).toUpperCase()
+        (text ?? [...label.trim()][0] ?? "?").toUpperCase()
       )}
     </span>
   );

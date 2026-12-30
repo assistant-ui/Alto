@@ -54,7 +54,7 @@ export function AppIcon({ name, icon }: { name: string; icon?: string }) {
   if (icon) return <img className={cn(ICON, "rounded-md object-cover group-data-[layout=grid]/pane:rounded-surface")} src={icon} alt="" />;
   return (
     <span aria-hidden className={cn(ICON, "grid place-items-center rounded-md bg-muted-foreground text-11 text-background group-data-[layout=grid]/pane:rounded-surface group-data-[layout=grid]/pane:text-xl")}>
-      {name.slice(0, 1).toUpperCase()}
+      {[...name.trim()][0]?.toUpperCase() ?? "?"}
     </span>
   );
 }
