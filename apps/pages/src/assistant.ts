@@ -3,9 +3,10 @@
 // each change is drawn at once, marked as the assistant's until they accept it (flagged.tsx), and is theirs to undo.
 import type { LanguageModelTool, LiveWorkerProfile } from "@alto-os/sdk";
 import { Assistant, tagged, tooling, WHOLE, type Change, type Job, type May, type Part, type Turn } from "alto-ui/assistant";
+import { strayField } from "alto-ui/agent-blocks";
 import { notDone } from "alto-ui/as-seen";
 import { apply, fileRevs, metadataOf, readEdit, revOf, revsOf, same, SOLIDS, unreadIn, type Block, type Comment, type Edit, type Page, type PageLook } from "../shared/doc";
-import { EDIT, GUIDE, READ } from "../shared/tools";
+import { BLOCK, EDIT, GUIDE, READ } from "../shared/tools";
 import { wordList } from "./words";
 import type { Editor } from "./editor";
 
@@ -112,6 +113,8 @@ function saidOf(edit: Edit, before: Page, made = true): string {
 /** An edit it sent, over the page as it is now: it reads what is there first, so nothing of it is laid together with an older one. */
 function ownEdit(input: unknown, page: Page): Edit {
   const { from, filesFrom, ...sent } = (typeof input === "object" && input ? input : {}) as Record<string, unknown>;
+  const stray = strayField(sent, BLOCK.properties);
+  if (stray) throw new Error(stray);
   return readEdit(sent, page);
 }
 
