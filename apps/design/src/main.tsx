@@ -26,7 +26,7 @@ import { snapshot } from "./capture";
 import { fontRules } from "../shared/output";
 import { importPicture } from "./pictures";
 import { Editor } from "./editor";
-import { apply, checkSize, drawing, layers, readDesign, uid, type Design, type Op } from "../shared/model";
+import { apply, checkSize, drawing, layers, readDesign, shownText, uid, type Design, type Op } from "../shared/model";
 
 type Detail = { slot: number; doc: Design };
 
@@ -103,9 +103,10 @@ function File({ worker }: { worker: LiveWorker }) {
   const [unsaved, keep] = useState<{ text: string; why: string }>();
   const [sending] = useState(() => new Sending());
   useEffect(() => onRestart(() => sending.size || unsaved ? false : undefined, () => sending.settled()), [unsaved]);
+  const shown = selected && shownText(state.doc, selected);
   useEffect(() => {
-    alto.setSelection(selected ? { label: selected.name, text: selected.text } : null);
-  }, [active, selected?.name, selected?.text]);
+    alto.setSelection(selected ? { label: selected.name, text: shown } : null);
+  }, [active, selected?.name, shown]);
   const fonts = useMemo(() => state ? fontRules(state.doc) : "", [state?.doc]);
   const shot = state?.shot;
   useEffect(() => {
