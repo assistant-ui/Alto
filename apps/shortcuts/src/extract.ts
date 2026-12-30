@@ -18,11 +18,12 @@ function cleanLink(link: string) {
 
 /**
  * Only ASCII brackets can pair up inside a link. Unicode counts ＜ and ＞ as math symbols.
- * ASCII commas and semicolons, em and en dashes and ellipses can occur in paths. Split only before an HTTP(S) scheme.
+ * ASCII commas and semicolons, bullets, middle dots, em and en dashes and ellipses can occur in paths.
+ * Split at these marks only before an HTTP(S) scheme.
  * With /iu, even httpſ:// would match.
  */
 const linkEnd =
-  /[\s\u200b\u2060\p{Bidi_Control}<>"“”«»‹›`|\\＜＞]|(?!\p{ASCII})[\p{Ps}\p{Pe}\p{Terminal_Punctuation}]|['’](?![\p{L}\p{N}])|(?:[,;]|([—–…])\1?)(?=[Hh][Tt][Tt][Pp][Ss]?:\/\/)/u;
+  /[\s\u200b\u2060\p{Bidi_Control}<>"“”«»‹›`|\\＜＞]|(?!\p{ASCII})[\p{Ps}\p{Pe}\p{Terminal_Punctuation}]|['’](?![\p{L}\p{N}])|(?:[,;•‣◦▪●·]|([—–…])\1?)(?=[Hh][Tt][Tt][Pp][Ss]?:\/\/)/u;
 const quoteBeforeProse = /’(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])/u;
 
 export function links(text: string): string[] {
