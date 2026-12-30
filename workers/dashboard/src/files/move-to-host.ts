@@ -42,7 +42,7 @@ export async function makeBegun(app: InstalledApp, id: string): Promise<string> 
     const once = g.once ?? own;
     // In the folder picked for it, as New makes it there: not a draft then.
     const draft = !g.folder && startsAsDraft(app);
-    const create = (under?: string) => newLiveWorker(backendApp(app), cls, { ...(g.title ? { title: g.title } : {}), ...(app.home ? { home: "if-free" as const } : { draft }), ...(g.folder ? { folder: g.folder } : {}), ...(under && { once: under }) });
+    const create = (under?: string) => newLiveWorker(backendApp(app), cls, { ...(g.title ? { title: g.title, named: g.named } : {}), ...(app.home ? { home: "if-free" as const } : { draft }), ...(g.folder ? { folder: g.folder } : {}), ...(under && { once: under }) });
     // The blank file New's create left may be in Trash since: then under the record's own id (madeUnder).
     const actor = guest
       ? await guestDraftOf(app.bundleId, cls, await buildOf(backendApp(app)), once)
@@ -108,7 +108,7 @@ export async function moveToHost(app: InstalledApp, id: string): Promise<string 
     if (g.actor) return g.actor;
     // A file shared by link (alto.shareFile) and a workspace are already where they belong.
     if (g.kind !== "local" || g.live || g.actors) return undefined;
-    const make = (once?: string) => newLiveWorker(backendApp(app), cls, { ...(g.title ? { title: g.title } : {}), once });
+    const make = (once?: string) => newLiveWorker(backendApp(app), cls, { ...(g.title ? { title: g.title, named: g.named } : {}), once });
     let actor: string;
     try {
       actor = (await madeUnder(make, await onceFor(g))).id;

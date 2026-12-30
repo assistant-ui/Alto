@@ -12,6 +12,8 @@ type NewLiveFile = {
   live?: { id: string; key: string };
   from: LiveFile["from"];
   title?: string;
+  /** A person gave it that title (LiveFile.named). */
+  named?: boolean;
   /** It begins in its page (LiveFile.unmade); `once` and `folder` as there. */
   unmade?: true;
   once?: string;
@@ -64,6 +66,7 @@ export async function findOrCreateLiveFile(
     ...(kind === "local" && opts.live ? { live: { id: opts.live.id, key: opts.live.key } } : {}),
     ...(kind === "local" && opts.unmade ? { unmade: true as const, ...(person && { of: person }), ...(opts.once && { once: opts.once }), ...(opts.folder && { folder: opts.folder }) } : {}),
     ...(opts.title ? { title: opts.title } : !first && opts.from === "new" ? { title: nextName(app.name, existing) } : {}),
+    ...(opts.title && opts.named ? { named: true as const } : {}),
     from: opts.from,
     ...(first ? { primary: true } : {}),
     createdAt: Date.now(),

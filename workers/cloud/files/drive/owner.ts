@@ -100,7 +100,7 @@ export class Drive extends DurableObject<Env> {
       const t = this.#tree;
       switch (op.op) {
         case "new":
-          return { file: t.add(op.app, op.id, op.name, Date.now(), op.folder, { exact: true }) };
+          return { file: t.add(op.app, op.id, op.name, Date.now(), op.folder, { exact: true, named: true }) };
         case "rename":
           return { file: t.rename(op.app, op.id, op.name, { auto: op.auto === true, from: op.from, soon: (left) => this.ctx.waitUntil(this.#leftSoon(left)) }) };
         case "move":
@@ -123,7 +123,7 @@ export class Drive extends DurableObject<Env> {
 }
 
 export type DriveOp =
-  /** A new file under the name a person typed: refused when it is taken there. */
+  /** A new file under the name a person typed, which is theirs as a rename's is: refused when it is taken there. */
   | { op: "new"; app: string; id: string; name: string; folder: string }
   | { op: "rename"; app: string; id: string; name: unknown; auto?: boolean; from?: string }
   | { op: "move"; app: string; id: string; folder: string; from?: string }

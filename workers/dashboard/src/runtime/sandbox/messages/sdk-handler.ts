@@ -432,6 +432,8 @@ export async function cloudRequest(
         // Its tab shows the name it has there: the one the person gave it, or this one. Unanswered, the one it had here.
         title = named?.file.name ?? (await getLiveFile(liveFile.id))?.title ?? title;
       }
+      // On this device, and on a host that keeps no names, the name a person gave it stands here (LiveFile.named).
+      else if ((await getLiveFile(liveFile.id))?.named) return {} satisfies Reply<"alto:set-title">;
       // Its owner's name may have come meanwhile.
       if (!(await getLiveFile(liveFile.id))?.theirs) await updateLiveFile(liveFile.id, { title });
       return {} satisfies Reply<"alto:set-title">;

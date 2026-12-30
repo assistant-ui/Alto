@@ -19,8 +19,14 @@ export async function draftsClaimed({ id: user, name, email }: { id: string; nam
   for (const g of theirs) files.put({ ...g, of: user, guest: undefined, drafted: true });
   await done(files.transaction);
   if (theirs.length) notifyLiveFilesChanged();
-  // The name it had here: the cloud knew it only as a draft.
-  await Promise.all(theirs.map((g) => g.title && driveChange({ op: "rename", auto: true, app: g.did, id: g.actor, name: g.title.replace(/[/\\]/g, "-") }).catch(() => {})));
+  // The name it had here: the cloud knew it only as a draft. One a person gave stays theirs; taken there, it is numbered as an app's is.
+  await Promise.all(
+    theirs.map((g) => {
+      if (!g.title) return;
+      const rename = (auto: boolean) => driveChange({ op: "rename", ...(auto && { auto }), app: g.did, id: g.actor, name: g.title!.replace(/[/\\]/g, "-") });
+      return (g.named ? rename(false).catch(() => rename(true)) : rename(true)).catch(() => {});
+    }),
+  );
   const whose = name || email;
   const account = whose ? `${whose}'s account` : "your account";
   if (moved.length) say(moved.length === 1 ? `Your draft is in ${account} now.` : `Your ${moved.length} drafts are in ${account} now.`);

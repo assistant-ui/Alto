@@ -35,11 +35,11 @@ const unasked = (e: unknown): boolean => e instanceof CloudError && ((e.code ===
  * The new file the cloud couldn't be asked for (`e`), for an app whose files begin in their page (beginsInPage): it
  * begins there, and is made at the first change to it once the cloud answers (move-to-host.ts makeBegun): for whoever was
  * signed in last, and them alone; where nobody was, for whoever is then. Its page says that it isn't saved yet. `title`: its
- * name, else New's for a file on this device; `once`: what the create went under; `folder`: the one picked for it. Throws `e` for anything else.
+ * name, else New's for a file on this device; `named`: a person typed it; `once`: what the create went under; `folder`: the one picked for it. Throws `e` for anything else.
  */
-async function begunInstead(app: InstalledApp, e: unknown, { title, once, folder }: { title?: string; once?: string; folder?: string } = {}): Promise<string> {
+async function begunInstead(app: InstalledApp, e: unknown, { title, named, once, folder }: { title?: string; named?: boolean; once?: string; folder?: string } = {}): Promise<string> {
   if (!unasked(e) || !beginsInPage(app)) throw e;
-  return (await createLiveFile(app, { from: "new", unmade: true, ...(title && { title }), ...(once && { once }), ...(folder && { folder }) })).id;
+  return (await createLiveFile(app, { from: "new", unmade: true, ...(title && { title, named }), ...(once && { once }), ...(folder && { folder }) })).id;
 }
 
 /**
@@ -115,7 +115,7 @@ export async function makeFile(app: InstalledApp, { host, folder, name }: NewFil
     const same = (g: LiveFile) => !g.actor && !g.actors && nameKey(liveFileTitle(g, app)) === nameKey(name);
     if (exact && name && (await liveFilesOf(app.id)).some(same)) throw new CloudError("name-taken", `There's already "${name}" here.`);
     const id = await newFile(app);
-    if (name && id !== startId(app.id)) await updateLiveFile(id, { title: name });
+    if (name && id !== startId(app.id)) await updateLiveFile(id, { title: name, ...(exact && { named: true }) });
     return found(id);
   }
   rememberPlace(app.bundleId, { host, folder });
@@ -128,7 +128,7 @@ export async function makeFile(app: InstalledApp, { host, folder, name }: NewFil
   } catch (e) {
     if (host !== CLOUD) throw e;
     // It keeps its name and the folder picked for it (makeBegun).
-    return found(await begunInstead(app, e, { title: name, once, folder }));
+    return found(await begunInstead(app, e, { title: name, named: exact, once, folder }));
   }
   dropCloudTreeCache();
   return found(await liveFileForLiveWorker(app, id, "new", host === CLOUD && named !== app.name ? named : undefined));

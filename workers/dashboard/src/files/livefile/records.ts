@@ -58,6 +58,8 @@ export interface LiveFile {
   folder?: string;
   /** Shown in Files and in the tab; the app's name when missing. */
   title?: string;
+  /** Of a file on this device: a person gave it its title (in New, or a rename), so its app doesn't change it (alto.setTitle). The cloud keeps the same of its files itself. */
+  named?: true;
   /** Its title is its owner's name for it, someone else's: only the cloud's listing changes it (AppPane). */
   theirs?: boolean;
   /** Someone else's (`theirs`) that the cloud no longer lists to the person: its owner put it in Trash, or they are off it. In no list of files until it is listed again (noteListed). */
@@ -275,7 +277,7 @@ export async function findLiveWorkerLiveFile(appId: string, liveWorker: string):
   return (await listLiveFiles()).find((g) => g.app === appId && g.kind === "cloud" && g.actor === liveWorker);
 }
 
-export async function updateLiveFile(id: string, patch: Partial<Pick<LiveFile, "title" | "theirs" | "openedAt" | "hash" | "live" | "spare" | "without">>) {
+export async function updateLiveFile(id: string, patch: Partial<Pick<LiveFile, "title" | "named" | "theirs" | "openedAt" | "hash" | "live" | "spare" | "without">>) {
   // One transaction: a change made between a read and a write of its own (takeSpare) would be undone.
   const files = await store("readwrite", LIVE_FILES);
   const g = (await req(files.get(id))) as LiveFile | undefined;

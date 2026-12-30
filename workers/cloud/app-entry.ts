@@ -271,10 +271,11 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       try {
         const drive = this.ctx.exports.Drive.getByName(claims.sub);
         // ?exact: the name as a person typed it in New, which is refused when it is taken. Without it the next free one is made: "Plan (2)".
+        // ?named: a person typed it too, but earlier, so nobody is there to be refused (move-to-host.ts makeBegun). Either way it is theirs: no app changes it.
         if (url.searchParams.has("exact") && !draft) {
           const { error } = await drive.change({ op: "new", app, id, name: title, folder });
           if (error) return fail(error.code, error.message, error.status);
-        } else await drive.add(app, id, title, folder, draft ? { draft: true } : undefined);
+        } else await drive.add(app, id, title, folder, { draft, named: url.searchParams.has("named") });
       } catch {
         log("drive-add-failed", { app: claims.aud });
         return fail("drive-unavailable", "Couldn't make the file. Try again.", 503);

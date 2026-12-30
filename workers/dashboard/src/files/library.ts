@@ -911,7 +911,7 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
         const shown = fileName(name) ?? name;
         const taken = all.some((x) => x.host === DEVICE && x.key !== f.key && nameKey(x.title) === nameKey(shown));
         if (taken) throw new CloudError("name-taken", `There's already "${shown}" on this device.`);
-        await updateLiveFile(f.liveFile.id, { title: name });
+        await updateLiveFile(f.liveFile.id, { title: name, named: true });
         return { title: name } satisfies Did<"rename">;
       }
       const id = owned(f, "renamed");
