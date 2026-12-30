@@ -74,6 +74,10 @@ export type GithubPermission = "admin" | "maintain" | "write" | "triage" | "read
 export async function githubPermission(owner: string, repo: string): Promise<GithubPermission | null> {
   const res = await githubFetch(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`);
   if (res.status !== 200) {
+    // A rate limit is a 403 too, and says nothing of the person's access.
+    if (res.status === 429 || (res.status === 403 && (res.headers.get("x-ratelimit-remaining") === "0" || /rate limit/i.test(await res.text())))) {
+      throw new CloudError("github", "GitHub's rate limit was reached. Try again in a few minutes.", res.status);
+    }
     if ([301, 302, 307, 403, 404].includes(res.status)) return null;
     throw new CloudError("github", `GitHub answered ${res.status} for ${owner}/${repo}.`, res.status);
   }

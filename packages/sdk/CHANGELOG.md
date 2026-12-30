@@ -12,6 +12,8 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   many SQLite statements. A file now keeps up to about 1,100 of each event instead of 1,000.
 - `statewireFile` leaves it to Statewire to let a page go that is far behind: update `statewire` to 0.38.8 together with
   the SDK. Such a page now hears what became of up to 4,096 changes it made meanwhile, not only of the newest 256.
+- `alto.github.permission` and `env.alto.github.permission` throw when GitHub's rate limit was reached. Before, a limit
+  that GitHub answered with a 403 came back as `null`, as if the person had no access to the repository.
 
 ## 0.0.17
 
