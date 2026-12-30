@@ -52,6 +52,8 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 - They say what they left out: by name what a name or a file's own text left out, by number what git ignores.
   The pack fails when a page's script or stylesheet tag loads a file that was left out, since that page would
   break; for a picture or any other file a tag loads it says so and packs.
+- Closing a tab: an app that is still saving after about a second counts as "not now", so the person is asked. Before,
+  the tab closed. This holds for every app, whatever version it is built with.
 
 ## 0.0.13
 
