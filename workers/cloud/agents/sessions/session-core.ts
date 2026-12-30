@@ -264,10 +264,10 @@ const channelOf = (m: Meta | undefined): string[] | undefined => (m?.channel ===
 /** A channel as it is kept: one alias as a string, which a build from before lists reads too (a revert), else the list. */
 const keptChannel = (aliases: string[]): string[] | string => (aliases.length === 1 ? aliases[0]! : aliases);
 
+/** A tool as its server sent it: beyond the name, any of it may be something else than said here (readableTool). */
 interface UpTool {
   name: string;
-  /** As its server sent them, which may be anything (readableTool). */
-  title?: unknown;
+  title?: string;
   description?: string;
   inputSchema?: unknown;
   outputSchema?: unknown;
