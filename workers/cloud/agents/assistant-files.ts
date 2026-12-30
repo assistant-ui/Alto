@@ -46,8 +46,8 @@ export interface AssistantGrants {
 export interface Chat {
   reads: Record<string, { name: string; alone: boolean }>;
   went: Record<string, string[]>;
-  /** Of those in `went`, the ones the person's yes said nothing of code for, as a way back (`both`) or an answer in an app without any: they don't count for a call that writes code. */
-  plain?: Record<string, string[]>;
+  /** Of those in `went`, the ones whose question said that what is written there can be code: only these count for a call that writes some. A yes that isn't here, as one from before this was kept or a way back (`both`), doesn't. */
+  coded?: Record<string, string[]>;
   /** How often files it can't name any more were added to what it read: each time is news to whoever was allowed to go on before. */
   unnamed?: number;
   /**
@@ -225,7 +225,7 @@ export function decide(kept: Pick<AssistantFiles, "grants" | "put" | "talk" | "p
   /** What the person is asked as things stand: `news`, the files read that weren't allowed to go on here yet. `both`: the way back to them can be allowed in the same press, where this is the file others can open: the question then says what that means. */
   const asking = () => {
     const yes = !covered();
-    const news = before.filter(([id]) => !talk.went[file]?.includes(id) || (code && talk.plain?.[file]?.includes(id)));
+    const news = before.filter(([id]) => !talk.went[file]?.includes(id) || (code && !talk.coded?.[file]?.includes(id)));
     return { yes, news, always: yes && mayAlways, both: now.shared && !(yes && mayAlways) && news.length > 0 && news.every(([id]) => id !== MORE) };
   };
   // As it was asked, before this answer is kept.
@@ -239,15 +239,10 @@ export function decide(kept: Pick<AssistantFiles, "grants" | "put" | "talk" | "p
     // The answer is for the files its question named: one read since is asked about, in both directions.
     const named = asked.news.filter(([id]) => answered(talk, id, said.named)).map(([id]) => id);
     talk.went[file] = [...new Set([...(talk.went[file] ?? []).filter((id) => before.some(([b]) => b === id)), ...named])];
-    const plain = (talk.plain ??= {});
-    plain[file] = [...(plain[file] ?? []).filter((id) => !named.includes(id)), ...(said.coded ? [] : named)];
+    const coded = (talk.coded?.[file] ?? []).filter((id) => !named.includes(id));
+    talk.coded = { ...talk.coded, [file]: said.coded ? [...coded, ...named] : coded };
     // The way back too, said in the same press: only where the question offered it, and it named no code there.
-    if (said.both && asked.both)
-      for (const id of named)
-        if (!talk.went[id]?.includes(file)) {
-          talk.went[id] = [...(talk.went[id] ?? []), file];
-          plain[id] = [...(plain[id] ?? []), file];
-        }
+    if (said.both && asked.both) for (const id of named) if (!talk.went[id]?.includes(file)) talk.went[id] = [...(talk.went[id] ?? []), file];
   }
   const { yes, news, always, both: offered } = asking();
   const from = news.map(([, r]) => r.name);
