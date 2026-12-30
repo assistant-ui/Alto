@@ -136,17 +136,17 @@ export function alto({ out, manifest: writeManifest = true, server }: AltoPlugin
     transformIndexHtml: {
       // "pre" runs as the build reads the page, before generateBundle; later orders run in Vite's own generateBundle.
       order: "pre",
-      handler(html, ctx) {
+      handler(source, ctx) {
+        // Without <html> or <head>, Vite inserts its tags before the doctype unless it reads "<!doctype html>".
+        const html = source.replace(/^(\s*<!doctype)(html>)/i, "$1 $2");
         // Alto reads the app's manifest from index.html alone.
-        if (ctx.path !== "/index.html") return;
+        if (ctx.path !== "/index.html") return html;
         const missing = manifestFor(html);
         generated = missing?.source;
-        // Without <html> or <head>, Vite inserts its tags before the doctype unless it reads "<!doctype html>".
+        if (!missing) return html;
         return {
-          html: html.replace(/^(\s*<!doctype)(html>)/i, "$1 $2"),
-          tags: missing
-            ? [{ tag: "link", attrs: { rel: "manifest", href: missing.href }, injectTo: "head" }]
-            : [],
+          html,
+          tags: [{ tag: "link", attrs: { rel: "manifest", href: missing.href }, injectTo: "head" }],
         };
       },
     },

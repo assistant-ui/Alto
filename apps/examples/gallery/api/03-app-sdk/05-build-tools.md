@@ -65,7 +65,9 @@ export default defineConfig({
 
 With `server`, the plugin adds a script to each HTML page before packing. For example, `public/help/index.html` can call the same routes as `index.html` as soon as it loads. The source files stay unchanged. Rebuild with an SDK newer than 0.0.15 to include pages copied from `public/`.
 
-The Vite plugin and the Next.js adapter always treat the build’s root `index.html` as a page, even if it starts with `<link>` or `<title>`. Start other pages with `<!doctype html>`, `<html>` or `<head>`. Both tools recognize the compact `<!doctypehtml>` too. At the start of `index.html`, the Vite plugin adds the space so Vite keeps the doctype ahead of its tags.
+The Vite plugin and the Next.js adapter always treat the build’s root `index.html` as a page, even if it starts with `<link>` or `<title>`. Start other pages with `<!doctype html>`, `<html>` or `<head>`. Both tools recognize the compact `<!doctypehtml>` too.
+
+The Vite plugin adds the missing space in `<!doctypehtml>` at the start of any HTML entry, including `about.html` and `help/index.html`. This keeps the doctype ahead of Vite’s scripts and stylesheets. Only the root `index.html` gets an automatic manifest link.
 
 HTML fragments stay unchanged. For example, a `public/part/row.html` containing `<li>partial</li>` goes into the bundle without a page script or manifest link.
 
