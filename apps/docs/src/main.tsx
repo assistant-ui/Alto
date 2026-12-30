@@ -83,7 +83,8 @@ function Doc({ worker }: { worker: LiveWorker }) {
   const caret = state && caretNow();
   useLayoutEffect(() => {
     const to = caret && carryCaret(caret, { id: caret.id, type: "paragraph", text: caret.words }, blocks, BLOCKS);
-    if (to && to.id !== caret.id) putCaret(to);
+    // Not where an edit made here in the same draw has already put it in another block.
+    if (to && to.id !== caret.id && (caretNow() ?? caret).id === caret.id) putCaret(to);
   });
   if (!state) return null;
 

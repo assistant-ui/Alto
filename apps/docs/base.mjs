@@ -30,6 +30,15 @@ const ALTO = {
     ["if (event.key === 'Escape') {", "if (escapes(event)) {"],
     ["block.type !== 'code') {\n", "block.type !== 'code') {\n      if (commitFirst(event)) return;\n"],
     ["if (event.key !== 'Enter') return;", "if (event.key !== 'Enter' || composing(event) || commitFirst(event)) return;"],
+    // Enter, then a key at once: the caret is in the new line by then.
+    ["import { useEffect, useRef,", "import { useEffect, useLayoutEffect, useRef,"],
+    [
+`  /* After a block is added, removed or retyped, the caret goes where the edit left it. */
+  useEffect(`,
+`  /* After a block is added, removed or retyped, the caret goes where the edit left it: in the same draw, as an effect still
+     waiting from the draw before would look for it too early. */
+  useLayoutEffect(`,
+    ],
     // Enter replaces a selection inside one block. Keep Base's single cut when the selection extends outside it.
     ["import { DocEditable, placeCaret }", "import { caretIn, DocEditable, placeCaret }"],
     [
