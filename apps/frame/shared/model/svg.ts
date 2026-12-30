@@ -1,10 +1,11 @@
+import { xmlText } from "alto-ui/xml-text";
 import { boundsOfPoints, boxCorners, miterTips, parentMatrix, pathData, round, transformPoint, unionRects, worldMatrix, type Matrix } from "./geometry";
 import { estimateTextWidth, FONT_STACKS, textBaseline, textHeight, textLines } from "./text";
 import { childrenOf, subtree, topLevelIds } from "./tree";
 import type { Doc, Fill, Rect, SceneNode, Stroke, TextNode } from "./types";
 
 function escapeXml(text: string): string {
-  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  return xmlText(text).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
 function attrs(values: Record<string, string | number | undefined>): string {
