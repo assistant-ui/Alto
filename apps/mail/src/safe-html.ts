@@ -37,14 +37,48 @@ function quiet(value: string): boolean {
   return !rest.includes("\\") && [...rest.matchAll(/([^\s(),;:'"/*+]*)\(/g)].every(([, name]) => !name || FUNCTIONS.has(name.toLowerCase()));
 }
 
-/** Takes out of `style` what isn't quiet; answers how much. A shorthand with a var() in it says nothing of what it is, so it goes too. */
+/** Whether what is taken out could have fetched, and so counts as not loaded. */
+const fetches = (css: string) => /(?:url|image|image-set|src|cross-fade)\(|\\/i.test(css);
+
+/** The shorthands. One with a var() in it is one text, which its longhands don't tell. */
+const SHORTHANDS =
+  ("animation background background-position border border-block border-block-color border-block-end border-block-start border-block-style border-block-width " +
+    "border-bottom border-color border-image border-inline border-inline-color border-inline-end border-inline-start border-inline-style border-inline-width " +
+    "border-left border-radius border-right border-style border-top border-width column-rule columns container flex flex-flow font font-synthesis font-variant " +
+    "gap grid grid-area grid-column grid-row grid-template inset inset-block inset-inline list-style margin margin-block margin-inline mask offset outline " +
+    "overflow overscroll-behavior padding padding-block padding-inline place-content place-items place-self scroll-margin scroll-padding " +
+    "text-decoration text-emphasis transition -webkit-mask -webkit-text-stroke").split(" ");
+
+/** Takes out of `style` what isn't quiet; answers how much of it could have fetched. A custom property is judged here, where it is set, so a var() brings nothing else in. */
 function quietStyle(style: CSSStyleDeclaration): number {
   let removed = 0;
+  let unsaid = false;
   for (const name of [...style]) {
     const value = style.getPropertyValue(name);
-    if (value.trim() && quiet(value)) continue;
-    style.removeProperty(name);
-    removed++;
+    if (!value.trim() && !name.startsWith("--")) unsaid = true;
+    else if (!quiet(value)) {
+      style.removeProperty(name);
+      if (fetches(value)) removed++;
+    }
+  }
+  if (unsaid) removed += quietShorthands(style);
+  // What is left is looked at once more: Chromium takes no custom property out beside an `all`.
+  if (!quiet(style.cssText)) {
+    if (fetches(style.cssText)) removed++;
+    style.cssText = "";
+  }
+  return removed;
+}
+
+/** The same for the shorthands with a var() in them, whose longhands say nothing. */
+function quietShorthands(style: CSSStyleDeclaration): number {
+  let removed = 0;
+  const texts = SHORTHANDS.map((name) => ({ name, value: style.getPropertyValue(name), priority: style.getPropertyPriority(name) })).filter(({ value }) => /(?:var|env)\(/i.test(value));
+  // One that a later longhand changed in part has no text any more, and goes.
+  for (const name of [...style]) if (!name.startsWith("--") && !style.getPropertyValue(name).trim()) style.removeProperty(name);
+  for (const { name, value, priority } of texts) {
+    if (quiet(value)) style.setProperty(name, value, priority);
+    else if (fetches(value)) removed++;
   }
   return removed;
 }
@@ -62,8 +96,8 @@ function quietRules(rules: Rules): number {
     const styled = STYLED.includes(kind);
     if (styled) removed += quietStyle((rule as CSSStyleRule).style);
     if (!styled && !HOLDERS.includes(kind)) {
+      if (fetches(rule.cssText)) removed++;
       rules.deleteRule!(i);
-      removed++;
     } else if ("cssRules" in rule) removed += quietRules(rule as unknown as Rules);
   }
   return removed;
