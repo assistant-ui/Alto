@@ -5,7 +5,7 @@ import { Confirm, Dialog, Item, Menu, Icon, IconButton, Panel, Segments, TextFie
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Sheet, PageEdit } from "../backend/src/store";
 import { VectorPreview } from "./render";
-import { container, layers, make, moveTo, type Design, type Layer, type Op } from "../shared/model";
+import { container, layers, make, moveTo, shownText, type Design, type Layer, type Op } from "../shared/model";
 
 export type LibrarySection = "Tokens" | "Data" | "Fonts";
 type PagesProps = {
@@ -105,7 +105,7 @@ export function LayerList({ doc, chosen, width, size, pick, close, edit, library
   const tree = useRef<HTMLUListElement>(null);
   const narrow = useNarrow();
   const needle = query.trim();
-  const matches = (n: Layer) => [n.name, n.kind, n.text, n.bind && doc.data[n.bind]].some((value) => value && nameMatch(value, needle) !== undefined);
+  const matches = (n: Layer) => [n.name, n.kind, shownText(doc, n)].some((value) => value && nameMatch(value, needle) !== undefined);
   const { all, parents, collapsed } = useMemo(() => {
     const all = layers(doc.boards);
     const parents = new Map<string, string>();
@@ -164,7 +164,7 @@ export function LayerList({ doc, chosen, width, size, pick, close, edit, library
       const children = !closed ? rows(n.children, depth + 1, locked || n.locked) : [];
       if (needle && !matches(n) && !children.length) return [];
       const icon = n.kind === "text" ? TextFontIcon : n.kind === "image" ? Image01Icon : n.frame ? ArtboardIcon : n.component || n.source ? Layers01Icon : SquareIcon;
-      const label = n.kind === "text" && n.name === "Text" ? n.text || n.name : n.name;
+      const label = n.kind === "text" && n.name === "Text" ? shownText(doc, n) || n.name : n.name;
       const set = (fields: { locked?: boolean; hidden?: boolean }) => void edit?.([{ type: "set", id: n.id, fields }]);
       return [<li key={n.id}>
         <div className="design-branch" data-drop={drop?.id === n.id ? drop.side : undefined}

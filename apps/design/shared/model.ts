@@ -129,6 +129,12 @@ export function locate(doc: Design, id: string) {
   return found;
 }
 
+/** The text a layer shows: the shared data it is bound to, or its own. An instance without either shows its component's. */
+export function shownText(doc: Design, n: Layer, source = n.source ? locate(doc, n.source).node : n) {
+  const bind = n.bind ?? source.bind;
+  return bind ? doc.data[bind]! : n.text || source.text;
+}
+
 export function moveTo(doc: Design, id: string, target: string, side: "before" | "after" | "inside"): Op | undefined {
   if (target === id) return;
   const from = locate(doc, id);

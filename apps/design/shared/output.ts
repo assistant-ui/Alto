@@ -1,5 +1,5 @@
 import { resolveShape, shapeJsx, type Shape } from "./vector";
-import { drawnValue, layers, roundedWidth, type Design, type Layer, type Op, type Style } from "./model";
+import { drawnValue, layers, roundedWidth, shownText, type Design, type Layer, type Op, type Style } from "./model";
 
 export type View = { instance?: boolean; vector?: Shape; id: string; kind: Exclude<Layer["kind"], "instance">; style: Style; text: string; fill?: string; src?: string; input?: string; to?: string; children: View[] };
 
@@ -90,10 +90,8 @@ export function resolve(doc: Design, root: Layer, preview?: Extract<Op, { type: 
     }
     if (layer.hidden || n.hidden) style.display = "none";
     if (n.to) style.cursor = "pointer";
-    const binding = layer.bind ?? n.bind;
-    const text = binding ? doc.data[binding]! : layer.text || n.text;
     const vector = n.vector && resolveShape(n.vector, "v" + root.id.replace(/\./g, "_") + "-" + vectorId++ + "-", (v) => String(drawnValue(doc.tokens, v) ?? "none"));
-    return { vector, instance: !!layer.source, id: layer.id, kind: n.kind, style, text, fill: fill && doc.assets[fill], src: n.src ? doc.assets[n.src] : undefined, input: n.input, to: n.to, children };
+    return { vector, instance: !!layer.source, id: layer.id, kind: n.kind, style, text: shownText(doc, layer, n), fill: fill && doc.assets[fill], src: n.src ? doc.assets[n.src] : undefined, input: n.input, to: n.to, children };
   }
   return visit(root);
 }
