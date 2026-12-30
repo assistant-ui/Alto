@@ -94,8 +94,17 @@ let socketEnded = () => {};
 // can dispatch a close event itself). The app can cancel that timer (clearTimeout takes any id), so the supervisor's wake
 // closes what is past its end too (__altoCloseExpired).
 const endsAt = construct(WM, []);
+/** The requests that ask for a WebSocket and aren't answered yet: as they are, the supervisor looks at the sockets open here. */
+const opening = construct(WM, []);
+/**
+ * Tells the supervisor of a socket accepted at any other time, which that look didn't see (platformLateSocket). Never a
+ * hibernatable one: the runtime takes none whose other side was answered with already.
+ */
+let lateSocket = () => {};
 onAccepted((ws, inAccept) => {
-  const until = own(inAccept(current), "until");
+  const store = inAccept(current);
+  if (!store || apply(WM_GET, opening, [store]) !== true) lateSocket();
+  const until = own(store, "until");
   if (!until) return;
   apply(WM_SET, endsAt, [ws, until]);
   const timer = apply(SET_TIMEOUT, globalThis, [() => expire(ws), until - DATE_NOW()]);
@@ -154,7 +163,7 @@ function wrap(Base, name) {
   reparent(Base);
   const Platform = class extends DurableObject {
     #ctx;
-    #state = { platform: null, info: null };
+    #state = { __proto__: null, platform: null, info: null };
     #app;
     constructor(ctx, env) {
       super(ctx, env);
@@ -165,6 +174,10 @@ function wrap(Base, name) {
       facetBefore = facetNow;
       facetNow = state;
       socketEnded = () => this.#tellOpen();
+      lateSocket = () => {
+        const p = state.platform;
+        if (p && typeof p.lateSocket === "function") p.lateSocket().catch(() => {});
+      };
       runs = () => this.#runs();
       draftFull = () => {
         if (state.may === undefined) return false;
@@ -316,9 +329,6 @@ function wrap(Base, name) {
         if (ask) this.#askAttach();
       });
     }
-    async #after(answer, go) {
-      return (await answer) === false ? undefined : go();
-    }
     /** The answer is read with the RPC's own then and handed on by plain calls: what an app does to promises changes nothing of it. */
     #askAttach() {
       const state = this.#state;
@@ -401,7 +411,8 @@ function wrap(Base, name) {
     }
     /**
      * Closes (4401) each WebSocket whose token has run out. Answers [when the next one's does, or null; when the next
-     * hibernatable one's does, Infinity when none of them has an end, 0 when none is open], for the supervisor to call
+     * hibernatable one's does, Infinity when none of them has an end, 0 when none is open, null when some of either kind
+     * are], for the supervisor to call
      * again then: a timer here would keep the file from hibernating, and the app can cancel those that the sockets it
      * accepted itself have (onAccepted).
      * look, past (epoch ms): while a socket of either kind stays open past the second, or has no end, the answer is no
@@ -432,7 +443,7 @@ function wrap(Base, name) {
       const accepted = acceptedSockets();
       for (let i = 0; i < accepted.length; i++) {
         const ws = own(accepted[i], 0);
-        if (apply(WS_STATE, ws, []) === 1) see(ws, apply(WM_GET, endsAt, [ws]));
+        if (apply(WS_STATE, ws, []) === 1 && see(ws, apply(WM_GET, endsAt, [ws])) && asleep) asleep = null;
       }
       if (stays && (next === null || next > look)) next = look;
       return [next, asleep];
@@ -692,12 +703,18 @@ function wrap(Base, name) {
       // No x-alto-user (the supervisor strips every x-alto-* a client sent): a request from the open web, to a file
       // its owner opened. Nobody the platform vouches for: the app checks it.
       const store = stamp ?? { user: undefined, roles: [], web: true };
-      const answer = run(store, () => apply(handler, app, [request]));
-      if (header(request, "upgrade") === null) return answer;
-      return this.#after(answer, () => {
+      const answer = () => run(store, () => apply(handler, app, [request]));
+      return header(request, "upgrade") === null ? answer() : this.#upgrade(store, answer);
+    }
+    async #upgrade(store, go) {
+      apply(WM_SET, opening, [store, true]);
+      try {
+        const answer = await go();
         this.#hear(store);
         return answer;
-      });
+      } finally {
+        apply(WM_SET, opening, [store, false]);
+      }
     }
     async __altoRpc(method, args, caller) {
       if (this.#unattached()) return UNATTACHED_ANSWER;

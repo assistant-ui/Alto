@@ -113,8 +113,10 @@ method("accept", function accept(...args) {
 const paired = new WeakSet();
 const SET_HAS = WeakSet.prototype.has;
 const SET_ADD = WeakSet.prototype.add;
-if (globalThis.WebSocketPair)
+if (globalThis.WebSocketPair) {
+  const { prototype } = globalThis.WebSocketPair;
   globalThis.WebSocketPair = new Proxy(globalThis.WebSocketPair, {
+    __proto__: null,
     construct(Pair, args) {
       const pair = construct(Pair, args);
       APPLY(SET_ADD, paired, [pair[0]]);
@@ -122,13 +124,19 @@ if (globalThis.WebSocketPair)
       return pair;
     },
   });
+  // A pair leads to this one too, not to the runtime's own.
+  DEFINE(prototype, "constructor", { __proto__: null, value: globalThis.WebSocketPair, writable: true, configurable: true });
+}
 let told;
-/** Calls fn with each socket of a WebSocketPair the app accepts from now on and the run of its accept's context, before any fn given earlier. */
+/** Calls fn with each socket of a WebSocketPair the app accepts from now on and the run of its accept's context, before any fn given earlier, which are called even if this one throws. */
 export function onAccepted(fn) {
   const before = told;
   told = (ws, run) => {
-    fn(ws, run);
-    before?.(ws, run);
+    try {
+      fn(ws, run);
+    } finally {
+      before?.(ws, run);
+    }
   };
 }
 const PROMISE_THEN = Promise.prototype.then;

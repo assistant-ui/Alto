@@ -61,6 +61,9 @@ export class InstanceApi extends WorkerEntrypoint<Env, { name: string }> {
   open(sockets: number, nth: number) {
     return this.#runner().platformGuestOpen(sockets, nth);
   }
+  lateSocket() {
+    return this.#runner().platformLateSocket();
+  }
   short(billed: number, nth?: number) {
     return this.#runner().platformGuestShort(billed, nth);
   }
