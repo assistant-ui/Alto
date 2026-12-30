@@ -236,7 +236,10 @@ const dated = (row: RegExpExecArray) =>
   /^\s*\d+\.\s+\d+\.(\s|$)/.test(row[0]) && (row[3]!.length === 4 || !FULL_DATE.test(row[5]!));
 const DIVIDER = /^\s*([-*_])(?:[ \t]*\1){2,}\s*$/;
 const HEAD = /^ {0,3}(#{1,6})[^\S\u2028\u2029]+/;
-const EQUATION = /^\s*\$\$(.+)\$\$\s*$/;
+/** One equation, whole on its line: "$$a$$ | $$b$$" is two, in words or in a table's row. An escaped dollar belongs to its math. */
+const EQUATION = /^\s*\$\$((?:\\.|\\(?=\$\$\s*$)|(?!\$\$)[^\\\r\n\u2028\u2029])+)\$\$\s*$/;
+/** What an export from before Dec 30, 2026 put a backslash before, taking it for one equation. */
+const EQUATIONS = /^\s*\$\$.+\$\$\s*$/;
 const MATH_FENCE = /^\s*\$\$\s*$/;
 
 /** A heading has one Markdown line. A break tag in code or a link's address is already literal. */
@@ -317,7 +320,7 @@ function mediaLine(line: string): string | undefined {
   return mediaIn(text) && text;
 }
 
-/** Whether a line starts a block of its own, so it is no paragraph and no row of the table above it. A date is none. */
+/** Whether a line looks like the start of a block, so a paragraph that begins with it needs a backslash. A date is none. */
 function startsBlock(line: string): boolean {
   const row = ROW.exec(line);
   if (row) return !dated(row);
@@ -328,7 +331,7 @@ function startsBlock(line: string): boolean {
 function paragraph(line: string, direction: "read" | "write"): string {
   const words = line.replace(/^(\s*\d*)\\(?=[.)#>+_!$|:-])/, "$1");
   if (direction === "read" && words === line) return line;
-  const marker = startsBlock(words) || ruled(words) || (words !== line && ROW.test(words));
+  const marker = startsBlock(words) || ruled(words) || (words !== line && (ROW.test(words) || EQUATIONS.test(words)));
   if (!marker) return line;
   return direction === "read" ? words : line.replace(/^(\s*\d*)/, "$1\\");
 }
@@ -356,6 +359,9 @@ export function fromText(text: string): Loose[] {
   };
   const lines = lineBreaks(withoutBom(text)).split("\n");
   const startsTable = (i: number) => lines[i]!.includes("|") && ruled(lines[i + 1] ?? "");
+  /** Whether a block starts at line `i`: a fence that never closes, or a picture that can't be read, is only words. */
+  const opens = (i: number) =>
+    FENCE.test(lines[i]!) ? !!fenceAt(lines, i) : MEDIA_LINE.test(lines[i]!) ? !!mediaLine(lines[i]!) : startsBlock(lines[i]!);
   let previous: { row: RegExpExecArray; end: number } | undefined;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
@@ -403,7 +409,7 @@ export function fromText(text: string): Loose[] {
     if (startsTable(i)) {
       const rows = [cellsOf(line)];
       let j = i + 2;
-      for (; j < lines.length && lines[j]!.includes("|") && !startsBlock(lines[j]!); j++) rows.push(cellsOf(lines[j]!));
+      for (; j < lines.length && lines[j]!.includes("|") && !opens(j); j++) rows.push(cellsOf(lines[j]!));
       if (rows.length > TABLE.rows || rows.some((row) => row.length > TABLE.columns)) {
         throw new Error(
           `Split the table starting on line ${i + 1}. Each table can have up to ${TABLE.rows} rows and ${TABLE.columns} columns.`,
