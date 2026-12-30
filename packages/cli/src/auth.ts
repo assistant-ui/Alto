@@ -337,26 +337,30 @@ export function signIns(): string[] {
 
 /** Renewals under way at once share this: the first takes the signals, the last gives them back. */
 let running = 0;
-let held: NodeJS.Signals[] = [];
 let caught: NodeJS.Signals | undefined;
-const hold = (signal: NodeJS.Signals) => void (caught ??= signal);
+/**
+ * A signal that comes while a renewal runs, one listener each. It runs before the command's own listeners, so it counts
+ * them as they are when the signal arrives: with none beside it the signal would have ended the process, and is kept for
+ * the renewal's end. A command's own listener may be gone by its second Ctrl-C (`process.once`), so this never goes by
+ * who listened when the renewal started.
+ */
+const HOLDS = (["SIGINT", "SIGTERM", "SIGHUP"] as const).map((signal) => ({ signal, hold: () => void (process.listenerCount(signal) === 1 && (caught ??= signal)) }));
 
 /**
  * Runs a renewal to the end even if the process is asked to stop meanwhile: a refresh token spent at accounts but not
- * yet saved here would come back later, after the grace, and end every login the person has with the host. The signal
- * is delivered once the new tokens are on disk.
+ * yet saved here would come back later, after the grace, and end every login the person has with the host. A signal
+ * nobody else took is delivered once the new tokens are on disk.
  */
 export async function unstoppable<T>(work: () => Promise<T>): Promise<T> {
   if (!running++) {
     caught = undefined;
-    held = (["SIGINT", "SIGTERM", "SIGHUP"] as const).filter((signal) => process.listenerCount(signal) === 0);
-    for (const signal of held) process.on(signal, hold);
+    for (const { signal, hold } of HOLDS) process.prependListener(signal, hold);
   }
   try {
     return await work();
   } finally {
     if (!--running) {
-      for (const signal of held) process.off(signal, hold);
+      for (const { signal, hold } of HOLDS) process.off(signal, hold);
       if (caught) process.kill(process.pid, caught);
     }
   }
