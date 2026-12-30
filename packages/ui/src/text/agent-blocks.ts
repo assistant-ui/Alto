@@ -33,10 +33,10 @@ export function unreadBlocks<B extends { id: string }>(
   });
 }
 
-const says = (value: unknown): boolean => (typeof value === "string" || Array.isArray(value)) && value.length > 0;
+const says = (value: unknown): boolean => (typeof value === "string" || Array.isArray(value) ? value.length > 0 : value === true || (typeof value === "number" && value > 0));
 /**
  * What of an edit an agent `sent` would be left out though it says something, in words for it: a name that an edit or a
- * block doesn't have, or a block's text or rows where its kind has none. `edit` is what was made of it, and `fields` are
+ * block doesn't have, or a value of one that its kind doesn't take. `edit` is what was made of it, and `fields` are
  * those the tool takes.
  */
 export function strayField(sent: Sent, edit: { put?: readonly object[] }, fields: { put: { items: { properties: object } } }): string | undefined {
@@ -49,8 +49,8 @@ export function strayField(sent: Sent, edit: { put?: readonly object[] }, fields
     if (stray !== undefined) return `Block ${b.id} was sent with ${JSON.stringify(stray)}, which no block has. Nothing of the edit was done. A block's fields are ${blocks.join(", ")}.`;
     // None where the app left the block out on purpose, and more where its id was sent twice.
     const its = made.filter((m) => m.id === b.id && m.kind === b.kind && m.type === b.type);
-    const lost = its.length ? ["text", "rows"].find((key) => says(b[key]) && !its.some((m) => says(m[key]))) : undefined;
-    if (lost) return `Block ${b.id} was sent as a ${b.kind ?? b.type}, which has no ${lost}. Nothing of the edit was done. Leave the ${lost} out, or send another ${b.kind ? "kind" : "type"} of block.`;
+    const lost = its.length ? Object.keys(b).find((key) => key !== "rev" && says(b[key]) && !its.some((m) => says(m[key]))) : undefined;
+    if (lost) return `Block ${b.id} was sent as a ${b.kind ?? b.type}, which doesn't take that ${lost}. Nothing of the edit was done. Leave the ${lost} out, or send another ${b.kind ? "kind" : "type"} of block.`;
   }
   return undefined;
 }

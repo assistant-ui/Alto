@@ -126,10 +126,10 @@ const DocsHost = resource((file: DocsFile) => {
     } catch {
       return undefined;
     }
-    const stray = strayField(sent as Edit, edit, FIELDS);
-    if (stray) throw new StatewireReject(stray, { code: "invalid" });
     const mark = (sent as Edit).put?.flatMap((b) => b.marks ?? []).find((m) => !MARKS.includes(m));
     if (mark !== undefined) throw new StatewireReject(`There is no mark ${JSON.stringify(mark)}. Nothing of the edit was done. The marks are ${MARKS.join(", ")}.`, { code: "invalid" });
+    const stray = strayField(sent as Edit, edit, FIELDS);
+    if (stray) throw new StatewireReject(stray, { code: "invalid" });
     const unread = unreadBlocks(state.blocks, edit, sent as Edit, { revOf, says: BLOCKS.says });
     if (unread.length) throw new StatewireReject(notDone(...unread), { code: "stale" });
     return edit;
