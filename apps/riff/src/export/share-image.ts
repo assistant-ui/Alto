@@ -140,6 +140,8 @@ export const TALL_IMAGE = 8000;
 
 const dateFormat = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" });
 
+const letters = new Intl.Segmenter();
+
 /** Splits text into lines no wider than `width`, breaking inside a word only when the word alone is too wide. */
 function wrap(text: string, width: number, size: number, weight: FontWeight, measure: Measure): string[] {
   const lines: string[] = [];
@@ -156,8 +158,8 @@ function wrap(text: string, width: number, size: number, weight: FontWeight, mea
       line = word;
       continue;
     }
-    // A word wider than the line (a URL, say) is broken wherever it has to be.
-    for (const char of word) {
+    // A word wider than the line (a URL, or Thai, which has no spaces) is broken wherever it has to be, never inside a letter.
+    for (const { segment: char } of letters.segment(word)) {
       if (line && measure(line + char, size, weight) > width) {
         lines.push(line);
         line = "";
