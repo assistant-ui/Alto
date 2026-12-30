@@ -43,6 +43,9 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   Before, nothing was said, and the app could open as a blank page. A page's `<base href>` now counts, also for the
   files that the pack left out. The pack reads HTML character references in script and stylesheet paths once,
   so `src="/R&amp;D/a.js"` finds `/R&D/a.js` in the bundle.
+- `alto.experimental.assistant` (experimental: it may change or go at any time): a tool says what it `writes` in the file,
+  `onReady(fn)` tells whether the person's assistant works there, and `open({ toggle: true })` closes the panel again. So far
+  Alto passes on only what its own apps offer.
 
 ## 0.0.16
 
