@@ -7,6 +7,7 @@ import { errorText } from "alto-ui/error-text";
 import { canRename as canRenameFile, goesForGood, isDraft, pathTo } from "alto-ui/files";
 import { folderPicture } from "alto-ui/folder";
 import { Icon } from "alto-ui/kit";
+import { typedDollars } from "alto-ui/typed-number";
 import { useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { type Ask } from "./asking";
 import { placeIcon, type Browse } from "./browse-context";
@@ -361,7 +362,7 @@ export function useBrowseActions({
         value,
         field: { kind: "dollars", about: customLimitText(app.name), placeholder: "10" },
         action: "Set limit",
-        done: (dollars) => done(Number(dollars.replace(/[$,\s]/g, ""))).then(() => undefined, errorText),
+        done: (dollars) => done(typedDollars(dollars)).then(() => undefined, errorText),
       })) satisfies Browse["askLimit"],
     newApp: () => void alto.files.openInApp("app:new").catch((e: unknown) => say(`Couldn't start a new app. ${errorText(e)}`, true)),
     // The shell goes to that server's sign-in, and comes back here with it added.

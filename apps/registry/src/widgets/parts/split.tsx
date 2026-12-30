@@ -5,6 +5,7 @@ import { IconButton } from "alto-ui/kit/icon-button";
 import { Icon } from "alto-ui/kit/icons";
 import { NumberPop } from "alto-ui/kit/number-pop";
 import { Tip } from "alto-ui/kit/tip";
+import { typedNumber } from "alto-ui/typed-number";
 import { useState, type FormEvent } from "react";
 import "./split.css";
 
@@ -15,6 +16,8 @@ const FIRST = [
   { id: 3, what: "Groceries", cost: 96, by: 2 },
   { id: 4, what: "Dinner by the harbor", cost: 128, by: 0 },
 ];
+/** Commas that stand nowhere a number has them, as in 1,20.50 or 1,000,0 on its way to 1,000,000, are left out. */
+const costOf = (text = "") => Number(typedNumber(text)) || Number(text.replaceAll(",", "")) || 0;
 const money = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
 
 export default function Split() {
@@ -30,16 +33,16 @@ export default function Split() {
   const debts = settle(paid.map((p) => p - total / PEOPLE.length));
 
   const type = (id: number, text: string) => {
-    if (!/^\d{0,5}(\.\d{0,2})?$/.test(text)) return;
+    if (!/^[\d,]{0,11}(\.\d{0,2})?$/.test(text)) return;
     setTyping({ id, text });
-    set(id, { cost: Number(text) || 0 });
+    set(id, { cost: costOf(text) });
   };
-  /** "Taxi 24": the last number is what it cost. */
+  /** "Taxi 24": the amount at its end is what it cost. */
   const add = (e: FormEvent) => {
     e.preventDefault();
-    const [, what, cost] = /^(.*?)[\s$]*(\d+(?:\.\d{1,2})?)?\s*$/.exec(said.trim())!;
+    const [, what, cost] = /^(.*?)[\s$]*(?:(?<!\d|(?:^|[\d\s])[.,])([1-9]\d{0,2}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:[.,]\d{1,2})?))?\s*$/.exec(said.trim())!;
     if (!what && !cost) return;
-    save({ costs: [...costs, { id: Math.max(0, ...costs.map((c) => c.id)) + 1, what: what || "Something", cost: Number(cost ?? 0), by: 0 }] });
+    save({ costs: [...costs, { id: Math.max(0, ...costs.map((c) => c.id)) + 1, what: what || "Something", cost: costOf(cost), by: 0 }] });
     setSaid("");
   };
 
