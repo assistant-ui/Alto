@@ -44,12 +44,15 @@ const toolList = (tools: Record<string, Omit<LanguageModelTool, "name">>): Langu
 export function editTools(session: Session, runId: string, fallbackAt: number, onEdit?: (text: string) => void, reorganize = false) {
   let snapshot: string | null = null;
   let failed = false;
+  /** How many entries this response has in the log. */
+  let logged = 0;
   let failedBatches = 0;
   /** The last response included a rejected edit or a call the SDK could not run. */
   let retrying = false;
 
   const reject = (message: string) => {
     failed = true;
+    logged++;
     session.addEdit(runId, { command: "error", ok: false, detail: message });
     return `Error: ${message} Every edit in this response is rolled back, including any that reported success; send them all again with the fix.`;
   };
@@ -60,6 +63,7 @@ export function editTools(session: Session, runId: string, fallbackAt: number, o
       const next = applyEdit(session.subjectsText, edit, false);
       session.setSubjects(next.text);
       onEdit?.(next.text);
+      logged++;
       session.addEdit(runId, { command: edit.op === "subject" ? "update_subject" : edit.op === "replace" ? "edit_file" : edit.op, ok: true, detail: detail.slice(0, 80) });
       return next.output;
     } catch (error) {
@@ -74,6 +78,7 @@ export function editTools(session: Session, runId: string, fallbackAt: number, o
    */
   const endBatch = () => {
     const bad = failed;
+    if (bad) session.rolledBack(runId, logged);
     if (bad && snapshot !== null && session.subjectsText !== snapshot) {
       session.setSubjects(snapshot);
       onEdit?.(snapshot);
@@ -87,6 +92,7 @@ export function editTools(session: Session, runId: string, fallbackAt: number, o
     }
     snapshot = null;
     failed = false;
+    logged = 0;
     return bad;
   };
   const stopWhen = (limit: number) => (step: LanguageModelStep) => {
