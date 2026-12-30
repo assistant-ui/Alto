@@ -10,7 +10,7 @@ import { guestAnswer, guestIn, takesGuest } from "../guest";
 import { discordRefusal } from "./sign-in/discord-gate";
 import type { Env, Ctx } from "./env";
 import { sessionOf } from "./sign-in/session";
-import { forwardTo, isWrite, pickHeaders, SOCKET_HEADERS, setClientIp, isPageLoad, type Forward } from "./request";
+import { cloudMade, forwardTo, isWrite, pickHeaders, SOCKET_HEADERS, setClientIp, isPageLoad, type Forward } from "./request";
 import { unread, withCookies } from "./answers";
 import { storeOnlyLatest } from "./store/store-files";
 import { toBundle } from "./store/app-files";
@@ -64,7 +64,7 @@ export async function toCloudApp(app: NonNullable<Env["CLOUD_APP"]>, url: URL | 
     if (!isRestart(e)) throw e;
     const method = forward.method ?? "GET";
     console.log(JSON.stringify({ src: "alto", event: "cloud-app-cut", method }));
-    return cutAnswer(method);
+    return cloudMade(cutAnswer(method));
   }
 }
 
@@ -176,7 +176,7 @@ export async function cloud(request: Request, env: Env, ctx: Ctx, extra: Record<
     const message = e instanceof Error ? e.message : String(e);
     // The page closed or went elsewhere while its request was on its way: nobody waits for the answer, and nothing failed here.
     if (!request.signal.aborted && !message.includes("because client disconnected")) console.error("cloud", url.pathname, message);
-    res = cutAnswer(request.method);
+    res = cloudMade(cutAnswer(request.method));
   }
   if (res.ok && membersOnly(env) && storeOnlyLatest(url.pathname) && !(session && isStoreMember(session, env.STORE_EXTRA_MEMBERS))) {
     const { version, build, did } = (await res.json()) as { version: string; build?: number; did: string };

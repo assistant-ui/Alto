@@ -45,7 +45,7 @@ import type { Env, Ctx } from "./worker/env";
 import { isFilesPath, isSecretsPath, isHookPath, isAgentbasePath, isStoreUploadPath, hook, mintFile, agentbase, cli, address, sessionMcp, files, secrets } from "./worker/programs";
 import { ALTO_ORIGIN, movedTo, APPS_SRC, sandboxesOf } from "./worker/origins";
 import { signInReady, issuerOf, sessionOf, names, authRoute, hasTokenCookie } from "./worker/sign-in/session";
-import { isWrite, isPageLoad } from "./worker/request";
+import { isWrite, isPageLoad, CLOUD_MADE } from "./worker/request";
 import { NOT_FOUND, appAnswer } from "./worker/answers";
 import { storeFile, storeUpload } from "./worker/store/store-files";
 import { APP_TAB_SPA_ROUTE, APP_FILE } from "./worker/store/app-files";
@@ -65,21 +65,37 @@ export default {
 };
 
 /**
+ * Alto's own routes by their fixed starts, the longer first: what the line of a failed request names it by. Anything
+ * else is a file's address ("file") or a page: a name from this list holds nothing a person wrote.
+ */
+const ROUTES = [
+  "/api/cloud/app/", "/api/cloud/cli", "/api/cloud/agentbase/", "/api/cloud/hook/", "/api/cloud/secrets/", "/api/cloud/store/", "/api/cloud/files/",
+  "/api/cloud/", "/api/auth/", "/api/", "/dbat/", "/dbcr/", "/oauth/", "/.well-known/", "/desktop/", "/agentbase/", "/mint/", "/apps/", "/assets/", "/explore/",
+];
+
+/**
  * A request this Worker failed, as one line of its own (Cloudflare writes none per request here: wrangler.jsonc): it
- * threw, or answered 5xx. Its method, its path with ids blanked, and the status or the error: nothing else of the
- * request. Not a 503: that is the cloud's "try again", which the cloud's own log has.
+ * threw, or answered 5xx. Its method, its route (ROUTES) and the status or the error's name: nothing else of the
+ * request. Not an answer the cloud made (CLOUD_MADE), which the cloud's own log has.
  */
 async function noted(request: Request, answer: () => Promise<Response>): Promise<Response> {
   const line = (what: string) => {
-    const route = new URL(request.url).pathname.split("/").map((p) => (/\d/.test(p) || p.length > 24 ? ":id" : p)).join("/");
+    const { pathname } = new URL(request.url);
+    const route = ROUTES.find((r) => pathname.startsWith(r)) ?? (parseResourcePath(pathname, "") ? "file" : "page");
     console.log(JSON.stringify({ src: "alto", event: "request-failed", message: `${what} ${request.method} ${route}` }));
   };
   try {
     const res = await answer();
-    if (res.status >= 500 && res.status !== 503) line(String(res.status));
-    return res;
+    if (res.status < 500) return res;
+    if (!res.headers.has(CLOUD_MADE)) {
+      line(String(res.status));
+      return res;
+    }
+    const out = new Response(res.body, res);
+    out.headers.delete(CLOUD_MADE);
+    return out;
   } catch (e) {
-    line(e instanceof Error ? `${e.name}: ${e.message.split("\n")[0]!.slice(0, 200)}` : "threw");
+    line(e instanceof Error ? e.name : "threw");
     throw e;
   }
 }

@@ -10,7 +10,16 @@ export type Forward = Pick<RequestInit, "method" | "headers" | "body">;
  * so one that can't be made throws at once, as this Worker's own fault.
  */
 export function forwardTo(to: { fetch(request: Request): Promise<Response> }, url: URL | string, forward: Forward = {}): Promise<Response> {
-  return to.fetch(new Request(url, { ...forward, redirect: "manual" }));
+  return to.fetch(new Request(url, { ...forward, redirect: "manual" })).then((res) => (res.status >= 500 ? cloudMade(res) : res));
+}
+
+/** On a 5xx answer inside this Worker: the cloud made it, or it stands for a cloud that was cut. It never leaves (worker.ts noted). */
+export const CLOUD_MADE = "x-alto-cloud-made";
+
+export function cloudMade(res: Response): Response {
+  const out = new Response(res.body, res);
+  out.headers.set(CLOUD_MADE, "1");
+  return out;
 }
 
 /** Whether the request may change something (it has a body to pass on). */
