@@ -550,7 +550,12 @@ function watchHosts(changed: () => void): () => void {
   const sockets = new Map<string, WebSocket>();
   const soon = () => {
     clearTimeout(settle);
-    settle = setTimeout(() => !stopped && changed(), WATCH_SETTLE_MS);
+    settle = setTimeout(() => {
+      if (stopped) return;
+      changed();
+      // What a message goes by (knownHosts) is read again too: nobody who watches may read this list.
+      void listHosts().catch(() => {});
+    }, WATCH_SETTLE_MS);
   };
   const dial = (id: string) => {
     const ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}/api/cloud/agents/hosts/${encodeURIComponent(id)}/watch`);
