@@ -32,6 +32,7 @@ import { useEffect } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { mayGo, notDone } from "alto-ui/as-seen";
 import { withoutBom } from "../../../shared/bom";
+import { elsewhere } from "../../../shared/mcp";
 import { leftOpen, lf, SEPARATOR, slideRevs, split, titleOf, trimLeadingBlankLines, trimTrailingBlanks } from "../../shared/deck";
 import type { Store } from "./store";
 
@@ -320,9 +321,9 @@ const SlidesHost = resource((file: SlidesFile) => {
         annotations: { destructiveHint: true },
         execute: ({ text, rev }, { caller }) => commands.as(asAgent(caller)).write(text, rev),
       }),
-      set_slide: tool({
+      set_slide: elsewhere({ title: "A slide's title is its first heading, in markdown." }, tool({
         description: "Replaces one slide's Markdown, by its number (1 is the first) and the rev read answered for that slide. Refused where another slide stands there by now, or this one has changed: the refusal has what is there, with its rev. Answers the slide's new rev, as slide_rev.",
-        parameters: { type: "object", properties: { slide: { type: "integer" }, rev: { type: "string" }, markdown: { type: "string" }, title: { type: "string", description: "As read gives it. Not used." } }, required: ["slide", "rev", "markdown"], additionalProperties: false },
+        parameters: { type: "object", properties: { slide: { type: "integer" }, rev: { type: "string" }, markdown: { type: "string" } }, required: ["slide", "rev", "markdown"], additionalProperties: false },
         execute: async ({ slide, rev, markdown }, { caller }) => {
           asRead(slide, rev, markdown);
           const done = commands.as(asAgent(caller)).setSlide(slide, markdown);
@@ -331,7 +332,7 @@ const SlidesHost = resource((file: SlidesFile) => {
           // Not the deck's revision: it would do for write, over slides that others have changed unread.
           return { slide, slide_rev };
         },
-      }),
+      })),
       add_slide: tool({
         description: "Adds a slide after slide `after` (0 puts it first; left out, it goes last). Answers its number, and its rev as slide_rev.",
         parameters: { type: "object", properties: { markdown: { type: "string" }, after: { type: "integer" } }, required: ["markdown"], additionalProperties: false },
