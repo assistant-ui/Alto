@@ -8,6 +8,8 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 ## Unreleased
 
+- `fileEvents` clears out old events once in a hundred, not at every event: a command that raises many takes about half as
+  many SQLite statements. A file now keeps up to about 1,100 of each event instead of 1,000.
 - `statewireFile` leaves it to Statewire to let a page go that is far behind: update `statewire` to 0.38.8 together with
   the SDK. Such a page now hears what became of up to 4,096 changes it made meanwhile, not only of the newest 256.
 

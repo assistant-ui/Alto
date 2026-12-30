@@ -153,6 +153,8 @@ const CLIENT_IDLE_MS = 7 * DAY_MS;
 
 /** How many occurrences of each event statewire's MCP server keeps; an event written while it isn't up keeps as many. */
 const KEPT = 1000;
+/** The file's SQLite is rid of the older ones once this many events came: a command that adds 100 items raises 100, and dropping one for each costs twice as many statements again. */
+const PRUNE_EVERY = 100;
 
 /** useMcpEvent's emit, whatever its payload's type. */
 type Emit = (data: never, options?: { by?: StatewireHost.Caller; meta?: Record<string, unknown> }) => void;
@@ -217,6 +219,18 @@ export function fileEvents(sql: Sql): FileEvents {
     all("DELETE FROM mcp_events WHERE name = ? AND seq <= ?", name, seq);
     all("INSERT OR REPLACE INTO mcp_events_kept (key, value) VALUES (?, ?)", `pruned:${name}`, String(seq));
   };
+  /** By event, the seq from which the next prune is worth its statements (PRUNE_EVERY). */
+  const due = new Map<string, number>();
+  const pruneLater = (name: string, seq: number) => {
+    if (seq < (due.get(name) ?? 0)) return;
+    due.set(name, seq + PRUNE_EVERY);
+    prune(name, seq);
+  };
+  /** The newest seq of `name` that is older than the KEPT kept. */
+  const olderThanKept = (name: string) => {
+    const [old] = all("SELECT seq FROM mcp_events WHERE name = ? ORDER BY seq DESC LIMIT 1 OFFSET ?", name, KEPT);
+    return old && Number(old.seq);
+  };
   /** True once the server read the store: from then on its log numbers the events, so none is written here. */
   let started = false;
   let emitters: Readonly<Record<string, Emit>> | undefined;
@@ -243,8 +257,10 @@ export function fileEvents(sql: Sql): FileEvents {
       epoch,
       load: () => {
         started = true;
+        // What pruneLater left is not given on: the server would keep it all. Its next prune clears it out.
+        const left = new Map(all("SELECT name FROM mcp_events GROUP BY name HAVING count(*) > ?", KEPT).map((r) => [String(r.name), olderThanKept(String(r.name))!]));
         return {
-          events: all("SELECT seq, name, timestamp, data, by, meta FROM mcp_events ORDER BY seq").map((r) => ({
+          events: all("SELECT seq, name, timestamp, data, by, meta FROM mcp_events ORDER BY seq").filter((r) => Number(r.seq) > (left.get(String(r.name)) ?? 0)).map((r) => ({
             seq: Number(r.seq),
             name: String(r.name),
             timestamp: String(r.timestamp),
@@ -253,13 +269,13 @@ export function fileEvents(sql: Sql): FileEvents {
             ...(r.by !== null && { by: JSON.parse(String(r.by)) as StatewireMcp.StoredEvent["by"] }),
             ...(r.meta !== null && { meta: JSON.parse(String(r.meta)) as Record<string, unknown> }),
           })),
-          pruned: Object.fromEntries(all("SELECT key, value FROM mcp_events_kept WHERE key LIKE 'pruned:%'").map((r) => [String(r.key).slice("pruned:".length), Number(r.value)])),
+          pruned: { ...Object.fromEntries(all("SELECT key, value FROM mcp_events_kept WHERE key LIKE 'pruned:%'").map((r) => [String(r.key).slice("pruned:".length), Number(r.value)])), ...Object.fromEntries(left) },
         };
       },
       save: (event) => {
         all("INSERT INTO mcp_events (seq, name, timestamp, data, by, meta) VALUES (?, ?, ?, ?, ?, ?)", event.seq, event.name, event.timestamp, JSON.stringify(event.data), event.by === undefined ? null : JSON.stringify(event.by), event.meta === undefined ? null : JSON.stringify(event.meta));
       },
-      prune,
+      prune: pruneLater,
     },
     emit(name, data, by, next) {
       check(name, next);
@@ -269,8 +285,8 @@ export function fileEvents(sql: Sql): FileEvents {
       const [row] = all("SELECT max(coalesce((SELECT max(seq) FROM mcp_events), 0), coalesce((SELECT max(CAST(value AS INTEGER)) FROM mcp_events_kept WHERE key LIKE 'pruned:%'), 0)) AS seq");
       const seq = Number(row!.seq) + 1;
       all("INSERT INTO mcp_events (seq, name, timestamp, data, meta) VALUES (?, ?, ?, ?, ?)", seq, name, new Date().toISOString(), JSON.stringify(data), next ? JSON.stringify(metaOf(next)) : null);
-      const [old] = all("SELECT seq FROM mcp_events WHERE name = ? ORDER BY seq DESC LIMIT 1 OFFSET ?", name, KEPT);
-      if (old) prune(name, Number(old.seq));
+      const old = olderThanKept(name);
+      if (old !== undefined) pruneLater(name, old);
     },
     attach(next) {
       emitters = next;
