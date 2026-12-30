@@ -1651,14 +1651,30 @@ function pmt(rate: number, periods: number, pv: number, fv: number, early: boole
   if (pv === -fv) return -pv * adjusted;
   const scale = Number.isFinite(pv + fv) ? 1 : 2;
   const n = Math.abs(periods);
-  const power = n * Math.log1p(rate);
+  const log = Math.log1p(rate);
+  const power = n * log;
   if (power === 0) return (-(pv / scale + fv / scale) / n) * scale;
-  // Combine the amounts before dividing, at whichever end keeps the balances from growing.
-  const factor = 1 + rate - 1 === rate ? (1 + rate) ** n : Math.exp(power);
-  const balance = rate > 0 ? pv / scale + fv / scale / factor : -((pv / scale) * factor + fv / scale);
   const growth = Math.expm1(-Math.abs(power));
+  // Combine the amounts before dividing, at whichever end keeps the balances from growing.
+  let near = (rate > 0 ? pv : fv) / scale;
+  let far = (rate > 0 ? fv : pv) / scale;
+  let multiplier = Math.abs(adjusted);
+  // Discount whole periods at a time while the factor still fits in the normal range.
+  const step = Math.max(1, Math.floor((1022 * Math.LN2) / Math.abs(log)));
+  for (let left = n; left > 0 && far !== 0; left -= step) {
+    const count = Math.min(left, step);
+    const factor = 1 + rate - 1 === rate ? (1 + rate) ** count : Math.exp(count * log);
+    // Apply the rate before discounting rounds a tiny balance, possibly to zero.
+    if (growth === -1 && Math.abs(near) < 2 ** -1022 && Math.abs(far) < 1) {
+      near *= multiplier;
+      far *= multiplier;
+      multiplier = 1;
+    }
+    far = rate > 0 ? far / factor : far * factor;
+  }
+  const balance = near + far;
   // Divide the smaller factor first, so the quotient fits even at a tiny rate or payment count.
-  return (Math.abs(balance) < Math.abs(adjusted) ? (balance / growth) * adjusted : balance * (adjusted / growth)) * scale;
+  return (Math.abs(balance) < multiplier ? (balance / growth) * multiplier : balance * (multiplier / growth)) * scale;
 }
 
 /** The branch an IF takes, worked out once a run: walk() asks for it, and so does each IF whose condition this one is in. */
