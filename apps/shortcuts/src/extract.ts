@@ -183,6 +183,8 @@ const space = `[${spaceChars}]`;
 const rangeDash = `[–${hyphenChars}]`;
 const dateStart = String.raw`\d{4}[${hyphenChars}]\d{2}[${hyphenChars}]`;
 const isoDate = String.raw`${dateStart}\d{2}`;
+const listDate = String.raw`(?:${isoDate}|\d{4}/${monthNumber}/${day}|(?:${monthNumber}/${day}|${day}/${monthNumber})/\d{4})`;
+const betweenDates = new RegExp(`(?<=(?:^|,)${listDate}),(?=${listDate}(?:,|$))`);
 // In “€100 200⅜€”, backing up over the fraction would join the two prices as “€100 200”.
 const groupEnd = `[${fractions}]?(?!${digit})`;
 // A plus right after a number (its last digit, %, ‰ or currency symbol, or a bracket that holds one number and no
@@ -318,7 +320,7 @@ function phonesAndAmounts(text: string) {
     splitAtComma();
   }
   collectAmounts(rest.length);
-  return found.sort((a, b) => a[0] - b[0]).map(([, value]) => value);
+  return found.sort((a, b) => a[0] - b[0]).flatMap(([, value]) => value.split(betweenDates));
 }
 
 // The same between timestamps. Even a malformed timestamp can otherwise give us its minutes or offset.

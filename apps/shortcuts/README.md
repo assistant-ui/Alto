@@ -108,6 +108,7 @@ It keeps numbers such as `2.5e-8` and `6.022e23` in scientific notation.
 In `030 123 4567,1e5,2e3`, it returns `030 123 4567`, `1e5` and `2e3`.
 A decimal comma in `1,5e3` stays in the number.
 Dates stay whole with ordinary (`2026-12-29`), typographic (`2026‐12‐29`) or nonbreaking (`2026‑12‑29`) hyphens.
+Even without a space, `2026-12-29,12/30/2026` gives two dates.
 In `2026-12 200 €`, it returns `2026-12` and `200 €`.
 A leading currency symbol or a three-digit group that starts with `0` keeps the range whole,
 as in `€2000-10 500`, `2000-12 000 €` and `2000-12 050 €`.
