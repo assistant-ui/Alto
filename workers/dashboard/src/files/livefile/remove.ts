@@ -16,11 +16,12 @@ import { noteRemoved } from "./removal-log";
 export type Eraser = (app: AppSummary) => Promise<void>;
 
 /**
- * Deletes a live file and its data. Local data: when it was the app's last local
- * live file, the app origin's storage is erased first, and an erase that fails
+ * Deletes a live file and its data. Local data: when it was the app's only live
+ * file here, of any kind and anybody's, the app origin's storage is erased first, and an erase that fails
  * keeps the file and throws, so no one is told data went that didn't; otherwise
  * the app is told at its next launch (alto.onLiveFileRemoved), since live files
- * share the origin. A cloud live file leaves this device; the LiveWorker stays on
+ * share the origin, and a cloud one's page may keep there what its LiveWorker doesn't have yet (hosts.ts
+ * moveLiveFileTo). A cloud live file leaves this device; the LiveWorker stays on
  * its host. `created`: the createdAt of the file the person was asked about; a new file that took its id since (an
  * app's first file takes the app's id) is not it, and stays. A file that goes is pinned no more, here and below.
  */
@@ -30,7 +31,7 @@ export async function deleteLiveFile(id: string, erase: Eraser, created?: number
   if (created !== undefined && g.createdAt !== created) throw new Error("That file is gone, and a new one has its place. Nothing was deleted.");
   const rest = (await allLiveFiles()).filter((o) => o.app === g.app && o.id !== g.id);
   const app = (await listApps()).find((a) => a.id === g.app);
-  const last = g.kind === "local" && app && !rest.some((o) => o.kind === "local");
+  const last = g.kind === "local" && app && !rest.length;
   if (last) await erase(app).catch((e: unknown) => {
     throw new Error(`Couldn't delete ${app.name}'s data on this device: ${e instanceof Error ? e.message : String(e)}`);
   });

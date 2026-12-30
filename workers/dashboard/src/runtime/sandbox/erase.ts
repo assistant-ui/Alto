@@ -35,8 +35,8 @@ async function stopFrames(appId: string): Promise<void> {
 
 /**
  * Erases what an app's origin stores (its local data and the sandbox's copy
- * of the bundle), in a hidden boot page. For deleting an app's last local
- * live file. Its frames open in this page stop first, so a running app can't
+ * of the bundle), in a hidden boot page. For deleting a local live file that is the
+ * app's only live file here, of any kind. Its frames open in this page stop first, so a running app can't
  * write its data back after the erase. Resolves once the sandbox says it is done.
  */
 async function eraseOrigin(app: Pick<InstalledApp, "id" | "key" | "runsOn" | "remote" | "bundleId">, mark?: (step: EraseMark) => void): Promise<void> {

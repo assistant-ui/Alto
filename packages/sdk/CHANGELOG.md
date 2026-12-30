@@ -44,6 +44,14 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   own site, and `unregister()` on the registration from `ready` changes nothing and answers `false`. An app that reloads
   whatever it answers still restarts over and over: reload only if it answers `true`. This also covers pages listed in
   `alto.companion`. It holds for every app, whatever version it is built with.
+- Deleting a file that is only on this device no longer takes what your app keeps here for its other files. Before, when
+  no other file was only on this device, Alto erased everything the app had stored here (`localStorage`, IndexedDB,
+  caches), also for its files on a host, and an open one went blank. With `alto.movesIn`, that included what your app
+  hadn't moved into a file's LiveWorker yet. Now Alto erases it all only when the app has no other file here. Otherwise
+  your app gets the deleted file's id in `alto.onLiveFileRemoved` at its next launch, as it already did when another
+  file was only on this device, and deletes that file's data itself. Without that callback the data stays until the app
+  is removed, or until its last file here is deleted and was only on this device too. This holds for every app, whatever
+  version it is built with, and needs no new build.
 
 ## 0.0.15
 
