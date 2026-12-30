@@ -2,13 +2,47 @@
 // and, where the typing won over someone's lines, just those lines (lineRanges, conflicts) and putting them back (restore).
 import { hunksOf, lineHunks } from "alto-ui/line-hunks";
 import { mergeLines } from "alto-ui/merge-lines";
-import { rebase as rebaseText } from "alto-ui/rebase";
+import { kept, rebase as rebaseText, stretch } from "alto-ui/rebase";
+import { split } from "../shared/deck";
+
+/**
+ * The typing in the slide it was typed in, where the slides' texts are the same as before in another order. Undefined where
+ * they aren't, or the typing isn't all within one slide's text, or another slide has the same text as that one, or the
+ * other slides wouldn't stay as they are: a code block opened in it, and not closed yet, takes in all that come after.
+ */
+function inMoved(was: string, mine: string, now: string) {
+  const [before, after] = [split(was), split(now)];
+  const texts = (slides: typeof before) => slides.map((s) => s.text);
+  const same = (a: string[], b: string[]) => a.length === b.length && a.every((text, i) => text === b[i]);
+  if (same(texts(before), texts(after)) || !same(texts(before).sort(), texts(after).sort())) return undefined;
+  const start = (deck: string, s: (typeof before)[number]) => deck.indexOf(s.text, s.from);
+  let { from, to } = stretch(was, mine);
+  const slide = before.findLast((s) => s.text && start(was, s) <= from);
+  if (!slide || before.filter((s) => s.text === slide.text).length > 1) return undefined;
+  const at = start(was, slide);
+  const end = at + slide.text.length;
+  const more = mine.length - was.length;
+  // What was put in after the slide's text may as well begin earlier, where the letters before it are the ones it ends with.
+  while (from === to && from > end && mine[from - 1] === mine[from - 1 + more]) from = --to;
+  if (to > end) return undefined;
+  const place = after.findIndex((s) => s.text === slide.text);
+  const there = start(now, after[place]!);
+  const text = now.slice(0, there) + mine.slice(at, end + more) + now.slice(there + slide.text.length);
+  const [others, read] = [texts(after), texts(split(text))];
+  others.splice(place, 1);
+  read.splice(place, read.length - others.length);
+  if (!same(read, others)) return undefined;
+  return { text, lost: undefined, move: (i: number) => (i >= at && i <= end + more ? there + i - at : kept(mine, text, i, i)![0]) };
+}
 
 /**
  * Merge separate runs of lines so a change between two edits stays and a shared change goes in once. On the same
  * line two people may still have changed different words. Where even those clash, the typing wins on that line.
+ * Where slides only changed places, the typing goes along with its own.
  */
 export function rebase(was: string, mine: string, now: string) {
+  const moved = inMoved(was, mine, now);
+  if (moved) return moved;
   const { text, clash } = mergeLines(was, mine, now);
   if (clash) {
     const typed = rebaseText(was, mine, now);
