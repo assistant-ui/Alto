@@ -5,6 +5,7 @@
 import { errorText } from "alto-ui/error-text";
 import { composing, shortcutKey } from "alto-ui/keys";
 import { Confirm, pastedFiles, Toasts, useNarrow, type Connection, type Toast } from "alto-ui/kit";
+import { onRestart } from "alto-ui/restart";
 import { useTemplateAsked } from "alto-ui/templates";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { MAX_CHARS, MAX_IMAGES, MAX_ITEMS, settle, type Item, type Kind, type LiveBox, type Presence, type Settings, type Shape, type State } from "../shared/board";
@@ -221,11 +222,11 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
     // Files copied on a computer can come with their names as the text.
     const text = files.length && words.normalize() === files.map((f) => f.name).join("\n").normalize() ? "" : words;
     if (images.length < files.length && (images.length || !text)) flash(NO_PICTURE);
-    if (images.length) return void addPictures(images, at);
+    if (images.length) return bring(addPictures(images, at));
     if (files.length && !text) return;
     const mine = clip.current;
     const those = copied(e.clipboardData);
-    if (those && those.id !== mine?.id) return void pasteFrom(those, text, at);
+    if (those && those.id !== mine?.id) return bring(pasteFrom(those, text, at));
     if (mine && (those || !text || text === mine.items.flatMap((i) => (hasWords(i) ? [(i as { text: string }).text] : [])).join("\n"))) {
       // Refused, the next paste brings the pictures again, as pasteFrom's does: the board may not have them.
       if ((await paste(mine.items, 24 * ++mine.times)) === false && those && clip.current === mine) clip.current = undefined;
@@ -283,6 +284,11 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
     if (!pasted || !item) return setToasts([{ id: 1, text: `This has the ${count(MAX_CHARS)} characters it can hold. Write the rest in a new one.`, problem: true }]);
     addWords(pasted.text, { x: item.x + (pasted.blank && item.kind === "text" ? 0 : item.w + 24), y: item.y }, pasted);
   });
+
+  const bringing = useRef(0);
+  // Pictures not on the board yet are lost if the page starts again.
+  useEffect(() => onRestart(() => (bringing.current ? false : undefined)), []);
+  const bring = (work: Promise<void>) => (bringing.current++, void work.finally(() => bringing.current--));
 
   /** Puts pictures on the board around `at`, each shown no wider than 480. */
   async function addPictures(files: Blob[], at: Pt) {
@@ -419,7 +425,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
           const at = toBoard(e.clientX, e.clientY);
           const images = files.filter((f) => f.type.startsWith("image/"));
           if (images.length < files.length) flash(NO_PICTURE);
-          if (images.length) void addPictures(images, at);
+          if (images.length) bring(addPictures(images, at));
           else if (!files.length) addWords(e.dataTransfer.getData("text/plain").replace(/\r\n?/g, "\n"), at);
         }}
       >
@@ -465,7 +471,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
           hidden
           onChange={(e) => {
             const r = rect();
-            void addPictures([...(e.target.files ?? [])], toBoard(r.left + r.width / 2, r.top + r.height / 2));
+            bring(addPictures([...(e.target.files ?? [])], toBoard(r.left + r.width / 2, r.top + r.height / 2)));
             e.target.value = "";
           }}
         />
