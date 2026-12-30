@@ -2006,16 +2006,19 @@ export function sorting(cells: Cells, g: Range, col: number, descending = false)
   return changes;
 }
 
+/** Whether `sel` says by itself which rows a sort moves: more than one row, and not whole columns. */
+export const picksRows = (sel: Range) => sel.r2 > sel.r1 && !(sel.r1 === 0 && sel.r2 === MAX_ROWS - 1);
+
 /**
  * What a sort by column `col` moves for the selection `sel`: whole rows of its table, so each row's cells stay
  * together. The table is the columns beside the selection that have something in the rows sorted, out to an empty
  * column on each side; whole rows selected are the whole width. A selection of more than one row sorts those rows.
- * One cell, or whole columns, sorts the table's rows under row 1 (its header) but the last ones that add up the rows
+ * One cell, or whole columns, sorts the table's rows, but not row 1 when that is its `header`, nor the last ones that add up the rows
  * above them: a total, such as =SUM(B2:B9), stays where it is (`totals` says how many rows that keeps). Undefined for
  * fewer than two rows.
  */
-export function sortArea(cells: Cells, sel: Range, col: number): { g: Range; totals: number } | undefined {
-  const picked = sel.r2 > sel.r1 && !(sel.r1 === 0 && sel.r2 === MAX_ROWS - 1);
+export function sortArea(cells: Cells, sel: Range, col: number, header = true): { g: Range; totals: number } | undefined {
+  const picked = picksRows(sel);
   // Where there is something to read: a cell with only bold or a format joins no table, beside it or under it.
   const where = new Columns(Object.keys(cells).filter((key) => cells[key]!.input));
   const filled = (g: Range) => g.r2 >= g.r1 && where.each(g, () => true) === true;
@@ -2025,7 +2028,7 @@ export function sortArea(cells: Cells, sel: Range, col: number): { g: Range; tot
     return last;
   };
   let [c1, c2] = sel.c1 === 0 && sel.c2 === MAX_COLS - 1 ? [0, MAX_COLS - 1] : [Math.min(sel.c1, col), Math.max(sel.c2, col)];
-  const r1 = picked ? sel.r1 : 1;
+  const r1 = picked ? sel.r1 : header ? 1 : 0;
   let r2 = picked ? Math.min(sel.r2, lastRow(0, MAX_COLS - 1)) : lastRow(c1, c2);
   for (let grew = true; grew;) {
     const was = [c1, c2, r2];

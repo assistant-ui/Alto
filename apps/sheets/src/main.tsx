@@ -70,6 +70,7 @@ import {
   movesSince,
   movingRows,
   parseAddr,
+  picksRows,
   parseRange,
   rangeAfter,
   rangeText,
@@ -283,6 +284,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   };
   const [name, setName] = useState<string>();
   const [problem, setProblem] = useState<string>();
+  /** Whether row 1 names the columns, so a sort of the whole table leaves it there. */
+  const [header, setHeader] = useState(true);
   const [resizing, setResizing] = useState<{ c: number; w: number }>();
   const [view, setView] = useState({ top: 0, height: 800 });
   const scroller = useRef<HTMLDivElement>(null);
@@ -609,7 +612,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
 
   function sort(descending: boolean) {
     if (hold({ do: "sort", descending }, true) || !commit()) return;
-    const g = sortArea(cells, sel, active.c)?.g;
+    const g = sortArea(cells, sel, active.c, header)?.g;
     if (!g || !canEdit || !Object.keys(sorting(cells, g, active.c, descending)).length) return;
     track(sendSort(g, active.c, descending));
   }
@@ -1117,7 +1120,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   const activeValue = trial.values(activeKey);
   const activeError = activeValue instanceof SheetError ? activeValue : undefined;
   const activeFormat: Format | "auto" = activeCell?.format ?? "auto";
-  const toSort = sortArea(cells, sel, active.c);
+  const toSort = sortArea(cells, sel, active.c, header);
   /** The rows selected, which the rows menu inserts as many of. */
   const picked = sel.r2 - sel.r1 + 1;
   /** The cells with something in them, all of which go with every row: also those outside a column that is selected. */
@@ -1219,13 +1222,18 @@ function Sheet({ worker }: { worker: LiveWorker }) {
                   </button>
                 }
               >
-                <div className="menu-label">{toSort ? sortLabel(toSort.g, toSort.totals, active.c) : "Nothing to sort under row 1 yet"}</div>
+                <div className="menu-label">{toSort ? sortLabel(toSort.g, toSort.totals, active.c) : header ? "Nothing to sort under row 1 yet" : "Nothing to sort yet"}</div>
                 <Item disabled={!toSort} onSelect={() => sort(false)}>
                   A to Z, smallest first
                 </Item>
                 <Item disabled={!toSort} onSelect={() => sort(true)}>
                   Z to A, largest first
                 </Item>
+                {!picksRows(sel) && (
+                  <Item checked={header} keepOpen onSelect={() => setHeader(!header)}>
+                    Row 1 is a header
+                  </Item>
+                )}
               </Menu>
             </div>
           ) : (
