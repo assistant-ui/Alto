@@ -318,12 +318,19 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
 
   // The keyboard
 
+  /** Tab led to what has the focus, with no press of the pointer or other key of the board since: Enter and Space press it, if it is a button. Then that button, for the next one. */
+  const tabbed = useRef<unknown>(false);
   const onKeyDown = useEvent((e: KeyboardEvent) => {
+    const was = tabbed.current;
+    const presses = e.key === "Enter" || e.key === " ";
+    tabbed.current = e.key === "Tab" || (presses ? (was === true || was === e.target) && e.target : e.key === "Shift" && was);
+    const button = presses && tabbed.current && (e.target as Element).matches("button");
     if (e.key === " " && !elsewhere(e.target)) {
-      e.preventDefault();
+      // Let go without a drag, it presses the button.
+      if (!button) e.preventDefault();
       return setSpace(true);
     }
-    if (elsewhere(e.target) || composing(e)) return;
+    if (button || elsewhere(e.target) || composing(e)) return;
     const mod = e.metaKey || e.ctrlKey;
     const key = e.key.length === 1 ? shortcutKey(e) : e.key;
     const done = () => e.preventDefault();
@@ -357,14 +364,17 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
   });
   useEffect(() => {
     const up = (e: KeyboardEvent) => e.key === " " && setSpace(false);
+    const press = () => void (tabbed.current = false);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", up);
+    window.addEventListener("pointerdown", press, true);
     document.addEventListener("copy", onCopy);
     document.addEventListener("cut", onCopy);
     document.addEventListener("paste", onPaste);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", up);
+      window.removeEventListener("pointerdown", press, true);
       document.removeEventListener("copy", onCopy);
       document.removeEventListener("cut", onCopy);
       document.removeEventListener("paste", onPaste);
