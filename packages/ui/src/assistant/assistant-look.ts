@@ -46,7 +46,7 @@ export type AssistantLook = {
   model: string;
   thinking?: "low" | "medium" | "high";
   permission: (typeof PERMISSIONS)[number]["value"];
-  /** Open, it is a panel at the page's right, until it is folded or closed. Else its card floats over the page, as it always opens. */
+  /** Open, it is a panel at the page's right. Else its card floats over the page, as it always opens (Assistant.show). */
   panel?: boolean;
   /** Where the card was dragged: how far from the page's right and lower edge. Without it, in the corner. */
   at?: { right: number; bottom: number };

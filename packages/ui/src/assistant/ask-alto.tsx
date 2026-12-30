@@ -117,8 +117,6 @@ export const AskAlto = memo(function AskAlto({ assistant, placeholder, useOffers
     );
   const away = (keys: boolean) => {
     focus.current = keys;
-    // It opens as the one line next time, whatever it was.
-    setAssistantLook({ panel: false });
     assistant.set({ open: false });
   };
   const moved = loose && !!at;
