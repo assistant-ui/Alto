@@ -11,6 +11,10 @@ export interface NextConfig {
   env?: Record<string, string | undefined>;
   experimental?: { swcPlugins?: [string, unknown][]; authInterrupts?: boolean };
   compiler?: Record<string, unknown>;
+  basePath?: string;
+  redirects?: unknown;
+  rewrites?: unknown;
+  headers?: unknown;
 }
 
 /** Loaders the server bundle mirrors with its own esbuild plugin. */

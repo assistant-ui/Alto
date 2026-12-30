@@ -116,6 +116,6 @@ Run `npm run build`. The adapter packs the handler in `_alto/server.js` and decl
 
 ## What to check before porting a site
 
-A bundle doesn’t run a full Next.js server. Check the build warnings for dynamically rendered pages, revalidation and middleware. Move request-time work into a supported route handler, replace server actions with explicit requests, and plan for unoptimized images. Don’t rely on cookies: a request to a route handler carries none, and one that a handler sets isn’t kept. Test packages that expect Node APIs in the actual runtime.
+A bundle doesn’t run a full Next.js server. Check the build warnings for dynamically rendered or partly prerendered pages, server actions, revalidation, middleware, and `redirects`, `rewrites` and `headers` in the Next config. Move request-time work into a supported route handler, replace server actions with explicit requests, and plan for unoptimized images. Don’t rely on cookies: a request to a route handler carries none, and one that a handler sets isn’t kept. Test packages that expect Node APIs in the actual runtime.
 
 If your goal is to put someone else’s Alto app inside a Next.js page, use [the embedding guide](../03-embed-an-app.md) in a client component. Your site can keep its existing build.

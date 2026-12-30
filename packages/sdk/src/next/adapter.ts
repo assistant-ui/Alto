@@ -44,9 +44,12 @@
 //   symbol, and not a bare URL origin.
 // - The Alto APIs the app's source calls go in the manifest's alto.apis:
 //   the build reads the app's own files, never node_modules.
-// - Dynamic pages, revalidation, server actions, middleware and image
-//   optimization have no server here: the build warns about dynamic pages,
-//   revalidation and middleware, and `next/image` is built unoptimized.
+// - Dynamic pages and the parts of a page that wait for the request
+//   (cacheComponents), revalidation, server actions, middleware, next.config's
+//   redirects, rewrites and headers, and image optimization have no server
+//   here: the build warns about all but the last, and `next/image` is built
+//   unoptimized. Alto opens an app at /, so a basePath that leaves no page
+//   there stops the build.
 // - The folder is then packed into an unsigned .wbn, as alto() packs a Vite
 //   build: withAlto's `out`, relative to the project folder ("[hash]" works
 //   as in pack()), `dist/app.wbn` by default.
@@ -80,10 +83,20 @@ interface Output {
   parentOutputId?: string;
   /** A prerender's: false when Next builds no other params for its route (dynamicParams = false). */
   parentFallbackMode?: unknown;
-  fallback?: { filePath?: string; initialStatus?: number };
+  /** `postponedState`: set when Next built the page but for a part that waits for the request (cacheComponents). */
+  fallback?: { filePath?: string; initialStatus?: number; postponedState?: string };
+}
+
+/** A redirect (it has a `status`), a rewrite or headers for some paths. Next's own redirects have `priority`. */
+interface Rule {
+  destination?: string;
+  status?: number;
+  priority?: boolean;
 }
 
 interface BuildContext {
+  /** Redirects and headers are in `beforeMiddleware`, rewrites in the others. */
+  routing: Record<"beforeMiddleware" | "beforeFiles" | "afterFiles" | "fallback", Rule[]>;
   outputs: {
     pages: Output[];
     pagesApi: Output[];
@@ -394,6 +407,8 @@ async function writeApp(
   const openParams = new Set<string>();
   /** The paths a route handler still runs for, per route: of a closed route (dynamicParams = false), only these. */
   const runsFor = new Map<string, Set<string>>();
+  /** Pages that open without the part that waits for the request (postponedState). */
+  const partial = new Set<string>();
   for (const p of outputs.prerenders) {
     const file = p.fallback?.filePath;
     if (!file || p.pathname.startsWith("/_global-error")) continue;
@@ -411,9 +426,19 @@ async function writeApp(
       runsFor.get(route!.id)!.add(p.pathname);
       continue;
     }
+    if (p.fallback!.postponedState) {
+      // A route's shell for the params Next didn't build is at no path a link has, and an empty file shows nothing:
+      // they don't count as served, so a page with nothing else is named as a dynamic one.
+      if (/\[/.test(p.pathname) || !statSync(file).size) {
+        put(bundlePath(p.pathname, file), file);
+        continue;
+      }
+      if (!p.pathname.startsWith("/_")) partial.add(p.parentOutputId!);
+    }
     const path = putBuilt(p.pathname, file);
     if (route) routeBodies.add(path);
-    if (p.parentOutputId) served.add(p.parentOutputId);
+    // A page's payloads alone don't open it.
+    if (p.parentOutputId && !file.endsWith(".rsc")) served.add(p.parentOutputId);
   }
   for (const id of stillRun) served.delete(id);
   /** The bundle paths copied from public/. */
@@ -449,9 +474,23 @@ async function writeApp(
   // With a server, a closed route reserves its pattern there: a path it didn't generate is 404, not a catch-all's, as in
   // Next. Without one, nothing else answers it anyway.
   if (routes.length) routes.push(...closed.filter((c) => !routes.some((x) => x.pathname === c.pathname)));
+  // Next lists each "use server" function with the pages that can call it, and "use cache" ones too: the first bit of
+  // their ids is 1.
+  const references = join(ctx.distDir, "server/server-reference-manifest.json");
+  const { node, edge }: Record<string, Record<string, { workers?: object }>> = existsSync(references) ? JSON.parse(readFileSync(references, "utf8")) : {};
+  const actions = [node, edge].flatMap((list) => Object.entries(list ?? {})).filter(([id]) => parseInt(id.slice(0, 2), 16) < 0x80);
+  const callers = new Set(actions.flatMap(([, action]) => Object.keys(action.workers ?? {})));
+  const acting: string[] = [];
   for (const p of outputs.appPages) {
-    if (p.pathname.endsWith(".rsc") || p.pathname.startsWith("/_") || isServed(p)) continue;
-    warnings.push(`${p.pathname}: a dynamic page. Alto serves prerendered pages only; make it static.`);
+    if (p.pathname.endsWith(".rsc") || p.pathname.startsWith("/_")) continue;
+    if (callers.has(`app${p.sourcePage}`)) acting.push(p.pathname);
+    if (!isServed(p)) warnings.push(`${p.pathname}: a dynamic page. Alto serves prerendered pages only; make it static.`);
+  }
+  if (partial.size) {
+    warnings.push(`${listed([...partial].sort())}: partly prerendered. Alto serves only what Next built, so a part that waits for the request stays on its fallback; make it static, or have a client component fetch it from a route handler.`);
+  }
+  if (acting.length) {
+    warnings.push(`${listed(acting.sort())}: server actions. Alto runs none, so a form or a click that calls one fails; send a request to a route handler instead.`);
   }
   for (const p of [...outputs.pages, ...outputs.pagesApi]) {
     if (!isServed(p) && !p.pathname.startsWith("/_")) warnings.push(`${p.pathname}: pages/ routes that run on a server aren't supported.`);
@@ -459,6 +498,20 @@ async function writeApp(
   const publicWins = new Set(Object.values(outputs).flat().flatMap((o) => (o && fromPublic.has(o.pathname) ? [o.pathname] : [])));
   for (const path of [...publicWins].sort()) warnings.push(`public${path} is served at ${path}, not what Next builds there, as in \`next start\`.`);
   if (outputs.middleware) warnings.push("middleware (proxy) doesn't run in Alto yet; it is skipped.");
+  // next.config's rules. Next hands them on with rules of its own: a trailing slash's redirects (`priority`), and in
+  // beforeFiles an assetPrefix's rewrite (to /_next/) and an intercepted route's (to its folder, /feed/(..)photo).
+  const { beforeMiddleware, beforeFiles, afterFiles, fallback } = ctx.routing;
+  const rules = {
+    redirects: beforeMiddleware.filter((r) => r.status && !r.priority),
+    rewrites: [...beforeFiles.filter((r) => !/^\/_next\/|\/\(\.+\)/.test(r.destination!)), ...afterFiles, ...fallback],
+    headers: beforeMiddleware.filter((r) => !r.status),
+  };
+  const set = (["redirects", "rewrites", "headers"] as const).filter((key) => ctx.config[key] && rules[key].length);
+  if (set.length) {
+    const addresses = " An address that only a redirect or rewrite answers isn't there: a link opens the app's start page, and a fetch gets a 404. Use the address it leads to.";
+    const headers = " Files are served without those headers; a route handler can set them on its answers.";
+    warnings.push(`next.config's ${listed(set)} do nothing in Alto.${set.some((key) => key !== "headers") ? addresses : ""}${set.includes("headers") ? headers : ""}`);
+  }
 
   // Server env (.env's names) and what next.config's env holds. A next.config
   // env key that .env lists, or whose value is a .env value under any name, is
@@ -593,6 +646,9 @@ async function writeApp(
   // link one). A page that links none links public/'s manifest.webmanifest or manifest.json, else one written here
   // (none with manifest: false: Alto requires a linked manifest).
   const index = existsSync(join(out, "index.html")) ? readFileSync(join(out, "index.html"), "utf8") : "";
+  if (!index && ctx.config.basePath) {
+    throw new Error(`Alto: next.config's basePath (${ctx.config.basePath}) can't be built for Alto: an app opens at /, and with a basePath Next builds no page there. Leave it out for Alto.`);
+  }
   let linked = manifestPath(index, "/");
   if (!linked && !writeManifest) {
     throw new Error("index.html links no web app manifest, and withAlto's manifest: false adds none. Link one (app/manifest.ts does).");

@@ -12,6 +12,12 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   does: a command line's or an agent's.
 - `withAlto` now warns about cookies in workspace helpers that a route bundles from outside the app folder.
   The build can also warn about a string like `"request.cookies"` in a file that imports `next/server`.
+- `withAlto`: `next build` now also names pages with a part that waits for the request (`cacheComponents`), pages with
+  server actions, and `redirects`, `rewrites` and `headers` in `next.config`, and says what to do instead. Before, it
+  said nothing about them, and you saw it only in the installed app: a "Loading…" that stays, a button that ends in an
+  error, a link that opens the start page. With `cacheComponents`, a page Next built nothing of is now named as a
+  dynamic page. A `basePath`, which leaves no page at `/`, still stops the build, but the error now names it. Before, it
+  was `An app needs an index.html at its root`. The bundles themselves don't change.
 
 ## 0.0.16
 
