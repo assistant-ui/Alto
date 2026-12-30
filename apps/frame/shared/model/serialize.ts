@@ -163,9 +163,6 @@ export function leftOut(sent: unknown, read: unknown): string | undefined {
   return undefined;
 }
 
-/** A saved node without what the schemas don't know, so an agent can send back what it read. */
-export const known = (node: SceneNode): SceneNode => nodeSchema.safeParse(node).data ?? node;
-
 /** Parses a viewport saved on this device; undefined for anything else. */
 export function parseViewport(json: string): Viewport | undefined {
   try {
