@@ -475,10 +475,11 @@ async function writeApp(
   /** Closed routes whose every path is a file: no path loads their handler (only: []), but they still win over a catch-all. */
   const closed: typeof routes = [];
   const timedHandlers = new Set<string>();
+  const timedMetadata = new Set<string>();
   for (const r of outputs.appRoutes) {
     if (r.pathname.endsWith(".rsc") || routes.some((x) => x.pathname === r.pathname)) continue;
-    if (timed.has(r.id)) timedHandlers.add(r.pathname);
     const file = r.sourcePage && routeSource(projectDir, r.sourcePage, extensions);
+    if (timed.has(r.id)) (file ? timedHandlers : timedMetadata).add(r.pathname);
     if (isServed(r)) {
       if (file && /\[/.test(r.pathname) && !closed.some((x) => x.pathname === r.pathname)) closed.push({ pathname: r.pathname, file, only: [] });
       continue;
@@ -515,6 +516,11 @@ async function writeApp(
   if (timedHandlers.size) {
     warnings.push(
       `${listed([...timedHandlers].sort())}: Alto skips time-based revalidation. Prerendered route handler responses are bundle files that stay unchanged until the next app update. Make the handler dynamic with \`export const dynamic = "force-dynamic"\` or, with \`cacheComponents\`, call \`await connection()\` from \`next/server\`.`,
+    );
+  }
+  if (timedMetadata.size) {
+    warnings.push(
+      `${listed([...timedMetadata].sort())}: Alto skips time-based revalidation. Each file stays as built until the next app update.`,
     );
   }
   if (partial.size) {

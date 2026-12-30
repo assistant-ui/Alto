@@ -13,7 +13,8 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   file had them. Older ones still do.
 - `withAlto` now warns about time-based revalidation on App Router and Pages Router pages, including the default
   interval from `"use cache"`. It lists timed route handlers served as bundle files separately. These pages and
-  responses stay as built until the next app update.
+  responses stay as built until the next app update. Metadata files such as `/sitemap.xml` get their own warning,
+  without the suggestion to make the route dynamic.
 - `alto.agents.canStart()`, experimental: whether the person has a host that runs agents, or may connect one, so an app can
   leave out its button for `alto.agents.start` where Alto's sheet would have nothing to pick. It never asks the person
   anything: until they allowed the app agent sessions it is `undefined`.

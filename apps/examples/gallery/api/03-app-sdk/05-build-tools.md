@@ -85,7 +85,9 @@ export default withAlto({}, { out: "dist/temperature.wbn" });
 
 `AltoNextOptions` accepts `out` (relative to the project, default `dist/app.wbn`) and `manifest` (default `true`). A custom output path can include `[hash]`. Run `next build`. The unpacked files appear in `<distDir>/alto/`. `next dev` runs the normal site.
 
-Prerendered pages, prerendered `GET` responses with status 200 and public assets become bundle files. The build warns separately about pages and route handlers with [time-based revalidation](#/nextjs-app/what-runs-where). Dynamic route handlers run in an **experimental** server module. [Test a route inside the packaged app](#/nextjs-app/test-the-route).
+Prerendered pages, prerendered `GET` responses with status 200 and public assets become bundle files. The build warns separately about pages, route handlers and metadata files with [time-based revalidation](#/nextjs-app/what-runs-where). Metadata routes must stay static. The build suggests making a handler dynamic only when Alto finds its source file.
+
+Dynamic route handlers run in an **experimental** server module. [Test a route inside the packaged app](#/nextjs-app/test-the-route).
 
 ## Which command to run
 
