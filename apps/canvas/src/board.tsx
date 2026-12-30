@@ -6,7 +6,7 @@ import { errorText } from "alto-ui/error-text";
 import { composing, shortcutKey } from "alto-ui/keys";
 import { Confirm, pastedFiles, Toasts, useNarrow, type Connection, type Toast } from "alto-ui/kit";
 import { useTemplateAsked } from "alto-ui/templates";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { MAX_CHARS, MAX_IMAGES, MAX_ITEMS, settle, type Item, type Kind, type LiveBox, type Presence, type Settings, type Shape, type State } from "../shared/board";
 import type { Commands } from "../backend/src/host";
 import { R, align, boundsOf, distribute, union, type ById, type Edge, type Pt } from "../shared/geometry";
@@ -17,7 +17,7 @@ import type { OnLong, Pictures } from "./items";
 import { count, pieces, tooLong } from "./long-text";
 import { copied, copies, COPIED, type Copied, newId, restack, sawIn } from "./ops";
 import type { Other } from "./overlay";
-import { pictureOf } from "./pictures";
+import { NO_PICTURE, pictureOf } from "./pictures";
 import { useBoardPresence } from "./presence";
 import { SettingsPanel } from "./settings";
 import { held, Stage } from "./stage";
@@ -301,6 +301,8 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
     }
     setTool("select");
   }
+  /** Whether what is dragged is the board's to take. A drop without files on a field is left to the browser, which puts the words in it. */
+  const takes = (e: DragEvent) => canEdit && (e.dataTransfer.types.includes("Files") || !elsewhere(e.target));
   const chooser = useRef<HTMLInputElement>(null);
 
   function undo(back: boolean) {
@@ -394,11 +396,16 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
         onPointerCancel={onPointerUp}
         onPointerLeave={onCursorLeave}
         onContextMenu={(e) => e.preventDefault()}
-        onDragOver={(e) => canEdit && e.preventDefault()}
+        onDragOver={(e) => takes(e) && e.preventDefault()}
         onDrop={(e) => {
-          if (!canEdit) return;
+          if (!takes(e)) return;
           e.preventDefault();
-          void addPictures([...e.dataTransfer.files].filter((f) => f.type.startsWith("image/")), toBoard(e.clientX, e.clientY));
+          const files = [...e.dataTransfer.files];
+          const at = toBoard(e.clientX, e.clientY);
+          const images = files.filter((f) => f.type.startsWith("image/"));
+          if (images.length < files.length) flash(NO_PICTURE);
+          if (images.length) void addPictures(images, at);
+          else if (!files.length) addWords(e.dataTransfer.getData("text/plain").replace(/\r\n?/g, "\n"), at);
         }}
       >
         <Stage items={shown} parts={ai.drawing.parts} peers={peers} agent={ai.drawing.cursor} mine={mine} view={view} picked={sel} editing={editing} faint={faint} ready={fonts} pictures={pictures} onText={onText} onLong={onLong} onFit={onFit} canEdit={canEdit && tool === "select"} band={band} guides={guides} joining={joining} quiet={busy} />

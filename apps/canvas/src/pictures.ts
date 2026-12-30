@@ -5,6 +5,7 @@ import { MAX_IMAGE_CHARS } from "../shared/board";
 
 type Picture = { data: string; w: number; h: number };
 
+export const NO_PICTURE = "That file isn't a picture a board can show.";
 /** The kinds a board keeps as they are, when small enough. Anything else the browser can show is drawn again as one of them. */
 const KEPT = /^image\/(png|jpeg|webp|gif)$/;
 /** The longest side a picture is drawn again at, and what it shrinks by until its data fits. */
@@ -24,7 +25,7 @@ export async function pictureOf(file: Blob, max = MAX_IMAGE_CHARS): Promise<Pict
   try {
     const img = new Image();
     img.src = url;
-    await img.decode().catch(() => Promise.reject(new Error("That file isn't a picture a board can show.")));
+    await img.decode().catch(() => Promise.reject(new Error(NO_PICTURE)));
     const { naturalWidth: w, naturalHeight: h } = img;
     if (KEPT.test(file.type)) {
       const data = await read(file);
