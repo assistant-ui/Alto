@@ -109,8 +109,8 @@ type Token = { t: "text"; s: string } | { t: "code"; s: string } | ({ t: "**" | 
 const SIGN = { "**": BIT.bold, "*": BIT.italic, "~~": BIT.strike, "==": BIT.highlight };
 
 const space = (ch: string | undefined) => ch === undefined || /\s/.test(ch);
-/** A color's tag at the start of what is given: its start, with one of the names, or its end. */
-const TAG = new RegExp(`^<(?:(/)(color|bg)|(?:(color|bg) (${COLORS.join("|")})))>`);
+/** A color's tag at the start of what is given: its start, with one of the names, or its end. Made when it is read with: doc.ts reads with this file too, and may load after it. */
+const tagOf = () => new RegExp(`^<(?:(/)(color|bg)|(?:(color|bg) (${COLORS.join("|")})))>`);
 
 const openingNumber = (dot: RegExp) => new RegExp(String.raw`^([^\S\n]*\d+)${dot.source}(?=\s|$)`);
 export const OPENING_NUMBER = openingNumber(/\./);
@@ -121,6 +121,7 @@ type Outside = { numbers?: "first" | "each" };
 
 function tokens(md: string, outside?: Outside): Token[] {
   const out: Token[] = [];
+  const TAG = tagOf();
   const numbers = outside?.numbers;
   let row: Row | undefined;
   let rowEnd = 0;
