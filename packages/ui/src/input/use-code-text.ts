@@ -1,7 +1,7 @@
 // The text of a code editor's textarea, which someone else, or an agent, may change while its person types.
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
-import { heardWaiting, typedWaiting, type Waiting } from "../text/lay";
+import { carried, heardWaiting, typedWaiting, type Waiting } from "../text/lay";
 import { lineHunks } from "../text/line-hunks";
 import { commitFirst, composing } from "./keys";
 import { BOX, ownUndo } from "./own-undo";
@@ -83,12 +83,20 @@ export function useCodeText(saved: string, readOnly: boolean, onType: (text: str
     onType(typed.current);
   }
   function endComposing() {
+    if (!composes.current) return;
     clearTimeout(ended.current);
     // In a moment: the last input event may come only after this, and the next syllable may begin with the same key.
     ended.current = setTimeout(() => {
       composes.current = false;
       const el = area.current;
-      if (!el || !behind.current) return;
+      if (!el) return;
+      if (!behind.current) {
+        // The saved text is drawn again: it may have refused what was composed.
+        const [box, start, end] = [el.value, el.selectionStart, el.selectionEnd];
+        flushSync(() => redraw((n) => n + 1));
+        if (el.value !== box) el.setSelectionRange(carried(box, (typed.current = el.value), start), carried(box, el.value, end));
+        return;
+      }
       let at = [0, 0];
       flushSync(() => {
         if (el.value !== behind.current!.box) type(el.value);
