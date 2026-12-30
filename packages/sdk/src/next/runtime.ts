@@ -24,6 +24,32 @@ const decoded = (path: string) => {
 
 const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
+/**
+ * What a handler answers. redirect(), permanentRedirect() and notFound() from
+ * next/navigation throw, and the error's digest says the answer:
+ * `NEXT_REDIRECT;replace;<address>;307;`, where the address may hold a `;`, or
+ * `NEXT_HTTP_ERROR_FALLBACK;404`. It is read as Next's route handlers read it
+ * (handleHandlerError in its app-route module). Any other error is thrown on.
+ */
+async function answer(handler: Handler, request: Request, params: unknown): Promise<unknown> {
+  try {
+    return await handler(new NextRequest(request), { params: Promise.resolve(params) });
+  } catch (error) {
+    const digest = typeof error === "object" && error && "digest" in error ? error.digest : undefined;
+    const parts = typeof digest === "string" ? digest.split(";") : [];
+    if (parts[0] === "NEXT_REDIRECT" && (parts[1] === "replace" || parts[1] === "push")) {
+      const location = parts.slice(2, -2).join(";");
+      const status = Number(parts.at(-2));
+      // A form's POST, by the types Next looks for, gets a 303: the browser opens the address and doesn't post the form there too.
+      const form = request.method === "POST" && /^(application\/x-www-form-urlencoded$|multipart\/form-data)/.test(request.headers.get("content-type") ?? "");
+      if (location && [303, 307, 308].includes(status)) return new Response(null, { status: form ? 303 : status, headers: { location } });
+    } else if (parts[0] === "NEXT_HTTP_ERROR_FALLBACK") {
+      const status = Number(parts[1]);
+      if ([401, 403, 404].includes(status)) return new Response(null, { status });
+    }
+    throw error;
+  }
+}
 
 /**
  * `load` imports a route's module. It runs on the route's first request, after
@@ -68,7 +94,7 @@ export function serve(table: { pathname: string; load: () => Promise<RouteModule
           return new Response(null, { status: 405, headers: { allow } });
         }
         try {
-          const response = await handler(new NextRequest(request), { params: Promise.resolve(params) });
+          const response = await answer(handler, request, params);
           if (response instanceof Response) return response;
           console.error(`The ${method} handler for ${path} returned no Response.`);
         } catch (error) {

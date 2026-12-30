@@ -8,6 +8,11 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 ## Unreleased
 
+- `withAlto`: a route handler that calls `redirect()`, `permanentRedirect()` or `notFound()` from `next/navigation`
+  answers as in Next: 307 or 308 with the address you gave, or 404 without a body. It answered 500, and the app's log
+  had `NEXT_REDIRECT` or `NEXT_HTTP_ERROR_FALLBACK;404`. The same goes for a redirect that Next makes at build time
+  (`dynamic = "force-static"`, or generated params). After a form's POST the redirect is a 303, as in Next: the browser
+  opens the address and doesn't post the form there too.
 - `alto({ server })`: in an app of several pages, each page that Vite builds can call the app's server as `index.html`
   does. Before, on any other page a request to one of the server's routes waited a minute and ended in a 504. This takes
   a new build of the app with this version. An HTML file in `public/` still can't call the server: Vite copies it as it
