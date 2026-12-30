@@ -1,6 +1,7 @@
 // Finds words on the page, in the bar: the kit's ConversationSearch over the page's blocks as they are drawn now. What it
 // finds is marked where it stands (the CSS Custom Highlight API, find.css), which changes nothing in the editor's text.
 import { ConversationSearch, type SearchHit } from "alto-ui/kit";
+import { kept } from "alto-ui/rebase";
 import { useEffect, useRef, useState } from "react";
 import type { Block } from "../shared/doc";
 import { usePlaced } from "./placed";
@@ -9,6 +10,7 @@ import "./find.css";
 
 /** Where one is: a stretch of the page's text, or the field that has it, which can't be marked in part. */
 type Place = Range | HTMLInputElement | HTMLTextAreaElement;
+type Occurrence = { block: string; text: string; start: number; end: number };
 const MARK = "pages-found";
 const MARK_ON = "pages-found-on";
 /** How much of what is around the words is shown with them. */
@@ -28,8 +30,10 @@ function sourceOffsets(text: string) {
 }
 
 /** The words in a block, wherever they are in it, however they are marked, in small letters or capitals. */
-function inBlock(row: HTMLElement, words: RegExp, fields = row): { place: Place; before: string; match: string; after: string }[] {
-  const found: ReturnType<typeof inBlock> = [];
+function inBlock(row: HTMLElement, words: RegExp, fields = row) {
+  const found: { place: Place; start: number; end: number; before: string; match: string; after: string }[] = [];
+  const lines: string[] = [];
+  let offset = 0;
   const look = (text: string, place: (from: number, to: number) => Place) => {
     const nfc = text.normalize();
     const changed = nfc !== text;
@@ -43,8 +47,11 @@ function inBlock(row: HTMLElement, words: RegExp, fields = row): { place: Place;
       while (offsets && offsets[last]! < 0) last++;
       const from = offsets?.[first] ?? first;
       const to = offsets?.[last] ?? last;
-      found.push({ place: place(from, to), before: text.slice(Math.max(0, from - AROUND), from), match: text.slice(from, to), after: text.slice(to, to + AROUND) });
+      const start = offset + index;
+      found.push({ place: place(from, to), start, end: start + match.length, before: text.slice(Math.max(0, from - AROUND), from), match: text.slice(from, to), after: text.slice(to, to + AROUND) });
     }
+    lines.push(nfc);
+    offset += nfc.length + 1;
   };
   // A button's words are the app's, not the page's.
   const { text, parts } = wordsOf(row, (node) => !!node.parentElement?.closest("button, textarea, [aria-hidden='true']"));
@@ -56,7 +63,20 @@ function inBlock(row: HTMLElement, words: RegExp, fields = row): { place: Place;
     begins = ends + 1;
   }
   for (const field of fields.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input:not([type]), input[type='text'], textarea")) look(field.value, () => field);
-  return found;
+  return { source: lines.join("\n"), found };
+}
+
+/** A match's number in its block can change when somebody edits the words before it. */
+function findOccurrence(was: Occurrence | undefined, next: Occurrence[]) {
+  if (!was) return -1;
+  const text = next.find((hit) => hit.block === was.block)?.text;
+  if (!text) return -1;
+  // An appended copy leaves the original in place. An earlier copy can share its opening words, hiding where the edit began.
+  let start: number | undefined = was.start;
+  if (!text.startsWith(was.text)) {
+    start = text.endsWith(was.text.slice(was.start)) ? was.start + text.length - was.text.length : kept(was.text, text, was.start, was.end)?.[0];
+  }
+  return next.findIndex((hit) => hit.block === was.block && hit.start === start);
 }
 
 export function Find({ root, blocks, el, onClose }: { root: { current: HTMLElement | null }; blocks: Block[]; el: (block: string) => HTMLElement | null | undefined; onClose: () => void }) {
@@ -68,14 +88,15 @@ export function Find({ root, blocks, el, onClose }: { root: { current: HTMLEleme
   /** The person asked for another one: the page goes to it. What somebody else writes meanwhile moves nothing. */
   const going = useRef(false);
   /** The hit it shows, to stay on when others come or go above it. When it is gone, the one that has its number is shown, or the last. */
-  const shown = useRef<string>(undefined);
+  const shown = useRef<Occurrence>(undefined);
   /** The hit the person went to: gone and back, as when a letter in it is typed again, it is shown again, unless the one shown for it was stayed on. */
-  const went = useRef<string>(undefined);
+  const went = useRef<Occurrence>(undefined);
   const self = useRef<HTMLDivElement>(null);
   const at = Math.min(current, Math.max(0, hits.length - 1));
   usePlaced(root, () => {
     const asked = words.trim().normalize();
     const next: SearchHit[] = [];
+    const occurrences: Occurrence[] = [];
     places.current = [];
     if (asked) {
       const literal = asked.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
@@ -89,17 +110,27 @@ export function Find({ root, blocks, el, onClose }: { root: { current: HTMLEleme
       for (const box of root.current?.parentElement?.querySelectorAll<HTMLElement>(':scope > .drawn > [data-for]:is([data-kind="table"], [data-kind="grid"])') ?? []) cells.set(box.dataset.for!, box);
       blocks.forEach((block, i) => {
         const row = el(block.id);
-        if (row) inBlock(row, like, cells.get(block.id)).forEach(({ place, ...hit }, n) => (places.current.push(place), next.push({ ...hit, id: `${block.id} ${n}`, at: i / Math.max(1, blocks.length - 1) })));
+        if (!row) return;
+        const { source, found } = inBlock(row, like, cells.get(block.id));
+        found.forEach(({ place, start, end, ...hit }, n) => {
+          places.current.push(place);
+          occurrences.push({ block: block.id, text: source, start, end });
+          next.push({ ...hit, id: `${block.id} ${n}`, at: i / Math.max(1, blocks.length - 1) });
+        });
       });
     }
     let now = Math.min(current, next.length - 1);
-    const stays = next.findIndex((hit) => hit.id === shown.current);
-    if (!going.current && stays >= 0 && stays !== now && next[now]!.id !== went.current) {
-      setCurrent({ current: (now = stays) });
-      if (shown.current !== went.current) went.current = undefined;
+    if (going.current) went.current = occurrences[now];
+    else {
+      const stays = findOccurrence(shown.current, occurrences);
+      const back = shown.current === went.current ? stays : findOccurrence(went.current, occurrences);
+      if (stays >= 0 && stays !== now && back !== now) {
+        setCurrent({ current: (now = stays) });
+        if (shown.current !== went.current) went.current = undefined;
+      }
+      if (back >= 0 && back === now) went.current = occurrences[now];
     }
-    shown.current = next[now]?.id;
-    if (going.current) went.current = shown.current;
+    shown.current = occurrences[now];
     const on = places.current[now];
     if (typeof Highlight !== "undefined" && CSS.highlights) {
       const mark = (name: string, ranges: Place[]) => CSS.highlights.set(name, Object.assign(new Highlight(...ranges.filter((p) => p instanceof Range)), { priority: 1 }));

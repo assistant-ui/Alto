@@ -193,7 +193,9 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   of a word is found in any script: only after a Latin, Greek or Cyrillic
   letter does a match not end just before a separate accent. In
   tables and HTML grids, Find searches each field separately and scrolls to
-  the one that matches.
+  the one that matches. Find stays on the same match when earlier matches
+  come or go, even in the same block. If the match disappears, Find keeps
+  the same result number or moves to the last result.
 - **Settings.** How a page is set (`Page.look`: its font, spacing, background,
   numbered headings, a title in the middle) is the file's, the same for everyone
   on it. How a person likes pages (`src/prefs.ts`) is theirs, on their device.
