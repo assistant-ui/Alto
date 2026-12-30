@@ -130,10 +130,10 @@ const ITEM = {
   },
   required: ["id", "created", "status", "text", "size"],
 } as const;
-/** What list and marked say of an item that mark has no use for: it may come along, and is no mistake. */
-const LISTED = Object.fromEntries(
+/** What list and marked say of an item, but for a tool's `own` names: it may come along, and is no mistake. */
+const listed = (...own: string[]) => Object.fromEntries(
   Object.entries({ ...ITEM.properties, history: { type: "array", items: { type: "object" } }, from: { type: "string" } })
-    .filter(([name]) => !["id", "status", "note", "links", "until"].includes(name))
+    .filter(([name]) => !own.includes(name))
     .map(([name, schema]) => [name, { ...schema, description: "As list gives it. Not used." }]),
 );
 
@@ -224,15 +224,19 @@ const HarvestHost = resource((file: HarvestFile) => {
                 show: { type: "string", description: "The command that shows the case whole (nomos errors show ER-12)." },
                 p95: { type: "integer", description: "A slow-frame group's 95th percentile, ms." },
               },
+              additionalProperties: false,
             },
             mark: {
               type: "object",
               description: "The status a new item starts in, as mark takes it (a known error case's park, with its note and until): set before anyone hears of it. Left out of an update.",
               properties: { status: { type: "string", enum: STATES }, note: { type: "string" }, links: { type: "array", items: { type: "string" } }, until: { type: "string" } },
               required: ["status"],
+              additionalProperties: false,
             },
+            ...(listed("text", "card", "repo", "source", "key", "facts") as {}),
           },
           required: ["text"],
+          additionalProperties: false,
         },
         execute: ({ text, card, repo, commit, run, cwd, source, key, facts, mark }, { caller }) => commands.as(caller).post(text, card, { repo, commit, run, cwd }, { source, key, facts, mark }),
       }),
@@ -281,7 +285,7 @@ const HarvestHost = resource((file: HarvestFile) => {
             note: { type: "string", description: "Why, in a sentence or two (up to 500 characters). Needed for every status but in-progress." },
             links: { type: "array", items: { type: "string" }, description: "Where it happened: a PR, a commit, a card." },
             until: { type: "string", description: "snoozed (needed) and park (optional) only: when it comes back to New, 30m, 2h, 3d or 1w from now, a date (2026-12-01, at midnight UTC) or a time with Z or an offset (2026-12-01T09:00Z)." },
-            ...(LISTED as {}),
+            ...(listed("id", "status", "note", "links", "until") as {}),
           },
           required: ["id", "status"],
           additionalProperties: false,
