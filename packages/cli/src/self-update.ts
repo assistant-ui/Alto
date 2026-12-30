@@ -291,7 +291,7 @@ export function updateNews(): string | undefined {
   return undefined;
 }
 
-// The Board module (a copy) starts an update and says its news around each of its commands, its hooks too, as the
+// The Board module starts an update and says its news around each of its commands, its hooks too, as the
 // Board CLI does. In this CLI the front door does both, once for every command (besideCommand), so here only the
 // module's forced start is one: alto agent's, and a board's refusal of this CLI as too old.
 export const autoUpdate = (options: { force?: boolean } = {}): boolean => options.force === true && startUpdate(options);

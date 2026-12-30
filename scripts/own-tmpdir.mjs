@@ -4,7 +4,7 @@
 // of the shared TMPDIR before and after: other runs write there at the same time. Its name is short: tests put
 // sockets under it, and macOS caps a socket's path at 104 bytes.
 //
-// This file is the guard's one source. assistant-ui/board, harness-sdk and tracehub run copies of it, each at
+// This file is the guard's one source. assistant-ui/inbox, harness-sdk and tracehub run copies of it, each at
 // scripts/own-tmpdir.mjs, whose first line names the Alto commit they were copied from. A copy that was edited there
 // refuses to run. After a change here lands, copy it into each of them with --copy-to and push it there.
 //
