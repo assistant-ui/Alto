@@ -62,8 +62,12 @@ export function Composer({ label = "Message", text, hints = NO_HINTS, files = []
   useLayoutEffect(() => {
     const el = field.current;
     if (!el) return;
+    // Its box keeps its height as the field folds to be measured: a list above would grow for that moment, and leave its foot.
+    const box = words.current!;
+    box.style.minHeight = `${box.offsetHeight}px`;
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 192)}px`;
+    box.style.minHeight = "";
   }, [text]);
   useNewest(words, text, !!own && !!listening);
   const send = (e?: FormEvent) => {
