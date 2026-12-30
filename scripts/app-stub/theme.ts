@@ -1,3 +1,5 @@
+import { shortcutKey } from "../../packages/ui/src/input/keys.ts";
+
 export function installTheme() {
   // D switches light and dark as in the shell. Load the kit on the first press or before
   // the page draws if a theme was saved. Match the fade in shift.
@@ -20,7 +22,7 @@ export function installTheme() {
   fade.textContent = "::view-transition-old(root), ::view-transition-new(root) { animation-duration: 300ms; animation-timing-function: ease-in-out; }";
   document.head.append(fade);
   document.addEventListener("keydown", (e: KeyboardEvent) => {
-    if (e.key.toLowerCase() !== "d" || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.repeat || e.defaultPrevented) return;
+    if (shortcutKey(e) !== "d" || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.repeat || e.defaultPrevented) return;
     if (e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]")) return;
     void theme().then(({ isDark, setDark }) => {
       const change = () => setDark(!isDark());

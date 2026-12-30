@@ -1,5 +1,6 @@
 // Slide renderer with overflow detection and fullscreen presenter with keyboard/click navigation and Wake Lock.
 import { Button, cn } from "alto-ui";
+import { shortcutKey } from "alto-ui/keys";
 import { Markdown } from "alto-ui/markdown";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { isTitle, titleOf } from "../shared/deck";
@@ -92,8 +93,9 @@ export function Present({ slides, start, onExit }: { slides: string[]; start: nu
       Home: 0,
       End: last,
     };
+    const next = to[e.key] ?? (e.shiftKey ? undefined : to[shortcutKey(e)]);
     if (e.key === "Escape") onExit(now);
-    else if (e.key in to) go(to[e.key]!);
+    else if (next !== undefined) go(next);
     else return;
     e.preventDefault();
   });

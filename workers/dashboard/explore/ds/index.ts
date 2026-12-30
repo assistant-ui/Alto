@@ -1,5 +1,5 @@
 // The Alto design system, as its export gives it: tokens.css, bundle.css, bundle.js and types.d.ts (index.d.ts there).
-// Changes to bundle.js: its global is window.Alto (the export names it window.appOS), `inert` is a boolean, as React 19 reads it (the original passes "" for true), and the
+// Changes to bundle.js: its global is window.Alto (the export names it window.appOS), `inert` is a boolean, as React 19 reads it (the original passes "" for true), ⌘K goes by alto-ui's shortcutKey, and the
 // icon set gains sun-03 and moon-02 for the theme button, and the SearchDialog has a search glyph before its field and, given `preview`, a second side that shows
 // the active item (CommandPalette's `icon` and `preview`; .hs-palette-split), and its dialogs over the page (search, cookies) go in the element marked
 // data-ds-root where there is one, not <body>: in Alto's shell that is Explore's own, whose styles reach no further. Its dark colours are the page's own.

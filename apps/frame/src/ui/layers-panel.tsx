@@ -5,7 +5,7 @@ import { reparentOps } from "../model/hierarchy-ops";
 import { deleteSelection } from "../state/actions";
 import { useEditor, useEditorState } from "../state/editor";
 import { Icon } from "./icons";
-import { commitFirst, composing, escapes } from "alto-ui/keys";
+import { commitFirst, composing, escapes, shortcutKey } from "alto-ui/keys";
 
 interface Row {
   node: SceneNode;
@@ -65,7 +65,7 @@ export function LayersPanel() {
       h: () => setProps(node, { visible: !node.visible }),
       l: () => setProps(node, { locked: !node.locked }),
     };
-    const run = !e.metaKey && !e.ctrlKey && !e.altKey ? keys[e.key] : undefined;
+    const run = !e.metaKey && !e.ctrlKey && !e.altKey ? (keys[e.key] ?? (e.shiftKey ? undefined : keys[shortcutKey(e)])) : undefined;
     if (!run) return;
     e.preventDefault();
     e.stopPropagation();
