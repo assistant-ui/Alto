@@ -132,10 +132,11 @@ export function markEditing(tools: Tools, marks: readonly Mark[], unit: number, 
   const chosen = marks.find(({ id }) => id === picked);
   const wrote = (one: Mark, text: string | undefined) => {
     setWriting(undefined);
-    const was = marks.some(({ id }) => id === one.id);
+    // As it is by now: somebody may have moved or colored it since its words were opened.
+    const now = marks.find(({ id }) => id === one.id);
     if (text === undefined || text === one.text) return;
-    if (!text) return void (was && onUnmark(one.id));
-    onMark({ ...one, text });
+    if (!text) return void (now && onUnmark(one.id));
+    onMark({ ...(now ?? one), text });
     setHand({ hand: "select" });
     setPicked(one.id);
   };
