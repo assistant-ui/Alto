@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated December 30, 2026
+Last updated January 1, 2027
 
 Alto is made by AgentbaseAI Inc., a Delaware company in San Francisco. This page says what Alto keeps about you, who else gets it, and what you can do about it. It covers alto-os.com, Alto for Mac, the Alto cloud and Alto's command line tools. Questions: [privacy@assistant-ui.com](mailto:privacy@assistant-ui.com).
 
@@ -18,6 +18,8 @@ Alto is made by AgentbaseAI Inc., a Delaware company in San Francisco. This page
 
 **Your files.** What you and your apps put in files, their names and folders, attachments, and who you share them with. Also who was on a file before, when it was made and last changed, and who last had it open and when. We also keep count of how much you store. If someone who runs Alto changes, or prepares to change, who a file or an app's key is shared with, we keep who did it, when, for whom and why, and tell the owner if it changed.
 
+**Drafts without an account.** A draft you make without an account is on our servers. It's deleted 24 hours after it was last open, unless you sign in and keep it. If its page stays open, it can stay up to 7 days longer. This is for Canvas and Stickies. We don't know whose a draft is, only which browser made it. Anyone using that browser can open it, delete it, or add it to their account.
+
 **Your conversations with Chat.** Chat is Alto's assistant. In your account we keep what you write to it and what it answers, the pictures and text files you attach, and the steps it took to make an app, with parts of that app's code. You can delete a conversation in Chat.
 
 **Your Home.** Which apps, and which files and folders in Alto's cloud, are on it, with their names and where they stand, and how Home is shown, and when and in which of your browsers each was last changed. Files and folders on a host you run yourself are left out. When you remove something, we keep only a code that tells your other devices it is gone.
@@ -30,7 +32,7 @@ Alto is made by AgentbaseAI Inc., a Delaware company in San Francisco. This page
 
 **Settings and notices.** What you allowed each app, and when and in which of your browsers you last decided it, what each app spent of your AI key today, other sites you let open your apps, your invites, recent notices from apps, and the devices you turned notifications on for.
 
-**Logs and error reports.** Our servers log requests, with your IP address, browser, and the page asked for. We also count some requests by IP address to stop abuse. When something breaks or is slow, Alto sends us the error message, the app, the page's path and what kind of device it is. We don't add your name, but these can contain your Alto ID, a handle, a file name, or words an app put there. Alto also counts how long it takes to load, to open things and to answer presses, keys and scrolling, also when you're signed out: how long, on which kind of page or in which of our apps, with Alto's version, the kind of device and browser, and how fast your connection answers. We don't add your name, your account, what you typed or the names of your files.
+**Logs and error reports.** Our servers log requests, with your IP address, browser, and the page asked for. We also count some requests by IP address to stop abuse. We also count drafts made without an account by network, so that nobody uses up the day's limit for everyone. When something breaks or is slow, Alto sends us the error message, the app, the page's path and what kind of device it is. We don't add your name, but these can contain your Alto ID, a handle, a file name, or words an app put there. Alto also counts how long it takes to load, to open things and to answer presses, keys and scrolling, also when you're signed out: how long, on which kind of page or in which of our apps, with Alto's version, the kind of device and browser, and how fast your connection answers. We don't add your name, your account, what you typed or the names of your files.
 
 **Discord.** During the developer preview, using Alto signed in takes joining our Discord. We keep your Discord ID, whether you are in our server, and which Alto accounts your Discord account was used for. Joining adds you to our Discord server, where other members can see you.
 
@@ -39,13 +41,15 @@ Alto is made by AgentbaseAI Inc., a Delaware company in San Francisco. This page
 ## What stays with you
 
 - Drafts of apps you build, some settings, and an ElevenLabs key are stored in your browser. A copy of changes you haven't committed in Forge is, too. It stays there after you sign out, and Forge shows it to nobody else. An Anthropic key you save while signed out is stored in your browser as well. So are your conversations in Alto's earlier chat: they go to your account only if you say yes to moving them.
+- Changes to a draft made without an account that haven't reached us yet stay in your browser for up to a day.
+- After you sign out, the names of your files and of files shared with you stay in this browser until you clear its data; nobody can open the files with them.
 - Files on a host you run yourself are stored there, not with us. Only webhooks sent through our relay wait on our servers, for up to three days.
 
 ## Why we use it
 
 To run Alto for you, keep it secure, fix it, and answer you. In the EEA, the UK and Switzerland, our legal bases are:
 
-- **Contract:** your account, files, connections, agents and notices. Without them we can't give you Alto.
+- **Contract:** your account, files, drafts without an account, connections, agents and notices. Without them we can't give you Alto.
 - **Legitimate interests:** logs, error reports, timings, sign-in records and what we keep of a deleted account, to keep Alto safe and working. Emails you send us, to answer you and to have a record of what you asked. During the developer preview also your Discord ID and what we keep with it, so that nobody makes many Alto accounts and the people who try Alto can tell us what breaks.
 - **Consent:** connections and notifications you turn on, which you can turn off again. Discord isn't one of them: you can leave our server, but then you can't use Alto signed in.
 - **Legal obligation:** when the law makes us keep or hand over something.
@@ -107,6 +111,7 @@ We are in the United States, and so is our sign-in database. Files in Alto's clo
 ## How long we keep it
 
 - **Files, connections and settings:** until you delete them or your account. A file you handed over belongs to its new owner and stays when you close your account, with what you wrote in it. A file you share with an editor can go to them when your account is deleted, instead of being deleted: Close account shows what becomes of each file, and lets you have it deleted.
+- **Drafts without an account:** until 24 hours after they were last open, up to 7 days longer while a page stays open.
 - **Files in Trash:** 30 days, then they are deleted. You can also delete them at once.
 - **What only you can see in a file,** such as changes you haven't committed in Forge: until you commit or discard it, the file is deleted for good, or you delete your account. If you are taken off the file, for 30 more days. The file's owner and editors can't see it.
 - **Files without an owner:** deleted after 90 days without anyone opening them.
@@ -124,15 +129,17 @@ We are in the United States, and so is our sign-in database. Files in Alto's clo
 - **Your account and sign-in records:** as long as you have the account.
 - **After your account is deleted:** for 6 months its Alto ID, when it was deleted, what couldn't be, and whether we closed it ourselves for abuse, so that we can delete old data that comes back. If we couldn't delete something or end a connection, we keep all this past the 6 months, until that is settled. For good, a code made from your handle, so that nobody else can take it. For good, our record of sharing changes made by the people who run Alto, with the Alto IDs in it. If your sign-in account is deleted too, our log keeps its ID and the date for good.
 
-Deleted data can stay in Cloudflare's and Neon's recovery history for up to 30 days, and error reports, timings and emails in our backups for more than a year. Copies others made of a file you shared are theirs.
+Deleted data, drafts without an account too, can stay in Cloudflare's and Neon's recovery history for up to 30 days, and error reports, timings and emails in our backups for more than a year. Copies others made of a file you shared are theirs.
 
 ## Cookies
 
-Alto uses cookies only for signing in and keeping that safe, none for ads or analytics. It uses your browser's storage for settings, apps and offline use. We don't track you across other websites, so we don't respond to Do Not Track signals.
+Alto uses cookies for signing in and keeping that safe, and to remember a draft you made without an account. None are for ads or analytics. The draft's cookie holds a random number, and ends 48 hours after you last opened a draft. Alto uses your browser's storage for settings, apps and offline use. We don't track you across other websites, so we don't respond to Do Not Track signals.
 
 ## Your choices and rights
 
 In Alto you can delete files, remove connections and keys, sign out agents, turn off notifications, and change your handle.
+
+We can't tell which draft without an account is yours. Delete it yourself in the browser that made it, or let it end after a day.
 
 Email [privacy@assistant-ui.com](mailto:privacy@assistant-ui.com) to get a copy of your information, correct it, move it, limit or object to how we use it, or delete your account. We may check that it is you. We answer within a month, or tell you if we need more time. We delete an account 30 days after you ask; until then you can change your mind. Your sign-in account also works for assistant-ui's other products, so tell us if you want to keep that part.
 

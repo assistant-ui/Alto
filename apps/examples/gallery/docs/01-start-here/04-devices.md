@@ -30,7 +30,7 @@ In Pages, Canvas and Slides, **Offline** means the app is trying to reconnect. I
 
 ## Before you lend someone your phone
 
-Anyone using the same browser can open files under **This device**, even after you sign out. For a private guest board, [move it to your account](02-sign-in.md#bring-a-board-with-you) first. Check that you can open it in **Alto cloud** and that it’s gone from **This device**. Then sign out.
+Anyone using the same browser can open files under **This device**, even after you sign out. The same goes for a draft made without an account, until it’s deleted. For a private guest board, [move it to your account](02-sign-in.md#bring-a-board-with-you) first. Check that you can open it in **Alto cloud** and that it’s gone from **This device**. Then sign out.
 
 If private work still lives in that browser, give your friend a separate profile or keep the phone with you. [Check local copies, app drafts and AI keys](../04-help/02-your-data.md#leave-a-shared-computer).
 

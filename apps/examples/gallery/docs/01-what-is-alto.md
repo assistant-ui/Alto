@@ -14,7 +14,7 @@ Keep favorites on [Home](01-start-here/03-home.md) and find more apps in [Explor
 
 ## Keep your work
 
-A signed-out board lives in this browser. Clearing site data or quitting Safari can erase it. To use it on your phone and computer, [sign in](01-start-here/02-sign-in.md) in the browser where you started, reopen the board and check it in **Library → Alto cloud**. Then sign in on your [other device](01-start-here/04-devices.md).
+A board you make signed out is a draft on Alto’s servers. It’s deleted 24 hours after it was last open. To keep it and use it on your phone and computer, [sign in](01-start-here/02-sign-in.md) in the browser where you started, and check it in **Library → Alto cloud**. Then sign in on your [other device](01-start-here/04-devices.md).
 
 Alto is a [developer preview](04-help/01-developer-preview.md). For now, an Alto account is free and requires joining Alto’s Discord. [Keep a copy outside Alto](02-apps-and-files/04-copies-and-trash.md#keep-a-copy-outside-alto) of anything you can’t replace.
 

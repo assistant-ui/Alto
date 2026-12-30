@@ -21,7 +21,8 @@ Alto is a developer preview: things change, and some don’t work yet. Try a sma
 
 ## Where to take extra care
 
-- **Local work.** A guest board, an app draft and a local project may exist in one browser only. Private windows and clearing site data can erase them. Even quitting Safari can clear an app’s local storage.
+- **Guest boards.** A board made without an account is a draft for a day. [Sign in to keep it](../01-start-here/02-sign-in.md#bring-a-board-with-you).
+- **Local work.** An app draft and a local project may exist in one browser only. Private windows and clearing site data can erase them. Even quitting Safari can clear an app’s local storage.
 - **Offline changes.** Keep the tab open and [check that your changes reached the file](../01-start-here/04-devices.md#if-you-go-offline) before switching devices.
 - **New and third-party apps.** Explore includes experiments. Check the publisher, the permissions and whether the app offers a useful export. Try it with sample data first.
 - **Agents.** The options vary by account and host. Try a disposable project first. Review what an agent changed before relying on it.
