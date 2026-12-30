@@ -112,7 +112,7 @@ function saidOf(edit: Edit, before: Page, made = true): string {
 
 /** An edit it sent, over the page as it is now: it reads what is there first, so nothing of it is laid together with an older one. */
 function ownEdit(input: unknown, page: Page): Edit {
-  const { from, filesFrom, ...sent } = (typeof input === "object" && input ? input : {}) as Record<string, unknown>;
+  const { from, filesFrom, titleFrom, ...sent } = (typeof input === "object" && input ? input : {}) as Record<string, unknown>;
   const edit = readEdit(sent, page);
   const stray = strayField(sent, edit, EDIT.parameters.properties);
   if (stray) throw new Error(stray);
@@ -176,6 +176,7 @@ const ASKED: { [K in keyof Required<Edit>]: (to: Required<Edit>[K], before: Page
   // Not in an edit of its own (ownEdit).
   from: () => ({ lines: [], loses: false }),
   filesFrom: () => ({ lines: [], loses: false }),
+  titleFrom: () => ({ lines: [], loses: false }),
 };
 const both = ([before, after]: [Page, Page], said: (page: Page) => string): [string, string] => [said(before), said(after)];
 

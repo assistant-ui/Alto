@@ -1,6 +1,7 @@
 // Two people's changes to one text, in one text (a dump, a sticky, a note on a board): what each of them wrote stays.
 // What becomes of the words both changed is decided here alone (lay). And how a field shows it while somebody types in it.
 import { lineHunks } from "./line-hunks";
+import { oneLine } from "./one-line";
 import { holds, kept, rebase, stretch, wordsOf } from "./rebase";
 
 /**
@@ -33,6 +34,12 @@ export function lay(base: string, mine: string, theirs: string, line = false, la
   const [start, end] = lines(mine, from, toB);
   const text = below(theirs, mine.slice(start, end));
   return { text, move: (i) => (text === theirs ? Math.min(i, text.length) : text.length - Math.min(end - start, Math.max(0, end - i))) };
+}
+
+/** The same for a text that is one line and stays one (a title): what would go below stands beside. */
+export function layLine(base: string, mine: string, theirs: string): ReturnType<typeof lay> {
+  const both = lay(base, mine, theirs, true);
+  return { text: oneLine(both.text), move: (i) => oneLine(both.text.slice(0, both.move(i))).length };
 }
 
 /**
@@ -274,10 +281,10 @@ export function carried(was: string, now: string, at: number): number {
  * result and the selection into the element itself. Answers what the field shows then. Whoever calls it sets what they
  * compare the next key with in the same step: a text the field gets only when React draws lets a key in between be
  * read as if its writer had taken out what they never saw. React's own next draw finds the text there already.
- * `base`: what `from` was changed from, where it is what this page sent last (layOn).
+ * `base`: what `from` was changed from, where it is what this page sent last (layOn). `line`: it is one line (layLine).
  */
-export function layInto(field: HTMLInputElement | HTMLTextAreaElement, from: string, mine: string, theirs: string, later = false, base?: string): string {
-  const both = base === undefined ? lay(from, mine, theirs, false, later) : layOn(base, from, mine, theirs);
+export function layInto(field: HTMLInputElement | HTMLTextAreaElement, from: string, mine: string, theirs: string, later = false, base?: string, line = false): string {
+  const both = line ? layLine(from, mine, theirs) : base === undefined ? lay(from, mine, theirs, false, later) : layOn(base, from, mine, theirs);
   if (both.text === mine) return mine;
   const { selectionStart, selectionEnd } = field;
   const [start, end] = [both.move(selectionStart ?? 0), both.move(selectionEnd ?? 0)];

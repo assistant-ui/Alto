@@ -267,6 +267,8 @@ export function ownUndo<El extends HTMLElement>(el: El, words: Words<El>): Field
   listens = true;
   const field = fields.get(el);
   field?.heard();
+  // What is typed after the caret left and came back is a step of its own.
+  run = undefined;
   return field ?? new Field(el, words);
 }
 

@@ -23,7 +23,7 @@ import { pathProblem, SANDBOX, type SandboxFile } from "../../shared/sandbox/fil
 import { revsAfter, unreadBlocks } from "alto-ui/agent-blocks";
 import { markOf, mayGo, type Unread } from "alto-ui/as-seen";
 import { REACTIONS, TABLE } from "alto-ui/file-rules";
-import { lay } from "alto-ui/lay";
+import { lay, layLine } from "alto-ui/lay";
 import { isOneLine, oneLine } from "alto-ui/one-line";
 import { bothCells, eitherWay, layBlocks, overfills, type Blocks } from "alto-ui/lay-blocks";
 import { lineHunks, type Hunk } from "alto-ui/line-hunks";
@@ -155,6 +155,8 @@ export const skillName = (title: string): string =>
 
 export type Edit = {
   title?: string;
+  /** The title as it was where `title` was changed. What somebody else changed in it since stays (apply); without it, `title` wins whole. */
+  titleFrom?: string;
   /** "" takes it away. */
   icon?: string;
   /** "" takes it away. */
@@ -373,6 +375,9 @@ function fileAfter(page: Pick<Page, "files">, edit: Edit, path: string): string 
   return mine === null ? now : lay(from, mine, now).text;
 }
 
+/** The title after an edit that has one, with what somebody else changed in it since (titleFrom). */
+const titleAfter = (page: Pick<Page, "title">, { title, titleFrom }: Edit): string => (titleFrom === undefined ? title! : layLine(titleFrom, title!, page.title).text);
+
 /** What an edit of `files` was made over (Edit.filesFrom), of the page's files as they were. */
 export const filesFrom = (files: Record<string, unknown>, was: Record<string, string>): Record<string, string> =>
   Object.fromEntries(Object.keys(files).flatMap((path) => (was[path] === undefined ? [] : [[path, was[path]]])));
@@ -534,6 +539,8 @@ export function readEdit(input: unknown, page: Page): Edit {
   if (e.title !== undefined) {
     if (typeof e.title !== "string" || e.title.length > MAX.title || !isOneLine(e.title)) throw new Error(`A title is one line of at most ${MAX.title} characters.`);
     edit.title = e.title;
+    if (typeof e.titleFrom === "string") edit.titleFrom = e.titleFrom;
+    if (titleAfter(page, edit).length > MAX.title) throw new Error(`Someone else is writing the title too. Together it is over ${MAX.title} characters.`);
   }
   if (e.icon !== undefined) {
     if (typeof e.icon !== "string" || (e.icon && !EMOJI.test(e.icon) && !GLYPH.test(e.icon))) throw new Error('An icon is one emoji, or a glyph by its name, as "glyph:rocket".');
@@ -827,7 +834,8 @@ export const BLOCKS: Blocks<Block> = {
  * this too, so both sides come to the same page.
  */
 export function apply(page: Page, edit: Edit): Set<string> {
-  if (edit.title !== undefined && edit.title !== page.title) page.title = edit.title;
+  const title = edit.title === undefined ? page.title : titleAfter(page, edit);
+  if (title !== page.title) page.title = title;
   if (edit.icon !== undefined && edit.icon !== page.icon) page.icon = edit.icon;
   if (edit.cover !== undefined && edit.cover !== page.cover) page.cover = edit.cover;
   if (edit.coverMotion !== undefined && edit.coverMotion !== page.coverMotion) page.coverMotion = edit.coverMotion;
