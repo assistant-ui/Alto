@@ -3,7 +3,7 @@ import { tool, type StatewireMcp } from "statewire/mcp";
 import { markOf, mayGo, notDone } from "alto-ui/as-seen";
 import type { McpCommands } from "../../../shared/mcp";
 import { endsOf, middle, turn, type Pt } from "../../shared/geometry";
-import { COLORS, fieldsOf, FILLS, KINDS, settle, SHAPES, type Item, type Kind, type Patch, type Settings, type State } from "../../shared/board";
+import { COLORS, fieldsOf, FILLS, itemOf, KINDS, settle, SHAPES, type Item, type Kind, type Patch, type Settings, type State } from "../../shared/board";
 import type { Commands } from "./host";
 
 /**
@@ -82,7 +82,7 @@ export function canvasMcpTools({
       execute: ({ ids }) => ({ items: state.items.filter((i) => (ids as string[]).includes(i.id)).map(withRev) }),
     }),
     add: tool({
-      description: "Puts items on the board. Each needs its kind; the rest is filled in when left out: an id, a place at the board's middle, a usual size and look, and the top of the pile. To join two items, add a line with from and to as their ids. Answers the ids, in order, and as revs, by id, the rev of each with words, which change and remove ask for.",
+      description: "Puts items on the board. Each needs its kind; the rest is filled in when left out: an id, a place at the board's middle, a usual size and look, and the top of the pile. To join two items, add a line with from and to as their ids. Answers the ids, in the order sent, and as revs, by id, the rev of each whose words are on the board as you sent them, which change and remove ask for. kept: ids that were taken by an item unlike yours, which stays as it is; yours wasn't added. Read it with get, and only if yours is another item, add yours again under another id.",
       parameters: { type: "object", properties: { items: { type: "array", items: ITEM } }, required: ["items"] },
       execute: async ({ items }, { caller }) => {
         const named = (Array.isArray(items) ? items : []).map((item) => ({ ...(item as object), id: (item as { id?: string } | null)?.id ?? crypto.randomUUID() }));
@@ -90,10 +90,15 @@ export function canvasMcpTools({
         const done = commands.as(caller).add(named as Item[]);
         // Of the words it sent alone: under an id that was there already, others may stand, which it hasn't read.
         const revs = Object.fromEntries((named as { id: string; text?: unknown }[]).flatMap(({ id, text }) => (typeof text === "string" && text && state.items.some((i) => i.id === id && "text" in i && i.text === text) ? [[id, markOf(text)]] : [])));
+        // Compared as the board would keep it, what wasn't sent filled in. A height is then the page's to fit to the words, a place in the pile the board's.
+        const kept = (named as Item[]).flatMap((item) => {
+          const there = state.items.find((i) => i.id === item.id);
+          return there && JSON.stringify(itemOf({ ...item, h: item.h ?? there.h, z: item.z ?? there.z })) !== JSON.stringify(itemOf(there)) ? [item.id] : [];
+        });
         await done;
         const ids = named.map((i) => i.id);
         worked(caller, ids);
-        return { ids, revs };
+        return { ids, revs, ...(kept.length && { kept }) };
       },
     }),
     change: tool({
