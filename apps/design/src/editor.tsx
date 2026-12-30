@@ -76,6 +76,8 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
   const [space, hold] = useState(false);
   const focusText = useRef<string>(undefined);
   const picked = useRef<string>(undefined);
+  /** Tab was the last key, with no press of the pointer since: Enter is for the button it led to. Once pressed, that button, which Enter presses again. */
+  const tabbed = useRef<unknown>(false);
   // An edit answered on another page selects nothing there.
   useEffect(() => () => void (picked.current = undefined), []);
   const [modal, open] = useState<ModalState>();
@@ -230,13 +232,17 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
     const change = () => resize(innerWidth);
     const release = (e: KeyboardEvent) => { if (e.code === "Space") hold(false); };
     const blur = () => hold(false);
+    const press = () => { tabbed.current = false; };
     addEventListener("resize", change);
     addEventListener("keyup", release);
     addEventListener("blur", blur);
-    return () => { removeEventListener("resize", change); removeEventListener("keyup", release); removeEventListener("blur", blur); };
+    addEventListener("pointerdown", press, true);
+    return () => { removeEventListener("resize", change); removeEventListener("keyup", release); removeEventListener("blur", blur); removeEventListener("pointerdown", press, true); };
   }, []);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
+      const was = tabbed.current;
+      tabbed.current = event.key === "Tab" || (event.key === "Enter" ? (was === true || was === event.target) && event.target : event.key === "Shift" && was);
       if (event.defaultPrevented || composing(event) || modal || removing || (event.target as Element)?.closest?.("input,textarea,[contenteditable=true],[role=dialog],[role=menu]")) return;
       const mod = event.metaKey || event.ctrlKey;
       const k = shortcutKey(event);
@@ -247,7 +253,9 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
       if (!mod && !event.altKey && !event.repeat) {
         if (k === "v" || k === "h") return pan(k === "h");
         if (event.code === "Digit1" && event.shiftKey) return center({ id: "" });
-        if (event.key === "Enter" && selected) return inspect(true);
+        // The row of a selected layer opens the inspector for all of them.
+        const pressed = tabbed.current && (event.target as Element).matches('button:not(.design-row[aria-pressed="true"])');
+        if (event.key === "Enter" && selected && !pressed) return inspect(true);
         if (canEdit && !lock) {
           if (k === "t") return insertItem(1);
           if (k === "f") return insertItem(0);
