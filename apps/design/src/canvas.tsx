@@ -2,6 +2,7 @@ import { Add01Icon, CenterFocusIcon, MinusSignIcon } from "@hugeicons/core-free-
 import { IconButton, PEOPLE_COLORS, PersonBox, Tip } from "alto-ui/kit";
 import type { HerePerson } from "alto-ui/here";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { flushSync } from "react-dom";
 import { fitRect, zoomAround, type Viewport } from "../../shared/viewport";
 import type { State } from "../backend/src/host";
 import { container, locate, lockedBy, maxDimension, moveTo, type Frame, type Layer, type Op } from "../shared/model";
@@ -167,6 +168,14 @@ export function Canvas({ views, state, selected, edit, select, canEdit, people, 
     drag.current = { ...point, id: n?.id, frame: n?.frame, free, view, revision, resize };
   }
 
+  const latest = useRef(down);
+  latest.current = down;
+  function press(e: PointerEvent<HTMLDivElement>) {
+    // The press doesn't take the focus by itself. A field of the selected layer starts saving what is typed in it as it is left, and the press then goes by the design with that in it.
+    if (e.button === 0 && e.isPrimary && !hand && document.activeElement?.matches(".settings-section :is(input, textarea)")) flushSync(() => e.currentTarget.focus({ preventScroll: true }));
+    latest.current(e);
+  }
+
   function destination(id: string, x: number, y: number): Drop | undefined {
     const el = hit(document.elementFromPoint(x, y));
     const target = el?.dataset.layer ?? el?.dataset.board;
@@ -240,7 +249,7 @@ export function Canvas({ views, state, selected, edit, select, canEdit, people, 
     <>
       <div ref={canvas} className="design-canvas" data-pan={hand || undefined} data-refocus="" tabIndex={0} aria-label="Design canvas"
         style={{ backgroundPosition: view.x + "px " + view.y + "px", backgroundSize: Math.max(10, 24 * view.zoom) + "px " + Math.max(10, 24 * view.zoom) + "px" }}
-        onPointerDownCapture={down} onPointerMove={move} onPointerUp={end} onPointerCancel={end}
+        onPointerDownCapture={press} onPointerMove={move} onPointerUp={end} onPointerCancel={end}
         onClickCapture={(e) => { e.preventDefault(); e.stopPropagation(); }} onDoubleClick={() => { if (!hand) inspect(); }}>
         <div className="design-world" style={{ transform: "translate(" + view.x + "px," + view.y + "px) scale(" + view.zoom + ")" }}>
           {doc.boards.map((board, i) => {
