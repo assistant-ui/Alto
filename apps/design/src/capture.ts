@@ -22,7 +22,7 @@ export async function snapshot(element: HTMLElement, fonts: string) {
     const last = block.lastElementChild;
     if (i && last && block instanceof HTMLElement && /^(block|list-item)$/.test(style.display) && !/flex|grid|contents/.test(node.parentElement!.style.display) && style.aspectRatio === "auto" && !getComputedStyle(last).display.startsWith("inline")) {
       const height = block.computedStyleMap?.().get("height")?.toString() ?? "";
-      if (height === "auto" || (height.includes("%") && /auto|%/.test(node.parentElement!.style.height))) node.style.height = height;
+      if (/^(auto|(fit|min|max)-content)$/.test(height) || (height.includes("%") && /auto|%|-content/.test(node.parentElement!.style.height))) node.style.height = height;
     }
     for (const url of [(node as HTMLImageElement).src, /^url\("(.+)"\)$/.exec(style.backgroundImage)?.[1]]) if (url && picture.safeParse(url).success) pictures.add(url);
   }
