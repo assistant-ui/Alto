@@ -198,9 +198,9 @@ export interface Meta {
   purging?: true;
   /**
    * A fork still being copied from that file (#forkCall): not a file yet. Nothing reaches it but the copy, no list
-   * names it, and one left unfinished a day is deleted (alarm). `blobs`: how far the blobs' copy is.
+   * names it, and one left unfinished a day is deleted (alarm). `blobs`: how far the blobs' copy is, `part` parts into `of`.
    */
-  forking?: { from: FileName; started: number; blobs?: { after?: { at: number; key: string }; part?: number } };
+  forking?: { from: FileName; started: number; blobs?: { after?: { at: number; key: string }; part?: number; of?: { at: number; key: string } } };
 }
 
 /** A file by its app, class and key. */
@@ -2177,7 +2177,7 @@ export class AppRunner extends DurableObject<Env> {
     source: (file) => this.#runner(file),
     bucket: () => this.env.BLOBS,
     blobs: () => this.#blobs(),
-    keep: (meta, after, part) => this.#kv.put("meta", { ...this.#meta()!, forking: { ...meta.forking!, blobs: { ...(after ? { after } : {}), ...(part ? { part } : {}) } } }),
+    keep: (meta, after, part, of) => this.#kv.put("meta", { ...this.#meta()!, forking: { ...meta.forking!, blobs: { ...(after ? { after } : {}), ...(part ? { part, of } : {}) } } }),
     purging: () => this.#meta()!.purging,
   });
 
