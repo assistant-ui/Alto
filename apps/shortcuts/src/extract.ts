@@ -291,6 +291,9 @@ const amount = `${amountSign}(?:${prefixed}|${plain})(?:${percentSuffix})?`;
 const amounts = new RegExp(String.raw`(?:${price}|${amount})(?![\ufe0f\u20e3])`, "gu");
 // Whichever begins first: “€1 000 000” is no phone number from its second group on.
 const phoneOrAmount = new RegExp(`(?<phone>${phone})|${amounts.source}`, "gu");
+const phoneAt = new RegExp(phone, "uy");
+const phoneHyphen = new RegExp(`[${hyphenChars}]`);
+const amountMark = new RegExp(String.raw`[%‰\p{Sc}${fractions}]|${exponent}$|${mixed}$`, "u");
 // Cents distinguish “+1.234.567,89” and “+1 234 567,50” (with U+202F or U+00A0) from phone numbers.
 const withCents = /^\+(?:[\d.]+[.,]|\d{1,3}(?:[\u00a0\u202f]\d{3})+,)\d{1,2}$/;
 const centsAfter = new RegExp(String.raw`^,\d{1,2}(?![.,:${spaceChars}]?\d)`);
@@ -301,6 +304,20 @@ const timestamp = new RegExp(
   "gu",
 );
 const isoTime = new RegExp(String.raw`^(?:[01]\d|2[0-3]):${minutesAndSeconds}${offset}?$`);
+
+// A range can take the country code in “12–+49 30 1234567”. Check at the plus in the original text.
+function phoneInRange(match: RegExpExecArray) {
+  const [range] = match;
+  for (let dash = range.indexOf("–+"); dash >= 0; dash = range.indexOf("–+", dash + 2)) {
+    phoneAt.lastIndex = match.index + dash + 1;
+    const candidate = phoneAt.exec(match.input);
+    if (!candidate) continue;
+    if (phoneHyphen.test(candidate[0]) || !amountMark.test(range)) return candidate;
+    // In “€12–+49 30 1234567” the phone continues past the price. In “€1 200–+1 000 000 5 €” another price follows.
+    const end = match.index + range.length;
+    if (phoneAt.lastIndex > end && !amountAhead.test(match.input.slice(end))) return candidate;
+  }
+}
 
 // Phone numbers first, then amounts in what is left: an amount is never read out of half a phone number, nor into one.
 function phonesAndAmounts(text: string) {
@@ -321,8 +338,12 @@ function phonesAndAmounts(text: string) {
   phoneOrAmount.lastIndex = 0;
   for (let match; (match = phoneOrAmount.exec(text.slice(start))); ) {
     if (!match.groups!.phone) {
-      if (endsInExponent.test(match[0])) splitAtComma();
-      continue;
+      const candidate = phoneInRange(match);
+      if (!candidate) {
+        if (endsInExponent.test(match[0])) splitAtComma();
+        continue;
+      }
+      match = candidate;
     }
     const at = start + match.index;
     // What is no phone number after all is read again from its second character on, for one inside it.
