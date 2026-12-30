@@ -20,6 +20,8 @@
 //   manifest's alto.server. The Alto cloud runs it as the app's server Worker;
 //   the sandbox's service worker sends the page's requests for those routes
 //   there, or to the page, which runs it when there is no cloud.
+//   What they import from next/server and next/cache is Alto's own (server.ts,
+//   cache.ts). Nothing is cached: a handler runs for every request.
 //   Model strings use the AI SDK's gateway provider, answered by Alto.
 //   `"use generative"` modules are compiled for the server with the app's own
 //   compiler, the one withAui's loader runs in `next build`.
@@ -38,9 +40,9 @@
 //   symbol, and not a bare URL origin.
 // - The Alto APIs the app's source calls go in the manifest's alto.apis:
 //   the build reads the app's own files, never node_modules.
-// - Dynamic pages, server actions, middleware and image optimization have no
-//   server here: the build warns about dynamic pages and middleware, and
-//   `next/image` is built unoptimized.
+// - Dynamic pages, revalidation, server actions, middleware and image
+//   optimization have no server here: the build warns about dynamic pages,
+//   revalidation and middleware, and `next/image` is built unoptimized.
 // - The folder is then packed into an unsigned .wbn, as alto() packs a Vite
 //   build: withAlto's `out`, relative to the project folder ("[hash]" works
 //   as in pack()), `dist/app.wbn` by default.
@@ -61,7 +63,7 @@ import { definedValues, skippedTransforms, type NextConfig } from "./config.ts";
 // The adapter runs from dist/next.js (its runtime files are dist/next-*.js),
 // or from src/next/adapter.ts in the Alto repo (Node strips the types).
 const fromSource = import.meta.url.endsWith(".ts");
-const sibling = (name: "runtime" | "page" | "server") =>
+const sibling = (name: "runtime" | "page" | "server" | "cache") =>
   fileURLToPath(new URL(fromSource ? `./${name}.ts` : `./next-${name}.js`, import.meta.url));
 
 interface Output {
@@ -130,15 +132,23 @@ function htmlFiles(dir: string): string[] {
     .map((e) => join(e.parentPath, e.name));
 }
 
-/** Resolves next/server to Alto's shim and server-only to nothing. */
-const nextShims: Plugin = {
+/**
+ * Resolves next/server and next/cache to Alto's shims and server-only to
+ * nothing. `revalidating` gets each file that imports revalidatePath or
+ * revalidateTag.
+ */
+const nextShims = (revalidating: Set<string>): Plugin => ({
   name: "alto-next-shims",
   setup(b) {
     b.onResolve({ filter: /^next\/server(\.js)?$/ }, () => ({ path: sibling("server") }));
+    b.onResolve({ filter: /^next\/cache(\.js)?$/ }, async ({ importer }) => {
+      if (/\brevalidate(Path|Tag)\b/.test(await uncommented(readFileSync(importer, "utf8"), importer))) revalidating.add(importer);
+      return { path: sibling("cache") };
+    });
     b.onResolve({ filter: /^(server-only|client-only)$/ }, () => ({ path: "empty", namespace: "alto-empty" }));
     b.onLoad({ filter: /.*/, namespace: "alto-empty" }, () => ({ contents: "", loader: "js" }));
   },
-};
+});
 
 /** By esbuild, which writes a module without its comments once it leaves the whitespace out. */
 const uncommented: Uncommented = async (code, file) => {
@@ -439,6 +449,7 @@ async function writeApp(
       `export default serve([${routes.map((r) => `{ pathname: ${JSON.stringify(r.pathname)}${r.only ? `, only: ${JSON.stringify(r.only)}` : ""}, load: ${r.only?.length === 0 ? "() => Promise.reject()" : `() => import(${JSON.stringify(r.file)})`} }`).join(", ")}]);`,
     ].join("\n");
     const tsconfig = join(projectDir, "tsconfig.json");
+    const revalidating = new Set<string>();
     await build({
       stdin: { contents: entry, resolveDir: projectDir, sourcefile: "alto-server.js", loader: "js" },
       bundle: true,
@@ -452,9 +463,13 @@ async function writeApp(
       tsconfig: existsSync(tsconfig) ? tsconfig : undefined,
       banner: { js: SERVER_BANNER },
       define: { ...define, "process.env.NODE_ENV": '"production"' },
-      plugins: [nextShims, generative(projectDir)],
+      plugins: [nextShims(revalidating), generative(projectDir)],
       logLevel: "warning",
     });
+    if (revalidating.size) {
+      const files = [...revalidating].map((f) => relative(projectDir, f).split(sep).join("/")).sort();
+      warnings.push(`${listed(files)}: revalidatePath and revalidateTag do nothing in Alto. A page stays as it was built until the app's next update; have it fetch what changes from a route handler.`);
+    }
   }
 
   // The page shim goes first in every page, before Next's own scripts.

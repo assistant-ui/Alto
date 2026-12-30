@@ -13,6 +13,11 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   had `NEXT_REDIRECT` or `NEXT_HTTP_ERROR_FALLBACK;404`. The same goes for a redirect that Next makes at build time
   (`dynamic = "force-static"`, or generated params). After a form's POST the redirect is a 303, as in Next: the browser
   opens the address and doesn't post the form there too.
+- `withAlto`: an app builds when a route handler, or a package it uses, imports from `next/cache`. Before, `next build`
+  ended with `Could not resolve "node:stream"`, and so the site's own build failed too. Next caches nothing in Alto: a
+  page stays as it was built until the app's next update, and a handler runs for every request. So `revalidatePath` and
+  `revalidateTag` do nothing, and the build names the files that import them. A function given to `unstable_cache` or
+  marked `"use cache"` runs each time. `updateTag` and `refresh` throw in a route handler, as in Next.
 - `alto({ server })`: in an app of several pages, each page that Vite builds can call the app's server as `index.html`
   does. Before, on any other page a request to one of the server's routes waited a minute and ended in a 504. This takes
   a new build of the app with this version. An HTML file in `public/` still can't call the server: Vite copies it as it
