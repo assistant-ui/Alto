@@ -227,7 +227,7 @@ export function choicesIn(facets: Facet[], entries: Entry[]): Choices[] {
 
 const NEVER = "Not opened on this device";
 const DAYS = ["Today", "Previous 7 days", "Previous 30 days", "Earlier", NEVER];
-/** The days a date is in, by the calendar. No "Yesterday": ago() counts hours, and would say it of another day at times. */
+/** The days a date is in, by the calendar. No "Yesterday": a file opened yesterday can still say "20 hours ago". */
 function daysOf(at: number | undefined): string {
   if (at === undefined) return NEVER;
   const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86400_000);
