@@ -26,8 +26,9 @@ import { REACTIONS, TABLE } from "alto-ui/file-rules";
 import { lay } from "alto-ui/lay";
 import { isOneLine, oneLine } from "alto-ui/one-line";
 import { bothCells, eitherWay, layBlocks, overfills, type Blocks } from "alto-ui/lay-blocks";
-import { rebase, stretch } from "alto-ui/rebase";
-import { fromMarkdown, plain } from "./inline";
+import { lineHunks, type Hunk } from "alto-ui/line-hunks";
+import { rebase, wordsOf } from "alto-ui/rebase";
+import { BIT, colorOf, fromMarkdown, MARKS, plain, toMarkdown, type Run } from "./inline";
 
 export const KINDS = ["text", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "callout", "code", "math", "sandbox", "app", "grid", "example", "media", "table", "divider"] as const;
 export type Kind = (typeof KINDS)[number];
@@ -621,7 +622,7 @@ export const MAX_LINK = 2000;
  * agents and other apps write them. Pages wrote a "(" as it is and its ")" as "%29" until Dec 2026, also a "(" with no
  * ")" at all: where a space or another link comes before every pair is closed, the link ends at the first ")". What else
  * marks words (*, ==, [) is found in addresses too, and ends none. The page reads and writes links with this
- * (inline.ts), and two people's changes are laid together with it (below).
+ * (inline.ts).
  */
 export function linkEnd(text: string, start: number): number {
   let depth = 0;
@@ -638,70 +639,6 @@ export function linkEnd(text: string, start: number): number {
     else if (/\s/.test(ch) || text.startsWith("](", i)) break;
   }
   return first < 0 ? text.indexOf(")", start) : first;
-}
-
-/**
- * Where the code whose first backtick is at `start` ends: the next backtick with no backslash before it, or -1. Nothing
- * else in it marks words. One right after the first is no code: the two are text, and with no end so is all the rest.
- * Read by the page and by what lays two people's changes together, as linkEnd is.
- */
-export function codeEnd(text: string, start: number): number {
-  for (let i = start + 1; i < text.length; i++) {
-    if (text[i] === "`") return i;
-    if (text[i] === "\\" && (text[i + 1] === "`" || text[i + 1] === "\\")) i++;
-  }
-  return -1;
-}
-
-/** What marks a block's inline Markdown, or (1) a character written plainly, which is none. A link's end is as far as its "](". */
-const MARKS = /(\\[\s\S])|\*+|~~|==|`|<\/?(?:u|color|bg)(?: \w+)?>|\[|\]\(/g;
-/** The marks in a block's inline Markdown, a link's end with its address, and where each starts. */
-function marksIn(text: string): { index: number; mark: string; plain?: string }[] {
-  const out: { index: number; mark: string; plain?: string }[] = [];
-  let to = 0;
-  for (const { 0: mark, 1: plain, index } of text.matchAll(MARKS)) {
-    // Inside a link's address or code.
-    if (index < to) continue;
-    if (mark === "`") {
-      const end = codeEnd(text, index);
-      if (end < 0) break;
-      to = end + 1;
-      if (end > index + 1) out.push({ index, mark }, { index: end, mark });
-      continue;
-    }
-    const end = mark === "](" ? linkEnd(text, index + 2) : index + mark.length - 1;
-    if (end < 0) continue;
-    to = end + 1;
-    out.push({ index, mark: text.slice(index, to), ...(plain && { plain }) });
-  }
-  return out;
-}
-function unmarked(text: string): string {
-  let out = "";
-  let at = 0;
-  for (const { index, mark, plain } of marksIn(text)) {
-    out += text.slice(at, index) + (plain ?? "");
-    at = index + mark.length;
-  }
-  return out + text.slice(at);
-}
-/** The marks of `marked` on `words`, which somebody changed meanwhile. Undefined where the words they were on are gone. */
-function remarked(marked: string, words: string): string | undefined {
-  const d = stretch(unmarked(marked), words);
-  if (d.to > d.from && d.toB === d.from) return undefined;
-  let out = "";
-  let written = 0;
-  let at = 0;
-  let last = 0;
-  for (const { index, mark, plain } of marksIn(marked)) {
-    if (plain) continue;
-    at += index - last;
-    last = index + mark.length;
-    const to = at <= d.from ? at : at >= d.to ? at + d.toB - d.to : d.toB;
-    out += words.slice(written, to) + mark;
-    written = to;
-  }
-  return out + words.slice(written);
 }
 
 /** The words of a block's inline Markdown as the page reads them. */
@@ -727,6 +664,78 @@ function pairUp(text: string, mine: string, now: string): boolean {
   const had = new Map<string, number[]>();
   for (const { words, marks } of [...linesRead(mine), ...linesRead(now)]) had.set(words, had.get(words)?.map((m, i) => m & marks[i]!) ?? marks);
   return linesRead(text).every(({ words, marks }) => had.get(words)?.every((m, i) => (m & marks[i]!) === m));
+}
+
+/** What a letter has besides itself: each mark, then its link, its color and the color it stands on. */
+type Dress = readonly (string | undefined)[];
+const looksOf = (text: string): Dress[] =>
+  fromMarkdown(text).flatMap((run) => new Array<Dress>(run.text.length).fill([...MARKS.map((mark) => (run.marks & BIT[mark] ? mark : undefined)), run.href, run.color, run.bg]));
+/** What all of `looks` have. */
+const shared = (looks: Dress[]): Dress => (looks[0] ?? []).map((had, k) => (looks.every((look) => look[k] === had) ? had : undefined));
+/** Where `b` differs from `a`, letter by letter in the lines that changed. */
+const lettersApart = (a: string, b: string): Hunk[] =>
+  lineHunks(a, b).flatMap((h) =>
+    lineHunks(a.slice(h.from, h.to), b.slice(h.fromB, h.toB), (text) => text.split("")).map((l) => ({ from: h.from + l.from, to: h.from + l.to, fromB: h.fromB + l.fromB, toB: h.fromB + l.toB })),
+  );
+/** The looks of a text's letters on those of another, `apart` from it: a letter put in place of others has what they all had, and one put between two what both have. */
+function lookOn(looks: Dress[], apart: Hunk[]): Dress[] {
+  const out: Dress[] = [];
+  let at = 0;
+  for (const h of apart) {
+    out.push(...looks.slice(at, h.from));
+    const there = h.to > h.from ? looks.slice(h.from, h.to) : [looks[h.from - 1] ?? [], looks[h.from] ?? []];
+    out.push(...new Array<Dress>(h.toB - h.fromB).fill(shared(there)));
+    at = h.to;
+  }
+  return out.concat(looks.slice(at));
+}
+/** Whether `text` still has each mark, link and color that `side` put on its words since `from`. A space may go without. */
+function dressed(text: string, from: string, side: string): boolean {
+  const [words, all] = [read(side), read(text)];
+  const before = lookOn(looksOf(from), lettersApart(read(from), words));
+  const put = looksOf(side).map((look, i) => look.map((had, k) => (had !== before[i]?.[k] ? had : undefined)));
+  if (!put.some((look) => look.some(Boolean))) return true;
+  const looks = looksOf(text);
+  const apart = lettersApart(words, all);
+  if (!lookOn(put, apart).every((look, i) => !all[i]!.trim() || look.every((had, k) => had === undefined || had === looks[i]![k]))) return false;
+  // Nor are the words gone that it put one on.
+  return apart.every((h) => h.toB > h.fromB || put.slice(h.from, h.to).every((look, i) => !words[h.from + i]!.trim() || look.every((had, k) => had === undefined || goesOn(put, h, h.from + i, k))));
+}
+/** Whether what the letter at `i` was given goes on, past the hunk that took it. */
+function goesOn(put: Dress[], h: Hunk, i: number, k: number): boolean {
+  let [a, b] = [i, i];
+  while (a >= h.from && put[a]?.[k] === put[i]![k]) a--;
+  while (b < h.to && put[b]?.[k] === put[i]![k]) b++;
+  return (a < h.from && put[a]?.[k] === put[i]![k]) || (b >= h.to && put[b]?.[k] === put[i]![k]);
+}
+/**
+ * The words of `words`, which is `mine` or `now`, with what each of the two changed in how they look since `from`: marks, links and
+ * colors. The other one says the same, or what `from` does. On a word both wrote, what either has stays: one typed anew is no mark
+ * taken away. Undefined where both put another link or color on a letter.
+ */
+function dress(words: string, from: string, mine: string, now: string): string | undefined {
+  const said = read(words);
+  const [was, my, their] = [from, mine, now].map((text) => lookOn(looksOf(text), lettersApart(read(text), said))) as [Dress[], Dress[], Dress[]];
+  const anew = new Set<number>();
+  if (read(mine) === read(now)) for (const h of lineHunks(read(from), said, wordsOf)) for (let i = h.fromB; i < h.toB; i++) anew.add(i);
+  const runs: Run[] = [];
+  for (const [i, ch] of said.split("").entries()) {
+    // The second half of an emoji is as its first.
+    const last = runs.at(-1);
+    if (last && /[\uDC00-\uDFFF]/.test(ch)) {
+      last.text += ch;
+      continue;
+    }
+    const look: (string | undefined)[] = [];
+    for (let k = 0; k < MARKS.length + 3; k++) {
+      const [had, a, b] = [was[i]?.[k], my[i]?.[k], their[i]?.[k]];
+      if (a !== had && b !== had && a !== b && a && b) return undefined;
+      look.push(anew.has(i) && (!a || !b) ? (a ?? b) : a === had ? b : b === had ? a : (a ?? b));
+    }
+    const [href, color, bg] = look.slice(MARKS.length);
+    runs.push({ text: ch, marks: MARKS.reduce((sum, mark, k) => sum + (look[k] ? BIT[mark] : 0), 0), href, color: colorOf(color), bg: colorOf(bg) });
+  }
+  return toMarkdown(runs);
 }
 
 /** A sandbox's files, changed twice from `from`: file by file. Undefined where both changed the same words of one, or one changed a file the other took away. */
@@ -776,17 +785,15 @@ function both(kind: Kind, from: string, mine: string, now: string): string | und
     case "todo":
     case "quote":
     case "callout": {
-      const laid = rebase(from, mine, now);
       // Where one of them only marked the words (bold, a link), the page still reads the other's; where both say the same, that.
       const alike = read(mine) === read(now);
       const words = alike || read(mine) === read(from) ? now : read(now) === read(from) ? mine : undefined;
+      const stands = (text: string) => dressed(text, from, mine) && dressed(text, from, now);
       const fits = (text: string) => (words === undefined ? allThere(text, from, mine, now) : read(text) === read(words));
-      if (!laid.lost && (!laid.lines || pairUp(laid.text, mine, now)) && ((laid.lines && !alike) || fits(laid.text))) return laid.text;
-      const [was, my, their] = [from, mine, now].map(unmarked) as [string, string, string];
-      const marked = my === their ? mine : my === was ? remarked(mine, their) : their === was ? remarked(now, my) : undefined;
-      if (marked !== undefined && fits(marked)) return marked;
-      // Only their marks differ: one's stay.
-      return alike ? mine : undefined;
+      const laid = rebase(from, mine, now);
+      if (!laid.lost && (!laid.lines || pairUp(laid.text, mine, now)) && ((laid.lines && !alike) || fits(laid.text)) && stands(laid.text)) return laid.text;
+      const marked = words === undefined ? undefined : dress(words, from, mine, now);
+      return marked !== undefined && fits(marked) && stands(marked) ? marked : undefined;
     }
     default:
       return kind satisfies never;

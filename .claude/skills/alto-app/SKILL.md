@@ -75,6 +75,11 @@ Put it under the category Explore lists it in for the team, by what it is for: `
 - A page or a tool that saves a whole text also says which version of it it changed, and the host refuses a stale one or
   merges it (`alto-ui/merge-lines`; for what agents write, `alto-ui/given-texts`, as IDE does): else typing erases what an agent wrote in the same moment. Try that in
   the stub, an agent's write between the last key and the save.
+- A change to how two people's edits are laid together (`both` in `apps/pages/shared/doc.ts`, `alto-ui/lay-blocks`, `alto-ui/rebase`) is tried with a
+  script of your own, not committed: bundle the merge from before the change and from after it, and give both the same 100,000 or more generated
+  pairs of edits, each in both orders. Have pairs where one or both add words, take some out, mark them, and make the same change; put signs in the words
+  (`[`, `*`, a backtick). Use each letter once, so that a letter in the result says whose it is. Compare the letters, and each letter's marks, link and
+  colors: nothing either one put in may be missing from every copy, and no pair that came out whole in one block may come out as two.
 - A command names things by id, changes as little as it can, and gives the same result when it is sent twice: the page makes a new thing's id, so adding
   it again adds nothing (baseline's `add` is simpler than that).
 - ⌘S is Alto's: it asks a draft's name and folder, and says Saved. An app with text of its own still to write holds the

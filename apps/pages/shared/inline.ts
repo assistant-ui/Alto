@@ -6,7 +6,7 @@ export const MARKS = ["bold", "italic", "underline", "strike", "code", "highligh
 export type Mark = (typeof MARKS)[number];
 export const BIT: Record<Mark, number> = { bold: 1, italic: 2, underline: 4, strike: 8, code: 16, highlight: 32 };
 
-import { codeEnd, COLORS, lineBreaks, linkEnd, MAX_LINK, type Color } from "./doc";
+import { COLORS, lineBreaks, linkEnd, MAX_LINK, type Color } from "./doc";
 
 /** The colors words can be written in, and stand on: a name each (doc.ts), which the page draws in its own light and dark (styles.css). */
 export { COLORS, type Color };
@@ -118,6 +118,18 @@ export const OPENING_NUMBER = openingNumber(/\./);
 export const ESCAPED_NUMBER = openingNumber(/\\\./);
 /** Markdown from outside, not a page's own: which of its lines can start with an escaped number. */
 type Outside = { numbers?: "first" | "each" };
+
+/**
+ * Where the code whose first backtick is at `start` ends: the next backtick with no backslash before it, or -1. Nothing
+ * else in it marks words. One right after the first is no code: the two are text, and with no end so is all the rest.
+ */
+function codeEnd(text: string, start: number): number {
+  for (let i = start + 1; i < text.length; i++) {
+    if (text[i] === "`") return i;
+    if (text[i] === "\\" && (text[i + 1] === "`" || text[i + 1] === "\\")) i++;
+  }
+  return -1;
+}
 
 function tokens(md: string, outside?: Outside): Token[] {
   const out: Token[] = [];
