@@ -53,6 +53,8 @@ async function firstCopy(key: string, signal: AbortSignal, start: () => Promise<
   }
 }
 
+const INSTALL_TIMEOUT_MS = 120_000;
+
 function frameInstall(signal: AbortSignal, keeps: boolean, { open, onSilent, onError }: {
   open(app: InstalledApp, url: string, key?: string): boolean | void;
   onSilent(): void;
@@ -60,7 +62,9 @@ function frameInstall(signal: AbortSignal, keeps: boolean, { open, onSilent, onE
 }) {
   let installed: (() => void) | undefined;
   let stopSilent: (() => void) | undefined;
+  let readyLimit: ReturnType<typeof setTimeout> | undefined;
   const stopReadyWatch = () => {
+    clearTimeout(readyLimit);
     stopSilent?.();
     stopSilent = undefined;
   };
@@ -72,27 +76,39 @@ function frameInstall(signal: AbortSignal, keeps: boolean, { open, onSilent, onE
     const wait = new AbortController();
     const stop = () => wait.abort();
     signal.addEventListener("abort", stop, { once: true });
-    const stopWaiting = watchBoot(120_000, stop);
+    const stopWaiting = watchBoot(INSTALL_TIMEOUT_MS, stop);
     let started = false;
+    const install = async () => {
+      stopSilent = watchBoot(READY_TIMEOUT_MS, () => {
+        stop();
+        if (started && !signal.aborted) onSilent();
+      });
+      const done = new Promise<void>((resolve) => {
+        installed = resolve;
+        wait.signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+      const saved = await Promise.race([getApp(placed.id).catch(() => undefined), done]);
+      if (wait.signal.aborted || signal.aborted) return;
+      started = true;
+      // Reuse only the persisted copy and trust for the same build. The usual direct-open checks still decide.
+      const same = saved?.sandbox && saved.bundleId === placed.bundleId && saved.hash === placed.hash && saved.bundleHash === placed.bundleHash && runsOn(saved) === runsOn(placed);
+      const current = same ? { ...placed, sandbox: saved.sandbox, trust: saved.trust } : placed;
+      if (!open(current, url, key)) await done;
+    };
+    let boot: Promise<void> | undefined;
     try {
       await firstCopy(lock, wait.signal, async () => {
         if (wait.signal.aborted) return;
-        stopSilent = watchBoot(READY_TIMEOUT_MS, () => {
-          stop();
-          if (started && !signal.aborted) onSilent();
+        // A hidden page can take its time to boot, but another tab needn't wait for it.
+        boot = install();
+        let limit: ReturnType<typeof setTimeout>;
+        const release = new Promise<void>((resolve) => {
+          readyLimit = setTimeout(resolve, READY_TIMEOUT_MS);
+          limit = setTimeout(resolve, INSTALL_TIMEOUT_MS);
         });
-        const done = new Promise<void>((resolve) => {
-          installed = resolve;
-          wait.signal.addEventListener("abort", () => resolve(), { once: true });
-        });
-        const saved = await Promise.race([getApp(placed.id).catch(() => undefined), done]);
-        if (wait.signal.aborted || signal.aborted) return;
-        started = true;
-        // Reuse only the persisted copy and trust for the same build. The usual direct-open checks still decide.
-        const same = saved?.sandbox && saved.bundleId === placed.bundleId && saved.hash === placed.hash && saved.bundleHash === placed.bundleHash && runsOn(saved) === runsOn(placed);
-        const current = same ? { ...placed, sandbox: saved.sandbox, trust: saved.trust } : placed;
-        if (!open(current, url, key)) await done;
+        await Promise.race([boot, release]).finally(() => clearTimeout(limit));
       });
+      await boot;
     } catch (error) {
       if (!wait.signal.aborted) throw error;
     } finally {
