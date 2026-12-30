@@ -50,13 +50,13 @@ export function ExportImageDialog({
   const usePoints = !!points?.size && onlySelected;
   const allSections = useMemo(() => outlineFromBlocks(blocks, { includeDropped: true }), [blocks]);
   const outline = useMemo(
-    () => outlineFromBlocks(blocks, { includeDropped: dropped, ...(sections ? { sections } : {}), ...(usePoints ? { points } : {}) }),
-    [blocks, dropped, sections, usePoints, points],
+    () => outlineFromBlocks(blocks, { includeDropped: dropped, summaries, ...(sections ? { sections } : {}), ...(usePoints ? { points } : {}) }),
+    [blocks, dropped, summaries, sections, usePoints, points],
   );
   // Compared by content: while recording, every snapshot brings new arrays with the same notes.
   const outlineKey = JSON.stringify(outline);
   const metaKey = `${meta.title}|${meta.createdAt}|${meta.lengthS}`;
-  const renderKey = `${outlineKey}|${times}|${summaries}|${metaKey}`;
+  const renderKey = `${outlineKey}|${times}|${metaKey}`;
 
   // The image showing is replaced, and its URL revoked, only once the next one is drawn.
   const shown = useRef<string | null>(null);
@@ -70,7 +70,7 @@ export function ExportImageDialog({
     setError(null);
     if (outline.length === 0) return show(null);
     let cancelled = false;
-    renderShareImage(meta, outline, { times, summaries }).then(
+    renderShareImage(meta, outline, { times }).then(
       ({ blob, width, height }) => !cancelled && show({ blob, url: URL.createObjectURL(blob), width, height, key: renderKey }),
       (e: unknown) => !cancelled && setError(errorText(e)),
     );
@@ -138,7 +138,7 @@ export function ExportImageDialog({
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
           <div className="relative flex max-h-[45dvh] justify-center overflow-y-auto rounded-lg border bg-muted/40 p-3">
             {outline.length === 0 ? (
-              <p className="py-12 text-sm text-muted-foreground">Nothing to show yet. Notes appear once subjects get points.</p>
+              <p className="py-12 text-sm text-muted-foreground">No points or summaries to show with these choices.</p>
             ) : rendered ? (
               <img
                 src={rendered.url}

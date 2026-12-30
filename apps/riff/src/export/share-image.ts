@@ -30,23 +30,27 @@ export type OutlineSection = {
 type OutlineOptions = {
   /** Keep ideas that were dropped (struck through). Off by default: the people on the call want what stands. */
   includeDropped?: boolean;
+  summaries?: boolean;
   /** Only these top-level subjects (with the subjects under them). */
   sections?: ReadonlySet<string>;
-  /** Only these points, by key; sections left with none are dropped. */
+  /** Only these points, by key. */
   points?: ReadonlySet<string>;
 };
 
 /**
  * The timeline regrouped as an outline: each top-level subject once, in the order the talk got to it, with every
- * stretch spent on it merged, and the subjects under it nested inside. Subjects with nothing left to show are dropped.
+ * stretch spent on it merged, and the subjects under it nested inside. A subject that never had points shows by its
+ * summary, unless only some points were picked. One whose points were all left out goes, unless it has children to show.
  */
 export function outlineFromBlocks(blocks: readonly OutlineBlock[], options: OutlineOptions = {}): OutlineSection[] {
   const top: OutlineSection[] = [];
   const byId = new Map<string, OutlineSection>();
+  const hadPoints = new Set<string>();
   const section = (subject: OutlineBlock["subject"], at: number, into: OutlineSection[]) => {
     let found = byId.get(subject.id);
     if (!found) {
-      found = { id: subject.id, title: subject.title, at, summary: subject.summary.trim(), points: [], children: [] };
+      const summary = options.summaries === false ? "" : subject.summary.trim();
+      found = { id: subject.id, title: subject.title, at, summary, points: [], children: [] };
       byId.set(subject.id, found);
       into.push(found);
     }
@@ -57,6 +61,7 @@ export function outlineFromBlocks(blocks: readonly OutlineBlock[], options: Outl
     if (options.sections && !options.sections.has(root.id)) continue;
     const parent = section(root, block.at ?? 0, top);
     const target = block.parent ? section(block.subject, block.at ?? 0, parent.children) : parent;
+    if (block.points.length) hadPoints.add(target.id);
     // A sub-bullet whose point was left out reads as a bullet of its own, as do its siblings.
     let kept = false;
     for (const point of block.points) {
@@ -69,7 +74,7 @@ export function outlineFromBlocks(blocks: readonly OutlineBlock[], options: Outl
   const prune = (list: OutlineSection[]): OutlineSection[] =>
     list.flatMap((s) => {
       const children = prune(s.children);
-      return s.points.length > 0 || children.length > 0 ? [{ ...s, children }] : [];
+      return s.points.length > 0 || children.length > 0 || (s.summary && !options.points && !hadPoints.has(s.id)) ? [{ ...s, children }] : [];
     });
   return prune(top);
 }
@@ -108,7 +113,7 @@ export type ImageMeta = {
   lengthS?: number;
 };
 
-export type LayoutOptions = { times?: boolean; summaries?: boolean };
+export type LayoutOptions = { times?: boolean };
 
 /** The page: a fixed light palette, so the image reads the same pasted into any chat. */
 export const PAGE = {
@@ -163,7 +168,7 @@ function wrap(text: string, width: number, size: number, weight: FontWeight, mea
 
 /** Where everything goes on the page, top to bottom. */
 export function layoutShareImage(meta: ImageMeta, sections: readonly OutlineSection[], measure: Measure, options: LayoutOptions = {}): ImageLayout {
-  const { times = true, summaries = true } = options;
+  const { times = true } = options;
   const P = PAGE;
   const ops: DrawOp[] = [];
   const left = P.padX;
@@ -217,7 +222,7 @@ export function layoutShareImage(meta: ImageMeta, sections: readonly OutlineSect
     if (n > 0) y += 34;
     const baseline = paragraph(section.title, left, contentWidth - timeWidth, 24, 600, 32, P.ink);
     time(section.at, baseline, 15);
-    if (summaries && section.summary) {
+    if (section.summary) {
       y += 4;
       paragraph(section.summary, left, contentWidth - timeWidth, 16, 400, 25, P.muted);
     }
@@ -230,7 +235,7 @@ export function layoutShareImage(meta: ImageMeta, sections: readonly OutlineSect
       const x = left + 22;
       const childBaseline = paragraph(child.title, x, right - x - timeWidth, 19, 600, 28, P.ink);
       time(child.at, childBaseline, 14);
-      if (summaries && child.summary) {
+      if (child.summary) {
         y += 2;
         paragraph(child.summary, x, right - x - timeWidth, 15.5, 400, 24, P.muted);
       }
