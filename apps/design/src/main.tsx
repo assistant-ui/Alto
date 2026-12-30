@@ -67,13 +67,15 @@ function File({ worker }: { worker: LiveWorker }) {
   );
   const detail = useMemo(() => loaded && { slot: loaded.slot, doc: unpack(loaded.doc) }, [loaded]);
   current.current = detail;
+  // The first page comes with the state, so opening a blank draft sends no command: one would mark it as used.
+  const here = !!detail;
   useEffect(() => {
-    if (!page || !live) return;
+    if (!page || !live || here) return;
     let active = true;
     fail("");
     void commands.open(page).catch((e) => { if (active) fail(errorText(e)); });
     return () => { active = false; };
-  }, [page, commands, live, retry]);
+  }, [page, commands, live, retry, here]);
   const preview = wire?.preview;
   const doc = preview && preview.page === page ? preview.doc : detail?.slot === item?.slot ? detail?.doc : undefined;
   useEffect(() => {
