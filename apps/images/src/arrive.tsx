@@ -5,7 +5,7 @@ import { onRestart } from "alto-ui/restart";
 import { formatSize } from "alto-ui/files";
 import { Icon, IconButton, ImageGeneration, type Toast } from "alto-ui/kit";
 import { MAX_BYTES, PART } from "alto-ui/original";
-import { send } from "alto-ui/original-parts";
+import { upload } from "alto-ui/original-parts";
 import { useTemplateAsked } from "alto-ui/templates";
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import type { State } from "../backend/src/host";
@@ -22,7 +22,7 @@ import type { Live } from "./wire";
 export const bare = (name: string) => name.replace(/\.[^.]+$/, "");
 const startOf = ({ prompt, shape }: Template): Start => ({ words: prompt, shape: shapeOf(shape) });
 
-type Sending = { url: string; name: string; share: number; stop: () => void };
+type Sending = { url: string; name: string; share: number; stop?: () => void };
 type Making = { words: string; ratio: string; change: boolean; stop: () => void };
 
 type ArriveInput = {
@@ -58,26 +58,27 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
     const saw = wire.getState()?.picture?.id ?? "";
     const stopping = made ?? new AbortController();
     let url: string | undefined;
-    let begun = false;
     try {
       const { file, size, resized } = await takeIn(given);
       if (file.size > MAX_BYTES) throw new Error(`${given.name} is ${formatSize(file.size)}. A picture is at most ${MAX_BYTES / PART} MB.`);
       url = URL.createObjectURL(file);
       setSending({ url, name: given.name, share: 0, stop: () => stopping.abort() });
-      begun = true;
-      await wire.commands.begin(id, file.name, file.type, file.size);
-      await send(worker, id, file, (share) => setSending((was) => was && { ...was, share }), stopping.signal);
-      mine.current = { id, file };
-      own.current = id;
-      await wire.commands.finish(id, size, made ? undefined : saw, from);
+      await upload(worker, wire.commands, id, file, {
+        stopping,
+        onProgress: (share) => setSending((was) => was && { ...was, share }),
+        finish: () => {
+          setSending((was) => was && { ...was, stop: undefined });
+          mine.current = { id, file };
+          own.current = id;
+          return wire.commands.finish(id, size, made ? undefined : saw, from);
+        },
+      });
       if (saw) swapped(saw, id);
       if (saw && !made) say({ text: "Replaced", detail: "The one before is under Versions, in the file's menu." });
       if (resized) say({ text: `Made smaller, to ${size.w} × ${size.h}`, detail: "It was larger than Images works with." });
       if (!from) void alto.setTitle(bare(given.name)).catch(() => {});
       return true;
     } catch (e) {
-      stopping.abort();
-      if (begun) void wire.commands.cancel(id).catch(() => {});
       if (!(e instanceof DOMException && e.name === "AbortError")) problem(e);
       return false;
     } finally {
@@ -161,6 +162,7 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
 /** Full-page progress overlay while a new picture is uploading or being generated. */
 export function Arriving({ sending, making }: { sending?: Sending; making?: Making }) {
   if (!(sending || making) || making?.change) return null;
+  const stop = sending ? sending.stop : making!.stop;
   return (
     <div className="arriving" role="status">
       {making ? (
@@ -174,7 +176,7 @@ export function Arriving({ sending, making }: { sending?: Sending; making?: Maki
       )}
       <div className="pill is-words">
         <span>{making ? "This can take a minute or two" : `Uploading ${Math.round(sending!.share * 100)}%`}</span>
-        <IconButton icon="close" label="Cancel" onClick={making?.stop ?? sending!.stop} />
+        {stop && <IconButton icon="close" label="Cancel" onClick={stop} />}
       </div>
     </div>
   );

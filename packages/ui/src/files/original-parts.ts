@@ -100,7 +100,7 @@ export class Reader {
 }
 
 /** Sends `file`'s bytes as the original `id`, which the file has begun. */
-export async function send(worker: Worker, id: string, file: File, onProgress: (share: number) => void, signal: AbortSignal): Promise<void> {
+async function send(worker: Worker, id: string, file: File, onProgress: (share: number) => void, signal: AbortSignal): Promise<void> {
   let sent = 0;
   await each(partsOf(file.size), async (n) => {
     signal.throwIfAborted();
@@ -109,4 +109,29 @@ export async function send(worker: Worker, id: string, file: File, onProgress: (
     sent += part.byteLength;
     onProgress(sent / file.size);
   });
+}
+
+/** The host's commands for an original on its way (original-host). */
+type Commands = { begin(id: string, name: string, type: string, size: number): Promise<unknown>; cancel(id: string): Promise<unknown> };
+
+/**
+ * Puts `file` in as the original `id`: room for it, its bytes, then `finish`. Once `finish` is called the file may have it at
+ * any time, so from there a page offers no Cancel. One that fails or is stopped is given up on the host too, and throws.
+ */
+export async function upload(worker: Worker, commands: Commands, id: string, file: File, { stopping, onProgress, finish }: { stopping: AbortController; onProgress: (share: number) => void; finish: () => Promise<unknown> }): Promise<void> {
+  const { signal } = stopping;
+  signal.throwIfAborted();
+  const cancel = () => void commands.cancel(id).catch(() => {});
+  try {
+    // Its answer can take a while: Cancel doesn't wait for it. The host may make room after that, whatever it answers: it is told again then.
+    const begun = commands.begin(id, file.name, file.type, file.size).finally(() => signal.aborted && cancel());
+    const stopped = new Promise<never>((_, no) => signal.addEventListener("abort", () => no(signal.reason)));
+    await Promise.race([begun, stopped]);
+    await send(worker, id, file, onProgress, signal);
+    await finish();
+  } catch (e) {
+    stopping.abort();
+    cancel();
+    throw e;
+  }
 }
