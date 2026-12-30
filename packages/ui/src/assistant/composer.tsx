@@ -131,7 +131,8 @@ export function Composer({ assistant, placeholder, useOffers, more, mayRestart }
       const file = await read();
       if (waits.current.has(id)) assistant.give(file);
     } catch (e) {
-      if (waits.current.has(id)) setProblem(errorText(e));
+      // Of several added at once, each one refused is said.
+      if (waits.current.has(id)) setProblem((was) => (was ? `${was} ${errorText(e)}` : errorText(e)));
     }
     leave(id);
   };
