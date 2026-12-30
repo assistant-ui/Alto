@@ -5,6 +5,8 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
 
 ## 0.1.6, built from Dec 27, 2026
 
+- `alto board antigravity --headless` prints a long answer whole. Now and then a Korean letter or an emoji in it came out
+  as `�`. The same is fixed in what the CLI reads from Codex and other programs.
 - A command the CLI prints to run or paste has its addresses, names, ids and paths in single quotes where a shell would
   read them as more than one plain word. On a personal host, `alto login` is named with the app's address there.
 - If a board's saved address needs a sign-in, `alto connect` now names it in the `alto login` command.

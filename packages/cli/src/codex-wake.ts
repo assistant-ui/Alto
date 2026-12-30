@@ -103,7 +103,7 @@ export async function runCodexWake(options: CodexWakeOptions): Promise<number> {
     url = `ws://127.0.0.1:${await freePort()}`;
     // Its own process group: a Ctrl-C in the terminal is the TUI's to handle, and must not end the server under it.
     const child = spawn(bin, ["app-server", "--listen", url, "--ws-auth", "capability-token", "--ws-token-sha256", tokenSha, ...(options.headless ? extra : [])], { env, cwd, stdio: ["ignore", "ignore", "pipe"], detached: true });
-    child.stderr!.on("data", (d) => (stderr = (stderr + d).slice(-4000)));
+    child.stderr!.setEncoding("utf8").on("data", (d) => (stderr = (stderr + d).slice(-4000)));
     const gone = ended(child);
     let exited: Ended | undefined;
     void gone.then((e) => (exited = e));

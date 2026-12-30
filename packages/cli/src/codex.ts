@@ -76,8 +76,9 @@ function listHooks(bin: string, env: NodeJS.ProcessEnv, cwd: string, plugin: str
     child.on("error", (error) => finish(new CodexError(`codex app-server didn't start: ${error.message}`)));
     child.on("close", (code) => finish(new CodexError(`codex app-server ended (exit ${code}) before it listed the hooks.${err ? ` It said: ${err.trim().slice(-400)}` : ""}`)));
     child.stdin.on("error", () => {});
-    child.stderr.on("data", (d) => (err += d));
-    child.stdout.on("data", (d) => {
+    // setEncoding: a character whose bytes come in two chunks stays whole.
+    child.stderr.setEncoding("utf8").on("data", (d) => (err += d));
+    child.stdout.setEncoding("utf8").on("data", (d) => {
       buffer += d;
       for (let at = buffer.indexOf("\n"); at >= 0; at = buffer.indexOf("\n")) {
         const line = buffer.slice(0, at).trim();

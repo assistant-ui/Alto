@@ -234,7 +234,8 @@ export async function runAntigravity(options: AntigravityOptions): Promise<numbe
     const settings = own ? [] : ["--settings", JSON.stringify(headlessSettings())];
     child = spawn(bin, ["--input-format", "stream-json", "--output-format", "stream-json", ...settings, ...extra], { env: { ...childEnv, ...(!own && { BOARD_PLAIN_COMMANDS: "1" }) }, cwd, stdio: ["pipe", "pipe", "pipe"] });
     let buffer = "";
-    child.stdout!.on("data", (d) => {
+    // setEncoding: a character whose bytes come in two chunks stays whole.
+    child.stdout!.setEncoding("utf8").on("data", (d) => {
       buffer += d;
       for (let at = buffer.indexOf("\n"); at >= 0; at = buffer.indexOf("\n")) {
         const line = buffer.slice(0, at).trim();
@@ -246,7 +247,7 @@ export async function runAntigravity(options: AntigravityOptions): Promise<numbe
         } catch {}
       }
     });
-    child.stderr!.on("data", (d) => options.err(String(d).trimEnd()));
+    child.stderr!.setEncoding("utf8").on("data", (d: string) => options.err(d.trimEnd()));
     child.stdin!.on("error", () => {});
     child.stdin!.write(`${JSON.stringify({ event: "user", message: { content: own ? LAUNCH_PROMPT : `${LAUNCH_PROMPT} ${QUOTE_TEXT}` } })}\n`);
   } else {

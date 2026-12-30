@@ -27,8 +27,9 @@ export function run(bin: string, args: string[], env: NodeJS.ProcessEnv): Promis
     const child = spawn(bin, args, { env, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     let err = "";
-    child.stdout.on("data", (d) => (out += d));
-    child.stderr.on("data", (d) => (err += d));
+    // setEncoding: a character whose bytes come in two chunks stays whole.
+    child.stdout.setEncoding("utf8").on("data", (d) => (out += d));
+    child.stderr.setEncoding("utf8").on("data", (d) => (err += d));
     child.on("error", (error) => done({ code: 127, out, err: error.message }));
     child.on("close", (code) => done({ code: code ?? 1, out, err }));
   });
