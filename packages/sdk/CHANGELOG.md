@@ -25,9 +25,9 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   does: a command line's or an agent's.
 - In the Alto cloud, a backend that nobody uses stops, its `setTimeout` and `setInterval` timers with it, after about ten
   to twenty minutes at the latest. A timer kept it running until the next deploy. An open connection is use. Work given
-  to `ctx.waitUntil()` has half an hour, and so has an answer of `fetch` that is over 1 MB, or that isn't JSON and has no
-  `content-length` (`new Response("ok")` is one), as Alto can't see when it has been sent. For later work, use
-  `schedule()`.
+  to `ctx.waitUntil()` has half an hour, and so has an answer of `fetch` whose `content-length` is over 1 MB, or
+  one without that header that isn't JSON (such as `new Response("ok")`): Alto can't see when it has been sent. For later
+  work, use `schedule()`.
 - `withAlto` now warns about cookies in workspace helpers that a route bundles from outside the app folder.
   The build can also warn about a string like `"request.cookies"` in a file that imports `next/server`.
 - `withAlto`: `next build` now also names pages with a part that waits for the request (`cacheComponents`), pages with
