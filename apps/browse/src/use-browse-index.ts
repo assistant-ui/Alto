@@ -3,25 +3,34 @@ import { alto, CloudError, type FileIndex, type TrashedFile } from "@alto-os/sdk
 import { errorText } from "alto-ui/error-text";
 import { withoutTrashed } from "alto-ui/files";
 import { type Toast } from "alto-ui/kit";
+import { named } from "alto-ui/named";
 import { askFor, canSay, onSaid, readTools, saidOf, toolCount, type Told } from "alto-ui/app-info/says";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Filter } from "./facets";
-import { isComing, joining, keepingWhile, listsApps, named, othersComing, peopleComing, says, saysTools, settled, silentApps, unlistedOf, type Entry, type Made, type Place } from "./files";
+import { isComing, joining, keepingWhile, listsApps, othersComing, peopleComing, says, saysTools, settled, silentApps, unlistedOf, type Entry, type Made, type Place } from "./files";
 import type { TableColumns, View } from "./browse-context";
 
 const NO_TRASH: TrashedFile[] = [];
 
 export const cancelled = (e: unknown) => e instanceof CloudError && e.code === "cancelled";
 
-/** Does it to each in turn, and once all have been tried throws the first failure, of several with the names of what failed: a no to Alto's question only where nothing failed. */
-export async function each<T>(all: T[], nameOf: (one: T) => string, work: (one: T) => Promise<unknown> | undefined) {
-  const left: string[] = [];
+/**
+ * Does it to each in turn, and once all have been tried throws the first failure, of several with the names of what failed: a no to Alto's question only where nothing failed.
+ * `several`: they are some of several things the person acted on, so even one alone is named. `left` is told what wasn't done, where the others were.
+ */
+export async function each<T>(all: T[], nameOf: (one: T) => string, work: (one: T) => Promise<unknown> | undefined, { several = all.length > 1, left }: { several?: boolean; left?: (undone: T[]) => void } = {}) {
+  const undone: T[] = [];
+  const names: string[] = [];
   const failed: unknown[] = [];
-  for (const one of all) await work(one)?.catch((e: unknown) => (failed.push(e), cancelled(e) || left.push(nameOf(one) || "an item")));
+  for (const one of all) await work(one)?.catch((e: unknown) => (undone.push(one), failed.push(e), cancelled(e) || names.push(nameOf(one) || "an item")));
+  if (undone.length && undone.length < all.length) left?.(undone);
   const first = failed.find((e) => !cancelled(e)) ?? failed[0];
-  if (left.length && all.length > 1) throw new Error(`Failed for: ${named(left)}. ${errorText(first)}`);
+  if (names.length && several) throw new Error(`Failed for: ${named(names)}. ${errorText(first)}`);
   if (failed.length) throw first;
 }
+
+/** What is selected once some of several weren't done: those alone, so the same again does only them. As it is, if the person has selected something else since `was`. */
+export const leaving = (was: string[], undone: string[]) => (is: string[]) => (is.length === was.length && is.every((id, i) => id === was[i]) ? undone : is);
 
 export type Say = (text: string, problem?: boolean, action?: Toast["action"]) => void;
 

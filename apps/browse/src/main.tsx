@@ -8,6 +8,7 @@
 // Nothing is kept here but how the person likes to look at it, and where they were. Drawn with the kit (alto-ui/kit,
 // .claude/skills/alto-app/design.md).
 import "./styles.css";
+import { showMarks } from "alto-ui/hidden-marks";
 import { composing } from "alto-ui/keys";
 import { Toasts, useNarrow, type Toast } from "alto-ui/kit";
 import { Panels } from "alto-ui/kit/panels";
@@ -39,7 +40,9 @@ function App() {
   const box = useRef<HTMLInputElement>(null);
 
   const nextToast = () => ++said;
-  const say = (text: string, problem = false, action?: Toast["action"]) => {
+  const say = (said: string, problem = false, action?: Toast["action"]) => {
+    // It may name something, by a name somebody else chose.
+    const text = showMarks(said);
     const id = nextToast();
     setToasts((all) => [...all.filter((t) => t.text !== text), { id, text, problem, action }]);
     setTimeout(() => setToasts((all) => all.filter((t) => t.id !== id)), problem ? 8000 : 4000);
@@ -78,6 +81,7 @@ function App() {
     takes,
     folderOn,
     several,
+    marked: nav.marked,
     made: idx.made,
     list: idx.list,
     load: idx.load,
@@ -93,6 +97,8 @@ function App() {
     trash,
     place,
     selected,
+    marked: nav.marked,
+    setMarked: nav.setMarked,
     query,
     keeps,
     takes,

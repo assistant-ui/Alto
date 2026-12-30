@@ -7,7 +7,7 @@ import { channel } from "./store";
 import { together } from "./there";
 import { blobId, claim, DOUBT, isNothing, movedOut, nothing, notTheirs, pageLock, part, since, unclaimed, write, type Kept, type Staged } from "./staged";
 import { same } from "../shared/versions";
-import { showMarks } from "alto-ui/hidden-marks";
+import { named } from "alto-ui/named";
 import { plural } from "./ui";
 import { baseName, committed, going, head, isCommitted, oidAt, parentDir, show, showAt, treeAt } from "./committed";
 import { changeEdits, editKey, isOf, type KeptEdits, listOf, reopen } from "./kept-edits";
@@ -278,8 +278,6 @@ export async function movedUnder(tip: string | undefined, of = changes, was = ba
   for (const [p, oid] of sent) was.set(p, oid);
   return new Map(now.filter(([p, oid]) => oid !== was.get(p)));
 }
-
-export const named = (paths: string[]) => showMarks(paths.length > 3 ? `${paths.slice(0, 3).join(", ")} and ${paths.length - 3} more` : paths.join(", "));
 
 /** Counts edits kept, undone or dropped: one finishing after a later one (a slow ⌘S, then another) stages nothing. */
 let edits = 0;

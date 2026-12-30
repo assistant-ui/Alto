@@ -470,6 +470,3 @@ export function countIn(index: FileIndex, d: IndexedFolder): number {
 }
 
 export const items = (n: number) => `${n} ${n === 1 ? "item" : "items"}`;
-
-/** Names in a message: three at most, then how many more. */
-export const named = (names: string[]) => (names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", "));

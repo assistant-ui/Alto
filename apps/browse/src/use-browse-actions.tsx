@@ -7,13 +7,14 @@ import { errorText } from "alto-ui/error-text";
 import { canRename as canRenameFile, goesForGood, isDraft, pathTo } from "alto-ui/files";
 import { folderChange, folderPicture } from "alto-ui/folder";
 import { Icon } from "alto-ui/kit";
+import { named } from "alto-ui/named";
 import { typedDollars } from "alto-ui/typed-number";
 import { useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { type Ask } from "./asking";
 import { placeIcon, type Browse } from "./browse-context";
-import { addsLocations, appsOf, backTo, dropWord, dropWordOf, folderId, holderOf, items, keepsLooks, moveTargets, named, opensInTrash, samePlace, sharedTargets, withPin, type Entry, type FileEntry, type Host, type Made, type Place } from "./files";
+import { addsLocations, appsOf, backTo, dropWord, dropWordOf, folderId, holderOf, items, keepsLooks, moveTargets, opensInTrash, samePlace, sharedTargets, withPin, type Entry, type FileEntry, type Host, type Made, type Place } from "./files";
 import { type Dragged } from "./pane";
-import { cancelled, each, type Say } from "./use-browse-index";
+import { cancelled, each, leaving, type Say } from "./use-browse-index";
 
 let asked = 0;
 
@@ -22,6 +23,8 @@ export function useBrowseActions({
   trash,
   place,
   selected,
+  marked,
+  setMarked,
   query,
   keeps,
   takes,
@@ -42,6 +45,8 @@ export function useBrowseActions({
   trash: TrashedFile[];
   place: Place;
   selected: string;
+  marked: string[];
+  setMarked: Dispatch<SetStateAction<string[]>>;
   query: string;
   keeps: Host | undefined;
   takes: Host | undefined;
@@ -70,6 +75,10 @@ export function useBrowseActions({
   /** Asks before these go for good (`all`: with Empty Trash). Only as they were shown: one put back and deleted again meanwhile stays. */
   const askForever = (files: TrashedFile[], failing: string, all = false) =>
     asks({ kind: "confirm", ...goesForGood(files, all), done: () => run(() => outOfTrash(files, () => alto.files.emptyTrash(files)), failing) });
+
+  /** For `each`: of several where only some were done, the rest alone stay selected. */
+  const leaves = <T,>(idOf: (one: T) => string) => ({ left: (undone: T[]) => setMarked(leaving(marked, undone.map(idOf))) });
+  const fileId = (f: IndexedFile) => `file:${f.key}`;
 
   /** Files that went from here: out of the list and the panel now, though their host may be a while listing the rest again. */
   function went(keys: string[]) {
@@ -242,7 +251,7 @@ export function useBrowseActions({
           });
         went(keys.filter((key) => !still.includes(key)));
         dropTabs((t) => entries.some((e) => e.kind === "app" && e.app.did === t.file.app.did));
-        if (!still.length) return each(folders, (d) => d.name, (d) => alto.files.folders.delete(d.host, d.id));
+        if (!still.length) return each(folders, (d) => d.name, (d) => alto.files.folders.delete(d.host, d.id), { several: entries.length > 1 });
         const stay = entries.flatMap((e) => (e.kind === "file" && still.includes(e.file.key) ? [e.name] : []));
         for (const d of folders) await alto.files.folders.delete(d.host, d.id).catch(() => stay.push(d.name));
         throw new Error(`Still there: ${named(stay)}.`);
@@ -258,16 +267,16 @@ export function useBrowseActions({
           if (e.kind === "app") return alto.files.openInApp(`${on ? "app-on-home" : "app-off-home"}:${e.app.key}`);
           if (e.kind === "file") return on ? alto.files.addToHome(e.file.key) : alto.files.openInApp(`off-home:file:${e.file.key}`);
           if (e.kind === "folder") return on ? alto.files.folders.addToHome(e.folder.host, e.folder.id) : alto.files.openInApp(`off-home:folder:${e.folder.host}:${e.folder.id}`);
-        });
+        }, leaves((e) => e.id));
         say(on ? `${items(entries.length)} on Home.` : `${items(entries.length)} removed from Home.`);
       }, `Couldn't ${on ? "add" : "remove"} them all.`),
     forkAll: (files: IndexedFile[]) =>
       void run(async () => {
-        await each(files, (f) => f.title, async (f) => void made.current.copies.push({ did: f.app.did, title: await alto.files.fork(f.key, { from: f.title }) }));
+        await each(files, (f) => f.title, async (f) => void made.current.copies.push({ did: f.app.did, title: await alto.files.fork(f.key, { from: f.title }) }), leaves(fileId));
         say(`Duplicated ${items(files.length)}.`);
       }, "Couldn't duplicate them all."),
     // Alto says that each is under way, and how it ended.
-    downloadAll: (files: IndexedFile[]) => askExport(files, () => run(() => each(files, (f) => f.title, (f) => alto.files.openInApp(`download:${f.key}`)), "Couldn't export them all.")),
+    downloadAll: (files: IndexedFile[]) => askExport(files, () => run(() => each(files, (f) => f.title, (f) => alto.files.openInApp(`download:${f.key}`), leaves(fileId)), "Couldn't export them all.")),
     copyLinks(files: IndexedFile[]) {
       // Their addresses now, as for one (copyLink).
       const urls = files.flatMap(({ key }) => index?.files.find((f) => f.key === key)?.url ?? []);
