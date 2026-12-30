@@ -57,6 +57,8 @@ let failed = false;
  */
 let box = 0;
 let carry: { range: [number, number]; scroll: number; focused: boolean } | undefined;
+/** What the text box was last known to hold: `text` may be newer, an import say. */
+let boxed = "";
 /** While an input method composes in the text box, and until its last input is heard (setComposing): a fresh one would end the composition. */
 let composing = false;
 let composed: ReturnType<typeof setTimeout> | undefined;
@@ -95,7 +97,7 @@ function nameFile() {
 function showInEditor(el: HTMLTextAreaElement, fresh = false) {
   const waited = behind;
   behind = undefined;
-  const was = el.value;
+  const was = (boxed = el.value);
   if (was === text) return;
   const { selectionStart, selectionEnd } = el;
   const range: [number, number] | undefined =
@@ -107,6 +109,7 @@ function showInEditor(el: HTMLTextAreaElement, fresh = false) {
     carry = { range: range ?? [selectionStart, selectionStart], scroll: el.scrollTop, focused: focused && !!range };
   } else {
     el.value = text;
+    boxed = el.value;
     el.setSelectionRange(...(range ?? [selectionStart, selectionStart]));
     if (!range && focused) el.blur();
   }
@@ -243,7 +246,7 @@ async function write(): Promise<boolean> {
 
 /** The last of a composition may be in the text box before its input event comes: a save, or the text box closing, takes it too. */
 function hearLast() {
-  if (composing && editor && editor.value !== (behind?.box ?? text)) typed(editor.value);
+  if (composing && editor && editor.value !== boxed) typed(editor.value);
 }
 
 /** `moved` once what the text box has instead of `box` was laid in, which made `was` into `text`. */
@@ -257,6 +260,7 @@ function movedOn(b: NonNullable<typeof behind>, box: string, was: string) {
 
 export function typed(value: string) {
   const [box, was] = [behind?.box, text];
+  boxed = value;
   if (behind) behind.box = value;
   text = behind ? laid(behind) : value;
   // The input event that ends a composition may say nothing new.
@@ -281,13 +285,15 @@ async function place(incoming: string) {
     ),
     linked.waiting.then(() => started),
   ]);
+  // The text box may have more than was heard of.
+  hearLast();
   if (read && linked.known && writable && !text.trim()) {
     text = incoming;
-    // Shown at once: typed into the empty box while the cloud answers, it would be gone again.
-    if (linked.live) setEditing(false);
+    // Shown at once: typed into the empty box while the save is answered, it would be gone again.
+    editing = false;
+    redraw();
     await flush(true);
     nameFile();
-    setEditing(false);
     return;
   }
   try {
@@ -435,6 +441,7 @@ export const editorRef = (el: HTMLTextAreaElement | null) => {
   composing = false;
   behind = undefined;
   if (!el) return;
+  boxed = el.value;
   const was = carry;
   carry = undefined;
   if (!was) return el.focus();
