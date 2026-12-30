@@ -104,12 +104,13 @@ export const stateOf = (index: FileIndex, host: string) => (index.hosts.find((h)
 export const silentDids = (index: FileIndex) => (index as { silentDids?: string[] }).silentDids ?? [];
 const listNames = new Intl.ListFormat("en");
 /** The cloud's apps that didn't answer, in words: "Canvas and 1 other app". Undefined when all did. */
-export function silentApps(index: FileIndex): string | undefined {
-  const dids = silentDids(index);
-  const names = ((index as { apps?: { did: string; name: string }[] }).apps ?? []).filter((a) => dids.includes(a.did)).map((a) => a.name);
-  const others = dids.length - names.length;
-  return dids.length ? listNames.format([...names, ...(others > 0 ? [`${others} ${names.length ? "other " : ""}${others > 1 ? "apps" : "app"}`] : [])]) : undefined;
+export function silentAppNames(dids: readonly string[], apps: readonly { did: string; name: string }[] = []): string | undefined {
+  if (!dids.length) return;
+  const names = apps.filter((a) => dids.includes(a.did)).map((a) => a.name);
+  const others = dids.filter((did) => !apps.some((a) => a.did === did)).length;
+  return listNames.format([...names, ...(others ? [`${others} ${names.length ? "other " : ""}${others > 1 ? "apps" : "app"}`] : [])]);
 }
+export const silentApps = (index: FileIndex) => silentAppNames(silentDids(index), (index as { apps?: { did: string; name: string }[] }).apps);
 /** What to say of the files that couldn't be listed, on the hosts `shown` takes. Undefined when none. */
 export function unlisted(index: FileIndex, shown: (host: string) => boolean): string | undefined {
   const hosts = index.hosts.filter((h) => stateOf(index, h.id) === "unreachable" && shown(h.id)).map((h) => h.label);
