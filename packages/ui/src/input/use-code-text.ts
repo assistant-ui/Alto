@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { heardWaiting, typedWaiting, type Waiting } from "../text/lay";
 import { lineHunks } from "../text/line-hunks";
+import { BOX, ownUndo } from "./own-undo";
 
 /** Where `offset` in `before` is in `after`: at the same place in its line, however many lines came or went above. */
 function moved(before: string, after: string, offset: number): number {
@@ -43,6 +44,8 @@ export function useCodeText(saved: string, readOnly: boolean, onType: (text: str
     if (caret && document.activeElement === area.current) area.current!.setSelectionRange(moved(typed.current, text, caret[0]!), moved(typed.current, text, caret[1]!));
     typed.current = file;
   }, [file, readOnly]);
+  const undo = useRef<ReturnType<typeof ownUndo<HTMLTextAreaElement>>>(undefined);
+  useLayoutEffect(() => undo.current?.heard());
   function type(field: string) {
     if (behind.current) behind.current = typedWaiting(behind.current, field);
     typed.current = behind.current?.text ?? field;
@@ -67,5 +70,5 @@ export function useCodeText(saved: string, readOnly: boolean, onType: (text: str
     });
   }
   // Leaving the field ends it too, should no compositionend come.
-  return { area, text, type, onCompositionStart: () => (clearTimeout(ended.current), void (composes.current = true)), onCompositionEnd: endComposing, onBlur: endComposing };
+  return { area, text, type, onFocus: () => void (undo.current = ownUndo(area.current!, BOX)), onCompositionStart: () => (clearTimeout(ended.current), void (composes.current = true)), onCompositionEnd: endComposing, onBlur: endComposing };
 }

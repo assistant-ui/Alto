@@ -1,5 +1,5 @@
 // The editor: a file's text in color beside its line numbers, with a see-through textarea laid exactly over it, all in
-// one scroller. The textarea does the typing, the selection and Undo; what shows is the colored copy under it. The two
+// one scroller. The textarea does the typing and the selection; what shows is the colored copy under it. The two
 // share every measure, or the caret drifts from the text.
 import { highlighterFor } from "alto-ui/highlight";
 import { commitFirst, composing } from "alto-ui/keys";
