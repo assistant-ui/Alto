@@ -145,12 +145,42 @@ class Field<El extends HTMLElement = any> {
     run = { field: this, kind, at: caret, composed };
   }
 
+  /** Which step put in what stands at `at` now, counted from the last; undefined where none did. */
+  #putBy(at: number): number | undefined {
+    for (const [n, { edits }] of undos.filter((step) => step.field === this).toReversed().entries())
+      for (const edit of edits) {
+        if (edit.some((h) => at >= h.from && at < h.to)) return n;
+        at += edit.reduce((by, h) => (h.to <= at ? by + h.text.length - (h.to - h.from) : by), 0);
+      }
+    return undefined;
+  }
+
+  /** The texts alone don't say which of two spaces came or went: not the one this person typed with a word, where another reads the same. */
+  #whole(h: Hunk): Hunk {
+    if (h.text && h.to > h.from) return h;
+    const cuts = (at: number) => at > 0 && this.#putBy(at) !== undefined && this.#putBy(at) === this.#putBy(at - 1);
+    const text = this.text;
+    for (const by of [0, -1, 1])
+      for (let { from, to, text: put } = h; ; ) {
+        if (!cuts(from) && !cuts(to)) return { from, to, text: put };
+        const run = put || text.slice(from, to);
+        const c = by < 0 ? run.at(-1)! : run[0]!;
+        if (!by || c.trim() || text[by < 0 ? from - 1 : to] !== c) break;
+        if (put) put = by < 0 ? c + put.slice(0, -1) : put.slice(1) + c;
+        [from, to] = [from + by, to + by];
+      }
+    return h;
+  }
+
   /** It may say something else now, by somebody else's change: call it as soon as the field shows that. */
   heard() {
     const [was, now] = [this.text, this.words.read(this.el)];
     if (now === was) return;
+    const found = theirs(was, now);
+    const whole = found.map((h) => this.#whole(h));
+    // Moved into one another they would say something else.
+    const change = apply(whole, was) === now ? whole : found;
     this.text = now;
-    const change = theirs(was, now);
     for (const steps of [undos, redos]) {
       let their = change;
       for (const step of steps.toReversed()) {
