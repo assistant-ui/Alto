@@ -62,9 +62,14 @@ export function Composer({ label = "Message", text, hints = NO_HINTS, files = []
   const empty = !text.trim() && !files.some((f) => !f.problem);
   const ready = !held && !empty && !files.some((f) => f.waiting);
   const beside = queues && !empty;
+  // Words put in from outside leave the caret in what the person wrote, not at the end, where the browser would send it. At
+  // the end it goes along with what is said on, as they dictate. Where it was is read here, before the new text is in the field.
+  const was = field.current;
+  const caret = was && was === document.activeElement && !listening && text !== was.value && text.startsWith(was.value.trimEnd()) ? ([was.selectionStart, was.selectionEnd, was.selectionDirection] as const) : undefined;
   useLayoutEffect(() => {
     const el = field.current;
     if (!el) return;
+    if (caret) el.setSelectionRange(...caret);
     // Its box keeps its height as the field folds to be measured: a list above would grow for that moment, and leave its foot.
     const box = words.current!;
     box.style.minHeight = `${box.offsetHeight}px`;
