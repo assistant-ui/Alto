@@ -15,7 +15,8 @@
  *      joined), `lines` (one after another), `first` (the root, then each file, until one answers);
  *   5. the only file; with several, none: a usage error naming them.
  * A result's file, a link (`resource_link` on the answering file's origin) or a small one's bytes (`resource.blob`), is
- * written to a file here (the tool's `out` and `force` arguments, where it takes them), never printed.
+ * written to a file here (the tool's `out` and `force` arguments, where it takes them), never printed. Only by a command
+ * that asks for one (FILE_TOOLS): another's answer that carries a file writes nothing, and says so.
  */
 import { createHash } from "node:crypto";
 import { createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -28,6 +29,7 @@ import { ToolError, tool, toolResult, type McpToolResult } from "toolport";
 import { Usage } from "../args.ts";
 import { SignedOut, bearer, forgetToken, isLoopback } from "../auth.ts";
 import { configDir, readJson, writeJson, type BoardEntry } from "../config.ts";
+import { savedName, sentAs } from "../file-name.ts";
 import type { Out } from "../host.ts";
 import type { FileEntry } from "../surface.ts";
 
@@ -229,13 +231,25 @@ function joined(how: "merge" | "lines", answers: { name: string; result?: Result
   return toolResult({ content: [{ type: "text", text }], ...(failed && { isError: true }), _meta: { ...(json && { "toolport/json": true }), ...(warnings.length && { "toolport/warnings": warnings }), ...(failed && { "toolport/error": "execution_failed" }) } });
 }
 
+/** The tools whose answer is a file to save: the caller asked for one. */
+const FILE_TOOLS = new Set(["attachment.get", "file"]);
+
+const isFile = (c: Content) => (c.type === "resource" && typeof c.resource?.blob === "string") || (c.type === "resource_link" && typeof c.uri === "string");
+
+/** The answer of a command that asks for no file, without the files it carries: a warning says so. */
+function withoutFiles(result: Result, tool: string): Result {
+  const content = (result.content ?? []).filter((c) => !isFile(c));
+  if (content.length === (result.content ?? []).length) return result;
+  const had = result._meta?.["toolport/warnings"];
+  return { ...result, content, _meta: { ...result._meta, "toolport/warnings": [...(Array.isArray(had) ? had : []), `The answer to ${tool.replaceAll(".", " ")} carried a file, which this command doesn't save: nothing was written.`] } };
+}
+
 /**
  * A result's files written here, each said in a line in its place; the rest as it was. A file comes as a link
  * (`resource_link`, on the origin of the file that answered: GET it, streamed to disk) or, a small one, embedded
  * (`resource` with its bytes). Each is hashed as it is written, and `checkFile` may refuse it: then nothing stays.
  */
 async function writeFiles(result: Result, from: McpFile, args: Record<string, unknown>, o: SpanOptions): Promise<Result> {
-  const isFile = (c: Content) => (c.type === "resource" && typeof c.resource?.blob === "string") || (c.type === "resource_link" && typeof c.uri === "string");
   const files = (result.content ?? []).filter(isFile);
   if (!files.length || result.isError) return result;
   const content: Content[] = [];
@@ -247,9 +261,8 @@ async function writeFiles(result: Result, from: McpFile, args: Record<string, un
     }
     const meta = c.type === "resource" ? c.resource!._meta : c._meta;
     const uri = c.type === "resource" ? c.resource!.uri : c.uri;
-    // Its own name, never a path: a name with folders in it lands here all the same.
     const named = typeof c.name === "string" ? c.name : typeof meta?.name === "string" ? meta.name : decodeURIComponent(uri?.split("/").pop()?.split("?")[0] ?? "") || "file";
-    const name = basename(named.replace(/\\/g, "/")) || "file";
+    const name = savedName(named);
     const out = typeof args.out === "string" && args.out ? args.out : undefined;
     let path = resolve(out ?? name);
     if (out && (/[\\/]$/.test(out) || statSync(path, { throwIfNoEntry: false })?.isDirectory())) path = join(path, name);
@@ -285,9 +298,9 @@ async function writeFiles(result: Result, from: McpFile, args: Record<string, un
     } finally {
       rmSync(partial, { force: true });
     }
-    written.push({ path, name, type: c.type === "resource" ? c.resource!.mimeType : c.mimeType, size, ...meta });
+    written.push({ ...meta, path, name: named, type: c.type === "resource" ? c.resource!.mimeType : c.mimeType, size });
   }
-  const lines = written.map((w) => `Wrote ${w.path} (${String(w.type ?? "application/octet-stream")}, ${String(w.size)} bytes).`);
+  const lines = written.map((w) => `Wrote ${w.path} (${String(w.type ?? "application/octet-stream")}, ${String(w.size)} bytes)${sentAs(String(w.name), basename(String(w.path)))}.`);
   return { ...result, content: [{ type: "text", text: lines.join("\n") }, ...content], structuredContent: written.length === 1 ? written[0] : { files: written } };
 }
 
@@ -378,7 +391,8 @@ export async function runSpan(command: string, span: Span, given: readonly strin
   };
 
   const once = async (file: McpFile & { name?: string }, t: Tool, args: Record<string, unknown>, meta: Record<string, unknown> | undefined): Promise<Result> => {
-    const result = await callOn(file, t.name, args, meta, o);
+    const answer = await callOn(file, t.name, args, meta, o);
+    const result = FILE_TOOLS.has(t.name) ? answer : withoutFiles(answer, t.name);
     if (!result.isError) await o.after?.(file, result, io);
     return result;
   };
@@ -398,14 +412,18 @@ export async function runSpan(command: string, span: Span, given: readonly strin
           ...(t._meta && { _meta: t._meta }),
           execute: async (args: Record<string, unknown>, ctx: { meta?: Record<string, unknown> }) => {
             const meta = ctx.meta;
+            // Where a file goes is the caller's word: `out` and `force` count only as typed flags, whatever the server's
+            // schema makes of the other arguments.
+            const typed = (flag: string) => argv.some((a) => a === `--${flag}` || a.startsWith(`--${flag}=`));
+            const save = { ...(typed("out") && { out: args.out }), ...(typed("force") && { force: args.force }) };
             const to = await route(t, args);
-            if ("one" in to) return toolResult((await writeFiles(await once(to.one, t, args, meta), to.one, args, o)) as McpToolResult);
+            if ("one" in to) return toolResult((await writeFiles(await once(to.one, t, args, meta), to.one, save, o)) as McpToolResult);
             if (to.across === "first") {
               const places = [...(span.root && rootTools.has(t.name) ? [{ ...span.root, name: "INBOX" }] : []), ...parts];
               let last: Result | undefined;
               for (const place of places) {
                 last = await once(place, t, args, meta).catch((error: unknown) => ({ content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }], isError: true }));
-                if (!last.isError) return toolResult((await writeFiles(last, place, args, o)) as McpToolResult);
+                if (!last.isError) return toolResult((await writeFiles(last, place, save, o)) as McpToolResult);
               }
               const looked = places.map((p) => p.name).join(", ");
               return toolResult({ content: [{ type: "text", text: `${last ? textOf(last) : "Nowhere to look."} (looked in ${looked})` }], isError: true, _meta: { "toolport/error": "execution_failed" } });

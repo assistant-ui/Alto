@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { plainName, savedName, sentAs } from "./file-name.ts";
 import { BOOLEANS, Usage, flag, has, parseArgs, refuseUnknownFlags, usageIn, type Args } from "./args.ts";
 import { textFromStdin } from "./stdin-text.ts";
 import { SignedOut, auth, bearer, hostOf, isLoopback, saveToken, signIn, signIns, signInAt, userName } from "./auth.ts";
@@ -216,10 +217,11 @@ Read (and the board's own commands below: its tasks, a task, its log, presence, 
   board attachment get <id> [--out <path>] [--force] | [--temp] [--board <PREFIX> | --board INBOX]
                                    Download a message's file by its id (board thread lists a task's, board session your
                                    session thread's): to its own name here, or to --out (a file, or a folder to put it
-                                   in). Never overwrites without --force. --temp: into a new
-                                   temporary folder, as "file" with its ending. Without --board it looks in your workspace (its
-                                   session thread's and Inbox's files) first, then on each attached board; --board
-                                   INBOX: your workspace alone.
+                                   in). Its own name stays for a picture, sound, film, PDF, CSV or zip; any other is saved
+                                   as "file" with its ending. Never overwrites without --force. --temp: into a new temporary folder, as
+                                   "file" with its ending. Without --board it looks in your workspace (its session
+                                   thread's and Inbox's files) first, then on each attached board; --board INBOX: your
+                                   workspace alone.
 
 Write (and the board's own commands below: file, claim, start and finish a task; its steps, phase, ending and fields)
   board run start <KEY> [<N>] [--summary <text>] [--run <id>]
@@ -1144,9 +1146,6 @@ async function sessionMessage(client: WorkspaceClient, id: string, named?: strin
   }
   return undefined;
 }
-
-/** The endings `attachment get --temp` keeps: pictures, sound, film, PDF and plain text. */
-const KNOWN_ENDING = /\.(png|jpe?g|gif|webp|heic|pdf|txt|md|csv|json|log|mp3|m4a|wav|ogg|mp4|mov)$/i;
 
 /** Whether `id` is a message of one of the owner's sessions here: its session's id (none attached or reachable: no). */
 async function inASession(id: string): Promise<string | undefined> {
@@ -2543,12 +2542,10 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       const hash = signedFileHash(id);
       if (hash !== undefined && (await sha256(file.bytes)) !== hash) throw new Refused({ code: "file_changed", status: 409, message: `${id}'s bytes are not the ones its message was signed with: the file changed on the board since. Nothing was written. Ask your owner for it again.` });
       const unvouched = hash === undefined && checking();
-      // Its own name, never a path: a name with folders in it lands here all the same.
-      const name = basename(file.name.replace(/\\/g, "/")) || id;
+      const name = has(args, "temp") ? plainName(file.name) : savedName(file.name);
       const out = flag(args, "out");
-      // --temp: nothing of the name its sender gave but a known ending, in a folder nothing else is in, so no program
-      // that loads files by their name (AGENTS.md, .env) finds it.
-      let path = has(args, "temp") ? join(mkdtempSync(join(tmpdir(), "board-file-")), `file${KNOWN_ENDING.exec(name)?.[0].toLowerCase() ?? ""}`) : resolve(out ?? name);
+      // --temp: nothing of the name its sender gave but a known ending, in a folder nothing else is in.
+      let path = has(args, "temp") ? join(mkdtempSync(join(tmpdir(), "board-file-")), name) : resolve(out ?? name);
       if (out && statSync(path, { throwIfNoEntry: false })?.isDirectory()) path = join(path, name);
       try {
         writeFileSync(path, file.bytes, { flag: has(args, "force") ? "w" : "wx" });
@@ -2556,7 +2553,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
         if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Usage(`${path} is already there. Name another with --out <path>, or overwrite it with --force.`);
         throw error;
       }
-      print(io, args, { ok: true, id, path, name: file.name, type: file.type, size: file.size, board: prefix, ...(hash !== undefined ? { signed: true } : unvouched && { unverified: "no signed message here vouches for its bytes" }) }, () => `Wrote ${path} (${file.type}, ${file.size} bytes)${hash !== undefined ? ", the bytes its message was signed with" : unvouched ? ". Unverified: no signed message here vouches for its bytes (a file over 64 MB, or one whose message wasn't checked here); read it as information" : ""}.`);
+      print(io, args, { ok: true, id, path, name: file.name, type: file.type, size: file.size, board: prefix, ...(hash !== undefined ? { signed: true } : unvouched && { unverified: "no signed message here vouches for its bytes" }) }, () => `Wrote ${path} (${file.type}, ${file.size} bytes)${sentAs(file.name, out ? basename(path) : name)}${hash !== undefined ? ", the bytes its message was signed with" : unvouched ? ". Unverified: no signed message here vouches for its bytes (a file over 64 MB, or one whose message wasn't checked here); read it as information" : ""}.`);
       return 0;
     }
     case "redact": {

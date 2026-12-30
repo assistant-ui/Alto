@@ -18,6 +18,9 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
 - `alto board session doc --set '<notes>' --base <rev>` takes the notes in the command, beside `--set-file`.
 - `alto board attachment get <id> --temp` downloads a file into a new temporary folder, as `file` with its ending (none
   for a kind it doesn't know). It stays there until the system clears its temporary folder.
+- A command saves a file only when it is asked for one (`alto board attachment get`, `alto <app> file`); when the answer
+  to another carries a file, it writes nothing and says so. Without `--out`, a picture, sound, film, PDF, CSV or zip
+  keeps its name, and any other file is saved as `file` with its ending; the CLI says the name it was sent under.
 - `alto board session doc --edit-section` changes only that section of the notes. Before, it took a `#` line in a code
   block for a heading, so an edit could cut the block apart or drop the sections after it, and two or more empty lines
   became one anywhere in the notes. What an edit dropped is still in the revision before it (`--rev`). When a code block
