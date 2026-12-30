@@ -450,7 +450,9 @@ async function writeApp(
     if (p.parentOutputId && !file.endsWith(".rsc")) {
       served.add(p.parentOutputId);
       if (ok && typeof initialRevalidate === "number" && initialRevalidate > 0) {
-        if (!route || !publicFiles.has(path)) timed.add(p.parentOutputId);
+        // With fallback: true, Next gives the shell a one-second interval. A built path can itself contain brackets.
+        const shell = /\[/.test(p.pathname) && outputs.pages.some((o) => o.pathname === p.pathname);
+        if (!shell && (!route || !publicFiles.has(path))) timed.add(p.parentOutputId);
       }
     }
   }
