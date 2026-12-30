@@ -25,7 +25,7 @@ export const TRY_AGAIN = "This wasn't confirmed, as the connection ended. Try ag
  * refuses it as "already": done, with something else in it. Refused for another reason, nothing was done now, but an
  * earlier try may have been, so the id stays. `id` is a parameter of the command, or begins one: several things sent
  * under one key are `${id}/0`, `${id}/1`. Where the connection ended first, it
- * throws TRY_AGAIN. `keepId`: the id outlives the page, as what the person wrote in that box does (alto-ui/own-kept).
+ * throws TRY_AGAIN. `as`: the id a first try goes under, for what has one already; an earlier try's id goes first. `keepId`: the id outlives the page, as what the person wrote in that box does (alto-ui/own-kept).
  *
  * `lastWins`: a later press may ask for something else (Allow, then Don't allow; Format, then Clear). The presses share a
  * key and each sends its number `n` too: an earlier one may still arrive after it, and the file leaves that out
@@ -47,13 +47,13 @@ export function useOnce(outbox: Outbox, { keepId = false } = {}) {
       }
     }
   });
-  return useCallback(async <T>(key: string, send: (id: string, n: number) => Promise<T>, { lastWins = false } = {}): Promise<T> => {
+  return useCallback(async <T>(key: string, send: (id: string, n: number) => Promise<T>, { lastWins = false, as }: { lastWins?: boolean; as?: string } = {}): Promise<T> => {
     const name = `once:${key}`;
     // What is kept first: another tab may have tried since.
     const last = () => (keepId ? kept<Try>(name) : undefined) ?? ids.get(key);
     const before = last();
     const n = (before?.n ?? 0) + 1;
-    const now: Try = before && before.at > Date.now() - ONCE_MS ? { ...before, n } : { id: crypto.randomUUID(), at: Date.now(), n };
+    const now: Try = before && before.at > Date.now() - ONCE_MS ? { ...before, n } : { id: as ?? crypto.randomUUID(), at: Date.now(), n };
     const { id } = now;
     ids.set(key, now);
     if (keepId) keep(name, now, "now");

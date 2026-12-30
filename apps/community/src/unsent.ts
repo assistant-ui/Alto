@@ -75,6 +75,11 @@ function put<T>(at: string, all: Record<string, T>, stream: string, value?: T): 
   });
   return to(all);
 }
+/** A new post being written, by its forum, kept as the drafts are. `id`: what it is posted under; while the file has a post with that id, posting it again makes no second one. */
+type Post = { title: string; tags: string[]; text: string; id: string };
+const postKey = (forum: string) => `post:${file}:${forum}`;
+export const postOf = (forum: string) => own.kept<Post>(postKey(forum));
+export const keepPost = (forum: string, post?: Post) => own.keep(postKey(forum), post);
 type Typed = "edit" | "post";
 /** What is in a box of its own until it is saved: words typed over a message, and a new post's, which are their forum's. */
 const typed: Record<Typed, Record<string, Words>> = { edit: {}, post: {} };
@@ -102,6 +107,7 @@ export const unsent = {
     setDraft(stream, "", undefined);
     unsent.type("edit", stream);
     unsent.type("post", stream);
+    if (postOf(stream)) keepPost(stream);
     return words.filter((t) => t.trim()).join("\n");
   },
   /** All of it, for somebody who was removed. */

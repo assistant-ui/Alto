@@ -165,7 +165,7 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
   /** What a dialog adds, by the dialog: once however often it is tried, and never later, when the dialog may be gone. */
   const sendOnce = useOnce(outbox);
   // What went wrong before is over once it is tried again.
-  const once: typeof sendOnce = (key, send) => (setToasts([]), sendOnce(key, send));
+  const once: typeof sendOnce = (key, send, how) => (setToasts([]), sendOnce(key, send, how));
   const { pending, returned, lost, uploads, hasUnsent, post, sendMessage, arrived, keepLost, dismissLost } = useSend({
     worker,
     state,

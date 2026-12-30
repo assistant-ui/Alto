@@ -6,7 +6,7 @@ import { ago } from "alto-ui/ago";
 import { useEffect, useRef, useState } from "react";
 import { LIMITS, type Channel, type Thread } from "../shared/community";
 import { FormDialog, TagPicker } from "./form";
-import { unsent } from "./unsent";
+import { keepPost, postOf, unsent } from "./unsent";
 import { useMentionPicker, type Mentionable } from "./mentions";
 
 type Sort = "active" | "new";
@@ -104,26 +104,40 @@ export function TagList({ thread, tags }: { thread: Thread; tags: string[] }) {
   );
 }
 
-/** Makes a post in a forum. One that fails keeps what was written, and trying again never makes two. */
-export function PostDialog({ channel, mentionable, onPost, onLost, onClose }: { channel: Channel; mentionable: Mentionable[]; onPost: (dialog: string, title: string, tags: string[], text: string) => Promise<boolean>; /** It failed, or nobody knows, once the person had closed the dialog: its words. */ onLost: (text: string) => void; onClose: () => void }) {
+/** Makes a post in a forum. One that fails keeps what was written, and goes under the same id when tried again. */
+export function PostDialog({ channel, threads, mentionable, onPost, onLost, onClose }: { channel: Channel; threads: Thread[]; mentionable: Mentionable[]; /** `as`: the id it goes under. */ onPost: (dialog: string, as: string, title: string, tags: string[], text: string) => Promise<boolean>; /** It failed, or nobody knows, once the person had closed the dialog: its words. */ onLost: (text: string) => void; onClose: () => void }) {
   const dialog = useRef(crypto.randomUUID()).current;
-  const [title, setTitle] = useState("");
-  const [tags, setTags] = useState<string[]>([]);
-  const [text, setText] = useState("");
+  // Empty when the list has a post with its id.
+  const [was] = useState(() => {
+    const post = postOf(channel.id);
+    return threads.some((t) => t.id === post?.id) ? undefined : post;
+  });
+  const [title, setTitle] = useState(was?.title ?? "");
+  const [tags, setTags] = useState(was?.tags ?? []);
+  const [text, setText] = useState(was?.text ?? "");
   const box = useRef<HTMLTextAreaElement>(null);
   const { length } = [...text];
   const mention = useMentionPicker(box, text, setText, mentionable);
   // It stays when this only goes as its forum does, which takes it (useSend).
   const words = [title, text].filter((t) => t.trim()).join("\n");
   useEffect(() => unsent.type("post", channel.id, { text: words }), [words]);
+  // Changed, it is another draft, with an id of its own: another window may have read this one back. Sent from here it keeps its id: trying again may change that post.
+  const draft = useRef({ id: was?.id ?? crypto.randomUUID(), title, tags, text, sent: false }).current;
+  useEffect(() => {
+    if (draft.title === title && draft.tags === tags && draft.text === text) return;
+    Object.assign(draft, { title, tags, text }, !draft.sent && { id: crypto.randomUUID() });
+    keepPost(channel.id, words ? { title, tags, text, id: draft.id } : undefined);
+  }, [title, tags, text]);
   const closed = useRef(false);
   const close = () => {
     closed.current = true;
+    if (postOf(channel.id)?.id === draft.id) keepPost(channel.id);
     unsent.type("post", channel.id);
     onClose();
   };
   const post = async () => {
-    const posted = await onPost(dialog, title, tags.filter((t) => channel.tags.includes(t)), text);
+    draft.sent = true;
+    const posted = await onPost(dialog, draft.id, title, tags.filter((t) => channel.tags.includes(t)), text);
     if (!posted && closed.current) onLost(words);
     return posted;
   };

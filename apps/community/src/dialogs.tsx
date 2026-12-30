@@ -255,10 +255,11 @@ export function CommunityDialogs({
       {editing?.what === "post" && (
         <PostDialog
           channel={state.channels.find((c) => c.id === editing.channel.id) ?? editing.channel}
+          threads={state.threads}
           mentionable={mentionable}
           onClose={onCloseEditing}
           onLost={(text) => onLost("That post may not have gone through.", text)}
-          onPost={(dialog, title, tags, text) => tried(once(dialog, (id) => (sentHere(id), send.postNew(id, editing.channel.id, title, tags, text, saw()))).then(({ id }) => onOpenThread(id)), problem)}
+          onPost={(dialog, as, title, tags, text) => tried(once(dialog, (id) => (sentHere(id), send.postNew(id, editing.channel.id, title, tags, text, saw())), { as }).then(({ id }) => onOpenThread(id)), problem)}
         />
       )}
       {editing?.what === "threadNew" && (
