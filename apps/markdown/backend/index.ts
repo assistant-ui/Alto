@@ -13,12 +13,14 @@
 //   Tools   read {}             anyone on the file: { text, rev }
 //           write { text, rev } owner, editor: the whole text, only over the revision read answered (else a conflict:
 //                               read again); answers the new revision
+//           edit { old_text, new_text } owner, editor: one piece of the text as it is now
 import { DurableObject } from "cloudflare:workers";
 import { canWrite } from "@alto-os/sdk/statewire";
 import { Saves } from "alto-ui/saves-host";
 import { StatewireReject } from "statewire/host";
 import { tool } from "statewire/mcp";
 import { mcpTools, rolesOf } from "../../shared/mcp.ts";
+import { PieceEdits, PIECES } from "../../shared/piece-edits.ts";
 import { titleOf } from "../shared/title.ts";
 
 /** The most a document holds, in UTF-8. As a body of its own (PUT /text) it always fits a request to the file, which is at most 1 MB; in JSON, quotes and line breaks take twice the room. */
@@ -29,6 +31,7 @@ const refuse = (status: number, error: string, message: string) => Response.json
 type Env = { alto: { identity: { roles: readonly string[] } } };
 
 export class Doc extends DurableObject<Env> {
+  #edits = new PieceEdits((query, ...bindings) => this.ctx.storage.sql.exec(query, ...bindings).toArray());
   #saves = new Saves((query, ...bindings) => this.ctx.storage.sql.exec(query, ...bindings).toArray());
 
   /** The text, and its revision: 0 until the first write, one more with each. For a page that names itself, also the number of its last save the file took. */
@@ -88,7 +91,7 @@ export class Doc extends DurableObject<Env> {
     this.#mcp ??= mcpTools(
       {
         name: "markdown",
-        instructions: "One Markdown document. read gives its text and revision; write replaces the whole text over the revision you read.",
+        instructions: "One Markdown document. read gives its text and revision; write replaces the whole text over the revision you read, and edit changes one piece of it.",
         tools: {
           read: tool({
             description: "The document's text and its revision (0 until the first write).",
@@ -105,6 +108,16 @@ export class Doc extends DurableObject<Env> {
               const now = this.read().rev;
               if (rev !== now) throw new StatewireReject(`The document isn't at revision ${rev} any more: somebody has changed it since. Read it again, then write.`, { code: "conflict" });
               return this.write(text, rev);
+            },
+          }),
+          edit: tool({
+            description: "Replaces one piece of the document's text as it is now: `old_text`, which is in it exactly once, becomes `new_text`. For a small change, in place of writing the whole of it again; it takes no rev, and answers none: read has the one for a write after it. The same edit sent again right after isn't made twice, and answers `already`.",
+            parameters: { type: "object", properties: PIECES, required: ["old_text", "new_text"] },
+            annotations: { idempotentHint: true },
+            execute: (pieces, { caller }) => {
+              if (!canWrite(rolesOf(caller))) throw new StatewireReject("Only the document's owner and editors change it.", { code: "forbidden" });
+              const { text, rev } = this.read();
+              return this.#edits.edit({ name: this.title() ?? "the document", text, version: String(rev) }, pieces, caller, async (next) => String(this.write(next, rev).rev));
             },
           }),
         },

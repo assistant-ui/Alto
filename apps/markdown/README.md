@@ -25,6 +25,8 @@ Agents reach a file on a host through its MCP server, at the file's address +
 `/mcp` (`backend/index.ts`): `read` answers `{ text, rev }`, and `write { text,
 rev }` (owner and editors) replaces the whole text only while the document is
 still at `rev`, else it is refused as a conflict and the agent reads again.
+`edit { old_text, new_text }` changes one piece of the text as it is now, by the
+same rules as in IDE and Artifacts (`apps/shared/piece-edits.ts`).
 
 Files shared by link before sharing took an account, `/f/<id>#k=<key>`, have no
 owner: the link is the capability, and anyone who has it opens the document and
