@@ -1,22 +1,15 @@
 // `next/server` for route handlers built for Alto: NextRequest and
 // NextResponse over the web's Request and Response, which is all they add
 // for a route handler. Middleware-only parts (next(), rewrite()) throw.
+import { Cookies } from "./request.ts";
 
 export class NextRequest extends Request {
   get nextUrl(): URL {
     return new URL(this.url);
   }
-  get cookies() {
-    const jar = new Map<string, string>();
-    for (const pair of (this.headers.get("cookie") ?? "").split(/; */)) {
-      const i = pair.indexOf("=");
-      if (i > 0) jar.set(pair.slice(0, i), decodeURIComponent(pair.slice(i + 1)));
-    }
-    return {
-      get: (name: string) => (jar.has(name) ? { name, value: jar.get(name)! } : undefined),
-      getAll: () => [...jar].map(([name, value]) => ({ name, value })),
-      has: (name: string) => jar.has(name),
-    };
+  #cookies?: Cookies;
+  get cookies(): Cookies {
+    return (this.#cookies ??= new Cookies(this.headers.get("cookie")));
   }
 }
 

@@ -18,6 +18,18 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   page stays as it was built until the app's next update, and a handler runs for every request. So `revalidatePath` and
   `revalidateTag` do nothing, and the build names the files that import them. A function given to `unstable_cache` or
   marked `"use cache"` runs each time. `updateTag` and `refresh` throw in a route handler, as in Next.
+- `withAlto`: `headers()` and `cookies()` from `next/headers` work in a route handler and read the request being
+  answered. Before, they answered 500, and the log said `cookies was called outside a request scope`. `cookies()` is
+  always empty, and a cookie set there lasts for that request only: Alto sends an app's server no cookies and keeps none
+  from it. The build names the files that import it. Call both before the handler returns: later, in a stream or in
+  `after()`, they throw and say so. Once a handler imports `next/headers`, the app's handlers answer one at a time, so
+  two requests never read each other's headers: each waits until the one before it has returned its Response. An app
+  that doesn't import it runs as before. `draftMode()` is never on.
+- `withAlto`: a route handler that imports `next/og` stops the build with the route, the file and what to do: have Next
+  make the picture at build time, with an `opengraph-image` file or `dynamic = "force-static"`. Before, the build ended
+  with `Could not resolve "node:stream"`. Any other `next/*` module that a handler imports, but `next/server`,
+  `next/headers`, `next/cache` and `next/navigation`, is named by the build with its routes: it is Next's own code,
+  untried in Alto's route handlers.
 - `alto({ server })`: in an app of several pages, each page that Vite builds can call the app's server as `index.html`
   does. Before, on any other page a request to one of the server's routes waited a minute and ended in a 504. This takes
   a new build of the app with this version. An HTML file in `public/` still can't call the server: Vite copies it as it

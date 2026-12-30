@@ -9,6 +9,7 @@
 // by Alto's AI gateway (the cloud's outbound gateway, or the page through
 // the service worker).
 import { byPriority, compile } from "./routes.ts";
+import { answer as answering } from "./request.ts";
 import { NextRequest } from "./server.ts";
 import { ALTO_GATEWAY_KEY } from "../../../protocol/src/ai-gateway.ts";
 
@@ -33,7 +34,7 @@ const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
  */
 async function answer(handler: Handler, request: Request, params: unknown): Promise<unknown> {
   try {
-    return await handler(new NextRequest(request), { params: Promise.resolve(params) });
+    return await answering(request, async () => handler(new NextRequest(request), { params: Promise.resolve(params) }));
   } catch (error) {
     const digest = typeof error === "object" && error && "digest" in error ? error.digest : undefined;
     const parts = typeof digest === "string" ? digest.split(";") : [];

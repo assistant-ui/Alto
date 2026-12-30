@@ -20,8 +20,11 @@
 //   manifest's alto.server. The Alto cloud runs it as the app's server Worker;
 //   the sandbox's service worker sends the page's requests for those routes
 //   there, or to the page, which runs it when there is no cloud.
-//   What they import from next/server and next/cache is Alto's own (server.ts,
-//   cache.ts). Nothing is cached: a handler runs for every request.
+//   What they import from next/server, next/cache and next/headers is Alto's
+//   own (server.ts, cache.ts, headers.ts). Nothing is cached: a handler runs
+//   for every request. next/navigation is Next's own, and works. next/og
+//   needs Node, so a handler that imports it stops the build; any other next/*
+//   module is Next's own too, untried, and the build names it with its routes.
 //   Model strings use the AI SDK's gateway provider, answered by Alto.
 //   `"use generative"` modules are compiled for the server with the app's own
 //   compiler, the one withAui's loader runs in `next build`.
@@ -50,7 +53,7 @@
 //   esbuild's WebAssembly build, which has no install script to approve.
 import { build, transform } from "esbuild-wasm";
 import type { Loader, Plugin } from "esbuild-wasm";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -63,7 +66,7 @@ import { definedValues, skippedTransforms, type NextConfig } from "./config.ts";
 // The adapter runs from dist/next.js (its runtime files are dist/next-*.js),
 // or from src/next/adapter.ts in the Alto repo (Node strips the types).
 const fromSource = import.meta.url.endsWith(".ts");
-const sibling = (name: "runtime" | "page" | "server" | "cache") =>
+const sibling = (name: "runtime" | "page" | "server" | "cache" | "headers") =>
   fileURLToPath(new URL(fromSource ? `./${name}.ts` : `./next-${name}.js`, import.meta.url));
 
 interface Output {
@@ -132,21 +135,52 @@ function htmlFiles(dir: string): string[] {
     .map((e) => join(e.parentPath, e.name));
 }
 
+/** What the route handlers import of Next, by the importing file. */
+interface NextUses {
+  /** Files that import revalidatePath or revalidateTag. */
+  revalidating: Set<string>;
+  /** Files that import cookies from next/headers. */
+  cookies: Set<string>;
+  /** Files that import a next/* module Alto doesn't replace and doesn't know to work, with those modules. */
+  other: Map<string, Set<string>>;
+}
+
+/** next/* modules that are Next's own in a route handler and work there. */
+const WORKS = /^next\/navigation(\.js)?$/;
+/** next/og's own module needs Node (node:stream and more), and a build without Node is megabytes of code, WebAssembly and a font. */
+const NEEDS_NODE = /^next\/og(\.js)?$/;
+
 /**
- * Resolves next/server and next/cache to Alto's shims and server-only to
- * nothing. `revalidating` gets each file that imports revalidatePath or
- * revalidateTag.
+ * Resolves next/server, next/cache and next/headers to Alto's modules and
+ * server-only to nothing, and notes in `uses` what else of next/* is imported.
+ * A module that needs Node becomes an empty one: the build is stopped once the
+ * routes that reach it are known (writeApp).
  */
-const nextShims = (revalidating: Set<string>): Plugin => ({
+const nextShims = (uses: NextUses, projectDir: string): Plugin => ({
   name: "alto-next-shims",
   setup(b) {
+    const nextDir = dirname(realpathSync(createRequire(join(projectDir, "package.json")).resolve("next/package.json"))) + sep;
+    const imports = async (importer: string, names: RegExp) => names.test(await uncommented(readFileSync(importer, "utf8"), importer));
     b.onResolve({ filter: /^next\/server(\.js)?$/ }, () => ({ path: sibling("server") }));
     b.onResolve({ filter: /^next\/cache(\.js)?$/ }, async ({ importer }) => {
-      if (/\brevalidate(Path|Tag)\b/.test(await uncommented(readFileSync(importer, "utf8"), importer))) revalidating.add(importer);
+      if (await imports(importer, /\brevalidate(Path|Tag)\b/)) uses.revalidating.add(importer);
       return { path: sibling("cache") };
     });
+    b.onResolve({ filter: /^next\/headers(\.js)?$/ }, async ({ importer }) => {
+      if (await imports(importer, /\bcookies\b/)) uses.cookies.add(importer);
+      return { path: sibling("headers") };
+    });
+    b.onResolve({ filter: /^next\// }, ({ path, importer }) => {
+      // Next's own files import each other by these names too.
+      if (WORKS.test(path) || importer.startsWith(nextDir)) return undefined;
+      const name = path.replace(/\.js$/, "");
+      if (!uses.other.has(importer)) uses.other.set(importer, new Set());
+      uses.other.get(importer)!.add(name);
+      return NEEDS_NODE.test(path) ? { path: "empty", namespace: "alto-empty" } : undefined;
+    });
     b.onResolve({ filter: /^(server-only|client-only)$/ }, () => ({ path: "empty", namespace: "alto-empty" }));
-    b.onLoad({ filter: /.*/, namespace: "alto-empty" }, () => ({ contents: "", loader: "js" }));
+    // CommonJS, so that importing a name from it is no warning.
+    b.onLoad({ filter: /.*/, namespace: "alto-empty" }, () => ({ contents: "module.exports = {};", loader: "js" }));
   },
 });
 
@@ -449,8 +483,20 @@ async function writeApp(
       `export default serve([${routes.map((r) => `{ pathname: ${JSON.stringify(r.pathname)}${r.only ? `, only: ${JSON.stringify(r.only)}` : ""}, load: ${r.only?.length === 0 ? "() => Promise.reject()" : `() => import(${JSON.stringify(r.file)})`} }`).join(", ")}]);`,
     ].join("\n");
     const tsconfig = join(projectDir, "tsconfig.json");
-    const revalidating = new Set<string>();
-    await build({
+    const uses: NextUses = { revalidating: new Set(), cookies: new Set(), other: new Map() };
+    const named = (file: string) => relative(projectDir, file).split(sep).join("/");
+    const files = (set: Iterable<string>) => listed([...set].map(named).sort());
+    /** "a.ts imports next/og; b.ts imports next/image and next/link", for the files of `uses.other` that `pick` takes. */
+    const others = (pick: (module: string) => boolean) =>
+      [...uses.other]
+        .map(([file, modules]) => [named(file), [...modules].filter(pick).sort()] as const)
+        .filter(([, modules]) => modules.length)
+        .sort()
+        .map(([file, modules]) => `${file} imports ${listed(modules)}`)
+        .join("; ");
+    const needsNode = (module: string) => NEEDS_NODE.test(module);
+    const untried = (module: string) => !needsNode(module);
+    const built = await build({
       stdin: { contents: entry, resolveDir: projectDir, sourcefile: "alto-server.js", loader: "js" },
       bundle: true,
       format: "esm",
@@ -463,12 +509,37 @@ async function writeApp(
       tsconfig: existsSync(tsconfig) ? tsconfig : undefined,
       banner: { js: SERVER_BANNER },
       define: { ...define, "process.env.NODE_ENV": '"production"' },
-      plugins: [nextShims(revalidating), generative(projectDir)],
+      plugins: [nextShims(uses, projectDir), generative(projectDir)],
       logLevel: "warning",
+      metafile: true,
+    }).catch((error: Error) => {
+      // esbuild has printed why. A next/* module of Next's own is a likely cause: it may need Node, as next/og does.
+      if (others(untried)) error.message += `\n\nAlto: ${others(untried)}. That is Next's own code, which Alto doesn't replace for route handlers and doesn't know to work in them. If an error above is in it, take that import out of the route handlers' code.`;
+      throw error;
     });
-    if (revalidating.size) {
-      const files = [...revalidating].map((f) => relative(projectDir, f).split(sep).join("/")).sort();
-      warnings.push(`${listed(files)}: revalidatePath and revalidateTag do nothing in Alto. A page stays as it was built until the app's next update; have it fetch what changes from a route handler.`);
+    /** The routes whose handler's code reaches `file`, by the build's own record of what imports what. */
+    const inputs = new Map(Object.entries(built.metafile.inputs).map(([path, input]) => [resolve(path), input.imports.map((i) => resolve(i.path))]));
+    const reaching = (file: string) =>
+      routes.filter((r) => {
+        const seen = new Set([r.file]);
+        for (const at of seen) for (const next of inputs.get(at) ?? []) seen.add(next);
+        return seen.has(file);
+      });
+    const routesOf = (pick: (module: string) => boolean) =>
+      listed([...new Set([...uses.other].flatMap(([file, modules]) => ([...modules].some(pick) ? reaching(file).map((r) => r.pathname) : [])))].sort());
+    if (others(needsNode)) {
+      throw new Error(
+        `Alto: ${routesOf(needsNode)} can't be built for Alto: ${others(needsNode)}, which needs Node, and Alto runs route handlers without it. Where a route makes a picture with it, have Next make the picture at build time: use an opengraph-image file that reads nothing of the request, or add \`export const dynamic = "force-static"\` to the route (with params, also generateStaticParams and \`dynamicParams = false\`). Where a route doesn't need it, move the import to a file no route handler imports.`,
+      );
+    }
+    if (uses.revalidating.size) {
+      warnings.push(`${files(uses.revalidating)}: revalidatePath and revalidateTag do nothing in Alto. A page stays as it was built until the app's next update; have it fetch what changes from a route handler.`);
+    }
+    if (uses.cookies.size) {
+      warnings.push(`${files(uses.cookies)}: cookies() from next/headers is empty in Alto, and a cookie set there lasts for that request only. Alto sends an app's server no cookies and keeps none from it. Keep what must last in a file backend.`);
+    }
+    if (others(untried)) {
+      warnings.push(`${routesOf(untried)}: ${others(untried)}. That is Next's own code, which Alto doesn't replace for route handlers and doesn't know to work in them: next/server, next/headers, next/cache and next/navigation are the ones that do. Try each of these routes in the built app before you rely on it.`);
     }
   }
 
