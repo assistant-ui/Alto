@@ -40,7 +40,8 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
 - What git ignores stays out of every folder they pack, with or without a `package.json`: by the folder's own
   `.gitignore` files, by those above it up to the repository's top, by `.git/info/exclude` and by your own ignore
   file. A folder that is itself ignored from above (`dist`, `build`, `out`) is a build's output: the rules above it
-  don't count inside it, and a line says so.
+  don't count inside it. When you name such a folder yourself and those rules would have left something out of it,
+  a line says how much.
 - They say what they left out: by name what a name or a file's own text left out, by number what git ignores.
   The command stops when a page's script or stylesheet tag loads a file that was left out, since that page would
   break; for a picture or any other file a tag loads it says so and packs.
