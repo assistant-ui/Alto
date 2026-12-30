@@ -5,7 +5,7 @@ import { copyText } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
 import { textOf } from "alto-ui/file-text";
 import { heardWaiting, typedWaiting, type Waiting } from "alto-ui/lay";
-import { onPageAway, onSaveKey, settled } from "alto-ui/on-page-away";
+import { onPageAway, onSaveKey, onSignedIn, settled } from "alto-ui/on-page-away";
 import { kept } from "alto-ui/rebase";
 import { currentFile } from "../../shared/open-file";
 import { titleOf } from "../shared/title";
@@ -331,6 +331,7 @@ function forceSave(): Promise<boolean> {
 }
 
 onSaveKey(needsSave, forceSave);
+onSignedIn(() => void (unstored && flush(true)));
 onPageAway(flush, () => {
   // What isn't kept on this device yet, or only on its way there.
   const here = !host.worker && started && (linked.copying || unsent());

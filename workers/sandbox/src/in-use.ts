@@ -7,13 +7,15 @@
  *   drag       a pointer is down, or something is dragged
  *   text       a field the person was in holds text not known to be saved
  *   call       a request that changes something, or a streamed answer, still running
- *   unsent     the person did something while the file's host was out of reach, or a socket hasn't sent all it has
+ *   unsent     the person did something while the file's host was out of reach or didn't take their sign-in, or a socket
+ *              hasn't sent all it has
  *   recording  a microphone, camera or screen track is live
  *   picking    the browser's file picker is open
  *   playing    sound or video with sound is playing
  *
  * `owes`: the page keeps text of theirs that no host took yet, though no field may show it any more: the page alone has
- * it, and sends it again. For CALL_MAX_MS after it was last sent; one its host refused for good too, as long. `dropped`:
+ * it, and sends it again. For CALL_MAX_MS after it was last sent; one its host refused for good too, as long. Also while
+ * something is `unsent` as above, when `waiting` names a field's text first. `dropped`:
  * all of it is text whose field went and that was never seen sent: the person may have thrown it away. `text`: a field
  * shows text not known to be saved, which `waiting` leaves out while something else holds the page (sound, a recording).
  *
@@ -58,10 +60,12 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
   };
   const touch = () => void (touched = performance.now());
   const act = () => void (acted = touched = performance.now());
+  /** Not in a sheet of the SDK's (Sign in to continue): no press there changes anything of the app's. */
+  const inSheet = (e: Event) => e.target instanceof Element && e.target.hasAttribute("data-alto-sheet");
   on(["wheel", "touchmove", "dragover"], touch);
-  on(["keydown", "input", "paste", "drop"], act);
-  on(["pointerdown"], () => (act(), (down = true)));
-  on(["pointerup", "pointercancel"], () => (act(), (down = false)));
+  on(["keydown", "input", "paste", "drop"], (e) => (inSheet(e) ? touch() : act()));
+  on(["pointerdown"], (e) => (inSheet(e) ? touch() : act(), (down = true)));
+  on(["pointerup", "pointercancel"], (e) => (inSheet(e) ? touch() : act(), (down = false)));
   // A press let go outside the frame.
   on(["pointermove"], (e) => (e as PointerEvent).buttons === 0 && (down = false));
   on(["dragstart"], () => (dragging = true));
@@ -404,8 +408,10 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
     if (!painted()) return void awaited.add(what);
     awaited.clear();
   };
-  /** When the file's host was first out of reach, until an answer or a socket from it. */
+  /** When the file's host was first out of reach, or first refused the sign-in, until an answer or a socket from it. */
   let lost: number | undefined;
+  /** Whether the person did something that may not have got there. */
+  const cutOff = () => lost !== undefined && acted > lost - BEFORE_LOST_MS;
   try {
     new PerformanceObserver((list) => {
       for (const entry of list.getEntries()) {
@@ -475,7 +481,7 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
         if (counts) calls.add(load);
         answer.then(
           (res) => {
-            if (toHost) lost = undefined;
+            if (toHost) lost = res.status === 401 ? (lost ?? performance.now()) : undefined;
             if (res.ok) arrived?.();
           },
           (error: unknown) => {
@@ -530,10 +536,16 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
       firstWord(ws);
       ws.addEventListener("open", () => void (lost = undefined));
       ws.addEventListener("close", () => sockets.delete(ws));
+      // The file's (Statewire's), after it had answered: its host may have ended it with the sign-in, and nothing is asked over HTTP then.
+      let spoke = false;
+      ws.addEventListener("close", () => {
+        if (spoke && ws.protocol.startsWith("statewire.") && ![...sockets].some((s) => s.readyState === 1 && s.protocol === ws.protocol)) lost ??= performance.now();
+      });
       // What a socket sent got there once the host says anything after it: one whose network went still takes data.
       let sent: (() => void)[] = [];
       const commands = commandsOf();
       ws.addEventListener("message", ({ data }) => {
+        spoke = true;
         const got = sent;
         sent = [];
         for (const arrived of got) arrived();
@@ -626,7 +638,7 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
     for (const m of document.querySelectorAll<HTMLMediaElement>("audio, video")) if (!m.paused && !m.ended && !m.muted && m.volume > 0) return "playing";
     // Last, what the app itself may know better (alto.onRestart): none of the above hides behind it.
     if (drafts().length) return "text";
-    if (lost !== undefined && acted > lost - BEFORE_LOST_MS) return "unsent";
+    if (cutOff()) return "unsent";
     for (const ws of sockets) if (ws.readyState === 1 && ws.bufferedAmount > 0) return "unsent";
     return undefined;
   };
@@ -649,6 +661,6 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
     const place = placed();
     // One that came without a word of it counts from now.
     if (place && placedAt === -Infinity) placedAt = now;
-    return { idle: now - (place ? Math.max(touched, placedAt) : touched), waiting: why, owes: held, ...(held && !owed.size && { dropped: true as const }), ...(drafts().length > 0 && { text: true as const }), ...(place && { placed: true as const, ...(touched === -Infinity && { untouched: true as const }) }), loading: loading() };
+    return { idle: now - (place ? Math.max(touched, placedAt) : touched), waiting: why, owes: held || cutOff(), ...(held && !owed.size && !cutOff() && { dropped: true as const }), ...(drafts().length > 0 && { text: true as const }), ...(place && { placed: true as const, ...(touched === -Infinity && { untouched: true as const }) }), loading: loading() };
   };
 }

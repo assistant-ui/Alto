@@ -68,6 +68,13 @@ export function onPageBack(back: () => void): () => void {
   };
 }
 
+/** The person is signed in, once more maybe, from another tab too (Alto's alto:signed-in): what the file refused without them may go now. */
+export function onSignedIn(back: () => void): () => void {
+  const heard = (e: MessageEvent<{ type?: unknown } | null>) => void (e.source === window.parent && e.data?.type === "alto:signed-in" && back());
+  window.addEventListener("message", heard);
+  return () => window.removeEventListener("message", heard);
+}
+
 /**
  * The Save shortcut is Alto's, which saves a draft to a folder and says Saved. While `waiting()` says text here still
  * needs saving, the key waits for `flush()` and goes on to Alto only once that went through.

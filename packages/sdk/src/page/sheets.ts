@@ -1,6 +1,6 @@
 import { upgradeSheet } from "./update-text.ts";
 import { CloudError } from "./cloud-error.ts";
-import { ask } from "./shell-ask.ts";
+import { ask, fromShell } from "./shell-ask.ts";
 import { appName } from "./hello.ts";
 import { liveWorkerJson } from "./live-workers.ts";
 
@@ -104,6 +104,17 @@ export async function decideUpgrade(liveWorkerPath: string, approve: boolean, do
   done?.();
 }
 
+/** The sign-in sheet goes by itself once they are signed in again, from another tab too: Alto says so (alto:signed-in). */
+function untilSignedIn(sheet: HTMLElement | undefined) {
+  const heard = (e: MessageEvent<{ type?: unknown } | null>) => {
+    if (sheetHost !== sheet) return removeEventListener("message", heard);
+    if (!fromShell(e) || e.data?.type !== "alto:signed-in") return;
+    removeEventListener("message", heard);
+    closeSheet();
+  };
+  addEventListener("message", heard);
+}
+
 /** Shows the built-in sheet for a cloud problem the user can act on (`liveWorkerPath`: the LiveWorker the call went to). */
 export function explain(error: CloudError, liveWorkerPath?: string) {
   switch (error.code) {
@@ -113,6 +124,7 @@ export function explain(error: CloudError, liveWorkerPath?: string) {
         text: `Sign in to Alto to keep using ${appName}.`,
         actions: [{ label: "Sign in", primary: true, run: () => void ask("alto:sign-in").catch(() => {}) }],
       });
+      untilSignedIn(sheetHost);
       break;
     case "upgrade-pending":
     case "upgrade-denied": {

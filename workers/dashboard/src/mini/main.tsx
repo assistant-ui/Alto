@@ -6,7 +6,7 @@
 import { createRoot } from "react-dom/client";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import "./mini.css";
-import { type Account, accountNow, appToken, isUnread, loadAccount, onSignIn, signOutUnderWay, UNREAD_WORDS, useAccount } from "../account/session";
+import { type Account, accountNow, appToken, isUnread, loadAccount, onSignIn, personOfPage, signOutUnderWay, UNREAD_WORDS, useAccount } from "../account/session";
 import { early } from "../account/early";
 import { startOverForNextPerson } from "../account/identity/next-person";
 import { finishSignOut, watchSignOut } from "../account/sign-in/sign-out";
@@ -153,11 +153,19 @@ function Mini({ first, whose, known }: { first?: Open; whose?: string; known?: P
     return () => window.removeEventListener(OPEN_HERE, other);
   }, []);
   useEffect(() => void (document.title = title && title !== app.name ? `${title} · ${app.name}` : app.name), [title]);
+  // Their sign-in ended by itself: the file stays under what is said, as they may have written since, and goes on once they are back.
+  const ended = !!open && !!owner && owner === personOfPage() && !seeker && account.status !== "loading" && noted === undefined && !signOutUnderWay();
   const signedOut = account.status === "signed-out" || (account.status === "unavailable" && (!account.unreachable || noted !== undefined));
   return (
     <div className="mini">
       <main className="mini-page">
         <Mark />
+        {/* One place for it, or it would start anew as they come back. */}
+        {open && (ended || !(signedOut || (away && !seeker))) && (
+          <div style={{ display: "contents" }} inert={ended}>
+            <Frame key={`${owner} ${open.id}`} open={open} account={account} owner={owner} known={!somebody && owner === whose ? known : undefined} onTitle={setTitle} onGone={() => (keepLast(app, owner, undefined), setView(undefined))} onOther={() => setView(undefined)} />
+          </div>
+        )}
         {signedOut ? (
           <Says title={app.name} text={`Sign in to use ${app.name}. It keeps your files in your account.`} act="Sign in" onAct={signInHere} />
         ) : away && !seeker ? (
@@ -166,9 +174,7 @@ function Mini({ first, whose, known }: { first?: Open; whose?: string; known?: P
           <Says title={`${app.name} can't open`} text={view.problem} act="Try again" onAct={() => (setTurn((n) => n + 1), setView(undefined))} other="Open Alto" onOther={openAlto} />
         ) : view && "none" in view ? (
           <Says title={app.name} text="Open one of your files, or start a new one." act="New" onAct={() => void import("./find").then((m) => m.newFile(app)).then((id) => id && setView({ open: { id } })).catch(failed)} other="Your files" onOther={() => wantMenu(true)} />
-        ) : (
-          open && <Frame key={`${owner} ${open.id}`} open={open} account={account} owner={owner} known={!somebody && owner === whose ? known : undefined} onTitle={setTitle} onGone={() => (keepLast(app, owner, undefined), setView(undefined))} onOther={() => setView(undefined)} />
-        )}
+        ) : undefined}
       </main>
       <DbatBroker />
       <Chrome open={open?.id} />

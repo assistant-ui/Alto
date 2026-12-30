@@ -64,10 +64,11 @@ function candidates(frame: string): Window[] {
 export function askBroker(info: BrokerInfo, proof: { did: string; chain: string }, timeoutMs = 120_000): Promise<DbatToken> {
   const host = hostOrigin(info.host);
   if (!host || window.parent === window) return Promise.reject(new DbatError("no_broker"));
-  const targets = candidates(info.frame);
+  // Looked up each time: the shell frames the broker anew as somebody signs in again, and it says dbat:ready then.
+  const targets = () => candidates(info.frame);
   return new Promise((resolve, reject) => {
     const send = () => {
-      for (const w of targets) {
+      for (const w of targets()) {
         try {
           w.postMessage({ type: "dbat:token", did: proof.did, chain: proof.chain }, host);
         } catch {
@@ -81,7 +82,7 @@ export function askBroker(info: BrokerInfo, proof: { did: string; chain: string 
     };
     const timer = setTimeout(() => (done(), reject(new DbatError("timeout", true))), timeoutMs);
     const onMessage = (e: MessageEvent) => {
-      if (e.origin !== host || !targets.includes(e.source as Window)) return;
+      if (e.origin !== host || !targets().includes(e.source as Window)) return;
       const d = e.data as { type?: unknown; token?: unknown; expires_in?: unknown; error?: unknown } | null;
       if (d?.type === "dbat:token" && typeof d.token === "string") {
         done();

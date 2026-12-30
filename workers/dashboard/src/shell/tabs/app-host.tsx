@@ -21,7 +21,8 @@ import { closeSide, sideNow } from "../windows/windows";
 import { useOpenings } from "./opening";
 import { allLiveFiles, filesOfOthers, listLiveFiles, onLiveFilesChanged } from "../../files/livefile/records";
 import { isBuiltinId } from "./tab-ids";
-import { useAccount } from "../../account/session";
+import { personNow, useAccount } from "../../account/session";
+import { unsavedTabs } from "./close-ask";
 import { tabInfoOf } from "./tab-info";
 import { SideWindow } from "../windows/side-window";
 import { TabPane } from "./tab-pane";
@@ -58,10 +59,16 @@ export function AppHost({ side, children }: { side?: string; /** Drawn over the 
     lastUser.current = user;
   }, [user]);
 
-  // Tabs of deleted live files close, and those of another account's files are put away until it is signed in again; sleeping tabs keep their header name, icon and tooltip fresh from IndexedDB.
+  // Tabs of deleted live files close, and those of another account's files are put away until it is signed in again. But one with
+  // work that isn't saved stays while nobody is: its person's sign-in ended as they wrote, and it would be lost. Sleeping tabs keep their header name, icon and tooltip fresh from IndexedDB.
   useEffect(() => {
-    const sync = () =>
-      void Promise.all([listLiveFiles(), listApps(), allLiveFiles(), filesOfOthers()]).then(([liveFiles, apps, all, others]) => {
+    const sync = () => {
+      const person = personNow();
+      void Promise.all([listLiveFiles(), listApps(), allLiveFiles(), filesOfOthers()]).then(async ([liveFiles, apps, all, gone]) => {
+        const held = person === null ? await unsavedTabs(tabs.filter((t) => gone.has(t))) : undefined;
+        // Another is here meanwhile, or somebody is back: the files are told as changed for them.
+        if (personNow() !== person) return;
+        const others = held?.size ? new Set([...gone].filter((id) => !held.has(id))) : gone;
         const byFile = new Map(liveFiles.map((g) => [g.id, g]));
         const here = new Set(all.map((g) => g.id));
         const side = sideNow();
@@ -88,6 +95,7 @@ export function AppHost({ side, children }: { side?: string; /** Drawn over the 
         }
         bringTabsBack((id) => byFile.has(id), (id) => !here.has(id));
       });
+    };
     sync();
     const offApps = onAppsChanged(sync);
     const offLiveFiles = onLiveFilesChanged(sync);

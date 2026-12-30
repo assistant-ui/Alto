@@ -3,6 +3,7 @@
 import { type Statewire } from "statewire";
 import { StatewireHttp } from "statewire/http";
 import { type LiveWorker } from "../page/live-workers.ts";
+import { fromShell } from "../page/shell-ask.ts";
 import { reportError } from "../page/report-error.ts";
 import { DRAFT_ANSWER, DRAFT_DISPLACED } from "../../../protocol/src/guest-calls.ts";
 import { DISPLACED, statewireFetch } from "./statewire-socket.ts";
@@ -14,11 +15,24 @@ type Commands = Statewire.Commands;
 /** How long a run of 403s and 410s is taken for a passing refusal. */
 const REFUSAL_GRACE_MS = 15_000;
 
+/** Connections that wait or ended because nobody was signed in, or for another passing reason, each by its transport. */
+const waiting = new Map<object, () => void>();
+let listens = false;
+/** They connect again as soon as Alto says that the person is signed in (alto:signed-in): what they hold goes then, with no press on Try again. */
+function connectAsSignedIn() {
+  if (listens || typeof window === "undefined") return;
+  listens = true;
+  addEventListener("message", (e: MessageEvent<{ type?: unknown } | null>) => {
+    if (fromShell(e) && e.data?.type === "alto:signed-in") for (const reconnect of [...waiting.values()]) reconnect();
+  });
+}
+
 export function cloudTransport<TState = unknown, TCommands extends Commands = Commands>(
   liveWorker: LiveWorker,
   options: Omit<HttpOptions, "url" | "fetch"> = {},
 ) {
   const send = statewireFetch(liveWorker);
+  connectAsSignedIn();
   const url = `${liveWorker.path}/sw`;
   /** The file's host said that the file was deleted. */
   let deleted = false;
@@ -59,6 +73,8 @@ export function cloudTransport<TState = unknown, TCommands extends Commands = Co
       // A newer page took this one's place on a draft: it says so, and goes on only when asked to.
       const displaced = connection.status === "stopped" && connection.reason === "gone" && connection.message === DISPLACED;
       if (displaced) (connection as { code?: string }).code = DRAFT_DISPLACED.code;
+      if (connection.status === "retrying" || (connection.status === "stopped" && connection.reason === "unauthorized")) waiting.set(send, connection.reconnect);
+      else waiting.delete(send);
       options.onChange?.(connection);
       // Why it stopped, in fixed words only: the reason, and the HTTP status when that is what Statewire says. A file
       // deleted while its page was open ends so, and is no error; nor is one whose owner took this person off it.

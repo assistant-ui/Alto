@@ -1,7 +1,7 @@
 // Before the person closes tabs: whether an app in them still holds work that isn't saved, or says "not now", and if so,
 // their word, asked once for all of them. Tabs that Alto closes itself (a deleted file's, one that another took the place of) aren't asked.
 import { getTabInfo } from "./tabs";
-import { workOfPage } from "../../apps/updates/saved-work";
+import { workIn, workOfPage } from "../../apps/updates/saved-work";
 import { askSure } from "../../files/trash/delete-question";
 
 /** How long a tab that closes waits for its app's word: an app never holds a tab. One still saving by then is asked about, as one that says "not now". */
@@ -14,6 +14,12 @@ const framesOf = new Map<string, () => HTMLIFrameElement[]>();
 export function tabFrames(id: string, frames: () => HTMLIFrameElement[]): () => void {
   framesOf.set(id, frames);
   return () => void (framesOf.get(id) === frames && framesOf.delete(id));
+}
+
+/** Which of the tabs `ids` hold work of their app's that isn't known to be saved, by the look a sign-out has too. */
+export async function unsavedTabs(ids: readonly string[]): Promise<Set<string>> {
+  const work = await Promise.all(ids.map((id) => workIn(framesOf.get(id)?.() ?? []).catch(() => "unknown" as const)));
+  return new Set(ids.filter((_, i) => work[i] !== "saved"));
 }
 
 /** The tabs whose close is being asked: a second press on one waits for the first. */

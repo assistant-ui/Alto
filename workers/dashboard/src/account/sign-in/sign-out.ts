@@ -1,10 +1,10 @@
 import { forgetKeys } from "../../platform/storage/kept";
 import { forgetLeftDrafts } from "../../files/drafts/drafts-left";
-import { RETURN_ELSEWHERE, RETURN_HASH, PRESSED, TOLD, forgetPerson } from "./sign-in";
+import { RETURN_ELSEWHERE, RETURN_HASH, PRESSED, TOLD, beforeSignIn, besideOver, forgetPerson } from "./sign-in";
 import { forgetKept } from "../person-here";
 import { noteSigningOut, notedHere, onSigningOut, signOutNoted } from "./signing-out";
 import { forgetEnded, forgetHere, watchEnded } from "./ended";
-import { loadAccount, onAccountChanged, accountNow, personNow, beginSignOut } from "../session";
+import { loadAccount, onAccountChanged, accountNow, personNow, personOfPage, beginSignOut } from "../session";
 import { END_SIGN_IN } from "../../../../../packages/protocol/src/cloud-headers";
 import { onAnyPrompt, refuseAll } from "../../runtime/permissions/prompt-kinds";
 import { appsLeave, goWithoutFrames } from "../../runtime/sandbox/leave-frame";
@@ -33,7 +33,8 @@ export function signOut() {
   if (user) noteSigningOut({ user, by: Date.now() });
   // Signed out, and not a sign-in that ended by itself (ended.ts).
   forgetHere();
-  cover();
+  // Until this page is gone.
+  if (!covered) covered = cover("Signing out…");
   if (user) forgetLeftDrafts(user);
   // The apps' device keys go with the sign-in: one small IndexedDB clear, in long before the logout's answer
   // replaces this page. Each is kept by person besides, so a key never reaches someone else's sign-in either way.
@@ -76,28 +77,31 @@ export function signOut() {
     .then((to) => (to ? goWithoutFrames(() => location.assign(to)) : goWithoutFrames(() => form.submit(), () => location.assign("/"))));
 }
 const SIGN_OUT_PUSH_MS = 1_500;
-let over: HTMLDialogElement | undefined;
+let covered: ReturnType<typeof cover> | undefined;
 /**
- * Says so over all of Alto, from the moment it signs out until the page goes: what was theirs is out of sight, and nothing under it can
- * be typed in or pressed. A dialog of the browser's own, not React's, so that no part of Alto that fails takes it along.
+ * Says `text` over all of Alto, from the moment it signs out until the page goes, or while somebody else is signed in (keep-open.ts), until
+ * `off`: what was theirs is out of sight, and nothing under it can be typed in or pressed. A dialog of the browser's own, not
+ * React's, so that no part of Alto that fails takes it along.
  */
-function cover(): void {
-  if (over?.isConnected) return;
-  const it = (over = document.createElement("dialog"));
+export function cover(text: string): { words: HTMLElement; off: () => void } {
+  const it = document.createElement("dialog");
   it.className = "sign-out-cover m-0 p-0 border-0 w-full h-full max-w-none max-h-none outline-none bg-background text-muted-foreground text-ui leading-ui";
-  it.setAttribute("aria-label", "Signing out");
+  it.setAttribute("aria-label", text);
   it.setAttribute("closedby", "none");
-  const words = it.appendChild(document.createElement("p"));
-  words.className = "m-0 h-full flex items-center justify-center";
+  const middle = it.appendChild(document.createElement("div"));
+  middle.className = "h-full px-4 flex flex-col gap-4 items-center justify-center text-center";
+  const words = middle.appendChild(document.createElement("p"));
+  words.className = "m-0 max-w-90";
   words.setAttribute("role", "status");
-  words.textContent = "Signing out…";
+  words.textContent = text;
   // Escape: a browser without closedby closes it.
   it.addEventListener("close", () => it.isConnected && it.showModal());
   document.body.append(it);
   it.showModal();
   // Nobody can answer what is asked under it, now or while this page goes.
   refuseAll();
-  onAnyPrompt(refuseAll);
+  const ask = onAnyPrompt(refuseAll);
+  return { words, off: () => (ask(), it.remove()) };
 }
 const END_MS = 5_000;
 /** Ends Alto's own sign-in: where the page goes to end accounts' as well, or undefined with no answer in END_MS. */
@@ -139,8 +143,8 @@ const forgetLeft = async (here: string | null | undefined) => {
   }).catch(() => {});
   return { words };
 };
-/** What the press needs: the look for unsaved work, and the question's own part. */
-const pressParts = () => Promise.all([import("./left-in-apps"), import("../../runtime/permissions/permission-prompts")]);
+/** What the press needs, and one of Sign in after a sign-in that ended: the look for unsaved work, and the question's own part. */
+const pressParts = () => Promise.all([import("./left-in-apps"), import("../../runtime/permissions/permission-prompts"), import("./keep-open")]);
 /**
  * Signs out, as the person pressed: what open apps still save goes first. The parts it needs are kept
  * in the browser ahead of the press (keepAhead); where they still can't be had (no network, and never loaded here), nobody is
@@ -151,6 +155,27 @@ export const signOutPressed = (): void =>
     ([m]) => void m.signOutOnceSaved(),
     () => say("Alto can't sign you out right now: a part of it didn't load, so it can't check for unsaved work. Check your connection and try again.", true),
   );
+
+/** As a page starts: Sign in looks first at what a page of somebody's holds, whose sign-in ended while it was open. And a tab opened for that sign-in alone closes, its work done. */
+function keepAtSignIn(): void {
+  beforeSignIn((leave) => {
+    if (!personOfPage()) return false;
+    void pressParts().then(
+      ([, , m]) => void m.signInKeeping(leave),
+      () => say("Alto can't sign you in right now: a part of it didn't load, so it can't check for unsaved work. Check your connection and try again.", true),
+    );
+    return true;
+  });
+  void loadAccount().then((now) => {
+    if (now.status !== "signed-in" || !besideOver(now.user.id)) return;
+    // The other tabs have to hear of the sign-in first.
+    setTimeout(() => {
+      window.close();
+      // Where the browser doesn't let it.
+      setTimeout(() => say("You're signed in. Your other tab goes on where you were."), 500);
+    }, 100);
+  });
+}
 
 /** Asks for the parts of the press once the page is quiet, and not before `after`, for somebody signed in: there when the network isn't. */
 function keepAhead(after: Promise<void>): void {
@@ -214,6 +239,7 @@ const keptWork = (): Work => {
 /** As a page starts, and as long as it is open: signs out whoever pressed Sign out, in any tab, once it is time. `quiet`: from when the page may fetch what nobody waits for yet (an app by itself: once its app shows). */
 export function watchSignOut(quiet: Promise<void> = Promise.resolve()): void {
   keepAhead(quiet);
+  keepAtSignIn();
   answerUnsaved();
   const began = Date.now();
   let timer: ReturnType<typeof setTimeout> | undefined;

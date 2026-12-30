@@ -538,11 +538,16 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [unlisted]);
 
+  /** A message is over the frame's page, which holds nothing of the person's. */
+  const covered = unread || access === "needs-account" || access === "needs-start";
   // A link opened this file (tabs.ts relaunchTab).
   const runs = useRef(false);
   runs.current = loaded && !error && !access;
-  // What is asked before the person closes this tab (close-ask.ts): a page that runs, never one still on its way.
-  useEffect(() => tabFrames(id, () => (runs.current ? frames() : [])), [id]);
+  // What is asked before the person closes this tab (close-ask.ts): a page they wrote in, never one still on its way. Also while
+  // the person is signed out of its file, say: what they wrote since is in the page alone.
+  const written = useRef(false);
+  written.current = loaded && !error && !covered;
+  useEffect(() => tabFrames(id, () => (written.current ? frames() : [])), [id]);
   useEffect(
     () =>
       onRelaunch((tab) => {
@@ -577,7 +582,6 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
   };
 
   // Under a message the frame takes no key or focus.
-  const covered = unread || access === "needs-account" || access === "needs-start";
   useEffect(() => {
     if (frame.current) frame.current.inert = covered;
   }, [covered, generation, loaded]);

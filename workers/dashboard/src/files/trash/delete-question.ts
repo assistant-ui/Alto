@@ -83,6 +83,8 @@ export interface DeletePrompt extends Partial<Asker> {
   title: string;
   text: string;
   action: string;
+  /** Nothing is lost by it. */
+  harmless?: true;
   /** When it is done without an answer (ms): the question counts down to it. */
   by?: number;
   /** It is done as well where nobody can answer it (`refuse`): only for a sign-out, which nothing but the person's Cancel stops. */
@@ -99,7 +101,7 @@ export const onDeletePrompts = prompts.on;
 export const answerDeletePrompt = prompts.answer;
 
 /** Asks the person before Alto itself does something they would lose by. */
-export const askSure = async (question: Pick<DeletePrompt, "title" | "text" | "action" | "by" | "goesOn">): Promise<boolean> => (await prompts.ask(question))[0];
+export const askSure = async (question: Pick<DeletePrompt, "title" | "text" | "action" | "harmless" | "by" | "goesOn">): Promise<boolean> => (await prompts.ask(question))[0];
 
 /** Asks the person `question` for the app `by`, and waits for their answer. */
 export async function askGone({ title, text, action }: Pick<DeletePrompt, "title" | "text" | "action">, { did, ...by }: Asker & { did: string }): Promise<boolean> {

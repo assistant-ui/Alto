@@ -19,6 +19,7 @@ const BUDGET = 240_000;
  * (vite.config.ts askedInMini).
  */
 const WITH_THE_WINDOW = new Set([
+  "account/sign-in/keep-open.ts",
   "account/sign-in/left-in-apps.ts",
   "agents/sessions/session-pair.ts",
   "apps/catalog/other-apps.ts",

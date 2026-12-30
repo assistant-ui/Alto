@@ -100,8 +100,21 @@ if (accountChannel) {
     if (typeof user !== "string" && user !== null) return;
     // Who is signed in now, as read after any sign-out.
     if (signingOut !== undefined || user !== userOf(account)) endHold();
+    // The same person as here: signed in anew, maybe, after a sign-in that ended with no word of it to this page.
+    else if (user) signedInAgain();
   };
 }
+
+/** Tells the apps that their person is signed in, though nothing changed for this page: one that was refused meanwhile asks again. */
+export const signedInAgain = (): void => void (said === "signed-in" && tell(hearing, said));
+/** Whose page this is: the first person signed in while it is open. */
+export const personOfPage = (): string | undefined => firstHere;
+let stays: (() => boolean) | undefined;
+let others = false;
+/** Whether somebody else than personOfPage is signed in, and this page stays, closed to them (onOther). */
+export const othersHere = (): boolean => others;
+/** `fn`: somebody else than personOfPage was read as signed in. True: the page stays closed to them, and everything in it takes the sign-in for one that can't be read, which gives no app a token. It is read again by itself. */
+export const onOther = (fn: () => boolean): void => void (stays = fn);
 
 function set(next: Account) {
   const was = userOf(account);
@@ -164,9 +177,11 @@ export function loadAccount(force = false): Promise<Account> {
   if (loading && !force && !retry) return loading;
   if (force || retry) delete globalThis.window?.altoHome;
   reading = true;
-  const run: Promise<Account> = readAccount().then((next) => {
+  const run: Promise<Account> = readAccount().then((read) => {
     // A forced read (e.g. another tab signed out) supersedes even a response already in flight.
     if (loading !== run) return loading!;
+    if (read.status === "signed-in") others = !!firstHere && read.user.id !== firstHere && !!stays?.();
+    const next: Account = others && read.status === "signed-in" ? { status: "unavailable", unreachable: true } : read;
     reading = false;
     readAt = Date.now();
     reads++;
