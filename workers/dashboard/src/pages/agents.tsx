@@ -26,7 +26,7 @@ import { listApps, onAppsChanged } from "../apps/records/store";
 import type { AppSummary } from "../apps/records/model";
 import { dropCloudTreeCache } from "../files/listing/cloud-cache";
 import { WHOLE } from "../files/listing/cloud-tree";
-import { isUnread, UNREAD_WORDS, useAccount } from "../account/session";
+import { isUnread, personNow, signOutUnderWay, UNREAD_WORDS, useAccount } from "../account/session";
 import { withoutTryFiles } from "../files/trying/try-list";
 import { COMING_SOON, MAC_PAGE, onMac, useMacApp } from "../platform/desktop/mac-app";
 import { THIS_MAC_PATH, altoDesktop } from "../platform/desktop/alto-desktop";
@@ -71,6 +71,7 @@ import {
   type SessionFile,
   disconnectAgent,
   endSession,
+  SessionError,
   purgeSession,
   restoreSession,
   getSession,
@@ -84,7 +85,7 @@ import {
 } from "../agents/sessions/session-client";
 import { beginAgain, draftKey, dropCommand, nameRefused, refusalOf, refusedOpens, sayHello, isOver, lookAtCommands, sendCommand, type Sent } from "../agents/sessions/agent-commands";
 import { sawOf } from "../agents/sessions/agent-said";
-import { forgetKept, useKept } from "../platform/storage/use-kept";
+import { forgetKept, keepAgain, useKept } from "../platform/storage/use-kept";
 import { maySetUp } from "../account/identity/passkey";
 import { deviceCode, makePasskey, NotConfirmed, tellHosts, thisDevice, type ThisDevice } from "../account/identity/device-key";
 import { pin } from "../agents/sessions/file-agents";
@@ -737,8 +738,10 @@ function CodeToCompare({ id, host }: { id: string; host: AgentbaseHostView }) {
 
 /** Starts an agent on the host (Claude Code, or another it runs, picked here), in a folder of its own there unless one is named, with a first message. */
 function StartOnHost({ host, go }: { host: AgentbaseHostView; go: (to: string) => void }) {
-  const [prompt, setPrompt] = useState("");
-  const [folder, setFolder] = useState("");
+  const person = useWriter();
+  const key = draftKey(person, host.id);
+  const [draft, setDraft] = useKept(key, { prompt: "", folder: "" });
+  const { prompt, folder } = draft;
   const [picked, setPicked] = useState("claude");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -759,10 +762,14 @@ function StartOnHost({ host, go }: { host: AgentbaseHostView; go: (to: string) =
     setBusy(true);
     setError(undefined);
     setUnconfirmed(false);
+    // It may start from here on, so whoever comes back to this page doesn't find it to start again: kept again once Alto refused it.
+    if (key) forgetKept(key, draft);
     try {
       const s = await startOnHost({ host: host.id, known: host, asksThere, provider, prompt, ...(folder.trim() ? { folder: folder.trim() } : {}) });
       go(`/agents/${s.id}`);
     } catch (err) {
+      const mayRun = err instanceof SessionError && ["try-again", "exists"].includes(err.code);
+      if (key && !mayRun && personNow() === person && !signOutUnderWay()) keepAgain(key, draft);
       setError((err as Error).message);
       setUnconfirmed(err instanceof NotConfirmed);
       setBusy(false);
@@ -777,9 +784,9 @@ function StartOnHost({ host, go }: { host: AgentbaseHostView; go: (to: string) =
       }}
     >
       <SetUpBrowser key={anew} host={host} why="Each start from this browser is asked about on that host." />
-      <textarea aria-label="First message" placeholder="What should the agent do?" value={prompt} required rows={3} onChange={(e) => setPrompt(e.target.value)} />
+      <textarea aria-label="First message" placeholder="What should the agent do?" value={prompt} readOnly={!key} required rows={3} onChange={(e) => setDraft({ ...draft, prompt: e.target.value })} />
       <div className={agentsNew}>
-        <input aria-label="Folder" placeholder={newFolderIn(host)} value={folder} onChange={(e) => setFolder(e.target.value)} />
+        <input aria-label="Folder" placeholder={newFolderIn(host)} value={folder} readOnly={!key} onChange={(e) => setDraft({ ...draft, folder: e.target.value })} />
         {runs.length > 1 && (
           <select aria-label="Agent" className="flex-none w-auto pr-8!" value={provider} onChange={(e) => setPicked(e.target.value)}>
             {runs.map((kind) => (
@@ -1358,17 +1365,21 @@ function AgentChannel({ s, other, onChange }: { s: AgentSessionView; other: Plac
   );
 }
 
-/**
- * What the person writes to a session's agent, kept in this browser until it is sent. While their sign-in can't be read,
- * they are still who they were. `readOnly`: nobody is known yet, or any more, so nothing typed could be kept. `sent`:
- * those words went; what was typed since stays.
- */
-function useWords(session: string) {
+/** Whose words are kept. While their sign-in can't be read, they are still who they were. */
+function useWriter() {
   const account = useAccount();
   const [known, setKnown] = useState<string>();
   const person = account.status === "signed-in" ? account.user.id : account.status === "signed-out" ? undefined : known;
   if (person !== known) setKnown(person);
-  const key = draftKey(person, session);
+  return person;
+}
+
+/**
+ * What the person writes to a session's agent, kept in this browser until it is sent. `readOnly`: nobody is known yet,
+ * or any more, so nothing typed could be kept. `sent`: those words went; what was typed since stays.
+ */
+function useWords(session: string) {
+  const key = draftKey(useWriter(), session);
   const [text, setText] = useKept(key, "");
   const sent = (words: string) => {
     if (key) forgetKept(key, words);

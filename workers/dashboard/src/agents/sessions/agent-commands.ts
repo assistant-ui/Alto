@@ -105,7 +105,7 @@ const make = async (at: string, session: string, host: string, { event, ...own }
 };
 
 const DRAFT = "alto-agent-draft ";
-/** Where a person's unsent words to a session's agent are kept (use-kept.ts); none before it is known who they are. */
+/** Where a person's unsent words to a session's agent, or to a new one on a host, are kept (use-kept.ts); none before it is known who they are. */
 export const draftKey = (user: string | undefined, session: string) => user && `${DRAFT}${user} ${session}`;
 
 /**
