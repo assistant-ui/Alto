@@ -149,21 +149,35 @@ function File({ worker }: { worker: LiveWorker }) {
   });
   const importPages = (file: File) => run(async () => {
     if (file.size > 64000000) throw new Error("Choose a design file up to 64 MB.");
-    const data = JSON.parse(await textOf(file));
+    const text = await textOf(file);
+    const data = JSON.parse(text);
     const pages = data?.pages ?? [{ name: file.name.replace(/\.json$/i, ""), design: data }];
-    if (!Array.isArray(pages) || !pages.length || pages.length + (state!.pages[0]!.slot || state!.pages.length > 1 ? state!.pages.length : 0) > 100) throw new Error("This file holds up to 100 pages.");
-    const validated = pages.map(({ name, design }) => {
+    if (!Array.isArray(pages) || !pages.length) throw new Error("This file holds up to 100 pages.");
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))), (b) => b.toString(16).padStart(2, "0")).join("");
+    const now = getState()!;
+    const validated = pages.map(({ name, design }, index) => {
       if (typeof name !== "string" || !name.trim() || name.length > 100) throw new Error("Check the page names in this file.");
-      return { name, design: readDesign(design) };
+      const from = digest + "/" + index;
+      return { name, design: readDesign(design), from, here: now.pages.filter((p) => p.from === from) };
     });
-    let revision = state!.revision, target = page;
-    for (const [index, { name, design }] of validated.entries()) {
+    // An import that stopped halfway goes on where it stopped. One that is here whole is added again.
+    const times = Math.max(...validated.map((p) => p.here.length));
+    const whole = validated.every((p) => p.here.length === times);
+    let left = validated.filter((p) => whole || p.here.length < times).length;
+    if (left + (now.pages[0]!.slot || now.pages.length > 1 ? now.pages.length : 0) > 100) throw new Error("This file holds up to 100 pages.");
+    let revision = now.revision, target = page;
+    for (const { name, design, from, here } of validated) {
+      if (!whole && here.length === times) {
+        target = here.at(-1)!.id;
+        continue;
+      }
       try {
-        const receipt = await send(revision, { type: "import", name, design }, uid(), false, target);
+        const receipt = await send(revision, { type: "import", name, design, from }, uid(), false, target);
         revision = receipt.revision;
         target = receipt.page;
+        left--;
       } catch (error) {
-        throw new Error("Imported " + index + " of " + validated.length + " pages. " + errorText(error));
+        throw new Error("Imported " + (validated.length - left) + " of " + validated.length + " pages. " + errorText(error));
       }
     }
     choose(target);
