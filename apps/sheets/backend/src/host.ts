@@ -98,7 +98,8 @@ export type Commands = {
   insertRows(row: number, count: number | undefined, seen: number): { changed: number; moves: number; row: number };
   /**
    * Deletes `count` (default 1) rows from row `row` (from 1); the cells under them move up. With `ifEmpty` (an insert
-   * taken back), only while nothing is in them. With `expected` (a redo), only while the restored rows still match.
+   * taken back), only while they are empty and no formula breaks without them. With `expected` (a redo), only
+   * while the restored rows still match.
    * Answers where the rows were (`row`), their cells (`gone`) and the formulas that read them (`mend`).
    */
   deleteRows(row: number, count: number | undefined, seen: number, ifEmpty?: boolean, expected?: Cells): { changed: number; moves: number; row: number; gone: Cells; mend: Mend };
@@ -232,7 +233,8 @@ function refused<T>(work: () => T): T {
 
 /**
  * What a read needs of the whole sheet: the range its cells are in, the cells of each row in column order, and every
- * computed value. It names cells and doesn't hold them, and is right until one changes: commit() drops the host's.
+ * computed value. It names cells without holding them, so a change of formatting alone keeps it. commit() drops
+ * it when an input changes, a cell appears or goes, or rows move.
  */
 type Reading = { all: Range | undefined; rows: { key: string; c: number }[][]; values: Values };
 
@@ -300,7 +302,7 @@ const SheetsHost = resource((file: SheetsFile) => {
   });
   const { emit } = changed;
   useEffect(() => file.events.attach({ changed: emit }), [file, emit]);
-  /** What the last read worked out, for the next ones until a cell changes. state.cells is the same object after a change, so only commit() can tell. */
+  /** The last Reading. Only commit() knows when to drop it, as state.cells stays the same object. */
   const [kept] = useState((): { reading?: Reading } => ({}));
 
   /**

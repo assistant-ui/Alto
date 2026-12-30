@@ -79,7 +79,7 @@ Functions include `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `SUMIF`, `COUNTIF`, `
 
 `SUM` and `SUMIF` can add up amounts that cancel even if a subtotal is too large. `=SUM(1e308,1e308,1,-1e308,-1e308)` gives `1`. With the same numbers, `AVERAGE` gives `0.2` and `NPV` at a zero rate gives `1`. `=AVERAGE(1e308,1e308)` gives `1e308` even though the sum is too large to show.
 
-Sheets skips the rounding correction when an addition is exact. In `=SUM(1e308,1e308,1e16,1,-1e16,-1e308,-1e308)`, the correction itself would round away the `1` when adding it to `1e16`. Sheets keeps that remainder, so the result is `1` after the larger amounts cancel.
+Sheets also keeps what the correction rounds away. In `=SUM(1e308,1e308,1e16,1,-1e16,-1e308,-1e308)`, the correction itself would lose the `1` when adding it to `1e16`. That `1` is what remains after the larger amounts cancel.
 
 Text comparisons ignore case, including in `SUMIF` and `COUNTIF`. With `5 µg` (micro sign) in A1 and `5 μg` (Greek mu) in A2, `=A1=A2` gives `TRUE` and `=COUNTIF(A1:A2,A1)` gives `2`. Each cell keeps its original spelling.
 
@@ -91,7 +91,7 @@ After one period at 10%, a loan of 100 has grown to 110. Leaving the full 110 ou
 
 `PMT` compares the balances at the same precision as `=`. Both `=PMT(8%,2,100,-116.64)` and `=PMT(-1%,1,12,-11.88)` give `0`. Leaving one cent less outstanding makes the payment nonzero.
 
-`NPV` keeps small payments when larger ones cancel after discounting. `=NPV(100%,-1e17,4,4e17)` gives `1`, the value of the second payment today.
+`NPV` can keep a small payment when larger ones cancel after discounting. `=NPV(100%,-1e17,4,4e17)` gives `1`, the value of the second payment today.
 
 One calculation does at most 2,000,000 steps: one for each cell a function reads in a range, one for each formula found in a range, and one for each 32 characters of the texts formulas take and criteria go through. After that, the formulas not yet calculated show `#CALC!`. A function over the same range, such as `=SUM(A:F)` in many cells, is calculated once and costs its range only once.
 
