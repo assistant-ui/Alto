@@ -18,7 +18,7 @@ import { resource } from "@assistant-ui/tap";
 import { canWrite, statewireFile, type AltoClaims, type Sql as FileSql } from "@alto-os/sdk/statewire";
 import { apply } from "../../shared/model/apply";
 import { emptyDoc } from "../../shared/model/nodes";
-import { known, leftOut, parseNode, parseOps, treeError } from "../../shared/model/serialize";
+import { leftOut, parseNode, parseOps, treeError } from "../../shared/model/serialize";
 import { transact } from "../../shared/model/transact";
 import type { Op, SceneNode, Vec } from "../../shared/model/types";
 import { useState } from "react";
@@ -116,18 +116,6 @@ export class Store {
 
 const invalid = (message: string) => new StatewireReject(message, { code: "invalid" });
 
-/** Refuses a node with a property its type doesn't have, or a value it can't. */
-function checkNode(id: string, node: unknown) {
-  const checked = parseNode(node);
-  if (!checked.ok) throw invalid(`It isn't a valid change (node ${id}: ${checked.error}).`);
-}
-
-/** Refuses what an agent `sent` for a node where something in it was left out as it was `read`. */
-function checkInside(id: string, sent: unknown, read: unknown) {
-  const key = leftOut(sent, read);
-  if (key) throw invalid(`It isn't a valid change (node ${id}: ${key}: Frame has no such property).`);
-}
-
 /**
  * Runs `ops` on `nodes` as the page's commit does and checks what it leaves: answers each node that changed, or null
  * for one that went, and what the batch found otherwise than its sender did, or throws the reject.
@@ -153,7 +141,8 @@ function checkedBatch(nodes: Readonly<Record<string, SceneNode>>, size: number, 
       changed[id] = null;
       continue;
     }
-    checkNode(id, node);
+    const checked = parseNode(node);
+    if (!checked.ok) throw invalid(`It isn't a valid change (node ${id}: ${checked.error}).`);
     changed[id] = node;
   }
   if (Object.keys(after).length > MAX_NODES) throw new StatewireReject(`A design holds at most ${MAX_NODES} layers. Delete some first.`, { code: "full" });
@@ -219,7 +208,7 @@ const FrameHost = resource((nodes: Store) => {
             if (from !== undefined && id < from) continue;
             bytes += JSON.stringify(all[id]).length;
             if (Object.keys(page).length && bytes > PAGE_BYTES) return { nodes: page, next: id };
-            page[id] = { ...known(all[id]!), rev: revOf(all[id]!) };
+            page[id] = { ...all[id]!, rev: revOf(all[id]!) };
           }
           return { nodes: page };
         },
@@ -237,14 +226,12 @@ const FrameHost = resource((nodes: Store) => {
           if (parsed.ok) {
             const unread = unreadLayers(nodes.all(), named);
             if (unread.length) throw new StatewireReject(notDone(...unread), { code: "stale" });
-            // parseOps leaves out what a new node's type, a fill, a stroke or a point doesn't have, and the agent would believe it done. read puts a rev on each node.
+            // parseOps leaves out what an op, a new node's type, a fill, a stroke or a point doesn't have, and the agent would believe it done.
+            // A rev is no part of either: it is on the op, or on a new node as read gave it.
             for (const [i, op] of parsed.value.entries()) {
-              const from = sent[i]!;
-              if (op.type === "create" && from.type === "create") {
-                const { rev: _rev, ...node } = from.node as SceneNode & { rev?: unknown };
-                checkNode(op.node.id, node);
-                checkInside(op.node.id, node, op.node);
-              } else if (op.type === "set" && from.type === "set") checkInside(op.id, from.props, op.props);
+              const node = op.type === "create" ? op.node : undefined;
+              const key = leftOut(sent[i], { ...named[i], ...(node && { node: { ...node, rev: "" } }) });
+              if (key) throw invalid(`It isn't a valid change (node ${op.type === "create" ? op.node.id : op.id}: ${key}: not a property of a ${node && key.startsWith("node.") ? node.type : op.type}).`);
             }
           }
           const done = commands.as(caller).apply(sent);
