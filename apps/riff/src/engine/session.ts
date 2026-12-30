@@ -210,7 +210,7 @@ export class Session {
 
   /**
    * Starts a reorganize pass in the background (with `instruction`, one carrying out a command the person typed), as a
-   * run of its own alongside the updater; false when one is already running. The updater keeps appending meanwhile, and
+   * run of its own alongside the updater, and gives its id; false when one is already running. The updater keeps appending meanwhile, and
    * hears about the pass's changes in its next message.
    */
   reorganize(reason: string, instruction?: string) {
@@ -238,7 +238,7 @@ export class Session {
         const alone = !this.busy && this.runsSinceReorganize === 0;
         if (alone && this.state.subjectsText !== before) this.patchRun(runId, { before, after: this.state.subjectsText });
       });
-    return true;
+    return runId;
   }
 
   /**
