@@ -108,11 +108,12 @@ function RunForm({ client, from }: { client: Client; from?: Run }) {
   const [target, setTarget] = useState(left?.target ?? from?.craft?.target ?? "");
   // Start from: Run again starts from the same base, a repository at the very commit the run fetched. It keeps the base
   // itself while the box's words stay the same, so a ref or folder the box can't write (outside GitHub) carries over.
-  // An empty setup, which an agent can ask for, stays: the base's bakeoff.json isn't run then.
-  const sameBase: RunBase | undefined = from?.base && { ...("run" in from.base ? { run: from.base.run } : { url: from.base.url, ...((from.base.commit ?? from.base.ref) && { ref: from.base.commit ?? from.base.ref }), ...(from.base.path && { path: from.base.path }) }), ...(from.base.setup?.length === 0 && { setup: [] }) };
+  const sameBase: RunBase | undefined = from?.base && ("run" in from.base ? { run: from.base.run } : { url: from.base.url, ...((from.base.commit ?? from.base.ref) && { ref: from.base.commit ?? from.base.ref }), ...(from.base.path && { path: from.base.path }) });
   const fromBase = sameBase ? baseText(sameBase) : "";
   const [baseWords, setBaseWords] = useState(left?.base ?? fromBase);
-  // The base's setup: one shell command line, run before the agent starts; empty, the base's own (its bakeoff.json).
+  // The base's setup: one shell command line, run before the agent starts; empty, the base's own (its bakeoff.json), or
+  // none at all where the run to run again, on the same base, asked for none, as an agent can.
+  const noSetup = baseWords === fromBase && from?.base?.setup?.length === 0;
   const fromSetup = from?.base?.setup?.join(" && ") ?? "";
   const [setupWords, setSetupWords] = useState(left?.setup ?? fromSetup);
   const [test, setTest] = useState<Test | undefined>(left ? left.test : from?.test);
@@ -150,7 +151,7 @@ function RunForm({ client, from }: { client: Client; from?: Run }) {
     const address = target.trim() && !/^[a-z][\w+.-]*:\/\//i.test(target.trim()) ? `https://${target.trim()}` : target.trim();
     // The new run opens only if the page is still where it was sent from: one moved on since keeps what's open there.
     const at = location.pathname + location.search;
-    const setup = setupWords.trim() ? { setup: [setupWords.trim()] } : {};
+    const setup = setupWords.trim() ? { setup: [setupWords.trim()] } : noSetup && { setup: [] };
     const base = (): RunBase | undefined => {
       const b = sameBase && baseWords === fromBase ? sameBase : baseOfText(baseWords);
       return b && { ...b, ...setup };
@@ -202,7 +203,7 @@ function RunForm({ client, from }: { client: Client; from?: Run }) {
         {job === "build" && baseWords.trim() && (
           <label className="mx-2 mt-1 flex items-center gap-2 rounded-control bg-foreground/[0.04] px-2.5">
             <SquareTerminal aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-            <input aria-label="Setup commands" placeholder="Setup commands before the agent starts (default: the base's bakeoff.json)" value={setupWords} className="h-8 min-w-0 flex-1 bg-transparent font-mono text-meta outline-none placeholder:font-sans placeholder:text-muted-foreground" onChange={(e) => setSetupWords(e.target.value)} />
+            <input aria-label="Setup commands" placeholder={`Setup commands before the agent starts (default: ${noSetup ? "none" : "the base's bakeoff.json"})`} value={setupWords} className="h-8 min-w-0 flex-1 bg-transparent font-mono text-meta outline-none placeholder:font-sans placeholder:text-muted-foreground" onChange={(e) => setSetupWords(e.target.value)} />
           </label>
         )}
         {job === "craft" && (
