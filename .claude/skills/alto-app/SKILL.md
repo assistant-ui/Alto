@@ -175,7 +175,8 @@ at real pictures of it. A check script can import `startStub` from `scripts/app-
 repo's Playwright (`channel: "chrome"`). The top of that file says how to call the app's tools as an agent, and its `platform`
 option adds more people, whom the owner's `worker.info()` then lists in `grants`. `?info=fail` in the page's address has `worker.info()` fail.
 The stub answers at once, which hides what goes wrong while the page waits. Where a page reads more as it goes (history, a long
-list), have that answer take a second or two, scroll and type meanwhile, and let one fail.
+list) or saves, have that answer take a second or two, scroll and type meanwhile, and let one be lost: in the page,
+`altoStub.hold = () => new Promise((done) => setTimeout(done, 2000))`, or a `hold` that throws.
 
 - [ ] 1280 and 375 wide, light and dark, each with a menu, a panel and a dialog open
 - [ ] Empty, and with much more in it than usual, long words included
