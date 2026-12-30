@@ -6,12 +6,14 @@
 // token of theirs, and nothing on it can be seen or pressed. With work that isn't saved it waits for the person it
 // is of, or till whoever is here says that it may go.
 import { UNSENT_MS } from "../../../../../packages/ui/src/storage/kept-names";
-import type { Work } from "../../apps/updates/saved-work";
+import { LAST_WORD_MS } from "../../apps/updates/build-moves";
+import { workOfPage, type Work } from "../../apps/updates/saved-work";
 import { pillButton } from "../../components/button";
 import { askSure } from "../../files/trash/delete-question";
+import { openFrames } from "../../runtime/sandbox/erase";
 import { goWithoutFrames } from "../../runtime/sandbox/leave-frame";
 import { ownPage } from "../../mini/apps";
-import { startWork } from "../../shell/tabs/work";
+import { startWork, textHeld } from "../../shell/tabs/work";
 import { sayWhile } from "../../shell/panels/say";
 import { accountNow, loadAccount, onAccountChanged, onOther, personOfPage, signedInAgain } from "../session";
 import { workHere } from "./left-in-apps";
@@ -96,10 +98,26 @@ function keep(): void {
   const end = startWork();
   const day = setTimeout(() => (kept = void kept?.()), UNSENT_MS);
   kept = () => (clearTimeout(day), end());
+  // Heard now: by the time they save, one may be too busy to say so.
+  void owes();
+}
+/** The pages that said they hold something, or were still at it, and haven't said since that it is saved. No answer is no such word. */
+const owing = new WeakSet<HTMLIFrameElement>();
+/** Whether something here may still be lost. A page that never said it holds anything, and doesn't answer, keeps nobody waiting. */
+async function owes(): Promise<boolean> {
+  const pages = [...openFrames().values()].flatMap((its) => [...its]);
+  await Promise.all(
+    pages.map(async (page) => {
+      const its = await workOfPage(page, LAST_WORD_MS).catch(() => undefined);
+      if (its?.notNow || its?.unsent || its?.busy) owing.add(page);
+      else if (its?.known) owing.delete(page);
+    }),
+  );
+  return textHeld() || pages.some((page) => owing.has(page));
 }
 async function untilSaved(): Promise<void> {
   while (kept && accountNow().status === "signed-in") {
-    if ((await look()) !== "unsaved") return (kept = void kept?.());
+    if (!(await owes())) return (kept = void kept?.());
     await new Promise((again) => setTimeout(again, 1_000));
   }
 }
