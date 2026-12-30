@@ -70,11 +70,11 @@ function globSource(glob: string): string {
   return re;
 }
 
-/** The rules of the .gitignore in `dir`, if it has one. */
+/** The rules of the .gitignore in `dir`, if it has one. As in git, a byte order mark at the file's start is skipped. */
 function ignoreRules(dir: string): IgnoreRule[] {
   const file = join(dir, ".gitignore");
   if (!existsSync(file)) return [];
-  return readFileSync(file, "utf8").split(/\r?\n/).flatMap((line) => {
+  return readFileSync(file, "utf8").replace(/^\ufeff/, "").split(/\r?\n/).flatMap((line) => {
     let p = line.replace(/(?<!\\)\s+$/, "");
     if (!p || p.startsWith("#")) return [];
     const negate = p.startsWith("!");

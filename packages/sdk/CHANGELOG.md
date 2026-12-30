@@ -19,6 +19,9 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 - `alto-sdk pack`, `pack()` and `alto()` warn when a script of the page starts by importing a package by name
   (`@alto-os/sdk`, say) and the page has no import map: no browser can load that script. The app packed without a word,
   and the script never ran.
+- `alto-sdk pack` and `pack()` skip a byte order mark at the start of a `.gitignore`, as git does. Windows PowerShell 5
+  and older Notepad write one when they save a file as UTF-8. Before, a rule on the file's first line was lost, and
+  what it ignores was in the bundle, which everybody who opens the app can read.
 
 ## 0.0.13
 
