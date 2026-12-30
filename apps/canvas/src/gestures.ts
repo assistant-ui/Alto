@@ -261,6 +261,8 @@ export function useBoardGestures({
       const picked = sel.flatMap((id) => shown.get(id) ?? []);
       const handle = target.closest<HTMLElement>("[data-handle]")?.dataset.handle;
       const [one] = picked;
+      // A press on what is picked picks it again.
+      if (target.closest("[data-handle], [data-id]")) setSel([...sel]);
       if (handle && one) {
         if (handle === "rotate") {
           const center = middle(union(boxes(picked, shown)));

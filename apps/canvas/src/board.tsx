@@ -85,12 +85,16 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
   const narrow = useNarrow();
   const people = peers.filter((p) => !p.agent);
   const root = useRef<HTMLDivElement>(null);
-  const [tool, setTool] = useState<Tool>("select");
+  const [tool, takeTool] = useState<Tool>("select");
   const [shape, setShape] = useState<Shape>("round");
   /** What this person's tools draw with, where it isn't the board's own (its settings). */
   const [own, setOwn] = useState<Partial<Settings>>({});
   const look = useMemo(() => ({ ...settings, ...own }), [settings, own]);
-  const [sel, setSel] = useState<string[]>([]);
+  const [sel, takeSel] = useState<string[]>([]);
+  /** Goes up each time something or nothing is picked, a tool is taken, or writing starts or ends: what comes later than it was asked for leaves that as it is (pickLate). */
+  const acts = useRef(0);
+  const setTool = (to: Tool) => (acts.current++, takeTool(to));
+  const setSel = (ids: string[]) => (acts.current++, takeSel(ids));
   const [space, setSpace] = useState(false);
   const [panel, setPanel] = useState(false);
   const [clearing, setClearing] = useState(false);
@@ -126,6 +130,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
 
   const ai = useAiBoard({ items, real, canEdit, send, history, moves, setSel, setToasts, flash, top, full, rect, toBoard, viewOf, glide });
   const { editing, setEditing, onText, onFit } = useBoardWords({ real, canEdit, send, root, history, holding: () => gestures.holding(), drawingParts: ai.drawing.parts, top, setSel, setToasts, movingOut, begun });
+  useLayoutEffect(() => void acts.current++, [editing]);
   const gestures = useBoardGestures({ items, real, byId: () => byId, sel, setSel, look, tool, setTool, shape, canEdit, space, view, setView, editing, setEditing, run, full });
   const { preview, draft, faint, band, guides, joining, busy, panning, cancel, onPointerDown, onPointerMove, onPointerUp } = gestures;
   const { onCursorMove, onCursorLeave } = useBoardPresence({ peersCount: peers.length, onPresence, sel, preview, draft, real, toBoard });
@@ -187,6 +192,9 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
     },
   };
 
+  /** Picks what comes later than it was asked for, unless something was picked, taken or written since (`was`: acts then). The next key is meant for that. */
+  const pickLate = (was: number, ids: string[]) => void (acts.current === was && takeSel(ids));
+
   /** Puts copies of `of` on the board, `by` down and right of where they were, and picks them. Answers whether the board took them, or undefined where it is full. */
   function paste(of: readonly Item[], by: number) {
     if (!of.length || full(of.length)) return;
@@ -243,6 +251,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
     /** Its pictures by their names here: a new one each, or the same where the board shows that picture already. */
     const names = new Map<string, string>();
     const shown = new Set(items.flatMap((i) => (i.kind === "image" ? [i.image] : [])));
+    const was = acts.current;
     try {
       for (const image of new Set(of.flatMap((i) => (i.kind === "image" ? [i.image] : [])))) names.set(image, shown.has(image) && (await pictures(image)) === images[image] ? image : newId());
       const fresh = [...names].filter(([image, name]) => image !== name);
@@ -261,7 +270,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
     const taken = run({ add: made });
     // The next paste of it lands a step further. After a refusal it brings its pictures again: the board may not have them.
     const clipped = (clip.current = { id, items: made, times: 0 });
-    setSel(made.map((i) => i.id));
+    pickLate(was, made.map((i) => i.id));
     if (!(await taken) && clip.current === clipped) clip.current = undefined;
   }
   /** Puts pasted words on the board and picks them: in one text at `at`, or in as many as they need side by side, in the order they are read. `into`: the item they were pasted into and don't fit. */
@@ -293,6 +302,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
   /** Puts pictures on the board around `at`, each shown no wider than 480. */
   async function addPictures(files: Blob[], at: Pt) {
     if (full(files.length)) return;
+    const was = acts.current;
     let n = 0;
     for (const file of files) {
       try {
@@ -305,12 +315,12 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
         const item: Item = { id: newId(), kind: "image", image: id, x: R(at.x - w / 2 + n * 24), y: R(at.y - h / 2 + n * 24), w, h, rot: 0, z: top() + 1 + n };
         n++;
         run({ add: [item] });
-        setSel([item.id]);
+        pickLate(was, [item.id]);
       } catch (e) {
         flash(errorText(e));
       }
     }
-    setTool("select");
+    if (acts.current === was) takeTool("select");
   }
   /** Whether what is dragged is the board's to take. A drop without files on a field is left to the browser, which puts the words in it. */
   const takes = (e: DragEvent) => canEdit && (e.dataTransfer.types.includes("Files") || !elsewhere(e.target));
