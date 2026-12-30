@@ -41,11 +41,41 @@ import { NOT_REGISTERED, aborted, ended, eventsInto, serial, stop as stopChild, 
 
 /** What each message the listener sends starts with (its lines are the stream's, one list of events each). */
 export const EVENTS_LEAD = `Board events (from ${LISTEN_COMMAND}). Act on each one (its "next" is the command to run):`;
+/** The board commands a task is worked with, each taking words and FLAGS. Reads and task writes alone. */
+const TASK_COMMANDS =
+  "help|skill|events|tasks|show|log|thread|boards|bosun|feedback|presence|add|start|note|reply|place|step|run|claim|release|takeover|finish|move|ending|snooze|rank|edit|ack|watch|unwatch|session (?:show|list|say|doc)|agent (?:adopt|inbox|list|beat|idle)";
+/** The flags they take there: none names a file, a folder, a program or a sign-in. */
+const FLAGS =
+  "accept|after|agent|all|alone|at|back|backlog|before|board|description|detail|due|end|event-id|everyone|expect|expires|follow-up|help|into|json|kind|link|merger|message|mine|multi|new|not-urgent|note|of|options|party|project|re|reason|recommended|ref|reply-to|result|reviewer|run|running|save|session|since|start|summary|target|text|title|top|type|until|urgent|user-text|wait|when-done|who|why|with";
+/** What a shell takes as plain text, inside a word: quoted text it changes nothing in, or plain characters. */
+const PLAIN = String.raw`(?:'[^']*'|"(?:[^"\\$\x60]|\\["\\$\x60])*"|[\w.,:/@%+=#-]|\\['"])`;
+/** The start of a word that is no flag and no `-` (stdin). */
+const FIRST = String.raw`(?:'(?:[^'-]|- )[^']*'|"(?:[^"\\$\x60-]|- |\\["\\$\x60])(?:[^"\\$\x60]|\\["\\$\x60])*"|[\w.,:/@%+]|\\['"])`;
+const WORDS = `(?: --(?:${FLAGS})(?:=${PLAIN}*)?| ${FIRST}${PLAIN}*)*`;
+/** The flags of a command whose words could name another one (`inbox attach`): each with its own value alone. */
+const LISTING = String.raw`(?: --(?:all|json)| --(?:board|session)[ =]\w+)*`;
+
 /**
- * agy's settings for a headless run (`--settings`, this run only): the agent's `board` commands run without asking, in
- * the Alto CLI as `alto board` too, as its lines name them. Not all of `alto`: it publishes apps and deletes files.
+ * agy's settings for a headless run (`--settings`, this run only): what its agent runs without asking, the commands a
+ * task is worked with, as the guide and each event's `next` name them (`board …`; in the Alto CLI `alto board …`, and
+ * `alto …` for the ones it has at its top level). Everything else asks, so headless it is denied: a new command or flag
+ * too, until it is added here.
+ *
+ * The rule is the whole command line, not its first words (agy matches a `regex:` rule against all of it): one of these
+ * commands, or several joined with `&&`, each its name, then plain words and the flags here. So nothing stands before
+ * the name and the shell has nothing to expand. Checked with Antigravity CLI 1.6.6.
  */
-const HEADLESS_SETTINGS = { permissions: { allow: ["command(board)", ...(alto() ? ["command(alto board)"] : [])] } };
+const headlessSettings = () => {
+  const board = alto() ? "(?:alto )?board" : "board";
+  const commands = [
+    `${board} (?:${TASK_COMMANDS})${WORDS}`,
+    `${board} (?:--help|(?:inbox|session)${LISTING})`,
+    `${board} antigravity listen`,
+    ...(alto() ? [`alto (?:help|skill|events|dismiss|agent (?:adopt|inbox|list|beat|idle))${WORDS}`, `alto (?:--help|inbox${LISTING})`] : []),
+  ];
+  const one = `(?:${commands.join("|")})(?: 2>&1)?`;
+  return { permissions: { allow: [`command(regex:^${one}(?: && ${one})*$)`] } };
+};
 /** How often the listener looks whether the Antigravity process it runs under is still there. */
 const WATCH_MS = 2000;
 
@@ -192,9 +222,9 @@ export async function runAntigravity(options: AntigravityOptions): Promise<numbe
   let child: ChildProcess;
   const ignoreSigint = () => {};
   if (options.headless) {
-    // Nobody answers a permission prompt headless (agy denies what would ask): its `board` commands are allowed for
-    // this run, unless the person gives agy settings of their own.
-    const settings = extra.includes("--settings") ? [] : ["--settings", JSON.stringify(HEADLESS_SETTINGS)];
+    // Nobody answers a permission prompt headless (agy denies what would ask): the commands of headlessSettings are
+    // allowed for this run, unless the person gives agy settings of their own.
+    const settings = extra.includes("--settings") ? [] : ["--settings", JSON.stringify(headlessSettings())];
     child = spawn(bin, ["--input-format", "stream-json", "--output-format", "stream-json", ...settings, ...extra], { env: childEnv, cwd, stdio: ["pipe", "pipe", "pipe"] });
     let buffer = "";
     child.stdout!.on("data", (d) => {

@@ -9,8 +9,10 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
   (`alto attach '<url>' && alto agent`, with `--pair <code>` too). It said "That isn't a URL" of it.
 - `alto agent --codex --print-command` and `--antigravity --print-command` print `alto board codex …` and
   `alto board antigravity …`. They printed `board …`, a command that isn't on every machine.
-- `alto board antigravity --headless` lets its agent run `alto board …`, as it did `board …`. Antigravity refused each
-  one, also the first it is told to run, `alto board antigravity listen`, which brings it the board's events.
+- `alto board antigravity --headless` lets its agent run the commands a task is worked with, as `alto board …`,
+  `board …` and, for `events`, `inbox`, `dismiss` and `agent adopt`, `alto …`. Other commands need settings of your own
+  (`--settings`). Antigravity refused every `alto` one, also the first it is told to run,
+  `alto board antigravity listen`, which brings it the board's events.
 - `alto board session doc --edit-section` changes only that section of the notes. Before, it took a `#` line in a code
   block for a heading, so an edit could cut the block apart or drop the sections after it, and two or more empty lines
   became one anywhere in the notes. What an edit dropped is still in the revision before it (`--rev`). When a code block
