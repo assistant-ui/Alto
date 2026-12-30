@@ -1,5 +1,6 @@
 // Pure text, rule, reason, note and code-binding validators for Blueprints, and the Refusal error they throw.
 import { cut } from "../../../../packages/protocol/src/cut";
+import { INLINE } from "../../shared/inline";
 import { MAX_NOTE, MAX_RULE } from "../../shared/limits";
 
 /** Technical caps, so a runaway agent can't fill the file. A blueprint is meant to be short; this is far past that. */
@@ -131,11 +132,12 @@ export function summaryOf(text: string): string {
   return "";
 }
 
-// Code, bold and italics. The marks of a name (`read_blueprint`) or a path (`src/**/*.ts`) aren't any.
-// No star opens after a slash where a path goes on or ends (before `.`, `/`, `{`, `-`, a space, a comma, a closing bracket or quote).
-const MARKED = /(`+)(.+?)\1|(?<!\*|\/(?=\*+(?:[\s.\/{},;?!)\]|>-]|["':](?![\p{L}\p{N}])|$)))(\*{1,3})(?![\s*])(.+?)(?<![\s*])\3(?!\*)|\b_([^_\s][^_]*)_\b/gu;
-const unmarked = (line: string): string => line.replace(MARKED, (_all, _ticks, code, _stars, strong, slanted) => code ?? unmarked(strong ?? slanted));
-/** A text's words on one line, without their marks; only its start, as that is all clip keeps. */
-const plain = (text: string) => unmarked(oneLine(text).slice(0, 1000));
+const unmarked = (line: string): string =>
+  line.replace(INLINE, (...m) => {
+    const { code, url, strong, em, slanted, label } = m.at(-1) as Record<string, string | undefined>;
+    return code ?? url ?? unmarked((strong ?? em ?? slanted ?? label)!);
+  });
+/** A text's words on one line, without their marks. */
+const plain = (text: string) => unmarked(oneLine(text));
 
 const clip = (line: string) => (line.length > 200 ? `${cut(line, 199)}…` : line);
