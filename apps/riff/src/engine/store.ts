@@ -120,7 +120,8 @@ export class Recording {
     const read =
       mine.processed === base.processed ||
       (theirs.processed === base.processed && mine.transcript.slice(0, mine.processed).every((line, i) => line.id === lines[i]!.id));
-    const free = theirs.subjectsText === base.subjectsText;
+    // Links are repaired by how common words are in the lines, so the same saved map can come out otherwise with lines added.
+    const free = restoreSessionState({ ...this.restored, transcript: base.transcript }, true).subjectsText === base.subjectsText;
     const changed = mine.subjectsText !== base.subjectsText && mine.subjectsText !== theirs.subjectsText;
     const map = !changed || (free && read && !mine.runs.some((run) => run.status === "running"));
     if (map && changed) this.state.subjectsText = mine.subjectsText;
