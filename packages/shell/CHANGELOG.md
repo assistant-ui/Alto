@@ -9,12 +9,10 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 
 - `unstable_dbatBroker` takes `shows(frame)`: say `"viewer"` for a frame of your page that only shows a file, `null` for an
   app's own frame. The token of a frame that only shows then says so, and the host runs its calls as a viewer's at most.
-  With `shows`, the host gives a frame a token only while that frame is on your page. A host from before this never
-  asks. It takes a sandbox whose script says `secrets` in its hello, as Alto's does: a page of an app loaded before it
-  did is loaded once more by itself, and in a sandbox that never says it (`sandbox`, another deployment's) an app gets
-  no token from such a host.
-  On a host from before this, once one of its files was opened in a tab, its broker serves every frame of the page
-  until the page is loaded again, as today.
+  With `shows`, the host gives a frame a token only while that frame is on your page. It takes a sandbox whose script
+  says `secrets` in its hello, as Alto's does: a page of an app loaded before it did is loaded once more by itself, and
+  in a sandbox that never says it (`sandbox`, another deployment's) an app gets no token from such a host.
+  On a host from before this, `shows` has no effect: every frame gets a full token, as today, and none is loaded again.
 - When the app's page goes away by itself (a link to the app's next page, `location.href`, `location.reload()`), its AI
   calls end: the `signal` your `services.ai` gets aborts, as when the app restarts or you destroy the embed. Such a call
   ran to its end, at your site's cost, with nobody left to read the answer.
