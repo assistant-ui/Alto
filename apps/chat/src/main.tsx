@@ -595,9 +595,17 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   }
   async function fork(chat: Head) {
     const id = newId();
+    // What the copy is as it is made. One that somebody wrote in since isn't taken out (Saw).
+    const { turn = null } = now.current.state.chats.find((c) => c.id === chat.id) ?? chat;
     try {
-      await alto.experimental.assistant.copied(chat.id, id, { worked: workedInFiles(await readAll(worker, chat.id)) });
+      const tell = async () => alto.experimental.assistant.copied(chat.id, id, { worked: workedInFiles(await readAll(worker, chat.id)) });
+      await tell();
       await commands.fork(chat.id, id);
+      // Once more with it there: what was read in a file in between is in it too. A copy the account wasn't told of doesn't stay.
+      await tell().catch(async (e: unknown) => {
+        await commands.remove(id, { turn, original: null, own: [] }).catch(() => {});
+        throw e;
+      });
       // Read again once it is in the list, which may come later than the answer.
       setHeld((all) => ({ ...all, [id]: { messages: all[chat.id]?.messages ?? [], rev: 0 } }));
       setReading(undefined);
