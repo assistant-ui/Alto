@@ -14,6 +14,7 @@ import { closeAfterFailure, createAltod, DEFAULT_LIMITS } from "./server.ts";
 import { openStore } from "./store.ts";
 import { checkDataLink, checkPlace, databaseExists, defaultData, storePath, waitForCreation } from "./data-folder.ts";
 import { cleanText } from "../../protocol/src/shown-name.ts";
+import { when } from "../../cli/src/when.ts";
 
 const PORT_USAGE = "--port must be an integer from 1 to 65535. Use decimal digits only.";
 const LISTEN_USAGE = "--listen cannot be blank. Omit it to use the default (127.0.0.1).";
@@ -131,9 +132,8 @@ async function main(argv: string[]): Promise<number> {
       ];
       if (command === "devices") {
         if (devices.length === 0) console.log("No Alto shell or agent is signed in to this host.");
-        const day = (t: number) => new Date(t).toISOString().slice(0, 16).replace("T", " ");
         for (const d of devices)
-          console.log(`${d.id.slice(0, DEVICE_ID)}  ${d.what}  signed in ${day(d.at)}${d.used ? `, last used ${day(d.used)}` : ""}`);
+          console.log(`${d.id.slice(0, DEVICE_ID)}  ${d.what}  signed in ${when(d.at)}${d.used ? `, last used ${when(d.used)}` : ""}`);
         return 0;
       }
       const id = positionals[0] ?? "";
