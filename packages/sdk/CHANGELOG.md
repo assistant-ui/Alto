@@ -6,7 +6,17 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 0.0.1 still had `appos()`, `withAppOS` (with `AppOSPluginOptions` and `AppOSNextOptions`) and the `appos:` messages,
 `x-appos-*` headers and `/__appos/` paths; 0.0.2 renamed them.
 
-## Unreleased
+## 0.0.17
+
+What changes:
+
+1. Next.js: `next build` and `alto-sdk pack` name more of what an app leaves out or keeps as built: pages with timed
+   revalidation or server actions, `redirects`, cookies in workspace helpers, a site built for a sub-path.
+2. Statewire: a page that was more than 30 seconds behind its file hears what became of its newest 256 changes. For this,
+   build your app again.
+3. `alto.agents.canStart()` says whether the person can start an agent. Experimental.
+
+Everything that changed:
 
 - `onWebhook(request)`: a delivery through the webhook relay to a personal host keeps the query the sender used, as one
   to a file in the Alto cloud already does. The host kit's `RelayDelivery` has it as `search` ('' or `?…`), for the host
@@ -46,6 +56,9 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 - `alto.experimental.assistant` (experimental: it may change or go at any time): a tool says what it `writes` in the file,
   `onReady(fn)` tells whether the person's assistant works there, and `open({ toggle: true })` closes the panel again. So far
   Alto passes on only what its own apps offer.
+- A page whose sign-in ended connects again as soon as the person is signed in once more, also when they did that in
+  another tab: what `cloudTransport` still holds goes then, with no press on Try again, and the SDK's sign-in sheet closes
+  by itself.
 
 ## 0.0.16
 
