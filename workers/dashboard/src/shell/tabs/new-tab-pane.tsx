@@ -45,7 +45,7 @@ import { folderPin, pinnedThings, usePinned } from "../sidebar/pinned";
 import { failed, say } from "../panels/say";
 import { useNewTabLinks } from "./new-tab-links";
 import { NEW_TAB_ID } from "./tab-ids";
-import { closeTab, setTabInfo } from "./tabs";
+import { closeTab, getTabs, setTabInfo } from "./tabs";
 import { Loads } from "../../components/skeleton-reveal";
 import { useFiles } from "../../files/listing/use-files";
 import { useKept } from "../../platform/storage/use-kept";
@@ -145,7 +145,8 @@ export function NewTabPane({ active, side }: { active: boolean; side?: boolean }
    * Settings opens over it, and Customize beside it. Nothing to open (the person said not now) leaves the page.
    */
   const go = (to: Where | undefined) => {
-    if (!to) return;
+    // Closed while it was looked up: nothing opens in its place.
+    if (!to || !getTabs().includes(NEW_TAB_ID)) return;
     if ("customize" in to) return openMore("customize");
     if ("settings" in to) return goTo(to, navigate);
     if ("path" in to) {
@@ -191,7 +192,13 @@ export function NewTabPane({ active, side }: { active: boolean; side?: boolean }
   const search = useFound(!chat && query.trim() ? query : undefined, tree);
   const { typed, missing, found } = search;
   const lists = !chat && !!typed;
-  const { shown: hits, pick: on, setPicked, opening, open, move } = useSelection(lists ? found : [], "new-tab-found", go, failed);
+  // The words searched for now: other ones, or none, since Enter, and the page stays with them. None once it is gone: a new tab opened since has words of its own.
+  const now = useRef<string>(undefined);
+  useLayoutEffect(() => {
+    now.current = chat ? undefined : query;
+    return () => void (now.current = undefined);
+  }, [query, chat]);
+  const { shown: hits, pick: on, setPicked, opening, open, move } = useSelection(lists ? found : [], "new-tab-found", (to) => void (now.current === query && go(to)), failed);
   // Search picked behind the plus has what there is to go to on the page, where the page itself has what was pinned and used.
   const goes = !!use && !chat;
   const of = (group: Hit["group"]) => (goes ? found.filter((h) => h.group === group) : []);
