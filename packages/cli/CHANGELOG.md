@@ -5,6 +5,9 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
 
 ## 0.1.6, built from Dec 27, 2026
 
+- `alto board session doc --edit-section` changes only that section of the notes. Before, it took a `#` line in a code
+  block for a heading, so an edit could cut the block apart or drop the sections after it, and two or more empty lines
+  became one anywhere in the notes. What an edit dropped is still in the revision before it (`--rev`).
 - `alto drive ls` marks unsaved drafts `(draft)`. They have no path, also in `--json`: a path names only a saved file.
 - `alto inbox` says which board it couldn't read, and why, and ends with an error. `alto board agent inbox` answers alike.
 - Inside an agent's session, `alto agent` starts no agent for a mistaken command (one word, or a command's name).

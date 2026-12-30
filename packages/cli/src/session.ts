@@ -171,25 +171,53 @@ const HEADING = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
 const sameHeading = (a: string, b: string) => a.trim().toLowerCase() === b.trim().replace(/^#+\s*/, "").toLowerCase();
 
 /**
+ * What opens a fenced code block, as CommonMark has it: tildes, or backticks with no other backtick after them (that is
+ * inline code). A list item's own line may open one ("- ```sh"); missed, the fence that closes it would open another.
+ */
+const FENCE = /^ {0,3}((?:(?:[-*+]|\d{1,9}[.)]) {1,4})*)(`{3,}(?=[^`]*$)|~{3,})/;
+
+/**
+ * Which lines a fenced code block has, its fences too: a # there is no heading. A fence never closed counts as none,
+ * though to Markdown it runs to the end: an edit of its section would take out every section after it.
+ */
+function inCode(lines: string[]): boolean[] {
+  let end = -1;
+  return lines.map((l, i) => {
+    if (i <= end) return true;
+    const [, item, fence] = FENCE.exec(l) ?? [];
+    if (!fence) return false;
+    // Closed by as many of the same or more, alone on their line, up to three spaces past the list item's marker.
+    const close = new RegExp(`^ {0,${item!.length + 3}}${fence}${fence[0]}*\\s*$`);
+    end = lines.findIndex((c, j) => j > i && close.test(c));
+    return end > i;
+  });
+}
+
+/**
  * The notes with one section's words replaced (`board session doc --edit-section`): the lines under its heading (up to
  * the next heading as high or higher) become `body`; a heading not there yet goes at the end (## heading); an empty
- * body takes the section out, heading and all.
+ * body takes the section out, heading and all. The other sections stay as they are, empty lines too; there is one
+ * empty line where the edit joins two parts.
  */
 export function withSection(text: string, heading: string, body: string): string {
   const name = heading.trim().replace(/^#+\s*/, "");
   const lines = text ? text.split("\n") : [];
-  const at = lines.findIndex((l) => {
-    const h = HEADING.exec(l);
+  const code = inCode(lines);
+  const at = lines.findIndex((l, i) => {
+    const h = !code[i] && HEADING.exec(l);
     return !!h && sameHeading(h[2]!, name);
   });
   const words = body.replace(/\r\n?/g, "\n").trim();
   if (at < 0) return words ? `${text.trimEnd()}${text.trim() ? "\n\n" : ""}## ${name}\n${words}` : text;
   const level = HEADING.exec(lines[at]!)![1]!.length;
-  let end = lines.findIndex((l, i) => i > at && (HEADING.exec(l)?.[1]!.length ?? 7) <= level);
+  let end = lines.findIndex((l, i) => i > at && !code[i] && (HEADING.exec(l)?.[1]!.length ?? 7) <= level);
   if (end < 0) end = lines.length;
-  const after = lines.slice(end);
-  const kept = words ? [lines[at]!, ...words.split("\n"), ...(after.length ? [""] : [])] : [];
-  return [...lines.slice(0, at), ...kept, ...after].join("\n").replace(/\n{3,}/g, "\n\n").trimEnd();
+  // Several empty lines in a row become one in the new words, but not in their code.
+  const given = words.split("\n");
+  const givenCode = inCode(given);
+  const kept = words ? [lines[at]!, ...given.filter((l, i) => l || given[i - 1] || givenCode[i]), ""] : [];
+  const above = [...lines.slice(0, at), ...kept, ""].join("\n").replace(/\n{3,}$/, "\n\n");
+  return `${above}${lines.slice(end).join("\n")}`.trimEnd();
 }
 
 /** Its state in words: wrapping up, open or ended, and whether the owner closed its tab (AUI-485: open still). */
