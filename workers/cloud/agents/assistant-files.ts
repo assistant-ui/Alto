@@ -8,7 +8,7 @@
 //
 // What somebody else wrote in one file could have the assistant carry things to another. So once a conversation has
 // read a file, its first call in another one is asked about too, unless both are the person's own, in apps of Alto's, and
-// nobody else can open either; and so is the first app it makes, which can send what it holds anywhere. A file in another
+// nobody else can open either; and so is the first app it makes, which can send what it holds anywhere, and the first code it writes in a file. A file in another
 // maker's app counts as one that others can open: what its tools answer is that maker's words.
 //
 // In doubt it asks: a conversation whose record is gone, and files it read too long ago to be kept by name, count as read
@@ -46,6 +46,8 @@ export interface AssistantGrants {
 export interface Chat {
   reads: Record<string, { name: string; alone: boolean }>;
   went: Record<string, string[]>;
+  /** Of those in `went`, the ones the person's yes said nothing of code for, as a way back (`both`) or an answer in an app without any: they don't count for a call that writes code. */
+  plain?: Record<string, string[]>;
   /** How often files it can't name any more were added to what it read: each time is news to whoever was allowed to go on before. */
   unnamed?: number;
   /**
@@ -199,15 +201,15 @@ const RANK: Record<Role, number> = { viewer: 0, editor: 1, owner: 2 };
 
 /** One call the assistant is about to make, in conversation `chat`, and `how` the person said yes to it, once they have: to this file, always in its app, or only to going on there with what was read. */
 type How = "file" | "always" | "on";
-type Asked = { chat: string; app: string; file: string; name: string; appName: string } & Worked & (
+type Asked = { chat: string; app: string; file: string; name: string; appName: string; /** What it writes there is code, which can send what is in it anywhere, as an app can. */ code?: true } & Worked & (
   | { how?: undefined }
   /** `named`: the files the question the person answered named, as `shown` named them there: the answer is for those, and no file read since. `both`: and back, from this file to each of them, in this conversation. */
-  | { how: How; named: readonly string[]; both?: boolean }
+  | { how: How; named: readonly string[]; both?: boolean; /** The question said that what is written there can be code. */ coded?: true }
 );
 /** `worked`: the assistant says this conversation has worked in files before. Without a record of it here, what it read isn't known. */
 type Worked = { worked?: boolean };
 /** Whether the call may go, by what stands now. With a yes that covers it, and with one just given, the file counts as read. */
-export function decide(kept: Pick<AssistantFiles, "grants" | "put" | "talk" | "putChat">, now: Look, { chat, file, name, appName, worked, ...said }: Asked): AssistantMay {
+export function decide(kept: Pick<AssistantFiles, "grants" | "put" | "talk" | "putChat">, now: Look, { chat, file, name, appName, worked, code, ...said }: Asked): AssistantMay {
   const how = said.how;
   const grants = kept.grants();
   const talk = kept.talk(chat, worked === true);
@@ -218,11 +220,12 @@ export function decide(kept: Pick<AssistantFiles, "grants" | "put" | "talk" | "p
     const given = grants.files[file];
     return !!((given && given.app === now.app && RANK[given.role] >= RANK[now.role] && (given.shared || !now.shared)) || (mayAlways && grants.apps[now.app]));
   };
-  const before = Object.entries(talk.reads).filter(([id, r]) => id !== file && !(r.alone && now.alone));
+  // Into code nothing goes unasked, also from one file of the person's own to another.
+  const before = Object.entries(talk.reads).filter(([id, r]) => id !== file && (code || !(r.alone && now.alone)));
   /** What the person is asked as things stand: `news`, the files read that weren't allowed to go on here yet. `both`: the way back to them can be allowed in the same press, where this is the file others can open: the question then says what that means. */
   const asking = () => {
     const yes = !covered();
-    const news = before.filter(([id]) => !talk.went[file]?.includes(id));
+    const news = before.filter(([id]) => !talk.went[file]?.includes(id) || (code && talk.plain?.[file]?.includes(id)));
     return { yes, news, always: yes && mayAlways, both: now.shared && !(yes && mayAlways) && news.length > 0 && news.every(([id]) => id !== MORE) };
   };
   // As it was asked, before this answer is kept.
@@ -236,8 +239,15 @@ export function decide(kept: Pick<AssistantFiles, "grants" | "put" | "talk" | "p
     // The answer is for the files its question named: one read since is asked about, in both directions.
     const named = asked.news.filter(([id]) => answered(talk, id, said.named)).map(([id]) => id);
     talk.went[file] = [...new Set([...(talk.went[file] ?? []).filter((id) => before.some(([b]) => b === id)), ...named])];
-    // The way back too, said in the same press: only where the question offered it.
-    if (said.both && asked.both) for (const id of named) if (!talk.went[id]?.includes(file)) talk.went[id] = [...(talk.went[id] ?? []), file];
+    const plain = (talk.plain ??= {});
+    plain[file] = [...(plain[file] ?? []).filter((id) => !named.includes(id)), ...(said.coded ? [] : named)];
+    // The way back too, said in the same press: only where the question offered it, and it named no code there.
+    if (said.both && asked.both)
+      for (const id of named)
+        if (!talk.went[id]?.includes(file)) {
+          talk.went[id] = [...(talk.went[id] ?? []), file];
+          plain[id] = [...(plain[id] ?? []), file];
+        }
   }
   const { yes, news, always, both: offered } = asking();
   const from = news.map(([, r]) => r.name);
@@ -272,7 +282,7 @@ export function decideDraft(kept: Pick<AssistantFiles, "talk" | "putChat">, chat
 }
 
 /**
- * GET: what the person allowed. POST { do }: "may" a call go ({ chat, app, file, name, appName, how?, named?, both? }), may a conversation make an app
+ * GET: what the person allowed. POST { do }: "may" a call go ({ chat, app, file, name, appName, code?, how?, named?, both?, coded? }), may a conversation make an app
  * ("draft" { chat, said?, named? }), or it was copied ("copied" { from, to }); each with `worked`, the assistant's word that the conversation
  * (the one copied from) has worked in files, and "copied" with `toWorked` for the one copied to. DELETE { file } or { app } takes a yes back.
  * `on`: the assistant may work in this person's files (ALTO_ASSISTANT_FILES). Where it may not, or not any more, "draft" and "copied" answer
@@ -308,9 +318,9 @@ export async function assistantFilesRoute(request: Request, user: string, export
   if (body.do !== "may" || typeof app !== "string" || !parseDid(app) || typeof file !== "string" || (how !== undefined && how !== "file" && how !== "always" && how !== "on")) return fail("bad-request", "Name the app and the file.", 400);
   const now = await look(exports, user, app, file);
   if (!now) return fail("no-access", "This file can't be opened any more.", 403);
-  const base = { chat, app, file, name: cleanText(body.name, 200) ?? "a file", appName: cleanText(body.appName, 40) ?? "this app", ...(body.worked === true && { worked: true }) };
+  const base = { chat, app, file, name: cleanText(body.name, 200) ?? "a file", appName: cleanText(body.appName, 40) ?? "this app", ...(body.worked === true && { worked: true }), ...(body.code === true && { code: true as const }) };
   // An answer without them allows the file alone, and nothing read on from anywhere.
   const named = names(body.named);
-  const asked: Asked = how ? { ...base, how: how as How, named, ...(body.both === true && { both: true }) } : base;
+  const asked: Asked = how ? { ...base, how: how as How, named, ...(body.both === true && { both: true }), ...(body.coded === true && { coded: true as const }) } : base;
   return json(await workspace.assistantMay(now, asked));
 }
