@@ -23,6 +23,7 @@ and its checkmarks. The next successful run resets the checkboxes. Switching sho
 clears the review.
 
 **Meeting tasks** keeps unchecked Markdown tasks such as `- [ ] Send notes` and nested ones like `1. - [ ] Book trip`.
+Both a quoted list (`> - [ ] Book room`) and a quote inside a list (`- > - [ ] Book room`) give `Book room`.
 **Get unchecked tasks** keeps dates ending in a dot when they include a year or the day is above 12.
 It removes a bullet (`-`, `*` or `+`) between the date and the checkbox. Both `24. 12. [ ] Gifts`
 and `24. 12. - [ ] Gifts` become `24. 12. Gifts`. It treats `1. 2. [ ] Pay` and `1. 2. - [ ] Pay`

@@ -83,6 +83,8 @@ export function links(text: string): string[] {
 
 const listMarker = String.raw`(?:[-*+]|\d{1,9}[.)])(?:\s{1,4}|$)`;
 const listPrefix = new RegExp(String.raw`^\s*(?:${listMarker})+`);
+const quoteStart = new RegExp(String.raw`^\s*(?:${listMarker})*>[ \t]?`);
+const indentation = (line: string) => columns(/^\s*/.exec(line)![0]);
 
 /** The unchecked tasks, by the line: Markdown read whole would take an indented list for code. */
 export function unchecked(text: string): string[] {
@@ -94,19 +96,18 @@ export function unchecked(text: string): string[] {
   for (const whole of text.split("\n")) {
     let line = whole;
     let depth = 0;
-    // A ">" in an open fence is code, but for those of the quote it is in.
-    for (let mark; (!fence || depth < quotes) && (mark = /^\s*>[ \t]?/.exec(line)); depth++) line = line.slice(mark[0].length);
+    // "  >" continues the quote in "- >". Another "- >" starts a new one.
+    for (let mark; depth < quotes && (mark = /^\s*>[ \t]?/.exec(line)); depth++) line = line.slice(mark[0].length);
     if (depth !== quotes) {
       quotes = depth;
       items = [];
       fence = undefined;
     }
     if (!line.trim()) continue;
-    const indent = columns(/^\s*/.exec(line)![0]);
-    const list = listPrefix.exec(line)?.[0];
     if (fence) {
+      const indent = indentation(line);
       // Another item left of the fence's ends it. The code itself, and its closing fence, people also leave at the margin.
-      if (list && indent < fence.indent) fence = undefined;
+      if (indent < fence.indent && listPrefix.test(line)) fence = undefined;
       else {
         const marker = /^\s*(`{3,}|~{3,})\s*$/.exec(line)?.[1];
         // Four extra spaces make even a closing fence literal.
@@ -114,6 +115,12 @@ export function unchecked(text: string): string[] {
         continue;
       }
     }
+    for (let mark; (mark = quoteStart.exec(line)); quotes++) {
+      line = line.slice(mark[0].length);
+      items = [];
+    }
+    const indent = indentation(line);
+    const list = listPrefix.exec(line)?.[0];
     items = items.filter((start) => start <= indent);
     if (list) items.push(columns(list));
     const content = line.slice(list?.length ?? 0);
