@@ -57,8 +57,8 @@ export class Recording {
   replacedOlder = false;
   /** The last save failed, and no save has gone through since: the page says so. */
   saveError: SaveError | null = null;
-  /** A save is on its way; `again`: what changed since goes with the next. */
-  private saving = false;
+  /** The save on its way; `again`: what changed since goes with the next. */
+  private saving: Promise<void> | undefined;
   private again = false;
   /** How many of the lines the last save had. */
   private savedLines: number;
@@ -165,12 +165,11 @@ export class Recording {
     this.keepHeard();
     if (this.readOnly || this.stale) return;
     if (this.saving) return void (this.again = true);
-    this.saving = true;
     this.again = false;
     // Words still being spoken are only on this device: nobody reads them from the file.
     const state = { ...plain(this.state), partial: null };
     try {
-      await this.kept.save({ id: this.id, createdAt: this.createdAt, state });
+      await (this.saving = this.kept.save({ id: this.id, createdAt: this.createdAt, state }));
     } catch (e) {
       if (e instanceof NewerCopy) {
         if (!this.stale) {
@@ -187,7 +186,7 @@ export class Recording {
       this.setSaveError({ message: errorText(e), retrying });
       return;
     } finally {
-      this.saving = false;
+      this.saving = undefined;
     }
     this.failures = 0;
     this.savedLines = state.transcript.length;
@@ -197,11 +196,16 @@ export class Recording {
     saves.postMessage(this.id);
   }
 
-  /** Saves what isn't saved yet, for Alto before the page goes. False: some of it still isn't, after SETTLE_MS at most. */
+  /** Saves what isn't saved yet, after the save on its way, for Alto before the page goes. False: some of it still isn't, after SETTLE_MS at most. */
   async settled(): Promise<boolean> {
-    if (this.saveTimer) await Promise.race([this.save(), new Promise((late) => setTimeout(late, SETTLE_MS))]);
-    // A stale copy saves no more: the newer one takes its place.
-    return this.stale || (!this.saveTimer && !this.saving && !this.saveError);
+    const was = this.stale;
+    const flush = async () => {
+      await this.saving?.catch(() => {});
+      if (this.saveTimer) await this.save();
+    };
+    await Promise.race([flush(), new Promise((late) => setTimeout(late, SETTLE_MS))]);
+    // A stale copy saves no more: the newer one takes its place, though not yet if this wait found it.
+    return this.stale ? was : !this.saveTimer && !this.saving && !this.saveError;
   }
 
   private setSaveError(error: SaveError | null) {
