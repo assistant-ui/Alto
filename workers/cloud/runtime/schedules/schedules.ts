@@ -286,6 +286,11 @@ export class Schedules {
     return "done";
   }
 
+  /** Whether any schedule waits. */
+  waiting(): boolean {
+    return this.#rt.exec(`SELECT 1 AS x FROM schedules LIMIT 1`).length > 0;
+  }
+
   /** Forgets every schedule (the LiveWorker was deleted). */
   clear() {
     this.#rt.exec(`DELETE FROM schedules`);

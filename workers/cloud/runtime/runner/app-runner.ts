@@ -10,7 +10,7 @@ import { firstSecret } from "../../ai-keys";
 import { DurableObject, type DurableObjectState, type FacetStub } from "cloudflare:workers";
 import { releaseLess, releaseOf, type Deployed, storedDeployed } from "../../apps/deployment/deploy";
 import { sha256Hex } from "../../../../packages/app-bundle/src/swbn/digest";
-import { KEYS_RECHECK_MS } from "../../../../packages/app-bundle/src/swbn/identity";
+import { DBAT_TOKEN_S } from "../../identity/auth/dbat-record";
 import { fileName } from "../../../../packages/protocol/src/shown-name";
 import { instanceName } from "../../routing";
 import { declares } from "../../../../packages/app-bundle/src/swbn/manifest";
@@ -102,6 +102,10 @@ const NOT_OPEN =
 
 /** The shortest wait before a build's keys are asked about again while a stream or a long-lived socket is open (AppRunner #watchKeys, #closeExpired), or for a wake (alarm). */
 const KEYS_RETRY_MS = 60_000;
+/** How long a file's sockets stay while its build's keys can't be asked about, a look every KEYS_RETRY_MS (AppRunner #closeExpired). */
+const KEYS_UNASKED_MS = 5 * KEYS_RETRY_MS;
+/** A page's WebSocket is over by then: its token's life, the minute that is taken past its end (facet/environment.ts SKEW_MS), and one for clocks that differ. */
+const PAGE_SOCKET_MS = DBAT_TOKEN_S * 1000 + 2 * 60_000;
 /** How long schedules wait before a build that may not run is asked about again, and at most before one that doesn't start is tried again (alarm). */
 const SCHEDULES_REFUSED_MS = 3600_000;
 /** How often a running facet's secrets are compared with the app's newest (AppStore.secretsRev). */
@@ -962,7 +966,7 @@ export class AppRunner extends DurableObject<Env> {
     if (res === "over") return tooBig(pushLimit!);
     // A guest's page writes a few rows as it comes to read, too.
     if (write || isGuest(user)) this.#noteChange();
-    // Hibernatable WebSockets it opened end with its token by a wake (#closeExpired).
+    // WebSockets it opened end with its token by a wake (#closeExpired).
     if (isGuest(user)) {
       if (isLongLived(res) && res.status !== 101 && guestFull() && !(await this.#guestDisplace())) {
         drop(res);
@@ -4390,32 +4394,70 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /**
-   * Closes the hibernatable WebSockets whose token has run out, and wakes the file when the next one's does ("sockets-until").
-   * Statewire's aren't hibernatable, so a file that has only a page's is never woken for this.
+   * Closes the WebSockets whose token has run out, and wakes the file when the next one's does ("sockets-until"). A wake
+   * set for an earlier end stays, so a socket that ends later writes nothing.
+   * due: that wake has come. The app isn't started for it unless a hibernated socket's end has passed ("sockets-asleep":
+   * the nearest, Infinity for none, 0 without such a socket): those it accepted itself went with it.
    * A socket of either kind that stays open longer than a page's does (an agent's, the open web's) wakes the file as the
    * answer about its build's keys runs out (#keysHeld), as #watchKeys does for a stream: open sockets keep the app's code
    * in memory, where its own timers run with no call, and the call below asks before it reaches the facet (#facet). A
-   * page's socket ends with its token within KEYS_RECHECK_MS, and the page's next call asks.
+   * page's socket ends with its token within PAGE_SOCKET_MS, and the page's next call asks. While the store can't be
+   * asked, the sockets stay and it is asked again in a minute, for KEYS_UNASKED_MS in all ("keys-unasked": since when).
    */
-  async #closeExpired() {
+  async #closeExpired(due = false) {
     const meta = this.#deliverable();
     if (meta && isGuest(meta.owner)) return this.#guestDue();
     let next: unknown = null;
+    const hibernated = due ? this.#kv.get<number>("sockets-asleep") : undefined;
+    const asleep = hibernated !== undefined && (!hibernated || hibernated > Date.now()) && !(await this.#inMemory());
+    if (asleep && !hibernated) return void this.#kv.delete("sockets-until");
+    let asking = false;
     try {
       if (meta) {
-        next = await this.#withFacet((facet) => {
-          const now = Date.now();
-          return facet.__altoCloseExpired(Math.max(this.#keysHeld?.until ?? 0, now + KEYS_RETRY_MS), now + KEYS_RECHECK_MS);
-        });
+        const { running } = this.#mayRun();
+        asking = true;
+        await this.#keysHold(running);
+        asking = false;
+        if (this.#kv.get("keys-unasked") !== undefined) this.#kv.delete("keys-unasked");
+        const look = () => Math.max(this.#keysHeld?.until ?? 0, Date.now() + KEYS_RETRY_MS);
+        if (asleep) next = Math.min(look(), hibernated!);
+        else {
+          const [soonest, ofHibernating]: [number | null, number] = await this.#withFacet((facet) => facet.__altoCloseExpired(look(), Date.now() + PAGE_SOCKET_MS));
+          next = soonest;
+          if (this.#kv.get("sockets-asleep") !== ofHibernating) this.#kv.put("sockets-asleep", ofHibernating);
+        }
       }
     } catch (e) {
+      if (asking && !(e instanceof BuildRefused)) {
+        const now = Date.now();
+        const since = this.#kv.get<number>("keys-unasked");
+        if (since === undefined) this.#kv.put("keys-unasked", now);
+        if (now - (since ?? now) < KEYS_UNASKED_MS) {
+          this.#kv.put("sockets-until", now + KEYS_RETRY_MS);
+          return this.#wakeForSockets();
+        }
+      }
+      this.#kv.delete("keys-unasked");
       // Not told which have run out: all of them close, with the facet, and dial again.
       log("socket-close-error", { app: meta!.app, message: e instanceof Error ? e.message : String(e) });
       this.#endFacet(FACET_RESTARTED);
     }
-    if (typeof next !== "number") return void this.#kv.delete("sockets-until");
-    this.#kv.put("sockets-until", next);
+    const set = this.#kv.get<number>("sockets-until");
+    if (typeof next !== "number") return void (set !== undefined && this.#kv.delete("sockets-until"));
+    if (set === undefined || set <= Date.now() || next < set) this.#kv.put("sockets-until", next);
     await this.#wakeForSockets();
+  }
+
+  /** Whether the app is in memory, asked without starting it. */
+  async #inMemory(): Promise<boolean> {
+    let starts = false;
+    const facet = this.ctx.facets.get("app", () => {
+      starts = true;
+      // A call that comes just now and finds this start is made again, as after any restart.
+      throw new Error(FACET_RESTARTED);
+    });
+    await facet.__altoOpen().catch(() => {});
+    return !starts;
   }
 
   /** Wakes the file by "sockets-until" (alarm). Without one it does nothing. */
@@ -5397,7 +5439,7 @@ export class AppRunner extends DurableObject<Env> {
     if (meta) await this.#pendingIndex.retry((entries) =>
       within(INDEX_SEND_MS, Promise.all(entries.map((what) => this.#indexed(meta, what)))).catch(() => {}),
     );
-    if (Date.now() >= (this.#kv.get<number>("sockets-until") ?? Infinity)) await this.#closeExpired();
+    if (Date.now() >= (this.#kv.get<number>("sockets-until") ?? Infinity)) await this.#closeExpired(true);
     await this.#handOverDue();
     await this.#woken();
     // Whatever wake that left, or none.
@@ -5436,9 +5478,10 @@ export class AppRunner extends DurableObject<Env> {
       }
       this.#kv.delete("schedules-held");
     }
-    // A build its publisher no longer signs runs none of them, and loses none: they wait for one that may run.
+    // A build its publisher no longer signs runs none of them, and loses none: they wait for one that may run. With none
+    // waiting nobody is asked, and no wake comes again for it.
     const running = this.#running();
-    if (running && live()) {
+    if (running && live() && this.#schedules.waiting()) {
       try {
         await this.#keysHold(running);
       } catch (e) {

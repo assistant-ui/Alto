@@ -91,10 +91,13 @@ function expire(ws) {
 let socketEnded = () => {};
 // A socket the app accepts itself ends with the token it was opened with, whenever it is accepted. It keeps the file in
 // memory while it is open, so a timer costs nothing until then, and goes once it has closed (as its own state says: the app
-// can dispatch a close event itself).
+// can dispatch a close event itself). The app can cancel that timer (clearTimeout takes any id), so the supervisor's wake
+// closes what is past its end too (__altoCloseExpired).
+const endsAt = construct(WM, []);
 onAccepted((ws, inAccept) => {
   const until = own(inAccept(current), "until");
   if (!until) return;
+  apply(WM_SET, endsAt, [ws, until]);
   const timer = apply(SET_TIMEOUT, globalThis, [() => expire(ws), until - DATE_NOW()]);
   apply(WS_LISTEN, ws, ["close", () => apply(WS_STATE, ws, []) !== 1 && apply(CLEAR_TIMEOUT, globalThis, [timer])]);
 });
@@ -397,9 +400,10 @@ function wrap(Base, name) {
       return typeof grant === "string" && matches(GRANT_RE, grant) ? this.#close("grant", grant, "access revoked") : 0;
     }
     /**
-     * Closes (4401) each hibernatable WebSocket whose token has run out. Answers when the next one's does, for the
-     * supervisor to call again then (a timer here would keep the file from hibernating), or null. Those the app accepted
-     * itself have a timer each (onAccepted).
+     * Closes (4401) each WebSocket whose token has run out. Answers [when the next one's does, or null; when the next
+     * hibernatable one's does, Infinity when none of them has an end, 0 when none is open], for the supervisor to call
+     * again then: a timer here would keep the file from hibernating, and the app can cancel those that the sockets it
+     * accepted itself have (onAccepted).
      * look, past (epoch ms): while a socket of either kind stays open past the second, or has no end, the answer is no
      * later than the first. Such a socket keeps the app's code in memory, where it may run by its own timers with no call,
      * and each call here has passed the supervisor's check that the build may still run.
@@ -409,22 +413,29 @@ function wrap(Base, name) {
       const now = DATE_NOW();
       let next = null;
       let stays = false;
-      const outlives = (until) => typeof look === "number" && typeof past === "number" && (typeof until !== "number" || until > past);
+      const see = (ws, until) => {
+        if (typeof look === "number" && typeof past === "number" && (typeof until !== "number" || until > past)) stays = true;
+        if (typeof until !== "number") return true;
+        if (until <= now) return expire(ws);
+        if (next === null || until < next) next = until;
+        return true;
+      };
+      let asleep = 0;
       const sockets = call("getWebSockets", this.#ctx, "getWebSockets", []);
       for (let i = 0; i < sockets.length; i++) {
         if (apply(WS_STATE, sockets[i], []) !== 1) continue;
         const until = own(this.#who(sockets[i]).who, "until");
-        if (outlives(until)) stays = true;
-        if (typeof until !== "number") continue;
-        if (until <= now) expire(sockets[i]);
-        else if (next === null || until < next) next = until;
+        const end = typeof until === "number" ? until : Infinity;
+        if (see(sockets[i], until) && (!asleep || end < asleep)) asleep = end;
       }
+      // One to another server has no end here, whoever's request opened it.
       const accepted = acceptedSockets();
-      for (let i = 0; i < accepted.length && !stays; i++) {
-        if (apply(WS_STATE, own(accepted[i], 0), []) === 1 && outlives(own(own(accepted[i], 1)(current), "until"))) stays = true;
+      for (let i = 0; i < accepted.length; i++) {
+        const ws = own(accepted[i], 0);
+        if (apply(WS_STATE, ws, []) === 1) see(ws, apply(WM_GET, endsAt, [ws]));
       }
       if (stays && (next === null || next > look)) next = look;
-      return next;
+      return [next, asleep];
     }
     /**
      * After a WebSocket's message: rows written since the last look are a change to the file, which no request tells the

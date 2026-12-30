@@ -8,6 +8,8 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 ## Unreleased
 
+- In the Alto cloud, a file is woken about six times an hour while a WebSocket stays open to it for longer than a page's
+  does: a command line's or an agent's.
 - `withAlto` now warns about cookies in workspace helpers that a route bundles from outside the app folder.
   The build can also warn about a string like `"request.cookies"` in a file that imports `next/server`.
 
