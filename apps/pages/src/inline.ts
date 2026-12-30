@@ -99,8 +99,8 @@ export function linkOf(typed: string): string | undefined {
 
 // Markdown
 
-/** Four or more of one sign in a row, in Markdown from outside: whether a space comes before them, and whether they are text (fromMarkdown). */
-type Row = { signs: number; spaced: boolean; text?: boolean };
+/** Four or more of one sign in a row, in Markdown from outside: whether a space comes before them, whether one is on both sides, and whether they are text (fromMarkdown). */
+type Row = { signs: number; spaced: boolean; alone: boolean; text?: boolean };
 /** `row`: the row a sign is in, and `left` how many of it are left from there on. */
 type Sign = { open: boolean; close: boolean; row: Row | undefined; left: number };
 type Token = { t: "text"; s: string } | { t: "code"; s: string } | ({ t: "**" | "*" | "~~" | "==" } & Sign) | { t: "color"; name?: Color } | { t: "bg"; name?: Color } | { t: "<u>" } | { t: "</u>" } | { t: "[" } | { t: "]("; href: string };
@@ -134,7 +134,7 @@ function tokens(md: string, outside?: Outside): Token[] {
     if (outside && i >= rowEnd && (ch === "*" || ch === "~" || ch === "=")) {
       rowEnd = i + 1;
       while (md[rowEnd] === ch) rowEnd++;
-      row = rowEnd - i < 4 ? undefined : { signs: rowEnd - i, spaced: space(md[i - 1]) };
+      row = rowEnd - i < 4 ? undefined : { signs: rowEnd - i, spaced: space(md[i - 1]), alone: space(md[i - 1]) && space(md[rowEnd]) };
     }
     // A code span can run across quoted lines. Let its reader below take those lines whole.
     const number =
@@ -203,11 +203,11 @@ function tokens(md: string, outside?: Outside): Token[] {
  */
 export function fromMarkdown(md: string, outside?: Outside): Run[] {
   const all = tokens(lineBreaks(md), outside);
-  // After a space, four or five of "=" or "~" can be where one mark ends and the next begins: "==one ====two==".
+  // Between a space and a word, four or five of "=" or "~" can be where one mark ends and the next begins: "==one ====two==".
   const ends = new Set<string>();
   for (const token of all.toReversed()) {
     if (token.t !== "~~" && token.t !== "==") continue;
-    if (token.row?.spaced) token.close = token.row.signs < 6 && ends.has(token.t);
+    if (token.row?.spaced) token.close = !token.row.alone && token.row.signs < 6 && ends.has(token.t);
     if (token.close) ends.add(token.t);
   }
   const runs: Run[] = [];
