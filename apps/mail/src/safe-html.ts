@@ -255,6 +255,8 @@ DOMPurify.addHook("uponSanitizeElement", (node, { tagName, allowedTags }) => {
 });
 const DEEPEST_HTML = 500;
 const MOST_TEMPLATES = 1000;
+/** WebKit's tab ends over half a million elements open at once. */
+const MOST_TAGS = 300_000;
 
 const shown = (text: string) => text.replaceAll(HIDE, "");
 
@@ -272,15 +274,18 @@ function isDeep(root: Node): boolean {
   }
 }
 
-/** The same of the elements still open, which is cheap enough to ask often: each is the last in its parent, or stands just before a table it was found in. WebKit's tab ends over half a million. */
+/**
+ * The same of the elements still open, which is cheap enough to ask often: each is the last in its parent, or the one
+ * just before a table it was found in. Some it looks at are closed, so it stops at no answer: isDeep has the last word.
+ */
 function isOpenDeep(root: DocumentFragment): boolean {
-  const todo = [{ el: root.lastElementChild, depth: 1 }];
-  for (let seen = 0; todo.length; ) {
-    const { el, depth } = todo.pop()!;
+  const todo = [{ el: root.lastElementChild, depth: 1, last: true }];
+  for (let seen = 0; todo.length && seen < 5000; seen++) {
+    const { el, depth, last } = todo.pop()!;
     if (!el) continue;
-    if (depth > DEEPEST_HTML || ++seen > 5000) return true;
-    todo.push({ el: el.lastElementChild, depth: depth + 1 });
-    if (el.localName === "table") todo.push({ el: el.previousElementSibling, depth });
+    if (depth > DEEPEST_HTML) return true;
+    if (last && el.localName === "table") todo.push({ el: el.previousElementSibling, depth, last: false });
+    todo.push({ el: el.lastElementChild, depth: depth + 1, last: true });
   }
   return false;
 }
@@ -311,6 +316,8 @@ function readHtml(raw: string) {
     .replace(/(?<=[\s/"'])(?:style|media)(?=\s*=)/gi, `${HIDE}$&`);
   // One in another is one more call for the browser as they go.
   if (templates > MOST_TEMPLATES) return undefined;
+  let tags = 0;
+  for (const _ of text.matchAll(/<[a-z]/gi)) if (++tags > MOST_TAGS) return undefined;
   for (let i = 0; i < text.length; ) {
     // So short that styles which got out of the template (an end counted for a start in a comment) are no deep nest yet.
     let end = i + 4096;
