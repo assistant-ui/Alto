@@ -83,8 +83,13 @@ export function imageFilename(title: string) {
     .trim()
     // Leading dots hide a file; trailing dots and spaces are dropped by Windows.
     .replace(/^[.\s]+|[.\s]+$/g, "");
-  const short = [...clean].slice(0, 80).join("").trim();
-  return `${short || "Riff notes"}.png`;
+  let short = "";
+  for (const { segment: char } of [...letters.segment(clean)].slice(0, 80)) {
+    // Linux takes names of 255 bytes, and 80 letters can be more.
+    if (new TextEncoder().encode(`${short}${char}.png`).length > 255) break;
+    short += char;
+  }
+  return `${short.trim() || "Riff notes"}.png`;
 }
 
 /** "42 min", "1 h 5 min"; empty for a session with nothing recorded. */
