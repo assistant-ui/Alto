@@ -76,8 +76,8 @@ export function useBrowseActions({
   const askForever = (files: TrashedFile[], failing: string, all = false) =>
     asks({ kind: "confirm", ...goesForGood(files, all), done: () => run(() => outOfTrash(files, () => alto.files.emptyTrash(files)), failing) });
 
-  /** For `each`: of several where only some were done, the rest alone stay selected. */
-  const leaves = <T,>(idOf: (one: T) => string) => ({ left: (undone: T[]) => setMarked(leaving(marked, undone.map(idOf))) });
+  /** For `each`, of what is selected, which is several things though the action may be for one of them: where only some were done, the rest alone stay selected. */
+  const leaves = <T,>(idOf: (one: T) => string) => ({ several: true, left: (undone: T[]) => setMarked(leaving(marked, undone.map(idOf))) });
   const fileId = (f: IndexedFile) => `file:${f.key}`;
 
   /** Files that went from here: out of the list and the panel now, though their host may be a while listing the rest again. */
@@ -251,7 +251,7 @@ export function useBrowseActions({
           });
         went(keys.filter((key) => !still.includes(key)));
         dropTabs((t) => entries.some((e) => e.kind === "app" && e.app.did === t.file.app.did));
-        if (!still.length) return each(folders, (d) => d.name, (d) => alto.files.folders.delete(d.host, d.id), { several: entries.length > 1 });
+        if (!still.length) return each(folders, (d) => d.name, (d) => alto.files.folders.delete(d.host, d.id), { several: true });
         const stay = entries.flatMap((e) => (e.kind === "file" && still.includes(e.file.key) ? [e.name] : []));
         for (const d of folders) await alto.files.folders.delete(d.host, d.id).catch(() => stay.push(d.name));
         throw new Error(`Still there: ${named(stay)}.`);
