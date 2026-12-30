@@ -44,6 +44,7 @@ import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "@
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { elsewhere } from "../../../shared/mcp";
+import { NOTE_CHARS } from "../../shared/limits.ts";
 import type { Items } from "./items";
 import { IN_PROGRESS_MS, MAX_BYTES, MAX_TEXT_BYTES, PREVIEW_CHARS, SEVERITIES, SOURCES, STATES, isKey, isSource, cutShort, originOf, parseFacts, parseMark, type Facts, type From, type Mark, type Source } from "./model";
 
@@ -277,7 +278,7 @@ const HarvestHost = resource((file: HarvestFile) => {
           properties: {
             id: { type: "string", description: "The item's id (h_…)." },
             status: { type: "string", enum: STATES },
-            note: { type: "string", description: "Why, in a sentence or two (up to 500 characters). Needed for every status but in-progress." },
+            note: { type: "string", description: `Why, in a sentence or two (up to ${NOTE_CHARS} characters). Needed for every status but in-progress.` },
             links: { type: "array", items: { type: "string" }, description: "Where it happened: a PR, a commit, a card." },
             until: { type: "string", description: "snoozed (needed) and park (optional) only: when it comes back to New, 30m, 2h, 3d or 1w from now, a date (2026-12-01, at midnight UTC) or a time with Z or an offset (2026-12-01T09:00Z)." },
           },
