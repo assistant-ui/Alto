@@ -32,6 +32,8 @@ For `slide-mismatch`, check the slide breaks or edit the deck as a whole.
 Limits: the page merges each change it hears into what the person is typing, and saves the whole deck over the
 revision it merged; the LiveWorker refuses a stale one, and the page merges the newer deck and saves again. So an
 agent's change to another part of the deck stays; where both change the same part at once, the person's typing wins.
+If someone deletes the line you're composing on, Slides may put it at the end of the deck. You keep typing on
+that line even if someone adds more text below it.
 Agents' changes keep the deck from before their latest run (`read`'s `before_agents`), and the page offers to restore
 it while they are the newest.
 Present fills the app's frame, not the screen: Alto doesn't delegate `fullscreen` to app frames. No speaker notes or

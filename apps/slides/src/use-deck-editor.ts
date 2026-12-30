@@ -1,6 +1,6 @@
 // Live deck editing state: rebase over remote edits, SentSaves tracking, caret preservation, and conflict/agent restore.
 import { errorText } from "alto-ui/error-text";
-import { changedLines, heardBehind, lay, typedBehind, type Behind } from "alto-ui/lay";
+import { changedLines, heardWaiting, lay, typedWaiting, type Waiting } from "alto-ui/lay";
 import { onPageAway } from "alto-ui/on-page-away";
 import { kept } from "alto-ui/rebase";
 import { SentSaves } from "alto-ui/saves";
@@ -91,21 +91,19 @@ export function useDeckEditor({
   const box = useRef({ key: 0, focused: false, scroll: 0 });
   const composing = useRef(false);
   /** What the text box waits with for that composition to end, once a change came. */
-  const behind = useRef<Behind>(undefined);
-  /** What the last step of a composition left at the end of the deck, where its line had no place in it. */
-  const put = useRef<string>(undefined);
+  const behind = useRef<Waiting>(undefined);
   const shown = useRef(text);
   const [, redraw] = useState(0);
   const shownBox = editor.current;
+  let boxText = text;
   // One that went while it composed told of no end.
   if (!shownBox) {
     composing.current = false;
-    behind.current = put.current = undefined;
+    behind.current = undefined;
   } else if (shownBox.value !== text) {
-    if (composing.current || behind.current !== undefined) behind.current ??= { box: shown.current, text: shown.current, move: (i) => i };
+    if (composing.current || behind.current) boxText = behind.current?.box ?? shown.current;
     else box.current = { key: box.current.key + 1, focused: document.activeElement === shownBox, scroll: shownBox.scrollTop };
   }
-  const boxText = behind.current?.box ?? text;
   const parts = useMemo(() => split(text), [text]);
   const slides = useMemo(() => parts.map((p) => p.text), [parts]);
   const current = slideAt(parts, caret);
@@ -223,24 +221,23 @@ export function useDeckEditor({
     const b = behind.current;
     if (!b) edit(value);
     // The input event that ends a composition may say nothing new.
-    else if (value !== b.box) edit((behind.current = step(b, value, mine.current ?? text)).text);
+    else if (value !== b.box) edit((behind.current = step(b, value)).text);
     clearTimeout(timer.current);
     timer.current = setTimeout(save, SAVE_MS);
     track();
   }
 
-  /** A step of a composition, in the deck. Where it would go to the end below the step before (`put`), it takes that one's place. */
-  function step(b: Behind, value: string, deck: string): Behind {
-    const next = typedBehind(b, value, b.box, value, deck);
-    const was = b.box.slice(...changedLines(value, b.box));
-    const [from, to] = changedLines(b.box, value);
-    const now = value.slice(from, to);
-    const last = put.current === was && deck.endsWith(`\n\n${was}`) ? deck.length - was.length : -1;
-    const replacement = last < 0 ? undefined : deck.slice(0, last) + now;
-    const appended = next.text === `${deck.trimEnd()}\n\n${now}`;
-    put.current = appended || next.text === replacement ? now : undefined;
-    if (!appended || replacement === undefined) return next;
-    return { ...next, text: replacement, move: (i) => (i >= from && i <= to ? last + i - from : Math.min(next.move(i), last)) };
+  /** Once a line goes below someone else's, keep composing in it. A letter of the syllable may be in their line too. */
+  function step(b: Waiting, value: string): Waiting {
+    const [head, end] = changedLines(b.box, value);
+    const tail = value.length - end;
+    // Before settle runs, the next input may already be on another line.
+    if (head < b.head || tail < b.tail) b = { ...b, over: b.box, theirs: b.text, head: 0, tail: 0 };
+    const next = typedWaiting(b, value);
+    const line = value.slice(head, end);
+    if (next.text !== `${b.theirs.trimEnd()}\n\n${line}`) return next;
+    const at = next.text.length - line.length;
+    return { ...next, over: line, theirs: next.text, head, tail, move: (i) => (i >= head && i <= end ? at + i - head : next.move(i)) };
   }
 
   /** The change that waited for a composition to end, in a fresh text box. */
@@ -250,7 +247,7 @@ export function useDeckEditor({
     if (composing.current || !behind.current || !t) return;
     typed(t.value);
     moveCaret.current = behind.current.move;
-    behind.current = put.current = undefined;
+    behind.current = undefined;
     // Drawn at once: the next key would be read from the old text box, without the change.
     flushSync(() => redraw((n) => n + 1));
     // Not for a later change, where this one left the text as it was.
@@ -264,13 +261,19 @@ export function useDeckEditor({
     setCaret(t.selectionStart);
   }
 
-  // A change that waits moves only the places in the text box (behind).
+  // Keep the deck without the last step of the composition, even if a save put that step in it.
   useLayoutEffect(() => {
     const b = behind.current;
-    if (!b) return;
-    if (b.text !== text) behind.current = heardBehind(b, text, moveCaret.current);
+    if (!b && boxText === text) return;
+    const was = b?.text ?? boxText;
+    if (was !== text) {
+      const next = heardWaiting(b, boxText, was, text);
+      const move = moveCaret.current;
+      if (move) next.move = b ? (i) => move(b.move(i)) : move;
+      behind.current = next;
+    }
     moveCaret.current = undefined;
-  }, [text]);
+  }, [text, boxText]);
 
   // Someone else's change replaces the editor's text: the caret stays on the text it was on, not at the end. A merge
   // into the draft says where its caret goes (rebase's move).
