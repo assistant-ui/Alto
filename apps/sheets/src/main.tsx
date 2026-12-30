@@ -59,6 +59,7 @@ import {
   clearing,
   clearingRange,
   colName,
+  copiedAfter,
   DEFAULT_WIDTH,
   display,
   calculator,
@@ -765,8 +766,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
 
   /**
    * Text from the clipboard into the cells from the selection's top left (one value fills the whole selection). A
-   * copy from this page goes in as its cells, each formula's references moved by as far as it moved. A cut's stay, and
-   * follow the rows inserted and deleted since.
+   * copy from this page goes in as its cells, each formula's references moved by as far as it moved. A cut's stay. They
+   * follow the rows inserted and deleted since: all of a cut's, and a copy's fixed with $.
    */
   function pasteIn(e: ClipboardEvent) {
     if (!canEdit) return;
@@ -788,13 +789,14 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       );
     }
     const since = (mine && movesSince(moves, mine.seen)) ?? [];
+    const own = mine?.g.r1 === g.r1 ? mine.g : undefined;
     const changes: Changes = {};
     for (const p of each(g)) {
       const i = (p.r - g.r1) % h;
       const j = (p.c - g.c1) % w;
       if (mine) {
         const from = mine.cells[i]![j];
-        const moved = from && { ...from, input: mine.cut ? inputAfter(from.input, since) : shift(from.input, p.r - (mine.g.r1 + i), p.c - (mine.g.c1 + j)) };
+        const moved = from && { ...from, input: mine.cut ? inputAfter(from.input, since) : shift(copiedAfter(from.input, since, own), p.r - (mine.g.r1 + i), p.c - (mine.g.c1 + j)) };
         changes[addr(p.r, p.c)] = asChange(moved);
       } else {
         const field = rows![i]![j];
