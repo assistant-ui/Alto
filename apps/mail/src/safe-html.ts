@@ -237,7 +237,7 @@ export interface SafeMail {
   blocked: number;
 }
 
-/** A word no email can know, before "style=" while its HTML is read, and in the name beside an element for its place in `styles`. */
+/** A word no email can know, before "style=" and "media=" while its HTML is read, and in the name beside an element for its place in `styles`. */
 const HIDE = `x${crypto.randomUUID()}-`;
 const STYLE_AT = `data-${HIDE}at`;
 
@@ -253,7 +253,8 @@ DOMPurify.addHook("uponSanitizeElement", (node, { tagName, allowedTags }) => {
   // What DOMPurify takes out leaves its children, one by one, and WebKit counts them again for each: no step ends in time.
   if ((!allowedTags[tagName] || FORBID_TAGS.includes(tagName)) && node.childNodes.length > 10_000) throw new TooLong();
 });
-const DEEPEST_HTML = 400;
+const DEEPEST_HTML = 500;
+const MOST_TEMPLATES = 1000;
 
 const shown = (text: string) => text.replaceAll(HIDE, "");
 
@@ -271,31 +272,60 @@ function isDeep(root: Node): boolean {
   }
 }
 
+/** The same of the elements still open, which is cheap enough to ask often: each is the last in its parent, or stands just before a table it was found in. WebKit's tab ends over half a million. */
+function isOpenDeep(root: DocumentFragment): boolean {
+  const todo = [{ el: root.lastElementChild, depth: 1 }];
+  for (let seen = 0; todo.length; ) {
+    const { el, depth } = todo.pop()!;
+    if (!el) continue;
+    if (depth > DEEPEST_HTML || ++seen > 5000) return true;
+    todo.push({ el: el.lastElementChild, depth: depth + 1 });
+    if (el.localName === "table") todo.push({ el: el.previousElementSibling, depth });
+  }
+  return false;
+}
+
 /**
  * An email's HTML as this browser reads it, and its styles beside it, unread: in a <template> a browser parses no
- * <style>, and a style attribute goes in by another name, wherever "style=" stands; HIDE is taken out again of words and
- * addresses. In steps, as tags left open cost more with each one. Undefined for one that goes too deep.
+ * <style>, and style and media attributes go in by other names; where "style=" was no attribute, HIDE is taken out
+ * again. In steps, as tags left open cost more with each one. Undefined for one that goes too deep, or gets out of the
+ * template.
  */
 function readHtml(raw: string) {
   const page = document.implementation.createHTMLDocument("");
   page.open();
   page.write("<!doctype html><body><template>");
+  const { body } = page;
   const html = page.querySelector("template")!.content;
-  // A <template> of its own would lead out of this one, and a <form> answers by the names of its fields, not with its
-  // own methods. Neither is kept, so they are read as elements that mean nothing.
-  const text = raw.replace(/<(\/?)(template|form)/gi, "<$1x-$2").replace(/style(?=\s*=)/gi, `${HIDE}$&`);
+  let templates = 0;
+  let open = 0;
+  const text = raw
+    // Its own templates stay what they are, so that what is hidden in them goes as they do. An end with no start would
+    // end this one, and none becomes a shadow root: of two attributes of a name, the first counts.
+    .replace(/<(\/?)template(?=[\s/>])/gi, (tag, end: string) => {
+      if (!end) return templates++, open++, `${tag} shadowrootmode=""`;
+      return open ? (open--, tag) : "</x-template";
+    })
+    // A form answers by the names of its fields, not with its own methods. It isn't kept, so any other name will do.
+    .replace(/<(\/?)form/gi, "<$1x-form")
+    .replace(/(?<=[\s/"'])(?:style|media)(?=\s*=)/gi, `${HIDE}$&`);
+  // One in another is one more call for the browser as they go.
+  if (templates > MOST_TEMPLATES) return undefined;
   for (let i = 0; i < text.length; ) {
-    let end = i + 16_384;
+    // So short that styles which got out of the template (an end counted for a start in a comment) are no deep nest yet.
+    let end = i + 4096;
     if (/[\ud800-\udbff\r]/.test(text[end - 1] ?? "")) end++;
     page.write(text.slice(i, end));
     i = end;
+    if (body.childNodes.length > 1 || isOpenDeep(html)) return undefined;
     inTime();
   }
   page.close();
   if (isDeep(html)) return undefined;
+  for (const hidden of html.querySelectorAll("template")) hidden.remove();
   const sheets = [...html.querySelectorAll("style")].map((el) => {
     el.remove();
-    return { css: shown(el.textContent), media: shown(el.getAttribute("media") ?? "") };
+    return { css: shown(el.textContent), media: shown(el.getAttribute(`${HIDE}media`) ?? "") };
   });
   const styles: string[] = [];
   for (const el of html.querySelectorAll("*")) {
@@ -312,14 +342,59 @@ function readHtml(raw: string) {
   return { html, sheets, styles };
 }
 
-/** Undefined for one with no body of its own (frames), or one no browser should draw: its text is shown. */
-export function safeMailHtml(raw: string): SafeMail | undefined {
+/** An email no browser should draw: it would hang or end the tab. `words`: what it says, as far as that is cheap to tell. */
+export interface TooMuch {
+  tooMuch: true;
+  words: string;
+}
+
+/** What stands in these is no word of the email. */
+const SILENT = /^(?:style|script|title|template|noscript|noembed|noframes|iframe|svg|math)$/i;
+const LINES = /^(?:p|div|br|tr|li|ul|ol|table|blockquote|h[1-6]|hr|pre)$/i;
+const MOST_WORDS = 100_000;
+
+/** An email's words with no parser that could hang: its tags cut out, one after another. */
+function wordsOf(raw: string): string {
+  let out = "";
+  let line = true;
+  for (let i = 0; i < raw.length && out.length < MOST_WORDS; ) {
+    const lt = raw.indexOf("<", i);
+    const end = lt < 0 ? raw.length : lt;
+    for (const word of raw.slice(i, Math.min(end, i + MOST_WORDS)).split(/[ \t\r\n\f]+/)) if (word) (out += (line ? "" : " ") + word), (line = false);
+    if (lt < 0) break;
+    const tag = /^<\/?([a-z][a-z0-9]*)/i.exec(raw.slice(lt, lt + 20));
+    const close = raw.startsWith("<!--", lt) ? "-->" : ">";
+    let from = lt + 1;
+    if (tag && raw[lt + 1] !== "/" && SILENT.test(tag[1]!)) {
+      const over = new RegExp(`</${tag[1]}`, "gi");
+      over.lastIndex = lt;
+      from = over.exec(raw)?.index ?? raw.length;
+    } else if (!tag && !/[!?/]/.test(raw[lt + 1] ?? "")) {
+      // Not a tag: a word such as <3.
+      out += line ? "<" : " <";
+      line = true;
+      i = lt + 1;
+      continue;
+    }
+    const at = raw.indexOf(close, from);
+    if (at < 0) break;
+    i = at + close.length;
+    if (tag && LINES.test(tag[1]!) && !line) (out += "\n"), (line = true);
+  }
+  // A text area takes what it is given as words, and reads &amp; for &.
+  const area = document.createElement("textarea");
+  area.innerHTML = out.slice(0, MOST_WORDS).replaceAll("<", "&lt;");
+  return area.value.trim();
+}
+
+/** Undefined for one with no body of its own (frames): there is nothing of it to show. */
+export function safeMailHtml(raw: string): SafeMail | TooMuch | undefined {
   let read: ReturnType<typeof readHtml>;
   let frag: DocumentFragment;
   try {
     until = performance.now() + MOST_MS;
     read = readHtml(raw);
-    if (!read) return undefined;
+    if (!read) return { tooMuch: true, words: wordsOf(raw) };
     until = performance.now() + MOST_MS;
     frag = DOMPurify.sanitize(read.html, {
       WHOLE_DOCUMENT: false,
@@ -329,7 +404,7 @@ export function safeMailHtml(raw: string): SafeMail | undefined {
       ALLOW_UNKNOWN_PROTOCOLS: false,
     }) as DocumentFragment;
   } catch (e) {
-    if (e instanceof TooLong) return undefined;
+    if (e instanceof TooLong) return { tooMuch: true, words: wordsOf(raw) };
     throw e;
   }
   if (/<frameset/i.test(raw) && !frag.textContent.trim()) return undefined;

@@ -32,20 +32,19 @@ type OwnWords = Exclude<MailPart, { message: InnerMessage }>;
 
 const STYLE = ":host{display:block;color:#111;background:#fff;font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}.mail-body{padding:0 16px;overflow-x:auto}.mail-first{padding-top:16px}.mail-last{padding-bottom:16px}img{max-width:100%;height:auto}table{max-width:100%}:where([data-whole]){overflow-wrap:break-word;word-break:keep-all}:where([data-whole] table:not([data-whole])){overflow-wrap:anywhere;word-break:normal}";
 
-/**
- * One part of an email in a shadow root: its styles stay inside, and nothing in it can load or run. Undefined where its
- * HTML shows nothing and it has no text.
- */
+/** One part of an email in a shadow root: its styles stay inside, and nothing in it can load or run. As words where its HTML shows nothing, or is too much to draw. */
 function drawn({ html, text }: OwnWords) {
-  const safe = html === undefined ? undefined : safeMailHtml(html);
-  if (!safe && !text) return undefined;
+  const read = html === undefined ? undefined : safeMailHtml(html);
+  const tooMuch = !!read && "tooMuch" in read;
+  const safe = tooMuch ? undefined : read;
+  const words = text || (tooMuch ? read.words : "");
   const body = document.createElement("div");
   body.className = "mail-body";
   if (safe) body.append(safe.body);
   else {
     const plain = document.createElement("div");
     plain.style.whiteSpace = "pre-wrap";
-    plain.textContent = text!;
+    plain.textContent = words;
     body.append(plain);
   }
   // contain keeps what the part draws in its own place (position:fixed, a z-index, a margin that pulls it up). On a
@@ -73,21 +72,24 @@ function drawn({ html, text }: OwnWords) {
       if (over().some((now, i) => now > before[i]!)) delete table.dataset.whole;
     }
   });
-  return { box, body, ruler, fit, formatted: !!safe, blocked: safe?.blocked ?? 0 };
+  return { box, body, ruler, fit, words, tooMuch, formatted: !!safe, blocked: safe?.blocked ?? 0 };
 }
 
 /** What one sender wrote, part after part on one sheet. As its text, where no HTML in it shows anything. */
 function MailHtml({ parts }: { parts: OwnWords[] }) {
   const ref = useRef<HTMLDivElement>(null);
   const [blocked, setBlocked] = useState(0);
-  const [empty, setEmpty] = useState(false);
+  const [tooMuch, setTooMuch] = useState<"words" | "nothing">();
+  const [words, setWords] = useState<OwnWords[]>();
   useLayoutEffect(() => {
-    let all = parts.flatMap((p) => drawn(p) ?? []);
-    const shows = all.some((p) => p.formatted);
-    if (!shows) all = [];
+    const read = parts.map(drawn);
+    const shows = read.some((p) => p.formatted);
+    const all = shows ? read.filter((p) => p.formatted || p.words) : [];
     all[0]?.body.classList.add("mail-first");
     all.at(-1)?.body.classList.add("mail-last");
-    setEmpty(!shows);
+    setWords(shows ? undefined : read.map((p) => ({ text: p.words })));
+    const refused = read.filter((p) => p.tooMuch);
+    setTooMuch(!refused.length ? undefined : refused.every((p) => p.words) ? "words" : "nothing");
     setBlocked(all.reduce((sum, p) => sum + p.blocked, 0));
     ref.current!.replaceChildren(...all.map((p) => p.box));
     for (const p of all) p.fit.observe(p.ruler);
@@ -96,9 +98,10 @@ function MailHtml({ parts }: { parts: OwnWords[] }) {
   return (
     <>
       {blocked > 0 && <p className="px-1 pb-2 text-meta text-muted-foreground">{blocked === 1 ? "1 image or style wasn't loaded" : `${blocked} images or styles weren't loaded`}, so the sender can't see you opened it.</p>}
-      {empty && <Words parts={parts} />}
+      {tooMuch && <p className="px-1 pb-2 text-meta text-muted-foreground">{words ? "This email" : "A part of this email"} {tooMuch === "words" ? "is too much to draw here, so only its words are shown." : "can't be shown here. Open it in Gmail to see it."}</p>}
+      {words && !(tooMuch && words.every((p) => !p.text)) && <Words parts={words} />}
       {/* So tall at most, and it scrolls: no part can push what comes after it out of reach. */}
-      <div ref={ref} hidden={empty} className="max-h-[20000px] overflow-x-hidden overflow-y-auto rounded-lg border" />
+      <div ref={ref} hidden={!!words} className="max-h-[20000px] overflow-x-hidden overflow-y-auto rounded-lg border" />
     </>
   );
 }
