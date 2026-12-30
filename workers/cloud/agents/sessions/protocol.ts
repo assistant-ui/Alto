@@ -199,24 +199,26 @@ export function splitTool(name: string): { alias: string; tool: string } | undef
 
 /** The longest name plainNames gives: a client counts its own prefix, with the name its person gave the session, to its 64. */
 const PLAIN_MAX = 40;
-const MARK_LENGTH = 8;
+/** How a name with a mark ends. A name of a tool's own that ends so gets a mark too, so none can be another's. */
+const MARKED = /--[A-Za-z0-9_-]{12}$/;
 
 /**
  * A session's tools' names for a client that refuses the dots MCP allows, by their own names: board.step.done is
- * board_step_done. One that is too long, and all that would have the same name, get a mark made from their own: a name
- * never comes to mean another file's tool because that one was opened too, so what the person allowed stays what it was.
+ * board_step_done. One that is too long, all that would have the same name, and one that looks marked already get a mark
+ * made from their own: whatever an app calls its tools, no two have the same name, and none comes to mean another file's
+ * tool because that one was opened too, so what the person allowed stays what it was.
  */
 export async function plainNames(names: string[]): Promise<Map<string, string>> {
-  const plain = names.map((name) => name.replace(/[^A-Za-z0-9_-]/g, "_"));
+  const own = [...new Set(names)];
+  const plain = own.map((name) => name.replace(/[^A-Za-z0-9_-]/g, "_"));
   const count = new Map<string, number>();
   for (const p of plain) count.set(p, (count.get(p) ?? 0) + 1);
-  const room = PLAIN_MAX - MARK_LENGTH - 1;
-  const entries = names.map(async (name, i): Promise<[string, string]> => {
+  const entries = own.map(async (name, i): Promise<[string, string]> => {
     const p = plain[i]!;
-    if (p.length <= PLAIN_MAX && count.get(p) === 1) return [name, p];
-    const mark = toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(name)))).slice(0, MARK_LENGTH);
-    // The file's name is what is cut: the end is the tool's.
-    return [name, `${p.length <= room ? p : `${p.slice(0, 11)}_${p.slice(-(room - 12))}`}_${mark}`];
+    if (p.length <= PLAIN_MAX && count.get(p) === 1 && !MARKED.test(p)) return [name, p];
+    const mark = toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(name)))).slice(0, 12);
+    // 26 characters are left beside the mark. The file's name is what is cut: the end is the tool's.
+    return [name, `${p.length <= 26 ? p : `${p.slice(0, 9)}_${p.slice(-16)}`}--${mark}`];
   });
   return new Map(await Promise.all(entries));
 }
