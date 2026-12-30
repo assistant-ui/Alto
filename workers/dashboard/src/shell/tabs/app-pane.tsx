@@ -624,12 +624,13 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
   }, [app, grants, fileNetwork]);
 
   useEffect(() => {
-    if (app && loaded) navigation.ownHistory();
-  }, [active, app, loaded, navigation]);
-
-  useEffect(() => {
     navigation.follow(location);
   }, [active, side, app, location, navigate, navigation]);
+
+  // After follow: a page sent to a step has heard by that who owns its history, and doesn't say once more where it was.
+  useEffect(() => {
+    if (app && loaded) navigation.ownHistory();
+  }, [active, app, loaded, navigation]);
 
   // What the header tab shows: name, icon and tooltip. While a queued update activates, the installed
   // app's, by that update's name and icon.

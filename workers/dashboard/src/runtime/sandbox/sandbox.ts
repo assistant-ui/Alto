@@ -112,7 +112,7 @@ export interface OpenTiming {
   path: OpenPath;
 }
 
-export type LocationHandler = (path: string, step: { push: boolean; state: unknown; owned?: boolean; leaving: boolean; from?: [number, number]; by?: number }) => boolean | void;
+export type LocationHandler = (path: string, step: { push: boolean; state: unknown; owned?: unknown; loaded?: unknown; leaving: boolean; from?: [number, number]; by?: number }) => boolean | void;
 
 export interface LaunchHandlers {
   onError: (message: string, code?: string) => void;
@@ -124,9 +124,9 @@ export interface LaunchHandlers {
   /**
    * The app's page moved (load, pushState, hash change). `step`: a step the shell takes into its own history, with the
    * page's history state, once the shell owns the page's history (alto:own-history). `owned`: whether the page says
-   * the shell owns it now (undefined from an older sandbox). `leaving`: it goes to `path`, another page of the app's,
-   * which reports next. `from`: how far the page it left was scrolled. `by`: the app's own history.go(by).
-   * True when a step was added for it.
+   * the shell owns it now, and `loaded`: whether this is the page's first report (both undefined from an older sandbox,
+   * and as the page sent them). `leaving`: it goes to `path`, another page of the app's, which reports next. `from`: how
+   * far the page it left was scrolled. `by`: the app's own history.go(by). True when a step was added for it.
    */
   onLocation?: LocationHandler;
   /** The count the app wants on its tab (alto.setBadge), a whole number, 0 or more; 0 as each launch or reboot starts. */
@@ -697,7 +697,8 @@ export function launch(
           onLocation?.(data.path, {
             push: data.push === true,
             state: data.state ?? null,
-            owned: typeof data.owned === "boolean" ? data.owned : undefined,
+            owned: data.owned,
+            loaded: data.loaded,
             leaving: data.leaving === true,
             by: Number.isSafeInteger(data.by) ? (data.by as number) : undefined,
             from: Array.isArray(data.from) && data.from.length === 2 && data.from.every(Number.isFinite) ? (data.from as [number, number]) : undefined,

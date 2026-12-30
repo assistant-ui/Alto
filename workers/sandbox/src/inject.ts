@@ -392,7 +392,8 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   // push and the state), and the frame keeps one entry. Back and Forward then reach the app's pages after the shell
   // removes the frame (a hibernated tab, a reload, another site): the shell opens it again on the step's page. An entry
   // of the frame's own would be lost with it: Back then does nothing, or in WebKit empties the new frame. `owned` in
-  // each report lets the shell say so to a page that just loaded. `from`: how far the page left was scrolled.
+  // each report lets the shell say so to a page that just loaded (`loaded`: its first report). `from`: how far the page
+  // left was scrolled.
   let shellHistory = false;
   let shellPages = false;
   /** Where the page goes for a step of the shell's: its first report from there is that step. */
@@ -401,7 +402,7 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   const leave = () => (from = [scrollX, scrollY]);
   /** Off to another page of the app's, which says where it is as it loads. */
   const off = (to: URL) => post({ type: "alto:location", path: to.pathname + to.search + to.hash, owned: true, leaving: true, from });
-  const where = (push = false) => {
+  const where = (push = false, loaded = false) => {
     push ||= location.href === stepping;
     if (push) stepping = undefined;
     const left = from;
@@ -410,12 +411,14 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
       type: "alto:location",
       path: location.pathname + location.search + location.hash,
       owned: shellHistory,
-      ...(shellHistory ? { state: history.state as unknown } : {}),
+      loaded,
+      // Also once it is told to stop, as its tab goes behind another: the step it comes back to is compared with it.
+      ...(shellHistory || shellPages ? { state: history.state as unknown } : {}),
       ...(push ? { push: true } : {}),
       ...(left ? { from: left } : {}),
     });
   };
-  where();
+  where(false, true);
   const pushState = history.pushState;
   const replaceState = history.replaceState;
   for (const name of ["pushState", "replaceState"] as const) {

@@ -30,7 +30,9 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route, k
         if (active && shows(id, side) && index + step.by >= 0) window.history.go(step.by);
         return;
       }
-      const loadedNow = step.owned === false;
+      // A page also says that the shell doesn't own its history as its tab goes behind another: the same page still, on the
+      // same load. One served by an older sandbox doesn't say which.
+      const loadedNow = step.loaded === undefined ? step.owned === false : step.loaded === true;
       const here = stepHere(id);
       const next = coming;
       // On its way to a step, only the page it was on says how far that was scrolled.
@@ -66,7 +68,7 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route, k
           return;
         }
       }
-      if (loadedNow || step.push || here?.path === now) coming = undefined;
+      if (loadedNow || step.push || !active || here?.path === now) coming = undefined;
       const was = at;
       const first = !was;
       // The app's own step to another page. To the same one, it is no step (as in the browser).
