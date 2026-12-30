@@ -851,8 +851,7 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
     }
     const t = trash.find((x) => x.key === msg.key);
     if (!t) throw sessionsUnread ? unread() : gone();
-    await restoreFile(t);
-    return {} satisfies Did<"restore">;
+    return { title: await restoreFile(t) } satisfies Did<"restore">;
   }
   // SDKs up to Dec 29, 2026 send a folder's id as the message's own, which every other message has too: a file's says its key.
   const folderId = str(msg.folder) ?? (msg.key === undefined ? str(msg.id) : undefined);

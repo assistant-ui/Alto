@@ -49,7 +49,7 @@ export type ShellRequestShapes = ForEveryName<{
       share: { data: { key: string }; reply: Record<string, never> };
       fork: { data: { key: string; into?: string; from?: string }; reply: { title: string } };
       trash: { data: {}; reply: { files: TrashedFile[] } };
-      restore: { data: { key: string }; reply: Record<string, never> };
+      restore: { data: { key: string }; reply: { title?: string } };
       new: { data: { host: string; folder: string }; reply: Record<string, never> };
       empty: { data: { files?: { key: string; deleted: number }[] }; reply: Record<string, never> };
       home: { data: { key: string } | { host: string; folder: string }; reply: { added: boolean } };

@@ -97,10 +97,10 @@ async function sendParts(to: Filling, name: string, file: File, onShare: (share:
 /** The file's own no, not a host that is off for a moment. */
 const isFinal = (status: unknown) => typeof status === "number" && (status < 500 || status === 507);
 /** Once more, a few times, after a failure that may pass. */
-async function again(work: () => Promise<void>, signal?: AbortSignal): Promise<void> {
+async function again(work: () => Promise<unknown>, signal?: AbortSignal): Promise<void> {
   for (let tries = 0; ; tries++) {
     try {
-      return await work();
+      return void (await work());
     } catch (e) {
       if (signal?.aborted || tries === 3 || (e instanceof CloudError && isFinal(e.details.status))) throw e;
       await new Promise((done) => setTimeout(done, 500 * 2 ** tries));

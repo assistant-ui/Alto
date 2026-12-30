@@ -64,6 +64,8 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   `/mcp` after it. Before, a client built on the MCP TypeScript SDK stopped before the sign-in, saying
   `Protected resource … does not match expected …`, and only the file's older address worked, the one at
   `appos.assistant-ui.workers.dev`. This holds for every app, whatever version it is built with, and needs no new build.
+- `alto.files.restore(key)` (the Files app and Library) answers the name the file has now, which is suffixed if another
+  file took its own. An older Alto doesn't say.
 
 ## 0.0.15
 
