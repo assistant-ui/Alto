@@ -77,7 +77,7 @@ export class ServerRepo {
     if (res.ok || (missing && res.status === 404)) return res;
     const err = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
     if (err?.error === "moved") throw new MovedError(err.message ?? "");
-    throw new CloudError(err?.error ?? "error", err?.message ?? `The repository answered ${res.status}.`);
+    throw new CloudError(err?.error ?? "error", err?.message ?? `The repository answered ${res.status}.`, res.status);
   }
 
   private async json<T>(path: string, init: RequestInit = {}): Promise<T> {
