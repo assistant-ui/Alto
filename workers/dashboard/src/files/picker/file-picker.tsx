@@ -207,8 +207,8 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
             .sort((a, b) => byName(titleOf(a.id), titleOf(b.id)))
             .map((file): Row => ({ key: `file:${file.id}`, kind: "file", file })),
         ];
-  /** Whether what is on a host isn't known, as it doesn't answer: the cloud's folders and names too. */
-  const unread = (host: string) => (byHost.has(host) && !byHost.get(host)) || (host === CLOUD && treeUnread);
+  const unplaced = mode === "open" && treeUnread && !!byHost.get(CLOUD);
+  const unread = (host: string) => (byHost.has(host) && !byHost.get(host)) || (host === CLOUD && mode !== "open" && treeUnread);
   const asking = (host: string) => (host === CLOUD && tree === null) || !byHost.has(host);
   const loading = place !== null && asking(place.host) && !unread(place.host);
   /** The hosts to say it of under the list, which isn't all there is without them; an empty one says it itself (`empty`). New and Save say it of the one the file goes to. */
@@ -620,9 +620,10 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
           </div>
         )}
 
-        {!error && missing.length > 0 && (
+        {!error && (unplaced || missing.length > 0) && (
           <p className="picker-missing -mt-1 mx-0 mb-0 text-ui text-muted-foreground" role="status">
-            {filesUnread(missing).message}
+            {unplaced && "Alto can't read the names and folders of your cloud files right now, so drafts are listed too. "}
+            {missing.length > 0 && filesUnread(missing).message}
           </p>
         )}
 
