@@ -1149,6 +1149,8 @@ async function dev(target, opts) {
     } catch (error) {
       const why = error instanceof Error ? error.message.split("\n")[0] : String(error);
       server.fail(why);
+      // The same app as before the failure is sent again: only a build clears the error on open dev pages.
+      lastHash = undefined;
       if (json) tell({ error: why });
       console.error(`\nNot built: ${why}`);
       console.error("Open dev pages keep the last good build. Watching for changes…");
