@@ -12,7 +12,7 @@ export interface AiRequest {
   options: Record<string, unknown>;
   /** The model the app asked for: a hint the host may ignore. */
   model?: string;
-  /** Aborted when the app cancels the call or the frame goes away. */
+  /** Aborted when the app cancels the call, or its page or the frame goes away. */
   signal: AbortSignal;
 }
 

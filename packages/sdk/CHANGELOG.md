@@ -8,6 +8,10 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 ## Unreleased
 
+- In Alto, a page that goes away by itself (a link to the app's next page, `location.href`, `location.reload()`) lets the
+  microphone go and stops its AI calls. Before, `alto.voice.transcribe` went on listening until the app restarted or its
+  tab was closed, as no page was left to call its `stop()`, and a model's answer ran to its end. This holds for every
+  app, whatever version it is built with.
 - `withAlto` and `alto({ server })`: in Firefox, an answer that a route streams for longer than 30 seconds arrives
   whole. If the page made no other request meanwhile, Firefox stopped Alto's service worker, and the reader got a normal
   end in the middle of the answer, with no error: a model's answer broke off mid-sentence. Calls to the AI gateway's

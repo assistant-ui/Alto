@@ -133,8 +133,12 @@ export function frameCapabilities({ appId, liveFile, started, currentApp, seen, 
       if (data.ask) post({ type: "alto:experimental-hosts", line: data.line, closed: { code: "unavailable", message: CHUNK_FAILED } });
     }
   }
-  /** A page starts in the frame: what the one before it had open ends, whether or not it could say so. */
+  /**
+   * A page starts in the frame: the calls and lines of the one before it end, whether or not it could say so. Its
+   * backend's and file's ports stay: what it wrote as it went may still be on its way.
+   */
   function newPage() {
+    ports.stopCalls();
     hostLines?.end();
     hostLines = undefined;
   }

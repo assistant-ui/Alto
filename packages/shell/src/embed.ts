@@ -207,6 +207,11 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
   const asking = new Map<Capability, Promise<boolean>>();
   let destroyed = false;
   const tools = serveTools(iframe, () => live.services?.unstable_tools);
+  /** The app's page went: its calls end. */
+  const left = () => {
+    tools.left();
+    for (const close of cleanups.splice(0)) close();
+  };
   const abort = new AbortController();
   /** The frame's allow as the site set it: this app's features go on top, and come off on destroy(), so an app shown next in it starts from the site's. */
   const ownAllow = iframe.allow;
@@ -321,11 +326,7 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
     onReady: (app) => live.onVerified?.(app),
     onPainted: (app) => live.onLoad?.(app),
     onError: (e) => live.onError?.(e),
-    // The app's page went: its calls end.
-    onUnload: () => {
-      tools.left();
-      for (const close of cleanups.splice(0)) close();
-    },
+    onUnload: left,
     onMessage: (type, data, event, post) => {
       const current = loader.app;
       if (!current || destroyed) return;
@@ -334,7 +335,7 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
       switch (type) {
         case "alto:hello": {
           // The sandbox's script says it first on each page of the app's, one the app itself loads again too.
-          if (data.preflight === true) tools.left();
+          if (data.preflight === true) left();
           // A site's frame: no file, no shell chrome (markSpace 0), and the app can tell where it runs (alto.onSite).
           const reply = { type: "alto:hello:reply", id, did: current.id, ...(current.name !== "This app" && { name: current.name }), ...(current.release ?? { version: "0" }), site: true };
           // An app on this page's own app (nested) has no broker here: its token is its shell's to give, above.
