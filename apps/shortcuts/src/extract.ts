@@ -127,12 +127,15 @@ export function unchecked(text: string): string[] {
 const selector = String.raw`[\ufe0e\ufe0f]`;
 const hyphenChars = String.raw`\u2010\u2011-`;
 const priceSign = `[+−${hyphenChars}]`;
+const currencySymbol = String.raw`(?:(?<![\p{L}\p{N}_])[A-Z]{1,3})?\p{Sc}`;
+const fractions = "¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞";
+const digit = String.raw`[\d${fractions}]`;
 
 // A list's markers at the start of an item. In doubt a marker stays: a number left in is a nuisance, a day taken out is wrong.
 const month =
   String.raw`(?:Jan(?:uar)?|Jän(?:ner)?|Feb(?:ruar)?|März?|Mrz|Apr(?:il)?|Mai|Juni?|Juli?|Aug(?:ust)?|Sept?(?:ember)?|Okt(?:ober)?|Nov(?:ember)?|Dez(?:ember)?|January|February|Mar(?:ch)?|May|June|July|Oct(?:ober)?|Dec(?:ember)?)(?![\p{L}\p{N}-])`;
 /** The ">" quotes a list in "> 1. Bread" and compares values in "> 1.5 kg", ">= -5" and "> €5". */
-const comparison = String.raw`(?!\s*\d+[.)]\s)=?\s*${priceSign}?(?:\p{Sc}\s*${priceSign}?)?\.?\d`;
+const comparison = String.raw`(?!\s*\d+[.)]\s)=?\s*${priceSign}?(?:${currencySymbol}\s*${priceSign}?)?\.?${digit}`;
 const quote = String.raw`^\s*(?:>(?!${comparison})\s*)*`;
 const checkbox = String.raw`(?:\[[\sxX]\](?:\s+|$)|[☐☑☒]${selector}?\s*)`;
 const day = String.raw`(?:0?[1-9]|[12]\d|3[01])`;
@@ -142,11 +145,18 @@ const fullDate = String.raw`(?:\d{4}${dottedMonth}${day}|${day}${dottedMonth}\d{
 // In "1. 5. 12. 2026" and "1. 5. Oktober", the third number or the month name makes "1." a list marker.
 const dottedDate = String.raw`(?:${fullDate}|${day}${dottedMonth}(?!\s|\d+\.\s|${month}))`;
 // "1. 2. [ ]" can be a nested list. Keep the date before a checkbox only with a year or a day above 12.
-const taskDate = new RegExp(String.raw`(?<!\S)(?!${monthNumber}${dottedMonth}$)${dottedDate}\.?\s*$`, "iu");
+const taskDateEnd = String.raw`(?:[-*+]\s+)?$`;
+const taskDate = new RegExp(
+  String.raw`(?<!\S)(?!${monthNumber}${dottedMonth}${taskDateEnd})${dottedDate}\.?\s*(?=${taskDateEnd})`,
+  "iu",
+);
 /** Dates like "3. Oktober" and "2026. 10. 3." don't count toward a numbered list. */
 const numbered = new RegExp(String.raw`${quote}(?!${dottedDate})\d+\.\s+(?!\s|${month})`, "iu");
 const taskMarkers = new RegExp(String.raw`${quote}(?:(?!${dottedDate})${listMarker})+`, "iu");
-const marked = new RegExp(String.raw`${quote}(?:[-*+–]\s+|[•‣◦▪●·]${selector}?\s*|\d+\)\s+)?`, "u");
+const marked = new RegExp(
+  String.raw`${quote}(?:[-*+–](?:\s+|$)|[•‣◦▪●·]${selector}?\s*|\d+\)\s+)?`,
+  "u",
+);
 const box = new RegExp(String.raw`^\s*${checkbox}`, "u");
 
 export function withoutMarkers(items: string[]) {
@@ -176,8 +186,6 @@ export function splitCommas(text: string) {
  * Numbers are copied as they are written, whole: with their . and , (which is the decimal one depends on the language),
  * sign, currency or %, and dates, times, ranges and phone numbers in one piece. Half of one looks like another number.
  */
-const fractions = "¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞";
-const digit = String.raw`[\d${fractions}]`;
 const spaceChars = String.raw` \u00a0\u202f`;
 const space = `[${spaceChars}]`;
 const rangeDash = `[–${hyphenChars}]`;
@@ -236,7 +244,7 @@ const areaCode = String.raw`0[1-9]\d${space}(?!${isoDate})(?:\d{3}${localSeparat
 const rangeEnd = String.raw`(?:${exponent})?${rangeDash}(?:(?<!\d${rangeDash}\d+${rangeDash})${mixed}|\.?${digit}+)`;
 const numberEnd = String.raw`(?:${rangeEnd}|[.,:/\u2044'’]${digit}+|[\u00a0\u202f](?!${areaCode})\d{3}${groupEnd})*${numberSuffix}`;
 const plain = `${firstDigits}${numberEnd}`;
-const currencyPrefix = String.raw`(?:(?<![\p{L}\p{N}_])[A-Z]{1,3})?\p{Sc}${space}?${priceSign}?`;
+const currencyPrefix = `${currencySymbol}${space}?${priceSign}?`;
 const currencySuffix = String.raw`${space}?\p{Sc}(?!\d)`;
 // Ordinary spaces group thousands only with a currency symbol. Nonbreaking spaces also group plain numbers.
 const groups = String.raw`\d{1,3}(?:${space}(?!${areaCode})\d{3})+${groupEnd}`;

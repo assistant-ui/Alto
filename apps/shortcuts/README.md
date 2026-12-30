@@ -24,7 +24,9 @@ clears the review.
 
 **Meeting tasks** keeps unchecked Markdown tasks such as `- [ ] Send notes` and nested ones like `1. - [ ] Book trip`.
 **Get unchecked tasks** keeps dates ending in a dot when they include a year or the day is above 12.
-For example, `24. 12. [ ] Gifts` becomes `24. 12. Gifts`, while `1. 2. [ ] Pay` becomes `Pay`.
+It removes a bullet (`-`, `*` or `+`) between the date and the checkbox. Both `24. 12. [ ] Gifts`
+and `24. 12. - [ ] Gifts` become `24. 12. Gifts`. It treats `1. 2. [ ] Pay` and `1. 2. - [ ] Pay`
+as nested lists and returns `Pay`.
 It accepts tabs and Unicode spaces, including nonbreaking spaces, after bullets and numbers.
 Like **Split text**, it treats Unicode line and paragraph separators as line breaks. It skips checked tasks
 and fenced code, including examples inside list items and quotes. A fence indented four or more
@@ -68,10 +70,12 @@ right panel holds the actions and result.
 | AI | **Ask AI** (an instruction such as “Group by supermarket aisle”) |
 
 **Clean up items** turns `▪️ ☑️ Milk` into `Milk`. A `▪️` inside the text stays as written.
-It removes the `>` in `> Apples` and keeps it in comparisons like `>= 5`, `> -5 °C`, `> .75` and `> €5`.
+It removes the `>` in `> Apples` and keeps it in comparisons like `>= 5`, `> -5 °C`, `> .75`, `> €5`,
+`> ½ cup`, `>= ½` and `> US$5`.
 Even a single task like `1. - [ ] Bread` or `1. [x] Bread` becomes `Bread`.
 Like **Meeting tasks**, it accepts a single tab or Unicode space in place of the space in `[ ]`.
-It skips checkboxes without a label, such as `- [ ]` and `[x]`.
+It skips empty bullets (`-`, `*`, `+` or `–`) and checkboxes without a label, such as `- [ ]` and `[x]`.
+A number on its own, like `2.`, stays in the list.
 It keeps `24. 12. Gifts` and `24. 12. - [ ] Gifts` intact. In a numbered list, `1. 5. 12. 2026: dentist`
 becomes `5. 12. 2026: dentist`, and `2. 3. Oktober` becomes `3. Oktober`.
 
