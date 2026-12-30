@@ -21,6 +21,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import { join, resolve } from "node:path";
 import { DASHBOARD_CONFIGS as CONFIGS, versionFile as versionFileIn } from "./deploy/promote.mjs";
 import { readJsonc } from "./deploy/jsonc.mjs";
+import { NETWORK_EXIT, networkFailed } from "./deploy/network.mjs";
 import { newestBuild } from "./release/app-store.mjs";
 import { builtFiles, builtFilesBucket, keepBuiltFiles } from "./built-files.mjs";
 import { buildFloorFromDidDocument } from "../packages/app-bundle/src/swbn/identity.ts";
@@ -31,6 +32,8 @@ if (!["deploy", "upload"].includes(mode) || (mode !== "deploy" && !dirArg) || (c
   console.error("Usage: node scripts/deploy-dashboard.mjs [upload <dir> [--cli <cli dir>]]");
   process.exit(2);
 }
+// What fails here ends it at once, the uploads still running too (deploy.mjs ends their processes).
+process.on("uncaughtException", (e) => (console.error(e), process.exit(networkFailed(e) ? NETWORK_EXIT : 1)));
 /** The CLI's release files. */
 const CLI_FILES = ["alto-cli.tgz", "alto-cli.json", "appos-cli.tgz", "appos-cli.json"];
 /** The live site, whose CLI release a plain deploy keeps. */
@@ -48,17 +51,18 @@ const run = (cmd, args, env = {}) => {
   const r = spawnSync(cmd, args, { stdio: "inherit", env: { ...process.env, ...env } });
   if (r.status !== 0) process.exit(r.status ?? 1);
 };
+/** What a failed upload says when the network dropped under it. A refusal of what was sent says none of it. */
+const NETWORK = /A fetch request failed, likely due to a connectivity issue|The request to Cloudflare's API timed out\.|Unable to resolve Cloudflare's API hostname|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up/;
 /**
- * What a failed upload says when it is worth one more try: the network dropped under it, or wrangler's own retry of
- * the assets used their completion token a second time (code 100312; Dec 29: main stayed undeployed until the next
- * push). A refusal of what was sent is neither.
+ * What makes a failed upload worth one more try at once: the network, or wrangler's own retry of the assets used their
+ * completion token a second time (Dec 29: main stayed undeployed until the next push).
  */
-const AGAIN = /\[code: 100312\]|A fetch request failed, likely due to a connectivity issue|The request to Cloudflare's API timed out\.|Unable to resolve Cloudflare's API hostname|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up/;
+const AGAIN = new RegExp(`\\[code: 100312\\]|${NETWORK.source}`);
 
 /**
  * wrangler on each config. Where they share the terminal, one after the other (an answer reaches the one that asked),
  * and the first that fails ends it before the next starts. Where their output is read here, at once, and it exits with
- * the first failure once all have ended. `again`: one that fails for
+ * the first failure once all have ended, NETWORK_EXIT when none failed for anything else. `again`: one that fails for
  * AGAIN runs once more, after `again(config)` (an upload puts nothing live, so a second one is safe). Only such a call
  * has its output read here: any other keeps the terminal, where wrangler asks before it overrides something (a config
  * edited in the dashboard, a secret a variable would replace) and answers yes by itself when it has none.
@@ -77,11 +81,12 @@ async function wranglerEach(args, env = () => ({}), again) {
     if (first.code === 0 || !again || !AGAIN.test(first.said)) return first.code;
     console.log(`deploy-dashboard: ${config}'s upload failed for the network or a used token; once more.`);
     again(config);
-    return (await one(config)).code;
+    const second = await one(config);
+    return second.code !== 0 && NETWORK.test(second.said) ? NETWORK_EXIT : second.code;
   };
   const codes = again ? await Promise.all(CONFIGS.map(each)) : [];
   if (!again) for (const config of CONFIGS) if (codes.push(await each(config)) && codes.at(-1) !== 0) break;
-  const failed = codes.find((c) => c !== 0);
+  const failed = codes.find((c) => c !== 0 && c !== NETWORK_EXIT) ?? codes.find((c) => c !== 0);
   if (failed !== undefined) process.exit(failed);
 }
 
