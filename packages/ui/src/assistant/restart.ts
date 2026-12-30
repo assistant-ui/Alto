@@ -6,10 +6,13 @@ import { alto } from "@alto-os/sdk";
 type Word = () => boolean | void;
 const words = new Set<Word>();
 
-/** As alto.onRestart, for a word that needs no time to save: mayRestart() gives the same answer. */
-export function onRestart(word: Word): () => void {
+/**
+ * As alto.onRestart, for a word that needs no time to save: mayRestart() gives the same answer. `settled`: what Alto waits
+ * for before it, as it asks (Sending's); false there is the answer.
+ */
+export function onRestart(word: Word, settled?: () => Promise<boolean>): () => void {
   words.add(word);
-  const stop = alto.onRestart(word);
+  const stop = alto.onRestart(settled ? async () => (await settled()) && word() : word);
   return () => (words.delete(word), stop());
 }
 

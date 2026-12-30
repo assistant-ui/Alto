@@ -20,6 +20,27 @@ const SETTLE_MS = 500;
 /** Waits until the save on its way is over, for SETTLE_MS at most. What is saved by then, the app knows. */
 export const settled = (saving: Promise<unknown> | undefined) => Promise.race([saving, new Promise((late) => setTimeout(late, SETTLE_MS))]);
 
+/** The edits a page has sent its file and has no answer to yet. */
+export class Sending {
+  readonly #edits = new Set<Promise<unknown>>();
+  #refused = 0;
+  get size(): number {
+    return this.#edits.size;
+  }
+  add<T>(edit: Promise<T>): Promise<T> {
+    this.#edits.add(edit);
+    const over = () => void this.#edits.delete(edit);
+    edit.then(over, () => (this.#refused++, over()));
+    return edit;
+  }
+  /** Whether all of them got into the file, waited for as `settled` does. False too when one is refused meanwhile: the page has yet to say so. */
+  async settled(): Promise<boolean> {
+    const before = this.#refused;
+    await settled(Promise.allSettled(this.#edits));
+    return !this.size && this.#refused === before;
+  }
+}
+
 /** Coming back to the page (from another tab, or from Alto beside or over it): runs once when both events fire together. */
 export function onPageBack(back: () => void): () => void {
   let hidden = document.visibilityState !== "visible";

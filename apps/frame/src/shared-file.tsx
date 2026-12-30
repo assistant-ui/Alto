@@ -9,6 +9,7 @@ import { shownInside } from "alto-ui/here";
 import { Offline, Waiting } from "alto-ui/live";
 import { useMoveIn, useMoveSend } from "alto-ui/move-in";
 import { MoveNotes } from "alto-ui/move-notes";
+import { Sending } from "alto-ui/on-page-away";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useStatewire } from "statewire";
 import type { Commands, Presence, State } from "../backend/src/host";
@@ -110,15 +111,14 @@ export function SharedFile({ worker, viewport, kept }: { worker: LiveWorker; vie
   }, [editor, writer]);
 
   // Changes on their way to the file: only this page has them.
-  const unsent = useRef(0);
-  useEffect(() => alto.onRestart(() => (unsent.current ? false : typing() ? undefined : true)), []);
+  const [sending] = useState(() => new Sending());
+  useEffect(() => alto.onRestart(async () => ((await sending.settled()) ? (typing() ? undefined : true) : false)), []);
   const isReady = state !== undefined && saved !== undefined;
   useEffect(() => {
     if (!isReady || editor) return;
-    const send = (ops: readonly Op[]) => {
-      unsent.current++;
-      return commands
-        .apply([...ops])
+    const send = (ops: readonly Op[]) =>
+      sending
+        .add(commands.apply([...ops]))
         .then(({ kept, gone = [] }) => {
           if (kept?.length) made.set({ notice: kept.some((id) => getState()?.nodes[id]?.type === "text") ? "Someone has written in that since, so it stays." : "Someone has put something in that since, so it stays." });
           return { gone };
@@ -127,9 +127,7 @@ export function SharedFile({ worker, viewport, kept }: { worker: LiveWorker; vie
           console.error("[frame] the file refused a change:", error);
           made.refused(errorText(error));
           return undefined;
-        })
-        .finally(() => unsent.current--);
-    };
+        });
     const made = new Editor({ ...emptyDoc(), nodes: state.nodes, viewport: saved ?? emptyDoc().viewport }, send);
     setEditor(made);
   }, [isReady, editor, state, saved, commands, getState]);
