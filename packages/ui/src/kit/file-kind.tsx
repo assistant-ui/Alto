@@ -132,7 +132,7 @@ const NAMED: [RegExp, Kind][] = [
 /** Documents known by their names, whatever follows, as in LICENSE-MIT, NOTICES or README.de.md: but not where the extension is another kind's, as history.ts's is. */
 const DOCUMENTS: [RegExp, Kind][] = [
   [/^(un)?licen[cs]e/i, kind(solid(Legal01Icon, { full: [0, 1, 3] }), "#a16207", "bare")],
-  [/^security(\.|$)/i, kind(Tick02Icon, "#15803d", "shield")],
+  [/^security(\W|_|$)/i, kind(Tick02Icon, "#15803d", "shield")],
   [/^(changelog|history)(\W|_|$)/i, kind(CLOCK, "#0f8f8a", "bare")],
   [/^(readme|notice|contributing|authors)/i, kind(BOOK, "#2b7fd4", "bare")],
 ];
