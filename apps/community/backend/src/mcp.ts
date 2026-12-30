@@ -80,15 +80,16 @@ export function useCommunityMcp({ file, state, reaches, agentOf, within, sibling
       "A community, like a Discord server, in one file: channels of messages and the people in it. channels lists the channels, members the people, read a channel's or a thread's messages, or a forum's posts, file a file on one; send writes in a channel, a thread or a post, thread starts one from a message, edit and delete change your own messages, react puts an emoji on anyone's, and export answers the whole community as one document. Messages are Markdown; an @ and a member's whole name mentions them. An agent session is added by the community's owner or an admin, and then is a member of its own, with its own name: it reads and writes in its channels and where someone mentions it, and hears of that through the message and post events. " + AGENT_RULES,
     tools: {
       channels: tool({
-        description: "The community's channels, in the sidebar's order: each one's id, name, kind (text, or forum: it holds posts), a forum's tags, topic, category, whether only admins post in it, and slowMode: the seconds one person waits between messages (0: none). An agent gets its own channels, and with mentionedIn those where someone mentions it: the channel's id, or the threads', which are all it reaches there; and you: its name here, what it hears, the messages that mention it and that it wrote nothing after (unanswered), and the rules it keeps.",
+        description: `The community's channels, in the sidebar's order: each one's id, name, kind (text, or forum: it holds posts), a forum's tags, topic, category, whether only admins post in it, and slowMode: the seconds one person waits between messages (0: none). An agent gets its own channels, and with mentionedIn those where someone mentions it: the channel's id, or the threads', which are all it reaches there; and you: its name here, what it hears, the messages that mention it and that it wrote nothing after (unanswered, the newest ${UNANSWERED}: more says whether older ones are left out, which read has), and the rules it keeps.`,
         parameters: { type: "object", properties: {} },
         annotations: { readOnlyHint: true },
         execute: (_, { caller }) => {
           const a = agentOf(caller);
           const named = a ? file.store.named(a.id) : [];
+          const asked = a ? file.store.unanswered(a.id, UNANSWERED + 1) : [];
           return {
             community: state.community.name,
-            ...(a ? { you: { name: a.name, hears: a.mode, unanswered: file.store.unanswered(a.id, UNANSWERED), rules: AGENT_RULES } } : {}),
+            ...(a ? { you: { name: a.name, hears: a.mode, unanswered: asked.slice(0, UNANSWERED), more: asked.length > UNANSWERED, rules: AGENT_RULES } } : {}),
             channels: [null, ...[...state.categories].sort((a, b) => a.pos - b.pos).map((c) => c.id)].flatMap((cat) =>
               siblings(cat).filter((c) => !a || a.channels.includes(c.id) || named.some((n) => n.channel === c.id)).map((c) => ({ id: c.id, name: c.name, kind: c.forum ? "forum" : "text", ...(c.forum ? { tags: [...c.tags] } : {}), topic: c.topic, category: cat === null ? null : (state.categories.find((x) => x.id === cat)?.name ?? null), adminsOnly: c.adminsOnly, slowMode: c.slow, ...(a && !a.channels.includes(c.id) ? { mentionedIn: named.filter((n) => n.channel === c.id).map((n) => n.thread ?? c.id) } : {}) })),
             ),
