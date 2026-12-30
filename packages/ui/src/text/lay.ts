@@ -75,7 +75,7 @@ const lines = (text: string, from: number, to: number): [number, number] => {
 };
 
 /** From where to where the whole lines of `mine` go that hold what was changed from `base`. */
-export function changedLines(base: string, mine: string): [number, number] {
+function changedLines(base: string, mine: string): [number, number] {
   const { from, toB } = stretch(base, mine);
   return lines(mine, from, toB);
 }
@@ -95,17 +95,17 @@ function otherWord(base: string, theirs: string, at: number, before: boolean): b
   return !wordsOf(now.slice(changed.fromB, changed.toB)).some((other) => kept([...other]) * 2 > Math.max(word.length, [...other].length));
 }
 
-/** Keep both lines where new typing goes on in a word that somebody made another one: it would join that. */
-export function layDocument(base: string, mine: string, theirs: string): string {
+/** Whether new typing in `mine` goes on in a word that somebody made another one in `theirs`: laid letter by letter it would join that. */
+export function joinsOther(base: string, mine: string, theirs: string): boolean {
   const { from, to, toB } = stretch(base, mine);
   const touches = (a = "", b = "") => !!a.trim() && !!b.trim();
-  if (from === to && ((touches(base[from - 1], mine[from]) && otherWord(base, theirs, from, true)) || (touches(mine[toB - 1], base[to]) && otherWord(base, theirs, to, false)))) {
-    const [start, end] = lines(mine, from, toB);
-    const was = base.slice(start, end - (toB - from));
-    if (!theirs.includes(was)) return below(theirs, mine.slice(start, end));
-  }
-  return lay(base, mine, theirs).text;
+  if (from < to || !((touches(base[from - 1], mine[from]) && otherWord(base, theirs, from, true)) || (touches(mine[toB - 1], base[to]) && otherWord(base, theirs, to, false)))) return false;
+  const [start, end] = lines(mine, from, toB);
+  return !theirs.includes(base.slice(start, end - (toB - from)));
 }
+
+/** Both lines stay where the typing would join another word (joinsOther), else lay. */
+export const layDocument = (base: string, mine: string, theirs: string): string => (joinsOther(base, mine, theirs) ? below(theirs, mine.slice(...changedLines(base, mine))) : lay(base, mine, theirs).text);
 
 /** Where a caret in `was` is in `now`. */
 const caretIn = (was: string, now: string, at: number) => kept(was, now, at, at)![0];

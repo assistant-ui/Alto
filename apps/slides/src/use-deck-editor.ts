@@ -1,6 +1,6 @@
 // Live deck editing state: rebase over remote edits, SentSaves tracking, caret preservation, and conflict/agent restore.
 import { errorText } from "alto-ui/error-text";
-import { changedLines, heardWaiting, lay, typedWaiting, type Waiting } from "alto-ui/lay";
+import { heardWaiting, lay, typedWaiting, type Waiting } from "alto-ui/lay";
 import { onPageAway } from "alto-ui/on-page-away";
 import { kept } from "alto-ui/rebase";
 import { SentSaves } from "alto-ui/saves";
@@ -221,26 +221,10 @@ export function useDeckEditor({
     const b = behind.current;
     if (!b) edit(value);
     // The input event that ends a composition may say nothing new.
-    else if (value !== b.box) edit((behind.current = step(b, value)).text);
+    else if (value !== b.box) edit((behind.current = typedWaiting(b, value)).text);
     clearTimeout(timer.current);
     timer.current = setTimeout(save, SAVE_MS);
     track();
-  }
-
-  /** Once a line goes below someone else's, keep composing in it. A letter of the syllable may be in their line too. */
-  function step(b: Waiting, value: string): Waiting {
-    const [head, end] = changedLines(b.box, value);
-    const tail = value.length - end;
-    // Before settle runs, the next input may already be on another line.
-    if (head < b.head || tail < b.tail) b = { ...b, over: b.box, theirs: b.text, head: 0, tail: 0 };
-    // The slide it is in changed places: the whole syllable goes along.
-    const moved = b.head || b.tail ? undefined : inMoved(b.over, value, b.theirs);
-    if (moved) return { ...b, box: value, ...moved };
-    const next = typedWaiting(b, value);
-    const line = value.slice(head, end);
-    if (next.text !== `${b.theirs.trimEnd()}\n\n${line}`) return next;
-    const at = next.text.length - line.length;
-    return { ...next, over: line, theirs: next.text, head, tail, move: (i) => (i >= head && i <= end ? at + i - head : next.move(i)) };
   }
 
   /** The change that waited for a composition to end, in a fresh text box. */

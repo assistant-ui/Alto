@@ -1,6 +1,7 @@
 // How the page lays one person's typing and others' changes together: typing over a deck that moved (rebase),
 // and, where the typing won over someone's lines, just those lines (lineRanges, conflicts) and putting them back (restore).
 import { hunksOf, lineHunks } from "alto-ui/line-hunks";
+import { joinsOther } from "alto-ui/lay";
 import { mergeLines } from "alto-ui/merge-lines";
 import { kept, rebase as rebaseText, stretch } from "alto-ui/rebase";
 import { split } from "../shared/deck";
@@ -41,14 +42,14 @@ export function inMoved(was: string, mine: string, now: string) {
 
 /**
  * Merge separate runs of lines so a change between two edits stays and a shared change goes in once. On the same
- * line two people may still have changed different words. Where even those clash, the typing wins on that line.
+ * line two people may still have changed different words. Where even those clash, or the typing goes on in a word that is another by now, the typing wins on that line.
  * Where slides only changed places, the typing goes along with its own.
  */
 export function rebase(was: string, mine: string, now: string) {
   const moved = inMoved(was, mine, now);
   if (moved) return moved;
   const { text, clash } = mergeLines(was, mine, now);
-  if (clash) {
+  if (clash && !joinsOther(was, mine, now)) {
     const typed = rebaseText(was, mine, now);
     if (!typed.lost) return typed;
   }
