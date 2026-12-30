@@ -1,4 +1,5 @@
 // Pure principle matching and input validation for hunch reviews.
+import { undrawn } from "../../../../packages/protocol/src/shown-name";
 import { ID, REPO, Refusal, oneLine } from "./validate";
 import { classifyName, SECURE_LINE } from "./security";
 import { MAX_EVIDENCE, MAX_HUNCHES, STATES, UNWRITTEN, VERDICTS, type Evidence, type Hunch, type Judged, type Subject, type Verdict } from "./reviews-schema";
@@ -16,7 +17,8 @@ const HUNCH_ID = /^h\d{1,3}$/;
 export const badReview = (code: string, message: string): never => {
   throw new Refusal(400, code, message);
 };
-const clean = (s: string) => s.replace(/[\p{Cc}\p{Cf}]/gu, (c) => (c === "\n" ? "\n" : " "));
+/** Control and format characters become spaces, except line breaks and those an emoji or a word (a Persian one) is written with. */
+const clean = (s: string) => undrawn(s, (c) => (c !== "\n" && /[\p{Cc}\p{Cf}]/u.test(c) ? " " : c));
 
 export function reviewText(v: unknown, what: string, max: number, o: { optional?: boolean; line?: boolean } = {}): string | undefined {
   if (v === undefined || v === null || v === "") {
