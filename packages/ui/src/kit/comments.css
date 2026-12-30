@@ -121,7 +121,7 @@
 .talk-field > .too-long {
   padding: 0 8px 4px 0;
 }
-.talk-field > .send {
+.talk-field > :is(.ib, .send) {
   width: 24px;
   height: 24px;
 }

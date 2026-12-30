@@ -1,5 +1,5 @@
 // A thread of comments, and the field one is written in. From Pages.
-import { ArrowUp02Icon, Delete02Icon, MoreHorizontalIcon, PencilEdit02Icon, SmileIcon, SparklesIcon, Tick02Icon, UndoIcon, UserIcon } from "@hugeicons/core-free-icons";
+import { ArrowUp02Icon, Cancel01Icon, Delete02Icon, MoreHorizontalIcon, PencilEdit02Icon, SmileIcon, SparklesIcon, Tick02Icon, UndoIcon, UserIcon } from "@hugeicons/core-free-icons";
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { agoShort } from "../text/ago";
 import { REACTIONS } from "../files/file-rules";
@@ -79,6 +79,8 @@ export function CommentField({ label, was = "", focus, most, readOnly, onSend, o
           else if (escapes(e) && onCancel) (e.stopPropagation(), onCancel());
         }}
       />
+      {/* A touch screen has no Escape, and this field no longer sends. */}
+      {readOnly && onCancel && <IconButton icon={Cancel01Icon} label="Cancel" onClick={onCancel} />}
       <IconButton type="submit" icon={ArrowUp02Icon} label="Send" className="send" disabled={!length || long || readOnly} />
       <TooLong length={length} most={most} />
     </form>
