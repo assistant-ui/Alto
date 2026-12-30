@@ -255,10 +255,19 @@ export function settingsOf(raw: unknown): Partial<Settings> | string {
 /** The numbers in an item's stroke, if it is one. */
 export const pointsOf = (item: Item) => (item.kind === "pen" ? item.points.length : 0);
 
+/**
+ * Makes `items` the list `next`, place by place. Never a new list in its stead: Statewire then sends the whole board to
+ * every page, for one item deleted (1,000 short notes are 240 KB).
+ */
+function put(items: Item[], next: readonly Item[]): void {
+  for (const [i, item] of next.entries()) if (items[i] !== item) items[i] = item;
+  if (items.length > next.length) items.splice(next.length);
+}
+
 /** Lowest first, as they are painted. A board is nearly always in order already. */
 function pile(state: State) {
   const { items } = state;
-  for (let i = 1; i < items.length; i++) if (items[i]!.z < items[i - 1]!.z) return void (state.items = [...items].sort((a, b) => a.z - b.z));
+  for (let i = 1; i < items.length; i++) if (items[i]!.z < items[i - 1]!.z) return put(items, [...items].sort((a, b) => a.z - b.z));
 }
 
 /** Adds `items`, each checked already, to the board: one whose id is there adds nothing. Answers those added. */
@@ -337,8 +346,9 @@ export function settle<T extends { change?: Patch[]; remove?: string[]; saw?: Re
  */
 export function removeItems(state: State, ids: string[], saw: Record<string, string> = {}): string[] {
   const stays = (item: Item | undefined) => !!item && "text" in item && typeof saw?.[item.id] === "string" && item.text !== saw[item.id];
-  const gone = new Set(ids.filter((id) => !stays(state.items.find((i) => i.id === id))));
+  const there = new Map(state.items.map((i) => [i.id, i]));
+  const gone = new Set(ids.filter((id) => !stays(there.get(id))));
   const removed = state.items.filter((i) => gone.has(i.id)).map((i) => i.id);
-  if (removed.length) state.items = state.items.filter((i) => !gone.has(i.id));
+  if (removed.length) put(state.items, state.items.filter((i) => !gone.has(i.id)));
   return removed;
 }
