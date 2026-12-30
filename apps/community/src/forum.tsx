@@ -105,7 +105,7 @@ export function TagList({ thread, tags }: { thread: Thread; tags: string[] }) {
 }
 
 /** Makes a post in a forum. One that fails keeps what was written, and trying again never makes two. */
-export function PostDialog({ channel, mentionable, onPost, onClose }: { channel: Channel; mentionable: Mentionable[]; onPost: (dialog: string, title: string, tags: string[], text: string) => Promise<boolean>; onClose: () => void }) {
+export function PostDialog({ channel, mentionable, onPost, onLost, onClose }: { channel: Channel; mentionable: Mentionable[]; onPost: (dialog: string, title: string, tags: string[], text: string) => Promise<boolean>; /** It failed, or nobody knows, once the person had closed the dialog: its words. */ onLost: (text: string) => void; onClose: () => void }) {
   const dialog = useRef(crypto.randomUUID()).current;
   const [title, setTitle] = useState("");
   const [tags, setTags] = useState<string[]>([]);
@@ -114,13 +114,21 @@ export function PostDialog({ channel, mentionable, onPost, onClose }: { channel:
   const { length } = [...text];
   const mention = useMentionPicker(box, text, setText, mentionable);
   // It stays when this only goes as its forum does, which takes it (useSend).
-  useEffect(() => unsent.type("post", channel.id, { text: [title, text].filter((t) => t.trim()).join("\n") }), [title, text]);
+  const words = [title, text].filter((t) => t.trim()).join("\n");
+  useEffect(() => unsent.type("post", channel.id, { text: words }), [words]);
+  const closed = useRef(false);
   const close = () => {
+    closed.current = true;
     unsent.type("post", channel.id);
     onClose();
   };
+  const post = async () => {
+    const posted = await onPost(dialog, title, tags.filter((t) => channel.tags.includes(t)), text);
+    if (!posted && closed.current) onLost(words);
+    return posted;
+  };
   return (
-    <FormDialog title={`New post in #${channel.name}`} action="Post" width={520} ready={!!title.trim() && !!text.trim() && length <= LIMITS.chars} onClose={close} onSubmit={() => onPost(dialog, title, tags.filter((t) => channel.tags.includes(t)), text)}>
+    <FormDialog title={`New post in #${channel.name}`} action="Post" width={520} ready={!!title.trim() && !!text.trim() && length <= LIMITS.chars} onClose={close} onSubmit={post}>
       <label className="panel-named">
         <span>Title</span>
         <span className="field">
