@@ -2,6 +2,13 @@
 // can reach the website before npm finishes publishing that version.
 export const versions = { sdk: "0.0.16", shell: "0.0.14" } as const;
 
+/** A page's text with these versions in place of `{{versions.sdk}}` and `{{versions.shell}}`. A minimum ("0.0.10 or later") stays written by hand. */
+export const withVersions = (text: string) =>
+  text.replace(/\{\{versions\.(\w+)\}\}/g, (whole, name: string) => {
+    if (!Object.hasOwn(versions, name)) throw new Error(`docs: ${whole} names no version`);
+    return versions[name as keyof typeof versions];
+  });
+
 /** Tutorials with downloadable starter files. The website checks this list when it builds the projects. */
 export const starters = [
   "build-in-alto", "local-development", "nextjs-app", "live-files", "move-a-file", "statewire", "mcp", "agent-results", "embed-an-app", "provide-ai",

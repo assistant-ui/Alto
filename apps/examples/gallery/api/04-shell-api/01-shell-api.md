@@ -1,6 +1,6 @@
 # Shell API
 
-The **shell** is what shows and runs apps. Alto’s own window is one, and your website can be one with `@alto-os/shell`. This reference describes 0.0.14. For a complete project, [embed a counter](#/embed-an-app). For code inside the counter, see the [App SDK](../03-app-sdk/01-app-sdk.md).
+The **shell** is what shows and runs apps. Alto’s own window is one, and your website can be one with `@alto-os/shell`. This reference describes {{versions.shell}}. For a complete project, [embed a counter](#/embed-an-app). For code inside the counter, see the [App SDK](../03-app-sdk/01-app-sdk.md).
 
 | Entry point | Use it for |
 | --- | --- |

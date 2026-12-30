@@ -3,13 +3,15 @@
 // its route (#/<slug>), its folder its group in the sidebar, and its first "# " line its title. Relative links between
 // pages ([Boot](02-frame-protocol-boot.md#ready)) and heading links (#<id>) become routes (#/<slug>[/<id>]); a broken
 // .md link fails the build. Headings get ids (headingId). `<!-- diagram:<name> -->` puts gallery/docs/
-// <name>.svg there, and a ```dock block is a row of app icons from gallery/icons/apps/.
+// <name>.svg there, {{versions.sdk}} becomes the version published.ts names (withVersions), and a ```dock block is a row of
+// app icons from gallery/icons/apps/.
 //
 // The gallery owns this: its page and Explore's docs both call it,
 // with the files' text and their diagrams and icons. Plain: no import.meta.glob, so Node runs it too.
 import { firstLetter } from "alto-ui/first-letter";
 import { Marked } from "marked";
 import { PAGE_FILE, breakableCode, docTitle, headingId } from "./doc-names.ts";
+import { withVersions } from "./published.ts";
 import { tourName, tourViews } from "./tour-data.ts";
 
 /** Assets come from the build that displays the page, either the gallery or the website. */
@@ -113,7 +115,7 @@ export function render(source: string, slugs: ReadonlyMap<string, string>, file:
       },
     },
   });
-  return breakableCode(md.parse(source) as string)
+  return breakableCode(md.parse(withVersions(source)) as string)
     .replace(/<!-- bundle -->/g, '<div data-bundle-example><p>With JavaScript on, you can inspect the counter’s files and byte ranges here. You can also <a href="#/pack">pack the example yourself</a>.</p></div>')
     // Keep the example as an ordinary table in the static page and the Markdown download.
     .replace(/(?:<!-- (update|arrivals|report)-example -->\s*)?<table>/g, (_, example) =>
