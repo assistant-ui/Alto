@@ -6,7 +6,18 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 0.0.1 still had `appos()`, `withAppOS` (with `AppOSPluginOptions` and `AppOSNextOptions`) and the `appos:` messages,
 `x-appos-*` headers and `/__appos/` paths; 0.0.2 renamed them.
 
-## Unreleased
+## 0.0.16
+
+What changes:
+
+1. Next.js: `NextRequest` and `NextResponse` work in route handlers as in Next, `forbidden()` and `unauthorized()` answer,
+   and a `<Link>` to a file or a feed opens it. Client-side navigation always reads the app's pages from the app's own
+   address. For all of this, build your app again.
+2. Vite: HTML pages copied from `public/` can call the app's server. Build your app again for this too.
+3. In every app, without a new build: `/about` opens `about.html`, an app that unregisters service workers or clears its
+   caches keeps working, and deleting a file on this device leaves the data of the app's other files.
+
+Everything that changed:
 
 - `withAlto`: a route handler can use `NextRequest` and `NextResponse` from `next/server` as in Next:
   `request.nextUrl.clone()`, all of `request.cookies`, and `cookies` on an answer, also on one from
