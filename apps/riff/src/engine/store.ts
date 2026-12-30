@@ -38,8 +38,6 @@ const MAX_RETRY_MS = 60_000;
 /** Why the last save didn't go through, and whether Riff tries it again on its own. */
 export type SaveError = { message: string; retrying: boolean };
 
-/** What an agent's work changes beside its run: the map, how far it has heard, and the model picked for it. */
-const mapOf = ({ subjectsText, processed, updaterModel }: SessionState) => ({ subjectsText, processed, updaterModel });
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** The running tab says "saved" here after each save, so a read-only tab of the same recording can follow it. */
@@ -59,8 +57,11 @@ export class Recording {
   private base: Items | undefined;
   /** Called once the file turns out to have a newer copy (useRecording shows that copy instead). */
   onNewerCopy = () => {};
-  /** This is the newer copy another device or editor saved, shown in place of this page's older one. */
-  replacedOlder = false;
+  /**
+   * This is the newer copy another device or editor saved, shown in place of this page's older one (or of several, one
+   * after another): whether lines of the older one were added to it, and whether changes to its map were left behind.
+   */
+  replacedOlder: { lines: boolean; leftMap: boolean } | undefined;
   /** The last save failed, and no save has gone through since: the page says so. */
   saveError: SaveError | null = null;
   /** The save on its way; `again`: what changed since goes with the next. */
@@ -104,24 +105,27 @@ export class Recording {
   /**
    * Takes what this page's older copy has that this newer copy lacks (made since the older one last saved, and refused
    * with it), and saves it on top of the newer copy: its transcript lines, after the newer copy's, and its finished runs.
-   * Its map comes along, with how far the updater has read and its model, where the newer copy has these as they were
-   * when the two parted, no run is still changing the older one, and the lines it has read are in the same places here.
-   * Otherwise the newer copy's stays, and the runs that come are only a record: their changes aren't on this map.
+   * The model comes from the copy that changed it since the two parted, as does the map; where both did, the newer
+   * copy's stays. The older one's map comes only with how far its updater has read, so not where both updaters read on,
+   * where the lines it read are in other places here, or while a run of its own is marked running. Without its map, how
+   * far it has read stays behind too, and the runs that come are only a record: their changes aren't on this map.
    */
   takeOver(older: Recording) {
     const mine = plain(older.state);
-    const empty = restoreSessionState(undefined);
-    const base = older.base ? fromItems(older.base) : empty;
-    const theirs = this.restored ?? empty;
+    const base = restoreSessionState(older.base && fromItems(older.base), true);
+    const theirs = restoreSessionState(this.restored, true);
     const ids = new Set(theirs.transcript.map((line) => line.id));
     const more = mine.transcript.filter((line) => !ids.has(line.id));
     const lines = [...theirs.transcript, ...more];
-    const map =
-      !same(mapOf(mine), mapOf(base)) &&
-      same(mapOf(theirs), mapOf(base)) &&
-      !mine.runs.some((run) => run.status === "running") &&
-      mine.transcript.slice(0, mine.processed).every((line, i) => line.id === lines[i]!.id);
-    if (map) Object.assign(this.state, mapOf(mine));
+    const read =
+      mine.processed === base.processed ||
+      (theirs.processed === base.processed && mine.transcript.slice(0, mine.processed).every((line, i) => line.id === lines[i]!.id));
+    const free = theirs.subjectsText === base.subjectsText;
+    const changed = mine.subjectsText !== base.subjectsText && mine.subjectsText !== theirs.subjectsText;
+    const map = !changed || (free && read && !mine.runs.some((run) => run.status === "running"));
+    if (map && changed) this.state.subjectsText = mine.subjectsText;
+    if (map && read) this.state.processed = Math.max(mine.processed, theirs.processed);
+    if (theirs.updaterModel === base.updaterModel) this.state.updaterModel = mine.updaterModel;
     const { runs } = this.state;
     for (const run of mine.runs) {
       const [was, now] = [base, theirs].map((copy) => copy.runs.find(({ id }) => id === run.id));
@@ -132,11 +136,11 @@ export class Recording {
       if (at < 0 && runs.length >= MAX_RUNS && run.startedAt < runs[0]!.startedAt) continue;
       const n = at < 0 ? Math.max(run.n, (runs.at(-1)?.n ?? 0) + 1) : run.n;
       const edits = run.edits.map((edit, i) => (map || i < (was?.edits.length ?? 0) ? edit : { ...edit, ok: false }));
-      runs.splice(at < 0 ? runs.length : at, 1, { ...run, n, edits, ...(!map && { from: undefined, upTo: undefined, before: undefined, after: undefined }) });
+      runs.splice(at < 0 ? runs.length : at, 1, { ...run, n, edits, ...(!(map && read) && { from: undefined, upTo: undefined }), ...(!(map && free) && { before: undefined, after: undefined }) });
       keepLast(runs, MAX_RUNS);
     }
     this.session.addLines(more);
-    this.replacedOlder = true;
+    this.replacedOlder = { lines: !!more.length || !!older.replacedOlder?.lines, leftMap: !map || !!older.replacedOlder?.leftMap };
     return this;
   }
 
