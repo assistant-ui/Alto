@@ -104,7 +104,7 @@ function Inbox({ state, send, outbox, canEdit, connection }: { state: State; sen
   const [ending, setEnding] = useState<Thread>();
   const [archiving, setArchiving] = useState<{ thread: Thread; offline: boolean }>();
   const [fresh, setFresh] = useState(0);
-  // Newest first; the thread picked (an archived one too), or the newest one not archived, and one deleted elsewhere
+  // Newest first; the thread picked or written in (an archived one too), or the newest one not archived, and one deleted elsewhere
   // hands over to that.
   const threads = [...state.threads].sort((a, b) => b.lastAt - a.lastAt);
   const active = threads.filter((t) => !t.archived);
@@ -290,7 +290,8 @@ function Inbox({ state, send, outbox, canEdit, connection }: { state: State; sen
         if (ends && (live?.state === "working" || live?.state === "offline") && !stop) return setArchiving({ thread: t, offline: live.state === "offline" });
       }
       const open = t.id === thread?.id;
-      if (open) setPicked(undefined);
+      // They may have gone to another thread meanwhile: that one stays.
+      if (open) setPicked((now) => (now === picked || now === t.id ? undefined : now));
       try {
         await send.archive(t.id, saw);
       } catch (e) {
@@ -345,7 +346,7 @@ function Inbox({ state, send, outbox, canEdit, connection }: { state: State; sen
             </div>
           </div>
         ) : (
-          thread && <ThreadView key={thread.id} thread={thread} messages={state.messages.filter((m) => m.thread === thread.id)} box={boxes[thread.id] ?? EMPTY} onType={(text) => setBoxes((all) => ({ ...all, [thread.id]: { ...all[thread.id], text } }))} ending={state.ending ?? []} canEdit={canEdit} focus={fresh} pick={pick} state={thread.session ? sessions.get(thread.session.id)?.state : undefined} ended={!thread.session && thread.endedSession ? sessionWords(thread.endedSession) : undefined} onSend={() => void submit(thread)} onUnarchive={() => void run(send.unarchive(thread.id))} />
+          thread && <ThreadView key={thread.id} thread={thread} messages={state.messages.filter((m) => m.thread === thread.id)} box={boxes[thread.id] ?? EMPTY} onType={(text) => (setPicked(thread.id), setBoxes((all) => ({ ...all, [thread.id]: { ...all[thread.id], text } })))} ending={state.ending ?? []} canEdit={canEdit} focus={fresh} pick={pick} state={thread.session ? sessions.get(thread.session.id)?.state : undefined} ended={!thread.session && thread.endedSession ? sessionWords(thread.endedSession) : undefined} onSend={() => void submit(thread)} onUnarchive={() => void run(send.unarchive(thread.id))} />
         )}
       </Panels>
       <Confirm open={!!deleting} onOpenChange={(open) => !open && setDeleting(undefined)} title="Delete this thread?" action="Delete" onAction={() => void remove(deleting!)}>
