@@ -267,7 +267,7 @@ export function unstable_dbatBroker(options: DbatBrokerOptions): DbatBroker {
     await Promise.race([loadedOnce, new Promise((done) => setTimeout(done, LOAD_WAIT_MS))]);
     if (destroyed || !answered || !frame.isConnected) return undefined;
     // Only a page that passes its secret on gets one (secretGoes waits while such a frame loads again).
-    const passes = !!options.shows && !!to && (await to.secretGoes());
+    const passes = !!options.shows && !!to && (await to.secretGoes()) && !to.frame.closed;
     if (destroyed || !frame.isConnected) return undefined;
     return { frame: name, host, ...(passes && to && { secret: frameSecret(to) }) };
   });
