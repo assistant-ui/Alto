@@ -97,8 +97,8 @@ export function dropPost(forum: string, id: string) {
 }
 /** The words of every new post in `forum` that the file doesn't have: the open dialog's, the kept one, and those from before it was known whose page this is. `posted` says which ids the file has, or had. */
 const postWords = (forum: string, posted: Posted) => {
-  const posts = [...(open[forum] ? [open[forum]] : []), ...own.every<Post>(postKey(forum))];
-  return posts.filter((p, i) => (p.later || !posted(p.id)) && posts.findIndex((q) => q.id === p.id) === i).map(wordsOf);
+  const posts = [...(open[forum] ? [open[forum]] : []), ...own.every<Post>(postKey(forum))].filter((p) => p.later || !posted(p.id));
+  return posts.filter((p, i) => posts.findIndex((q) => q.id === p.id) === i).map(wordsOf);
 };
 type Posted = (id: string) => boolean;
 /** Words typed over a message until they are saved, by the stream it is in. */

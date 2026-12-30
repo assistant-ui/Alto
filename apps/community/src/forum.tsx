@@ -121,11 +121,11 @@ export function PostDialog({ channel, threads, mentionable, onPost, onLost, onCl
   // It stays when this only goes as its forum does, which takes it (useSend).
   const words = wordsOf({ title, text });
   // Changed, it is another draft, with an id of its own: another window may have read this one back. Sent from here it keeps its id: trying again may change that post.
-  const draft = useRef({ id: was?.id ?? crypto.randomUUID(), title, tags, text, sent: false }).current;
+  const draft = useRef({ id: was?.id ?? crypto.randomUUID(), title, tags, text, later: was?.later, sent: false }).current;
   useEffect(() => {
     const changed = draft.title !== title || draft.tags !== tags || draft.text !== text;
-    if (changed) Object.assign(draft, { title, tags, text }, !draft.sent && { id: crypto.randomUUID() });
-    writePost(channel.id, { title, tags, text, id: draft.id, ...(changed && draft.sent && { later: true as const }) }, changed);
+    if (changed) Object.assign(draft, { title, tags, text, later: draft.sent || undefined }, !draft.sent && { id: crypto.randomUUID() });
+    writePost(channel.id, { title, tags, text, id: draft.id, ...(draft.later && { later: true as const }) }, changed);
   }, [title, tags, text]);
   const closed = useRef(false);
   const close = () => {
