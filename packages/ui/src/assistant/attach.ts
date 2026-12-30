@@ -43,6 +43,8 @@ export async function pictureOf(file: File, { side: longest, asIs, most }: { sid
     // A see-through picture is on white, as a JPEG has no see-through.
     pen.fillStyle = "#fff";
     pen.fillRect(0, 0, canvas.width, canvas.height);
+    // The usual, "low", leaves a large picture with jagged lines. (A canvas forgets this with each new size.)
+    pen.imageSmoothingQuality = "medium";
     pen.drawImage(picture, 0, 0, canvas.width, canvas.height);
     const data = canvas.toDataURL("image/jpeg", quality);
     if (data.length > most && side > longest / 4) continue;
