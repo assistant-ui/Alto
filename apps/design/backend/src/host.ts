@@ -145,7 +145,7 @@ const host = resource((store: Store) => {
       }),
       edit_page: tool({
         description: "Create a page after page, duplicate with create and copy=true, rename, reorder to a zero based index or delete. Returns page and revision.",
-        parameters: { type: "object", properties: { revision, page, type: { type: "string", enum: ["create", "rename", "reorder", "delete"] }, name: { type: "string" }, index: { type: "integer" }, copy: { type: "boolean" }, request: { type: "string" } }, required: ["revision", "type"] },
+        parameters: { type: "object", properties: { revision, page, type: { type: "string", enum: ["create", "rename", "reorder", "delete"] }, name: { type: "string" }, index: { type: "integer" }, copy: { type: "boolean" }, request: { type: "string" } }, required: ["revision", "type"], additionalProperties: false },
         annotations: { destructiveHint: true },
         execute: ({ revision, page, request, ...op }, { caller }) => {
           if (!["create", "rename", "reorder", "delete"].includes(op.type)) throw reject("Choose a page operation.");
@@ -210,7 +210,7 @@ const host = resource((store: Store) => {
       }),
       write_jsx: tool({
         description: "Append JSX to container id. To replace a subtree, pass replace=true and edit the result of get_jsx, retaining its root ID. Returns inserted IDs and revision. " + syntax,
-        parameters: { type: "object", properties: { page, ...resources, revision, id, jsx: { type: "string" }, replace: { type: "boolean" } }, required: ["revision", "id", "jsx"] },
+        parameters: { type: "object", properties: { page, ...resources, revision, id, jsx: { type: "string" }, replace: { type: "boolean" } }, required: ["revision", "id", "jsx"], additionalProperties: false },
         execute: async ({ page, revision, id, jsx, replace, tokens, pictures }, { caller }) => {
           const { nodes, fonts, tokens: defaults } = parseSource(jsx, doc(page));
           const ops = await imported(caller, revision, page, nodes, { ...defaults, ...tokens }, pictures as Record<string, string>);
@@ -223,12 +223,12 @@ const host = resource((store: Store) => {
       }),
       update_styles: tool({
         description: "Patch only named inline styles. Use camelCase keys and null to clear. Returns revision.",
-        parameters: { type: "object", properties: { page, revision, id, style: { type: "object" } }, required: ["revision", "id", "style"] },
+        parameters: { type: "object", properties: { page, revision, id, style: { type: "object" } }, required: ["revision", "id", "style"], additionalProperties: false },
         execute: ({ page, revision, id, style }, { caller }) => commands.as(caller).edit(revision, [{ type: "style", id, style: style as Record<string, string | number | null> }], uid(), true, page),
       }),
       set_text: tool({
         description: "Change the text, placeholder or label of one layer. Returns revision.",
-        parameters: { type: "object", properties: { page, revision, id, text: { type: "string" } }, required: ["revision", "id", "text"] },
+        parameters: { type: "object", properties: { page, revision, id, text: { type: "string" } }, required: ["revision", "id", "text"], additionalProperties: false },
         execute: ({ page, revision, id, text }, { caller }) => {
           if (locate(doc(page), id).node.bind) throw reject("This layer uses shared data. Change the value or remove its binding first.");
           return commands.as(caller).edit(revision, [{ type: "set", id, fields: { text } }], uid(), true, page);
@@ -236,12 +236,12 @@ const host = resource((store: Store) => {
       }),
       duplicate: tool({
         description: "Copy subtrees with new IDs. Links to and instances of a layer copied in the same call follow its copy, others the original. Places an artboard to the right. Returns inserted IDs and revision.",
-        parameters: { type: "object", properties: { page, revision, ids: { type: "array", items: { type: "string" } } }, required: ["revision", "ids"] },
+        parameters: { type: "object", properties: { page, revision, ids: { type: "array", items: { type: "string" } } }, required: ["revision", "ids"], additionalProperties: false },
         execute: ({ page, revision, ids }, { caller }) => commands.as(caller).edit(revision, duplicate(doc(page), ids), uid(), true, page),
       }),
       apply: tool({
         description: 'One undoable batch of up to 200 edits. Each is {type:"style",id,style}, {type:"set",id,fields}, {type:"move",id,parent,index}, {type:"remove",id}, {type:"insert",parent,node}, {type:"token",key,value}, {type:"data",values}, {type:"convert",id,kind:"text"|"button"|"input"} or {type:"font",family,weight:"500",value:"data:font/woff2;base64,..."} (null to remove). A node matches get_tree. Optional request is a stable retry ID. Returns inserted IDs and revision.',
-        parameters: { type: "object", properties: { page, revision, ops: { type: "array", items: { type: "object" } }, request: { type: "string" } }, required: ["revision", "ops"] },
+        parameters: { type: "object", properties: { page, revision, ops: { type: "array", items: { type: "object" } }, request: { type: "string" } }, required: ["revision", "ops"], additionalProperties: false },
         annotations: { destructiveHint: true },
         execute: ({ page, revision, ops, request }, { caller }) => commands.as(caller).edit(revision, ops as Op[], request ?? uid(), true, page),
       }),
