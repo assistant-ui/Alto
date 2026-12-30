@@ -36,6 +36,7 @@ import { homedir, hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { agentFiles } from "@assistant-ui/trajectory/convert";
 import { SignedOut, auth, hostOf, signIn, signInAt, userName } from "../../../packages/cli/src/auth.ts";
+import { localDay } from "../../../packages/cli/src/local-day.ts";
 import { lookupFile } from "../../../packages/cli/src/surface.ts";
 import { count } from "../shared/words.ts";
 import { FileSignedOut, fileHost, signInToFile, signedInToFile } from "./file-grant.ts";
@@ -76,8 +77,7 @@ const addressIn = (url: URL) => {
 function sinceOf(text: string): number {
   const m = /^(\d+)([dh])$/.exec(text);
   if (m) return Date.now() - Number(m[1]) * (m[2] === "d" ? 86_400_000 : 3_600_000);
-  // JavaScript reads a date alone as UTC midnight; with a time and no zone, as local.
-  const t = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(text) ? `${text}T00:00` : text);
+  const t = localDay(text) ?? Date.parse(text);
   if (!Number.isFinite(t)) die(`--since is like 14d, 12h or 2026-11-20, not ${JSON.stringify(text)}.`, 2);
   return t;
 }

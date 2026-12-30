@@ -19,8 +19,9 @@
 // Each post carries what it can find: the agent's session id, --card, the git repository, commit and folder it runs
 // in. A post's text is one quoted argument (or stdin): a bare first word that reads like a command (`harvest show h_x`)
 // is refused, not posted; after `--` everything is text. --until goes to Harvest as typed (30m, 2h, 3d, 1w or a
-// date), as do --since and --changed-since, but for 30m, 2h, 3d or 1w, which go as the one time they mean when the list
-// starts (every page has the same cutoff); Harvest's own checks and words answer them.
+// time), as do --since and --changed-since, but for 30m, 2h, 3d or 1w, which go as the one time they mean when the list
+// starts (every page has the same cutoff). In all three a date goes as the start of that day on this machine, since
+// Harvest doesn't know its time zone. Harvest's own checks and words answer them.
 //
 // Installed as one file: `pnpm app publish harvest` ships dist/harvest.mjs (the CLI's Vite config builds it) beside Harvest's DID
 // document (manifest alto.cli), and the page's footer shows the line that downloads it to ~/.local/bin and runs
@@ -34,6 +35,7 @@ import type { Client } from "@modelcontextprotocol/client";
 import { SignedOut, auth, hostOf, signIn, signInAt, userName } from "../../../packages/cli/src/auth.ts";
 import { connect, type McpFile } from "../../../packages/cli/src/mcp/app.ts";
 import pkg from "./package.json" with { type: "json" };
+import { localDay } from "../../../packages/cli/src/local-day.ts";
 import { commandOf, lookupFile } from "../../../packages/cli/src/surface.ts";
 import { MAX_BYTES, SOURCES, STATES, type Listed } from "../backend/src/model.ts";
 
@@ -168,11 +170,17 @@ const minute = (iso: string) => {
   return (Number.isNaN(t) ? iso : new Date(t).toISOString()).slice(0, 16).replace("T", " ");
 };
 
-/** --since and --changed-since 30m, 2h, 3d or 1w as one time, so every page of a listing has the same cutoff. A date goes as typed. */
+/** A date as the time that day starts on this machine; any other text, and a date that doesn't exist, as typed: Harvest refuses that one. */
+const dayStart = (when: string | undefined) => {
+  const at = when === undefined ? undefined : localDay(when);
+  return at ? new Date(at).toISOString() : when;
+};
+
+/** --since and --changed-since 30m, 2h, 3d or 1w as one time, so every page of a listing has the same cutoff; else dayStart's. */
 const UNITS = { m: 60e3, h: 3600e3, d: 86400e3, w: 604800e3 } as const;
 const cutoff = (when: string | undefined, now: number) => {
   const rel = when === undefined ? null : /^(\d+)([mhdw])$/.exec(when.trim());
-  return rel ? new Date(now - Number(rel[1]) * UNITS[rel[2] as keyof typeof UNITS]).toISOString() : when;
+  return rel ? new Date(now - Number(rel[1]) * UNITS[rel[2] as keyof typeof UNITS]).toISOString() : dayStart(when);
 };
 
 /** C0 controls but tab and newline, DEL and C1: what an item says (anyone who posts writes it) can't drive the terminal. */
@@ -337,7 +345,7 @@ async function main(argv: string[]) {
   if (command === "mark" && words.length === 3) {
     only("note", "link", "until");
     const note = str("note")?.trim();
-    const done = await withHarvest((client) => call(client, "mark", { id: words[1], status: words[2], note: note || undefined, links: flags.link.length ? flags.link : undefined, until: str("until") }));
+    const done = await withHarvest((client) => call(client, "mark", { id: words[1], status: words[2], note: note || undefined, links: flags.link.length ? flags.link : undefined, until: dayStart(str("until")) }));
     return void process.stdout.write(`${String(done.id)} ${String(done.status)}\n`);
   }
   if (command === "login" && words.length === 2) {
