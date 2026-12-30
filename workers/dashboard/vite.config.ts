@@ -47,6 +47,11 @@ const keepComponentNames: Plugin = {
 
 /** What the page of an app by itself starts with. */
 const inMini = startsWith(path.join(import.meta.dirname, "app/index.html"));
+/**
+ * What it loads on demand, soon after its start: files of their own too, each with what it needs besides. In the window's
+ * (`shell`), or on what is there, asking for one would load all of the window.
+ */
+const askedInMini = Object.entries({ blanks: "files/livefile/drop-blank", chats: "lib/old-chats" }).map(([name, part]) => ({ name, has: startsWith(path.join(import.meta.dirname, `src/${part}.ts`)) }));
 
 // A function, so each start of the server makes its own plugins. Vite restarts it when a file this config imports changes
 // (the explore page's guides, say), and Node keeps every version of the config it has loaded: plugins in it would keep the old
@@ -138,7 +143,8 @@ export default defineConfig(() => ({
         codeSplitting: {
           groups: [
             // What an app by itself starts with too is a file of its own, which both pages have from the other's visit.
-            { name: (id, graph) => (!/dashboard[\\/]src[\\/]mini[\\/](?!apps\.ts)/.test(id) && inMini(id, (of) => graph.getModuleInfo(of)) ? "core" : null), debugName: "core", tags: ["$initial"], priority: 3 },
+            { name: (id, graph) => (!/dashboard[\\/]src[\\/]mini[\\/](?!apps\.ts)/.test(id) && inMini(id, (of) => graph.getModuleInfo(of)) ? "core" : null), debugName: "core", tags: ["$initial"], priority: 4 },
+            { name: (id, graph) => askedInMini.find((part) => part.has(id, (of) => graph.getModuleInfo(of)))?.name ?? null, debugName: "asked", tags: ["$initial"], priority: 3 },
             { name: "libs", test: /node_modules[\\/](?!.*@hugeicons[\\/]core)/, tags: ["$initial"], priority: 2 },
             { name: "icons", test: /@hugeicons[\\/]core|dashboard[\\/]src[\\/]components[\\/]icon\.tsx$|ui[\\/]src[\\/]kit[\\/]icons\.tsx$/, tags: ["$initial"], priority: 1 },
             { name: "shell", tags: ["$initial"] },

@@ -13,6 +13,25 @@ const PAGE = "app/index.html";
 /** What the page starts with, scripts and styles as they are sent (Brotli), in bytes. Lower it as the page gets lighter. */
 const BUDGET = 240_000;
 
+/**
+ * What such a page loads on demand together with all of Alto's window, as the window has it or what it needs: only for a press or
+ * a rare case, or once the page is quiet (sign-out.ts keepAhead). What its start asks for needs a file of its own
+ * (vite.config.ts askedInMini).
+ */
+const WITH_THE_WINDOW = new Set([
+  "account/sign-in/left-in-apps.ts",
+  "agents/sessions/session-pair.ts",
+  "apps/catalog/other-apps.ts",
+  "apps/updates/feeds-back.ts",
+  "files/library.ts",
+  "files/sharing/open-web.ts",
+  "mini/chrome.tsx",
+  "runtime/capabilities/push.ts",
+  "runtime/permissions/permission-prompts.tsx",
+  "runtime/sandbox/inline-frames.ts",
+  "shell/home/home-sync.ts",
+]);
+
 /** The app's own mark, as its page has it (apps/<name>/public/icon.svg): the page draws it at /icons/app-<name>.svg, over the start of the app's top row. */
 const markOf = (app: MiniApp) => readFileSync(join(import.meta.dirname, "../../apps", app.path, "public/icon.svg"));
 const MARK = /^\/icons\/app-([a-z-]+)\.svg$/;
@@ -32,12 +51,12 @@ const manifest = (app: MiniApp) => ({
   icons: [192, 512].flatMap((size) => ["any", "maskable"].map((purpose) => ({ src: `/icons/app-${app.path}-${size}.png`, sizes: `${size}x${size}`, type: "image/png", purpose }))),
 });
 
-/** The modules a page starts with, by its entry: for the chunk that Alto's window and these pages share (vite.config.ts). */
-export function startsWith(entry: string) {
+/** The modules a page, or a part of it, starts with, by its entries: for the chunks that Alto's window and these pages share (vite.config.ts). */
+export function startsWith(...entries: string[]) {
   let all: Set<string> | undefined;
   return (id: string, info: (id: string) => { importedIds: readonly string[] } | null): boolean => {
     if (!all) {
-      const found = new Set<string>([entry]);
+      const found = new Set<string>(entries);
       for (const from of found) for (const next of info(from)?.importedIds ?? []) found.add(next);
       all = found;
     }
@@ -85,6 +104,7 @@ export function mini(): Plugin {
         if (page?.type !== "asset") throw new Error(`alto-mini: the build has no ${PAGE}.`);
         const html = typeof page.source === "string" ? page.source : new TextDecoder().decode(page.source);
         delete bundle[PAGE];
+        noWindow(html, bundle, (id) => this.getModuleInfo(id)?.dynamicallyImportedIds ?? []);
         // Its sizes are the compressed files', which take over a second to make new (brotli.ts): the build goes on meanwhile.
         budget = withinBudget(html, bundle);
         budget.catch(() => {});
@@ -96,6 +116,22 @@ export function mini(): Plugin {
       },
     },
   };
+}
+
+/** Throws when a page loads the window's own file on demand for something that isn't in WITH_THE_WINDOW. */
+function noWindow(html: string, bundle: Rolldown.OutputBundle, onDemand: (id: string) => readonly string[]): void {
+  const chunks = Object.values(bundle).filter((f) => f.type === "chunk");
+  const starts = chunks.filter((c) => html.includes(`/${c.fileName}"`));
+  const window = chunks.find((c) => Object.keys(c.modules).some((id) => id.endsWith("dashboard/src/layout.tsx")))!;
+  const loads = (from: string, seen = new Set<string>()): Set<string> => {
+    const chunk = bundle[from];
+    if (chunk?.type === "chunk" && !seen.has(from)) for (const next of (seen.add(from), chunk.imports)) loads(next, seen);
+    return seen;
+  };
+  const asked = new Set(starts.flatMap((c) => Object.keys(c.modules)).flatMap(onDemand));
+  const found = [...asked].filter((id) => chunks.some((c) => id in c.modules && loads(c.fileName).has(window.fileName))).map((id) => id.split("dashboard/src/").at(-1)!);
+  const wrong = found.filter((id) => !WITH_THE_WINDOW.has(id));
+  if (wrong.length) throw new Error(`The page of an app by itself loads all of Alto's window for ${wrong.join(", ")}. Give it a file of its own (askedInMini in vite.config.ts), or, if its start never does, a line in WITH_THE_WINDOW (scripts/build/mini.ts).`);
 }
 
 async function withinBudget(html: string, bundle: Rolldown.OutputBundle): Promise<void> {
