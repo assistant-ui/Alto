@@ -5,6 +5,7 @@ import { mergeLines } from "alto-ui/merge-lines";
 import { useCodeText } from "alto-ui/use-code-text";
 import { ghostButton } from "../../components/button";
 import { Dialog } from "../../components/dialog";
+import { startWork } from "../../shell/tabs/work";
 import { FileChanged, writeFile } from "../dev-apps";
 import { nameOf, shown } from "./file-paths";
 
@@ -96,6 +97,19 @@ export function Editor({ appId, path, content, flush, discard, readOnly }: {
     typed.current = undefined;
   };
   useEffect(() => () => void save(true), [appId, path]);
+  // What is typed and not in the file yet is only here: before its save, during it, and while a clash waits for an
+  // answer. A reload would lose it, so Alto's own waits (startWork), and the browser asks before the tab goes.
+  const unsavedNow = edit !== undefined && edit.text !== edit.base;
+  useEffect(() => {
+    if (!unsavedNow) return;
+    const endWork = startWork();
+    const ask = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    return () => {
+      endWork();
+      window.removeEventListener("beforeunload", ask);
+    };
+  }, [unsavedNow]);
 
   const onType = (text: string) => {
     put({ ...(typed.current ?? { base: content }), text });

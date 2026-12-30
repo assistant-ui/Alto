@@ -258,7 +258,7 @@ export function Dev() {
           <Menu label={menuHome.name} anchor={menu.anchor} align="end" onClose={() => setMenu(null)}>
             <MenuItem icon="arrow-up-right-01" onClick={() => void launch(menuHome.id)}>Open</MenuItem>
             <MenuItem icon="information-circle" onClick={() => setInfo(menuHome.id)}>App info</MenuItem>
-            <AppFileItems app={menuHome} fork="Fork to App drafts" onDownload={() => void downloadApp(menuHome.id).catch((e: Error) => say(`Could not save ${menuHome.name}: ${e.message}`, true))} onFork={() => void homeFork(menuHome)} />
+            <AppFileItems app={menuHome} fork="Fork to App drafts" onDownload={() => void downloadApp(menuHome.id)} onFork={() => void homeFork(menuHome)} />
           </Menu>
         )}
         {infoApp && (

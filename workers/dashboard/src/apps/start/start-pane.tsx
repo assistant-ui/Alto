@@ -607,7 +607,7 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
               {/* An app from a website has no file to save or fork. */}
               {!app.remote && (
                 <div role="group" aria-label={`${app.name} itself`} className={floatBar}>
-                  <IconButton icon="download-01" label={`Download ${app.name}`} tip="Download" className={barFocus} onClick={() => void downloadApp(app.id).catch((e: unknown) => setFailed(why(e)))} />
+                  <IconButton icon="download-01" label={`Download ${app.name}`} tip="Download" className={barFocus} onClick={() => void downloadApp(app.id)} />
                   <IconButton icon="git-fork" label={`Fork ${app.name}`} tip="Fork" className={barFocus} onClick={() => void add.fork(app).catch((e: unknown) => setFailed(why(e)))} />
                 </div>
               )}
