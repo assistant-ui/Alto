@@ -1650,7 +1650,7 @@ function pmt(rate: number, periods: number, pv: number, fv: number, early: boole
   const n = Math.abs(periods);
   if (n === 1 && rate > 0) {
     // Add the interest before discounting, since 110 / 1.1 falls just short of 100.
-    const payment = -fv - (pv + pv * rate);
+    const payment = difference(-fv, pv + pv * rate);
     if (Number.isFinite(payment)) return payment / timing;
   }
   const scale = Number.isFinite(pv + fv) ? 1 : 2;

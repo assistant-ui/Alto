@@ -85,7 +85,7 @@ Text comparisons ignore case, including in `SUMIF` and `COUNTIF`. With `5 µg` (
 
 `=PMT(rate, payments, loan)` gives the payment each period, below zero because it is money out; a fourth argument is what is left at the end, and `1` as a fifth means payments at the start of each period. For an interest-only loan, `=PMT(5%,12,1000,-1000)` gives `-50` each period. `=NPV(rate, B2:B6)` counts its first payment one period from now, so add what is paid today outside it: `=NPV(8%,B3:B7)+B2`. `=IRR(B2:B7)` needs at least one payment out and one in. Its search starts from its second argument, the guess (10% when left out). Where more than one rate fits, another guess can give another of them, and not always the nearest. If it finds none, it shows `#NUM!`. `NPV` and `IRR` read a range row by row and leave out text and empty cells.
 
-After one period at 10%, a loan of 100 has grown to 110. Leaving the full 110 outstanding makes the payment exactly zero, so `=IF(PMT(10%,1,100,-110),"Charge","Skip")` gives `Skip`.
+After one period at 10%, a loan of 100 has grown to 110. Leaving the full 110 outstanding makes the payment exactly zero, so `=IF(PMT(10%,1,100,-110),"Charge","Skip")` gives `Skip`. The same holds for a balance with cents. At 9%, 53 grows to 57.77, so `=PMT(9%,1,53,-57.77)` gives `0`.
 
 `PMT` discounts a balance in steps when the full growth factor is too large or too small. For example, `=PMT(100%,1024,0,1e308)` gives about `-0.55627` even though `2^1024` is too large to show.
 
