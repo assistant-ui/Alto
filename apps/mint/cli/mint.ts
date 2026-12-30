@@ -57,7 +57,8 @@ import { fileURLToPath } from "node:url";
 import { basename, join, relative, resolve } from "node:path";
 import { signIn, SignedOut } from "../../../packages/cli/src/auth.ts";
 import { shellWord } from "../../../packages/cli/src/shell.ts";
-import { MintRefused, MintUnreachable, mintHeaders, signWithMint, type MintSigned } from "../../../packages/cli/dev/mint-client.ts";
+import { DEFAULT_SITE } from "../../../packages/cli/src/site.ts";
+import { MINT_HOST as HOST, MintRefused, MintUnreachable, mintHeaders, signWithMint, type MintSigned } from "../../../packages/cli/dev/mint-client.ts";
 import { packFiles } from "../../../packages/app-bundle/src/pack.ts";
 import { innerBundle } from "../../../packages/app-bundle/src/swbn/integrity.ts";
 import { bundleMcpListingError } from "../../../packages/app-bundle/src/swbn/mcp-listing.ts";
@@ -65,7 +66,6 @@ import { isBuildOutput, packedFolder, packNotes } from "../../../packages/app-bu
 // @ts-expect-error: plain JS, no types
 import { crashText, logFailure } from "../../../packages/cli/bin/failure-log.js";
 
-const HOST = process.env.MINT_HOST || "https://appos.assistant-ui.workers.dev";
 const USAGE = `usage:
   mint login                         sign in to Alto
   mint store [<name>]                your store; with a name, make it
@@ -220,7 +220,8 @@ async function main() {
   const out = (answer: unknown, lines: () => void) => (flags.json ? say(JSON.stringify(answer, null, 2)) : lines());
   switch (command) {
     case "login":
-      await signIn(HOST, say);
+      // A new sign-in goes to alto-os.com, also where only the older address is signed in (ownSite).
+      await signIn(process.env.MINT_HOST || DEFAULT_SITE, say);
       return;
     case "store": {
       const answer = args[0] ? await call("create-store", { store: args[0] }) : await call("store");

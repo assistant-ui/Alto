@@ -7,12 +7,14 @@
 // The sign-in is the Alto CLI's device login (deviceHeaders), or MINT_TOKEN, an accounts access
 // token (a CI job's).
 import { deviceHeaders } from "../src/auth.ts";
+import { ownSite } from "../src/site.ts";
 import { innerBundle, toAppBundle } from "../../app-bundle/src/swbn/integrity.ts";
 import { withSignatures } from "../../app-bundle/src/swbn/sections.ts";
 import { fromBase64 } from "../../app-bundle/src/swbn/keys.ts";
 import { readManifest } from "../../app-bundle/src/swbn/manifest.ts";
 
-export const MINT_HOST = process.env.MINT_HOST || "https://appos.assistant-ui.workers.dev";
+/** Alto's Mint, or another Alto's. */
+export const MINT_HOST = process.env.MINT_HOST || ownSite();
 /** The biggest build signed in one request: the cloud's MAX_DEPLOY_BYTES. */
 const WHOLE_MAX = 30 * 1024 * 1024;
 /** Parts sent at once. */

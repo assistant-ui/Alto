@@ -14,8 +14,11 @@ export const OLD_SITE = "https://appos.assistant-ui.workers.dev";
 /** The Alto site, for what needs no sign-in (updates): ALTO_SITE (another, such as a site on this machine), else Alto's own. */
 export const siteOf = () => (process.env.ALTO_SITE || DEFAULT_SITE).replace(/\/+$/, "");
 
-/** The Alto site, for a command that uses this machine's sign-in: siteOf, but the older address while only that is signed in. */
-export const signedInSite = () => (!process.env.ALTO_SITE && !signedIn(DEFAULT_SITE) && signedIn(OLD_SITE) ? OLD_SITE : siteOf());
+/** Alto's own site for this machine's sign-in, whatever ALTO_SITE says: the older address while only that is signed in. */
+export const ownSite = () => (!signedIn(DEFAULT_SITE) && signedIn(OLD_SITE) ? OLD_SITE : DEFAULT_SITE);
+
+/** The Alto site, for a command that uses this machine's sign-in: ALTO_SITE, else ownSite. */
+export const signedInSite = () => (process.env.ALTO_SITE ? siteOf() : ownSite());
 
 /** Whether a sign-in with `host` is kept here, whichever CLI made it and whoever its issuer is (aui-auth/cli's "<issuer> <host>.json"). */
 function signedIn(host: string): boolean {
