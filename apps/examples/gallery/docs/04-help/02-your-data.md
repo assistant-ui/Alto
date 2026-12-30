@@ -27,7 +27,7 @@ An app can learn your name, picture and handle when you add it or interact with 
 
 **New chat** in [Pages](../02-projects/02-pages-comments.md#ask-pages-to-edit-the-page) clears past messages and keeps your unsent draft. Signing out clears both, even if you closed Pages earlier, and also what Pages kept here under another host’s sign-in. Leave Alto open for a moment after you sign out so it can finish. If you close it right away, or an app can’t be reached, Alto clears the rest the next time it opens in this browser. Someone who signs in with a different account won’t see your conversation in Pages.
 
-If your sign-in ends without you signing out, because it ran out or you ended the session from another device, nothing is cleared at that moment. The clean-up happens when an Alto page next opens in that browser. Copies of files go at once. What you wrote and didn’t send stays for a day, so it’s still there if you sign in again in that browser, and is removed after that.
+If your sign-in ends without you signing out, because it ran out or you ended the session from another device, nothing is cleared at that moment. The clean-up happens when an Alto page next opens in that browser. Copies of files go at once. What you wrote and didn’t send stays for a day, so it’s still there if you sign in again in that browser, and is removed after that. It goes sooner if someone else signs out in that browser or opens the same app there.
 
 In [Stickies](../02-projects/00-stickies.md), new guest notes can move into the next person’s empty private board. If you chose **Keep them here**, the notes stay in this browser until someone agrees to move them. Anyone using the same profile can make that choice.
 

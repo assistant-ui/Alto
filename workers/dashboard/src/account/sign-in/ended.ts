@@ -115,6 +115,16 @@ const notes = (): [key: string, it: Ended][] => {
 /** What waited for them is due: no page would send it any more. */
 const isDue = (it: Ended) => Date.now() - it.at >= UNSENT_MS;
 
+/** Who is here now, or was until a moment ago (HERE): what is theirs stays. */
+const here = () => [personNow(), read<Here>(HERE)?.user].filter((user) => typeof user === "string");
+/**
+ * Whose unsent work stays on this device while somebody is signed in or nobody is: that of who is here, and that of
+ * everybody whose sign-in ended by itself, for their day. Nobody else gets to see it, so whoever signs in meanwhile takes
+ * none of it away: as somebody else signs in, only what is of nobody here goes (main.tsx). Once their day is over forgetEnded
+ * clears it. A pressed sign-out asks nobody: it clears at once, everybody's (sign-out.ts).
+ */
+export const whoseUnsentStays = (): string[] => [...here(), ...notes().flatMap(([, it]) => (isDue(it) ? [] : [it.user]))];
+
 let passing = false;
 /**
  * Clears what those whose sign-in ended left on this device: now the copies, and a day later the rest, each by their own
@@ -137,19 +147,17 @@ export async function forgetEnded(): Promise<void> {
   }
 }
 
-/** One pass for one of them. Not before it is read who is here now: what is theirs stays. */
+/** One pass for one of them. Not before it is read who is here now. */
 async function pass(key: string, it: Ended): Promise<void> {
-  const here = personNow();
-  if (here === undefined) return;
+  const now = personNow();
+  if (now === undefined) return;
   const last = isDue(it);
   // The last pass begins anew, whatever the first one didn't reach.
   const { apps: only, tries: before } = last === !!it.day ? it : { apps: undefined, tries: 0 };
-  // What was written to agents, once in each pass: at first only what was sent and answered. Never that of who is here
-  // now, or was until a moment ago (HERE), nor in the last pass that of somebody whose own day isn't over.
-  const stay = [here, read<Here>(HERE)?.user].filter((user) => typeof user === "string").concat(notes().flatMap(([, other]) => (last && !isDue(other) ? [other.user] : [])));
-  const words = only ? undefined : import("../../agents/sessions/agent-commands").then((m) => m.forgetWords(stay, !last)).catch(() => {});
+  // What was written to agents, once in each pass: at first only what was sent and answered.
+  const words = only ? undefined : import("../../agents/sessions/agent-commands").then((m) => (last ? m.forgetWords(whoseUnsentStays()) : m.forgetWords(here(), true))).catch(() => {});
   // What pages of their files kept of files still to be made, and the apps' notes of it: with the last pass, and theirs to keep where they are signed in again.
-  const user = last && here !== it.user ? it.user : undefined;
+  const user = last && now !== it.user ? it.user : undefined;
   const [, apps] = await Promise.all([words, import("./left-in-apps").then((m) => m.forgetInApps(it.at, only, user, true))]);
   // Their sign-in has ended again since: that is noted in its place.
   if (read<Ended>(key)?.at !== it.at) return;

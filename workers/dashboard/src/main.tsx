@@ -33,6 +33,7 @@ import { accountNow, loadAccount, onPerson } from "./account/session";
 import { finishSignOut, watchSignOut } from "./account/sign-in/sign-out";
 import { readGuestDrafts } from "./files/drafts/guest-files";
 import { signOutNoted } from "./account/sign-in/signing-out";
+import { whoseUnsentStays } from "./account/sign-in/ended";
 import { tellArrived } from "./account/sign-in/arrived";
 import { showHome } from "./shell/home/first-picture";
 import { syncAi } from "./runtime/capabilities/ai-account";
@@ -406,9 +407,9 @@ function start() {
     void noteEarly().catch(() => {}).then(startHomeSync);
     watchSignOut();
     finishSignOut();
-    // What somebody before them wrote to agents here goes, however their sign-in ended.
-    onPerson((user) => void import("./agents/sessions/agent-commands").then((m) => m.forgetWords([user])).catch(() => {}));
-    onPerson((user) => void import("./files/drafts/local-drafts").then((m) => m.draftsOfOthersGone(user)).catch(() => {}));
+    // Somebody is signed in: what others before them wrote here and didn't send goes, but for those who have a day for it.
+    onPerson((user) => void import("./agents/sessions/agent-commands").then((m) => m.forgetWords([user, ...whoseUnsentStays()])).catch(() => {}));
+    onPerson((user) => void import("./files/drafts/local-drafts").then((m) => m.draftsOfOthersGone(user, whoseUnsentStays())).catch(() => {}));
     // Signed in: each app's AI grant and limit made here reach the account, and a copy of its AI key goes from this device.
     void loadAccount().then((a) => {
       if (a.status === "signed-in") void syncAi();

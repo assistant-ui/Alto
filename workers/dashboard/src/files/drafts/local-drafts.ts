@@ -3,7 +3,7 @@ import { listApps } from "../../apps/records/store";
 import { LIVE_FILES, done, req, store } from "../../platform/storage/db";
 import { say } from "../../shell/panels/say";
 import { driveChange } from "../listing/cloud-cache";
-import { type LiveFile, notifyLiveFilesChanged, allLiveFiles } from "../livefile/records";
+import { type LiveFile, notifyLiveFilesChanged, allLiveFiles, inCloud } from "../livefile/records";
 
 /** The LiveWorkers of the drafts made without an account that are open in this page: at its address, beside that, or in a frame that runs. */
 export async function openDrafts(): Promise<string[]> {
@@ -142,14 +142,18 @@ export async function unsentOfLeaverGone(user: string, before: number, old = fal
   return [...missed];
 }
 
-/** `user` signed in: what was kept here of drafts that somebody before them took to their own account goes. */
-export async function draftsOfOthersGone(user: string): Promise<void> {
+/**
+ * `user` signed in: what was kept here of drafts that others took to their own account goes, but for that of `but` in the
+ * cloud. A file on a host of somebody's own is shown to everybody on this device, so nothing of others stays with it.
+ */
+export async function draftsOfOthersGone(user: string, but: readonly string[]): Promise<void> {
+  const isOthers = (g: LiveFile) => !!g.drafted && g.of !== user && !(but.includes(g.of ?? "") && inCloud(g));
   const files = await store("readonly", LIVE_FILES);
-  const theirs = ((await req(files.getAll())) as LiveFile[]).filter((g) => g.drafted && g.of !== user);
+  const theirs = ((await req(files.getAll())) as LiveFile[]).filter(isOthers);
   if (!theirs.length) return;
   await unsentGone(theirs);
   const now = await store("readwrite", LIVE_FILES);
-  for (const g of (await req(now.getAll())) as LiveFile[]) if (g.drafted && g.of !== user) now.put({ ...g, drafted: undefined });
+  for (const g of (await req(now.getAll())) as LiveFile[]) if (isOthers(g)) now.put({ ...g, drafted: undefined });
   await done(now.transaction);
 }
 
