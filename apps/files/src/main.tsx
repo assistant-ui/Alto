@@ -14,7 +14,7 @@ import { createRoot } from "react-dom/client";
 import { Crumbs, Search, Tools } from "./bar";
 import { AskDialog, Menu } from "./dialogs";
 import { AppIcon, dragProps, DROP, dropProps, Entry, FolderIcon, HostIcon, lead, SharedMark } from "./entry";
-import { fileMeta, fileSearch, hostMeta, hostTiles, itemsIn } from "./group";
+import { fileMeta, fileSearch, hostMeta, hostTiles, itemsIn, unlisted } from "./group";
 import { confirmIt, fileItems, find, focusSearch, folderItems, getShown, go, hasTrashStatus, hostOf, load, loadTrash, newFolder, openFile, openMenu, pickIn, reveal, run, say, subscribe, up, type Found, type Snapshot, type View } from "./state";
 
 /** Search's results: each file with where it is, under its name on a tile or a phone, in Where in the list. */
@@ -62,8 +62,8 @@ function Hosts({ v }: { v: Snapshot }) {
         id={`host:${h.id}`}
         label={h.label}
         icon={<HostIcon id={h.id} />}
-        meta={hostMeta(h)}
-        cols={[String(h.count), h.size !== undefined ? formatSize(h.size) : ""]}
+        meta={h.short ? "Not all listed" : hostMeta(h)}
+        cols={h.short ? ["Not all listed", ""] : [String(h.count), h.size !== undefined ? formatSize(h.size) : ""]}
         selected={v.selected === `host:${h.id}`}
         tabbable={at === `host:${h.id}`}
         open={open}
@@ -77,6 +77,8 @@ function Host({ v, view }: { v: Snapshot; view: Extract<View, { level: "host" }>
   const index = v.index!;
   const { folders, files } = useMemo(() => itemsIn(index, view.host, view.folder, v.sort), [index, view.host, view.folder, v.sort]);
   if (!folders.length && !files.length) {
+    // The line over the pane says why.
+    if (unlisted(index, view.host)) return null;
     const host = hostOf(view.host);
     return <Empty>{view.folder ? "This folder is empty." : host?.id === "device" ? "No files on this device." : `No files on ${host?.label ?? view.host} yet.`}</Empty>;
   }
@@ -214,6 +216,7 @@ function Files() {
   const searching = !!v.query.trim();
   const search = useMemo(() => (v.index && searching ? fileSearch(v.index, v.sort) : undefined), [v.index, searching, v.sort]);
   const found = useMemo(() => search?.(v.query), [search, v.query]);
+  const missing = v.index && (found || v.view.level !== "trash") && unlisted(v.index, !found && v.view.level === "host" ? v.view.host : undefined);
   return (
     <div className="min-h-dvh text-body">
       <header className="sticky top-0 z-10 border-b bg-background pt-[env(safe-area-inset-top)]">
@@ -227,6 +230,8 @@ function Files() {
       <main className="mx-auto max-w-5xl px-gutter pt-3 pb-12">
         <p role="status" aria-live="polite" className="mb-3 text-meta text-muted-foreground empty:hidden">
           {v.status}
+          {v.status && missing && <br />}
+          {missing}
         </p>
         <p aria-live="polite" className="sr-only">
           {found && (found.length ? `${found.length} ${found.length === 1 ? "file" : "files"} found` : "No files found")}
