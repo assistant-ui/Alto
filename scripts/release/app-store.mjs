@@ -16,13 +16,15 @@ import { parseAppBundle } from "../../packages/app-bundle/src/swbn/sections.ts";
 import { BUNDLE_MAX_BYTES } from "../../packages/app-bundle/src/swbn/updates.ts";
 
 const CLOUD = "https://appos.assistant-ui.workers.dev/api/cloud";
+/** The same cloud at the site's own address, for what is only read: each deploy asks it, and some resolvers don't always find the workers.dev one. */
+const READS = "https://alto-os.com/api/cloud";
 
 /**
  * The newest build of the app the cloud holds, as { version, build }; undefined for none. Its hash isn't asked for: the
  * cloud names a members-only app's to members alone (workers/dashboard/store.ts), and nobody signs in here.
  */
 export async function newestBuild(did) {
-  const res = await fetch(`${CLOUD}/bundles/${encodeURIComponent(did)}/latest`);
+  const res = await fetch(`${READS}/bundles/${encodeURIComponent(did)}/latest`);
   if (res.status === 404) return undefined;
   if (!res.ok) throw new Error(`The Alto cloud's newest build of ${did} answered ${res.status}.`);
   const { version, build } = await res.json();
@@ -51,7 +53,7 @@ export async function namedTooEarly(repo, apps) {
 
 /** Whether the cloud holds a build of the app with this hash (verify.ts bundleHash): a build is public by its hash. */
 async function holds(did, hash) {
-  const res = await fetch(`${CLOUD}/bundles/${encodeURIComponent(did)}/${hash}/info`);
+  const res = await fetch(`${READS}/bundles/${encodeURIComponent(did)}/${hash}/info`);
   if (res.status !== 404 && !res.ok) throw new Error(`The Alto cloud's build ${hash.slice(0, 16)}… of ${did} answered ${res.status}.`);
   return res.ok;
 }
