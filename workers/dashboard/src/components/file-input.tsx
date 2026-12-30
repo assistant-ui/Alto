@@ -15,7 +15,7 @@ export function FileInput({ accept, maxSize, prompt, hint, action = "Choose a fi
   accept?: string | string[];
   /** The largest file it takes, in bytes. */
   maxSize?: number;
-  /** What it says about dropping, which a touch screen leaves out. */
+  /** What it says about dropping, which a touch screen leaves out: `hint` has to make sense without it. */
   prompt: string;
   hint?: string;
   action?: string;

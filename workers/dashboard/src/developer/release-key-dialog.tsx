@@ -167,7 +167,7 @@ export default function ReleaseKeyDialog({ app, draft, file: given, others = [],
     body = (
       <>
         <p className={text}>Your browser doesn't tell Alto whether the file was saved. Choose it here, and Alto checks that it is whole and that the password opens it.</p>
-        <FileInput prompt="Drag and drop the key file here" hint="It is where your downloads go" onFile={check} />
+        <FileInput prompt="Drag and drop the key file here" hint="Look where your downloads go" onFile={check} />
         {problem}
         <button type="button" className={quiet} disabled={busy} onClick={() => (setError(undefined), hand(handed))}>
           Save the file again
