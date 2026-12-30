@@ -111,7 +111,7 @@ type Drawn = (typeof DRAWN)[number];
 const isDrawn = (kind: unknown): kind is Drawn => DRAWN.some((k) => k === kind);
 
 /** The clipboard's elements aren't drawn, so innerText would lose the breaks. */
-function cellText(cell: HTMLElement) {
+function cellText(cell: HTMLTableCellElement) {
   let text = "";
   const line = () => {
     if (text && !/\n *$/.test(text)) text += "\n";
@@ -132,7 +132,15 @@ function cellText(cell: HTMLElement) {
 
 /** An HTML table as a table block; one that is too big has no text, and #pasted refuses it. One that only lays out a page is Lexical's, which reads its words. */
 function readTable(table: HTMLTableElement) {
-  if (table.parentElement?.closest("table") || table.querySelector("h1,h2,h3,h4,h5,h6,ul,ol,dl,img,table")) return null;
+  if (table.parentElement?.closest("table") || table.querySelector(":is(td, th) :is(h1, h2, h3, h4, h5, h6, ul, ol, dl, img, table)")) return null;
+  // The caption becomes a line above it, with its marks and links. Lexical goes by place through what was pasted, and is at the table's: with nothing put there, the line and then the table are what it reads next.
+  if (table.caption) {
+    const line = document.createElement("div");
+    line.append(...table.caption.childNodes);
+    table.caption.remove();
+    table.before("", line);
+    return { node: null, after: () => [] };
+  }
   const all = [...table.rows];
   if (all.length > TABLE.rows) return all.some((tr) => tr.cells.length > 1) ? { node: new TableNode("table") } : null;
   const rows = all.map((): string[] => []);
@@ -149,9 +157,7 @@ function readTable(table: HTMLTableElement) {
       row[col] = cellText(cell);
     }
   if (wide < 2) return null;
-  const node = new TableNode("table", tableText(rows.map((row) => Array.from({ length: wide }, (_, c) => row[c] ?? ""))));
-  const caption = table.caption && cellText(table.caption);
-  return { node: caption ? [$createParagraphNode().append($createTextNode(caption)), node] : node };
+  return { node: new TableNode("table", tableText(rows.map((row) => Array.from({ length: wide }, (_, c) => row[c] ?? "")))) };
 }
 
 /** Whether a copy, a cut or a drag is being written to the clipboard. */
