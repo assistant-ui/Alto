@@ -61,9 +61,9 @@ export async function deleteFolder(id: string, ask: AskFolder, erase: Parameters
   };
   const over = sayWhile(`Deleting ${folder.name}…`, () => stop.abort());
   try {
-    // One moved out while the question was up is no longer the folder's: it stays where it is.
-    const now = new Set((await contentsOf(id)).files.map((f) => f.key));
-    const left = files.filter((f) => now.has(f.key));
+    // Those it has now: one moved out while the question was up stays where it is, and with one the question didn't show, all do.
+    const left = (await contentsOf(id)).files;
+    if (left.some((f) => !files.some((x) => x.key === f.key))) throw new CloudError("changed", `${folder.name} changed since its files were listed. Nothing was deleted.`);
     // What stays first: if one can't move, nothing is deleted. A draft isn't in the folder until it is saved.
     for (const f of left) {
       if (ticked.includes(f.key) || f.draft) continue;
