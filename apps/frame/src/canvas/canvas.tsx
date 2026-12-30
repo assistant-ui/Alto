@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { nodeSvg, nodeTransform, sceneSvg } from "../../shared/model/svg";
-import type { Doc } from "../../shared/model/types";
+import type { Doc, SceneNode } from "../../shared/model/types";
 import { TOOL_CURSORS, useEditor, useEditorState } from "../state/editor";
 import { Overlay } from "./overlay";
 import { TextEditor } from "./text-editor";
@@ -11,14 +11,19 @@ function collect(root: Element, groups: Map<string, SVGGElement>) {
   for (const group of root.querySelectorAll<SVGGElement>("g[data-node]")) groups.set(group.getAttribute("data-node")!, group);
 }
 
-/** Redraws the layers in `groups` that differ between `from` and `to`: one that only moved or turned gets its new `transform`, one with another size its new markup, with what is in it. */
+/** Whether `node` is drawn as `was` but for its `transform`. A group paints nothing itself, so its size shows only there: its layers are drawn on their own. */
+function onlyMoved(was: SceneNode, node: SceneNode): boolean {
+  const place = node.type === "group" ? ["x", "y", "rotation", "width", "height"] : ["x", "y", "rotation"];
+  return Object.entries(node).every(([key, value]) => place.includes(key) || value === was[key as keyof SceneNode]);
+}
+
+/** Redraws the layers in `groups` that differ between `from` and `to`: one that only moved or turned gets its new `transform`, any other its new markup, with what is in it. */
 function redraw(groups: Map<string, SVGGElement>, from: Doc, to: Doc, exclude: ReadonlySet<string>) {
   for (const [id, group] of groups) {
     const was = from.nodes[id];
     const node = to.nodes[id];
     if (!was || !node || was === node) continue;
-    // A group paints nothing itself: its layers are here on their own.
-    if (node.type !== "group" && (was.width !== node.width || was.height !== node.height)) {
+    if (!onlyMoved(was, node)) {
       const drawn = document.createElementNS("http://www.w3.org/2000/svg", "g");
       drawn.innerHTML = nodeSvg(to, node, { exclude });
       collect(drawn, groups);
