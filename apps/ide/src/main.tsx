@@ -305,7 +305,8 @@ function Project({ worker }: { worker: LiveWorker }) {
           </div>
         )}
         {current ? (
-          <Editor key={current.id} path={current.path} text={textOf(current)} readOnly={!canEdit} onType={(text) => edits.type(current, text)} />
+          // The others stay out of sight, so after only a look at another file one has its place, its caret and its Undo.
+          open.map((f) => <Editor key={f.id} hidden={f !== current} path={f.path} text={textOf(f)} readOnly={!canEdit} onType={(text) => edits.type(f, text)} />)
         ) : (
           <div className="alone">
             <p>{files.length ? "No file open." : "No files yet."}</p>
