@@ -149,7 +149,7 @@ function Pen({ color, size, onColor, onSize }: { color: string; size: number; on
   );
 }
 
-/** The strokes drawn in this page, by id, and who that is, once a stroke of theirs came back from the board. */
+/** The strokes drawn in this page, by id, and who that is, once the board said so or a stroke of theirs came back from it. */
 const drawn = new Set<string>();
 let me: string | undefined;
 
@@ -175,6 +175,7 @@ function optimistic(draft: BoardState, command: Statewire.Command<BoardCommands>
     // Live strokes are painted locally while drawing, and moved-in boards apply once the host answers.
     case "draw":
     case "takeIn":
+    case "me":
       return;
     default: {
       const _: never = command;
@@ -196,6 +197,7 @@ function trace(g: CanvasRenderingContext2D, s: Stroke, k: number, ink: string, f
 function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
   const [transport] = useState(() => cloudTransport<BoardState, BoardCommands>(board));
   const { state, getState, commands, invoke, outbox, connection } = useStatewire<BoardState | undefined, BoardCommands>({ transport, optimistic });
+  useEffect(() => void commands.me().then((id) => (me = id), () => {}), [commands]);
   const sendMove = useMoveSend({ invoke, outbox, connection });
   // The board kept for this file moves into it, into the person's own file only.
   const moved = useMoveIn(!!state && !!kept && board.roles.includes("owner"), () => [moveOf(kept!, board.id, () => getState()!.strokes, (strokes) => sendMove("takeIn", strokes))], MOVE_WORDS);

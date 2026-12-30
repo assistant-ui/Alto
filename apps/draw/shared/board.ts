@@ -21,6 +21,8 @@ export interface BoardState {
 }
 
 export type BoardCommands = {
+  /** The caller's own id, as in a stroke's `by`. */
+  me(): string;
   /** A stroke in progress (sent while drawing; replaces the last one with this id). */
   draw(stroke: Stroke): void;
   /** A finished stroke. */
