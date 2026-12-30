@@ -10,7 +10,7 @@ import { packedFiles, readWbn } from "../../../../packages/app-bundle/src/swbn/w
 import { codeKey, DEV_ICON, listDevApps, newDevAppId, notify, store, type DevApp } from "./dev-store";
 import { endGrants } from "../runtime/permissions/permissions";
 import { forgetKept } from "../platform/storage/use-kept";
-import { zipName } from "alto-ui/zip-name";
+import { refuseLocked, zipName } from "alto-ui/zip-name";
 import { platformFields } from "../../../../packages/app-bundle/src/swbn/platform-key.ts";
 
 /** The most a .zip may unpack to: an app file's limit (swbn/updates.ts BUNDLE_MAX_BYTES). */
@@ -145,6 +145,7 @@ export async function zipToDraft(file: File): Promise<DevApp> {
   let size = 0;
   let entries: Record<string, Uint8Array>;
   const bytes = new Uint8Array(await file.arrayBuffer());
+  refuseLocked(bytes);
   try {
     entries = unzipSync(bytes, {
       filenameDecoder: zipName,
