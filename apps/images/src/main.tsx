@@ -241,7 +241,7 @@ function Images({ worker }: { worker: LiveWorker }) {
               <span>
                 <ShimmerText>Changing the picture</ShimmerText>
               </span>
-              <IconButton icon="close" label="Cancel" onClick={making.stop} />
+              {!(sending && !sending.stop) && <IconButton icon="close" label="Cancel" onClick={making.stop} />}
             </div>
           )}
           {canEdit && shown && (

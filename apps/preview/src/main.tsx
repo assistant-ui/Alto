@@ -17,7 +17,7 @@ import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
 import type { Commands, State } from "../backend/src/host";
 import { BAD_NAME, isName, MAX_BYTES, mayRename, PART, type Original, type Saw } from "alto-ui/original";
-import { Reader, send } from "alto-ui/original-parts";
+import { Reader, upload } from "alto-ui/original-parts";
 import { NoViewer, Progress, type ViewerProps } from "./viewer";
 
 /** A viewer, loaded when it is first needed. One that doesn't load says so in the file's place. */
@@ -75,18 +75,16 @@ function Preview({ worker }: { worker: LiveWorker }) {
     const stopping = new AbortController();
     setSending({ name: file.name, share: 0, stop: () => stopping.abort() });
     try {
-      // Its answer can take a while: Cancel doesn't wait for it. The host may make room after that, whatever it answers: it is told again then.
-      const begun = commands.begin(id, file.name, file.type, file.size).finally(() => { if (stopping.signal.aborted) void commands.cancel(id).catch(() => {}); });
-      const stopped = new Promise<never>((_, no) => stopping.signal.addEventListener("abort", () => no(stopping.signal.reason)));
-      await Promise.race([begun, stopped]);
-      await send(worker, id, file, (share) => setSending((s) => s && { ...s, share }), stopping.signal);
-      // The next may reach the file at any time, so there is no Cancel any more.
-      setSending({ name: file.name, share: 1 });
-      await commands.finish(id, saw);
+      await upload(worker, commands, id, file, {
+        stopping,
+        onProgress: (share) => setSending((s) => s && { ...s, share }),
+        finish: () => {
+          setSending({ name: file.name, share: 1 });
+          return commands.finish(id, saw);
+        },
+      });
       named(file.name);
     } catch (e) {
-      stopping.abort();
-      void commands.cancel(id).catch(() => {});
       if (!(e instanceof DOMException && e.name === "AbortError")) problem(e);
     } finally {
       setSending(undefined);
