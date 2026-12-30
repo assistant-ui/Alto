@@ -69,6 +69,9 @@ interface BlueprintsFile {
 }
 
 
+/** How many a list answers at most, the newest. */
+const MOST = { proposals: 100, reviews: 200 };
+
 // A version lets an agent write over a blueprint (edit's base), so it is a receipt for having read it: an agent gets it only
 // with the whole text it is of (alto-ui/as-seen). What names one without its text goes through one of these.
 
@@ -237,10 +240,13 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
           }),
       }),
       list_proposals: tool({
-        description: "Changes, newest first: open ones (pending: a proposal waiting for the owner; returned: back with the owner's comment) unless a status is named (applied: edits in effect).",
+        description: `Changes, newest first: open ones (pending: a proposal waiting for the owner; returned: back with the owner's comment) unless a status is named (applied: edits in effect). At most ${MOST.proposals}: more says whether older ones are left out.`,
         parameters: { type: "object", properties: { status: { type: "string", enum: ["open", "all", ...STATUSES] }, blueprint: { type: "string" } } },
         annotations: { readOnlyHint: true },
-        execute: ({ status, blueprint }) => ({ proposals: file.store.proposals({ status: (status ?? "open") as Status, blueprint }).map(bare) }),
+        execute: ({ status, blueprint }) => {
+          const all = file.store.proposals({ status: (status ?? "open") as Status, blueprint, limit: MOST.proposals + 1 });
+          return { proposals: all.slice(0, MOST.proposals).map(bare), more: all.length > MOST.proposals };
+        },
       }),
       read_proposal: tool({
         description: "One change: its whole text, its conversation (the owner's comments, your replies), and its unified diff (an edit's: what it changed; a proposal's: what acknowledging it now would change).",
@@ -336,10 +342,13 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
         execute: ({ id: name, garden }, { caller }) => commands.as(caller).setGarden(name, garden),
       }),
       list_reviews: tool({
-        description: "Hunch reviews, newest first (each without its hunches), and trust per principle over its last reviews: how often the owner agreed. blueprint: only those judged against that philosophy.",
+        description: `Hunch reviews, newest first (each without its hunches), at most ${MOST.reviews}: more says whether older ones are left out. And trust per principle over its last reviews: how often the owner agreed. blueprint: only those judged against that philosophy.`,
         parameters: { type: "object", properties: { blueprint: { type: "string", description: "A philosophy's id." } } },
         annotations: { readOnlyHint: true },
-        execute: ({ blueprint }) => ({ reviews: file.reviews.list(blueprint), trust: file.reviews.trust(blueprint) }),
+        execute: ({ blueprint }) => {
+          const all = file.reviews.list(blueprint, MOST.reviews + 1);
+          return { reviews: all.slice(0, MOST.reviews), more: all.length > MOST.reviews, trust: file.reviews.trust(blueprint) };
+        },
       }),
       read_review: tool({
         description: "One review: its hunches, the owner's answers (agree or not, per hunch) and misses (hunches it didn't have), and the principles of its philosophy.",
