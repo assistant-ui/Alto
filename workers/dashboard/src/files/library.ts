@@ -90,7 +90,7 @@ const APP = "app:";
 export const NEW_APP = "app:new";
 /** What Browse's New › Location opens, before the address typed there. `newLocation` in alto.files.all() says this shell has it. */
 export const NEW_LOCATION = "location:";
-/** An app on this device, as alto.files.all() lists it. Read by Browse alone, in no SDK type yet. */
+/** An app on this device, as alto.files.all() lists it. Read by Browse, and its name by Files, in no SDK type yet. */
 interface ListedApp {
   /** What alto.files.openInApp() opens it by. */
   key: string;

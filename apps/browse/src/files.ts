@@ -2,7 +2,7 @@
 import { alto, type FileIndex, type IndexedFile, type IndexedFolder, type TrashedFile } from "@alto-os/sdk";
 import { shownEnding } from "alto-ui/file-kinds";
 import { findByName } from "alto-ui/find";
-import { byName, canMove, dropMoves, fileAt, folderAt, folderOf, isDraft, moveTargets as targetsOn, pathTo, sharedHow, sharesAgain, type BackTo } from "alto-ui/files";
+import { byName, canMove, dropMoves, fileAt, folderAt, folderOf, isDraft, moveTargets as targetsOn, pathTo, sharedHow, sharesAgain, silentDids, stateOf, unlisted as unlistedOn, type BackTo } from "alto-ui/files";
 import { answerWith, type From, type ListedApp, type Told } from "alto-ui/app-info/says";
 
 answerWith((key) => alto.files.openInApp(key));
@@ -99,18 +99,12 @@ export const samePlace = (a: Place, b: Place) => a.at === b.at && (a.at !== "fol
 export const folderId = (host: string, id: string) => (id ? `folder:${host}:${id}` : `location:${host}`);
 const locationEntries = (index: FileIndex) => index.hosts.map((h): Entry => ({ id: folderId(h.id, ""), kind: "location", name: h.label, folder: { id: "", host: h.id, name: h.label, parent: "" } }));
 const folderEntry = (folder: IndexedFolder): Entry => ({ id: folderId(folder.host, folder.id), kind: "folder", name: folder.name, folder });
-/**
- * What the shell says of a host whose files aren't all in the index: it is still being asked ("loading"), or it couldn't
- * be. Undefined for one that answered, and from a shell that says nothing of it (it waits for every host).
- */
-export const stateOf = (index: FileIndex, host: string) => (index.hosts.find((h) => h.id === host) as { state?: "loading" | "unreachable" } | undefined)?.state;
 const hostsThat = (index: FileIndex, state: "loading" | "unreachable") => index.hosts.filter((h) => stateOf(index, h.id) === state);
 
 /** Whether who is in the shared files is still being asked (the shell's `peopleComing`, in no SDK type yet): the files are all here. */
 export const peopleComing = (index: FileIndex) => (index as { peopleComing?: true }).peopleComing === true;
 
-/** The same for what a place, or a search, shows: a folder's host alone, else every host. Trash is read apart from them (trashUnread). */
-const missingFrom = (index: FileIndex, place: Place, query: string, state: "loading" | "unreachable") => hostsThat(index, state).filter((h) => shows(place, query, h.id));
+/** Whether a place, or a search, shows a host's files: a folder its own host's, else every host's. Trash is read apart from them (trashUnread). */
 const shows = (place: Place, query: string, host: string) => place.at !== "trash" && (!!query || place.at === "library" || host === place.host);
 
 /** Whether there is a Trash here: a guest has none. */
@@ -120,19 +114,11 @@ export const trashUnread = (trash: TrashedFile[]) => (trash as { sessionsUnread?
 
 /**
  * What of the Alto cloud isn't in the index while the rest is (the shell's, in no SDK type yet): the apps, by DID, whose store
- * is still being asked (`filesComing`), and the ones whose store didn't answer (`silentDids`). `kept`: the hosts still being asked whose files were all here before.
+ * is still being asked (`filesComing`). `kept`: the hosts still being asked whose files were all here before.
  */
-type CloudParts = { filesComing?: string[]; silentDids?: string[]; kept?: string[] };
+type CloudParts = { filesComing?: string[]; kept?: string[] };
 const partsOf = (index: FileIndex) => index as CloudParts;
 export const filesComing = (index: FileIndex) => partsOf(index).filesComing ?? [];
-export const silentDids = (index: FileIndex) => partsOf(index).silentDids ?? [];
-/** The cloud's apps that didn't answer, in words: "Canvas and 1 other app". Undefined when all did. */
-export function silentApps(index: FileIndex): string | undefined {
-  const dids = silentDids(index);
-  const names = (appsOf(index) ?? []).filter((a) => dids.includes(a.did)).map((a) => a.name);
-  const others = dids.length - names.length;
-  return dids.length ? listNames.format([...names, ...(others > 0 ? [`${others} ${names.length ? "other " : ""}${others > 1 ? "apps" : "app"}`] : [])]) : undefined;
-}
 
 /** Whether a host's files were all here when it was last asked, or are now. */
 const isWhole = (index: FileIndex, host: string) => partsOf(index).kept?.includes(host) || (!stateOf(index, host) && !(host === "cloud" && filesComing(index).length));
@@ -147,12 +133,7 @@ export function isCounted(index: FileIndex, host: string): boolean {
 }
 
 /** What to say of the files that couldn't be listed of what a place, or a search, shows. Undefined when none. */
-export function unlisted(index: FileIndex, place: Place, query: string): string | undefined {
-  const hosts = missingFrom(index, place, query, "unreachable").map((h) => h.label);
-  const apps = shows(place, query, "cloud") ? silentApps(index) : undefined;
-  if (!hosts.length) return apps && `Couldn't list the files of ${apps}.`;
-  return `Couldn't list the files on ${listNames.format(hosts)}${apps ? `, nor those of ${apps}` : ""}.`;
-}
+export const unlisted = (index: FileIndex, place: Place, query: string) => unlistedOn(index, (host) => shows(place, query, host));
 
 /** The same two for one app's files, wherever each is: whether some may still come, and what to say of those that couldn't be listed. */
 export const appAwaited = (index: FileIndex, did: string) =>
