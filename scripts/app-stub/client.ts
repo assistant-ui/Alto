@@ -60,7 +60,14 @@ backend.fetch = async (path: string | Request, init: RequestInit = {}) => {
   }
   // As a page goes, as the SDK sends it then (packages/sdk/src/page/leaving.ts).
   const answer = await fetch(`/__alto${path}`, { ...init, headers, ...(leaving.now && { keepalive: true }) });
-  await stub.hold?.(path, init.body);
+  if (stub.hold) {
+    // As a fetch still on its way, it ends as soon as its signal aborts.
+    const { signal } = init;
+    signal?.throwIfAborted();
+    const over = new AbortController();
+    const aborted = new Promise((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason), { signal: over.signal }));
+    await Promise.race([aborted, (async () => stub.hold?.(path, init.body))()]).finally(() => over.abort());
+  }
   // As the SDK hands it on: the stub's server names the role, as the cloud does.
   return appAnswer(answer);
 };
