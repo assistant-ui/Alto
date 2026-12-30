@@ -99,13 +99,13 @@ const caretIn = (was: string, now: string, at: number) => kept(was, now, at, at)
  * the box would end the composition. `box`: what it says. `text`: the document, with their change. `move`: from an
  * offset in the box to `text`, through each change as it came.
  */
-export type Behind = { box: string; text: string; move: (offset: number) => number };
+type Behind = { box: string; text: string; move: (offset: number) => number };
 
 /** Somebody else's change made the document `text`. `b`: what the box waits with already; `move`: where the caller knows better than `kept` where a place went. */
-export const heardBehind = (b: Behind, text: string, move = (i: number) => caretIn(b.text, text, i)): Behind => ({ ...b, text, move: (i) => move(b.move(i)) });
+const heardBehind = (b: Behind, text: string, move = (i: number) => caretIn(b.text, text, i)): Behind => ({ ...b, text, move: (i) => move(b.move(i)) });
 
 /** The box says `box` now. `mine`, from `head` on in it, was changed from `base`, and goes in `theirs`. */
-export function typedBehind(b: Behind, box: string, base: string, mine: string, theirs: string, head = 0): Behind {
+function typedBehind(b: Behind, box: string, base: string, mine: string, theirs: string, head = 0): Behind {
   const { from, to, toB } = stretch(b.box, box);
   const [text, both] = [layDocument(base, mine, theirs), lay(base, mine, theirs)];
   const typedTo = (i: number) => (both.text === text ? both.move(i - head) : caretIn(box, text, i));
