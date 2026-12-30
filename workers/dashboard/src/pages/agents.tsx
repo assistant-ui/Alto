@@ -784,9 +784,9 @@ function StartOnHost({ host, go }: { host: AgentbaseHostView; go: (to: string) =
       }}
     >
       <SetUpBrowser key={anew} host={host} why="Each start from this browser is asked about on that host." />
-      <textarea aria-label="First message" placeholder="What should the agent do?" value={prompt} readOnly={!key} required rows={3} onChange={(e) => setDraft({ ...draft, prompt: e.target.value })} />
+      <textarea aria-label="First message" placeholder="What should the agent do?" value={prompt} readOnly={!key || busy} required rows={3} onChange={(e) => setDraft({ ...draft, prompt: e.target.value })} />
       <div className={agentsNew}>
-        <input aria-label="Folder" placeholder={newFolderIn(host)} value={folder} readOnly={!key} onChange={(e) => setDraft({ ...draft, folder: e.target.value })} />
+        <input aria-label="Folder" placeholder={newFolderIn(host)} value={folder} readOnly={!key || busy} onChange={(e) => setDraft({ ...draft, folder: e.target.value })} />
         {runs.length > 1 && (
           <select aria-label="Agent" className="flex-none w-auto pr-8!" value={provider} onChange={(e) => setPicked(e.target.value)}>
             {runs.map((kind) => (
