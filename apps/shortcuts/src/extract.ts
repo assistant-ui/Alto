@@ -39,38 +39,75 @@ const linkMark = new RegExp(
 );
 const quoteBeforeProse = /’(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])/u;
 
+function readLink(text: string, markdown: boolean) {
+  const open: string[] = [];
+  for (const mark of text.matchAll(linkMark)) {
+    if (markdown && mark.groups!.escaped) continue;
+    const char = mark[0];
+    if (char === "(") open.push(")");
+    else if (char === "[") open.push("]");
+    else if (char === "{") open.push("}");
+    else if (open.pop() !== char) return text.slice(0, mark.index);
+  }
+  return text;
+}
+
+// An escaped ampersand in \&amp; can't start a character reference.
+const decodeLink = (link: string) =>
+  link.replace(/\\(.)|[^\\]+/g, (part, escaped) => escaped ?? named(part));
+const referenceKey = (id: string) => id.trim().replace(/\s+/g, " ").toLowerCase();
+
+/** Backticks stop readLink, but it takes emphasis marks with the URL. Match the closing marks across both parts. */
+function wholeLabel(before: string, link: string, after: string) {
+  if (!/^[*_~]*`*$/.test(before) || after.length > before.length) return;
+  const text = link + after;
+  const close = [...before].reverse().join("");
+  if (text.endsWith(close)) return text.slice(0, text.length - close.length);
+}
+
+function trimLink(link: string, ends: string, target?: string) {
+  let length = link.length;
+  while (length && ends.includes(link[length - 1]!)) length--;
+  if (target === undefined) return link.slice(0, length);
+  // A whole label only loses punctuation absent from its own destination.
+  return target.length >= length && link.startsWith(target) ? target : link;
+}
+
 export function links(text: string): string[] {
   const source = text.trim();
   const found: string[] = [];
   const start = /https?:\/\//gi;
   const labelChar = String.raw`(?:\\.|[^\n\\[\]])`;
-  const definition = new RegExp(String.raw`(?:^|\n) {0,3}\[${labelChar}+\]:[ \t]*(?:\n[ \t]*)?$`);
+  const definition = new RegExp(
+    String.raw`^ {0,3}\[(${labelChar}+)\]:[ \t]*(?:\n[ \t]*)?<?(?=\S)`,
+    "gm",
+  );
+  const addressAt = (index: number) => decodeLink(readLink(source.slice(index), true));
+  const references = new Map<string, string>();
+  const destinations = new Set<number>();
+  // A definition can follow its uses. The first definition of a name wins.
+  for (const match of source.matchAll(definition)) {
+    const key = referenceKey(match[1]!);
+    const index = match.index + match[0].length;
+    destinations.add(index);
+    if (!references.has(key)) references.set(key, addressAt(index));
+  }
   // Pairs of backslashes leave the opening bracket unescaped.
   const textStart = new RegExp(String.raw`(?<!\\)(?:\\\\)*(\[${labelChar}*)$`);
-  const textEnd = new RegExp(String.raw`^${labelChar}*\]\(`);
+  const textEnd = new RegExp(String.raw`^(${labelChar}*)\](?:\(\s*<?|\[(${labelChar}+)\])`);
   for (let at = start.exec(source); at; at = start.exec(source)) {
     const before = source.slice(0, at.index);
     const prefix = before.endsWith("<") ? before.slice(0, -1) : before;
-    const destination = prefix.trimEnd().endsWith("](") || definition.test(prefix);
+    const destination = prefix.trimEnd().endsWith("](") || destinations.has(at.index);
     const label = textStart.exec(before)?.[1];
-    let link = source.slice(at.index);
-    const open: string[] = [];
-    for (const mark of link.matchAll(linkMark)) {
-      // Look past escaped brackets to find the end of a possible Markdown link label.
-      if ((destination || label) && mark.groups!.escaped) continue;
-      const char = mark[0];
-      if (char === "(") open.push(")");
-      else if (char === "[") open.push("]");
-      else if (char === "{") open.push("}");
-      else if (open.pop() !== char) {
-        link = link.slice(0, mark.index);
-        break;
-      }
-    }
+    let link = readLink(source.slice(at.index), destination || !!label);
     // Use the original boundaries before escapes and character references shorten the URL.
-    const after = source.slice(at.index + link.length);
-    const markdown = destination || (label && textEnd.test(after));
-    const wholeLabel = label === "[" && after.startsWith("](");
+    const after = at.index + link.length;
+    const end = label ? textEnd.exec(source.slice(after)) : null;
+    const target = end?.[2]
+      ? references.get(referenceKey(end[2]))
+      : end && addressAt(after + end[0].length);
+    const markdown = destination || target != null;
     if (label && !markdown) link = link.split("\\", 1)[0]!;
     if (before.endsWith("‘")) {
       // A bare host ends at the first ’. A path like O’Reilly can contain one.
@@ -79,19 +116,20 @@ export function links(text: string): string[] {
       if (close >= 0) link = link.slice(0, close);
     }
     start.lastIndex = at.index + link.length;
-    if (markdown) {
-      // An escaped ampersand in \&amp; can't start a character reference.
-      link = link.replace(/\\(.)|[^\\]+/g, (part, escaped) => escaped ?? named(part));
-    }
-    if (!destination && !wholeLabel && link !== source && !before.endsWith("<")) {
-      const ends = before.endsWith("_") || before.endsWith("~") ? ".,;:!?*…_~" : ".,;:!?*…";
-      let length = link.length;
-      while (length && ends.includes(link[length - 1]!)) length--;
-      link = link.slice(0, length);
+    const whole =
+      label && end && target != null ? wholeLabel(label.slice(1), link, end[1]!) : undefined;
+    if (markdown) link = decodeLink(whole ?? link);
+    const emphasis = markdown ? /[_~][*]*$/ : /[_~]$/;
+    const ends = emphasis.test(before) ? ".,;:!?*…_~" : ".,;:!?*…";
+    if (whole && target != null) {
+      link = trimLink(cleanLink(link), ends, cleanLink(target));
+    } else {
+      if (!destination && link !== source && !before.endsWith("<")) link = trimLink(link, ends);
+      link = cleanLink(link);
     }
     if (!URL.canParse(link)) continue;
     const url = new URL(link);
-    if (!url.username && !url.password) found.push(cleanLink(link));
+    if (!url.username && !url.password) found.push(link);
   }
   return found;
 }

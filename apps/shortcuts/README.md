@@ -46,14 +46,19 @@ query parameters and fragments. A link ends at either mark in a non-ASCII bracke
 `（）`, `「」`, `『』`, `【】`, `《》`, `〈〉`, `［］`, `〔〕`, `〖〗`, `｛｝` or `＜＞`.
 Both `https://a.test/［官网］` and `https://a.test/《书》` give `https://a.test/`.
 Balanced `()`, `[]` and `{}` stay in the link, as in `https://[::1]/a(b)`.
-**Clean links** undoes Markdown escapes in both the text and the destination of an inline link
-and in the destination of a reference definition. For example, `[Guide](https://a.test/a\(v2\))`
+**Clean links** undoes Markdown escapes in the text and destination of inline and reference links.
+For example, `[Guide](https://a.test/a\(v2\))`
 gives `https://a.test/a(v2)`, and `[g]: https://a.test/a\_b` gives `https://a.test/a_b`.
 It drops sentence punctuation after a URL in a longer label. For example,
 `[see https://a.test/foo, more](https://b.test/bar.)` gives `https://a.test/foo` and `https://b.test/bar.`.
-When a URL is the whole link text, **Clean links** keeps its final punctuation.
-For example, `[https://a.test/Warner_Bros.](https://a.test/Warner_Bros.)` gives
-`https://a.test/Warner_Bros.` twice. **Save links** keeps one copy.
+When a URL is the whole link text, even in bold, italics or code, **Clean links** compares it
+with its destination after removing trackers.
+For example, `[**https://a.test/Warner_Bros.**](https://a.test/Warner_Bros.)`
+gives `https://a.test/Warner_Bros.` twice. **Save links** keeps one copy.
+If the destination matches only without the final punctuation, **Clean links** drops it.
+If it points elsewhere, the whole URL keeps its punctuation.
+For `[https://a.test/go!][1]`, the definition `[1]: https://a.test/go` gives `https://a.test/go`
+twice. Without a definition, **Clean links** reads the URL as plain text.
 In `[https://a.test/a\_b](https://a.test/a_b)`, both links give the same address.
 **Clean links** reads character references once in Markdown link text and destinations before removing
 tracking keys. For example, `[https://a.test/?utm_source=m&amp;b=2](https://a.test/?utm_source=m&amp;b=2)`
