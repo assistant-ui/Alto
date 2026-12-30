@@ -238,6 +238,9 @@ export function isPlatformHost(host: string): boolean {
 
 // --- DID documents
 
+/** A did:plc's signing key's id fragments: "alto", and "appos" from before the Alto rename (a publisher's PLC log may still set only that). */
+const PLC_KEY_FRAGMENTS = ["alto", "appos"];
+
 /**
  * The keys a DID document lets sign bundles. A did:web's: P-384 or Ed25519 keys in
  * assertionMethod, each embedded or a "<did>#fragment" reference into this
@@ -248,9 +251,6 @@ export function isPlatformHost(host: string): boolean {
  * the Alto rename), each when it is the only one with its id and its controller
  * is the DID; every other key, the secp256k1 atproto key among them, is skipped.
  */
-/** A did:plc's signing key's id fragments: "alto", and "appos" from before the Alto rename (a publisher's PLC log may still set only that). */
-const PLC_KEY_FRAGMENTS = ["alto", "appos"];
-
 export function keysFromDidDocument(doc: unknown, did: string): string[] {
   type Method = { id?: unknown; controller?: unknown; publicKeyMultibase?: unknown; publicKeyJwk?: unknown };
   const d = doc as { id?: unknown; verificationMethod?: unknown; assertionMethod?: unknown } | null;

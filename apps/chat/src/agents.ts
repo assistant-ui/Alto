@@ -208,16 +208,16 @@ export function useEnded(host: string, id: string | undefined): string | undefin
   const head = now.data?.threads.find((t) => t.id === id);
   return head?.status === "ended" ? head.at : undefined;
 }
-/**
- * The computers that refused to be asked what they can start (their program is too old, reading isn't allowed there),
- * each with Alto's words for why: kept in this browser, so one known to refuse is grey in the menu before it is picked
- * again. One that answers since is taken off.
- */
 /** Why one refused: Alto's code for it, which says what kind it is, and its sentence for people. */
 export interface Refusal {
   code: string;
   message: string;
 }
+/**
+ * The computers that refused to be asked what they can start (their program is too old, reading isn't allowed there),
+ * each with Alto's words for why: kept in this browser, so one known to refuse is grey in the menu before it is picked
+ * again. One that answers since is taken off.
+ */
 let refusals: Record<string, Refusal> = kept<Record<string, Refusal>>("refusals") ?? {};
 const refusedHeard = new Set<() => void>();
 function refuse(host: string, why?: Refusal) {

@@ -81,7 +81,6 @@ const emptyButton = "min-h-9 text-inherit!";
 
 const homeSwap = "home-swap [animation:home-swap_250ms_cubic-bezier(0.4,0,0.2,1)] motion-reduce:[animation:none]!";
 
-/** A menu at a point: Add's, from the ground; an app's, from its icon. */
 /** The menu a right-click or a long press opens: Add's on the ground, or an icon's, by its key. */
 type HomeMenu = { kind: "add"; x: number; y: number } | { kind: "icon"; key: string; x: number; y: number };
 

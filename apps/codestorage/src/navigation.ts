@@ -33,11 +33,11 @@ export function openPath(p: string, file: boolean) {
   });
 }
 
-/** A path from a link: a folder or a file, whichever the repository has there. */
 /** The section a followed link named, for the Markdown at its path (or its folder's README) to scroll to once shown. */
 export let linkedSection: { path: string; section: string } | undefined;
 export const setLinkedSection = (next: typeof linkedSection) => void (linkedSection = next);
 
+/** A path from a link: a folder or a file, whichever the repository has there. */
 export async function openLinked(p: string, section?: string) {
   linkedSection = section === undefined ? undefined : { path: p, section };
   if (!p) return openPath("", false);

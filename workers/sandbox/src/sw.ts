@@ -489,13 +489,6 @@ async function saveFile(event: ExtendableMessageEvent, clientId: string, href: s
 }
 
 /**
- * A parent's quick open (workers/dashboard/src/runtime/sandbox/sandbox.ts), with no boot page: OPEN_PATH?bundle=<the build the
- * boot page last told it this origin serves>&path=<a page>. The page opens only if this origin serves that build, as
- * its signed head says (or an unsigned bundle's bytes, or an app from a URL's address), never as a stored record says:
- * the app writes those, and could keep the build it is running when the parent has moved on, or another app's. Else
- * answer alto:empty here, even offline, so the parent boots the app with its own records (boot.ts).
- */
-/**
  * The META snapshots quick opens checked, by navigation (resultingClientId, which a same-origin redirect keeps), for the
  * page each redirect opens (takeQuickOpen): that page is served from what was checked, so the app's code can't rewrite
  * META between the check and the serve, nor have another frame's navigation to the same path take the snapshot first.
@@ -510,6 +503,13 @@ function takeQuickOpen(event: Asker, url: URL): OriginMeta | undefined {
   return handed && handed.targetPath === url.pathname && Date.now() - handed.at < QUICK_OPEN_MS ? handed.meta : undefined;
 }
 
+/**
+ * A parent's quick open (workers/dashboard/src/runtime/sandbox/sandbox.ts), with no boot page: OPEN_PATH?bundle=<the build the
+ * boot page last told it this origin serves>&path=<a page>. The page opens only if this origin serves that build, as
+ * its signed head says (or an unsigned bundle's bytes, or an app from a URL's address), never as a stored record says:
+ * the app writes those, and could keep the build it is running when the parent has moved on, or another app's. Else
+ * answer alto:empty here, even offline, so the parent boots the app with its own records (boot.ts).
+ */
 async function quickOpen(event: FetchEvent, url: URL): Promise<Response> {
   let reason: EmptyReason;
   const path = appPath(url.searchParams.get("path"));

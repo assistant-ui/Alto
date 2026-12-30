@@ -224,11 +224,6 @@ export async function directSocket(b: DirectBackend, path: string, protocols: re
   return ws;
 }
 
-/**
- * One call to the app's backend, straight from this origin with the app's token: the shell never sees it. Once more with a
- * new token when the host refused the token, and once more after the shell put the build in the cloud again when the
- * host said it lost it. `body` is bytes, so it can go twice.
- */
 /** `own` with what the host reads of who calls: the app's token, and the build it runs. */
 export function directHeaders(b: Pick<DirectBackend, "version" | "buildNumber" | "cap">, own: Headers, token: string, hash: string | undefined): Headers {
   const h = new Headers(own);
@@ -240,6 +235,11 @@ export function directHeaders(b: Pick<DirectBackend, "version" | "buildNumber" |
   return h;
 }
 
+/**
+ * One call to the app's backend, straight from this origin with the app's token: the shell never sees it. Once more with a
+ * new token when the host refused the token, and once more after the shell put the build in the cloud again when the
+ * host said it lost it. `body` is bytes, so it can go twice.
+ */
 export async function directFetch(b: DirectBackend, path: string, init: { method: string; headers: Headers; body?: ArrayBuffer; signal?: AbortSignal | null }): Promise<Response> {
   const url = backendUrlAt(b.host, path);
   if (!url) throw new TypeError(`backend.fetch takes a path like "/actor/<id>/x", not ${JSON.stringify(path)}.`);

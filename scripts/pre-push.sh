@@ -74,6 +74,8 @@ while read -r _ local_sha remote_ref remote_sha; do
   node scripts/checks/file-names.mjs "$local_sha" & track_check
   # No comment or doc still names a file this push renames or deletes.
   node scripts/checks/old-names.mjs "$remote_sha" "$local_sha" & track_check
+  # No file this push changes has two doc comments in a row: the first has lost what it describes.
+  node scripts/checks/doc-comments.mjs "$remote_sha" "$local_sha" & track_check
   # The App Store's catalog agrees with the apps and with the entries copied from it, where this push changes any of them.
   node scripts/checks/catalog.mjs "$remote_sha" "$local_sha" & track_check
   node packages/cli/scripts/sync-board.mjs --verify "$local_sha" & track_check

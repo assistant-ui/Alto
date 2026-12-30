@@ -73,6 +73,15 @@ export { type AgentSession } from "./page/agents.ts";
 export { explain } from "./page/sheets.ts";
 export { type LiveWorkerRole, type LiveWorkerEntry, type LiveWorkerInfo, type LiveWorkerProfile, LiveWorker, type AccessChange } from "./page/live-workers.ts";
 
+/**
+ * The app's backend. It has no URL: `fetch()` can't reach it, so a URL that
+ * came from anywhere (a link, a message, another site) never becomes a call
+ * to it. Paths name a LiveWorker and what to send it:
+ *
+ *   /whoami
+ *   /actors                    GET: the user's LiveWorkers; POST /actors/<Class>: a new one
+ *   /actor/<id>/<path>         one LiveWorker
+ */
 export const backend = {
   /**
    * Sends a request to the backend; resolves to its streamed response, whatever its status. The app's data (a file's

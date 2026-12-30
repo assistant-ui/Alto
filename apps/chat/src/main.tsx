@@ -123,7 +123,6 @@ interface Held {
   rev: number;
   failed?: string;
 }
-/** What is written and not sent, and what it links to: the person's own, as others may use this browser too (start). */
 /** How the page on screen follows it. */
 const following: Follow = { left: () => {}, known: () => {} };
 /** A message the account hasn't said it has: the box it was sent from, where it goes, and its words, with what they link to, while they aren't back in that box. */

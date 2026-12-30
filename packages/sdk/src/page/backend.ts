@@ -131,16 +131,6 @@ export async function bodyBytes(
 }
 
 /**
- * The app's backend. It has no URL: `fetch()` can't reach it, so a URL that
- * came from anywhere (a link, a message, another site) never becomes a call
- * to it. Paths name a LiveWorker and what to send it:
- *
- *   /whoami
- *   /actors                    GET: the user's LiveWorkers; POST /actors/<Class>: a new one
- *   /actor/<id>/<path>         one LiveWorker
- */
-
-/**
  * One of the app's own calls (backend.fetch's data): straight to the host it reaches (callTarget) with the app's token from it.
  * The shell hears only what it shows the person (the access the answer says, an AI call it refused), and the same
  * sheets show for what the person can act on. Rejects with a CloudError when there is no host to ask ("no-broker"),

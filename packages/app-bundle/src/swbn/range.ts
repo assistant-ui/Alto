@@ -45,8 +45,10 @@ const PREFETCH_BYTES = 4 * 1024 * 1024;
 /** How many big files (over PREFETCH_BYTES) a RangeBundle keeps checked in memory. */
 const BIG_KEPT = 2;
 
-/** Input to stream a bundle's files to EOF into Cache Storage while answering requests as bytes arrive. */
-/** The bundle's URL, which the service worker GETs whole itself (the files it holds already it skips past). */
+/**
+ * What streaming a bundle's files into Cache Storage takes, while requests are answered as bytes arrive: its URL, which
+ * the service worker GETs whole itself (the files it holds already it skips past).
+ */
 export type BackgroundStream = { url: string };
 
 interface StreamWaiter {

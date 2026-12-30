@@ -168,10 +168,10 @@ export interface InstalledApp {
   formerOrigins?: { bundleId?: unknown }[];
 }
 
-/** Every DID `app` ran as before its own, oldest first: movedFrom, as the record has it in any of its shapes. */
 /** Whether a page of `app` said that it keeps unsent commands here for `user`. */
 export const keepsUnsentFor = (app: Pick<InstalledApp, "keepsUnsent">, user: string): boolean => !!app.keepsUnsent?.some((note) => (typeof note === "string" ? note : note.user) === user);
 
+/** Every DID `app` ran as before its own, oldest first: movedFrom, as the record has it in any of its shapes. */
 export function movedFromOf(app: Pick<InstalledApp, "bundleId" | "movedFrom" | "formerOrigins">): string[] {
   const moved = typeof app.movedFrom === "string" ? [app.movedFrom] : Array.isArray(app.movedFrom) ? app.movedFrom : [];
   const kept = (app.formerOrigins ?? []).flatMap((o) => (typeof o?.bundleId === "string" ? [o.bundleId] : []));
