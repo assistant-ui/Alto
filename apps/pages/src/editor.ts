@@ -111,7 +111,7 @@ type Drawn = (typeof DRAWN)[number];
 const isDrawn = (kind: unknown): kind is Drawn => DRAWN.some((k) => k === kind);
 
 /** The clipboard's elements aren't drawn, so innerText would lose the breaks. */
-function cellText(cell: HTMLTableCellElement) {
+function cellText(cell: HTMLElement) {
   let text = "";
   const line = () => {
     if (text && !/\n *$/.test(text)) text += "\n";
@@ -148,7 +148,10 @@ function readTable(table: HTMLTableElement) {
       for (const under of rows.slice(i, cell.rowSpan ? i + cell.rowSpan : undefined)) for (let c = col; c < Math.min(col + cell.colSpan, TABLE.columns); c++) under[c] ??= "";
       row[col] = cellText(cell);
     }
-  return wide > 1 ? { node: new TableNode("table", tableText(rows.map((row) => Array.from({ length: wide }, (_, c) => row[c] ?? "")))) } : null;
+  if (wide < 2) return null;
+  const node = new TableNode("table", tableText(rows.map((row) => Array.from({ length: wide }, (_, c) => row[c] ?? ""))));
+  const caption = table.caption && cellText(table.caption);
+  return { node: caption ? [$createParagraphNode().append($createTextNode(caption)), node] : node };
 }
 
 /** Whether a copy, a cut or a drag is being written to the clipboard. */
