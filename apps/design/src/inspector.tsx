@@ -2,6 +2,7 @@ import { cut } from "../../../packages/protocol/src/cut";
 import { composing, commitFirst } from "alto-ui/keys";
 import { ArrowDown01Icon, ArrowDown02Icon, ArrowUp02Icon, Copy01Icon, Delete02Icon, TextBoldIcon, TextItalicIcon, TextUnderlineIcon } from "@hugeicons/core-free-icons";
 import { ChoiceField, ColorPicker, Field, Fold, IconButton, Item, Menu, useNarrow, NumberField, Panel, Segments, SettingsRow, SettingsSection, Switch, TextField, useDraft } from "alto-ui/kit";
+import { lay } from "alto-ui/lay";
 import { useSharedDraft } from "alto-ui/shared-draft";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { resolve } from "../shared/output";
@@ -125,7 +126,11 @@ function Fields({ panel, doc, node, selected, canEdit, lock, edit, editTo, libra
   const set = (fields: Extract<Op, { type: "set" }>["fields"]) => edit([{ type: "set", id, fields }]);
   const patch = (style: Record<string, string | number | null>) => edit(selected.map((n) => ({ type: "style", id: n.id, style })));
   const paint = (key: string, value: string | number | null) => patch({ [key]: value });
-  const text = useSharedDraft(node.text, (text) => set({ text }), { code: true });
+  // While a syllable is composed the field hasn't heard what somebody else wrote since.
+  const text = useSharedDraft(node.text, async (text, from) => {
+    const both = lay(from, text, node.text);
+    return await set({ text: both.text }) && (both.below ? "below" : true);
+  }, { code: true });
   const [range, mark] = useState<{ start: number; end: number; value: string }>();
   async function splitText() {
     if (!range || !parent || node.text !== range.value || text.value !== node.text) return;
