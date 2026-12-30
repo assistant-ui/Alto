@@ -198,9 +198,9 @@ function SessionView({ recording, writer }: { recording: Recording; writer: bool
             disabled={readOnly || subjects.length === 0}
             onUndo={undoable ? () => session.undoReorganize() : undefined}
             onCommand={(instruction) => {
-              if (!session.reorganize("a command from the person running the session.", instruction)) {
-                throw new Error("The agent is already reworking the map; try again when it finishes.");
-              }
+              const run = session.reorganize("a command from the person running the session.", instruction);
+              if (!run) throw new Error("The agent is already reworking the map; try again when it finishes.");
+              return run;
             }}
           />
         }
