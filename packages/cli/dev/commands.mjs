@@ -610,7 +610,7 @@ async function publish(target, opts) {
   const listFile = opts.feed
     ? resolve(outDir, opts.feed)
     : join(outDir, typeof feedUrl === "string" && /\.json$/.test(new URL(feedUrl).pathname)
-        ? basename(new URL(feedUrl).pathname)
+        ? feedName(outDir, feedUrl)
         : channel === "stable" ? "updates.json" : `updates-${channel}.json`);
   const list = existsSync(listFile) ? readFeed(listFile) : { versions: [] };
   if (build === undefined) {
@@ -648,6 +648,22 @@ async function publish(target, opts) {
   if (keep !== undefined) pruneFeeds([listFile], keep);
   if (typeof feedUrl === "string") {
     console.log(`Upload ${relative(typedIn, outDir) || outDir}/ so that ${feedUrl} is its ${basename(listFile)}.`);
+  }
+}
+
+/**
+ * The file in `dir` that `url` names once the folder is uploaded: a server decodes the URL's % escapes to find it. A name
+ * stays as the URL has it when it can't be decoded, when that gives a character some system has in no file name, or when
+ * `dir` has only a feed under it.
+ */
+function feedName(dir, url) {
+  const name = basename(new URL(url).pathname);
+  try {
+    const plain = decodeURIComponent(name);
+    if (/[/\\:*?"<>|\0-\x1f]/.test(plain)) return name;
+    return existsSync(join(dir, name)) && !existsSync(join(dir, plain)) ? name : plain;
+  } catch {
+    return name;
   }
 }
 
