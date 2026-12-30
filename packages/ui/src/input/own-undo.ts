@@ -162,9 +162,11 @@ class Field<El extends HTMLElement = any> {
 function press(back: boolean) {
   const [from, to] = back ? [undos, redos] : [redos, undos];
   while (from.length && !from.at(-1)!.field.el.isConnected) from.pop();
-  const step = from.at(-1);
+  // Not in a field out of sight, such as another tab's: its steps wait there.
+  const at = from.findLastIndex(({ field: { el } }) => el.isConnected && el.getClientRects().length);
+  const step = from[at];
   if (!step || !step.field.words.editable(step.field.el)) return;
-  from.pop();
+  from.splice(at, 1);
   run = undefined;
   const { field } = step;
   if (document.activeElement !== field.el) field.el.focus({ preventScroll: true });

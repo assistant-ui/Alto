@@ -13,8 +13,8 @@ export function Editor({ path, text: file, readOnly, hidden, onType }: { path: s
   const own = useRef(file);
   const { area, text, type, ...composition } = useCodeText(file, readOnly, (typed) => onType((own.current = typed)));
 
-  // After text that wasn't typed here the field's Undo would put old text over it: a new field, once the person isn't in this one
-  // (another tab, or the answer to a clash). One they are in stays, with its Undo.
+  // After text that wasn't typed here there is a new field, with nothing to undo, once the person isn't in this one (another
+  // tab, or the answer to a clash, where a side was picked). One they are in stays, and its Undo is for what they typed (alto-ui/own-undo).
   const stale = useRef(false);
   const [field, renew] = useState(0);
   useEffect(() => {
