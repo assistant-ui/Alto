@@ -35,7 +35,9 @@ import {
   $getRoot,
   $getSelection,
   $hasUpdateTag,
+  $isDecoratorNode,
   $isElementNode,
+  $isParagraphNode,
   $isLineBreakNode,
   $isRangeSelection,
   $isTextNode,
@@ -379,17 +381,89 @@ function $nodes<B extends Loose>(blocks: B[], made: (node: LexicalNode, block: B
   return out;
 }
 
-/** What is a row only at the page's own level: $rows reads none of these inside a list. */
-const $onlyAtRoot = (node: LexicalNode) => $isHorizontalRuleNode(node) || $isTableNode(node) || $isCodeNode(node) || $isHeadingNode(node) || $isQuoteNode(node) || $isCalloutNode(node);
 /** The list row a node is in. */
 function $itemOf(node: LexicalNode): ListItemNode | undefined {
   for (let n: LexicalNode | null = node; n; n = n.getParent()) if ($isListItemNode(n)) return n;
   return undefined;
 }
-/** Whether something drawn inside a list is no row of it: the file would never be given it. */
-function $unread(): boolean {
-  const inside = (el: ElementNode): boolean => el.getChildren().some((child) => $onlyAtRoot(child) || ($isElementNode(child) && inside(child)));
-  return $getRoot().getChildren().some((node) => $isListNode(node) && inside(node));
+/** Whether a node stands as a block of its own: not words, a link or a break in a row. */
+const $stands = (node: LexicalNode) => ($isElementNode(node) || $isDecoratorNode(node)) && !node.isInline();
+/**
+ * The rows as they are drawn, in the order they are drawn, whatever they are: a block at the page's own level, a list
+ * row that has words of its own, and anything that stands as a block inside a list. A row whose words go on after a
+ * list or a block inside it is there twice. $rows reads the same keys in the same order, or the file would be given
+ * something else than the page shows (#check).
+ */
+function $drawn(): NodeKey[] {
+  const keys: NodeKey[] = [];
+  const list = (node: ListNode) => {
+    for (const item of node.getChildren()) {
+      if (!$isListItemNode(item)) {
+        keys.push(item.getKey());
+        continue;
+      }
+      let own = false;
+      for (const child of item.getChildren()) {
+        if ($isListNode(child)) list(child), (own = false);
+        else if ($stands(child)) keys.push(child.getKey()), (own = false);
+        else if (!own) keys.push(item.getKey()), (own = true);
+      }
+      // A row with nothing in it is a row.
+      if (item.isEmpty()) keys.push(item.getKey());
+    }
+  };
+  for (const node of $getRoot().getChildren()) $isListNode(node) ? list(node) : keys.push(node.getKey());
+  return keys;
+}
+
+/** A row and the lists it is in, taken away from the innermost out while they hold nothing. */
+function $prune(node: LexicalNode | null) {
+  while (node && ($isListItemNode(node) || $isListNode(node)) && node.isEmpty()) {
+    const parent: LexicalNode | null = node.getParent();
+    node.remove(true);
+    node = parent;
+  }
+}
+
+/**
+ * Puts what stands as a block inside a list beside it, where it is a row of the page: a rule or a heading inside a
+ * list row, as rich text from elsewhere can hold it (a line of words there is the row's own). The lists are cut there ($cutLists), what the row held after the
+ * block is a row of its own, and the rows after it follow.
+ */
+function $hoist() {
+  // As many times as a page has rows at most; each turn takes one block out.
+  for (let turns = 0; turns < 5_000; turns++) {
+    const find = (node: ListNode): LexicalNode | undefined => {
+      for (const item of node.getChildren()) {
+        if (!$isListItemNode(item)) return item;
+        for (const child of item.getChildren()) {
+          const found = $isListNode(child) ? find(child) : $stands(child) ? child : undefined;
+          if (found) return found;
+        }
+      }
+      return undefined;
+    };
+    let block: LexicalNode | undefined;
+    for (const node of $getRoot().getChildren()) if ($isListNode(node) && (block = find(node))) break;
+    if (!block) return;
+    const holder = block.getParentOrThrow();
+    const item = $isListItemNode(holder) ? holder : undefined;
+    if (item && $isParagraphNode(block)) {
+      // A line of words inside a row is the row's words, on a line of their own after what it has.
+      if (block.getPreviousSibling() && !block.isEmpty()) block.insertBefore($createLineBreakNode());
+      for (const child of block.getChildren()) block.insertBefore(child);
+      block.remove(true);
+      continue;
+    }
+    const after = block.getNextSiblings();
+    // What the row held after it, words or lists, is the row after it.
+    if (item && after.length) item.insertAfter($createListItemNode(item.getChecked()).append(...after));
+    const from = item ?? block;
+    const before = $cutLists((item ? item.getParentOrThrow() : holder) as ListNode, from.getNextSiblings());
+    before.insertAfter(block);
+    $prune(item ?? holder);
+    if (before.isAttached() && before.isEmpty()) before.remove();
+  }
 }
 
 /**
@@ -729,13 +803,17 @@ export class Editor {
   /**
    * Every change this person makes, whichever way it came in (typed, pasted plain or rich, dropped, from a menu), before
    * it is drawn: one the file wouldn't keep is undone here, and leaves nothing to draw, to send or for Undo. So is one
-   * that draws something the rows don't read ($unread): what is on the page is what the file is given.
+   * that draws something the rows don't read, or in another order ($drawn): what is on the page is what the file is
+   * given. What only stands in the wrong place inside a list is put beside it first ($hoist).
    */
   #check() {
     this.#ready = undefined;
     if ($hasUpdateTag(REMOTE) || $hasUpdateTag(UNDOING)) return;
+    $hoist();
     const ready = this.#read();
-    if ($unread()) this.#opts.onProblem(new Error("That can't go inside a list row, so the page is as it was. Put it on a line of its own."));
+    const drawn = $drawn();
+    const read = $rows();
+    if (drawn.length !== read.length || drawn.some((key, i) => key !== read[i]!.key)) this.#opts.onProblem(new Error("That can't be put there, so the page is as it was. Put it on a line of its own."));
     else if (this.#keeps(ready.blocks)) return void (this.#ready = ready);
     $addUpdateTag(REMOTE);
     this.#build(this.blocks);
@@ -1498,12 +1576,14 @@ export class Editor {
    * Pasted blocks, at the caret. With the caret in a list row that is set in, Lexical would put a block that is no list
    * row inside the item that holds the inner list, where it is no row of the page. There the lists are cut at the caret
    * up to the page's own level ($cutLists), the blocks go in between, and the rows after the caret follow them. A row
-   * the caret is in the middle of is two rows after it, one on each side. Words and list rows alone are Lexical's to place.
+   * the caret is in the middle of is two rows after it, one on each side. Lines of words and list rows alone become
+   * rows of that list there, in their order; one line of words alone goes into the row's words.
    */
   #insertBlocks(s: RangeSelection, nodes: LexicalNode[]) {
     if (!s.isCollapsed()) s.removeText();
     const item = $itemOf(s.anchor.getNode());
-    if (!item || !$isListItemNode(item.getParent()?.getParent()) || !nodes.some($onlyAtRoot)) return s.insertNodes(nodes);
+    // Words alone go into the row's words, and rows into a row at the page's edge, as Lexical places them.
+    if (!item || !$isListItemNode(item.getParent()?.getParent()) || (nodes.length === 1 && $isParagraphNode(nodes[0]))) return s.insertNodes(nodes);
     const length = $leaves(item).reduce((all, leaf) => all + size(leaf), 0);
     const at = this.#pos(s.anchor)?.at ?? length;
     if (at > 0 && at < length) {
@@ -1512,18 +1592,32 @@ export class Editor {
       const second = $itemOf(s.anchor.getNode());
       if (second && item.getChecked() !== undefined) second.setChecked(item.getChecked());
     }
-    // At a row's start the row itself comes after the blocks; an empty row is where they go.
+    // At a row's start the row itself comes after what is pasted; an empty row is where it goes.
     const first = !at || !length;
-    const moved = first && length ? [item, ...item.getNextSiblings()] : item.getNextSiblings();
     const list = item.getParentOrThrow() as ListNode;
-    if (!length) item.remove(true);
-    const before = $cutLists(list, moved);
-    let last: LexicalNode = before;
-    for (const node of nodes) {
-      last.insertAfter(node);
-      last = node;
+    let last: LexicalNode;
+    if (nodes.every((node) => $isParagraphNode(node) || $isListNode(node))) {
+      // Lines of words and list rows are rows of this list, at this level, in their order.
+      const ticked = list.getListType() === "check" ? false : undefined;
+      const rows = nodes.flatMap((node) => ($isListNode(node) ? node.getChildren() : [$createListItemNode(ticked).append(...(node as ElementNode).getChildren())]));
+      last = item;
+      for (const row of rows) {
+        if (first) item.insertBefore(row);
+        else last.insertAfter(row);
+        last = row;
+      }
+      if (!length) item.remove(true);
+    } else {
+      const moved = first && length ? [item, ...item.getNextSiblings()] : item.getNextSiblings();
+      if (!length) item.remove(true);
+      const before = $cutLists(list, moved);
+      last = before;
+      for (const node of nodes) {
+        last.insertAfter(node);
+        last = node;
+      }
+      if (before.isEmpty()) before.remove();
     }
-    if (before.isEmpty()) before.remove();
     if ($isElementNode(last)) last.selectEnd();
     else last.selectNext(0, 0);
   }
