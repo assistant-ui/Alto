@@ -358,7 +358,7 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
           // Nor has a sealed one: a token is for a server of the app's.
           const broker = nested || sealed ? undefined : live.unstable_dbat;
           if (!broker) post(reply);
-          else void brokerHello(broker).then((dbat) => !destroyed && post({ ...reply, ...(dbat && { dbat }) }));
+          else void brokerHello(broker, event.source ? { frame: event.source as Window, origin: event.origin } : undefined).then((dbat) => !destroyed && post({ ...reply, ...(dbat && { dbat }) }));
           return;
         }
         case "alto:error-report": {

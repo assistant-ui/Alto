@@ -7,6 +7,10 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 
 ## Unreleased
 
+- `unstable_dbatBroker` takes `shows(frame)`: say `"viewer"` for a frame of your page that only shows a file, `null` for an
+  app's own frame. The token of a frame that only shows then says so, and the host runs its calls as a viewer's at most.
+  With `shows`, the host gives a frame a token only while that frame is on your page. A host from before this never
+  asks.
 - When the app's page goes away by itself (a link to the app's next page, `location.href`, `location.reload()`), its AI
   calls end: the `signal` your `services.ai` gets aborts, as when the app restarts or you destroy the embed. Such a call
   ran to its end, at your site's cost, with nobody left to read the answer.

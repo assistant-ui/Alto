@@ -38,6 +38,7 @@ import type { ShellRequestReply as Reply } from "../../../../../../packages/sdk/
 import type { EmbedOf } from "../embeds";
 import { brokerHello } from "../../dbat/shell";
 import { brokerHelloFor } from "../../dbat/remote";
+import type { FrameOf } from "../../../../../../packages/shell/src/dbat";
 import { connectHost, hostOffline } from "../../dbat/connect";
 import { loadHosts } from "../../live-workers/saved-hosts";
 import { wholeCharacters } from "../../../../../../packages/protocol/src/file-names";
@@ -92,6 +93,8 @@ export async function cloudRequest(
   press?: Press,
   /** The frame only draws (picture.ts). */
   picture = false,
+  /** The frame that asks, and its page's origin: its secret at another host's broker is made for it (alto:dbat-broker). */
+  asks?: FrameOf,
 ): Promise<Record<string, unknown>> {
   // A file another app shows (alto.embedFile) is read-only: its frame starts and reads, and changes nothing through
   // the shell either (no rename, no share, no new file). What an app does by itself as it opens is let go quietly (picture.ts).
@@ -470,7 +473,7 @@ export async function cloudRequest(
     }
     case "alto:dbat-broker":
       // An app's own call to a file on another host, or to its server: that host's broker, framed here the first time.
-      return brokerHelloFor(await callActor(msg.to, liveFile?.actor), picture) satisfies Promise<Reply<"alto:dbat-broker">>;
+      return brokerHelloFor(await callActor(msg.to, liveFile?.actor), picture, asks) satisfies Promise<Reply<"alto:dbat-broker">>;
     case "alto:dbat-connect":
       // An app whose target's host refused its token (login_required, consent_required): "Connect <host>", then its
       // broker again. Only the shell's question and the host's own page: the app learns only whether to ask again.

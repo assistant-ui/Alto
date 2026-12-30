@@ -177,6 +177,12 @@ export function startHosts(): Promise<void> {
 }
 let started: Promise<void> | undefined;
 
+/** Whether the person added `id` as a host here themselves (Manage accounts), once the saved hosts are read. */
+export async function hostSaved(id: string | undefined): Promise<boolean> {
+  await started?.catch(() => {});
+  return id !== undefined && clients.has(id);
+}
+
 /** Until the saved hosts are registered and their sign-in metadata read (5 s at most each). */
 async function hostsRead(): Promise<void> {
   await started?.catch(() => {});

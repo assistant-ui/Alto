@@ -20,7 +20,7 @@ export function frameShows(iframe: HTMLIFrameElement, shows: boolean): () => voi
  * The cap of a token for the window `asks`: null for an app's own frame; "viewer" for one that only shows a file, and
  * for any other window, which launch() doesn't run (a frame inside one of them, say).
  */
-function capOfWindow(asks: unknown): "viewer" | null {
+export function capOfWindow(asks: unknown): "viewer" | null {
   for (const [iframe, shows] of running) if (iframe.contentWindow === asks) return shows ? "viewer" : null;
   return "viewer";
 }
