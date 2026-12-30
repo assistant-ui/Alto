@@ -1067,8 +1067,8 @@ function devServer(port, key, origins) {
     }
     if (path === "/events") {
       res.writeHead(200, { ...cors, "content-type": "text/event-stream" });
-      if (current) send(res, { hash: current.hash });
-      if (failure) send(res, { error: failure });
+      // In one message: a hash without an error says no failure is left.
+      if (current || failure) send(res, { hash: current?.hash, error: failure });
       clients.add(res);
       const ping = setInterval(() => res.write(": ping\n\n"), 15_000);
       req.on("close", () => {
@@ -1094,6 +1094,13 @@ function devServer(port, key, origins) {
     fail(message) {
       failure = message;
       for (const c of clients) send(c, { error: message });
+    },
+    /** The current build is the newest again, after a failed one: its hash, or undefined where none failed. */
+    recover() {
+      if (!failure) return undefined;
+      failure = undefined;
+      for (const c of clients) send(c, { hash: current.hash });
+      return current.hash;
     },
     close() {
       for (const c of clients) c.end();
@@ -1140,6 +1147,8 @@ async function dev(target, opts) {
       const hash = crypto.createHash("sha256").update(wbn).digest("hex");
       if (hash === lastHash) {
         console.error("No change in the built app.");
+        const build = server.recover();
+        if (build && json) tell({ build, ms: Date.now() - started });
         return;
       }
       // A dev build follows no feed, whatever its manifest names: the published app's lists builds the dev key didn't
@@ -1170,8 +1179,6 @@ async function dev(target, opts) {
     } catch (error) {
       const why = error instanceof Error ? error.message.split("\n")[0] : String(error);
       server.fail(why);
-      // The same app as before the failure is sent again: only a build clears the error on open dev pages.
-      lastHash = undefined;
       if (json) tell({ error: why });
       console.error(printable(`\nNot built: ${why}`));
       console.error("Open dev pages keep the last good build. Watching for changes…");

@@ -17,6 +17,8 @@ export type DevEvent =
   | { type: "build"; bytes: ArrayBuffer }
   /** alto dev couldn't build the app: the last good build runs on. */
   | { type: "failed"; message: string }
+  /** The build the page has is the newest one again: a failure said before is over. */
+  | { type: "recovered" }
   /** alto dev stopped answering. `message` says what the page should say instead of the default, and `again`: the
    * connection doesn't pick up again by itself. */
   | { type: "stopped"; message?: string; again?: true }
@@ -62,11 +64,13 @@ export function connectDevServer(link: DevLink, emit: (e: DevEvent) => void): De
         try {
           for await (const said of events(res.body)) {
             if (said.error) emit({ type: "failed", message: said.error });
+            else if (said.hash === last) emit({ type: "recovered" });
             if (!said.hash || said.hash === last) continue;
             const got = await fetch(`${origin}/bundle.wbn`, { headers, cache: "no-store", signal: abort.signal });
             if (!got.ok) continue;
+            const bytes = await got.arrayBuffer();
             last = said.hash;
-            emit({ type: "build", bytes: await got.arrayBuffer() });
+            emit({ type: "build", bytes });
           }
         } catch {
           // The stream broke: alto dev stopped.

@@ -63,6 +63,7 @@ async function run() {
             if (!data) continue;
             const said = JSON.parse(data.slice(6));
             if (said.error) post({ type: "alto-dev:error", message: said.error });
+            else if (said.hash === last) post({ type: "alto-dev:recovered" });
             if (!said.hash) continue;
             post({ type: "alto-dev:running" });
             if (said.hash === last) continue;

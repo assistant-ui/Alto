@@ -38,6 +38,8 @@ export interface DevRunState {
   app?: InstalledApp;
   /** Why the newest build doesn't run: alto dev's failed build, or one the shell refused. The last good one runs on. */
   problem?: string;
+  /** Why the shell refused the newest build, if it did: the problem again once a failed build after it is over. */
+  refused?: string;
 }
 
 /** The link the page's #fragment names: `<port>.<key>`. */
@@ -92,7 +94,7 @@ export function openLink(link: DevLink | undefined) {
     transport = undefined;
     fallback = undefined;
     started = false;
-    set({ link, status: "connecting", app: undefined, problem: undefined, ask: undefined, said: undefined, again: undefined });
+    set({ link, status: "connecting", app: undefined, problem: undefined, refused: undefined, ask: undefined, said: undefined, again: undefined });
   }
   if (!started && state.link) {
     started = true;
@@ -117,6 +119,8 @@ async function on(e: DevEvent) {
       return take(e.bytes);
     case "failed":
       return set({ problem: `alto dev couldn't build it: ${e.message}` });
+    case "recovered":
+      return set({ problem: state.refused });
     case "stopped":
       return set({ status: "stopped", said: e.message, again: e.again });
     case "unreachable":
@@ -137,11 +141,15 @@ let taking = Promise.resolve();
 
 /** A build from alto dev: checked, then it runs in place of the one before. */
 function take(bytes: ArrayBuffer) {
+  // One checked after the page went to another link is dropped.
+  const { link } = state;
+  const put = (next: Partial<DevRunState>) => state.link === link && set(next);
   taking = taking.then(async () => {
     try {
-      set({ app: await devApp(bytes), problem: undefined, status: "connected" });
+      put({ app: await devApp(bytes), problem: undefined, refused: undefined, status: "connected" });
     } catch (e) {
-      set({ problem: e instanceof Error ? e.message : String(e) });
+      const refused = e instanceof Error ? e.message : String(e);
+      put({ problem: refused, refused });
     }
   });
 }

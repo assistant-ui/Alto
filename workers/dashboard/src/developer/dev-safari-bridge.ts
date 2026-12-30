@@ -45,6 +45,8 @@ export function connectSafariBridge(link: DevLink, emit: (e: DevEvent) => void):
         return;
       case "alto-dev:error":
         return emit({ type: "failed", message: String(data.message) });
+      case "alto-dev:recovered":
+        return emit({ type: "recovered" });
       case "alto-dev:stopped":
         return emit({ type: "stopped" });
       case "alto-dev:refused":
