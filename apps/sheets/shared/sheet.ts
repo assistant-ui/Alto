@@ -2204,13 +2204,16 @@ export function insertingRows(sheet: Sheet, row: unknown, count: unknown, seen: 
 }
 
 export const WRITTEN_IN = "Someone has written in the inserted rows since, so undo would delete that. Delete the rows yourself if they should go.";
+export const READ_SINCE = "A formula reads the inserted rows now, so undo would break it. Delete the rows yourself if they should go.";
 
-/** Undo removes only empty inserted rows. Redo removes only rows that are still as the undo restored them. */
+/** Undo removes inserted rows only while they are empty and no formula breaks without them. Redo removes only rows that are still as the undo restored them. */
 export function deletingRows(sheet: Sheet, row: unknown, count: unknown, seen: unknown, ifEmpty?: unknown, expected?: unknown): Plan & { move: RowMove; at: number; count: number } {
   const [from, n] = rowsOf(row, count, true);
   const since = sinceSeen(sheet, seen);
   const g = rangeAfter({ r1: from, c1: 0, r2: from + n - 1, c2: 0 }, since) ?? refuse(MOVED, "moved");
   if (ifEmpty === true && Object.keys(inRows(sheet.cells, g.r1, g.r2)).length) return refuse(WRITTEN_IN, "changed");
+  const broken = (input: string) => input.split("#REF!").length;
+  if (ifEmpty === true && Object.values(deletedRows(sheet.cells, g.r1, n).mend).some((m) => broken(m.now) > broken(m.was))) return refuse(READ_SINCE, "changed");
   // Left out, also as the null the wire puts in the place of an argument left out before another.
   if (expected !== undefined && expected !== null) {
     const restored = isRecord(expected) && cellsAfter(expected, since);

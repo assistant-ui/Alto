@@ -38,7 +38,7 @@ Build with `pnpm exec vite build -c apps/sheets/vite.config.ts`. Run `node scrip
   - Extra presses of Undo when the list is empty do nothing. If you make one edit and quickly press Undo, Undo, Redo, the edit comes back.
   - Say you undo your only edit, then make another and press Undo and Redo before the file answers. If the file refuses the new edit, the first stays undone. Press Redo again to bring it back.
   - A cell edit, paste or clear is undone cell by cell. Its cells and its formulas' references follow rows inserted or deleted since. A cell that somebody changed since, or whose row was deleted or sorted, is left as it is. When no cell is left to replay, the step is dropped and the footer says so.
-  - Inserted rows are undone by deleting them, only while they are still empty.
+  - Inserted rows are undone by deleting them, only while they are still empty and no formula would turn to `#REF!`.
   - Deleted rows are undone by one command: the rows, their cells and the formulas that read them come back together, between the rows they were between, also when other rows moved meanwhile. A formula that read a deleted row reads it again if it is still as the delete left it.
   - Redo deletes restored rows only if their cells and formatting still match. If someone changed them, Sheets keeps the rows and skips that redo step.
   - A sort is undone whole or not at all: only while every cell in its rows is as the sort left it, even outside the table. Rows inserted or deleted above it don't matter. A sort that was undone isn't on the redo list. Sort again from the menu.
