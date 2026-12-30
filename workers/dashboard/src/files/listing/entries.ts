@@ -49,7 +49,7 @@ export interface HomeFile {
   nameGap?: "title" | "path";
   /** Unsaved draft: exists on its host, not placed in Drive yet. */
   draft?: true;
-  /** The user's own cloud file: somebody gave it that name, not its app's title or Alto's number. */
+  /** A cloud file: somebody gave it that name, not its app's title or Alto's number. */
   named?: true;
   /** When it last changed, when its host says. */
   updated?: number;

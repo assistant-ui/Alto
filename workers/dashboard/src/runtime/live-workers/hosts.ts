@@ -60,7 +60,7 @@ export interface HostFile extends LiveWorkerEntry {
   app: AppRef;
   /** A share link of the user's own file works now (the cloud's GET /api/cloud/actors alone). */
   link?: true;
-  /** The user's own file: somebody gave it its name, not its app's title or Alto's number (the same route alone). */
+  /** Somebody gave the file its name, not its app's title or Alto's number (the same route alone). */
   named?: true;
 }
 
