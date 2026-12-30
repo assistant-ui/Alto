@@ -146,7 +146,10 @@ README's).
 
 The Board CLI (`board`, assistant-ui/inbox `packages/cli`) still runs a copy of this code, which its `pnpm sync:alto`
 takes from here at one commit of main: its `src` (but `edition.ts`, `self-update.ts` and `release.ts`, which each CLI
-has its own of, and `pasted.ts`, which the Board's engine writes), the three docs and that manual. Where the two CLIs
+has its own of, and `pasted.ts`, which the Board's engine writes), the three docs and that manual. `src/pasted.ts` is
+the one file here that comes the other way: it is the Board engine's, taken at one commit of inbox's main by
+`pnpm -C packages/cli sync:pasted <an inbox checkout>` (`pasted.json` records it, and the pre-push hook refuses an edit
+made here). Where the two CLIs
 differ (the config folder, updates, every session following the boards, the agent inbox's Stop hold, the replay), the
 code asks `src/edition.ts`; keep both ways working until the Board CLI is gone. A line the code prints names a
 Board command through `cmd()` there, which the pre-push hook checks (`scripts/checks/cli-hints.mjs`; `--fix` rewrites).

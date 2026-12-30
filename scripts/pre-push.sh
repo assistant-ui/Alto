@@ -2,7 +2,7 @@
 # Refuses a push to main whose published exports differ from public-exports.json (scripts/check-exports.mjs), whose
 # examples stop using an export they used or leave apps/examples/coverage.json stale (apps/examples/scripts/coverage.ts),
 # whose links into the examples app name no page or file it has (apps/examples/scripts/api-coverage.ts --push),
-# whose Alto CLI names a Board command outside cmd() (scripts/checks/cli-hints.mjs) or no longer packs, or where two
+# whose Alto CLI names a Board command outside cmd() (scripts/checks/cli-hints.mjs), edits the Board engine's paste marks (packages/cli/scripts/sync-pasted.mjs) or no longer packs, or where two
 # apps/*/vite.config.ts name the same dev port (staticApp's is strict, so the second app's dev server won't start), or
 # where the cloud names an app's AppStore or AppRunner other than through workers/cloud/identity/did/did-alias.ts, or casts a DID from
 # a build, record or request to a storage DID (keptDid), or awaits a dashboard IndexedDB write with req() (committed()) or a transaction's oncomplete with no abort (done()), or forks an app outside fork-flow.tsx, or changes @alto-os/shell's boot messages without a new version, or pastes a kit token's value into the shell's
@@ -80,6 +80,8 @@ while read -r _ local_sha remote_ref remote_sha; do
   node scripts/checks/catalog.mjs "$remote_sha" "$local_sha" & track_check
   # The working tree's: every hint of the Board module names its command through cmd() (packages/cli/src/edition.ts).
   node scripts/checks/cli-hints.mjs & track_check
+  # The working tree's too: the paste marks are the Board engine's file as taken (packages/cli/scripts/sync-pasted.mjs).
+  node packages/cli/scripts/sync-pasted.mjs --verify & track_check
   # The working tree's too: the Alto CLI packs as the deploy packs it (packages/cli/scripts/site.mjs), in a second or
   # two, since a pack that fails stops every deploy. On every push: it bundles the dashboard's, the SDK's and Mint's code.
   (
