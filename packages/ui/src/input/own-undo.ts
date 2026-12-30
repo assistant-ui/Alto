@@ -200,18 +200,15 @@ function listen() {
   window.addEventListener("compositionend", () => void (composes = false), true);
   // After the page's own keys, which may have an Undo of their own.
   window.addEventListener("keydown", (e) => {
-    if (e.defaultPrevented || composes || composing(e) || e.altKey || !(MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) return;
+    if (e.defaultPrevented || composes || composing(e) || e.altKey || !(MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) || !fields.has(e.target!)) return;
     const key = shortcutKey(e);
     if (key !== "z" && (key !== "y" || MAC || e.shiftKey)) return;
-    const back = key === "z" && !e.shiftKey;
-    // With the focus in no field, it goes on in the last one, as the browser's does.
-    const el = e.target as HTMLElement;
-    if (!fields.has(el) && (el.isContentEditable || el.matches?.("input, textarea") || !(back ? undos : redos).length)) return;
     e.preventDefault();
-    press(back);
+    press(key === "z" && !e.shiftKey);
   });
+  let asked = false;
   const history = (e: Event) => /^history(Undo|Redo)$/.exec((e as InputEvent).inputType)?.[1];
-  // The browser's own, from its Edit menu or from another field: the step here is taken instead.
+  // The browser's own, from its Edit menu, or with the focus elsewhere, where the page has no Undo of its own: the step here is taken instead.
   window.addEventListener(
     "beforeinput",
     (e) => {
@@ -219,6 +216,10 @@ function listen() {
       if (!how || composes || !fields.has(e.target!)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
+      // Safari asks for each of the changes its one step holds.
+      if (asked) return;
+      asked = true;
+      setTimeout(() => (asked = false));
       press(how === "Undo");
     },
     true,
