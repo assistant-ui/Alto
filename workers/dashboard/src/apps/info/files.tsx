@@ -4,6 +4,7 @@ import { AppIcon } from "../../components/app-icon";
 import { Icon } from "../../components/icon";
 import { Menu, MenuItem } from "../../components/menu";
 import { ago } from "alto-ui/ago";
+import { formatSize } from "alto-ui/files";
 import { type AppSummary, type InstalledApp } from "../records/model";
 import { getApp } from "../records/store";
 import { stillComing, unlisted, type FileTree } from "../../files/listing/tree";
@@ -14,7 +15,7 @@ import { gb } from "../../../../cloud/files/storage/blobs";
 import { appInfoMore, newAppCard, newAppCards } from "../../components/looks";
 import { fileLocation, hostInSentence } from "../../files/location";
 import type { HomeFile } from "../../files/listing/entries";
-import { aboutRow, aboutProblem, formatSize, message } from "./parts";
+import { aboutRow, aboutProblem, message } from "./parts";
 
 // Files
 

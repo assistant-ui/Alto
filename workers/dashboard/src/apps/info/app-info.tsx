@@ -5,6 +5,7 @@
 // where it can run in one, and its code; and what is known of it, a fact a line. Then, where the app has them: what it
 // may use, where its builds come from, and what it offers agents.
 import { useContext, useEffect, useId, useState } from "react";
+import { formatSize } from "alto-ui/files";
 import { AppName } from "../../components/file-name";
 import { AppGlow, AppIcon } from "../../components/app-icon";
 import { Button, IconButton } from "../../components/button";
@@ -27,7 +28,7 @@ import { sandboxOrigin } from "../../runtime/sandbox/origin";
 import { appManifest, servesMcp } from "../bundles/manifest";
 import { moveStatus, type DidMove } from "../updates/identities";
 import { downloadApp } from "../install/bundle-file";
-import { aboutPage, InPanel, aboutProblem, formatSize, PanelPage, Fact, Facts, Address, when } from "./parts";
+import { aboutPage, InPanel, aboutProblem, PanelPage, Fact, Facts, Address, when } from "./parts";
 import { type AppFilesProps, Held } from "./files";
 import { Sandbox } from "./sandbox";
 import { Author, AppPin } from "./author";

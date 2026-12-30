@@ -31,12 +31,6 @@ export const aboutRow = "about-row flex items-center justify-between gap-4 pt-2.
 
 export const aboutProblem = "about-problem mt-0 mx-1 mb-4 py-2.5 px-3 rounded-[12px] bg-danger-soft text-danger text-[length:13px] leading-[18px] [.about_&]:mt-2.5 [.about_&]:mx-0 [.about_&]:mb-0";
 
-export function formatSize(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
-
 export const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function PanelPage({ children }: { children: ReactNode }) {
