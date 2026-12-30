@@ -258,7 +258,13 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   const narrow = useNarrow();
 
   const [active, setActive] = useState<Pos>({ r: 0, c: 0 });
-  const [corner, setCorner] = useState<Pos>({ r: 0, c: 0 });
+  const [corner, followCorner] = useState<Pos>({ r: 0, c: 0 });
+  /** How many times a selection was made or changed here: an Undo or Redo that waited for the file leaves one from since its press alone. */
+  const selections = useRef(0);
+  const setCorner = (to: Pos) => {
+    selections.current++;
+    followCorner(to);
+  };
   const sel = span(active, corner);
   const activeKey = addr(active.r, active.c);
   const [editing, setEditingState] = useState<Editing>();
@@ -381,7 +387,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       if (key) setEditing({ ...e, key, seen: moves.n });
     }
     setActive((a) => ({ ...a, r: rowAfter(a.r, since) ?? a.r }));
-    setCorner((a) => ({ ...a, r: rowAfter(a.r, since) ?? a.r }));
+    followCorner((a) => ({ ...a, r: rowAfter(a.r, since) ?? a.r }));
   }, [moves.n]);
 
   const { waits, hold, sendRows, dropped } = useRowMoves({
@@ -468,7 +474,14 @@ function Sheet({ worker }: { worker: LiveWorker }) {
 
   function replay(back: boolean) {
     if (!canEdit || hold({ do: "replay", back }) || !commit()) return;
-    history.replay(back, { commands, getState, selectRange, setProblem });
+    const made = selections.current;
+    const show = (g: Range) => {
+      if (selections.current !== made || editingRef.current) return;
+      selectRange(g);
+      // Its own doesn't count, so the next of several presses shows its cells too.
+      selections.current = made;
+    };
+    history.replay(back, { commands, getState, selectRange: show, setProblem });
   }
 
   function activeEdit(from: Editing["from"], text?: string, arrows = false): Editing {
