@@ -229,7 +229,9 @@ function runsOf(b: Loose): Run[] {
 }
 const len = (b: Block) => length(runsOf(b));
 /** Whether a block's text is words that take marks and links: not code, and not a rule or a table. */
-const worded = (b: Block) => !CODES.includes(b.kind) && !SOLIDS.includes(b.kind);
+const worded = (b: { kind: Kind }) => !CODES.includes(b.kind) && !SOLIDS.includes(b.kind);
+/** Whether blocks to put in hold nothing: no words, and no table, rule, picture or code. Nothing is replaced by them. */
+const nothing = (blocks: Loose[]) => blocks.every((b) => worded(b) && !b.text);
 /** The language Lexical's code node has when it is math: how the two kinds of code are told apart in its tree. */
 const MATH = "math";
 const loose = (kind: Kind, runs: Run[], more: { checked?: boolean; indent?: number } & Look = {}): Loose => ({
@@ -1642,26 +1644,33 @@ export class Editor {
       return { ...p, id };
     });
     let sel: Sel | undefined;
+    // An id stays with the words it stood for. The block with the words before the place keeps its id, and the block
+    // with the words after it keeps its own where they stay a block by themselves: where both are one block's, the
+    // words before keep it. A block left with no words gives its id to the first block that takes its place.
+    const led = length(head) > 0;
+    const ending = length(tail) > 0 ? (led && i === j ? this.#opts.id() : end.id) : undefined;
+    const free = host && !led && ending !== host.id ? host.id : undefined;
     // The block there stays, with the words before the place; with none and nothing joined to it, the words after it are it.
-    let stays = length(head) > 0;
+    let stays = led;
     if (host && !row) {
-      // Lines of words at either end go on in the words around the place: the first in the block there, also where it is empty.
+      // Lines of words at either end go on in the words around the place: the first in a block as the one there, also where it is empty.
       if (lines[0]) {
         head = [...head, ...lines[0]];
         put = put.slice(1);
         stays = true;
       }
       const last = lines.length > 1 ? lines.at(-1) : undefined;
-      if (last && length(tail) && put.length) {
+      // The words after the place, joined to a last pasted line, begin further into their block than they did: a
+      // comment says how far in its words begin, so that block is a new one, and the id they had is nobody's.
+      if (last && ending && put.length) {
         put[put.length - 1] = withRuns(put.at(-1)!, [...last, ...tail]);
         sel = caret(put.at(-1)!.id, length(last));
         tail = [];
       }
     }
-    // Pasted before all its words, which stay a block of their own: that block keeps the id, and the pasted first line gets a new one.
-    const follows = host === end && !to && length(tail) > 0;
-    const first = host && stays ? [withRuns(follows ? { ...host, id: this.#opts.id() } : host, head)] : [];
-    const rest = host && length(tail) ? [made(first.length && !follows ? this.#opts.id() : host.id, host.kind, tail, host)] : [];
+    const first = host && stays ? [made(led ? host.id : (free ?? this.#opts.id()), host.kind, head, host)] : [];
+    if (free && !first.length && put.length) put[0] = { ...put[0]!, id: free };
+    const rest = host && ending && length(tail) ? [made(ending, host.kind, tail, host)] : [];
     const last = put.at(-1) ?? first[0];
     const on = last && !SOLIDS.includes(last.kind) ? undefined : this.#onward(rest[0] ?? after[0]);
     sel ??= on ? caret(on.line.id, 0) : caret(last!.id, len(last!));
@@ -1694,7 +1703,8 @@ export class Editor {
     const blocks = copied(data);
     if (blocks?.length) {
       e.preventDefault();
-      this.#putIn(blocks, spot);
+      // Nothing to put in: nothing goes, what is selected neither.
+      if (!nothing(blocks)) this.#putIn(blocks, spot);
       return true;
     }
     // A picture copied from a page is a line of Markdown, whatever comes with it.
@@ -1718,7 +1728,7 @@ export class Editor {
       this.#opts.onProblem(error);
       return true;
     }
-    if (!pasted.length) return false;
+    if (nothing(pasted)) return false;
     e.preventDefault();
     this.#putIn(pasted, spot);
     return true;
@@ -1734,7 +1744,7 @@ export class Editor {
     if (!spot) return false;
     const blocks = $pasted(nodes);
     // Nothing to put in: nothing goes, what is selected neither.
-    if (!blocks.length) return true;
+    if (nothing(blocks)) return true;
     if (CODES.includes(spot.blocks[spot.i]!.kind)) selection.insertRawText(blocks.map((b) => plain(runsOf(b))).join("\n"));
     else this.#putIn(blocks, spot);
     return true;
