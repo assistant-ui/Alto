@@ -2,9 +2,9 @@
 // cross-tab sync, import placement, and host/link lifecycle for Markdown.
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { copyText } from "alto-ui";
-import { changedLines, layDocument } from "alto-ui/lay";
+import { changedLines, lay, layDocument } from "alto-ui/lay";
 import { onPageAway, onSaveKey } from "alto-ui/on-page-away";
-import { kept, rebase } from "alto-ui/rebase";
+import { kept, rebase, stretch } from "alto-ui/rebase";
 import { currentFile } from "../../shared/open-file";
 import { createHostDoc, HELD } from "./host-doc";
 import { createLinkedDoc } from "./linked-doc";
@@ -62,6 +62,8 @@ let composing = false;
 let composed: ReturnType<typeof setTimeout> | undefined;
 /** Each composition input uses the same two texts. Reusing the merged result would keep every intermediate syllable. */
 let behind: { over: string; theirs: string; box: string; head: number; tail: number } | undefined;
+/** While it waits: from an offset in the text box to `text`, through each change as it came. */
+let moved = (i: number) => i;
 /** What the page shows. A new object on every change, which redraws it. */
 let view = { text, editing, started, message, failed, box, worker: undefined as LiveWorker | undefined, linked: false, refusal, retrying };
 const redraws = new Set<() => void>();
@@ -91,11 +93,13 @@ function nameFile() {
  * next redraw makes it), without the old one's undo steps.
  */
 function showInEditor(el: HTMLTextAreaElement, fresh = false) {
+  const waited = behind;
   behind = undefined;
   const was = el.value;
   if (was === text) return;
   const { selectionStart, selectionEnd } = el;
-  const range = kept(was, text, selectionStart, selectionEnd);
+  const range: [number, number] | undefined =
+    waited && selectionStart === selectionEnd ? [moved(selectionStart), moved(selectionStart)] : kept(was, text, selectionStart, selectionEnd);
   const focused = document.activeElement === el;
   if (fresh) {
     box++;
@@ -111,6 +115,9 @@ function showInEditor(el: HTMLTextAreaElement, fresh = false) {
 
 const composedPart = (b: NonNullable<typeof behind>) => b.box.slice(b.head, b.box.length - b.tail);
 const laid = (b: NonNullable<typeof behind>) => layDocument(b.over, composedPart(b), b.theirs);
+
+/** Where a caret in `was` is in `now`. */
+const caretIn = (was: string, now: string, at: number) => kept(was, now, at, at)![0];
 
 /** What the text box waits with (behind) once someone else made `base` into `theirs`. */
 function waiting(base: string, theirs: string, box: string): NonNullable<typeof behind> {
@@ -132,11 +139,14 @@ function waiting(base: string, theirs: string, box: string): NonNullable<typeof 
 /** `next` is the document's text now: what was typed here over `base`, laid over `theirs`. */
 function applyText(next: string, base = text, theirs = next) {
   const box = behind?.box ?? text;
+  const was = text;
   text = next;
   if (editing && editor) {
     if (composing) {
+      const before = behind ? moved : (i: number) => i;
       behind = waiting(base, theirs, box);
-      text = laid(behind);
+      const now = (text = laid(behind));
+      moved = (i) => caretIn(was, now, before(i));
     } else showInEditor(editor, true);
   }
   nameFile();
@@ -236,9 +246,21 @@ function hearLast() {
   if (composing && editor && editor.value !== (behind?.box ?? text)) typed(editor.value);
 }
 
+/** `moved` once what the text box has instead of `box` was laid in, which made `was` into `text`. */
+function movedOn(b: NonNullable<typeof behind>, box: string, was: string) {
+  const [value, now, before, part] = [b.box, text, moved, composedPart(b)];
+  const { from, to, toB } = stretch(box, value);
+  const both = lay(b.over, part, b.theirs);
+  const typedTo = (i: number) => (both.text === now ? both.move(i - b.head) : caretIn(value, now, i));
+  return (i: number) => (i > from && i <= toB ? typedTo(i) : caretIn(was, now, before(i > toB ? i - toB + to : i)));
+}
+
 export function typed(value: string) {
+  const [box, was] = [behind?.box, text];
   if (behind) behind.box = value;
   text = behind ? laid(behind) : value;
+  // The input event that ends a composition may say nothing new.
+  if (behind && value !== box) moved = movedOn(behind, box!, was);
   // Only here: neither in a file on a host nor in the cloud on a link of its own, or not yet.
   if (!host.worker && !linked.reached()) {
     saveTimer ??= setTimeout(() => void flush(), DEVICE_SAVE_MS);
