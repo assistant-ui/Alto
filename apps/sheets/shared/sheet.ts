@@ -306,9 +306,9 @@ export function literal(input: string): Value {
 
 export const isFormula = (input: string) => input.length > 1 && input.startsWith("=");
 
-/** A number as a formula's result shows with no format: at most 10 significant digits, no trailing zeros. */
+/** An unformatted formula result keeps safe integers exact and rounds other numbers to 10 significant digits. */
 export function general(n: number): string {
-  if (Number.isInteger(n) && Math.abs(n) < 1e15) return String(n);
+  if (Number.isSafeInteger(n)) return String(n);
   const text = n.toPrecision(10);
   const rounded = Number(text);
   return Number.isFinite(rounded) ? String(rounded) : text;

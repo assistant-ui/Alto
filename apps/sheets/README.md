@@ -69,6 +69,8 @@ Start with `=`. Use numbers, `"text"`, `TRUE`, `FALSE`, references (`B3`, `$B$3`
 
 Two numbers below 1e15 are equal when they agree to 15 significant digits, so `=0.1+0.2=0.3` gives `TRUE`. From 1e15 on, all digits count, which keeps whole numbers of up to 9007199254740991 apart. Number criteria in `SUMIF` and `COUNTIF` compare the same way. `ROUND`, `ROUNDUP`, `ROUNDDOWN` and the two-decimal formats go by those 15 digits too, unless they keep 15 or more: `=ROUND(8.5*1.15,2)` gives `9.78` and `=ROUNDUP(0.1+0.2,1)` gives `0.3`.
 
+Without a number format, formulas show every digit of whole numbers from `-9007199254740991` to `9007199254740991`. `&`, `CONCAT` and `CONCATENATE` keep those digits too.
+
 Sheets applies `%` to the number you type before rounding it. Both `1e310%` and `=1e310%` give `1e308`. `=2e310%` is still too large and gives `#NUM!`.
 
 Functions include `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `SUMIF`, `COUNTIF`, `IF`, `AND`, `OR`, `NOT`, `ABS`, `ROUND`, `ROUNDUP`, `ROUNDDOWN`, `NPV`, `IRR`, `PMT`, `CONCAT` and `CONCATENATE`. Only the selected branch of `IF` contributes dependencies. In B1, `=IF(FALSE,B1,42)` gives `42` and `=IF(TRUE,B1,42)` gives `#REF!`.
