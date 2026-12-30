@@ -6,7 +6,18 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 0.0.1 still had `appos()`, `withAppOS` (with `AppOSPluginOptions` and `AppOSNextOptions`) and the `appos:` messages,
 `x-appos-*` headers and `/__appos/` paths; 0.0.2 renamed them.
 
-## Unreleased
+## 0.0.15
+
+What changes:
+
+1. Next.js route handlers do more of what they do in Next. `next/headers` and `next/cache` work, `redirect()` and
+   `notFound()` answer, and work given to `after()` runs to its end in the Alto cloud. A handler that imports `next/og`
+   still stops the build, which now says why and what to do. For all of this, build your app again.
+2. In a Vite app with a server and several pages, every page that Vite builds can call the server, but for one shown in
+   the app's own iframe. Build your app again for this too.
+3. In Firefox, files and answers that take longer than a minute arrive, in every app and without a new build.
+
+Everything that changed:
 
 - `withAlto`: a route handler that calls `redirect()`, `permanentRedirect()` or `notFound()` from `next/navigation`
   answers as in Next: 307 or 308 with the address you gave, or 404 without a body. It answered 500, and the app's log
@@ -62,6 +73,8 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 - `cloudTransport`: an open page now sends its small ping every 10 seconds also while changes keep coming in from
   others, not only while its file is quiet. A page that only watches a busy file is so told apart from one that is gone.
   Nothing for you to change.
+- `cloudTransport`: on a draft made without an account, the retrying connection has `code: "guest-pages"` while the draft
+  has all the pages it takes, and a page whose place a newer one took stops with `code: "guest-displaced"`.
 
 ## 0.0.14
 
@@ -109,7 +122,7 @@ Everything that changed:
   fail, more often the longer the person took to say where to save the file. This holds for every app, whatever version
   it is built with.
 - `cloudTransport`: while a draft made without an account has to wait, the retrying connection has `code:
-  "guest-fast"` (a moment) or `"guest-pages"` (until one of its pages goes), so a page can say that and not "Offline".
+  "guest-fast"`, so a page can say that and not "Offline".
 - `alto.experimental.hosts` is out of the types: it is private to Alto's own Chat, and any other app is refused.
 - `alto-sdk pack`, `pack()` and `alto()` warn when a script of the page starts by importing a package by name
   (`@alto-os/sdk`, say) and the page has no import map: no browser can load that script. The app packed without a word,
