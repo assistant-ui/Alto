@@ -41,30 +41,41 @@ export interface Github {
   head(): Promise<string>;
   /** `page` of the history of `sha`, newest first. */
   history(sha: string, page: number): Promise<Commit[]>;
-  /** `page` of the commits in `head` but not in `base`, oldest first. */
-  compare(base: string, head: string, page: number): Promise<Commit[]>;
+  /** `page` of the commits in `head` but not in `base`, oldest first; undefined when GitHub has no `base`, or nothing the two share. */
+  compare(base: string, head: string, page: number): Promise<Commit[] | undefined>;
 }
 
 /** At most this many commits go to the LiveWorker in one call (it refuses over 1000). */
 const CHUNK = 500;
 
+/** The commits in `head` but not in `base`, from every page of the compare; undefined when it has none to give (Github.compare). */
+async function since(github: Github, base: string, head: string): Promise<Commit[] | undefined> {
+  const pages: Commit[][] = [];
+  for (let page = 1; ; page++) {
+    const got = await github.compare(base, head, page);
+    if (!got) return undefined;
+    pages.push(got);
+    if (got.length < PER_PAGE) return merge([], pages);
+  }
+}
+
 export async function sync(store: IndexStore, github: Github, show: (commits: Commit[], done: boolean) => void): Promise<void> {
   const index = await store.index();
   let all = index.commits;
-  let { cursor, done } = index;
+  let { top, cursor, done } = index;
   show(all, done);
   const head = await github.head();
 
-  if (index.top && index.top !== head) {
-    const fresh: Commit[][] = [];
-    for (let page = 1; ; page++) {
-      const got = await github.compare(index.top, head, page);
-      fresh.push(got);
-      if (got.length < PER_PAGE) break;
+  if (top && top !== head) {
+    const news = await since(github, top, head);
+    if (news) {
+      for (let i = 0; i < news.length || i === 0; i += CHUNK) await store.add(news.slice(i, i + CHUNK), i + CHUNK >= news.length ? { top: head } : undefined);
+      if (news.length) show((all = merge(all, [news])), done);
+    } else {
+      // A force push took `top` away: the whole history is read again, from the new head.
+      top = cursor = null;
+      done = false;
     }
-    const news = merge([], fresh);
-    for (let i = 0; i < news.length || i === 0; i += CHUNK) await store.add(news.slice(i, i + CHUNK), i + CHUNK >= news.length ? { top: head } : undefined);
-    if (news.length) show((all = merge(all, [news])), done);
   }
 
   while (!done) {
@@ -73,7 +84,7 @@ export async function sync(store: IndexStore, github: Github, show: (commits: Co
     const got = await github.history(from, page);
     done = got.length < PER_PAGE;
     cursor = { head: from, page };
-    await store.add(got, { cursor, done, ...(!index.top && { top: from }) });
+    await store.add(got, { cursor, done, ...(!top && { top: from }) });
     show((all = merge(all, [got])), done);
   }
 }
