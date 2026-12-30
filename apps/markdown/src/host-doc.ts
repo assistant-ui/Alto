@@ -15,6 +15,9 @@ import { channel, deleteDoc, loadDoc } from "./store";
 /** What the LiveWorker says it has: `text` with `rev`, and the last save of this page it took (none said: one from before it counted them). */
 type Doc = { text: string; rev: number; took?: number };
 
+/** `text` with its line ends as the text box has them: with `\r\n` left in, the first key typed there would change every line. */
+export const lineEnds = (text: string) => text.replace(/\r\n?/g, "\n");
+
 export const HELD = `Someone else edited this part too. ${keys("mod+s")} keeps your version.`;
 
 export const MOVE_WORDS: MoveWords = {
@@ -89,6 +92,7 @@ export function createHostDoc(page: HostPage) {
   async function hear(doc: Doc, over: number): Promise<boolean> {
     // What came since is as new, or newer.
     if (doc.rev <= rev && doc.rev >= over) return page.text() === saved || saveAgain();
+    doc = { ...doc, text: lineEnds(doc.text) };
     const base = saves.heard(saved, doc.text, doc.took);
     const text = page.text();
     const merged = rebase(base, text, doc.text);
@@ -143,7 +147,7 @@ export function createHostDoc(page: HostPage) {
     /** What is here, as it was read last: another tab may still write. */
     let here = "";
     const add = async ([part]: Part[]) => {
-      const kept = part!.what as string;
+      const kept = lineEnds(part!.what as string);
       // Written over the text it was read with: someone else's save in between is read, and the kept text goes below it.
       for (let tries = 0; tries < 5; tries++) {
         if (!(await page.flush())) throw new Error("This document isn't saved yet.");
@@ -183,8 +187,8 @@ export function createHostDoc(page: HostPage) {
     worker = await alto.liveWorkers.open(actor);
     const doc = await worker.call<Doc>("read");
     rev = doc.rev;
-    saved = doc.text;
-    page.setText(doc.text);
+    saved = lineEnds(doc.text);
+    page.setText(saved);
     // Changed on another device while this one looked away.
     onPageBack(() => void refresh());
   }
