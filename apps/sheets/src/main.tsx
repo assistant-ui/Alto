@@ -1120,6 +1120,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   const toSort = sortArea(cells, sel, active.c);
   /** The rows selected, which the rows menu inserts as many of. */
   const picked = sel.r2 - sel.r1 + 1;
+  /** The cells with something in them, all of which go with every row: also those outside a column that is selected. */
+  const filled = picked === MAX_ROWS ? Object.values(cells).filter((cell) => cell.input).length : 0;
   const tryButton = <IconButton icon={SlidersHorizontalIcon} label="Try numbers" on={!!trial.trying} onClick={tryNumbers} />;
   /** What the grid's field holds: nothing, and it is unseen, until text comes. */
   const fieldText = composed ?? (editing?.from === "cell" ? editing.text : "");
@@ -1189,16 +1191,22 @@ function Sheet({ worker }: { worker: LiveWorker }) {
                   </button>
                 }
               >
-                <div className="menu-label">{rowsText(sel)}</div>
+                <div className="menu-label">{rowsText(sel)}{picked === MAX_ROWS && ", the whole sheet"}</div>
                 <Item icon={InsertRowUpIcon} disabled={picked === MAX_ROWS} onSelect={() => rowsAt("above")}>
                   Insert {picked === 1 ? "a row" : `${picked} rows`} above
                 </Item>
                 <Item icon={InsertRowDownIcon} disabled={sel.r2 + picked >= MAX_ROWS} onSelect={() => rowsAt("below")}>
                   Insert {picked === 1 ? "a row" : `${picked} rows`} below
                 </Item>
-                <Item icon={DeleteRowIcon} onSelect={() => rowsAt("delete")}>
-                  Delete {picked === 1 ? "this row" : "these rows"}
-                </Item>
+                {picked === MAX_ROWS ? (
+                  <Item icon={DeleteRowIcon} danger disabled={!filled} end={filled === 1 ? "1 cell" : `${filled} cells`} onSelect={() => rowsAt("delete")}>
+                    Delete everything
+                  </Item>
+                ) : (
+                  <Item icon={DeleteRowIcon} onSelect={() => rowsAt("delete")}>
+                    Delete {picked === 1 ? "this row" : "these rows"}
+                  </Item>
+                )}
               </Menu>
               <Menu
                 tip="Sort"
