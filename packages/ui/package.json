@@ -52,6 +52,7 @@
     "./own-picture": "./src/markdown/own-picture.ts",
     "./places": "./src/storage/places.ts",
     "./too-long": "./src/text/too-long.ts",
+    "./typed-number": "./src/text/typed-number.ts",
     "./unsaved": "./src/storage/unsaved.tsx",
     "./use-within": "./src/markdown/use-within.ts",
     "./use-foot": "./src/input/use-foot.ts",

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 import { commitFirst, composing, escapes, radioKeys } from "alto-ui/keys";
 import { Select } from "alto-ui";
+import { typedNumber } from "alto-ui/typed-number";
 
 export function IconButton({
   icon,
@@ -93,8 +94,7 @@ export function NumberField({
       cancelled.current = false;
       return;
     }
-    // 1,200 is twelve hundred, and 1,5 one and a half, as in the kit's NumberField.
-    const parsed = Number.parseFloat(typed.replace(/,(?=\d{3}(?!\d))/g, "").replace(",", "."));
+    const parsed = Number.parseFloat(typedNumber(typed));
     if (typed !== shown.current && Number.isFinite(parsed) && parsed !== value) onCommit(clamp(parsed));
   };
 
