@@ -67,10 +67,8 @@ export function ShortcutDialogs({
 
   async function importShortcut(file: File) {
     try {
-      // UTF-16, its mark aside, takes at most twice the bytes of UTF-8, which the limit counts.
-      const text = file.size > 2 * MAX_BYTES + 2 ? undefined : await textOf(file);
-      if (text === undefined || new TextEncoder().encode(text).length > MAX_BYTES) throw new Error("Choose a shortcut under 100 KB.");
-      const [imported] = readShortcuts([JSON.parse(text)]);
+      if (file.size > MAX_BYTES) throw new Error("Choose a shortcut under 100 KB.");
+      const [imported] = readShortcuts([JSON.parse(await textOf(file))]);
       await append({ ...imported!, id: crypto.randomUUID() });
     } catch (e) {
       report({ id: Date.now(), text: e instanceof SyntaxError ? "Choose a .shortcut.json file exported by Shortcuts." : message(e), problem: true });
