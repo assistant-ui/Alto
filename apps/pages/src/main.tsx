@@ -101,6 +101,7 @@ import { Float, menuKey, SignRows } from "alto-ui/kit/sign-menu";
 import { isDark, setDark, useDark } from "alto-ui/kit/theme";
 import { useCanWrite } from "alto-ui/live";
 import { useMarquee } from "alto-ui/marquee";
+import { saveName } from "alto-ui/save-name";
 import { Sending } from "alto-ui/on-page-away";
 import { oneLine } from "alto-ui/one-line";
 import { useTemplateAsked } from "alto-ui/templates";
@@ -426,9 +427,9 @@ function keptAsking(put?: KeptAsking): KeptAsking | undefined {
 }
 
 /** Hands the person a file of `text`: a link with `download`, which Alto lets an app's frame press. */
-function download(name: string, type: string, text: string) {
+function download(name: string, ending: string, type: string, text: string) {
   const url = URL.createObjectURL(new Blob([text], { type }));
-  Object.assign(document.createElement("a"), { href: url, download: name.replace(/[/\\:*?"<>|]/g, "-") }).click();
+  Object.assign(document.createElement("a"), { href: url, download: saveName(name, ending, "Untitled") }).click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
@@ -2374,13 +2375,13 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
               Copy as Markdown
             </Item>
             <Sub icon={Download01Icon} label="Download" width={188}>
-              <Item end=".md" onSelect={() => download(state.skill === null ? `${named}.md` : "SKILL.md", "text/markdown", `${markdown()}\n`)}>
+              <Item end=".md" onSelect={() => download(state.skill === null ? named : "SKILL", ".md", "text/markdown", `${markdown()}\n`)}>
                 {state.skill === null ? "Markdown" : "Skill"}
               </Item>
-              <Item end=".html" onSelect={() => download(`${named}.html`, "text/html", toDocument(named, blocks))}>
+              <Item end=".html" onSelect={() => download(named, ".html", "text/html", toDocument(named, blocks))}>
                 Web page
               </Item>
-              <Item end=".txt" onSelect={() => download(`${named}.txt`, "text/plain", `${named}\n\n${toPlain(blocks)}\n`)}>
+              <Item end=".txt" onSelect={() => download(named, ".txt", "text/plain", `${named}\n\n${toPlain(blocks)}\n`)}>
                 Plain text
               </Item>
             </Sub>

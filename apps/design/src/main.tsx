@@ -186,7 +186,7 @@ function File({ worker }: { worker: LiveWorker }) {
     if (!state) return;
     const pages = [];
     for (const { id, name } of state.pages) pages.push({ id, name, design: await commands.readPage(id, state.revision) });
-    download("Design.json", new Blob([JSON.stringify({ pages })], { type: "application/json" }));
+    download("Design", ".json", new Blob([JSON.stringify({ pages })], { type: "application/json" }));
   });
   if (state) assistant.desk = {
     page: state.page,

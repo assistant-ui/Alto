@@ -2,6 +2,7 @@ import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { carriedOut, errorText as message } from "alto-ui/error-text";
 import { markOf } from "alto-ui/as-seen";
 import { MOVING, useMoveIn, useMoveSend, type MoveIn, type MoveWords } from "alto-ui/move-in";
+import { saveName } from "alto-ui/save-name";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { useEffect, useRef, useState } from "react";
 import { useStatewire, type Statewire } from "statewire";
@@ -188,10 +189,11 @@ export function useDevice(id: string, local: Library) {
   return { state, edit, problem };
 }
 
-export function download(name: string, contents: string, type: string) {
+/** Hands the person a file: `name` with `ending` (".txt"). */
+export function download(name: string, ending: string, contents: string, type: string) {
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob([contents], { type }));
-  link.download = name.replace(/[\\/:*?"<>|]/g, "-");
+  link.download = saveName(name, ending, "Shortcut");
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
