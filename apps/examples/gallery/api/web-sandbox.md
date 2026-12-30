@@ -22,7 +22,7 @@ For `did:web` the document ID must match. Its `assertionMethod` can include sign
 
 To rotate a domain key, publish the new verification method before distributing builds that depend on it. Check an installed copy and a fresh install. A copy whose signer is no longer authorized can stop opening. Keep a working update path available.
 
-The current runtime can recheck keys after ten minutes. If the publisher can’t be reached, a web or PLC copy can still open the build it already checked, for **less than seven days** after its last successful check. A new release waits until the publisher answers. This doesn’t promise that the entire app or a hosted file works offline. If you see a publisher error, reconnect and retry before clearing storage.
+The current runtime can recheck keys after ten minutes. If the publisher can’t be reached, a web or PLC copy can still open the build it already checked, for **less than seven days** after its last successful check. A new release waits until the publisher answers. If an embed’s `src` already serves that release, the embed fails with `publisher-unavailable` until then, even if it holds the earlier build. This doesn’t promise that the entire app or a hosted file works offline. If you see a publisher error, reconnect and retry before clearing storage.
 
 ### Update feeds & build floor
 
