@@ -18,7 +18,12 @@ import { DRAFT_DISPLACED } from "../../../protocol/src/guest-calls.ts";
 const OPEN_MS = 3_000;
 /** How long a page stays on HTTP before it tries a socket again, by how many failed in a row. */
 const RETRY_MS = [5_000, 40_000, 150_000, 600_000];
-/** Quiet this long, the socket is pinged; a host that hibernates or runs no timers answers it. */
+/**
+ * The socket is pinged this often, whatever comes in on it, and at once when it has been quiet this long; a host that
+ * hibernates or runs no timers answers it. The cloud relies on it: on a draft made without an account that has all its
+ * pages connected, the page that has said nothing for the longest gives its place to a new one (the runtime's
+ * __altoDisplace), and a page that only watches says nothing else.
+ */
 const PING_MS = 10_000;
 /** A ping unanswered this long: the socket is dropped, and Statewire dials again. */
 const PONG_MS = 20_000;
@@ -327,12 +332,21 @@ function streamOf(ws: WebSocket, first: string, lease: string, door: Door): Read
         end();
         stream.close();
       };
-      // One timer, set anew by every message: a hidden page's repeating one may run once a minute.
+      // When this page last pinged: by its own clock, which what comes in doesn't set back. On a board others keep
+      // changing the quiet timer below never runs, and without this the page would say nothing at all.
+      let pinged = Date.now();
+      // One timer, set anew by every message: a hidden page's repeating one may run once a minute. It is what finds a
+      // host that has gone silent, apart from the ping above.
       const heard = () => {
         clearTimeout(timer);
         const due = Date.now() + PING_MS;
+        if (Date.now() - pinged >= PING_MS && ws.readyState === 1) {
+          pinged = Date.now();
+          ws.send("{}");
+        }
         timer = setTimeout(() => {
           if (Date.now() - due > SLEPT_MS && globalThis.document?.visibilityState === "visible") return finish();
+          pinged = Date.now();
           ws.send("{}");
           // For StatewireHttp, which drops a stream that is silent for 30 s: whether this one is, is decided here.
           say(": ping\n\n");
