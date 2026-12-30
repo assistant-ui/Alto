@@ -684,6 +684,8 @@ function remarked(marked: string, words: string): string | undefined {
   return out + words.slice(written);
 }
 
+/** The words of a block's inline Markdown as the page reads them. */
+const read = (text: string) => plain(fromMarkdown(text));
 /** Each line of a block's inline Markdown as the page reads it: its words, and the marks on each letter. */
 function linesRead(text: string): { words: string; marks: number[] }[] {
   const runs = fromMarkdown(text);
@@ -749,9 +751,10 @@ function both(kind: Kind, from: string, mine: string, now: string): string | und
     case "quote":
     case "callout": {
       const laid = rebase(from, mine, now);
-      if (!laid.lost && (!laid.lines || pairUp(laid.text, mine, now))) return laid.text;
-      // One of them only marked the words the other wrote in (bold, a link).
       const [was, my, their] = [from, mine, now].map(unmarked) as [string, string, string];
+      // Where one of them only marked the words (bold, a link), the page still reads the other's.
+      const words = my === was ? now : their === was ? mine : undefined;
+      if (!laid.lost && (laid.lines ? pairUp(laid.text, mine, now) : words === undefined || read(laid.text) === read(words))) return laid.text;
       return my === their ? mine : my === was ? remarked(mine, their) : their === was ? remarked(now, my) : undefined;
     }
     default:
