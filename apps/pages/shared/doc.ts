@@ -21,7 +21,7 @@
 // words, the first row its headings: [["Name","Due"],["Ana","4 March"]]. Its cells are plain too.
 import { pathProblem, SANDBOX, type SandboxFile } from "../../shared/sandbox/files";
 import { revsAfter, unreadBlocks } from "alto-ui/agent-blocks";
-import { markOf, revsOfParts, unreadParts, type Unread } from "alto-ui/as-seen";
+import { leftOf, markOf, revsOfParts, unreadParts, type Unread } from "alto-ui/as-seen";
 import { REACTIONS, TABLE } from "alto-ui/file-rules";
 import { lay, layLine } from "alto-ui/lay";
 import { isOneLine, oneLine } from "alto-ui/one-line";
@@ -309,6 +309,9 @@ export function resolveComment(comments: Comment[], which: string, resolved: boo
   else delete first.resolved;
   return first;
 }
+/** Whether somebody answered in the thread `which` began since the page saw the comments `saw` there (alto-ui/as-seen). */
+export const answeredSince = (comments: Comment[], which: string, saw: unknown): boolean => leftOf(comments.filter((c) => c.parent === which), saw).length > 0;
+
 /** Takes a comment away, and with a thread's first its answers. The ids that went. */
 export function removeComment(comments: Comment[], which: string): string[] {
   const gone = comments.filter((c) => c.id === which || c.parent === which).map((c) => c.id);

@@ -49,7 +49,7 @@ export const Thread = ({ first, answers, who, me, canEdit, onReply, onResolve, o
   onResolve: (resolved: boolean) => void;
   onReact: (id: string, reaction: string) => void;
   onEdit: (id: string, text: string) => void;
-  onRemove: (id: string) => void;
+  onRemove: (id: string, seen: string[]) => void;
 }) => (
   <div className="pop comment-card" role="dialog" aria-label="Comments">
     <CommentThread key={first.id} keep={first.id} comments={[first, ...answers].map((c) => shownOf(c, who(c.author), me.id))} resolved={first.resolved} me={me} on="the page" most={COMMENTS.text} {...(canEdit && { onReply, onResolve, onReact, onEdit, onRemove })} />
