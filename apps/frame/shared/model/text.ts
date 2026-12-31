@@ -62,7 +62,17 @@ export function withTextBoxes<T extends Op>(nodes: Readonly<Record<string, Scene
     const node = { ...was, ...given };
     if ((node.content === was.content && node.fontSize === was.fontSize) || given.width !== undefined || given.height !== undefined) continue;
     const [high, wide] = [textHeight(node.content, node.fontSize), estimateTextWidth(node.content, node.fontSize)];
-    const width = Math.max(was.width, Math.ceil(Math.min(wide, (was.width * wide) / (estimateTextWidth(was.content, was.fontSize) || 1))));
+    const before = estimateTextWidth(was.content, was.fontSize);
+    // Far outside the estimate, the box was too narrow or left room on purpose. Otherwise the same
+    // letters scale with the font, even when they're wider than average.
+    let needed = wide;
+    if (before > 0 && was.width >= before / 2 && was.width <= before * 2) {
+      needed =
+        node.content === was.content
+          ? (was.width * node.fontSize) / was.fontSize
+          : Math.min(wide, (was.width * wide) / before);
+    }
+    const width = Math.max(was.width, Math.ceil(needed));
     const height = Math.max(high, was.height + high - textHeight(was.content, was.fontSize));
     // From where its lines are aligned, so they stay where they were.
     const x = was.x - (width - was.width) * { left: 0, center: 0.5, right: 1 }[node.align];
