@@ -8,6 +8,8 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 ## Unreleased
 
+- Experimental. `alto.canEmbedData()` resolves to `true` if the shell opens screens for this page and `false` otherwise,
+  including on older shells.
 - `alto.embed`, `alto.embedFile` and `alto.embedData` now follow their slots when content above them grows or shrinks.
 - With `statewire` 0.38.12, a command over 8 MB is refused on its own ("Too large to save (over 8 MB).") and the
   commands after it are saved. Commands that waited while the connection was silent are saved even when together
