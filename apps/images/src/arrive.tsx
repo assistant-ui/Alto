@@ -59,7 +59,7 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
   const [making, setMaking] = useState<Making>();
   const busy = !!sending || !!making;
 
-  /** A model's picture goes in place of whichever is here when it arrives. A retry leaves a later picture alone. */
+  /** A model's picture goes in place of whichever is here when it arrives. So does a retry, unless the file may have its picture already: then a later one stays. */
   async function bring(given: File, made?: Made): Promise<boolean> {
     if (sending) return false;
     const { from, retry } = made ?? {};
