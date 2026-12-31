@@ -32,8 +32,9 @@ export function useHistory(run: (work: () => Promise<unknown>) => Promise<Went>,
   const list = useRef<Step[]>([]);
   /** The place of the last step made, and of the last the file took. */
   const places = useRef({ made: 0, taken: 0 }).current;
-  /** What the other parts are of (`under`) is on its way, and how many presses wait for it: there may be something to do again after them. */
-  const waits = useRef<Promise<unknown>>(undefined);
+  /** A step with `under` is on its way. The wait gives back the step if the file didn't take it. */
+  const waits = useRef<Promise<Step | undefined>>(undefined);
+  /** How many presses wait: there may be something to do again after them. */
   const presses = useRef(0);
   const [, drawn] = useState(0);
   const told = useRef({ run, stays });
@@ -44,14 +45,23 @@ export function useHistory(run: (work: () => Promise<unknown>) => Promise<Went>,
       drawn((n) => n + 1);
     };
     const without = (step: Step) => list.current.filter((one) => one !== step);
-    const wait = (parts: Step["parts"], answered: Promise<unknown>) => {
-      if (parts.some(({ under }) => under)) waits.current = answered.catch(() => {}).then(() => (waits.current = undefined));
+    const wait = (step: Step, took: Promise<boolean>) => {
+      if (!step.parts.some(({ under }) => under)) return;
+      waits.current = took.catch(() => false).then((ok) => {
+        waits.current = undefined;
+        return ok ? undefined : step;
+      });
     };
     const go = (back: boolean): void => {
       if (waits.current) {
         const press = (by: number) => ((presses.current += by), drawn((n) => n + 1));
+        // The first Undo that waits is for the step on its way, so it goes with it if the file doesn't take it.
+        const meant = back && !presses.current ? undoable(list.current) : undefined;
         press(1);
-        return void waits.current.then(() => (press(-1), go(back)));
+        return void waits.current.then((missed) => {
+          press(-1);
+          if (!meant || meant !== missed) go(back);
+        });
       }
       const step = back ? undoable(list.current) : redoable(list.current, places.taken);
       if (!step) return;
@@ -69,11 +79,14 @@ export function useHistory(run: (work: () => Promise<unknown>) => Promise<Went>,
       const answered = told.current
         .run(() => Promise.all(left.map((part) => part.to(part[will]))))
         .then((went) => {
-          if (went === "refused") return set(without(step));
-          if (went === "unsent") step.undone = had;
-          drawn((n) => n + 1);
+          if (went === "refused") set(without(step));
+          else {
+            if (went === "unsent") step.undone = had;
+            drawn((n) => n + 1);
+          }
+          return went === "taken";
         });
-      wait(left, answered);
+      wait(step, answered);
     };
     const made = (parts: Step["parts"]) => {
       const step: Step = { n: ++places.made, parts };
@@ -87,8 +100,8 @@ export function useHistory(run: (work: () => Promise<unknown>) => Promise<Went>,
         const parts = changes.filter(({ now, is }) => !same(now(), is)).map(({ is, ...part }) => ({ ...part, before: part.now(), after: is }));
         if (!parts.length) return;
         const sent = Promise.all(parts.map((part) => part.to(part.after)));
-        wait(parts, sent);
         const step = made(parts);
+        wait(step, sent.then(() => true));
         await sent.catch((e: unknown) => {
           set(without(step));
           throw e;
