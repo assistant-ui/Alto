@@ -29,7 +29,7 @@ export async function each<T>(all: T[], nameOf: (one: T) => string, work: (one: 
   if (failed.length) throw first;
 }
 
-/** What is selected once some of several weren't done: those alone, so the same again does only them. As it is, if the person has selected something else since `was`. */
+/** What is selected once some of several weren't done, or an upload is: those alone, so the same again does only them. As it is, if the person has selected something else since `was`. */
 export const leaving = (was: string[], undone: string[]) => (is: string[]) => (is.length === was.length && is.every((id, i) => id === was[i]) ? undone : is);
 
 export type Say = (text: string, problem?: boolean, action?: Toast["action"]) => void;
