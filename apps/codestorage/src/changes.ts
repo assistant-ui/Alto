@@ -295,18 +295,21 @@ export async function stage(at: string | undefined, p: string, data: Uint8Array 
 /**
  * Stages `text`, typed over `from` (the bytes edited), written as `from` was: a text box gives back LF line endings
  * and no byte order mark, so the lines that weren't changed keep their CRLF, and a file with a mark keeps it.
+ * `began`: the text box's text before that. Where it isn't `from`'s, somebody committed the file meanwhile: a commit asks (movedUnder).
  */
-export async function stageText(at: string | undefined, p: string, text: string, from: Uint8Array): Promise<boolean> {
+export async function stageText(at: string | undefined, p: string, text: string, from: Uint8Array, began: string): Promise<boolean> {
   const mine = ++edits;
+  const was = new TextDecoder().decode(from);
   const bom = from[0] === 0xef && from[1] === 0xbb && from[2] === 0xbf;
-  const bytes = enc((bom ? "\uFEFF" : "") + withEnds(new TextDecoder().decode(from), text));
+  const bytes = enc((bom ? "\uFEFF" : "") + withEnds(was, text));
   const on = head;
   const baseOid = await oidAt(at, p);
+  const typedOn = began === was.replace(/\r\n?/g, "\n") ? baseOid : await blobId(enc(began));
   // The file as it was is no change only where the head has it so, too, and is still the head once that is read.
   const base = at && (await isCommitted(p)) && (await oidAt(on, p)) === baseOid ? await repo.read(at, p) : undefined;
   if (mine !== edits) return false;
   if (on === head && base && same(base, bytes)) changes.delete(p);
-  else put(p, bytes, baseOid);
+  else put(p, bytes, typedOn);
   draftSoon();
   return true;
 }

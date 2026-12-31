@@ -163,7 +163,7 @@ async function fileBox(at: string | undefined, p: string, data: Uint8Array | nul
         const other = changes.get(p);
         const its = other && new TextDecoder().decode(other).replace(/\r\n?/g, "\n");
         if (other && its !== from() && its !== value) put(beside(p, "other device", changes), other, null);
-        if (!(await stageText(at, p, value, data))) return;
+        if (!(await stageText(at, p, value, data, from()))) return;
       }
       keepEdit(on, p);
       setEditing(false);
